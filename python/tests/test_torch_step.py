@@ -115,7 +115,7 @@ def test_constrained_step_matches_composition(device, solver, with_external):
     def fused(xi, joints, v, tau, forces=None):
         q = at.Configuration.from_blocks(model, at.SE3.exp(xi), joints)
         return readout(*at.constrained_step(model, contacts, q, v, tau, DT, settings=settings,
-                                            external=external, external_forces=forces))
+                                            applied=external, applied_forces=forces))
 
     def composed(xi, joints, v, tau, forces=None):
         q = at.Configuration.from_blocks(model, at.SE3.exp(xi), joints)
@@ -158,7 +158,7 @@ def test_constrained_step_gradcheck(device, solver):
     def function(xi, joints, v, tau, forces):
         q = at.Configuration.from_blocks(model, at.SE3.exp(xi), joints)
         return readout(*at.constrained_step(model, contacts, q, v, tau, DT, settings=settings,
-                                            external=external, external_forces=forces))
+                                            applied=external, applied_forces=forces))
 
     assert torch.autograd.gradcheck(function, (xi, joints, v, tau, forces), check_forward_ad=True,
                                     eps=1e-5, atol=1e-6, rtol=1e-5)
@@ -193,8 +193,8 @@ def test_errors():
     q = at.Configuration.from_blocks(model, at.SE3.exp(xi), joints)
     with pytest.raises(ValueError, match="contact_forces needs contacts"):
         at.step(model, q, v, tau, DT, contact_forces=torch.zeros(2, 3, dtype=torch.float64))
-    with pytest.raises(ValueError, match="external_forces needs external"):
-        at.constrained_step(model, contacts, q, v, tau, DT, external_forces=torch.zeros(2, 3, dtype=torch.float64))
+    with pytest.raises(ValueError, match="applied_forces needs applied"):
+        at.constrained_step(model, contacts, q, v, tau, DT, applied_forces=torch.zeros(2, 3, dtype=torch.float64))
     with pytest.raises(ValueError, match="dt must be finite"):
         at.step(model, q, v, tau, float("nan"))
     with pytest.raises(ValueError, match="contact_forces must have shape"):

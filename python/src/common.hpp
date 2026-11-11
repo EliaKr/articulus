@@ -275,6 +275,16 @@ namespace articulus_py
         T* data() { return storage->data(); }
     };
 
+    // values[i] *= factor, a cotangent's scale applied to a gradient.
+    template <class T> void scale(T* values, std::size_t count, T factor)
+    {
+        if (factor != T(1)) {
+            for (std::size_t i = 0; i < count; ++i) {
+                values[i] *= factor;
+            }
+        }
+    }
+
     template <class T> nb::object make_vector(Owned<T>& buffer, std::size_t n)
     {
         return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(buffer.data(), { n }, buffer.owner));

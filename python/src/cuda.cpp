@@ -725,6 +725,38 @@ namespace articulus_py
                     },
                     "forces"_a, nb::kw_only(), "release_gil"_a = true,
                     "Body-local wrenches (moment, force) of shape (num_bodies, 6, batch).")
+                .def(
+                    "upload_external_forces_cuda",
+                    [](B& b, const std::optional<CudaIn2<T>>& forces,
+                        const std::optional<CudaIn2<T>>& tangents, std::uintptr_t stream) {
+                        const std::size_t dims = b.bodies() * 6;
+                        for (const auto* array : { &forces, &tangents }) {
+                            require(!*array
+                                    || ((*array)->shape(0) == b.robots()
+                                        && (*array)->shape(1) == dims),
+                                "external forces must have shape (batch, num_bodies * 6)");
+                        }
+                        const cudaStream_t cuda_stream = to_stream(stream);
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        if (forces) {
+                            cu::batch_major_to_coordinate_major(
+                                b.batch.external_forces_upload_device(), forces->data(),
+                                static_cast<int>(dims), static_cast<int>(b.robots()), cuda_stream);
+                        } else {
+                            b.batch.clear_external_forces();
+                        }
+                        if (tangents) {
+                            cu::batch_major_to_coordinate_major(
+                                b.batch.external_force_tangent_upload_device(), tangents->data(),
+                                static_cast<int>(dims), static_cast<int>(b.robots()), cuda_stream);
+                        } else {
+                            b.batch.clear_external_force_tangent();
+                        }
+                    },
+                    "forces"_a.none(), "tangents"_a = nb::none(), nb::kw_only(), "stream"_a = 0,
+                    "Body-local wrenches (moment, force) as a CUDA (batch, num_bodies * 6) tensor, "
+                    "and optionally their tangents, enqueued on `stream`; None clears them.")
                 .def("clear_external_forces", [](B& b) { b.batch.clear_external_forces(); })
                 .def(
                     "upload_contacts",
@@ -1963,41 +1995,47 @@ namespace articulus_py
                 "fresh CUDA (batch, nv) tensor.");
             m.def(
                 "frame_jacobian_cuda",
-                [](B& b, int frame, ReferenceFrame reference, bool jacobian, bool tangent,
-                    std::uintptr_t stream, nb::handle out) {
+                [](B& b, int frame, ReferenceFrame reference, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const std::size_t dims = b.nv() * 6;
+                    if (reference != ReferenceFrame::Local) {
+                        cu::frame_jacobian(b.model.device, b.batch, frame, reference, cuda_stream);
+                        return outputs.to_batch(0, b.batch.jacobian_device(), dims, cuda_stream);
+                    }
+                    nb::object J = outputs.tensor(0, dims);
+                    J.attr("zero_")();
+                    cu::frame_jacobian_jvp(b.model.device, b.batch, frame, cuda_tensor_data<T>(J),
+                        static_cast<T*>(nullptr), true, cuda_stream);
+                    return J;
+                },
+                "batch"_a, "frame"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "A frame's Jacobian in `reference` (LOCAL, LOCAL_WORLD_ALIGNED or WORLD), a "
+                "(batch, nv * 6) tensor with columns contiguous, computed and kept on the device.");
+            m.def(
+                "frame_jacobian_jvp_cuda",
+                [](B& b, int frame, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
                     const std::size_t dims = b.nv() * 6;
-                    if (reference != ReferenceFrame::Local) {
-                        // The device kernel of the host call, left on the device: the tangent is
-                        // only the local Jacobian's.
-                        require(!tangent, "tangent=True needs reference=LOCAL");
-                        cu::frame_jacobian(b.model.device, b.batch, frame, reference, cuda_stream);
-                        return nb::make_tuple(
-                            outputs.to_batch(0, b.batch.jacobian_device(), dims, cuda_stream),
-                            nb::none());
-                    }
-                    nb::object J_out = jacobian ? outputs.tensor(0, dims) : nb::none();
-                    nb::object dJ_out = tangent ? outputs.tensor(1, dims) : nb::none();
-                    if (jacobian) {
-                        J_out.attr("zero_")();
-                    }
-                    if (tangent) {
-                        dJ_out.attr("zero_")();
-                    }
-                    cu::frame_jacobian_jvp(b.model.device, b.batch, frame,
-                        jacobian ? cuda_tensor_data<T>(J_out) : nullptr,
-                        tangent ? cuda_tensor_data<T>(dJ_out) : nullptr, true, cuda_stream);
-                    return nb::make_tuple(J_out, dJ_out);
+                    nb::object J = outputs.tensor(0, dims);
+                    nb::object dJ = outputs.tensor(1, dims);
+                    J.attr("zero_")();
+                    dJ.attr("zero_")();
+                    cu::frame_jacobian_jvp(b.model.device, b.batch, frame, cuda_tensor_data<T>(J),
+                        cuda_tensor_data<T>(dJ), true, cuda_stream);
+                    return nb::make_tuple(J, dJ);
                 },
-                "batch"_a, "frame"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
-                "jacobian"_a = true, "tangent"_a = false, "stream"_a = 0,
+                "batch"_a, "frame"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "A frame's Jacobian in `reference` (LOCAL, LOCAL_WORLD_ALIGNED or WORLD), and with "
-                "reference=LOCAL its tangent along dq, each (batch, nv * 6) with columns "
-                "contiguous, computed and kept on the device.");
+                "A frame's local Jacobian and its tangent along the uploaded dq, each (batch, "
+                "nv * 6) with columns contiguous.");
             m.def(
                 "frame_jacobian_vjp_cuda",
                 [](B& b, int frame, const CudaIn2<T>& jacobian_bar, std::uintptr_t stream,
@@ -2016,41 +2054,47 @@ namespace articulus_py
                 "The q cotangent of a frame's local Jacobian, a fresh CUDA (batch, nv) tensor.");
             m.def(
                 "body_jacobian_cuda",
-                [](B& b, int body, ReferenceFrame reference, bool jacobian, bool tangent,
-                    std::uintptr_t stream, nb::handle out) {
+                [](B& b, int body, ReferenceFrame reference, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const std::size_t dims = b.nv() * 6;
+                    if (reference != ReferenceFrame::Local) {
+                        cu::body_jacobian(b.model.device, b.batch, body, reference, cuda_stream);
+                        return outputs.to_batch(0, b.batch.jacobian_device(), dims, cuda_stream);
+                    }
+                    nb::object J = outputs.tensor(0, dims);
+                    J.attr("zero_")();
+                    cu::body_jacobian_jvp(b.model.device, b.batch, body, cuda_tensor_data<T>(J),
+                        static_cast<T*>(nullptr), true, cuda_stream);
+                    return J;
+                },
+                "batch"_a, "body"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "A body's Jacobian in `reference` (LOCAL, LOCAL_WORLD_ALIGNED or WORLD), a "
+                "(batch, nv * 6) tensor with columns contiguous, computed and kept on the device.");
+            m.def(
+                "body_jacobian_jvp_cuda",
+                [](B& b, int body, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
                     const std::size_t dims = b.nv() * 6;
-                    if (reference != ReferenceFrame::Local) {
-                        // The device kernel of the host call, left on the device: the tangent is
-                        // only the local Jacobian's.
-                        require(!tangent, "tangent=True needs reference=LOCAL");
-                        cu::body_jacobian(b.model.device, b.batch, body, reference, cuda_stream);
-                        return nb::make_tuple(
-                            outputs.to_batch(0, b.batch.jacobian_device(), dims, cuda_stream),
-                            nb::none());
-                    }
-                    nb::object J_out = jacobian ? outputs.tensor(0, dims) : nb::none();
-                    nb::object dJ_out = tangent ? outputs.tensor(1, dims) : nb::none();
-                    if (jacobian) {
-                        J_out.attr("zero_")();
-                    }
-                    if (tangent) {
-                        dJ_out.attr("zero_")();
-                    }
-                    cu::body_jacobian_jvp(b.model.device, b.batch, body,
-                        jacobian ? cuda_tensor_data<T>(J_out) : nullptr,
-                        tangent ? cuda_tensor_data<T>(dJ_out) : nullptr, true, cuda_stream);
-                    return nb::make_tuple(J_out, dJ_out);
+                    nb::object J = outputs.tensor(0, dims);
+                    nb::object dJ = outputs.tensor(1, dims);
+                    J.attr("zero_")();
+                    dJ.attr("zero_")();
+                    cu::body_jacobian_jvp(b.model.device, b.batch, body, cuda_tensor_data<T>(J),
+                        cuda_tensor_data<T>(dJ), true, cuda_stream);
+                    return nb::make_tuple(J, dJ);
                 },
-                "batch"_a, "body"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
-                "jacobian"_a = true, "tangent"_a = false, "stream"_a = 0,
+                "batch"_a, "body"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "A body's Jacobian in `reference` (LOCAL, LOCAL_WORLD_ALIGNED or WORLD), and with "
-                "reference=LOCAL its tangent along dq, each (batch, nv * 6) with columns "
-                "contiguous, computed and kept on the device.");
+                "A body's local Jacobian and its tangent along the uploaded dq, each (batch, "
+                "nv * 6) with columns contiguous.");
             m.def(
                 "body_jacobian_vjp_cuda",
                 [](B& b, int body, const CudaIn2<T>& jacobian_bar, std::uintptr_t stream,
@@ -2678,21 +2722,79 @@ namespace articulus_py
                 "CUDA (batch, num_bodies * 6) tensor, angular first.");
             m.def(
                 "centroidal_map_cuda",
-                [](B& b, bool rate, std::uintptr_t stream, nb::handle out) {
+                [](B& b, bool velocity, std::uintptr_t stream, nb::handle out) -> nb::object {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, velocity ? 3 : 1, b.robots(), b.model.device_id);
+                    nb::object map = outputs.tensor(0, b.nv() * 6);
+                    if (!velocity) {
+                        cu::centroidal_map_columns(b.model.device, b.batch,
+                            cuda_tensor_data<T>(map), static_cast<T*>(nullptr),
+                            static_cast<T*>(nullptr), true, cuda_stream);
+                        return map;
+                    }
+                    nb::object inertia = outputs.tensor(1, 36);
+                    nb::object momentum = outputs.tensor(2, 6);
+                    cu::centroidal_map_columns(b.model.device, b.batch, cuda_tensor_data<T>(map),
+                        static_cast<T*>(nullptr), cuda_tensor_data<T>(inertia), true, cuda_stream);
+                    cu::centroidal_momentum(
+                        b.model.device, b.batch, cuda_tensor_data<T>(momentum), true, cuda_stream);
+                    return nb::make_tuple(map, inertia, momentum);
+                },
+                "batch"_a, nb::kw_only(), "velocity"_a = false, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "The centroidal map of the uploaded q, a fresh CUDA (batch, nv * 6) tensor with "
+                "columns contiguous; with velocity=True (map, the (batch, 36) inertia at the "
+                "center of mass, the (batch, 6) momentum at the uploaded v).");
+            m.def(
+                "centroidal_map_time_variation_cuda",
+                [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
-                    nb::object result = outputs.tensor(0, b.nv() * 6);
-                    T* data = cuda_tensor_data<T>(result);
-                    cu::centroidal_map_columns(b.model.device, b.batch, rate ? nullptr : data,
-                        rate ? data : nullptr, static_cast<T*>(nullptr), true, cuda_stream);
-                    return result;
+                    nb::object rate = outputs.tensor(0, b.nv() * 6);
+                    cu::centroidal_map_columns(b.model.device, b.batch, static_cast<T*>(nullptr),
+                        cuda_tensor_data<T>(rate), static_cast<T*>(nullptr), true, cuda_stream);
+                    return rate;
                 },
-                "batch"_a, nb::kw_only(), "rate"_a = false, "stream"_a = 0,
+                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "The centroidal map's time variation at the uploaded q and v, a fresh CUDA "
+                "(batch, nv * 6) tensor with columns contiguous.");
+            m.def(
+                "centroidal_map_jvp_cuda",
+                [](B& b, bool velocity, std::uintptr_t stream, nb::handle out) -> nb::object {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, velocity ? 6 : 2, b.robots(), b.model.device_id);
+                    nb::object map = outputs.tensor(0, b.nv() * 6);
+                    nb::object dmap = outputs.tensor(velocity ? 3 : 1, b.nv() * 6);
+                    if (!velocity) {
+                        cu::centroidal_map_jvp(b.model.device, b.batch, cuda_tensor_data<T>(map),
+                            cuda_tensor_data<T>(dmap), static_cast<T*>(nullptr),
+                            static_cast<T*>(nullptr), true, cuda_stream);
+                        return nb::make_tuple(map, dmap);
+                    }
+                    nb::object inertia = outputs.tensor(1, 36);
+                    nb::object momentum = outputs.tensor(2, 6);
+                    nb::object dinertia = outputs.tensor(4, 36);
+                    nb::object dmomentum = outputs.tensor(5, 6);
+                    cu::centroidal_map_jvp(b.model.device, b.batch, cuda_tensor_data<T>(map),
+                        cuda_tensor_data<T>(dmap), cuda_tensor_data<T>(inertia),
+                        cuda_tensor_data<T>(dinertia), true, cuda_stream);
+                    cu::centroidal_momentum_jvp(b.model.device, b.batch,
+                        cuda_tensor_data<T>(momentum), cuda_tensor_data<T>(dmomentum), true,
+                        cuda_stream);
+                    return nb::make_tuple(nb::make_tuple(map, inertia, momentum),
+                        nb::make_tuple(dmap, dinertia, dmomentum));
+                },
+                "batch"_a, nb::kw_only(), "velocity"_a = false, "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "The centroidal map of the uploaded q, or with rate its time variation at the "
-                "uploaded v, a fresh CUDA (batch, nv * 6) tensor with columns contiguous.");
+                "(map, dmap) of the uploaded q along the uploaded dq, each (batch, nv * 6); with "
+                "velocity=True ((map, inertia, momentum), their tangents) of "
+                "centroidal_map_cuda(velocity=True) along the uploaded dq and dv.");
             m.def(
                 "centroidal_dynamics_derivatives_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
@@ -2760,18 +2862,52 @@ namespace articulus_py
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    nb::object energy = outputs.tensor(0, 1);
+                    cu::potential_energy(
+                        b.model.device, b.batch, cuda_tensor_data<T>(energy), false, cuda_stream);
+                    return energy;
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "V of the uploaded q, a fresh CUDA (batch, 1) tensor.");
+            m.def(
+                "potential_energy_vjp_cuda",
+                [](B& b, nb::handle energy_bar, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
                     nb::object energy = outputs.tensor(0, 1);
                     cu::potential_energy(
                         b.model.device, b.batch, cuda_tensor_data<T>(energy), true, cuda_stream);
-                    return nb::make_tuple(energy,
-                        outputs.to_batch(1, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream));
+                    nb::object q_bar
+                        = outputs.to_batch(1, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream);
+                    if (!energy_bar.is_none()) {
+                        q_bar.attr("mul_")(energy_bar);
+                    }
+                    return nb::make_tuple(energy, q_bar);
                 },
-                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "(V, dV/dq) of the uploaded q: a fresh CUDA (batch, 1) and (batch, nv) tensor.");
+                "batch"_a, "energy_bar"_a = nb::none(), nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(V, q_bar) of the uploaded q: a fresh CUDA (batch, 1) and (batch, nv) tensor, "
+                "q_bar the gradient times the (batch, 1) energy_bar (ones when None).");
             m.def(
                 "kinetic_energy_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    nb::object energy = outputs.tensor(0, 1);
+                    cu::kinetic_energy(
+                        b.model.device, b.batch, cuda_tensor_data<T>(energy), false, cuda_stream);
+                    return energy;
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "T of the uploaded q and v, a fresh CUDA (batch, 1) tensor.");
+            m.def(
+                "kinetic_energy_vjp_cuda",
+                [](B& b, nb::handle energy_bar, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
@@ -2779,28 +2915,37 @@ namespace articulus_py
                     nb::object energy = outputs.tensor(0, 1);
                     cu::kinetic_energy(
                         b.model.device, b.batch, cuda_tensor_data<T>(energy), true, cuda_stream);
-                    return nb::make_tuple(energy,
-                        outputs.to_batch(1, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream),
-                        outputs.to_batch(2, b.batch.rnea_vjp_v_bar_device(), b.nv(), cuda_stream));
+                    nb::object q_bar
+                        = outputs.to_batch(1, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream);
+                    nb::object v_bar
+                        = outputs.to_batch(2, b.batch.rnea_vjp_v_bar_device(), b.nv(), cuda_stream);
+                    if (!energy_bar.is_none()) {
+                        q_bar.attr("mul_")(energy_bar);
+                        v_bar.attr("mul_")(energy_bar);
+                    }
+                    return nb::make_tuple(energy, q_bar, v_bar);
                 },
-                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "(T, dT/dq, dT/dv) of the uploaded q and v: a fresh CUDA (batch, 1) and two "
-                "(batch, nv) tensors.");
+                "batch"_a, "energy_bar"_a = nb::none(), nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(T, q_bar, v_bar) of the uploaded q and v: a fresh CUDA (batch, 1) and two "
+                "(batch, nv) tensors, the gradients times the (batch, 1) energy_bar (ones when "
+                "None).");
             m.def(
                 "coriolis_matrix_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
-                    nb::object dC = outputs.tensor(0, b.nv() * b.nv());
-                    cu::coriolis_matrix_jvp(b.model.device, b.batch, static_cast<T*>(nullptr),
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    nb::object C = outputs.tensor(0, b.nv() * b.nv());
+                    nb::object dC = outputs.tensor(1, b.nv() * b.nv());
+                    cu::coriolis_matrix_jvp(b.model.device, b.batch, cuda_tensor_data<T>(C),
                         cuda_tensor_data<T>(dC), true, cuda_stream);
-                    return dC;
+                    return nb::make_tuple(C, dC);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "The tangent of the Coriolis matrix of the uploaded q and v along the dq and dv "
-                "uploaded via upload_tangents_cuda, a fresh CUDA (batch, nv * nv) tensor.");
+                "(C, dC): the Coriolis matrix of the uploaded q and v and its tangent along the dq "
+                "and dv uploaded via upload_tangents_cuda, fresh CUDA (batch, nv * nv) tensors.");
             m.def(
                 "coriolis_matrix_vjp_cuda",
                 [](B& b, const CudaIn2<T>& C_bar, std::uintptr_t stream, nb::handle out) {
@@ -2820,69 +2965,108 @@ namespace articulus_py
                 "(batch, nv) tensors.");
             m.def(
                 "centroidal_map_vjp_cuda",
-                [](B& b, const CudaIn2<T>& map_bar, bool rate, std::uintptr_t stream,
+                [](B& b, const std::optional<CudaIn2<T>>& map_bar,
+                    const std::optional<CudaIn2<T>>& inertia_bar,
+                    const std::optional<CudaIn2<T>>& momentum_bar, std::uintptr_t stream,
                     nb::handle out) -> nb::object {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
-                    const Outputs<T> outputs(out, rate ? 2 : 1, b.robots(), b.model.device_id);
-                    if (!rate) {
-                        cu::centroidal_map_vjp(
-                            b.model.device, b.batch, map_bar.data(), true, cuda_stream);
-                        return outputs.to_batch(
-                            0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream);
+                    const Outputs<T> outputs(
+                        out, momentum_bar ? 2 : 1, b.robots(), b.model.device_id);
+                    cu::centroidal_map_vjp(b.model.device, b.batch,
+                        map_bar ? map_bar->data() : nullptr,
+                        inertia_bar ? inertia_bar->data() : nullptr, true, cuda_stream);
+                    nb::object q_bar
+                        = outputs.to_batch(0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream);
+                    if (!momentum_bar) {
+                        return q_bar;
                     }
+                    nb::object momentum = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_momentum_vjp(b.model.device, b.batch, momentum_bar->data(),
+                        cuda_tensor_data<T>(momentum), true, cuda_stream);
+                    nb::object momentum_q_bar
+                        = new_cuda_tensor<T>(b.robots(), b.nv(), b.model.device_id);
+                    cu::coordinate_major_to_batch_major(cuda_tensor_data<T>(momentum_q_bar),
+                        b.batch.rnea_vjp_q_bar_device(), static_cast<int>(b.nv()),
+                        static_cast<int>(b.robots()), cuda_stream);
+                    q_bar.attr("add_")(momentum_q_bar);
+                    return nb::make_tuple(q_bar,
+                        outputs.to_batch(1, b.batch.rnea_vjp_v_bar_device(), b.nv(), cuda_stream));
+                },
+                "batch"_a, "map_bar"_a.none(), nb::kw_only(), "inertia_bar"_a = nb::none(),
+                "momentum_bar"_a = nb::none(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "q_bar, a fresh CUDA (batch, nv) tensor, for a (batch, nv * 6) cotangent on the "
+                "centroidal map and a (batch, 36) one on the inertia at the center of mass; with "
+                "a (batch, 6) momentum_bar, (q_bar, v_bar) of centroidal_map_cuda(velocity=True) "
+                "at the uploaded q and v. Any cotangent may be None.");
+            m.def(
+                "centroidal_map_time_variation_vjp_cuda",
+                [](B& b, const CudaIn2<T>& map_rate_bar, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
                     cu::centroidal_map_time_variation_vjp(
-                        b.model.device, b.batch, map_bar.data(), true, cuda_stream);
+                        b.model.device, b.batch, map_rate_bar.data(), true, cuda_stream);
                     return nb::make_tuple(
                         outputs.to_batch(0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream),
                         outputs.to_batch(1, b.batch.rnea_vjp_v_bar_device(), b.nv(), cuda_stream));
                 },
-                "batch"_a, "map_bar"_a, nb::kw_only(), "rate"_a = false, "stream"_a = 0,
+                "batch"_a, "map_rate_bar"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "q_bar of a (batch, nv * 6) cotangent on the centroidal map, or with rate (q_bar, "
-                "v_bar) of one on its time variation, fresh CUDA (batch, nv) tensors.");
+                "(q_bar, v_bar), fresh CUDA (batch, nv) tensors, for a (batch, nv * 6) cotangent "
+                "on the centroidal map's time variation at the uploaded q and v.");
             m.def(
                 "centroidal_map_time_variation_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
-                    nb::object drate = outputs.tensor(0, b.nv() * 6);
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    nb::object rate = outputs.tensor(0, b.nv() * 6);
+                    nb::object drate = outputs.tensor(1, b.nv() * 6);
                     cu::centroidal_map_time_variation_jvp(b.model.device, b.batch,
-                        static_cast<T*>(nullptr), cuda_tensor_data<T>(drate), true, cuda_stream);
-                    return drate;
+                        cuda_tensor_data<T>(rate), cuda_tensor_data<T>(drate), true, cuda_stream);
+                    return nb::make_tuple(rate, drate);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "The tangent of the centroidal map's time variation at the uploaded q and v along "
-                "the dq and dv uploaded via upload_tangents_cuda, a fresh CUDA (batch, nv * 6) "
-                "tensor.");
+                "(dA, its tangent): the centroidal map's time variation at the uploaded q and v "
+                "and its tangent along the dq and dv uploaded via upload_tangents_cuda, fresh CUDA "
+                "(batch, nv * 6) tensors.");
             m.def(
                 "center_of_mass_jacobian_cuda",
-                [](B& b, bool jacobian, bool tangent, std::uintptr_t stream, nb::handle out) {
+                [](B& b, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    nb::object J = outputs.tensor(0, b.nv() * 3);
+                    J.attr("zero_")();
+                    cu::center_of_mass_jacobian_jvp(b.model.device, b.batch, cuda_tensor_data<T>(J),
+                        static_cast<T*>(nullptr), true, cuda_stream);
+                    return J;
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "The center-of-mass Jacobian, (batch, nv * 3) with columns contiguous.");
+            m.def(
+                "center_of_mass_jacobian_jvp_cuda",
+                [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
-                    const std::size_t dims = b.nv() * 3;
-                    nb::object J_out = jacobian ? outputs.tensor(0, dims) : nb::none();
-                    nb::object dJ_out = tangent ? outputs.tensor(1, dims) : nb::none();
-                    if (jacobian) {
-                        J_out.attr("zero_")();
-                    }
-                    if (tangent) {
-                        dJ_out.attr("zero_")();
-                    }
-                    cu::center_of_mass_jacobian_jvp(b.model.device, b.batch,
-                        jacobian ? cuda_tensor_data<T>(J_out) : nullptr,
-                        tangent ? cuda_tensor_data<T>(dJ_out) : nullptr, true, cuda_stream);
-                    return nb::make_tuple(J_out, dJ_out);
+                    nb::object J = outputs.tensor(0, b.nv() * 3);
+                    nb::object dJ = outputs.tensor(1, b.nv() * 3);
+                    J.attr("zero_")();
+                    dJ.attr("zero_")();
+                    cu::center_of_mass_jacobian_jvp(b.model.device, b.batch, cuda_tensor_data<T>(J),
+                        cuda_tensor_data<T>(dJ), true, cuda_stream);
+                    return nb::make_tuple(J, dJ);
                 },
-                "batch"_a, nb::kw_only(), "jacobian"_a = true, "tangent"_a = false, "stream"_a = 0,
-                nb::arg("out").none() = nb::none(),
-                "The center-of-mass Jacobian, and its tangent along dq, each (batch, nv * 3) with "
-                "columns contiguous.");
+                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "The center-of-mass Jacobian and its tangent along the uploaded dq, each (batch, "
+                "nv * 3) with columns contiguous.");
             m.def(
                 "center_of_mass_jacobian_vjp_cuda",
                 [](B& b, const CudaIn2<T>& jacobian_bar, std::uintptr_t stream, nb::handle out) {
@@ -2934,14 +3118,16 @@ namespace articulus_py
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
-                    cu::center_of_mass(b.model.device, b.batch, 1, cuda_stream);
-                    return outputs.to_batch(
-                        0, b.batch.center_of_mass_velocity_device(), 3, cuda_stream);
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    cu::center_of_mass_jvp(b.model.device, b.batch, cuda_stream);
+                    return nb::make_tuple(
+                        outputs.to_batch(0, b.batch.center_of_mass_device(), 3, cuda_stream),
+                        outputs.to_batch(
+                            1, b.batch.center_of_mass_velocity_device(), 3, cuda_stream));
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "J_com(q) dq: the center-of-mass velocity with dq uploaded as v, a fresh CUDA "
-                "(batch, 3) tensor.");
+                "(com, dcom), each a fresh CUDA (batch, 3) tensor: the center of mass and its "
+                "tangent J_com(q) dq along the dq uploaded via upload_tangents_cuda.");
             m.def(
                 "center_of_mass_vjp_cuda",
                 [](B& b, const CudaIn2<T>& com_bar, std::uintptr_t stream, nb::handle out) {

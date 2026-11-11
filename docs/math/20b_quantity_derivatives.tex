@@ -96,6 +96,27 @@ $m_{\mathrm{tot}}\dot c=\sum_i(I_iV_i)_f$, so $g=(0,\bar{\dot c}/m_{\mathrm{tot}
 $I_ig$ to $\bar V_i$. In forward mode, $\delta c$ and $\delta\dot c$ are the same sums of $\delta I_i$ and
 $\delta I_iV_i+I_i\delta V_i$ over $m_{\mathrm{tot}}$.
 
+\paragraph{The inertia at the center.} Only the rotational block of $I_G$ depends on $q$. With $I_O$ the rotational
+block of the composite $\sum_iI_i$ at the world origin,
+\begin{equation}
+  I_{G,\mathrm{rot}}=I_O+m_{\mathrm{tot}}\bigl(cc\transpose-(c\cdot c)\mathbf 1\bigr) ,\qquad
+  \delta I_{G,\mathrm{rot}}=\delta I_O-m_{\mathrm{tot}}\bigl(2(c\cdot\delta c)\mathbf 1-\delta c\,c\transpose-c\,\delta c\transpose\bigr) ,
+  \label{eq:centroidal-inertia-tangent}
+\end{equation}
+where $\delta I_O$ is the rate of the composite along $\delta q$, the same nine numbers that give $\dot A_G$ at $v=\delta q$
+(Section~\ref{sec:centroidal}), and $\delta c=J_{\mathrm{com}}\delta q$. So the tangent of $I_G$ comes out of the pass that
+assembles $A_G$ and its tangent, at no extra recursion. In reverse mode, a cotangent $\bar I_G$ acts only through its
+rotational block $B$. $I_O$ is linear in every $I_i$, so $B$ is a cotangent on the upper left block of every $\bar I_i$,
+and
+\begin{equation}
+  \bar c\mathrel{+}=m_{\mathrm{tot}}\bigl((B+B\transpose)c-2\operatorname{tr}(B)\,c\bigr)
+  \label{eq:centroidal-inertia-cotangent}
+\end{equation}
+goes to the first moments as above. The bodies' own displacements from $c$ need no term of their own: $\sum_im_i(c_i-c)=0$,
+so the motion of $c$ drops out of $\sum_im_i\bigl(\lVert c_i-c\rVert^2\mathbf 1-(c_i-c)(c_i-c)\transpose\bigr)$, and
+equation~\eqref{eq:centroidal-inertia-cotangent} is the gradient of the shift alone. The momentum $h_G=A_Gv$ of
+$\texttt{centroidal\_map}(q,v)$ adds its own product derivatives.
+
 \subsection{The centroidal dynamics}
 
 A coordinate $q_k$ of body $b$ moves only the subtree of $b$, rigidly along $S_k$. With the subtree sums in $b$'s

@@ -45,7 +45,7 @@ namespace articulus::simd
             std::fill(d.R2v, d.R2v + d.B * d.K * d.N, T(0));
             begin_frame_pass(d);
             constraint_run<ArrayLayout::coordinate_major>(model, workspace, set, settings, q,
-                references, false, [&](auto& context, auto& block, int) {
+                references, false, ConstraintExternal<T> { }, [&](auto& context, auto& block, int) {
                     context.v_input = block.input(v, nv);
                     context.a_input = block.input(a, nv);
                     articulus::detail::algorithm_core::forward_velocities(context);
@@ -138,8 +138,10 @@ namespace articulus::simd
     ConstraintResult<T> constrained_aba_derivatives(const Model<T>& model,
         Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
         const T* tau, const ConstraintSettings<T>& settings, T* a, T* lambda, T* da_dq, T* da_dv,
-        T* da_dtau, T* dlambda_dq, T* dlambda_dv, T* dlambda_dtau, const T* references = nullptr)
+        T* da_dtau, T* dlambda_dq, T* dlambda_dv, T* dlambda_dtau, const T* references = nullptr,
+        const T* external_forces = nullptr)
     {
+        const detail::ConstraintExternal<T> external { external_forces };
         // With the direct solver the primal runs on the same batch: one CRBA for both.
         auto d = detail::constraint_batch(
             model, workspace, set, q, 2 * static_cast<std::size_t>(workspace.batch_size()));
@@ -147,7 +149,7 @@ namespace articulus::simd
         if (settings.solver == ConstraintSolver::Direct) {
             const int nv = model.nv();
             result = detail::direct_run<ArrayLayout::coordinate_major>(model, workspace, set,
-                settings, q, references, d, a, lambda,
+                settings, q, references, external, d, a, lambda,
                 [&](auto& context, auto& block, int packed_robot, T* r) {
                     context.v_input = block.input(v, nv);
                     context.tau_input = block.input(tau, nv);
@@ -160,9 +162,9 @@ namespace articulus::simd
                 });
         } else {
             result = constrained_aba(
-                model, workspace, set, q, v, tau, settings, a, lambda, references);
+                model, workspace, set, q, v, tau, settings, a, lambda, references, external_forces);
         }
-        rnea_derivatives(model, workspace, q, v, a, static_cast<const T*>(nullptr),
+        rnea_derivatives(model, workspace, q, v, a, external_forces,
             ContactForces<T> { &set, lambda }, d.Dq, d.Dv);
         detail::constraint_residual_batch(
             model, workspace, set, settings, q, v, a, references, d, true);

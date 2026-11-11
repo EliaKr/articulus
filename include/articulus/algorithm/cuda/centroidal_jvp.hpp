@@ -89,6 +89,29 @@ namespace articulus::cuda
     void centroidal_map_time_variation_jvp(const DeviceModel<T>& model, Batch<T>& batch,
         T* map_rate, T* dmap_rate, bool robot_major, cudaStream_t stream = nullptr);
 
+    // clang-format off
+    /**
+     * @brief See `articulus::centroidal_map_jvp`, at the batch's `q` along the uploaded `dq`: the map
+     * and its tangent in the layout of `centroidal_map_columns`, the inertia and its tangent as its
+     * `inertia`; any output may be null.
+     */
+    // clang-format on
+    template <class T>
+    void centroidal_map_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* map, T* map_tangent,
+        T* inertia, T* inertia_tangent, bool robot_major, cudaStream_t stream);
+
+    template <class T>
+    inline void centroidal_map_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* map,
+        T* map_tangent, T* inertia, T* inertia_tangent, bool robot_major)
+    {
+        centroidal_map_jvp(
+            model, batch, map, map_tangent, inertia, inertia_tangent, robot_major, nullptr);
+    }
+
+    extern template void centroidal_map_jvp<float>(const DeviceModel<float>&, Batch<float>&, float*,
+        float*, float*, float*, bool, cudaStream_t);
+    extern template void centroidal_map_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        double*, double*, double*, double*, bool, cudaStream_t);
     extern template void centroidal_map_time_variation_jvp<float>(
         const DeviceModel<float>&, Batch<float>&, float*, float*, bool, cudaStream_t);
     extern template void centroidal_map_time_variation_jvp<double>(

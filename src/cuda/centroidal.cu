@@ -19,7 +19,7 @@ namespace articulus::cuda
         template <class T, bool HasMimic>
         __global__ void centroidal_map_columns_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* v, T* map, T* map_rate,
-            T* inertia, bool robot_major)
+            T* inertia, T* inertia_rate, bool robot_major)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -31,7 +31,7 @@ namespace articulus::cuda
                 nullptr, nullptr };
             context.frame_major_count = robot_major ? 1 : 0;
             articulus::detail::algorithm_core::centroidal_map_columns(
-                context, v, map, map_rate, inertia);
+                context, v, map, map_rate, inertia, inertia_rate);
         }
 
         template <class T, bool HasMimic>
@@ -52,6 +52,30 @@ namespace articulus::cuda
                 context, v, a, dh_dq, dhdot_dq, dhdot_dv, dhdot_da);
         }
 
+        // The map, its rate along `direction` and the inertia with its rate, each optional.
+        template <class T>
+        void launch_centroidal_map(Batch<T>& batch, int& threads, const T* direction, T* map,
+            T* map_rate, T* inertia, T* inertia_rate, bool robot_major, cudaStream_t stream)
+        {
+            const std::size_t bytes = static_cast<std::size_t>(batch.model_view().nv) * 6
+                * batch.batch_size() * sizeof(T);
+            if (map != nullptr) {
+                detail::check(cudaMemsetAsync(map, 0, bytes, stream), "cudaMemsetAsync map");
+            }
+            if (map_rate != nullptr) {
+                detail::check(
+                    cudaMemsetAsync(map_rate, 0, bytes, stream), "cudaMemsetAsync map rate");
+            }
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto kernel = mimic ? centroidal_map_columns_kernel<T, true>
+                                      : centroidal_map_columns_kernel<T, false>;
+            const bool rates = map_rate != nullptr || inertia_rate != nullptr;
+            detail::launch_kernel(batch, kernel, threads, stream, "centroidal map kernel launch",
+                batch.model_view(), batch.workspace_view(), batch.q_data(),
+                rates ? direction : static_cast<const T*>(nullptr), map, map_rate, inertia,
+                inertia_rate, robot_major);
+        }
+
     } // namespace
 
     template <class T>
@@ -67,21 +91,28 @@ namespace articulus::cuda
             return;
         }
         batch.ensure_world_transform_storage();
-        const std::size_t bytes
-            = static_cast<std::size_t>(batch.model_view().nv) * 6 * batch.batch_size() * sizeof(T);
-        if (map != nullptr) {
-            detail::check(cudaMemsetAsync(map, 0, bytes, stream), "cudaMemsetAsync map");
+        launch_centroidal_map(batch, batch.automatic_centroidal_map_threads_,
+            static_cast<const T*>(batch.v_data()), map, map_rate, inertia, static_cast<T*>(nullptr),
+            robot_major, stream);
+        batch.invalidate_computed_state();
+    }
+
+    template <class T>
+    void centroidal_map_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* map, T* map_tangent,
+        T* inertia, T* inertia_tangent, bool robot_major, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#else
+        (void)model;
+#endif
+        if (batch.batch_size() == 0) {
+            return;
         }
-        if (map_rate != nullptr) {
-            detail::check(cudaMemsetAsync(map_rate, 0, bytes, stream), "cudaMemsetAsync map rate");
-        }
-        const bool mimic = batch.model_view().nmimic > 0;
-        const auto kernel = mimic ? centroidal_map_columns_kernel<T, true>
-                                  : centroidal_map_columns_kernel<T, false>;
-        detail::launch_kernel(batch, kernel, batch.automatic_centroidal_map_threads_, stream,
-            "centroidal map kernel launch", batch.model_view(), batch.workspace_view(),
-            batch.q_data(), map_rate != nullptr ? batch.v_data() : static_cast<const T*>(nullptr),
-            map, map_rate, inertia, robot_major);
+        batch.ensure_world_transform_storage();
+        launch_centroidal_map(batch, batch.automatic_centroidal_map_threads_,
+            static_cast<const T*>(batch.dq_data()), map, map_tangent, inertia, inertia_tangent,
+            robot_major, stream);
         batch.invalidate_computed_state();
     }
 
@@ -417,6 +448,10 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, float*, float*, float*, bool, cudaStream_t);
     template void centroidal_map_columns<double>(
         const DeviceModel<double>&, Batch<double>&, double*, double*, double*, bool, cudaStream_t);
+    template void centroidal_map_jvp<float>(const DeviceModel<float>&, Batch<float>&, float*,
+        float*, float*, float*, bool, cudaStream_t);
+    template void centroidal_map_jvp<double>(const DeviceModel<double>&, Batch<double>&, double*,
+        double*, double*, double*, bool, cudaStream_t);
     template void centroidal_dynamics_derivatives<float>(const DeviceModel<float>&, Batch<float>&,
         float*, float*, float*, float*, bool, cudaStream_t);
     template void centroidal_dynamics_derivatives<double>(const DeviceModel<double>&,

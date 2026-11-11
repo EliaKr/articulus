@@ -207,6 +207,17 @@ namespace
         v_bar("C_vjp_v");
         cu::centroidal_map_vjp(model, batch, map_bar.data, robot_major);
         q_bar("A_vjp_q");
+        DeviceArray<T> inertia_bar(wide(in.inertia_bar, 36));
+        cu::centroidal_map_vjp(model, batch, map_bar.data, inertia_bar.data, robot_major);
+        q_bar("AI_vjp_q");
+        DeviceArray<T> AI_A(map_size), AI_dA(map_size), AI_I(static_cast<std::size_t>(36) * size),
+            AI_dI(static_cast<std::size_t>(36) * size);
+        cu::centroidal_map_jvp(
+            model, batch, AI_A.data, AI_dA.data, AI_I.data, AI_dI.data, robot_major);
+        fetch_wide("AI_jvp_A", AI_A, nv * 6);
+        fetch_wide("AI_jvp_dA", AI_dA, nv * 6);
+        fetch_wide("AI_jvp_I", AI_I, 36);
+        fetch_wide("AI_jvp_dI", AI_dI, 36);
         cu::centroidal_map_time_variation_jvp(model, batch, dA_jvp.data, ddA_jvp.data, robot_major);
         fetch_wide("dA_jvp_y", dA_jvp, nv * 6);
         fetch_wide("dA_jvp_dy", ddA_jvp, nv * 6);

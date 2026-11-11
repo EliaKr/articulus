@@ -148,3 +148,16 @@ $U$/$D$-factor, as above) turns it directly into the matching column of
 $\partial\ddot q/\partial f^{\mathrm{ext}}_B$. The dense $n_v\times6$ block for one body is
 therefore six such calls ($\delta q=\delta v=\delta\tau=0$, a unit $\delta f^{\mathrm{ext}}$
 component each), each $O(N_b)$ -- cheaper than ever forming $J_B$ or $M(q)^{-1}$.
+
+\paragraph{Reverse mode: every wrench at once.} The cotangent goes the other way round
+equation~\eqref{eq:guide-jvp-external-dense}. With $\bar\tau$ the cotangent the VJP already returns
+for the torque (ABA-VJP's $M^{-\mathsf T}\bar a$, or RNEA's own $\bar\tau$ with a minus sign, since
+RNEA subtracts $J_B\transpose f^{\mathrm{ext}}_B$), every body's wrench cotangent is
+\begin{equation}
+  \bar f^{\mathrm{ext}}_B=J_B(q)\,\bar\tau={}^BV_B\big|_{v=\bar\tau} ,
+  \label{eq:guide-external-cotangent}
+\end{equation}
+the bodies' own velocities at the velocity $\bar\tau$: one forward velocity pass for all of them,
+$O(N_b)$, with no Jacobian assembled. The same holds wherever the wrenches enter as $\tau+\sum_BJ_B\transpose
+f^{\mathrm{ext}}_B$: the constrained dynamics (Section~\ref{sec:constrained-derivatives}, whose
+$\bar\tau=w_1$) and the semi-implicit step, whose $\bar\tau$ is the dynamics' own.

@@ -434,12 +434,70 @@ namespace articulus_test::scalar_centroidal
             "dense dA_G VJP is the adjoint of the dense JVP");
     }
 
+    // The tangent of the inertia at the center of mass against differences, with the map's, and
+    // the VJP with both cotangents as their adjoint.
+    void test_inertia_derivatives(const Model<double>& model)
+    {
+        const std::size_t n = static_cast<std::size_t>(model.nv());
+        Workspace<double> workspace(model);
+        articulus::DerivativeWorkspace<double> derivatives(model);
+        const Vector q = random_configuration(model, 91);
+        const Vector v = random_vector(n, 92);
+        const Vector dq = random_vector(n, 93);
+        const Vector map_bar = random_vector(n * 6, 94);
+        const Vector inertia_bar = random_vector(36, 95);
+        const auto inertia_at = [&](const Vector& at, const std::vector<Vector>&) {
+            Vector map(n * 6), inertia(36), h(6);
+            articulus::centroidal_map(
+                model, workspace, at.data(), v.data(), map.data(), inertia.data(), h.data());
+            return inertia;
+        };
+
+        Vector map(n * 6), dmap(n * 6), inertia(36), dinertia(36);
+        articulus::centroidal_map_jvp(model, workspace, q.data(), dq.data(), map.data(),
+            dmap.data(), inertia.data(), dinertia.data());
+        expect_vectors_near(map, map_of(model, workspace, q), tight, "A_G JVP primal");
+        expect_vectors_near(inertia, inertia_at(q, { }), tight, "I_G JVP primal");
+        expect_vectors_near(dmap, rate_of(model, workspace, q, dq), tight, "A_G JVP tangent");
+        expect_tangent_matches_differences(
+            model, inertia_at, q, dq, { }, { }, dinertia, "I_G tangent against differences");
+        for (int row = 0; row < 6; ++row) {
+            for (int column = 0; column < 6; ++column) {
+                if (row >= 3 || column >= 3) {
+                    expect_near(dinertia[static_cast<std::size_t>(row * 6 + column)], 0.0, tight,
+                        "only I_G's angular block moves");
+                }
+            }
+        }
+        Vector only_inertia(36);
+        articulus::centroidal_map_jvp(model, workspace, q.data(), dq.data(),
+            static_cast<double*>(nullptr), static_cast<double*>(nullptr),
+            static_cast<double*>(nullptr), only_inertia.data());
+        expect_vectors_near(only_inertia, dinertia, tight, "I_G tangent alone");
+
+        Vector q_bar(n), inertia_q_bar(n), map_q_bar(n);
+        articulus::centroidal_map_vjp(model, workspace, derivatives, q.data(), map_bar.data(),
+            inertia_bar.data(), q_bar.data());
+        articulus::centroidal_map_vjp(model, workspace, derivatives, q.data(),
+            static_cast<const double*>(nullptr), inertia_bar.data(), inertia_q_bar.data());
+        articulus::centroidal_map_vjp(
+            model, workspace, derivatives, q.data(), map_bar.data(), map_q_bar.data());
+        expect_near(dot(inertia_q_bar, dq), dot(inertia_bar, dinertia), tight,
+            "I_G VJP is the adjoint of its tangent");
+        expect_near(dot(q_bar, dq), dot(inertia_bar, dinertia) + dot(map_bar, dmap), tight,
+            "the A_G and I_G VJP is the adjoint of both tangents");
+        for (std::size_t i = 0; i < n; ++i) {
+            expect_near(q_bar[i], inertia_q_bar[i] + map_q_bar[i], tight, "the cotangents add up");
+        }
+    }
+
     void test_all(const Model<double>& model)
     {
         test_momentum_against_bodies(model);
         test_map_identities(model);
         test_derivatives(model);
         test_dense_derivatives(model);
+        test_inertia_derivatives(model);
     }
 
     // Mass welded to the universe changes nothing.

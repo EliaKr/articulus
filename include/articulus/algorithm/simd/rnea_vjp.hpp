@@ -193,6 +193,18 @@ namespace articulus::simd
                 static_cast<const T*>(nullptr), tau, q_bar, v_bar, a_bar, &contacts);
         }
 
+        // With body-local wrenches in the batch's own layout,
+        // `external_forces[(body * 6 + component) * batch + robot]` whatever the layout of the
+        // other arrays, and contacts as above; either may be null.
+        template <class T, int Width>
+        void rnea_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* a, const T* tau_bar, const T* external_forces,
+            const ContactForces<T>* contacts, T* tau, T* q_bar, T* v_bar, T* a_bar)
+        {
+            rnea_vjp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, a, tau_bar,
+                external_forces, tau, q_bar, v_bar, a_bar, contacts);
+        }
+
     } // namespace robot_major
 
 } // namespace articulus::simd

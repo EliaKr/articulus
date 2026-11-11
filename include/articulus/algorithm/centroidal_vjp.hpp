@@ -233,6 +233,38 @@ namespace articulus
 
     // clang-format off
     /**
+     * @brief The gradient @f$\bar q@f$ of @f$\bar A\cdot A_G(q)+\bar I\cdot I_G(q)@f$, for
+     * cotangents `map_bar[column * 6 + entry]` and `inertia_bar[row * 6 + column]` (either null)
+     * on the map and on the inertia at the center of mass, overwritten.
+     * @complexity As `centroidal_map_vjp`.
+     */
+    // clang-format on
+    template <class T>
+    void centroidal_map_vjp(const ModelView<T>& model, Workspace<T>& workspace,
+        DerivativeWorkspace<T>& derivatives, const T* q, const T* map_bar, const T* inertia_bar,
+        T* q_bar)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_derivative_workspace(model, derivatives);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+#endif
+        detail::require_coordinate_arrays(model, q_bar);
+        detail::dense_vjp_run<T>(model, workspace, derivatives, q, nullptr, nullptr, map_bar,
+            nullptr, q_bar, nullptr, inertia_bar);
+    }
+
+    /** @overload */
+    template <class T>
+    void centroidal_map_vjp(const Model<T>& model, Workspace<T>& workspace,
+        DerivativeWorkspace<T>& derivatives, const T* q, const T* map_bar, const T* inertia_bar,
+        T* q_bar)
+    {
+        centroidal_map_vjp(model.view(), workspace, derivatives, q, map_bar, inertia_bar, q_bar);
+    }
+
+    // clang-format off
+    /**
      * @brief The gradients of @f$\bar D\cdot\dot A_G(q,v)@f$, for a cotangent
      * `map_rate_bar[column * 6 + entry]`: @f$\bar q@f$ and @f$\bar v@f$, overwritten.
      * @param v_bar Output, or null.

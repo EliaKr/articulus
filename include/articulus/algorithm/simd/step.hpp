@@ -8,9 +8,9 @@
  * @details
  * One step is @f$v'=v+\Delta t\,a@f$, @f$q'=\mathrm{integrate}(q,v',\Delta t)@f$ (the floating
  * base on SE(3), every joint on its own group), with @f$a@f$ the forward dynamics:
- * `aba` with optional given contact forces for `step`, and `constrained_aba` for
- * `constrained_step`, whose optional `external` forces (a contact set with given forces, e.g.
- * wrenches at body frames) enter as @f$\tau+J_e(q)^{\mathsf T}f_e@f$. The derivatives are those
+ * `aba` with optional body-local wrenches and given contact forces for `step`, and
+ * `constrained_aba` with optional body-local wrenches for `constrained_step`, whose optional
+ * `applied` forces (a contact set with given forces) enter as @f$\tau+J_a(q)^{\mathsf T}f_a@f$. The derivatives are those
  * of the composition: the dynamics' own JVP/VJP and the integration's, which depends on
  * @f$v'@f$ only.
  *
@@ -224,29 +224,30 @@ namespace articulus::simd
 
         template <ArrayLayout Layout, class T, int Width>
         void step(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-            const T* tau, T dt, const ContactForces<T>* contacts, T* q_next, T* v_next)
+            const T* tau, T dt, const T* external_forces, const ContactForces<T>* contacts,
+            T* q_next, T* v_next)
         {
             validate_step(dt);
             auto& storage = workspace.step_storage();
             T* a = storage.a.data();
-            aba_impl<true, Layout>(
-                model, workspace, q, v, tau, static_cast<const T*>(nullptr), a, contacts);
+            aba_impl<true, Layout>(model, workspace, q, v, tau, external_forces, a, contacts);
             step_axpy(v, dt, a, v_next, step_size(model, workspace));
             step_integrate<Layout>(model, workspace, q, v_next, dt, q_next);
         }
 
         template <ArrayLayout Layout, class T, int Width>
         void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-            const T* tau, const T* dq, const T* dv, const T* dtau, T dt,
-            const ContactForces<T>* contacts, T* q_next, T* v_next, T* dq_next, T* dv_next)
+            const T* tau, const T* dq, const T* dv, const T* dtau, T dt, const T* external_forces,
+            const T* external_force_tangents, const ContactForces<T>* contacts, T* q_next,
+            T* v_next, T* dq_next, T* dv_next)
         {
             validate_step(dt);
             auto& storage = workspace.step_storage();
             T* a = storage.a.data();
             T* da = storage.da.data();
             const std::size_t count = step_size(model, workspace);
-            aba_jvp_impl<true, Layout>(model, workspace, q, v, tau, dq, dv, dtau,
-                static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), a, da, contacts);
+            aba_jvp_impl<true, Layout>(model, workspace, q, v, tau, dq, dv, dtau, external_forces,
+                external_force_tangents, a, da, contacts);
             step_axpy(v, dt, a, v_next, count);
             step_axpy(dv, dt, da, dv_next, count);
             step_integrate_jvp<Layout>(model, workspace, v_next, dt, dq, dv_next, dq_next);
@@ -256,26 +257,27 @@ namespace articulus::simd
         template <ArrayLayout Layout, class T, int Width>
         void step_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
             const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
-            const ContactForces<T>* contacts, T* q_bar, T* v_bar, T* tau_bar)
+            const T* external_forces, const ContactForces<T>* contacts, T* q_bar, T* v_bar,
+            T* tau_bar)
         {
             validate_step(dt);
             step_reverse_update<Layout>(model, workspace, dt, v_next, q_next_bar, v_next_bar);
             auto& storage = workspace.step_storage();
             aba_vjp_impl<true, Layout>(model, workspace, q, v, tau, storage.a_bar.data(),
-                static_cast<const T*>(nullptr), storage.a.data(), tau_bar, q_bar, v_bar, contacts);
+                external_forces, storage.a.data(), tau_bar, q_bar, v_bar, contacts);
             step_reverse_finish(model, workspace, q_bar, v_bar);
         }
 
-        // tau + J_e(q)^T f_e in storage.tau, or tau itself without external forces.
+        // tau + J_a(q)^T f_a in storage.tau, or tau itself without applied forces.
         template <ArrayLayout Layout, class T, int Width>
         const T* step_effective_torque(const Model<T>& model, Workspace<T, Width>& workspace,
-            const T* q, const T* tau, const ContactForces<T>* external)
+            const T* q, const T* tau, const ContactForces<T>* applied)
         {
-            if (external == nullptr) {
+            if (applied == nullptr) {
                 return tau;
             }
             T* effective = workspace.step_storage().tau.data();
-            contact_jacobian_transpose_matvec<Layout>(model, workspace, *external, q, effective);
+            contact_jacobian_transpose_matvec<Layout>(model, workspace, *applied, q, effective);
             step_add(tau, effective, step_size(model, workspace));
             return effective;
         }
@@ -284,13 +286,14 @@ namespace articulus::simd
         ConstraintResult<T> constrained_step(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const T* q, const T* v, const T* tau, T dt,
             const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda,
-            const T* references, const ContactForces<T>* external)
+            const T* references, const ContactForces<T>* applied, const T* external_forces)
         {
             validate_step(dt);
-            const T* effective = step_effective_torque<Layout>(model, workspace, q, tau, external);
+            const T* effective = step_effective_torque<Layout>(model, workspace, q, tau, applied);
             T* a = workspace.step_storage().a.data();
-            const ConstraintResult<T> result = simd::detail::constrained_aba<Layout>(
-                model, workspace, set, q, v, effective, settings, a, lambda, references);
+            const ConstraintResult<T> result
+                = simd::detail::constrained_aba<Layout>(model, workspace, set, q, v, effective,
+                    settings, a, lambda, references, ConstraintExternal<T> { external_forces });
             step_axpy(v, dt, a, v_next, step_size(model, workspace));
             step_integrate<Layout>(model, workspace, q, v_next, dt, q_next);
             return result;
@@ -301,18 +304,19 @@ namespace articulus::simd
             Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
             const T* tau, const T* dq, const T* dv, const T* dtau, T dt,
             const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda, T* dq_next,
-            T* dv_next, T* dlambda, const T* references, const ContactForces<T>* external)
+            T* dv_next, T* dlambda, const T* references, const ContactForces<T>* applied,
+            const T* external_forces, const T* external_force_tangents)
         {
             validate_step(dt);
             auto& storage = workspace.step_storage();
             const std::size_t count = step_size(model, workspace);
             const T* effective = tau;
             const T* deffective = dtau;
-            if (external != nullptr) {
+            if (applied != nullptr) {
                 T* y = storage.tau.data();
                 T* dy = storage.dtau.data();
                 contact_jacobian_transpose_matvec_jvp<Layout>(
-                    model, workspace, *external, q, dq, y, dy);
+                    model, workspace, *applied, q, dq, y, dy);
                 step_add(tau, y, count);
                 if (dtau != nullptr) {
                     step_add(dtau, dy, count);
@@ -324,7 +328,8 @@ namespace articulus::simd
             T* da = storage.da.data();
             const ConstraintResult<T> result
                 = simd::detail::constrained_aba_jvp<Layout>(model, workspace, set, q, v, effective,
-                    dq, dv, deffective, settings, a, lambda, da, dlambda, references);
+                    dq, dv, deffective, settings, a, lambda, da, dlambda, references,
+                    ConstraintExternal<T> { external_forces, external_force_tangents });
             step_axpy(v, dt, a, v_next, count);
             step_axpy(dv, dt, da, dv_next, count);
             step_integrate_jvp<Layout>(model, workspace, v_next, dt, dq, dv_next, dq_next);
@@ -337,21 +342,23 @@ namespace articulus::simd
             Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
             const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
             const T* lambda_bar, const ConstraintSettings<T>& settings, T* lambda, T* q_bar,
-            T* v_bar, T* tau_bar, const T* references, const ContactForces<T>* external)
+            T* v_bar, T* tau_bar, const T* references, const ContactForces<T>* applied,
+            const T* external_forces)
         {
             validate_step(dt);
-            const T* effective = step_effective_torque<Layout>(model, workspace, q, tau, external);
+            const T* effective = step_effective_torque<Layout>(model, workspace, q, tau, applied);
             step_reverse_update<Layout>(model, workspace, dt, v_next, q_next_bar, v_next_bar);
             auto& storage = workspace.step_storage();
-            const ConstraintResult<T> result = simd::detail::constrained_aba_vjp<Layout>(model,
-                workspace, set, q, v, effective, storage.a_bar.data(), lambda_bar, settings,
-                storage.a.data(), lambda, q_bar, v_bar, tau_bar, references);
-            if (external != nullptr) {
-                // tau_bar is the cotangent of tau + J_e^T f_e as well: its q_bar and f_bar.
-                T* external_q_bar = storage.da.data();
+            const ConstraintResult<T> result
+                = simd::detail::constrained_aba_vjp<Layout>(model, workspace, set, q, v, effective,
+                    storage.a_bar.data(), lambda_bar, settings, storage.a.data(), lambda, q_bar,
+                    v_bar, tau_bar, references, ConstraintExternal<T> { external_forces });
+            if (applied != nullptr) {
+                // tau_bar is the cotangent of tau + J_a^T f_a as well: its q_bar and f_bar.
+                T* applied_q_bar = storage.da.data();
                 contact_jacobian_transpose_matvec_vjp<Layout>(
-                    model, workspace, *external, q, tau_bar, storage.dtau.data(), external_q_bar);
-                step_add(external_q_bar, q_bar, step_size(model, workspace));
+                    model, workspace, *applied, q, tau_bar, storage.dtau.data(), applied_q_bar);
+                step_add(applied_q_bar, q_bar, step_size(model, workspace));
             }
             step_reverse_finish(model, workspace, q_bar, v_bar);
             return result;
@@ -374,7 +381,8 @@ namespace articulus::simd
         const T* tau, T dt, T* q_next, T* v_next)
     {
         detail::step<ArrayLayout::coordinate_major>(model, workspace, q, v, tau, dt,
-            static_cast<const ContactForces<T>*>(nullptr), q_next, v_next);
+            static_cast<const T*>(nullptr), static_cast<const ContactForces<T>*>(nullptr), q_next,
+            v_next);
     }
 
     // clang-format off
@@ -384,8 +392,24 @@ namespace articulus::simd
     void step(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T dt, const ContactForces<T>& contacts, T* q_next, T* v_next)
     {
+        detail::step<ArrayLayout::coordinate_major>(model, workspace, q, v, tau, dt,
+            static_cast<const T*>(nullptr), &contacts, q_next, v_next);
+    }
+
+    // clang-format off
+    /**
+     * @overload @brief With body-local wrenches, as `aba`'s
+     * (`external_forces[(body * 6 + component) * batch_size + env]`), and given contact forces;
+     * either may be null.
+     */
+    // clang-format on
+    template <class T, int Width>
+    void step(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, T dt, const T* external_forces, const ContactForces<T>* contacts, T* q_next,
+        T* v_next)
+    {
         detail::step<ArrayLayout::coordinate_major>(
-            model, workspace, q, v, tau, dt, &contacts, q_next, v_next);
+            model, workspace, q, v, tau, dt, external_forces, contacts, q_next, v_next);
     }
 
     // clang-format off
@@ -400,7 +424,8 @@ namespace articulus::simd
         T* dq_next, T* dv_next)
     {
         detail::step_jvp<ArrayLayout::coordinate_major>(model, workspace, q, v, tau, dq, dv, dtau,
-            dt, static_cast<const ContactForces<T>*>(nullptr), q_next, v_next, dq_next, dv_next);
+            dt, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr),
+            static_cast<const ContactForces<T>*>(nullptr), q_next, v_next, dq_next, dv_next);
     }
 
     // clang-format off
@@ -412,7 +437,22 @@ namespace articulus::simd
         const ContactForces<T>& contacts, T* q_next, T* v_next, T* dq_next, T* dv_next)
     {
         detail::step_jvp<ArrayLayout::coordinate_major>(model, workspace, q, v, tau, dq, dv, dtau,
-            dt, &contacts, q_next, v_next, dq_next, dv_next);
+            dt, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), &contacts, q_next,
+            v_next, dq_next, dv_next);
+    }
+
+    // clang-format off
+    /** @overload @brief With body-local wrenches and their tangents (same layout), and contacts; any may be null. */
+    // clang-format on
+    template <class T, int Width>
+    void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const T* dq, const T* dv, const T* dtau, T dt, const T* external_forces,
+        const T* external_force_tangents, const ContactForces<T>* contacts, T* q_next, T* v_next,
+        T* dq_next, T* dv_next)
+    {
+        detail::step_jvp<ArrayLayout::coordinate_major>(model, workspace, q, v, tau, dq, dv, dtau,
+            dt, external_forces, external_force_tangents, contacts, q_next, v_next, dq_next,
+            dv_next);
     }
 
     // clang-format off
@@ -428,8 +468,8 @@ namespace articulus::simd
         T* v_bar, T* tau_bar)
     {
         detail::step_vjp<ArrayLayout::coordinate_major>(model, workspace, q, v, tau, dt, v_next,
-            q_next_bar, v_next_bar, static_cast<const ContactForces<T>*>(nullptr), q_bar, v_bar,
-            tau_bar);
+            q_next_bar, v_next_bar, static_cast<const T*>(nullptr),
+            static_cast<const ContactForces<T>*>(nullptr), q_bar, v_bar, tau_bar);
     }
 
     // clang-format off
@@ -441,53 +481,73 @@ namespace articulus::simd
         const ContactForces<T>& contacts, T* q_bar, T* v_bar, T* tau_bar)
     {
         detail::step_vjp<ArrayLayout::coordinate_major>(model, workspace, q, v, tau, dt, v_next,
-            q_next_bar, v_next_bar, &contacts, q_bar, v_bar, tau_bar);
+            q_next_bar, v_next_bar, static_cast<const T*>(nullptr), &contacts, q_bar, v_bar,
+            tau_bar);
+    }
+
+    // clang-format off
+    /**
+     * @overload @brief With body-local wrenches and contacts (either null). The wrenches'
+     * cotangent is @f$J_i(q)ar	au@f$ per body, the bodies' local velocities at
+     * @f$v=ar	au@f$ (`forward_velocities`).
+     */
+    // clang-format on
+    template <class T, int Width>
+    void step_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
+        const T* external_forces, const ContactForces<T>* contacts, T* q_bar, T* v_bar, T* tau_bar)
+    {
+        detail::step_vjp<ArrayLayout::coordinate_major>(model, workspace, q, v, tau, dt, v_next,
+            q_next_bar, v_next_bar, external_forces, contacts, q_bar, v_bar, tau_bar);
     }
 
     // clang-format off
     /**
      * @brief One semi-implicit Euler step of the constrained dynamics for every robot:
-     * @f$(a,\lambda)=\mathrm{constrained\_aba}(q,v,\tau+J_e^{\mathsf T}f_e)@f$, then
+     * @f$(a,\lambda)=\mathrm{constrained\_aba}(q,v,\tau+J_a^{\mathsf T}f_a;f_{\mathrm{ext}})@f$, then
      * @f$v'=v+\Delta t\,a@f$, @f$q'=\mathrm{integrate}(q,v',\Delta t)@f$.
      *
      * @param set The constraints, solved for `lambda` (with `settings.warm_start`, `lambda` is
      * also the initial guess).
      * @param references Baumgarte references, as `constrained_aba`'s (or null).
-     * @param external Optional external forces: a contact set with given forces, added to `tau`
-     * as @f$J_e(q)^{\mathsf T}f_e@f$.
+     * @param applied Optional applied forces: a contact set with given forces, added to `tau`
+     * as @f$J_a(q)^{\mathsf T}f_a@f$.
+     * @param external_forces Optional body-local wrenches, as `aba`'s.
      */
     // clang-format on
     template <class T, int Width>
     ConstraintResult<T> constrained_step(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, T dt,
         const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda,
-        const T* references = nullptr, const ContactForces<T>* external = nullptr)
+        const T* references = nullptr, const ContactForces<T>* applied = nullptr,
+        const T* external_forces = nullptr)
     {
         return detail::constrained_step<ArrayLayout::coordinate_major>(model, workspace, set, q, v,
-            tau, dt, settings, q_next, v_next, lambda, references, external);
+            tau, dt, settings, q_next, v_next, lambda, references, applied, external_forces);
     }
 
     // clang-format off
-    /** @brief `constrained_step` and its tangent (`external->tangents`: the forces' tangents, or null). */
+    /** @brief `constrained_step` and its tangent (`applied->tangents`: the applied forces' tangents, or null; `external_force_tangents`: the wrenches'). */
     // clang-format on
     template <class T, int Width>
     ConstraintResult<T> constrained_step_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
         const T* dtau, T dt, const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda,
         T* dq_next, T* dv_next, T* dlambda, const T* references = nullptr,
-        const ContactForces<T>* external = nullptr)
+        const ContactForces<T>* applied = nullptr, const T* external_forces = nullptr,
+        const T* external_force_tangents = nullptr)
     {
         return detail::constrained_step_jvp<ArrayLayout::coordinate_major>(model, workspace, set, q,
             v, tau, dq, dv, dtau, dt, settings, q_next, v_next, lambda, dq_next, dv_next, dlambda,
-            references, external);
+            references, applied, external_forces, external_force_tangents);
     }
 
     // clang-format off
     /**
      * @brief The cotangents of `constrained_step`'s inputs for those of `q_next`, `v_next` and
      * `lambda` (any may be null). `lambda` is overwritten with the forces (with
-     * `settings.warm_start`, read first as the initial guess); `external->cotangents` receives
-     * the external forces' cotangents.
+     * `settings.warm_start`, read first as the initial guess); `applied->cotangents` receives
+     * the applied forces' cotangents; the wrenches' cotangent is @f$J_i(q)\bar\tau@f$ per body.
      */
     // clang-format on
     template <class T, int Width>
@@ -495,52 +555,60 @@ namespace articulus::simd
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, T dt, const T* v_next,
         const T* q_next_bar, const T* v_next_bar, const T* lambda_bar,
         const ConstraintSettings<T>& settings, T* lambda, T* q_bar, T* v_bar, T* tau_bar,
-        const T* references = nullptr, const ContactForces<T>* external = nullptr)
+        const T* references = nullptr, const ContactForces<T>* applied = nullptr,
+        const T* external_forces = nullptr)
     {
         return detail::constrained_step_vjp<ArrayLayout::coordinate_major>(model, workspace, set, q,
             v, tau, dt, v_next, q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar,
-            tau_bar, references, external);
+            tau_bar, references, applied, external_forces);
     }
 
     // `simd::robot_major` runs the same steps on robot-major arrays, `q[robot * nq + coordinate]`
-    // and `v[robot * nv + coordinate]`, inputs and outputs alike.
+    // and `v[robot * nv + coordinate]`, inputs and outputs alike; the body-local wrenches stay in
+    // the batch layout, `external_forces[(body * 6 + component) * batch + robot]`.
     namespace robot_major
     {
 
         template <class T, int Width>
         void step(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-            const T* tau, T dt, const ContactForces<T>* contacts, T* q_next, T* v_next)
+            const T* tau, T dt, const T* external_forces, const ContactForces<T>* contacts,
+            T* q_next, T* v_next)
         {
             simd::detail::step<ArrayLayout::robot_major>(
-                model, workspace, q, v, tau, dt, contacts, q_next, v_next);
+                model, workspace, q, v, tau, dt, external_forces, contacts, q_next, v_next);
         }
 
         template <class T, int Width>
         void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-            const T* tau, const T* dq, const T* dv, const T* dtau, T dt,
-            const ContactForces<T>* contacts, T* q_next, T* v_next, T* dq_next, T* dv_next)
+            const T* tau, const T* dq, const T* dv, const T* dtau, T dt, const T* external_forces,
+            const T* external_force_tangents, const ContactForces<T>* contacts, T* q_next,
+            T* v_next, T* dq_next, T* dv_next)
         {
             simd::detail::step_jvp<ArrayLayout::robot_major>(model, workspace, q, v, tau, dq, dv,
-                dtau, dt, contacts, q_next, v_next, dq_next, dv_next);
+                dtau, dt, external_forces, external_force_tangents, contacts, q_next, v_next,
+                dq_next, dv_next);
         }
 
         template <class T, int Width>
         void step_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
             const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
-            const ContactForces<T>* contacts, T* q_bar, T* v_bar, T* tau_bar)
+            const T* external_forces, const ContactForces<T>* contacts, T* q_bar, T* v_bar,
+            T* tau_bar)
         {
             simd::detail::step_vjp<ArrayLayout::robot_major>(model, workspace, q, v, tau, dt,
-                v_next, q_next_bar, v_next_bar, contacts, q_bar, v_bar, tau_bar);
+                v_next, q_next_bar, v_next_bar, external_forces, contacts, q_bar, v_bar, tau_bar);
         }
 
         template <class T, int Width>
         ConstraintResult<T> constrained_step(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const T* q, const T* v, const T* tau, T dt,
             const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda,
-            const T* references = nullptr, const ContactForces<T>* external = nullptr)
+            const T* references = nullptr, const ContactForces<T>* applied = nullptr,
+            const T* external_forces = nullptr)
         {
             return simd::detail::constrained_step<ArrayLayout::robot_major>(model, workspace, set,
-                q, v, tau, dt, settings, q_next, v_next, lambda, references, external);
+                q, v, tau, dt, settings, q_next, v_next, lambda, references, applied,
+                external_forces);
         }
 
         template <class T, int Width>
@@ -549,11 +617,12 @@ namespace articulus::simd
             const T* tau, const T* dq, const T* dv, const T* dtau, T dt,
             const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda, T* dq_next,
             T* dv_next, T* dlambda, const T* references = nullptr,
-            const ContactForces<T>* external = nullptr)
+            const ContactForces<T>* applied = nullptr, const T* external_forces = nullptr,
+            const T* external_force_tangents = nullptr)
         {
             return simd::detail::constrained_step_jvp<ArrayLayout::robot_major>(model, workspace,
                 set, q, v, tau, dq, dv, dtau, dt, settings, q_next, v_next, lambda, dq_next,
-                dv_next, dlambda, references, external);
+                dv_next, dlambda, references, applied, external_forces, external_force_tangents);
         }
 
         template <class T, int Width>
@@ -562,11 +631,12 @@ namespace articulus::simd
             const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
             const T* lambda_bar, const ConstraintSettings<T>& settings, T* lambda, T* q_bar,
             T* v_bar, T* tau_bar, const T* references = nullptr,
-            const ContactForces<T>* external = nullptr)
+            const ContactForces<T>* applied = nullptr, const T* external_forces = nullptr,
+            const T* external_force_tangents = nullptr)
         {
             return simd::detail::constrained_step_vjp<ArrayLayout::robot_major>(model, workspace,
                 set, q, v, tau, dt, v_next, q_next_bar, v_next_bar, lambda_bar, settings, lambda,
-                q_bar, v_bar, tau_bar, references, external);
+                q_bar, v_bar, tau_bar, references, applied, external_forces);
         }
 
     } // namespace robot_major

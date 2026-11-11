@@ -268,13 +268,11 @@ def test_cuda_tensor_jacobians_and_center_of_mass_match_host(seed, floating, mim
     R = arti.ReferenceFrame
     for reference in (R.LOCAL, R.LOCAL_WORLD_ALIGNED, R.WORLD):
         b.upload_cuda(q=tensor(q), v=tensor(v), a=tensor(a))
-        J, none = cu.frame_jacobian_cuda(b, 0, reference=reference)
-        assert J.is_cuda and none is None
+        J = cu.frame_jacobian_cuda(b, 0, reference=reference)
+        assert J.is_cuda
         np.testing.assert_allclose(as_host(J), cu.frame_jacobian(b, 0, reference), **tol)
-        J, _ = cu.body_jacobian_cuda(b, last, reference=reference)
+        J = cu.body_jacobian_cuda(b, last, reference=reference)
         np.testing.assert_allclose(as_host(J), cu.body_jacobian(b, last, reference), **tol)
-    with pytest.raises(Exception, match="reference=LOCAL"):
-        cu.frame_jacobian_cuda(b, 0, reference=R.WORLD, tangent=True)
 
     b.upload_cuda(q=tensor(q), v=tensor(v), a=tensor(a))
     c, vc, ac = cu.center_of_mass_cuda(b, velocity=True, acceleration=True)

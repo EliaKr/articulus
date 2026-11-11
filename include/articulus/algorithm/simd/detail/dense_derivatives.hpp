@@ -111,17 +111,18 @@ namespace articulus::simd::detail
         }
     }
 
-    // The VJP of C, A_G and dA_G in the coordinate-major layout; a mimic model lifts the
-    // cotangents onto its tree layout and projects the gradients.
+    // The VJP of C, A_G, dA_G and I_G in the coordinate-major layout; a mimic model lifts the
+    // cotangents onto its tree layout (I_G's needs none) and projects the gradients.
     template <class T, int Width>
     void dense_vjp_coordinate_major(const Model<T>& model, Workspace<T, Width>& workspace,
         const T* q, const T* v, const T* C_bar, const T* map_bar, const T* rate_bar, T* q_bar,
-        T* v_bar)
+        T* v_bar, const T* inertia_bar = nullptr)
     {
         const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
-        const auto vjp = [](const T* c_bar, const T* m_bar, const T* r_bar) {
+        const auto vjp = [inertia_bar](const T* c_bar, const T* m_bar, const T* r_bar) {
             return [=](auto& context, const T* pack_v, const T*, const T*) {
-                articulus::detail::algorithm_core::dense_vjp(context, pack_v, c_bar, m_bar, r_bar);
+                articulus::detail::algorithm_core::dense_vjp(
+                    context, pack_v, c_bar, m_bar, r_bar, inertia_bar);
             };
         };
         if (!workspace.has_mimic()) {
@@ -244,13 +245,14 @@ namespace articulus::simd::detail
 
     template <class T, int Width>
     void dense_vjp_robot_major(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* C_bar, const T* map_bar, const T* rate_bar, T* q_bar, T* v_bar)
+        const T* v, const T* C_bar, const T* map_bar, const T* rate_bar, T* q_bar, T* v_bar,
+        const T* inertia_bar = nullptr)
     {
         if (!workspace.has_mimic()) {
             dense_pass<ArrayLayout::robot_major, T, Width>(model, workspace, q, v, nullptr, nullptr,
                 q_bar, v_bar, [&](auto& context, const T* pack_v, const T*, const T*) {
                     articulus::detail::algorithm_core::dense_vjp(
-                        context, pack_v, C_bar, map_bar, rate_bar);
+                        context, pack_v, C_bar, map_bar, rate_bar, inertia_bar);
                 });
             return;
         }
@@ -262,11 +264,13 @@ namespace articulus::simd::detail
         auto packed_C_bar = to_coordinate_major(C_bar, n * n, batch);
         auto packed_map_bar = to_coordinate_major(map_bar, n * 6, batch);
         auto packed_rate_bar = to_coordinate_major(rate_bar, n * 6, batch);
+        auto packed_inertia_bar = to_coordinate_major(inertia_bar, std::size_t(36), batch);
         auto packed_q_bar = output_like(q_bar, n * batch);
         auto packed_v_bar = output_like(v_bar, n * batch);
         dense_vjp_coordinate_major(model, workspace, packed_q.data(), data_or_null(packed_v),
             data_or_null(packed_C_bar), data_or_null(packed_map_bar), data_or_null(packed_rate_bar),
-            data_or_null(packed_q_bar), data_or_null(packed_v_bar));
+            data_or_null(packed_q_bar), data_or_null(packed_v_bar),
+            static_cast<const T*>(data_or_null(packed_inertia_bar)));
         from_coordinate_major(packed_q_bar, q_bar, n, batch);
         from_coordinate_major(packed_v_bar, v_bar, n, batch);
     }

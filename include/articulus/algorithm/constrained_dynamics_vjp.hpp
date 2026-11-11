@@ -36,7 +36,8 @@ namespace articulus
     ConstraintResult<T> constrained_aba_vjp(const ModelView<T>& model, Workspace<T>& workspace,
         VjpWorkspace<T>& vjp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
         const T* a_bar, const T* lambda_bar, const ConstraintSettings<T>& settings, T* a, T* lambda,
-        T* q_bar, T* v_bar, T* tau_bar, const T* references = nullptr)
+        T* q_bar, T* v_bar, T* tau_bar, const T* references = nullptr,
+        const SpatialForce<T>* external_forces = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_constraint_settings(settings);
@@ -52,8 +53,8 @@ namespace articulus
             std::fill(q_bar, q_bar + n, T(0));
             std::fill(v_bar, v_bar + n, T(0));
             ConstraintResult<T> result { };
-            detail::constraint_run(
-                model, workspace, nullptr, &vjp, set, q, v, references, [&](auto& context) {
+            detail::constraint_run(model, workspace, nullptr, &vjp, set, q, v, references,
+                external_forces, static_cast<const SpatialForce<T>*>(nullptr), [&](auto& context) {
                     const SpatialMotion<T> root { Vec3<T> { }, -model.gravity };
                     result = detail::direct_primal(direct, context, model, settings, tau, a, lambda,
                         vectors + 2 * n, values + 2 * m);
@@ -83,8 +84,8 @@ namespace articulus
         const auto run = [&](detail::ConstraintDirect<T>* projection) {
             std::fill(q_bar, q_bar + model.nv, T(0));
             std::fill(v_bar, v_bar + model.nv, T(0));
-            detail::constraint_run(
-                model, workspace, nullptr, &vjp, set, q, v, references, [&](auto& context) {
+            detail::constraint_run(model, workspace, nullptr, &vjp, set, q, v, references,
+                external_forces, static_cast<const SpatialForce<T>*>(nullptr), [&](auto& context) {
                     const SpatialMotion<T> root { Vec3<T> { }, -model.gravity };
                     const std::size_t n = static_cast<std::size_t>(model.nv);
                     const std::size_t m = static_cast<std::size_t>(set.force_dimension());
@@ -133,10 +134,11 @@ namespace articulus
     ConstraintResult<T> constrained_aba_vjp(const Model<T>& model, Workspace<T>& workspace,
         VjpWorkspace<T>& vjp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
         const T* a_bar, const T* lambda_bar, const ConstraintSettings<T>& settings, T* a, T* lambda,
-        T* q_bar, T* v_bar, T* tau_bar, const T* references = nullptr)
+        T* q_bar, T* v_bar, T* tau_bar, const T* references = nullptr,
+        const SpatialForce<T>* external_forces = nullptr)
     {
         return constrained_aba_vjp(model.view(), workspace, vjp, set, q, v, tau, a_bar, lambda_bar,
-            settings, a, lambda, q_bar, v_bar, tau_bar, references);
+            settings, a, lambda, q_bar, v_bar, tau_bar, references, external_forces);
     }
 
     // clang-format off

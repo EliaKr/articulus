@@ -87,6 +87,17 @@ namespace articulus_py
             }
         };
 
+        // Body-local wrenches (num_bodies, 6, batch) in the batch layout, or null.
+        template <class T>
+        const T* wrench_data(const PyBatch<T>& b, const std::optional<In3<T>>& array)
+        {
+            require(!array
+                    || (array->shape(0) == b.bodies() && array->shape(1) == 6
+                        && array->shape(2) == b.robots()),
+                "external forces must have shape (num_bodies, 6, batch)");
+            return array ? array->data() : nullptr;
+        }
+
         // A (dim, batch) input, used in place.
         template <class T>
         const T* input(const PyBatch<T>& b, const In2<T>& array, std::size_t dim, const char* name)
@@ -128,19 +139,31 @@ namespace articulus_py
         // A (6, nv, batch) Jacobian cotangent, in the column-major storage of the Jacobian
         // outputs below (entry (r, c) of robot k at (6 * c + r) * batch + k).
         template <class T>
-        std::vector<T> jacobian_cotangent(const PyBatch<T>& b, const In3<T>& bar, const char* name)
+        std::vector<T> jacobian_cotangent(
+            const PyBatch<T>& b, const In3<T>& bar, const char* name, std::size_t rows = 6)
         {
             const std::size_t nv = b.nv(), robots = b.robots();
-            require(bar.shape(0) == 6 && bar.shape(1) == nv && bar.shape(2) == robots,
-                std::string(name) + " must have shape (6, nv, batch)");
-            std::vector<T> columns(6 * nv * robots);
-            for (std::size_t r = 0; r < 6; ++r) {
+            require(bar.shape(0) == rows && bar.shape(1) == nv && bar.shape(2) == robots,
+                std::string(name) + " must have shape (" + std::to_string(rows) + ", nv, batch)");
+            std::vector<T> columns(rows * nv * robots);
+            for (std::size_t r = 0; r < rows; ++r) {
                 for (std::size_t c = 0; c < nv; ++c) {
                     std::copy_n(bar.data() + (r * nv + c) * robots, robots,
-                        columns.data() + (6 * c + r) * robots);
+                        columns.data() + (rows * c + r) * robots);
                 }
             }
             return columns;
+        }
+
+        // values[i * batch + robot] *= factor[robot], each robot's cotangent scale.
+        template <class T>
+        void scale_robots(T* values, std::size_t dim, std::size_t robots, const T* factor)
+        {
+            for (std::size_t i = 0; i < dim; ++i) {
+                for (std::size_t robot = 0; robot < robots; ++robot) {
+                    values[i * robots + robot] *= factor[robot];
+                }
+            }
         }
 
         // The two layouts of the constrained-dynamics bindings.
@@ -790,6 +813,78 @@ namespace articulus_py
                 "release_gil"_a = true,
                 "The q cotangent (nv, batch) of a body's local Jacobian, for a cotangent "
                 "(6, nv, batch) on it, without any second-order tensor.");
+            sub.def(
+                "frame_jacobian_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& dq, int frame, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pdq = input(b, dq, b.nv(), "dq");
+                    MatOut<T> J(b, 6, b.nv(), false), dJ(b, 6, b.nv(), false);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_jacobian_jvp(
+                            b.model(), b.workspace, pq, pdq, frame, J.data(), dJ.data());
+                    });
+                    return nb::make_tuple(J.object, dJ.object);
+                },
+                "workspace"_a, "q"_a, "dq"_a, "frame"_a, nb::kw_only(), "release_gil"_a = true,
+                "A frame's local Jacobians and their tangents along dq, each (6, nv, batch).");
+            sub.def(
+                "body_jacobian_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& dq, int body, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pdq = input(b, dq, b.nv(), "dq");
+                    MatOut<T> J(b, 6, b.nv(), false), dJ(b, 6, b.nv(), false);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::body_jacobian_jvp(
+                            b.model(), b.workspace, pq, pdq, body, J.data(), dJ.data());
+                    });
+                    return nb::make_tuple(J.object, dJ.object);
+                },
+                "workspace"_a, "q"_a, "dq"_a, "body"_a, nb::kw_only(), "release_gil"_a = true,
+                "A body's local Jacobians and their tangents along dq, each (6, nv, batch).");
+            sub.def(
+                "center_of_mass_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& dq, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pdq = input(b, dq, b.nv(), "dq");
+                    Vec3Out<T> com(b), dcom(b);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::center_of_mass(
+                            b.model(), b.workspace, pq, pdq, com.data(), dcom.data());
+                    });
+                    return nb::make_tuple(com.object, dcom.object);
+                },
+                "workspace"_a, "q"_a, "dq"_a, nb::kw_only(), "release_gil"_a = true,
+                "(com, dcom), each (3, batch): the centers of mass and their tangents J_com dq.");
+            sub.def(
+                "center_of_mass_jacobian_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& dq, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pdq = input(b, dq, b.nv(), "dq");
+                    MatOut<T> J(b, 3, b.nv(), false), dJ(b, 3, b.nv(), false);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::center_of_mass_jacobian_jvp(
+                            b.model(), b.workspace, pq, pdq, J.data(), dJ.data());
+                    });
+                    return nb::make_tuple(J.object, dJ.object);
+                },
+                "workspace"_a, "q"_a, "dq"_a, nb::kw_only(), "release_gil"_a = true,
+                "Center-of-mass Jacobians and their tangents along dq, each (3, nv, batch).");
+            sub.def(
+                "center_of_mass_jacobian_vjp",
+                [](B& b, const In2<T>& q, const In3<T>& jacobian_bar, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const std::vector<T> columns
+                        = jacobian_cotangent(b, jacobian_bar, "jacobian_bar", 3);
+                    VecOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::center_of_mass_jacobian_vjp(
+                            b.model(), b.workspace, pq, columns.data(), q_bar.data());
+                    });
+                    return q_bar.object;
+                },
+                "workspace"_a, "q"_a, "jacobian_bar"_a, nb::kw_only(), "release_gil"_a = true,
+                "The q cotangent (nv, batch) of the center-of-mass Jacobian, for a cotangent "
+                "(3, nv, batch) on it, without any second-order tensor.");
             sub.def(
                 "center_of_mass_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& com_bar, bool release_gil) {
@@ -1901,15 +1996,28 @@ namespace articulus_py
                 "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true);
             sub.def(
                 "centroidal_map",
-                [](B& b, const In2<T>& q, bool release_gil) {
+                [](B& b, const In2<T>& q, const std::optional<In2<T>>& v,
+                    bool release_gil) -> nb::object {
                     const T* pq = input(b, q, b.nq(), "q");
                     MatOut<T> out(b, 6, b.nv(), false);
-                    run_native(b.mutex, release_gil,
-                        [&] { simd::centroidal_map(b.model(), b.workspace, pq, out.data()); });
-                    return out.object;
+                    if (!v) {
+                        run_native(b.mutex, release_gil,
+                            [&] { simd::centroidal_map(b.model(), b.workspace, pq, out.data()); });
+                        return out.object;
+                    }
+                    const T* pv = input(b, *v, b.nv(), "v");
+                    MatOut<T> inertia(b, 6, 6, true);
+                    VecOut<T> momentum(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map(b.model(), b.workspace, pq, pv, out.data(),
+                            inertia.data(), momentum.data());
+                    });
+                    return nb::make_tuple(out.object, inertia.object, momentum.object);
                 },
-                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
-                "Centroidal maps, shape (6, nv, batch), angular rows first.");
+                "workspace"_a, "q"_a, "v"_a = none, nb::kw_only(), "release_gil"_a = true,
+                "Centroidal maps, shape (6, nv, batch), angular rows first; with v, (maps, the (6, "
+                "6, "
+                "batch) inertias at the centers of mass, the (6, batch) momenta).");
             sub.def(
                 "centroidal_map_time_variation",
                 [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
@@ -1924,6 +2032,149 @@ namespace articulus_py
                 },
                 "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true,
                 "Time variations of the centroidal map, shape (6, nv, batch).");
+            sub.def(
+                "centroidal_map_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& dq, const std::optional<In2<T>>& v,
+                    const std::optional<In2<T>>& dv, bool release_gil) -> nb::object {
+                    require(!dv || v, "centroidal_map_jvp needs v when dv is given");
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pdq = input(b, dq, b.nv(), "dq");
+                    MatOut<T> map(b, 6, b.nv(), false), dmap(b, 6, b.nv(), false);
+                    if (!v) {
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::centroidal_map_jvp(b.model(), b.workspace, pq, pdq, map.data(),
+                                dmap.data(), static_cast<T*>(nullptr), static_cast<T*>(nullptr));
+                        });
+                        return nb::make_tuple(map.object, dmap.object);
+                    }
+                    const T* pv = input(b, *v, b.nv(), "v");
+                    const std::vector<T> zero(dv ? 0 : b.nv() * b.robots(), T(0));
+                    const T* pdv = dv ? input(b, *dv, b.nv(), "dv") : zero.data();
+                    MatOut<T> inertia(b, 6, 6, true), dinertia(b, 6, 6, true);
+                    VecOut<T> momentum(b, 6), dmomentum(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_jvp(b.model(), b.workspace, pq, pdq, map.data(),
+                            dmap.data(), inertia.data(), dinertia.data());
+                        simd::centroidal_momentum_jvp(b.model(), b.workspace, pq, pv, pdq, pdv,
+                            momentum.data(), dmomentum.data());
+                    });
+                    return nb::make_tuple(
+                        nb::make_tuple(map.object, inertia.object, momentum.object),
+                        nb::make_tuple(dmap.object, dinertia.object, dmomentum.object));
+                },
+                "workspace"_a, "q"_a, "dq"_a, "v"_a = none, "dv"_a = none, nb::kw_only(),
+                "release_gil"_a = true,
+                "(A, dA), each (6, nv, batch), dA the tangent of the centroidal map along dq; with "
+                "v, ((A, inertia, momentum), their tangents) of centroidal_map(q, v) along "
+                "(dq, dv), dv zero when None.");
+            sub.def(
+                "centroidal_map_vjp",
+                [](B& b, const In2<T>& q, const std::optional<In3<T>>& map_bar,
+                    const std::optional<In2<T>>& v, const std::optional<In3<T>>& inertia_bar,
+                    const std::optional<In2<T>>& momentum_bar, bool release_gil) -> nb::object {
+                    require(!momentum_bar || v, "momentum_bar needs v");
+                    require(!inertia_bar
+                            || (inertia_bar->shape(0) == 6 && inertia_bar->shape(1) == 6
+                                && inertia_bar->shape(2) == b.robots()),
+                        "inertia_bar must have shape (6, 6, batch)");
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const std::vector<T> columns
+                        = map_bar ? jacobian_cotangent(b, *map_bar, "map_bar") : std::vector<T> { };
+                    VecOut<T> q_bar(b, b.nv());
+                    const bool with_v = v.has_value();
+                    VecOut<T> v_bar(b, with_v ? b.nv() : 0);
+                    std::vector<T> momentum_q_bar(momentum_bar ? b.nv() * b.robots() : 0);
+                    std::vector<T> momentum(momentum_bar ? 6 * b.robots() : 0);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_vjp(b.model(), b.workspace, pq,
+                            map_bar ? columns.data() : nullptr,
+                            inertia_bar ? inertia_bar->data() : nullptr, q_bar.data());
+                        if (momentum_bar) {
+                            simd::centroidal_momentum_vjp(b.model(), b.workspace, pq, v->data(),
+                                momentum_bar->data(), momentum_q_bar.data(), v_bar.data(),
+                                momentum.data());
+                            for (std::size_t i = 0; i < momentum_q_bar.size(); ++i) {
+                                q_bar.data()[i] += momentum_q_bar[i];
+                            }
+                        } else if (with_v) {
+                            std::fill_n(v_bar.data(), b.nv() * b.robots(), T(0));
+                        }
+                    });
+                    if (!with_v) {
+                        return q_bar.object;
+                    }
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "map_bar"_a.none(), "v"_a = none, nb::kw_only(),
+                "inertia_bar"_a = none, "momentum_bar"_a = none, "release_gil"_a = true,
+                "q_bar (nv, batch) of the centroidal map for a (6, nv, batch) cotangent; with v, "
+                "(q_bar, v_bar) of centroidal_map(q, v) for cotangents on its (map, inertia, "
+                "momentum), inertia_bar (6, 6, batch) and momentum_bar (6, batch). Any cotangent "
+                "may be None.");
+            sub.def(
+                "centroidal_map_time_variation_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    MatOut<T> rate(b, 6, b.nv(), false), drate(b, 6, b.nv(), false);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_time_variation_jvp(b.model(), b.workspace, pq,
+                            v.data(), dq.data(), dv.data(), rate.data(), drate.data());
+                    });
+                    return nb::make_tuple(rate.object, drate.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "release_gil"_a = true,
+                "(dA, its tangent along (dq, dv)), each (6, nv, batch), in one pass.");
+            sub.def(
+                "centroidal_map_time_variation_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In3<T>& map_rate_bar,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const std::vector<T> columns
+                        = jacobian_cotangent(b, map_rate_bar, "map_rate_bar");
+                    VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_time_variation_vjp(b.model(), b.workspace, pq,
+                            v.data(), columns.data(), q_bar.data(), v_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "map_rate_bar"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "(q_bar, v_bar), each (nv, batch), for a (6, nv, batch) cotangent on dA, in one "
+                "pass.");
+            sub.def(
+                "coriolis_matrix_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    MatOut<T> C(b, b.nv(), b.nv(), true), dC(b, b.nv(), b.nv(), true);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::coriolis_matrix_jvp(b.model(), b.workspace, pq, v.data(), dq.data(),
+                            dv.data(), C.data(), dC.data());
+                    });
+                    return nb::make_tuple(C.object, dC.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "release_gil"_a = true,
+                "(C, dC), each (nv, nv, batch): the Coriolis matrices and their tangents along "
+                "(dq, dv), in one pass.");
+            sub.def(
+                "coriolis_matrix_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In3<T>& C_bar, bool release_gil) {
+                    require(C_bar.shape(0) == b.nv() && C_bar.shape(1) == b.nv()
+                            && C_bar.shape(2) == b.robots(),
+                        "C_bar must have shape (nv, nv, batch)");
+                    const T* pq = input(b, q, b.nq(), "q");
+                    VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::coriolis_matrix_vjp(b.model(), b.workspace, pq, v.data(),
+                            C_bar.data(), q_bar.data(), v_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "C_bar"_a, nb::kw_only(), "release_gil"_a = true,
+                "(q_bar, v_bar), each (nv, batch), the gradients of sum(C_bar * C(q, v)), in one "
+                "pass.");
             sub.def(
                 "centroidal_dynamics_derivatives",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, bool release_gil) {
@@ -1953,6 +2204,32 @@ namespace articulus_py
                 "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
                 "g(q) of every robot, shape (nv, batch).");
             sub.def(
+                "generalized_gravity_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& dq, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    VecOut<T> g(b, b.nv()), dg(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::generalized_gravity_jvp(
+                            b.model(), b.workspace, pq, dq.data(), g.data(), dg.data());
+                    });
+                    return nb::make_tuple(g.object, dg.object);
+                },
+                "workspace"_a, "q"_a, "dq"_a, nb::kw_only(), "release_gil"_a = true,
+                "(g, dg), each (nv, batch): g(q) and its tangent along dq.");
+            sub.def(
+                "generalized_gravity_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& g_bar, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    VecOut<T> g(b, b.nv()), q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::generalized_gravity_vjp(
+                            b.model(), b.workspace, pq, g_bar.data(), g.data(), q_bar.data());
+                    });
+                    return nb::make_tuple(g.object, q_bar.object);
+                },
+                "workspace"_a, "q"_a, "g_bar"_a, nb::kw_only(), "release_gil"_a = true,
+                "(g, q_bar), each (nv, batch): g(q) and the gradient of g_bar . g(q).");
+            sub.def(
                 "potential_energy",
                 [](B& b, const In2<T>& q, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
@@ -1963,6 +2240,27 @@ namespace articulus_py
                 },
                 "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
                 "The potential energy of every robot, shape (batch,).");
+            sub.def(
+                "potential_energy_vjp",
+                [](B& b, const In2<T>& q, const std::optional<In1<T>>& energy_bar,
+                    bool release_gil) {
+                    require(!energy_bar || energy_bar->shape(0) == b.robots(),
+                        "energy_bar must have shape (batch,)");
+                    const T* pq = input(b, q, b.nq(), "q");
+                    Owned<T> energy(b.robots());
+                    VecOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::potential_energy(
+                            b.model(), b.workspace, pq, energy.data(), q_bar.data());
+                        if (energy_bar) {
+                            scale_robots(q_bar.data(), b.nv(), b.robots(), energy_bar->data());
+                        }
+                    });
+                    return nb::make_tuple(make_vector(energy, b.robots()), q_bar.object);
+                },
+                "workspace"_a, "q"_a, "energy_bar"_a = none, nb::kw_only(), "release_gil"_a = true,
+                "(V, q_bar): the potential energies (batch,) and energy_bar times their gradients "
+                "(nv, batch), energy_bar ones when None.");
             sub.def(
                 "kinetic_energy",
                 [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
@@ -1976,6 +2274,31 @@ namespace articulus_py
                 },
                 "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true,
                 "The kinetic energy of every robot, shape (batch,).");
+            sub.def(
+                "kinetic_energy_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const std::optional<In1<T>>& energy_bar,
+                    bool release_gil) {
+                    require(!energy_bar || energy_bar->shape(0) == b.robots(),
+                        "energy_bar must have shape (batch,)");
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    Owned<T> energy(b.robots());
+                    VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::kinetic_energy(b.model(), b.workspace, pq, p_v, energy.data(),
+                            q_bar.data(), v_bar.data());
+                        if (energy_bar) {
+                            scale_robots(q_bar.data(), b.nv(), b.robots(), energy_bar->data());
+                            scale_robots(v_bar.data(), b.nv(), b.robots(), energy_bar->data());
+                        }
+                    });
+                    return nb::make_tuple(
+                        make_vector(energy, b.robots()), q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "energy_bar"_a = none, nb::kw_only(),
+                "release_gil"_a = true,
+                "(T, q_bar, v_bar): the kinetic energies (batch,) and energy_bar times their "
+                "gradients (nv, batch), energy_bar ones when None.");
             sub.def(
                 "_generalized_gravity_robot_major",
                 [](B& b, const In2<T>& q, bool release_gil) {
@@ -2010,7 +2333,7 @@ namespace articulus_py
                 },
                 "workspace"_a, "q"_a, "g_bar"_a, nb::kw_only(), "release_gil"_a = true);
             sub.def(
-                "_potential_energy_robot_major",
+                "_potential_energy_vjp_robot_major",
                 [](B& b, const In2<T>& q, bool release_gil) {
                     Owned<T> energy(b.robots());
                     RobotMajorOut<T> q_bar(b, b.nv());
@@ -2022,7 +2345,7 @@ namespace articulus_py
                 },
                 "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true);
             sub.def(
-                "_kinetic_energy_robot_major",
+                "_kinetic_energy_vjp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
                     Owned<T> energy(b.robots());
                     RobotMajorOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
@@ -2059,15 +2382,65 @@ namespace articulus_py
                 "workspace"_a, "q"_a, "v"_a, "C_bar"_a, nb::kw_only(), "release_gil"_a = true);
             sub.def(
                 "_centroidal_map_vjp_robot_major",
-                [](B& b, const In2<T>& q, const In2<T>& map_bar, bool release_gil) {
+                [](B& b, const In2<T>& q, const std::optional<In2<T>>& map_bar,
+                    const std::optional<In2<T>>& v, const std::optional<In2<T>>& inertia_bar,
+                    const std::optional<In2<T>>& momentum_bar, bool release_gil) -> nb::object {
+                    require(!momentum_bar || v, "momentum_bar needs v");
                     RobotMajorOut<T> q_bar(b, b.nv());
+                    RobotMajorOut<T> v_bar(b, v ? b.nv() : 0);
+                    std::vector<T> momentum_q_bar(momentum_bar ? b.nv() * b.robots() : 0);
+                    std::vector<T> momentum(momentum_bar ? 6 * b.robots() : 0);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::robot_major::centroidal_map_vjp(
-                            b.model(), b.workspace, q.data(), map_bar.data(), q_bar.data());
+                        simd::robot_major::centroidal_map_vjp(b.model(), b.workspace, q.data(),
+                            map_bar ? map_bar->data() : nullptr,
+                            inertia_bar ? inertia_bar->data() : nullptr, q_bar.data());
+                        if (momentum_bar) {
+                            simd::robot_major::centroidal_momentum_vjp(b.model(), b.workspace,
+                                q.data(), v->data(), momentum_bar->data(), momentum_q_bar.data(),
+                                v_bar.data(), momentum.data());
+                            for (std::size_t i = 0; i < momentum_q_bar.size(); ++i) {
+                                q_bar.data()[i] += momentum_q_bar[i];
+                            }
+                        } else if (v) {
+                            std::fill_n(v_bar.data(), b.nv() * b.robots(), T(0));
+                        }
                     });
-                    return q_bar.object;
+                    if (!v) {
+                        return q_bar.object;
+                    }
+                    return nb::make_tuple(q_bar.object, v_bar.object);
                 },
-                "workspace"_a, "q"_a, "map_bar"_a, nb::kw_only(), "release_gil"_a = true);
+                "workspace"_a, "q"_a, "map_bar"_a.none(), "v"_a = none, nb::kw_only(),
+                "inertia_bar"_a = none, "momentum_bar"_a = none, "release_gil"_a = true);
+            sub.def(
+                "_centroidal_map_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& dq, const std::optional<In2<T>>& v,
+                    const std::optional<In2<T>>& dv, bool release_gil) -> nb::object {
+                    RobotMajorOut<T> map(b, b.nv() * 6), dmap(b, b.nv() * 6);
+                    if (!v) {
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::robot_major::centroidal_map_jvp(b.model(), b.workspace, q.data(),
+                                dq.data(), map.data(), dmap.data(), static_cast<T*>(nullptr),
+                                static_cast<T*>(nullptr));
+                        });
+                        return nb::make_tuple(map.object, dmap.object);
+                    }
+                    const std::vector<T> zero(dv ? 0 : b.nv() * b.robots(), T(0));
+                    RobotMajorOut<T> inertia(b, 36), dinertia(b, 36), momentum(b, 6),
+                        dmomentum(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_jvp(b.model(), b.workspace, q.data(),
+                            dq.data(), map.data(), dmap.data(), inertia.data(), dinertia.data());
+                        simd::robot_major::centroidal_momentum_jvp(b.model(), b.workspace, q.data(),
+                            v->data(), dq.data(), dv ? dv->data() : zero.data(), momentum.data(),
+                            dmomentum.data());
+                    });
+                    return nb::make_tuple(
+                        nb::make_tuple(map.object, inertia.object, momentum.object),
+                        nb::make_tuple(dmap.object, dinertia.object, dmomentum.object));
+                },
+                "workspace"_a, "q"_a, "dq"_a, "v"_a = none, "dv"_a = none, nb::kw_only(),
+                "release_gil"_a = true);
             sub.def(
                 "_centroidal_map_time_variation_jvp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
@@ -2096,15 +2469,27 @@ namespace articulus_py
                 "release_gil"_a = true);
             sub.def(
                 "_centroidal_map_robot_major",
-                [](B& b, const In2<T>& q, bool release_gil) {
+                [](B& b, const In2<T>& q, const std::optional<In2<T>>& v,
+                    bool release_gil) -> nb::object {
                     RobotMajorOut<T> out(b, b.nv() * 6);
+                    if (!v) {
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::robot_major::centroidal_map(
+                                b.model(), b.workspace, q.data(), out.data());
+                        });
+                        return out.object;
+                    }
+                    RobotMajorOut<T> inertia(b, 36), momentum(b, 6);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::robot_major::centroidal_map(
-                            b.model(), b.workspace, q.data(), out.data());
+                        simd::robot_major::centroidal_map_time_variation(b.model(), b.workspace,
+                            q.data(), v->data(), out.data(), static_cast<T*>(nullptr),
+                            inertia.data());
+                        simd::robot_major::centroidal_momentum(
+                            b.model(), b.workspace, q.data(), v->data(), momentum.data());
                     });
-                    return out.object;
+                    return nb::make_tuple(out.object, inertia.object, momentum.object);
                 },
-                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true);
+                "workspace"_a, "q"_a, "v"_a = none, nb::kw_only(), "release_gil"_a = true);
             sub.def(
                 "_centroidal_map_time_variation_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
@@ -2121,84 +2506,93 @@ namespace articulus_py
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& dq,
                     const In2<T>& dv, const In2<T>& da, const articulus::ContactSet<T>* contacts,
                     const std::optional<In2<T>>& contact_forces,
-                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
+                    const std::optional<In2<T>>& contact_force_tangents,
+                    const std::optional<In3<T>>& external_forces,
+                    const std::optional<In3<T>>& external_force_tangents, bool release_gil) {
+                    const T* wrenches = wrench_data(b, external_forces);
+                    const T* wrench_tangents = wrench_data(b, external_force_tangents);
                     RobotMajorOut<T> tau(b, b.nv()), dtau(b, b.nv());
                     ContactArguments<T> contact(
                         contacts, contact_forces, contact_force_tangents, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        contact.call([&](const auto&... forces) {
-                            simd::robot_major::rnea_jvp(b.model(), b.workspace, q.data(), v.data(),
-                                a.data(), dq.data(), dv.data(), da.data(), forces..., tau.data(),
-                                dtau.data());
-                        });
+                        simd::robot_major::rnea_jvp(b.model(), b.workspace, q.data(), v.data(),
+                            a.data(), dq.data(), dv.data(), da.data(), wrenches, wrench_tangents,
+                            contact ? &contact.forces : nullptr, tau.data(), dtau.data());
                     });
                     return nb::make_tuple(tau.object, dtau.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
                 "contacts"_a = none, "contact_forces"_a = none, "contact_force_tangents"_a = none,
+                "external_forces"_a = none, "external_force_tangents"_a = none,
                 "release_gil"_a = true);
             sub.def(
                 "_aba_jvp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& dq,
                     const In2<T>& dv, const In2<T>& dtau, const articulus::ContactSet<T>* contacts,
                     const std::optional<In2<T>>& contact_forces,
-                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
+                    const std::optional<In2<T>>& contact_force_tangents,
+                    const std::optional<In3<T>>& external_forces,
+                    const std::optional<In3<T>>& external_force_tangents, bool release_gil) {
+                    const T* wrenches = wrench_data(b, external_forces);
+                    const T* wrench_tangents = wrench_data(b, external_force_tangents);
                     RobotMajorOut<T> a(b, b.nv()), da(b, b.nv());
                     ContactArguments<T> contact(
                         contacts, contact_forces, contact_force_tangents, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        contact.call([&](const auto&... forces) {
-                            simd::robot_major::aba_jvp(b.model(), b.workspace, q.data(), v.data(),
-                                tau.data(), dq.data(), dv.data(), dtau.data(), forces..., a.data(),
-                                da.data());
-                        });
+                        simd::robot_major::aba_jvp(b.model(), b.workspace, q.data(), v.data(),
+                            tau.data(), dq.data(), dv.data(), dtau.data(), wrenches,
+                            wrench_tangents, contact ? &contact.forces : nullptr, a.data(),
+                            da.data());
                     });
                     return nb::make_tuple(a.object, da.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
                 "contacts"_a = none, "contact_forces"_a = none, "contact_force_tangents"_a = none,
+                "external_forces"_a = none, "external_force_tangents"_a = none,
                 "release_gil"_a = true);
             sub.def(
                 "_rnea_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a,
                     const articulus::ContactSet<T>* contacts,
-                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                    const std::optional<In2<T>>& contact_forces,
+                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const T* wrenches = wrench_data(b, external_forces);
                     RobotMajorOut<T> tau(b, b.nv());
                     ContactArguments<T> contact(
                         contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        contact.call([&](const auto&... forces) {
-                            simd::robot_major::rnea(b.model(), b.workspace, q.data(), v.data(),
-                                a.data(), forces..., tau.data());
-                        });
+                        simd::robot_major::rnea(b.model(), b.workspace, q.data(), v.data(),
+                            a.data(), wrenches, contact ? &contact.forces : nullptr, tau.data());
                     });
                     return tau.object;
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "contacts"_a = none,
-                "contact_forces"_a = none, "release_gil"_a = true);
+                "contact_forces"_a = none, "external_forces"_a = none, "release_gil"_a = true);
             sub.def(
                 "_aba_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau,
                     const articulus::ContactSet<T>* contacts,
-                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                    const std::optional<In2<T>>& contact_forces,
+                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const T* wrenches = wrench_data(b, external_forces);
                     RobotMajorOut<T> a(b, b.nv());
                     ContactArguments<T> contact(
                         contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        contact.call([&](const auto&... forces) {
-                            simd::robot_major::aba(b.model(), b.workspace, q.data(), v.data(),
-                                tau.data(), forces..., a.data());
-                        });
+                        simd::robot_major::aba(b.model(), b.workspace, q.data(), v.data(),
+                            tau.data(), wrenches, contact ? &contact.forces : nullptr, a.data());
                     });
                     return a.object;
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "contacts"_a = none,
-                "contact_forces"_a = none, "release_gil"_a = true);
+                "contact_forces"_a = none, "external_forces"_a = none, "release_gil"_a = true);
             sub.def(
                 "_rnea_vjp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& tau_bar,
                     const articulus::ContactSet<T>* contacts,
-                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                    const std::optional<In2<T>>& contact_forces,
+                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const T* wrenches = wrench_data(b, external_forces);
                     RobotMajorOut<T> tau(b, b.nv()), q_bar(b, b.nv()), v_bar(b, b.nv()),
                         a_bar(b, b.nv());
                     ContactArguments<T> contact(
@@ -2210,11 +2604,9 @@ namespace articulus_py
                         contact.forces.cotangents = lambda_bar->data();
                     }
                     run_native(b.mutex, release_gil, [&] {
-                        contact.call([&](const auto&... forces) {
-                            simd::robot_major::rnea_vjp(b.model(), b.workspace, q.data(), v.data(),
-                                a.data(), tau_bar.data(), forces..., tau.data(), q_bar.data(),
-                                v_bar.data(), a_bar.data());
-                        });
+                        simd::robot_major::rnea_vjp(b.model(), b.workspace, q.data(), v.data(),
+                            a.data(), tau_bar.data(), wrenches, contact ? &contact.forces : nullptr,
+                            tau.data(), q_bar.data(), v_bar.data(), a_bar.data());
                     });
                     return contact
                         ? nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object,
@@ -2222,12 +2614,14 @@ namespace articulus_py
                         : nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(), "contacts"_a = none,
-                "contact_forces"_a = none, "release_gil"_a = true);
+                "contact_forces"_a = none, "external_forces"_a = none, "release_gil"_a = true);
             sub.def(
                 "_aba_vjp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& a_bar,
                     const articulus::ContactSet<T>* contacts,
-                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                    const std::optional<In2<T>>& contact_forces,
+                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const T* wrenches = wrench_data(b, external_forces);
                     RobotMajorOut<T> a(b, b.nv()), tau_bar(b, b.nv()), q_bar(b, b.nv()),
                         v_bar(b, b.nv());
                     ContactArguments<T> contact(
@@ -2239,11 +2633,9 @@ namespace articulus_py
                         contact.forces.cotangents = lambda_bar->data();
                     }
                     run_native(b.mutex, release_gil, [&] {
-                        contact.call([&](const auto&... forces) {
-                            simd::robot_major::aba_vjp(b.model(), b.workspace, q.data(), v.data(),
-                                tau.data(), a_bar.data(), forces..., a.data(), tau_bar.data(),
-                                q_bar.data(), v_bar.data());
-                        });
+                        simd::robot_major::aba_vjp(b.model(), b.workspace, q.data(), v.data(),
+                            tau.data(), a_bar.data(), wrenches, contact ? &contact.forces : nullptr,
+                            a.data(), tau_bar.data(), q_bar.data(), v_bar.data());
                     });
                     return contact
                         ? nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object,
@@ -2251,7 +2643,7 @@ namespace articulus_py
                         : nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(), "contacts"_a = none,
-                "contact_forces"_a = none, "release_gil"_a = true);
+                "contact_forces"_a = none, "external_forces"_a = none, "release_gil"_a = true);
             // ---- contacts ------------------------------------------------------------------
             sub.def(
                 "contact_jacobian",
@@ -2549,7 +2941,9 @@ namespace articulus_py
                     [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
                         const In2<T>& v, const In2<T>& tau, const PyConstraintSettings* settings,
                         const std::optional<In2<T>>& references,
-                        const std::optional<In2<T>>& lambda_guess, bool release_gil) {
+                        const std::optional<In2<T>>& lambda_guess,
+                        const std::optional<In3<T>>& external_forces, bool release_gil) {
+                        const T* wrenches = wrench_data(b, external_forces);
                         const T* r = refs(b, contacts, references);
                         Out a(b, b.nv()), lambda(b, rows_of(contacts));
                         const auto s = with_guess(b, contacts, settings, lambda_guess, robot,
@@ -2559,17 +2953,18 @@ namespace articulus_py
                             if constexpr (robot) {
                                 result = simd::robot_major::constrained_aba(b.model(), b.workspace,
                                     contacts, q.data(), v.data(), tau.data(), s, a.data(),
-                                    lambda.data(), r);
+                                    lambda.data(), r, wrenches);
                             } else {
                                 result = simd::constrained_aba(b.model(), b.workspace, contacts,
-                                    q.data(), v.data(), tau.data(), s, a.data(), lambda.data(), r);
+                                    q.data(), v.data(), tau.data(), s, a.data(), lambda.data(), r,
+                                    wrenches);
                             }
                         });
                         return nb::make_tuple(a.object, lambda.object, PyConstraintResult(result));
                     },
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(),
                     "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
-                    "release_gil"_a = true,
+                    "external_forces"_a = none, "release_gil"_a = true,
                     (std::string(shapes)
                         + " (a, lambda, result): see articulus.constrained_aba; the result is the "
                           "largest over the batch. lambda_guess, the shape of lambda, warm-starts "
@@ -2581,7 +2976,11 @@ namespace articulus_py
                         const In2<T>& v, const In2<T>& tau, const In2<T>& dq, const In2<T>& dv,
                         const In2<T>& dtau, const PyConstraintSettings* settings,
                         const std::optional<In2<T>>& references,
-                        const std::optional<In2<T>>& lambda_guess, bool release_gil) {
+                        const std::optional<In2<T>>& lambda_guess,
+                        const std::optional<In3<T>>& external_forces,
+                        const std::optional<In3<T>>& external_force_tangents, bool release_gil) {
+                        const T* wrenches = wrench_data(b, external_forces);
+                        const T* wrench_tangents = wrench_data(b, external_force_tangents);
                         const T* r = refs(b, contacts, references);
                         Out a(b, b.nv()), da(b, b.nv()), lambda(b, rows_of(contacts)),
                             dlambda(b, rows_of(contacts));
@@ -2593,12 +2992,12 @@ namespace articulus_py
                                 result = simd::robot_major::constrained_aba_jvp(b.model(),
                                     b.workspace, contacts, q.data(), v.data(), tau.data(),
                                     dq.data(), dv.data(), dtau.data(), s, a.data(), lambda.data(),
-                                    da.data(), dlambda.data(), r);
+                                    da.data(), dlambda.data(), r, wrenches, wrench_tangents);
                             } else {
                                 result = simd::constrained_aba_jvp(b.model(), b.workspace, contacts,
                                     q.data(), v.data(), tau.data(), dq.data(), dv.data(),
                                     dtau.data(), s, a.data(), lambda.data(), da.data(),
-                                    dlambda.data(), r);
+                                    dlambda.data(), r, wrenches, wrench_tangents);
                             }
                         });
                         return nb::make_tuple(a.object, lambda.object, da.object, dlambda.object,
@@ -2606,7 +3005,8 @@ namespace articulus_py
                     },
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a,
                     nb::kw_only(), "settings"_a = none, "references"_a = none,
-                    "lambda_guess"_a = none, "release_gil"_a = true,
+                    "lambda_guess"_a = none, "external_forces"_a = none,
+                    "external_force_tangents"_a = none, "release_gil"_a = true,
                     (std::string(shapes) + " (a, lambda, da, dlambda, result).").c_str());
                 sub.def(
                     name("constrained_aba_vjp").c_str(),
@@ -2615,7 +3015,9 @@ namespace articulus_py
                         const std::optional<In2<T>>& lambda_bar,
                         const PyConstraintSettings* settings,
                         const std::optional<In2<T>>& references,
-                        const std::optional<In2<T>>& lambda_guess, bool release_gil) {
+                        const std::optional<In2<T>>& lambda_guess,
+                        const std::optional<In3<T>>& external_forces, bool release_gil) {
+                        const T* wrenches = wrench_data(b, external_forces);
                         const T* r = refs(b, contacts, references);
                         const T* pl = bar_of(b, contacts, lambda_bar,
                             "lambda_bar must hold force_dimension values per robot");
@@ -2629,11 +3031,12 @@ namespace articulus_py
                                 result = simd::robot_major::constrained_aba_vjp(b.model(),
                                     b.workspace, contacts, q.data(), v.data(), tau.data(),
                                     a_bar.data(), pl, s, a.data(), lambda.data(), q_bar.data(),
-                                    v_bar.data(), tau_bar.data(), r);
+                                    v_bar.data(), tau_bar.data(), r, wrenches);
                             } else {
                                 result = simd::constrained_aba_vjp(b.model(), b.workspace, contacts,
                                     q.data(), v.data(), tau.data(), a_bar.data(), pl, s, a.data(),
-                                    lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(), r);
+                                    lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(), r,
+                                    wrenches);
                             }
                         });
                         return nb::make_tuple(a.object, lambda.object, q_bar.object, v_bar.object,
@@ -2641,7 +3044,7 @@ namespace articulus_py
                     },
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
                     "lambda_bar"_a = none, "settings"_a = none, "references"_a = none,
-                    "lambda_guess"_a = none, "release_gil"_a = true,
+                    "lambda_guess"_a = none, "external_forces"_a = none, "release_gil"_a = true,
                     (std::string(shapes) + " (a, lambda, q_bar, v_bar, tau_bar, result).").c_str());
                 sub.def(
                     name("impulse_dynamics").c_str(),
@@ -2753,6 +3156,15 @@ namespace articulus_py
                     message);
                 return values ? values->data() : nullptr;
             };
+            // Body-local wrenches (num_bodies, 6, batch), in the batch layout in both layouts.
+            const auto wrenches_of = [](const B& b, const std::optional<In3<T>>& values,
+                                         const char* name) -> const T* {
+                require(!values
+                        || (values->shape(0) == b.bodies() && values->shape(1) == 6
+                            && values->shape(2) == b.robots()),
+                    std::string(name) + " must have shape (num_bodies, 6, batch)");
+                return values ? values->data() : nullptr;
+            };
             const auto bind_steps = [&](auto layout, const std::string& prefix,
                                         const std::string& suffix, const char* shapes) {
                 using Out = typename decltype(layout)::template Out<T>;
@@ -2761,8 +3173,10 @@ namespace articulus_py
                 sub.def(
                     name("step").c_str(),
                     [=](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, T dt,
+                        const std::optional<In3<T>>& external_forces,
                         const articulus::ContactSet<T>* contacts,
                         const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                        const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         Out q_next(b, b.nq()), v_next(b, b.nv());
                         ContactArguments<T> contact(
                             contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
@@ -2770,29 +3184,34 @@ namespace articulus_py
                         run_native(b.mutex, release_gil, [&] {
                             if constexpr (robot) {
                                 simd::robot_major::step(b.model(), b.workspace, q.data(), v.data(),
-                                    tau.data(), dt, forces, q_next.data(), v_next.data());
+                                    tau.data(), dt, wrenches, forces, q_next.data(), v_next.data());
                             } else {
-                                simd::detail::step<simd::ArrayLayout::coordinate_major>(b.model(),
-                                    b.workspace, q.data(), v.data(), tau.data(), dt, forces,
-                                    q_next.data(), v_next.data());
+                                simd::step(b.model(), b.workspace, q.data(), v.data(), tau.data(),
+                                    dt, wrenches, forces, q_next.data(), v_next.data());
                             }
                         });
                         return nb::make_tuple(q_next.object, v_next.object);
                     },
                     "workspace"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(),
-                    "contacts"_a = none, "contact_forces"_a = none, "release_gil"_a = true,
+                    "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
+                    "release_gil"_a = true,
                     (std::string(shapes)
                         + " (q_next, v_next): one semi-implicit Euler step, v_next = v + dt aba(q, "
-                          "v, "
-                          "tau), q_next = integrate(q, v_next, dt), with the given contact forces.")
+                          "v, tau), q_next = integrate(q, v_next, dt), with the body-local "
+                          "external_forces (num_bodies, 6, batch) and the given contact forces.")
                         .c_str());
                 sub.def(
                     name("step_jvp").c_str(),
                     [=](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& dq,
                         const In2<T>& dv, const In2<T>& dtau, T dt,
+                        const std::optional<In3<T>>& external_forces,
+                        const std::optional<In3<T>>& external_force_tangents,
                         const articulus::ContactSet<T>* contacts,
                         const std::optional<In2<T>>& contact_forces,
                         const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
+                        const T* wrenches = wrenches_of(b, external_forces, "external_forces");
+                        const T* wrench_tangents
+                            = wrenches_of(b, external_force_tangents, "external_force_tangents");
                         Out q_next(b, b.nq()), v_next(b, b.nv()), dq_next(b, b.nv()),
                             dv_next(b, b.nv());
                         ContactArguments<T> contact(
@@ -2802,20 +3221,21 @@ namespace articulus_py
                             if constexpr (robot) {
                                 simd::robot_major::step_jvp(b.model(), b.workspace, q.data(),
                                     v.data(), tau.data(), dq.data(), dv.data(), dtau.data(), dt,
-                                    forces, q_next.data(), v_next.data(), dq_next.data(),
-                                    dv_next.data());
+                                    wrenches, wrench_tangents, forces, q_next.data(), v_next.data(),
+                                    dq_next.data(), dv_next.data());
                             } else {
-                                simd::detail::step_jvp<simd::ArrayLayout::coordinate_major>(
-                                    b.model(), b.workspace, q.data(), v.data(), tau.data(),
-                                    dq.data(), dv.data(), dtau.data(), dt, forces, q_next.data(),
-                                    v_next.data(), dq_next.data(), dv_next.data());
+                                simd::step_jvp(b.model(), b.workspace, q.data(), v.data(),
+                                    tau.data(), dq.data(), dv.data(), dtau.data(), dt, wrenches,
+                                    wrench_tangents, forces, q_next.data(), v_next.data(),
+                                    dq_next.data(), dv_next.data());
                             }
                         });
                         return nb::make_tuple(
                             q_next.object, v_next.object, dq_next.object, dv_next.object);
                     },
                     "workspace"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, "dt"_a,
-                    nb::kw_only(), "contacts"_a = none, "contact_forces"_a = none,
+                    nb::kw_only(), "external_forces"_a = none, "external_force_tangents"_a = none,
+                    "contacts"_a = none, "contact_forces"_a = none,
                     "contact_force_tangents"_a = none, "release_gil"_a = true,
                     (std::string(shapes)
                         + " (q_next, v_next, dq_next, dv_next); dq and dq_next "
@@ -2826,8 +3246,10 @@ namespace articulus_py
                     [=](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, T dt,
                         const In2<T>& v_next, const std::optional<In2<T>>& q_next_bar,
                         const std::optional<In2<T>>& v_next_bar,
+                        const std::optional<In3<T>>& external_forces,
                         const articulus::ContactSet<T>* contacts,
                         const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                        const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* pq_bar
                             = tangent_of(b, q_next_bar, "q_next_bar must hold nv values per robot");
                         const T* pv_bar
@@ -2845,13 +3267,12 @@ namespace articulus_py
                         run_native(b.mutex, release_gil, [&] {
                             if constexpr (robot) {
                                 simd::robot_major::step_vjp(b.model(), b.workspace, q.data(),
-                                    v.data(), tau.data(), dt, v_next.data(), pq_bar, pv_bar, forces,
-                                    q_bar.data(), v_bar.data(), tau_bar.data());
+                                    v.data(), tau.data(), dt, v_next.data(), pq_bar, pv_bar,
+                                    wrenches, forces, q_bar.data(), v_bar.data(), tau_bar.data());
                             } else {
-                                simd::detail::step_vjp<simd::ArrayLayout::coordinate_major>(
-                                    b.model(), b.workspace, q.data(), v.data(), tau.data(), dt,
-                                    v_next.data(), pq_bar, pv_bar, forces, q_bar.data(),
-                                    v_bar.data(), tau_bar.data());
+                                simd::step_vjp(b.model(), b.workspace, q.data(), v.data(),
+                                    tau.data(), dt, v_next.data(), pq_bar, pv_bar, wrenches, forces,
+                                    q_bar.data(), v_bar.data(), tau_bar.data());
                             }
                         });
                         return contact ? nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object,
@@ -2859,8 +3280,8 @@ namespace articulus_py
                                        : nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object);
                     },
                     "workspace"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, "v_next"_a, nb::kw_only(),
-                    "q_next_bar"_a = none, "v_next_bar"_a = none, "contacts"_a = none,
-                    "contact_forces"_a = none, "release_gil"_a = true,
+                    "q_next_bar"_a = none, "v_next_bar"_a = none, "external_forces"_a = none,
+                    "contacts"_a = none, "contact_forces"_a = none, "release_gil"_a = true,
                     (std::string(shapes)
                         + " (q_bar, v_bar, tau_bar[, contact_forces_bar]); v_next is step's own "
                           "output, q_next_bar and q_bar in the tangent layout of v.")
@@ -2872,25 +3293,27 @@ namespace articulus_py
                         const PyConstraintSettings* settings,
                         const std::optional<In2<T>>& references,
                         const std::optional<In2<T>>& lambda_guess,
-                        const articulus::ContactSet<T>* external,
-                        const std::optional<In2<T>>& external_forces, bool release_gil) {
+                        const std::optional<In3<T>>& external_forces,
+                        const articulus::ContactSet<T>* applied,
+                        const std::optional<In2<T>>& applied_forces, bool release_gil) {
+                        const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* r = refs(b, contacts, references);
                         Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, rows_of(contacts));
                         const auto s = with_guess(b, contacts, settings, lambda_guess, robot,
                             lambda.data(), "lambda_guess must have the shape of lambda");
                         ContactArguments<T> given(
-                            external, external_forces, std::optional<In2<T>> { }, b.robots());
+                            applied, applied_forces, std::optional<In2<T>> { }, b.robots());
                         const auto* forces = given ? &given.forces : nullptr;
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             if constexpr (robot) {
                                 result = simd::robot_major::constrained_step(b.model(), b.workspace,
                                     contacts, q.data(), v.data(), tau.data(), dt, s, q_next.data(),
-                                    v_next.data(), lambda.data(), r, forces);
+                                    v_next.data(), lambda.data(), r, forces, wrenches);
                             } else {
                                 result = simd::constrained_step(b.model(), b.workspace, contacts,
                                     q.data(), v.data(), tau.data(), dt, s, q_next.data(),
-                                    v_next.data(), lambda.data(), r, forces);
+                                    v_next.data(), lambda.data(), r, forces, wrenches);
                             }
                         });
                         return nb::make_tuple(q_next.object, v_next.object, lambda.object,
@@ -2898,11 +3321,13 @@ namespace articulus_py
                     },
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(),
                     "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
-                    "external"_a = none, "external_forces"_a = none, "release_gil"_a = true,
+                    "external_forces"_a = none, "applied"_a = none, "applied_forces"_a = none,
+                    "release_gil"_a = true,
                     (std::string(shapes)
                         + " (q_next, v_next, lambda, result): one semi-implicit Euler step of "
-                          "constrained_aba, with the external forces (a contact set and its "
-                          "forces) added to tau as J_e^T f_e.")
+                          "constrained_aba, with the body-local external_forces (num_bodies, 6, "
+                          "batch) and the applied forces (a contact set and its forces) added to "
+                          "tau as J_a^T f_a.")
                         .c_str());
                 sub.def(
                     name("constrained_step_jvp").c_str(),
@@ -2911,16 +3336,21 @@ namespace articulus_py
                         const In2<T>& dtau, T dt, const PyConstraintSettings* settings,
                         const std::optional<In2<T>>& references,
                         const std::optional<In2<T>>& lambda_guess,
-                        const articulus::ContactSet<T>* external,
-                        const std::optional<In2<T>>& external_forces,
-                        const std::optional<In2<T>>& external_force_tangents, bool release_gil) {
+                        const std::optional<In3<T>>& external_forces,
+                        const std::optional<In3<T>>& external_force_tangents,
+                        const articulus::ContactSet<T>* applied,
+                        const std::optional<In2<T>>& applied_forces,
+                        const std::optional<In2<T>>& applied_force_tangents, bool release_gil) {
+                        const T* wrenches = wrenches_of(b, external_forces, "external_forces");
+                        const T* wrench_tangents
+                            = wrenches_of(b, external_force_tangents, "external_force_tangents");
                         const T* r = refs(b, contacts, references);
                         Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, rows_of(contacts)),
                             dq_next(b, b.nv()), dv_next(b, b.nv()), dlambda(b, rows_of(contacts));
                         const auto s = with_guess(b, contacts, settings, lambda_guess, robot,
                             lambda.data(), "lambda_guess must have the shape of lambda");
                         ContactArguments<T> given(
-                            external, external_forces, external_force_tangents, b.robots());
+                            applied, applied_forces, applied_force_tangents, b.robots());
                         const auto* forces = given ? &given.forces : nullptr;
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
@@ -2929,12 +3359,13 @@ namespace articulus_py
                                     b.workspace, contacts, q.data(), v.data(), tau.data(),
                                     dq.data(), dv.data(), dtau.data(), dt, s, q_next.data(),
                                     v_next.data(), lambda.data(), dq_next.data(), dv_next.data(),
-                                    dlambda.data(), r, forces);
+                                    dlambda.data(), r, forces, wrenches, wrench_tangents);
                             } else {
                                 result = simd::constrained_step_jvp(b.model(), b.workspace,
                                     contacts, q.data(), v.data(), tau.data(), dq.data(), dv.data(),
                                     dtau.data(), dt, s, q_next.data(), v_next.data(), lambda.data(),
-                                    dq_next.data(), dv_next.data(), dlambda.data(), r, forces);
+                                    dq_next.data(), dv_next.data(), dlambda.data(), r, forces,
+                                    wrenches, wrench_tangents);
                             }
                         });
                         return nb::make_tuple(q_next.object, v_next.object, lambda.object,
@@ -2943,8 +3374,10 @@ namespace articulus_py
                     },
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a,
                     "dt"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
-                    "lambda_guess"_a = none, "external"_a = none, "external_forces"_a = none,
-                    "external_force_tangents"_a = none, "release_gil"_a = true,
+                    "lambda_guess"_a = none, "external_forces"_a = none,
+                    "external_force_tangents"_a = none, "applied"_a = none,
+                    "applied_forces"_a = none, "applied_force_tangents"_a = none,
+                    "release_gil"_a = true,
                     (std::string(shapes)
                         + " (q_next, v_next, lambda, dq_next, dv_next, dlambda, result).")
                         .c_str());
@@ -2958,8 +3391,10 @@ namespace articulus_py
                         const PyConstraintSettings* settings,
                         const std::optional<In2<T>>& references,
                         const std::optional<In2<T>>& lambda_guess,
-                        const articulus::ContactSet<T>* external,
-                        const std::optional<In2<T>>& external_forces, bool release_gil) {
+                        const std::optional<In3<T>>& external_forces,
+                        const articulus::ContactSet<T>* applied,
+                        const std::optional<In2<T>>& applied_forces, bool release_gil) {
+                        const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* r = refs(b, contacts, references);
                         const T* pq_bar
                             = tangent_of(b, q_next_bar, "q_next_bar must hold nv values per robot");
@@ -2972,7 +3407,7 @@ namespace articulus_py
                         const auto s = with_guess(b, contacts, settings, lambda_guess, robot,
                             lambda.data(), "lambda_guess must have the shape of lambda");
                         ContactArguments<T> given(
-                            external, external_forces, std::optional<In2<T>> { }, b.robots());
+                            applied, applied_forces, std::optional<In2<T>> { }, b.robots());
                         std::optional<Out> forces_bar;
                         if (given) {
                             forces_bar.emplace(
@@ -2986,12 +3421,13 @@ namespace articulus_py
                                 result = simd::robot_major::constrained_step_vjp(b.model(),
                                     b.workspace, contacts, q.data(), v.data(), tau.data(), dt,
                                     v_next.data(), pq_bar, pv_bar, pl, s, lambda.data(),
-                                    q_bar.data(), v_bar.data(), tau_bar.data(), r, forces);
+                                    q_bar.data(), v_bar.data(), tau_bar.data(), r, forces,
+                                    wrenches);
                             } else {
                                 result = simd::constrained_step_vjp(b.model(), b.workspace,
                                     contacts, q.data(), v.data(), tau.data(), dt, v_next.data(),
                                     pq_bar, pv_bar, pl, s, lambda.data(), q_bar.data(),
-                                    v_bar.data(), tau_bar.data(), r, forces);
+                                    v_bar.data(), tau_bar.data(), r, forces, wrenches);
                             }
                         });
                         return given
@@ -3003,10 +3439,10 @@ namespace articulus_py
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, "v_next"_a,
                     nb::kw_only(), "q_next_bar"_a = none, "v_next_bar"_a = none,
                     "lambda_bar"_a = none, "settings"_a = none, "references"_a = none,
-                    "lambda_guess"_a = none, "external"_a = none, "external_forces"_a = none,
-                    "release_gil"_a = true,
+                    "lambda_guess"_a = none, "external_forces"_a = none, "applied"_a = none,
+                    "applied_forces"_a = none, "release_gil"_a = true,
                     (std::string(shapes)
-                        + " (lambda, q_bar, v_bar, tau_bar[, external_forces_bar], result).")
+                        + " (lambda, q_bar, v_bar, tau_bar[, applied_forces_bar], result).")
                         .c_str());
             };
             bind_steps(ConstraintLayout<false> { }, "", "",
@@ -3017,9 +3453,11 @@ namespace articulus_py
                 "constrained_aba_derivatives",
                 [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
                     const In2<T>& v, const In2<T>& tau, const PyConstraintSettings* settings,
-                    const std::optional<In2<T>>& references, bool release_gil) {
+                    const std::optional<In2<T>>& references,
+                    const std::optional<In3<T>>& external_forces, bool release_gil) {
                     const auto s = constraint_settings<T>(settings);
                     const T* r = refs(b, contacts, references);
+                    const T* wrenches = wrench_data(b, external_forces);
                     const std::size_t n = b.nv(), rows = rows_of(contacts);
                     MatOut<T> da_dq(b, n, n, true), da_dv(b, n, n, true), da_dtau(b, n, n, true),
                         dl_dq(b, rows, n, true), dl_dv(b, rows, n, true), dl_dtau(b, rows, n, true);
@@ -3029,14 +3467,15 @@ namespace articulus_py
                         result = simd::constrained_aba_derivatives(b.model(), b.workspace, contacts,
                             q.data(), v.data(), tau.data(), s, a.data(), lambda.data(),
                             da_dq.data(), da_dv.data(), da_dtau.data(), dl_dq.data(), dl_dv.data(),
-                            dl_dtau.data(), r);
+                            dl_dtau.data(), r, wrenches);
                     });
                     return nb::make_tuple(da_dq.object, da_dv.object, da_dtau.object, dl_dq.object,
                         dl_dv.object, dl_dtau.object, a.object, lambda.object,
                         PyConstraintResult(result));
                 },
                 "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(),
-                "settings"_a = none, "references"_a = none, "release_gil"_a = true,
+                "settings"_a = none, "references"_a = none, "external_forces"_a = none,
+                "release_gil"_a = true,
                 "(da/dq, da/dv, da/dtau, dlambda/dq, dlambda/dv, dlambda/dtau, a, lambda, "
                 "result): matrices (rows, nv, batch).");
             sub.def(
@@ -3471,6 +3910,18 @@ namespace articulus_py
                 "workspace"_a, "q0"_a, "q1"_a, "alpha"_a, nb::kw_only(), "release_gil"_a = true,
                 "Geodesic interpolation, shape (nq, batch).");
             sub.def(
+                "difference",
+                [](B& b, const In2<T>& q0, const In2<T>& q1, bool release_gil) {
+                    const T* p0 = input(b, q0, b.nq(), "q0");
+                    const T* p1 = input(b, q1, b.nq(), "q1");
+                    VecOut<T> v(b, b.nv());
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::difference(b.model(), b.workspace, p0, p1, v.data()); });
+                    return v.object;
+                },
+                "workspace"_a, "q0"_a, "q1"_a, nb::kw_only(), "release_gil"_a = true,
+                "The tangents v with integrate(q0, v, 1) = q1, shape (nv, batch).");
+            sub.def(
                 "distance",
                 [](B& b, const In2<T>& q0, const In2<T>& q1, bool release_gil) {
                     const T* p0 = input(b, q0, b.nq(), "q0");
@@ -3497,15 +3948,20 @@ namespace articulus_py
                 "release_gil"_a = true, "Random valid configurations, shape (nq, batch).");
             sub.def(
                 "is_configuration_valid",
-                [](B& b, const In2<T>& q, bool release_gil) {
+                [](B& b, const In2<T>& q, std::optional<T> tolerance, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     std::vector<std::uint8_t> valid(b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::is_configuration_valid(b.model(), b.workspace, pq, valid.data());
+                        if (tolerance) {
+                            simd::is_configuration_valid(
+                                b.model(), b.workspace, pq, valid.data(), *tolerance);
+                        } else {
+                            simd::is_configuration_valid(b.model(), b.workspace, pq, valid.data());
+                        }
                     });
                     return make_bool_vector(valid);
                 },
-                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, nb::kw_only(), "tolerance"_a = none, "release_gil"_a = true,
                 "Validity of every robot's configuration, shape (batch,), bool.");
         }
 

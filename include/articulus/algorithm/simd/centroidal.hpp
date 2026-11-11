@@ -26,7 +26,7 @@ namespace articulus::simd
 
         template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void centroidal_map_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            const T* v, T* map, T* map_rate, T* inertia)
+            const T* v, T* map, T* map_rate, T* inertia, T* inertia_rate)
         {
             const int nv = model.nv();
             for_each_block_pack<HasMimic, Layout>(model, workspace, q,
@@ -38,13 +38,13 @@ namespace articulus::simd
                     block.attach(context);
                     context.frame_major_count = Layout == ArrayLayout::robot_major ? 1 : 0;
                     articulus::detail::algorithm_core::centroidal_map_columns(
-                        context, pack_v, map, map_rate, inertia);
+                        context, pack_v, map, map_rate, inertia, inertia_rate);
                 });
         }
 
         template <ArrayLayout Layout, class T, int Width>
         void centroidal_map_run(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            const T* v, T* map, T* map_rate, T* inertia)
+            const T* v, T* map, T* map_rate, T* inertia, T* inertia_rate = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
@@ -59,9 +59,11 @@ namespace articulus::simd
                 std::fill_n(map_rate, entries, T(0));
             }
             if (model.num_mimic_joints() > 0) {
-                centroidal_map_pass<true, Layout>(model, workspace, q, v, map, map_rate, inertia);
+                centroidal_map_pass<true, Layout>(
+                    model, workspace, q, v, map, map_rate, inertia, inertia_rate);
             } else {
-                centroidal_map_pass<false, Layout>(model, workspace, q, v, map, map_rate, inertia);
+                centroidal_map_pass<false, Layout>(
+                    model, workspace, q, v, map, map_rate, inertia, inertia_rate);
             }
         }
 

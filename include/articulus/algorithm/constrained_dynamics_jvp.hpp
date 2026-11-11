@@ -40,7 +40,9 @@ namespace articulus
     ConstraintResult<T> constrained_aba_jvp(const ModelView<T>& model, Workspace<T>& workspace,
         JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
         const T* dq, const T* dv, const T* dtau, const ConstraintSettings<T>& settings, T* a,
-        T* lambda, T* da, T* dlambda, const T* references = nullptr)
+        T* lambda, T* da, T* dlambda, const T* references = nullptr,
+        const SpatialForce<T>* external_forces = nullptr,
+        const SpatialForce<T>* external_force_tangents = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_constraint_settings(settings);
@@ -55,8 +57,8 @@ namespace articulus
             T* vectors = workspace.constraint_vectors.data();
             T* values = workspace.constraint_values.data();
             ConstraintResult<T> result { };
-            detail::constraint_run(
-                model, workspace, &jvp, nullptr, set, q, v, references, [&](auto& context) {
+            detail::constraint_run(model, workspace, &jvp, nullptr, set, q, v, references,
+                external_forces, external_force_tangents, [&](auto& context) {
                     const SpatialMotion<T> root { Vec3<T> { }, -model.gravity };
                     result = detail::direct_primal(direct, context, model, settings, tau, a, lambda,
                         vectors + 2 * n, values + 2 * m);
@@ -69,8 +71,8 @@ namespace articulus
             return result;
         }
         detail::algorithm_core::ConstraintStatus<T> status { };
-        detail::constraint_run(
-            model, workspace, &jvp, nullptr, set, q, v, references, [&](auto& context) {
+        detail::constraint_run(model, workspace, &jvp, nullptr, set, q, v, references,
+            external_forces, external_force_tangents, [&](auto& context) {
                 const SpatialMotion<T> root { Vec3<T> { }, -model.gravity };
                 const std::size_t n = static_cast<std::size_t>(model.nv);
                 const std::size_t m = static_cast<std::size_t>(set.force_dimension());
@@ -93,10 +95,12 @@ namespace articulus
     ConstraintResult<T> constrained_aba_jvp(const Model<T>& model, Workspace<T>& workspace,
         JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
         const T* dq, const T* dv, const T* dtau, const ConstraintSettings<T>& settings, T* a,
-        T* lambda, T* da, T* dlambda, const T* references = nullptr)
+        T* lambda, T* da, T* dlambda, const T* references = nullptr,
+        const SpatialForce<T>* external_forces = nullptr,
+        const SpatialForce<T>* external_force_tangents = nullptr)
     {
         return constrained_aba_jvp(model.view(), workspace, jvp, set, q, v, tau, dq, dv, dtau,
-            settings, a, lambda, da, dlambda, references);
+            settings, a, lambda, da, dlambda, references, external_forces, external_force_tangents);
     }
 
     // clang-format off

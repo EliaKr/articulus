@@ -228,6 +228,18 @@ namespace articulus::simd
                 static_cast<const T*>(nullptr), a, tau_bar, q_bar, v_bar, &contacts);
         }
 
+        // With body-local wrenches in the batch's own layout,
+        // `external_forces[(body * 6 + component) * batch + robot]` whatever the layout of the
+        // other arrays, and contacts as above; either may be null.
+        template <class T, int Width>
+        void aba_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* tau, const T* a_bar, const T* external_forces,
+            const ContactForces<T>* contacts, T* a, T* tau_bar, T* q_bar, T* v_bar)
+        {
+            aba_vjp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, tau, a_bar,
+                external_forces, a, tau_bar, q_bar, v_bar, contacts);
+        }
+
     } // namespace robot_major
 
 } // namespace articulus::simd

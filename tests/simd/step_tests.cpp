@@ -94,7 +94,7 @@ namespace articulus_test::simd_step
         case Mode::constrained:
             return "constrained_step";
         default:
-            return "constrained_step with external forces";
+            return "constrained_step with applied forces";
         }
     }
 
@@ -111,6 +111,9 @@ namespace articulus_test::simd_step
         const articulus::ContactSet<T>* constraints;
         articulus::ConstraintSettings<T> settings;
         bool robot_major_layout { false };
+        // Body-local wrenches and their tangents, in the batch layout (null: none).
+        const T* wrenches { nullptr };
+        const T* wrench_tangents { nullptr };
 
         bool constrained() const
         {
@@ -139,13 +142,15 @@ namespace articulus_test::simd_step
             if (robot_major_layout) {
                 if (constrained()) {
                     major::constrained_step(model, ws, *constraints, q, v, tau, dt, settings,
-                        q_next, v_next, lambda, none, external);
+                        q_next, v_next, lambda, none, external, wrenches);
                 } else {
-                    major::step(model, ws, q, v, tau, dt, external, q_next, v_next);
+                    major::step(model, ws, q, v, tau, dt, wrenches, external, q_next, v_next);
                 }
             } else if (constrained()) {
                 simd::constrained_step(model, ws, *constraints, q, v, tau, dt, settings, q_next,
-                    v_next, lambda, none, external);
+                    v_next, lambda, none, external, wrenches);
+            } else if (wrenches != nullptr) {
+                simd::step(model, ws, q, v, tau, dt, wrenches, external, q_next, v_next);
             } else if (has_given()) {
                 simd::step(model, ws, q, v, tau, dt, contacts, q_next, v_next);
             } else {
@@ -163,7 +168,10 @@ namespace articulus_test::simd_step
             if (constrained()) {
                 simd::constrained_step_jvp(model, ws, *constraints, q, v, tau, dq, dv, dtau, dt,
                     settings, q_next, v_next, lambda, dq_next, dv_next, dlambda, none,
-                    has_given() ? &contacts : nullptr);
+                    has_given() ? &contacts : nullptr, wrenches, wrench_tangents);
+            } else if (wrenches != nullptr) {
+                simd::step_jvp(model, ws, q, v, tau, dq, dv, dtau, dt, wrenches, wrench_tangents,
+                    has_given() ? &contacts : nullptr, q_next, v_next, dq_next, dv_next);
             } else if (has_given()) {
                 simd::step_jvp(model, ws, q, v, tau, dq, dv, dtau, dt, contacts, q_next, v_next,
                     dq_next, dv_next);
@@ -186,15 +194,18 @@ namespace articulus_test::simd_step
                 if (constrained()) {
                     major::constrained_step_vjp(model, ws, *constraints, q, v, tau, dt, v_next,
                         q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar, tau_bar,
-                        none, external);
+                        none, external, wrenches);
                 } else {
                     major::step_vjp(model, ws, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
-                        external, q_bar, v_bar, tau_bar);
+                        wrenches, external, q_bar, v_bar, tau_bar);
                 }
             } else if (constrained()) {
                 simd::constrained_step_vjp(model, ws, *constraints, q, v, tau, dt, v_next,
                     q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar, tau_bar,
-                    none, external);
+                    none, external, wrenches);
+            } else if (wrenches != nullptr) {
+                simd::step_vjp(model, ws, q, v, tau, dt, v_next, q_next_bar, v_next_bar, wrenches,
+                    external, q_bar, v_bar, tau_bar);
             } else if (has_given()) {
                 simd::step_vjp(model, ws, q, v, tau, dt, v_next, q_next_bar, v_next_bar, contacts,
                     q_bar, v_bar, tau_bar);
@@ -219,13 +230,12 @@ namespace articulus_test::simd_step
                         effective[i] += y[i];
                     }
                 }
-                simd::constrained_aba(
-                    model, ws, *constraints, q, v, effective.data(), settings, a.data(), lambda);
+                simd::constrained_aba(model, ws, *constraints, q, v, effective.data(), settings,
+                    a.data(), lambda, static_cast<const T*>(nullptr), wrenches);
             } else if (has_given()) {
-                simd::aba(
-                    model, ws, q, v, tau, static_cast<const T*>(nullptr), forces(f), a.data());
+                simd::aba(model, ws, q, v, tau, wrenches, forces(f), a.data());
             } else {
-                simd::aba(model, ws, q, v, tau, a.data());
+                simd::aba(model, ws, q, v, tau, wrenches, a.data());
             }
             for (std::size_t i = 0; i < count; ++i) {
                 v_next[i] = v[i] + dt * a[i];
@@ -238,7 +248,7 @@ namespace articulus_test::simd_step
     // differences (double; q on the manifold); the VJP as the transpose of the JVP.
     template <class T, int Width>
     void test_family(const articulus::Model<T>& model, Mode mode, int threads,
-        articulus::ConstraintSolver solver)
+        articulus::ConstraintSolver solver, bool with_wrenches = false)
     {
         namespace simd = articulus::simd;
         const int nq = model.nq();
@@ -253,7 +263,8 @@ namespace articulus_test::simd_step
             model, { { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
         Family<T, Width> family { mode, model, &given_set, &constraint_set,
             settings_of<T>(false, solver) };
-        const std::string label = name_of(mode);
+        const std::string label
+            = std::string(name_of(mode)) + (with_wrenches ? " with body wrenches" : "");
         const int fdim = family.has_given() ? given_set.force_dimension() : 0;
         const int ldim = family.constrained() ? constraint_set.force_dimension() : 0;
         for (const int batch : { 1, Width + 1, 3 * Width + 1 }) {
@@ -268,6 +279,12 @@ namespace articulus_test::simd_step
             const std::size_t l_size = static_cast<std::size_t>(ldim) * batch;
             const auto f = random_vector<T>(f_size, 21, T(2));
             const auto df = random_vector<T>(f_size, 22, T(1));
+            const std::size_t w_size
+                = with_wrenches ? static_cast<std::size_t>(model.num_bodies()) * 6 * batch : 0;
+            const auto w = random_vector<T>(w_size, 23, T(2));
+            const auto dw = random_vector<T>(w_size, 24, T(1));
+            family.wrenches = with_wrenches ? w.data() : nullptr;
+            family.wrench_tangents = with_wrenches ? dw.data() : nullptr;
 
             std::vector<T> q_expected(nq_size), v_expected(nv_size), l_expected(l_size);
             family.reference(ws, q.data(), v.data(), tau.data(), f.data(), dt, q_expected.data(),
@@ -312,12 +329,20 @@ namespace articulus_test::simd_step
                     fp[i] = f[i] + h * df[i];
                     fm[i] = f[i] - h * df[i];
                 }
+                std::vector<T> wp(w_size), wm(w_size);
+                for (std::size_t i = 0; i < w_size; ++i) {
+                    wp[i] = w[i] + h * dw[i];
+                    wm[i] = w[i] - h * dw[i];
+                }
                 std::vector<T> qnp(nq_size), qnm(nq_size), vnp(nv_size), vnm(nv_size), lp(l_size),
                     lm(l_size);
+                family.wrenches = with_wrenches ? wp.data() : nullptr;
                 family.forward(ws, qp.data(), vp.data(), tp.data(), fp.data(), dt, qnp.data(),
                     vnp.data(), lp.data());
+                family.wrenches = with_wrenches ? wm.data() : nullptr;
                 family.forward(ws, qm.data(), vm.data(), tm.data(), fm.data(), dt, qnm.data(),
                     vnm.data(), lm.data());
+                family.wrenches = with_wrenches ? w.data() : nullptr;
                 std::vector<T> dq_fd(nv_size), dv_fd(nv_size), dl_fd(l_size);
                 simd::difference(model, ws, qnm.data(), qnp.data(), dq_fd.data());
                 for (std::size_t i = 0; i < nv_size; ++i) {
@@ -343,8 +368,22 @@ namespace articulus_test::simd_step
             expect_close(label + " vjp lambda", vjp_lambda, lambda, relative_tolerance<T>());
             const T forward
                 = dot(q_next_bar, dq_next) + dot(v_next_bar, dv_next) + dot(lambda_bar, dlambda);
-            const T reverse
+            T reverse
                 = dot(q_bar, in.dq) + dot(v_bar, in.dv) + dot(tau_bar, in.dtau) + dot(f_bar, df);
+            if (with_wrenches) {
+                // The wrenches enter as tau + J^T w: their pairing is tau_bar . J^T dw, with
+                // J^T dw = g(q) - rnea(q, 0, 0; dw).
+                const std::vector<T> zero_nv(nv_size, T(0));
+                std::vector<T> g(nv_size), with(nv_size);
+                simd::rnea(model, ws, q.data(), zero_nv.data(), zero_nv.data(),
+                    static_cast<const T*>(nullptr), g.data());
+                simd::rnea(
+                    model, ws, q.data(), zero_nv.data(), zero_nv.data(), dw.data(), with.data());
+                for (std::size_t i = 0; i < nv_size; ++i) {
+                    g[i] -= with[i];
+                }
+                reverse += dot(tau_bar, g);
+            }
             expect(std::abs(forward - reverse)
                     <= 100 * relative_tolerance<T>() * std::max(T(1), std::abs(forward)),
                 label + " vjp is not the transpose of the jvp: " + std::to_string(forward)
@@ -402,6 +441,8 @@ namespace articulus_test::simd_step
             for (const Mode mode : { Mode::plain, Mode::given_forces, Mode::constrained,
                      Mode::constrained_external }) {
                 test_family<T, Width>(model, mode, threads, articulus::ConstraintSolver::Direct);
+                test_family<T, Width>(
+                    model, mode, threads, articulus::ConstraintSolver::Direct, true);
             }
             test_family<T, Width>(
                 model, Mode::constrained_external, threads, articulus::ConstraintSolver::Recursive);

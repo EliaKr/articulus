@@ -160,6 +160,23 @@ namespace articulus::simd
 
     // clang-format off
     /**
+     * @brief Per robot, see `articulus::centroidal_map_vjp` with an inertia cotangent:
+     * `map_bar[(column * 6 + entry) * batch + robot]` and `inertia_bar[(row * 6 + column) * batch +
+     * robot]`, either null.
+     */
+    // clang-format on
+    template <class T, int Width>
+    void centroidal_map_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* map_bar, const T* inertia_bar, T* q_bar)
+    {
+        detail::require_coordinate_arrays(model, workspace, q_bar);
+        detail::dense_vjp_coordinate_major(model, workspace, q, static_cast<const T*>(nullptr),
+            static_cast<const T*>(nullptr), map_bar, static_cast<const T*>(nullptr), q_bar,
+            static_cast<T*>(nullptr), inertia_bar);
+    }
+
+    // clang-format off
+    /**
      * @brief Per robot, see `articulus::centroidal_map_time_variation_vjp`, with `map_rate_bar[(column * 6 + entry) * batch + robot]`.
      */
     // clang-format on
@@ -284,6 +301,17 @@ namespace articulus::simd
             detail::dense_vjp_robot_major(model, workspace, q, static_cast<const T*>(nullptr),
                 static_cast<const T*>(nullptr), map_bar, static_cast<const T*>(nullptr), q_bar,
                 static_cast<T*>(nullptr));
+        }
+
+        // `inertia_bar[robot * 36 + row * 6 + column]`, either cotangent null.
+        template <class T, int Width>
+        void centroidal_map_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* map_bar, const T* inertia_bar, T* q_bar)
+        {
+            detail::require_coordinate_arrays(model, workspace, q_bar);
+            detail::dense_vjp_robot_major(model, workspace, q, static_cast<const T*>(nullptr),
+                static_cast<const T*>(nullptr), map_bar, static_cast<const T*>(nullptr), q_bar,
+                static_cast<T*>(nullptr), inertia_bar);
         }
 
         template <class T, int Width>

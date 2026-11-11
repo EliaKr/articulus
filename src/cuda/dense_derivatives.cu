@@ -51,8 +51,8 @@ namespace articulus::cuda
 
         template <class T>
         __global__ void dense_vjp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
-            const T* q, const T* v, const T* C_bar, const T* map_bar, const T* rate_bar, T* q_bar,
-            T* v_bar, bool robot_major)
+            const T* q, const T* v, const T* C_bar, const T* map_bar, const T* rate_bar,
+            const T* inertia_bar, T* q_bar, T* v_bar, bool robot_major)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -65,7 +65,8 @@ namespace articulus::cuda
             context.frame_major_count = robot_major ? model.nv : 0;
             context.q_bar_output = q_bar;
             context.v_bar_output = v_bar;
-            articulus::detail::algorithm_core::dense_vjp(context, v, C_bar, map_bar, rate_bar);
+            articulus::detail::algorithm_core::dense_vjp(
+                context, v, C_bar, map_bar, rate_bar, inertia_bar);
         }
 
         // The public side of a mimic model's dense arrays: n x entries per robot (n x n with
@@ -129,6 +130,21 @@ namespace articulus::cuda
                     public_array[side.index(env, layout.tree_map[i], column)] += scale
                         * tree[(static_cast<std::size_t>(i) * tree_entries + e) * side.batch + env];
                 }
+            }
+        }
+
+        // The 6 x 6 inertia cotangent in the tree's coordinate-major layout.
+        template <class T>
+        __global__ void inertia_coordinate_major_kernel(
+            PublicLayout<T> side, const T* public_array, T* tree)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= side.batch) {
+                return;
+            }
+            for (int entry = 0; entry < 36; ++entry) {
+                tree[static_cast<std::size_t>(entry) * side.batch + env]
+                    = public_array[side.index(env, entry / 6, entry % 6)];
             }
         }
 
@@ -231,7 +247,7 @@ namespace articulus::cuda
         template <class T>
         void dense_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* C_bar,
             const T* map_bar, const T* rate_bar, bool with_v_bar, bool robot_major,
-            cudaStream_t stream)
+            cudaStream_t stream, const T* inertia_bar = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             batch.validate_model(model);
@@ -251,8 +267,8 @@ namespace articulus::cuda
                 clear(v_bar, static_cast<std::size_t>(view.nv) * robots, stream);
                 detail::launch_kernel(batch, dense_vjp_kernel<T>, Access::vjp_threads(batch),
                     stream, "dense VJP kernel launch", view, batch.workspace_view(),
-                    static_cast<const T*>(batch.q_data()), v, C_bar, map_bar, rate_bar, q_bar,
-                    v_bar, robot_major);
+                    static_cast<const T*>(batch.q_data()), v, C_bar, map_bar, rate_bar, inertia_bar,
+                    q_bar, v_bar, robot_major);
                 Access::invalidate(batch);
                 return;
             }
@@ -280,6 +296,15 @@ namespace articulus::cuda
                     destination, stream);
                 lifted[2] = destination;
             }
+            const T* tree_inertia_bar = inertia_bar;
+            if (inertia_bar != nullptr && robot_major) {
+                T* destination = frames + nt * 12 * robots;
+                const PublicLayout<T> side { batch.batch_size(), 6, 6, true };
+                detail::launch_kernel(batch.batch_size(), detail::mimic_block_size,
+                    inertia_coordinate_major_kernel<T>, stream,
+                    "inertia cotangent layout kernel launch", side, inertia_bar, destination);
+                tree_inertia_bar = destination;
+            }
             T* tree_q_bar = tree.rnea_vjp_q_bar_device();
             T* tree_v_bar = with_v_bar ? tree.rnea_vjp_v_bar_device() : nullptr;
             clear(tree_q_bar, nt * robots, stream);
@@ -288,7 +313,7 @@ namespace articulus::cuda
                 "dense VJP kernel launch", tree.model_view(), tree.workspace_view(),
                 static_cast<const T*>(tree.q_data()),
                 with_v_bar ? static_cast<const T*>(tree.v_data()) : nullptr, lifted[0], lifted[1],
-                lifted[2], tree_q_bar, tree_v_bar, false);
+                lifted[2], tree_inertia_bar, tree_q_bar, tree_v_bar, false);
             mimic_dense_project(
                 model.mimic_layout(), batch, 1, false, tree_q_bar, false, q_bar, stream);
             if (with_v_bar) {
@@ -326,6 +351,14 @@ namespace articulus::cuda
     }
 
     template <class T>
+    void centroidal_map_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* map_bar,
+        const T* inertia_bar, bool robot_major, cudaStream_t stream)
+    {
+        dense_vjp(model, batch, static_cast<const T*>(nullptr), map_bar,
+            static_cast<const T*>(nullptr), false, robot_major, stream, inertia_bar);
+    }
+
+    template <class T>
     void centroidal_map_time_variation_jvp(const DeviceModel<T>& model, Batch<T>& batch,
         T* map_rate, T* dmap_rate, bool robot_major, cudaStream_t stream)
     {
@@ -347,6 +380,8 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, const float*, bool, cudaStream_t);
     template void centroidal_map_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, const float*, bool, cudaStream_t);
+    template void centroidal_map_vjp<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, const float*, bool, cudaStream_t);
     template void centroidal_map_time_variation_jvp<float>(
         const DeviceModel<float>&, Batch<float>&, float*, float*, bool, cudaStream_t);
     template void centroidal_map_time_variation_vjp<float>(
@@ -358,6 +393,8 @@ namespace articulus::cuda
         const DeviceModel<double>&, Batch<double>&, const double*, bool, cudaStream_t);
     template void centroidal_map_vjp<double>(
         const DeviceModel<double>&, Batch<double>&, const double*, bool, cudaStream_t);
+    template void centroidal_map_vjp<double>(const DeviceModel<double>&, Batch<double>&,
+        const double*, const double*, bool, cudaStream_t);
     template void centroidal_map_time_variation_jvp<double>(
         const DeviceModel<double>&, Batch<double>&, double*, double*, bool, cudaStream_t);
     template void centroidal_map_time_variation_vjp<double>(

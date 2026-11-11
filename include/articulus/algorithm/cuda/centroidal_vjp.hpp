@@ -90,6 +90,16 @@ namespace articulus::cuda
 
     // clang-format off
     /**
+     * @brief As above with a device cotangent `inertia_bar` on the inertia at the center of mass, in
+     * the layout of `centroidal_map_columns`'s `inertia`; either cotangent may be null.
+     */
+    // clang-format on
+    template <class T>
+    void centroidal_map_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* map_bar,
+        const T* inertia_bar, bool robot_major, cudaStream_t stream = nullptr);
+
+    // clang-format off
+    /**
      * @brief See `articulus::centroidal_map_time_variation_vjp`, at the batch's `q` and `v`, for a device
      * cotangent in the layout of `centroidal_map_columns`; @f$\bar q@f$ and @f$\bar v@f$ go to
      * `Batch::rnea_vjp_q_bar_device` and `rnea_vjp_v_bar_device`.
@@ -103,6 +113,10 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, const float*, bool, cudaStream_t);
     extern template void centroidal_map_vjp<double>(
         const DeviceModel<double>&, Batch<double>&, const double*, bool, cudaStream_t);
+    extern template void centroidal_map_vjp<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, const float*, bool, cudaStream_t);
+    extern template void centroidal_map_vjp<double>(const DeviceModel<double>&, Batch<double>&,
+        const double*, const double*, bool, cudaStream_t);
     extern template void centroidal_map_time_variation_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, const float*, bool, cudaStream_t);
     extern template void centroidal_map_time_variation_vjp<double>(

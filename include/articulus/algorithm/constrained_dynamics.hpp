@@ -34,6 +34,7 @@
 #include <cstddef>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 
 namespace articulus
 {
@@ -120,12 +121,14 @@ namespace articulus
         }
 
         // `run(context)` with the set attached at q, and the bodies' velocities at v when given.
+        // The body-local wrenches and their tangents (either null) are those of `aba`.
         template <class T, class Run>
         void constraint_run(const ModelView<T>& model, Workspace<T>& workspace,
             typename not_deduced<JvpWorkspace<T>>::type* jvp,
             typename not_deduced<VjpWorkspace<T>>::type* vjp, const ContactSet<T>& set, const T* q,
             typename not_deduced<const T>::type* v, typename not_deduced<const T>::type* references,
-            Run&& run)
+            typename not_deduced<const SpatialForce<T>>::type* external_forces,
+            typename not_deduced<const SpatialForce<T>>::type* external_force_tangents, Run&& run)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
@@ -156,6 +159,8 @@ namespace articulus
                 attach_contacts(context, workspace, &contacts, attached);
                 context.v_input = v;
                 context.constraint_references = references;
+                context.external_forces = external_forces;
+                context.external_force_tangents = external_force_tangents;
                 run(context);
             };
             if (model.nmimic > 0) {
@@ -163,6 +168,18 @@ namespace articulus
             } else {
                 go(std::false_type { });
             }
+        }
+
+        template <class T, class Run>
+        void constraint_run(const ModelView<T>& model, Workspace<T>& workspace,
+            typename not_deduced<JvpWorkspace<T>>::type* jvp,
+            typename not_deduced<VjpWorkspace<T>>::type* vjp, const ContactSet<T>& set, const T* q,
+            typename not_deduced<const T>::type* v, typename not_deduced<const T>::type* references,
+            Run&& run)
+        {
+            constraint_run(model, workspace, jvp, vjp, set, q, v, references,
+                static_cast<const SpatialForce<T>*>(nullptr),
+                static_cast<const SpatialForce<T>*>(nullptr), std::forward<Run>(run));
         }
 
         // The dense scratch with M at q (CRBA); the frames, J in them and the factors come from
@@ -270,7 +287,8 @@ namespace articulus
     template <class T>
     ConstraintResult<T> constrained_aba(const ModelView<T>& model, Workspace<T>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau,
-        const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr)
+        const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr,
+        const SpatialForce<T>* external_forces = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_constraint_settings(settings);
@@ -281,16 +299,16 @@ namespace articulus
         if (settings.solver == ConstraintSolver::Direct) {
             auto direct = detail::constraint_direct(model, workspace, set, settings, q);
             ConstraintResult<T> result { };
-            detail::constraint_run(
-                model, workspace, nullptr, nullptr, set, q, v, references, [&](auto& context) {
+            detail::constraint_run(model, workspace, nullptr, nullptr, set, q, v, references,
+                external_forces, static_cast<const SpatialForce<T>*>(nullptr), [&](auto& context) {
                     result = detail::direct_primal(direct, context, model, settings, tau, a, lambda,
                         workspace.constraint_vectors.data(), workspace.constraint_values.data());
                 });
             return result;
         }
         detail::algorithm_core::ConstraintStatus<T> status { };
-        detail::constraint_run(
-            model, workspace, nullptr, nullptr, set, q, v, references, [&](auto& context) {
+        detail::constraint_run(model, workspace, nullptr, nullptr, set, q, v, references,
+            external_forces, static_cast<const SpatialForce<T>*>(nullptr), [&](auto& context) {
                 context.tau_input = tau;
                 context.acceleration_output = a;
                 status = detail::algorithm_core::constrained_aba(
@@ -303,10 +321,11 @@ namespace articulus
     template <class T>
     ConstraintResult<T> constrained_aba(const Model<T>& model, Workspace<T>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau,
-        const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr)
+        const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr,
+        const SpatialForce<T>* external_forces = nullptr)
     {
-        return constrained_aba(
-            model.view(), workspace, set, q, v, tau, settings, a, lambda, references);
+        return constrained_aba(model.view(), workspace, set, q, v, tau, settings, a, lambda,
+            references, external_forces);
     }
 
     // clang-format off

@@ -133,6 +133,11 @@ namespace articulus_test::simd_coriolis_centroidal
         simd::coriolis_matrix_vjp(
             model, ws, q, v, matrix_bar.data(), slot("C_vjp_q", nv), slot("C_vjp_v", nv));
         simd::centroidal_map_vjp(model, ws, q, map_bar.data(), slot("A_vjp_q", nv));
+        const auto inertia_bar = packed(in.inertia_bar, 36);
+        simd::centroidal_map_vjp(
+            model, ws, q, map_bar.data(), inertia_bar.data(), slot("AI_vjp_q", nv));
+        simd::centroidal_map_jvp(model, ws, q, dq, slot("AI_jvp_A", nv * 6),
+            slot("AI_jvp_dA", nv * 6), slot("AI_jvp_I", 36), slot("AI_jvp_dI", 36));
         simd::centroidal_map_time_variation_jvp(
             model, ws, q, v, dq, dv, slot("dA_jvp_y", nv * 6), slot("dA_jvp_dy", nv * 6));
         simd::centroidal_map_time_variation_vjp(
@@ -228,6 +233,10 @@ namespace articulus_test::simd_coriolis_centroidal
         major::coriolis_matrix_vjp(
             model, ws, q, v, in.matrix_bar.data(), slot("C_vjp_q", nv), slot("C_vjp_v", nv));
         major::centroidal_map_vjp(model, ws, q, in.map_bar.data(), slot("A_vjp_q", nv));
+        major::centroidal_map_vjp(
+            model, ws, q, in.map_bar.data(), in.inertia_bar.data(), slot("AI_vjp_q", nv));
+        major::centroidal_map_jvp(model, ws, q, dq, slot("AI_jvp_A", nv * 6),
+            slot("AI_jvp_dA", nv * 6), slot("AI_jvp_I", 36), slot("AI_jvp_dI", 36));
         major::centroidal_map_time_variation_jvp(
             model, ws, q, v, dq, dv, slot("dA_jvp_y", nv * 6), slot("dA_jvp_dy", nv * 6));
         major::centroidal_map_time_variation_vjp(

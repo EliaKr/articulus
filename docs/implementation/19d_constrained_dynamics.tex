@@ -22,6 +22,16 @@ contact (a unit quaternion $w,x,y,z$ and a position); without them \code{Kp} is 
 workspace), and CUDA keeps each robot's in the batch (\code{download\_constraint\_status}). The derivatives assume a
 converged solve.
 
+Body-local external wrenches (\code{external\_forces}, and \code{external\_force\_tangents} for the JVPs, in
+\code{aba}'s layouts) enter as in \code{aba}, as $\tau+\sum_BJ_B^{\mathsf T}f_B$: the context's \code{external\_force}
+already adds the contacts' wrenches to them, so both solvers, the RNEA residual of the derivatives and
+\code{rnea\_derivatives} of the dense ones see them with no other change. Their cotangent is not an output:
+it is $J_B(q)\bar\tau$, the bodies' velocities at $v=\bar\tau$ (Math.~equation~\eqref{math:eq:guide-external-cotangent}),
+which \code{articulus.torch} computes with \code{forward\_velocities}. SIMD threads them through
+\code{ConstraintExternal} (null for impulses and the frame-only passes); CUDA reads the wrenches uploaded to the batch.
+\code{simd::step} and \code{simd::constrained\_step} take them as well (as \code{aba}'s and \code{constrained\_aba}'s), and
+\code{constrained\_step}'s given-force set is \code{applied}, added as $J_a^{\mathsf T}f_a$.
+
 \begin{caveatbox}{redundant contacts}
 Redundant contacts (a singular Delassus matrix) get the forces of least norm in the contacts' frames, the tangents of
 least norm, and VJPs that project $\bar\lambda$ onto the range of the frame-space $G$

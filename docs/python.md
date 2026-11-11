@@ -66,8 +66,8 @@ com, vcom, acom = arti.center_of_mass(model, q, v, a)            # world frame
 Jcom = arti.center_of_mass_jacobian(model, q)                    # (3, nv)
 h = arti.nonlinear_effects(model, q, v)                          # rnea(q, v, 0)
 g = arti.generalized_gravity(model, q)                           # rnea(q, 0, 0); _jvp and _vjp as well
-V, dV = arti.potential_energy(model, q, gradient=True)           # dV is g(q)
-T, dT_dq, dT_dv = arti.kinetic_energy(model, q, v, gradient=True)  # 1/2 v^T M v, dT_dv = M v
+V, dV = arti.potential_energy_vjp(model, q)                     # dV is g(q); energy_bar=1 scales it
+T, dT_dq, dT_dv = arti.kinetic_energy_vjp(model, q, v)          # 1/2 v^T M v, dT_dv = M v
 C = arti.coriolis_matrix(model, q, v)                            # (nv, nv), dM/dt - 2C skew-symmetric
 hg = arti.centroidal_momentum(model, q, v)                       # 6 values, angular first
 hg, dhg = arti.centroidal_momentum_time_variation(model, q, v, a)  # no gravity
@@ -77,6 +77,8 @@ dAg = arti.centroidal_map_time_variation(model, q, v)            # dhg = Ag a + 
 C, dC = arti.coriolis_matrix_jvp(model, q, v, dq, dv)           # its tangent along (dq, dv)
 q_bar, v_bar = arti.coriolis_matrix_vjp(model, q, v, C_bar)      # C_bar (nv, nv)
 q_bar = arti.centroidal_map_vjp(model, q, Ag_bar.T)              # cotangents on (6, nv) maps are (nv, 6)
+(Ag, Ig, hg), (dAg, dIg, dhg) = arti.centroidal_map_jvp(model, q, dq, v, dv)   # with v: map, inertia, momentum
+q_bar, v_bar = arti.centroidal_map_vjp(model, q, Ag_bar.T, v, inertia_bar=Ig_bar, momentum_bar=hg_bar)
 dAg, ddAg = arti.centroidal_map_time_variation_jvp(model, q, v, dq, dv)
 q_bar, v_bar = arti.centroidal_map_time_variation_vjp(model, q, v, dAg_bar.T)
 poses = arti.forward_kinematics(model, q)                        # (num_bodies, 4, 4)
@@ -250,8 +252,10 @@ row-major per robot, and `frame_`/`body_`/`center_of_mass_jacobian_time_derivati
 `(batch, nv * rows)` with columns contiguous, and the body states: `forward_kinematics_cuda`, `(batch, num_bodies *
 12)`, each body's rotation row-major then its translation, and `forward_velocities_cuda`/`forward_accelerations_cuda`
 with `reference=`, `(batch, num_bodies * 6)`, angular first. `frame_jacobian_cuda` and `body_jacobian_cuda` take
-`reference=` too (`(J, dJ)`, each `(batch, nv * 6)` with columns contiguous; the tangent `dJ`, with `tangent=True`, is
-the LOCAL Jacobian's only), and `center_of_mass_cuda(batch, velocity=True, acceleration=True)` returns the velocity and
+`reference=` too (`(batch, nv * 6)` with columns contiguous), and their tangents along the uploaded `dq` are separate
+functions, as everywhere: `frame_jacobian_jvp_cuda` and `body_jacobian_jvp_cuda` return `(J, dJ)` of the LOCAL
+Jacobian, and every `*_jvp_cuda` returns the primal with its tangent. `centroidal_map_cuda(batch, velocity=True)`
+returns `(map, inertia, momentum)` as `centroidal_map(q, v)` does, and `center_of_mass_cuda(batch, velocity=True, acceleration=True)` returns the velocity and
 acceleration of the uploaded `v` and `a` as well. Every `*_cuda` call takes `out=`: a tensor for a call with one output, or
 a tuple with an entry per output (`None` for one it should allocate), each a contiguous CUDA tensor of the batch's
 device and dtype with `batch * dims` values and the batch first, so `(batch, nv, nv)` serves a matrix. The call writes
@@ -424,17 +428,24 @@ result is the largest over the batch. On CUDA, `cu.constrained_aba_cuda(b, setti
 Euler steps" in [usage.md](usage.md)):
 
 ```python
-q_next, v_next = B.step(ws, q, v, tau, dt, contacts=contacts, contact_forces=f)   # forces optional
+q_next, v_next = B.step(ws, q, v, tau, dt, external_forces=w_body, contacts=contacts, contact_forces=f)  # optional
 q_next, v_next, dq_next, dv_next = B.step_jvp(ws, q, v, tau, dq, dv, dtau, dt)
 q_bar, v_bar, tau_bar = B.step_vjp(ws, q, v, tau, dt, v_next, q_next_bar=qb, v_next_bar=vb)  # [, f_bar] with forces
 q_next, v_next, lam, result = B.constrained_step(ws, contacts, q, v, tau, dt, settings=settings,
-                                                 external=wrenches, external_forces=w)        # tau + J_e^T w
+                                                 external_forces=w_body,                    # body wrenches
+                                                 applied=wrenches, applied_forces=w)        # tau + J_a^T w
 ```
+
+`external_forces` are body-local wrenches, `(num_bodies, 6, batch)` in both layouts, as for `aba`; the constrained
+dynamics (`constrained_aba`, its `_jvp`, `_vjp` and `_derivatives`, on every surface) take them too. Their cotangent is
+not returned: it is `J_i(q) tau_bar` per body, the bodies' local velocities at `v = tau_bar` (`forward_velocities`).
 
 `q_next_bar` and `q_bar` are in the tangent layout of `v`. On CUDA, `cu.step_cuda(b, dt)`, `step_jvp_cuda`,
 `step_vjp_cuda(b, dt, v_next, q_next_bar=..., v_next_bar=...)` and the `constrained_step*_cuda` functions take the
-uploaded state (and the batch's contact set) and return CUDA `(batch, dim)` tensors, with `out=`; external forces go into
-the uploaded `tau` (`contact_jacobian_transpose_matvec_cuda` on a batch holding their set).
+uploaded state (and the batch's contact set) and return CUDA `(batch, dim)` tensors, with `out=`; body wrenches are the
+batch's uploaded ones (`upload_external_forces_cuda(forces, tangents)`, `(batch, num_bodies * 6)` tensors, `None`
+clears them), and applied forces go into the uploaded `tau` (`contact_jacobian_transpose_matvec_cuda` on a batch
+holding their set).
 
 > [!TIP]
 > **Pick `S.DIRECT` for the dense `_derivatives`.** They factor the constraint matrix whatever the solver (one solve per
@@ -677,6 +688,7 @@ y = at.coriolis_transpose_matvec(model, q, v, x)              # C^T x
 hg = at.centroidal_momentum(model, q, v)                      # (batch, 6), angular first
 dhg = at.centroidal_momentum_time_variation(model, q, v, a)   # (batch, 6), no gravity
 Ag = at.centroidal_map(model, q)                              # (batch, 6, nv)
+Ag, Ig, hg = at.centroidal_map(model, q, v)                   # with the (batch, 6, 6) inertia at the COM, one node
 hx = at.centroidal_map_matvec(model, q, x)                    # (batch, 6)
 y = at.centroidal_map_transpose_matvec(model, q, f)           # (batch, nv)
 dAg = at.centroidal_map_time_variation(model, q, v)           # (batch, 6, nv)
@@ -701,7 +713,13 @@ tau = at.rnea(model, q, v, a, contacts=contacts, contact_forces=forces)       # 
 a = at.aba(model, q, v, tau, contacts=contacts, contact_forces=forces)
 r = at.contact_acceleration(model, contacts, q, v, a)                         # (batch, force_dimension)
 y = at.contact_jacobian_transpose_matvec(model, contacts, q, forces)           # (batch, nv), Jc^T lambda
+w = torch.zeros(batch, model.num_bodies, 6, requires_grad=True)               # body-local wrenches
+a = at.aba(model, q, v, tau, external_forces=w)                               # tau + sum J_i^T w_i
 ```
+
+`external_forces=` (`(batch, num_bodies, 6)`, moment then force in each body's frame) is taken by `at.aba`, `at.rnea`,
+`at.nonlinear_effects`, `at.constrained_aba`, `at.step` and `at.constrained_step`, alone or with contacts, and is
+differentiable in both modes on CPU and CUDA (one node; its cotangent is one pass over the tree).
 
 On CUDA the contact calls run on cached batches of their own, one per set; a `workspace=` of your own gets the set for
 the call only.
@@ -735,14 +753,14 @@ q, v = at.Configuration.from_blocks(model, base, joints), v0
 for k in range(steps):
     q, v = at.step(model, q, v, tau[k], dt)                        # q a Configuration again
     base_k, joints_k = q.blocks()
-    q, v = at.step(model, q, v, tau[k], dt, contacts=feet, contact_forces=f[k])   # given forces (or external wrenches)
+    q, v = at.step(model, q, v, tau[k], dt, external_forces=w[k], contacts=feet, contact_forces=f[k])  # optional
 q, v, lam = at.constrained_step(model, contacts, q, v, tau, dt, settings=settings, lambda_guess=lam.detach(),
-                                external=wrenches, external_forces=w)               # solved contacts, plus tau + J_e^T w
+                                applied=wrenches, applied_forces=w)               # solved contacts, plus tau + J_a^T w
 ```
 
 `q_next` is a `Configuration` when `q` is one (a `(batch, nv)` tensor for a model without `so3`/`se2`/`se3` joints),
-ready for the next step or any other op; `blocks()` gives its blocks. `dt` is a constant; the given and external
-forces are differentiable, and `constrained_step` is differentiable through the converged solve as `constrained_aba`.
+ready for the next step or any other op; `blocks()` gives its blocks. `dt` is a constant; the given, applied and
+external forces are differentiable, and `constrained_step` is differentiable through the converged solve as `constrained_aba`.
 On the CPU a step costs one node instead of the `aba`, `SE3.integrate` and update nodes it replaces (see "Cost of
 `articulus.torch`" below); a loop of `at.step` captures in `at.cuda_graph` (`constrained_step` does not).
 
@@ -761,6 +779,7 @@ acceleration = at.frame_acceleration(model, q, v, a, frames)  # (batch, 2, 6), w
 pose, velocity, acceleration = at.frame_kinematics(model, q, v, a, frames, reference=arti.ReferenceFrame.WORLD)  # one pass; reference= sets velocity and acceleration
 jacobian = at.frame_jacobian(model, q, frame)                 # (batch, 6, nv), one frame
 com = at.center_of_mass(model, q)                             # (batch, 3)
+com, vcom, acom = at.center_of_mass(model, q, v, a)           # with its velocity and acceleration, one node
 body = at.body_jacobian(model, q, body_index)                 # (batch, 6, nv), in the body's axes
 jacobian_com = at.center_of_mass_jacobian(model, q)           # (batch, 3, nv)
 ```

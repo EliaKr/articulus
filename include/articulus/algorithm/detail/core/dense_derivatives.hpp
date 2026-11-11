@@ -158,23 +158,27 @@ namespace articulus::detail::algorithm_core
         add_outer(inertia_bar, beta, v, half);
     }
 
-    // The gradients of Cbar . C(q, v) + Abar . A_G(q) + Dbar . dA_G(q, v), each cotangent
-    // optional: C_bar as C_bar[row * nv + column], the others as array[column * 6 + entry], all
-    // through the context's frame arrays, added onto its q_bar and v_bar outputs (either null).
+    // The gradients of Cbar . C(q, v) + Abar . A_G(q) + Dbar . dA_G(q, v) + Ibar . I_G(q), each
+    // cotangent optional: C_bar as C_bar[row * nv + column], I_G's as inertia_bar[row * 6 +
+    // column], the others as array[column * 6 + entry], all through the context's frame arrays,
+    // added onto its q_bar and v_bar outputs (either null). Only I_G's angular block I_c moves (see
+    // centroidal_map_columns): its cotangent B is one on every body's world inertia about the
+    // origin, and M ((B + B^T) c - 2 tr(B) c) one on the center.
     // Scratch: world_v() = v_i
     // then vbar_i, world_a() = the subtree sum of vbar, inertia6() and coriolis6() = the
     // composites then their adjoints, coord_c0() = sbar_k, coord_e() = dsbar_k, force() = Phi.
     template <class Context>
     ARTICULUS_HD void dense_vjp(Context& context, const typename Context::scalar_type* v,
         const typename Context::scalar_type* C_bar, const typename Context::scalar_type* map_bar,
-        const typename Context::scalar_type* rate_bar)
+        const typename Context::scalar_type* rate_bar,
+        const typename Context::scalar_type* inertia_bar = nullptr)
     {
         using value_type = typename Context::value_type;
         using motion = SpatialMotion<value_type>;
         using force = SpatialForce<value_type>;
         using matrix = SpatialMatrix6<value_type>;
         const bool coriolis = C_bar != nullptr || rate_bar != nullptr;
-        const bool centroidal = map_bar != nullptr || rate_bar != nullptr;
+        const bool centroidal = map_bar != nullptr || rate_bar != nullptr || inertia_bar != nullptr;
         const value_type one { typename Context::scalar_type(1) };
         CompositeCenter<value_type> center { };
         if (centroidal) {
@@ -280,6 +284,22 @@ namespace articulus::detail::algorithm_core
             }
         }
 
+        Mat3<value_type> origin_bar { };
+        if (inertia_bar != nullptr) {
+            set_frame_array_size(context, 6);
+            for (int row = 0; row < 3; ++row) {
+                const auto entries = context.load_frame_force(inertia_bar, row);
+                for (int column = 0; column < 3; ++column) {
+                    origin_bar(row, column) = entries.torque[column];
+                }
+            }
+            set_frame_array_size(context, nv);
+            const auto& c = center.com;
+            const value_type trace = origin_bar(0, 0) + origin_bar(1, 1) + origin_bar(2, 2);
+            const Vec3<value_type> both = origin_bar * c + origin_bar.transpose() * c;
+            com_bar += (both - c * (trace + trace)) * center.mass;
+        }
+
         // Root to leaf: the adjoints of every I_i and B_i, then those of v_i and the rigid dual.
         const value_type inverse_mass = centroidal ? one / center.mass : value_type { };
         const value_type half { typename Context::scalar_type(0.5) };
@@ -313,6 +333,13 @@ namespace articulus::detail::algorithm_core
                 }
                 vbar += inertia.mul(momentum_bar);
                 add_outer(Ibar, momentum_bar, velocity, one);
+                if (inertia_bar != nullptr) {
+                    for (int row = 0; row < 3; ++row) {
+                        for (int column = 0; column < 3; ++column) {
+                            Ibar(row, column) += origin_bar(row, column);
+                        }
+                    }
+                }
             }
             context.world_a(body) = as_motion(vbar);
             context.force(body) = rigid_cotangent(Ibar, inertia);

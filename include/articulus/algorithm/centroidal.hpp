@@ -33,7 +33,7 @@ namespace articulus
 
         template <class T>
         void centroidal_map_run(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
-            const T* v, T* map, T* map_rate, T* inertia)
+            const T* v, T* map, T* map_rate, T* inertia, T* inertia_rate = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
@@ -51,7 +51,8 @@ namespace articulus
             const auto run = [&](auto mimic) {
                 auto context = dynamics_product_context<decltype(mimic)::value>(
                     model, workspace, nullptr, nullptr, nullptr);
-                algorithm_core::centroidal_map_columns(context, v, map, map_rate, inertia);
+                algorithm_core::centroidal_map_columns(
+                    context, v, map, map_rate, inertia, inertia_rate);
             };
             if (model.nmimic > 0) {
                 run(std::true_type { });

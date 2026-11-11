@@ -140,6 +140,29 @@ namespace articulus::cuda
     } // namespace
 
     template <class T>
+    void center_of_mass_jvp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#else
+        (void)model;
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        batch.ensure_center_of_mass_storage();
+        const bool mimic = batch.model_view().nmimic > 0;
+        const auto kernel
+            = mimic ? center_of_mass_kernel<T, true> : center_of_mass_kernel<T, false>;
+        detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_threads_, stream,
+            "center_of_mass kernel launch", batch.model_view(), batch.workspace_view(),
+            batch.q_data(), static_cast<const T*>(batch.dq_data()), static_cast<const T*>(nullptr),
+            1, true, true, false, batch.com_, batch.com_velocity_, batch.com_acceleration_);
+        // The body velocities and the center's velocity are those along dq, not v.
+        batch.invalidate_computed_state();
+    }
+
+    template <class T>
     void center_of_mass(
         const DeviceModel<T>& model, Batch<T>& batch, int level, cudaStream_t stream)
     {
@@ -236,6 +259,9 @@ namespace articulus::cuda
         batch.com_jacobian_derivative_valid_ = true;
     }
 
+    template void center_of_mass_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void center_of_mass_jvp<double>(
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     template void center_of_mass<float>(
         const DeviceModel<float>&, Batch<float>&, int, cudaStream_t);
     template void center_of_mass<double>(

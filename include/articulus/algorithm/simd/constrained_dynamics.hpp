@@ -10,7 +10,9 @@
  * The same quantities and conventions as the scalar `algorithm/constrained_dynamics.hpp`, for every robot of a
  * batch, with one contact set for the whole batch and the layouts of `simd/contacts.hpp`. The references are
  * `references[(contact * 7 + entry) * batch_size + robot]`, or in `simd::robot_major`
- * `references[robot * 7 * contacts + contact * 7 + entry]`. A pack iterates until all its robots have converged;
+ * `references[robot * 7 * contacts + contact * 7 + entry]`. Body-local wrenches (`external_forces`, and their
+ * tangents for the JVPs) are in `aba`'s batch layout, `[(body * 6 + component) * batch_size + robot]`, in both
+ * namespaces. A pack iterates until all its robots have converged;
  * the result is the most refinements and the largest residual over the batch.
  *
  * @guide{math,Section "Constrained dynamics"}
@@ -35,6 +37,14 @@ namespace articulus::simd
     namespace detail
     {
 
+        // Body-local wrenches and their tangents, `aba`'s layout
+        // (`forces[(body * 6 + component) * batch + robot]`), either null.
+        template <class T> struct ConstraintExternal
+        {
+            const T* forces { nullptr };
+            const T* tangents { nullptr };
+        };
+
         template <class T> void validate_constraint_settings(const ConstraintSettings<T>& settings)
         {
             if (!(settings.mu > T(0))) {
@@ -52,10 +62,11 @@ namespace articulus::simd
         }
 
         // `job(context, block, packed_robot)` for every pack, with the set attached, the
-        // transforms at q, and the constraint scratch.
+        // transforms at q, the body-local wrenches, and the constraint scratch.
         template <bool HasMimic, ArrayLayout Layout, class T, int Width, class Job>
         void constraint_pass(const Model<T>& model, Workspace<T, Width>& workspace,
-            const ContactSet<T>& set, const T* q, const T* references, bool cotangents, Job&& job)
+            const ContactSet<T>& set, const T* q, const T* references, bool cotangents,
+            const ConstraintExternal<T>& external, Job&& job)
         {
             const ContactForces<T> contacts { &set };
             const ContactSetView<T> arrays = contact_view(&contacts);
@@ -77,6 +88,8 @@ namespace articulus::simd
                     context.constraint_step_data = block.output(model.nv());
                     context.constraint_base_data = block.output(model.nv());
                     context.constraint_references = references;
+                    context.external_forces = external.forces;
+                    context.external_force_tangents = external.tangents;
                     job(context, block, packed_robot);
                 });
         }
@@ -86,7 +99,7 @@ namespace articulus::simd
         template <ArrayLayout Layout, class T, int Width, class Job>
         ConstraintResult<T> constraint_run(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
-            const T* references, bool cotangents, Job&& job)
+            const T* references, bool cotangents, const ConstraintExternal<T>& external, Job&& job)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
@@ -107,10 +120,10 @@ namespace articulus::simd
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
                 constraint_pass<true, Layout>(
-                    model, workspace, set, q, references, cotangents, job);
+                    model, workspace, set, q, references, cotangents, external, job);
             } else {
                 constraint_pass<false, Layout>(
-                    model, workspace, set, q, references, cotangents, job);
+                    model, workspace, set, q, references, cotangents, external, job);
             }
             ConstraintResult<T> result { };
             for (int pack = 0; pack < workspace.packed_batch_size(); ++pack) {
@@ -440,12 +453,13 @@ namespace articulus::simd
         template <ArrayLayout Layout, class T, int Width, class Free>
         ConstraintResult<T> direct_run(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
-            const T* references, ConstraintBatch<T>& d, T* jump, T* forces, Free&& free)
+            const T* references, const ConstraintExternal<T>& external, ConstraintBatch<T>& d,
+            T* jump, T* forces, Free&& free)
         {
             const std::size_t B = d.B, N = d.N, K = d.K;
             T* r = workspace.constraint_values(2, set.force_dimension());
             begin_frame_pass(d);
-            constraint_run<Layout>(model, workspace, set, settings, q, references, false,
+            constraint_run<Layout>(model, workspace, set, settings, q, references, false, external,
                 [&](auto& context, auto& block, int packed_robot) {
                     free(context, block, packed_robot, r);
                     constraint_frame_pass(context, d);
@@ -512,14 +526,15 @@ namespace articulus::simd
         template <ArrayLayout Layout, class T, int Width>
         ConstraintResult<T> constrained_aba(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const T* q, const T* v, const T* tau,
-            const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references)
+            const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references,
+            const ConstraintExternal<T>& external = { })
         {
             const int nv = model.nv();
             if (settings.solver == ConstraintSolver::Direct) {
                 auto d = constraint_batch<Layout>(
                     model, workspace, set, q, 2 * static_cast<std::size_t>(workspace.batch_size()));
-                return direct_run<Layout>(model, workspace, set, settings, q, references, d, a,
-                    lambda, [&](auto& context, auto& block, int packed_robot, T* r) {
+                return direct_run<Layout>(model, workspace, set, settings, q, references, external,
+                    d, a, lambda, [&](auto& context, auto& block, int packed_robot, T* r) {
                         context.v_input = block.input(v, nv);
                         context.tau_input = block.input(tau, nv);
                         T* pack_a = block.output(nv);
@@ -531,7 +546,7 @@ namespace articulus::simd
                     });
             }
             return constraint_run<Layout>(model, workspace, set, settings, q, references, false,
-                [&](auto& context, auto& block, int packed_robot) {
+                external, [&](auto& context, auto& block, int packed_robot) {
                     context.v_input = block.input(v, nv);
                     context.tau_input = block.input(tau, nv);
                     T* pack_a = block.output(nv);
@@ -557,7 +572,7 @@ namespace articulus::simd
                 const std::size_t count = static_cast<std::size_t>(workspace.batch_size()) * nv;
                 std::copy(v, v + count, v_plus);
                 return direct_run<Layout>(model, workspace, set, settings, q,
-                    static_cast<const T*>(nullptr), d, v_plus, impulse,
+                    static_cast<const T*>(nullptr), ConstraintExternal<T> { }, d, v_plus, impulse,
                     [&](auto& context, auto& block, int, T* r) {
                         context.v_input = block.input(v, nv);
                         articulus::detail::algorithm_core::forward_velocities(context);
@@ -566,7 +581,7 @@ namespace articulus::simd
                     });
             }
             return constraint_run<Layout>(model, workspace, set, settings, q,
-                static_cast<const T*>(nullptr), false,
+                static_cast<const T*>(nullptr), false, ConstraintExternal<T> { },
                 [&](auto& context, auto& block, int packed_robot) {
                     const T* pack_v = block.input(v, nv);
                     context.v_input = pack_v;
@@ -589,10 +604,12 @@ namespace articulus::simd
     template <class T, int Width>
     ConstraintResult<T> constrained_aba(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau,
-        const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr)
+        const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr,
+        const T* external_forces = nullptr)
     {
-        return detail::constrained_aba<ArrayLayout::coordinate_major>(
-            model, workspace, set, q, v, tau, settings, a, lambda, references);
+        return detail::constrained_aba<ArrayLayout::coordinate_major>(model, workspace, set, q, v,
+            tau, settings, a, lambda, references,
+            detail::ConstraintExternal<T> { external_forces });
     }
 
     // clang-format off
@@ -622,7 +639,8 @@ namespace articulus::simd
         const std::size_t B = d.B, K = d.K;
         const int m = static_cast<int>(K);
         detail::constraint_run<ArrayLayout::coordinate_major>(model, workspace, set, settings, q,
-            static_cast<const T*>(nullptr), false, [&](auto& context, auto&, int) {
+            static_cast<const T*>(nullptr), false, detail::ConstraintExternal<T> { },
+            [&](auto& context, auto&, int) {
                 articulus::detail::algorithm_core::contact_world_transforms(context);
                 detail::constraint_frame_pass(context, d);
             });
@@ -674,10 +692,12 @@ namespace articulus::simd
         template <class T, int Width>
         ConstraintResult<T> constrained_aba(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const T* q, const T* v, const T* tau,
-            const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr)
+            const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr,
+            const T* external_forces = nullptr)
         {
-            return simd::detail::constrained_aba<ArrayLayout::robot_major>(
-                model, workspace, set, q, v, tau, settings, a, lambda, references);
+            return simd::detail::constrained_aba<ArrayLayout::robot_major>(model, workspace, set, q,
+                v, tau, settings, a, lambda, references,
+                simd::detail::ConstraintExternal<T> { external_forces });
         }
 
         template <class T, int Width>

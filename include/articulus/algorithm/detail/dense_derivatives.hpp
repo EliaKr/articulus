@@ -124,11 +124,12 @@ namespace articulus::detail
         }
     }
 
-    // The VJP of C, A_G and dA_G: cotangents lifted with mimic joints, run, gradients projected.
+    // The VJP of C, A_G, dA_G and I_G: cotangents lifted with mimic joints (I_G's needs none),
+    // run, gradients projected.
     template <class T>
     void dense_vjp_run(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* C_bar,
-        const T* map_bar, const T* rate_bar, T* q_bar, T* v_bar)
+        const T* map_bar, const T* rate_bar, T* q_bar, T* v_bar, const T* inertia_bar = nullptr)
     {
         const int n = model.nv;
         const bool tree = model.nmimic > 0;
@@ -158,7 +159,7 @@ namespace articulus::detail
             context.q_bar_output = gradients[0];
             context.v_bar_output = gradients[1];
             algorithm_core::dense_vjp(
-                context, state.v, cotangents[0], cotangents[1], cotangents[2]);
+                context, state.v, cotangents[0], cotangents[1], cotangents[2], inertia_bar);
         });
         if (tree) {
             if (q_bar != nullptr) {

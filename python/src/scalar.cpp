@@ -169,13 +169,13 @@ namespace articulus_py
                 "q integrated along the tangent vector v for a time dt, on the manifold.");
             m.def(
                 "interpolate",
-                [](Handle& h, const In1<T>& q0, const In1<T>& q1, T t, const nb::object& out) {
+                [](Handle& h, const In1<T>& q0, const In1<T>& q1, T alpha, const nb::object& out) {
                     auto result = vector_output<T>(out, static_cast<std::size_t>(h.model.nq()));
-                    articulus::interpolate(h.model, q0.data(), q1.data(), t, result.data);
+                    articulus::interpolate(h.model, q0.data(), q1.data(), alpha, result.data);
                     return result.object;
                 },
-                "model"_a, "q0"_a, "q1"_a, "t"_a, nb::kw_only(), "out"_a = none,
-                "The configuration a fraction t of the way from q0 to q1 along the geodesic.");
+                "model"_a, "q0"_a, "q1"_a, "alpha"_a, nb::kw_only(), "out"_a = none,
+                "The configuration a fraction alpha of the way from q0 to q1 along the geodesic.");
             m.def(
                 "difference",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1, const nb::object& out) {
@@ -1319,35 +1319,43 @@ namespace articulus_py
                 "(g, q_bar): g(q) and the gradient of g_bar . g(q).");
             m.def(
                 "potential_energy",
-                [](Handle& h, const In1<T>& q, bool gradient, W* workspace) -> nb::object {
-                    if (!gradient) {
-                        return nb::cast(articulus::potential_energy(
-                            h.model, pick_workspace(h, workspace), q.data()));
-                    }
+                [](Handle& h, const In1<T>& q, W* workspace) {
+                    return articulus::potential_energy(
+                        h.model, pick_workspace(h, workspace), q.data());
+                },
+                "model"_a, "q"_a, nb::kw_only(), "workspace"_a = none, "V(q) = -M g . c(q).");
+            m.def(
+                "potential_energy_vjp",
+                [](Handle& h, const In1<T>& q, T energy_bar, W* workspace) {
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     const T energy = articulus::potential_energy(
                         h.model, pick_workspace(h, workspace), q.data(), q_bar.data);
+                    scale(q_bar.data, nv(h), energy_bar);
                     return nb::make_tuple(energy, q_bar.object);
                 },
-                "model"_a, "q"_a, nb::kw_only(), "gradient"_a = false, "workspace"_a = none,
-                "V(q) = -M g . c(q); with gradient, (V, dV/dq), and dV/dq is g(q).");
+                "model"_a, "q"_a, "energy_bar"_a = T(1), nb::kw_only(), "workspace"_a = none,
+                "(V, q_bar): V(q) and energy_bar dV/dq, dV/dq being g(q).");
             m.def(
                 "kinetic_energy",
-                [](Handle& h, const In1<T>& q, const In1<T>& v, bool gradient,
-                    W* workspace) -> nb::object {
-                    if (!gradient) {
-                        return nb::cast(articulus::kinetic_energy(
-                            h.model, pick_workspace(h, workspace), q.data(), v.data()));
-                    }
+                [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace) {
+                    return articulus::kinetic_energy(
+                        h.model, pick_workspace(h, workspace), q.data(), v.data());
+                },
+                "model"_a, "q"_a, "v"_a, nb::kw_only(), "workspace"_a = none,
+                "T(q, v) = 1/2 v^T M v, armature included.");
+            m.def(
+                "kinetic_energy_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, T energy_bar, W* workspace) {
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     auto v_bar = vector_output<T>(nb::none(), nv(h));
                     const T energy = articulus::kinetic_energy(h.model,
                         pick_workspace(h, workspace), q.data(), v.data(), q_bar.data, v_bar.data);
+                    scale(q_bar.data, nv(h), energy_bar);
+                    scale(v_bar.data, nv(h), energy_bar);
                     return nb::make_tuple(energy, q_bar.object, v_bar.object);
                 },
-                "model"_a, "q"_a, "v"_a, nb::kw_only(), "gradient"_a = false, "workspace"_a = none,
-                "T(q, v) = 1/2 v^T M v, armature included; with gradient, (T, dT/dq, dT/dv), dT/dv "
-                "being M v.");
+                "model"_a, "q"_a, "v"_a, "energy_bar"_a = T(1), nb::kw_only(), "workspace"_a = none,
+                "(T, q_bar, v_bar): T(q, v) and energy_bar times (dT/dq, dT/dv), dT/dv being M v.");
             m.def(
                 "coriolis_matrix_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
@@ -1378,17 +1386,76 @@ namespace articulus_py
                 "(q_bar, v_bar), the gradients of sum(C_bar * C(q, v)), in one pass.");
             m.def(
                 "centroidal_map_vjp",
-                [](Handle& h, const In1<T>& q, const In2<T>& map_bar, W* workspace) {
-                    require(map_bar.shape(0) == nv(h) && map_bar.shape(1) == 6,
+                [](Handle& h, const In1<T>& q, const std::optional<In2<T>>& map_bar,
+                    const std::optional<In1<T>>& v, const std::optional<In2<T>>& inertia_bar,
+                    const std::optional<In1<T>>& momentum_bar, W* workspace) -> nb::object {
+                    require(!map_bar || (map_bar->shape(0) == nv(h) && map_bar->shape(1) == 6),
                         "map_bar must have shape (nv, 6)");
+                    require(
+                        !inertia_bar || (inertia_bar->shape(0) == 6 && inertia_bar->shape(1) == 6),
+                        "inertia_bar must have shape (6, 6)");
+                    require(!momentum_bar || v, "momentum_bar needs v");
+                    require(!momentum_bar || momentum_bar->shape(0) == 6,
+                        "momentum_bar must have 6 values");
+                    articulus::Workspace<T>& ws = pick_workspace(h, workspace);
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
-                    articulus::centroidal_map_vjp(h.model, pick_workspace(h, workspace),
-                        pick_derivatives(h, workspace), q.data(), map_bar.data(), q_bar.data);
-                    return q_bar.object;
+                    articulus::centroidal_map_vjp(h.model, ws, pick_derivatives(h, workspace),
+                        q.data(), map_bar ? map_bar->data() : nullptr,
+                        inertia_bar ? inertia_bar->data() : nullptr, q_bar.data);
+                    if (!v) {
+                        return q_bar.object;
+                    }
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    std::fill_n(v_bar.data, nv(h), T(0));
+                    if (momentum_bar) {
+                        Owned<T> momentum_q_bar(nv(h)), momentum(6);
+                        articulus::centroidal_momentum_vjp(h.model, ws, pick_vjp(h, workspace),
+                            q.data(), v->data(), momentum_bar->data(), momentum_q_bar.data(),
+                            v_bar.data, momentum.data());
+                        for (std::size_t i = 0; i < nv(h); ++i) {
+                            q_bar.data[i] += momentum_q_bar.data()[i];
+                        }
+                    }
+                    return nb::make_tuple(q_bar.object, v_bar.object);
                 },
-                "model"_a, "q"_a, "map_bar"_a, nb::kw_only(), "workspace"_a = none,
-                "The q gradient of the centroidal map, for a cotangent (nv, 6) on its columns, in "
-                "one pass.");
+                "model"_a, "q"_a, "map_bar"_a.none(), "v"_a = none, nb::kw_only(),
+                "inertia_bar"_a = none, "momentum_bar"_a = none, "workspace"_a = none,
+                "The q gradient of the centroidal map for a cotangent (nv, 6) on its columns, in "
+                "one pass; with v, (q_bar, v_bar) of centroidal_map(q, v) for cotangents on its "
+                "(map, inertia, momentum), inertia_bar (6, 6) and momentum_bar 6 values. Any "
+                "cotangent may be None. inertia_bar needs no v.");
+            m.def(
+                "centroidal_map_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, const std::optional<In1<T>>& v,
+                    const std::optional<In1<T>>& dv, W* workspace) -> nb::object {
+                    require(!dv || v, "centroidal_map_jvp needs v when dv is given");
+                    articulus::Workspace<T>& ws = pick_workspace(h, workspace);
+                    Owned<T> map(nv(h) * 6), dmap(nv(h) * 6);
+                    if (!v) {
+                        articulus::centroidal_map_jvp(h.model, ws, q.data(), dq.data(), map.data(),
+                            dmap.data(), static_cast<T*>(nullptr), static_cast<T*>(nullptr));
+                        return nb::make_tuple(
+                            make_matrix(map, 6, nv(h), true), make_matrix(dmap, 6, nv(h), true));
+                    }
+                    Owned<T> inertia(36), dinertia(36), momentum(6), dmomentum(6);
+                    articulus::centroidal_map_jvp(h.model, ws, q.data(), dq.data(), map.data(),
+                        dmap.data(), inertia.data(), dinertia.data());
+                    const std::vector<T> zero(nv(h), T(0));
+                    articulus::centroidal_momentum_jvp(h.model, ws, pick_jvp(h, workspace),
+                        q.data(), v->data(), dq.data(), dv ? dv->data() : zero.data(),
+                        momentum.data(), dmomentum.data());
+                    return nb::make_tuple(
+                        nb::make_tuple(make_matrix(map, 6, nv(h), true),
+                            make_matrix(inertia, 6, 6, false), make_vector(momentum, 6)),
+                        nb::make_tuple(make_matrix(dmap, 6, nv(h), true),
+                            make_matrix(dinertia, 6, 6, false), make_vector(dmomentum, 6)));
+                },
+                "model"_a, "q"_a, "dq"_a, "v"_a = none, "dv"_a = none, nb::kw_only(),
+                "workspace"_a = none,
+                "(A, dA) of the centroidal map, each (6, nv), dA its tangent along dq; with v, "
+                "((A, inertia, momentum), their tangents) of centroidal_map(q, v) along (dq, dv), "
+                "dv "
+                "zero when None.");
             m.def(
                 "centroidal_map_time_variation_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
@@ -1441,6 +1508,21 @@ namespace articulus_py
                 "model"_a, "q"_a, "jacobian_bar"_a, nb::kw_only(), "workspace"_a = none,
                 "The q cotangent of the center-of-mass Jacobian, for a cotangent (nv, 3) on its "
                 "columns, without any second-order tensor.");
+            m.def(
+                "center_of_mass_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, W* workspace) {
+                    articulus::Vec3<T> com, dcom;
+                    articulus::center_of_mass(
+                        h.model, pick_workspace(h, workspace), q.data(), dq.data(), &com, &dcom);
+                    Owned<T> position(3), tangent(3);
+                    for (int i = 0; i < 3; ++i) {
+                        position.data()[i] = com[i];
+                        tangent.data()[i] = dcom[i];
+                    }
+                    return nb::make_tuple(make_vector(position, 3), make_vector(tangent, 3));
+                },
+                "model"_a, "q"_a, "dq"_a, nb::kw_only(), "workspace"_a = none,
+                "(com, dcom): the world center of mass and its tangent J_com(q) dq along dq.");
             m.def(
                 "center_of_mass_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& com_bar, W* workspace) {
@@ -1683,18 +1765,21 @@ namespace articulus_py
                 [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
                     const In1<T>& v, const In1<T>& tau, const PyConstraintSettings* settings,
                     const std::optional<In1<T>>& references,
-                    const std::optional<In1<T>>& lambda_guess, W* workspace) {
+                    const std::optional<In1<T>>& lambda_guess,
+                    const std::optional<In2<T>>& external_forces, W* workspace) {
+                    const ExternalForces<T> wrenches(h, external_forces);
                     auto a = vector_output<T>(nb::none(), nv(h));
                     auto lambda = vector_output<T>(nb::none(), rows_of(contacts));
                     const auto s = with_guess(contacts, settings, lambda_guess, lambda.data,
                         "lambda_guess must have shape (force_dimension,)");
                     const auto result = articulus::constrained_aba(h.model,
                         pick_workspace(h, workspace), contacts, q.data(), v.data(), tau.data(), s,
-                        a.data, lambda.data, refs(contacts, references));
+                        a.data, lambda.data, refs(contacts, references), wrenches.data);
                     return nb::make_tuple(a.object, lambda.object, PyConstraintResult(result));
                 },
                 "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "settings"_a = none,
-                "references"_a = none, "lambda_guess"_a = none, "workspace"_a = none,
+                "references"_a = none, "lambda_guess"_a = none, "external_forces"_a = none,
+                "workspace"_a = none,
                 "(a, lambda, result): the forward dynamics under the contacts, M a + h - Jc^T "
                 "lambda = tau with contact_acceleration(a) (plus the Baumgarte terms) zero, and "
                 "the ConstraintResult. lambda (force_dimension,) is in the contacts' coordinates; "
@@ -1710,7 +1795,11 @@ namespace articulus_py
                     const In1<T>& v, const In1<T>& tau, const In1<T>& dq, const In1<T>& dv,
                     const In1<T>& dtau, const PyConstraintSettings* settings,
                     const std::optional<In1<T>>& references,
-                    const std::optional<In1<T>>& lambda_guess, W* workspace) {
+                    const std::optional<In1<T>>& lambda_guess,
+                    const std::optional<In2<T>>& external_forces,
+                    const std::optional<In2<T>>& external_force_tangents, W* workspace) {
+                    const ExternalForces<T> wrenches(h, external_forces);
+                    const ExternalForces<T> wrench_tangents(h, external_force_tangents);
                     auto a = vector_output<T>(nb::none(), nv(h));
                     auto da = vector_output<T>(nb::none(), nv(h));
                     auto lambda = vector_output<T>(nb::none(), rows_of(contacts));
@@ -1720,12 +1809,14 @@ namespace articulus_py
                     const auto result = articulus::constrained_aba_jvp(h.model,
                         pick_workspace(h, workspace), pick_jvp(h, workspace), contacts, q.data(),
                         v.data(), tau.data(), dq.data(), dv.data(), dtau.data(), s, a.data,
-                        lambda.data, da.data, dlambda.data, refs(contacts, references));
+                        lambda.data, da.data, dlambda.data, refs(contacts, references),
+                        wrenches.data, wrench_tangents.data);
                     return nb::make_tuple(a.object, lambda.object, da.object, dlambda.object,
                         PyConstraintResult(result));
                 },
                 "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a,
                 nb::kw_only(), "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
+                "external_forces"_a = none, "external_force_tangents"_a = none,
                 "workspace"_a = none,
                 "(a, lambda, da, dlambda, result): constrained_aba and its tangent along (dq, dv, "
                 "dtau); the references are constants.");
@@ -1735,7 +1826,9 @@ namespace articulus_py
                     const In1<T>& v, const In1<T>& tau, const In1<T>& a_bar,
                     const std::optional<In1<T>>& lambda_bar, const PyConstraintSettings* settings,
                     const std::optional<In1<T>>& references,
-                    const std::optional<In1<T>>& lambda_guess, W* workspace) {
+                    const std::optional<In1<T>>& lambda_guess,
+                    const std::optional<In2<T>>& external_forces, W* workspace) {
+                    const ExternalForces<T> wrenches(h, external_forces);
                     require(!lambda_bar || lambda_bar->size() == rows_of(contacts),
                         "lambda_bar must have force_dimension values");
                     auto a = vector_output<T>(nb::none(), nv(h));
@@ -1745,17 +1838,18 @@ namespace articulus_py
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     auto v_bar = vector_output<T>(nb::none(), nv(h));
                     auto tau_bar = vector_output<T>(nb::none(), nv(h));
-                    const auto result = articulus::constrained_aba_vjp(h.model,
-                        pick_workspace(h, workspace), pick_vjp(h, workspace), contacts, q.data(),
-                        v.data(), tau.data(), a_bar.data(),
-                        lambda_bar ? lambda_bar->data() : nullptr, s, a.data, lambda.data,
-                        q_bar.data, v_bar.data, tau_bar.data, refs(contacts, references));
+                    const auto result
+                        = articulus::constrained_aba_vjp(h.model, pick_workspace(h, workspace),
+                            pick_vjp(h, workspace), contacts, q.data(), v.data(), tau.data(),
+                            a_bar.data(), lambda_bar ? lambda_bar->data() : nullptr, s, a.data,
+                            lambda.data, q_bar.data, v_bar.data, tau_bar.data,
+                            refs(contacts, references), wrenches.data);
                     return nb::make_tuple(a.object, lambda.object, q_bar.object, v_bar.object,
                         tau_bar.object, PyConstraintResult(result));
                 },
                 "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
                 "lambda_bar"_a = none, "settings"_a = none, "references"_a = none,
-                "lambda_guess"_a = none, "workspace"_a = none,
+                "lambda_guess"_a = none, "external_forces"_a = none, "workspace"_a = none,
                 "(a, lambda, q_bar, v_bar, tau_bar, result) for the cotangents a_bar and "
                 "lambda_bar (zero when omitted). With redundant contacts lambda_bar is projected "
                 "onto what can change the least-norm forces.");
@@ -1763,7 +1857,9 @@ namespace articulus_py
                 "constrained_aba_derivatives",
                 [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
                     const In1<T>& v, const In1<T>& tau, const PyConstraintSettings* settings,
-                    const std::optional<In1<T>>& references, W* workspace) {
+                    const std::optional<In1<T>>& references,
+                    const std::optional<In2<T>>& external_forces, W* workspace) {
+                    const ExternalForces<T> wrenches(h, external_forces);
                     const std::size_t n = nv(h), rows = rows_of(contacts);
                     auto da_dq = matrix_output<T>(nb::none(), n, n);
                     auto da_dv = matrix_output<T>(nb::none(), n, n);
@@ -1778,13 +1874,13 @@ namespace articulus_py
                         pick_jvp(h, workspace), contacts, q.data(), v.data(), tau.data(),
                         constraint_settings<T>(settings), a.data, lambda.data, da_dq.data,
                         da_dv.data, da_dtau.data, dl_dq.data, dl_dv.data, dl_dtau.data,
-                        refs(contacts, references));
+                        refs(contacts, references), wrenches.data);
                     return nb::make_tuple(da_dq.object, da_dv.object, da_dtau.object, dl_dq.object,
                         dl_dv.object, dl_dtau.object, a.object, lambda.object,
                         PyConstraintResult(result));
                 },
                 "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "settings"_a = none,
-                "references"_a = none, "workspace"_a = none,
+                "references"_a = none, "external_forces"_a = none, "workspace"_a = none,
                 "(da/dq, da/dv, da/dtau, dlambda/dq, dlambda/dv, dlambda/dtau, a, lambda, "
                 "result): the dense derivatives of constrained_aba, (nv, nv) and "
                 "(force_dimension, nv); the derivative with respect to q is with respect to the "

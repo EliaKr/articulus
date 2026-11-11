@@ -26,12 +26,13 @@ namespace articulus::simd
         template <ArrayLayout Layout, class T, int Width, class Rhs>
         void direct_tangent(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
-            const T* references, ConstraintBatch<T>& d, T* x_out, T* y_out, Rhs&& rhs)
+            const T* references, const ConstraintExternal<T>& external, ConstraintBatch<T>& d,
+            T* x_out, T* y_out, Rhs&& rhs)
         {
             T* R = d.extra + 2 * d.B;
             T* Rc = workspace.constraint_values(1, set.force_dimension());
             begin_frame_pass(d);
-            constraint_run<Layout>(model, workspace, set, settings, q, references, false,
+            constraint_run<Layout>(model, workspace, set, settings, q, references, false, external,
                 [&](auto& context, auto& block, int packed_robot) {
                     rhs(context, block, packed_robot, R, Rc);
                     constraint_frame_pass(context, d);
@@ -45,18 +46,18 @@ namespace articulus::simd
             Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
             const T* tau, const T* dq, const T* dv, const T* dtau,
             const ConstraintSettings<T>& settings, T* a, T* lambda, T* da, T* dlambda,
-            const T* references)
+            const T* references, const ConstraintExternal<T>& external = { })
         {
             const int nv = model.nv(), m = set.force_dimension();
             if (settings.solver == ConstraintSolver::Direct) {
                 const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
                 const ConstraintResult<T> result = constrained_aba<Layout>(
-                    model, workspace, set, q, v, tau, settings, a, lambda, references);
+                    model, workspace, set, q, v, tau, settings, a, lambda, references, external);
                 auto d = constraint_batch<Layout>(
                     model, workspace, set, q, 2 * B + B * static_cast<std::size_t>(nv));
                 std::fill(da, da + B * static_cast<std::size_t>(nv), T(0));
-                direct_tangent<Layout>(model, workspace, set, settings, q, references, d, da,
-                    dlambda, [&](auto& context, auto& block, int packed_robot, T* R, T* Rc) {
+                direct_tangent<Layout>(model, workspace, set, settings, q, references, external, d,
+                    da, dlambda, [&](auto& context, auto& block, int packed_robot, T* R, T* Rc) {
                         context.v_input = block.input(v, nv);
                         const T* pack_a = block.input(a, nv);
                         context.dq_input = block.input(dq, nv);
@@ -73,7 +74,7 @@ namespace articulus::simd
                 return result;
             }
             return constraint_run<Layout>(model, workspace, set, settings, q, references, false,
-                [&](auto& context, auto& block, int packed_robot) {
+                external, [&](auto& context, auto& block, int packed_robot) {
                     context.v_input = block.input(v, nv);
                     context.tau_input = block.input(tau, nv);
                     const T* pack_dq = block.input(dq, nv);
@@ -117,7 +118,7 @@ namespace articulus::simd
                 auto d = constraint_batch<Layout>(model, workspace, set, q, 2 * B + count);
                 std::copy(dv, dv + count, dv_plus);
                 direct_tangent<Layout>(model, workspace, set, settings, q,
-                    static_cast<const T*>(nullptr), d, dv_plus, dimpulse,
+                    static_cast<const T*>(nullptr), ConstraintExternal<T> { }, d, dv_plus, dimpulse,
                     [&](auto& context, auto& block, int, T* R, T* Rc) {
                         const T* pack_v = block.input(v, nv);
                         const T* pack_v_plus = block.input(v_plus, nv);
@@ -144,7 +145,7 @@ namespace articulus::simd
                 return result;
             }
             return constraint_run<Layout>(model, workspace, set, settings, q,
-                static_cast<const T*>(nullptr), false,
+                static_cast<const T*>(nullptr), false, ConstraintExternal<T> { },
                 [&](auto& context, auto& block, int packed_robot) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_dq = block.input(dq, nv);
@@ -187,10 +188,12 @@ namespace articulus::simd
     ConstraintResult<T> constrained_aba_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
         const T* dtau, const ConstraintSettings<T>& settings, T* a, T* lambda, T* da, T* dlambda,
-        const T* references = nullptr)
+        const T* references = nullptr, const T* external_forces = nullptr,
+        const T* external_force_tangents = nullptr)
     {
         return detail::constrained_aba_jvp<ArrayLayout::coordinate_major>(model, workspace, set, q,
-            v, tau, dq, dv, dtau, settings, a, lambda, da, dlambda, references);
+            v, tau, dq, dv, dtau, settings, a, lambda, da, dlambda, references,
+            detail::ConstraintExternal<T> { external_forces, external_force_tangents });
     }
 
     // clang-format off
@@ -213,10 +216,12 @@ namespace articulus::simd
             Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
             const T* tau, const T* dq, const T* dv, const T* dtau,
             const ConstraintSettings<T>& settings, T* a, T* lambda, T* da, T* dlambda,
-            const T* references = nullptr)
+            const T* references = nullptr, const T* external_forces = nullptr,
+            const T* external_force_tangents = nullptr)
         {
             return simd::detail::constrained_aba_jvp<ArrayLayout::robot_major>(model, workspace,
-                set, q, v, tau, dq, dv, dtau, settings, a, lambda, da, dlambda, references);
+                set, q, v, tau, dq, dv, dtau, settings, a, lambda, da, dlambda, references,
+                simd::detail::ConstraintExternal<T> { external_forces, external_force_tangents });
         }
 
         template <class T, int Width>

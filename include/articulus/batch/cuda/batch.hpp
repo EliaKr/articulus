@@ -1291,6 +1291,16 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
         }
 
+        // The device array of upload_external_forces(), in its layout, for a device-side upload
+        // (e.g. a transpose kernel enqueued on the caller's stream); the forces count as uploaded.
+        T* external_forces_upload_device()
+        {
+            ensure_external_force_storage();
+            has_external_forces_ = true;
+            generalized_accelerations_valid_ = false;
+            return external_forces_;
+        }
+
         void clear_external_forces()
         {
             has_external_forces_ = false;
@@ -1461,6 +1471,14 @@ namespace articulus::cuda
             ensure_external_force_tangent_storage();
             detail::copy_to_device(external_force_tangent_, forces.data(), count);
             has_external_force_tangent_ = count != 0;
+        }
+
+        // As external_forces_upload_device(), for the tangent of upload_external_force_tangent().
+        T* external_force_tangent_upload_device()
+        {
+            ensure_external_force_tangent_storage();
+            has_external_force_tangent_ = true;
+            return external_force_tangent_;
         }
 
         void clear_external_force_tangent() { has_external_force_tangent_ = false; }
@@ -3133,8 +3151,8 @@ namespace articulus::cuda
             const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
             tangent_inertia6_ = detail::allocate_zeroed<SpatialMatrix6<T>>(bodies * batch);
             tangent_coriolis6_ = detail::allocate_zeroed<SpatialMatrix6<T>>(bodies * batch);
-            dense_frames_
-                = detail::allocate_zeroed<T>(static_cast<std::size_t>(model_.nv) * 12 * batch);
+            dense_frames_ = detail::allocate_zeroed<T>(
+                (static_cast<std::size_t>(model_.nv) * 12 + 36) * batch);
         }
 
         // Everything above plus the RNEA-derivative scratch and outputs.
@@ -3416,6 +3434,9 @@ namespace articulus::cuda
         friend void centroidal_map_columns(
             const DeviceModel<U>&, Batch<U>&, U*, U*, U*, bool, cudaStream_t);
         template <class U>
+        friend void centroidal_map_jvp(
+            const DeviceModel<U>&, Batch<U>&, U*, U*, U*, U*, bool, cudaStream_t);
+        template <class U>
         friend void centroidal_dynamics_derivatives(
             const DeviceModel<U>&, Batch<U>&, U*, U*, U*, U*, bool, cudaStream_t);
         template <class U>
@@ -3449,6 +3470,8 @@ namespace articulus::cuda
         friend void compute_jacobians(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void center_of_mass(const DeviceModel<U>&, Batch<U>&, int, cudaStream_t);
+        template <class U>
+        friend void center_of_mass_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void compute_jacobians_time_derivative(
             const DeviceModel<U>&, Batch<U>&, cudaStream_t);

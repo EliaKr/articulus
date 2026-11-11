@@ -234,4 +234,33 @@ namespace articulus
             model.view(), workspace, derivatives, q, v, dq, dv, map_rate, dmap_rate);
     }
 
+    // clang-format off
+    /**
+     * @brief @f$A_G(q)@f$ and the inertia @f$I_G(q)@f$ at the center of mass, with their tangents
+     * along `dq`: @f$\dot A_G(q,dq)@f$ and @f$\dot I_G(q,dq)@f$.
+     *
+     * The map and its tangent are `array[column * 6 + entry]`, the inertias `array[row * 6 +
+     * column]` as `centroidal_map`'s; any output may be null. Only the angular block of @f$I_G@f$
+     * moves, so the tangent is zero elsewhere.
+     * @complexity One forward and one backward pass, as `centroidal_map_time_variation`.
+     */
+    // clang-format on
+    template <class T>
+    void centroidal_map_jvp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const T* dq, T* map, T* map_tangent, T* inertia, T* inertia_tangent)
+    {
+        detail::require_coordinate_arrays(model, dq);
+        detail::centroidal_map_run(
+            model, workspace, q, dq, map, map_tangent, inertia, inertia_tangent);
+    }
+
+    /** @overload */
+    template <class T>
+    void centroidal_map_jvp(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* dq,
+        T* map, T* map_tangent, T* inertia, T* inertia_tangent)
+    {
+        centroidal_map_jvp(
+            model.view(), workspace, q, dq, map, map_tangent, inertia, inertia_tangent);
+    }
+
 } // namespace articulus

@@ -158,6 +158,21 @@ namespace articulus::simd
             static_cast<T*>(nullptr), map_rate, dmap_rate);
     }
 
+    // clang-format off
+    /**
+     * @brief Per robot, see `articulus::centroidal_map_jvp`: the map and its tangent in the layout of
+     * `centroidal_map`, the inertias `inertia[(row * 6 + column) * batch + robot]`, any output null.
+     */
+    // clang-format on
+    template <class T, int Width>
+    void centroidal_map_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* dq, T* map, T* map_tangent, T* inertia, T* inertia_tangent)
+    {
+        detail::require_coordinate_arrays(model, workspace, dq);
+        detail::centroidal_map_run<ArrayLayout::coordinate_major>(
+            model, workspace, q, dq, map, map_tangent, inertia, inertia_tangent);
+    }
+
     namespace robot_major
     {
 
@@ -272,6 +287,16 @@ namespace articulus::simd
             detail::require_coordinate_arrays(model, workspace, v, dq, dv);
             detail::dense_jvp_robot_major(model, workspace, q, v, dq, dv, static_cast<T*>(nullptr),
                 static_cast<T*>(nullptr), map_rate, dmap_rate);
+        }
+
+        // `inertia[robot * 36 + row * 6 + column]`, as its tangent; any output null.
+        template <class T, int Width>
+        void centroidal_map_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* dq, T* map, T* map_tangent, T* inertia, T* inertia_tangent)
+        {
+            detail::require_coordinate_arrays(model, workspace, dq);
+            detail::centroidal_map_run<ArrayLayout::robot_major>(
+                model, workspace, q, dq, map, map_tangent, inertia, inertia_tangent);
         }
 
     } // namespace robot_major

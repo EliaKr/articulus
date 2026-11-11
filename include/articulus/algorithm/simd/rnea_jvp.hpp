@@ -186,6 +186,19 @@ namespace articulus::simd
                 &contacts);
         }
 
+        // With body-local wrenches in the batch's own layout,
+        // `external_forces[(body * 6 + component) * batch + robot]` whatever the layout of the
+        // other arrays, and contacts as above; `external_force_tangents` in the
+        // wrenches' layout. Any of them may be null.
+        template <class T, int Width>
+        void rnea_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
+            const T* external_force_tangents, const ContactForces<T>* contacts, T* tau, T* dtau)
+        {
+            rnea_jvp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, a, dq, dv, da,
+                external_forces, external_force_tangents, tau, dtau, contacts);
+        }
+
     } // namespace robot_major
 
 } // namespace articulus::simd

@@ -27,6 +27,17 @@ namespace articulus::cuda
         // Reaches the Batch's private scratch and caches.
         template <class T> struct ConstraintAccess
         {
+            // The body-local wrenches uploaded to the batch, and their tangents (null without).
+            static const T* external_forces(const Batch<T>& batch)
+            {
+                return batch.external_forces_device();
+            }
+
+            static const T* external_force_tangents(const Batch<T>& batch)
+            {
+                return batch.external_force_tangent_device();
+            }
+
             static int& threads(Batch<T>& batch, int operation)
             {
                 return batch.automatic_constraint_threads_[operation];
@@ -89,6 +100,9 @@ namespace articulus::cuda
             const T* a_bar { };
             const T* lambda_bar { };
             const T* references { };
+            // The batch's body-local wrenches and their tangents (null without them).
+            const T* external_forces { };
+            const T* external_force_tangents { };
             T* a { };
             T* lambda { };
             T* da { };
@@ -122,12 +136,16 @@ namespace articulus::cuda
         template <class T, bool HasMimic>
         __device__ detail::DynamicsContext<T, HasMimic> constraint_context(
             const ModelView<T>& model, const BatchWorkspaceView<T>& workspace, const T* q, int env,
-            const T* v, const T* tau, T* a, const T* references)
+            const T* v, const T* tau, T* a, const T* references,
+            const Arguments<T>* external = nullptr)
         {
             detail::KinematicsContext<T, HasMimic> kinematics { model, workspace, q, env };
             core::compute_transforms(kinematics);
             detail::DynamicsContext<T, HasMimic> context { model, workspace, v, nullptr, env,
-                nullptr, nullptr, tau, a };
+                external != nullptr ? external->external_forces : nullptr, nullptr, tau, a };
+            if (external != nullptr) {
+                context.external_force_tangents = external->external_force_tangents;
+            }
             detail::attach_contacts(context);
             // The constrained dynamics solve for the forces: none come from the batch.
             context.contact_forces = nullptr;
@@ -269,8 +287,8 @@ namespace articulus::cuda
             const auto& settings = arguments.settings;
             const auto root = root_of(model, env);
             if constexpr (Kind == dynamics || Kind == dynamics_jvp || Kind == dynamics_vjp) {
-                auto context = constraint_context<T, HasMimic>(
-                    model, workspace, q, env, v, arguments.tau, arguments.a, arguments.references);
+                auto context = constraint_context<T, HasMimic>(model, workspace, q, env, v,
+                    arguments.tau, arguments.a, arguments.references, &arguments);
                 core::forward_velocities(context);
                 const auto status
                     = core::constrained_aba(context, root, settings, arguments.a, arguments.lambda);
@@ -416,7 +434,7 @@ namespace articulus::cuda
                 = Kind == impulses || Kind == impulses_jvp || Kind == impulses_vjp;
             auto context = constraint_context<T, HasMimic>(model, workspace, q, env, v,
                 impulse ? nullptr : arguments.tau, impulse ? nullptr : arguments.a,
-                impulse ? nullptr : arguments.references);
+                impulse ? nullptr : arguments.references, impulse ? nullptr : &arguments);
             core::forward_velocities(context);
             T* free = values_of(workspace, m, 2);
             if constexpr (impulse) {
@@ -597,7 +615,7 @@ namespace articulus::cuda
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size);
             const std::size_t N = static_cast<std::size_t>(nv), K = static_cast<std::size_t>(m);
             auto context = constraint_context<T, HasMimic>(
-                model, workspace, q, env, v, nullptr, nullptr, arguments.references);
+                model, workspace, q, env, v, nullptr, nullptr, arguments.references, &arguments);
             context.a_input = arguments.a;
             for (std::size_t i = 0; i < K * N; ++i) {
                 arguments.R2q[i * B + env] = T(0);
@@ -792,6 +810,7 @@ namespace articulus::cuda
         arguments.a = a;
         arguments.lambda = lambda;
         arguments.references = references;
+        arguments.external_forces = detail::ConstraintAccess<T>::external_forces(batch);
         if (settings.solver == ConstraintSolver::Direct) {
             attach(arguments, matrices(model, batch, stream, true));
             launch_direct<dynamics>(
@@ -825,6 +844,9 @@ namespace articulus::cuda
         arguments.da = da;
         arguments.dlambda = dlambda;
         arguments.references = references;
+        arguments.external_forces = detail::ConstraintAccess<T>::external_forces(batch);
+        arguments.external_force_tangents
+            = detail::ConstraintAccess<T>::external_force_tangents(batch);
         if (settings.solver == ConstraintSolver::Direct) {
             attach(arguments, matrices(model, batch, stream, true));
             launch_direct<dynamics_jvp>(model, batch, batch.v_data(), arguments, stream,
@@ -858,6 +880,7 @@ namespace articulus::cuda
         arguments.v_bar = v_bar;
         arguments.tau_bar = tau_bar;
         arguments.references = references;
+        arguments.external_forces = detail::ConstraintAccess<T>::external_forces(batch);
         if (settings.solver == ConstraintSolver::Direct) {
             attach(arguments, matrices(model, batch, stream, true));
             launch_direct<dynamics_vjp>(model, batch, batch.v_data(), arguments, stream,
@@ -1075,6 +1098,7 @@ namespace articulus::cuda
         arguments.settings = settings;
         arguments.a = a;
         arguments.references = references;
+        arguments.external_forces = detail::ConstraintAccess<T>::external_forces(batch);
         attach(arguments, m);
         arguments.Dq = m.D0;
         arguments.Dv = m.D1;

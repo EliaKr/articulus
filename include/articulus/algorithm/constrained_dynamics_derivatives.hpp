@@ -86,7 +86,8 @@ namespace articulus
         Workspace<T>& workspace, DerivativeWorkspace<T>& derivatives, JvpWorkspace<T>& jvp,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau,
         const ConstraintSettings<T>& settings, T* a, T* lambda, T* da_dq, T* da_dv, T* da_dtau,
-        T* dlambda_dq, T* dlambda_dv, T* dlambda_dtau, const T* references = nullptr)
+        T* dlambda_dq, T* dlambda_dv, T* dlambda_dtau, const T* references = nullptr,
+        const SpatialForce<T>* external_forces = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_constraint_settings(settings);
@@ -98,7 +99,7 @@ namespace articulus
         ConstraintResult<T> result { };
         if (iterate) {
             result = constrained_aba(
-                model, workspace, set, q, v, tau, settings, a, lambda, references);
+                model, workspace, set, q, v, tau, settings, a, lambda, references, external_forces);
         }
         detail::reserve_constraints(workspace, set);
         detail::ConstraintDirect<T> direct {
@@ -106,8 +107,8 @@ namespace articulus
         };
         // One scratch: the solve's state (singular, refined) is set where it is factored.
         auto& scratch = direct.dense;
-        detail::constraint_run(
-            model, workspace, &jvp, nullptr, set, q, v, references, [&](auto& context) {
+        detail::constraint_run(model, workspace, &jvp, nullptr, set, q, v, references,
+            external_forces, static_cast<const SpatialForce<T>*>(nullptr), [&](auto& context) {
                 if (iterate) {
                     context.a_input = a;
                     detail::constraint_dense_matrices(context, settings, scratch, n, m, true);
@@ -125,9 +126,8 @@ namespace articulus
                 detail::algorithm_core::constraint_residual_derivatives(
                     context, settings, scratch.R2q, scratch.R2v);
             });
-        rnea_derivatives(model, workspace, derivatives, q, v, a,
-            static_cast<const SpatialForce<T>*>(nullptr), ContactForces<T> { &set, lambda },
-            scratch.Dq, scratch.Dv);
+        rnea_derivatives(model, workspace, derivatives, q, v, a, external_forces,
+            ContactForces<T> { &set, lambda }, scratch.Dq, scratch.Dv);
         for (int kind = 0; kind < 3; ++kind) {
             T* da = kind == 0 ? da_dq : kind == 1 ? da_dv : da_dtau;
             T* dlambda = kind == 0 ? dlambda_dq : kind == 1 ? dlambda_dv : dlambda_dtau;
@@ -156,11 +156,11 @@ namespace articulus
         DerivativeWorkspace<T>& derivatives, JvpWorkspace<T>& jvp, const ContactSet<T>& set,
         const T* q, const T* v, const T* tau, const ConstraintSettings<T>& settings, T* a,
         T* lambda, T* da_dq, T* da_dv, T* da_dtau, T* dlambda_dq, T* dlambda_dv, T* dlambda_dtau,
-        const T* references = nullptr)
+        const T* references = nullptr, const SpatialForce<T>* external_forces = nullptr)
     {
         return constrained_aba_derivatives(model.view(), workspace, derivatives, jvp, set, q, v,
             tau, settings, a, lambda, da_dq, da_dv, da_dtau, dlambda_dq, dlambda_dv, dlambda_dtau,
-            references);
+            references, external_forces);
     }
 
     // clang-format off

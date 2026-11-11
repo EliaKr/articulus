@@ -39,8 +39,8 @@ namespace articulus_test::product_parity
         int nv;
         std::vector<T> q, v, a, x, dq, dv, dx, da, y_bar;
         std::vector<T> f, df, bar6;
-        // Cotangents of the dense C (nv x nv), A_G and dA_G (6 x nv).
-        std::vector<T> matrix_bar, map_bar, rate_bar;
+        // Cotangents of the dense C (nv x nv), A_G and dA_G (6 x nv), and I_G (6 x 6).
+        std::vector<T> matrix_bar, map_bar, rate_bar, inertia_bar;
 
         Inputs(const articulus::Model<T>& model, int batch_size, unsigned seed) :
             batch(batch_size), nq(model.nq()), nv(model.nv())
@@ -67,7 +67,8 @@ namespace articulus_test::product_parity
             matrix_bar.resize(robots * nv * nv);
             map_bar.resize(robots * nv * 6);
             rate_bar.resize(robots * nv * 6);
-            for (auto* values : { &matrix_bar, &map_bar, &rate_bar }) {
+            inertia_bar.resize(robots * 36);
+            for (auto* values : { &matrix_bar, &map_bar, &rate_bar, &inertia_bar }) {
                 for (T& value : *values) {
                     value = static_cast<T>(uniform(rng));
                 }
@@ -203,6 +204,11 @@ namespace articulus_test::product_parity
                 slot("C_vjp_v", nv, r));
             articulus::centroidal_map_vjp(model, ws, derivatives, q,
                 in.map_bar.data() + robot * frames, slot("A_vjp_q", nv, r));
+            articulus::centroidal_map_vjp(model, ws, derivatives, q,
+                in.map_bar.data() + robot * frames, in.inertia_bar.data() + robot * 36,
+                slot("AI_vjp_q", nv, r));
+            articulus::centroidal_map_jvp(model, ws, q, dq, slot("AI_jvp_A", nv * 6, r),
+                slot("AI_jvp_dA", nv * 6, r), slot("AI_jvp_I", 36, r), slot("AI_jvp_dI", 36, r));
             articulus::centroidal_map_time_variation_jvp(model, ws, derivatives, q, v, dq, dv,
                 slot("dA_jvp_y", nv * 6, r), slot("dA_jvp_dy", nv * 6, r));
             articulus::centroidal_map_time_variation_vjp(model, ws, derivatives, q, v,

@@ -334,6 +334,99 @@ namespace articulus_test::scalar_constrained
         expect_vectors_near(dense_l, dlambda, 1e-8, "dense dlambda against the JVP");
     }
 
+    // Body-local wrenches: the solve with them is the solve at tau + sum J_i^T f_i, and its
+    // tangent and cotangent in the wrenches are those of tau through J_i^T and J_i.
+    void test_external_forces(const Fixture& f)
+    {
+        using Force = articulus::SpatialForce<double>;
+        const ConstraintSettings<double> settings = converged(0.0, 0.0);
+        const std::size_t bodies = static_cast<std::size_t>(f.model.num_bodies());
+        const Vector wrench_values = random_vector(bodies * 6, 61);
+        const Vector wrench_tangent_values = random_vector(bodies * 6, 62);
+        const auto forces
+            = [](const Vector& values) { return reinterpret_cast<const Force*>(values.data()); };
+        static_assert(sizeof(Force) == 6 * sizeof(double), "SpatialForce layout");
+        Workspace<double> ws(f.model);
+        articulus::JvpWorkspace<double> jvp(f.model);
+        articulus::VjpWorkspace<double> vjp(f.model);
+        articulus::DerivativeWorkspace<double> dws(f.model);
+        const Vector zero(f.n, 0.0);
+        const double* const no_references = nullptr;
+        // J^T f = g(q) - rnea(q, 0, 0; f).
+        const auto transposed = [&](const Vector& q, const Vector& values) {
+            Vector g(f.n), with(f.n);
+            articulus::rnea(f.model, ws, q.data(), zero.data(), zero.data(), none, g.data());
+            articulus::rnea(
+                f.model, ws, q.data(), zero.data(), zero.data(), forces(values), with.data());
+            for (std::size_t i = 0; i < f.n; ++i) {
+                g[i] -= with[i];
+            }
+            return g;
+        };
+
+        Vector a(f.n), lambda(f.m), a_tau(f.n), lambda_tau(f.m);
+        articulus::constrained_aba(f.model, ws, f.set, f.q.data(), f.v.data(), f.tau.data(),
+            settings, a.data(), lambda.data(), no_references, forces(wrench_values));
+        Vector effective = transposed(f.q, wrench_values);
+        for (std::size_t i = 0; i < f.n; ++i) {
+            effective[i] += f.tau[i];
+        }
+        articulus::constrained_aba(f.model, ws, f.set, f.q.data(), f.v.data(), effective.data(),
+            settings, a_tau.data(), lambda_tau.data());
+        expect_vectors_near(a, a_tau, tight, "external forces enter as tau + J^T f");
+        expect_vectors_near(lambda, lambda_tau, tight, "external forces: lambda");
+
+        const Vector dq = random_vector(f.n, 63), dv = random_vector(f.n, 64),
+                     dtau = random_vector(f.n, 65);
+        Vector da(f.n), dlambda(f.m);
+        articulus::constrained_aba_jvp(f.model, ws, jvp, f.set, f.q.data(), f.v.data(),
+            f.tau.data(), dq.data(), dv.data(), dtau.data(), settings, a.data(), lambda.data(),
+            da.data(), dlambda.data(), no_references, forces(wrench_values),
+            forces(wrench_tangent_values));
+        expect_tangent_matches_differences(
+            f.model,
+            [&](const Vector& q, const std::vector<Vector>& inputs) {
+                Workspace<double> local(f.model);
+                Vector a_(f.n), lambda_(f.m);
+                articulus::constrained_aba(f.model, local, f.set, q.data(), inputs[0].data(),
+                    inputs[1].data(), settings, a_.data(), lambda_.data(), no_references,
+                    forces(inputs[2]));
+                return joined(a_, lambda_);
+            },
+            f.q, dq, { f.v, f.tau, wrench_values }, { dv, dtau, wrench_tangent_values },
+            joined(da, dlambda), "constrained JVP with external forces", 1e-6, 5e-6);
+
+        const Vector a_bar = random_vector(f.n, 66), lambda_bar = random_vector(f.m, 67);
+        Vector q_bar(f.n), v_bar(f.n), tau_bar(f.n);
+        articulus::constrained_aba_vjp(f.model, ws, vjp, f.set, f.q.data(), f.v.data(),
+            f.tau.data(), a_bar.data(), lambda_bar.data(), settings, a.data(), lambda.data(),
+            q_bar.data(), v_bar.data(), tau_bar.data(), no_references, forces(wrench_values));
+        // The wrenches' cotangent pairs with their tangent as tau_bar with J^T df.
+        const double through_wrenches = dot(tau_bar, transposed(f.q, wrench_tangent_values));
+        expect_near(dot(q_bar, dq) + dot(v_bar, dv) + dot(tau_bar, dtau) + through_wrenches,
+            dot(a_bar, da) + dot(lambda_bar, dlambda), 1e-8,
+            "constrained VJP with external forces is the adjoint");
+
+        Vector da_dq(f.n * f.n), da_dv(f.n * f.n), da_dtau(f.n * f.n), dl_dq(f.m * f.n),
+            dl_dv(f.m * f.n), dl_dtau(f.m * f.n);
+        articulus::constrained_aba_derivatives(f.model, ws, dws, jvp, f.set, f.q.data(), f.v.data(),
+            f.tau.data(), settings, a.data(), lambda.data(), da_dq.data(), da_dv.data(),
+            da_dtau.data(), dl_dq.data(), dl_dv.data(), dl_dtau.data(), no_references,
+            forces(wrench_values));
+        articulus::constrained_aba_jvp(f.model, ws, jvp, f.set, f.q.data(), f.v.data(),
+            f.tau.data(), dq.data(), dv.data(), dtau.data(), settings, a.data(), lambda.data(),
+            da.data(), dlambda.data(), no_references, forces(wrench_values));
+        Vector dense_a(f.n, 0.0);
+        for (std::size_t column = 0; column < f.n; ++column) {
+            for (std::size_t row = 0; row < f.n; ++row) {
+                dense_a[row] += da_dq[row * f.n + column] * dq[column]
+                    + da_dv[row * f.n + column] * dv[column]
+                    + da_dtau[row * f.n + column] * dtau[column];
+            }
+        }
+        expect_vectors_near(dense_a, da, 1e-8, "dense da with external forces against the JVP");
+    }
+
     void test_impulse_derivatives(const Fixture& f)
     {
         const ConstraintSettings<double> settings = converged(0.0, 0.0);
@@ -399,6 +492,7 @@ namespace articulus_test::scalar_constrained
         test_impulse(fixture);
         test_derivatives(fixture, 0.0, 0.0);
         test_derivatives(fixture, 4.0, 1.5);
+        test_external_forces(fixture);
         test_impulse_derivatives(fixture);
     }
 
