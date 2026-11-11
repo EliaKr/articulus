@@ -206,15 +206,15 @@ single calls, the same math in Articulus, GRiD, frax and Bard, from 1 to 4096 ro
 rollout (with and without per-robot inertias), a trajectory-optimization iteration on forward and
 on inverse dynamics, backpropagation through time and differentiable IK. On the CPU, Articulus's
 SIMD batch is the fastest of any library in every problem at small batches (a one-robot G1
-rollout of 100 steps in 1.7 ms, BPTT in 26 ms against frax's 61, differentiable IK in 5.6 ms
+rollout of 100 steps in 1.6 ms, BPTT in 25 ms against frax's 61, differentiable IK in 5.6 ms
 against 10.2). On the GPU, GRiD leads trajopt at a few hundred knots and
 Articulus at 4096 on most models; frax, which compiles each whole problem, leads the float rollouts
 up to about a thousand robots, and Articulus, with its loops replayed as CUDA graphs
-(`at.cuda_graph`), from there on and in differentiable IK from 128 robots; frax runs out of
+(`at.cuda_graph`), from there on and in differentiable IK at every batch size; frax runs out of
 device memory first. Bard, which supports only the rollout and IK, is dispatch-bound on the GPU
 (about 1 s for either at every batch size). With the data already on the GPU, as in a learning
 pipeline, Articulus's trajectory-optimization iteration (`arti.cuda`'s `*_cuda` derivatives into
-`out=` tensors) is 2.6-4.4x faster than from the host at 4096 robots, and 1.6-2.1x faster than
+`out=` tensors) is 2.6-4.3x faster than from the host at 4096 robots, and 1.5-2.1x faster than
 GRiD's on G1.
 
 ## Build and test

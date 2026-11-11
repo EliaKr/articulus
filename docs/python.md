@@ -817,7 +817,7 @@ with fwad.dual_level():
 ```
 
 The `SE3`, `SO3` and `SE2` operations and `Configuration` work too. `torch.func` transformations such as
-`torch.func.jvp` are not supported.
+`torch.func.jvp` are not supported, and neither is forward mode inside `torch.compile` (see "`torch.compile`" below).
 
 ### Different parameters per robot
 
@@ -969,6 +969,40 @@ The gain is largest at small batches, where the kernels are short: on an RTX 308
 differentiable IK with their backward pass 167 ms and 24 ms; at 4096 robots the kernels dominate
 and the two are within a few percent. `examples/python/19_pytorch_cuda_graphs.py` checks a rollout,
 a BPTT step and inverse dynamics against their eager runs (bit-identical) and times both.
+
+### `torch.compile`
+
+Every op of `articulus.torch` -- the SE3/SO3/SE2 maps, `Configuration`, the dynamics, frames and Jacobians, the
+centroidal quantities, contacts, the constrained solves and the steps -- traces into `torch.compile(fn, fullgraph=True)`
+with no graph break, on the CPU and on CUDA, and gives the eager values and gradients:
+
+```python
+@torch.compile(fullgraph=True)
+def loss(xi, joints, v, taus):
+    base = at.SE3.exp(xi)
+    for k in range(taus.shape[0]):
+        q, v = at.step(model, at.Configuration.from_blocks(model, base, joints), v, taus[k], dt)
+        base, joints = q.blocks()
+    return at.log6(base).square().sum() + v.square().sum()
+
+loss(xi, joints, v, taus).backward()      # the backward pass is compiled too
+```
+
+While compiling, each native call is an op of the `articulus` library (`torch.ops.articulus.*`) with a declared output
+shape; eager calls run the same code directly, so eager mode keeps its own speed. Notes:
+
+- Reverse mode only: forward mode (`torch.autograd.forward_ad`) inside a compiled function raises PyTorch's "Attempted to
+  wrap a dual tensor input"; use it eagerly.
+- `out=` works; the result is copied into it.
+- A compiled function recompiles for each model, contact set and workspace it is called with (Dynamo guards on them),
+  and once more for a second batch size, after which the batch dimension is dynamic.
+- Parameters uploaded to a workspace between a compiled forward pass and its backward raise, as in eager mode.
+- Inductor on CUDA needs Triton; without it, `backend="aot_eager"` and `backend="cudagraphs"` compile the same graphs.
+
+A 20-step BPTT rollout with `at.step` (Go2 with a floating base, float64), forward and backward: on the CPU, one thread,
+3.95 ms eagerly and 2.08 ms compiled with Inductor for one robot, 9.3 ms and 6.7 ms for 64. On CUDA (an RTX 3080) the
+kernels dominate the same loop in float64: eager, `at.cuda_graph` and `torch.compile` (`aot_eager` and `cudagraphs`) are
+within a few percent of each other, about 20 ms for one robot and 27 ms for 1024.
 
 See `examples/python/18_pytorch_randomized_reaching.py` for backpropagation through time on randomized robots, with
 frames, forward mode and a floating base, and `examples/python/17_pytorch_cuda_dynamics.py` for a worked example (correctness against the
