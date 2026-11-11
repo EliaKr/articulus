@@ -66,8 +66,7 @@ RTX 3080:
 - The function must launch the same kernels on every call: no data-dependent Python control
   flow, and no host transfers or synchronizations (`.item()`, `.cpu()`, CPU tensors,
   `torch.linalg.solve`, which checks for singular matrices on the host -- use
-  `torch.linalg.solve_ex`). `constrained_aba` cannot be captured: its solver reads a convergence
-  flag on the host.
+  `torch.linalg.solve_ex`).
 - A failed capture can leave the CUDA context unusable; fix the function and restart the
   process.
 - The gain shrinks with the batch: at thousands of robots the kernels themselves dominate, and

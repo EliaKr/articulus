@@ -13,11 +13,11 @@ namespace articulus::cuda
     {
 
         template <class T>
-        __global__ void crba_kernel(
-            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, T* M)
+        __global__ void crba_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
+            T* M, const int* only_if)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
-            if (env >= workspace.batch_size) {
+            if (env >= workspace.batch_size || (only_if != nullptr && *only_if == 0)) {
                 return;
             }
 
@@ -41,6 +41,13 @@ namespace articulus::cuda
 
     template <class T> void crba(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+        crba_if(model, batch, static_cast<const int*>(nullptr), stream);
+    }
+
+    template <class T>
+    void crba_if(
+        const DeviceModel<T>& model, Batch<T>& batch, const int* only_if, cudaStream_t stream)
+    {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
 #endif
@@ -49,28 +56,33 @@ namespace articulus::cuda
         }
         batch.ensure_mass_matrix_storage();
         if (model.has_mimic()) {
-            // CRBA of the tree layout, projected onto the independent coordinates.
+            // CRBA of the tree layout, projected onto the independent coordinates (the expansion
+            // and the projection are cheap and run either way).
             Batch<T>& tree = batch.mimic_tree_batch();
             detail::expand_mimic_state(batch.model_view(), batch.batch_size(), batch.q_data(),
                 static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), tree.q_data(),
                 static_cast<T*>(nullptr), static_cast<T*>(nullptr), stream);
-            crba(*model.tree_model(), tree, stream);
+            crba_if(*model.tree_model(), tree, only_if, stream);
             detail::project_mimic_matrix(batch.model_view(), model.mimic_layout(),
                 batch.batch_size(), tree.mass_matrix_device(), batch.mass_matrix_device(), stream);
             detail::add_mimic_armature(
                 batch.model_view(), batch.batch_size(), batch.mass_matrix_device(), stream);
-            batch.invalidate_computed_state();
-            batch.mark_mass_matrix();
-            return;
+        } else {
+            detail::launch_kernel(batch, crba_kernel<T>, batch.automatic_crba_threads_, stream,
+                "CRBA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
+                batch.mass_matrix_device(), only_if);
         }
-        detail::launch_kernel(batch, crba_kernel<T>, batch.automatic_crba_threads_, stream,
-            "CRBA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
-            batch.mass_matrix_device());
         batch.invalidate_computed_state();
-        batch.mark_mass_matrix();
+        if (only_if == nullptr) {
+            batch.mark_mass_matrix();
+        }
     }
 
     template void crba<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void crba<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void crba_if<float>(
+        const DeviceModel<float>&, Batch<float>&, const int*, cudaStream_t);
+    template void crba_if<double>(
+        const DeviceModel<double>&, Batch<double>&, const int*, cudaStream_t);
 
 } // namespace articulus::cuda

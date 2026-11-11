@@ -177,23 +177,19 @@ def test_aba_cuda_raises_for_a_manifold_model():
 
 
 def test_aba_cuda_rejects_a_cpu_companion_tensor():
-    """Once `q` is CUDA, every companion tensor must be too -- a stray CPU tensor (e.g. `v`
-    never moved to the GPU) is rejected rather than silently triggering a host round trip."""
+    """Every argument must be on one device -- a stray CPU tensor (e.g. `v` never moved to the
+    GPU) is rejected rather than silently copied."""
     model = fixed_base_model()
     n = 2
     q = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)
     v = torch.zeros(n, model.nv, dtype=torch.float64)   # CPU, not CUDA
     tau = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)
-    with pytest.raises(ValueError, match="CUDA tensor"):
+    with pytest.raises(ValueError, match="one device"):
         at.aba(model, q, v, tau)
 
 
-# ---- Configuration (floating-base/manifold joints) dispatched to CUDA via v/a/x's device -------
-# Configuration.assemble()'s own (value, carrier) are always CPU (no CUDA manifold math); the
-# CUDA dispatch for these ops is decided from the OTHER tensors (v/a/x), per the module
-# docstring's "Configuration" paragraph. Each op's gradcheck below uses xi/the joint angle as the
-# leaf -- not q_carrier directly -- so it actually exercises gradient flow through the carrier
-# into SE3.exp's own (CPU-only) backward, not just into the carrier itself.
+# ---- a CPU-built Configuration moved with Configuration.to("cuda"): the dynamics run on CUDA and
+# ---- the gradient reaches the CPU leaves (xi and the joint angles) through the explicit move.
 
 
 def test_aba_cuda_configuration_matches_cpu():
@@ -203,7 +199,7 @@ def test_aba_cuda_configuration_matches_cpu():
     v, tau = leaf_cpu((n, model.nv), 43), leaf_cpu((n, model.nv), 44)
 
     a_cpu = at.aba(model, build_config_cpu(model, xi, [a0, a1]), v, tau)
-    a_cuda = at.aba(model, build_config_cpu(model, xi, [a0, a1]), v.cuda(), tau.cuda())
+    a_cuda = at.aba(model, build_config_cpu(model, xi, [a0, a1]).to("cuda"), v.cuda(), tau.cuda())
     assert a_cuda.is_cuda
     np.testing.assert_allclose(a_cuda.detach().cpu().numpy(), a_cpu.detach().numpy(), atol=1e-9)
 
@@ -213,7 +209,7 @@ def test_gradcheck_aba_cuda_configuration():
     n = 3
 
     def f(xi, a0, a1, v, tau):
-        config = build_config_cpu(model, xi, [a0, a1])
+        config = build_config_cpu(model, xi, [a0, a1]).to("cuda")
         return at.aba(model, config, v, tau)
 
     args = (leaf_cpu((n, 6), 45), leaf_cpu((n, 1), 46), leaf_cpu((n, 1), 47),
@@ -237,7 +233,7 @@ def test_rnea_cuda_configuration_matches_cpu():
     v, a = leaf_cpu((n, model.nv), 58), leaf_cpu((n, model.nv), 59)
 
     tau_cpu = at.rnea(model, build_config_cpu(model, xi, [a0, a1]), v, a)
-    tau_cuda = at.rnea(model, build_config_cpu(model, xi, [a0, a1]), v.cuda(), a.cuda())
+    tau_cuda = at.rnea(model, build_config_cpu(model, xi, [a0, a1]).to("cuda"), v.cuda(), a.cuda())
     assert tau_cuda.is_cuda
     np.testing.assert_allclose(tau_cuda.detach().cpu().numpy(), tau_cpu.detach().numpy(), atol=1e-9)
 
@@ -247,7 +243,7 @@ def test_gradcheck_rnea_cuda_configuration():
     n = 3
 
     def f(xi, a0, a1, v, a):
-        config = build_config_cpu(model, xi, [a0, a1])
+        config = build_config_cpu(model, xi, [a0, a1]).to("cuda")
         return at.rnea(model, config, v, a)
 
     args = (leaf_cpu((n, 6), 60), leaf_cpu((n, 1), 61), leaf_cpu((n, 1), 62),
@@ -262,7 +258,7 @@ def test_mass_matvec_cuda_configuration_matches_cpu():
     x = leaf_cpu((n, model.nv), 68)
 
     y_cpu = at.mass_matvec(model, build_config_cpu(model, xi, [a0, a1]), x)
-    y_cuda = at.mass_matvec(model, build_config_cpu(model, xi, [a0, a1]), x.cuda())
+    y_cuda = at.mass_matvec(model, build_config_cpu(model, xi, [a0, a1]).to("cuda"), x.cuda())
     assert y_cuda.is_cuda
     np.testing.assert_allclose(y_cuda.detach().cpu().numpy(), y_cpu.detach().numpy(), atol=1e-9)
 
@@ -272,7 +268,7 @@ def test_gradcheck_mass_matvec_cuda_configuration():
     n = 3
 
     def f(xi, a0, a1, x):
-        config = build_config_cpu(model, xi, [a0, a1])
+        config = build_config_cpu(model, xi, [a0, a1]).to("cuda")
         return at.mass_matvec(model, config, x)
 
     args = (leaf_cpu((n, 6), 69), leaf_cpu((n, 1), 70), leaf_cpu((n, 1), 71),
@@ -287,7 +283,7 @@ def test_inverse_mass_matvec_cuda_configuration_matches_cpu():
     x = leaf_cpu((n, model.nv), 76)
 
     z_cpu = at.inverse_mass_matvec(model, build_config_cpu(model, xi, [a0, a1]), x)
-    z_cuda = at.inverse_mass_matvec(model, build_config_cpu(model, xi, [a0, a1]), x.cuda())
+    z_cuda = at.inverse_mass_matvec(model, build_config_cpu(model, xi, [a0, a1]).to("cuda"), x.cuda())
     assert z_cuda.is_cuda
     np.testing.assert_allclose(z_cuda.detach().cpu().numpy(), z_cpu.detach().numpy(), atol=1e-9)
 
@@ -297,7 +293,7 @@ def test_gradcheck_inverse_mass_matvec_cuda_configuration():
     n = 3
 
     def f(xi, a0, a1, x):
-        config = build_config_cpu(model, xi, [a0, a1])
+        config = build_config_cpu(model, xi, [a0, a1]).to("cuda")
         return at.inverse_mass_matvec(model, config, x)
 
     args = (leaf_cpu((n, 6), 77), leaf_cpu((n, 1), 78), leaf_cpu((n, 1), 79),
@@ -305,11 +301,8 @@ def test_gradcheck_inverse_mass_matvec_cuda_configuration():
     assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)
 
 
-# ---- a Configuration built ENTIRELY from CUDA tensors/CUDA-built SE3 blocks -- the zero-copy ---
-# ---- case: Configuration.assemble() itself produces CUDA (value, carrier) (torch.cat of CUDA
-# ---- tensors stays CUDA), so this must reach the plain-tensor-shaped zero-copy behavior, not
-# ---- the bounded q/q_bar host round trip the mixed-device tests above exercise. `build_config_cpu`
-# ---- is reused here with CUDA-device xi/angles -- it only wraps whatever device it is given.
+# ---- a Configuration built from CUDA tensors and CUDA-built SE3 blocks: assemble() itself is
+# ---- CUDA. `build_config_cpu` is reused with CUDA xi/angles -- it wraps whatever device it is given.
 
 
 def test_aba_cuda_all_cuda_configuration_matches_cpu():
@@ -401,3 +394,34 @@ a.sum().backward()
     result = subprocess.run([sys.executable, "-c", source], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert "leaked" not in result.stderr
+
+
+def test_a_cpu_configuration_with_cuda_tensors_is_refused():
+    """A Configuration of CPU blocks next to CUDA v/tau, or with blocks on both devices, is an
+    error: nothing is copied between the CPU and CUDA implicitly."""
+    model = floating_base_model(2)
+    n = 2
+    xi, a0, a1 = leaf_cpu((n, 6), 90), leaf_cpu((n, 1), 91), leaf_cpu((n, 1), 92)
+    v, tau = leaf_cuda((n, model.nv), 93), leaf_cuda((n, model.nv), 94)
+    with pytest.raises(ValueError, match="one device"):
+        at.aba(model, build_config_cpu(model, xi, [a0, a1]), v, tau)
+    with pytest.raises(ValueError, match="one device"):
+        build_config_cpu(model, xi, [a0.cuda(), a1]).assemble()
+    with pytest.raises(ValueError, match="one device"):
+        at.Configuration.from_blocks(model, at.SE3.exp(xi), torch.cat([a0, a1], dim=-1).cuda())
+    with pytest.raises(ValueError, match="one device"):
+        at.SE3.exp(xi) @ at.SE3.exp(xi.detach().cuda())
+
+
+def test_configuration_and_poses_move_with_to():
+    model = floating_base_model(2)
+    xi, a0, a1 = leaf_cpu((3, 6), 95), leaf_cpu((3, 1), 96), leaf_cpu((3, 1), 97)
+    config = build_config_cpu(model, xi, [a0, a1])
+    assert config.device == torch.device("cpu")
+    moved = config.to("cuda")
+    assert moved.device.type == "cuda" and moved.to("cpu").device == torch.device("cpu")
+    xi.requires_grad_(True)
+    pose = at.SE3.exp(xi)
+    assert pose.to("cuda").device.type == "cuda" and pose.to(torch.float32).value.dtype == torch.float32
+    at.log6(pose.to("cuda")).sum().backward()
+    assert xi.grad is not None and xi.grad.device == torch.device("cpu")

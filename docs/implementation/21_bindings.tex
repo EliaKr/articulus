@@ -60,7 +60,7 @@ stream; crossing streams without synchronizing is the caller's responsibility, a
 operation. The CUDA kernels read and write only the library's own layout, so here inputs and outputs are transposed on
 the device (\code{cuda::batch\_major\_to\_coordinate\_major}, \code{cuda::coordinate\_major\_to\_batch\_major}). A
 forward and backward pair of ABA makes twelve such transposes, which, with the rest of the PyTorch layer, cost about 3--5\% at
-4,096 robots and more. A plain-tensor $q$ stays on the device throughout. A \code{Configuration} decides from the device of the
-call's other tensors. If every block is CUDA-resident there is again no host round trip. Only a \code{Configuration}
-with a CPU-built block has one, bounded: the assembled $q$ is uploaded once per call and $\bar q$ is downloaded once per
-\code{backward()}, so it can flow through the CPU-side autograd graph.
+4,096 robots and more. Every op runs on the device of its arguments, which must all be on one: the CPU path reads host
+memory and the CUDA bindings accept device arrays only, so a call mixing devices fails instead of copying, and a wrapper
+around every public op turns that failure into an error naming each argument's device (read only on failure, so the
+successful call pays nothing for it). \code{Configuration.to} and \code{SE3.to} are the explicit, differentiable moves.

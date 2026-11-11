@@ -52,25 +52,23 @@ cuda_us = 1e6 * seconds_per_call(args.repetitions, cuda_work) / args.robots
 `cuda_work()` calls `torch.cuda.synchronize()` after `at.aba` -- without it the timer would stop
 before the (asynchronous) GPU work actually finished, undercounting the real cost.
 
-**`at.Configuration` on CUDA: the mixed case.** A small floating-base model (an `SE3` base plus
-two revolute legs) is built with a CPU-built manifold block (`at.SE3.exp(xi)`, `xi` a CPU leaf)
-but CUDA `v`/`tau`. Dispatch is decided from `v`/`tau` here, not `q`, since `Configuration`'s own
-device can't be inspected before `assemble()` runs:
+**`at.Configuration` across devices.** A small floating-base model (an `SE3` base plus two revolute legs) is
+built from CPU leaves (`at.SE3.exp(xi)`, `xi` a CPU leaf). Next to CUDA `v`/`tau` it is refused -- nothing is
+moved between the CPU and CUDA implicitly -- and `Configuration.to("cuda")` is the explicit move, through which
+the gradient still reaches the CPU leaves:
 
 ```python
-config[1] = at.SE3.exp(xi)                                    # xi is a CPU leaf
-a = at.aba(floating, config, v_float.cuda(), tau_float.cuda())
+config = build_floating_config(xi, a0, a1)                           # xi, a0, a1: CPU leaves
+at.aba(floating, config, v_float.cuda(), tau_float.cuda())           # ValueError
+a = at.aba(floating, config.to("cuda"), v_float.cuda(), tau_float.cuda())
 ```
 
-This is the one place the CUDA path still pays a bounded, `q`-sized host round trip: the
-assembled `q` is uploaded once per call and `q_bar` downloaded once per `backward()`, so it can
-flow into the CPU-side manifold backward. The same correctness check against the CPU path and
-the same `gradcheck` methodology apply.
+The same correctness check against the CPU path and the same `gradcheck` methodology apply.
 
 **`at.Configuration` on CUDA: the all-CUDA case.** When every block is instead built from CUDA
 tensors (`at.SE3.exp(xi.cuda())`), `assemble()` itself produces genuinely CUDA-resident
 `(value, carrier)` -- `torch.cat` of CUDA tensors stays CUDA -- and the dynamics call gets the
-same zero-copy treatment as a plain CUDA tensor `q`, no host round trip at all:
+same treatment as a plain CUDA tensor `q`, no host round trip at all:
 
 ```python
 config_cuda = build_floating_config_cuda(xi_cuda, a0_cuda, a1_cuda)

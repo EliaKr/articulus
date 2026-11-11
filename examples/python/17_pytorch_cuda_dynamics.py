@@ -5,12 +5,10 @@ every call through numpy. Same functions, same call signature; only the tensors'
 Checked against the CPU path for correctness, against a finite difference of the loss with
 `torch.autograd.gradcheck` for the gradient, and timed per robot at a large batch size against the
 CPU path. A second part repeats the correctness/gradient checks for a floating-base model through
-`at.Configuration`, covering both of its CUDA cases: an all-CUDA `Configuration` (every block
-built from CUDA tensors, e.g. `at.SE3.exp(xi.cuda())`), which `assemble()` turns into genuinely
-CUDA-resident `(value, carrier)` with no host round trip at all -- the same zero-copy treatment
-as a plain CUDA tensor `q` -- and a mixed `Configuration` (CPU-built manifold blocks, CUDA
-`v`/`tau`), the one place this layer still pays a bounded, q-sized host round trip, since that
-case's manifold math runs on the CPU side of the autograd graph. Python-only, and doubly optional: it prints a message
+`at.Configuration`: one built from CUDA tensors (e.g. `at.SE3.exp(xi.cuda())`) is CUDA-resident like
+a plain CUDA tensor `q`; one built on the CPU is refused next to CUDA `v`/`tau` (nothing moves
+between devices implicitly) and is moved explicitly with `Configuration.to("cuda")`, which keeps
+the gradient flowing back to its CPU blocks. Python-only, and doubly optional: it prints a message
 and exits 0 if PyTorch is not installed (like example 15), or if there is no CUDA build/device for
 either articulus or PyTorch (like example 09)."""
 import gc
@@ -106,21 +104,29 @@ def main() -> int:
     tau_float = torch.tensor(rng.uniform(-1, 1, (small_batch, floating.nv)), dtype=torch.float64)
 
     a_floating_cpu = at.aba(floating, build_floating_config(xi, a0, a1), v_float, tau_float)
-    a_floating_cuda = at.aba(
-        floating, build_floating_config(xi, a0, a1), v_float.cuda(), tau_float.cuda())
-    report.small(float((a_floating_cpu.detach() - a_floating_cuda.detach().cpu()).abs().max()),
-                 1e-9, "at.aba(Configuration) on CUDA (v/tau dispatch) matches the CPU path")
+    try:
+        at.aba(floating, build_floating_config(xi, a0, a1), v_float.cuda(), tau_float.cuda())
+        refused = False
+    except ValueError:
+        refused = True
+    report.check(refused, "a CPU Configuration with CUDA v/tau is refused (no implicit copies)")
+
+    # ---- Configuration (floating base): moved to CUDA explicitly, gradients back to the CPU ----
+    a_moved = at.aba(floating, build_floating_config(xi, a0, a1).to("cuda"), v_float.cuda(),
+                     tau_float.cuda())
+    report.small(float((a_floating_cpu.detach() - a_moved.detach().cpu()).abs().max()),
+                 1e-9, "at.aba(Configuration.to('cuda')) matches the CPU path")
 
     ok_config = torch.autograd.gradcheck(
-        lambda xi, a0, a1, v, tau: at.aba(floating, build_floating_config(xi, a0, a1), v, tau),
+        lambda xi, a0, a1, v, tau: at.aba(floating, build_floating_config(xi, a0, a1).to("cuda"),
+                                          v, tau),
         (xi, a0, a1, v_float.cuda().requires_grad_(True), tau_float.cuda().requires_grad_(True)),
         eps=1e-6, atol=1e-4, raise_exception=False)
     report.check(ok_config,
-                 "loss.backward() through at.aba(Configuration) on CUDA reaches xi/a0/a1 and "
-                 "matches a finite difference  [torch.autograd.gradcheck]")
+                 "loss.backward() through Configuration.to('cuda') and at.aba reaches the CPU "
+                 "xi/a0/a1 and matches a finite difference  [torch.autograd.gradcheck]")
 
-    # ---- Configuration (floating base): the all-CUDA case -- every block is already CUDA, so --
-    # ---- assemble() itself produces CUDA-resident (value, carrier); no host round trip at all --
+    # ---- Configuration (floating base) built on CUDA: every block CUDA, nothing crosses -------
     def build_floating_config_cuda(xi, a0, a1):
         config = at.Configuration(floating)
         config[1] = at.SE3.exp(xi)

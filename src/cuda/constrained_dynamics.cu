@@ -122,9 +122,11 @@ namespace articulus::cuda
             T* R2q { };
             T* R2v { };
             T* outputs[6] { };
-            // The recursive VJPs: project lambda_bar, and the flag of an unconverged cotangent.
+            // The recursive VJPs: project lambda_bar, and the flag of an unconverged cotangent;
+            // a launch with only_if does nothing unless *only_if is set.
             bool project { };
             int* unconverged { };
+            const int* only_if { };
         };
 
         template <class T> __device__ SpatialMotion<T> root_of(const ModelView<T>& model, int env)
@@ -279,7 +281,8 @@ namespace articulus::cuda
             const T* q, const T* v, Arguments<T> arguments)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
-            if (env >= workspace.batch_size) {
+            if (env >= workspace.batch_size
+                || (arguments.only_if != nullptr && *arguments.only_if == 0)) {
                 return;
             }
             const int nv = model.nv;
@@ -567,7 +570,8 @@ namespace articulus::cuda
             Arguments<T> arguments, bool delassus)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
-            if (env >= workspace.batch_size) {
+            if (env >= workspace.batch_size
+                || (arguments.only_if != nullptr && *arguments.only_if == 0)) {
                 return;
             }
             const int nv = model.nv;
@@ -761,7 +765,9 @@ namespace articulus::cuda
         }
 
         // The recursive VJPs: once, and again with lambda_bar projected when a robot's cotangent
-        // solve did not converge (redundant contacts).
+        // solve did not converge (redundant contacts). The second pass is always launched and
+        // reads the first's flag on the device, so the host never waits on it (and the call
+        // captures in a CUDA graph).
         template <Operation Kind, class T>
         void recursive_vjp(const DeviceModel<T>& model, Batch<T>& batch, Arguments<T> arguments,
             cudaStream_t stream, const char* name)
@@ -771,24 +777,21 @@ namespace articulus::cuda
                 "cudaMemsetAsync constraint flag");
             arguments.unconverged = unconverged;
             launch_recursive<Kind>(model, batch, batch.v_data(), arguments, stream, name);
-            int host = 0;
-            detail::check(
-                cudaMemcpyAsync(&host, unconverged, sizeof(int), cudaMemcpyDeviceToHost, stream),
-                "cudaMemcpyAsync constraint flag");
-            detail::check(cudaStreamSynchronize(stream), "cudaStreamSynchronize constraint flag");
-            if (host != 0 && arguments.lambda_bar != nullptr) {
-                const auto m = matrices(model, batch, stream, true);
-                attach(arguments, m);
-                const bool mimic = batch.model_view().nmimic > 0;
-                const auto maps = mimic ? maps_kernel<T, true> : maps_kernel<T, false>;
-                detail::launch_kernel(batch, maps,
-                    detail::ConstraintAccess<T>::threads(batch, maps_only), stream,
-                    "CUDA constraint maps", batch.model_view(), batch.workspace_view(),
-                    batch.q_data(), arguments, false);
-                arguments.project = true;
-                arguments.unconverged = nullptr;
-                launch_recursive<Kind>(model, batch, batch.v_data(), arguments, stream, name);
+            if (arguments.lambda_bar == nullptr) {
+                return; // only a force cotangent sets the flag
             }
+            crba_if(model, batch, unconverged, stream);
+            attach(arguments, matrices(model, batch, stream, false));
+            arguments.only_if = unconverged;
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto maps = mimic ? maps_kernel<T, true> : maps_kernel<T, false>;
+            detail::launch_kernel(batch, maps,
+                detail::ConstraintAccess<T>::threads(batch, maps_only), stream,
+                "CUDA constraint maps", batch.model_view(), batch.workspace_view(), batch.q_data(),
+                arguments, false);
+            arguments.project = true;
+            arguments.unconverged = nullptr;
+            launch_recursive<Kind>(model, batch, batch.v_data(), arguments, stream, name);
         }
 
     } // namespace

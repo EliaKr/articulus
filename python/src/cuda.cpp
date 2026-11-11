@@ -30,6 +30,22 @@ namespace articulus_py
             CudaIn2(const Base& base) : Base(base) { }
         };
 
+        // The robot indices of a device-side parameter upload: a CUDA int32 vector.
+        using CudaRobots
+            = nb::ndarray<const std::int32_t, nb::ndim<1>, nb::device::cuda, nb::c_contig>;
+
+        inline const int* robot_data(const std::optional<CudaRobots>& robots)
+        {
+            return robots ? reinterpret_cast<const int*>(robots->data()) : nullptr;
+        }
+
+        // The rows of a device-side upload: one per given robot, or the whole batch.
+        template <class Bound>
+        std::size_t device_rows(const Bound& b, const std::optional<CudaRobots>& robots)
+        {
+            return robots ? robots->shape(0) : b.robots();
+        }
+
     } // namespace
 
 } // namespace articulus_py
@@ -513,6 +529,97 @@ namespace articulus_py
                     "Give each robot its own joint friction and velocity scale, both (nv, batch). "
                     "With `robots`, batch is len(robots) and the other robots keep their values. "
                     "Waits for the device on every stream.")
+                .def(
+                    "upload_inertias_cuda",
+                    [](B& b, const CudaIn2<T>& mass, const CudaIn2<T>& com,
+                        const CudaIn2<T>& inertia_com, const std::optional<CudaRobots>& robots,
+                        std::uintptr_t stream) {
+                        const std::size_t count = device_rows(b, robots);
+                        const std::size_t bodies = b.bodies();
+                        require(mass.shape(0) == count && mass.shape(1) == bodies
+                                && com.shape(0) == count && com.shape(1) == bodies * 3
+                                && inertia_com.shape(0) == count
+                                && inertia_com.shape(1) == bodies * 9,
+                            "inertias must be CUDA (count, num_bodies), (count, num_bodies * 3) "
+                            "and "
+                            "(count, num_bodies * 9) tensors");
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        b.batch.upload_inertias_device(mass.data(), com.data(), inertia_com.data(),
+                            robot_data(robots), static_cast<int>(count), to_stream(stream));
+                        ++b.parameter_version;
+                    },
+                    "mass"_a, "com"_a, "inertia_com"_a, nb::kw_only(), "robots"_a = nb::none(),
+                    "stream"_a = 0,
+                    "upload_inertias from CUDA tensors, batch first: mass (count, num_bodies), com "
+                    "(count, num_bodies * 3), inertia_com about the center of mass (count, "
+                    "num_bodies * 9), for the robots of a CUDA int32 `robots` (all of them when "
+                    "None, count then the batch size). Enqueued on `stream`, no host round trip "
+                    "and "
+                    "no synchronization; the values are not checked.")
+                .def(
+                    "upload_gravity_cuda",
+                    [](B& b, const CudaIn2<T>& gravity, const std::optional<CudaRobots>& robots,
+                        std::uintptr_t stream) {
+                        const std::size_t count = device_rows(b, robots);
+                        require(gravity.shape(0) == count && gravity.shape(1) == 3,
+                            "gravity must be a CUDA (count, 3) tensor");
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        b.batch.upload_gravity_device(gravity.data(), robot_data(robots),
+                            static_cast<int>(count), to_stream(stream));
+                        ++b.parameter_version;
+                    },
+                    "gravity"_a, nb::kw_only(), "robots"_a = nb::none(), "stream"_a = 0,
+                    "upload_gravity from a CUDA (count, 3) tensor; see upload_inertias_cuda.")
+                .def(
+                    "upload_armature_cuda",
+                    [](B& b, const CudaIn2<T>& armature, const std::optional<CudaRobots>& robots,
+                        std::uintptr_t stream) {
+                        const std::size_t count = device_rows(b, robots);
+                        require(armature.shape(0) == count && armature.shape(1) == b.nv(),
+                            "armature must be a CUDA (count, nv) tensor");
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        b.batch.upload_armature_device(armature.data(), robot_data(robots),
+                            static_cast<int>(count), to_stream(stream));
+                        ++b.parameter_version;
+                    },
+                    "armature"_a, nb::kw_only(), "robots"_a = nb::none(), "stream"_a = 0,
+                    "upload_armature from a CUDA (count, nv) tensor; see upload_inertias_cuda.")
+                .def(
+                    "upload_damping_cuda",
+                    [](B& b, const CudaIn2<T>& damping, const std::optional<CudaRobots>& robots,
+                        std::uintptr_t stream) {
+                        const std::size_t count = device_rows(b, robots);
+                        require(damping.shape(0) == count && damping.shape(1) == b.nv(),
+                            "damping must be a CUDA (count, nv) tensor");
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        b.batch.upload_damping_device(damping.data(), robot_data(robots),
+                            static_cast<int>(count), to_stream(stream));
+                        ++b.parameter_version;
+                    },
+                    "damping"_a, nb::kw_only(), "robots"_a = nb::none(), "stream"_a = 0,
+                    "upload_damping from a CUDA (count, nv) tensor; see upload_inertias_cuda.")
+                .def(
+                    "upload_friction_cuda",
+                    [](B& b, const CudaIn2<T>& friction, const CudaIn2<T>& velocity_scale,
+                        const std::optional<CudaRobots>& robots, std::uintptr_t stream) {
+                        const std::size_t count = device_rows(b, robots);
+                        require(friction.shape(0) == count && friction.shape(1) == b.nv()
+                                && velocity_scale.shape(0) == count
+                                && velocity_scale.shape(1) == b.nv(),
+                            "friction and velocity_scale must be CUDA (count, nv) tensors");
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        b.batch.upload_friction_device(friction.data(), velocity_scale.data(),
+                            robot_data(robots), static_cast<int>(count), to_stream(stream));
+                        ++b.parameter_version;
+                    },
+                    "friction"_a, "velocity_scale"_a, nb::kw_only(), "robots"_a = nb::none(),
+                    "stream"_a = 0,
+                    "upload_friction from CUDA (count, nv) tensors; see upload_inertias_cuda.")
                 .def(
                     "clear_parameter_overrides",
                     [](B& b, bool release_gil) {

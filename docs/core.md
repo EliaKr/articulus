@@ -744,7 +744,9 @@ threads instead of competing with them. The whole team is asked for even when th
 because OpenMP destroys the threads of a team that shrinks and the framework's next parallel region would have to
 start them again; threads beyond the workspace's count take no job, since they have no scratch.
 
-Uploads compute the derived values on the host, so they belong in resets rather than every step. They
+Uploads compute the derived values on the host, so they belong in resets rather than every step;
+`cuda::Batch`'s `upload_*_device` compute them on the device instead, from device memory, unvalidated and with no
+synchronization (see usage.md). The host uploads
 are always validated, and an inertia must be symmetric, since only its upper triangle is kept. `articulus::total_mass(model)` still reports the model's own value; the
 center-of-mass algorithms use each robot's masses. See [benchmarks.md](benchmarks.md#per-robot-parameters)
 for the memory and time they cost.

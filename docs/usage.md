@@ -883,7 +883,20 @@ batch.clear_parameter_overrides(); // back to the model's values; frees the memo
 `batch` is a `simd::Batch`, a `simd::Workspace`, or a `cuda::Batch`, and every dynamics, derivative and
 center-of-mass algorithm then uses each robot's own values. Link placements, joint axes and topology
 stay the same for all robots. Uploads compute derived values on the host, so use them for resets
-rather than every step; [benchmarks.md](benchmarks.md#per-robot-parameters) has the costs.
+rather than every step; [benchmarks.md](benchmarks.md#per-robot-parameters) has the costs. A `cuda::Batch`
+also takes the parameters from device memory, batch first, with no host transfer or synchronization:
+
+```cpp
+// mass[i * num_bodies + body], com[(i * num_bodies + body) * 3 + axis], inertia_com[... * 9 + entry]
+// for robot robots[i] (robots = nullptr: every robot, count = batch size), all device pointers
+batch.upload_inertias_device(mass, com, inertia_com, robots, count, stream);
+batch.upload_gravity_device(gravity, robots, count, stream);            // gravity[i * 3 + axis]
+batch.upload_armature_device(armature, robots, count, stream);          // armature[i * nv + coordinate]
+batch.upload_friction_device(friction, velocity_scale, robots, count, stream);   // damping too
+```
+
+They are ordered only against `stream` (and capture in a CUDA graph), and the values are not checked; a
+robot outside the batch is skipped.
 
 ### Frame kinematics and their derivatives
 

@@ -138,6 +138,45 @@ def test_invalid_uploads(make, dynamics):
     assert workspace.parameter_override_bytes == 0
 
 
+@needs_cuda
+@pytest.mark.parametrize("seed,floating,mimic", TREES)
+@pytest.mark.parametrize("partial", [False, True])
+def test_device_uploads_match_host_uploads(seed, floating, mimic, partial):
+    """cu.Batch.upload_*_cuda (CUDA tensors, batch first, on the device) and the host uploads give
+    the same dynamics, for every robot or a subset (the others keep the model's values)."""
+    import torch
+    count = 5
+    model = make_tree(seed, floating, mimic)
+    mass, com, inertia_com, gravity = parameters(model, count, seed)
+    armature, damping, friction, scale = joint_values(model, count, seed)
+    robots = [3, 0, 4] if partial else list(range(count))
+    host, device = cuda_batch(model, count), cuda_batch(model, count)
+
+    def pick(array):    # (..., count) -> (..., len(robots)), as the host uploads take them
+        return np.ascontiguousarray(array[..., robots])
+
+    def rows(array):    # (..., count) -> CUDA (len(robots), -1), as the device uploads take them
+        return torch.tensor(np.moveaxis(pick(array), -1, 0).reshape(len(robots), -1), device="cuda")
+
+    given = dict(robots=robots) if partial else {}
+    host.upload_inertias(pick(mass), pick(com), pick(inertia_com), **given)
+    host.upload_gravity(pick(gravity), **given)
+    host.upload_armature(pick(armature), **given)
+    host.upload_damping(pick(damping), **given)
+    host.upload_friction(pick(friction), pick(scale), **given)
+    indices = dict(robots=torch.tensor(robots, dtype=torch.int32, device="cuda")) if partial else {}
+    device.upload_inertias_cuda(rows(mass), rows(com), rows(inertia_com), **indices)
+    device.upload_gravity_cuda(rows(gravity), **indices)
+    device.upload_armature_cuda(rows(armature), **indices)
+    device.upload_damping_cuda(rows(damping), **indices)
+    device.upload_friction_cuda(rows(friction), rows(scale), **indices)
+    torch.cuda.synchronize()
+    q, v, a = states(model, count, seed)
+    for got, want in zip(cuda_dynamics(device, q, v, a, a), cuda_dynamics(host, q, v, a, a)):
+        np.testing.assert_allclose(got, want, rtol=1e-12, atol=1e-12)
+    assert device.parameter_version == host.parameter_version
+
+
 def joint_values(model, count, seed=0):
     """armature, damping, friction, velocity_scale, each (nv, count), different for every robot."""
     rng = np.random.default_rng(seed)
@@ -373,9 +412,9 @@ def test_torch_partial_upload_takes_batch_first_values(device):
     params = parameters(model, count)
     mass, com, inertia_com, gravity = batch_first(*params)
     robots = torch.tensor([3, 1], device=device)
-    at.upload_inertias(workspace, mass[robots.cpu()], com[robots.cpu()], inertia_com[robots.cpu()],
-                       robots=robots)
-    at.upload_gravity(workspace, gravity[robots.cpu()], robots=robots)
+    mass, com, inertia_com, gravity = (x.to(device)[robots] for x in (mass, com, inertia_com, gravity))
+    at.upload_inertias(workspace, mass, com, inertia_com, robots=robots)
+    at.upload_gravity(workspace, gravity, robots=robots)
     q, v, a = tensors(model, count, device)
     tau = at.rnea(model, q, v, a, workspace=workspace)
     models = [robot_model(model, *params, i) if i in (3, 1) else model for i in range(count)]
@@ -516,11 +555,8 @@ def floating_leaves(model, count, device, xi_device, seed=0):
             make((count, model.nv), device), make((count, model.nv), device))
 
 
-# (device of v/tau/x, device of the Configuration's blocks): CPU; CUDA with a CPU-built
-# Configuration, which crosses the host boundary once; CUDA with a CUDA-built one, which never does.
-CONFIG_DEVICES = [("cpu", "cpu"),
-                  pytest.param("cuda:0", "cpu", marks=needs_torch_cuda),
-                  pytest.param("cuda:0", "cuda:0", marks=needs_torch_cuda)]
+# (device of v/tau/x, device of the Configuration's blocks): one device, CPU or CUDA.
+CONFIG_DEVICES = [("cpu", "cpu"), pytest.param("cuda:0", "cuda:0", marks=needs_torch_cuda)]
 
 
 def uploaded_workspace(model, count, device):
@@ -634,3 +670,19 @@ def test_torch_workspace_must_be_on_the_tensors_backend():
     q, v, a = tensors(model, count, "cuda:0")
     with pytest.raises(TypeError, match="CUDA call"):
         at.rnea(model, q, v, a, workspace=at.make_workspace(model, count))
+
+
+@needs_torch_cuda
+def test_torch_uploads_keep_values_on_their_device():
+    """A CPU workspace refuses CUDA values and a CUDA workspace CPU robot indices with CUDA values:
+    nothing is moved between the CPU and CUDA implicitly."""
+    model = fixed_base_model()
+    count = 2
+    gravity = torch.zeros(count, 3, dtype=torch.float64)
+    with pytest.raises(ValueError, match="CPU workspace"):
+        at.upload_gravity(at.make_workspace(model, count), gravity.cuda())
+    workspace = at.make_workspace(model, count, device="cuda")
+    with pytest.raises(ValueError, match="one device"):
+        at.upload_gravity(workspace, gravity[:1], robots=torch.tensor([1], device="cuda"))
+    at.upload_gravity(workspace, gravity)                      # host values: one explicit upload
+    at.upload_gravity(workspace, gravity.cuda())               # CUDA values: on the device

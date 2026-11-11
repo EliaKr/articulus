@@ -822,6 +822,45 @@ namespace articulus
             }
         }
 
+        /** @brief Values per body of `joint_inertia_tolerance_geometry`. */
+        static constexpr int joint_inertia_tolerance_geometry_words = 15;
+
+        // clang-format off
+        /**
+         * @brief The tree data `joint_inertia_tolerances` reads, for computing the floors elsewhere
+         * (the CUDA batch's device-side inertia uploads).
+         *
+         * Per body, `joint_inertia_tolerance_geometry_words` values: the parent (-1 for the root),
+         * the joint's column count, the norm of the body's offset from its parent, then each
+         * column's angular and linear subspace norms (zero past the count). A floor is
+         * `joint_inertia_tolerance_scale()` times the largest column scale.
+         */
+        // clang-format on
+        std::vector<T> joint_inertia_tolerance_geometry() const
+        {
+            const std::size_t words = joint_inertia_tolerance_geometry_words;
+            std::vector<T> geometry(parent_.size() * words, T(0));
+            for (std::size_t body = 0; body < parent_.size(); ++body) {
+                T* entry = geometry.data() + body * words;
+                entry[0] = static_cast<T>(parent_[body]);
+                entry[1] = static_cast<T>(tree_joint_nv_[body]);
+                entry[2] = Xtree_[body].r.norm();
+                for (int column = 0; column < tree_joint_nv_[body]; ++column) {
+                    const SpatialMotion<T>& subspace
+                        = joint_subspaces_[body * 6 + static_cast<std::size_t>(column)];
+                    entry[3 + 2 * column] = subspace.angular.norm();
+                    entry[4 + 2 * column] = subspace.linear.norm();
+                }
+            }
+            return geometry;
+        }
+
+        /** @brief The factor of a floor's column scale (see `joint_inertia_tolerance_geometry`). */
+        static constexpr T joint_inertia_tolerance_scale()
+        {
+            return joint_inertia_tolerance_factor * math::constants<T>::epsilon;
+        }
+
         // clang-format off
         /** @brief Number of body entries, including the fixed universe. */
         // clang-format on

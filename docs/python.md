@@ -333,8 +333,12 @@ ws.clear_parameter_overrides()                                                  
 Uploads check their shapes and values: masses must not be negative, inertias must be symmetric, everything must be
 finite, and `robots` must be in the batch and must not repeat. `inertia_com` is about the center of mass. The first
 upload allocates (`ws.parameter_override_bytes` reports how much), and the derived values are computed on the host,
-so uploads belong in resets rather than every step. On CUDA they wait for the device on every stream, and a partial
-upload sends its changed values in one transfer.
+so these uploads belong in resets rather than every step. On CUDA they wait for the device on every stream, and a
+partial upload sends its changed values in one transfer. A `cu.Batch` also takes them from CUDA tensors, batch first,
+on the device: `upload_inertias_cuda(mass, com, inertia_com)` ((count, num_bodies), (count, num_bodies * 3),
+(count, num_bodies * 9)), `upload_gravity_cuda` ((count, 3)), `upload_armature_cuda`, `upload_damping_cuda` and
+`upload_friction_cuda` ((count, nv)), each with `robots=` a CUDA int32 tensor (all robots when omitted) and `stream=`.
+They are enqueued on the stream with no host transfer and no synchronization, and their values are not checked.
 
 `arti.manifold`'s pose algebra (below) also has a raw CUDA counterpart, independent of `Batch`/`DeviceModel` and of
 `articulus.torch` -- one free function per primal/JVP/VJP, same names as the CPU ones plus a `_cuda` suffix
@@ -597,7 +601,7 @@ This is `arti.cuda`'s raw `se3_exp_cuda`/`se3_gram_schmidt_cuda` (and `so3_`/`se
 underneath (see "CUDA batches" above) -- `.backward()` likewise calls the matching `*_vjp_cuda`.
 `.compose()`/`@`, `.integrate()`, `.inverse()`, `.act()` and `log6()`/`log3()`/`se2_log()` run the same way on CUDA poses, with no host
 round trip, and forward mode (`torch.autograd.forward_ad`) reaches the closed-form JVPs on both devices. All of a call's
-poses and points must be on one device.
+poses and points must be on one device (`ValueError` otherwise); `pose.to(device)` moves a pose, differentiably.
 
 ## Differentiable dynamics (PyTorch)
 
@@ -762,7 +766,7 @@ q, v, lam = at.constrained_step(model, contacts, q, v, tau, dt, settings=setting
 ready for the next step or any other op; `blocks()` gives its blocks. `dt` is a constant; the given, applied and
 external forces are differentiable, and `constrained_step` is differentiable through the converged solve as `constrained_aba`.
 On the CPU a step costs one node instead of the `aba`, `SE3.integrate` and update nodes it replaces (see "Cost of
-`articulus.torch`" below); a loop of `at.step` captures in `at.cuda_graph` (`constrained_step` does not).
+`articulus.torch`" below); a loop of `at.step` or `at.constrained_step` captures in `at.cuda_graph`, backward passes included.
 
 ### Frames and the center of mass
 
@@ -838,9 +842,12 @@ at.upload_gravity(ws, gravity[robots], robots=robots)      # reset some robots; 
 ws.clear_parameter_overrides()
 ```
 
-The parameters may be tensors on any device or NumPy arrays, and they are constants: no gradient flows to them. They
-are copied to the host, where the derived values are computed, so uploads belong in resets rather than every step. A
-workspace serves one model, batch size and backend, and any other use raises an error; with `workspace=`, the call's
+The parameters are constants: no gradient flows to them. On a CUDA workspace, CUDA tensors stay on the device: the
+upload is enqueued on the current stream with no host round trip and no synchronization (it captures in
+`at.cuda_graph`, and `robots` may be a CUDA tensor too), so domain randomization can redraw the parameters on the GPU
+at every reset, or every step. Those values are not checked, like any other CUDA input. Host values (NumPy arrays,
+CPU tensors) into a CUDA workspace are checked and uploaded, the explicit transfer; a CPU workspace takes host values
+only, and CUDA ones raise `ValueError` rather than being copied back. A workspace serves one model, batch size and backend, and any other use raises an error; with `workspace=`, the call's
 `threads` and `threads_per_block` are ignored. Calls without `workspace=` keep using the model's own values.
 
 **Run `backward` before uploading.** A workspace holds only the current parameters, so a graph built before an upload
@@ -877,31 +884,29 @@ hazard, not something this layer -- or any CUDA code -- papers over. The ordinar
 always working through PyTorch's own ambient current stream (never switching streams mid
 computation) never hits this.
 
-`at.Configuration` (floating-base/`se3`/`so3`/`se2` models) also dispatches to CUDA -- decided
-from the call's *other* tensors (`v`/`tau`/`x`), since a `Configuration`'s own device cannot be
-inspected before it is assembled the way a plain tensor's can:
+Every op runs on the device of its arguments, which must all be on one device: a `Configuration` built from
+CUDA blocks (`at.SE3.exp` of a CUDA tensor, CUDA joint tensors) runs on CUDA with CUDA `v`/`tau`/`x`, one built
+on the CPU runs on the CPU. Nothing is moved between the CPU and CUDA implicitly -- a call with arguments on
+several devices, or a `Configuration` with blocks on several, raises `ValueError` -- so every transfer is one
+you wrote. `.to(...)` (`Tensor.to`'s arguments: a device, a dtype, or both) moves a `Configuration` or an
+`SE3`/`SO3`/`SE2`, differentiably, and `.device` reads where one is:
 
 ```python
 config = at.Configuration(model)
 config[0] = at.SE3.exp(xi.cuda())    # SE3.exp has a CUDA path too -- see "SE3"/"SO3"/"SE2" above
 config[1] = angle.cuda()
-a = at.aba(model, config, v.cuda(), tau.cuda())    # every block CUDA -> zero-copy, like a plain tensor
+a = at.aba(model, config, v.cuda(), tau.cuda())    # all on CUDA: nothing goes through the host
 a.square().sum().backward()                        # xi.grad, angle.grad: ordinary PyTorch, on CUDA
+
+cpu_config = at.Configuration.from_blocks(model, at.SE3.exp(xi), joints)   # CPU blocks
+at.aba(model, cpu_config, v.cuda(), tau.cuda())    # ValueError: q on cpu, v and tau on cuda:0
+at.aba(model, cpu_config.to("cuda"), v.cuda(), tau.cuda())   # an explicit copy; gradients reach xi
 ```
 
-Because `SE3`/`SO3`/`SE2`'s own manifold math has a CUDA path (above), `Configuration.assemble()`
-itself produces genuinely CUDA-resident `(value, carrier)` -- `torch.cat` of CUDA tensors stays
-CUDA -- whenever *every* one of its blocks happens to be CUDA, exactly as in the example above;
-that case gets the same zero-copy treatment as a plain CUDA tensor `q`, no host round trip at
-all. The one place with a real, bounded exception to "no host round trip" is a `Configuration`
-that mixes CPU-built manifold blocks with CUDA `v`/`tau`/`x` (e.g. `config[0] = at.SE3.exp(xi)`
-with a CPU `xi`, but `v`/`tau` still CUDA): the assembled `q` is uploaded to the GPU once per call
-(`O(batch*nq)`, not the per-robot dynamics cost) and the dynamics' own `q_bar` is downloaded back
-to CPU once per `backward()`, so it can flow through `q_carrier`'s ordinary CPU-side autograd
-graph into the manifold op's own CPU backward. `v`/`tau`/`a`/`x` are never touched by either case
-and stay fully CUDA-resident throughout. A plain tensor `q` for a model that needs a
-`Configuration` still raises `TypeError` regardless of device -- that is a model/`q` mismatch,
-not a CUDA limitation.
+A plain tensor `q` for a model that needs a `Configuration` raises `TypeError` on any device. The CUDA
+calls themselves never go through the host (`python/tests/test_device_residency.py` checks every op and
+every tensor binding with the CUDA profiler), and neither do the per-robot parameter uploads of CUDA tensors
+(`at.upload_inertias` and the others, below).
 
 ### `out=`
 
@@ -955,9 +960,9 @@ overwritten by the next call (`.clone()` what must outlive it). The function mus
 kernels on every call: no data-dependent Python control flow and no host transfers or
 synchronizations inside it (`.item()`, `.cpu()`, CPU tensors; `torch.linalg.solve` synchronizes to
 check for singular matrices -- use `torch.linalg.solve_ex` -- and cannot be captured at all for
-1-3 matrices). The dynamics, frame kinematics and Jacobians, `Configuration` and the SE3/SO3/SE2
-maps capture, backward passes included; `constrained_aba` does not. A failed capture can leave
-the CUDA context unusable, so fix it and restart the process.
+1-3 matrices). The dynamics, frame kinematics and Jacobians, `Configuration`, the SE3/SO3/SE2
+maps, `constrained_aba`, `impulse_dynamics` and the steps capture, backward passes included. A
+failed capture can leave the CUDA context unusable, so fix it and restart the process.
 
 The gain is largest at small batches, where the kernels are short: on an RTX 3080 in float32, a
 100-step G1 rollout of one robot takes 56 ms eagerly and 26 ms as a graph, and 20 iterations of

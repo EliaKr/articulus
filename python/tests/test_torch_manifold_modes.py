@@ -154,8 +154,7 @@ def config(model, xi, a0, a1, build="per_body"):
 BUILDS = ["per_body", "from_blocks"]
 
 
-CONFIG_DEVICES = [("cpu", "cpu"), pytest.param("cuda:0", "cpu", marks=needs_cuda),
-                  pytest.param("cuda:0", "cuda:0", marks=needs_cuda)]
+CONFIG_DEVICES = [("cpu", "cpu"), pytest.param("cuda:0", "cuda:0", marks=needs_cuda)]
 
 
 def configuration_operations(model):

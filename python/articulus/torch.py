@@ -47,30 +47,16 @@ velocity one). `Configuration` is the carrier-aware `q`: it knows each body's jo
 for all of them) -- callers never slice `q` by hand. For a model with no `se3`/`so3`/`se2` joint
 at all, a plain `(batch, nq)` tensor works directly in place of a `Configuration`.
 
-Each of the four dynamics ops also has a CUDA path: pass CUDA tensors for `q`/`v`/`tau`/etc. and
-the call is enqueued on PyTorch's own current CUDA stream (`torch.cuda.current_stream()`), the
-same correctness contract any other custom CUDA PyTorch op follows -- it is only correctly
-ordered against work on *that* stream, so crossing streams without synchronizing first is the
-caller's responsibility, same as anywhere else in CUDA. For a plain tensor `q` this is entirely
-device-resident, no host round trip at all, ever. `Configuration` (manifold joints,
-`se3`/`so3`/`se2`) also dispatches to CUDA -- decided from the call's *other* tensors' device
-(`v`/`tau`/`x`), since a `Configuration`'s own device cannot be inspected before it is assembled
-the way a plain tensor's can. `SE3`/`SO3`/`SE2`'s own manifold math (`.exp()`,
-`.from_gram_schmidt()`) also has a CUDA path (see their own classes below), so
-`Configuration.assemble()` itself produces genuinely CUDA-resident `(value, carrier)` -- with no
-host round trip at all, exactly like the plain-tensor case -- whenever every one of its blocks
-happens to be CUDA (every manifold block built via `.exp`/`.from_gram_schmidt` on a CUDA input,
-every trivial block already a CUDA tensor). Only when some block was built on CPU (e.g. a
-`Configuration` mixing CPU-built manifold blocks with CUDA `v`/`tau`/`x`) does the bounded
-exception to "no host round trip" apply: the assembled `q` is uploaded to the GPU once per call
-(`O(batch*nq)`, not the per-robot dynamics cost) and the dynamics' own `q_bar` is downloaded back
-to CPU once per `backward()`, so it can flow through `q_carrier`'s ordinary CPU-side autograd
-graph into the manifold op's own CPU backward. `v`/`tau`/`a`/`x` are never touched by either case
-and stay fully CUDA-resident throughout. A plain tensor `q` for a model that needs a
-`Configuration` still raises `TypeError` regardless of device -- that is a model/`q` mismatch,
-not a CUDA limitation. `threads` (CPU, `0` = PyTorch's own threads, `N` = a pool of `N` threads
-of our own) and `threads_per_block` (CUDA, `0` = occupancy-based) each only affect their own
-backend.
+Every op runs where its arguments are: CPU tensors (and poses and `Configuration`s built from them) on
+the CPU, CUDA ones on CUDA, enqueued on PyTorch's own current CUDA stream
+(`torch.cuda.current_stream()`) -- the same contract as any other custom CUDA PyTorch op: work is only
+ordered against *that* stream, so crossing streams without synchronizing first is the caller's
+responsibility. On CUDA, nothing goes through the host. Nothing is moved between devices either: a call
+whose arguments are on more than one device raises `ValueError`, and `Tensor.to`, `SE3.to` (`SO3`,
+`SE2`) and `Configuration.to` are the explicit, differentiable way across. A plain tensor `q` for a model
+that needs a `Configuration` raises `TypeError` on any device. `threads` (CPU, `0` = PyTorch's own
+threads, `N` = a pool of `N` threads of our own) and `threads_per_block` (CUDA, `0` = occupancy-based)
+each only affect their own backend.
 
 Like the rest of Articulus's PyTorch support, `torch` is imported lazily: the rest of the
 package does not need it installed.
@@ -151,11 +137,8 @@ def _check_tensor(torch, tensor: Any, name: str, last_dim: int) -> None:
 
 def _check_configuration_block(torch, tensor: Any, name: str, last_dim: int) -> None:
     """Shape/dtype check for one of `Configuration`'s trivial-joint blocks -- like `_check_tensor`
-    minus its CPU-only restriction: a trivial block may be CPU or CUDA, matching whatever device
-    the Configuration's other blocks (and the dynamics call's companion tensors) are on. There is
-    no cross-block device-consistency check here; mixing CPU and CUDA blocks within one
-    Configuration surfaces as `torch.cat`'s own "Expected all tensors to be on the same device"
-    error in `Configuration.assemble()`."""
+    minus its CPU-only restriction: a block may be CPU or CUDA (`Configuration.device` checks that
+    they all agree)."""
     if not isinstance(tensor, torch.Tensor):
         raise TypeError(f"{name} must be a torch.Tensor; got {type(tensor).__name__}")
     _native_dtype(torch, tensor.dtype)
@@ -1138,6 +1121,17 @@ class SE3:
     value: Any
     carrier: Any
 
+    @property
+    def device(self):
+        """The device of the pose's tensors."""
+        return self.value.device
+
+    def to(self, *args, **kwargs) -> "SE3":
+        """The pose moved or cast with `Tensor.to(*args, **kwargs)` (a device, a dtype, or both):
+        the way to move a pose between the CPU and CUDA, which no op does by itself. The
+        gradient flows back to the original pose."""
+        return SE3(self.value.to(*args, **kwargs), self.carrier.to(*args, **kwargs))
+
     @staticmethod
     def exp(xi) -> "SE3":
         torch = _require_torch()
@@ -1211,6 +1205,17 @@ class SO3:
     value: Any
     carrier: Any
 
+    @property
+    def device(self):
+        """The device of the pose's tensors."""
+        return self.value.device
+
+    def to(self, *args, **kwargs) -> "SO3":
+        """The pose moved or cast with `Tensor.to(*args, **kwargs)` (a device, a dtype, or both):
+        the way to move a pose between the CPU and CUDA, which no op does by itself. The
+        gradient flows back to the original pose."""
+        return SO3(self.value.to(*args, **kwargs), self.carrier.to(*args, **kwargs))
+
     @staticmethod
     def exp(xi) -> "SO3":
         torch = _require_torch()
@@ -1281,6 +1286,17 @@ class SE2:
 
     value: Any
     carrier: Any
+
+    @property
+    def device(self):
+        """The device of the pose's tensors."""
+        return self.value.device
+
+    def to(self, *args, **kwargs) -> "SE2":
+        """The pose moved or cast with `Tensor.to(*args, **kwargs)` (a device, a dtype, or both):
+        the way to move a pose between the CPU and CUDA, which no op does by itself. The
+        gradient flows back to the original pose."""
+        return SE2(self.value.to(*args, **kwargs), self.carrier.to(*args, **kwargs))
 
     @staticmethod
     def exp(xi) -> "SE2":
@@ -1636,7 +1652,7 @@ class Configuration:
     `.blocks()` gives the blocks back.
     """
 
-    __slots__ = ("model", "_layout", "_values", "_parts", "_checked")
+    __slots__ = ("model", "_layout", "_values", "_parts", "_checked", "_device_id")
 
     def __init__(self, model: Any):
         self.model = model
@@ -1646,6 +1662,7 @@ class Configuration:
         self._values: "dict[int, Any] | None" = {}
         self._parts: "tuple[tuple, tuple] | None" = None
         self._checked = False
+        self._device_id: "int | None" = None   # Tensor.get_device() of every block, once known
 
     @classmethod
     def from_blocks(cls, model: Any, *blocks: Any) -> "Configuration":
@@ -1676,6 +1693,7 @@ class Configuration:
                 carriers.append(block)
         config._values = None
         config._parts = (tuple(values), tuple(carriers))
+        config._device_index()   # raises for blocks on several devices
         config._checked = True
         return config
 
@@ -1691,6 +1709,41 @@ class Configuration:
 
     def _resolve(self, body: Any) -> int:
         return self.model.body_index(body) if isinstance(body, str) else int(body)
+
+    @property
+    def device(self):
+        """The device of every block (one for all of them); None before any block is set."""
+        index = self._device_index()
+        if index is None:
+            return None
+        torch = _require_torch()
+        return torch.device("cpu") if index < 0 else torch.device("cuda", index)
+
+    def _device_index(self) -> "int | None":
+        """`Tensor.get_device()` of every block (-1 on the CPU), checked to be one, and cached."""
+        if self._device_id is not None:
+            return self._device_id
+        if self._parts is not None:
+            tensors = self._parts[0] + self._parts[1]
+        else:
+            tensors = [tensor for block in self._values.values() for tensor in
+                       ((block.value, block.carrier) if hasattr(block, "carrier") else (block,))]
+        if not tensors:
+            return None
+        indices = {tensor.get_device() for tensor in tensors}
+        if len(indices) > 1:
+            raise ValueError(f"a Configuration's blocks must all be on one device; got blocks on "
+                             f"{', '.join(sorted(map(_device_name, indices)))}: move them with "
+                             ".to(device) first")
+        self._device_id = indices.pop()
+        return self._device_id
+
+    def to(self, *args, **kwargs) -> "Configuration":
+        """This configuration with every block moved or cast with `Tensor.to(*args, **kwargs)` (a
+        device, a dtype, or both): the way to move one between the CPU and CUDA, which no op
+        does by itself. Gradients flow back to the original blocks."""
+        return Configuration.from_blocks(
+            self.model, *(block.to(*args, **kwargs) for block in self.blocks()))
 
     def _per_body(self) -> dict:
         """The per-body blocks, sliced out of the assembled q for a Configuration built whole."""
@@ -1708,6 +1761,7 @@ class Configuration:
     def __setitem__(self, body: Any, value: Any) -> None:
         self._per_body()[self._resolve(body)] = value
         self._checked = False
+        self._device_id = None
 
     def __getitem__(self, body: Any) -> Any:
         if self._values is not None:
@@ -1760,6 +1814,7 @@ class Configuration:
             else:
                 assert kind in _TRIVIAL_JOINT_KINDS
                 _check_configuration_block(torch, block, f"body {body}", nv_i)
+        self._device_index()   # raises for blocks on several devices
         self._checked = True
 
     def assemble(self) -> tuple[Any, Any]:
@@ -1793,14 +1848,7 @@ def _requires_configuration(model: Any) -> bool:
 
 
 def _assemble_configuration(model: Any, q: "Configuration") -> tuple[Any, Any]:
-    """`Configuration`'s own model-check + `.assemble()`, shared by `_resolve_q`'s CPU branch and
-    the CUDA-with-Configuration branch below. `assemble()`'s own `(value, carrier)` are CPU
-    tensors unless every one of `q`'s blocks happens to already be CUDA (e.g. every manifold
-    block built via `SE3.exp`/`SO3.exp`/`SE2.exp`/`.from_gram_schmidt` on a CUDA input, and every
-    trivial block already a CUDA tensor) -- `torch.cat` of CUDA tensors stays CUDA, so there is
-    nothing special to do here; the CUDA dispatch below (`_CudaConfiguration*Impl`) already
-    treats an already-CUDA `q_value`/`q_carrier` as a genuine zero-copy fast path, not just the
-    bounded `q`/`q_bar` round trip the mixed CPU-manifold/CUDA-companion case still pays."""
+    """`Configuration`'s own model-check + `.assemble()`: `(value, carrier)` on the blocks' device."""
     if q.model is not model:
         raise ValueError("q's Configuration was built for a different model")
     value, carrier = q.assemble()
@@ -1825,43 +1873,101 @@ def _resolve_q(model: Any, q: Any) -> tuple[Any, Any]:
     return q, q
 
 
-def _use_cuda_dynamics(model: Any, q: Any, *companions: Any) -> "int | None":
-    """Decide CPU-vs-CUDA dispatch for one of the four dynamics ops: `None` for the CPU path, or
-    the CUDA device index to dispatch to. `companions` are the call's other tensor arguments
-    (v/tau for aba, v/a for rnea, x for mass_matvec/inverse_mass_matvec) -- never `q` itself when
-    `q` is a `Configuration`: `Configuration.assemble()`'s value/carrier are CPU unless every one
-    of `q`'s own blocks happens to already be CUDA (see `_assemble_configuration`'s docstring),
-    so `q`'s own device cannot be inspected *before* assembling it the way a plain tensor's can
-    -- the dispatch decision here is still made from the companions, and whatever device
-    `assemble()` actually produces is handled downstream (`_CudaConfiguration*Impl` treats an
-    already-CUDA `q_value` as a zero-copy fast path, a CPU one as the bounded round-trip path):
-
-    - plain tensor `q`: CUDA iff `q.is_cuda`, device = `q`'s own (as before this function
-      returned a bool). Raises `TypeError` up front if the model needs a `Configuration`
-      (regardless of device -- a plain tensor is structurally wrong for such a model's gradient
-      either way, not something only CUDA used to reject).
-    - `Configuration`: CUDA iff any companion is a CUDA tensor, device = that companion's own;
-      `None` (today's CPU path, unchanged) iff every companion is CPU.
-    """
+def _use_cuda_dynamics(model: Any, q: Any) -> "int | None":
+    """The CUDA device index of `q` (a plain tensor or a `Configuration`), None on the CPU. Every
+    other argument of the call is on the same device (`_one_device`). Raises `TypeError` for a
+    plain tensor `q` when the model needs a `Configuration`, on any device."""
     if not isinstance(q, Configuration) and _requires_configuration(model):
         raise TypeError(
             "this model has an so3/se2/se3 joint; q must be an articulus.torch.Configuration, "
             "not a plain tensor (a plain tensor would silently give the wrong gradient for that "
             "joint)")
-    if isinstance(q, Configuration):
-        for companion in companions:
-            if getattr(companion, "is_cuda", False):
-                return companion.device.index
-        return None
-    return q.device.index if getattr(q, "is_cuda", False) else None
+    index = _device_id(q)
+    return None if index is None or index < 0 else index
+
+
+def _device_name(index: int) -> str:
+    return "cpu" if index < 0 else f"cuda:{index}"
+
+
+def _no_device(_value: Any) -> None:
+    return None
+
+
+def _sequence_device(value: Any) -> "int | None":
+    indices = {index for index in map(_device_id, value) if index is not None}
+    if len(indices) > 1:
+        raise ValueError("a sequence argument has tensors on "
+                         f"{', '.join(sorted(map(_device_name, indices)))}")
+    return next(iter(indices), None)
+
+
+def _device_handler(kind: type):
+    """How `_device_id` reads the device of an argument of type `kind`."""
+    torch = _require_torch()
+    if issubclass(kind, torch.Tensor):
+        return kind.get_device
+    if issubclass(kind, (SE3, SO3, SE2)):
+        return lambda pose: pose.value.get_device()
+    if issubclass(kind, Configuration):
+        return Configuration._device_index
+    if issubclass(kind, np.ndarray):
+        return lambda _array: -1
+    if issubclass(kind, (tuple, list)):
+        return _sequence_device
+    return _no_device
+
+
+# type -> the function giving an argument's device (_device_handler), filled on first sight.
+_DEVICE_HANDLERS: dict = {}
+
+
+def _device_id(value: Any) -> "int | None":
+    """The device of a call argument as `Tensor.get_device()` gives it (-1 on the CPU, the CUDA
+    index otherwise) -- a tensor, a pose, a Configuration, or a tuple or list of them -- and None
+    for one without a device (a model, a number, a contact set, ...)."""
+    kind = type(value)
+    handler = _DEVICE_HANDLERS.get(kind)
+    if handler is None:
+        handler = _DEVICE_HANDLERS[kind] = _device_handler(kind)
+    return handler(value)
+
+
+def _one_device(function):
+    """`function`, whose arguments must all be on one device: nothing is moved between the CPU and
+    CUDA implicitly (the CPU path reads host memory, the CUDA bindings take CUDA arrays only, so
+    a mixed call fails rather than copies). The arguments' devices are read only when the call
+    raises, to replace that error with one that names them: no cost on the success path."""
+    names = list(inspect.signature(function).parameters)
+
+    @functools.wraps(function)
+    def checked(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except Exception as error:
+            found = []
+            for name, value in itertools.chain(zip(names, args), kwargs.items()):
+                try:
+                    index = _device_id(value)
+                except ValueError:      # a sequence or Configuration spanning devices
+                    index = None
+                if index is not None:
+                    found.append((name, index))
+            if len({index for _, index in found}) > 1:
+                listed = ", ".join(f"{name} on {_device_name(index)}" for name, index in found)
+                raise ValueError(
+                    f"{function.__name__}: every argument must be on one device; got {listed}. "
+                    "Nothing is moved between the CPU and CUDA implicitly: move them first with "
+                    ".to(device) (tensors, SE3/SO3/SE2 and Configuration all have it)") from error
+            raise
+
+    return checked
 
 
 def _check_cuda_companions(
         torch, device: Any, *tensors_and_names: tuple[Any, str], nv: int) -> None:
     """Shape/device checks shared by every dynamics op's CUDA branch: every `(tensor, name)` in
-    `tensors_and_names` must be a (batch, nv) CUDA tensor on `device` (the device
-    `_use_cuda_dynamics` already decided on -- a plain tensor `q`'s own device, or a
-    `Configuration`'s CUDA companion's device, since a `Configuration` itself has none)."""
+    `tensors_and_names` must be a (batch, nv) CUDA tensor on `device` (`q`'s own)."""
     for tensor, name in tensors_and_names:
         _check_cuda_tensor(torch, tensor, name, nv)
         if tensor.device != device:
@@ -1967,24 +2073,9 @@ class _CudaAbaImpl:
 @_tracks_parameters
 class _CudaConfigurationAbaImpl:
     """The Configuration-on-CUDA counterpart of _AbaImpl/_CudaAbaImpl: q_value/q_carrier are the
-    Configuration's own assembled blocks -- CPU if any block was built on the CPU
-    (SE3.exp etc. given a CPU xi), but already CUDA if every block happened to be CUDA (SE3
-    .exp given a CUDA xi, or a plain CUDA tensor for a trivial joint) -- `torch.cat` of CUDA
-    tensors stays CUDA, so `Configuration.assemble()` needs no special-casing for this; v/tau are
-    CUDA either way. At most one copy each way across the CPU/GPU boundary per call, never two:
-    forward's `.to(device=v.device)` is a documented no-op when q_value is already on that device
-    (the all-CUDA case), so it only actually uploads when q_value started on CPU; either way the
-    result (ctx.q_cuda) is kept alive for backward to reuse directly -- backward never converts
-    q_value from CPU again. The cached cu.Batch's own scratch buffers are still re-uploaded into
-    every call (forward AND backward), exactly like _CudaAbaImpl, because that cache is
-    shared/reusable scratch another forward() call may have overwritten by the time backward()
-    runs -- but since the *source* of that re-upload is now the saved, already-CUDA
-    ctx.q_cuda/v/tau, it is a device-to-device copy, not a second host round trip. The dynamics'
-    own q_bar must become q_carrier's gradient, so it has to match q_carrier's own device exactly
-    (PyTorch's autograd rejects a mismatched-device gradient outright) -- downloaded to CPU in
-    backward only when q_value started there; left on the GPU, untouched, when q_value was
-    already CUDA (ctx.q_value_was_cuda). v/tau/a never cross the host boundary at all, exactly
-    like the plain-tensor CUDA path."""
+    Configuration's assembled CUDA blocks and q_bar goes to q_carrier. The cached cu.Batch is
+    shared scratch another call may overwrite before backward runs, so backward re-uploads the
+    saved q/v/tau (device-to-device)."""
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, tau, model, threads_per_block, device_index):
@@ -1992,14 +2083,13 @@ class _CudaConfigurationAbaImpl:
         _check_cuda_tensor(torch, v, "v", model.nv)
         _check_cuda_tensor(torch, tau, "tau", model.nv)
         ctx.device_index = device_index
-        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(
             model, v.shape[0], threads_per_block, device_index)
         stream = _current_stream_handle(torch, device_index)
         v_c, tau_c = v.contiguous(), tau.contiguous()
         ctx.save_for_backward(v_c, tau_c)
         ctx.save_for_forward(v_c, tau_c)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v_c, tau=tau_c, stream=stream)
         return _cuda.aba_cuda(ctx.cuda_batch, stream=stream, out=_take_out())
 
@@ -2011,7 +2101,7 @@ class _CudaConfigurationAbaImpl:
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v_c, tau=tau_c, stream=stream)
         ctx.cuda_batch.upload_cotangents_cuda(a_bar=grad_a.contiguous(), stream=stream)
         _, tau_bar, q_bar_cuda, v_bar = _cuda.aba_vjp_cuda(ctx.cuda_batch, stream=stream)
-        q_bar = q_bar_cuda if ctx.q_value_was_cuda else q_bar_cuda.cpu()
+        q_bar = q_bar_cuda
         return None, q_bar, v_bar, tau_bar, None, None, None
 
 
@@ -2283,8 +2373,7 @@ _FrameKinematicsImpl_saved = _FrameKinematicsImpl._saved
 
 @_tracks_parameters
 class _CudaFrameKinematicsImpl:
-    """The CUDA counterpart of _FrameKinematicsImpl. Like the other CUDA dynamics, q_value may be a
-    CPU-built Configuration's, uploaded once, with q_bar downloaded once."""
+    """The CUDA counterpart of _FrameKinematicsImpl."""
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, a, model, threads_per_block, device_index, frames,
@@ -2292,7 +2381,6 @@ class _CudaFrameKinematicsImpl:
         torch = _require_torch()
         batch = q_value.shape[0]
         ctx.device_index = device_index
-        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.nv = model.nv
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(model, batch, threads_per_block,
                                                            device_index)
@@ -2300,7 +2388,7 @@ class _CudaFrameKinematicsImpl:
         ctx.has_v, ctx.has_a = v is not None, a is not None
         ctx.set_materialize_grads(False)
         device = torch.device("cuda", device_index)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=device, non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         ctx.v_cuda = None if v is None else v.detach().contiguous()
         ctx.a_cuda = None if a is None else a.detach().contiguous()
         stream = _current_stream_handle(torch, device_index)
@@ -2320,7 +2408,7 @@ class _CudaFrameKinematicsImpl:
         q_bar, v_bar, a_bar = _cuda.frame_kinematics_vjp_cuda(
             ctx.cuda_batch, ctx.frames, pose_bar=pose_bar, velocity_bar=velocity_bar,
             acceleration_bar=acceleration_bar, stream=stream)
-        return (None, q_bar if ctx.q_value_was_cuda else q_bar.cpu(), v_bar if ctx.has_v else None,
+        return (None, q_bar, v_bar if ctx.has_v else None,
                 a_bar if ctx.has_a else None, None, None, None, None, None, None)
 
     @staticmethod
@@ -2330,7 +2418,7 @@ class _CudaFrameKinematicsImpl:
         device = ctx.q_cuda.device
         nv = ctx.nv
         zeros = lambda tangent: (torch.zeros(ctx.frame_batch, nv, dtype=ctx.q_cuda.dtype, device=device)
-                                 if tangent is None else tangent.contiguous().to(device=device))
+                                 if tangent is None else tangent.contiguous())
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=ctx.v_cuda, a=ctx.a_cuda, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(dq=zeros(dq), dv=zeros(dv), da=zeros(da), stream=stream)
         pose_t, velocity_t, acceleration_t = _cuda.frame_kinematics_jvp_cuda(
@@ -2347,12 +2435,9 @@ def _frame_call(model, q, v, a, frames, outputs, threads, threads_per_block, wor
         raise IndexError(f"frame index out of range for a model with {model.num_frames} frames")
     if workspace is not None:
         threads = threads_per_block = workspace
-    companions = [tensor for tensor in (v, a) if tensor is not None]
-    device_index = _use_cuda_dynamics(model, q, *companions)
+    device_index = _use_cuda_dynamics(model, q)
     if isinstance(q, Configuration):
         q_value, q_carrier = _assemble_configuration(model, q)
-        if device_index is None and q_value.is_cuda:
-            device_index = q_value.device.index
     else:
         q_value, q_carrier = q, q
     if device_index is None:
@@ -2533,10 +2618,8 @@ class _CudaFrameJacobianImpl:
         batch = q_value.shape[0]
         ctx.device_index, ctx.frame, ctx.nv, ctx.batch = device_index, frame, model.nv, batch
         ctx.reference = reference
-        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(model, batch, threads_per_block, device_index)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=torch.device("cuda", device_index),
-                                                      non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         stream = _current_stream_handle(torch, device_index)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         jacobian = _cuda.frame_jacobian_cuda(ctx.cuda_batch, frame, reference=reference,
@@ -2576,13 +2659,13 @@ class _CudaFrameJacobianImpl:
             stream=stream)
         if placement_q_bar is not None:
             q_bar = q_bar + placement_q_bar
-        return None, q_bar if ctx.q_value_was_cuda else q_bar.cpu(), None, None, None, None, None
+        return None, q_bar, None, None, None, None, None
 
     @staticmethod
     def jvp(ctx, _q_value, dq, *_):
         torch = _require_torch()
         stream = _current_stream_handle(torch, ctx.device_index)
-        dq = dq.contiguous().to(device=ctx.q_cuda.device)
+        dq = dq.contiguous()
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(dq=dq, stream=stream)
         if ctx.reference != ReferenceFrame.LOCAL:
@@ -2607,8 +2690,6 @@ def frame_jacobian(model: Any, q: Any, frame: int, *, reference: ReferenceFrame 
     device_index = _use_cuda_dynamics(model, q)
     if isinstance(q, Configuration):
         q_value, q_carrier = _assemble_configuration(model, q)
-        if q_value.is_cuda:
-            device_index = q_value.device.index
     else:
         q_value, q_carrier = q, q
     if device_index is None:
@@ -2660,10 +2741,8 @@ class _CudaBodyJacobianImpl:
         torch = _require_torch()
         batch = q_value.shape[0]
         ctx.device_index, ctx.body, ctx.nv, ctx.batch = device_index, body, model.nv, batch
-        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(model, batch, threads_per_block, device_index)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=torch.device("cuda", device_index),
-                                                      non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         stream = _current_stream_handle(torch, device_index)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         jacobian = _cuda.body_jacobian_cuda(ctx.cuda_batch, body, stream=stream)
@@ -2677,14 +2756,14 @@ class _CudaBodyJacobianImpl:
         q_bar = _cuda.body_jacobian_vjp_cuda(
             ctx.cuda_batch, ctx.body, grad.transpose(1, 2).reshape(ctx.batch, ctx.nv * 6).contiguous(),
             stream=stream)
-        return None, q_bar if ctx.q_value_was_cuda else q_bar.cpu(), None, None, None, None
+        return None, q_bar, None, None, None, None
 
     @staticmethod
     def jvp(ctx, _q_value, dq, _model, _threads_per_block, _device_index, _body):
         torch = _require_torch()
         stream = _current_stream_handle(torch, ctx.device_index)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
-        ctx.cuda_batch.upload_tangents_cuda(dq=dq.contiguous().to(device=ctx.q_cuda.device), stream=stream)
+        ctx.cuda_batch.upload_tangents_cuda(dq=dq.contiguous(), stream=stream)
         _, tangent = _cuda.body_jacobian_jvp_cuda(ctx.cuda_batch, ctx.body, stream=stream)
         return tangent.reshape(ctx.batch, ctx.nv, 6).transpose(1, 2)
 
@@ -2703,8 +2782,6 @@ def body_jacobian(model: Any, q: Any, body: int, *, threads: int = 0, threads_pe
     device_index = _use_cuda_dynamics(model, q)
     if isinstance(q, Configuration):
         q_value, q_carrier = _assemble_configuration(model, q)
-        if q_value.is_cuda:
-            device_index = q_value.device.index
     else:
         q_value, q_carrier = q, q
     if device_index is None:
@@ -2753,11 +2830,10 @@ class _CudaCenterOfMassImpl:
     def forward(ctx, q_value, q_carrier, model, threads_per_block, device_index):
         torch = _require_torch()
         ctx.device_index = device_index
-        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(model, q_value.shape[0],
                                                            threads_per_block, device_index)
         device = torch.device("cuda", device_index)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=device, non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         stream = _current_stream_handle(torch, device_index)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         return _cuda.center_of_mass_cuda(ctx.cuda_batch, stream=stream)
@@ -2768,14 +2844,14 @@ class _CudaCenterOfMassImpl:
         stream = _current_stream_handle(torch, ctx.device_index)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         q_bar = _cuda.center_of_mass_vjp_cuda(ctx.cuda_batch, grad_com.contiguous(), stream=stream)
-        return None, q_bar if ctx.q_value_was_cuda else q_bar.cpu(), None, None, None
+        return None, q_bar, None, None, None
 
     @staticmethod
     def jvp(ctx, _q_value, dq, _model, _threads_per_block, _device_index):
         torch = _require_torch()
         stream = _current_stream_handle(torch, ctx.device_index)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
-        ctx.cuda_batch.upload_tangents_cuda(dq=dq.contiguous().to(device=ctx.q_cuda.device),
+        ctx.cuda_batch.upload_tangents_cuda(dq=dq.contiguous(),
                                             stream=stream)
         return _cuda.center_of_mass_jvp_cuda(ctx.cuda_batch, stream=stream)[1]
 
@@ -2880,8 +2956,6 @@ def center_of_mass(model: Any, q: Any, v: Any = None, a: Any = None, *, threads:
     device_index = _use_cuda_dynamics(model, q)
     if isinstance(q, Configuration):
         q_value, q_carrier = _assemble_configuration(model, q)
-        if q_value.is_cuda:
-            device_index = q_value.device.index
     else:
         q_value, q_carrier = q, q
     if device_index is None:
@@ -2932,10 +3006,8 @@ class _CudaCenterOfMassJacobianImpl:
         torch = _require_torch()
         batch = q_value.shape[0]
         ctx.device_index, ctx.nv, ctx.batch = device_index, model.nv, batch
-        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(model, batch, threads_per_block, device_index)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=torch.device("cuda", device_index),
-                                                      non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         stream = _current_stream_handle(torch, device_index)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         jacobian = _cuda.center_of_mass_jacobian_cuda(ctx.cuda_batch, stream=stream)
@@ -2948,14 +3020,14 @@ class _CudaCenterOfMassJacobianImpl:
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         q_bar = _cuda.center_of_mass_jacobian_vjp_cuda(
             ctx.cuda_batch, grad.transpose(1, 2).reshape(ctx.batch, ctx.nv * 3).contiguous(), stream=stream)
-        return None, q_bar if ctx.q_value_was_cuda else q_bar.cpu(), None, None, None
+        return None, q_bar, None, None, None
 
     @staticmethod
     def jvp(ctx, _q_value, dq, _model, _threads_per_block, _device_index):
         torch = _require_torch()
         stream = _current_stream_handle(torch, ctx.device_index)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
-        ctx.cuda_batch.upload_tangents_cuda(dq=dq.contiguous().to(device=ctx.q_cuda.device), stream=stream)
+        ctx.cuda_batch.upload_tangents_cuda(dq=dq.contiguous(), stream=stream)
         _, tangent = _cuda.center_of_mass_jacobian_jvp_cuda(ctx.cuda_batch, stream=stream)
         return tangent.reshape(ctx.batch, ctx.nv, 3).transpose(1, 2)
 
@@ -2971,8 +3043,6 @@ def center_of_mass_jacobian(model: Any, q: Any, *, threads: int = 0, threads_per
     device_index = _use_cuda_dynamics(model, q)
     if isinstance(q, Configuration):
         q_value, q_carrier = _assemble_configuration(model, q)
-        if q_value.is_cuda:
-            device_index = q_value.device.index
     else:
         q_value, q_carrier = q, q
     if device_index is None:
@@ -3010,62 +3080,83 @@ def _upload_array(torch, workspace: Any, array: Any) -> np.ndarray:
     dtype = np.float32 if type(workspace).__name__.endswith("32") else np.float64
     if isinstance(array, np.ndarray) and not array.flags.writeable:
         array = array.copy()
-    tensor = torch.as_tensor(array).detach().cpu().movedim(0, -1)
+    tensor = torch.as_tensor(array).detach().movedim(0, -1)
     return np.ascontiguousarray(tensor.numpy(), dtype=dtype)
 
 
 def _upload_robots(robots: Any) -> "list[int] | None":
-    return None if robots is None else np.asarray(robots.cpu() if hasattr(robots, "cpu") else robots
-                                                  ).ravel().tolist()
+    if getattr(robots, "is_cuda", False):
+        raise ValueError("robots is a CUDA tensor but the values are host values: put both on one "
+                         "device")
+    return None if robots is None else np.asarray(robots).ravel().tolist()
+
+
+def _upload(workspace: Any, name: str, arrays: tuple, robots: Any) -> None:
+    """A per-robot parameter upload, `(batch, ...)` arrays first. A CUDA workspace given CUDA
+    tensors takes them on the device, enqueued on the current stream (no host round trip, no
+    synchronization, the values unchecked); given host values (NumPy, CPU tensors) it uploads them,
+    checked, as `arti.cuda`'s host uploads do. A CPU workspace takes host values only."""
+    torch = _require_torch()
+    on_cuda = [isinstance(array, torch.Tensor) and array.is_cuda for array in arrays]
+    cuda_workspace = _cuda is not None and isinstance(workspace, (_cuda.Batch, _cuda.Batch32))
+    if any(on_cuda) and not (cuda_workspace and all(on_cuda)):
+        where = "a CUDA workspace" if cuda_workspace else "a CPU workspace"
+        raise ValueError(f"{name}: {where} takes its values all on one device "
+                         f"({'CUDA tensors, or host values' if cuda_workspace else 'host values'}); "
+                         "nothing is moved between the CPU and CUDA implicitly: move them with "
+                         ".to(device) first")
+    if not any(on_cuda):
+        getattr(workspace, name)(*(_upload_array(torch, workspace, array) for array in arrays),
+                                 robots=_upload_robots(robots))
+        return
+    device = torch.device("cuda", workspace.device_index)
+    if any(array.device != device for array in arrays):
+        raise ValueError(f"{name}: the values must be on the workspace's device, {device}")
+    dtype = torch.float32 if type(workspace).__name__.endswith("32") else torch.float64
+    rows = [array.detach().to(dtype=dtype).reshape(array.shape[0], -1).contiguous()
+            for array in arrays]
+    indices = None if robots is None else torch.as_tensor(robots, dtype=torch.int32, device=device)
+    getattr(workspace, f"{name}_cuda")(*rows, robots=indices,
+                                       stream=_current_stream_handle(torch, device.index))
 
 
 def upload_inertias(workspace: Any, mass: Any, com: Any, inertia_com: Any, *, robots: Any = None):
     """Give each robot of a `make_workspace` workspace its own body inertias, with the batch first:
     `mass` is `(batch, num_bodies)`, `com` `(batch, num_bodies, 3)`, and `inertia_com`, about the
     center of mass, `(batch, num_bodies, 3, 3)`. With `robots`, batch is `len(robots)` and the
-    other robots keep their values. Values on a CUDA device are copied to the host, where the
-    derived values are computed. Run `backward` first for any graph that used this workspace."""
-    torch = _require_torch()
-    workspace.upload_inertias(_upload_array(torch, workspace, mass),
-                              _upload_array(torch, workspace, com),
-                              _upload_array(torch, workspace, inertia_com),
-                              robots=_upload_robots(robots))
+    other robots keep their values. On a CUDA workspace, CUDA tensors stay on the device: the
+    upload is enqueued on the current stream with no host round trip or synchronization (and is
+    not checked, like any other CUDA input); host values (NumPy, CPU tensors) are checked and
+    uploaded. A CPU workspace takes host values. Run `backward` first for any graph that used
+    this workspace."""
+    _upload(workspace, "upload_inertias", (mass, com, inertia_com), robots)
 
 
 def upload_gravity(workspace: Any, gravity: Any, *, robots: Any = None):
-    """Give each robot of a `make_workspace` workspace its own gravity, `(batch, 3)`. `robots` and
-    `backward`: see `upload_inertias`."""
-    torch = _require_torch()
-    workspace.upload_gravity(_upload_array(torch, workspace, gravity),
-                             robots=_upload_robots(robots))
+    """Give each robot of a `make_workspace` workspace its own gravity, `(batch, 3)`. `robots`, the
+    devices and `backward`: see `upload_inertias`."""
+    _upload(workspace, "upload_gravity", (gravity,), robots)
 
 
 def upload_armature(workspace: Any, armature: Any, *, robots: Any = None):
-    """Give each robot of a `make_workspace` workspace its own armature, `(batch, nv)`. `robots` and
-    `backward`: see `upload_inertias`. For the same values on all robots, use
+    """Give each robot of a `make_workspace` workspace its own armature, `(batch, nv)`. `robots`, the
+    devices and `backward`: see `upload_inertias`. For the same values on all robots, use
     `model.with_armature`, which has no per-robot cost."""
-    torch = _require_torch()
-    workspace.upload_armature(_upload_array(torch, workspace, armature),
-                              robots=_upload_robots(robots))
+    _upload(workspace, "upload_armature", (armature,), robots)
 
 
 def upload_damping(workspace: Any, damping: Any, *, robots: Any = None):
-    """Give each robot of a `make_workspace` workspace its own damping, `(batch, nv)`. `robots` and
-    `backward`: see `upload_inertias`. For the same values on all robots, use
+    """Give each robot of a `make_workspace` workspace its own damping, `(batch, nv)`. `robots`, the
+    devices and `backward`: see `upload_inertias`. For the same values on all robots, use
     `model.with_damping`, which has no per-robot cost."""
-    torch = _require_torch()
-    workspace.upload_damping(_upload_array(torch, workspace, damping),
-                             robots=_upload_robots(robots))
+    _upload(workspace, "upload_damping", (damping,), robots)
 
 
 def upload_friction(workspace: Any, friction: Any, velocity_scale: Any, *, robots: Any = None):
     """Give each robot of a `make_workspace` workspace its own joint friction and velocity scale,
-    both `(batch, nv)`. `robots` and `backward`: see `upload_inertias`. For the same values on all
-    robots, use `model.with_friction`, which has no per-robot cost."""
-    torch = _require_torch()
-    workspace.upload_friction(_upload_array(torch, workspace, friction),
-                              _upload_array(torch, workspace, velocity_scale),
-                              robots=_upload_robots(robots))
+    both `(batch, nv)`. `robots`, the devices and `backward`: see `upload_inertias`. For the same
+    values on all robots, use `model.with_friction`, which has no per-robot cost."""
+    _upload(workspace, "upload_friction", (friction, velocity_scale), robots)
 
 
 def _dynamics_jvp(kind: str, layout: str):
@@ -3089,8 +3180,6 @@ def _dynamics_jvp(kind: str, layout: str):
         zero = torch.zeros_like(others[0])
         if dq is None:
             dq = zero
-        elif dq.device != zero.device:
-            dq = dq.to(device=zero.device)
         given = [zero if tangent is None else tangent.contiguous() for tangent in given]
 
         def evaluate(v, x, dv, dx):
@@ -3118,13 +3207,8 @@ def aba(model: Any, q: Any, v: Any, tau: Any, *, external_forces: Any = None, co
         contact_forces: Any = None, threads: int = 0, threads_per_block: int = 0,
         workspace: Any = None):
     """Forward dynamics: (q, v, tau) -> a. `q` is a `Configuration`, or a plain `(batch, nv)`
-    tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch follows `v`/`tau`'s device
-    for a `Configuration` (its own device cannot be inspected before assembling it -- see the
-    module docstring) or `q`'s own device for a plain tensor. A `Configuration` whose blocks are
-    all CUDA-built gets the same zero-copy treatment as a plain CUDA tensor; one built from
-    CPU blocks (mixed with CUDA `v`/`tau`) uploads the assembled `q` once (forward)
-    and downloads the resulting `q_bar` once (backward) instead -- bounded by `q`'s own size, not
-    by the per-robot dynamics cost. `v`/`tau`/`a` never leave the GPU either way. `threads` (CPU,
+    tensor if `model` has no `so3`/`se2`/`se3` joint. It runs on the device of its arguments, which
+    must all be on one (CPU or CUDA; see the module docstring). `threads` (CPU,
     0 = PyTorch's own threads, N = a pool of N threads of our own) and `threads_per_block` (CUDA,
     0 = occupancy-based) each only affect their own backend.
 
@@ -3143,7 +3227,7 @@ def aba(model: Any, q: Any, v: Any, tau: Any, *, external_forces: Any = None, co
     torch = _require_torch()
     if workspace is not None:
         threads = threads_per_block = workspace
-    device_index = _use_cuda_dynamics(model, q, v, tau)
+    device_index = _use_cuda_dynamics(model, q)
     if device_index is None:
         q_value, q_carrier = _resolve_q(model, q)
         return _get_function(torch, _AbaImpl).apply(q_value, q_carrier, v, tau, model, threads)
@@ -3224,9 +3308,7 @@ class _CudaRneaImpl:
 @_tracks_parameters
 class _CudaConfigurationRneaImpl:
     """The Configuration-on-CUDA counterpart of _RneaImpl/_CudaRneaImpl; see
-    _CudaConfigurationAbaImpl for the exactly-one-copy-each-way discipline (q_value uploaded at
-    most once in forward -- a no-op if it was already CUDA -- kept alive as ctx.q_cuda for
-    backward to reuse; q_bar downloaded to CPU in backward only if q_value started there)."""
+    _CudaConfigurationAbaImpl."""
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, a, model, threads_per_block, device_index):
@@ -3234,14 +3316,13 @@ class _CudaConfigurationRneaImpl:
         _check_cuda_tensor(torch, v, "v", model.nv)
         _check_cuda_tensor(torch, a, "a", model.nv)
         ctx.device_index = device_index
-        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(
             model, v.shape[0], threads_per_block, device_index)
         stream = _current_stream_handle(torch, device_index)
         v_c, a_c = v.contiguous(), a.contiguous()
         ctx.save_for_backward(v_c, a_c)
         ctx.save_for_forward(v_c, a_c)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v_c, a=a_c, stream=stream)
         return _cuda.rnea_cuda(ctx.cuda_batch, stream=stream, out=_take_out())
 
@@ -3253,7 +3334,7 @@ class _CudaConfigurationRneaImpl:
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v_c, a=a_c, stream=stream)
         ctx.cuda_batch.upload_cotangents_cuda(tau_bar=grad_tau.contiguous(), stream=stream)
         _, q_bar_cuda, v_bar, a_bar = _cuda.rnea_vjp_cuda(ctx.cuda_batch, stream=stream)
-        q_bar = q_bar_cuda if ctx.q_value_was_cuda else q_bar_cuda.cpu()
+        q_bar = q_bar_cuda
         return None, q_bar, v_bar, a_bar, None, None, None
 
 
@@ -3261,8 +3342,8 @@ def rnea(model: Any, q: Any, v: Any, a: Any, *, external_forces: Any = None, con
         contact_forces: Any = None, threads: int = 0, threads_per_block: int = 0,
         workspace: Any = None):
     """Inverse dynamics: (q, v, a) -> tau. `q` is a `Configuration`, or a plain `(batch, nv)`
-    tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch, the host-round-trip
-    exception for a `Configuration`, and `threads`/`threads_per_block`: see `aba`. With `contacts`
+    tensor if `model` has no `so3`/`se2`/`se3` joint. The device and
+    `threads`/`threads_per_block`: see `aba`. With `contacts`
     and `contact_forces`: tau = M a + h - Jc^T lambda, differentiable in the forces as well, and
     with `external_forces` (body-local wrenches, as `aba`'s) tau - sum J_i^T f_i."""
     if contacts is not None or external_forces is not None:
@@ -3275,7 +3356,7 @@ def rnea(model: Any, q: Any, v: Any, a: Any, *, external_forces: Any = None, con
     torch = _require_torch()
     if workspace is not None:
         threads = threads_per_block = workspace
-    device_index = _use_cuda_dynamics(model, q, v, a)
+    device_index = _use_cuda_dynamics(model, q)
     if device_index is None:
         q_value, q_carrier = _resolve_q(model, q)
         return _get_function(torch, _RneaImpl).apply(q_value, q_carrier, v, a, model, threads)
@@ -3400,7 +3481,7 @@ def _contact_q(torch, model: Any, q: Any, device_index: "int | None") -> tuple[A
 
 
 def _tangent(torch, tangent: Any, like: Any) -> Any:
-    return torch.zeros_like(like) if tangent is None else tangent.contiguous().to(device=like.device)
+    return torch.zeros_like(like) if tangent is None else tangent.contiguous()
 
 
 @_tracks_parameters
@@ -3471,8 +3552,7 @@ class _ContactDynamicsImpl:
 
 @_tracks_parameters
 class _CudaContactDynamicsImpl:
-    """The CUDA counterpart of _ContactDynamicsImpl. q_value may be a CPU-built Configuration's,
-    uploaded once, with q_bar downloaded once, as for the other CUDA dynamics."""
+    """The CUDA counterpart of _ContactDynamicsImpl."""
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, x, forces, wrenches, model, contacts,
@@ -3480,7 +3560,6 @@ class _CudaContactDynamicsImpl:
         torch = _require_torch()
         ctx.device_index, ctx.contacts, ctx.first = device_index, contacts, first
         ctx.dtype = v.dtype
-        ctx.q_value_was_cuda = q_value.is_cuda
         if contacts is None:
             ctx.device_model, ctx.cuda_batch = _cuda_workspace(
                 model, v.shape[0], threads_per_block, device_index)
@@ -3488,7 +3567,7 @@ class _CudaContactDynamicsImpl:
         else:
             ctx.cuda_batch, ctx.owned = _cuda_contact_workspace(
                 model, contacts, v.shape[0], threads_per_block, device_index)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         v_c, x_c = v.contiguous(), x.contiguous()
         f_c = None if forces is None else forces.contiguous()
         w_c = None if wrenches is None else wrenches.contiguous()
@@ -3541,7 +3620,7 @@ class _CudaContactDynamicsImpl:
         if w_c is not None and ctx.needs_input_grad[5]:
             wrench_bar = _wrench_cotangent(torch, ctx, None, torque_bar.detach(),
                                            1.0 if ctx.first else -1.0)
-        q_bar = q_bar if ctx.q_value_was_cuda else q_bar.cpu()
+        q_bar = q_bar
         return None, q_bar, v_bar, x_bar, lambda_bar, wrench_bar, None, None, None, None, None
 
     @staticmethod
@@ -3569,7 +3648,7 @@ def _contact_dynamics(model, q, v, x, contacts, forces, first, threads, threads_
     torch = _require_torch()
     if workspace is not None:
         threads = threads_per_block = workspace
-    device_index = _use_cuda_dynamics(model, q, v, x)
+    device_index = _use_cuda_dynamics(model, q)
     q_value, q_carrier = _contact_q(torch, model, q, device_index)
     forces = None if contacts is None else _contact_forces(torch, contacts, forces, v)
     wrenches = _external_wrenches(torch, model, wrenches, v)
@@ -3627,10 +3706,9 @@ class _CudaContactAccelerationImpl:
     def forward(ctx, q_value, q_carrier, v, a, model, contacts, threads_per_block, device_index):
         torch = _require_torch()
         ctx.device_index, ctx.contacts = device_index, contacts
-        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.cuda_batch, ctx.owned = _cuda_contact_workspace(
             model, contacts, v.shape[0], threads_per_block, device_index)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         v_c, a_c = v.contiguous(), a.contiguous()
         ctx.save_for_backward(v_c, a_c)
         ctx.save_for_forward(v_c, a_c)
@@ -3651,7 +3729,7 @@ class _CudaContactAccelerationImpl:
         _, q_bar, v_bar, a_bar = _cuda.contact_acceleration_vjp_cuda(
             ctx.cuda_batch, grad.contiguous(), stream=stream)
         _release_contacts(ctx)
-        q_bar = q_bar if ctx.q_value_was_cuda else q_bar.cpu()
+        q_bar = q_bar
         return None, q_bar, v_bar, a_bar, None, None, None, None
 
     @staticmethod
@@ -3710,10 +3788,9 @@ class _CudaContactTransposeImpl:
     def forward(ctx, q_value, q_carrier, forces, model, contacts, threads_per_block, device_index):
         torch = _require_torch()
         ctx.device_index, ctx.contacts, ctx.nv = device_index, contacts, model.nv
-        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.cuda_batch, ctx.owned = _cuda_contact_workspace(
             model, contacts, forces.shape[0], threads_per_block, device_index)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=forces.device, non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         f_c = forces.contiguous()
         ctx.save_for_backward(f_c)
         ctx.save_for_forward(f_c)
@@ -3738,7 +3815,7 @@ class _CudaContactTransposeImpl:
         _, q_bar, lambda_bar = _cuda.contact_jacobian_transpose_matvec_vjp_cuda(
             ctx.cuda_batch, grad.contiguous(), stream=stream)
         _release_contacts(ctx)
-        q_bar = q_bar if ctx.q_value_was_cuda else q_bar.cpu()
+        q_bar = q_bar
         return None, q_bar, lambda_bar, None, None, None, None
 
     @staticmethod
@@ -3765,7 +3842,7 @@ def contact_acceleration(model: Any, contacts: Any, q: Any, v: Any, a: Any, *, t
     torch = _require_torch()
     if workspace is not None:
         threads = threads_per_block = workspace
-    device_index = _use_cuda_dynamics(model, q, v, a)
+    device_index = _use_cuda_dynamics(model, q)
     q_value, q_carrier = _contact_q(torch, model, q, device_index)
     if device_index is None:
         return _get_function(torch, _ContactAccelerationImpl).apply(
@@ -3785,7 +3862,7 @@ def contact_jacobian_transpose_matvec(model: Any, contacts: Any, q: Any, contact
     torch = _require_torch()
     if workspace is not None:
         threads = threads_per_block = workspace
-    device_index = _use_cuda_dynamics(model, q, contact_forces)
+    device_index = _use_cuda_dynamics(model, q)
     q_value, q_carrier = _contact_q(torch, model, q, device_index)
     forces = _contact_forces(torch, contacts, contact_forces, contact_forces)
     if device_index is None:
@@ -3900,10 +3977,9 @@ class _CudaConstrainedDynamicsImpl:
         ctx.device_index, ctx.contacts, ctx.first = device_index, contacts, first
         ctx.dtype = v.dtype
         ctx.settings, ctx.restitution, ctx.references = settings, restitution, references
-        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.cuda_batch, ctx.owned = _cuda_contact_workspace(
             model, contacts, v.shape[0], threads_per_block, device_index)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         v_c, x_c = v.contiguous(), x.contiguous()
         w_c = None if wrenches is None else wrenches.contiguous()
         ctx.save_for_backward(v_c, x_c, w_c)
@@ -3961,7 +4037,7 @@ class _CudaConstrainedDynamicsImpl:
         wrench_bar = None
         if w_c is not None and ctx.needs_input_grad[4]:
             wrench_bar = _wrench_cotangent(torch, ctx, None, x_bar.detach(), 1.0)
-        q_bar = q_bar if ctx.q_value_was_cuda else q_bar.cpu()
+        q_bar = q_bar
         return (None, q_bar, v_bar, x_bar, wrench_bar,
                 None, None, None, None, None, None, None, None, None)
 
@@ -4007,7 +4083,7 @@ def _constrained_dynamics(model, q, v, x, contacts, settings, references, restit
     torch = _require_torch()
     if workspace is not None:
         threads = threads_per_block = workspace
-    device_index = _use_cuda_dynamics(model, q, v, x)
+    device_index = _use_cuda_dynamics(model, q)
     q_value, q_carrier = _contact_q(torch, model, q, device_index)
     references = _constraint_references(torch, contacts, references, v)
     guess = _constraint_guess(torch, contacts, guess, v,
@@ -4248,8 +4324,7 @@ class _ContactBatch:
 
 @_tracks_parameters
 class _CudaStepImpl:
-    """step on CUDA tensors; q_value may be a CPU-built Configuration's, uploaded once (q_bar
-    downloaded once), as for the other CUDA dynamics. forces are the given contact forces."""
+    """step on CUDA tensors. forces are the given contact forces."""
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, tau, forces, wrenches, model, contacts, dt,
@@ -4257,7 +4332,6 @@ class _CudaStepImpl:
         torch = _require_torch()
         ctx.model, ctx.contacts, ctx.dt, ctx.device_index = model, contacts, dt, device_index
         ctx.dtype = v.dtype
-        ctx.q_value_was_cuda = q_value.is_cuda
         if contacts is None:
             ctx.device_model, ctx.cuda_batch = _cuda_workspace(
                 model, v.shape[0], threads_per_block, device_index)
@@ -4265,7 +4339,7 @@ class _CudaStepImpl:
         else:
             holder = _ContactBatch(model, contacts, v.shape[0], threads_per_block, device_index)
             ctx.cuda_batch, ctx.owned = holder.cuda_batch, holder.owned
-        ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         v_c, tau_c = v.contiguous(), tau.contiguous()
         f_c = None if forces is None else forces.contiguous()
         w_c = None if wrenches is None else wrenches.contiguous()
@@ -4315,7 +4389,7 @@ class _CudaStepImpl:
         wrench_bar = None
         if w_c is not None and ctx.needs_input_grad[5]:
             wrench_bar = _wrench_cotangent(torch, ctx, None, tau_bar.detach(), 1.0)
-        q_bar = q_bar if ctx.q_value_was_cuda else q_bar.cpu()
+        q_bar = q_bar
         return None, q_bar, v_bar, tau_bar, forces_bar, wrench_bar, None, None, None, None, None
 
     @staticmethod
@@ -4350,13 +4424,12 @@ class _CudaConstrainedStepImpl:
         ctx.model, ctx.contacts, ctx.applied, ctx.dt = model, contacts, applied, dt
         ctx.dtype = v.dtype
         ctx.settings, ctx.references, ctx.device_index = settings, references, device_index
-        ctx.q_value_was_cuda = q_value.is_cuda
         holder = _ContactBatch(model, contacts, v.shape[0], threads_per_block, device_index)
         ctx.cuda_batch, ctx.owned = holder.cuda_batch, holder.owned
         ctx.external_batch = (None if applied is None else
                               _ContactBatch(model, applied, v.shape[0], threads_per_block,
                                             device_index))
-        ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         v_c, tau_c = v.contiguous(), tau.contiguous()
         f_c = None if forces is None else forces.contiguous()
         w_c = None if wrenches is None else wrenches.contiguous()
@@ -4437,7 +4510,7 @@ class _CudaConstrainedStepImpl:
         wrench_bar = None
         if w_c is not None and ctx.needs_input_grad[5]:
             wrench_bar = _wrench_cotangent(torch, ctx, None, tau_bar.detach(), 1.0)
-        q_bar = q_bar if ctx.q_value_was_cuda else q_bar.cpu()
+        q_bar = q_bar
         return (None, q_bar, v_bar, tau_bar, forces_bar, wrench_bar,
                 None, None, None, None, None, None, None, None, None)
 
@@ -4489,7 +4562,7 @@ def step(model: Any, q: Any, v: Any, tau: Any, dt: float, *, external_forces: An
     dt = _step_dt(dt)
     if workspace is not None:
         threads = threads_per_block = workspace
-    device_index = _use_cuda_dynamics(model, q, v, tau)
+    device_index = _use_cuda_dynamics(model, q)
     q_value, q_carrier = _contact_q(torch, model, q, device_index)
     forces = None if contacts is None else _contact_forces(torch, contacts, contact_forces, v)
     wrenches = _external_wrenches(torch, model, external_forces, v)
@@ -4526,7 +4599,7 @@ def constrained_step(model: Any, contacts: Any, q: Any, v: Any, tau: Any, dt: fl
     dt = _step_dt(dt)
     if workspace is not None:
         threads = threads_per_block = workspace
-    device_index = _use_cuda_dynamics(model, q, v, tau)
+    device_index = _use_cuda_dynamics(model, q)
     q_value, q_carrier = _contact_q(torch, model, q, device_index)
     references = _constraint_references(torch, contacts, references, v)
     guess = _constraint_guess(torch, contacts, lambda_guess, v, "lambda_guess")
@@ -4618,14 +4691,13 @@ class _CudaConfigurationMassMatvecImpl:
         torch = _require_torch()
         _check_cuda_tensor(torch, x, "x", model.nv)
         ctx.device_index = device_index
-        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(
             model, x.shape[0], threads_per_block, device_index)
         stream = _current_stream_handle(torch, device_index)
         x_c = x.contiguous()
         ctx.save_for_backward(x_c)
         ctx.save_for_forward(x_c)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=x.device, non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(da=x_c, stream=stream)
         return _cuda.mass_matvec_cuda(ctx.cuda_batch, stream=stream, out=_take_out())
@@ -4639,20 +4711,19 @@ class _CudaConfigurationMassMatvecImpl:
         ctx.cuda_batch.upload_tangents_cuda(da=x_c, stream=stream)
         ctx.cuda_batch.upload_cotangents_cuda(y_bar=grad_y.contiguous(), stream=stream)
         _, q_bar_cuda, x_bar = _cuda.mass_matvec_vjp_cuda(ctx.cuda_batch, stream=stream)
-        q_bar = q_bar_cuda if ctx.q_value_was_cuda else q_bar_cuda.cpu()
+        q_bar = q_bar_cuda
         return None, q_bar, x_bar, None, None, None
 
 
 def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0, threads_per_block: int = 0,
         workspace: Any = None):
     """M(q) @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
-    `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch, the
-    host-round-trip exception for a `Configuration`, and `threads`/`threads_per_block`: see
-    `aba`."""
+    `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. The device and
+    `threads`/`threads_per_block`: see `aba`."""
     torch = _require_torch()
     if workspace is not None:
         threads = threads_per_block = workspace
-    device_index = _use_cuda_dynamics(model, q, x)
+    device_index = _use_cuda_dynamics(model, q)
     if device_index is None:
         q_value, q_carrier = _resolve_q(model, q)
         return _get_function(torch, _MassMatvecImpl).apply(q_value, q_carrier, x, model, threads)
@@ -4739,14 +4810,13 @@ class _CudaConfigurationInverseMassMatvecImpl:
         torch = _require_torch()
         _check_cuda_tensor(torch, x, "x", model.nv)
         ctx.device_index = device_index
-        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(
             model, x.shape[0], threads_per_block, device_index)
         stream = _current_stream_handle(torch, device_index)
         x_c = x.contiguous()
         ctx.save_for_backward(x_c)
         ctx.save_for_forward(x_c)
-        ctx.q_cuda = q_value.detach().contiguous().to(device=x.device, non_blocking=True)
+        ctx.q_cuda = q_value.detach().contiguous()
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(dtau=x_c, stream=stream)
         return _cuda.inverse_mass_matvec_cuda(ctx.cuda_batch, stream=stream, out=_take_out())
@@ -4760,7 +4830,7 @@ class _CudaConfigurationInverseMassMatvecImpl:
         ctx.cuda_batch.upload_tangents_cuda(dtau=x_c, stream=stream)
         ctx.cuda_batch.upload_cotangents_cuda(y_bar=grad_z.contiguous(), stream=stream)
         _, q_bar_cuda, x_bar = _cuda.inverse_mass_matvec_vjp_cuda(ctx.cuda_batch, stream=stream)
-        q_bar = q_bar_cuda if ctx.q_value_was_cuda else q_bar_cuda.cpu()
+        q_bar = q_bar_cuda
         return None, q_bar, x_bar, None, None, None
 
 
@@ -4768,13 +4838,12 @@ def inverse_mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0,
                         threads_per_block: int = 0,
         workspace: Any = None):
     """M(q)^-1 @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
-    `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch, the
-    host-round-trip exception for a `Configuration`, and `threads`/`threads_per_block`: see
-    `aba`."""
+    `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. The device and
+    `threads`/`threads_per_block`: see `aba`."""
     torch = _require_torch()
     if workspace is not None:
         threads = threads_per_block = workspace
-    device_index = _use_cuda_dynamics(model, q, x)
+    device_index = _use_cuda_dynamics(model, q)
     if device_index is None:
         q_value, q_carrier = _resolve_q(model, q)
         return _get_function(torch, _InverseMassMatvecImpl).apply(
@@ -4890,11 +4959,9 @@ def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cota
                 ctx.q_is_saved = True
             else:
                 ctx.device_index = device_index
-                ctx.q_value_was_cuda = q_value.is_cuda
                 ctx.device_model, ctx.cuda_batch = _cuda_workspace(
                     model, batch, threads, device_index)
-                ctx.q_cuda = q_value.detach().contiguous().to(
-                    device=torch.device("cuda", device_index), non_blocking=True)
+                ctx.q_cuda = q_value.detach().contiguous()
                 values = tuple(value.contiguous() for value in values)
                 ctx.save_for_backward(*values)
                 ctx.save_for_forward(*values)
@@ -4907,10 +4974,7 @@ def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cota
             saved = _saved_inputs(ctx)
             grad = grads[0].detach() if len(grads) == 1 else tuple(g.detach() for g in grads)
             bars = cotangent(_runner(torch, ctx), grad, **dict(zip(names, saved)))
-            q_bar = bars[0]
-            if not ctx.q_is_saved and not ctx.q_value_was_cuda:
-                q_bar = q_bar.cpu()
-            return (None, q_bar, *bars[1:], None, None, None)
+            return (None, *bars, None, None, None)
 
         @staticmethod
         def jvp(ctx, _q_value, dq, *rest):
@@ -4919,7 +4983,7 @@ def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cota
             zero = torch.zeros(ctx.batch, ctx.nv, dtype=ctx.dtype,
                                device=torch.device("cuda", ctx.device_index)
                                if not ctx.q_is_saved else "cpu")
-            dq = zero if dq is None else dq.to(device=zero.device)
+            dq = zero if dq is None else dq
             tangents = {key: torch.zeros_like(value) if given is None else given
                         for key, value, given in zip(names, saved, rest)}
             return tangent(_runner(torch, ctx), dq, tangents, **dict(zip(names, saved)))
@@ -4949,11 +5013,9 @@ def _apply_product(impl, model, q, inputs, threads, threads_per_block, workspace
     torch = _require_torch()
     if workspace is not None:
         threads = threads_per_block = workspace
-    device_index = _use_cuda_dynamics(model, q, *[value for value, _, _ in inputs])
+    device_index = _use_cuda_dynamics(model, q)
     if isinstance(q, Configuration):
         q_value, q_carrier = _assemble_configuration(model, q)
-        if q_value.is_cuda:
-            device_index = q_value.device.index
     else:
         q_value, q_carrier = q, q
     values = [value for value, _, _ in inputs]
@@ -5477,8 +5539,8 @@ def cuda_graph(fn: Any, *example_args: Any, warmup: int = 3) -> CudaGraph:
     kernels on every call: no data-dependent Python control flow, no host transfers or
     synchronizations (see the error message for the usual culprits). The CUDA paths of the
     dynamics (`aba`, `rnea`, ...), the frame kinematics and Jacobians, `Configuration` and the
-    SE3/SO3/SE2 maps capture, their backward passes included; `constrained_aba` does not (its
-    solver reads a convergence flag on the host)."""
+    SE3/SO3/SE2 maps, `constrained_aba`, `impulse_dynamics` and the steps capture, their backward
+    passes included."""
     return CudaGraph(fn, example_args, warmup)
 
 
@@ -5576,3 +5638,15 @@ _WITHOUT_OUT = {"SE3", "SO3", "SE2", "Configuration", "make_workspace", "upload_
 for _name in __all__:
     if _name not in _WITHOUT_OUT and callable(globals()[_name]):
         globals()[_name] = _with_out(globals()[_name])
+
+
+# Every public op takes its arguments on one device (see _one_device).
+for _name in [name for name in __all__ if name not in {
+        "SE3", "SO3", "SE2", "Configuration", "make_workspace", "upload_inertias", "upload_gravity",
+        "upload_armature", "upload_damping", "upload_friction", "cuda_graph", "CudaGraph"}]:
+    globals()[_name] = _one_device(globals()[_name])
+for _class in (SE3, SO3, SE2):
+    for _name in ("compose", "integrate", "act"):
+        setattr(_class, _name, _one_device(getattr(_class, _name)))
+    _class.__matmul__ = _class.compose
+del _name, _class

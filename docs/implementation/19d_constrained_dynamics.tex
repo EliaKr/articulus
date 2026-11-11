@@ -206,8 +206,10 @@ case: the refinements start from $y_f=0$ and return the least-norm $\delta\lambd
 \item \textbf{CUDA.} \code{src/cuda/constrained\_dynamics.cu}: one thread per robot for the recursive solver, per-robot
   dense scratch for the direct solver and the derivatives (\code{ensure\_constraint\_dense\_storage}), $M$ from
   \code{cuda::crba}, and $J_{\mathrm{loc}}$ and the frames written by each thread for its robot (\code{frame\_pass}). The
-  recursive VJP runs once with a device flag (the last entry of the batch's status array); when a robot's cotangent
-  solve did not converge, it builds the frames and reruns with $\bar\lambda$ projected. \code{cuda::delassus} is one kernel
+  recursive VJP runs once with a device flag (the last entry of the batch's status array), which a robot whose
+  cotangent solve did not converge sets. With a $\bar\lambda$, the CRBA (\code{cuda::crba\_if}), the frames and the
+  rerun with $\bar\lambda$ projected are always launched and return at once when the flag is clear: the host never
+  reads the flag, so the VJP neither synchronizes nor breaks a CUDA graph capture. \code{cuda::delassus} is one kernel
   (\code{maps\_kernel}). The dense derivatives set the solution on the
   batch for \code{rnea\_derivatives} and restore the batch's state. The contact forces the batch holds for the inverse
   dynamics are not read.

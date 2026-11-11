@@ -14,8 +14,7 @@ needs_cuda = pytest.mark.skipif(
     cu is None or not cu.is_available() or not torch.cuda.is_available(),
     reason="no CUDA build or device available (for articulus, or for PyTorch)")
 DEVICES = ["cpu", pytest.param("cuda:0", marks=needs_cuda)]
-CONFIG_DEVICES = [("cpu", "cpu"), pytest.param("cuda:0", "cpu", marks=needs_cuda),
-                  pytest.param("cuda:0", "cuda:0", marks=needs_cuda)]
+CONFIG_DEVICES = [("cpu", "cpu"), pytest.param("cuda:0", "cuda:0", marks=needs_cuda)]
 
 
 def add_frames(model):

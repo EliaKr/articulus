@@ -113,6 +113,10 @@ namespace articulus::cuda
     template <class T> void aba_derivatives(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T> void crba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    // Internal: crba, skipped on the device when *only_if is zero (a flag a kernel set), so the
+    // host never waits to decide; the mass matrix is not marked computed (src/cuda/crba.cu).
+    template <class T>
+    void crba_if(const DeviceModel<T>&, Batch<T>&, const int* only_if, cudaStream_t);
 
     template <class T> void rnea_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void mass_matvec(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -194,6 +198,28 @@ namespace articulus::cuda
         extern template void scatter_robot_words<float>(float*, const float*, const int*, int, int);
         extern template void scatter_robot_words<double>(
             double*, const double*, const int*, int, int);
+
+        // dst[robot * words + word] = src[i * words + word] for robot = robots[i] (i when
+        // `robots` is null), enqueued on `stream`; robots outside [0, batch_size) are skipped.
+        template <class T>
+        void scatter_robot_rows(T* dst, const T* src, const int* robots, int count, int words,
+            int batch_size, cudaStream_t stream);
+
+        // The device-side inertia upload: compact inertias (10 numbers per body) and ABA floors
+        // per body and robot, from batch-first mass, com and inertia_com rows (src/cuda/batch.cu).
+        template <class T>
+        void upload_inertia_rows(T* inertias, T* tolerances, const T* mass, const T* com,
+            const T* inertia_com, const int* robots, int count, int batch_size, int bodies,
+            const T* geometry, cudaStream_t stream);
+
+        extern template void scatter_robot_rows<float>(
+            float*, const float*, const int*, int, int, int, cudaStream_t);
+        extern template void scatter_robot_rows<double>(
+            double*, const double*, const int*, int, int, int, cudaStream_t);
+        extern template void upload_inertia_rows<float>(float*, float*, const float*, const float*,
+            const float*, const int*, int, int, int, const float*, cudaStream_t);
+        extern template void upload_inertia_rows<double>(double*, double*, const double*,
+            const double*, const double*, const int*, int, int, int, const double*, cudaStream_t);
 
         // Checked once, when a Batch is constructed, and always on: a negative
         // or oversized block size would produce an invalid grid and a failed
@@ -586,6 +612,7 @@ namespace articulus::cuda
 
         ~Batch()
         {
+            cudaFree(tolerance_geometry_);
             cudaFree(robot_inertia_);
             cudaFree(robot_joint_inertia_tolerance_);
             cudaFree(robot_gravity_);
@@ -1227,6 +1254,90 @@ namespace articulus::cuda
                         &robot_friction_velocity_, &model_.friction_velocity,
                         shared.friction_velocity } },
                 model_.friction_stride);
+        }
+
+        // clang-format off
+        /**
+         * @brief `upload_inertias` from device memory, enqueued on `stream`.
+         *
+         * No host transfer and no synchronization: ordered only against `stream`'s work, and
+         * capturable in a CUDA graph. The values are not checked (invalid ones give invalid
+         * results, as for any other device input); a robot index outside the batch is skipped and
+         * a repeated one gets one of its rows. The first per-robot upload of any kind still
+         * allocates and copies the model's values once.
+         *
+         * @param mass `mass[i * num_bodies + body]` for robot `robots[i]`, or robot `i` when
+         * `robots` is null (`count` is then the batch size).
+         * @param com `com[(i * num_bodies + body) * 3 + axis]`.
+         * @param inertia_com About the center of mass, row-major:
+         * `inertia_com[(i * num_bodies + body) * 9 + entry]`.
+         * @param robots `count` device robot indices, or null.
+         */
+        // clang-format on
+        void upload_inertias_device(const T* mass, const T* com, const T* inertia_com,
+            const int* robots, int count, cudaStream_t stream = { })
+        {
+            check_device_rows(robots, count);
+            ensure_inertia_overrides();
+            if (count == 0) {
+                return;
+            }
+            static_assert(sizeof(CompactInertia<T>) == 10 * sizeof(T), "CompactInertia layout");
+            detail::upload_inertia_rows(reinterpret_cast<T*>(robot_inertia_),
+                robot_joint_inertia_tolerance_, mass, com, inertia_com, robots, count, batch_size_,
+                model_.njoints, tolerance_geometry_, stream);
+            invalidate_computed_state();
+        }
+
+        /**
+         * @brief `upload_gravity` from device memory, `gravity[i * 3 + axis]`; see
+         * `upload_inertias_device`.
+         */
+        void upload_gravity_device(
+            const T* gravity, const int* robots, int count, cudaStream_t stream = { })
+        {
+            check_device_rows(robots, count);
+            ensure_gravity_override();
+            static_assert(sizeof(Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
+            detail::scatter_robot_rows(reinterpret_cast<T*>(robot_gravity_), gravity, robots, count,
+                3, batch_size_, stream);
+            invalidate_computed_state();
+        }
+
+        /**
+         * @brief `upload_armature` from device memory, `armature[i * nv + coordinate]`; see
+         * `upload_inertias_device`.
+         */
+        void upload_armature_device(
+            const T* armature, const int* robots, int count, cudaStream_t stream = { })
+        {
+            upload_joint_values_device(robots, count,
+                { { nullptr, false, "armature", T(0), &robot_armature_, &model_.armature,
+                    model_owner_->view().armature } },
+                { armature }, model_.armature_stride, stream);
+        }
+
+        /** @brief `upload_damping` from device memory; see `upload_armature_device`. */
+        void upload_damping_device(
+            const T* damping, const int* robots, int count, cudaStream_t stream = { })
+        {
+            upload_joint_values_device(robots, count,
+                { { nullptr, false, "damping", T(0), &robot_damping_, &model_.damping,
+                    model_owner_->view().damping } },
+                { damping }, model_.damping_stride, stream);
+        }
+
+        /** @brief `upload_friction` from device memory; see `upload_armature_device`. */
+        void upload_friction_device(const T* friction, const T* velocity_scale, const int* robots,
+            int count, cudaStream_t stream = { })
+        {
+            const ModelView<T> shared = model_owner_->view();
+            upload_joint_values_device(robots, count,
+                { { nullptr, false, "friction", T(0), &robot_friction_, &model_.friction,
+                      shared.friction },
+                    { nullptr, true, "friction velocity scale", T(1), &robot_friction_velocity_,
+                        &model_.friction_velocity, shared.friction_velocity } },
+                { friction, velocity_scale }, model_.friction_stride, stream);
         }
 
         /** @brief Back to the model's values for all robots; frees the uploads. */
@@ -2248,6 +2359,8 @@ namespace articulus::cuda
         T* external_forces_ { };
         CompactInertia<T>* robot_inertia_ { };
         T* robot_joint_inertia_tolerance_ { };
+        // Model::joint_inertia_tolerance_geometry, for the device-side inertia uploads.
+        T* tolerance_geometry_ { };
         Vec3<T>* robot_gravity_ { };
         struct SupportList
         {
@@ -2589,6 +2702,11 @@ namespace articulus::cuda
             robot_joint_inertia_tolerance_ = detail::allocate<T>(entries);
             detail::copy_to_device(robot_inertia_, inertias.data(), entries);
             detail::copy_to_device(robot_joint_inertia_tolerance_, tolerances.data(), entries);
+            if (tolerance_geometry_ == nullptr) {
+                const std::vector<T> geometry = host.joint_inertia_tolerance_geometry();
+                tolerance_geometry_ = detail::allocate<T>(geometry.size());
+                detail::copy_to_device(tolerance_geometry_, geometry.data(), geometry.size());
+            }
             model_.compact_inertia = robot_inertia_;
             model_.joint_inertia_tolerance = robot_joint_inertia_tolerance_;
             model_.inertia_stride = bodies;
@@ -2647,25 +2765,7 @@ namespace articulus::cuda
             if (nv == 0 || robots.empty()) {
                 return;
             }
-            for (const JointValues& array : arrays) {
-                if (*array.robot_array != nullptr) {
-                    continue;
-                }
-                const std::size_t entries = nv * batch_size_;
-                *array.robot_array = detail::allocate<T>(entries);
-                std::vector<T> initial(entries, array.unset);
-                if (array.shared != nullptr) {
-                    const std::vector<T>& model_values = joint_values_of(array.shared);
-                    for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch_size_);
-                        ++robot) {
-                        std::copy(
-                            model_values.begin(), model_values.end(), initial.begin() + robot * nv);
-                    }
-                }
-                detail::copy_to_device(*array.robot_array, initial.data(), entries);
-                *array.view = *array.robot_array;
-            }
-            stride = nv;
+            ensure_joint_values(arrays, stride);
             RobotStaging staging(robots, nv * arrays.size());
             T* staged = staging.values();
             for (const JointValues& array : arrays) {
@@ -2685,6 +2785,58 @@ namespace articulus::cuda
                         { *(arrays.begin() + 1)->robot_array, nv } });
             }
             invalidate_computed_state();
+        }
+
+        // The first upload of each of `arrays` starts every robot from the model's values, or from
+        // `unset` when the model has none.
+        void ensure_joint_values(std::initializer_list<JointValues> arrays, std::size_t& stride)
+        {
+            const std::size_t nv = static_cast<std::size_t>(model_.nv);
+            for (const JointValues& array : arrays) {
+                if (*array.robot_array != nullptr) {
+                    continue;
+                }
+                const std::size_t entries = nv * batch_size_;
+                *array.robot_array = detail::allocate<T>(entries);
+                std::vector<T> initial(entries, array.unset);
+                if (array.shared != nullptr) {
+                    const std::vector<T>& model_values = joint_values_of(array.shared);
+                    for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch_size_);
+                        ++robot) {
+                        std::copy(
+                            model_values.begin(), model_values.end(), initial.begin() + robot * nv);
+                    }
+                }
+                detail::copy_to_device(*array.robot_array, initial.data(), entries);
+                *array.view = *array.robot_array;
+            }
+            stride = nv;
+        }
+
+        // The device-side joint uploads: `sources[k]` holds the rows of `arrays[k]`.
+        void upload_joint_values_device(const int* robots, int count,
+            std::initializer_list<JointValues> arrays, std::initializer_list<const T*> sources,
+            std::size_t& stride, cudaStream_t stream)
+        {
+            check_device_rows(robots, count);
+            if (model_.nv == 0) {
+                return;
+            }
+            ensure_joint_values(arrays, stride);
+            const T* const* source = sources.begin();
+            for (const JointValues& array : arrays) {
+                detail::scatter_robot_rows(
+                    *array.robot_array, *source++, robots, count, model_.nv, batch_size_, stream);
+            }
+            invalidate_computed_state();
+        }
+
+        void check_device_rows(const int* robots, int count) const
+        {
+            if (count < 0 || (robots == nullptr && count != batch_size_)) {
+                throw std::invalid_argument(
+                    "CUDA device-side upload needs one row per robot, or robot indices");
+            }
         }
 
         // The host copy of a device array of the model's.
@@ -3510,6 +3662,8 @@ namespace articulus::cuda
         friend void forward_frame_accelerations(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void aba(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void crba(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void crba_if(const DeviceModel<U>&, Batch<U>&, const int*, cudaStream_t);
         template <class U>
         friend void rnea_derivatives(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
