@@ -857,7 +857,10 @@ batch.set_launch_config({256});
 batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config());
 ```
 
-The automatic choice is cached per kernel family. Model and batch allocations
+The automatic choice is cached per kernel family. For small batches, ABA and its
+JVP and VJP also keep each robot's per-body scratch in shared memory (see
+`LaunchConfig::block_scratch` in [core.md](core.md)); `{256, false}` keeps them on
+the workspace kernels as well. Model and batch allocations
 should happen outside the real-time loop; the runtime loop should generally
 only upload changed state, launch algorithms, and download required outputs.
 

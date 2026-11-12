@@ -10,6 +10,8 @@
 #include "detail/launch.hpp"
 #include "detail/mimic_tree.hpp"
 
+#include <type_traits>
+
 namespace articulus::cuda
 {
     namespace
@@ -33,9 +35,9 @@ namespace articulus::cuda
         // (one robot per thread) nor a Pack<T, Width> lane axis, so the `Rows` unrolling below
         // is left to the compiler (#pragma unroll) rather than explicit intrinsics, and reads
         // go through the batch-strided context.element() accessor instead of flat pointers.
-        template <class T, bool HasMimic>
+        template <class Context, class T>
         __device__ void negated_sparse_products(
-            detail::DynamicsContext<T, HasMimic>& context, const T* minv, T* ddq_dq, T* ddq_dv)
+            Context& context, const T* minv, T* ddq_dq, T* ddq_dv)
         {
             constexpr int Rows = 8;
             const ModelView<T>& model = context.model;
@@ -171,12 +173,24 @@ namespace articulus::cuda
                 return;
             }
 
-            detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
+            // In double this kernel is at the register limit. With its context in local memory
+            // (the address of the context's own contact set, below) and without the ScratchArrays
+            // copy of the scratch pointers, a 29-DoF robot runs 5-15% faster from 64 robots on and
+            // an 18-DoF one up to 8% slower below 4096. In float, and in every other kernel, the
+            // context in registers is faster.
+            constexpr bool local_context = std::is_same_v<T, double>;
+            detail::KinematicsContext<T, false, local_context> kinematics_context { model,
+                workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T, false> context { model, workspace, v, nullptr, env,
-                external_forces, nullptr, tau, a };
+            detail::DynamicsContext<T, false, false, local_context> context { model, workspace, v,
+                nullptr, env, external_forces, nullptr, tau, a };
             detail::attach_contacts(context);
+            if constexpr (local_context) {
+                if (context.workspace.has_contacts) {
+                    context.contact_set = &context.workspace.contact_set;
+                }
+            }
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
             if (!articulus::detail::algorithm_core::aba_derivatives(

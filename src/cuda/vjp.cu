@@ -5,6 +5,7 @@
 #include <articulus/algorithm/detail/core/aba_vjp_mimic.hpp>
 #include <articulus/algorithm/detail/core/rnea_vjp.hpp>
 
+#include "detail/block_scratch.hpp"
 #include "detail/dynamics_context.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
@@ -86,21 +87,31 @@ namespace articulus::cuda
         // the primal aba() pass. Same failure handling as aba_jvp_kernel: this thread's
         // own backward_aba() result is captured directly and used to re-poison the VJP
         // outputs below, rather than relying on propagation through already-NaN data.
-        template <class T>
+        // BlockScratch: the per-body scratch in shared memory (detail/block_scratch.hpp).
+        template <class T, bool BlockScratch>
         __global__ void aba_vjp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* tau, const T* a_bar, const T* external_forces, T* a,
             T* tau_bar, T* q_bar, T* v_bar, T* discard)
         {
+            extern __shared__ __align__(16) unsigned char block_scratch[];
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
                 return;
             }
+            [[maybe_unused]] const auto scratch = detail::BlockScratch<T> { true, true }.carve(
+                workspace, block_scratch, model.njoints);
 
             detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
+            if constexpr (BlockScratch) {
+                kinematics_context.scratch = scratch;
+            }
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
             detail::DynamicsContext<T, false> context { model, workspace, v, nullptr, env,
                 external_forces, nullptr, tau, a };
+            if constexpr (BlockScratch) {
+                context.scratch = scratch;
+            }
             detail::attach_contacts(context);
             articulus::detail::algorithm_core::forward_velocities(context);
             articulus::detail::algorithm_core::initialize_aba(context);
@@ -247,7 +258,27 @@ namespace articulus::cuda
             cudaMemsetAsync(q_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync aba_vjp q_bar");
         detail::check(
             cudaMemsetAsync(v_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync aba_vjp v_bar");
-        const auto kernel = mimic ? aba_vjp_mimic_kernel<T> : aba_vjp_kernel<T>;
+        if (!mimic && batch.launch_config().block_scratch) {
+            const auto scratch_kernel = aba_vjp_kernel<T, true>;
+            const std::size_t bytes = detail::BlockScratch<T> { true, true }.bytes_per_robot(
+                batch.model_view().njoints);
+            if (batch.block_scratch_aba_vjp_robots_ < 0) {
+                batch.block_scratch_aba_vjp_robots_
+                    = detail::block_scratch_robots(scratch_kernel, batch.batch_size(), bytes);
+            }
+            if (batch.block_scratch_aba_vjp_robots_ > 0) {
+                detail::launch_block_scratch_kernel(batch.batch_size(),
+                    batch.block_scratch_aba_vjp_robots_, bytes, scratch_kernel, stream,
+                    "ABA-VJP kernel launch", batch.model_view(), batch.workspace_view(),
+                    batch.q_data(), batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),
+                    batch.external_forces_device(), batch.a_data(), batch.aba_vjp_tau_bar_device(),
+                    q_bar, v_bar, batch.vjp_discard_device());
+                batch.invalidate_computed_state();
+                batch.mark_generalized_accelerations();
+                return;
+            }
+        }
+        const auto kernel = mimic ? aba_vjp_mimic_kernel<T> : aba_vjp_kernel<T, false>;
         detail::launch_kernel(batch, kernel, batch.automatic_aba_vjp_threads_, stream,
             "ABA-VJP kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),

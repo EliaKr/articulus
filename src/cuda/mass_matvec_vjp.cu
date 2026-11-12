@@ -9,6 +9,8 @@
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 
+#include <type_traits>
+
 namespace articulus::cuda
 {
     namespace
@@ -193,7 +195,10 @@ namespace articulus::cuda
             detail::DynamicsContext<T, false> context { model, workspace, nullptr, nullptr, env,
                 nullptr, nullptr, nullptr, nullptr };
             articulus::detail::algorithm_core::initialize_aba_position_only(context);
-            const bool ok = articulus::detail::algorithm_core::backward_aba_position_only(context);
+            // The compile-time floating-base block pays off in double (3-5%) but costs this
+            // large float kernel 5-10%.
+            const bool ok = articulus::detail::algorithm_core::backward_aba_position_only<
+                std::is_same_v<T, double>>(context);
 
             const int nv = model.nv;
             for (int dof = 0; dof < nv; ++dof) {

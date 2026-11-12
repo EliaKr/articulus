@@ -3,6 +3,7 @@
 #include <articulus/algorithm/detail/core/joint_dynamics.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/core/world_frame.hpp>
+#include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/algorithm/detail/mimic.hpp>
 #include <articulus/spatial/matrix6.hpp>
 
@@ -104,58 +105,62 @@ namespace articulus::detail::algorithm_core
         using value_type = typename Context::value_type;
 
         for (int body = 0; body < context.body_count(); ++body) {
-            const int dimension = context.joint_dimension(body);
-            if (dimension == 0) {
+            const int joint_dimension = context.joint_dimension(body);
+            if (joint_dimension == 0) {
                 continue;
             }
-            const int body_index = context.velocity_index(body);
+            detail::with_joint_dimension(joint_dimension, [&](auto fixed) {
+                constexpr int N = decltype(fixed)::value;
+                const int dimension = N > 0 ? N : joint_dimension;
+                const int body_index = context.velocity_index(body);
 
-            // F = (composite inertia at `body`) * S_body, one spatial force
-            // per local DoF. Diagonal block first, then F is carried up the
-            // ancestor chain one joint at a time (via apply_force_to_parent,
-            // the same operator RNEA's force backward-pass uses) to fill the
-            // off-diagonal blocks shared with every ancestor joint.
-            SpatialForce<value_type> force[6];
-            for (int column = 0; column < dimension; ++column) {
-                force[column] = inertia_mul_typed(context.subspace_kind(body, column),
-                    context.articulated_inertia(body), context.joint_subspace(body, column));
-            }
-            for (int row = 0; row < dimension; ++row) {
+                // F = (composite inertia at `body`) * S_body, one spatial force
+                // per local DoF. Diagonal block first, then F is carried up the
+                // ancestor chain one joint at a time (via apply_force_to_parent,
+                // the same operator RNEA's force backward-pass uses) to fill the
+                // off-diagonal blocks shared with every ancestor joint.
+                SpatialForce<value_type> force[6];
                 for (int column = 0; column < dimension; ++column) {
-                    context.store_mass_matrix_entry(M, body_index + row, body_index + column,
-                        motion_force_dot_typed(context.subspace_kind(body, row),
-                            context.joint_subspace(body, row), force[column]));
+                    force[column] = inertia_mul_typed(context.subspace_kind(body, column),
+                        context.articulated_inertia(body), context.joint_subspace(body, column));
                 }
-            }
-
-            for (int child = body, parent = context.parent(body); parent >= 0;
-                child = parent, parent = context.parent(child)) {
-                for (int column = 0; column < dimension; ++column) {
-                    force[column] = context.xup(child).apply_force_to_parent(force[column]);
-                }
-                // parent_dimension/parent_index only depend on `child`, which
-                // was already known before this iteration started (unlike
-                // `parent`, just produced by this same iteration's loop
-                // increment), so fetching them this way does not have to
-                // wait on parent(child) the way joint_dimension(parent) /
-                // velocity_index(parent) would.
-                const int parent_dimension = context.parent_dimension(child);
-                if (parent_dimension == 0) {
-                    continue;
-                }
-                const int parent_index = context.parent_v_index(child);
-                for (int row = 0; row < parent_dimension; ++row) {
+                for (int row = 0; row < dimension; ++row) {
                     for (int column = 0; column < dimension; ++column) {
-                        const value_type value
-                            = motion_force_dot_typed(context.subspace_kind(parent, row),
-                                context.joint_subspace(parent, row), force[column]);
-                        context.store_mass_matrix_entry(
-                            M, parent_index + row, body_index + column, value);
-                        context.store_mass_matrix_entry(
-                            M, body_index + column, parent_index + row, value);
+                        context.store_mass_matrix_entry(M, body_index + row, body_index + column,
+                            motion_force_dot_typed(context.subspace_kind(body, row),
+                                context.joint_subspace(body, row), force[column]));
                     }
                 }
-            }
+
+                for (int child = body, parent = context.parent(body); parent >= 0;
+                    child = parent, parent = context.parent(child)) {
+                    for (int column = 0; column < dimension; ++column) {
+                        force[column] = context.xup(child).apply_force_to_parent(force[column]);
+                    }
+                    // parent_dimension/parent_index only depend on `child`, which
+                    // was already known before this iteration started (unlike
+                    // `parent`, just produced by this same iteration's loop
+                    // increment), so fetching them this way does not have to
+                    // wait on parent(child) the way joint_dimension(parent) /
+                    // velocity_index(parent) would.
+                    const int parent_dimension = context.parent_dimension(child);
+                    if (parent_dimension == 0) {
+                        continue;
+                    }
+                    const int parent_index = context.parent_v_index(child);
+                    for (int row = 0; row < parent_dimension; ++row) {
+                        for (int column = 0; column < dimension; ++column) {
+                            const value_type value
+                                = motion_force_dot_typed(context.subspace_kind(parent, row),
+                                    context.joint_subspace(parent, row), force[column]);
+                            context.store_mass_matrix_entry(
+                                M, parent_index + row, body_index + column, value);
+                            context.store_mass_matrix_entry(
+                                M, body_index + column, parent_index + row, value);
+                        }
+                    }
+                }
+            });
         }
     }
 
@@ -169,46 +174,50 @@ namespace articulus::detail::algorithm_core
         using value_type = typename Context::value_type;
 
         for (int body = 0; body < context.body_count(); ++body) {
-            const int dimension = context.joint_dimension(body);
-            if (dimension == 0) {
+            const int joint_dimension = context.joint_dimension(body);
+            if (joint_dimension == 0) {
                 continue;
             }
-            const int body_index = context.velocity_index(body);
-            SpatialForce<value_type> force[6];
-            for (int column = 0; column < dimension; ++column) {
-                force[column] = rigid_inertia_mul_typed(context.subspace_kind(body, column),
-                    context.crba_composite_inertia(body), context.joint_subspace(body, column));
-            }
-            for (int row = 0; row < dimension; ++row) {
+            detail::with_joint_dimension(joint_dimension, [&](auto fixed) {
+                constexpr int N = decltype(fixed)::value;
+                const int dimension = N > 0 ? N : joint_dimension;
+                const int body_index = context.velocity_index(body);
+                SpatialForce<value_type> force[6];
                 for (int column = 0; column < dimension; ++column) {
-                    context.store_mass_matrix_entry(M, body_index + row, body_index + column,
-                        motion_force_dot_typed(context.subspace_kind(body, row),
-                            context.joint_subspace(body, row), force[column]));
+                    force[column] = rigid_inertia_mul_typed(context.subspace_kind(body, column),
+                        context.crba_composite_inertia(body), context.joint_subspace(body, column));
                 }
-            }
-
-            for (int child = body, parent = context.parent(body); parent >= 0;
-                child = parent, parent = context.parent(child)) {
-                for (int column = 0; column < dimension; ++column) {
-                    force[column] = context.xup(child).apply_force_to_parent(force[column]);
-                }
-                const int parent_dimension = context.parent_dimension(child);
-                if (parent_dimension == 0) {
-                    continue;
-                }
-                const int parent_index = context.parent_v_index(child);
-                for (int row = 0; row < parent_dimension; ++row) {
+                for (int row = 0; row < dimension; ++row) {
                     for (int column = 0; column < dimension; ++column) {
-                        const value_type value
-                            = motion_force_dot_typed(context.subspace_kind(parent, row),
-                                context.joint_subspace(parent, row), force[column]);
-                        context.store_mass_matrix_entry(
-                            M, parent_index + row, body_index + column, value);
-                        context.store_mass_matrix_entry(
-                            M, body_index + column, parent_index + row, value);
+                        context.store_mass_matrix_entry(M, body_index + row, body_index + column,
+                            motion_force_dot_typed(context.subspace_kind(body, row),
+                                context.joint_subspace(body, row), force[column]));
                     }
                 }
-            }
+
+                for (int child = body, parent = context.parent(body); parent >= 0;
+                    child = parent, parent = context.parent(child)) {
+                    for (int column = 0; column < dimension; ++column) {
+                        force[column] = context.xup(child).apply_force_to_parent(force[column]);
+                    }
+                    const int parent_dimension = context.parent_dimension(child);
+                    if (parent_dimension == 0) {
+                        continue;
+                    }
+                    const int parent_index = context.parent_v_index(child);
+                    for (int row = 0; row < parent_dimension; ++row) {
+                        for (int column = 0; column < dimension; ++column) {
+                            const value_type value
+                                = motion_force_dot_typed(context.subspace_kind(parent, row),
+                                    context.joint_subspace(parent, row), force[column]);
+                            context.store_mass_matrix_entry(
+                                M, parent_index + row, body_index + column, value);
+                            context.store_mass_matrix_entry(
+                                M, body_index + column, parent_index + row, value);
+                        }
+                    }
+                }
+            });
         }
     }
 

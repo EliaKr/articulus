@@ -49,6 +49,10 @@ namespace articulus::cuda
         // automatic_config(), and callers can still select another block size.
         static constexpr int default_threads_per_block = 64;
         int threads_per_block { default_threads_per_block };
+        // Small batches: ABA and its JVP/VJP keep each robot's per-body scratch in shared memory,
+        // one robot per thread, while the whole batch fits on the device at once (threads_per_block
+        // does not apply to those launches). False always uses the workspace kernels.
+        bool block_scratch { true };
 
         static constexpr LaunchConfig automatic_config() { return { automatic }; }
     };
@@ -763,6 +767,9 @@ namespace articulus::cuda
         void set_launch_config(LaunchConfig launch_config)
         {
             launch_config_ = detail::validate_launch_config(launch_config);
+            block_scratch_aba_robots_ = -1;
+            block_scratch_aba_jvp_robots_ = -1;
+            block_scratch_aba_vjp_robots_ = -1;
             automatic_forward_kinematics_threads_ = 0;
             automatic_update_frames_threads_ = 0;
             automatic_jacobian_threads_ = 0;
@@ -909,6 +916,7 @@ namespace articulus::cuda
             view.constraint_iterations = constraint_iterations_;
             view.constraint_dense = constraint_dense_;
             view.constraint_dense_size = constraint_dense_size_;
+            view.contact_set_device = contact_view_device_;
             return view;
         }
 
@@ -2326,6 +2334,11 @@ namespace articulus::cuda
         int automatic_update_frame_accelerations_threads_ { };
         int automatic_aba_threads_ { };
         int automatic_aba_shared_threads_ { };
+        // Robots per block of the block-scratch ABA/JVP/VJP launches (0: workspace kernels), -1
+        // until the first launch decides (src/cuda/detail/block_scratch.hpp).
+        int block_scratch_aba_robots_ { -1 };
+        int block_scratch_aba_jvp_robots_ { -1 };
+        int block_scratch_aba_vjp_robots_ { -1 };
         int automatic_crba_threads_ { };
         int automatic_configuration_integrate_threads_ { };
         // The step kernels (src/cuda/step.cu): update, its tangent and cotangent, and the finish.
@@ -2451,6 +2464,8 @@ namespace articulus::cuda
         std::int32_t* contact_index_ { };
         std::uint8_t* contact_flags_ { };
         SpatialTransform<T>* contact_placement_ { };
+        // contact_view() in device memory, for BatchWorkspaceView::contact_set_device.
+        ContactSetView<T>* contact_view_device_ { };
         T* contact_forces_ { };
         T* contact_force_tangent_ { };
         bool has_contact_force_tangent_ { false };
@@ -2898,6 +2913,11 @@ namespace articulus::cuda
             detail::copy_to_device(contact_index_, index.data(), index.size());
             detail::copy_to_device(contact_flags_, flags.data(), flags.size());
             detail::copy_to_device(contact_placement_, placement.data(), placement.size());
+            if (contact_view_device_ == nullptr) {
+                contact_view_device_ = detail::allocate<ContactSetView<T>>(1);
+            }
+            const ContactSetView<T> view = contact_view();
+            detail::copy_to_device(contact_view_device_, &view, 1);
             for (T* array : { contact_forces_, contact_force_tangent_, contact_force_bar_ }) {
                 detail::check(
                     cudaMemset(array, 0, values * sizeof(T)), "cudaMemset contact values");
@@ -2940,9 +2960,11 @@ namespace articulus::cuda
             cudaFree(contact_forces_);
             cudaFree(contact_force_tangent_);
             cudaFree(contact_force_bar_);
+            cudaFree(contact_view_device_);
             contact_index_ = nullptr;
             contact_flags_ = nullptr;
             contact_placement_ = nullptr;
+            contact_view_device_ = nullptr;
             contact_forces_ = nullptr;
             contact_force_tangent_ = nullptr;
             contact_force_bar_ = nullptr;

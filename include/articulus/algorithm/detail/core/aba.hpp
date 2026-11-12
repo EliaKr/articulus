@@ -36,6 +36,88 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // A multi-DOF joint's inertia part of backward_aba: its U columns and D factor (stored, and
+    // returned in `factor`), and reduced_inertia -= U D^-1 U^T. N as in
+    // detail::with_joint_dimension: the joint's dimension when N > 0, read at run time when N == 0.
+    template <int N, class Context>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE bool reduce_joint_inertia(Context& context, int body,
+        SpatialMatrix6<typename Context::value_type>& reduced_inertia,
+        typename Context::value_type* factor)
+    {
+        using value_type = typename Context::value_type;
+        const int dimension = N > 0 ? N : context.joint_dimension(body);
+        value_type joint_inertia[36] { };
+        for (int column = 0; column < dimension; ++column) {
+            const auto subspace = context.joint_subspace(body, column);
+            const auto U = context.articulated_inertia(body).mul(subspace);
+            context.set_articulated_U(body, column, U);
+            for (int row = 0; row < dimension; ++row) {
+                joint_inertia[row * 6 + column]
+                    = motion_force_dot(context.joint_subspace(body, row), U);
+            }
+        }
+        for (int column = 0; column < dimension; ++column) {
+            joint_inertia[column * 6 + column] += context.joint_armature(body, column);
+        }
+
+        if (!context.factor_joint_matrix(body, joint_inertia, dimension, factor)) {
+            context.handle_aba_failure(body);
+            return false;
+        }
+        for (int row = 0; row < dimension; ++row) {
+            for (int column = 0; column < dimension; ++column) {
+                context.set_articulated_D_factor(body, row, column, factor[row * 6 + column]);
+            }
+        }
+
+        // One column of D^-1 U^T at a time: 6 live values, not the whole 6 x 6 block.
+        for (int column = 0; column < 6; ++column) {
+            value_type rhs[6] { };
+            value_type solution[6] { };
+            for (int row = 0; row < dimension; ++row) {
+                rhs[row] = force_component(context.articulated_U(body, row), column);
+            }
+            detail::cholesky_solve(factor, dimension, rhs, solution);
+            for (int row = 0; row < 6; ++row) {
+                value_type correction { };
+                for (int alpha = 0; alpha < dimension; ++alpha) {
+                    correction += force_component(context.articulated_U(body, alpha), row)
+                        * solution[alpha];
+                }
+                reduced_inertia(row, column) -= correction;
+            }
+        }
+        return true;
+    }
+
+    // A multi-DOF joint's part of backward_aba: reduce_joint_inertia, then u and the reduced bias.
+    template <int N, class Context>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE bool backward_aba_joint(Context& context, int body,
+        SpatialMatrix6<typename Context::value_type>& reduced_inertia,
+        SpatialForce<typename Context::value_type>& reduced_bias)
+    {
+        using value_type = typename Context::value_type;
+        const int dimension = N > 0 ? N : context.joint_dimension(body);
+        value_type factor[36] { };
+        if (!reduce_joint_inertia<N>(context, body, reduced_inertia, factor)) {
+            return false;
+        }
+        value_type joint_bias[6] { };
+        for (int column = 0; column < dimension; ++column) {
+            const auto subspace = context.joint_subspace(body, column);
+            joint_bias[column] = context.aba_torque(body, column)
+                - motion_force_dot(subspace, context.articulated_bias(body));
+            context.set_articulated_u(body, column, joint_bias[column]);
+        }
+        reduced_bias = context.articulated_bias(body) + reduced_inertia.mul(context.c(body));
+        value_type solved_bias[6] { };
+        detail::cholesky_solve(factor, dimension, joint_bias, solved_bias);
+        for (int alpha = 0; alpha < dimension; ++alpha) {
+            add_scaled_force(reduced_bias, context.articulated_U(body, alpha), solved_bias[alpha]);
+        }
+        return true;
+    }
+
     template <class Context> ARTICULUS_HD bool backward_aba(Context& context)
     {
         using value_type = typename Context::value_type;
@@ -43,8 +125,6 @@ namespace articulus::detail::algorithm_core
         for (int body = context.body_count() - 1; body >= 0; --body) {
             const int dimension = context.joint_dimension(body);
             auto reduced_inertia = context.articulated_inertia(body);
-            value_type joint_inertia[36] { };
-            value_type joint_bias[6] { };
             SpatialForce<value_type> reduced_bias;
 
             if (dimension == 1) {
@@ -67,67 +147,12 @@ namespace articulus::detail::algorithm_core
                     = context.articulated_bias(body) + reduced_inertia.mul(context.c(body));
                 add_scaled_force(reduced_bias, U, inverse * bias);
             } else if (dimension > 1) {
-                for (int column = 0; column < dimension; ++column) {
-                    const auto subspace = context.joint_subspace(body, column);
-                    const auto U = context.articulated_inertia(body).mul(subspace);
-                    context.set_articulated_U(body, column, U);
-                    for (int row = 0; row < dimension; ++row) {
-                        joint_inertia[row * 6 + column]
-                            = motion_force_dot(context.joint_subspace(body, row), U);
-                    }
-                }
-                for (int column = 0; column < dimension; ++column) {
-                    joint_inertia[column * 6 + column] += context.joint_armature(body, column);
-                }
-
-                value_type factor[36] { };
-                if (!context.factor_joint_matrix(body, joint_inertia, dimension, factor)) {
-                    context.handle_aba_failure(body);
+                const bool reduced = detail::with_joint_dimension(dimension, [&](auto fixed) {
+                    return backward_aba_joint<decltype(fixed)::value>(
+                        context, body, reduced_inertia, reduced_bias);
+                });
+                if (!reduced) {
                     return false;
-                }
-                for (int row = 0; row < dimension; ++row) {
-                    for (int column = 0; column < dimension; ++column) {
-                        context.set_articulated_D_factor(
-                            body, row, column, factor[row * 6 + column]);
-                    }
-                }
-
-                for (int column = 0; column < dimension; ++column) {
-                    const auto subspace = context.joint_subspace(body, column);
-                    joint_bias[column] = context.aba_torque(body, column)
-                        - motion_force_dot(subspace, context.articulated_bias(body));
-                    context.set_articulated_u(body, column, joint_bias[column]);
-                }
-
-                value_type solved_U[6][6] { };
-                for (int column = 0; column < 6; ++column) {
-                    value_type rhs[6] { };
-                    value_type solution[6] { };
-                    for (int row = 0; row < dimension; ++row) {
-                        rhs[row] = force_component(context.articulated_U(body, row), column);
-                    }
-                    detail::cholesky_solve(factor, dimension, rhs, solution);
-                    for (int row = 0; row < dimension; ++row) {
-                        solved_U[row][column] = solution[row];
-                    }
-                }
-                for (int row = 0; row < 6; ++row) {
-                    for (int column = 0; column < 6; ++column) {
-                        value_type correction { };
-                        for (int alpha = 0; alpha < dimension; ++alpha) {
-                            correction += force_component(context.articulated_U(body, alpha), row)
-                                * solved_U[alpha][column];
-                        }
-                        reduced_inertia(row, column) -= correction;
-                    }
-                }
-                reduced_bias
-                    = context.articulated_bias(body) + reduced_inertia.mul(context.c(body));
-                value_type solved_bias[6] { };
-                detail::cholesky_solve(factor, dimension, joint_bias, solved_bias);
-                for (int alpha = 0; alpha < dimension; ++alpha) {
-                    add_scaled_force(
-                        reduced_bias, context.articulated_U(body, alpha), solved_bias[alpha]);
                 }
             } else {
                 reduced_bias
@@ -146,6 +171,28 @@ namespace articulus::detail::algorithm_core
             }
         }
         return true;
+    }
+
+    // A multi-DOF joint's solve in forward_aba, D^-1 (u - U^T a), with N as in
+    // reduce_joint_inertia.
+    template <int N, class Context>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void forward_aba_joint(
+        Context& context, int body, typename Context::value_type* solved)
+    {
+        using value_type = typename Context::value_type;
+        const int dimension = N > 0 ? N : context.joint_dimension(body);
+        value_type rhs[6] { };
+        for (int column = 0; column < dimension; ++column) {
+            rhs[column] = context.articulated_u(body, column)
+                - motion_force_dot(context.acceleration(body), context.articulated_U(body, column));
+        }
+        value_type factor[36] { };
+        for (int row = 0; row < dimension; ++row) {
+            for (int column = 0; column < dimension; ++column) {
+                factor[row * 6 + column] = context.articulated_D_factor(body, row, column);
+            }
+        }
+        detail::cholesky_solve(factor, dimension, rhs, solved);
     }
 
     template <class Context>
@@ -171,19 +218,9 @@ namespace articulus::detail::algorithm_core
                     - motion_force_dot(context.acceleration(body), context.articulated_U(body, 0));
                 solved[0] = context.articulated_D_inverse_scalar(body) * rhs;
             } else {
-                value_type rhs[6] { };
-                for (int column = 0; column < dimension; ++column) {
-                    rhs[column] = context.articulated_u(body, column)
-                        - motion_force_dot(
-                            context.acceleration(body), context.articulated_U(body, column));
-                }
-                value_type factor[36] { };
-                for (int row = 0; row < dimension; ++row) {
-                    for (int column = 0; column < dimension; ++column) {
-                        factor[row * 6 + column] = context.articulated_D_factor(body, row, column);
-                    }
-                }
-                detail::cholesky_solve(factor, dimension, rhs, solved);
+                detail::with_joint_dimension(dimension, [&](auto fixed) {
+                    forward_aba_joint<decltype(fixed)::value>(context, body, solved);
+                });
             }
             for (int column = 0; column < dimension; ++column) {
                 context.store_acceleration(body, column, solved[column]);

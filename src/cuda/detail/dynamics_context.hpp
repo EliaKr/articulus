@@ -4,8 +4,11 @@
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/batch/batch.hpp>
 
+#include "scratch_arrays.hpp"
+
 #include <cstddef>
 #include <limits>
+#include <type_traits>
 
 namespace articulus::cuda::detail
 {
@@ -13,7 +16,12 @@ namespace articulus::cuda::detail
     // HasMimic == false compiles the mimic branches away for kernels that never see a mimic model.
     // PrecomputedInertia reads the model's own inertias and 6x6 matrices, for the kernel that is
     // only launched without per-robot inertias, instead of rebuilding them from the compact form.
-    template <class T, bool HasMimic = false, bool PrecomputedInertia = false>
+    // WorkspaceScratch keeps no ScratchArrays copy of the per-body scratch pointers and reads them
+    // from the workspace view (always the workspace's arrays, never shared memory), for a kernel
+    // that runs faster that way (aba_derivatives_kernel in double). It covers the scratch of the
+    // forward/inverse dynamics and their derivatives, not the JVP/VJP tangents and cotangents.
+    template <class T, bool HasMimic = false, bool PrecomputedInertia = false,
+        bool WorkspaceScratch = false>
     struct DynamicsContext
     {
         static constexpr bool has_mimic = HasMimic;
@@ -76,6 +84,16 @@ namespace articulus::cuda::detail
         T constraint_mu { };
         const T* constraint_references { nullptr };
 
+        // This robot's per-body scratch: the workspace's arrays, or a block's shared memory.
+        using Scratch = std::conditional_t<WorkspaceScratch, NoScratchArrays<T>, ScratchArrays<T>>;
+        Scratch scratch { Scratch::of(workspace, environment) };
+
+        // Entry i of a workspace array (WorkspaceScratch).
+        __device__ std::size_t workspace_entry(std::size_t entry) const
+        {
+            return entry * static_cast<std::size_t>(workspace.batch_size) + environment;
+        }
+
         __device__ int body_count() const { return model.njoints; }
         __device__ int frame_count() const { return model.nframes; }
         __device__ int velocity_dimension() const { return model.nv; }
@@ -84,28 +102,47 @@ namespace articulus::cuda::detail
 
         __device__ SpatialTransform<T>& xup(int body)
         {
-            return workspace
-                .Xup[static_cast<std::size_t>(body) * workspace.batch_size + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace.Xup[workspace_entry(static_cast<std::size_t>(body))];
+            } else {
+                return scratch.Xup[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ SpatialMotion<T>& velocity(int body)
         {
-            return workspace.v[static_cast<std::size_t>(body) * workspace.batch_size + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace.v[workspace_entry(static_cast<std::size_t>(body))];
+            } else {
+                return scratch.v[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ SpatialMotion<T>& acceleration(int body)
         {
-            return workspace.a[static_cast<std::size_t>(body) * workspace.batch_size + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace.a[workspace_entry(static_cast<std::size_t>(body))];
+            } else {
+                return scratch.a[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ SpatialMotion<T>& c(int body)
         {
-            return workspace.c[static_cast<std::size_t>(body) * workspace.batch_size + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace.c[workspace_entry(static_cast<std::size_t>(body))];
+            } else {
+                return scratch.c[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ SpatialForce<T>& force(int body)
         {
-            return workspace.f[static_cast<std::size_t>(body) * workspace.batch_size + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace.f[workspace_entry(static_cast<std::size_t>(body))];
+            } else {
+                return scratch.f[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ SpatialInertia<T> inertia(int body) const
@@ -128,9 +165,12 @@ namespace articulus::cuda::detail
 
         __device__ SpatialMatrix6<T>& articulated_inertia(int body)
         {
-            return workspace
-                .articulated_inertia[static_cast<std::size_t>(body) * workspace.batch_size
-                    + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace
+                    .articulated_inertia[workspace_entry(static_cast<std::size_t>(body))];
+            } else {
+                return scratch.articulated_inertia[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ void set_articulated_inertia(int body, const SpatialMatrix6<T>& value)
@@ -152,8 +192,11 @@ namespace articulus::cuda::detail
 
         __device__ SpatialForce<T>& articulated_bias(int body)
         {
-            return workspace.articulated_bias[static_cast<std::size_t>(body) * workspace.batch_size
-                + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace.articulated_bias[workspace_entry(static_cast<std::size_t>(body))];
+            } else {
+                return scratch.articulated_bias[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ void set_articulated_bias(int body, const SpatialForce<T>& value)
@@ -163,9 +206,13 @@ namespace articulus::cuda::detail
 
         __device__ SpatialForce<T>& articulated_U(int body, int column)
         {
-            return workspace
-                .articulated_U[(static_cast<std::size_t>(body) * 6 + column) * workspace.batch_size
-                    + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace
+                    .articulated_U[workspace_entry(static_cast<std::size_t>(body) * 6 + column)];
+            } else {
+                return scratch
+                    .articulated_U[scratch.index(static_cast<std::size_t>(body) * 6 + column)];
+            }
         }
 
         __device__ void set_articulated_U(int body, int column, const SpatialForce<T>& value)
@@ -175,45 +222,70 @@ namespace articulus::cuda::detail
 
         __device__ T articulated_u(int body, int column) const
         {
-            return workspace
-                .articulated_u[(static_cast<std::size_t>(body) * 6 + column) * workspace.batch_size
-                    + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace
+                    .articulated_u[workspace_entry(static_cast<std::size_t>(body) * 6 + column)];
+            } else {
+                return scratch
+                    .articulated_u[scratch.index(static_cast<std::size_t>(body) * 6 + column)];
+            }
         }
 
         __device__ void set_articulated_u(int body, int column, T value)
         {
-            workspace
-                .articulated_u[(static_cast<std::size_t>(body) * 6 + column) * workspace.batch_size
-                    + environment] = value;
+            if constexpr (WorkspaceScratch) {
+                workspace
+                    .articulated_u[workspace_entry(static_cast<std::size_t>(body) * 6 + column)]
+                    = value;
+            } else {
+                scratch.articulated_u[scratch.index(static_cast<std::size_t>(body) * 6 + column)]
+                    = value;
+            }
         }
 
         __device__ T articulated_D_factor(int body, int row, int column) const
         {
-            return workspace
-                .articulated_D_factor[(static_cast<std::size_t>(body) * 36 + row * 6 + column)
-                        * workspace.batch_size
-                    + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace.articulated_D_factor[workspace_entry(
+                    static_cast<std::size_t>(body) * 36 + row * 6 + column)];
+            } else {
+                return scratch.articulated_D_factor[scratch.index(
+                    static_cast<std::size_t>(body) * 36 + row * 6 + column)];
+            }
         }
 
         __device__ void set_articulated_D_factor(int body, int row, int column, T value)
         {
-            workspace.articulated_D_factor[(static_cast<std::size_t>(body) * 36 + row * 6 + column)
-                    * workspace.batch_size
-                + environment] = value;
+            if constexpr (WorkspaceScratch) {
+                workspace.articulated_D_factor[workspace_entry(
+                    static_cast<std::size_t>(body) * 36 + row * 6 + column)] = value;
+            } else {
+                scratch.articulated_D_factor[scratch.index(
+                    static_cast<std::size_t>(body) * 36 + row * 6 + column)] = value;
+            }
         }
 
         __device__ T articulated_D_inverse_scalar(int body) const
         {
-            return workspace
-                .articulated_D_inverse_scalar[static_cast<std::size_t>(body) * workspace.batch_size
-                    + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace
+                    .articulated_D_inverse_scalar[workspace_entry(static_cast<std::size_t>(body))];
+            } else {
+                return scratch
+                    .articulated_D_inverse_scalar[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ void set_articulated_D_inverse_scalar(int body, T value)
         {
-            workspace
-                .articulated_D_inverse_scalar[static_cast<std::size_t>(body) * workspace.batch_size
-                    + environment] = value;
+            if constexpr (WorkspaceScratch) {
+                workspace
+                    .articulated_D_inverse_scalar[workspace_entry(static_cast<std::size_t>(body))]
+                    = value;
+            } else {
+                scratch.articulated_D_inverse_scalar[scratch.index(static_cast<std::size_t>(body))]
+                    = value;
+            }
         }
 
         __device__ int joint_dimension(int body) const { return model.joint_nv[body]; }
@@ -962,22 +1034,17 @@ namespace articulus::cuda::detail
         // quantity per body, indexed exactly like velocity()/acceleration()/force() above.
         __device__ SpatialMotion<T>& tangent_velocity(int body)
         {
-            return workspace
-                .jvp_tangent_velocity[static_cast<std::size_t>(body) * workspace.batch_size
-                    + environment];
+            return scratch.jvp_tangent_velocity[scratch.index(static_cast<std::size_t>(body))];
         }
 
         __device__ SpatialMotion<T>& tangent_acceleration(int body)
         {
-            return workspace
-                .jvp_tangent_acceleration[static_cast<std::size_t>(body) * workspace.batch_size
-                    + environment];
+            return scratch.jvp_tangent_acceleration[scratch.index(static_cast<std::size_t>(body))];
         }
 
         __device__ SpatialForce<T>& tangent_force(int body)
         {
-            return workspace.jvp_tangent_force[static_cast<std::size_t>(body) * workspace.batch_size
-                + environment];
+            return scratch.jvp_tangent_force[scratch.index(static_cast<std::size_t>(body))];
         }
 
         // joint_motion()'s mimic-aware subspace contraction, reused verbatim for the
@@ -1086,23 +1153,18 @@ namespace articulus::cuda::detail
         // body (mimic joints are always scalar).
         __device__ SpatialMotion<T>& force_cotangent(int body)
         {
-            return workspace
-                .vjp_force_cotangent[static_cast<std::size_t>(body) * workspace.batch_size
-                    + environment];
+            return scratch.vjp_force_cotangent[scratch.index(static_cast<std::size_t>(body))];
         }
 
         __device__ SpatialForce<T>& velocity_cotangent(int body)
         {
-            return workspace
-                .vjp_velocity_cotangent[static_cast<std::size_t>(body) * workspace.batch_size
-                    + environment];
+            return scratch.vjp_velocity_cotangent[scratch.index(static_cast<std::size_t>(body))];
         }
 
         __device__ SpatialForce<T>& acceleration_cotangent(int body)
         {
-            return workspace
-                .vjp_acceleration_cotangent[static_cast<std::size_t>(body) * workspace.batch_size
-                    + environment];
+            return scratch
+                .vjp_acceleration_cotangent[scratch.index(static_cast<std::size_t>(body))];
         }
 
         __device__ T tau_bar(int body, int column) const
@@ -1209,7 +1271,7 @@ namespace articulus::cuda::detail
         if (!context.workspace.has_contacts) {
             return;
         }
-        context.contact_set = &context.workspace.contact_set;
+        context.contact_set = context.workspace.contact_set_device;
         context.contact_forces = context.workspace.contact_forces;
         context.contact_force_tangents = context.workspace.contact_force_tangents;
         context.contact_force_cotangents = context.workspace.contact_force_cotangents;

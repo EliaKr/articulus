@@ -9,6 +9,7 @@
 #include <articulus/algorithm/detail/core/mass_matvec.hpp>
 #include <articulus/algorithm/detail/core/rnea_jvp.hpp>
 
+#include "detail/block_scratch.hpp"
 #include "detail/dynamics_context.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
@@ -129,21 +130,31 @@ namespace articulus::cuda
         // tangent of already-NaN data, which is still explicitly re-poisoned below rather
         // than relying on that propagation, since forward_aba() having been skipped
         // leaves some primal workspace entries at whatever was there before this call).
-        template <class T>
+        // BlockScratch: the per-body scratch in shared memory (detail/block_scratch.hpp).
+        template <class T, bool BlockScratch>
         __global__ void aba_jvp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
             const T* external_forces, const T* external_force_tangents, T* a, T* da)
         {
+            extern __shared__ __align__(16) unsigned char block_scratch[];
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
                 return;
             }
+            [[maybe_unused]] const auto scratch = detail::BlockScratch<T> { true, false }.carve(
+                workspace, block_scratch, model.njoints);
 
             detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
+            if constexpr (BlockScratch) {
+                kinematics_context.scratch = scratch;
+            }
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
             detail::DynamicsContext<T, false> context { model, workspace, v, nullptr, env,
                 external_forces, nullptr, tau, a };
+            if constexpr (BlockScratch) {
+                context.scratch = scratch;
+            }
             detail::attach_contacts(context);
             articulus::detail::algorithm_core::forward_velocities(context);
             articulus::detail::algorithm_core::initialize_aba(context);
@@ -354,7 +365,28 @@ namespace articulus::cuda
         if (mimic) {
             batch.ensure_mimic_cluster_storage();
         }
-        const auto kernel = mimic ? aba_jvp_mimic_kernel<T> : aba_jvp_kernel<T>;
+        if (!mimic && batch.launch_config().block_scratch) {
+            const auto scratch_kernel = aba_jvp_kernel<T, true>;
+            const std::size_t bytes = detail::BlockScratch<T> { true, false }.bytes_per_robot(
+                batch.model_view().njoints);
+            if (batch.block_scratch_aba_jvp_robots_ < 0) {
+                batch.block_scratch_aba_jvp_robots_
+                    = detail::block_scratch_robots(scratch_kernel, batch.batch_size(), bytes);
+            }
+            if (batch.block_scratch_aba_jvp_robots_ > 0) {
+                detail::launch_block_scratch_kernel(batch.batch_size(),
+                    batch.block_scratch_aba_jvp_robots_, bytes, scratch_kernel, stream,
+                    "ABA-JVP kernel launch", batch.model_view(), batch.workspace_view(),
+                    batch.q_data(), batch.v_data(), batch.tau_data(), batch.dq_data(),
+                    batch.dv_data(), batch.dtau_data(), batch.external_forces_device(),
+                    batch.external_force_tangent_device(), batch.a_data(),
+                    batch.aba_jvp_da_device());
+                batch.invalidate_computed_state();
+                batch.mark_generalized_accelerations();
+                return;
+            }
+        }
+        const auto kernel = mimic ? aba_jvp_mimic_kernel<T> : aba_jvp_kernel<T, false>;
         detail::launch_kernel(batch, kernel, batch.automatic_aba_jvp_threads_, stream,
             "ABA-JVP kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.tau_data(), batch.dq_data(), batch.dv_data(), batch.dtau_data(),

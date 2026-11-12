@@ -522,6 +522,69 @@ template <class T> void test_cuda_mimic_aba(bool floating = false)
     }
 }
 
+// Small batches run ABA and its JVP/VJP with the per-body scratch in shared memory
+// (LaunchConfig::block_scratch); the arithmetic is the same, so every output must equal the
+// workspace kernels' bit for bit, with shared and per-robot inertias.
+template <class T> void test_cuda_block_scratch_matches_workspace()
+{
+    articulus_test::CudaBallFreeChain<T> chain;
+    constexpr int batch_size = articulus_test::CudaBallFreeChain<T>::batch_size;
+    const std::size_t nv = static_cast<std::size_t>(chain.model.nv());
+    const auto direction = [&](T scale) {
+        std::vector<T> values(nv * batch_size);
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            values[i] = scale * std::sin(T(0.37) * T(i) + scale);
+        }
+        return values;
+    };
+    std::vector<articulus::SpatialInertia<T>> inertias;
+    for (int body = 0; body < chain.model.num_bodies(); ++body) {
+        for (int env = 0; env < batch_size; ++env) {
+            auto inertia = chain.model.inertia()[body];
+            inertia.mass *= T(1) + T(0.05) * T(env);
+            inertias.push_back(inertia);
+        }
+    }
+
+    for (const bool per_robot : { false, true }) {
+        const auto run = [&](bool block_scratch) {
+            auto config = articulus::cuda::LaunchConfig::automatic_config();
+            config.block_scratch = block_scratch;
+            articulus::cuda::Batch<T> batch(chain.device_model, batch_size, config);
+            if (per_robot) {
+                batch.upload_inertias(inertias);
+            }
+            batch.upload_state(chain.state);
+            batch.upload_tau(chain.state);
+            batch.upload_external_forces(chain.external_forces);
+            batch.upload_dq(direction(T(0.3)));
+            batch.upload_dv(direction(T(-0.2)));
+            batch.upload_dtau(direction(T(0.5)));
+            batch.upload_a_bar(direction(T(0.7)));
+            std::vector<std::vector<T>> outputs(6);
+            articulus::cuda::aba(chain.device_model, batch);
+            batch.download(batch.a_data(), outputs[0]);
+            articulus::cuda::aba_jvp(chain.device_model, batch);
+            batch.download(batch.aba_jvp_da_device(), outputs[1]);
+            articulus::cuda::aba_vjp(chain.device_model, batch);
+            batch.download(batch.a_data(), outputs[2]);
+            batch.download(batch.aba_vjp_tau_bar_device(), outputs[3]);
+            batch.download(batch.aba_vjp_q_bar_device(), outputs[4]);
+            batch.download(batch.aba_vjp_v_bar_device(), outputs[5]);
+            return outputs;
+        };
+        const auto block = run(true);
+        const auto workspace = run(false);
+        for (std::size_t output = 0; output < block.size(); ++output) {
+            if (block[output].empty() || block[output] != workspace[output]) {
+                throw std::runtime_error("block-scratch output " + std::to_string(output)
+                    + " differs from the workspace kernel's"
+                    + (per_robot ? " (per-robot inertias)" : ""));
+            }
+        }
+    }
+}
+
 articulus_test::TestCases cuda_aba_cases()
 {
     return {
@@ -546,6 +609,10 @@ articulus_test::TestCases cuda_aba_cases()
             [] { test_cuda_aba_external_forces_match_cpu<float>(); } },
         { "aba_external_forces_match_cpu<double>",
             [] { test_cuda_aba_external_forces_match_cpu<double>(); } },
+        { "block_scratch_matches_workspace<float>",
+            [] { test_cuda_block_scratch_matches_workspace<float>(); } },
+        { "block_scratch_matches_workspace<double>",
+            [] { test_cuda_block_scratch_matches_workspace<double>(); } },
         { "mimic<float>", [] { test_cuda_mimic_aba<float>(); } },
         { "mimic<double>", [] { test_cuda_mimic_aba<double>(); } },
         { "mimic<float>(floating)", [] { test_cuda_mimic_aba<float>(true); } },

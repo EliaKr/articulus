@@ -3,8 +3,29 @@
 #include <articulus/config.hpp>
 #include <articulus/math/detail/functions.hpp>
 
+#include <type_traits>
+
 namespace articulus::detail
 {
+
+    // Calls function(std::integral_constant<int, N> { }) with N the joint dimension when it is 1 or
+    // 6 (a floating base), and N = 0 otherwise: the callee then reads the dimension at run time. A
+    // floating base's small dense blocks unroll into registers instead of going through
+    // runtime-indexed arrays (local memory on CUDA). Every size added here is another inlined
+    // copy of each caller's block: on CUDA the larger code costs more than it saves for the
+    // rarer joints (a 3-DOF case slowed the ABA JVP/VJP kernels by about 20%).
+    template <class Function>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE decltype(auto) with_joint_dimension(
+        int dimension, Function&& function)
+    {
+        if (dimension == 1) {
+            return function(std::integral_constant<int, 1> { });
+        }
+        if (dimension == 6) {
+            return function(std::integral_constant<int, 6> { });
+        }
+        return function(std::integral_constant<int, 0> { });
+    }
 
     // Joint-space inertia blocks are symmetric positive definite for valid
     // articulated-body models.  Keep the arithmetic in one fixed-size
@@ -44,13 +65,19 @@ namespace articulus::detail
     ARTICULUS_HD ARTICULUS_FORCEINLINE void cholesky_solve(
         const T* factor, int dimension, const T* rhs, T* solution)
     {
+        // One division per diagonal entry, not two: on CUDA each double division is a long inline
+        // sequence, and the unrolled 6-DoF solves had hundreds of them in the derivative kernels.
+        T inverse_diagonal[6] { };
+        for (int row = 0; row < dimension; ++row) {
+            inverse_diagonal[row] = T(1) / factor[row * 6 + row];
+        }
         T forward[6] { };
         for (int row = 0; row < dimension; ++row) {
             T value = rhs[row];
             for (int column = 0; column < row; ++column) {
                 value -= factor[row * 6 + column] * forward[column];
             }
-            forward[row] = value / factor[row * 6 + row];
+            forward[row] = value * inverse_diagonal[row];
         }
 
         for (int row = dimension - 1; row >= 0; --row) {
@@ -58,7 +85,7 @@ namespace articulus::detail
             for (int column = row + 1; column < dimension; ++column) {
                 value -= factor[column * 6 + row] * solution[column];
             }
-            solution[row] = value / factor[row * 6 + row];
+            solution[row] = value * inverse_diagonal[row];
         }
     }
 

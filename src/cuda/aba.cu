@@ -3,6 +3,7 @@
 #include <articulus/algorithm/detail/core/aba.hpp>
 #include <articulus/algorithm/detail/core/aba_mimic.hpp>
 
+#include "detail/block_scratch.hpp"
 #include "detail/dynamics_context.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
@@ -14,21 +15,31 @@ namespace articulus::cuda
 
         // The compact inertias cost nothing to read in any other kernel, but make this one about
         // 10% slower in double precision at large batches, for no known reason; without per-robot
-        // inertias it keeps reading the model's own arrays.
-        template <class T, bool PrecomputedInertia>
+        // inertias it keeps reading the model's own arrays. BlockScratch: the per-body scratch in
+        // shared memory (detail/block_scratch.hpp).
+        template <class T, bool PrecomputedInertia, bool BlockScratch>
         __global__ void aba_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
             const T* v, const T* tau, const T* external_forces, T* a)
         {
+            extern __shared__ __align__(16) unsigned char block_scratch[];
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
                 return;
             }
+            [[maybe_unused]] const auto scratch
+                = detail::BlockScratch<T> { }.carve(workspace, block_scratch, model.njoints);
 
             detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
+            if constexpr (BlockScratch) {
+                kinematics_context.scratch = scratch;
+            }
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
             detail::DynamicsContext<T, false, PrecomputedInertia> dynamics_context { model,
                 workspace, v, nullptr, env, external_forces, nullptr, tau, a };
+            if constexpr (BlockScratch) {
+                dynamics_context.scratch = scratch;
+            }
             detail::attach_contacts(dynamics_context);
             articulus::detail::algorithm_core::forward_velocities(dynamics_context);
             articulus::detail::algorithm_core::aba(
@@ -74,8 +85,29 @@ namespace articulus::cuda
             batch.ensure_mimic_cluster_storage();
         }
         const bool shared = batch.model_view().inertia_stride == 0;
-        const auto kernel
-            = mimic ? aba_mimic_kernel<T> : (shared ? aba_kernel<T, true> : aba_kernel<T, false>);
+        if (!mimic && batch.launch_config().block_scratch) {
+            const auto scratch_kernel
+                = shared ? aba_kernel<T, true, true> : aba_kernel<T, false, true>;
+            const std::size_t bytes
+                = detail::BlockScratch<T> { }.bytes_per_robot(batch.model_view().njoints);
+            if (batch.block_scratch_aba_robots_ < 0) {
+                batch.block_scratch_aba_robots_
+                    = detail::block_scratch_robots(scratch_kernel, batch.batch_size(), bytes);
+            }
+            if (batch.block_scratch_aba_robots_ > 0) {
+                detail::launch_block_scratch_kernel(batch.batch_size(),
+                    batch.block_scratch_aba_robots_, bytes, scratch_kernel, stream,
+                    "ABA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
+                    batch.v_data(), batch.tau_data(), batch.external_forces_device(),
+                    batch.a_data());
+                batch.invalidate_computed_state();
+                batch.mark_generalized_accelerations();
+                return;
+            }
+        }
+        const auto kernel = mimic
+            ? aba_mimic_kernel<T>
+            : (shared ? aba_kernel<T, true, false> : aba_kernel<T, false, false>);
         detail::launch_kernel(batch, kernel,
             !mimic && shared ? batch.automatic_aba_shared_threads_ : batch.automatic_aba_threads_,
             stream, "ABA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),

@@ -251,6 +251,10 @@ namespace articulus
         T* constraint_cotangent_residual { };
         T* constraint_dense { };
         std::size_t constraint_dense_size { };
+        // `contact_set` again, in device memory (see the CUDA Batch::upload_contacts), for the
+        // kernels' contexts to point at: taking the address of `contact_set` in a kernel would put
+        // the whole context in local memory.
+        const ContactSetView<T>* contact_set_device { };
     };
 
     // The coordinate vectors of scratch of BatchWorkspaceView::constraint_vectors.

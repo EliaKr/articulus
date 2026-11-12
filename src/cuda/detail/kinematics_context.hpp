@@ -3,11 +3,18 @@
 #include <articulus/algorithm/detail/core/kinematics.hpp>
 #include <articulus/batch/batch.hpp>
 
+#include "scratch_arrays.hpp"
+
+#include <cstddef>
+#include <type_traits>
+
 namespace articulus::cuda::detail
 {
 
     // HasMimic == false compiles the mimic branch away for kernels that never see a mimic model.
-    template <class T, bool HasMimic = false> struct KinematicsContext
+    // WorkspaceScratch: see DynamicsContext.
+    template <class T, bool HasMimic = false, bool WorkspaceScratch = false>
+    struct KinematicsContext
     {
         using value_type = T;
 
@@ -15,6 +22,16 @@ namespace articulus::cuda::detail
         BatchWorkspaceView<T> workspace;
         const T* q;
         int environment;
+
+        // This robot's per-body scratch: the workspace's arrays, or a block's shared memory.
+        using Scratch = std::conditional_t<WorkspaceScratch, NoScratchArrays<T>, ScratchArrays<T>>;
+        Scratch scratch { Scratch::of(workspace, environment) };
+
+        // Entry i of a workspace array (WorkspaceScratch).
+        __device__ std::size_t workspace_entry(std::size_t entry) const
+        {
+            return entry * static_cast<std::size_t>(workspace.batch_size) + environment;
+        }
 
         __device__ int body_count() const { return model.njoints; }
         __device__ int frame_count() const { return model.nframes; }
@@ -44,8 +61,11 @@ namespace articulus::cuda::detail
 
         __device__ SpatialTransform<T>& xup(int body)
         {
-            return workspace
-                .Xup[static_cast<std::size_t>(body) * workspace.batch_size + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace.Xup[workspace_entry(static_cast<std::size_t>(body))];
+            } else {
+                return scratch.Xup[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ SE3<T>& pose(int body)

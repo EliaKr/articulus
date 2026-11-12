@@ -573,6 +573,18 @@ Automatic selections are cached by the batch; `Batch::set_launch_config()` can
 change between automatic and explicit runtime configurations. Explicit block
 sizes are checked against the active device limit.
 
+Small batches leave most of the GPU idle with one robot per thread, and each
+thread then waits on its own per-body scratch (transforms, motions, forces and
+articulated-body quantities). With `LaunchConfig::block_scratch` (on by default),
+ABA and its JVP and VJP keep that scratch in shared memory instead of the
+batch's device workspace whenever the whole batch fits on the device in a
+single wave of blocks. Those launches pick their own block size (up to 32
+robots, from the batch size and the shared memory a robot needs), not
+`threads_per_block`. The decision is made on the first launch of each kernel
+and again after `Batch::set_launch_config()`, and the results are bit-identical
+to the workspace kernels. Larger batches, models with mimic joints, and
+`block_scratch = false` always use the workspace kernels.
+
 The device model also replicates the coordinate-expanded limit arrays and a
 CUDA-safe `JointInfoView<T>` for every body. `JointInfoView<T>` contains the
 numeric limits, damping, and friction metadata; host-only joint names remain in
