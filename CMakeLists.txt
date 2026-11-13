@@ -20,6 +20,8 @@ option(ARTICULUS_ENABLE_RUNTIME_VALIDATION
     OFF)
 set(ARTICULUS_CUDA_ARCHITECTURES "native" CACHE STRING
     "CUDA architectures to compile for (native, all, all-major, or a semicolon-separated list)")
+option(ARTICULUS_CUDA_STATIC_RUNTIME
+    "Link the CUDA runtime statically (Python wheels: only the driver is needed at run time)" OFF)
 option(ARTICULUS_BUILD_BENCHMARKS "Build Articulus CPU/SIMD/CUDA benchmarks" OFF)
 option(ARTICULUS_BUILD_EXAMPLES "Build Articulus usage examples" OFF)
 option(ARTICULUS_BUILD_DOCS "Build the documentation targets (PDF documents, Doxygen API reference)" OFF)
@@ -387,7 +389,11 @@ if(ARTICULUS_BUILD_CUDA)
     set_target_properties(articulus_cuda PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
     target_compile_options(articulus_cuda PUBLIC
         $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
-    target_link_libraries(articulus_cuda PUBLIC articulus CUDA::cudart)
+    if(ARTICULUS_CUDA_STATIC_RUNTIME)
+        target_link_libraries(articulus_cuda PUBLIC articulus CUDA::cudart_static)
+    else()
+        target_link_libraries(articulus_cuda PUBLIC articulus CUDA::cudart)
+    endif()
 endif()
 
 if(ARTICULUS_BUILD_PYTHON)
