@@ -6,8 +6,8 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 
 ## Snapshot
 
-- Date: 2026-10-30
-- Articulus revision: `7e53e1f`
+- Date: 2026-11-13
+- Articulus revision: `beb5780` (CUDA rows from `c08cf9d`; the two differ only in host code)
 - Build type: `Release`
 - Runtime validation: disabled (`ARTICULUS_ENABLE_RUNTIME_VALIDATION=OFF`)
 - Compiler: GCC 16.2.1 (`-O3 -march=native`)
@@ -122,16 +122,16 @@ Spread of a cell = (p90 - p10) / median over the 7 repetitions.
 
 | Backend | Mode | Cells | Median spread | p90 of spread | Worst spread |
 |---|---|---:|---:|---:|---:|
-| CPU | compute | 464 | 1.9% | 5.6% | 46.0% |
-| CPU | end-to-end | 296 | 1.7% | 4.2% | 43.6% |
-| CPU | rollout | 21 | 1.3% | 2.8% | 4.9% |
-| CPU-loop | compute | 48 | 1.3% | 2.6% | 15.9% |
-| CPU-loop | rollout | 21 | 1.3% | 1.9% | 2.1% |
-| SIMD | compute | 464 | 2.2% | 4.1% | 37.2% |
-| SIMD | end-to-end | 296 | 2.2% | 6.2% | 42.1% |
-| SIMD | rollout | 21 | 2.1% | 2.9% | 4.7% |
-| Pinocchio | compute | 288 | 1.5% | 3.5% | 16.0% |
-| Pinocchio | rollout | 21 | 1.2% | 2.4% | 2.6% |
+| CPU | compute | 464 | 4.4% | 13.3% | 75.4% |
+| CPU | end-to-end | 296 | 3.9% | 19.2% | 77.1% |
+| CPU | rollout | 21 | 5.6% | 7.6% | 8.5% |
+| CPU-loop | compute | 48 | 4.9% | 7.8% | 21.0% |
+| CPU-loop | rollout | 21 | 5.7% | 8.6% | 15.0% |
+| SIMD | compute | 464 | 4.0% | 9.7% | 43.0% |
+| SIMD | end-to-end | 296 | 4.0% | 12.7% | 42.7% |
+| SIMD | rollout | 21 | 6.2% | 9.6% | 11.7% |
+| Pinocchio | compute | 288 | 3.1% | 9.9% | 30.2% |
+| Pinocchio | rollout | 21 | 5.1% | 6.4% | 13.1% |
 | CUDA-f64 | compute | 925 | 0.3% | 0.7% | 11.1% |
 | CUDA-f64 | end-to-end | 757 | 0.6% | 1.4% | 3.2% |
 | CUDA-f32 | compute | 925 | 0.5% | 1.0% | 2.4% |
@@ -141,16 +141,16 @@ Noisiest cells:
 
 | Cell | Median (ns/robot) | p10 | p90 | Spread |
 |---|---:|---:|---:|---:|
-| Arm / neutral, CPU FrameVelAll (compute) | 31.96 | 17.73 | 32.43 | 46% |
-| Arm / neutral, CPU FrameVelAll (end-to-end) | 392.58 | 222.98 | 394.22 | 44% |
-| Arm / neutral, CPU BodyVel (end-to-end) | 378.73 | 221.08 | 381.09 | 42% |
-| Arm / neutral, SIMD COM (end-to-end) | 138.64 | 92.06 | 150.42 | 42% |
-| Arm / neutral, CPU FrameVelTarget (end-to-end) | 397.98 | 233.43 | 400.37 | 42% |
-| Arm / neutral, CPU COM (end-to-end) | 171.92 | 170.08 | 242.11 | 42% |
-| Arm / neutral, CPU FK+Frames (end-to-end) | 267.23 | 156.79 | 268.69 | 42% |
-| Arm / neutral, CPU BodyVel (compute) | 356.69 | 213.43 | 361.22 | 41% |
-| Arm / neutral, CPU FK+Frames (compute) | 235.49 | 143.78 | 237.28 | 40% |
-| Go2 / neutral, CPU Frame-jvp (compute) | 378.43 | 371.55 | 517.54 | 39% |
+| Arm / neutral, CPU FrameJac-L (end-to-end) | 244.45 | 237.42 | 425.94 | 77% |
+| Arm / neutral, CPU BodyJac-W (end-to-end) | 252.96 | 248.93 | 441.24 | 76% |
+| Arm / neutral, CPU FrameJac-W (compute) | 252.63 | 250.16 | 440.72 | 75% |
+| Arm / neutral, CPU FrameJac-L (compute) | 241.21 | 236.28 | 415.52 | 74% |
+| Arm / neutral, CPU BodyJac-W (compute) | 249.43 | 247.22 | 432.50 | 74% |
+| Arm / neutral, CPU BodyJacDot-L (compute) | 507.15 | 501.70 | 825.63 | 64% |
+| Arm / neutral, CPU FK (end-to-end) | 159.41 | 151.31 | 245.47 | 59% |
+| Arm / neutral, CPU FK (compute) | 138.59 | 134.51 | 195.17 | 44% |
+| Panda / neutral, SIMD Frame-J-vjp (compute) | 168.64 | 166.27 | 238.75 | 43% |
+| Panda / neutral, SIMD Frame-vjp (end-to-end) | 336.46 | 332.53 | 476.16 | 43% |
 <!-- bench:end variability -->
 
 The host runs therefore use:
@@ -262,14 +262,14 @@ post-change sweep.
 <!-- bench:begin rnea -->
 | Model / pose | CPU C / E | CPU loop (32) | SIMD C / E | Pinocchio C |
 |---|---:|---:|---:|---:|
-| Arm / neutral | 379.61 / 383.35 | 406.88 | 178.35 / 182.90 | 713.79 |
-| A1 / neutral | 626.61 / 632.21 | 628.22 | 299.32 / 307.27 | 1234.24 |
-| G1 / neutral | 1148.84 / 1161.79 | 1151.99 | 576.90 / 590.08 | 2449.18 |
-| Go2 / neutral | 624.52 / 629.34 | 624.79 | 306.70 / 308.46 | 1202.69 |
-| Go2 / standing | 615.87 / 620.37 | 618.93 | 301.87 / 309.98 | 1236.34 |
-| Go2 / crouched | 620.17 / 625.88 | 623.42 | 301.69 / 313.13 | 1245.39 |
-| Panda / neutral | 475.98 / 481.92 | 479.10 | 218.18 / 228.02 | 920.09 |
-| Talos / neutral | 2112.08 / 2136.90 | 2116.36 | 1148.91 / 1190.15 | 4669.57 |
+| Arm / neutral | 378.24 / 382.65 | 390.13 | 176.93 / 182.03 | 715.57 |
+| A1 / neutral | 623.59 / 630.91 | 626.99 | 298.05 / 306.29 | 1235.97 |
+| G1 / neutral | 1152.51 / 1159.38 | 1153.33 | 595.32 / 596.67 | 2476.97 |
+| Go2 / neutral | 622.66 / 630.62 | 625.65 | 306.92 / 313.73 | 1217.34 |
+| Go2 / standing | 612.63 / 621.52 | 619.36 | 304.75 / 309.19 | 1232.49 |
+| Go2 / crouched | 621.95 / 628.86 | 626.24 | 301.30 / 310.33 | 1247.04 |
+| Panda / neutral | 475.76 / 483.61 | 478.17 | 216.85 / 226.75 | 917.59 |
+| Talos / neutral | 2114.61 / 2143.76 | 2136.00 | 1171.45 / 1170.83 | 4668.53 |
 <!-- bench:end rnea -->
 
 ## ABA
@@ -277,14 +277,14 @@ post-change sweep.
 <!-- bench:begin aba -->
 | Model / pose | CPU C / E | CPU loop (32) | SIMD C / E | Pinocchio C |
 |---|---:|---:|---:|---:|
-| Arm / neutral | 956.41 / 961.23 | 957.05 | 496.11 / 502.00 | 1541.71 |
-| A1 / neutral | 1576.08 / 1580.65 | 1577.20 | 843.02 / 847.69 | 2489.54 |
-| G1 / neutral | 3148.64 / 3171.64 | 3157.22 | 1570.46 / 1621.14 | 5230.99 |
-| Go2 / neutral | 1586.82 / 1592.79 | 1588.15 | 844.29 / 848.60 | 2489.72 |
-| Go2 / standing | 1607.23 / 1609.27 | 1612.69 | 838.96 / 839.13 | 2488.70 |
-| Go2 / crouched | 1624.39 / 1631.75 | 1630.87 | 826.68 / 845.46 | 2498.29 |
-| Panda / neutral | 1223.48 / 1229.17 | 1224.23 | 629.79 / 632.40 | 2021.16 |
-| Talos / neutral | 5803.96 / 5836.29 | 5799.22 | 3081.58 / 3114.51 | 10103.06 |
+| Arm / neutral | 966.12 / 970.82 | 968.11 | 497.23 / 502.09 | 1553.83 |
+| A1 / neutral | 1576.93 / 1586.80 | 1578.67 | 851.63 / 849.38 | 2495.95 |
+| G1 / neutral | 3130.17 / 3158.45 | 3142.22 | 1605.62 / 1600.07 | 5272.04 |
+| Go2 / neutral | 1585.44 / 1596.24 | 1593.84 | 845.53 / 850.68 | 2501.89 |
+| Go2 / standing | 1608.21 / 1626.54 | 1620.41 | 843.11 / 852.34 | 2493.79 |
+| Go2 / crouched | 1638.55 / 1641.38 | 1640.12 | 837.36 / 850.15 | 2484.21 |
+| Panda / neutral | 1226.83 / 1233.13 | 1231.37 | 635.53 / 637.84 | 2013.83 |
+| Talos / neutral | 5771.88 / 5812.60 | 5794.03 | 3100.35 / 3189.31 | 10331.71 |
 <!-- bench:end aba -->
 
 ## Multi-step simulation
@@ -374,13 +374,13 @@ exception is G1's `fixed-pid-sine` at longer rollouts, explained above.
 <!-- bench:begin simulation-fixed-gravity-comp -->
 | Model / pose | CPU ns/step | CPU loop ns/step | SIMD ns/step | CUDA-f64 C / E | CUDA-f32 C / E | Pinocchio ns/step | Pinocchio / CPU |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| A1 / neutral | 2436.61 | 2239.22 | 1107.06 | 129.47 / 129.99 | 84.01 / 84.32 | 3583.95 | 1.47x |
-| G1 / neutral | 4159.42 | 4167.85 | 2105.03 | 238.09 / 239.18 | 160.56 / 161.10 | 7413.61 | 1.78x |
-| Go2 / neutral | 2204.67 | 2213.89 | 1102.81 | 129.30 / 129.82 | 83.77 / 84.07 | 3588.78 | 1.63x |
-| Go2 / standing | 2191.56 | 2194.36 | 1108.16 | 129.29 / 129.85 | 83.76 / 84.08 | 3586.48 | 1.64x |
-| Go2 / crouched | 2185.03 | 2199.35 | 1119.18 | 129.25 / 129.85 | 83.77 / 84.03 | 3613.58 | 1.65x |
-| Panda / neutral | 1701.75 | 1689.16 | 832.93 | 98.16 / 98.60 | 63.78 / 64.04 | 2812.94 | 1.65x |
-| Talos / neutral | 7914.89 | 7968.07 | 4235.76 | 450.43 / 452.33 | 306.32 / 307.28 | 14396.78 | 1.82x |
+| A1 / neutral | 2432.28 | 2307.92 | 1145.15 | 129.47 / 129.99 | 84.01 / 84.32 | 3691.50 | 1.52x |
+| G1 / neutral | 4337.33 | 4301.23 | 2198.93 | 238.09 / 239.18 | 160.56 / 161.10 | 7522.87 | 1.73x |
+| Go2 / neutral | 2274.18 | 2310.11 | 1154.21 | 129.30 / 129.82 | 83.77 / 84.07 | 3697.26 | 1.63x |
+| Go2 / standing | 2244.09 | 2295.38 | 1136.91 | 129.29 / 129.85 | 83.76 / 84.08 | 3704.48 | 1.65x |
+| Go2 / crouched | 2260.09 | 2256.74 | 1158.74 | 129.25 / 129.85 | 83.77 / 84.03 | 3711.38 | 1.64x |
+| Panda / neutral | 1753.14 | 1737.44 | 853.67 | 98.16 / 98.60 | 63.78 / 64.04 | 2853.32 | 1.63x |
+| Talos / neutral | 8053.43 | 8107.06 | 4295.47 | 450.43 / 452.33 | 306.32 / 307.28 | 14940.92 | 1.86x |
 <!-- bench:end simulation-fixed-gravity-comp -->
 
 ### Fixed-base sinusoidal PID
@@ -388,13 +388,13 @@ exception is G1's `fixed-pid-sine` at longer rollouts, explained above.
 <!-- bench:begin simulation-fixed-pid-sine -->
 | Model / pose | CPU ns/step | CPU loop ns/step | SIMD ns/step | CUDA-f64 C / E | CUDA-f32 C / E | Pinocchio ns/step | Pinocchio / CPU |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| A1 / neutral | 2393.06 | 2413.00 | 1122.21 | 132.03 / 132.57 | 84.31 / 84.61 | 3767.28 | 1.57x |
-| G1 / neutral | 4540.02 | 4584.38 | 2134.28 | 243.00 / 243.97 | 160.68 / 161.26 | 7700.85 | 1.70x |
-| Go2 / neutral | 2351.37 | 2364.23 | 1113.98 | 131.81 / 132.37 | 84.14 / 84.46 | 3735.87 | 1.59x |
-| Go2 / standing | 2332.90 | 2346.78 | 1126.60 | 131.84 / 132.37 | 84.19 / 84.48 | 3752.01 | 1.61x |
-| Go2 / crouched | 2364.72 | 2375.17 | 1122.29 | 131.83 / 132.37 | 84.16 / 84.47 | 3781.16 | 1.60x |
-| Panda / neutral | 1810.95 | 1813.86 | 847.35 | 100.25 / 100.67 | 64.06 / 64.34 | 2963.78 | 1.64x |
-| Talos / neutral | 8462.88 | 8501.71 | 4268.05 | 459.43 / 461.23 | 307.17 / 308.20 | 15067.71 | 1.78x |
+| A1 / neutral | 2497.09 | 2442.88 | 1155.47 | 132.03 / 132.57 | 84.31 / 84.61 | 3778.55 | 1.51x |
+| G1 / neutral | 4571.55 | 4681.12 | 2201.00 | 243.00 / 243.97 | 160.68 / 161.26 | 7823.44 | 1.71x |
+| Go2 / neutral | 2427.43 | 2416.12 | 1152.05 | 131.81 / 132.37 | 84.14 / 84.46 | 3805.82 | 1.57x |
+| Go2 / standing | 2381.51 | 2434.61 | 1149.77 | 131.84 / 132.37 | 84.19 / 84.48 | 3857.57 | 1.62x |
+| Go2 / crouched | 2451.15 | 2423.82 | 1143.07 | 131.83 / 132.37 | 84.16 / 84.47 | 3829.02 | 1.56x |
+| Panda / neutral | 1833.94 | 1873.26 | 871.73 | 100.25 / 100.67 | 64.06 / 64.34 | 3003.77 | 1.64x |
+| Talos / neutral | 8598.75 | 8665.89 | 4346.02 | 459.43 / 461.23 | 307.17 / 308.20 | 15292.69 | 1.78x |
 <!-- bench:end simulation-fixed-pid-sine -->
 
 ### Floating-base gravity compensation with balanced contacts
@@ -402,13 +402,13 @@ exception is G1's `fixed-pid-sine` at longer rollouts, explained above.
 <!-- bench:begin simulation-floating-gravity-comp -->
 | Model / pose | CPU ns/step | CPU loop ns/step | SIMD ns/step | CUDA-f64 C / E | CUDA-f32 C / E | Pinocchio ns/step | Pinocchio / CPU |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| A1 / neutral | 3090.74 | 3126.28 | 1446.81 | 151.95 / 152.76 | 96.07 / 96.51 | 4453.27 | 1.44x |
-| G1 / neutral | 5137.66 | 5163.56 | 2555.61 | 260.71 / 262.06 | 174.65 / 175.36 | 8239.80 | 1.60x |
-| Go2 / neutral | 3101.42 | 3127.30 | 1466.71 | 151.97 / 152.88 | 96.11 / 96.57 | 4434.78 | 1.43x |
-| Go2 / standing | 3102.18 | 3116.89 | 1457.50 | 152.00 / 152.81 | 96.16 / 96.56 | 4445.91 | 1.43x |
-| Go2 / crouched | 3109.39 | 3136.91 | 1453.53 | 152.00 / 152.86 | 96.11 / 96.54 | 4452.42 | 1.43x |
-| Panda / neutral | 2564.32 | 2584.78 | 1164.12 | 121.36 / 122.12 | 75.08 / 75.45 | 3367.89 | 1.31x |
-| Talos / neutral | 8679.92 | 8704.81 | 4844.02 | 473.34 / 475.59 | 322.21 / 323.41 | 15481.19 | 1.78x |
+| A1 / neutral | 3153.46 | 3220.57 | 1500.52 | 151.95 / 152.76 | 96.07 / 96.51 | 4572.56 | 1.45x |
+| G1 / neutral | 5251.79 | 5344.44 | 2644.41 | 260.71 / 262.06 | 174.65 / 175.36 | 8345.89 | 1.59x |
+| Go2 / neutral | 3139.91 | 3252.26 | 1513.27 | 151.97 / 152.88 | 96.11 / 96.57 | 4599.05 | 1.46x |
+| Go2 / standing | 3199.53 | 3181.86 | 1489.52 | 152.00 / 152.81 | 96.16 / 96.56 | 4495.59 | 1.41x |
+| Go2 / crouched | 3154.72 | 3183.67 | 1493.56 | 152.00 / 152.86 | 96.11 / 96.54 | 4531.71 | 1.44x |
+| Panda / neutral | 2639.83 | 2619.77 | 1174.13 | 121.36 / 122.12 | 75.08 / 75.45 | 3465.60 | 1.31x |
+| Talos / neutral | 8837.48 | 9046.51 | 4958.76 | 473.34 / 475.59 | 322.21 / 323.41 | 15799.84 | 1.79x |
 <!-- bench:end simulation-floating-gravity-comp -->
 
 ## CRBA
@@ -439,11 +439,11 @@ this report, and the second one matters for how to read the old numbers:
   $\langle S_{W,i}, I^c_{W,j}S_{W,j}\rangle$ ($i$ an ancestor of $j$) of world-frame quantities, so nothing
   is transformed per (body, column) pair.
 
-Against the fair baseline the scalar CPU CRBA is now 0.91x-1.22x of Pinocchio's time
-ratio (`P` column of the speed-up tables): ahead on Arm (1.04x), G1, Panda and Talos, and
-6-9% behind on A1 and Go2. The **SIMD CRBA uses the same world-frame formulation**
-(15-20% faster than its previous ancestor walk on Talos and Panda), but still trails the
-scalar CPU column on Talos (0.76x - see the `S` column below): the scalar path has
+Against the fair baseline the scalar CPU CRBA is now 0.96x-1.20x of Pinocchio's time
+ratio (`P` column of the speed-up tables): ahead on Arm (1.07x), G1, Panda and Talos, and
+2-4% behind on A1 and Go2. The **SIMD CRBA uses the same world-frame formulation**
+(15-20% faster than its previous ancestor walk on Talos and Panda), but is only level with
+the scalar CPU column on Talos (0.98x - see the `S` column below): the scalar path has
 hand-written AVX2 kernels for the 6x6 inertia transforms that packing robots across lanes
 cannot beat on the deepest tree. The **CUDA CRBA keeps the local-frame ancestor walk**:
 the world-frame version needs per-thread world transforms in global memory and was
@@ -452,14 +452,14 @@ measured 5-40% slower there (see `docs/crba_performance_investigation.md`).
 <!-- bench:begin crba -->
 | Model / pose | CPU C / E | CPU loop (32) | SIMD C / E | Pinocchio C |
 |---|---:|---:|---:|---:|
-| Arm / neutral | 328.96 / 329.92 | 333.50 | 163.23 / 166.86 | 349.63 |
-| A1 / neutral | 557.62 / 560.60 | 562.42 | 281.52 / 291.72 | 541.19 |
-| G1 / neutral | 1089.37 / 1097.82 | 1103.56 | 721.08 / 746.54 | 1250.53 |
-| Go2 / neutral | 557.73 / 560.18 | 562.24 | 315.21 / 317.61 | 541.64 |
-| Go2 / standing | 546.06 / 547.89 | 551.00 | 309.62 / 324.65 | 531.06 |
-| Go2 / crouched | 555.86 / 557.58 | 562.53 | 314.82 / 321.03 | 539.06 |
-| Panda / neutral | 430.24 / 432.64 | 437.05 | 232.29 / 239.37 | 484.76 |
-| Talos / neutral | 2337.60 / 2337.41 | 2413.79 | 2424.88 / 2465.85 | 2796.36 |
+| Arm / neutral | 331.47 / 332.35 | 335.33 | 163.72 / 168.61 | 355.27 |
+| A1 / neutral | 565.90 / 567.77 | 569.55 | 282.12 / 291.49 | 540.55 |
+| G1 / neutral | 1091.63 / 1095.38 | 1116.50 | 747.11 / 753.27 | 1272.37 |
+| Go2 / neutral | 562.16 / 565.22 | 569.34 | 322.21 / 330.98 | 544.41 |
+| Go2 / standing | 549.81 / 552.09 | 560.11 | 314.81 / 326.81 | 532.01 |
+| Go2 / crouched | 555.49 / 559.15 | 564.77 | 321.91 / 327.20 | 543.04 |
+| Panda / neutral | 435.29 / 436.81 | 441.14 | 233.84 / 241.79 | 488.69 |
+| Talos / neutral | 2377.35 / 2364.19 | 2437.33 | 2427.57 / 2481.27 | 2852.66 |
 <!-- bench:end crba -->
 
 ## Analytical derivatives
@@ -479,14 +479,14 @@ checksums of the two libraries' outputs agree in every row (see "Input states").
 <!-- bench:begin derivatives-rnea -->
 | Model / pose | CPU | SIMD | CUDA f64 | CUDA f32 | Pinocchio |
 |---|---:|---:|---:|---:|---:|
-| Arm / neutral | 2109.72 | 866.73 | 223.33 | 103.63 | 2586.49 |
-| A1 / neutral | 3400.49 | 1471.29 | 311.92 | 146.97 | 4195.47 |
-| G1 / neutral | 6817.92 | 3727.24 | 733.37 | 358.86 | 8683.06 |
-| Go2 / neutral | 3340.68 | 1421.03 | 311.29 | 147.59 | 4141.80 |
-| Go2 / standing | 3329.52 | 1435.73 | 311.49 | 147.56 | 4123.37 |
-| Go2 / crouched | 3326.94 | 1437.96 | 311.45 | 147.59 | 4143.77 |
-| Panda / neutral | 2704.42 | 1133.79 | 300.06 | 138.29 | 3418.57 |
-| Talos / neutral | 13762.72 | 9314.91 | 1590.94 | 733.73 | 17822.05 |
+| Arm / neutral | 2125.38 | 868.58 | 223.33 | 103.63 | 2576.09 |
+| A1 / neutral | 3406.50 | 1468.56 | 311.92 | 146.97 | 4199.65 |
+| G1 / neutral | 6871.45 | 3726.19 | 733.37 | 358.86 | 8648.12 |
+| Go2 / neutral | 3340.91 | 1431.71 | 311.29 | 147.59 | 4180.66 |
+| Go2 / standing | 3316.14 | 1443.51 | 311.49 | 147.56 | 4122.32 |
+| Go2 / crouched | 3333.10 | 1442.83 | 311.45 | 147.59 | 4194.66 |
+| Panda / neutral | 2681.64 | 1146.00 | 300.06 | 138.29 | 3364.07 |
+| Talos / neutral | 13952.83 | 9290.99 | 1590.94 | 733.73 | 17816.51 |
 <!-- bench:end derivatives-rnea -->
 
 ### Mass-matrix inverse
@@ -494,14 +494,14 @@ checksums of the two libraries' outputs agree in every row (see "Input states").
 <!-- bench:begin derivatives-minv -->
 | Model / pose | CPU | SIMD | CUDA f64 | CUDA f32 | Pinocchio |
 |---|---:|---:|---:|---:|---:|
-| Arm / neutral | 887.01 | 521.19 | 84.54 | 51.57 | 853.44 |
-| A1 / neutral | 1573.66 | 919.32 | 129.03 | 85.66 | 1411.24 |
-| G1 / neutral | 3886.38 | 2502.35 | 318.61 | 206.55 | 3341.09 |
-| Go2 / neutral | 1592.88 | 905.70 | 129.14 | 85.71 | 1411.43 |
-| Go2 / standing | 1550.56 | 901.52 | 129.14 | 85.76 | 1386.08 |
-| Go2 / crouched | 1569.10 | 905.12 | 129.13 | 85.73 | 1397.74 |
-| Panda / neutral | 1219.10 | 701.21 | 118.13 | 69.38 | 1120.91 |
-| Talos / neutral | 10137.47 | 7130.18 | 874.31 | 542.46 | 8122.20 |
+| Arm / neutral | 883.57 | 520.54 | 84.54 | 51.57 | 855.00 |
+| A1 / neutral | 1577.78 | 925.06 | 129.03 | 85.66 | 1416.32 |
+| G1 / neutral | 3873.77 | 2496.27 | 318.61 | 206.55 | 3348.19 |
+| Go2 / neutral | 1584.09 | 915.05 | 129.14 | 85.71 | 1426.69 |
+| Go2 / standing | 1533.91 | 907.03 | 129.14 | 85.76 | 1377.99 |
+| Go2 / crouched | 1565.20 | 901.61 | 129.13 | 85.73 | 1400.71 |
+| Panda / neutral | 1231.04 | 697.37 | 118.13 | 69.38 | 1106.97 |
+| Talos / neutral | 10026.73 | 7114.90 | 874.31 | 542.46 | 8120.90 |
 <!-- bench:end derivatives-minv -->
 
 ### ABA derivatives
@@ -509,14 +509,14 @@ checksums of the two libraries' outputs agree in every row (see "Input states").
 <!-- bench:begin derivatives-aba -->
 | Model / pose | CPU | SIMD | CUDA f64 | CUDA f32 | Pinocchio |
 |---|---:|---:|---:|---:|---:|
-| Arm / neutral | 3462.84 | 1519.77 | 332.24 | 183.24 | 3780.36 |
-| A1 / neutral | 5627.85 | 2691.36 | 482.53 | 268.29 | 5774.74 |
-| G1 / neutral | 12351.00 | 6531.95 | 1215.34 | 689.52 | 13919.80 |
-| Go2 / neutral | 5583.54 | 2607.88 | 481.53 | 269.22 | 5699.90 |
-| Go2 / standing | 5515.11 | 2612.53 | 481.67 | 269.34 | 5706.00 |
-| Go2 / crouched | 5524.21 | 2597.64 | 481.57 | 269.26 | 5688.35 |
-| Panda / neutral | 4540.24 | 2059.23 | 460.56 | 249.58 | 4925.47 |
-| Talos / neutral | 30131.92 | 18322.07 | 3561.24 | 1957.60 | 34843.88 |
+| Arm / neutral | 3458.74 | 1495.54 | 332.24 | 183.24 | 3780.64 |
+| A1 / neutral | 5660.84 | 2709.95 | 482.53 | 268.29 | 5806.33 |
+| G1 / neutral | 12514.93 | 6606.43 | 1215.34 | 689.52 | 13902.64 |
+| Go2 / neutral | 5566.34 | 2631.16 | 481.53 | 269.22 | 5751.91 |
+| Go2 / standing | 5601.43 | 2656.13 | 481.67 | 269.34 | 5715.04 |
+| Go2 / crouched | 5476.91 | 2629.01 | 481.57 | 269.26 | 5694.76 |
+| Panda / neutral | 4537.71 | 2034.20 | 460.56 | 249.58 | 4861.38 |
+| Talos / neutral | 30280.15 | 18188.94 | 3561.24 | 1957.60 | 34958.47 |
 <!-- bench:end derivatives-aba -->
 
 Range of the scalar-CPU ratio (Articulus time / Pinocchio time) over the eight model/pose rows:
@@ -524,9 +524,9 @@ Range of the scalar-CPU ratio (Articulus time / Pinocchio time) over the eight m
 <!-- bench:begin derivatives-ranges -->
 | Algorithm | Articulus time / Pinocchio time |
 |---|---:|
-| RNEA derivatives | 0.77x - 0.82x |
-| Mass-matrix inverse | 1.04x - 1.25x |
-| ABA derivatives | 0.86x - 0.98x |
+| RNEA derivatives | 0.78x - 0.83x |
+| Mass-matrix inverse | 1.03x - 1.23x |
+| ABA derivatives | 0.87x - 0.98x |
 <!-- bench:end derivatives-ranges -->
 
 ## Matrix-free products (JVP and VJP)
@@ -570,11 +570,11 @@ run prints each product's speed-up over its baseline and the largest difference
 between their outputs. Cells are `product / dense` compute times in ns per robot.
 
 In this snapshot every product beats its dense baseline on every model: on the scalar
-CPU, RNEA-jvp/vjp by 2.6-3.4x, ABA-jvp/vjp by 1.9-3.0x, M-matvec by 1.6-2.0x and
-Minv-matvec by 1.6-2.8x (SIMD: 1.6-5.7x across the four forward products), with the gap
+CPU, RNEA-jvp/vjp by 2.6-3.4x, ABA-jvp/vjp by 1.8-2.8x, M-matvec by 1.4-1.8x and
+Minv-matvec by 1.3-2.5x (SIMD: 1.4-5.5x across the four forward products), with the gap
 growing with the model size (Talos at the top of each range). Against Pinocchio's dense
-baseline the scalar CPU products are 1.3-3.8x faster. The two mass-matrix reverse-mode products
-avoid $2n_v$ product calls, so they are 2.3-21x (CPU) and 3.2-26x (SIMD) faster than
+baseline the scalar CPU products are 1.2-3.7x faster. The two mass-matrix reverse-mode products
+avoid $2n_v$ product calls, so they are 2.5-22x (CPU) and 3.0-26x (SIMD) faster than
 their finite-difference baselines.
 
 ### Forward mode: RNEA and ABA
@@ -582,14 +582,14 @@ their finite-difference baselines.
 <!-- bench:begin jvp-dynamics -->
 | Model / pose | RNEA-jvp CPU / dense | RNEA-jvp SIMD / dense | RNEA-jvp CUDA f64 | RNEA-jvp CUDA f32 | RNEA-jvp Pinocchio dense | ABA-jvp CPU / dense | ABA-jvp SIMD / dense | ABA-jvp CUDA f64 | ABA-jvp CUDA f32 | ABA-jvp Pinocchio dense |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 943.40 / 2520.27 | 410.90 / 1083.08 | 44.38 | 14.07 | 2675.63 | 1939.21 / 3559.66 | 875.44 / 1568.40 | 103.07 | 52.04 | 3892.08 |
-| A1 / neutral | 1524.36 / 4032.74 | 667.16 / 1913.73 | 76.34 | 29.87 | 4310.53 | 3147.19 / 5695.03 | 1421.13 / 2781.20 | 172.95 | 91.35 | 5944.33 |
-| G1 / neutral | 2827.19 / 8206.55 | 1267.47 / 5006.75 | 142.95 | 66.59 | 9122.32 | 6089.27 / 12924.86 | 2768.96 / 7092.57 | 317.27 | 183.56 | 14648.14 |
-| Go2 / neutral | 1524.48 / 4014.27 | 663.50 / 1889.85 | 76.76 | 29.89 | 4346.42 | 3150.96 / 5684.94 | 1428.35 / 2796.55 | 174.07 | 91.57 | 5960.87 |
-| Go2 / standing | 1518.34 / 4022.59 | 659.53 / 1896.28 | 76.78 | 29.87 | 4214.65 | 3076.36 / 5616.55 | 1417.27 / 2767.04 | 174.19 | 91.59 | 5846.42 |
-| Go2 / crouched | 1504.05 / 3959.42 | 649.35 / 1886.98 | 76.80 | 29.88 | 4244.42 | 3090.96 / 5627.96 | 1404.76 / 2754.95 | 174.17 | 91.56 | 5893.02 |
-| Panda / neutral | 1141.57 / 3249.51 | 496.99 / 1431.44 | 57.48 | 20.08 | 3503.76 | 2364.06 / 4609.35 | 1064.27 / 2100.61 | 132.08 | 67.78 | 5032.42 |
-| Talos / neutral | 5080.52 / 17119.49 | 2441.14 / 13469.98 | 272.80 | 130.18 | 18385.33 | 11132.61 / 31048.18 | 5283.79 / 19682.34 | 611.16 | 353.80 | 35347.15 |
+| Arm / neutral | 947.56 / 2532.63 | 410.45 / 1083.11 | 44.38 | 14.07 | 2691.10 | 1938.72 / 3533.57 | 882.24 / 1560.69 | 103.07 | 52.04 | 3904.77 |
+| A1 / neutral | 1526.87 / 4044.07 | 671.52 / 1906.57 | 76.34 | 29.87 | 4321.79 | 3128.13 / 5706.19 | 1439.90 / 2772.94 | 172.95 | 91.35 | 5932.28 |
+| G1 / neutral | 2839.99 / 8278.80 | 1280.95 / 5002.96 | 142.95 | 66.59 | 9239.06 | 6083.50 / 12950.80 | 2793.29 / 7065.05 | 317.27 | 183.56 | 14665.64 |
+| Go2 / neutral | 1530.73 / 4032.25 | 666.00 / 1913.00 | 76.76 | 29.89 | 4370.67 | 3123.32 / 5669.60 | 1421.52 / 2783.61 | 174.07 | 91.57 | 5888.65 |
+| Go2 / standing | 1503.18 / 4027.59 | 664.82 / 1883.30 | 76.78 | 29.87 | 4357.80 | 3066.59 / 5649.13 | 1425.92 / 2786.58 | 174.19 | 91.59 | 5913.33 |
+| Go2 / crouched | 1505.06 / 4055.95 | 654.14 / 1900.52 | 76.80 | 29.88 | 4282.40 | 3118.76 / 5631.32 | 1400.40 / 2800.81 | 174.17 | 91.56 | 5872.86 |
+| Panda / neutral | 1140.07 / 3255.35 | 499.15 / 1460.89 | 57.48 | 20.08 | 3516.69 | 2343.84 / 4621.87 | 1058.19 / 2115.85 | 132.08 | 67.78 | 5075.93 |
+| Talos / neutral | 5067.91 / 17070.16 | 2449.01 / 13387.98 | 272.80 | 130.18 | 18547.42 | 11039.43 / 30836.92 | 5336.19 / 19743.18 | 611.16 | 353.80 | 35181.68 |
 <!-- bench:end jvp-dynamics -->
 
 ### Forward mode: mass matrix and its inverse
@@ -597,14 +597,14 @@ their finite-difference baselines.
 <!-- bench:begin jvp-mass -->
 | Model / pose | M-matvec CPU / dense | M-matvec SIMD / dense | M-matvec CUDA f64 | M-matvec CUDA f32 | M-matvec Pinocchio dense | Minv-matvec CPU / dense | Minv-matvec SIMD / dense | Minv-matvec CUDA f64 | Minv-matvec CUDA f32 | Minv-matvec Pinocchio dense |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 239.34 / 351.17 | 118.28 / 184.70 | 12.30 | 4.01 | 394.54 | 722.96 / 930.99 | 409.85 / 547.45 | 50.19 | 38.31 | 904.70 |
-| A1 / neutral | 422.67 / 588.16 | 198.58 / 345.32 | 20.97 | 7.94 | 601.72 | 1196.02 / 1630.23 | 679.64 / 951.67 | 83.29 | 65.40 | 1487.89 |
-| G1 / neutral | 755.44 / 1165.34 | 394.53 / 941.02 | 39.90 | 17.43 | 1368.26 | 2376.88 / 4022.44 | 1291.11 / 2670.79 | 155.95 | 124.50 | 3569.85 |
-| Go2 / neutral | 426.77 / 586.88 | 196.63 / 352.11 | 21.20 | 7.89 | 615.39 | 1221.55 / 1645.31 | 680.27 / 967.28 | 83.74 | 65.26 | 1482.99 |
-| Go2 / standing | 416.87 / 582.93 | 195.91 / 349.84 | 21.20 | 7.91 | 576.70 | 1164.35 / 1575.80 | 669.55 / 952.68 | 83.81 | 65.27 | 1454.66 |
-| Go2 / crouched | 421.74 / 573.81 | 193.40 / 342.91 | 21.19 | 7.91 | 595.43 | 1187.72 / 1623.10 | 662.02 / 947.85 | 83.81 | 65.27 | 1465.31 |
-| Panda / neutral | 296.73 / 445.48 | 139.94 / 247.60 | 15.53 | 5.06 | 519.53 | 899.17 / 1243.77 | 502.49 / 725.71 | 63.34 | 48.73 | 1168.27 |
-| Talos / neutral | 1356.94 / 2492.78 | 746.03 / 3205.17 | 76.49 | 35.34 | 3112.30 | 4279.84 / 10395.54 | 2469.30 / 7535.91 | 296.15 | 239.25 | 8341.51 |
+| Arm / neutral | 236.09 / 353.84 | 117.24 / 184.87 | 12.30 | 4.01 | 396.52 | 712.86 / 929.18 | 405.84 / 547.34 | 50.19 | 38.31 | 899.31 |
+| A1 / neutral | 422.09 / 592.02 | 198.74 / 343.22 | 20.97 | 7.94 | 592.13 | 1191.12 / 1637.29 | 679.20 / 953.31 | 83.29 | 65.40 | 1481.22 |
+| G1 / neutral | 753.24 / 1168.18 | 394.70 / 954.42 | 39.90 | 17.43 | 1365.54 | 2384.16 / 4038.46 | 1304.82 / 2659.24 | 155.95 | 124.50 | 3575.30 |
+| Go2 / neutral | 426.82 / 593.68 | 195.82 / 354.39 | 21.20 | 7.89 | 608.02 | 1214.10 / 1643.25 | 672.76 / 959.77 | 83.74 | 65.26 | 1478.44 |
+| Go2 / standing | 416.18 / 592.11 | 199.66 / 350.98 | 21.20 | 7.91 | 584.51 | 1155.47 / 1578.23 | 678.06 / 947.61 | 83.81 | 65.27 | 1445.95 |
+| Go2 / crouched | 428.91 / 584.65 | 192.99 / 339.18 | 21.19 | 7.91 | 592.09 | 1185.45 / 1636.21 | 662.93 / 943.96 | 83.81 | 65.27 | 1465.81 |
+| Panda / neutral | 295.33 / 448.06 | 140.37 / 251.63 | 15.53 | 5.06 | 516.02 | 898.71 / 1233.71 | 505.42 / 715.33 | 63.34 | 48.73 | 1159.71 |
+| Talos / neutral | 1351.15 / 2485.62 | 750.28 / 3213.51 | 76.49 | 35.34 | 3100.67 | 4280.30 / 10496.24 | 2474.22 / 7551.05 | 296.15 | 239.25 | 8278.50 |
 <!-- bench:end jvp-mass -->
 
 ### Reverse mode: RNEA and ABA
@@ -612,14 +612,14 @@ their finite-difference baselines.
 <!-- bench:begin vjp-dynamics -->
 | Model / pose | RNEA-vjp CPU / dense | RNEA-vjp SIMD / dense | RNEA-vjp CUDA f64 | RNEA-vjp CUDA f32 | RNEA-vjp Pinocchio dense | ABA-vjp CPU / dense | ABA-vjp SIMD / dense | ABA-vjp CUDA f64 | ABA-vjp CUDA f32 | ABA-vjp Pinocchio dense |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 880.94 / 2570.72 | 385.85 / 1062.83 | 44.92 | 16.65 | 2665.84 | 1875.35 / 3539.28 | 859.31 / 1534.05 | 106.70 | 54.39 | 3831.88 |
-| A1 / neutral | 1461.15 / 3965.43 | 656.41 / 1846.47 | 77.71 | 31.84 | 4264.96 | 3132.84 / 5629.73 | 1437.71 / 2733.28 | 179.05 | 95.06 | 5852.18 |
-| G1 / neutral | 2732.28 / 8139.46 | 1263.92 / 4799.69 | 145.37 | 71.02 | 8818.08 | 5961.08 / 12748.32 | 2752.58 / 6774.52 | 328.11 | 192.64 | 14095.64 |
-| Go2 / neutral | 1438.45 / 3888.78 | 647.43 / 1798.58 | 77.70 | 31.95 | 4247.49 | 3022.80 / 5483.14 | 1414.38 / 2691.04 | 179.03 | 95.03 | 5852.05 |
-| Go2 / standing | 1426.90 / 3865.18 | 632.16 / 1793.81 | 77.67 | 31.94 | 4171.64 | 3053.67 / 5504.05 | 1403.54 / 2668.60 | 179.08 | 95.02 | 5742.60 |
-| Go2 / crouched | 1431.50 / 3885.13 | 639.73 / 1783.70 | 77.69 | 31.95 | 4211.52 | 2995.11 / 5474.48 | 1402.89 / 2669.04 | 178.93 | 95.02 | 5772.09 |
-| Panda / neutral | 1091.49 / 3200.24 | 483.31 / 1396.49 | 58.27 | 22.64 | 3423.08 | 2349.02 / 4567.96 | 1058.12 / 2058.71 | 135.67 | 70.50 | 4921.99 |
-| Talos / neutral | 5019.82 / 16736.80 | 2441.27 / 12960.27 | 275.93 | 137.75 | 18022.59 | 10945.36 / 30402.28 | 5408.94 / 18889.20 | 627.25 | 373.33 | 34809.00 |
+| Arm / neutral | 870.74 / 2615.49 | 389.08 / 1061.83 | 44.92 | 16.65 | 2657.05 | 1896.31 / 3626.64 | 863.14 / 1527.09 | 106.70 | 54.39 | 3808.34 |
+| A1 / neutral | 1465.32 / 3939.05 | 654.64 / 1854.81 | 77.71 | 31.84 | 4298.98 | 3116.56 / 5601.20 | 1442.31 / 2737.30 | 179.05 | 95.06 | 5833.83 |
+| G1 / neutral | 2738.70 / 8165.95 | 1257.77 / 4845.96 | 145.37 | 71.02 | 8891.52 | 6016.73 / 12726.46 | 2814.83 / 6742.27 | 328.11 | 192.64 | 14196.25 |
+| Go2 / neutral | 1462.51 / 3945.00 | 657.41 / 1827.63 | 77.70 | 31.95 | 4264.80 | 3069.74 / 5491.16 | 1419.29 / 2683.45 | 179.03 | 95.03 | 5771.57 |
+| Go2 / standing | 1470.36 / 3920.91 | 635.90 / 1785.93 | 77.67 | 31.94 | 4227.03 | 3127.41 / 5576.81 | 1401.13 / 2676.41 | 179.08 | 95.02 | 5709.99 |
+| Go2 / crouched | 1432.03 / 3904.53 | 645.05 / 1810.38 | 77.69 | 31.95 | 4265.55 | 3033.20 / 5465.99 | 1426.28 / 2715.66 | 178.93 | 95.02 | 5759.86 |
+| Panda / neutral | 1093.13 / 3192.68 | 486.59 / 1423.64 | 58.27 | 22.64 | 3484.35 | 2383.16 / 4611.41 | 1073.83 / 2076.67 | 135.67 | 70.50 | 4966.19 |
+| Talos / neutral | 5042.40 / 16838.64 | 2540.18 / 12937.02 | 275.93 | 137.75 | 18360.43 | 10978.52 / 30608.78 | 5344.91 / 18768.40 | 627.25 | 373.33 | 35099.20 |
 <!-- bench:end vjp-dynamics -->
 
 ### Reverse mode: mass matrix and its inverse
@@ -627,14 +627,14 @@ their finite-difference baselines.
 <!-- bench:begin vjp-mass -->
 | Model / pose | M-matvec-vjp CPU / dense | M-matvec-vjp SIMD / dense | M-matvec-vjp CUDA f64 | M-matvec-vjp CUDA f32 | Minv-matvec-vjp CPU / dense | Minv-matvec-vjp SIMD / dense | Minv-matvec-vjp CUDA f64 | Minv-matvec-vjp CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 1766.27 / 4328.59 | 684.02 / 2160.76 | 80.72 | 26.85 | 3158.86 / 11537.04 | 1490.81 / 6489.10 | 144.84 | 63.94 |
-| A1 / neutral | 2930.48 / 12256.66 | 1162.35 / 6148.05 | 142.50 | 58.59 | 5341.44 / 32297.83 | 2517.17 / 17905.52 | 246.02 | 126.78 |
-| G1 / neutral | 5470.47 / 40514.52 | 2252.35 / 22776.77 | 272.76 | 134.70 | 9960.69 / 114858.13 | 4801.11 / 63906.18 | 460.05 | 277.64 |
-| Go2 / neutral | 2880.38 / 11887.01 | 1151.70 / 5989.89 | 142.45 | 58.12 | 5137.05 / 30328.48 | 2479.71 / 17625.70 | 245.90 | 126.62 |
-| Go2 / standing | 2874.40 / 11866.06 | 1119.22 / 5962.32 | 142.38 | 58.13 | 5187.23 / 31680.71 | 2457.31 / 17605.17 | 246.03 | 126.60 |
-| Go2 / crouched | 2879.93 / 11843.95 | 1127.88 / 6006.91 | 142.46 | 58.13 | 5162.74 / 30828.81 | 2446.48 / 17618.72 | 245.98 | 126.66 |
-| Panda / neutral | 2190.46 / 6648.33 | 851.17 / 3363.15 | 106.19 | 38.77 | 3984.51 / 18749.64 | 1848.49 / 10248.73 | 185.22 | 88.93 |
-| Talos / neutral | 10084.89 / 139931.46 | 4306.58 / 82616.00 | 521.57 | 265.50 | 18208.40 / 393917.73 | 9253.01 / 235968.23 | 875.04 | 542.22 |
+| Arm / neutral | 1766.79 / 4374.76 | 707.52 / 2151.03 | 80.72 | 26.85 | 3139.74 / 11520.44 | 1505.00 / 6469.16 | 144.84 | 63.94 |
+| A1 / neutral | 2955.89 / 12319.91 | 1209.81 / 6157.30 | 142.50 | 58.59 | 5365.15 / 32606.32 | 2527.08 / 18336.58 | 246.02 | 126.78 |
+| G1 / neutral | 5513.02 / 40701.92 | 2353.18 / 23102.62 | 272.76 | 134.70 | 10062.55 / 116608.50 | 4809.72 / 63832.38 | 460.05 | 277.64 |
+| Go2 / neutral | 2911.49 / 11915.53 | 1205.26 / 6110.97 | 142.45 | 58.12 | 5167.84 / 30710.96 | 2494.63 / 17772.55 | 245.90 | 126.62 |
+| Go2 / standing | 2916.04 / 12121.32 | 1163.80 / 6043.35 | 142.38 | 58.13 | 5291.23 / 31908.42 | 2508.66 / 18102.30 | 246.03 | 126.60 |
+| Go2 / crouched | 2927.05 / 12096.71 | 1180.00 / 6186.77 | 142.46 | 58.13 | 5307.35 / 31417.26 | 2488.89 / 17801.86 | 245.98 | 126.66 |
+| Panda / neutral | 2201.46 / 6835.60 | 879.14 / 3382.03 | 106.19 | 38.77 | 3988.86 / 18821.06 | 1872.08 / 10298.32 | 185.22 | 88.93 |
+| Talos / neutral | 10110.16 / 141288.23 | 4442.55 / 84289.42 | 521.57 | 265.50 | 18468.60 / 406452.92 | 9305.08 / 237441.66 | 875.04 | 542.22 |
 <!-- bench:end vjp-mass -->
 
 ## Host kinematics and Jacobians
@@ -670,7 +670,7 @@ Jacobian can be timed two ways, and the two differ by about 2-3.5x:
 **The Jacobian tables below use the like-for-like rows.** Mixing cached-pose
 SIMD/CUDA numbers with scalar/Pinocchio numbers that include the FK overstates
 the SIMD and CUDA advantage by roughly the with-FK/cached ratio above (about
-1.9-3.2x for SIMD): the like-for-like scalar-to-SIMD body-Jacobian speed-up is
+1.9-3.3x for SIMD): the like-for-like scalar-to-SIMD body-Jacobian speed-up is
 1.2-1.8x (see the ranges table below). The `-cached` rows are in
 the raw benchmark output and the CSV rather than in the main tables; for `BodyJac-L`
 (ns/robot, median of the repetitions) they are:
@@ -678,14 +678,14 @@ the raw benchmark output and the CSV rather than in the main tables; for `BodyJa
 <!-- bench:begin jacobian-cached -->
 | Model / pose | CPU with FK / cached | SIMD with FK / cached | CUDA f64 with FK / cached | CUDA f32 with FK / cached |
 |---|---:|---:|---:|---:|
-| Arm / neutral | 232.22 / 97.86 | 132.87 / 40.86 | 11.74 / 3.51 | 3.75 / 1.50 |
-| A1 / neutral | 137.69 / 56.32 | 77.21 / 31.81 | 6.37 / 2.12 | 2.30 / 1.15 |
-| G1 / neutral | 224.46 / 88.42 | 162.22 / 83.62 | 11.80 / 4.97 | 4.13 / 1.71 |
-| Go2 / neutral | 139.87 / 55.78 | 78.04 / 31.31 | 6.16 / 2.12 | 2.30 / 1.16 |
-| Go2 / standing | 133.90 / 55.46 | 77.35 / 31.19 | 6.16 / 2.12 | 2.30 / 1.15 |
-| Go2 / crouched | 138.28 / 55.38 | 78.81 / 31.84 | 6.16 / 2.12 | 2.30 / 1.15 |
-| Panda / neutral | 274.49 / 102.99 | 149.41 / 50.23 | 13.43 / 4.04 | 4.39 / 1.72 |
-| Talos / neutral | 398.17 / 144.17 | 320.18 / 163.04 | 20.62 / 8.66 | 9.50 / 3.86 |
+| Arm / neutral | 231.75 / 98.35 | 134.29 / 41.22 | 11.74 / 3.51 | 3.75 / 1.50 |
+| A1 / neutral | 141.33 / 56.69 | 78.24 / 31.97 | 6.37 / 2.12 | 2.30 / 1.15 |
+| G1 / neutral | 228.10 / 90.27 | 163.82 / 84.66 | 11.80 / 4.97 | 4.13 / 1.71 |
+| Go2 / neutral | 140.30 / 56.29 | 78.99 / 31.60 | 6.16 / 2.12 | 2.30 / 1.16 |
+| Go2 / standing | 135.91 / 57.01 | 77.86 / 31.96 | 6.16 / 2.12 | 2.30 / 1.15 |
+| Go2 / crouched | 140.85 / 56.81 | 80.60 / 32.27 | 6.16 / 2.12 | 2.30 / 1.15 |
+| Panda / neutral | 278.11 / 103.47 | 152.64 / 50.51 | 13.43 / 4.04 | 4.39 / 1.72 |
+| Talos / neutral | 400.26 / 143.36 | 326.76 / 164.89 | 20.62 / 8.66 | 9.50 / 3.86 |
 <!-- bench:end jacobian-cached -->
 
 There is one important granularity distinction for the frame-motion rows.
@@ -701,14 +701,14 @@ cache production and are compared only between Articulus backends.
 <!-- bench:begin host-fk -->
 | Model / pose | CPU FK | SIMD FK | Pinocchio FK | CPU frame pose | SIMD frame pose | Pinocchio frame pose | CPU FK + frames | SIMD FK + frames | Pinocchio FK + frames |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 134.90 / 149.71 | 80.44 / 130.29 | 159.64 | 19.80 / 163.58 | 3.76 / 91.75 | 17.03 | 235.49 / 267.23 | 80.92 / 135.46 | 177.07 |
-| A1 / neutral | 275.03 / 290.27 | 127.59 / 217.02 | 319.82 | 302.99 / 633.59 | 108.42 / 598.81 | 213.58 | 565.21 / 627.95 | 246.49 / 579.41 | 535.46 |
-| G1 / neutral | 477.91 / 505.90 | 245.05 / 425.78 | 593.90 | 600.91 / 1239.41 | 254.69 / 1265.47 | 481.87 | 1071.17 / 1254.70 | 524.00 / 1218.85 | 1104.75 |
-| Go2 / neutral | 279.83 / 300.17 | 129.61 / 215.89 | 326.62 | 456.02 / 810.15 | 175.86 / 857.06 | 342.07 | 722.43 / 814.16 | 319.97 / 787.55 | 674.93 |
-| Go2 / standing | 268.63 / 283.03 | 129.45 / 217.53 | 303.64 | 456.70 / 816.27 | 177.75 / 860.65 | 342.56 | 713.38 / 813.92 | 321.74 / 789.96 | 647.81 |
-| Go2 / crouched | 282.71 / 296.64 | 127.74 / 217.20 | 316.43 | 455.41 / 836.17 | 176.71 / 857.57 | 343.78 | 726.56 / 834.43 | 318.67 / 787.68 | 666.80 |
-| Panda / neutral | 173.05 / 189.94 | 90.31 / 155.48 | 211.26 | 201.06 / 414.96 | 60.86 / 379.60 | 155.80 | 362.18 / 412.19 | 156.10 / 376.63 | 369.47 |
-| Talos / neutral | 906.34 / 975.74 | 484.76 / 831.89 | 1302.70 | 957.04 / 2187.67 | 452.57 / 2147.97 | 811.09 | 1871.49 / 2225.83 | 971.91 / 2093.14 | 2170.45 |
+| Arm / neutral | 138.59 / 159.41 | 77.57 / 155.49 | 161.34 | 22.85 / 164.02 | 3.74 / 90.99 | 17.04 | 143.89 / 158.23 | 80.70 / 136.53 | 179.74 |
+| A1 / neutral | 274.98 / 290.49 | 127.07 / 250.63 | 318.67 | 303.71 / 635.04 | 107.51 / 500.37 | 213.51 | 564.89 / 630.39 | 246.69 / 578.82 | 533.54 |
+| G1 / neutral | 479.48 / 505.73 | 245.35 / 486.95 | 593.26 | 600.97 / 1242.75 | 255.19 / 1064.48 | 483.45 | 1072.68 / 1258.99 | 523.51 / 1206.98 | 1098.01 |
+| Go2 / neutral | 278.56 / 297.61 | 128.95 / 248.97 | 325.54 | 455.88 / 814.61 | 174.86 / 713.81 | 344.89 | 723.10 / 817.50 | 318.21 / 785.36 | 675.49 |
+| Go2 / standing | 269.40 / 285.98 | 128.78 / 251.90 | 302.05 | 455.80 / 819.25 | 176.04 / 712.66 | 346.39 | 715.62 / 822.45 | 318.80 / 791.53 | 648.57 |
+| Go2 / crouched | 282.36 / 298.80 | 127.74 / 248.15 | 314.55 | 456.79 / 839.64 | 178.61 / 710.29 | 345.39 | 727.19 / 834.85 | 316.92 / 789.49 | 666.56 |
+| Panda / neutral | 173.68 / 188.75 | 89.66 / 182.14 | 212.97 | 202.43 / 414.71 | 59.84 / 318.71 | 155.93 | 364.89 / 410.48 | 156.14 / 377.00 | 370.30 |
+| Talos / neutral | 909.63 / 982.96 | 491.41 / 944.31 | 1280.25 | 960.76 / 2200.48 | 453.61 / 1824.88 | 806.03 | 1881.93 / 2246.82 | 967.29 / 2084.45 | 2146.87 |
 <!-- bench:end host-fk -->
 
 ### Body/frame velocities and accelerations
@@ -716,14 +716,14 @@ cache production and are compared only between Articulus backends.
 <!-- bench:begin host-motions -->
 | Model / pose | CPU body vel | SIMD body vel | Pinocchio body vel | CPU frame vel all | SIMD frame vel all | CPU frame vel target | SIMD frame vel target | Pinocchio frame vel target | CPU body acc | SIMD body acc | Pinocchio body acc | CPU frame acc all | SIMD frame acc all | CPU frame acc target | SIMD frame acc target | Pinocchio frame acc target |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 356.69 / 378.73 | 114.13 / 164.22 | 262.03 | 31.96 / 392.58 | 2.60 / 124.54 | 23.54 / 397.98 | 2.44 / 124.34 | 0.43 | 486.73 / 352.13 | 144.39 / 180.24 | 439.01 | 17.90 / 326.48 | 2.54 / 154.36 | 15.13 / 330.72 | 2.49 / 158.42 | 0.43 |
-| A1 / neutral | 393.28 / 408.29 | 186.00 / 272.22 | 430.45 | 191.48 / 600.80 | 83.07 / 540.93 | 14.26 / 417.79 | 2.49 / 202.44 | 0.43 | 522.73 / 537.57 | 236.42 / 300.03 | 707.56 | 192.17 / 730.41 | 85.79 / 518.61 | 15.08 / 546.18 | 2.43 / 260.21 | 0.43 |
-| G1 / neutral | 691.63 / 718.62 | 356.21 / 537.34 | 871.59 | 372.91 / 1169.06 | 185.82 / 1110.25 | 14.56 / 719.81 | 2.41 / 392.74 | 0.43 | 939.04 / 965.51 | 453.31 / 595.01 | 1421.82 | 370.54 / 1423.06 | 189.37 / 1065.17 | 14.92 / 964.11 | 2.43 / 497.15 | 0.43 |
-| Go2 / neutral | 394.36 / 407.13 | 186.79 / 278.13 | 438.65 | 286.46 / 723.95 | 139.21 / 742.50 | 15.39 / 417.93 | 2.46 / 206.61 | 0.43 | 526.17 / 539.48 | 238.76 / 306.84 | 701.48 | 286.38 / 857.04 | 139.88 / 686.45 | 15.47 / 547.37 | 2.42 / 264.60 | 0.43 |
-| Go2 / standing | 388.79 / 399.73 | 188.13 / 278.02 | 412.22 | 287.03 / 703.42 | 139.51 / 741.54 | 16.10 / 410.39 | 2.45 / 207.01 | 0.43 | 520.71 / 533.25 | 238.80 / 303.23 | 700.46 | 285.52 / 842.90 | 141.24 / 686.70 | 16.10 / 540.79 | 2.41 / 265.02 | 0.43 |
-| Go2 / crouched | 398.70 / 411.02 | 186.14 / 278.69 | 424.47 | 288.27 / 713.72 | 140.19 / 743.82 | 15.16 / 422.44 | 2.40 / 206.46 | 0.43 | 531.37 / 542.77 | 235.81 / 304.97 | 700.41 | 286.61 / 853.78 | 139.79 / 686.30 | 15.45 / 550.77 | 2.46 / 265.14 | 0.43 |
-| Panda / neutral | 267.85 / 280.33 | 133.84 / 200.58 | 324.15 | 128.61 / 403.80 | 54.17 / 361.89 | 15.82 / 290.77 | 2.46 / 148.79 | 0.43 | 382.61 / 394.72 | 171.77 / 221.89 | 549.77 | 128.58 / 524.96 | 54.52 / 351.74 | 15.82 / 405.45 | 2.46 / 189.02 | 0.43 |
-| Talos / neutral | 1301.52 / 1360.04 | 729.11 / 1053.96 | 1797.97 | 594.99 / 2060.53 | 306.26 / 1931.46 | 16.11 / 1344.02 | 2.47 / 772.37 | 0.43 | 1710.29 / 1776.21 | 924.84 / 1165.67 | 2830.22 | 595.38 / 2492.36 | 314.63 / 1880.93 | 16.11 / 1751.05 | 2.55 / 980.70 | 0.42 |
+| Arm / neutral | 213.17 / 220.57 | 115.88 / 167.36 | 262.59 | 18.07 / 228.00 | 2.74 / 125.47 | 5.12 / 224.06 | 2.44 / 126.30 | 13.41 | 311.71 / 322.44 | 145.71 / 194.66 | 438.65 | 18.79 / 331.45 | 2.58 / 153.79 | 5.12 / 324.35 | 2.68 / 158.76 | 13.19 |
+| A1 / neutral | 396.69 / 410.46 | 189.01 / 277.78 | 428.92 | 192.20 / 617.92 | 83.92 / 539.85 | 5.00 / 412.11 | 2.49 / 204.47 | 13.38 | 520.95 / 536.16 | 237.44 / 322.50 | 708.32 | 191.81 / 741.60 | 85.19 / 469.52 | 5.00 / 536.27 | 2.75 / 252.28 | 13.19 |
+| G1 / neutral | 691.10 / 719.33 | 361.04 / 534.10 | 872.12 | 374.59 / 1177.03 | 187.34 / 1108.14 | 5.01 / 713.98 | 2.53 / 396.92 | 13.41 | 938.99 / 967.67 | 454.05 / 630.53 | 1433.01 | 372.72 / 1425.39 | 190.43 / 957.85 | 5.00 / 957.29 | 2.71 / 489.50 | 13.19 |
+| Go2 / neutral | 397.14 / 408.41 | 189.88 / 279.03 | 437.12 | 286.47 / 728.16 | 139.04 / 746.82 | 5.14 / 409.61 | 2.43 / 209.84 | 13.41 | 523.58 / 539.80 | 237.10 / 328.24 | 700.06 | 286.44 / 856.65 | 139.46 / 608.89 | 5.13 / 536.66 | 2.67 / 258.15 | 13.19 |
+| Go2 / standing | 388.24 / 402.97 | 190.96 / 280.56 | 411.81 | 286.01 / 718.70 | 140.17 / 742.88 | 5.03 / 403.29 | 2.55 / 212.47 | 13.41 | 520.38 / 532.84 | 237.36 / 327.57 | 701.02 | 287.86 / 851.81 | 140.33 / 611.45 | 5.03 / 532.33 | 2.62 / 262.03 | 13.19 |
+| Go2 / crouched | 400.96 / 412.56 | 190.15 / 283.45 | 423.69 | 288.36 / 732.62 | 140.58 / 745.20 | 5.04 / 413.77 | 2.45 / 211.08 | 13.41 | 530.67 / 541.71 | 237.23 / 326.79 | 704.80 | 287.94 / 864.42 | 141.40 / 603.73 | 5.00 / 540.59 | 2.76 / 260.86 | 13.19 |
+| Panda / neutral | 268.78 / 280.83 | 136.19 / 205.22 | 324.12 | 129.02 / 410.64 | 54.41 / 365.61 | 5.01 / 282.91 | 2.51 / 153.00 | 13.41 | 385.33 / 399.18 | 172.63 / 241.04 | 546.46 | 128.68 / 535.29 | 53.22 / 325.05 | 5.15 / 400.44 | 2.71 / 189.93 | 13.19 |
+| Talos / neutral | 1311.61 / 1362.92 | 738.64 / 1062.20 | 1778.31 | 595.07 / 2069.41 | 312.29 / 1922.25 | 5.03 / 1337.82 | 2.48 / 777.57 | 13.35 | 1712.45 / 1776.12 | 924.11 / 1229.61 | 2774.49 | 595.85 / 2496.44 | 309.88 / 1715.73 | 5.00 / 1746.61 | 2.69 / 961.45 | 13.19 |
 <!-- bench:end host-motions -->
 
 ### Jacobians
@@ -731,14 +731,14 @@ cache production and are compared only between Articulus backends.
 <!-- bench:begin host-jacobians -->
 | Model / pose | CPU tree | SIMD tree | Pinocchio tree full / cached | CPU body J-L | SIMD body J-L | Pinocchio body J-L | CPU body J-W | SIMD body J-W | Pinocchio body J-W | CPU frame J-L | SIMD frame J-L | Pinocchio frame J-L | CPU frame J-W | SIMD frame J-W | Pinocchio frame J-W |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 63.37 / 189.13 | 12.57 / 95.15 | 193.40 / 62.77 | 232.22 / 235.72 | 132.87 / 143.74 | 215.97 | 248.77 / 253.70 | 137.15 / 147.87 | 270.57 | 237.62 / 240.68 | 134.77 / 145.29 | 217.11 | 254.03 / 257.17 | 139.10 / 149.63 | 276.19 |
-| A1 / neutral | 97.25 / 365.61 | 22.32 / 161.38 | 353.84 / 106.86 | 137.69 / 142.71 | 77.21 / 96.49 | 118.87 | 144.74 / 150.04 | 79.09 / 98.17 | 140.35 | 140.70 / 145.38 | 79.28 / 98.75 | 118.15 | 148.09 / 152.74 | 81.28 / 100.60 | 140.38 |
-| G1 / neutral | 175.82 / 653.75 | 45.45 / 340.37 | 695.60 / 209.77 | 224.46 / 230.91 | 162.22 / 201.11 | 208.11 | 238.85 / 245.21 | 165.90 / 205.10 | 259.56 | 229.30 / 236.00 | 164.91 / 204.36 | 208.35 | 242.88 / 249.72 | 168.40 / 207.90 | 258.92 |
-| Go2 / neutral | 98.96 / 367.62 | 22.55 / 164.13 | 363.41 / 107.40 | 139.87 / 144.69 | 78.04 / 97.72 | 120.24 | 146.81 / 151.43 | 79.79 / 99.78 | 142.22 | 144.71 / 148.89 | 80.15 / 99.58 | 119.18 | 152.07 / 156.26 | 81.88 / 101.48 | 142.60 |
-| Go2 / standing | 99.96 / 360.23 | 22.31 / 164.47 | 348.50 / 107.07 | 133.90 / 138.15 | 77.35 / 96.94 | 118.24 | 140.67 / 144.91 | 79.18 / 98.78 | 139.26 | 137.77 / 142.03 | 79.35 / 99.06 | 117.22 | 145.10 / 149.12 | 81.28 / 100.55 | 139.19 |
-| Go2 / crouched | 101.43 / 374.22 | 22.02 / 165.12 | 354.07 / 106.78 | 138.28 / 142.88 | 78.81 / 96.84 | 118.70 | 145.84 / 149.66 | 80.58 / 98.66 | 140.89 | 143.81 / 147.90 | 81.49 / 99.08 | 117.99 | 151.44 / 155.32 | 83.34 / 100.76 | 140.84 |
-| Panda / neutral | 77.98 / 242.08 | 16.35 / 114.71 | 250.73 / 78.22 | 274.49 / 280.18 | 149.41 / 165.59 | 251.13 | 293.14 / 297.56 | 154.49 / 170.66 | 337.41 | 279.47 / 283.91 | 151.68 / 168.28 | 248.14 | 298.41 / 301.82 | 156.80 / 173.28 | 336.75 |
-| Talos / neutral | 327.91 / 1247.24 | 124.53 / 669.99 | 1401.64 / 398.03 | 398.17 / 413.47 | 320.18 / 391.95 | 392.81 | 425.47 / 437.22 | 325.61 / 397.40 | 511.45 | 404.54 / 420.07 | 323.34 / 394.36 | 395.01 | 430.32 / 443.84 | 328.53 / 399.66 | 510.67 |
+| Arm / neutral | 65.96 / 192.21 | 12.61 / 96.59 | 196.73 / 64.39 | 231.75 / 237.58 | 134.29 / 142.63 | 218.93 | 249.43 / 252.96 | 138.61 / 147.02 | 273.36 | 241.21 / 244.45 | 136.61 / 144.94 | 218.33 | 252.63 / 260.03 | 140.90 / 149.56 | 277.52 |
+| A1 / neutral | 98.80 / 367.69 | 22.15 / 160.00 | 361.57 / 109.44 | 141.33 / 141.75 | 78.24 / 96.06 | 123.43 | 144.95 / 149.26 | 80.13 / 98.06 | 140.44 | 141.40 / 146.47 | 80.45 / 98.01 | 117.69 | 152.03 / 153.66 | 82.33 / 100.24 | 139.42 |
+| G1 / neutral | 176.85 / 659.05 | 47.64 / 337.34 | 704.58 / 210.93 | 228.10 / 232.44 | 163.82 / 201.80 | 210.26 | 240.21 / 249.29 | 166.17 / 205.28 | 260.56 | 237.20 / 240.01 | 164.93 / 204.14 | 211.11 | 246.92 / 253.11 | 168.31 / 207.73 | 262.56 |
+| Go2 / neutral | 99.56 / 369.80 | 22.25 / 165.04 | 370.22 / 109.30 | 140.30 / 145.71 | 78.99 / 98.62 | 121.91 | 147.44 / 151.15 | 80.77 / 100.08 | 142.99 | 144.66 / 151.48 | 80.45 / 99.74 | 119.09 | 153.59 / 155.68 | 83.18 / 103.41 | 140.86 |
+| Go2 / standing | 101.58 / 360.05 | 22.14 / 164.40 | 353.17 / 109.52 | 135.91 / 139.02 | 77.86 / 97.50 | 120.05 | 143.70 / 147.36 | 79.86 / 99.54 | 138.61 | 141.35 / 145.39 | 80.19 / 99.08 | 121.34 | 147.52 / 155.99 | 81.91 / 100.84 | 142.44 |
+| Go2 / crouched | 102.10 / 378.81 | 22.59 / 166.37 | 361.37 / 109.22 | 140.85 / 144.60 | 80.60 / 99.20 | 121.93 | 147.53 / 151.50 | 82.17 / 101.13 | 141.38 | 146.48 / 149.99 | 82.30 / 100.28 | 122.95 | 154.53 / 158.72 | 83.90 / 102.29 | 143.41 |
+| Panda / neutral | 79.40 / 245.32 | 16.75 / 116.38 | 255.75 / 79.97 | 278.11 / 282.78 | 152.64 / 168.11 | 251.91 | 293.52 / 297.51 | 157.06 / 173.18 | 339.12 | 281.22 / 285.36 | 154.38 / 171.34 | 248.00 | 299.21 / 303.33 | 160.60 / 176.47 | 338.85 |
+| Talos / neutral | 327.24 / 1252.47 | 124.42 / 676.56 | 1434.91 / 406.37 | 400.26 / 415.79 | 326.76 / 400.38 | 396.12 | 425.82 / 440.18 | 329.52 / 406.08 | 513.67 | 412.83 / 424.32 | 330.88 / 402.67 | 395.80 | 432.17 / 450.14 | 335.97 / 408.31 | 508.30 |
 <!-- bench:end host-jacobians -->
 
 ## Center of mass and Jacobian time derivatives
@@ -846,14 +846,14 @@ free-flyer base to the assets on every backend.
 <!-- bench:begin host-com -->
 | Model / pose | CPU COM | SIMD COM | Pinocchio COM | CPU COM state | SIMD COM state | Pinocchio COM state |
 |---|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 162.45 / 171.92 | 87.83 / 138.64 | 200.81 | 373.35 / 383.38 | 224.24 / 179.28 | 543.31 |
-| A1 / neutral | 326.34 / 337.97 | 146.66 / 153.95 | 381.03 | 623.50 / 636.71 | 288.81 / 298.93 | 887.49 |
-| G1 / neutral | 573.36 / 591.48 | 290.38 / 303.80 | 729.00 | 1129.52 / 1144.70 | 566.20 / 579.07 | 1819.37 |
-| Go2 / neutral | 326.93 / 338.51 | 149.79 / 154.26 | 385.69 | 626.61 / 638.64 | 291.14 / 297.96 | 888.30 |
-| Go2 / standing | 317.11 / 327.64 | 147.40 / 154.22 | 368.39 | 612.92 / 626.80 | 290.73 / 294.12 | 887.96 |
-| Go2 / crouched | 325.44 / 336.09 | 146.91 / 155.20 | 378.07 | 621.92 / 634.03 | 289.17 / 300.63 | 889.56 |
-| Panda / neutral | 210.89 / 221.47 | 103.93 / 110.38 | 272.74 | 458.03 / 469.68 | 212.19 / 217.68 | 687.88 |
-| Talos / neutral | 1094.95 / 1120.72 | 575.98 / 605.24 | 1557.59 | 2100.35 / 2138.91 | 1132.89 / 1162.47 | 3517.22 |
+| Arm / neutral | 180.93 / 190.63 | 87.47 / 91.48 | 205.04 | 394.39 / 404.58 | 175.51 / 176.81 | 543.35 |
+| A1 / neutral | 352.71 / 365.30 | 146.77 / 155.97 | 379.51 | 658.84 / 674.40 | 288.03 / 296.26 | 891.01 |
+| G1 / neutral | 629.49 / 647.27 | 287.31 / 301.04 | 729.81 | 1200.02 / 1232.91 | 561.07 / 576.81 | 1811.78 |
+| Go2 / neutral | 357.33 / 370.77 | 150.56 / 157.37 | 385.61 | 667.41 / 678.97 | 290.58 / 297.77 | 893.21 |
+| Go2 / standing | 348.73 / 359.43 | 147.97 / 155.89 | 364.35 | 656.38 / 668.66 | 290.56 / 292.96 | 891.02 |
+| Go2 / crouched | 358.69 / 369.39 | 148.49 / 154.45 | 376.54 | 663.34 / 677.48 | 290.27 / 299.03 | 894.60 |
+| Panda / neutral | 230.20 / 242.49 | 103.65 / 110.92 | 272.78 | 485.56 / 499.63 | 210.49 / 217.82 | 685.24 |
+| Talos / neutral | 1186.79 / 1219.88 | 571.12 / 600.86 | 1549.28 | 2205.03 / 2242.56 | 1127.00 / 1153.93 | 3533.30 |
 <!-- bench:end host-com -->
 
 ### COM Jacobian and its derivative (host)
@@ -861,14 +861,14 @@ free-flyer base to the assets on every backend.
 <!-- bench:begin host-com-jacobians -->
 | Model / pose | CPU COM J | SIMD COM J | Pinocchio COM J | CPU COM Jdot | SIMD COM Jdot | Pinocchio COM Jdot |
 |---|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 265.41 / 279.79 | 138.70 / 142.65 | 278.84 | 473.97 / 490.59 | 214.27 / 219.08 | 1015.47 |
-| A1 / neutral | 494.76 / 511.65 | 234.62 / 242.31 | 525.22 | 835.03 / 852.08 | 363.62 / 379.48 | 1736.80 |
-| G1 / neutral | 898.63 / 920.49 | 480.43 / 488.20 | 1022.78 | 1573.55 / 1593.39 | 730.98 / 746.85 | 3454.68 |
-| Go2 / neutral | 493.64 / 510.26 | 237.03 / 242.46 | 530.89 | 839.97 / 856.09 | 371.14 / 382.07 | 1742.77 |
-| Go2 / standing | 485.74 / 503.15 | 235.66 / 242.26 | 513.22 | 827.16 / 843.57 | 370.58 / 374.63 | 1721.96 |
-| Go2 / crouched | 492.10 / 508.15 | 235.88 / 245.87 | 525.08 | 836.85 / 853.93 | 369.48 / 378.60 | 1736.70 |
-| Panda / neutral | 341.24 / 355.59 | 170.18 / 176.38 | 386.53 | 618.26 / 634.16 | 268.72 / 274.78 | 1312.53 |
-| Talos / neutral | 1710.49 / 1756.06 | 952.37 / 994.56 | 2128.44 | 2994.86 / 3041.73 | 1457.62 / 1492.35 | 6780.57 |
+| Arm / neutral | 288.11 / 302.14 | 139.39 / 143.14 | 281.07 | 490.67 / 519.22 | 211.86 / 217.08 | 1016.04 |
+| A1 / neutral | 524.89 / 535.17 | 232.70 / 242.24 | 525.15 | 867.48 / 894.16 | 361.90 / 371.83 | 1725.10 |
+| G1 / neutral | 965.00 / 984.31 | 470.09 / 489.40 | 1031.69 | 1622.33 / 1640.28 | 720.93 / 737.13 | 3456.09 |
+| Go2 / neutral | 534.55 / 545.20 | 237.49 / 244.60 | 530.19 | 881.00 / 898.62 | 367.09 / 376.33 | 1732.79 |
+| Go2 / standing | 523.96 / 546.23 | 239.03 / 243.05 | 510.87 | 859.47 / 877.04 | 365.35 / 371.38 | 1722.55 |
+| Go2 / crouched | 527.40 / 548.60 | 234.69 / 243.01 | 525.25 | 887.53 / 904.14 | 363.94 / 374.58 | 1744.02 |
+| Panda / neutral | 362.11 / 375.47 | 169.95 / 176.07 | 387.13 | 625.08 / 639.80 | 268.78 / 273.80 | 1310.96 |
+| Talos / neutral | 1825.62 / 1866.80 | 951.51 / 1001.82 | 2126.62 | 3078.22 / 3111.88 | 1438.96 / 1475.57 | 6817.67 |
 <!-- bench:end host-com-jacobians -->
 
 ### Jacobian time derivatives (host)
@@ -876,14 +876,14 @@ free-flyer base to the assets on every backend.
 <!-- bench:begin host-jacdot -->
 | Model / pose | CPU tree | SIMD tree | Pinocchio tree | CPU body Jdot-L | SIMD body Jdot-L | Pinocchio body Jdot-L | CPU body Jdot-W | SIMD body Jdot-W | Pinocchio body Jdot-W | CPU frame Jdot-L | SIMD frame Jdot-L | Pinocchio frame Jdot-L | CPU frame Jdot-W | SIMD frame Jdot-W | Pinocchio frame Jdot-W |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 359.11 / 362.36 | 160.55 / 160.85 | 405.31 | 498.20 / 501.53 | 221.62 / 223.29 | 656.33 | 451.33 / 454.38 | 213.54 / 216.50 | 515.59 | 502.85 / 509.34 | 222.65 / 224.15 | 681.22 | 457.83 / 456.18 | 214.33 / 215.76 | 545.62 |
-| A1 / neutral | 637.73 / 643.92 | 271.81 / 275.02 | 679.73 | 545.26 / 549.55 | 259.40 / 266.40 | 796.43 | 526.56 / 530.70 | 255.54 / 262.67 | 735.15 | 545.32 / 550.88 | 259.66 / 267.90 | 1028.51 | 526.80 / 531.98 | 256.74 / 264.21 | 965.25 |
-| G1 / neutral | 1160.57 / 1166.55 | 551.12 / 576.22 | 1418.25 | 953.30 / 959.29 | 517.10 / 535.52 | 1641.02 | 912.75 / 919.33 | 510.29 / 527.83 | 1522.92 | 956.48 / 965.34 | 518.46 / 537.83 | 2162.34 | 914.52 / 922.71 | 511.74 / 530.69 | 2041.13 |
-| Go2 / neutral | 639.51 / 644.87 | 271.76 / 282.89 | 683.63 | 541.36 / 545.38 | 260.47 / 272.13 | 799.24 | 522.18 / 526.39 | 256.69 / 268.24 | 739.18 | 544.80 / 550.32 | 262.11 / 272.85 | 1176.02 | 526.17 / 529.65 | 258.12 / 269.73 | 1110.00 |
-| Go2 / standing | 636.60 / 641.71 | 274.01 / 284.09 | 674.90 | 534.36 / 537.17 | 259.05 / 270.76 | 795.61 | 514.99 / 518.50 | 255.46 / 267.35 | 736.11 | 538.98 / 545.46 | 260.97 / 271.49 | 1162.59 | 520.90 / 525.03 | 257.38 / 268.10 | 1095.53 |
-| Go2 / crouched | 650.41 / 657.36 | 273.56 / 286.37 | 676.80 | 546.55 / 553.16 | 261.07 / 270.54 | 798.38 | 527.43 / 531.46 | 257.22 / 267.04 | 739.91 | 553.23 / 559.34 | 263.06 / 271.12 | 1161.60 | 533.90 / 538.97 | 258.73 / 267.52 | 1095.44 |
-| Panda / neutral | 455.19 / 459.54 | 193.58 / 200.71 | 531.16 | 590.57 / 595.54 | 257.23 / 267.90 | 816.35 | 533.99 / 538.17 | 248.57 / 258.35 | 655.29 | 595.87 / 601.24 | 258.59 / 269.24 | 975.94 | 539.21 / 543.47 | 249.52 / 259.81 | 820.53 |
-| Talos / neutral | 2198.10 / 2224.53 | 1123.65 / 1143.50 | 2766.73 | 1779.72 / 1797.25 | 1012.87 / 1038.27 | 3187.94 | 1696.97 / 1713.49 | 1000.02 / 1023.11 | 2962.69 | 1784.37 / 1800.99 | 1015.10 / 1041.16 | 4089.69 | 1702.32 / 1716.42 | 1001.04 / 1026.01 | 3875.51 |
+| Arm / neutral | 363.67 / 368.30 | 163.01 / 163.37 | 405.98 | 507.15 / 509.34 | 224.64 / 226.81 | 660.12 | 461.91 / 463.78 | 217.50 / 220.95 | 518.07 | 509.61 / 512.91 | 225.31 / 226.31 | 688.01 | 460.93 / 467.51 | 217.32 / 221.77 | 548.79 |
+| A1 / neutral | 641.61 / 649.85 | 273.28 / 275.94 | 685.03 | 545.56 / 550.00 | 263.20 / 268.51 | 803.46 | 524.98 / 528.67 | 259.42 / 265.21 | 738.20 | 549.68 / 553.47 | 264.38 / 270.47 | 1035.10 | 528.62 / 533.85 | 261.23 / 266.86 | 973.12 |
+| G1 / neutral | 1167.56 / 1175.80 | 553.13 / 578.51 | 1443.25 | 964.08 / 966.02 | 517.39 / 539.91 | 1651.84 | 917.43 / 928.09 | 517.80 / 531.97 | 1524.93 | 964.81 / 973.41 | 526.78 / 541.93 | 2202.85 | 925.06 / 930.75 | 519.42 / 536.32 | 2062.15 |
+| Go2 / neutral | 647.13 / 652.09 | 274.04 / 285.93 | 699.22 | 544.02 / 550.24 | 262.14 / 272.60 | 813.48 | 525.11 / 530.03 | 259.43 / 269.51 | 757.61 | 551.02 / 553.49 | 265.43 / 273.84 | 1187.88 | 530.17 / 534.00 | 261.10 / 270.33 | 1119.94 |
+| Go2 / standing | 641.88 / 648.27 | 280.61 / 285.44 | 676.83 | 540.14 / 543.65 | 264.11 / 270.52 | 803.38 | 522.41 / 519.34 | 261.21 / 270.09 | 737.34 | 543.80 / 547.93 | 267.03 / 274.62 | 1164.86 | 524.32 / 529.79 | 262.33 / 267.36 | 1097.52 |
+| Go2 / crouched | 658.03 / 660.48 | 278.74 / 289.20 | 684.42 | 559.27 / 553.90 | 268.41 / 275.65 | 808.09 | 535.15 / 540.34 | 264.79 / 270.62 | 739.99 | 555.12 / 566.98 | 271.11 / 275.97 | 1167.42 | 538.25 / 547.29 | 263.63 / 271.23 | 1109.38 |
+| Panda / neutral | 457.32 / 461.92 | 196.16 / 203.86 | 534.55 | 596.43 / 607.38 | 263.40 / 268.47 | 821.85 | 541.09 / 548.70 | 254.70 / 259.42 | 659.44 | 606.33 / 603.70 | 263.65 / 267.99 | 989.26 | 551.28 / 554.34 | 255.48 / 259.96 | 824.73 |
+| Talos / neutral | 2219.30 / 2253.28 | 1132.24 / 1146.34 | 2778.98 | 1797.85 / 1817.57 | 1022.98 / 1042.86 | 3218.87 | 1716.40 / 1734.29 | 1007.58 / 1031.72 | 2994.83 | 1802.45 / 1820.35 | 1028.69 / 1050.75 | 4131.39 | 1719.38 / 1735.11 | 1020.82 / 1037.26 | 3927.22 |
 <!-- bench:end host-jacdot -->
 
 ### Cached Jacobian derivatives
@@ -891,14 +891,14 @@ free-flyer base to the assets on every backend.
 <!-- bench:begin host-jacdot-cached -->
 | Model / pose | CPU body Jdot-L | SIMD body Jdot-L | Pinocchio body Jdot-L | CPU frame Jdot-L | SIMD frame Jdot-L | Pinocchio frame Jdot-L | CPU COM Jdot | SIMD COM Jdot |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 177.42 | 74.78 | 251.95 | 182.63 | 75.75 | 261.10 | 163.22 | 59.66 |
-| A1 / neutral | 100.71 | 52.71 | 115.27 | 104.24 | 53.84 | 126.12 | 254.20 | 104.86 |
-| G1 / neutral | 162.63 | 115.20 | 222.61 | 166.45 | 116.54 | 226.92 | 475.99 | 253.23 |
-| Go2 / neutral | 103.02 | 51.99 | 115.21 | 105.64 | 53.10 | 126.25 | 254.46 | 105.79 |
-| Go2 / standing | 103.84 | 52.65 | 115.23 | 107.22 | 53.28 | 126.14 | 254.99 | 106.00 |
-| Go2 / crouched | 103.71 | 52.11 | 115.22 | 107.37 | 53.13 | 126.25 | 254.98 | 106.39 |
-| Panda / neutral | 194.16 | 86.54 | 287.42 | 197.26 | 87.73 | 287.70 | 203.95 | 80.87 |
-| Talos / neutral | 263.75 | 214.40 | 407.72 | 268.18 | 215.15 | 403.86 | 914.42 | 512.24 |
+| Arm / neutral | 177.25 | 74.96 | 251.99 | 178.29 | 76.34 | 261.48 | 160.71 | 59.31 |
+| A1 / neutral | 100.61 | 53.33 | 115.30 | 107.63 | 54.30 | 126.34 | 254.34 | 106.64 |
+| G1 / neutral | 160.64 | 116.22 | 222.65 | 168.77 | 116.89 | 227.26 | 478.63 | 251.02 |
+| Go2 / neutral | 100.20 | 52.73 | 115.26 | 105.87 | 53.37 | 126.38 | 255.33 | 107.53 |
+| Go2 / standing | 101.58 | 52.11 | 115.26 | 108.95 | 53.23 | 126.79 | 252.44 | 107.99 |
+| Go2 / crouched | 101.46 | 52.82 | 115.20 | 107.83 | 53.86 | 126.43 | 256.51 | 108.82 |
+| Panda / neutral | 196.45 | 86.43 | 291.84 | 200.32 | 87.71 | 291.79 | 202.60 | 80.47 |
+| Talos / neutral | 262.48 | 219.37 | 412.32 | 273.84 | 221.48 | 403.19 | 916.94 | 515.52 |
 <!-- bench:end host-jacdot-cached -->
 
 Body Jacobian derivative (local), from `(q, v)` including the kinematics versus with everything cached:
@@ -906,14 +906,14 @@ Body Jacobian derivative (local), from `(q, v)` including the kinematics versus 
 <!-- bench:begin jacobian-derivative-cached -->
 | Model / pose | CPU with kinematics / cached | SIMD with kinematics / cached | CUDA f64 with kinematics / cached | CUDA f32 with kinematics / cached |
 |---|---:|---:|---:|---:|
-| Arm / neutral | 498.20 / 177.42 | 221.62 / 74.78 | 19.44 / 4.90 | 6.21 / 1.71 |
-| A1 / neutral | 545.26 / 100.71 | 259.40 / 52.71 | 23.22 / 2.86 | 9.01 / 1.23 |
-| G1 / neutral | 953.30 / 162.63 | 517.10 / 115.20 | 42.61 / 6.31 | 18.07 / 1.83 |
-| Go2 / neutral | 541.36 / 103.02 | 260.47 / 51.99 | 23.22 / 2.86 | 9.03 / 1.23 |
-| Go2 / standing | 534.36 / 103.84 | 259.05 / 52.65 | 23.21 / 2.86 | 9.04 / 1.23 |
-| Go2 / crouched | 546.55 / 103.71 | 261.07 / 52.11 | 23.20 / 2.86 | 9.03 / 1.23 |
-| Panda / neutral | 590.57 / 194.16 | 257.23 / 86.54 | 23.61 / 5.96 | 7.95 / 1.95 |
-| Talos / neutral | 1779.72 / 263.75 | 1012.87 / 214.40 | 81.72 / 13.40 | 35.33 / 4.33 |
+| Arm / neutral | 507.15 / 177.25 | 224.64 / 74.96 | 19.44 / 4.90 | 6.21 / 1.71 |
+| A1 / neutral | 545.56 / 100.61 | 263.20 / 53.33 | 23.22 / 2.86 | 9.01 / 1.23 |
+| G1 / neutral | 964.08 / 160.64 | 517.39 / 116.22 | 42.61 / 6.31 | 18.07 / 1.83 |
+| Go2 / neutral | 544.02 / 100.20 | 262.14 / 52.73 | 23.22 / 2.86 | 9.03 / 1.23 |
+| Go2 / standing | 540.14 / 101.58 | 264.11 / 52.11 | 23.21 / 2.86 | 9.04 / 1.23 |
+| Go2 / crouched | 559.27 / 101.46 | 268.41 / 52.82 | 23.20 / 2.86 | 9.03 / 1.23 |
+| Panda / neutral | 596.43 / 196.45 | 263.40 / 86.43 | 23.61 / 5.96 | 7.95 / 1.95 |
+| Talos / neutral | 1797.85 / 262.48 | 1022.98 / 219.37 | 81.72 / 13.40 | 35.33 / 4.33 |
 <!-- bench:end jacobian-derivative-cached -->
 
 ### CUDA double precision
@@ -1005,27 +1005,27 @@ Compute-only, in the same `P / S / C64 / C32` notation as the sections below.
 <!-- bench:begin speedup-com -->
 | Model / pose | COM P / S / C64 / C32 | COM state P / S / C64 / C32 | COM J P / S / C64 / C32 | COM Jdot P / S / C64 / C32 |
 |---|---:|---:|---:|---:|
-| Arm / neutral | 1.24x / 1.85x / 17.80x / 57.57x | 1.46x / 1.66x / 20.75x / 55.68x | 1.05x / 1.91x / 20.98x / 65.05x | 2.14x / 2.21x / 23.91x / 65.81x |
-| A1 / neutral | 1.17x / 2.23x / 22.28x / 68.69x | 1.42x / 2.16x / 20.45x / 52.39x | 1.06x / 2.11x / 23.83x / 58.42x | 2.08x / 2.30x / 23.71x / 65.53x |
-| G1 / neutral | 1.27x / 1.97x / 20.71x / 52.64x | 1.61x / 1.99x / 20.23x / 44.82x | 1.14x / 1.87x / 20.31x / 50.90x | 2.20x / 2.15x / 23.04x / 50.64x |
-| Go2 / neutral | 1.18x / 2.18x / 22.28x / 68.80x | 1.42x / 2.15x / 20.55x / 52.71x | 1.08x / 2.08x / 23.77x / 58.56x | 2.07x / 2.26x / 23.83x / 65.97x |
-| Go2 / standing | 1.16x / 2.15x / 21.61x / 66.70x | 1.45x / 2.11x / 20.10x / 51.54x | 1.06x / 2.06x / 23.40x / 57.61x | 2.08x / 2.23x / 23.46x / 64.94x |
-| Go2 / crouched | 1.16x / 2.22x / 22.18x / 68.48x | 1.43x / 2.15x / 20.40x / 52.30x | 1.07x / 2.09x / 23.69x / 58.36x | 2.08x / 2.26x / 23.75x / 65.74x |
-| Panda / neutral | 1.29x / 2.03x / 18.84x / 61.14x | 1.50x / 2.16x / 19.89x / 53.17x | 1.13x / 2.01x / 21.74x / 63.89x | 2.12x / 2.30x / 23.80x / 67.83x |
-| Talos / neutral | 1.42x / 1.90x / 21.37x / 49.32x | 1.67x / 1.85x / 20.05x / 44.08x | 1.24x / 1.80x / 19.73x / 39.75x | 2.26x / 2.05x / 22.84x / 46.49x |
+| Arm / neutral | 1.13x / 2.07x / 19.83x / 64.12x | 1.38x / 2.25x / 21.92x / 58.82x | 0.98x / 2.07x / 22.78x / 70.62x | 2.07x / 2.32x / 24.75x / 68.13x |
+| A1 / neutral | 1.08x / 2.40x / 24.08x / 74.24x | 1.35x / 2.29x / 21.61x / 55.36x | 1.00x / 2.26x / 25.28x / 61.98x | 1.99x / 2.40x / 24.63x / 68.08x |
+| G1 / neutral | 1.16x / 2.19x / 22.74x / 57.79x | 1.51x / 2.14x / 21.49x / 47.62x | 1.07x / 2.05x / 21.81x / 54.66x | 2.13x / 2.25x / 23.76x / 52.21x |
+| Go2 / neutral | 1.08x / 2.37x / 24.35x / 75.20x | 1.34x / 2.30x / 21.89x / 56.14x | 0.99x / 2.25x / 25.75x / 63.42x | 1.97x / 2.40x / 24.99x / 69.19x |
+| Go2 / standing | 1.04x / 2.36x / 23.76x / 73.35x | 1.36x / 2.26x / 21.53x / 55.19x | 0.98x / 2.19x / 25.25x / 62.15x | 2.00x / 2.35x / 24.38x / 67.48x |
+| Go2 / crouched | 1.05x / 2.42x / 24.45x / 75.47x | 1.35x / 2.29x / 21.75x / 55.79x | 1.00x / 2.25x / 25.39x / 62.55x | 1.97x / 2.44x / 25.19x / 69.72x |
+| Panda / neutral | 1.18x / 2.22x / 20.57x / 66.74x | 1.41x / 2.31x / 21.08x / 56.36x | 1.07x / 2.13x / 23.07x / 67.80x | 2.10x / 2.33x / 24.06x / 68.58x |
+| Talos / neutral | 1.31x / 2.08x / 23.16x / 53.46x | 1.60x / 1.96x / 21.05x / 46.28x | 1.16x / 1.92x / 21.06x / 42.42x | 2.21x / 2.14x / 23.48x / 47.78x |
 <!-- bench:end speedup-com -->
 
 <!-- bench:begin speedup-jacdot -->
 | Model / pose | Tree P / S / C64 / C32 | Body Jdot-L P / S / C64 / C32 | Body Jdot-W P / S / C64 / C32 | Frame Jdot-L P / S / C64 / C32 | Frame Jdot-W P / S / C64 / C32 |
 |---|---:|---:|---:|---:|---:|
-| Arm / neutral | 1.13x / 2.24x / 21.15x / 61.09x | 1.32x / 2.25x / 25.63x / 80.28x | 1.14x / 2.11x / 25.74x / 73.67x | 1.35x / 2.26x / 25.57x / 80.23x | 1.19x / 2.14x / 25.80x / 74.05x |
-| A1 / neutral | 1.07x / 2.35x / 21.83x / 55.91x | 1.46x / 2.10x / 23.48x / 60.53x | 1.40x / 2.06x / 23.51x / 58.52x | 1.89x / 2.10x / 23.22x / 60.40x | 1.83x / 2.05x / 23.25x / 58.56x |
-| G1 / neutral | 1.22x / 2.11x / 21.62x / 46.33x | 1.72x / 1.84x / 22.37x / 52.75x | 1.67x / 1.79x / 22.23x / 50.66x | 2.26x / 1.84x / 22.34x / 52.86x | 2.23x / 1.79x / 22.16x / 50.66x |
-| Go2 / neutral | 1.07x / 2.35x / 21.87x / 56.16x | 1.48x / 2.08x / 23.32x / 59.96x | 1.42x / 2.03x / 23.33x / 58.07x | 2.16x / 2.08x / 23.23x / 60.27x | 2.11x / 2.04x / 23.25x / 58.44x |
-| Go2 / standing | 1.06x / 2.32x / 21.77x / 55.96x | 1.49x / 2.06x / 23.02x / 59.14x | 1.43x / 2.02x / 23.01x / 57.16x | 2.16x / 2.07x / 22.97x / 59.64x | 2.10x / 2.02x / 23.02x / 57.88x |
-| Go2 / crouched | 1.04x / 2.38x / 22.25x / 57.12x | 1.46x / 2.09x / 23.56x / 60.51x | 1.40x / 2.05x / 23.56x / 58.65x | 2.10x / 2.10x / 23.58x / 61.22x | 2.05x / 2.06x / 23.58x / 59.28x |
-| Panda / neutral | 1.17x / 2.35x / 20.67x / 57.55x | 1.38x / 2.30x / 25.02x / 74.33x | 1.23x / 2.15x / 24.88x / 68.03x | 1.64x / 2.30x / 24.99x / 73.77x | 1.52x / 2.16x / 24.86x / 67.54x |
-| Talos / neutral | 1.26x / 1.96x / 21.84x / 45.87x | 1.79x / 1.76x / 21.78x / 50.37x | 1.75x / 1.70x / 21.53x / 48.16x | 2.29x / 1.76x / 21.74x / 50.33x | 2.28x / 1.70x / 21.52x / 48.19x |
+| Arm / neutral | 1.12x / 2.23x / 21.42x / 61.87x | 1.30x / 2.26x / 26.09x / 81.72x | 1.12x / 2.12x / 26.35x / 75.39x | 1.35x / 2.26x / 25.91x / 81.31x | 1.19x / 2.12x / 25.98x / 74.56x |
+| A1 / neutral | 1.07x / 2.35x / 21.96x / 56.25x | 1.47x / 2.07x / 23.49x / 60.57x | 1.41x / 2.02x / 23.44x / 58.35x | 1.88x / 2.08x / 23.40x / 60.89x | 1.84x / 2.02x / 23.33x / 58.76x |
+| G1 / neutral | 1.24x / 2.11x / 21.75x / 46.61x | 1.71x / 1.86x / 22.62x / 53.35x | 1.66x / 1.77x / 22.35x / 50.92x | 2.28x / 1.83x / 22.53x / 53.32x | 2.23x / 1.78x / 22.42x / 51.25x |
+| Go2 / neutral | 1.08x / 2.36x / 22.13x / 56.82x | 1.50x / 2.08x / 23.43x / 60.26x | 1.44x / 2.02x / 23.46x / 58.39x | 2.16x / 2.08x / 23.49x / 60.95x | 2.11x / 2.03x / 23.43x / 58.89x |
+| Go2 / standing | 1.05x / 2.29x / 21.96x / 56.43x | 1.49x / 2.05x / 23.27x / 59.78x | 1.41x / 2.00x / 23.34x / 57.98x | 2.14x / 2.04x / 23.18x / 60.18x | 2.09x / 2.00x / 23.17x / 58.26x |
+| Go2 / crouched | 1.04x / 2.36x / 22.51x / 57.79x | 1.44x / 2.08x / 24.11x / 61.92x | 1.38x / 2.02x / 23.90x / 59.51x | 2.10x / 2.05x / 23.66x / 61.43x | 2.06x / 2.04x / 23.77x / 59.76x |
+| Panda / neutral | 1.17x / 2.33x / 20.77x / 57.82x | 1.38x / 2.26x / 25.27x / 75.06x | 1.22x / 2.12x / 25.21x / 68.94x | 1.63x / 2.30x / 25.43x / 75.07x | 1.50x / 2.16x / 25.42x / 69.06x |
+| Talos / neutral | 1.25x / 1.96x / 22.06x / 46.31x | 1.79x / 1.76x / 22.00x / 50.88x | 1.74x / 1.70x / 21.78x / 48.71x | 2.29x / 1.75x / 21.96x / 50.84x | 2.28x / 1.68x / 21.74x / 48.67x |
 <!-- bench:end speedup-jacdot -->
 
 ## CUDA results (double precision)
@@ -1215,14 +1215,14 @@ keeps the compact speed-up table like-for-like.
 <!-- bench:begin speedup-dynamics -->
 | Model / pose | RNEA P / S / C64 / C32 | ABA P / S / C64 / C32 | CRBA P / S / C64 / C32 |
 |---|---:|---:|---:|
-| Arm / neutral | 1.88x / 2.13x / 18.02x / 66.45x | 1.61x / 1.93x / 16.46x / 23.97x | 1.06x / 2.02x / 15.26x / 49.59x |
-| A1 / neutral | 1.97x / 2.09x / 19.24x / 53.02x | 1.58x / 1.87x / 17.82x / 24.02x | 0.97x / 1.98x / 17.09x / 44.57x |
-| G1 / neutral | 2.13x / 1.99x / 18.81x / 43.35x | 1.66x / 2.00x / 19.20x / 25.29x | 1.15x / 1.51x / 15.27x / 37.05x |
-| Go2 / neutral | 1.93x / 2.04x / 19.04x / 53.05x | 1.57x / 1.88x / 17.88x / 24.20x | 0.97x / 1.77x / 17.09x / 44.37x |
-| Go2 / standing | 2.01x / 2.04x / 18.77x / 52.26x | 1.55x / 1.92x / 18.12x / 24.50x | 0.97x / 1.76x / 16.74x / 43.43x |
-| Go2 / crouched | 2.01x / 2.06x / 18.91x / 52.65x | 1.54x / 1.96x / 18.31x / 24.76x | 0.97x / 1.77x / 17.05x / 44.25x |
-| Panda / neutral | 1.93x / 2.18x / 19.58x / 54.98x | 1.65x / 1.94x / 18.18x / 24.33x | 1.13x / 1.85x / 14.79x / 39.09x |
-| Talos / neutral | 2.21x / 1.84x / 18.39x / 40.57x | 1.74x / 1.88x / 18.64x / 24.61x | 1.20x / 0.96x / 13.27x / 31.45x |
+| Arm / neutral | 1.89x / 2.14x / 17.96x / 66.21x | 1.61x / 1.94x / 16.62x / 24.21x | 1.07x / 2.02x / 15.38x / 49.96x |
+| A1 / neutral | 1.98x / 2.09x / 19.14x / 52.76x | 1.58x / 1.85x / 17.83x / 24.03x | 0.96x / 2.01x / 17.35x / 45.23x |
+| G1 / neutral | 2.15x / 1.94x / 18.87x / 43.49x | 1.68x / 1.95x / 19.09x / 25.14x | 1.17x / 1.46x / 15.30x / 37.13x |
+| Go2 / neutral | 1.96x / 2.03x / 18.99x / 52.89x | 1.58x / 1.88x / 17.86x / 24.18x | 0.97x / 1.74x / 17.23x / 44.72x |
+| Go2 / standing | 2.01x / 2.01x / 18.67x / 51.98x | 1.55x / 1.91x / 18.13x / 24.51x | 0.97x / 1.75x / 16.86x / 43.73x |
+| Go2 / crouched | 2.01x / 2.06x / 18.97x / 52.80x | 1.52x / 1.96x / 18.47x / 24.98x | 0.98x / 1.73x / 17.04x / 44.22x |
+| Panda / neutral | 1.93x / 2.19x / 19.57x / 54.95x | 1.64x / 1.93x / 18.22x / 24.40x | 1.12x / 1.86x / 14.96x / 39.55x |
+| Talos / neutral | 2.21x / 1.81x / 18.41x / 40.62x | 1.79x / 1.86x / 18.53x / 24.48x | 1.20x / 0.98x / 13.50x / 31.98x |
 <!-- bench:end speedup-dynamics -->
 
 ### Derivatives speed-ups
@@ -1235,14 +1235,14 @@ shown in the "Analytical derivatives" section.
 <!-- bench:begin speedup-derivatives -->
 | Model / pose | RNEA-deriv P / S / C64 / C32 | Minv P / S / C64 / C32 | ABA-deriv P / S / C64 / C32 |
 |---|---:|---:|---:|
-| Arm / neutral | 1.23x / 2.43x / 9.45x / 20.36x | 0.96x / 1.70x / 10.49x / 17.20x | 1.09x / 2.28x / 10.42x / 18.90x |
-| A1 / neutral | 1.23x / 2.31x / 10.90x / 23.14x | 0.90x / 1.71x / 12.20x / 18.37x | 1.03x / 2.09x / 11.66x / 20.98x |
-| G1 / neutral | 1.27x / 1.83x / 9.30x / 19.00x | 0.86x / 1.55x / 12.20x / 18.82x | 1.13x / 1.89x / 10.16x / 17.91x |
-| Go2 / neutral | 1.24x / 2.35x / 10.73x / 22.63x | 0.89x / 1.76x / 12.33x / 18.58x | 1.02x / 2.14x / 11.60x / 20.74x |
-| Go2 / standing | 1.24x / 2.32x / 10.69x / 22.56x | 0.89x / 1.72x / 12.01x / 18.08x | 1.03x / 2.11x / 11.45x / 20.48x |
-| Go2 / crouched | 1.25x / 2.31x / 10.68x / 22.54x | 0.89x / 1.73x / 12.15x / 18.30x | 1.03x / 2.13x / 11.47x / 20.52x |
-| Panda / neutral | 1.26x / 2.39x / 9.01x / 19.56x | 0.92x / 1.74x / 10.32x / 17.57x | 1.08x / 2.20x / 9.86x / 18.19x |
-| Talos / neutral | 1.29x / 1.48x / 8.65x / 18.76x | 0.80x / 1.42x / 11.59x / 18.69x | 1.16x / 1.64x / 8.46x / 15.39x |
+| Arm / neutral | 1.21x / 2.45x / 9.52x / 20.51x | 0.97x / 1.70x / 10.45x / 17.13x | 1.09x / 2.31x / 10.41x / 18.88x |
+| A1 / neutral | 1.23x / 2.32x / 10.92x / 23.18x | 0.90x / 1.71x / 12.23x / 18.42x | 1.03x / 2.09x / 11.73x / 21.10x |
+| G1 / neutral | 1.26x / 1.84x / 9.37x / 19.15x | 0.86x / 1.55x / 12.16x / 18.75x | 1.11x / 1.89x / 10.30x / 18.15x |
+| Go2 / neutral | 1.25x / 2.33x / 10.73x / 22.64x | 0.90x / 1.73x / 12.27x / 18.48x | 1.03x / 2.12x / 11.56x / 20.68x |
+| Go2 / standing | 1.24x / 2.30x / 10.65x / 22.47x | 0.90x / 1.69x / 11.88x / 17.89x | 1.02x / 2.11x / 11.63x / 20.80x |
+| Go2 / crouched | 1.26x / 2.31x / 10.70x / 22.58x | 0.89x / 1.74x / 12.12x / 18.26x | 1.04x / 2.08x / 11.37x / 20.34x |
+| Panda / neutral | 1.25x / 2.34x / 8.94x / 19.39x | 0.90x / 1.77x / 10.42x / 17.74x | 1.07x / 2.23x / 9.85x / 18.18x |
+| Talos / neutral | 1.28x / 1.50x / 8.77x / 19.02x | 0.81x / 1.41x / 11.47x / 18.48x | 1.15x / 1.66x / 8.50x / 15.47x |
 <!-- bench:end speedup-derivatives -->
 
 ### Kinematics speed-ups: pose propagation
@@ -1250,14 +1250,14 @@ shown in the "Analytical derivatives" section.
 <!-- bench:begin speedup-pose -->
 | Model / pose | FK P / S / C64 / C32 | Frame pose P / S / C64 / C32 | FK + frames P / S / C64 / C32 |
 |---|---:|---:|---:|
-| Arm / neutral | 1.18x / 1.68x / 15.50x / 52.34x | 0.86x / 5.26x / 22.45x / 37.23x | 0.75x / 2.91x / 24.39x / 75.68x |
-| A1 / neutral | 1.16x / 2.16x / 19.85x / 62.91x | 0.70x / 2.79x / 19.88x / 49.58x | 0.95x / 2.29x / 19.36x / 49.93x |
-| G1 / neutral | 1.24x / 1.95x / 19.39x / 49.93x | 0.80x / 2.36x / 19.71x / 52.86x | 1.03x / 2.04x / 19.44x / 50.55x |
-| Go2 / neutral | 1.17x / 2.16x / 20.36x / 64.03x | 0.75x / 2.59x / 19.08x / 53.23x | 0.93x / 2.26x / 19.14x / 52.44x |
-| Go2 / standing | 1.13x / 2.08x / 19.54x / 61.57x | 0.75x / 2.57x / 19.12x / 53.32x | 0.91x / 2.22x / 18.92x / 51.28x |
-| Go2 / crouched | 1.12x / 2.21x / 20.57x / 64.80x | 0.75x / 2.58x / 19.06x / 53.26x | 0.92x / 2.28x / 19.29x / 52.72x |
-| Panda / neutral | 1.22x / 1.92x / 16.65x / 55.01x | 0.77x / 3.30x / 19.82x / 47.35x | 1.02x / 2.32x / 17.64x / 45.37x |
-| Talos / neutral | 1.44x / 1.87x / 19.88x / 49.73x | 0.85x / 2.11x / 20.49x / 51.77x | 1.16x / 1.93x / 20.27x / 50.91x |
+| Arm / neutral | 1.16x / 1.79x / 15.92x / 53.77x | 0.75x / 6.11x / 25.91x / 42.98x | 1.25x / 1.78x / 14.90x / 46.24x |
+| A1 / neutral | 1.16x / 2.16x / 19.85x / 62.90x | 0.70x / 2.82x / 19.93x / 49.70x | 0.94x / 2.29x / 19.35x / 49.90x |
+| G1 / neutral | 1.24x / 1.95x / 19.46x / 50.09x | 0.80x / 2.36x / 19.71x / 52.87x | 1.02x / 2.05x / 19.47x / 50.62x |
+| Go2 / neutral | 1.17x / 2.16x / 20.27x / 63.74x | 0.76x / 2.61x / 19.08x / 53.21x | 0.93x / 2.27x / 19.16x / 52.49x |
+| Go2 / standing | 1.12x / 2.09x / 19.60x / 61.74x | 0.76x / 2.59x / 19.09x / 53.21x | 0.91x / 2.24x / 18.98x / 51.44x |
+| Go2 / crouched | 1.11x / 2.21x / 20.55x / 64.72x | 0.76x / 2.56x / 19.12x / 53.43x | 0.92x / 2.29x / 19.30x / 52.77x |
+| Panda / neutral | 1.23x / 1.94x / 16.71x / 55.22x | 0.77x / 3.38x / 19.95x / 47.68x | 1.01x / 2.34x / 17.77x / 45.71x |
+| Talos / neutral | 1.41x / 1.85x / 19.95x / 49.91x | 0.84x / 2.12x / 20.57x / 51.97x | 1.14x / 1.95x / 20.38x / 51.19x |
 <!-- bench:end speedup-pose -->
 
 ### Kinematics speed-ups: motion propagation
@@ -1265,14 +1265,14 @@ shown in the "Analytical derivatives" section.
 <!-- bench:begin speedup-motions -->
 | Model / pose | Body velocity P / S / C64 / C32 | Frame velocity all S / C64 / C32 | Frame velocity target P / S / C64 / C32 | Body acceleration P / S / C64 / C32 | Frame acceleration all S / C64 / C32 | Frame acceleration target P / S / C64 / C32 |
 |---|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 0.73x / 3.13x / 29.23x / 98.54x | 12.30x / 50.61x / 65.23x | 0.02x / 9.65x / 36.46x / 45.94x | 0.90x / 3.37x / 32.55x / 79.63x | 7.04x / 28.31x / 35.97x | 0.03x / 6.07x / 23.43x / 29.54x |
-| A1 / neutral | 1.09x / 2.11x / 19.89x / 50.54x | 2.31x / 22.24x / 65.64x | 0.03x / 5.74x / 22.37x / 27.88x | 1.35x / 2.21x / 20.79x / 49.29x | 2.24x / 22.30x / 68.88x | 0.03x / 6.19x / 23.69x / 29.47x |
-| G1 / neutral | 1.26x / 1.94x / 19.41x / 43.43x | 2.01x / 22.91x / 48.56x | 0.03x / 6.03x / 22.75x / 28.51x | 1.51x / 2.07x / 20.54x / 40.64x | 1.96x / 22.77x / 48.56x | 0.03x / 6.15x / 23.30x / 29.25x |
-| Go2 / neutral | 1.11x / 2.11x / 20.05x / 50.79x | 2.06x / 23.25x / 49.18x | 0.03x / 6.26x / 24.12x / 29.65x | 1.33x / 2.20x / 21.06x / 49.96x | 2.05x / 23.23x / 49.07x | 0.03x / 6.40x / 24.14x / 29.72x |
-| Go2 / standing | 1.06x / 2.07x / 19.78x / 50.16x | 2.06x / 23.28x / 49.35x | 0.03x / 6.58x / 25.20x / 30.91x | 1.35x / 2.18x / 20.84x / 49.47x | 2.02x / 23.16x / 48.88x | 0.03x / 6.69x / 25.21x / 31.14x |
-| Go2 / crouched | 1.06x / 2.14x / 20.27x / 51.42x | 2.06x / 23.39x / 49.62x | 0.03x / 6.32x / 23.72x / 29.16x | 1.32x / 2.25x / 21.26x / 50.51x | 2.05x / 23.24x / 49.18x | 0.03x / 6.28x / 24.22x / 29.81x |
-| Panda / neutral | 1.21x / 2.00x / 17.67x / 45.79x | 2.37x / 21.87x / 66.64x | 0.03x / 6.43x / 24.63x / 30.06x | 1.44x / 2.23x / 20.09x / 48.67x | 2.36x / 21.70x / 66.19x | 0.03x / 6.44x / 24.68x / 30.28x |
-| Talos / neutral | 1.38x / 1.79x / 19.63x / 43.80x | 1.94x / 22.68x / 48.77x | 0.03x / 6.53x / 25.21x / 31.65x | 1.65x / 1.85x / 19.98x / 39.16x | 1.89x / 22.70x / 48.68x | 0.03x / 6.32x / 25.18x / 31.56x |
+| Arm / neutral | 1.23x / 1.84x / 17.47x / 58.89x | 6.59x / 28.61x / 36.88x | 2.62x / 2.10x / 7.93x / 10.00x | 1.41x / 2.14x / 20.84x / 51.00x | 7.28x / 29.73x / 37.78x | 2.58x / 1.91x / 7.93x / 10.00x |
+| A1 / neutral | 1.08x / 2.10x / 20.06x / 50.97x | 2.29x / 22.32x / 65.89x | 2.67x / 2.01x / 7.85x / 9.78x | 1.36x / 2.19x / 20.72x / 49.12x | 2.25x / 22.26x / 68.76x | 2.64x / 1.82x / 7.85x / 9.77x |
+| G1 / neutral | 1.26x / 1.91x / 19.40x / 43.40x | 2.00x / 23.01x / 48.78x | 2.68x / 1.98x / 7.82x / 9.80x | 1.53x / 2.07x / 20.54x / 40.64x | 1.96x / 22.90x / 48.85x | 2.64x / 1.85x / 7.81x / 9.81x |
+| Go2 / neutral | 1.10x / 2.09x / 20.19x / 51.15x | 2.06x / 23.25x / 49.18x | 2.61x / 2.12x / 8.06x / 9.90x | 1.34x / 2.21x / 20.95x / 49.71x | 2.05x / 23.24x / 49.08x | 2.57x / 1.92x / 8.01x / 9.86x |
+| Go2 / standing | 1.06x / 2.03x / 19.75x / 50.08x | 2.04x / 23.20x / 49.18x | 2.66x / 1.97x / 7.87x / 9.66x | 1.35x / 2.19x / 20.82x / 49.44x | 2.05x / 23.35x / 49.28x | 2.62x / 1.92x / 7.87x / 9.72x |
+| Go2 / crouched | 1.06x / 2.11x / 20.39x / 51.71x | 2.05x / 23.40x / 49.64x | 2.66x / 2.06x / 7.88x / 9.69x | 1.33x / 2.24x / 21.24x / 50.45x | 2.04x / 23.35x / 49.41x | 2.64x / 1.81x / 7.84x / 9.64x |
+| Panda / neutral | 1.21x / 1.97x / 17.73x / 45.95x | 2.37x / 21.94x / 66.86x | 2.68x / 1.99x / 7.79x / 9.51x | 1.42x / 2.23x / 20.24x / 49.01x | 2.42x / 21.72x / 66.25x | 2.56x / 1.90x / 8.04x / 9.86x |
+| Talos / neutral | 1.36x / 1.78x / 19.78x / 44.14x | 1.91x / 22.68x / 48.78x | 2.65x / 2.03x / 7.87x / 9.89x | 1.62x / 1.85x / 20.01x / 39.21x | 1.92x / 22.72x / 48.72x | 2.64x / 1.86x / 7.81x / 9.80x |
 <!-- bench:end speedup-motions -->
 
 ### Kinematics speed-ups: Jacobians
@@ -1280,14 +1280,14 @@ shown in the "Analytical derivatives" section.
 <!-- bench:begin speedup-jacobians -->
 | Model / pose | Tree P / S / C64 / C32 | Body J-L P / S / C64 / C32 | Body J-W P / S / C64 / C32 | Frame J-L P / S / C64 / C32 | Frame J-W P / S / C64 / C32 |
 |---|---:|---:|---:|---:|---:|
-| Arm / neutral | 0.99x / 5.04x / 25.51x / 48.56x | 0.93x / 1.75x / 19.77x / 61.91x | 1.09x / 1.81x / 20.30x / 65.86x | 0.91x / 1.76x / 19.94x / 62.04x | 1.09x / 1.83x / 20.41x / 65.83x |
-| A1 / neutral | 1.10x / 4.36x / 19.78x / 51.62x | 0.86x / 1.78x / 21.60x / 59.78x | 0.97x / 1.83x / 22.01x / 62.61x | 0.84x / 1.77x / 20.95x / 59.30x | 0.95x / 1.82x / 21.39x / 62.16x |
-| G1 / neutral | 1.19x / 3.87x / 20.64x / 35.11x | 0.93x / 1.38x / 19.03x / 54.38x | 1.09x / 1.44x / 19.54x / 57.62x | 0.91x / 1.39x / 18.86x / 54.38x | 1.07x / 1.44x / 19.35x / 57.39x |
-| Go2 / neutral | 1.09x / 4.39x / 20.13x / 52.51x | 0.86x / 1.79x / 22.69x / 60.81x | 0.97x / 1.84x / 23.01x / 63.55x | 0.82x / 1.81x / 21.94x / 61.19x | 0.94x / 1.86x / 22.35x / 64.01x |
-| Go2 / standing | 1.07x / 4.48x / 20.30x / 53.05x | 0.88x / 1.73x / 21.74x / 58.26x | 0.99x / 1.78x / 22.05x / 60.86x | 0.85x / 1.74x / 20.93x / 58.25x | 0.96x / 1.79x / 21.30x / 61.08x |
-| Go2 / crouched | 1.05x / 4.61x / 20.62x / 53.83x | 0.86x / 1.75x / 22.44x / 60.17x | 0.97x / 1.81x / 22.87x / 63.09x | 0.82x / 1.76x / 21.82x / 60.81x | 0.93x / 1.82x / 22.25x / 63.75x |
-| Panda / neutral | 1.00x / 4.77x / 22.04x / 50.72x | 0.91x / 1.84x / 20.44x / 62.59x | 1.15x / 1.90x / 20.92x / 66.41x | 0.89x / 1.84x / 20.51x / 62.66x | 1.13x / 1.90x / 20.98x / 66.54x |
-| Talos / neutral | 1.21x / 2.63x / 21.41x / 36.32x | 0.99x / 1.24x / 19.31x / 41.93x | 1.20x / 1.31x / 19.90x / 44.68x | 0.98x / 1.25x / 19.39x / 42.21x | 1.19x / 1.31x / 19.91x / 44.69x |
+| Arm / neutral | 0.98x / 5.23x / 26.55x / 50.54x | 0.94x / 1.73x / 19.73x / 61.78x | 1.10x / 1.80x / 20.35x / 66.04x | 0.91x / 1.77x / 20.24x / 62.98x | 1.10x / 1.79x / 20.30x / 65.46x |
+| A1 / neutral | 1.11x / 4.46x / 20.10x / 52.44x | 0.87x / 1.81x / 22.17x / 61.36x | 0.97x / 1.81x / 22.04x / 62.71x | 0.83x / 1.76x / 21.05x / 59.60x | 0.92x / 1.85x / 21.96x / 63.81x |
+| G1 / neutral | 1.19x / 3.71x / 20.76x / 35.32x | 0.92x / 1.39x / 19.34x / 55.26x | 1.08x / 1.45x / 19.65x / 57.94x | 0.89x / 1.44x / 19.51x / 56.25x | 1.06x / 1.47x / 19.67x / 58.34x |
+| Go2 / neutral | 1.10x / 4.47x / 20.26x / 52.82x | 0.87x / 1.78x / 22.76x / 61.00x | 0.97x / 1.83x / 23.11x / 63.83x | 0.82x / 1.80x / 21.93x / 61.17x | 0.92x / 1.85x / 22.57x / 64.64x |
+| Go2 / standing | 1.08x / 4.59x / 20.63x / 53.91x | 0.88x / 1.75x / 22.06x / 59.14x | 0.96x / 1.80x / 22.52x / 62.17x | 0.86x / 1.76x / 21.47x / 59.77x | 0.97x / 1.80x / 21.65x / 62.10x |
+| Go2 / crouched | 1.07x / 4.52x / 20.76x / 54.19x | 0.87x / 1.75x / 22.85x / 61.28x | 0.96x / 1.80x / 23.13x / 63.82x | 0.84x / 1.78x / 22.22x / 61.94x | 0.93x / 1.84x / 22.70x / 65.05x |
+| Panda / neutral | 1.01x / 4.74x / 22.45x / 51.64x | 0.91x / 1.82x / 20.71x / 63.41x | 1.16x / 1.87x / 20.95x / 66.50x | 0.88x / 1.82x / 20.63x / 63.05x | 1.13x / 1.86x / 21.04x / 66.71x |
+| Talos / neutral | 1.24x / 2.63x / 21.37x / 36.25x | 0.99x / 1.22x / 19.41x / 42.15x | 1.21x / 1.29x / 19.92x / 44.71x | 0.96x / 1.25x / 19.79x / 43.08x | 1.18x / 1.29x / 19.99x / 44.88x |
 <!-- bench:end speedup-jacobians -->
 
 ### Speed-up ranges across models
@@ -1299,24 +1299,24 @@ Jacobian rows are the from-`q` rows that include the support-path FK).
 <!-- bench:begin speedup-ranges -->
 | Operation | P: Articulus vs Pinocchio | S: SIMD vs scalar | C64: CUDA f64 vs scalar | C32: CUDA f32 vs scalar |
 |---|---:|---:|---:|---:|
-| RNEA | 1.88x - 2.21x | 1.84x - 2.18x | 18.02x - 19.58x | 40.57x - 66.45x |
-| ABA | 1.54x - 1.74x | 1.87x - 2.00x | 16.46x - 19.20x | 23.97x - 25.29x |
-| CRBA | 0.97x - 1.20x | 0.96x - 2.02x | 13.27x - 17.09x | 31.45x - 49.59x |
-| Forward kinematics | 1.12x - 1.44x | 1.68x - 2.21x | 15.50x - 20.57x | 49.73x - 64.80x |
-| Frame poses | 0.70x - 0.86x | 2.11x - 5.26x | 19.06x - 22.45x | 37.23x - 53.32x |
-| FK + frames | 0.75x - 1.16x | 1.93x - 2.91x | 17.64x - 24.39x | 45.37x - 75.68x |
-| Body velocity | 0.73x - 1.38x | 1.79x - 3.13x | 17.67x - 29.23x | 43.43x - 98.54x |
-| Target frame velocity | 0.02x - 0.03x | 5.74x - 9.65x | 22.37x - 36.46x | 27.88x - 45.94x |
-| Body acceleration | 0.90x - 1.65x | 1.85x - 3.37x | 19.98x - 32.55x | 39.16x - 79.63x |
-| Target frame acceleration | 0.03x - 0.03x | 6.07x - 6.69x | 23.30x - 25.21x | 29.25x - 31.56x |
-| Jacobian tree (cached) | 0.99x - 1.21x | 2.63x - 5.04x | 19.78x - 25.51x | 35.11x - 53.83x |
-| Body Jacobian, local (with FK) | 0.86x - 0.99x | 1.24x - 1.84x | 19.03x - 22.69x | 41.93x - 62.59x |
-| Body Jacobian, world (with FK) | 0.97x - 1.20x | 1.31x - 1.90x | 19.54x - 23.01x | 44.68x - 66.41x |
-| Frame Jacobian, local (with FK) | 0.82x - 0.98x | 1.25x - 1.84x | 18.86x - 21.94x | 42.21x - 62.66x |
-| Frame Jacobian, world (with FK) | 0.93x - 1.19x | 1.31x - 1.90x | 19.35x - 22.35x | 44.69x - 66.54x |
-| RNEA derivatives | 1.23x - 1.29x | 1.48x - 2.43x | 8.65x - 10.90x | 18.76x - 23.14x |
-| Mass-matrix inverse | 0.80x - 0.96x | 1.42x - 1.76x | 10.32x - 12.33x | 17.20x - 18.82x |
-| ABA derivatives | 1.02x - 1.16x | 1.64x - 2.28x | 8.46x - 11.66x | 15.39x - 20.98x |
+| RNEA | 1.89x - 2.21x | 1.81x - 2.19x | 17.96x - 19.57x | 40.62x - 66.21x |
+| ABA | 1.52x - 1.79x | 1.85x - 1.96x | 16.62x - 19.09x | 24.03x - 25.14x |
+| CRBA | 0.96x - 1.20x | 0.98x - 2.02x | 13.50x - 17.35x | 31.98x - 49.96x |
+| Forward kinematics | 1.11x - 1.41x | 1.79x - 2.21x | 15.92x - 20.55x | 49.91x - 64.72x |
+| Frame poses | 0.70x - 0.84x | 2.12x - 6.11x | 19.08x - 25.91x | 42.98x - 53.43x |
+| FK + frames | 0.91x - 1.25x | 1.78x - 2.34x | 14.90x - 20.38x | 45.71x - 52.77x |
+| Body velocity | 1.06x - 1.36x | 1.78x - 2.11x | 17.47x - 20.39x | 43.40x - 58.89x |
+| Target frame velocity | 2.61x - 2.68x | 1.97x - 2.12x | 7.79x - 8.06x | 9.51x - 10.00x |
+| Body acceleration | 1.33x - 1.62x | 1.85x - 2.24x | 20.01x - 21.24x | 39.21x - 51.00x |
+| Target frame acceleration | 2.56x - 2.64x | 1.81x - 1.92x | 7.81x - 8.04x | 9.64x - 10.00x |
+| Jacobian tree (cached) | 0.98x - 1.24x | 2.63x - 5.23x | 20.10x - 26.55x | 35.32x - 54.19x |
+| Body Jacobian, local (with FK) | 0.87x - 0.99x | 1.22x - 1.82x | 19.34x - 22.85x | 42.15x - 63.41x |
+| Body Jacobian, world (with FK) | 0.96x - 1.21x | 1.29x - 1.87x | 19.65x - 23.13x | 44.71x - 66.50x |
+| Frame Jacobian, local (with FK) | 0.82x - 0.96x | 1.25x - 1.82x | 19.51x - 22.22x | 43.08x - 63.05x |
+| Frame Jacobian, world (with FK) | 0.92x - 1.18x | 1.29x - 1.86x | 19.67x - 22.70x | 44.88x - 66.71x |
+| RNEA derivatives | 1.21x - 1.28x | 1.50x - 2.45x | 8.77x - 10.92x | 19.02x - 23.18x |
+| Mass-matrix inverse | 0.81x - 0.97x | 1.41x - 1.77x | 10.42x - 12.27x | 17.13x - 18.75x |
+| ABA derivatives | 1.02x - 1.15x | 1.66x - 2.31x | 8.50x - 11.73x | 15.47x - 21.10x |
 <!-- bench:end speedup-ranges -->
 
 ## SIMD batch-size scaling (single core)
@@ -1554,47 +1554,49 @@ be trusted):
   the GPU"). Neither change touches frame-pose propagation, body/frame
   velocity or acceleration assembly, or the cached-pose Jacobian rows.
 - SIMD reduces compute time per robot relative to a single scalar call by
-  2.0-2.4x for RNEA, 1.8-1.9x for ABA, 1.7-2.2x for forward kinematics and
-  2.1-4.5x for frame poses, and by 1.2-1.8x for target Jacobians when both
-  include the support-path FK. CRBA is the exception: 0.76-1.88x, because the
-  scalar CPU CRBA uses hand-vectorized 6x6 kernels that are hard to beat on the
-  deepest tree (see the CRBA section). Well under the four lanes
+  1.8-2.2x for RNEA, 1.9-2.0x for ABA, 1.8-2.2x for forward kinematics and
+  2.1-6.1x for frame poses, and by 1.2-1.9x for target Jacobians when both
+  include the support-path FK. CRBA is the exception: 0.98-2.02x, level on Talos,
+  because the scalar CPU CRBA uses hand-vectorized 6x6 kernels that are hard to
+  beat on the deepest tree (see the CRBA section). Well under the four lanes
   of a double pack is expected, because these kernels are memory-heavy. Two
-  rows exceed the lane count: the cached Jacobian tree (2.6-5.2x) and the
-  roughly 15 ns target-frame velocity and acceleration queries (5.7-6.3x).
-  They do so little work per robot that the scalar call is dominated by fixed
-  per-call cost, so those ratios are not a throughput statement.
+  rows exceed the lane count: the cached Jacobian tree (2.6-5.2x) and frame
+  poses on the 7-DoF arm (6.1x). They do so little work per robot that the
+  scalar call is dominated by fixed per-call cost, so those ratios are not a
+  throughput statement. The target-frame velocity and acceleration queries,
+  about 5 ns per scalar call, gain 1.8-2.1x.
 - The CPU loop is close to the scalar baseline per robot. This confirms that
   the scalar algorithm itself is not paying a large batch-management cost.
-- CUDA compute-only timing for dynamics is 12.5-20.3x lower per robot than one
-  scalar CPU robot in double precision (RNEA 18.3-20.3x, ABA 17.3-19.4x, CRBA
-  12.5-17.3x) and 24-69x lower in single precision (RNEA 41.9-68.7x, ABA
-  24.2-25.8x, CRBA 27.7-42.7x), at 4096 robots (this snapshot's CUDA batch size
+- CUDA compute-only timing for dynamics is 13.5-19.6x lower per robot than one
+  scalar CPU robot in double precision (RNEA 18.0-19.6x, ABA 16.6-19.1x, CRBA
+  13.5-17.4x) and 24-66x lower in single precision (RNEA 40.6-66.2x, ABA
+  24.0-25.1x, CRBA 32.0-50.0x), at 4096 robots (this snapshot's CUDA batch size
   - see "What was measured" above). Across all measured operations (dynamics,
-  kinematics, and Jacobians) the range widens to 12.5-25.3x in double
-  precision and 24.2-68.7x in single precision. The gain from single precision
+  kinematics, and Jacobians) the range widens to 13.5-26.6x in double
+  precision and 24.0-66.7x in single precision, apart from the target-frame
+  velocity and acceleration queries (7.8-8.1x and 9.5-10.0x), whose scalar call
+  takes only about 5 ns. The gain from single precision
   over double on the same CUDA kernel is far from uniform (see "What single
-  precision buys on the GPU" above): 2.5-3.4x for forward kinematics, 2.2-3.8x
-  for RNEA, 2.2-2.6x for CRBA, 1.3-1.4x for ABA, and only 1.2-1.3x for the
+  precision buys on the GPU" above): 2.5-3.4x for forward kinematics, 2.2-3.7x
+  for RNEA, 2.4-3.3x for CRBA, 1.3-1.5x for ABA, and only 1.2-1.3x for the
   target-frame queries.
 - The end-to-end values show the expected transfer floor: for small algorithms,
   moving the state and outputs can dominate the actual device computation.
   Frame-only and frame-Jacobian end-to-end timings are especially sensitive to
   transfer volume. Applications should keep data resident on the device when
   chaining several CUDA algorithms.
-- Articulus is faster than the scalar Pinocchio reference for RNEA (1.85-2.20x)
-  and ABA (1.47-1.65x) and for the kinematics operations that do real per-body
-  work: forward kinematics (1.12-1.42x), body velocity (1.06-1.36x), and body
-  acceleration (1.34-1.63x) are all ahead. CRBA (0.91-1.22x) is the closest of
-  the three dynamics algorithms: the scalar CPU version is 6-9% behind
+- Articulus is faster than the scalar Pinocchio reference for RNEA (1.89-2.21x)
+  and ABA (1.52-1.79x) and for the kinematics operations that do real per-body
+  work: forward kinematics (1.11-1.41x), body velocity (1.06-1.36x), and body
+  acceleration (1.33-1.62x) are all ahead. CRBA (0.96-1.20x) is the closest of
+  the three dynamics algorithms: the scalar CPU version is 2-4% behind
   Pinocchio on A1 and Go2 and ahead on the other models; see the CRBA section for the
   reference-convention correction behind these numbers, and
   [docs/crba_performance_investigation.md](crba_performance_investigation.md)
-  for what changed. Target-frame velocity/acceleration queries (0.82-0.90x)
-  remain behind Pinocchio - they are the smallest, most fixed-cost-dominated
-  operations in the suite - as are the local-frame target Jacobians computed
-  from q (0.82-1.01x), while the world-aligned ones are level or ahead
-  (0.94-1.22x). Frame poses are behind (0.72-0.86x); frame-pose cells are
+  for what changed. Target-frame velocity/acceleration queries are ahead
+  (2.56-2.68x). The local-frame target Jacobians computed from q are behind
+  Pinocchio (0.82-0.99x), while the world-aligned ones are level or ahead
+  (0.92-1.21x). Frame poses are behind (0.70-0.84x); frame-pose cells are
   small in absolute magnitude and among the noisier comparisons in this
   report (see the variability summary above). The topology caveat above
   matters for all of these comparisons, and a fair optimization comparison should
@@ -1603,14 +1605,14 @@ be trusted):
   scalar reference (Eigen may still vectorize inside one robot, which is not the
   same thing as packing robots across lanes).
 - The analytical derivatives (`P` in the derivatives speed-up table and the ranges
-  above) are ahead of Pinocchio for RNEA derivatives (1.25-1.31x) and for the fused ABA
-  derivatives (1.01-1.11x: level on the small quadrupeds, 8-11% faster on G1 and
-  Talos), and behind for the standalone mass-matrix inverse (0.74-0.85x, i.e. 1.18-1.35x
+  above) are ahead of Pinocchio for RNEA derivatives (1.21-1.28x) and for the fused ABA
+  derivatives (1.02-1.15x: 2-4% on the small quadrupeds, 11-15% faster on G1 and
+  Talos), and behind for the standalone mass-matrix inverse (0.81-0.97x, i.e. 1.03-1.23x
   slower); see the "Analytical derivatives" section, where the same data is shown as
-  Articulus / Pinocchio time. The SIMD batch backend is 1.5-2.4x faster per robot than
+  Articulus / Pinocchio time. The SIMD batch backend is 1.4-2.5x faster per robot than
   the scalar CPU (Talos, the deepest tree, at the low end; the scratch per packed robot
   is several hundred KB) and, with the SIMD Minv, ahead of Pinocchio's `computeMinverse`
-  on every model. CUDA is 8-13x (double) and 17-24x (float) faster than the scalar CPU
+  on every model. CUDA is 8.5-12x (double) and 15-23x (float) faster than the scalar CPU
   at 4096 robots.
 - The SIMD run in this report is intentionally single-threaded at 32 robots
   (the operating point the "SIMD batch-size scaling (single core)" section above

@@ -19,7 +19,7 @@ public core API is header-only, with no mandatory dependencies.
   algorithm templates and the same `BatchState` layout; a fix or a new algorithm lands on every
   backend at once.
 - **Faster than Pinocchio before batching even starts.** Scalar-CPU RNEA/ABA beat Pinocchio by
-  roughly 1.5–2.2x on the benchmarked models; SIMD and CUDA stack another 1.8x–69x on top,
+  roughly 1.5–2.2x on the benchmarked models; SIMD and CUDA stack another 1.8x–66x on top,
   depending on the algorithm and precision (see [Benchmarks](#benchmarks)).
 - **Mimic joints that work on every algorithm, including ABA.** Real DOF folding for mimic
   joints across kinematics, RNEA, ABA, CRBA, and their derivatives (see
@@ -177,9 +177,9 @@ above `1.00x` mean Articulus is faster.
 
 | Algorithm | vs Pinocchio (`P`) | SIMD vs scalar (`S`) | CUDA f64 (`C64`) | CUDA f32 (`C32`) |
 |---|---:|---:|---:|---:|
-| RNEA | 1.85x – 2.20x | 1.96x – 2.39x | 18.27x – 20.30x | 41.88x – 68.65x |
-| ABA | 1.47x – 1.65x | 1.80x – 1.89x | 17.28x – 19.43x | 24.23x – 25.77x |
-| CRBA | 0.91x – 1.22x | 0.76x – 1.88x | 12.47x – 17.32x | 27.74x – 42.65x |
+| RNEA | 1.89x – 2.21x | 1.81x – 2.19x | 17.96x – 19.57x | 40.62x – 66.21x |
+| ABA | 1.52x – 1.79x | 1.85x – 1.96x | 16.62x – 19.09x | 24.03x – 25.14x |
+| CRBA | 0.96x – 1.20x | 0.98x – 2.02x | 13.50x – 17.35x | 31.98x – 49.96x |
 
 CRBA on scalar CPU is roughly on par with Pinocchio rather than a clean win (see
 [docs/crba_performance_investigation.md](docs/crba_performance_investigation.md) for that story);
