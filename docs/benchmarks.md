@@ -796,11 +796,12 @@ the benchmark models have none), `computeCoriolisMatrix`, `computeCentroidalMome
 `computeCentroidalDynamicsDerivatives`).
 
 The `contacts` family (`articulus_benchmarks` and `articulus_cuda_benchmarks`) times the dynamics with contact forces
-and the contact functions, with point contacts in world axes at up to four leaf bodies that move (a legged robot's feet;
-`add_benchmark_contacts` in `benchmarks/support/models.hpp`), so the rows include the rotation of world-fixed forces.
-Each contact sits off its leaf's origin and axes: a point at a leaf's joint would not move with it, which leaves the
-constrained dynamics without a solution. Every robot of a batch gets the same tangents, cotangents and forces, so the
-rows of every backend compute the same quantity and report the same checksum. It
+and the contact functions, with contacts in world axes (`add_benchmark_contacts` in `benchmarks/support/models.hpp`), so
+the rows include the rotation of world-fixed forces: a point at each foot of A1 and Go2, a flat foot (a 6D wrench) at
+each sole of G1 and Talos, and a point at the tool of the 7-DoF arm and Panda. Each model has 12 contact rows except the
+arms (3). The contacts are never redundant: with velocity, redundant constraints conflict and the forces grow without
+bound. Every robot of a batch gets the same tangents, cotangents and forces, so the rows of every backend compute the
+same quantity and report the same checksum. It
 has not been added to the published tables yet, and has no Pinocchio rows: Pinocchio takes contact forces as joint
 wrenches that the caller computes. Its constrained-dynamics rows use the default settings (the recursive solver
 unless named) and no Baumgarte references. Pinocchio's
@@ -1954,6 +1955,16 @@ column is given for scale: up to a few hundred robots it beats both GPU paths.
 | 1024 | 4655 / 1257 (3.7x) | 961 | 3771 | 3187 / 754 (4.2x) | 466 | 1514 |
 | 4096 | 4337 / 628 (6.9x) | 351 | 4320 | 3011 / 423 (7.1x) | 156 | 1845 |
 <!-- bench:end compare-grid-backward-g1-double -->
+
+#### Talos, reduced (float)
+
+<!-- bench:begin compare-grid-backward-talos_reduced-float -->
+<!-- bench:end compare-grid-backward-talos_reduced-float -->
+
+#### Talos, reduced (double)
+
+<!-- bench:begin compare-grid-backward-talos_reduced-double -->
+<!-- bench:end compare-grid-backward-talos_reduced-double -->
 
 
 ### Python overhead

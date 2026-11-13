@@ -35,7 +35,7 @@ Comparison scope and asymmetries (recorded, not worked around):
     cotangent -- both are valid VJPs, just expressed in different coordinate charts for the
     floating-base quaternion block, and comparing them directly needs the same pullback applied to
     one side first. ``tau_bar``/``u.grad`` and ``v_bar``/``qd.grad`` are both nv-wide tangent
-    vectors on both sides and are checked directly (after the usual floating-block permutation).
+    vectors on both sides and are checked directly (in GRiD's tangent order, ``grid_permutation``).
 
 Requires torch installed in GRiD's own venv for the "grid" backend (a separate optional extra from
 the base numpy install used by ``grid_benchmark.py``):
@@ -59,7 +59,8 @@ import numpy as np
 from common import (URDFS, Results, add_common_arguments, check_options, checksum,
                     load_model, precision_dtype, random_states, requested_precisions,
                     time_operation)
-from grid_benchmark import articulus_q_to_grid, floating_swap, make_states, require_imports
+from grid_benchmark import (articulus_q_to_grid, floating_swap, grid_permutation, make_states,
+                            require_imports)
 
 MODELS = ("go2", "g1", "talos_reduced")
 OPERATIONS = ("ABA", "RNEA")
@@ -108,7 +109,7 @@ def grid_backward_leaves(articulus, model, robots: int, dtype: np.dtype, seed: i
     """Same random states as grid_benchmark.make_states, but materialized as CUDA torch leaf
     tensors in GRiD's own batch-first / [linear;angular] / [px,py,pz,qx,qy,qz,qw] layout."""
     q, v, a, u = random_states(articulus, model, robots, seed)
-    q_grid = articulus_q_to_grid(q).astype(dtype, copy=False)
+    q_grid = articulus_q_to_grid(q, perm).astype(dtype, copy=False)
     qd_grid = v[:, perm].astype(dtype, copy=False)
     qdd_grid = a[:, perm].astype(dtype, copy=False)
     u_grid = u[:, perm].astype(dtype, copy=False)
@@ -156,7 +157,9 @@ def grid_backward_once(forward_fn) -> None:
 
 
 def run_grid_torch(args, results_out: Results, grid_rbd, articulus, model_name: str,
-                   precision: str, articulus_model) -> dict[int, dict[str, dict]]:
+                   precision: str,
+                   articulus_model) -> tuple[dict[int, dict[str, dict]], np.ndarray]:
+    """GRiD's gradients per batch size, and its tangent order (``grid_permutation``)."""
     torch = require_torch()
     dtype = precision_dtype(precision)
     handle = grid_rbd.register_robot(
@@ -174,7 +177,7 @@ def run_grid_torch(args, results_out: Results, grid_rbd, articulus, model_name: 
             f"{model_name}: GRiD dimensions ({handle.num_joints}, {handle.num_vel}) differ "
             f"from Articulus ({articulus_model.nq}, {articulus_model.nv})"
         )
-    perm = floating_swap(articulus_model.nv)
+    perm = grid_permutation(articulus_model, handle)
     results: dict[int, dict[str, dict]] = {}
     for robots in args.robots:
         results[robots] = {}
@@ -215,7 +218,7 @@ def run_grid_torch(args, results_out: Results, grid_rbd, articulus, model_name: 
         results[robots]["RNEA"] = {
             "qd_grad": check_leaves["qd"].grad.detach().cpu().numpy().copy(),
         }
-    return results
+    return results, perm
 
 
 # ---- cross-check -------------------------------------------------------------
@@ -224,8 +227,8 @@ def run_grid_torch(args, results_out: Results, grid_rbd, articulus, model_name: 
 def compare_gradient(model_name: str, backend: str, precision: str, robots: int,
                       operation: str, field: str, grid_grad: np.ndarray | None,
                       articulus_grad: np.ndarray, perm: np.ndarray) -> None:
-    """articulus_grad is (nv, B); grid_grad is (B, nv) in GRiD's floating-block order. Both are
-    tangent-space (nv-wide) cotangents, so the usual floating_swap permutation is the only
+    """articulus_grad is (nv, B); grid_grad is (B, nv) in GRiD's tangent order. Both are
+    tangent-space (nv-wide) cotangents, so GRiD's tangent order (``perm``) is the only
     conversion needed (no quaternion pullback, unlike the q cotangent -- see module docstring)."""
     actual = np.ascontiguousarray(np.asarray(articulus_grad).T)[:, perm]
     actual_checksum = checksum(actual)
@@ -260,13 +263,14 @@ def compare_gradient(model_name: str, backend: str, precision: str, robots: int,
 
 
 def run_articulus_simd_vjp(args, results_out: Results, articulus, model_name: str, precision: str,
-                            threads: int, grid_results: dict[int, dict[str, dict]] | None) -> None:
+                            threads: int, grid_results: dict[int, dict[str, dict]] | None,
+                            grid_perm: np.ndarray | None) -> None:
     dtype = precision_dtype(precision)
     model = load_model(articulus, model_name, precision, floating_base=True)
     workspace_type = (
         articulus.batch.BatchWorkspace if precision == "double" else articulus.batch.BatchWorkspace32
     )
-    perm = floating_swap(model.nv)
+    perm = floating_swap(model.nv) if grid_perm is None else grid_perm
     backend_label = f"Articulus-SIMD-t{threads}"
     for robots in args.robots:
         states = make_states(articulus, model, robots, dtype, args.seed, perm)
@@ -307,7 +311,8 @@ def run_articulus_simd_vjp(args, results_out: Results, articulus, model_name: st
 
 
 def run_articulus_cuda_vjp(args, results_out: Results, articulus, model_name: str, precision: str,
-                            grid_results: dict[int, dict[str, dict]] | None) -> None:
+                            grid_results: dict[int, dict[str, dict]] | None,
+                            grid_perm: np.ndarray | None) -> None:
     if articulus.cuda is None or not articulus.cuda.is_available():
         return
     dtype = precision_dtype(precision)
@@ -316,7 +321,7 @@ def run_articulus_cuda_vjp(args, results_out: Results, articulus, model_name: st
         articulus.cuda.DeviceModel if precision == "double" else articulus.cuda.DeviceModel32
     )
     batch_type = articulus.cuda.Batch if precision == "double" else articulus.cuda.Batch32
-    perm = floating_swap(model.nv)
+    perm = floating_swap(model.nv) if grid_perm is None else grid_perm
     for robots in args.robots:
         states = make_states(articulus, model, robots, dtype, args.seed, perm)
         ones = np.ones((model.nv, robots), dtype=dtype)
@@ -369,9 +374,9 @@ def main() -> None:
     for model_name in args.models:
         for precision in requested_precisions(args.precision):
             articulus_model = load_model(articulus, model_name, "double", floating_base=True)
-            grid_results = None
+            grid_results, grid_perm = None, None
             if "grid" in backends:
-                grid_results = run_grid_torch(
+                grid_results, grid_perm = run_grid_torch(
                     args, results_out, grid_rbd, articulus, model_name, precision, articulus_model
                 )
                 # GRiD-torch's retained autograd graphs leave PyTorch's caching allocator
@@ -380,11 +385,12 @@ def main() -> None:
                 require_torch().cuda.empty_cache()
             if "cuda" in backends:
                 run_articulus_cuda_vjp(args, results_out, articulus, model_name, precision,
-                                       grid_results)
+                                       grid_results, grid_perm)
             if "simd" in backends:
                 for threads in args.simd_threads:
                     run_articulus_simd_vjp(
-                        args, results_out, articulus, model_name, precision, threads, grid_results
+                        args, results_out, articulus, model_name, precision, threads,
+                        grid_results, grid_perm,
                     )
 
 

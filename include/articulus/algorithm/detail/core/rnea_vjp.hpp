@@ -120,7 +120,8 @@ namespace articulus::detail::algorithm_core
     // same already-accumulated acceleration_cotangent(body) this pass
     // produces.
     template <class Context>
-    ARTICULUS_HD void reverse_forward_acceleration_of_body(Context& context, int body)
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void reverse_forward_acceleration_of_body(
+        Context& context, int body)
     {
         using T = typename Context::value_type;
         const auto acceleration_bar = context.acceleration_cotangent(body);
@@ -163,7 +164,8 @@ namespace articulus::detail::algorithm_core
     // Reverse of forward_velocities() (v_i = X_i.v_parent + jv_i): a
     // reduction (leaves -> root), same shape as reverse_forward_accelerations.
     template <class Context>
-    ARTICULUS_HD void reverse_forward_velocity_of_body(Context& context, int body)
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void reverse_forward_velocity_of_body(
+        Context& context, int body)
     {
         const auto velocity_bar = context.velocity_cotangent(body);
         const int vjp_dimension = context.vjp_dimension(body);

@@ -15,6 +15,7 @@
 #endif
 
 #include <array>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -208,35 +209,107 @@ namespace articulus::benchmarks
         return { body, model.add_frame("articulus_benchmark_tool", body, frame_pose) };
     }
 
-    // Point contacts in world axes at up to four leaf bodies that move, as at a legged robot's
-    // feet: frames added to `model` off each leaf's origin and axes (a point at a leaf's joint
-    // would not move with it, which leaves the constrained dynamics without a solution). A chain
-    // has one.
-    template <class T> std::vector<Contact> add_benchmark_contacts(Model<T>& model)
+    // Whether the stacked contact Jacobian of `contacts` at the neutral configuration has full row
+    // rank (Gram-Schmidt on its rows, in double whatever the model's precision).
+    template <class T>
+    bool contacts_independent(const Model<T>& model, const std::vector<Contact>& contacts)
     {
-        const int bodies = model.num_bodies();
-        std::vector<bool> parent_of(static_cast<std::size_t>(bodies), false);
-        for (int body = 1; body < bodies; ++body) {
-            if (model.parent()[body] >= 0) {
-                parent_of[static_cast<std::size_t>(model.parent()[body])] = true;
+        const Model<double> model_double = model.template cast<double>();
+        const ContactSet<double> set(model_double, contacts);
+        const std::size_t rows = static_cast<std::size_t>(set.force_dimension());
+        const std::size_t nv = static_cast<std::size_t>(model_double.nv());
+        std::vector<double> q(static_cast<std::size_t>(model_double.nq()));
+        model_double.neutral_configuration(q.data());
+        Workspace<double> workspace(model_double);
+        std::vector<double> Jc(rows * nv);
+        articulus::contact_jacobian(model_double, workspace, set, q.data(), Jc.data());
+        std::vector<std::vector<double>> basis;
+        for (std::size_t row = 0; row < rows; ++row) {
+            std::vector<double> r(nv);
+            for (std::size_t column = 0; column < nv; ++column) {
+                r[column] = Jc[column * rows + row];
             }
+            double norm = 0.0;
+            for (const double value : r) {
+                norm += value * value;
+            }
+            const double original = std::sqrt(norm);
+            for (const std::vector<double>& b : basis) {
+                double dot = 0.0;
+                for (std::size_t column = 0; column < nv; ++column) {
+                    dot += r[column] * b[column];
+                }
+                for (std::size_t column = 0; column < nv; ++column) {
+                    r[column] -= dot * b[column];
+                }
+            }
+            norm = 0.0;
+            for (const double value : r) {
+                norm += value * value;
+            }
+            norm = std::sqrt(norm);
+            if (norm <= 1e-8 * original || original == 0.0) {
+                return false;
+            }
+            for (double& value : r) {
+                value /= norm;
+            }
+            basis.push_back(std::move(r));
         }
+        return true;
+    }
+
+    // The contacts of each benchmark model, in world axes: a point at each quadruped foot, a flat
+    // foot (a wrench) at each humanoid sole, a point at an arm's tool. Frames G1 and the arm lack
+    // are added to `model`; the arm's point sits off its last link's origin and axes (a point at
+    // a joint would not move with it, which leaves the constrained dynamics without a solution).
+    // Redundant contacts are refused: with velocity their acceleration constraints conflict, and
+    // the forces grow without bound.
+    template <class T>
+    std::vector<Contact> add_benchmark_contacts(const ModelSpec& spec, Model<T>& model)
+    {
+        const auto point = [](int frame) {
+            return Contact { frame, ContactKind::Point, ReferenceFrame::LocalWorldAligned };
+        };
+        const auto sole = [](int frame) {
+            return Contact { frame, ContactKind::Wrench, ReferenceFrame::LocalWorldAligned };
+        };
+        // A URDF link's frame, or one at its origin when --merge-fixed off keeps it a body.
+        const auto site = [&](const std::string& link) {
+            for (int frame = 0; frame < model.num_frames(); ++frame) {
+                if (model.frame_name(frame) == link) {
+                    return frame;
+                }
+            }
+            return model.add_frame("articulus_benchmark_" + link, model.body_index(link));
+        };
         std::vector<Contact> contacts;
-        for (int body = bodies - 1; body > 0 && contacts.size() < 4; --body) {
-            bool moves = false;
-            for (int current = body; current > 0; current = model.parent()[current]) {
-                moves = moves || model.v_index()[current] >= 0;
+        if (spec.name == "a1" || spec.name == "go2") {
+            for (const char* foot : { "FL_foot", "FR_foot", "RL_foot", "RR_foot" }) {
+                contacts.push_back(point(site(foot)));
             }
-            if (parent_of[static_cast<std::size_t>(body)] || !moves) {
-                continue;
+        } else if (spec.name == "g1") {
+            const SE3<T> sole_pose { SO3<T>::identity(), { T(0.035), T(0), T(-0.03) } };
+            for (const char* side : { "left", "right" }) {
+                const std::string prefix(side);
+                contacts.push_back(sole(model.add_frame(prefix + "_sole_link",
+                    model.body_index(prefix + "_ankle_roll_link"), sole_pose)));
             }
-            const int frame
-                = model.add_frame("articulus_benchmark_contact_" + std::to_string(contacts.size()),
-                    body, SE3<T> { SO3<T>::identity(), { T(0.05), T(0.04), T(-0.12) } });
-            contacts.push_back({ frame, ContactKind::Point, ReferenceFrame::LocalWorldAligned });
+        } else if (spec.name == "talos") {
+            for (const char* frame : { "left_sole_link", "right_sole_link" }) {
+                contacts.push_back(sole(site(frame)));
+            }
+        } else if (spec.name == "panda") {
+            contacts.push_back(point(site("panda_ee")));
+        } else if (spec.name == "arm") {
+            contacts.push_back(
+                point(model.add_frame("articulus_benchmark_contact", model.num_bodies() - 1,
+                    SE3<T> { SO3<T>::identity(), { T(0.05), T(0.04), T(-0.12) } })));
+        } else {
+            throw std::runtime_error("Benchmark model has no contacts: " + std::string(spec.name));
         }
-        if (contacts.empty()) {
-            throw std::runtime_error("Benchmark model has no moving leaf for a contact");
+        if (!contacts_independent(model, contacts)) {
+            throw std::runtime_error("Benchmark contacts are redundant: " + std::string(spec.name));
         }
         return contacts;
     }

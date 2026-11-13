@@ -53,7 +53,7 @@ namespace articulus::detail::algorithm_core
     // m, hence d(X^T.f) = X^T(s x* f).)
 
     template <class Context>
-    ARTICULUS_HD void forward_velocity_jvp_of_body(Context& context, int body)
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void forward_velocity_jvp_of_body(Context& context, int body)
     {
         const int parent = context.parent(body);
         const auto parent_tangent_velocity = parent >= 0
@@ -73,7 +73,8 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class Context>
-    ARTICULUS_HD void forward_acceleration_jvp_of_body(Context& context, int body)
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void forward_acceleration_jvp_of_body(
+        Context& context, int body)
     {
         const int parent = context.parent(body);
         const auto parent_tangent_acceleration = parent >= 0

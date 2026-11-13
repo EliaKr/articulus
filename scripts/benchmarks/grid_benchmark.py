@@ -39,8 +39,9 @@ own gravity-only and random-state checks (not assumed from documentation):
   * ``q``: Articulus is ``[qw, qx, qy, qz, px, py, pz, joints...]``; GRiD/Pinocchio is
     ``[px, py, pz, qx, qy, qz, qw, joints...]`` (position first, quaternion xyzw).
   * ``v``/``a``/``tau`` (and the first 6 rows/columns of ``M``/``Minv``): Articulus's floating
-    block is ``[angular; linear]``; GRiD/Pinocchio's is ``[linear; angular]``. The joint portion
-    (index 6 onward) is identical in both and needs no permutation.
+    block is ``[angular; linear]``; GRiD/Pinocchio's is ``[linear; angular]``. The joints
+    (index 6 onward, and ``q`` from index 7) are matched by name (``grid_permutation``): GRiD
+    keeps the URDF's joint order, which is Articulus's for Go2 and G1 but not for Talos.
 
 Install GRiD separately (it is not vendored into Articulus's build):
 
@@ -107,18 +108,41 @@ def require_imports():
 
 def floating_swap(nv: int) -> np.ndarray:
     """Permutation swapping Articulus's floating-base [angular; linear] tangent block for
-    GRiD/Pinocchio's [linear; angular] one. An involution: applying it twice is the identity,
-    so the same permutation converts in either direction."""
+    GRiD/Pinocchio's [linear; angular] one, with the joints in the same order on both sides."""
     return np.array([3, 4, 5, 0, 1, 2] + list(range(6, nv)))
 
 
-def articulus_q_to_grid(q: np.ndarray) -> np.ndarray:
-    """[qw, qx, qy, qz, px, py, pz, joints...] -> [px, py, pz, qx, qy, qz, qw, joints...]."""
+def grid_permutation(model, handle) -> np.ndarray:
+    """GRiD's tangent order as indices into Articulus's (``grid_v = articulus_v[perm]``): the
+    floating block swapped, then each GRiD joint at its Articulus coordinate, matched by name.
+    Every joint after the floating base must have one coordinate."""
+    articulus_index = {
+        model.joint_name(body): model.v_index[body]
+        for body in range(1, model.num_bodies)
+        if model.v_index[body] >= 6
+    }
+    perm = floating_swap(model.nv)
+    for joint in handle.model_descriptor["joints"]:
+        if joint["kind"] == "floating" or not joint["owns_coordinates"]:
+            continue
+        if joint["local_nv"] != 1 or joint["local_nq"] != 1:
+            raise RuntimeError(f"GRiD joint {joint['name']} has more than one coordinate")
+        if joint["name"] not in articulus_index:
+            raise RuntimeError(f"GRiD joint {joint['name']} is not an Articulus joint")
+        perm[joint["v_start"]] = articulus_index[joint["name"]]
+    if sorted(perm) != list(range(model.nv)):
+        raise RuntimeError("GRiD's joints do not cover Articulus's coordinates")
+    return perm
+
+
+def articulus_q_to_grid(q: np.ndarray, perm: np.ndarray) -> np.ndarray:
+    """[qw, qx, qy, qz, px, py, pz, joints...] -> [px, py, pz, qx, qy, qz, qw, joints...], the
+    joints in GRiD's order (``perm`` from ``grid_permutation``)."""
     out = np.empty_like(q)
     out[..., 0:3] = q[..., 4:7]
     out[..., 3:6] = q[..., 1:4]
     out[..., 6] = q[..., 0]
-    out[..., 7:] = q[..., 7:]
+    out[..., 7:] = q[..., perm[6:] + 1]
     return out
 
 
@@ -140,7 +164,7 @@ def make_states(
     articulus, model, robots: int, dtype: np.dtype, seed: int, perm: np.ndarray
 ) -> States:
     q, v, a, tau = random_states(articulus, model, robots, seed)
-    q_grid = articulus_q_to_grid(q).astype(dtype, copy=False)
+    q_grid = articulus_q_to_grid(q, perm).astype(dtype, copy=False)
     qd_grid = v[:, perm].astype(dtype, copy=False)
     qdd_grid = a[:, perm].astype(dtype, copy=False)
     tau_grid = tau[:, perm].astype(dtype, copy=False)
@@ -159,11 +183,12 @@ def make_states(
 
 def grid_output_to_articulus(operation: str, output: np.ndarray, perm: np.ndarray) -> np.ndarray:
     """Convert GRiD's batch-first result to Articulus's batch-last, Articulus-convention
-    layout: swap the floating block back, then move the batch axis to the end."""
+    layout: undo ``perm``, then move the batch axis to the end."""
+    inverse = np.argsort(perm)
     if operation in ("RNEA", "ABA"):
-        return np.transpose(output[:, perm], (1, 0))
+        return np.transpose(output[:, inverse], (1, 0))
     if operation in ("CRBA", "Minv"):
-        return np.transpose(output[:, perm][:, :, perm], (1, 2, 0))
+        return np.transpose(output[:, inverse][:, :, inverse], (1, 2, 0))
     raise ValueError(f"unknown operation: {operation}")
 
 
@@ -198,7 +223,7 @@ def run_grid(
             f"{model_name}: GRiD dimensions ({handle.num_joints}, {handle.num_vel}) differ "
             f"from Articulus ({articulus_model.nq}, {articulus_model.nv})"
         )
-    perm = floating_swap(articulus_model.nv)
+    perm = grid_permutation(articulus_model, handle)
     results: dict[int, dict[str, np.ndarray]] = {}
     for robots in args.robots:
         states = make_states(articulus, articulus_model, robots, dtype, args.seed, perm)

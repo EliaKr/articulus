@@ -1,5 +1,6 @@
-// contacts: the dynamics with contact forces, and the contact functions, at point contacts in world
-// axes on up to four leaf bodies (support/models.hpp add_benchmark_contacts).
+// contacts: the dynamics with contact forces, and the contact functions, at contacts in world axes:
+// a point at each quadruped foot, a wrench at each humanoid sole, a point at an arm's tool
+// (support/models.hpp add_benchmark_contacts).
 //
 //   RNEA-contacts, -jvp, -vjp, -deriv    rnea with contacts and its derivatives (lambda included)
 //   ABA-contacts, -jvp, -vjp             aba with contacts and its derivatives
@@ -470,11 +471,11 @@ namespace articulus::benchmarks
         }
 
         template <class T>
-        void run_model(
-            const Options& options, const Model<double>& model_double, std::string_view pose)
+        void run_model(const Options& options, const ModelSpec& spec,
+            const Model<double>& model_double, std::string_view pose)
         {
             Model<T> model = model_double.template cast<T>();
-            const std::vector<Contact> contacts = add_benchmark_contacts(model);
+            const std::vector<Contact> contacts = add_benchmark_contacts(spec, model);
             const ContactSet<T> set(model, contacts);
             const BatchState<T> state = make_state(model, options.robots, pose);
             cpu_rows(options, model, set, state);
@@ -488,8 +489,8 @@ namespace articulus::benchmarks
         for_each_precision(options, [&](auto tag) {
             using T = typename decltype(tag)::type;
             for_each_model_pose(options,
-                [&](const ModelSpec&, const Model<double>& model, const KinematicsTargets&,
-                    std::string_view pose) { run_model<T>(options, model, pose); });
+                [&](const ModelSpec& spec, const Model<double>& model, const KinematicsTargets&,
+                    std::string_view pose) { run_model<T>(options, spec, model, pose); });
         });
     }
 

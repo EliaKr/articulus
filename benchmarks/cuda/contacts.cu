@@ -59,12 +59,12 @@ namespace articulus::benchmarks
     void run_cuda_contacts(const Options& options)
     {
         for_each_cuda_case(options,
-            [&](auto tag, const ModelSpec&, const Model<double>& base, const KinematicsTargets&,
-                std::string_view pose) {
+            [&](auto tag, const ModelSpec& spec, const Model<double>& base,
+                const KinematicsTargets&, std::string_view pose) {
                 using T = typename decltype(tag)::type;
                 namespace cu = articulus::cuda;
                 Model<double> with_contacts = base;
-                const std::vector<Contact> contacts = add_benchmark_contacts(with_contacts);
+                const std::vector<Contact> contacts = add_benchmark_contacts(spec, with_contacts);
                 DeviceSetup<T> setup(options, with_contacts, pose);
                 auto& model = setup.device_model;
                 auto& batch = setup.batch;

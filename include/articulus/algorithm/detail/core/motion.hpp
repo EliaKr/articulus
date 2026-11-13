@@ -35,7 +35,8 @@ namespace articulus::detail::algorithm_core
     // The motion context supplies joint motion values and references to the
     // backend's body/frame motion storage. The recursion is identical for
     // scalar, packed, and device execution.
-    template <class Context> ARTICULUS_HD void forward_velocity_of_body(Context& context, int body)
+    template <class Context>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void forward_velocity_of_body(Context& context, int body)
     {
         const auto joint_velocity = context.joint_velocity(body);
         const int parent = context.parent(body);
@@ -53,7 +54,7 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class Context>
-    ARTICULUS_HD void forward_acceleration_of_body(Context& context, int body,
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void forward_acceleration_of_body(Context& context, int body,
         const SpatialMotion<typename Context::value_type>& root_acceleration)
     {
         const auto joint_acceleration = context.joint_acceleration(body);
