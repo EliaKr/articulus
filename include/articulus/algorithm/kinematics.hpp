@@ -165,24 +165,24 @@ namespace articulus
             return workspace.pose[descriptor.parent_body] * descriptor.Xframe.to_pose();
         }
 
-        // Compute one frame motion directly from the cached parent-body motion.
-        // These target-specific helpers intentionally do not populate the
+        // Compute one frame motion directly from the cached parent-body motion
+        // (`body_motion` is workspace.v or workspace.a), expressed in `reference`.
+        // This target-specific helper intentionally does not populate the
         // all-frame workspace arrays; callers that need every frame should use
-        // compute_frame_velocities/compute_frame_accelerations instead.
+        // compute_frame_velocities/compute_frame_accelerations instead. It takes
+        // the frame descriptor rather than a model, so the owning-Model overloads
+        // of this O(1) query do not pay for building a ModelView.
         template <class T>
-        SpatialMotion<T> compute_frame_velocity(
-            const ModelView<T>& model, const Workspace<T>& workspace, int frame_index)
+        SpatialMotion<T> compute_frame_motion(const FrameModelView<T>& frame,
+            const Workspace<T>& workspace, const std::vector<SpatialMotion<T>>& body_motion,
+            ReferenceFrame reference)
         {
-            const FrameModelView<T>& frame = model.frames[frame_index];
-            return frame.Xframe.apply_motion(workspace.v[frame.parent_body]);
-        }
-
-        template <class T>
-        SpatialMotion<T> compute_frame_acceleration(
-            const ModelView<T>& model, const Workspace<T>& workspace, int frame_index)
-        {
-            const FrameModelView<T>& frame = model.frames[frame_index];
-            return frame.Xframe.apply_motion(workspace.a[frame.parent_body]);
+            const SpatialMotion<T> local = frame.Xframe.apply_motion(body_motion[frame.parent_body]);
+            if (reference == ReferenceFrame::Local) {
+                return local;
+            }
+            return articulus::express_motion(
+                local, workspace.pose[frame.parent_body] * frame.Xframe.to_pose(), reference);
         }
 
         template <class T>
@@ -552,9 +552,7 @@ namespace articulus
         }
         detail::require_body_velocities(workspace, 1);
 #endif
-        const SpatialMotion<T> local = detail::compute_frame_velocity(model, workspace, frame);
-        return articulus::express_motion(
-            local, detail::frame_pose_in_world(model, workspace, frame), reference);
+        return detail::compute_frame_motion(model.frames[frame], workspace, workspace.v, reference);
     }
 
     // clang-format off
@@ -568,8 +566,11 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
-#endif
         return frame_velocity(model.view(), workspace, frame, reference);
+#else
+        return detail::compute_frame_motion(
+            model.frames()[frame], workspace, workspace.v, reference);
+#endif
     }
 
     // clang-format off
@@ -722,9 +723,7 @@ namespace articulus
         }
         detail::require_body_accelerations(workspace, 1);
 #endif
-        const SpatialMotion<T> local = detail::compute_frame_acceleration(model, workspace, frame);
-        return articulus::express_motion(
-            local, detail::frame_pose_in_world(model, workspace, frame), reference);
+        return detail::compute_frame_motion(model.frames[frame], workspace, workspace.a, reference);
     }
 
     // clang-format off
@@ -738,8 +737,11 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
-#endif
         return frame_acceleration(model.view(), workspace, frame, reference);
+#else
+        return detail::compute_frame_motion(
+            model.frames()[frame], workspace, workspace.a, reference);
+#endif
     }
 
     // clang-format off

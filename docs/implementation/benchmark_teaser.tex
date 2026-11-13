@@ -6,24 +6,24 @@
 \toprule
 Operation (ns/robot) & CPU & SIMD & CUDA f64 & CUDA f32 & Pinocchio\\
 \midrule
-RNEA & 642.48 & 283.60 & 32.62 & 11.70 & 1214.66\\
-ABA & 1694.54 & 902.47 & 91.28 & 67.25 & 2513.55\\
-Forward kinematics & 273.41 & 128.28 & 13.82 & 4.52 & 325.30\\
+RNEA & 624.52 & 306.70 & 32.79 & 11.77 & 1202.69\\
+ABA & 1586.82 & 844.29 & 88.75 & 65.58 & 2489.72\\
+Forward kinematics & 279.83 & 129.61 & 13.74 & 4.37 & 326.62\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-In this snapshot, the SIMD path is about $2.27\times$ faster than scalar for RNEA and the
-CUDA compute path is about $19.7\times$ faster per robot in double precision and
-$54.9\times$ in single precision (the f32 column uses single precision while every other
+In this snapshot, the SIMD path is about $2.04\times$ faster than scalar for RNEA and the
+CUDA compute path is about $19.0\times$ faster per robot in double precision and
+$53.0\times$ in single precision (the f32 column uses single precision while every other
 column uses double, so it is a different-precision comparison). For ABA the corresponding factors
-are about $1.88\times$, $18.6\times$ and $25.2\times$; for forward kinematics they are
-about $2.13\times$, $19.8\times$ and $60.4\times$. Against the scalar Pinocchio
-reference, Articulus is about $1.89\times$ faster for RNEA, $1.48\times$ faster for ABA and
-$1.19\times$ faster for forward kinematics on this pose. A target
-frame velocity query takes $15.17$~ns on scalar CPU, $2.48$~ns per SIMD batch robot,
-and $0.63$~ns per CUDA (f64) robot; target acceleration takes $15.15$~ns, $2.55$~ns,
-and $0.63$~ns, respectively. These are compute-only comparisons: end-to-end CUDA timings
+are about $1.88\times$, $17.9\times$ and $24.2\times$; for forward kinematics they are
+about $2.16\times$, $20.4\times$ and $64.0\times$. Against the scalar Pinocchio
+reference, Articulus is about $1.93\times$ faster for RNEA, $1.57\times$ faster for ABA and
+$1.17\times$ faster for forward kinematics on this pose. A target
+frame velocity query takes $15.39$~ns on scalar CPU, $2.46$~ns per SIMD batch robot,
+and $0.64$~ns per CUDA (f64) robot; target acceleration takes $15.47$~ns, $2.42$~ns,
+and $0.64$~ns, respectively. These are compute-only comparisons: end-to-end CUDA timings
 include transfers, and all measurements use the same valid pose and fixed-joint policy for the
 rows shown. Every value is the median of 7 repetitions.
 
@@ -38,15 +38,15 @@ column also covers the standing and crouched poses.
 \toprule
 Pinocchio / Articulus CPU & Arm & A1 & G1 & Go2 & Panda & Talos & All rows\\
 \midrule
-RNEA & 1.85 & 1.96 & 2.07 & 1.89 & 1.89 & 2.20 & 1.85--2.20\\
-ABA & 1.57 & 1.48 & 1.65 & 1.48 & 1.61 & 1.65 & 1.47--1.65\\
-CRBA & 1.04 & 0.94 & 1.14 & 0.94 & 1.10 & 1.22 & 0.91--1.22\\
-Forward kinematics & 1.23 & 1.18 & 1.24 & 1.19 & 1.30 & 1.42 & 1.12--1.42\\
-Frame poses & 0.73 & 0.72 & 0.83 & 0.77 & 0.79 & 0.86 & 0.72--0.86\\
-Target frame velocity & 0.88 & 0.90 & 0.88 & 0.86 & 0.87 & 0.86 & 0.82--0.90\\
-RNEA derivatives & 1.27 & 1.29 & 1.30 & 1.27 & 1.25 & 1.31 & 1.25--1.31\\
-ABA derivatives & 1.07 & 1.01 & 1.08 & 1.01 & 1.04 & 1.11 & 1.01--1.11\\
-Mass-matrix inverse & 0.85 & 0.80 & 0.77 & 0.80 & 0.81 & 0.74 & 0.74--0.85\\
+RNEA & 1.88 & 1.97 & 2.13 & 1.93 & 1.93 & 2.21 & 1.88--2.21\\
+ABA & 1.61 & 1.58 & 1.66 & 1.57 & 1.65 & 1.74 & 1.54--1.74\\
+CRBA & 1.06 & 0.97 & 1.15 & 0.97 & 1.13 & 1.20 & 0.97--1.20\\
+Forward kinematics & 1.18 & 1.16 & 1.24 & 1.17 & 1.22 & 1.44 & 1.12--1.44\\
+Frame poses & 0.86 & 0.70 & 0.80 & 0.75 & 0.77 & 0.85 & 0.70--0.86\\
+Target frame velocity & 0.02 & 0.03 & 0.03 & 0.03 & 0.03 & 0.03 & 0.02--0.03\\
+RNEA derivatives & 1.23 & 1.23 & 1.27 & 1.24 & 1.26 & 1.29 & 1.23--1.29\\
+ABA derivatives & 1.09 & 1.03 & 1.13 & 1.02 & 1.08 & 1.16 & 1.02--1.16\\
+Mass-matrix inverse & 0.96 & 0.90 & 0.86 & 0.89 & 0.92 & 0.80 & 0.80--0.96\\
 \bottomrule
 \end{tabular}
 \end{center}

@@ -965,8 +965,8 @@ maps, `constrained_aba`, `impulse_dynamics` and the steps capture, backward pass
 failed capture can leave the CUDA context unusable, so fix it and restart the process.
 
 The gain is largest at small batches, where the kernels are short: on an RTX 3080 in float32, a
-100-step G1 rollout of one robot takes 56 ms eagerly and 26 ms as a graph, and 20 iterations of
-differentiable IK with their backward pass 167 ms and 24 ms; at 4096 robots the kernels dominate
+100-step G1 rollout of one robot takes 31 ms eagerly and 11 ms as a graph, and 20 iterations of
+differentiable IK with their backward pass 80 ms and 13 ms; at 4096 robots the kernels dominate
 and the two are within a few percent. `examples/python/19_pytorch_cuda_graphs.py` checks a rollout,
 a BPTT step and inverse dynamics against their eager runs (bit-identical) and times both.
 

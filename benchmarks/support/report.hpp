@@ -18,6 +18,9 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -141,6 +144,10 @@ namespace articulus::benchmarks
     // Keeps the compiler from discarding a timed call whose result is otherwise unused.
     inline volatile double benchmark_sink = 0.0;
 
+    // The memory barrier after each call keeps the compiler from hoisting a call with
+    // loop-invariant inputs out of the timing loop (e.g. a void lambda that only stores
+    // into a captured variable): every call's stores must happen, and its inputs are
+    // reloaded on the next call.
     template <class Function> void call_and_sink(Function& function)
     {
         if constexpr (std::is_void_v<decltype(function())>) {
@@ -148,6 +155,11 @@ namespace articulus::benchmarks
         } else {
             benchmark_sink = benchmark_sink + static_cast<double>(function());
         }
+#if defined(_MSC_VER) && !defined(__clang__)
+        _ReadWriteBarrier();
+#else
+        asm volatile("" ::: "memory");
+#endif
     }
 
     // Nanoseconds per call of `function`, after `warmup` untimed calls.
