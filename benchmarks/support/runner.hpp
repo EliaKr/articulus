@@ -6,6 +6,7 @@
 #include "options.hpp"
 #include "report.hpp"
 
+#include <cstddef>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
@@ -44,15 +45,24 @@ namespace articulus::benchmarks
                     throw std::invalid_argument("unknown family: " + requested + " (see --list)");
                 }
             }
-            report().configure(options.output, options.filter);
-            for (const Family& family : families) {
-                bool selected = options.families.empty();
-                for (const std::string& requested : options.families) {
-                    selected = selected || family.name == requested;
-                }
-                if (selected) {
-                    report().set_family(family.name);
-                    family.run(options);
+            report().configure(options);
+            const std::vector<int> counts
+                = options.robot_counts.empty() ? std::vector<int> { options.robots }
+                                               : options.robot_counts;
+            for (std::size_t index = 0; index < counts.size(); ++index) {
+                Options run = options;
+                run.robots = counts[index];
+                // The single-robot rows do not depend on the batch size: only with the first.
+                report().set_batched_only(index > 0);
+                for (const Family& family : families) {
+                    bool selected = options.families.empty();
+                    for (const std::string& requested : options.families) {
+                        selected = selected || family.name == requested;
+                    }
+                    if (selected) {
+                        report().set_family(family.name);
+                        family.run(run);
+                    }
                 }
             }
         } catch (const std::exception& error) {

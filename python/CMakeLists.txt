@@ -1,6 +1,6 @@
 # nanobind Python bindings (module `articulus._core`). Built when ARTICULUS_BUILD_PYTHON=ON, either
 # directly or through scikit-build-core (pyproject.toml at the repository root).
-find_package(Python 3.9 REQUIRED COMPONENTS Interpreter Development.Module)
+find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
 
 if(NOT nanobind_DIR)
     execute_process(
@@ -13,6 +13,21 @@ if(NOT nanobind_DIR)
     endif()
 endif()
 find_package(nanobind CONFIG REQUIRED)
+
+# The CUDA plugin wheels (`articulus-cuda12`, `articulus-cuda13`, python/cuda*/pyproject.toml) set this to
+# their import package: only `_cuda` is built, and installed there; `articulus` finds it at import time.
+set(ARTICULUS_PYTHON_CUDA_PACKAGE "" CACHE STRING
+    "Build only the CUDA extension, as the plugin package of this name")
+if(ARTICULUS_PYTHON_CUDA_PACKAGE)
+    if(NOT TARGET articulus_cuda)
+        message(FATAL_ERROR "ARTICULUS_PYTHON_CUDA_PACKAGE needs ARTICULUS_BUILD_CUDA=ON")
+    endif()
+    nanobind_add_module(_cuda NB_STATIC NOMINSIZE src/cuda.cpp)
+    target_link_libraries(_cuda PRIVATE articulus_cuda)
+    install(TARGETS _cuda LIBRARY DESTINATION "${ARTICULUS_PYTHON_CUDA_PACKAGE}")
+    install(FILES cuda_plugin/__init__.py DESTINATION "${ARTICULUS_PYTHON_CUDA_PACKAGE}")
+    return()
+endif()
 
 # NOMINSIZE: nanobind otherwise appends -Os to Release builds, which made the algorithms run 1.5-3x slower
 # than the same code compiled by C++ (-O3); the library is the point of this module, not a small binary.

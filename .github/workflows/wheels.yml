@@ -1,0 +1,140 @@
+name: Wheels
+
+# The PyPI packages: `articulus` (sdist and CPU wheels) and the CUDA plugins `articulus-cuda12` and
+# `articulus-cuda13` (`pip install articulus[cuda13]`), all manylinux_2_28 x86-64 for CPython 3.10-3.14.
+# A v* tag builds and publishes them; pull requests that touch the packaging build them only.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - pyproject.toml
+      - python/CMakeLists.txt
+      - python/cuda*/**
+      - python/cuda_plugin/**
+      - docker/**
+      - scripts/build_cuda_wheels.sh
+      - .github/workflows/wheels.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The three packages of a release must agree: same version, the plugins pinned to it, and the same
+  # nanobind (they share types through its ABI).
+  versions:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the package versions
+        shell: python
+        run: |
+          import os, tomllib
+          load = lambda path: tomllib.load(open(path, "rb"))
+          root = load("pyproject.toml")
+          version = root["project"]["version"]
+          nanobind = [r for r in root["build-system"]["requires"] if r.startswith("nanobind")]
+          errors = []
+          for major in ("12", "13"):
+              plugin = load(f"python/cuda{major}/pyproject.toml")
+              if plugin["project"]["version"] != version:
+                  errors.append(f"articulus-cuda{major} is {plugin['project']['version']}, not {version}")
+              if plugin["project"]["dependencies"] != [f"articulus=={version}"]:
+                  errors.append(f"articulus-cuda{major} must depend on articulus=={version}")
+              if [r for r in plugin["build-system"]["requires"] if r.startswith("nanobind")] != nanobind:
+                  errors.append(f"articulus-cuda{major} must build with {nanobind}")
+              if root["project"]["optional-dependencies"][f"cuda{major}"] != [f"articulus-cuda{major}=={version}"]:
+                  errors.append(f"the cuda{major} extra must pin articulus-cuda{major}=={version}")
+          ref = os.environ["GITHUB_REF"]
+          if ref.startswith("refs/tags/v") and ref.removeprefix("refs/tags/v") != version:
+              errors.append(f"tag {ref} does not match version {version}")
+          print("\n".join(errors) or f"articulus {version}, {nanobind[0]}")
+          raise SystemExit(bool(errors))
+
+  sdist:
+    needs: versions
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx run build --sdist --outdir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  cpu:
+    needs: versions
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Configured in pyproject.toml ([tool.cibuildwheel]); builds with -Werror and runs the Python tests.
+      - uses: pypa/cibuildwheel@v4.3.5
+        env:
+          CIBW_ENVIRONMENT: CMAKE_BUILD_PARALLEL_LEVEL=4
+        with:
+          output-dir: wheelhouse
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-cpu
+          path: wheelhouse/*.whl
+
+  cuda:
+    name: cuda (${{ matrix.cuda }})
+    needs: cpu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ["12.9", "13.4"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the CPU wheels
+        uses: actions/download-artifact@v4
+        with:
+          name: wheels-cpu
+          path: base
+      # The CUDA objects take most of the build; the cache keeps them across runs while src/cuda and
+      # include/ are unchanged (ccache itself checks every object).
+      - uses: actions/cache@v4
+        with:
+          path: build/ccache
+          key: ccache-cuda${{ matrix.cuda }}-${{ hashFiles('src/cuda/**', 'include/**', 'python/src/cuda.cpp') }}
+          restore-keys: ccache-cuda${{ matrix.cuda }}-
+      - name: Build the manylinux CUDA image
+        run: >-
+          docker build -f docker/manylinux-cuda.Dockerfile --build-arg CUDA_VERSION=${{ matrix.cuda }}
+          -t articulus-manylinux-cuda docker
+      # Two compile jobs of two nvcc threads each stay within the runner's 16 GB (measured: the
+      # largest file peaks at ~5 GB with --threads 2, ~9.5 GB with the plugins' default --threads 0).
+      # Builds with -Werror, checks the 100 MiB limit and imports articulus.cuda next to the CPU wheel
+      # (hosted runners have no GPU; the CUDA tests run on a GPU machine before a release).
+      - name: Build the plugin wheels
+        run: >-
+          docker run --rm -v "$PWD":/io -w /io -e CMAKE_BUILD_PARALLEL_LEVEL=2 -e NVCC_THREADS=2
+          articulus-manylinux-cuda scripts/build_cuda_wheels.sh base
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-cuda${{ matrix.cuda }}
+          path: wheelhouse/*.whl
+
+  # Trusted publishing: each of the three PyPI projects lists this workflow and the `pypi` environment
+  # as a trusted publisher.
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [sdist, cpu, cuda]
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1

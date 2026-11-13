@@ -81,4 +81,5 @@ robots on the GPU (CUDA).
   checks, and comparisons against Pinocchio.
 - Benchmarks of every algorithm on every backend, against Pinocchio, GRiD, frax and Bard, and on whole problems
   (simulation, trajectory optimization, BPTT, inverse kinematics).
-- CMake package with install rules; Python wheels built with scikit-build-core.
+- CMake package with install rules; Python wheels on PyPI for Linux x86-64 and CPython 3.10-3.14: `articulus`
+  (CPU) and the CUDA plugins `articulus-cuda12` and `articulus-cuda13` (`pip install articulus[cuda13]`).

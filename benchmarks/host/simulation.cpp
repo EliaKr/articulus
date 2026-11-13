@@ -1,6 +1,6 @@
 // simulation: multi-step semi-implicit Euler rollouts (RNEA for the control, ABA, integrate)
-// of every scenario in support/simulation.hpp, one robot (CPU), every robot in a loop
-// (CPU-loop) and batched (SIMD), plus Pinocchio. Times are per step.
+// of every scenario in support/simulation.hpp, one robot (CPU) and batched (SIMD), plus
+// Pinocchio. Times are per step.
 
 #include "families.hpp"
 
@@ -144,40 +144,38 @@ namespace articulus::benchmarks
             state.time += T(timestep);
         }
 
-        // Runs the rollout `warmup` times untimed, then `iterations` times timed
-        // (each preceded by an untimed reset, so the measured cost is the
-        // rollout itself, not the cost of restoring its initial state), and
-        // returns nanoseconds per step. The checksum is deliberately not
-        // computed in here: every backend instead reads it once, after this
-        // returns, from whatever state the *last* timed rollout left behind.
-        // Summing a checksum contribution on every one of the `steps * iterations`
-        // calls inside the timed region would both perturb the measurement (it's
-        // pure bookkeeping, not part of what a real control loop does every
-        // step) and only be able to test each step's output in isolation; a
-        // single final-state checksum instead reflects whether the whole chain
-        // of `steps` accumulated floating-point operations landed in the same
+        // Times whole rollouts with time_samples (each preceded by an untimed
+        // reset, so the measured cost is the rollout itself, not the cost of
+        // restoring its initial state), and returns nanoseconds per step. The
+        // checksum is deliberately not computed in here: every backend instead
+        // reads it once, after this returns, from whatever state the *last*
+        // timed rollout left behind. Summing a checksum contribution on every
+        // timed step would both perturb the measurement (it's pure
+        // bookkeeping, not part of what a real control loop does every step)
+        // and only be able to test each step's output in isolation; a single
+        // final-state checksum instead reflects whether the whole chain of
+        // `steps` accumulated floating-point operations landed in the same
         // place across backends, which is a stricter test.
         template <class Reset, class Step>
-        double time_rollout(Reset&& reset_state, Step&& step, int warmup, int iterations, int steps)
+        double time_rollout(const Options& options, Reset&& reset_state, Step&& step)
         {
-            for (int iteration = 0; iteration < warmup; ++iteration) {
-                reset_state();
-                for (int step_index = 0; step_index < steps; ++step_index) {
-                    step();
+            const int steps = options.simulation_steps;
+            // A "call" of time_samples is one whole rollout; the reset before it is not timed.
+            const double per_rollout = time_samples(options, [&](long long rollouts) {
+                double elapsed = 0.0;
+                for (long long rollout = 0; rollout < rollouts; ++rollout) {
+                    reset_state();
+                    const auto start = std::chrono::steady_clock::now();
+                    for (int step_index = 0; step_index < steps; ++step_index) {
+                        step();
+                    }
+                    elapsed += std::chrono::duration<double>(
+                        std::chrono::steady_clock::now() - start)
+                                   .count();
                 }
-            }
-
-            double elapsed = 0.0;
-            for (int iteration = 0; iteration < iterations; ++iteration) {
-                reset_state();
-                const auto start = std::chrono::steady_clock::now();
-                for (int step_index = 0; step_index < steps; ++step_index) {
-                    step();
-                }
-                elapsed += std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
-                               .count();
-            }
-            return elapsed * 1e9 / iterations / steps;
+                return elapsed;
+            });
+            return per_rollout / steps;
         }
 
         template <class T>
@@ -185,46 +183,14 @@ namespace articulus::benchmarks
             const articulus::Model<T>& model, ArticulusSimulationState<T>& state)
         {
             articulus::Workspace<T> workspace(model);
-            const double time = time_rollout([&] { reset(state); },
-                [&] { advance_articulus(model, workspace, scenario, state); },
-                options.simulation_warmup, options.simulation_iterations, options.simulation_steps);
+            const double time = time_rollout(options, [&] { reset(state); },
+                [&] { advance_articulus(model, workspace, scenario, state); });
             // state.v (not state.next_v) holds the final velocity: the last
             // advance_articulus() call already swapped it in.
             const double checksum = checksum_all_dof(state.acceleration, state.v, state.tau, 1);
             const std::string algorithm = "SE-Euler-" + std::string(scenario.name);
             report().row("CPU", 1, "rollout", algorithm, time, checksum);
             return checksum;
-        }
-
-        template <class T>
-        void benchmark_cpu_loop(const Options& options, const SimulationScenario& scenario,
-            const articulus::Model<T>& model, const std::vector<T>& initial_q,
-            const std::vector<articulus::SpatialForce<T>>& external_forces)
-        {
-            articulus::Workspace<T> workspace(model);
-            std::vector<ArticulusSimulationState<T>> states;
-            states.reserve(static_cast<std::size_t>(options.robots));
-            for (int robot = 0; robot < options.robots; ++robot) {
-                states.push_back(make_articulus_state_from_q(model, initial_q, external_forces));
-            }
-
-            const double time = time_rollout(
-                [&] {
-                    for (auto& state : states) {
-                        reset(state);
-                    }
-                },
-                [&] {
-                    for (auto& state : states) {
-                        advance_articulus(model, workspace, scenario, state);
-                    }
-                },
-                options.simulation_warmup, options.simulation_iterations, options.simulation_steps);
-            // Robot 0, like every other row.
-            const auto& first = states.front();
-            const double checksum = checksum_all_dof(first.acceleration, first.v, first.tau, 1);
-            const std::string algorithm = "SE-Euler-" + std::string(scenario.name);
-            report().row("CPU-loop", options.robots, "rollout", algorithm, time, checksum);
         }
 
         template <class T, int Width>
@@ -325,10 +291,9 @@ namespace articulus::benchmarks
                 time_value += timestep;
             };
 
-            const double time = time_rollout(reset_state, step, options.simulation_warmup,
-                options.simulation_iterations, options.simulation_steps);
+            const double time = time_rollout(options, reset_state, step);
             // Environment 0 is a replica of the same single-robot scenario the
-            // scalar/CPU-loop/Pinocchio rows use, so its final-state checksum is
+            // scalar/Pinocchio rows use, so its final-state checksum is
             // directly comparable to theirs (not just to itself).
             const double checksum = checksum_all_dof(acceleration, v, tau, batch_size, 0);
             const std::string algorithm = "SE-Euler-" + std::string(scenario.name);
@@ -511,6 +476,7 @@ namespace articulus::benchmarks
             q = initial_q;
             v = initial_v;
             const double time = time_rollout(
+                options,
                 [&] {
                     q = initial_q;
                     v = initial_v;
@@ -549,8 +515,7 @@ namespace articulus::benchmarks
                     advance_pinocchio(pinocchio_model, data, q, v, tau, acceleration, next_v,
                         next_q, external_forces_ptr);
                     simulation_time += timestep;
-                },
-                options.simulation_warmup, options.simulation_iterations, options.simulation_steps);
+                });
             // Summed over every DOF, this is permutation-invariant with respect
             // to Articulus's own joint ordering (see checksum_all_dof in
             // benchmark_simulation.hpp), so no per-DOF Articulus<->Pinocchio
@@ -614,13 +579,21 @@ namespace articulus::benchmarks
                 if (!report().wants(algorithm)) {
                     continue;
                 }
-                const double articulus_checksum
-                    = benchmark_articulus(options, scenario, articulus_model, state);
-                benchmark_cpu_loop(
-                    options, scenario, articulus_model, initial_q, articulus_external_forces);
-                const double simd_checksum = benchmark_simd<T, articulus::simd::native_width_v<T>>(
-                    options, scenario, articulus_model, initial_q, articulus_external_forces);
-                report_checksum_match("CPU vs SIMD (robot 0)", articulus_checksum, simd_checksum);
+                // make_tables.py checks the checksums across backends (and processes); the
+                // notes here only compare the backends of this process.
+                const bool cpu = report().wants_backend("CPU");
+                const double articulus_checksum = cpu
+                    ? benchmark_articulus(options, scenario, articulus_model, state)
+                    : no_checksum;
+                if (report().wants_backend("SIMD")) {
+                    const double simd_checksum
+                        = benchmark_simd<T, articulus::simd::native_width_v<T>>(options, scenario,
+                            articulus_model, initial_q, articulus_external_forces);
+                    if (cpu) {
+                        report_checksum_match(
+                            "CPU vs SIMD (robot 0)", articulus_checksum, simd_checksum);
+                    }
+                }
 
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
                 if constexpr (std::is_same_v<T, double>) {
@@ -640,8 +613,10 @@ namespace articulus::benchmarks
                     const double pinocchio_checksum
                         = benchmark_pinocchio(options, scenario, spec.name, articulus_model,
                             pinocchio_model, pose, force_links, pinocchio_wrenches);
-                    report_checksum_match(
-                        "CPU vs Pinocchio", articulus_checksum, pinocchio_checksum);
+                    if (cpu) {
+                        report_checksum_match(
+                            "CPU vs Pinocchio", articulus_checksum, pinocchio_checksum);
+                    }
                 }
 #endif
             }

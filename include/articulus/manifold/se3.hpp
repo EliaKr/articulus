@@ -64,7 +64,7 @@ namespace articulus
         SO3<T> rotation { };
         Vec3<T> translation { };
 
-        ARTICULUS_HD constexpr SE3() = default;
+        constexpr SE3() = default;
         ARTICULUS_HD constexpr SE3(const SO3<T>& r, const Vec3<T>& t) : rotation(r), translation(t)
         { }
 

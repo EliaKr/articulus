@@ -38,9 +38,17 @@ namespace articulus::benchmarks
 
     struct Options
     {
+        // The batch size of the current run; `--robots` takes a list, which the runner runs in
+        // turn (the single-robot CPU and Pinocchio rows only with the first).
         int robots { 32 };
-        int warmup { 100 };
-        int iterations { 2000 };
+        std::vector<int> robot_counts;
+        // Timing (see time_samples in report.hpp): `warmup_ms` of untimed calls, then `samples`
+        // samples of about `sample_ms` each; a row reports the median sample.
+        int samples { 5 };
+        double sample_ms { 2.0 };
+        double warmup_ms { 10.0 };
+        // Add every sample to the CSV row (column `samples`), for studying the timing noise.
+        bool dump_samples { false };
         std::string model { "all" };
         std::string pose { "standing" };
         bool merge_fixed_joints { true };
@@ -55,16 +63,16 @@ namespace articulus::benchmarks
         // Armature, damping and friction on the scalar joints (see with_benchmark_joint_dynamics).
         // Pinocchio's algorithms do not apply them, so its rows are skipped in this mode.
         bool joint_dynamics { false };
-        // Host worker threads for the CPU-parallel rows and the SIMD backend
-        // (0 = hardware concurrency). The CPU-parallel rows only run when this is not 1.
+        // Host worker threads of the SIMD backend (0 = hardware concurrency). With more than one,
+        // only the SIMD rows run, labelled SIMD-<N>T.
         int threads { 1 };
+        // Host backends to run (empty = all): cpu (one robot, scalar), simd, pinocchio.
+        std::vector<std::string> backends;
         // CUDA threads per block (0 = the automatic batch-aware choice).
         int threads_per_block { 0 };
         Precision precision { Precision::Double };
         std::string simulation_scenario { "all" };
         int simulation_steps { 100 };
-        int simulation_warmup { 3 };
-        int simulation_iterations { 10 };
         // Families to run (empty = all) and a substring filter on the algorithm name.
         std::vector<std::string> families;
         std::string filter;
@@ -97,6 +105,17 @@ namespace articulus::benchmarks
                     std::string(name) + " must be an integer >= " + std::to_string(minimum));
             }
             return static_cast<int>(result);
+        }
+
+        inline double parse_double(const char* value, const char* name, double minimum)
+        {
+            char* end = nullptr;
+            const double result = std::strtod(value, &end);
+            if (end == value || *end != '\0' || !(result >= minimum)) {
+                throw std::invalid_argument(
+                    std::string(name) + " must be a number >= " + std::to_string(minimum));
+            }
+            return result;
         }
 
         inline bool parse_switch(const char* value, const char* name)
@@ -156,7 +175,9 @@ namespace articulus::benchmarks
                "  --output text|csv              human-readable rows or CSV for make_tables.py\n"
                "  --model arm|a1|g1|go2|panda|talos|all\n"
                "  --pose neutral|standing|crouched|all   (standing/crouched apply to Go2)\n"
-               "  --robots N --warmup N --iterations N\n"
+               "  --robots N[,N...]              batch sizes, run in turn (CPU/Pinocchio rows once)\n"
+               "  --samples N --sample-ms X --warmup-ms X   (median of N samples of ~X ms each)\n"
+               "  --dump-samples on|off          (every sample in a CSV column `samples`)\n"
                "  --precision double|float|both\n"
                "  --state fixed|random --seed N\n"
                "  --merge-fixed on|off\n"
@@ -168,10 +189,11 @@ namespace articulus::benchmarks
                "joints; on skips the Pinocchio rows)\n"
                "  --simulation-scenario all|fixed-gravity-comp|fixed-pid-sine|"
                "floating-gravity-comp\n"
-               "  --simulation-steps N --simulation-warmup N --simulation-iterations N\n";
+               "  --simulation-steps N           (steps per timed rollout)\n";
         if (executable == Executable::Host) {
-            std::cout << "  --threads N                    host worker threads (0 = automatic); "
-                         "CPU-parallel rows run when N != 1\n";
+            std::cout << "  --threads N                    SIMD worker threads (0 = automatic); "
+                         "N != 1 runs only the SIMD rows, as SIMD-<N>T\n"
+                         "  --backends cpu,simd,pinocchio  host backends to run (default all)\n";
         } else {
             std::cout << "  --threads-per-block N          CUDA block size (0 = automatic)\n";
         }
@@ -205,11 +227,22 @@ namespace articulus::benchmarks
                 options.output
                     = std::string_view(value) == "csv" ? OutputFormat::Csv : OutputFormat::Text;
             } else if (argument == "--robots") {
-                options.robots = detail::parse_int(value, "--robots", 1);
-            } else if (argument == "--warmup") {
-                options.warmup = detail::parse_int(value, "--warmup", 0);
-            } else if (argument == "--iterations") {
-                options.iterations = detail::parse_int(value, "--iterations", 1);
+                options.robot_counts.clear();
+                for (const std::string& count : detail::split_list(value)) {
+                    options.robot_counts.push_back(detail::parse_int(count.c_str(), "--robots", 1));
+                }
+                if (options.robot_counts.empty()) {
+                    throw std::invalid_argument("--robots needs at least one count");
+                }
+                options.robots = options.robot_counts.front();
+            } else if (argument == "--samples") {
+                options.samples = detail::parse_int(value, "--samples", 1);
+            } else if (argument == "--sample-ms") {
+                options.sample_ms = detail::parse_double(value, "--sample-ms", 0.0);
+            } else if (argument == "--warmup-ms") {
+                options.warmup_ms = detail::parse_double(value, "--warmup-ms", 0.0);
+            } else if (argument == "--dump-samples") {
+                options.dump_samples = detail::parse_switch(value, "--dump-samples");
             } else if (argument == "--model") {
                 detail::require_one_of(value,
                     { "arm", "chain", "a1", "g1", "go2", "panda", "talos", "all" }, "--model");
@@ -248,17 +281,20 @@ namespace articulus::benchmarks
                 options.simulation_scenario = value;
             } else if (argument == "--simulation-steps") {
                 options.simulation_steps = detail::parse_int(value, "--simulation-steps", 1);
-            } else if (argument == "--simulation-warmup") {
-                options.simulation_warmup = detail::parse_int(value, "--simulation-warmup", 0);
-            } else if (argument == "--simulation-iterations") {
-                options.simulation_iterations
-                    = detail::parse_int(value, "--simulation-iterations", 1);
             } else if (argument == "--threads") {
                 if (executable != Executable::Host) {
                     throw std::invalid_argument(
                         "--threads sets host worker threads; use --threads-per-block for CUDA");
                 }
                 options.threads = detail::parse_int(value, "--threads", 0);
+            } else if (argument == "--backends") {
+                if (executable != Executable::Host) {
+                    throw std::invalid_argument("--backends only applies to the host benchmarks");
+                }
+                for (std::string& backend : detail::split_list(value)) {
+                    detail::require_one_of(backend, { "cpu", "simd", "pinocchio" }, "--backends");
+                    options.backends.push_back(std::move(backend));
+                }
             } else if (argument == "--threads-per-block") {
                 if (executable != Executable::Cuda) {
                     throw std::invalid_argument("--threads-per-block only applies to CUDA");

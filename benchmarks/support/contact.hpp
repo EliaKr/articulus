@@ -7,7 +7,7 @@
 // Articulus-only way to compute the same physical quantity that
 // host/simulation.cpp obtains from Pinocchio for its own Pinocchio
 // reference row. host/simulation.cpp uses this solver too for every
-// Articulus-side row (scalar/CPU-loop/SIMD), so all Articulus backends solve
+// Articulus-side row (scalar/SIMD), so all Articulus backends solve
 // the balance with one canonical implementation instead of one file trusting
 // a value converted from Pinocchio's solve and another trusting its own.
 

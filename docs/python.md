@@ -3,9 +3,23 @@
 `articulus` (module `articulus._core`, built with [nanobind](https://github.com/wjakob/nanobind)) exposes the
 scalar algorithms and the packed-SIMD batch algorithms to Python with numpy arrays. Models exist in `float64`
 (`Model`) and `float32` (`Model32`); every function accepts either and works in the precision of its model.
-The CUDA batch backend is available as `articulus.cuda` when the package is built with CUDA.
+The CUDA batch backend is available as `articulus.cuda` when a CUDA plugin is installed or the package is
+built with CUDA.
 
 ## Installing and building
+
+Wheels on PyPI (Linux x86-64 with AVX2, CPython 3.10-3.14):
+
+```sh
+pip install articulus             # CPU: scalar and packed-SIMD batch algorithms
+pip install articulus[cuda13]     # + articulus.cuda, CUDA 13 (NVIDIA driver 580 or newer)
+pip install articulus[cuda12]     # + articulus.cuda, CUDA 12 (NVIDIA driver 525 or newer)
+```
+
+The CUDA plugins carry native code for Ampere, Ada, Hopper and Blackwell GPUs (compute capability 8.0 and
+newer) and need no CUDA toolkit; older GPUs need a source build with `ARTICULUS_BUILD_CUDA=ON`.
+
+From source:
 
 ```sh
 pip install .                       # scikit-build-core; fetches TinyXML2 and SLEEF when they are missing
@@ -23,7 +37,8 @@ PYTHONPATH=build-python/python python -m pytest python/tests
 ```
 
 With CUDA available, add `-DARTICULUS_BUILD_CUDA=ON` (or `-Ccmake.define.ARTICULUS_BUILD_CUDA=ON` for pip) to also build
-the `articulus._cuda` extension; a package built without it has `articulus.cuda = None`.
+the `articulus._cuda` extension; without it, `articulus.cuda` comes from the plugin package `articulus_cuda13`
+or `articulus_cuda12` (the newer one when both are installed), and is `None` when neither is.
 
 The package files are copied next to the extension at configure time, so re-run CMake after editing
 `python/articulus/*.py`.

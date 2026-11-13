@@ -4,6 +4,12 @@
 // (model, pose, precision, simulation scenario) and writes either aligned text or CSV
 // (`--output csv`, read by scripts/benchmarks/make_tables.py).
 //
+// A row's time is the median of `--samples` samples (see time_samples): each sample times as many
+// calls as fill about `--sample-ms`, after `--warmup-ms` of untimed calls. Many calls per sample
+// average out per-call noise (timer, interrupts); the samples guard against a disturbed one. What
+// one process cannot average out is its own placement in memory (code alignment, cache sets),
+// which differs between processes: scripts/benchmarks/run_benchmarks.sh runs several.
+//
 // The checksum of a row is computed once after timing, from the outputs the last timed
 // call left behind, as the sum of (x + x^2) over every entry of robot 0's output (see
 // checksum_entries). Rows of one algorithm on different backends therefore report the
@@ -12,6 +18,7 @@
 
 #include "options.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -23,8 +30,10 @@
 #endif
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace articulus::benchmarks
 {
@@ -44,13 +53,19 @@ namespace articulus::benchmarks
     class Report
     {
     public:
-        void configure(OutputFormat format, std::string filter)
+        void configure(const Options& options)
         {
-            format_ = format;
-            filter_ = std::move(filter);
+            format_ = options.output;
+            filter_ = options.filter;
+            backends_ = options.backends;
+            dump_samples_ = options.dump_samples;
+            threads_ = options.threads == 0
+                ? static_cast<int>(std::max(1u, std::thread::hardware_concurrency()))
+                : options.threads;
             if (format_ == OutputFormat::Csv) {
                 std::cout << "family,model,pose,precision,scenario,backend,robots,algorithm,mode,"
-                             "ns_per_batch,ns_per_robot,checksum\n";
+                             "ns_per_batch,ns_per_robot,checksum"
+                          << (dump_samples_ ? ",samples\n" : "\n");
             }
         }
 
@@ -72,23 +87,58 @@ namespace articulus::benchmarks
             return filter_.empty() || algorithm.find(filter_) != std::string_view::npos;
         }
 
+        // Whether `backend` ("CPU", "SIMD", "Pinocchio...", "CUDA-...") runs: --backends selects
+        // the host ones, and with several SIMD threads only the SIMD rows run.
+        bool wants_backend(std::string_view backend) const
+        {
+            if (backend.rfind("CUDA", 0) == 0) {
+                return true;
+            }
+            const std::string_view name = backend == "CPU" ? "cpu"
+                : backend.rfind("SIMD", 0) == 0          ? "simd"
+                                                         : "pinocchio";
+            if ((threads_ != 1 || batched_only_) && name != "simd") {
+                return false;
+            }
+            return backends_.empty()
+                || std::find(backends_.begin(), backends_.end(), name) != backends_.end();
+        }
+
+        // Whether only the batched backends (SIMD, CUDA) run: the runner sets it for every
+        // `--robots` count after the first.
+        void set_batched_only(bool batched_only) { batched_only_ = batched_only; }
+
+        // The samples of the next row (time_samples records them), for --dump-samples.
+        void record_samples(std::vector<double> samples) { samples_ = std::move(samples); }
+
         void row(std::string_view backend, int robots, std::string_view mode,
             std::string_view algorithm, double ns_per_batch, double checksum)
         {
+            const std::string label = backend == "SIMD" && threads_ != 1
+                ? "SIMD-" + std::to_string(threads_) + "T"
+                : std::string(backend);
+            const std::vector<double> samples = std::exchange(samples_, { });
             if (format_ == OutputFormat::Csv) {
                 std::cout << family_ << ',' << section_.model << ',' << section_.pose << ','
-                          << section_.precision << ',' << section_.scenario << ',' << backend << ','
+                          << section_.precision << ',' << section_.scenario << ',' << label << ','
                           << robots << ',' << algorithm << ',' << mode << ','
                           << std::setprecision(10) << ns_per_batch << ',' << ns_per_batch / robots
                           << ',';
                 if (!std::isnan(checksum)) {
                     std::cout << std::setprecision(17) << checksum;
                 }
+                if (dump_samples_) {
+                    std::cout << ',';
+                    for (std::size_t index = 0; index < samples.size(); ++index) {
+                        std::cout << (index == 0 ? "" : ";") << std::setprecision(10)
+                                  << samples[index];
+                    }
+                }
                 std::cout << '\n';
                 return;
             }
             print_header();
-            std::cout << std::left << std::setw(13) << backend << std::right << std::setw(6)
+            std::cout << std::left << std::setw(13) << label << std::right << std::setw(6)
                       << robots << "  " << std::left << std::setw(26) << algorithm << std::setw(11)
                       << mode << std::right << std::fixed << std::setprecision(2) << std::setw(14)
                       << ns_per_batch << " ns/batch " << std::setw(12) << ns_per_batch / robots
@@ -129,6 +179,11 @@ namespace articulus::benchmarks
 
         OutputFormat format_ { OutputFormat::Text };
         std::string filter_;
+        std::vector<std::string> backends_;
+        bool dump_samples_ { false };
+        int threads_ { 1 };
+        bool batched_only_ { false };
+        std::vector<double> samples_;
         std::string family_;
         std::string precision_ { "double" };
         Section section_;
@@ -162,18 +217,51 @@ namespace articulus::benchmarks
 #endif
     }
 
-    // Nanoseconds per call of `function`, after `warmup` untimed calls.
-    template <class Function> double time_host(Function&& function, int warmup, int iterations)
+    // The median time of one call, in nanoseconds. `seconds(calls)` runs `calls` calls and returns
+    // the seconds they took (by whatever clock suits the backend). Untimed warmup calls run for
+    // `--warmup-ms`, in doubling rounds whose last one gives the time per call; that sets how many
+    // calls fill a sample of `--sample-ms` (at least one). Then `--samples` samples run, and the
+    // median of their per-call times is returned (every sample is recorded for --dump-samples).
+    template <class Seconds> double time_samples(const Options& options, Seconds&& seconds)
     {
-        for (int iteration = 0; iteration < warmup; ++iteration) {
-            call_and_sink(function);
+        const double warmup = options.warmup_ms * 1e-3;
+        long long calls = 1;
+        double elapsed = 0.0;
+        double per_call = 0.0;
+        do {
+            const double round = seconds(calls);
+            elapsed += round;
+            per_call = round / static_cast<double>(calls);
+            if (elapsed < warmup) {
+                calls *= 2;
+            }
+        } while (elapsed < warmup);
+        calls = per_call > 0.0
+            ? std::max(1LL, static_cast<long long>(options.sample_ms * 1e-3 / per_call + 0.5))
+            : 1;
+        std::vector<double> samples;
+        for (int sample = 0; sample < options.samples; ++sample) {
+            samples.push_back(seconds(calls) * 1e9 / static_cast<double>(calls));
         }
-        const auto start = std::chrono::steady_clock::now();
-        for (int iteration = 0; iteration < iterations; ++iteration) {
-            call_and_sink(function);
-        }
-        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() * 1e9
-            / iterations;
+        std::vector<double> sorted = samples;
+        std::sort(sorted.begin(), sorted.end());
+        const std::size_t middle = sorted.size() / 2;
+        const double median = sorted.size() % 2 == 1 ? sorted[middle]
+                                                     : 0.5 * (sorted[middle - 1] + sorted[middle]);
+        report().record_samples(std::move(samples));
+        return median;
+    }
+
+    // Nanoseconds per call of `function` on the host clock (see time_samples).
+    template <class Function> double time_host(const Options& options, Function&& function)
+    {
+        return time_samples(options, [&](long long calls) {
+            const auto start = std::chrono::steady_clock::now();
+            for (long long call = 0; call < calls; ++call) {
+                call_and_sink(function);
+            }
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        });
     }
 
     // Times `compute` on the host and reports one row whose checksum is `checksum()`, read
@@ -183,10 +271,10 @@ namespace articulus::benchmarks
     double host_row(const Options& options, std::string_view backend, int robots,
         std::string_view mode, std::string_view algorithm, Compute&& compute, Checksum&& checksum)
     {
-        if (!report().wants(algorithm)) {
+        if (!report().wants(algorithm) || !report().wants_backend(backend)) {
             return no_checksum;
         }
-        const double ns = time_host(compute, options.warmup, options.iterations);
+        const double ns = time_host(options, compute);
         report().row(backend, robots, mode, algorithm, ns, checksum());
         return ns;
     }

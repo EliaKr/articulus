@@ -29,7 +29,7 @@ namespace articulus
     {
         T angle { };
 
-        ARTICULUS_HD constexpr SO2() = default;
+        constexpr SO2() = default;
         ARTICULUS_HD explicit constexpr SO2(T angle_) : angle(angle_) { }
 
         ARTICULUS_HD static constexpr SO2 identity() { return SO2 { }; }

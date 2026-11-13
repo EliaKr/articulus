@@ -35,6 +35,5 @@ int main(int argc, char** argv)
     };
     Options defaults;
     defaults.robots = 4096;
-    defaults.iterations = 1000;
     return run_families(families, Executable::Cuda, defaults, argc, argv);
 }

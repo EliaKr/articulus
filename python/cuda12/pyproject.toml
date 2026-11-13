@@ -1,0 +1,49 @@
+# The plugin wheel `articulus-cuda12`: only the CUDA extension (`articulus_cuda12._cuda`), built with CUDA 12,
+# which `articulus` picks up as `articulus.cuda`; installed by `pip install articulus[cuda12]`. Keep the
+# version, the `articulus` pin and nanobind in step with the root pyproject.toml.
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind==3.1.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "articulus-cuda12"
+version = "0.1.0"
+description = "The CUDA 12 backend of Articulus (articulus.cuda)"
+readme = { text = "The CUDA 12 GPU backend of [Articulus](https://pypi.org/project/articulus/). Install it with `pip install articulus[cuda12]` and use it as `articulus.cuda`; it needs an NVIDIA driver that supports CUDA 12.", content-type = "text/markdown" }
+license = { text = "BSD-3-Clause" }
+requires-python = ">=3.10"
+dependencies = ["articulus==0.1.0"]
+classifiers = [
+    "License :: OSI Approved :: BSD License",
+    "Environment :: GPU :: NVIDIA CUDA :: 12",
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering",
+]
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.version = ">=3.24"
+cmake.build-type = "Release"
+cmake.source-dir = "../.."
+build-dir = "../../build/cuda12-{wheel_tag}"
+wheel.packages = []
+sdist.include = []
+
+[tool.scikit-build.cmake.define]
+ARTICULUS_BUILD_PYTHON = "ON"
+ARTICULUS_PYTHON_CUDA_PACKAGE = "articulus_cuda12"
+ARTICULUS_BUILD_CUDA = "ON"
+ARTICULUS_CUDA_STATIC_RUNTIME = "ON"   # no libcudart in the wheel: only the driver is needed
+# SASS for Ampere (A100; RTX 30 also runs on Ada), Hopper and Blackwell (RTX 50), and PTX for newer GPUs.
+# --compress-mode=size keeps the wheel under PyPI's 100 MiB file limit; --threads 0 compiles the
+# architectures of a file in parallel (constrained_dynamics.cu alone is ~8 min per architecture).
+CMAKE_CUDA_ARCHITECTURES = "80-real;86-real;90-real;120-real;120-virtual"
+CMAKE_CUDA_FLAGS = "--compress-mode=size --threads 0"
+ARTICULUS_INSTALL = "OFF"
+ARTICULUS_BUILD_TESTS = "OFF"
+ARTICULUS_BUILD_SIMD_TESTS = "OFF"
+ARTICULUS_BUILD_URDF = "OFF"
+ARTICULUS_BUILD_VIEWER = "OFF"
+ARTICULUS_DEPENDENCY_MODE = "AUTO"
+ARTICULUS_FETCH_MISSING_DEPENDENCIES = "ON"

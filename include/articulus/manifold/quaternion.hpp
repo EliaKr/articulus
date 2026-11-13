@@ -45,7 +45,7 @@ namespace articulus
         T y { };
         T z { };
 
-        ARTICULUS_HD constexpr Quaternion() = default;
+        constexpr Quaternion() = default;
         ARTICULUS_HD constexpr Quaternion(T w_, T x_, T y_, T z_) : w(w_), x(x_), y(y_), z(z_) { }
 
         ARTICULUS_HD static constexpr Quaternion identity() { return { }; }

@@ -4,6 +4,8 @@
 #define ARTICULUS_ENABLE_RUNTIME_VALIDATION 0
 #endif
 
+// ARTICULUS_HD is left off `= default` constructors: nvcc makes them host-device already, and CUDA 12
+// warns that the annotation is ignored (20012-D).
 #if defined(__CUDACC__)
 #define ARTICULUS_HD __host__ __device__
 #define ARTICULUS_FORCEINLINE __forceinline__

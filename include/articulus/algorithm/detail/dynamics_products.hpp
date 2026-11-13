@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <initializer_list>
 #include <type_traits>
 
 namespace articulus::detail
@@ -84,8 +83,10 @@ namespace articulus::detail
 #endif
         workspace.invalidate_body_state();
         compute_dynamics_kinematics(model, q, workspace);
-        for (T* output :
-            { arguments.y, arguments.dy, arguments.q_bar, arguments.v_bar, arguments.x_bar }) {
+        // A named array: nvcc 12.9 mistranslated the range-for over the braced list here.
+        T* const outputs[]
+            = { arguments.y, arguments.dy, arguments.q_bar, arguments.v_bar, arguments.x_bar };
+        for (T* output : outputs) {
             if (output != nullptr) {
                 std::fill(output, output + model.nv, T(0));
             }

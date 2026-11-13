@@ -26,7 +26,7 @@ namespace articulus
     {
         T v[9] { };
 
-        ARTICULUS_HD constexpr Mat3() = default;
+        constexpr Mat3() = default;
 
         ARTICULUS_HD constexpr Mat3(T m00, T m01, T m02, T m10, T m11, T m12, T m20, T m21, T m22) :
             v { m00, m01, m02, m10, m11, m12, m20, m21, m22 }

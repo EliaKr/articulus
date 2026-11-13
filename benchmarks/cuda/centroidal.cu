@@ -40,6 +40,21 @@ namespace articulus::benchmarks
             return values;
         }
 
+        // fill's values of `entries` for every robot, coordinate-major: robot 0 gets what the
+        // CPU rows use (whatever the batch size), so the rows of every backend compute the same
+        // quantity.
+        template <class T> std::vector<T> fill(std::size_t entries, std::size_t robots)
+        {
+            const std::vector<T> one = fill<T>(entries);
+            std::vector<T> values(entries * robots);
+            for (std::size_t i = 0; i < entries; ++i) {
+                for (std::size_t robot = 0; robot < robots; ++robot) {
+                    values[i * robots + robot] = one[i];
+                }
+            }
+            return values;
+        }
+
     } // namespace
 
     void run_cuda_centroidal(const Options& options)
@@ -55,16 +70,16 @@ namespace articulus::benchmarks
                 const auto& state = setup.state;
                 const std::size_t robots = static_cast<std::size_t>(setup.robots);
                 const std::size_t nv = setup.nv;
-                batch.upload_dq(fill<T>(nv * robots));
-                batch.upload_dv(fill<T>(nv * robots));
-                batch.upload_da(fill<T>(nv * robots));
-                batch.upload_tau_bar(fill<T>(nv * robots));
-                DeviceVector<T> f(fill<T>(6 * robots)), df(fill<T>(6 * robots));
+                batch.upload_dq(fill<T>(nv, robots));
+                batch.upload_dv(fill<T>(nv, robots));
+                batch.upload_da(fill<T>(nv, robots));
+                batch.upload_tau_bar(fill<T>(nv, robots));
+                DeviceVector<T> f(fill<T>(6, robots)), df(fill<T>(6, robots));
                 DeviceVector<T> h(6 * robots), dh(6 * robots);
                 DeviceVector<T> A(nv * 6 * robots), dA(nv * 6 * robots), dA2(nv * 6 * robots),
                     dA3(nv * 6 * robots);
                 DeviceVector<T> C(nv * nv * robots), dC(nv * nv * robots);
-                DeviceVector<T> C_bar(fill<T>(nv * nv * robots)), map_bar(fill<T>(nv * 6 * robots));
+                DeviceVector<T> C_bar(fill<T>(nv * nv, robots)), map_bar(fill<T>(nv * 6, robots));
                 std::vector<T> host;
                 const auto fetch = [&](T* source, std::size_t entries) {
                     host.resize(entries * robots);

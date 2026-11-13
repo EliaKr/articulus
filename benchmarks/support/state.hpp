@@ -4,7 +4,7 @@
 // for the scalar rows, and the tangent/cotangent directions of the JVP/VJP rows.
 //
 // Every value robot r receives depends only on r (and the seed), never on the batch size,
-// so robot 0 is identical in the scalar, CPU-loop, SIMD, CUDA and Pinocchio rows of every
+// so robot 0 is identical in the scalar, SIMD, CUDA and Pinocchio rows of every
 // process and their checksums compare.
 
 #include "options.hpp"

@@ -3,8 +3,8 @@
 The benchmarks mirror the test layout: one executable per backend boundary, built from a small
 runner (`main.cpp` / `main.cu`) and one source per *family*, with the same family names on both:
 
-- `host/` builds `articulus_benchmarks`: the scalar CPU (one robot), CPU loop and CPU parallel
-  (every robot of the batch on the scalar implementation), SIMD, and, when configured with
+- `host/` builds `articulus_benchmarks`: the scalar CPU (one robot), SIMD (the batch on
+  `--threads` workers; `SIMD-<N>T` with several) and, when configured with
   `ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`, Pinocchio rows.
 - `cuda/` builds `articulus_cuda_benchmarks` (with `ARTICULUS_BUILD_CUDA=ON`): the CUDA rows, in
   double (`CUDA-f64`) and single (`CUDA-f32`) precision. It exits with 77 (skipped) when there
@@ -17,7 +17,7 @@ runner (`main.cpp` / `main.cu`) and one source per *family*, with the same famil
 
 | Family | Host rows | CUDA rows |
 | --- | --- | --- |
-| `dynamics` | RNEA, ABA, CRBA on CPU, CPU loop, (CPU parallel), SIMD, Pinocchio | RNEA, ABA, CRBA |
+| `dynamics` | RNEA, ABA, CRBA on CPU, SIMD, Pinocchio | RNEA, ABA, CRBA |
 | `derivatives` | RNEA-deriv, Minv, ABA-deriv on the same backends | the same |
 | `jvp` | RNEA/ABA JVPs and the `M`/`Minv` matvecs against their dense baselines (`host/matvec.hpp`); Pinocchio dense baselines | the JVPs and matvecs |
 | `vjp` | RNEA/ABA VJPs and the VJPs of the `M`/`Minv` matvecs against their dense or finite-difference baselines; Pinocchio dense baselines | the VJPs |
@@ -43,6 +43,10 @@ articulus_benchmarks --output csv > rows.csv       # machine-readable rows
 
 ## Conventions
 
+- Timing (`time_samples` in `support/report.hpp`): after `--warmup-ms` of untimed calls, a row
+  takes `--samples` samples of as many calls as fill `--sample-ms` and reports the median, per
+  call; `--dump-samples on` adds every sample to the CSV. `--robots` takes a list of batch sizes,
+  run in turn; the single-robot CPU and Pinocchio rows run with the first only.
 - A family runs every selected precision, model and pose (`for_each_precision`,
   `for_each_model_pose`) and reports rows through `report()`: `host_row` / `host_rows`
   (`compute` and `end-to-end`) on the host, `cuda_compute_row` / `cuda_rows` on the device.
@@ -53,10 +57,10 @@ articulus_benchmarks --output csv > rows.csv       # machine-readable rows
   refuses to write the report when two of them disagree. A new row must keep that property
   (compare the same quantity, from the same inputs) or report `no_checksum`.
 - The dense per-robot algorithms (`dynamics`, `derivatives`) use `host/rows.hpp`, which gives
-  every algorithm the same CPU, CPU-loop, CPU-parallel and SIMD rows from one scalar and one
+  every algorithm the same CPU and SIMD rows from one scalar and one
   batched call.
 - Every family is registered as a CTest smoke run (`ctest -L benchmark`, or
-  `ctest -L benchmark_<family>`), one tiny model at two iterations, so a broken benchmark fails
+  `ctest -L benchmark_<family>`), one tiny model at one sample of one call, so a broken benchmark fails
   the test suite.
 
 ## Per-robot parameters
@@ -81,4 +85,3 @@ options, timing, output checks and `RESULT` / CSV rows):
   compare Articulus with [Bard](https://github.com/YueWang996/bard-pytorch-dynamics),
   [frax](https://github.com/StanfordASL/frax) and [GRiD](https://github.com/A2R-Lab/GRiD),
   which are installed separately.
-- `batch_sweep.py` measures SIMD time per robot across batch sizes.

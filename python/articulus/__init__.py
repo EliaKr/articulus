@@ -16,12 +16,27 @@ _sys.modules[__name__ + ".batch"] = batch  # so that `import articulus.batch` wo
 manifold = _core.manifold
 _sys.modules[__name__ + ".manifold"] = manifold  # so that `import articulus.manifold` works
 
-try:  # the CUDA extension exists only when the package was built with CUDA
-    from . import _cuda as cuda
 
+def _import_cuda():
+    """`_cuda` built into this package (a source build with CUDA), else from the plugin wheel of the
+    newest CUDA (`pip install articulus[cuda13]` or `articulus[cuda12]`), else None."""
+    import importlib
+    import warnings
+
+    for package in (__name__, "articulus_cuda13", "articulus_cuda12"):
+        module = package + "._cuda"
+        try:
+            return importlib.import_module(module)
+        except ImportError as error:  # pragma: no cover - depends on the build
+            if not (isinstance(error, ModuleNotFoundError) and error.name in (package, module)):
+                # Installed but broken, e.g. a plugin wheel of another articulus version.
+                warnings.warn(f"articulus.cuda: could not import {module}: {error}", stacklevel=2)
+    return None
+
+
+cuda = _import_cuda()
+if cuda is not None:
     _sys.modules[__name__ + ".cuda"] = cuda
-except ImportError:  # pragma: no cover - depends on the build
-    cuda = None
 
 try:  # the viewer exists only when the package was built with ARTICULUS_BUILD_VIEWER
     from . import _viz as viz

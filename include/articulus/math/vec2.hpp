@@ -20,7 +20,7 @@ namespace articulus
         T x { };
         T y { };
 
-        ARTICULUS_HD constexpr Vec2() = default;
+        constexpr Vec2() = default;
         ARTICULUS_HD constexpr Vec2(T x_, T y_) : x(x_), y(y_) { }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE T& operator[](std::size_t i) { return (&x)[i]; }

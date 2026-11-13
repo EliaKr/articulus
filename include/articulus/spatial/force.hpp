@@ -23,7 +23,7 @@ namespace articulus
         Vec3<T> torque { };
         Vec3<T> force { };
 
-        ARTICULUS_HD constexpr SpatialForce() = default;
+        constexpr SpatialForce() = default;
         ARTICULUS_HD constexpr SpatialForce(const Vec3<T>& n, const Vec3<T>& f) :
             torque(n), force(f)
         { }

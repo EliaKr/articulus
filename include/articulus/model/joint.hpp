@@ -100,7 +100,7 @@ namespace articulus
         // if a joint is built by hand.
         AxisKind axis_kind { AxisKind::X };
 
-        ARTICULUS_HD RevoluteJoint() = default;
+        RevoluteJoint() = default;
         ARTICULUS_HD explicit RevoluteJoint(const Vec3<T>& axis_) :
             axis(axis_.normalized()), axis_kind(classify_axis(axis))
         { }
@@ -170,7 +170,7 @@ namespace articulus
         Vec3<T> axis { T(1), T(0), T(0) };
         AxisKind axis_kind { AxisKind::X };
 
-        ARTICULUS_HD ContinuousRotationJoint() = default;
+        ContinuousRotationJoint() = default;
         ARTICULUS_HD explicit ContinuousRotationJoint(const Vec3<T>& axis_) :
             axis(axis_.normalized()), axis_kind(classify_axis(axis))
         { }
@@ -237,7 +237,7 @@ namespace articulus
     {
         Vec3<T> axis { T(1), T(0), T(0) };
 
-        ARTICULUS_HD PrismaticJoint() = default;
+        PrismaticJoint() = default;
         ARTICULUS_HD explicit PrismaticJoint(const Vec3<T>& axis_) : axis(axis_.normalized()) { }
 
         ARTICULUS_HD int nq() const { return 1; }
@@ -361,7 +361,7 @@ namespace articulus
         Vec3<T> axis { T(1), T(0), T(0) };
         T pitch { };
 
-        ARTICULUS_HD ScrewJoint() = default;
+        ScrewJoint() = default;
         ARTICULUS_HD ScrewJoint(const Vec3<T>& axis_, T pitch_) :
             axis(axis_.normalized()), pitch(pitch_)
         { }
@@ -421,7 +421,7 @@ namespace articulus
     {
         Vec3<T> axis { T(1), T(0), T(0) };
 
-        ARTICULUS_HD CylindricalJoint() = default;
+        CylindricalJoint() = default;
         ARTICULUS_HD explicit CylindricalJoint(const Vec3<T>& axis_) : axis(axis_.normalized()) { }
 
         // Configuration and tangent layout: (rotation, translation).
@@ -618,7 +618,7 @@ namespace articulus
         // Tangent layout: (angular_z, linear_x, linear_y).
         Mat3<T> basis = Mat3<T>::identity();
 
-        ARTICULUS_HD SE2Joint() = default;
+        SE2Joint() = default;
         ARTICULUS_HD explicit SE2Joint(const Vec3<T>& normal) : basis(make_basis(normal)) { }
 
         ARTICULUS_HD int nq() const { return 3; }

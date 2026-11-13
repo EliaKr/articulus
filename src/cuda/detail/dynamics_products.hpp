@@ -132,8 +132,10 @@ namespace articulus::cuda::detail
         }
         const std::size_t bytes
             = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size() * sizeof(T);
-        for (T* output :
-            { arguments.y, arguments.dy, arguments.q_bar, arguments.v_bar, arguments.x_bar }) {
+        // A named array: nvcc 12.9 mistranslated the range-for over the braced list here.
+        T* const outputs[]
+            = { arguments.y, arguments.dy, arguments.q_bar, arguments.v_bar, arguments.x_bar };
+        for (T* output : outputs) {
             if (output != nullptr) {
                 check(cudaMemsetAsync(output, 0, bytes, stream), "cudaMemsetAsync product output");
             }

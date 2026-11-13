@@ -447,7 +447,7 @@ endif()
 
 if(ARTICULUS_BUILD_BENCHMARKS)
     # The benchmark families (benchmarks/README.md): articulus_benchmarks (host: scalar CPU,
-    # CPU-loop, CPU-parallel, SIMD, and Pinocchio rows when available) and, with CUDA,
+    # SIMD, and Pinocchio rows when available) and, with CUDA,
     # articulus_cuda_benchmarks. Each family is also registered as a quick CTest smoke run
     # (label "benchmark") so a broken benchmark fails the test suite instead of the next
     # published run.
@@ -499,8 +499,7 @@ if(ARTICULUS_BUILD_BENCHMARKS)
             endif()
             add_test(NAME ${target}.${_family}
                 COMMAND ${target} --family ${_family} --model ${_model} --precision both
-                    --robots 5 --warmup 1 --iterations 2 --simulation-steps 3
-                    --simulation-warmup 0 --simulation-iterations 1)
+                    --robots 5 --samples 1 --sample-ms 0 --warmup-ms 0 --simulation-steps 3)
             set_tests_properties(${target}.${_family} PROPERTIES
                 LABELS "benchmark;benchmark_${_family}")
             if(ARG_CUDA)
@@ -509,7 +508,7 @@ if(ARTICULUS_BUILD_BENCHMARKS)
             if(NOT _family STREQUAL "simulation")
                 add_test(NAME ${target}.${_family}_joint_dynamics
                     COMMAND ${target} --family ${_family} --model ${_model} --precision both
-                        --robots 5 --warmup 1 --iterations 2 --joint-dynamics on
+                        --robots 5 --samples 1 --sample-ms 0 --warmup-ms 0 --joint-dynamics on
                         --parameters per-robot)
                 set_tests_properties(${target}.${_family}_joint_dynamics PROPERTIES
                     LABELS "benchmark;benchmark_${_family}")
@@ -517,6 +516,15 @@ if(ARTICULUS_BUILD_BENCHMARKS)
                     set_tests_properties(${target}.${_family}_joint_dynamics PROPERTIES
                         SKIP_RETURN_CODE 77)
                 endif()
+            endif()
+            # The multi-threaded SIMD rows (SIMD-<N>T; the other host rows are skipped).
+            if(NOT ARG_CUDA)
+                add_test(NAME ${target}.${_family}_threads
+                    COMMAND ${target} --family ${_family} --model ${_model} --precision both
+                        --robots 5 --samples 1 --sample-ms 0 --warmup-ms 0 --simulation-steps 3
+                        --threads 2)
+                set_tests_properties(${target}.${_family}_threads PROPERTIES
+                    LABELS "benchmark;benchmark_${_family}")
             endif()
         endforeach()
     endfunction()

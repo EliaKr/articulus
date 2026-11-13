@@ -59,7 +59,7 @@ namespace articulus
         SO2<T> rotation { };
         Vec2<T> translation { };
 
-        ARTICULUS_HD constexpr SE2() = default;
+        constexpr SE2() = default;
         ARTICULUS_HD constexpr SE2(const SO2<T>& r, const Vec2<T>& t) : rotation(r), translation(t)
         { }
 

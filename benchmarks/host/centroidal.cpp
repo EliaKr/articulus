@@ -73,6 +73,21 @@ namespace articulus::benchmarks
             return values;
         }
 
+        // cotangent's values of `entries` for every robot, coordinate-major: robot 0 gets what the
+        // CPU rows use (whatever the batch size), so the rows of every backend compute the same
+        // quantity.
+        template <class T> std::vector<T> cotangent(std::size_t entries, std::size_t robots)
+        {
+            const std::vector<T> one = cotangent<T>(entries);
+            std::vector<T> values(entries * robots);
+            for (std::size_t i = 0; i < entries; ++i) {
+                for (std::size_t robot = 0; robot < robots; ++robot) {
+                    values[i * robots + robot] = one[i];
+                }
+            }
+            return values;
+        }
+
         template <class T>
         void cpu_rows(const Options& options, const Model<T>& model, const BatchState<T>& state)
         {
@@ -336,13 +351,13 @@ namespace articulus::benchmarks
             apply_parameter_mode(options, model, robots, ws);
             simd::Batch<T, Width> batch(model, robots, options.threads);
             apply_parameter_mode(options, model, robots, batch.workspace());
-            const std::vector<T> dq = cotangent<T>(nv * count), dv = cotangent<T>(nv * count),
-                                 bar = cotangent<T>(nv * count), f = cotangent<T>(6 * count),
-                                 df = cotangent<T>(6 * count);
+            const std::vector<T> dq = cotangent<T>(nv, count), dv = cotangent<T>(nv, count),
+                                 bar = cotangent<T>(nv, count), f = cotangent<T>(6, count),
+                                 df = cotangent<T>(6, count);
             std::vector<T> y(nv * count), dy(y), q_bar(y), v_bar(y), x_bar(y), h(6 * count), dh(h);
             std::vector<T> C(nv * nv * count), A(nv * 6 * count), dA(A), dA2(A), dA3(A), dC(C);
-            const std::vector<T> C_bar = cotangent<T>(nv * nv * count),
-                                 map_bar = cotangent<T>(nv * 6 * count);
+            const std::vector<T> C_bar = cotangent<T>(nv * nv, count),
+                                 map_bar = cotangent<T>(nv * 6, count);
             const T* q = state.q.data();
             const T* v = state.v.data();
             const T* a = state.a.data();

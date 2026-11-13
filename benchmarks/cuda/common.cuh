@@ -35,45 +35,44 @@ namespace articulus::benchmarks
         articulus::cuda::detail::check(cudaDeviceSynchronize(), label);
     }
 
-    template <class Function> double time_cuda(Function&& function, int warmup, int iterations)
+    // Nanoseconds per call of `function` on the device clock: CUDA events around every sample
+    // (see time_samples).
+    template <class Function> double time_cuda(const Options& options, Function&& function)
     {
-        for (int iteration = 0; iteration < warmup; ++iteration) {
-            function();
-        }
-        synchronize("CUDA benchmark warmup");
         cudaEvent_t start = nullptr;
         cudaEvent_t stop = nullptr;
         articulus::cuda::detail::check(cudaEventCreate(&start), "cudaEventCreate start");
         articulus::cuda::detail::check(cudaEventCreate(&stop), "cudaEventCreate stop");
-        articulus::cuda::detail::check(cudaEventRecord(start), "cudaEventRecord start");
-        for (int iteration = 0; iteration < iterations; ++iteration) {
-            function();
-        }
-        articulus::cuda::detail::check(cudaEventRecord(stop), "cudaEventRecord stop");
-        articulus::cuda::detail::check(cudaEventSynchronize(stop), "cudaEventSynchronize stop");
-        float milliseconds = 0.0F;
-        articulus::cuda::detail::check(
-            cudaEventElapsedTime(&milliseconds, start, stop), "cudaEventElapsedTime");
+        const double ns = time_samples(options, [&](long long calls) {
+            articulus::cuda::detail::check(cudaEventRecord(start), "cudaEventRecord start");
+            for (long long call = 0; call < calls; ++call) {
+                function();
+            }
+            articulus::cuda::detail::check(cudaEventRecord(stop), "cudaEventRecord stop");
+            articulus::cuda::detail::check(cudaEventSynchronize(stop), "cudaEventSynchronize stop");
+            float milliseconds = 0.0F;
+            articulus::cuda::detail::check(
+                cudaEventElapsedTime(&milliseconds, start, stop), "cudaEventElapsedTime");
+            return static_cast<double>(milliseconds) * 1e-3;
+        });
         articulus::cuda::detail::check(cudaEventDestroy(start), "cudaEventDestroy start");
         articulus::cuda::detail::check(cudaEventDestroy(stop), "cudaEventDestroy stop");
-        return static_cast<double>(milliseconds) * 1e6 / iterations;
+        return ns;
     }
 
-    // Host-clock timing; `function` must end with a synchronizing download.
-    template <class Function>
-    double time_end_to_end(Function&& function, int warmup, int iterations)
+    // Nanoseconds per call on the host clock, synchronized after every sample; `function` must
+    // end with a synchronizing download.
+    template <class Function> double time_end_to_end(const Options& options, Function&& function)
     {
-        for (int iteration = 0; iteration < warmup; ++iteration) {
-            function();
-        }
-        synchronize("CUDA benchmark end-to-end warmup");
-        const auto start = std::chrono::steady_clock::now();
-        for (int iteration = 0; iteration < iterations; ++iteration) {
-            function();
-        }
         synchronize("CUDA benchmark end-to-end");
-        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() * 1e9
-            / iterations;
+        return time_samples(options, [&](long long calls) {
+            const auto start = std::chrono::steady_clock::now();
+            for (long long call = 0; call < calls; ++call) {
+                function();
+            }
+            synchronize("CUDA benchmark end-to-end");
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        });
     }
 
     template <class T, class Compute, class Checksum>
@@ -83,7 +82,7 @@ namespace articulus::benchmarks
         if (!report().wants(algorithm)) {
             return;
         }
-        const double ns = time_cuda(compute, options.warmup, options.iterations);
+        const double ns = time_cuda(options, compute);
         report().row(cuda_backend<T>(), options.robots, "compute", algorithm, ns, checksum());
     }
 
@@ -94,7 +93,7 @@ namespace articulus::benchmarks
         if (!report().wants(algorithm)) {
             return;
         }
-        const double ns = time_end_to_end(end_to_end, options.warmup, options.iterations);
+        const double ns = time_end_to_end(options, end_to_end);
         report().row(cuda_backend<T>(), options.robots, "end-to-end", algorithm, ns, checksum());
     }
 

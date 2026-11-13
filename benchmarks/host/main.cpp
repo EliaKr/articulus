@@ -1,4 +1,4 @@
-// articulus_benchmarks: the host (scalar CPU, CPU-loop, CPU-parallel, SIMD) benchmarks,
+// articulus_benchmarks: the host (scalar CPU and batched SIMD) benchmarks,
 // with Pinocchio comparison rows when built with ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS.
 // `--list` prints the families; `--help` the options.
 

@@ -1,5 +1,7 @@
 [build-system]
-requires = ["scikit-build-core>=0.10", "nanobind>=2.4"]
+# nanobind is pinned: `_core` and the plugin wheels' `_cuda` share types through nanobind's ABI tag,
+# so the wheels of one release must be built with the same nanobind (python/cuda*/pyproject.toml too).
+requires = ["scikit-build-core>=0.10", "nanobind==3.1.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -8,17 +10,25 @@ version = "0.1.0"
 description = "Rigid-body dynamics (kinematics, Jacobians, center of mass, RNEA, ABA, CRBA, analytical derivatives) with scalar and SIMD-batched execution"
 readme = "python/README.md"
 license = { text = "BSD-3-Clause" }
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = ["numpy>=1.22"]
 classifiers = [
     "License :: OSI Approved :: BSD License",
     "Programming Language :: C++",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering",
 ]
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+# The GPU backend (`articulus.cuda`) as a plugin wheel per CUDA major version, of exactly this release.
+cuda12 = ["articulus-cuda12==0.1.0"]
+cuda13 = ["articulus-cuda13==0.1.0"]
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
@@ -37,9 +47,23 @@ ARTICULUS_BUILD_URDF = "ON"
 ARTICULUS_BUILD_VIEWER = "ON"   # the optional browser viewer (articulus.viz)
 # Fetch TinyXML2 and SLEEF when they are not found; pass -Ccmake.define.ARTICULUS_DEPENDENCY_MODE=PREBUILT
 # (and ARTICULUS_PREBUILT_PREFIX) to build offline against installed static libraries, and
-# -Ccmake.define.ARTICULUS_BUILD_CUDA=ON to also build the CUDA extension.
+# -Ccmake.define.ARTICULUS_BUILD_CUDA=ON to also build the CUDA extension into the package (source builds;
+# the published wheels carry it in the plugin wheels instead, python/cuda*/pyproject.toml).
 ARTICULUS_DEPENDENCY_MODE = "AUTO"
 ARTICULUS_FETCH_MISSING_DEPENDENCIES = "ON"
+
+# The CPU wheels (`articulus`): manylinux_2_28 x86-64, CPython 3.10-3.14, built and tested by
+# .github/workflows/wheels.yml (locally: `uvx cibuildwheel`). The CUDA plugins are built by
+# scripts/build_cuda_wheels.sh instead.
+[tool.cibuildwheel]
+build = "cp310-* cp311-* cp312-* cp313-* cp314-*"
+skip = "*-musllinux_*"
+archs = ["x86_64"]
+manylinux-x86_64-image = "manylinux_2_28"
+build-frontend = "build[uv]"
+config-settings = { "cmake.define.ARTICULUS_WARNINGS_AS_ERRORS" = "ON", "cmake.define.ARTICULUS_NATIVE_ARCHITECTURE" = "x86-64-v3" }
+test-requires = ["pytest>=7"]
+test-command = "python -m pytest -q {project}/python/tests"
 
 [tool.pytest.ini_options]
 testpaths = ["python/tests"]

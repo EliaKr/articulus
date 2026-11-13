@@ -62,7 +62,7 @@ namespace articulus
     {
         Mat3<T> rotation = Mat3<T>::identity();
 
-        ARTICULUS_HD constexpr SO3() = default;
+        constexpr SO3() = default;
         ARTICULUS_HD explicit constexpr SO3(const Mat3<T>& matrix) : rotation(matrix) { }
         ARTICULUS_HD explicit SO3(const Quaternion<T>& quaternion) : rotation(quaternion.matrix())
         { }

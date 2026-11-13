@@ -26,7 +26,7 @@ namespace articulus
         Vec3<T> angular { };
         Vec3<T> linear { };
 
-        ARTICULUS_HD constexpr SpatialMotion() = default;
+        constexpr SpatialMotion() = default;
         ARTICULUS_HD constexpr SpatialMotion(const Vec3<T>& w, const Vec3<T>& v) :
             angular(w), linear(v)
         { }

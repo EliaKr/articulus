@@ -294,6 +294,9 @@ namespace articulus::benchmarks
         if constexpr (!std::is_same_v<T, double>) {
             return false;
         } else {
+            if (!report().wants_backend("Pinocchio")) {
+                return false;
+            }
             if (options.constrain_mimic) {
                 report().note("Pinocchio rows skipped: Pinocchio has no mimic constraints");
                 return false;

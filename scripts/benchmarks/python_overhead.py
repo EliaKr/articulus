@@ -66,8 +66,7 @@ def cpp_rows(build_dir: str | None, executable: str, model: str, robots: int, pr
     if build_dir is None or not path.exists():
         return {}
     command = [str(path), "--family", "dynamics", "--model", model, "--pose", "neutral",
-               "--robots", str(robots), "--precision", precision, "--warmup", str(args.warmup),
-               "--iterations", str(args.iterations), "--output", "csv"]
+               "--robots", str(robots), "--precision", precision, "--output", "csv"]
     if executable == "articulus_benchmarks":
         command += ["--threads", str(args.threads)]
     output = subprocess.run(command, capture_output=True, text=True, check=True).stdout

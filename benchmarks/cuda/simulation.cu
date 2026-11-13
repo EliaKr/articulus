@@ -213,20 +213,18 @@ namespace articulus::benchmarks
                           ns_per_rollout / options.simulation_steps, checksum);
                   };
 
-            const double compute_ns = time_cuda(
+            const double compute_ns = time_cuda(options,
                 [&] {
                     reset_compute();
                     rollout();
-                },
-                options.simulation_warmup, options.simulation_iterations);
+                });
             print_rollout("compute", compute_ns, checksum_now());
 
-            const double end_to_end_ns = time_end_to_end(
+            const double end_to_end_ns = time_end_to_end(options,
                 [&] {
                     reset_end_to_end();
                     rollout();
-                },
-                options.simulation_warmup, options.simulation_iterations);
+                });
             print_rollout("end-to-end", end_to_end_ns, checksum_now());
 
             cudaFree(initial_q_device);

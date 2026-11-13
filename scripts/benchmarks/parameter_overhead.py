@@ -131,8 +131,7 @@ def main():
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     mismatches = 0
-    common = ["--precision", "both", "--warmup", "20", "--iterations", "100",
-              "--simulation-iterations", "3"]
+    common = ["--precision", "both", "--samples", "3", "--sample-ms", "1", "--warmup-ms", "2"]
     if args.only != "host":
         times, checksums = collect(args, "articulus_cuda_benchmarks",
                                    ["--robots", args.cuda_robots, *common],

@@ -44,6 +44,19 @@ the optional viewer binding additionally validates pose shapes, finite values an
 JSON (see `../docs/python.md`). C++ `std::invalid_argument` maps to `ValueError`, `std::out_of_range` to `IndexError`
 and `std::logic_error` to `RuntimeError`.
 
+## Installing
+
+Wheels on PyPI (Linux x86-64 with AVX2, CPython 3.10-3.14):
+
+```sh
+pip install articulus             # CPU: scalar and packed-SIMD batch algorithms
+pip install articulus[cuda13]     # + articulus.cuda, CUDA 13 (NVIDIA driver 580 or newer)
+pip install articulus[cuda12]     # + articulus.cuda, CUDA 12 (NVIDIA driver 525 or newer)
+```
+
+The CUDA plugins carry native code for Ampere, Ada, Hopper and Blackwell GPUs (compute capability 8.0 and
+newer) and need no CUDA toolkit; older GPUs need a source build with `ARTICULUS_BUILD_CUDA=ON`.
+
 ## Building
 
 ```sh
@@ -52,8 +65,8 @@ pip install . -Ccmake.define.ARTICULUS_DEPENDENCY_MODE=PREBUILT \
               -Ccmake.define.ARTICULUS_PREBUILT_PREFIX=/path/to/prefix   # offline
 ```
 
-Add `-Ccmake.define.ARTICULUS_BUILD_CUDA=ON` to also build the CUDA batch backend (`articulus.cuda`; see
-`docs/python.md`).
+Add `-Ccmake.define.ARTICULUS_BUILD_CUDA=ON` to also build the CUDA batch backend into the package
+(`articulus.cuda`; see `docs/python.md`).
 
 For development, configure the repository with `-DARTICULUS_BUILD_PYTHON=ON`, build the `_core`
 target and run `PYTHONPATH=<build>/python python -m pytest python/tests`.

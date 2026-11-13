@@ -631,8 +631,7 @@ namespace articulus::simd
             const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
             const T* lambda_bar, const ConstraintSettings<T>& settings, T* lambda, T* q_bar,
             T* v_bar, T* tau_bar, const T* references = nullptr,
-            const ContactForces<T>* applied = nullptr, const T* external_forces = nullptr,
-            const T* external_force_tangents = nullptr)
+            const ContactForces<T>* applied = nullptr, const T* external_forces = nullptr)
         {
             return simd::detail::constrained_step_vjp<ArrayLayout::robot_major>(model, workspace,
                 set, q, v, tau, dt, v_next, q_next_bar, v_next_bar, lambda_bar, settings, lambda,

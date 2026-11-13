@@ -5,27 +5,38 @@
         --doc docs/benchmarks.md --csv docs/benchmarks_data.csv \\
         --tex docs/implementation/benchmark_teaser.tex
 
+    scripts/benchmarks/make_tables.py --results bench-results --preview preview/
+
 `--tex` also writes benchmark_figures.tex next to the teaser: LaTeX macros for the Pinocchio
 figures quoted in the prose of the implementation guide. `--cross-library-tex PATH` turns the
-cross-library tables of `--doc` into a LaTeX summary, with or without `--compare`.
+cross-library tables of `--doc` into a LaTeX summary, with or without `--compare`. `--preview DIR`
+writes DIR/benchmarks.md, a standalone document with every generated block (and the CSV), for
+reviewing a run without touching the docs.
 
 `--results` is the directory written by run_benchmarks.sh (rep1/, rep2/, ..., each holding
-the `--output csv` files of articulus_benchmarks and articulus_cuda_benchmarks). Every table
-cell is the MEDIAN over the repetitions, in nanoseconds per robot. Host rows of a float run
-are keyed as "<backend>-f32" (CUDA rows already name their precision). Tables in the document
-live between marker comments, and only what is between them is rewritten:
+the `--output csv` files of articulus_benchmarks and articulus_cuda_benchmarks; a repetition may
+hold only some of the backends). Every table cell is the MEDIAN over the repetitions (separate
+processes) that measured it, in nanoseconds per robot. Cells are keyed by model, pose, backend,
+batch size (robots), algorithm and mode. Host rows of a float run are keyed as "<backend>-f32"
+(CUDA rows already name their precision). Tables in the document live between marker comments,
+and only what is between them is rewritten:
 
     <!-- bench:begin TABLE_ID -->
     ...generated...
     <!-- bench:end TABLE_ID -->
 
-The CSV holds n / min / p10 / p25 / median / p75 / p90 / max for every measured cell
-(percentiles by linear interpolation), and a variability summary is generated too.
+Every family gets the same layout: one table per robot (rows = the family's algorithms, columns
+= CPU, Pinocchio, SIMD 1/8/16 threads, CUDA f64/f32, compute mode, at the OPERATING_POINT batch
+size for the batched backends), each robot's table in a collapsible <details> block
+(family-<family>), plus a compact end-to-end table (end-to-end time / compute time per backend,
+family-<family>-end-to-end). The CSV holds n / min / p10 / p25 / median / p75 / p90 / max for
+every measured cell (percentiles by linear interpolation), and a variability summary is
+generated too.
 
 Before writing anything the checksums are cross-checked: within one repetition, every row
 of an algorithm (same model, pose, precision and scenario) must report the same checksum on
-every backend, to a relative tolerance (CHECKSUM_TOLERANCE). A mismatch means two backends
-computed different things and is an error unless --allow-checksum-mismatch is given.
+every backend and batch size, to a relative tolerance (CHECKSUM_TOLERANCE). A mismatch means two
+backends computed different things and is an error unless --allow-checksum-mismatch is given.
 """
 import argparse
 import collections
@@ -37,8 +48,14 @@ import re
 import statistics
 import sys
 
-BACKENDS = ("CPU", "CPU-loop", "CPU-parallel", "SIMD", "Pinocchio", "CUDA-f64", "CUDA-f32",
-            "CPU-f32", "CPU-loop-f32", "CPU-parallel-f32", "SIMD-f32")
+# Table columns: (backend key, header). CPU and Pinocchio are single-robot rows; the others are
+# read at the OPERATING_POINT batch size.
+COLUMNS = (("CPU", "CPU"), ("Pinocchio", "Pinocchio"), ("SIMD", "SIMD 1T"), ("SIMD-8T", "SIMD 8T"),
+           ("SIMD-16T", "SIMD 16T"), ("CUDA-f64", "CUDA f64"), ("CUDA-f32", "CUDA f32"))
+SINGLE_ROBOT = ("CPU", "Pinocchio", "CPU-f32", "Pinocchio-f32")
+OPERATING_POINT = 4096
+BACKENDS = ("CPU", "Pinocchio", "SIMD", "SIMD-8T", "SIMD-16T", "CUDA-f64", "CUDA-f32",
+            "CPU-f32", "SIMD-f32", "SIMD-8T-f32", "SIMD-16T-f32")
 NAMES = {"arm": "Arm", "a1": "A1", "g1": "G1", "go2": "Go2", "panda": "Panda", "talos": "Talos"}
 # Relative checksum tolerance by (precision, rollout): a rollout amplifies rounding over its
 # steps (see report_checksum_match in benchmarks/support/simulation.hpp).
@@ -50,6 +67,11 @@ SIMULATION_ROWS = [("A1", "neutral"), ("G1", "neutral"), ("Go2", "neutral"),
                    ("Go2", "standing"), ("Go2", "crouched"), ("Panda", "neutral"),
                    ("Talos", "neutral")]
 SIMULATION_SCENARIOS = ("fixed-gravity-comp", "fixed-pid-sine", "floating-gravity-comp")
+FAMILIES = (("dynamics", "Dynamics"), ("derivatives", "Analytical derivatives"),
+            ("jvp", "Jacobian-vector products"), ("vjp", "Vector-Jacobian products"),
+            ("kinematics", "Kinematics"), ("jacobian", "Jacobians and their time derivatives"),
+            ("center_of_mass", "Center of mass"), ("centroidal", "Centroidal dynamics"),
+            ("contacts", "Contacts"), ("simulation", "Simulation (ns per step)"))
 
 
 # ---------------------------------------------------------------------------- parsing
@@ -60,17 +82,21 @@ def backend_key(row):
     return backend
 
 
-def parse_results(results):
-    """-> ({(model, pose, backend, algo, mode): [ns per robot, one per repetition]},
-           num_reps, {backend: robot count used for that backend's rows},
-           [checksum mismatches])"""
-    data = collections.defaultdict(list)
-    robot_counts = {}
-    mismatches = []
+def rep_directories(results):
     reps = sorted(glob.glob(os.path.join(results, "rep*")),
                   key=lambda p: int(re.sub(r"\D", "", os.path.basename(p)) or 0))
     if not reps:
         sys.exit(f"no rep*/ directories in {results}")
+    return reps
+
+
+def parse_results(results):
+    """-> ({(model, pose, backend, robots, algo, mode): [ns per robot, one per repetition]},
+           num_reps, {family: [algorithms in order of appearance]}, [checksum mismatches])"""
+    data = collections.defaultdict(list)
+    algorithms = collections.OrderedDict()
+    mismatches = []
+    reps = rep_directories(results)
     for rep in reps:
         seen = {}
         checksums = collections.defaultdict(list)
@@ -78,20 +104,25 @@ def parse_results(results):
             with open(path, newline="") as handle:
                 for row in csv.DictReader(handle):
                     model = NAMES.get(row["model"])
-                    if model is None:
+                    # A process that was stopped leaves a truncated last line.
+                    if model is None or None in row.values():
                         continue
                     backend = backend_key(row)
-                    robot_counts.setdefault(backend, int(row["robots"]))
-                    seen[(model, row["pose"], backend, row["algorithm"], row["mode"])] = \
+                    robots = int(row["robots"])
+                    family = algorithms.setdefault(row["family"], [])
+                    if row["algorithm"] not in family:
+                        family.append(row["algorithm"])
+                    seen[(model, row["pose"], backend, robots, row["algorithm"], row["mode"])] = \
                         float(row["ns_per_robot"])
                     if row["checksum"]:
                         group = (model, row["pose"], row["precision"], row["scenario"],
                                  row["algorithm"])
-                        checksums[group].append((backend, row["mode"], float(row["checksum"])))
+                        checksums[group].append(
+                            (f"{backend}@{robots}", row["mode"], float(row["checksum"])))
         for key, value in seen.items():
             data[key].append(value)
         mismatches += check_checksums(os.path.basename(rep), checksums)
-    return data, len(reps), robot_counts, mismatches
+    return data, len(reps), algorithms, mismatches
 
 
 def check_checksums(rep, checksums):
@@ -127,26 +158,44 @@ def summarize(values):
 
 
 class Cells:
-    def __init__(self, data):
+    def __init__(self, data, operating_point=OPERATING_POINT):
         self.data = data
         self.stats = {k: summarize(v) for k, v in data.items()}
+        self.operating_point = operating_point
         self.missing = set()
 
-    def v(self, row, backend, algo, mode="compute"):
-        key = row + (backend, algo, mode)
-        if key not in self.stats:
-            self.missing.add(key)
+    def robots_for(self, backend):
+        return 1 if backend in SINGLE_ROBOT else self.operating_point
+
+    def get(self, row, backend, algo, mode="compute", robots=None):
+        """The median, or None when the cell was not measured. A simulation row's host time
+        is its "rollout" mode; it stands in for "compute"."""
+        robots = self.robots_for(backend) if robots is None else robots
+        for m in (mode, "rollout") if mode == "compute" else (mode,):
+            s = self.stats.get(row + (backend, robots, algo, m))
+            if s is not None:
+                return s["median"]
+        return None
+
+    def v(self, row, backend, algo, mode="compute", robots=None):
+        """Like get(), but a missing cell is recorded (and NaN): for cells a table needs."""
+        value = self.get(row, backend, algo, mode, robots)
+        if value is None:
+            self.missing.add(row + (backend, robots or self.robots_for(backend), algo, mode))
             return float("nan")
-        return self.stats[key]["median"]
+        return value
 
 
 # ---------------------------------------------------------------------------- formatting
-def ce(cells, row, backend, algo):
-    return f"{cells.v(row, backend, algo):.2f} / {cells.v(row, backend, algo, 'end-to-end'):.2f}"
-
-
-def c(cells, row, backend, algo):
-    return f"{cells.v(row, backend, algo):.2f}"
+def fmt(value):
+    """ns with three significant digits (no exponent), '-' when missing."""
+    if value is None or value != value:
+        return "-"
+    if value < 10:
+        return f"{value:.2f}"
+    if value < 100:
+        return f"{value:.1f}"
+    return f"{value:,.0f}"
 
 
 def x(a, b):
@@ -163,254 +212,154 @@ def table(header, columns, cells, rows=ROWS):
     return lines
 
 
-def simulation_table(cells, scenario):
-    v = cells.v
-    algorithm = f"SE-Euler-{scenario}"
-
-    def simulation_value(row, backend):
-        return f"{v(row, backend, algorithm, 'rollout'):.2f}"
-
-    def simulation_ratio(row):
-        return x(v(row, "Pinocchio", algorithm, "rollout"),
-                 v(row, "CPU", algorithm, "rollout"))
-
-    # Host rows (CPU/CPU-loop/SIMD/Pinocchio) report one number: they
-    # always reset the whole rollout state on the host between rollouts, so
-    # there is no separate transfer-only cost to split out. CUDA rows keep
-    # the compute/end-to-end split used everywhere else in this report,
-    # since a device-resident reset (compute) vs. a host re-upload
-    # (end-to-end) is exactly the kind of transfer-cost difference that
-    # split exists to show.
-    return (
-        ["CPU ns/step", "CPU loop ns/step", "SIMD ns/step", "CUDA-f64 C / E",
-         "CUDA-f32 C / E", "Pinocchio ns/step", "Pinocchio / CPU"],
-        [lambda r: simulation_value(r, "CPU"),
-         lambda r: simulation_value(r, "CPU-loop"),
-         lambda r: simulation_value(r, "SIMD"),
-         lambda r: ce(cells, r, "CUDA-f64", algorithm),
-         lambda r: ce(cells, r, "CUDA-f32", algorithm),
-         lambda r: simulation_value(r, "Pinocchio"), simulation_ratio])
+def present_columns(cells, family_algorithms, rows):
+    """The COLUMNS with at least one measured cell for these algorithms."""
+    return [(b, h) for b, h in COLUMNS
+            if any(cells.get(r, b, a) is not None for r in rows for a in family_algorithms)]
 
 
-def build_tables(cells, robot_counts, simulation_only=False):
-    v = cells.v
-    T = {}
+def robot_table(cells, row, algorithms, columns):
+    """Rows = algorithms, columns = backends, ns per robot (compute); the fastest in bold."""
+    lines = ["| Algorithm | " + " | ".join(h for _, h in columns) + " |",
+             "|---|" + "---:|" * len(columns)]
+    for algo in algorithms:
+        values = [cells.get(row, b, algo) for b, _ in columns]
+        if all(value is None for value in values):
+            continue
+        best = min(value for value in values if value is not None)
+        lines.append(f"| {algo} | " + " | ".join(
+            f"**{fmt(value)}**" if value == best else fmt(value) for value in values) + " |")
+    return lines
 
-    if simulation_only:
-        return {f"simulation-{scenario}": simulation_table(cells, scenario)
-                for scenario in SIMULATION_SCENARIOS}
 
-    def rnea_like(algo):
-        loop_n = robot_counts.get("CPU-loop", 32)
-        return (["CPU C / E", f"CPU loop ({loop_n})", "SIMD C / E", "Pinocchio C"],
-                [lambda r: ce(cells, r, "CPU", algo), lambda r: c(cells, r, "CPU-loop", algo),
-                 lambda r: ce(cells, r, "SIMD", algo), lambda r: c(cells, r, "Pinocchio", algo)])
+def family_tables(cells, family, algorithms):
+    """One <details> block per robot (model / pose) with the family's compute times."""
+    rows = SIMULATION_ROWS if family == "simulation" else ROWS
+    columns = present_columns(cells, algorithms, rows)
+    lines = [f"ns per robot{' per step' if family == 'simulation' else ''}, compute only; "
+             f"CPU and Pinocchio run one robot, the batched backends {cells.operating_point} "
+             "robots. Fastest in bold; - = not available.", ""]
+    for index, row in enumerate(rows):
+        open_attribute = " open" if index == 0 else ""
+        lines += [f"<details{open_attribute}><summary>{row[0]} / {row[1]}</summary>", ""]
+        lines += robot_table(cells, row, algorithms, columns)
+        lines += ["", "</details>", ""]
+    return lines[:-1]
 
-    T["rnea"] = rnea_like("RNEA")
-    T["aba"] = rnea_like("ABA")
-    T["crba"] = rnea_like("CRBA")
 
-    # Analytical derivatives: compute-only timings (ns per robot) for every backend, one table
-    # per algorithm (ratios are in the speed-up table).
-    for key, algo in (("rnea", "RNEA-deriv"), ("minv", "Minv"), ("aba", "ABA-deriv")):
-        T[f"derivatives-{key}"] = (
-            ["CPU", "SIMD", "CUDA f64", "CUDA f32", "Pinocchio"],
-            [lambda r, b=b, a=algo: c(cells, r, b, a)
-             for b in ("CPU", "SIMD", "CUDA-f64", "CUDA-f32", "Pinocchio")])
+def end_to_end_table(cells, family, algorithms):
+    """End-to-end time / compute time, per algorithm and backend: the median over the robots
+    (min - max in parentheses). None when the family has no end-to-end rows."""
+    rows = SIMULATION_ROWS if family == "simulation" else ROWS
+    backends = [(b, h) for b, h in COLUMNS if b != "Pinocchio"]
+    body = []
+    used = set()
+    for algo in algorithms:
+        cells_text = []
+        for backend, _ in backends:
+            ratios = []
+            for row in rows:
+                compute = cells.get(row, backend, algo)
+                end_to_end = cells.get(row, backend, algo, "end-to-end")
+                if compute and end_to_end:
+                    ratios.append(end_to_end / compute)
+            if ratios:
+                used.add(backend)
+                cells_text.append(f"{statistics.median(ratios):.2f}x "
+                                  f"({min(ratios):.2f}-{max(ratios):.2f})")
+            else:
+                cells_text.append("-")
+        if any(text != "-" for text in cells_text):
+            body.append((algo, cells_text))
+    if not body:
+        return None
+    keep = [i for i, (b, _) in enumerate(backends) if b in used]
+    lines = ["End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: "
+             "median over the robots (min-max).", "",
+             "| Algorithm | " + " | ".join(backends[i][1] for i in keep) + " |",
+             "|---|" + "---:|" * len(keep)]
+    for algo, texts in body:
+        lines.append(f"| {algo} | " + " | ".join(texts[i] for i in keep) + " |")
+    return lines
 
-    def triple(algo, label):
-        return ([f"CPU {label}", f"SIMD {label}", f"Pinocchio {label}"],
-                [lambda r: ce(cells, r, "CPU", algo), lambda r: ce(cells, r, "SIMD", algo),
-                 lambda r: c(cells, r, "Pinocchio", algo)])
 
-    def concat(*parts):
-        headers, columns = [], []
-        for h, cols in parts:
-            headers += h
-            columns += cols
-        return headers, columns
+def sweep_table(cells, row, algo, backends=("SIMD", "SIMD-8T", "SIMD-16T", "CUDA-f64", "CUDA-f32")):
+    """ns per robot over the batch sizes for one algorithm."""
+    robots = sorted({k[3] for k in cells.stats if k[:2] == row and k[4] == algo
+                     and k[2] in backends})
+    headers = [h for b, h in COLUMNS if b in backends]
+    lines = ["| Robots | " + " | ".join(headers) + " |", "|---:|" + "---:|" * len(headers)]
+    for n in robots:
+        lines.append(f"| {n} | " + " | ".join(fmt(cells.get(row, b, algo, robots=n))
+                                             for b in backends) + " |")
+    return lines
 
-    def pair(algo, label):
-        return ([f"CPU {label}", f"SIMD {label}"],
-                [lambda r: ce(cells, r, "CPU", algo), lambda r: ce(cells, r, "SIMD", algo)])
 
-    T["host-fk"] = concat(triple("FK", "FK"), triple("FramePose", "frame pose"),
-                          triple("FK+Frames", "FK + frames"))
-    T["host-motions"] = concat(
-        triple("BodyVel", "body vel"), pair("FrameVelAll", "frame vel all"),
-        triple("FrameVelTarget", "frame vel target"), triple("BodyAcc", "body acc"),
-        pair("FrameAccAll", "frame acc all"), triple("FrameAccTarget", "frame acc target"))
-
-    def tree():
-        return (["CPU tree", "SIMD tree", "Pinocchio tree full / cached"],
-                [lambda r: ce(cells, r, "CPU", "JacobianTree"),
-                 lambda r: ce(cells, r, "SIMD", "JacobianTree"),
-                 lambda r: f"{v(r, 'Pinocchio', 'JacobianTree'):.2f} / "
-                           f"{v(r, 'Pinocchio', 'JacobianTree-cached'):.2f}"])
-
-    T["host-jacobians"] = concat(
-        tree(), triple("BodyJac-L", "body J-L"), triple("BodyJac-W", "body J-W"),
-        triple("FrameJac-L", "frame J-L"), triple("FrameJac-W", "frame J-W"))
-
-    # Center of mass and Jacobian time derivatives (com_benchmark). Skipped when the results
-    # predate that benchmark, so older result directories still produce their tables.
-    have_com = any(key[3] == "COM-state" for key in cells.stats)
-    if have_com:
-        T["host-com"] = concat(triple("COM", "COM"), triple("COM-state", "COM state"))
-        T["host-com-jacobians"] = concat(triple("COM-Jac", "COM J"), triple("COM-JacDot", "COM Jdot"))
-        T["host-jacdot"] = concat(
-            triple("JacDotTree", "tree"), triple("BodyJacDot-L", "body Jdot-L"),
-            triple("BodyJacDot-W", "body Jdot-W"), triple("FrameJacDot-L", "frame Jdot-L"),
-            triple("FrameJacDot-W", "frame Jdot-W"))
-        T["host-jacdot-cached"] = (
-            ["CPU body Jdot-L", "SIMD body Jdot-L", "Pinocchio body Jdot-L",
-             "CPU frame Jdot-L", "SIMD frame Jdot-L", "Pinocchio frame Jdot-L",
-             "CPU COM Jdot", "SIMD COM Jdot"],
-            [lambda r, b=b: c(cells, r, b, "BodyJacDot-L-cached") for b in ("CPU", "SIMD", "Pinocchio")]
-            + [lambda r, b=b: c(cells, r, b, "FrameJacDot-L-cached") for b in ("CPU", "SIMD", "Pinocchio")]
-            + [lambda r, b=b: c(cells, r, b, "COM-JacDot-cached") for b in ("CPU", "SIMD")])
-
-    for prec, label in (("CUDA-f64", "f64"), ("CUDA-f32", "f32")):
-        def cu(*algos, prec=prec):
-            return [lambda r, a=a: ce(cells, r, prec, a) for a in algos]
-        T[f"cuda-{label}-dynamics"] = (["RNEA", "ABA", "CRBA"], cu("RNEA", "ABA", "CRBA"))
-        T[f"cuda-{label}-fk"] = (["FK", "Frame pose", "FK + frames"], cu("FK", "FramePose", "FK+Frames"))
-        T[f"cuda-{label}-motions"] = (
-            ["Body velocity", "Frame velocity all", "Frame velocity target", "Body acceleration",
-             "Frame acceleration all", "Frame acceleration target"],
-            cu("BodyVel", "FrameVelAll", "FrameVelTarget", "BodyAcc", "FrameAccAll", "FrameAccTarget"))
-        T[f"cuda-{label}-jacobians"] = (
-            ["Tree", "Body J-L", "Body J-W", "Frame J-L", "Frame J-W"],
-            cu("JacobianTree", "BodyJac-L", "BodyJac-W", "FrameJac-L", "FrameJac-W"))
-        if have_com:
-            T[f"cuda-{label}-com"] = (
-                ["COM", "COM state", "COM J", "COM Jdot"],
-                cu("COM", "COM-state", "COM-Jac", "COM-JacDot"))
-            T[f"cuda-{label}-jacdot"] = (
-                ["Tree", "Body Jdot-L", "Body Jdot-W", "Frame Jdot-L", "Frame Jdot-W"],
-                cu("JacDotTree", "BodyJacDot-L", "BodyJacDot-W", "FrameJacDot-L", "FrameJacDot-W"))
-            T[f"cuda-{label}-jacdot-cached"] = (
-                ["Body Jdot-L cached", "Frame Jdot-L cached", "COM Jdot cached"],
-                [lambda r, a=a: c(cells, r, prec, a)
-                 for a in ("BodyJacDot-L-cached", "FrameJacDot-L-cached", "COM-JacDot-cached")])
-
-    # Matrix-free products: "product / dense baseline" on the CPU and SIMD backends, the
-    # product alone on CUDA, and the dense baseline on Pinocchio (which has no products).
-    def product(name, dense, pinocchio=True):
-        def pair(backend):
-            return lambda r: f"{v(r, backend, name):.2f} / {v(r, backend, dense):.2f}"
-        headers = [f"{name} CPU / dense", f"{name} SIMD / dense", f"{name} CUDA f64",
-                   f"{name} CUDA f32"]
-        columns = [pair("CPU"), pair("SIMD"), lambda r: c(cells, r, "CUDA-f64", name),
-                   lambda r: c(cells, r, "CUDA-f32", name)]
-        if pinocchio:
-            headers.append(f"{name} Pinocchio dense")
-            columns.append(lambda r: c(cells, r, "Pinocchio", dense))
-        return headers, columns
-
-    have_products = any(key[3] == "RNEA-jvp" for key in cells.stats)
-    if have_products:
-        T["jvp-dynamics"] = concat(product("RNEA-jvp", "RNEA-deriv+CRBA+matvec"),
-                                   product("ABA-jvp", "ABA-deriv+matvec"))
-        T["jvp-mass"] = concat(product("M-matvec", "CRBA+matvec"),
-                               product("Minv-matvec", "Minv+matvec"))
-        T["vjp-dynamics"] = concat(product("RNEA-vjp", "RNEA-deriv+CRBA+matvec^T"),
-                                   product("ABA-vjp", "ABA-deriv+matvec^T"))
-        T["vjp-mass"] = concat(product("M-matvec-vjp", "CRBA+FD(2nv)+matvec", False),
-                               product("Minv-matvec-vjp", "Minv+FD(2nv)+matvec", False))
-
-    for scenario in SIMULATION_SCENARIOS:
-        algorithm = f"SE-Euler-{scenario}"
-        if any(key[2:] == ("CPU", algorithm, "rollout") for key in cells.stats):
-            T[f"simulation-{scenario}"] = simulation_table(cells, scenario)
-
-    # speed-ups: P = Pinocchio / CPU, S = CPU / SIMD, C64 / C32 = CPU (double) / CUDA
-    def psc(algo, pin_algo=None, cpu_algo=None):
-        def f(r):
-            cpu = v(r, "CPU", cpu_algo or algo)
-            return " / ".join([x(v(r, "Pinocchio", pin_algo or algo), cpu),
-                               x(cpu, v(r, "SIMD", cpu_algo or algo)),
-                               x(cpu, v(r, "CUDA-f64", cpu_algo or algo)),
-                               x(cpu, v(r, "CUDA-f32", cpu_algo or algo))])
-        return f
-
-    def sc(algo):
-        def f(r):
-            cpu = v(r, "CPU", algo)
-            return " / ".join([x(cpu, v(r, "SIMD", algo)), x(cpu, v(r, "CUDA-f64", algo)),
-                               x(cpu, v(r, "CUDA-f32", algo))])
-        return f
-
-    S = "P / S / C64 / C32"
-    T["speedup-dynamics"] = ([f"RNEA {S}", f"ABA {S}", f"CRBA {S}"],
-                            [psc("RNEA"), psc("ABA"), psc("CRBA")])
-    T["speedup-derivatives"] = (
-        [f"RNEA-deriv {S}", f"Minv {S}", f"ABA-deriv {S}"],
-        [psc("RNEA-deriv"), psc("Minv"), psc("ABA-deriv")])
-    T["speedup-pose"] = ([f"FK {S}", f"Frame pose {S}", f"FK + frames {S}"],
-                         [psc("FK"), psc("FramePose"), psc("FK+Frames")])
-    T["speedup-motions"] = (
-        [f"Body velocity {S}", "Frame velocity all S / C64 / C32", f"Frame velocity target {S}",
-         f"Body acceleration {S}", "Frame acceleration all S / C64 / C32",
-         f"Frame acceleration target {S}"],
-        [psc("BodyVel"), sc("FrameVelAll"), psc("FrameVelTarget"), psc("BodyAcc"),
-         sc("FrameAccAll"), psc("FrameAccTarget")])
-    T["speedup-jacobians"] = (
-        [f"Tree {S}", f"Body J-L {S}", f"Body J-W {S}", f"Frame J-L {S}", f"Frame J-W {S}"],
-        [psc("JacobianTree", pin_algo="JacobianTree-cached"), psc("BodyJac-L"), psc("BodyJac-W"),
-         psc("FrameJac-L"), psc("FrameJac-W")])
-    if have_com:
-        T["speedup-com"] = (
-            [f"COM {S}", f"COM state {S}", f"COM J {S}", f"COM Jdot {S}"],
-            [psc("COM"), psc("COM-state"), psc("COM-Jac"), psc("COM-JacDot")])
-        T["speedup-jacdot"] = (
-            [f"Tree {S}", f"Body Jdot-L {S}", f"Body Jdot-W {S}", f"Frame Jdot-L {S}",
-             f"Frame Jdot-W {S}"],
-            [psc("JacDotTree"), psc("BodyJacDot-L"), psc("BodyJacDot-W"), psc("FrameJacDot-L"),
-             psc("FrameJacDot-W")])
-    return T
+def build_tables(cells, algorithms):
+    blocks = {}
+    for family, _ in FAMILIES:
+        if family not in algorithms:
+            continue
+        blocks[f"family-{family}"] = family_tables(cells, family, algorithms[family])
+        end_to_end = end_to_end_table(cells, family, algorithms[family])
+        if end_to_end:
+            blocks[f"family-{family}-end-to-end"] = end_to_end
+    for algo in ("ABA", "ABA-deriv"):
+        if any(k[4] == algo for k in cells.stats):
+            blocks[f"sweep-g1-{algo.lower()}"] = sweep_table(cells, ("G1", "neutral"), algo)
+    return blocks
 
 
 # ---------------------------------------------------------------------------- ranges
+# Headline algorithms of the speed-up summary: (label, Articulus algorithm, Pinocchio algorithm).
+HEADLINE = [("RNEA", "RNEA", "RNEA"), ("ABA", "ABA", "ABA"), ("CRBA", "CRBA", "CRBA"),
+            ("RNEA derivatives", "RNEA-deriv", "RNEA-deriv"),
+            ("ABA derivatives", "ABA-deriv", "ABA-deriv"), ("Mass-matrix inverse", "Minv", "Minv"),
+            ("Forward kinematics", "FK", "FK"), ("Frame poses", "FramePose", "FramePose"),
+            ("FK + frames", "FK+Frames", "FK+Frames"), ("Body velocity", "BodyVel", "BodyVel"),
+            ("Target frame velocity", "FrameVelTarget", "FrameVelTarget"),
+            ("Body acceleration", "BodyAcc", "BodyAcc"),
+            ("Target frame acceleration", "FrameAccTarget", "FrameAccTarget"),
+            ("Jacobian tree (cached)", "JacobianTree", "JacobianTree-cached"),
+            ("Body Jacobian, local (with FK)", "BodyJac-L", "BodyJac-L"),
+            ("Frame Jacobian, local (with FK)", "FrameJac-L", "FrameJac-L"),
+            ("COM Jacobian", "COM-Jac", "COM-Jac"),
+            ("Constrained ABA", "Constrained-ABA", "Constrained-ABA"),
+            ("Constrained ABA derivatives", "Constrained-ABA-deriv", "Constrained-ABA-deriv"),
+            ("Centroidal derivatives", "Centroidal-deriv", "Centroidal-deriv")]
+
+
 def speedup_ranges(cells):
-    """Min-max of each speed-up over all model/pose rows, so prose can cite generated numbers."""
-    v = cells.v
-    ops = [("RNEA", "RNEA", "RNEA"), ("ABA", "ABA", "ABA"), ("CRBA", "CRBA", "CRBA"),
-           ("Forward kinematics", "FK", "FK"),
-           ("Frame poses", "FramePose", "FramePose"), ("FK + frames", "FK+Frames", "FK+Frames"),
-           ("Body velocity", "BodyVel", "BodyVel"), ("Target frame velocity", "FrameVelTarget", "FrameVelTarget"),
-           ("Body acceleration", "BodyAcc", "BodyAcc"), ("Target frame acceleration", "FrameAccTarget", "FrameAccTarget"),
-           ("Jacobian tree (cached)", "JacobianTree", "JacobianTree-cached"),
-           ("Body Jacobian, local (with FK)", "BodyJac-L", "BodyJac-L"),
-           ("Body Jacobian, world (with FK)", "BodyJac-W", "BodyJac-W"),
-           ("Frame Jacobian, local (with FK)", "FrameJac-L", "FrameJac-L"),
-           ("Frame Jacobian, world (with FK)", "FrameJac-W", "FrameJac-W")]
-    lines = ["| Operation | P: Articulus vs Pinocchio | S: SIMD vs scalar | C64: CUDA f64 vs scalar | C32: CUDA f32 vs scalar |",
-             "|---|---:|---:|---:|---:|"]
+    """Min-max of each speed-up over all model/pose rows, so prose can cite generated numbers.
+    P = Pinocchio / CPU; the others are CPU (one robot) / batched backend (per robot)."""
+    v = cells.get
+    batched = [("SIMD", "SIMD 1T"), ("SIMD-8T", "SIMD 8T"), ("SIMD-16T", "SIMD 16T"),
+               ("CUDA-f64", "CUDA f64"), ("CUDA-f32", "CUDA f32")]
+    lines = [f"Speed-up ranges over the robots; batched backends at {cells.operating_point} robots "
+             "against the single-robot CPU time (per robot).", "",
+             "| Operation | P: Articulus vs Pinocchio | "
+             + " | ".join(f"{h} vs CPU" for _, h in batched) + " |",
+             "|---|" + "---:|" * (1 + len(batched))]
 
     def span(values):
-        return f"{min(values):.2f}x - {max(values):.2f}x"
+        values = [value for value in values if value == value]
+        return f"{min(values):.2f}x - {max(values):.2f}x" if values else "-"
 
-    for label, algo, pin_algo in ops:
-        columns = [[], [], [], []]
-        for model, pose in ROWS:
-            r = (model, pose)
+    for label, algo, pin_algo in HEADLINE:
+        if not any(v(r, "CPU", algo) for r in ROWS):
+            continue
+        columns = [[] for _ in range(1 + len(batched))]
+        for r in ROWS:
             cpu = v(r, "CPU", algo)
-            columns[0].append(v(r, "Pinocchio", pin_algo) / cpu)
-            columns[1].append(cpu / v(r, "SIMD", algo))
-            columns[2].append(cpu / v(r, "CUDA-f64", algo))
-            columns[3].append(cpu / v(r, "CUDA-f32", algo))
-        lines.append(f"| {label} | " + " | ".join(span(c_) for c_ in columns) + " |")
-    for label, algo in (("RNEA derivatives", "RNEA-deriv"), ("Mass-matrix inverse", "Minv"),
-                        ("ABA derivatives", "ABA-deriv")):
-        columns = [[], [], [], []]
-        for model, pose in ROWS:
-            r = (model, pose)
-            cpu = v(r, "CPU", algo)
-            columns[0].append(v(r, "Pinocchio", algo) / cpu)
-            columns[1].append(cpu / v(r, "SIMD", algo))
-            columns[2].append(cpu / v(r, "CUDA-f64", algo))
-            columns[3].append(cpu / v(r, "CUDA-f32", algo))
+            if cpu is None:
+                continue
+            pin = v(r, "Pinocchio", pin_algo)
+            if pin is not None:
+                columns[0].append(pin / cpu)
+            for i, (b, _) in enumerate(batched):
+                value = v(r, b, algo)
+                if value is not None:
+                    columns[1 + i].append(cpu / value)
         lines.append(f"| {label} | " + " | ".join(span(c_) for c_ in columns) + " |")
     return lines
 
@@ -446,31 +395,16 @@ def cuda_precision_gain(cells):
 
 
 # ---------------------------------------------------------------------------- cached Jacobians
-def cached_jacobians(cells):
-    """Body Jacobian (local) from q (includes the support-path FK) versus with cached poses."""
+def cached_pairs(cells, algo, label):
+    """`algo` from the inputs versus `algo`-cached (cached kinematics), per backend."""
     v = cells.v
 
-    def pair(r, backend, algo):
-        return f"{v(r, backend, algo):.2f} / {v(r, backend, algo + '-cached'):.2f}"
+    def pair(r, backend):
+        return f"{fmt(v(r, backend, algo))} / {fmt(v(r, backend, algo + '-cached'))}"
 
-    header = ["CPU with FK / cached", "SIMD with FK / cached", "CUDA f64 with FK / cached",
-              "CUDA f32 with FK / cached"]
-    columns = [lambda r, b=b: pair(r, b, "BodyJac-L") for b in ("CPU", "SIMD", "CUDA-f64", "CUDA-f32")]
-    return table(header, columns, cells)
-
-
-# ---------------------------------------------------------------------------- cached derivatives
-def cached_jacobian_derivatives(cells):
-    """Body Jacobian derivative (local) from (q, v) (poses and velocities included) versus with
-    the cached poses, velocities and joint caches."""
-    v = cells.v
-
-    def pair(r, backend, algo):
-        return f"{v(r, backend, algo):.2f} / {v(r, backend, algo + '-cached'):.2f}"
-
-    header = ["CPU with kinematics / cached", "SIMD with kinematics / cached",
-              "CUDA f64 with kinematics / cached", "CUDA f32 with kinematics / cached"]
-    columns = [lambda r, b=b: pair(r, b, "BodyJacDot-L") for b in ("CPU", "SIMD", "CUDA-f64", "CUDA-f32")]
+    backends = [(b, h) for b, h in COLUMNS if b != "Pinocchio"]
+    header = [f"{h} {label} / cached" for _, h in backends]
+    columns = [lambda r, b=b: pair(r, b) for b, _ in backends]
     return table(header, columns, cells)
 
 
@@ -478,28 +412,34 @@ def cached_jacobian_derivatives(cells):
 def variability(cells, reps):
     """Markdown summary of the run-to-run spread, (p90 - p10) / median per cell."""
     groups = collections.defaultdict(list)
+    counts = collections.defaultdict(set)
     cell_spread = []
     for key, s in cells.stats.items():
         if s["n"] >= 2 and s["median"] > 0:
             spread = (s["p90"] - s["p10"]) / s["median"]
-            groups[(key[2], key[4])].append(spread)
+            groups[(key[2], key[5])].append(spread)
+            counts[(key[2], key[5])].add(s["n"])
             cell_spread.append((spread, key))
-    lines = [f"Spread of a cell = (p90 - p10) / median over the {reps} repetitions.", "",
-             "| Backend | Mode | Cells | Median spread | p90 of spread | Worst spread |",
-             "|---|---|---:|---:|---:|---:|"]
+    lines = [f"Spread of a cell = (p90 - p10) / median over the repetitions (processes) that "
+             f"measured it ({reps} repetition directories; the Reps column gives how many "
+             "measured each backend's cells). Every batch size counts as its own cell.", "",
+             "| Backend | Mode | Reps | Cells | Median spread | p90 of spread | Worst spread |",
+             "|---|---|---:|---:|---:|---:|---:|"]
     for backend in BACKENDS:
         for mode in ("compute", "end-to-end", "rollout"):
             xs = groups.get((backend, mode))
             if xs:
-                lines.append(f"| {backend} | {mode} | {len(xs)} | {statistics.median(xs) * 100:.1f}% | "
+                n = "/".join(str(n) for n in sorted(counts[(backend, mode)]))
+                lines.append(f"| {backend} | {mode} | {n} | {len(xs)} | "
+                             f"{statistics.median(xs) * 100:.1f}% | "
                              f"{percentile(xs, 90) * 100:.1f}% | {max(xs) * 100:.1f}% |")
     lines += ["", "Noisiest cells:", "",
               "| Cell | Median (ns/robot) | p10 | p90 | Spread |", "|---|---:|---:|---:|---:|"]
     for spread, key in sorted(cell_spread, reverse=True)[:10]:
         s = cells.stats[key]
-        model, pose, backend, algo, mode = key
-        lines.append(f"| {model} / {pose}, {backend} {algo} ({mode}) | {s['median']:.2f} | "
-                     f"{s['p10']:.2f} | {s['p90']:.2f} | {spread * 100:.0f}% |")
+        model, pose, backend, robots, algo, mode = key
+        lines.append(f"| {model} / {pose}, {backend} x{robots} {algo} ({mode}) | {fmt(s['median'])} | "
+                     f"{fmt(s['p10'])} | {fmt(s['p90'])} | {spread * 100:.0f}% |")
     return lines
 
 
@@ -697,7 +637,7 @@ def rewrite_blocks(text, blocks):
 def write_csv(path, cells):
     with open(path, "w", newline="") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["model", "pose", "backend", "algorithm", "mode", "n", "min", "p10", "p25",
+        writer.writerow(["model", "pose", "backend", "robots", "algorithm", "mode", "n", "min", "p10", "p25",
                          "median", "p75", "p90", "max"])
         for key in sorted(cells.stats):
             s = cells.stats[key]
@@ -828,6 +768,7 @@ def write_cross_library(path, text):
         handle.write("\n".join(lines) + "\n")
 
 
+
 def write_teaser(path, cells, reps):
     row = ("Go2", "neutral")
     v = cells.v
@@ -864,7 +805,8 @@ def write_teaser(path, cells, reps):
         rf"and ${tv[2]:.2f}$~ns per CUDA (f64) robot; target acceleration takes ${ta[0]:.2f}$~ns, ${ta[1]:.2f}$~ns,",
         rf"and ${ta[2]:.2f}$~ns, respectively. These are compute-only comparisons: end-to-end CUDA timings",
         r"include transfers, and all measurements use the same valid pose and fixed-joint policy for the",
-        rf"rows shown. Every value is the median of {reps} repetitions.",
+        rf"rows shown. Every value is the median of up to {reps} repetitions; the batched columns are per",
+        rf"robot at {cells.operating_point} robots.",
         "",
         r"The ratio to Pinocchio over the benchmarked models, compute-only and on the scalar CPU path, is",
         r"below; above $1$ means Articulus is faster. The Go2 column is its neutral pose, and the last",
@@ -877,14 +819,45 @@ def write_teaser(path, cells, reps):
     write_figures(os.path.join(os.path.dirname(path), "benchmark_figures.tex"), cells)
 
 
+def preview_document(blocks, reps, cells):
+    """A standalone markdown with every generated block, family tables first."""
+    lines = ["# Benchmark preview", "",
+             f"Generated by scripts/benchmarks/make_tables.py --preview: {reps} repetition "
+             f"directories, {len(cells.stats)} cells, operating point {cells.operating_point} "
+             "robots. Every block below is what the docs' `bench:begin ID` marker of the same "
+             "ID would receive.", ""]
+    titles = dict(FAMILIES)
+    order = [f"family-{family}" for family, _ in FAMILIES]
+    for block_id in order:
+        if block_id not in blocks:
+            continue
+        family = block_id[len("family-"):]
+        lines += [f"## {titles[family]}", "", f"<!-- bench:begin {block_id} -->"]
+        lines += blocks[block_id] + [f"<!-- bench:end {block_id} -->", ""]
+        e2e = block_id + "-end-to-end"
+        if e2e in blocks:
+            lines += [f"### {titles[family]}: end-to-end", "", f"<!-- bench:begin {e2e} -->"]
+            lines += blocks[e2e] + [f"<!-- bench:end {e2e} -->", ""]
+    lines += ["## Other blocks", ""]
+    for block_id in sorted(blocks):
+        if block_id in order or block_id.endswith("-end-to-end") and block_id[:-11] in order:
+            continue
+        lines += [f"### {block_id}", "", f"<!-- bench:begin {block_id} -->"]
+        lines += blocks[block_id] + [f"<!-- bench:end {block_id} -->", ""]
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--results", help="directory written by run_benchmarks.sh")
     parser.add_argument("--doc", help="markdown document with bench:begin/bench:end blocks")
     parser.add_argument("--csv", help="write per-cell statistics here")
     parser.add_argument("--tex", help="write the LaTeX benchmark teaser here")
-    parser.add_argument("--simulation-only", action="store_true",
-                        help="rewrite only the multi-step simulation table")
+    parser.add_argument("--preview", metavar="DIR",
+                        help="write DIR/benchmarks.md (every generated block in a standalone "
+                             "document) and DIR/benchmarks_data.csv; the docs are not touched")
+    parser.add_argument("--operating-point", type=int, default=OPERATING_POINT,
+                        help=f"batch size of the batched columns (default {OPERATING_POINT})")
     parser.add_argument("--min-reps", type=int, default=5, help="refuse fewer repetitions (default 5)")
     parser.add_argument("--allow-checksum-mismatch", action="store_true",
                         help="report checksum mismatches but write the tables anyway")
@@ -919,7 +892,7 @@ def main():
 
     if not args.results:
         parser.error("--results is required (unless --compare or --cross-library-tex is given)")
-    data, reps, robot_counts, mismatches = parse_results(args.results)
+    data, reps, algorithms, mismatches = parse_results(args.results)
     if mismatches:
         print(f"{len(mismatches)} checksum mismatches:", file=sys.stderr)
         for line in mismatches[:50]:
@@ -932,23 +905,15 @@ def main():
     if reps < args.min_reps:
         sys.exit(f"only {reps} repetitions found; medians and percentiles need at least {args.min_reps} "
                  f"(use --min-reps to override)")
-    cells = Cells(data)
-    tables = build_tables(cells, robot_counts, args.simulation_only)
-    if args.simulation_only:
-        if not any(key[2] == "CPU" and key[3].startswith("SE-Euler-")
-                   and key[4] == "rollout" for key in data):
-            sys.exit("no simulation measurements found")
-    blocks = {tid: table(header, columns, cells,
-                         SIMULATION_ROWS if tid.startswith("simulation-") else ROWS)
-              for tid, (header, columns) in tables.items()}
-    if not args.simulation_only:
-        blocks["variability"] = variability(cells, reps)
-        blocks["speedup-ranges"] = speedup_ranges(cells)
-        blocks["jacobian-cached"] = cached_jacobians(cells)
-        blocks["cuda-precision-gain"] = cuda_precision_gain(cells)
-        blocks["derivatives-ranges"] = derivative_ranges(cells)
-        if any(key[3] == "COM-state" for key in cells.stats):
-            blocks["jacobian-derivative-cached"] = cached_jacobian_derivatives(cells)
+    cells = Cells(data, args.operating_point)
+    blocks = build_tables(cells, algorithms)
+    blocks["variability"] = variability(cells, reps)
+    blocks["speedup-ranges"] = speedup_ranges(cells)
+    blocks["derivatives-ranges"] = derivative_ranges(cells)
+    blocks["cuda-precision-gain"] = cuda_precision_gain(cells)
+    blocks["jacobian-cached"] = cached_pairs(cells, "BodyJac-L", "with FK")
+    blocks["frame-jacobian-cached"] = cached_pairs(cells, "FrameJac-L", "with FK")
+    blocks["jacobian-derivative-cached"] = cached_pairs(cells, "BodyJacDot-L", "with kinematics")
     if cells.missing:
         sys.exit(f"missing measurements ({len(cells.missing)}), e.g. {sorted(cells.missing)[:3]}")
 
@@ -961,6 +926,11 @@ def main():
         write_csv(args.csv, cells)
     if args.tex:
         write_teaser(args.tex, cells, reps)
+    if args.preview:
+        os.makedirs(args.preview, exist_ok=True)
+        with open(os.path.join(args.preview, "benchmarks.md"), "w") as handle:
+            handle.write(preview_document(blocks, reps, cells) + "\n")
+        write_csv(os.path.join(args.preview, "benchmarks_data.csv"), cells)
     print(f"{reps} repetitions, {len(cells.stats)} cells; "
           f"cells per repetition count: {dict(collections.Counter(s['n'] for s in cells.stats.values()))}")
 
