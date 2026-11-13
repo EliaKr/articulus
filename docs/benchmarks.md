@@ -420,8 +420,7 @@ and `SIMD C / E` columns keep the same compute/end-to-end split as RNEA/ABA
 runs the scalar CRBA over the whole batch like the RNEA/ABA tables.
 
 CRBA was initially markedly slower than Pinocchio's (unlike RNEA/ABA, which are
-faster). [docs/crba_performance_investigation.md](crba_performance_investigation.md)
-records the profiling and the fixes. Two things changed since the previous snapshot of
+faster). Two things changed since the previous snapshot of
 this report, and the second one matters for how to read the old numbers:
 
 - **The Pinocchio reference is now the like-for-like one.** The benchmark used to call
@@ -447,7 +446,9 @@ the scalar CPU column on Talos (0.98x - see the `S` column below): the scalar pa
 hand-written AVX2 kernels for the 6x6 inertia transforms that packing robots across lanes
 cannot beat on the deepest tree. The **CUDA CRBA keeps the local-frame ancestor walk**:
 the world-frame version needs per-thread world transforms in global memory and was
-measured 5-40% slower there (see `docs/crba_performance_investigation.md`).
+measured 5-40% slower there. Still open: a CUDA world-frame CRBA that keeps the per-thread
+world transforms in shared memory or registers instead of global memory is untried, and so is
+closing the remaining 2-4% to Pinocchio on the quadrupeds' scalar CRBA.
 
 <!-- bench:begin crba -->
 | Model / pose | CPU C / E | CPU loop (32) | SIMD C / E | Pinocchio C |
@@ -1591,9 +1592,7 @@ be trusted):
   acceleration (1.33-1.62x) are all ahead. CRBA (0.96-1.20x) is the closest of
   the three dynamics algorithms: the scalar CPU version is 2-4% behind
   Pinocchio on A1 and Go2 and ahead on the other models; see the CRBA section for the
-  reference-convention correction behind these numbers, and
-  [docs/crba_performance_investigation.md](crba_performance_investigation.md)
-  for what changed. Target-frame velocity/acceleration queries are ahead
+  reference-convention correction behind these numbers and what changed. Target-frame velocity/acceleration queries are ahead
   (2.56-2.68x). The local-frame target Jacobians computed from q are behind
   Pinocchio (0.82-0.99x), while the world-aligned ones are level or ahead
   (0.92-1.21x). Frame poses are behind (0.70-0.84x); frame-pose cells are

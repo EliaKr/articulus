@@ -694,7 +694,7 @@ Two hot-path exceptions are deliberately outside `algorithm/detail/core`,
 because they are exactly the "operations that genuinely require a backend
 primitive" carve-out above:
 
-* CRBA's ancestor-walk-versus-world-frame choice (`docs/crba_performance_investigation.md`):
+* CRBA's ancestor-walk-versus-world-frame choice (`docs/benchmarks.md`, "CRBA"):
   the scalar/SIMD and CUDA recursions use different mathematical formulations
   of the same result, chosen per backend because the faster one measured
   differently on each.

@@ -22,8 +22,7 @@ INPUT                 = include/articulus \
                         docs/examples \
                         docs/python.md \
                         docs/errors.md \
-                        docs/benchmarks.md \
-                        docs/crba_performance_investigation.md
+                        docs/benchmarks.md
 EXAMPLE_PATH          = examples
 IMAGE_PATH            = docs/assets
 HTML_EXTRA_FILES      = docs/articulus_math.pdf \

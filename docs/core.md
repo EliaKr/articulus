@@ -412,7 +412,7 @@ The CPU algorithms are:
   $q$: $M$ does not depend on $v$, $a$, $\tau$, or external forces. Unlike
   RNEA/ABA, which visit every body once, CRBA also walks every body's
   ancestors, so its cost scales with tree depth as well as body count; see
-  [docs/crba_performance_investigation.md](crba_performance_investigation.md).
+  the [CRBA section](benchmarks.md#crba) of the benchmarks.
 
 * `inverse_mass_matrix(model, workspace, q, Minv)` computes $M(q)^{-1}$ (dense,
   row-major, $n_v\times n_v$) from ABA's articulated-body quantities with Featherstone's

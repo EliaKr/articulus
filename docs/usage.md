@@ -211,8 +211,8 @@ articulus::crba(model, workspace, q, M.data());
 
 `M` is row-major with `model.nv()` columns. CRBA visits every ancestor of
 every body (not just every body once, the way `rnea`/`aba` do), so its cost
-scales with tree depth as well as body count; see
-`docs/crba_performance_investigation.md` for a measured breakdown.
+scales with tree depth as well as body count; see the "CRBA" section of
+`docs/benchmarks.md` for the measurements.
 
 ### Center of mass and Jacobian time derivatives
 
@@ -1227,9 +1227,8 @@ and `--filter TEXT` keeps only the algorithms whose name contains `TEXT`
 (`--filter RNEA`). `--help` lists every option.
 
 Unlike RNEA/ABA, CRBA's cost also depends on tree depth, not only on body
-count; see
-[docs/crba_performance_investigation.md](crba_performance_investigation.md)
-for a profiling-based explanation and what was and was not fixed.
+count; see the [CRBA section](benchmarks.md#crba) of the benchmarks for the
+measurements and what is still open.
 
 ### Rows and modes
 
