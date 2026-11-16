@@ -104,7 +104,8 @@ __all__ = [
     "centroidal_map_matvec", "centroidal_map_transpose_matvec", "centroidal_map_time_variation",
     "centroidal_map_time_variation_matvec", "centroidal_map_time_variation_transpose_matvec",
     "contact_acceleration", "contact_jacobian_transpose_matvec",
-    "constrained_aba", "impulse_dynamics", "step", "constrained_step", "cuda_graph", "CudaGraph",
+    "constrained_aba", "impulse_dynamics", "step", "constrained_step", "integrate", "difference",
+    "interpolate", "cuda_graph", "CudaGraph",
 ]
 
 
@@ -3718,6 +3719,266 @@ def constrained_step(model: Any, contacts: Any, q: Any, v: Any, tau: Any, dt: fl
         q_value, q_carrier, v, tau, forces, wrenches, model, contacts, settings, references,
         guess, applied, dt, spec)
     return _step_result(model, q, value, carrier), v_next, lam
+
+
+# ---- integrate, difference, interpolate --------------------------------------------------------
+# q is (value, carrier) as for the dynamics: the natives read the (batch, nq) value, and the
+# configuration tangents and cotangents are (batch, nv), each joint's body tangent. The outputs
+# that are configurations come back as (value, carrier) like step's q_next.
+_Q = _like(0)
+
+
+@_native("integrate(Tensor q, Tensor v, float dt, int model, int spec) -> Tensor", _shaped(_Q))
+def _integrate(q, v, dt, model, spec):
+    batch = _call_workspace(model, spec, v)
+    if v.is_cuda:
+        return _cuda.integrate_cuda(batch, q.contiguous(), v.contiguous(), dt, stream=_stream(v))
+    return _from_host(_batch._integrate_robot_major(batch, _host_array(q), _host_array(v), dt), v)
+
+
+@_native("integrate_jvp(Tensor q, Tensor v, Tensor dq, Tensor dv, float dt, int model, int spec) "
+         "-> Tensor", _shaped(_like(1)))
+def _integrate_jvp(q, v, dq, dv, dt, model, spec):
+    """dq_next, tangent-shaped (batch, nv)."""
+    batch = _call_workspace(model, spec, v)
+    if v.is_cuda:
+        return _cuda.integrate_jvp_cuda(batch, q.contiguous(), v.contiguous(), dt,
+                                        dq.contiguous(), dv.contiguous(), stream=_stream(v))[1]
+    return _from_host(_batch._integrate_jvp_robot_major(
+        batch, _host_array(v), dt, _host_array(dq), _host_array(dv)), v)
+
+
+@_native("integrate_vjp(Tensor q, Tensor v, Tensor q_next_bar, float dt, int model, int spec) "
+         "-> (Tensor, Tensor)", _shaped(_like(1), _like(1)))
+def _integrate_vjp(q, v, q_next_bar, dt, model, spec):
+    """(q_bar, v_bar), both (batch, nv)."""
+    batch = _call_workspace(model, spec, v)
+    if v.is_cuda:
+        return _cuda.integrate_vjp_cuda(batch, q.contiguous(), v.contiguous(), dt,
+                                        q_next_bar.contiguous(), stream=_stream(v))
+    q_bar, v_bar = _batch._integrate_vjp_robot_major(batch, _host_array(v), dt,
+                                                     _host_array(q_next_bar))
+    return _from_host(q_bar, v), _from_host(v_bar, v)
+
+
+@_native("difference(Tensor q0, Tensor q1, int model, int spec) -> Tensor",
+         _model_shaped(2, _rows("nv")))
+def _difference(q0, q1, model, spec):
+    batch = _call_workspace(model, spec, q0)
+    if q0.is_cuda:
+        return _cuda.difference_cuda(batch, q0.contiguous(), q1.contiguous(), stream=_stream(q0))
+    return _from_host(_batch._difference_robot_major(batch, _host_array(q0), _host_array(q1)), q0)
+
+
+@_native("difference_jvp(Tensor q0, Tensor q1, Tensor dq0, Tensor dq1, int model, int spec) "
+         "-> Tensor", _shaped(_like(2)))
+def _difference_jvp(q0, q1, dq0, dq1, model, spec):
+    batch = _call_workspace(model, spec, q0)
+    if q0.is_cuda:
+        return _cuda.difference_jvp_cuda(batch, q0.contiguous(), q1.contiguous(),
+                                         dq0.contiguous(), dq1.contiguous(),
+                                         stream=_stream(q0))[1]
+    return _from_host(_batch._difference_jvp_robot_major(
+        batch, _host_array(q0), _host_array(q1), _host_array(dq0), _host_array(dq1)), q0)
+
+
+@_native("difference_vjp(Tensor q0, Tensor q1, Tensor v_bar, int model, int spec) "
+         "-> (Tensor, Tensor)", _shaped(_like(2), _like(2)))
+def _difference_vjp(q0, q1, v_bar, model, spec):
+    """(q0_bar, q1_bar), both (batch, nv)."""
+    batch = _call_workspace(model, spec, q0)
+    if q0.is_cuda:
+        return _cuda.difference_vjp_cuda(batch, q0.contiguous(), q1.contiguous(),
+                                         v_bar.contiguous(), stream=_stream(q0))
+    q0_bar, q1_bar = _batch._difference_vjp_robot_major(
+        batch, _host_array(q0), _host_array(q1), _host_array(v_bar))
+    return _from_host(q0_bar, q0), _from_host(q1_bar, q0)
+
+
+# alpha (and its tangent) is a 0-dim tensor, read on the host by the native: shared by the batch,
+# as by the backends, and an input like any other to autograd and torch.compile.
+@_native("interpolate(Tensor q0, Tensor q1, Tensor alpha, int model, int spec) -> Tensor",
+         _shaped(_Q))
+def _interpolate(q0, q1, alpha, model, spec):
+    batch = _call_workspace(model, spec, q0)
+    if q0.is_cuda:
+        return _cuda.interpolate_cuda(batch, q0.contiguous(), q1.contiguous(), float(alpha),
+                                      stream=_stream(q0))
+    return _from_host(_batch._interpolate_robot_major(
+        batch, _host_array(q0), _host_array(q1), float(alpha)), q0)
+
+
+@_native("interpolate_jvp(Tensor q0, Tensor q1, Tensor alpha, Tensor dq0, Tensor dq1, "
+         "Tensor dalpha, int model, int spec) -> Tensor", _shaped(_like(3)))
+def _interpolate_jvp(q0, q1, alpha, dq0, dq1, dalpha, model, spec):
+    """dq, tangent-shaped (batch, nv)."""
+    batch = _call_workspace(model, spec, q0)
+    if q0.is_cuda:
+        return _cuda.interpolate_jvp_cuda(batch, q0.contiguous(), q1.contiguous(), float(alpha),
+                                          dq0.contiguous(), dq1.contiguous(), float(dalpha),
+                                          stream=_stream(q0))[1]
+    return _from_host(_batch._interpolate_jvp_robot_major(
+        batch, _host_array(q0), _host_array(q1), float(alpha), _host_array(dq0),
+        _host_array(dq1), float(dalpha)), q0)
+
+
+@_native("interpolate_vjp(Tensor q0, Tensor q1, Tensor alpha, Tensor q_bar, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)",
+         lambda q0, q1, alpha, q_bar, model, spec: (
+             q_bar.new_empty(q_bar.shape), q_bar.new_empty(q_bar.shape),
+             q_bar.new_empty(q_bar.shape[0])))
+def _interpolate_vjp(q0, q1, alpha, q_bar, model, spec):
+    """(q0_bar, q1_bar, alpha_bar): (batch, nv) twice and each robot's cotangent of alpha,
+    (batch,)."""
+    batch = _call_workspace(model, spec, q0)
+    if q0.is_cuda:
+        q0_bar, q1_bar, alpha_bar = _cuda.interpolate_vjp_cuda(
+            batch, q0.contiguous(), q1.contiguous(), float(alpha), q_bar.contiguous(),
+            stream=_stream(q0))
+        return q0_bar, q1_bar, alpha_bar.reshape(-1)
+    q0_bar, q1_bar, alpha_bar = _batch._interpolate_vjp_robot_major(
+        batch, _host_array(q0), _host_array(q1), float(alpha), _host_array(q_bar))
+    return _from_host(q0_bar, q0), _from_host(q1_bar, q0), _from_host(alpha_bar, q0)
+
+
+class _IntegrateImpl:
+    """integrate: (q, v) -> q_next = q Exp(v dt), dt a constant."""
+
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, model, dt, spec):
+        _bind(ctx, model, spec)
+        ctx.dt = dt
+        q_next = _call("integrate", q_value, v, dt, *ctx.native)
+        ctx.save_for_backward(q_value, v)
+        ctx.save_for_forward(q_value, v)
+        ctx.mark_non_differentiable(q_next)
+        return q_next, _step_carrier(_require_torch(), model, q_next)
+
+    @staticmethod
+    def backward(ctx, _grad_value, grad_carrier):
+        q_value, v = ctx.saved_tensors
+        q_bar, v_bar = _call("integrate_vjp", q_value, v, grad_carrier, ctx.dt, *ctx.native)
+        return None, q_bar, v_bar, None, None, None
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dv, *_):
+        torch = _require_torch()
+        q_value, v = ctx.saved_tensors
+        return None, _call("integrate_jvp", q_value, v, _tangent(torch, dq, v),
+                           _tangent(torch, dv, v), ctx.dt, *ctx.native)
+
+
+class _DifferenceImpl:
+    """difference: (q0, q1) -> Log(q0^-1 q1), each joint's body tangent."""
+
+    @staticmethod
+    def forward(ctx, q0_value, q0_carrier, q1_value, q1_carrier, model, spec):
+        _bind(ctx, model, spec)
+        ctx.save_for_backward(q0_value, q1_value)
+        ctx.save_for_forward(q0_value, q1_value)
+        return _call("difference", q0_value, q1_value, *ctx.native)
+
+    @staticmethod
+    def backward(ctx, grad):
+        q0_value, q1_value = ctx.saved_tensors
+        q0_bar, q1_bar = _call("difference_vjp", q0_value, q1_value, grad, *ctx.native)
+        return None, q0_bar, None, q1_bar, None, None
+
+    @staticmethod
+    def jvp(ctx, _q0_value, dq0, _q1_value, dq1, *_):
+        torch = _require_torch()
+        q0_value, q1_value = ctx.saved_tensors
+        like = q0_value.new_empty(q0_value.shape[0], _model_layout(ctx.objects[0]).nv)
+        return _call("difference_jvp", q0_value, q1_value, _tangent(torch, dq0, like),
+                     _tangent(torch, dq1, like), *ctx.native)
+
+
+class _InterpolateImpl:
+    """interpolate: (q0, q1, alpha) -> q0 Exp(alpha Log(q0^-1 q1)), alpha a 0-dim tensor."""
+
+    @staticmethod
+    def forward(ctx, q0_value, q0_carrier, q1_value, q1_carrier, alpha, model, spec):
+        _bind(ctx, model, spec)
+        q = _call("interpolate", q0_value, q1_value, alpha, *ctx.native)
+        ctx.save_for_backward(q0_value, q1_value, alpha)
+        ctx.save_for_forward(q0_value, q1_value, alpha)
+        ctx.mark_non_differentiable(q)
+        return q, _step_carrier(_require_torch(), model, q)
+
+    @staticmethod
+    def backward(ctx, _grad_value, grad_carrier):
+        q0_value, q1_value, alpha = ctx.saved_tensors
+        q0_bar, q1_bar, alpha_bar = _call("interpolate_vjp", q0_value, q1_value, alpha,
+                                          grad_carrier, *ctx.native)
+        alpha_grad = alpha_bar.sum().to(alpha) if ctx.needs_input_grad[4] else None
+        return None, q0_bar, None, q1_bar, alpha_grad, None, None
+
+    @staticmethod
+    def jvp(ctx, _q0_value, dq0, _q1_value, dq1, dalpha, *_):
+        torch = _require_torch()
+        q0_value, q1_value, alpha = ctx.saved_tensors
+        like = q0_value.new_empty(q0_value.shape[0], _model_layout(ctx.objects[0]).nv)
+        return None, _call("interpolate_jvp", q0_value, q1_value, alpha,
+                           _tangent(torch, dq0, like), _tangent(torch, dq1, like),
+                           _tangent(torch, dalpha, alpha), *ctx.native)
+
+
+def _configuration_pair(model, q0, q1, threads, threads_per_block, workspace):
+    """(q0_value, q0_carrier, q1_value, q1_carrier, spec) of a call on two configurations."""
+    q0_value, q0_carrier, spec = _q_and_spec(model, q0, threads, threads_per_block, workspace)
+    q1_value, q1_carrier = _resolve_q(model, q1)
+    if q1_value.shape != q0_value.shape:
+        raise ValueError(f"q0 and q1 must have the same shape; got {tuple(q0_value.shape)} and "
+                         f"{tuple(q1_value.shape)}")
+    return q0_value, q0_carrier, q1_value, q1_carrier, spec
+
+
+def integrate(model: Any, q: Any, v: Any, dt: float = 1.0, *, threads: int = 0,
+              threads_per_block: int = 0, workspace: Any = None):
+    """q integrated along v for a time dt on the manifold, q_next = q Exp(v dt) (each joint on its
+    own group, the floating base on SE(3)), as one autograd node: the configuration update of a
+    custom integrator. -> a `Configuration` when `q` is one, else a `(batch, nv)` tensor, as for
+    `step`. Differentiable in q and v, forward and reverse mode; `dt` is a constant."""
+    torch = _require_torch()
+    dt = _step_dt(dt)
+    q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+    _check_state(torch, v, "v", _model_layout(model).nv, q_value)
+    value, carrier = _get_function(torch, _IntegrateImpl).apply(q_value, q_carrier, v, model, dt,
+                                                                spec)
+    return _step_result(model, q, value, carrier)
+
+
+def difference(model: Any, q0: Any, q1: Any, *, threads: int = 0, threads_per_block: int = 0,
+               workspace: Any = None):
+    """The tangent v = Log(q0^-1 q1) with integrate(q0, v, 1) = q1, a `(batch, nv)` tensor in the
+    layout of the velocities: the residual of IK and trajectory-optimization costs. Differentiable
+    in both configurations, forward and reverse mode (each a `Configuration`, or a plain tensor as
+    for `aba`)."""
+    torch = _require_torch()
+    q0_value, q0_carrier, q1_value, q1_carrier, spec = _configuration_pair(
+        model, q0, q1, threads, threads_per_block, workspace)
+    return _get_function(torch, _DifferenceImpl).apply(q0_value, q0_carrier, q1_value,
+                                                       q1_carrier, model, spec)
+
+
+def interpolate(model: Any, q0: Any, q1: Any, alpha: Any, *, threads: int = 0,
+                threads_per_block: int = 0, workspace: Any = None):
+    """The configuration a fraction alpha of the way from q0 to q1 along the geodesic,
+    q0 Exp(alpha Log(q0^-1 q1)) (alpha outside [0, 1] extrapolates), as for `integrate`.
+    `alpha` is a float or a 0-dim tensor shared by the batch; differentiable in q0, q1 and a
+    tensor alpha (its gradient sums over the batch), forward and reverse mode. A CUDA `alpha`
+    is read on the host."""
+    torch = _require_torch()
+    q0_value, q0_carrier, q1_value, q1_carrier, spec = _configuration_pair(
+        model, q0, q1, threads, threads_per_block, workspace)
+    if not isinstance(alpha, torch.Tensor):
+        alpha = torch.tensor(float(alpha), dtype=q0_value.dtype)
+    if alpha.numel() != 1:
+        raise ValueError(f"alpha must be a number or a 0-dim tensor; got shape "
+                         f"{tuple(alpha.shape)}")
+    value, carrier = _get_function(torch, _InterpolateImpl).apply(
+        q0_value, q0_carrier, q1_value, q1_carrier, alpha.reshape(()), model, spec)
+    return _step_result(model, q0, value, carrier)
 
 
 def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0, threads_per_block: int = 0,

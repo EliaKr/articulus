@@ -56,6 +56,35 @@ namespace articulus::simd::detail
         }
     }
 
+    // The first `lanes` robots of a pack at array[index], array[index + 1], ...: an output of the
+    // batch or of a tile (OutputTile), whole-pack when the pack is full.
+    template <class T, int Width>
+    void store_lanes(Pack<T, Width> value, T* array, std::size_t index, int lanes)
+    {
+        if (lanes == Width) {
+            value.store(array + index);
+            return;
+        }
+        std::array<T, Width> values { };
+        value.store(values.data());
+        for (int lane = 0; lane < lanes; ++lane) {
+            array[index + static_cast<std::size_t>(lane)] = values[static_cast<std::size_t>(lane)];
+        }
+    }
+
+    template <class T, int Width>
+    Pack<T, Width> load_lanes(const T* array, std::size_t index, int lanes)
+    {
+        if (lanes == Width) {
+            return Pack<T, Width>::load(array + index);
+        }
+        std::array<T, Width> values { };
+        for (int lane = 0; lane < lanes; ++lane) {
+            values[static_cast<std::size_t>(lane)] = array[index + static_cast<std::size_t>(lane)];
+        }
+        return Pack<T, Width>::load(values.data());
+    }
+
     // One pack's coordinate arrays, in a small coordinate-major block owned by the worker: the
     // recursions read and update that block, and only the finished outputs reach the caller's
     // arrays. Neighbouring packs, which other workers may be running, share cache lines in the
@@ -74,10 +103,10 @@ namespace articulus::simd::detail
             }
             T* block = allocate(dimension);
             const int lanes = batch_size - base < Width ? batch_size - base : Width;
-            for (int entry = 0; entry < dimension * Width; ++entry) {
-                block[entry] = T(0);
-            }
             if constexpr (Layout == ArrayLayout::robot_major) {
+                for (int entry = 0; entry < dimension * Width; ++entry) {
+                    block[entry] = T(0);
+                }
                 for (int lane = 0; lane < lanes; ++lane) {
                     const T* robot = source + static_cast<std::size_t>(base + lane) * dimension;
                     for (int coordinate = 0; coordinate < dimension; ++coordinate) {
@@ -86,11 +115,9 @@ namespace articulus::simd::detail
                 }
             } else {
                 for (int coordinate = 0; coordinate < dimension; ++coordinate) {
-                    const T* values
-                        = source + static_cast<std::size_t>(coordinate) * batch_size + base;
-                    for (int lane = 0; lane < lanes; ++lane) {
-                        block[coordinate * Width + lane] = values[lane];
-                    }
+                    load_lanes<T, Width>(
+                        source, static_cast<std::size_t>(coordinate) * batch_size + base, lanes)
+                        .store(block + coordinate * Width);
                 }
             }
             return block;
@@ -117,11 +144,9 @@ namespace articulus::simd::detail
                 }
             } else {
                 for (int coordinate = 0; coordinate < dimension; ++coordinate) {
-                    T* values
-                        = destination + static_cast<std::size_t>(coordinate) * batch_size + base;
-                    for (int lane = 0; lane < lanes; ++lane) {
-                        values[lane] = block[coordinate * Width + lane];
-                    }
+                    store_lanes<T, Width>(Pack<T, Width>::load(block + coordinate * Width),
+                        destination, static_cast<std::size_t>(coordinate) * batch_size + base,
+                        lanes);
                 }
             }
         }

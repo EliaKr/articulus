@@ -1,4 +1,8 @@
 #include <articulus/algorithm/cuda/configuration.hpp>
+#include <articulus/algorithm/cuda/configuration_derivatives.hpp>
+#include <articulus/algorithm/cuda/configuration_jvp.hpp>
+#include <articulus/algorithm/cuda/configuration_vjp.hpp>
+#include <articulus/algorithm/detail/core/configuration_derivatives.hpp>
 
 #include "detail/configuration_context.hpp"
 #include "detail/launch.hpp"
@@ -12,6 +16,20 @@
 
 namespace articulus::cuda
 {
+    namespace detail
+    {
+
+        // Reaches the Batch's private launch caches.
+        template <class T> struct ConfigurationAccess
+        {
+            static int& threads(Batch<T>& batch, int operation)
+            {
+                return batch.automatic_configuration_derivative_threads_[operation];
+            }
+        };
+
+    } // namespace detail
+
     namespace
     {
 
@@ -321,6 +339,165 @@ namespace articulus::cuda
             output[environment] = valid ? 1 : 0;
         }
 
+        enum ConfigurationDerivativeKernel
+        {
+            integrate_jvp_kernel_index,
+            integrate_vjp_kernel_index,
+            integrate_derivatives_kernel_index,
+            difference_jvp_kernel_index,
+            difference_vjp_kernel_index,
+            difference_derivatives_kernel_index,
+            interpolate_jvp_kernel_index,
+            interpolate_vjp_kernel_index,
+            interpolate_derivatives_kernel_index,
+        };
+
+        // Robot `robot`'s first coordinate of a batch-layout array (null stays null); the
+        // strided per-robot maps step through it by the batch size.
+        template <class P> __device__ P* robot_entry(P* array, int robot)
+        {
+            return array == nullptr ? nullptr : array + robot;
+        }
+
+        template <class T>
+        __global__ void integrate_jvp_kernel(ModelView<T> model, int batch_size, const T* q,
+            const T* v, T dt, const T* dq, const T* dv, T* q_next, T* dq_next)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            articulus::detail::algorithm_core::integrate_jvp_strided(model, robot_entry(q, robot),
+                robot_entry(v, robot), dt, robot_entry(dq, robot), robot_entry(dv, robot),
+                robot_entry(q_next, robot), robot_entry(dq_next, robot),
+                static_cast<std::size_t>(batch_size));
+        }
+
+        template <class T>
+        __global__ void integrate_vjp_kernel(ModelView<T> model, int batch_size, const T* v, T dt,
+            const T* q_next_bar, T* q_bar, T* v_bar)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            articulus::detail::algorithm_core::integrate_vjp_strided(model, robot_entry(v, robot),
+                dt, robot_entry(q_next_bar, robot), robot_entry(q_bar, robot),
+                robot_entry(v_bar, robot), static_cast<std::size_t>(batch_size));
+        }
+
+        template <class T>
+        __global__ void integrate_derivatives_kernel(
+            ModelView<T> model, int batch_size, const T* v, T dt, T* dq_next_dq, T* dq_next_dv)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            articulus::detail::algorithm_core::integrate_derivatives_strided(model,
+                robot_entry(v, robot), dt, robot_entry(dq_next_dq, robot),
+                robot_entry(dq_next_dv, robot), static_cast<std::size_t>(batch_size));
+        }
+
+        template <class T>
+        __global__ void difference_jvp_kernel(ModelView<T> model, int batch_size, const T* q_from,
+            const T* q_to, const T* dq_from, const T* dq_to, T* v, T* dv)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            articulus::detail::algorithm_core::difference_jvp_strided(model,
+                robot_entry(q_from, robot), robot_entry(q_to, robot), robot_entry(dq_from, robot),
+                robot_entry(dq_to, robot), robot_entry(v, robot), robot_entry(dv, robot),
+                static_cast<std::size_t>(batch_size));
+        }
+
+        template <class T>
+        __global__ void difference_vjp_kernel(ModelView<T> model, int batch_size, const T* q_from,
+            const T* q_to, const T* v_bar, T* q_from_bar, T* q_to_bar)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            articulus::detail::algorithm_core::difference_vjp_strided(model,
+                robot_entry(q_from, robot), robot_entry(q_to, robot), robot_entry(v_bar, robot),
+                robot_entry(q_from_bar, robot), robot_entry(q_to_bar, robot),
+                static_cast<std::size_t>(batch_size));
+        }
+
+        template <class T>
+        __global__ void difference_derivatives_kernel(ModelView<T> model, int batch_size,
+            const T* q_from, const T* q_to, T* dv_dq_from, T* dv_dq_to)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            articulus::detail::algorithm_core::difference_derivatives_strided(model,
+                robot_entry(q_from, robot), robot_entry(q_to, robot),
+                robot_entry(dv_dq_from, robot), robot_entry(dv_dq_to, robot),
+                static_cast<std::size_t>(batch_size));
+        }
+
+        template <class T>
+        __global__ void interpolate_jvp_kernel(ModelView<T> model, int batch_size, const T* q_from,
+            const T* q_to, T alpha, const T* dq_from, const T* dq_to, T dalpha, T* q, T* dq)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            articulus::detail::algorithm_core::interpolate_jvp_strided(model,
+                robot_entry(q_from, robot), robot_entry(q_to, robot), alpha,
+                robot_entry(dq_from, robot), robot_entry(dq_to, robot), dalpha,
+                robot_entry(q, robot), robot_entry(dq, robot),
+                static_cast<std::size_t>(batch_size));
+        }
+
+        template <class T>
+        __global__ void interpolate_vjp_kernel(ModelView<T> model, int batch_size, const T* q_from,
+            const T* q_to, T alpha, const T* q_bar, T* q_from_bar, T* q_to_bar, T* alpha_bar)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            articulus::detail::algorithm_core::interpolate_vjp_strided(model,
+                robot_entry(q_from, robot), robot_entry(q_to, robot), alpha,
+                robot_entry(q_bar, robot), robot_entry(q_from_bar, robot),
+                robot_entry(q_to_bar, robot), robot_entry(alpha_bar, robot),
+                static_cast<std::size_t>(batch_size));
+        }
+
+        template <class T>
+        __global__ void interpolate_derivatives_kernel(ModelView<T> model, int batch_size,
+            const T* q_from, const T* q_to, T alpha, T* dq_dq_from, T* dq_dq_to, T* dq_dalpha)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            articulus::detail::algorithm_core::interpolate_derivatives_strided(model,
+                robot_entry(q_from, robot), robot_entry(q_to, robot), alpha,
+                robot_entry(dq_dq_from, robot), robot_entry(dq_dq_to, robot),
+                robot_entry(dq_dalpha, robot), static_cast<std::size_t>(batch_size));
+        }
+
+        // Launches a configuration derivative kernel on the batch, with its cached block size.
+        template <class T, class Kernel, class... Args>
+        void launch_configuration_derivative(Batch<T>& batch, Kernel kernel, int operation,
+            cudaStream_t stream, const char* error_message, Args&&... args)
+        {
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            detail::launch_kernel(batch, kernel,
+                detail::ConfigurationAccess<T>::threads(batch, operation), stream, error_message,
+                std::forward<Args>(args)...);
+        }
+
     } // namespace
 
     template <class T>
@@ -485,6 +662,194 @@ namespace articulus::cuda
             "configuration validity kernel launch", view, batch.batch_size(), q, tolerance, output);
     }
 
+    template <class T>
+    void integrate_jvp(const DeviceModel<T>& model, Batch<T>& batch, const T* q, const T* v, T dt,
+        const T* dq, const T* dv, T* q_next, T* dq_next, cudaStream_t stream)
+    {
+        const ModelView<T> view = model.view();
+        const std::size_t nq = static_cast<std::size_t>(view.nq) * batch.batch_size();
+        const std::size_t nv = static_cast<std::size_t>(view.nv) * batch.batch_size();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+        articulus::detail::require_finite(dt, "integration timestep");
+        if (q_next != nullptr) {
+            require_device_buffer(q, nq, "q input");
+        }
+        require_device_buffer(v, nv, "v input");
+        require_device_buffer(dq_next, nv, "dq output");
+#else
+        (void)nq;
+        (void)nv;
+#endif
+        launch_configuration_derivative(batch, integrate_jvp_kernel<T>, integrate_jvp_kernel_index,
+            stream, "integrate tangent kernel launch", view, batch.batch_size(), q, v, dt, dq, dv,
+            q_next, dq_next);
+    }
+
+    template <class T>
+    void integrate_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* q, const T* v, T dt,
+        const T* q_next_bar, T* q_bar, T* v_bar, cudaStream_t stream)
+    {
+        const ModelView<T> view = model.view();
+        const std::size_t nv = static_cast<std::size_t>(view.nv) * batch.batch_size();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+        articulus::detail::require_finite(dt, "integration timestep");
+        require_device_buffer(q, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q input");
+        require_device_buffer(v, nv, "v input");
+        require_device_buffer(q_bar, nv, "q_bar output");
+        require_device_buffer(v_bar, nv, "v_bar output");
+#else
+        (void)q;
+#endif
+        launch_configuration_derivative(batch, integrate_vjp_kernel<T>, integrate_vjp_kernel_index,
+            stream, "integrate cotangent kernel launch", view, batch.batch_size(), v, dt,
+            q_next_bar, q_bar, v_bar);
+    }
+
+    template <class T>
+    void integrate_derivatives(const DeviceModel<T>& model, Batch<T>& batch, const T* q, const T* v,
+        T dt, T* dq_next_dq, T* dq_next_dv, cudaStream_t stream)
+    {
+        const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const std::size_t dense = static_cast<std::size_t>(view.nv) * view.nv * batch.batch_size();
+        batch.validate_model(model);
+        articulus::detail::require_finite(dt, "integration timestep");
+        require_device_buffer(q, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q input");
+        require_device_buffer(v, static_cast<std::size_t>(view.nv) * batch.batch_size(), "v input");
+        require_device_buffer(dq_next_dq, dense, "dq_next_dq output");
+        require_device_buffer(dq_next_dv, dense, "dq_next_dv output");
+#else
+        (void)q;
+#endif
+        launch_configuration_derivative(batch, integrate_derivatives_kernel<T>,
+            integrate_derivatives_kernel_index, stream, "integrate derivatives kernel launch", view,
+            batch.batch_size(), v, dt, dq_next_dq, dq_next_dv);
+    }
+
+    template <class T>
+    void difference_jvp(const DeviceModel<T>& model, Batch<T>& batch, const T* q_from,
+        const T* q_to, const T* dq_from, const T* dq_to, T* v, T* dv, cudaStream_t stream)
+    {
+        const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const std::size_t nq = static_cast<std::size_t>(view.nq) * batch.batch_size();
+        const std::size_t nv = static_cast<std::size_t>(view.nv) * batch.batch_size();
+        batch.validate_model(model);
+        require_device_buffer(q_from, nq, "q_from input");
+        require_device_buffer(q_to, nq, "q_to input");
+        require_device_buffer(dv, nv, "dv output");
+#endif
+        launch_configuration_derivative(batch, difference_jvp_kernel<T>,
+            difference_jvp_kernel_index, stream, "difference tangent kernel launch", view,
+            batch.batch_size(), q_from, q_to, dq_from, dq_to, v, dv);
+    }
+
+    template <class T>
+    void difference_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* q_from,
+        const T* q_to, const T* v_bar, T* q_from_bar, T* q_to_bar, cudaStream_t stream)
+    {
+        const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const std::size_t nq = static_cast<std::size_t>(view.nq) * batch.batch_size();
+        const std::size_t nv = static_cast<std::size_t>(view.nv) * batch.batch_size();
+        batch.validate_model(model);
+        require_device_buffer(q_from, nq, "q_from input");
+        require_device_buffer(q_to, nq, "q_to input");
+        require_device_buffer(q_from_bar, nv, "q_from_bar output");
+        require_device_buffer(q_to_bar, nv, "q_to_bar output");
+#endif
+        launch_configuration_derivative(batch, difference_vjp_kernel<T>,
+            difference_vjp_kernel_index, stream, "difference cotangent kernel launch", view,
+            batch.batch_size(), q_from, q_to, v_bar, q_from_bar, q_to_bar);
+    }
+
+    template <class T>
+    void difference_derivatives(const DeviceModel<T>& model, Batch<T>& batch, const T* q_from,
+        const T* q_to, T* dv_dq_from, T* dv_dq_to, cudaStream_t stream)
+    {
+        const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const std::size_t nq = static_cast<std::size_t>(view.nq) * batch.batch_size();
+        const std::size_t dense = static_cast<std::size_t>(view.nv) * view.nv * batch.batch_size();
+        batch.validate_model(model);
+        require_device_buffer(q_from, nq, "q_from input");
+        require_device_buffer(q_to, nq, "q_to input");
+        require_device_buffer(dv_dq_from, dense, "dv_dq_from output");
+        require_device_buffer(dv_dq_to, dense, "dv_dq_to output");
+#endif
+        launch_configuration_derivative(batch, difference_derivatives_kernel<T>,
+            difference_derivatives_kernel_index, stream, "difference derivatives kernel launch",
+            view, batch.batch_size(), q_from, q_to, dv_dq_from, dv_dq_to);
+    }
+
+    template <class T>
+    void interpolate_jvp(const DeviceModel<T>& model, Batch<T>& batch, const T* q_from,
+        const T* q_to, T alpha, const T* dq_from, const T* dq_to, T dalpha, T* q, T* dq,
+        cudaStream_t stream)
+    {
+        const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const std::size_t nq = static_cast<std::size_t>(view.nq) * batch.batch_size();
+        const std::size_t nv = static_cast<std::size_t>(view.nv) * batch.batch_size();
+        batch.validate_model(model);
+        articulus::detail::require_finite(alpha, "interpolation parameter");
+        articulus::detail::require_finite(dalpha, "interpolation parameter tangent");
+        require_device_buffer(q_from, nq, "q_from input");
+        require_device_buffer(q_to, nq, "q_to input");
+        require_device_buffer(dq, nv, "dq output");
+#endif
+        launch_configuration_derivative(batch, interpolate_jvp_kernel<T>,
+            interpolate_jvp_kernel_index, stream, "interpolate tangent kernel launch", view,
+            batch.batch_size(), q_from, q_to, alpha, dq_from, dq_to, dalpha, q, dq);
+    }
+
+    template <class T>
+    void interpolate_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* q_from,
+        const T* q_to, T alpha, const T* q_bar, T* q_from_bar, T* q_to_bar, T* alpha_bar,
+        cudaStream_t stream)
+    {
+        const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const std::size_t nq = static_cast<std::size_t>(view.nq) * batch.batch_size();
+        const std::size_t nv = static_cast<std::size_t>(view.nv) * batch.batch_size();
+        batch.validate_model(model);
+        articulus::detail::require_finite(alpha, "interpolation parameter");
+        require_device_buffer(q_from, nq, "q_from input");
+        require_device_buffer(q_to, nq, "q_to input");
+        require_device_buffer(q_from_bar, nv, "q_from_bar output");
+        require_device_buffer(q_to_bar, nv, "q_to_bar output");
+        require_device_buffer(
+            alpha_bar, static_cast<std::size_t>(batch.batch_size()), "alpha_bar output");
+#endif
+        launch_configuration_derivative(batch, interpolate_vjp_kernel<T>,
+            interpolate_vjp_kernel_index, stream, "interpolate cotangent kernel launch", view,
+            batch.batch_size(), q_from, q_to, alpha, q_bar, q_from_bar, q_to_bar, alpha_bar);
+    }
+
+    template <class T>
+    void interpolate_derivatives(const DeviceModel<T>& model, Batch<T>& batch, const T* q_from,
+        const T* q_to, T alpha, T* dq_dq_from, T* dq_dq_to, T* dq_dalpha, cudaStream_t stream)
+    {
+        const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const std::size_t nq = static_cast<std::size_t>(view.nq) * batch.batch_size();
+        const std::size_t dense = static_cast<std::size_t>(view.nv) * view.nv * batch.batch_size();
+        batch.validate_model(model);
+        articulus::detail::require_finite(alpha, "interpolation parameter");
+        require_device_buffer(q_from, nq, "q_from input");
+        require_device_buffer(q_to, nq, "q_to input");
+        require_device_buffer(dq_dq_from, dense, "dq_dq_from output");
+        require_device_buffer(dq_dq_to, dense, "dq_dq_to output");
+        require_device_buffer(
+            dq_dalpha, static_cast<std::size_t>(view.nv) * batch.batch_size(), "dq_dalpha output");
+#endif
+        launch_configuration_derivative(batch, interpolate_derivatives_kernel<T>,
+            interpolate_derivatives_kernel_index, stream, "interpolate derivatives kernel launch",
+            view, batch.batch_size(), q_from, q_to, alpha, dq_dq_from, dq_dq_to, dq_dalpha);
+    }
+
     template void integrate<float>(const DeviceModel<float>&, Batch<float>&, const float*,
         const float*, float, float*, cudaStream_t);
     template void integrate<double>(const DeviceModel<double>&, Batch<double>&, const double*,
@@ -514,5 +879,28 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, const float*, float, std::uint8_t*, cudaStream_t);
     template void is_configuration_valid<double>(const DeviceModel<double>&, Batch<double>&,
         const double*, double, std::uint8_t*, cudaStream_t);
+
+#define ARTICULUS_CUDA_CONFIGURATION_DERIVATIVES_INSTANTIATE(T)                                    \
+    template void integrate_jvp<T>(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T,        \
+        const T*, const T*, T*, T*, cudaStream_t);                                                 \
+    template void integrate_vjp<T>(                                                                \
+        const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, const T*, T*, T*, cudaStream_t);  \
+    template void integrate_derivatives<T>(                                                        \
+        const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, T*, T*, cudaStream_t);            \
+    template void difference_jvp<T>(const DeviceModel<T>&, Batch<T>&, const T*, const T*,          \
+        const T*, const T*, T*, T*, cudaStream_t);                                                 \
+    template void difference_vjp<T>(                                                               \
+        const DeviceModel<T>&, Batch<T>&, const T*, const T*, const T*, T*, T*, cudaStream_t);     \
+    template void difference_derivatives<T>(                                                       \
+        const DeviceModel<T>&, Batch<T>&, const T*, const T*, T*, T*, cudaStream_t);               \
+    template void interpolate_jvp<T>(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T,      \
+        const T*, const T*, T, T*, T*, cudaStream_t);                                              \
+    template void interpolate_vjp<T>(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T,      \
+        const T*, T*, T*, T*, cudaStream_t);                                                       \
+    template void interpolate_derivatives<T>(                                                      \
+        const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, T*, T*, T*, cudaStream_t);
+    ARTICULUS_CUDA_CONFIGURATION_DERIVATIVES_INSTANTIATE(float)
+    ARTICULUS_CUDA_CONFIGURATION_DERIVATIVES_INSTANTIATE(double)
+#undef ARTICULUS_CUDA_CONFIGURATION_DERIVATIVES_INSTANTIATE
 
 } // namespace articulus::cuda

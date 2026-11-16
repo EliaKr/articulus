@@ -1,0 +1,118 @@
+\section{Derivatives of the configuration operations}
+\label{sec:configuration-derivatives}
+
+\begin{ataglance}
+\textbf{Goal.} Tangents, cotangents and dense Jacobians of the three model-level configuration operations of
+equations~\eqref{eq:right-integration}--\eqref{eq:interpolation}: $\operatorname{integrate}(q,v,dt)$,
+$\operatorname{difference}(q_0,q_1)$ and $\operatorname{interpolate}(q_0,q_1,\alpha)$.
+
+\textbf{Picture.} Each operation acts joint by joint, so its Jacobian is block-diagonal over the joints. Every block
+is a short product of an adjoint and a right Jacobian of the joint's group, the same two pieces as the pose rules of
+Section~\ref{sec:se3-differentiation}.
+
+\textbf{You need.} The right Jacobians and their inverses (Sections~\ref{sec:so3-derivation}
+and~\ref{sec:se3-derivation}), and the composition and residual rules,
+equations~\eqref{eq:compose-jvp} and~\eqref{eq:log-jvp}.
+
+\textbf{Remember.} Every tangent and cotangent of a configuration lives in the joint's body tangent, in the layout
+of $v$ ($n_v$ entries), never in the $n_q$ stored coordinates.
+\end{ataglance}
+
+\subsection{Conventions}
+
+A configuration $q$ is perturbed by the right increment of equation~\eqref{eq:right-integration},
+$q'=q\Exp(\delta q)$, joint by joint, with $\delta q\in\R^{n_v}$. Euclidean coordinates (revolute, prismatic, screw
+and cylindrical joints, and the planar translation parts) and the angle of $\SO(2)$ are abelian: every adjoint and
+right Jacobian below is the identity for them, and the three operations are affine. The non-trivial blocks are those
+of $\SO(3)$ (spherical joints), $\SE(2)$ (planar joints) and $\SE(3)$ (free flyers). Fixed and mimic joints own no
+coordinates and contribute no block, as in the values. Model parameters do not enter.
+
+Write, per joint, $\xi=v\,dt$ for the increment of $\operatorname{integrate}$ and
+\begin{equation}
+  E=q_0^{-1}q_1 ,\qquad d=\log(E) ,\qquad J_r^{\log}(E)=J_r(d)^{-1}
+  \label{eq:configuration-notation}
+\end{equation}
+for $\operatorname{difference}$ and $\operatorname{interpolate}$. Two identities are used throughout:
+$J_l(d)=\operatorname{Ad}_{\Exp(d)}J_r(d)$, so $J_l(d)^{-1}=J_r(d)^{-1}\operatorname{Ad}_{E^{-1}}$, and $J_r(x)\,x=x$,
+since $\Exp(x)$ commutes with $\Exp(sx)$.
+
+\subsection{Integrate}
+
+For $q'=q\Exp(\xi)$, perturbing $q$ by $\delta q$ and $v$ by $\delta v$,
+\[
+  q\Exp(\delta q)\Exp(\xi+dt\,\delta v)\approx q\Exp(\xi)\,\Exp\bigl(\operatorname{Ad}_{\Exp(\xi)^{-1}}\delta q\bigr)
+  \Exp\bigl(dt\,J_r(\xi)\delta v\bigr),
+\]
+by equation~\eqref{eq:compose-jvp} and the definition of $J_r$ (equation~\eqref{eq:so3-jacobian-definition}), so
+\begin{equation}
+  \delta q'=\operatorname{Ad}_{\Exp(\xi)^{-1}}\delta q+dt\,J_r(\xi)\,\delta v ,\qquad
+  \bar q=\operatorname{Ad}_{\Exp(\xi)^{-1}}\!{}^{\mathsf T}\,\bar q' ,\qquad
+  \bar v=dt\,J_r(\xi)\transpose\bar q' .
+  \label{eq:integrate-derivatives}
+\end{equation}
+The dense blocks are $\partial q'/\partial q=\operatorname{Ad}_{\Exp(\xi)^{-1}}$ and $\partial q'/\partial v=dt\,J_r(\xi)$;
+for a Euclidean joint they are $I$ and $dt\,I$. These are the per-joint maps the semi-implicit step already uses for
+its own derivatives.
+
+\subsection{Difference}
+
+$v=\operatorname{difference}(q_0,q_1)=\log(q_0^{-1}q_1)$ is the residual of equation~\eqref{eq:log-jvp} with
+$P=q_1$ and $Q=q_0$:
+\begin{equation}
+  \delta v=J_r(d)^{-1}\bigl(\delta q_1-\operatorname{Ad}_{E^{-1}}\delta q_0\bigr) ,\qquad
+  \bar q_1=J_r(d)^{-\mathsf T}\bar v ,\qquad
+  \bar q_0=-\operatorname{Ad}_{E^{-1}}\!{}^{\mathsf T}\,\bar q_1 .
+  \label{eq:difference-derivatives}
+\end{equation}
+The dense blocks are
+\begin{equation}
+  \frac{\partial v}{\partial q_1}=J_r(d)^{-1} ,\qquad
+  \frac{\partial v}{\partial q_0}=-J_r(d)^{-1}\operatorname{Ad}_{E^{-1}}=-J_l(d)^{-1} .
+  \label{eq:difference-jacobians}
+\end{equation}
+At $q_0=q_1$ both are $\pm I$. Only $J_r(d)^{-1}$ is applied, never inverted: its closed forms are those of
+equations~\eqref{eq:so3-jacobian-inverse} and~\eqref{eq:se3-log-jacobian}.
+
+\begin{caveatbox}{the cut locus}
+$\log$ is discontinuous where the rotation angle of $E$ reaches $\pi$ (for $\SO(2)$, $\SO(3)$ and the rotation parts of
+$\SE(2)$, $\SE(3)$): there $v$ jumps from $\theta$ to $\theta-2\pi$ along the axis, and the derivatives above are those
+of the branch that was returned. Near the cut locus $J_r(d)^{-1}$ stays bounded, but a finite difference that crosses
+it does not agree with any derivative. A cost $\norm{\operatorname{difference}(q_0,q_1)}^2$ is continuous across it,
+not differentiable at it.
+\end{caveatbox}
+
+\subsection{Interpolate}
+
+$q=q_0\Exp(\alpha d)$ is $\operatorname{integrate}$ at $q_0$ along the increment $\alpha d$, with $d$ itself a
+difference. The chain rule through equations~\eqref{eq:integrate-derivatives} and~\eqref{eq:difference-derivatives}
+gives
+\begin{equation}
+  \delta q=\operatorname{Ad}_{\Exp(\alpha d)^{-1}}\delta q_0+\alpha\,J_r(\alpha d)\,\delta d+d\,\delta\alpha ,
+  \label{eq:interpolate-jvp}
+\end{equation}
+with $\delta d$ of equation~\eqref{eq:difference-derivatives}; the last term is $J_r(\alpha d)\,d\,\delta\alpha=d\,
+\delta\alpha$. Reversing it, with $u=\alpha\,J_r(\alpha d)\transpose\bar q$,
+\begin{equation}
+  \bar q_1=J_r(d)^{-\mathsf T}u ,\qquad
+  \bar q_0=\operatorname{Ad}_{\Exp(\alpha d)^{-1}}\!{}^{\mathsf T}\,\bar q-\operatorname{Ad}_{E^{-1}}\!{}^{\mathsf T}\,\bar q_1 ,\qquad
+  \bar\alpha=d\cdot\bar q ,
+  \label{eq:interpolate-vjp}
+\end{equation}
+where $\bar\alpha$ is summed over the joints (one number per robot). The dense blocks are
+\begin{equation}
+  \frac{\partial q}{\partial q_0}=\operatorname{Ad}_{\Exp(\alpha d)^{-1}}-\alpha\,J_r(\alpha d)\,J_l(d)^{-1} ,\qquad
+  \frac{\partial q}{\partial q_1}=\alpha\,J_r(\alpha d)\,J_r(d)^{-1} ,\qquad
+  \frac{\partial q}{\partial\alpha}=d .
+  \label{eq:interpolate-jacobians}
+\end{equation}
+At $\alpha=0$ they reduce to $(I,0)$ and at $\alpha=1$ to $(0,I)$, since then $q=q_1$ whatever $q_0$ is
+($\operatorname{Ad}_{E^{-1}}=J_r(d)J_l(d)^{-1}$). The caveat on the cut locus applies to $d$ here too.
+
+\subsection{Cost and checks}
+
+Each JVP or VJP is one pass over the joints, a few $6\times6$ (or smaller) block products per group-valued joint and
+copies for the others: about the cost of the value itself. The dense Jacobians are $n_v\times n_v$ but mostly zero;
+they are built from the same per-joint products applied to unit vectors, so a dense Jacobian agrees with its JVP up to
+roundoff. The tests check the JVP against central differences on the manifold ($q\Exp(\pm h\,\delta q)$), the
+VJP against the JVP through the adjoint identity $\langle\bar y,\mathrm{JVP}(u)\rangle=\langle\mathrm{VJP}(\bar y),
+u\rangle$, and every backend against the scalar one, for every joint type.

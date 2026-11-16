@@ -183,6 +183,28 @@ namespace articulus::benchmarks
         return pack_robots(model, state, 1);
     }
 
+    // The second configuration of the integrate/difference/interpolate rows, robot-fastest like
+    // `state.q`: every robot's q moved by its v, integrate(q, v, 1), by the scalar function, so
+    // every backend reads the same values.
+    template <class T>
+    std::vector<T> moved_configuration(const Model<T>& model, const BatchState<T>& state)
+    {
+        const RobotInputs<T> rows = pack_robots(model, state, state.batch_size);
+        const std::size_t nq = static_cast<std::size_t>(model.nq());
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        const std::size_t robots = static_cast<std::size_t>(state.batch_size);
+        std::vector<T> moved(nq * robots);
+        std::vector<T> robot_q(nq);
+        for (std::size_t robot = 0; robot < robots; ++robot) {
+            integrate(model, rows.q.data() + robot * nq, rows.v.data() + robot * nv, T(1),
+                robot_q.data());
+            for (std::size_t c = 0; c < nq; ++c) {
+                moved[c * robots + robot] = robot_q[c];
+            }
+        }
+        return moved;
+    }
+
     // The independent direction streams of the jvp and vjp families (host and CUDA).
     enum DirectionStream : unsigned
     {

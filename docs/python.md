@@ -220,8 +220,34 @@ functions above, `nonlinear_effects`, `generalized_gravity`, `potential_energy` 
 `(batch,)`), `coriolis_matrix`, `centroidal_map`, `centroidal_map_time_variation`,
 `centroidal_dynamics_derivatives`, their matrix-free products as in the C++ API (`coriolis_matvec`,
 `centroidal_momentum`, `centroidal_map_transpose_matvec`, ... with their `_jvp` and `_vjp`; 6-vectors are `(6, batch)`), `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `rnea_derivatives`, `aba_derivatives`, `integrate`,
-`interpolate`, `distance`, `random_configuration`, `is_configuration_valid` (`rnea`, `aba` and the derivatives accept
+`difference`, `interpolate` (each with `_jvp`, `_vjp` and `_derivatives`, see "Configuration derivatives" below),
+`distance`, `random_configuration`, `is_configuration_valid` (`rnea`, `aba` and the derivatives accept
 `external_forces`). `BatchWorkspace32` is the float32 version.
+
+### Configuration derivatives
+
+`integrate`, `difference` and `interpolate` have JVPs, VJPs and dense Jacobians on the scalar module and on
+`articulus.batch`, with tangents and cotangents of a configuration in the layout of `v` (`nv` entries per robot):
+
+```python
+q_next, dq_next = arti.integrate_jvp(model, q, v, dt, dq, dv)
+q_bar, v_bar = arti.integrate_vjp(model, q, v, dt, q_next_bar)
+r, dr = arti.difference_jvp(model, q0, q1, dq0, dq1)
+q0_bar, q1_bar = arti.difference_vjp(model, q0, q1, r_bar)
+q, dq = arti.interpolate_jvp(model, q0, q1, alpha, dq0, dq1, dalpha)
+q0_bar, q1_bar, alpha_bar = arti.interpolate_vjp(model, q0, q1, alpha, q_bar)
+dr_dq0, dr_dq1 = arti.difference_derivatives(model, q0, q1)          # (nv, nv) each, block-diagonal
+dq_dq, dq_dv = arti.integrate_derivatives(model, q, v, dt)
+dq_dq0, dq_dq1, dq_dalpha = arti.interpolate_derivatives(model, q0, q1, alpha)
+
+q_next, dq_next = arti.batch.integrate_jvp(workspace, q, v, dt, dq, dv)   # (nq, batch), (nv, batch)
+```
+
+The batch versions take `(dims, batch)` arrays, `dt` and `alpha` shared by the batch, and return `alpha_bar` per robot
+and the Jacobians as `(nv, nv, batch)`. On CUDA they are `integrate_cuda`, `difference_cuda`, `interpolate_cuda` and
+their `_jvp_cuda`, `_vjp_cuda` and `_derivatives_cuda` forms on `(batch, dims)` tensors (see "Tensors in, tensors
+out" below). `difference` is discontinuous where a joint's relative rotation reaches $\pi$; the derivatives there are
+those of the branch returned. For autograd, use `at.integrate`, `at.difference` and `at.interpolate` (below).
 
 ## CUDA batches
 
@@ -252,7 +278,8 @@ layout; matrices `(n, n, batch)`, Jacobians `(rows, cols, batch)`, poses `(num_b
 `(num_bodies, 6, batch)`). The functions are `forward_kinematics`, `forward_velocities`, `forward_accelerations`,
 `body_jacobian`, `frame_jacobian`, the two `*_time_derivative`, `center_of_mass`, `center_of_mass_jacobian` (+ its
 derivative), `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `rnea_derivatives` and `aba_derivatives`. The nonlinear
-effects, Coriolis and centroidal functions are `*_cuda`, on tensors: they read what `upload_cuda`,
+effects, Coriolis, centroidal and configuration (`integrate_cuda`, `difference_cuda`, `interpolate_cuda` and their
+derivatives) functions are `*_cuda`, on tensors: they read what `upload_cuda`,
 `upload_tangents_cuda` and `upload_cotangents_cuda` hold (`x` in `a`, `dx` in `da`, `y_bar` in `tau_bar`). The Jacobian
 caches are `compute_jacobians` and `compute_jacobians_time_derivative`: they cache every joint column (and its rate)
 on the device, and later Jacobian calls on the same state reuse them; like the C++ API, a call reuses the poses and
@@ -782,6 +809,25 @@ ready for the next step or any other op; `blocks()` gives its blocks. `dt` is a 
 external forces are differentiable, and `constrained_step` is differentiable through the converged solve as `constrained_aba`.
 On the CPU a step costs one node instead of the `aba`, `SE3.integrate` and update nodes it replaces (see "Cost of
 `articulus.torch`" below); a loop of `at.step` or `at.constrained_step` captures in `at.cuda_graph`, backward passes included.
+
+### Configuration operations
+
+`at.integrate(model, q, v, dt)`, `at.difference(model, q0, q1)` and `at.interpolate(model, q0, q1, alpha)` are the
+configuration operations as single autograd nodes, on CPU and CUDA tensors, differentiable in reverse and forward
+mode and under `torch.compile`: the update of a custom integrator, and the residual of an IK or trajectory cost.
+
+```python
+q_next = at.integrate(model, q, v, dt)                  # q Exp(v dt), a Configuration when q is one
+r = at.difference(model, q_goal, q)                     # (batch, nv), integrate(q_goal, r, 1) = q
+loss = (r ** 2).sum()                                   # gradients reach q (or its blocks)
+q_mid = at.interpolate(model, q0, q1, torch.tensor(0.3, requires_grad=True))
+```
+
+`q`, `q0` and `q1` are `Configuration`s (or `(batch, nq)` tensors for a model without `so3`/`se2`/`se3` joints) and
+the configurations returned are of the same kind, as for `at.step`. `dt` is a constant; `alpha` is a float or a 0-dim
+tensor, differentiable. `difference` jumps where a joint's relative rotation reaches $\pi$ (a squared-norm cost
+is continuous there, not differentiable), so keep residual costs away from it, for example by measuring from a nearby
+goal.
 
 ### Frames and the center of mass
 

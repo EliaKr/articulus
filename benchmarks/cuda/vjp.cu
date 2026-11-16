@@ -1,9 +1,11 @@
 // vjp: the matrix-free reverse-mode products on the device (RNEA-vjp, ABA-vjp,
-// M-matvec-vjp, Minv-matvec-vjp), with the same seeds as the host rows (see host/vjp.cpp; the CRBA
-// products take x = da and x = dtau). Every row checks q_bar.
+// M-matvec-vjp, Minv-matvec-vjp, the frame / COM Jacobian cotangents and Integrate-,
+// Difference-, Interpolate-vjp), with the same seeds as the host rows (see host/vjp.cpp; the CRBA
+// products take x = da and x = dtau). Every row checks q_bar (q_from_bar for the last two).
 
 #include <articulus/algorithm/cuda/center_of_mass.hpp>
 #include <articulus/algorithm/cuda/center_of_mass_vjp.hpp>
+#include <articulus/algorithm/cuda/configuration_vjp.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics_vjp.hpp>
 
@@ -102,6 +104,61 @@ namespace articulus::benchmarks
                     },
                     [&] { return batch.rnea_vjp_q_bar_device(); });
                 cudaFree(device_com_bar);
+
+                // The cotangents of integrate(q, v, dt), difference(q, q1) and
+                // interpolate(q, q1, alpha) for y_bar, q1 = integrate(q, v, 1), as on the host.
+                const T dt = T(0.05);
+                const T alpha = T(0.3);
+                const std::size_t nq_entries
+                    = static_cast<std::size_t>(setup.model.nq()) * setup.robots;
+                const std::size_t nv_entries = setup.nv * setup.robots;
+                const std::vector<T> moved = moved_configuration(setup.model, setup.state);
+                const std::vector<T> y_bar = make_direction<T>(direction_y_bar, nv, setup.robots);
+                T* device_q = articulus::cuda::detail::allocate<T>(nq_entries);
+                T* device_moved = articulus::cuda::detail::allocate<T>(nq_entries);
+                T* device_v = articulus::cuda::detail::allocate<T>(nv_entries);
+                T* device_y_bar = articulus::cuda::detail::allocate<T>(nv_entries);
+                T* device_first = articulus::cuda::detail::allocate<T>(nv_entries);
+                T* device_second = articulus::cuda::detail::allocate<T>(nv_entries);
+                T* device_alpha_bar
+                    = articulus::cuda::detail::allocate<T>(static_cast<std::size_t>(setup.robots));
+                articulus::cuda::detail::copy_to_device(device_q, setup.state.q.data(), nq_entries);
+                articulus::cuda::detail::copy_to_device(device_moved, moved.data(), nq_entries);
+                articulus::cuda::detail::copy_to_device(device_v, setup.state.v.data(), nv_entries);
+                articulus::cuda::detail::copy_to_device(device_y_bar, y_bar.data(), nv_entries);
+                const auto first_bar = [&] {
+                    articulus::cuda::detail::check(
+                        cudaMemcpy(output.data(), device_first, nv_entries * sizeof(T),
+                            cudaMemcpyDeviceToHost),
+                        "configuration cotangent download");
+                    return setup.robot0(output, setup.nv);
+                };
+                cuda_compute_row<T>(
+                    options, "Integrate-vjp",
+                    [&] {
+                        articulus::cuda::integrate_vjp(device_model, batch, device_q, device_v, dt,
+                            device_y_bar, device_first, device_second);
+                    },
+                    first_bar);
+                cuda_compute_row<T>(
+                    options, "Difference-vjp",
+                    [&] {
+                        articulus::cuda::difference_vjp(device_model, batch, device_q, device_moved,
+                            device_y_bar, device_first, device_second);
+                    },
+                    first_bar);
+                cuda_compute_row<T>(
+                    options, "Interpolate-vjp",
+                    [&] {
+                        articulus::cuda::interpolate_vjp(device_model, batch, device_q,
+                            device_moved, alpha, device_y_bar, device_first, device_second,
+                            device_alpha_bar);
+                    },
+                    first_bar);
+                for (T* pointer : { device_q, device_moved, device_v, device_y_bar, device_first,
+                         device_second, device_alpha_bar }) {
+                    cudaFree(pointer);
+                }
             });
     }
 

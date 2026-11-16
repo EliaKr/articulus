@@ -44,12 +44,15 @@ namespace articulus::simd
                 mimic_add_armature(model, workspace, M);
             } else {
                 workspace.invalidate_body_state();
-                for_each_dynamics_pack<false>(
-                    model, workspace, q, [&](int packed_robot, int worker) {
+                const std::array<TileOutput<T>, 1> outputs { { { M,
+                    static_cast<std::size_t>(model.nv()) * model.nv(), TileStart::overwrite } } };
+                for_each_dynamics_tile<false>(model, workspace, q, outputs,
+                    [&](int packed_robot, int worker, const OutputTile<T, 1>& tile) {
                         detail::DynamicsPassContext<T, Width> context { model, workspace, nullptr,
                             nullptr, packed_robot, nullptr, nullptr, nullptr, nullptr };
                         context.slot = worker;
-                        articulus::detail::algorithm_core::crba_world(context, M);
+                        tile.attach(context);
+                        articulus::detail::algorithm_core::crba_world(context, tile.output(0));
                     });
             }
         }

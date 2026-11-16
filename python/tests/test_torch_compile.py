@@ -400,7 +400,16 @@ def every_op(model, contacts, applied, xi, joints, v, x, f6, forces, applied_for
                 external_forces=wrenches)[1],
         *at.constrained_step(model, contacts, q, v, x, 0.01, external_forces=wrenches,
                              applied=applied, applied_forces=applied_forces)[1:],
+        *configuration_outputs(model, q, v, x),
     ]
+
+
+def configuration_outputs(model, q, v, x):
+    """integrate, difference and interpolate, each configuration by its blocks."""
+    moved = at.integrate(model, q, x, 0.1)
+    base, joints = at.integrate(model, q, v, 0.01).blocks()
+    middle, middle_joints = at.interpolate(model, q, moved, 0.3).blocks()
+    return [at.log6(base), joints, at.difference(model, q, moved), at.log6(middle), middle_joints]
 
 
 def recorded_natives(device):

@@ -4,6 +4,8 @@
 //   ABA-vjp       (tau_bar, q_bar, v_bar) = J^T a_bar   vs ABA-deriv+matvec^T
 //   M-matvec-vjp  cotangents of y = M(q) x              vs CRBA+FD(2nv)+matvec
 //   Minv-matvec-vjp      cotangents of z = M(q)^-1 x           vs Minv+FD(2nv)+matvec
+//   Integrate-vjp, Difference-vjp, Interpolate-vjp: the configuration maps' cotangents for y_bar
+//   vs their dense Jacobians + matvec^T (the rows check q_bar, q_from_bar for the last two)
 //
 // There is no dense dM/dq in Articulus, so the CRBA baselines get q_bar from central finite
 // differences of mass_matvec()/inverse_mass_matvec() over every coordinate (2 nv calls) and x_bar
@@ -23,6 +25,8 @@
 #include <articulus/algorithm/center_of_mass.hpp>
 #include <articulus/algorithm/center_of_mass_vjp.hpp>
 #include <articulus/algorithm/configuration.hpp>
+#include <articulus/algorithm/configuration_derivatives.hpp>
+#include <articulus/algorithm/configuration_vjp.hpp>
 #include <articulus/algorithm/crba.hpp>
 #include <articulus/algorithm/frame_kinematics.hpp>
 #include <articulus/algorithm/frame_kinematics_vjp.hpp>
@@ -37,6 +41,8 @@
 #include <articulus/algorithm/simd/center_of_mass.hpp>
 #include <articulus/algorithm/simd/center_of_mass_vjp.hpp>
 #include <articulus/algorithm/simd/configuration.hpp>
+#include <articulus/algorithm/simd/configuration_derivatives.hpp>
+#include <articulus/algorithm/simd/configuration_vjp.hpp>
 #include <articulus/algorithm/simd/frame_kinematics.hpp>
 #include <articulus/algorithm/simd/frame_kinematics_vjp.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
@@ -427,6 +433,135 @@ namespace articulus::benchmarks
                 [&] { return checksum_entries(batch_q_bar.data(), n, robots); });
         }
 
+        // The cotangents of integrate(q, v, dt), difference(q, q1) and interpolate(q, q1, alpha)
+        // for y_bar, q1 = integrate(q, v, 1), each against its block-diagonal Jacobians and a
+        // transposed matvec.
+        template <class T>
+        void configuration_rows(
+            const Options& options, const Model<T>& model, const BatchState<T>& state)
+        {
+            constexpr int Width = articulus::simd::native_width_v<T>;
+            const T dt = T(0.05);
+            const T alpha = T(0.3);
+            const int nv = model.nv();
+            const int robots = options.robots;
+            const std::size_t n = static_cast<std::size_t>(nv);
+            const std::size_t nq = static_cast<std::size_t>(model.nq());
+            const Cotangents<T> c(nv, robots);
+            const std::vector<T> moved = moved_configuration(model, state);
+            const RobotInputs<T> in = first_robot(model, state);
+            std::vector<T> q1(nq), bar(n);
+            for (std::size_t i = 0; i < nq; ++i) {
+                q1[i] = moved[i * static_cast<std::size_t>(robots)];
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                bar[i] = c.y_bar[i * static_cast<std::size_t>(robots)];
+            }
+            std::vector<T> A(n * n), B(n * n), d(n), first(n), second(n), dense_first(n),
+                dense_second(n);
+            T alpha_bar { };
+
+            compare_rows(
+                options, "CPU", 1, "Integrate-vjp", "Integrate-deriv+matvec^T", n, first,
+                dense_first,
+                [&] {
+                    articulus::integrate_vjp(model, in.q.data(), in.v.data(), dt, bar.data(),
+                        first.data(), second.data());
+                },
+                [&] {
+                    articulus::integrate_derivatives(
+                        model, in.q.data(), in.v.data(), dt, A.data(), B.data());
+                    simd_matvec_transpose(A.data(), bar.data(), dense_first.data(), nv);
+                    simd_matvec_transpose(B.data(), bar.data(), dense_second.data(), nv);
+                },
+                { { &first, &dense_first }, { &second, &dense_second } });
+            compare_rows(
+                options, "CPU", 1, "Difference-vjp", "Difference-deriv+matvec^T", n, first,
+                dense_first,
+                [&] {
+                    articulus::difference_vjp(
+                        model, in.q.data(), q1.data(), bar.data(), first.data(), second.data());
+                },
+                [&] {
+                    articulus::difference_derivatives(
+                        model, in.q.data(), q1.data(), A.data(), B.data());
+                    simd_matvec_transpose(A.data(), bar.data(), dense_first.data(), nv);
+                    simd_matvec_transpose(B.data(), bar.data(), dense_second.data(), nv);
+                },
+                { { &first, &dense_first }, { &second, &dense_second } });
+            compare_rows(
+                options, "CPU", 1, "Interpolate-vjp", "Interpolate-deriv+matvec^T", n, first,
+                dense_first,
+                [&] {
+                    articulus::interpolate_vjp(model, in.q.data(), q1.data(), alpha, bar.data(),
+                        first.data(), second.data(), alpha_bar);
+                },
+                [&] {
+                    articulus::interpolate_derivatives(
+                        model, in.q.data(), q1.data(), alpha, A.data(), B.data(), d.data());
+                    simd_matvec_transpose(A.data(), bar.data(), dense_first.data(), nv);
+                    simd_matvec_transpose(B.data(), bar.data(), dense_second.data(), nv);
+                },
+                { { &first, &dense_first }, { &second, &dense_second } });
+
+            const std::size_t count = n * static_cast<std::size_t>(robots);
+            articulus::simd::Workspace<T, Width> workspace(model, robots, options.threads);
+            apply_parameter_mode(options, model, robots, workspace);
+            const T* q = state.q.data();
+            std::vector<T> batch_A(count * n), batch_B(count * n), batch_d(count),
+                batch_first(count), batch_second(count), batch_dense_first(count),
+                batch_dense_second(count), batch_alpha_bar(static_cast<std::size_t>(robots));
+            compare_rows(
+                options, "SIMD", robots, "Integrate-vjp", "Integrate-deriv+matvec^T", n,
+                batch_first, batch_dense_first,
+                [&] {
+                    articulus::simd::integrate_vjp(model, workspace, q, state.v.data(), dt,
+                        c.y_bar.data(), batch_first.data(), batch_second.data());
+                },
+                [&] {
+                    articulus::simd::integrate_derivatives(
+                        model, workspace, q, state.v.data(), dt, batch_A.data(), batch_B.data());
+                    batched_matvec_transpose<T, Width>(
+                        batch_A.data(), c.y_bar.data(), batch_dense_first.data(), nv, robots);
+                    batched_matvec_transpose<T, Width>(
+                        batch_B.data(), c.y_bar.data(), batch_dense_second.data(), nv, robots);
+                },
+                { { &batch_first, &batch_dense_first }, { &batch_second, &batch_dense_second } });
+            compare_rows(
+                options, "SIMD", robots, "Difference-vjp", "Difference-deriv+matvec^T", n,
+                batch_first, batch_dense_first,
+                [&] {
+                    articulus::simd::difference_vjp(model, workspace, q, moved.data(),
+                        c.y_bar.data(), batch_first.data(), batch_second.data());
+                },
+                [&] {
+                    articulus::simd::difference_derivatives(
+                        model, workspace, q, moved.data(), batch_A.data(), batch_B.data());
+                    batched_matvec_transpose<T, Width>(
+                        batch_A.data(), c.y_bar.data(), batch_dense_first.data(), nv, robots);
+                    batched_matvec_transpose<T, Width>(
+                        batch_B.data(), c.y_bar.data(), batch_dense_second.data(), nv, robots);
+                },
+                { { &batch_first, &batch_dense_first }, { &batch_second, &batch_dense_second } });
+            compare_rows(
+                options, "SIMD", robots, "Interpolate-vjp", "Interpolate-deriv+matvec^T", n,
+                batch_first, batch_dense_first,
+                [&] {
+                    articulus::simd::interpolate_vjp(model, workspace, q, moved.data(), alpha,
+                        c.y_bar.data(), batch_first.data(), batch_second.data(),
+                        batch_alpha_bar.data());
+                },
+                [&] {
+                    articulus::simd::interpolate_derivatives(model, workspace, q, moved.data(),
+                        alpha, batch_A.data(), batch_B.data(), batch_d.data());
+                    batched_matvec_transpose<T, Width>(
+                        batch_A.data(), c.y_bar.data(), batch_dense_first.data(), nv, robots);
+                    batched_matvec_transpose<T, Width>(
+                        batch_B.data(), c.y_bar.data(), batch_dense_second.data(), nv, robots);
+                },
+                { { &batch_first, &batch_dense_first }, { &batch_second, &batch_dense_second } });
+        }
+
         template <class T>
         void run_model(const Options& options, const ModelSpec& spec,
             const Model<double>& model_double, const KinematicsTargets& targets,
@@ -437,6 +572,7 @@ namespace articulus::benchmarks
             cpu_rows(options, model, state);
             simd_rows(options, model, state);
             frame_rows(options, model, state, targets.frame, targets.body);
+            configuration_rows(options, model, state);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             if constexpr (std::is_same_v<T, double>) {
                 if (want_pinocchio_rows<T>(options)) {

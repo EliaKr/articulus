@@ -55,25 +55,27 @@ namespace articulus::simd::detail
 
         void clear_com_jacobian(T* output) const
         {
-            const int batch_size = this->workspace.batch_size();
-            const int base = this->packed_robot * Width;
+            const int batch_size = this->out_batch_size;
+            const int base = this->out_base;
+            const int lanes = this->output_lanes();
             for (int i = 0; i < 3 * this->model.nv(); ++i) {
-                for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                    output[static_cast<std::size_t>(i) * batch_size + base + lane] = T(0);
-                }
+                store_lanes<T, Width>(
+                    value_type { }, output, static_cast<std::size_t>(i) * batch_size + base, lanes);
             }
         }
 
         // Column-major 3 x nv, environment-fastest: output[(3 * column + row) * batch + robot].
         void add_com_column(T* output, int column, const Vec3<value_type>& value) const
         {
-            const int batch_size = this->workspace.batch_size();
-            const int base = this->packed_robot * Width;
+            const int batch_size = this->out_batch_size;
+            const int base = this->out_base;
+            const int lanes = this->output_lanes();
             const std::size_t index = static_cast<std::size_t>(3 * column) * batch_size + base;
-            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                output[index + 0 * batch_size + lane] += value.x.lane(lane);
-                output[index + 1 * batch_size + lane] += value.y.lane(lane);
-                output[index + 2 * batch_size + lane] += value.z.lane(lane);
+            const value_type rows[3] { value.x, value.y, value.z };
+            for (int row = 0; row < 3; ++row) {
+                const std::size_t entry = index + static_cast<std::size_t>(row) * batch_size;
+                store_lanes<T, Width>(
+                    load_lanes<T, Width>(output, entry, lanes) + rows[row], output, entry, lanes);
             }
         }
     };

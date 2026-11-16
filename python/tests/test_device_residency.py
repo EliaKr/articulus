@@ -75,6 +75,9 @@ OPS = textwrap.dedent('''
                 model, contacts, q, v, tau, 0.01, settings=direct, external_forces=w),
             "constrained_step_proximal": lambda q, v, a, tau, w, f: at.constrained_step(
                 model, contacts, q, v, tau, 0.01, external_forces=w),
+            "configuration": lambda q, v, a, tau, w, f: (
+                at.integrate(model, q, v, 0.01), at.difference(model, q, at.integrate(model, q, a, 0.1)),
+                at.interpolate(model, q, at.integrate(model, q, tau, 0.1), 0.3)),
         }
 ''')
 
@@ -337,6 +340,23 @@ def _batch_calls(model, contacts, frames):
         "step_vjp_cuda": lambda b: cu.step_vjp_cuda(
             b, 0.01, cu.step_cuda(b, 0.01)[1], q_next_bar=a_bar, v_next_bar=a_bar),
         "contact_force_bar_cuda": lambda b: (cu.aba_vjp_cuda(b), b.contact_force_bar_cuda()),
+    })
+    # integrate, difference, interpolate and their derivatives: configurations of the model.
+    q0, q1 = (torch.tensor(np.stack([np.asarray(arti.random_configuration(model, seed=seed + i)) for i in range(n)]),
+                           dtype=torch.float64, device="cuda") for seed in (0, n))
+    calls.update({
+        "integrate_cuda": lambda b: cu.integrate_cuda(b, q0, a_bar, 0.01),
+        "integrate_jvp_cuda": lambda b: cu.integrate_jvp_cuda(b, q0, a_bar, 0.01, a_bar, a_bar),
+        "integrate_vjp_cuda": lambda b: cu.integrate_vjp_cuda(b, q0, a_bar, 0.01, a_bar),
+        "integrate_derivatives_cuda": lambda b: cu.integrate_derivatives_cuda(b, q0, a_bar, 0.01),
+        "difference_cuda": lambda b: cu.difference_cuda(b, q0, q1),
+        "difference_jvp_cuda": lambda b: cu.difference_jvp_cuda(b, q0, q1, a_bar, a_bar),
+        "difference_vjp_cuda": lambda b: cu.difference_vjp_cuda(b, q0, q1, a_bar),
+        "difference_derivatives_cuda": lambda b: cu.difference_derivatives_cuda(b, q0, q1),
+        "interpolate_cuda": lambda b: cu.interpolate_cuda(b, q0, q1, 0.3),
+        "interpolate_jvp_cuda": lambda b: cu.interpolate_jvp_cuda(b, q0, q1, 0.3, a_bar, a_bar, 0.5),
+        "interpolate_vjp_cuda": lambda b: cu.interpolate_vjp_cuda(b, q0, q1, 0.3, a_bar),
+        "interpolate_derivatives_cuda": lambda b: cu.interpolate_derivatives_cuda(b, q0, q1, 0.3),
     })
     # The per-robot parameter uploads, of the model's own values (all robots, then two of them).
     inertias = [model.inertia(body) for body in range(model.num_bodies)]

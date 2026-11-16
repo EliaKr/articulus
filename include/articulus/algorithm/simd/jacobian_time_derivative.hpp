@@ -45,12 +45,17 @@ namespace articulus::simd
         void target_jacobian_derivative_pass(const Model<T>& model, Workspace<T, Width>& workspace,
             int target_body, int target_frame, T* output, ReferenceFrame reference)
         {
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                JacobianDerivativeContext<T, Width, HasMimic> context { model, workspace,
-                    packed_robot };
-                articulus::detail::algorithm_core::compute_target_jacobian_derivative(
-                    context, target_body, target_frame, output, reference);
-            });
+            const std::array<TileOutput<T>, 1> outputs {
+                { { output, static_cast<std::size_t>(6) * model.nv(), TileStart::overwrite } }
+            };
+            for_each_output_tile(
+                workspace, outputs, [&](int packed_robot, int, const OutputTile<T, 1>& tile) {
+                    JacobianDerivativeContext<T, Width, HasMimic> context { model, workspace,
+                        packed_robot };
+                    tile.attach(context);
+                    articulus::detail::algorithm_core::compute_target_jacobian_derivative(
+                        context, target_body, target_frame, tile.output(0), reference);
+                });
         }
 
         template <class T, int Width>

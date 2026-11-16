@@ -1006,6 +1006,103 @@ namespace articulus
             }
         }
 
+        // The tangent map of v = difference(q_from, q_to) = Log(q_from^-1 q_to) on each joint's
+        // own group, tangents of both configurations in their body tangents: with
+        // E = q_from^-1 q_to, dv = J_r(v)^-1 (dq_to - Ad_{E^-1} dq_from), the two-element log's
+        // JVP. On the Euclidean and angle joints, dv = dq_to - dq_from.
+        template <class T, class Joint>
+        ARTICULUS_HD void joint_difference_jvp(const Joint& joint, const T* q_from, const T* q_to,
+            const T* dq_from, const T* dq_to, T* dv)
+        {
+            if constexpr (std::is_same_v<Joint, SO3Joint<T>>) {
+                const Vec3<T> value = SO3<T>::log_jvp(joint.pose(q_to).rotation,
+                    joint.pose(q_from).rotation, Vec3<T> { dq_to[0], dq_to[1], dq_to[2] },
+                    Vec3<T> { dq_from[0], dq_from[1], dq_from[2] });
+                dv[0] = value.x;
+                dv[1] = value.y;
+                dv[2] = value.z;
+            } else if constexpr (std::is_same_v<Joint, SE2Joint<T>>) {
+                const Twist3<T> value
+                    = SE2<T>::log_jvp(SE2<T> { SO2<T>(q_to[0]), { q_to[1], q_to[2] } },
+                        SE2<T> { SO2<T>(q_from[0]), { q_from[1], q_from[2] } },
+                        Twist3<T> { dq_to[0], { dq_to[1], dq_to[2] } },
+                        Twist3<T> { dq_from[0], { dq_from[1], dq_from[2] } });
+                dv[0] = value.angular;
+                dv[1] = value.linear.x;
+                dv[2] = value.linear.y;
+            } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
+                const Twist6<T> value = SE3<T>::log_jvp(joint.pose(q_to), joint.pose(q_from),
+                    Twist6<T> {
+                        { dq_to[0], dq_to[1], dq_to[2] }, { dq_to[3], dq_to[4], dq_to[5] } },
+                    Twist6<T> { { dq_from[0], dq_from[1], dq_from[2] },
+                        { dq_from[3], dq_from[4], dq_from[5] } });
+                dv[0] = value.angular.x;
+                dv[1] = value.angular.y;
+                dv[2] = value.angular.z;
+                dv[3] = value.linear.x;
+                dv[4] = value.linear.y;
+                dv[5] = value.linear.z;
+            } else {
+                (void)q_from;
+                (void)q_to;
+                for (int coordinate = 0; coordinate < joint.nv(); ++coordinate) {
+                    dv[coordinate] = dq_to[coordinate] - dq_from[coordinate];
+                }
+            }
+        }
+
+        // The transpose of joint_difference_jvp: with e_bar = J_r(v)^-T v_bar, q_to_bar = e_bar
+        // and q_from_bar = -Ad_{E^-1}^T e_bar.
+        template <class T, class Joint>
+        ARTICULUS_HD void joint_difference_vjp(const Joint& joint, const T* q_from, const T* q_to,
+            const T* v_bar, T* q_from_bar, T* q_to_bar)
+        {
+            if constexpr (std::is_same_v<Joint, SO3Joint<T>>) {
+                const auto [to, from] = SO3<T>::log_vjp(joint.pose(q_to).rotation,
+                    joint.pose(q_from).rotation, Vec3<T> { v_bar[0], v_bar[1], v_bar[2] });
+                q_from_bar[0] = from.x;
+                q_from_bar[1] = from.y;
+                q_from_bar[2] = from.z;
+                q_to_bar[0] = to.x;
+                q_to_bar[1] = to.y;
+                q_to_bar[2] = to.z;
+            } else if constexpr (std::is_same_v<Joint, SE2Joint<T>>) {
+                const auto [to, from]
+                    = SE2<T>::log_vjp(SE2<T> { SO2<T>(q_to[0]), { q_to[1], q_to[2] } },
+                        SE2<T> { SO2<T>(q_from[0]), { q_from[1], q_from[2] } },
+                        Twist3<T> { v_bar[0], { v_bar[1], v_bar[2] } });
+                q_from_bar[0] = from.angular;
+                q_from_bar[1] = from.linear.x;
+                q_from_bar[2] = from.linear.y;
+                q_to_bar[0] = to.angular;
+                q_to_bar[1] = to.linear.x;
+                q_to_bar[2] = to.linear.y;
+            } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
+                const auto [to, from] = SE3<T>::log_vjp(joint.pose(q_to), joint.pose(q_from),
+                    Twist6<T> {
+                        { v_bar[0], v_bar[1], v_bar[2] }, { v_bar[3], v_bar[4], v_bar[5] } });
+                q_from_bar[0] = from.angular.x;
+                q_from_bar[1] = from.angular.y;
+                q_from_bar[2] = from.angular.z;
+                q_from_bar[3] = from.linear.x;
+                q_from_bar[4] = from.linear.y;
+                q_from_bar[5] = from.linear.z;
+                q_to_bar[0] = to.angular.x;
+                q_to_bar[1] = to.angular.y;
+                q_to_bar[2] = to.angular.z;
+                q_to_bar[3] = to.linear.x;
+                q_to_bar[4] = to.linear.y;
+                q_to_bar[5] = to.linear.z;
+            } else {
+                (void)q_from;
+                (void)q_to;
+                for (int coordinate = 0; coordinate < joint.nv(); ++coordinate) {
+                    q_from_bar[coordinate] = -v_bar[coordinate];
+                    q_to_bar[coordinate] = v_bar[coordinate];
+                }
+            }
+        }
+
         template <class T> struct JointIntegrateJvpVisitor
         {
             const T* v;
@@ -1043,6 +1140,34 @@ namespace articulus
             template <class Joint> ARTICULUS_HD void operator()(const Joint& joint) const
             {
                 joint.difference(q_from, q_to, tangent);
+            }
+        };
+
+        template <class T> struct JointDifferenceJvpVisitor
+        {
+            const T* q_from;
+            const T* q_to;
+            const T* dq_from;
+            const T* dq_to;
+            T* dv;
+
+            template <class Joint> ARTICULUS_HD void operator()(const Joint& joint) const
+            {
+                joint_difference_jvp(joint, q_from, q_to, dq_from, dq_to, dv);
+            }
+        };
+
+        template <class T> struct JointDifferenceVjpVisitor
+        {
+            const T* q_from;
+            const T* q_to;
+            const T* v_bar;
+            T* q_from_bar;
+            T* q_to_bar;
+
+            template <class Joint> ARTICULUS_HD void operator()(const Joint& joint) const
+            {
+                joint_difference_vjp(joint, q_from, q_to, v_bar, q_from_bar, q_to_bar);
             }
         };
 
@@ -1151,6 +1276,25 @@ namespace articulus
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
             std::visit(detail::JointDifferenceVisitor<T> { q_from, q_to, tangent }, model);
+        }
+
+        // Tangent dv of difference's output for the tangents dq_from and dq_to of its inputs,
+        // all in the joint's tangent layout.
+        ARTICULUS_HD void difference_jvp(
+            const T* q_from, const T* q_to, const T* dq_from, const T* dq_to, T* dv) const
+        {
+            std::visit(
+                detail::JointDifferenceJvpVisitor<T> { q_from, q_to, dq_from, dq_to, dv }, model);
+        }
+
+        // Cotangents q_from_bar and q_to_bar of difference's inputs for the cotangent v_bar of
+        // its output, all in the joint's tangent layout.
+        ARTICULUS_HD void difference_vjp(
+            const T* q_from, const T* q_to, const T* v_bar, T* q_from_bar, T* q_to_bar) const
+        {
+            std::visit(
+                detail::JointDifferenceVjpVisitor<T> { q_from, q_to, v_bar, q_from_bar, q_to_bar },
+                model);
         }
 
         ARTICULUS_HD void neutral_configuration(T* q) const

@@ -43,6 +43,10 @@ namespace articulus::simd::detail
         // Where the coordinate arrays above are: the whole batch, or one pack (PackBlock).
         int io_batch_size { workspace.batch_size() };
         int io_base { packed_robot * Width };
+        // Where the large outputs (matrices) are: the whole batch, or a worker's tile
+        // (OutputTile).
+        int out_batch_size { workspace.batch_size() };
+        int out_base { packed_robot * Width };
         // Mimic-cluster ABA / Minv scratch (Workspace::mimic_storage()); same slot.
         typename Workspace<T, Width>::MimicStorage* mimic_storage { nullptr };
 
@@ -312,12 +316,13 @@ namespace articulus::simd::detail
             if (!any_mask(aba_failed)) {
                 return;
             }
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = out_batch_size;
+            const int base = out_base;
+            const int lanes = output_lanes();
             const T nan = std::numeric_limits<T>::quiet_NaN();
             for (std::size_t entry = 0; entry < static_cast<std::size_t>(model.nv()) * model.nv();
                 ++entry) {
-                for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                for (int lane = 0; lane < lanes; ++lane) {
                     if (aba_failed[lane]) {
                         output[entry * batch_size + base + lane] = nan;
                     }
@@ -412,26 +417,24 @@ namespace articulus::simd::detail
         // robots: M[(row * nv + column) * batch_size + environment].
         void clear_mass_matrix(T* M) const
         {
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = out_batch_size;
+            const int base = out_base;
+            const int lanes = output_lanes();
             const int nv = model.nv();
             for (int entry = 0; entry < nv * nv; ++entry) {
-                for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                    M[static_cast<std::size_t>(entry) * batch_size + base + lane] = T(0);
-                }
+                store_lanes<T, Width>(
+                    value_type { }, M, static_cast<std::size_t>(entry) * batch_size + base, lanes);
             }
         }
 
         void store_mass_matrix_entry(T* M, int row, int column, value_type value) const
         {
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = out_batch_size;
+            const int base = out_base;
+            const int lanes = output_lanes();
             const int nv = model.nv();
-            const std::size_t index
-                = static_cast<std::size_t>(row * nv + column) * batch_size + base;
-            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                M[index + lane] = value.lane(lane);
-            }
+            store_lanes<T, Width>(
+                value, M, static_cast<std::size_t>(row * nv + column) * batch_size + base, lanes);
         }
 
         value_type tau(int body, int column) const
@@ -534,14 +537,13 @@ namespace articulus::simd::detail
 
         void add_mass_matrix_diagonal(T* M, int coordinate, value_type value) const
         {
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = out_batch_size;
+            const int base = out_base;
+            const int lanes = output_lanes();
             const std::size_t index
                 = static_cast<std::size_t>(coordinate * model.nv() + coordinate) * batch_size
                 + base;
-            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                M[index + lane] += value.lane(lane);
-            }
+            store_lanes<T, Width>(load_lanes<T, Width>(M, index, lanes) + value, M, index, lanes);
         }
 
         void add_dtau_dv_diagonal(int coordinate, value_type value)
@@ -724,7 +726,10 @@ namespace articulus::simd::detail
         // A robot that has not converged did not shrink its residual by the stall ratio (all
         // squared); the pack then decreases mu for all its robots.
         // The pack's robots; the lanes past the batch's end pad the last pack and never decide.
-        int constraint_lanes() const
+        int constraint_lanes() const { return output_lanes(); }
+
+        // The pack's robots; the lanes past the batch's end are never written.
+        int output_lanes() const
         {
             const int remaining = workspace.batch_size() - packed_robot * Width;
             return remaining < Width ? remaining : Width;

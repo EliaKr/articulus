@@ -1,6 +1,9 @@
 #include <articulus/algorithm/aba.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/rnea.hpp>
+#include <articulus/algorithm/simd/configuration_derivatives.hpp>
+#include <articulus/algorithm/simd/configuration_jvp.hpp>
+#include <articulus/algorithm/simd/configuration_vjp.hpp>
 #include <articulus/simd.hpp>
 
 #include <array>
@@ -11,9 +14,11 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/configuration_derivative_cases.hpp"
 #include "../support/models.hpp"
 #include "../support/small_rotation_case.hpp"
 #include "../support/test_runner.hpp"
@@ -409,6 +414,135 @@ namespace articulus_test::simd_configuration
         }
     }
 
+    // The batched JVPs, VJPs and dense Jacobians of integrate, difference and interpolate match the
+    // scalar ones robot by robot, coordinate-major and robot-major, on a batch with a partial
+    // trailing pack and a model with every joint type, a fixed and a mimic joint.
+    template <class T, int Width> void test_derivatives_match_scalar()
+    {
+        namespace cd = articulus_test::configuration_derivatives;
+        const articulus::Model<T> model = cd::make_model<T>();
+        const int robots = 2 * Width + 1;
+        const auto states = cd::make_states<T>(robots, 0xba7c4U);
+        const auto r = cd::scalar_results(model, states);
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const T tolerance = std::is_same_v<T, float> ? T(2e-5) : T(1e-12);
+        articulus::simd::Workspace<T, Width> workspace(model, robots, 2);
+        const auto expect_rows = [&](const std::vector<T>& actual, const std::vector<T>& expected,
+                                     const std::string& message) {
+            expect(actual.size() == expected.size(), message + " size");
+            for (std::size_t i = 0; i < actual.size(); ++i) {
+                expect_near(
+                    actual[i], expected[i], tolerance * (T(1) + std::abs(expected[i])), message);
+            }
+        };
+        const auto vectors
+            = [&](int dims) { return std::vector<T>(static_cast<std::size_t>(dims) * robots); };
+
+        // Robot-major: the states' own layout.
+        {
+            auto q_next = vectors(nq), dq_next = vectors(nv), q_bar = vectors(nv),
+                 v_bar = vectors(nv), value = vectors(nv), tangent = vectors(nv),
+                 from_bar = vectors(nv), to_bar = vectors(nv), q = vectors(nq), dq = vectors(nv);
+            std::vector<T> alpha_bar(static_cast<std::size_t>(robots));
+            namespace rm = articulus::simd::robot_major;
+            rm::integrate_jvp(model, workspace, states.q_from.data(), states.v.data(), T(cd::dt),
+                states.dq_from.data(), states.dv.data(), q_next.data(), dq_next.data());
+            expect_rows(q_next, r.q_next, "robot-major integrate_jvp value");
+            expect_rows(dq_next, r.dq_next, "robot-major integrate_jvp");
+            rm::integrate(
+                model, workspace, states.q_from.data(), states.v.data(), T(cd::dt), q_next.data());
+            expect_rows(q_next, r.q_next, "robot-major integrate");
+            rm::integrate_vjp(model, workspace, states.q_from.data(), states.v.data(), T(cd::dt),
+                states.bar.data(), q_bar.data(), v_bar.data());
+            expect_rows(q_bar, r.integrate_q_bar, "robot-major integrate_vjp q_bar");
+            expect_rows(v_bar, r.integrate_v_bar, "robot-major integrate_vjp v_bar");
+            rm::difference_jvp(model, workspace, states.q_from.data(), states.q_to.data(),
+                states.dq_from.data(), states.dq_to.data(), value.data(), tangent.data());
+            expect_rows(value, r.difference, "robot-major difference_jvp value");
+            expect_rows(tangent, r.ddifference, "robot-major difference_jvp");
+            rm::difference(
+                model, workspace, states.q_from.data(), states.q_to.data(), value.data());
+            expect_rows(value, r.difference, "robot-major difference");
+            rm::difference_vjp(model, workspace, states.q_from.data(), states.q_to.data(),
+                states.bar.data(), from_bar.data(), to_bar.data());
+            expect_rows(from_bar, r.difference_from_bar, "robot-major difference_vjp q_from_bar");
+            expect_rows(to_bar, r.difference_to_bar, "robot-major difference_vjp q_to_bar");
+            rm::interpolate_jvp(model, workspace, states.q_from.data(), states.q_to.data(),
+                T(cd::alpha), states.dq_from.data(), states.dq_to.data(), T(cd::dalpha), q.data(),
+                dq.data());
+            expect_rows(q, r.interpolated, "robot-major interpolate_jvp value");
+            expect_rows(dq, r.dinterpolated, "robot-major interpolate_jvp");
+            rm::interpolate(
+                model, workspace, states.q_from.data(), states.q_to.data(), T(cd::alpha), q.data());
+            expect_rows(q, r.interpolated, "robot-major interpolate");
+            rm::interpolate_vjp(model, workspace, states.q_from.data(), states.q_to.data(),
+                T(cd::alpha), states.bar.data(), from_bar.data(), to_bar.data(), alpha_bar.data());
+            expect_rows(from_bar, r.interpolate_from_bar, "robot-major interpolate_vjp q_from_bar");
+            expect_rows(to_bar, r.interpolate_to_bar, "robot-major interpolate_vjp q_to_bar");
+            expect_rows(alpha_bar, r.alpha_bar, "robot-major interpolate_vjp alpha_bar");
+        }
+
+        // Coordinate-major, the batch's own layout, with the dense Jacobians.
+        {
+            const auto columns = [&](const std::vector<T>& rows, int dims) {
+                return cd::coordinate_major(rows, robots, dims);
+            };
+            const auto q_from = columns(states.q_from, nq), q_to = columns(states.q_to, nq),
+                       v = columns(states.v, nv), dq_from = columns(states.dq_from, nv),
+                       dq_to = columns(states.dq_to, nv), dv = columns(states.dv, nv),
+                       bar = columns(states.bar, nv);
+            auto q_next = vectors(nq), dq_next = vectors(nv), q_bar = vectors(nv),
+                 v_bar = vectors(nv), value = vectors(nv), tangent = vectors(nv),
+                 from_bar = vectors(nv), to_bar = vectors(nv), q = vectors(nq), dq = vectors(nv),
+                 first = vectors(nv * nv), second = vectors(nv * nv), third = vectors(nv);
+            std::vector<T> alpha_bar(static_cast<std::size_t>(robots));
+            const auto expect_columns
+                = [&](const std::vector<T>& actual, const std::vector<T>& expected, int dims,
+                      const std::string& message) {
+                      expect_rows(cd::robot_major(actual, robots, dims), expected, message);
+                  };
+            articulus::simd::integrate_jvp(model, workspace, q_from.data(), v.data(), T(cd::dt),
+                dq_from.data(), dv.data(), q_next.data(), dq_next.data());
+            expect_columns(q_next, r.q_next, nq, "integrate_jvp value");
+            expect_columns(dq_next, r.dq_next, nv, "integrate_jvp");
+            articulus::simd::integrate_vjp(model, workspace, q_from.data(), v.data(), T(cd::dt),
+                bar.data(), q_bar.data(), v_bar.data());
+            expect_columns(q_bar, r.integrate_q_bar, nv, "integrate_vjp q_bar");
+            expect_columns(v_bar, r.integrate_v_bar, nv, "integrate_vjp v_bar");
+            articulus::simd::integrate_derivatives(
+                model, workspace, q_from.data(), v.data(), T(cd::dt), first.data(), second.data());
+            expect_columns(first, r.dq_next_dq, nv * nv, "integrate_derivatives d/dq");
+            expect_columns(second, r.dq_next_dv, nv * nv, "integrate_derivatives d/dv");
+            articulus::simd::difference_jvp(model, workspace, q_from.data(), q_to.data(),
+                dq_from.data(), dq_to.data(), value.data(), tangent.data());
+            expect_columns(value, r.difference, nv, "difference_jvp value");
+            expect_columns(tangent, r.ddifference, nv, "difference_jvp");
+            articulus::simd::difference_vjp(model, workspace, q_from.data(), q_to.data(),
+                bar.data(), from_bar.data(), to_bar.data());
+            expect_columns(from_bar, r.difference_from_bar, nv, "difference_vjp q_from_bar");
+            expect_columns(to_bar, r.difference_to_bar, nv, "difference_vjp q_to_bar");
+            articulus::simd::difference_derivatives(
+                model, workspace, q_from.data(), q_to.data(), first.data(), second.data());
+            expect_columns(first, r.dv_dq_from, nv * nv, "difference_derivatives d/dq_from");
+            expect_columns(second, r.dv_dq_to, nv * nv, "difference_derivatives d/dq_to");
+            articulus::simd::interpolate_jvp(model, workspace, q_from.data(), q_to.data(),
+                T(cd::alpha), dq_from.data(), dq_to.data(), T(cd::dalpha), q.data(), dq.data());
+            expect_columns(q, r.interpolated, nq, "interpolate_jvp value");
+            expect_columns(dq, r.dinterpolated, nv, "interpolate_jvp");
+            articulus::simd::interpolate_vjp(model, workspace, q_from.data(), q_to.data(),
+                T(cd::alpha), bar.data(), from_bar.data(), to_bar.data(), alpha_bar.data());
+            expect_columns(from_bar, r.interpolate_from_bar, nv, "interpolate_vjp q_from_bar");
+            expect_columns(to_bar, r.interpolate_to_bar, nv, "interpolate_vjp q_to_bar");
+            expect_rows(alpha_bar, r.alpha_bar, "interpolate_vjp alpha_bar");
+            articulus::simd::interpolate_derivatives(model, workspace, q_from.data(), q_to.data(),
+                T(cd::alpha), first.data(), second.data(), third.data());
+            expect_columns(first, r.dq_dq_from, nv * nv, "interpolate_derivatives d/dq_from");
+            expect_columns(second, r.dq_dq_to, nv * nv, "interpolate_derivatives d/dq_to");
+            expect_columns(third, r.dq_dalpha, nv, "interpolate_derivatives d/dalpha");
+        }
+    }
+
     TestCases cases()
     {
         return {
@@ -520,6 +654,19 @@ namespace articulus_test::simd_configuration
                 } },
             { "random_configuration_matches_scalar_sequence<double, 1>",
                 [] { test_random_configuration_matches_scalar_sequence<double, 1>(); } },
+            { "derivatives_match_scalar<float, native>",
+                [] {
+                    test_derivatives_match_scalar<float, articulus::simd::native_width_v<float>>();
+                } },
+            { "derivatives_match_scalar<float, 1>",
+                [] { test_derivatives_match_scalar<float, 1>(); } },
+            { "derivatives_match_scalar<double, native>",
+                [] {
+                    test_derivatives_match_scalar<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "derivatives_match_scalar<double, 1>",
+                [] { test_derivatives_match_scalar<double, 1>(); } },
         };
     }
 

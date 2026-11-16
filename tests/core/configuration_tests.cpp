@@ -7,8 +7,11 @@
 #include <numeric>
 #include <random>
 #include <stdexcept>
+#include <type_traits>
+#include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/configuration_derivative_cases.hpp"
 #include "../support/models.hpp"
 #include "../support/test_runner.hpp"
 
@@ -167,12 +170,295 @@ namespace articulus_test::scalar_configuration
             0.0, 0.0, "empty configuration distance");
     }
 
+    namespace cd = articulus_test::configuration_derivatives;
+
+    // The JVPs of integrate, difference and interpolate against central finite differences on the
+    // manifold (every configuration moved by integrate along its tangent, outputs compared with
+    // difference), for every joint type, a fixed and a mimic joint.
+    void test_derivative_jvps_match_finite_differences()
+    {
+        using T = double;
+        const articulus::Model<T> model = cd::make_model<T>();
+        const auto states = cd::make_states<T>(4, 0x1c0ffeeU);
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const T h = 1e-6;
+        const auto moved = [&](const T* q, const T* direction, T scale) {
+            std::vector<T> step(static_cast<std::size_t>(nv));
+            for (int i = 0; i < nv; ++i) {
+                step[i] = direction[i] * scale;
+            }
+            std::vector<T> result(static_cast<std::size_t>(nq));
+            articulus::integrate(model, q, step.data(), T(1), result.data());
+            return result;
+        };
+        const auto central = [&](const std::vector<T>& minus, const std::vector<T>& plus) {
+            std::vector<T> result(static_cast<std::size_t>(nv));
+            articulus::difference(model, minus.data(), plus.data(), result.data());
+            for (T& value : result) {
+                value /= 2 * h;
+            }
+            return result;
+        };
+        for (int k = 0; k < states.robots; ++k) {
+            const T* q_from = states.q_from.data() + k * nq;
+            const T* q_to = states.q_to.data() + k * nq;
+            const T* v = states.v.data() + k * nv;
+            const T* dq_from = states.dq_from.data() + k * nv;
+            const T* dq_to = states.dq_to.data() + k * nv;
+            const T* dv = states.dv.data() + k * nv;
+            std::vector<T> value(static_cast<std::size_t>(nq));
+            std::vector<T> tangent(static_cast<std::size_t>(nv));
+
+            articulus::integrate_jvp(
+                model, q_from, v, T(cd::dt), dq_from, dv, value.data(), tangent.data());
+            std::vector<T> v_plus(v, v + nv);
+            std::vector<T> v_minus(v, v + nv);
+            for (int i = 0; i < nv; ++i) {
+                v_plus[i] += h * dv[i];
+                v_minus[i] -= h * dv[i];
+            }
+            std::vector<T> plus(static_cast<std::size_t>(nq));
+            std::vector<T> minus(static_cast<std::size_t>(nq));
+            articulus::integrate(
+                model, moved(q_from, dq_from, h).data(), v_plus.data(), T(cd::dt), plus.data());
+            articulus::integrate(
+                model, moved(q_from, dq_from, -h).data(), v_minus.data(), T(cd::dt), minus.data());
+            auto expected = central(minus, plus);
+            for (int i = 0; i < nv; ++i) {
+                expect_near(tangent[i], expected[i], 1e-7, "integrate_jvp finite difference");
+            }
+
+            std::vector<T> difference_value(static_cast<std::size_t>(nv));
+            articulus::difference_jvp(
+                model, q_from, q_to, dq_from, dq_to, difference_value.data(), tangent.data());
+            std::vector<T> difference_plus(static_cast<std::size_t>(nv));
+            std::vector<T> difference_minus(static_cast<std::size_t>(nv));
+            articulus::difference(model, moved(q_from, dq_from, h).data(),
+                moved(q_to, dq_to, h).data(), difference_plus.data());
+            articulus::difference(model, moved(q_from, dq_from, -h).data(),
+                moved(q_to, dq_to, -h).data(), difference_minus.data());
+            for (int i = 0; i < nv; ++i) {
+                expect_near(tangent[i], (difference_plus[i] - difference_minus[i]) / (2 * h), 1e-7,
+                    "difference_jvp finite difference");
+            }
+
+            articulus::interpolate_jvp(model, q_from, q_to, T(cd::alpha), dq_from, dq_to,
+                T(cd::dalpha), value.data(), tangent.data());
+            articulus::interpolate(model, moved(q_from, dq_from, h).data(),
+                moved(q_to, dq_to, h).data(), T(cd::alpha + h * cd::dalpha), plus.data());
+            articulus::interpolate(model, moved(q_from, dq_from, -h).data(),
+                moved(q_to, dq_to, -h).data(), T(cd::alpha - h * cd::dalpha), minus.data());
+            expected = central(minus, plus);
+            for (int i = 0; i < nv; ++i) {
+                expect_near(tangent[i], expected[i], 1e-7, "interpolate_jvp finite difference");
+            }
+        }
+    }
+
+    // <bar, JVP(u)> = <VJP(bar), u> for the three maps, and the dense Jacobians applied to the
+    // tangents reproduce the JVPs; the JVPs' values are the plain functions'.
+    template <class T> void test_derivative_adjoints_and_dense()
+    {
+        const articulus::Model<T> model = cd::make_model<T>();
+        const auto states = cd::make_states<T>(5, 0x5eed5U);
+        const auto r = cd::scalar_results(model, states);
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const T tolerance = std::is_same_v<T, float> ? T(2e-4) : T(1e-11);
+        const auto dot = [nv](const T* a, const T* b) {
+            T sum { };
+            for (int i = 0; i < nv; ++i) {
+                sum += a[i] * b[i];
+            }
+            return sum;
+        };
+        const auto apply = [nv](const T* matrix, const T* x, int row) {
+            T sum { };
+            for (int c = 0; c < nv; ++c) {
+                sum += matrix[row * nv + c] * x[c];
+            }
+            return sum;
+        };
+        for (int k = 0; k < states.robots; ++k) {
+            const std::size_t q_offset = static_cast<std::size_t>(k) * nq;
+            const std::size_t v_offset = static_cast<std::size_t>(k) * nv;
+            const std::size_t m_offset = static_cast<std::size_t>(k) * nv * nv;
+            const T* bar = states.bar.data() + v_offset;
+            const T* dq_from = states.dq_from.data() + v_offset;
+            const T* dq_to = states.dq_to.data() + v_offset;
+            const T* dv = states.dv.data() + v_offset;
+
+            expect_near(dot(bar, r.dq_next.data() + v_offset),
+                dot(r.integrate_q_bar.data() + v_offset, dq_from)
+                    + dot(r.integrate_v_bar.data() + v_offset, dv),
+                tolerance, "integrate VJP is the JVP's adjoint");
+            expect_near(dot(bar, r.ddifference.data() + v_offset),
+                dot(r.difference_from_bar.data() + v_offset, dq_from)
+                    + dot(r.difference_to_bar.data() + v_offset, dq_to),
+                tolerance, "difference VJP is the JVP's adjoint");
+            expect_near(dot(bar, r.dinterpolated.data() + v_offset),
+                dot(r.interpolate_from_bar.data() + v_offset, dq_from)
+                    + dot(r.interpolate_to_bar.data() + v_offset, dq_to)
+                    + r.alpha_bar[k] * T(cd::dalpha),
+                tolerance, "interpolate VJP is the JVP's adjoint");
+
+            for (int row = 0; row < nv; ++row) {
+                expect_near(apply(r.dq_next_dq.data() + m_offset, dq_from, row)
+                        + apply(r.dq_next_dv.data() + m_offset, dv, row),
+                    r.dq_next[v_offset + row], tolerance, "integrate_derivatives match the JVP");
+                expect_near(apply(r.dv_dq_from.data() + m_offset, dq_from, row)
+                        + apply(r.dv_dq_to.data() + m_offset, dq_to, row),
+                    r.ddifference[v_offset + row], tolerance,
+                    "difference_derivatives match the JVP");
+                expect_near(apply(r.dq_dq_from.data() + m_offset, dq_from, row)
+                        + apply(r.dq_dq_to.data() + m_offset, dq_to, row)
+                        + r.dq_dalpha[v_offset + row] * T(cd::dalpha),
+                    r.dinterpolated[v_offset + row], tolerance,
+                    "interpolate_derivatives match the JVP");
+                expect_near(r.dq_dalpha[v_offset + row], r.difference[v_offset + row], T(0),
+                    "d interpolate / d alpha is the difference");
+            }
+
+            std::vector<T> value(static_cast<std::size_t>(nq));
+            articulus::integrate(model, states.q_from.data() + q_offset, states.v.data() + v_offset,
+                T(cd::dt), value.data());
+            for (int i = 0; i < nq; ++i) {
+                expect_near(r.q_next[q_offset + i], value[i], T(0), "integrate_jvp value");
+            }
+            articulus::interpolate(model, states.q_from.data() + q_offset,
+                states.q_to.data() + q_offset, T(cd::alpha), value.data());
+            for (int i = 0; i < nq; ++i) {
+                expect_near(r.interpolated[q_offset + i], value[i], T(0), "interpolate_jvp value");
+            }
+            std::vector<T> difference_value(static_cast<std::size_t>(nv));
+            articulus::difference(model, states.q_from.data() + q_offset,
+                states.q_to.data() + q_offset, difference_value.data());
+            for (int i = 0; i < nv; ++i) {
+                expect_near(
+                    r.difference[v_offset + i], difference_value[i], T(0), "difference_jvp value");
+            }
+        }
+    }
+
+    // Float results agree with double ones within float rounding.
+    void test_derivative_float_matches_double()
+    {
+        const auto single
+            = cd::scalar_results(cd::make_model<float>(), cd::make_states<float>(4, 0xf10a7U));
+        const auto reference
+            = cd::scalar_results(cd::make_model<double>(), cd::make_states<double>(4, 0xf10a7U));
+        const auto compare = [](const std::vector<float>& actual,
+                                 const std::vector<double>& expected, const char* message) {
+            for (std::size_t i = 0; i < actual.size(); ++i) {
+                expect_near(static_cast<double>(actual[i]), expected[i],
+                    2e-4 * (1.0 + std::abs(expected[i])), message);
+            }
+        };
+        compare(single.dq_next, reference.dq_next, "float integrate_jvp");
+        compare(single.integrate_q_bar, reference.integrate_q_bar, "float integrate_vjp q_bar");
+        compare(single.integrate_v_bar, reference.integrate_v_bar, "float integrate_vjp v_bar");
+        compare(single.ddifference, reference.ddifference, "float difference_jvp");
+        compare(single.difference_from_bar, reference.difference_from_bar,
+            "float difference_vjp q_from_bar");
+        compare(
+            single.difference_to_bar, reference.difference_to_bar, "float difference_vjp q_to_bar");
+        compare(single.dinterpolated, reference.dinterpolated, "float interpolate_jvp");
+        compare(single.interpolate_from_bar, reference.interpolate_from_bar,
+            "float interpolate_vjp q_from_bar");
+        compare(single.alpha_bar, reference.alpha_bar, "float interpolate_vjp alpha_bar");
+        compare(single.dq_dq_from, reference.dq_dq_from, "float interpolate_derivatives");
+    }
+
+    // Closed forms: Euclidean blocks are identities (scaled by dt, alpha, 1 - alpha), and at a
+    // zero step every block is the identity (integrate) or plus/minus the identity (difference).
+    void test_derivative_closed_forms()
+    {
+        using T = double;
+        const articulus::Model<T> model = cd::make_model<T>();
+        const auto states = cd::make_states<T>(1, 0xc105edU);
+        const auto r = cd::scalar_results(model, states);
+        const int nv = model.nv();
+        const int revolute = model.v_index()[model.body_index("revolute")];
+        const int at = revolute * nv + revolute;
+        expect_near(r.dq_next_dq[at], 1.0, 0.0, "revolute integrate d/dq");
+        expect_near(r.dq_next_dv[at], cd::dt, 1e-15, "revolute integrate d/dv");
+        expect_near(r.dv_dq_from[at], -1.0, 0.0, "revolute difference d/dq_from");
+        expect_near(r.dv_dq_to[at], 1.0, 0.0, "revolute difference d/dq_to");
+        expect_near(r.dq_dq_from[at], 1.0 - cd::alpha, 1e-15, "revolute interpolate d/dq_from");
+        expect_near(r.dq_dq_to[at], cd::alpha, 1e-15, "revolute interpolate d/dq_to");
+
+        std::vector<T> zero(static_cast<std::size_t>(nv));
+        std::vector<T> dq(static_cast<std::size_t>(nv) * nv);
+        std::vector<T> dv(static_cast<std::size_t>(nv) * nv);
+        articulus::integrate_derivatives(
+            model, states.q_from.data(), zero.data(), T(cd::dt), dq.data(), dv.data());
+        for (int row = 0; row < nv; ++row) {
+            for (int c = 0; c < nv; ++c) {
+                const T identity = row == c ? T(1) : T(0);
+                expect_near(dq[row * nv + c], identity, 1e-15, "integrate d/dq at v = 0");
+                expect_near(dv[row * nv + c], cd::dt * identity, 1e-15, "integrate d/dv at v = 0");
+            }
+        }
+        articulus::difference_derivatives(
+            model, states.q_from.data(), states.q_from.data(), dq.data(), dv.data());
+        for (int row = 0; row < nv; ++row) {
+            for (int c = 0; c < nv; ++c) {
+                const T identity = row == c ? T(1) : T(0);
+                expect_near(dq[row * nv + c], -identity, 1e-12, "difference d/dq_from at q_to = q");
+                expect_near(dv[row * nv + c], identity, 1e-12, "difference d/dq_to at q_to = q");
+            }
+        }
+    }
+
+    // Outputs may alias the matching inputs, and the JVPs' value outputs may be null.
+    void test_derivative_aliasing()
+    {
+        using T = double;
+        const articulus::Model<T> model = cd::make_model<T>();
+        const auto states = cd::make_states<T>(1, 0xa11a5U);
+        const auto r = cd::scalar_results(model, states);
+        auto q = states.q_from;
+        auto dq = states.dq_from;
+        articulus::integrate_jvp(model, q.data(), states.v.data(), T(cd::dt), dq.data(),
+            states.dv.data(), q.data(), dq.data());
+        for (std::size_t i = 0; i < q.size(); ++i) {
+            expect_near(q[i], r.q_next[i], 0.0, "aliased integrate_jvp value");
+        }
+        for (std::size_t i = 0; i < dq.size(); ++i) {
+            expect_near(dq[i], r.dq_next[i], 0.0, "aliased integrate_jvp tangent");
+        }
+        auto bar = states.bar;
+        std::vector<T> v_bar(bar.size());
+        articulus::integrate_vjp(model, states.q_from.data(), states.v.data(), T(cd::dt),
+            bar.data(), bar.data(), v_bar.data());
+        for (std::size_t i = 0; i < bar.size(); ++i) {
+            expect_near(bar[i], r.integrate_q_bar[i], 0.0, "aliased integrate_vjp");
+            expect_near(v_bar[i], r.integrate_v_bar[i], 0.0, "aliased integrate_vjp v_bar");
+        }
+        std::vector<T> tangent(states.dq_from.size());
+        articulus::difference_jvp(model, states.q_from.data(), states.q_to.data(),
+            states.dq_from.data(), states.dq_to.data(), static_cast<T*>(nullptr), tangent.data());
+        for (std::size_t i = 0; i < tangent.size(); ++i) {
+            expect_near(tangent[i], r.ddifference[i], 0.0, "difference_jvp without its value");
+        }
+    }
+
     TestCases cases()
     {
         return {
             { "neutral_and_zero", [] { test_neutral_and_zero(); } },
             { "random_round_trips", [] { test_random_round_trips(); } },
             { "invalid_and_empty", [] { test_invalid_and_empty(); } },
+            { "derivative_jvps_match_finite_differences",
+                [] { test_derivative_jvps_match_finite_differences(); } },
+            { "derivative_adjoints_and_dense<float>",
+                [] { test_derivative_adjoints_and_dense<float>(); } },
+            { "derivative_adjoints_and_dense<double>",
+                [] { test_derivative_adjoints_and_dense<double>(); } },
+            { "derivative_float_matches_double", [] { test_derivative_float_matches_double(); } },
+            { "derivative_closed_forms", [] { test_derivative_closed_forms(); } },
+            { "derivative_aliasing", [] { test_derivative_aliasing(); } },
         };
     }
 

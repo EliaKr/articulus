@@ -61,12 +61,18 @@ namespace articulus::simd
         const ContactSetView<T> contact_arrays = detail::contact_view(contacts);
 
         using P = Pack<T, Width>;
-        detail::for_each_dynamics_pack<false>(
-            model, workspace, q, [&](int packed_robot, int worker) {
+        const std::size_t entries = static_cast<std::size_t>(model.nv()) * model.nv();
+        const std::array<detail::TileOutput<T>, 2> outputs {
+            { { dtau_dq, entries, detail::TileStart::overwrite },
+                { AtRest ? nullptr : dtau_dv, entries, detail::TileStart::overwrite } }
+        };
+        detail::for_each_dynamics_tile<false>(model, workspace, q, outputs,
+            [&](int packed_robot, int worker, const detail::OutputTile<T, 2>& tile) {
                 detail::DynamicsPassContext<T, Width> context { model, workspace, v, a,
                     packed_robot, external_forces, nullptr };
                 context.slot = worker;
                 context.storage = &storage;
+                tile.attach(context);
                 detail::attach_contacts<ArrayLayout::coordinate_major>(
                     context, contacts, contact_arrays);
                 // The recursion only writes structurally nonzero entries; the
@@ -80,9 +86,9 @@ namespace articulus::simd
                     std::fill(context.dtau_dv_block(), context.dtau_dv_block() + count, P { });
                     articulus::detail::algorithm_core::rnea_derivatives(
                         context, workspace.root_acceleration(packed_robot));
-                    context.write_matrix(dtau_dv, context.dtau_dv_block());
+                    context.write_matrix(tile.output(1), context.dtau_dv_block());
                 }
-                context.write_matrix(dtau_dq, context.dtau_dq_block());
+                context.write_matrix(tile.output(0), context.dtau_dq_block());
             });
     }
 

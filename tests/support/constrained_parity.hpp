@@ -148,7 +148,7 @@ namespace articulus_test::constrained_parity
     void expect_constrained_match(const Results<T>& expected, const Results<T>& actual, int batch,
         const std::string& label, T float_solve_tolerance = tolerance_of<T>())
     {
-        if (sizeof(T) == 8) {
+        if constexpr (sizeof(T) == 8) {
             // The dense derivatives go through the inverse of the Delassus matrix, which
             // multiplies the last-bit differences of the two backends' M^-1, J_c and RNEA
             // derivatives by its condition number (4e3 on the floating states): they agree to
@@ -166,26 +166,26 @@ namespace articulus_test::constrained_parity
                         label + " " + name + "[" + std::to_string(i) + "]");
                 }
             }
-            return;
-        }
-        for (const auto& [name, values] : actual) {
-            const auto found = expected.find(name);
-            expect(found != expected.end(), label + ": unknown result " + name);
-            expect(found->second.size() == values.size(), label + ": size of " + name);
-            const bool dense = name.rfind("da_", 0) == 0 || name.rfind("dl_", 0) == 0
-                || name.rfind("dvp_", 0) == 0 || name.rfind("di_", 0) == 0;
-            const T tolerance = dense ? T(2e-2) : float_solve_tolerance;
-            const std::size_t entries = values.size() / static_cast<std::size_t>(batch);
-            for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch); ++robot) {
-                T scale = T(1);
-                for (std::size_t i = 0; i < entries; ++i) {
-                    const T reference = found->second[robot * entries + i];
-                    scale = std::max(scale, T(1) + (reference < T(0) ? -reference : reference));
-                }
-                for (std::size_t i = 0; i < entries; ++i) {
-                    const std::size_t index = robot * entries + i;
-                    expect_near(values[index], found->second[index], tolerance * scale,
-                        label + " " + name + "[" + std::to_string(index) + "]");
+        } else {
+            for (const auto& [name, values] : actual) {
+                const auto found = expected.find(name);
+                expect(found != expected.end(), label + ": unknown result " + name);
+                expect(found->second.size() == values.size(), label + ": size of " + name);
+                const bool dense = name.rfind("da_", 0) == 0 || name.rfind("dl_", 0) == 0
+                    || name.rfind("dvp_", 0) == 0 || name.rfind("di_", 0) == 0;
+                const T tolerance = dense ? T(2e-2) : float_solve_tolerance;
+                const std::size_t entries = values.size() / static_cast<std::size_t>(batch);
+                for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch); ++robot) {
+                    T scale = T(1);
+                    for (std::size_t i = 0; i < entries; ++i) {
+                        const T reference = found->second[robot * entries + i];
+                        scale = std::max(scale, T(1) + (reference < T(0) ? -reference : reference));
+                    }
+                    for (std::size_t i = 0; i < entries; ++i) {
+                        const std::size_t index = robot * entries + i;
+                        expect_near(values[index], found->second[index], tolerance * scale,
+                            label + " " + name + "[" + std::to_string(index) + "]");
+                    }
                 }
             }
         }

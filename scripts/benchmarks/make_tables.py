@@ -49,13 +49,20 @@ import statistics
 import sys
 
 # Table columns: (backend key, header). CPU and Pinocchio are single-robot rows; the others are
-# read at the OPERATING_POINT batch size.
-COLUMNS = (("CPU", "CPU"), ("Pinocchio", "Pinocchio"), ("SIMD", "SIMD 1T"), ("SIMD-8T", "SIMD 8T"),
+# read at the OPERATING_POINT batch size. CPU-<N>T and Pinocchio-<N>T run the scalar algorithm
+# over a whole batch on N threads (dynamics and derivatives only; compute only); a table shows
+# a column only where it has cells.
+COLUMNS = (("CPU", "CPU"), ("Pinocchio", "Pinocchio"), ("CPU-8T", "CPU 8T"),
+           ("CPU-16T", "CPU 16T"), ("Pinocchio-8T", "Pinocchio 8T"),
+           ("Pinocchio-16T", "Pinocchio 16T"), ("SIMD", "SIMD 1T"), ("SIMD-8T", "SIMD 8T"),
            ("SIMD-16T", "SIMD 16T"), ("CUDA-f64", "CUDA f64"), ("CUDA-f32", "CUDA f32"))
 SINGLE_ROBOT = ("CPU", "Pinocchio", "CPU-f32", "Pinocchio-f32")
+# Backends without end-to-end rows.
+COMPUTE_ONLY = ("Pinocchio", "CPU-8T", "CPU-16T", "Pinocchio-8T", "Pinocchio-16T")
 OPERATING_POINT = 4096
-BACKENDS = ("CPU", "Pinocchio", "SIMD", "SIMD-8T", "SIMD-16T", "CUDA-f64", "CUDA-f32",
-            "CPU-f32", "SIMD-f32", "SIMD-8T-f32", "SIMD-16T-f32")
+BACKENDS = ("CPU", "Pinocchio", "CPU-8T", "CPU-16T", "Pinocchio-8T", "Pinocchio-16T", "SIMD",
+            "SIMD-8T", "SIMD-16T", "CUDA-f64", "CUDA-f32", "CPU-f32", "SIMD-f32", "SIMD-8T-f32",
+            "SIMD-16T-f32")
 NAMES = {"arm": "Arm", "a1": "A1", "g1": "G1", "go2": "Go2", "panda": "Panda", "talos": "Talos"}
 # Relative checksum tolerance by (precision, rollout): a rollout amplifies rounding over its
 # steps (see report_checksum_match in benchmarks/support/simulation.hpp).
@@ -251,7 +258,7 @@ def end_to_end_table(cells, family, algorithms):
     """End-to-end time / compute time, per algorithm and backend: the median over the robots
     (min - max in parentheses). None when the family has no end-to-end rows."""
     rows = SIMULATION_ROWS if family == "simulation" else ROWS
-    backends = [(b, h) for b, h in COLUMNS if b != "Pinocchio"]
+    backends = [(b, h) for b, h in COLUMNS if b not in COMPUTE_ONLY]
     body = []
     used = set()
     for algo in algorithms:
@@ -402,7 +409,7 @@ def cached_pairs(cells, algo, label):
     def pair(r, backend):
         return f"{fmt(v(r, backend, algo))} / {fmt(v(r, backend, algo + '-cached'))}"
 
-    backends = [(b, h) for b, h in COLUMNS if b != "Pinocchio"]
+    backends = [(b, h) for b, h in COLUMNS if b not in COMPUTE_ONLY]
     header = [f"{h} {label} / cached" for _, h in backends]
     columns = [lambda r, b=b: pair(r, b) for b, _ in backends]
     return table(header, columns, cells)
@@ -861,6 +868,9 @@ def main():
     parser.add_argument("--min-reps", type=int, default=5, help="refuse fewer repetitions (default 5)")
     parser.add_argument("--allow-checksum-mismatch", action="store_true",
                         help="report checksum mismatches but write the tables anyway")
+    parser.add_argument("--allow-missing", action="store_true",
+                        help="write the tables even when cells they need were not measured "
+                             "(shown as -), e.g. for a partial run")
     parser.add_argument("--check-only", action="store_true",
                         help="only cross-check the checksums (any number of repetitions)")
     parser.add_argument("--compare", metavar="DIR",
@@ -914,7 +924,7 @@ def main():
     blocks["jacobian-cached"] = cached_pairs(cells, "BodyJac-L", "with FK")
     blocks["frame-jacobian-cached"] = cached_pairs(cells, "FrameJac-L", "with FK")
     blocks["jacobian-derivative-cached"] = cached_pairs(cells, "BodyJacDot-L", "with kinematics")
-    if cells.missing:
+    if cells.missing and not args.allow_missing:
         sys.exit(f"missing measurements ({len(cells.missing)}), e.g. {sorted(cells.missing)[:3]}")
 
     if args.doc:

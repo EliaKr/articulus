@@ -70,6 +70,9 @@ namespace articulus::benchmarks
         }
 
         void set_family(std::string_view family) { family_ = family; }
+
+        // Host worker threads (--threads, 0 resolved to the hardware concurrency).
+        int threads() const { return threads_; }
         void set_precision(std::string_view precision) { precision_ = precision; }
 
         void begin_section(Section section)
@@ -87,17 +90,19 @@ namespace articulus::benchmarks
             return filter_.empty() || algorithm.find(filter_) != std::string_view::npos;
         }
 
-        // Whether `backend` ("CPU", "SIMD", "Pinocchio...", "CUDA-...") runs: --backends selects
-        // the host ones, and with several SIMD threads only the SIMD rows run.
+        // Whether `backend` ("CPU", "SIMD", "Pinocchio...", "CUDA-...", or the batched loops
+        // "CPU-loop" and "Pinocchio-loop") runs: --backends selects the host ones. With several
+        // --threads only the batched rows run: SIMD and the loops, which need several threads.
         bool wants_backend(std::string_view backend) const
         {
             if (backend.rfind("CUDA", 0) == 0) {
                 return true;
             }
-            const std::string_view name = backend == "CPU" ? "cpu"
-                : backend.rfind("SIMD", 0) == 0          ? "simd"
-                                                         : "pinocchio";
-            if ((threads_ != 1 || batched_only_) && name != "simd") {
+            const bool loop = backend == "CPU-loop" || backend == "Pinocchio-loop";
+            const std::string_view name = backend.rfind("CPU", 0) == 0 ? "cpu"
+                : backend.rfind("SIMD", 0) == 0                        ? "simd"
+                                                                       : "pinocchio";
+            if (loop ? threads_ == 1 : (threads_ != 1 || batched_only_) && name != "simd") {
                 return false;
             }
             return backends_.empty()
@@ -114,9 +119,11 @@ namespace articulus::benchmarks
         void row(std::string_view backend, int robots, std::string_view mode,
             std::string_view algorithm, double ns_per_batch, double checksum)
         {
-            const std::string label = backend == "SIMD" && threads_ != 1
-                ? "SIMD-" + std::to_string(threads_) + "T"
-                : std::string(backend);
+            const std::string threads = std::to_string(threads_) + "T";
+            const std::string label = backend == "SIMD" && threads_ != 1 ? "SIMD-" + threads
+                : backend == "CPU-loop"                                  ? "CPU-" + threads
+                : backend == "Pinocchio-loop"                            ? "Pinocchio-" + threads
+                                                                         : std::string(backend);
             const std::vector<double> samples = std::exchange(samples_, { });
             if (format_ == OutputFormat::Csv) {
                 std::cout << family_ << ',' << section_.model << ',' << section_.pose << ','
@@ -138,9 +145,9 @@ namespace articulus::benchmarks
                 return;
             }
             print_header();
-            std::cout << std::left << std::setw(13) << label << std::right << std::setw(6)
-                      << robots << "  " << std::left << std::setw(26) << algorithm << std::setw(11)
-                      << mode << std::right << std::fixed << std::setprecision(2) << std::setw(14)
+            std::cout << std::left << std::setw(13) << label << std::right << std::setw(6) << robots
+                      << "  " << std::left << std::setw(26) << algorithm << std::setw(11) << mode
+                      << std::right << std::fixed << std::setprecision(2) << std::setw(14)
                       << ns_per_batch << " ns/batch " << std::setw(12) << ns_per_batch / robots
                       << " ns/robot";
             if (!std::isnan(checksum)) {
@@ -246,8 +253,8 @@ namespace articulus::benchmarks
         std::vector<double> sorted = samples;
         std::sort(sorted.begin(), sorted.end());
         const std::size_t middle = sorted.size() / 2;
-        const double median = sorted.size() % 2 == 1 ? sorted[middle]
-                                                     : 0.5 * (sorted[middle - 1] + sorted[middle]);
+        const double median
+            = sorted.size() % 2 == 1 ? sorted[middle] : 0.5 * (sorted[middle - 1] + sorted[middle]);
         report().record_samples(std::move(samples));
         return median;
     }

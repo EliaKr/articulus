@@ -8,6 +8,9 @@
 #include <articulus/algorithm/centroidal_derivatives.hpp>
 #include <articulus/algorithm/centroidal_jvp.hpp>
 #include <articulus/algorithm/centroidal_vjp.hpp>
+#include <articulus/algorithm/configuration_derivatives.hpp>
+#include <articulus/algorithm/configuration_jvp.hpp>
+#include <articulus/algorithm/configuration_vjp.hpp>
 #include <articulus/algorithm/constrained_dynamics_derivatives.hpp>
 #include <articulus/algorithm/constrained_dynamics_jvp.hpp>
 #include <articulus/algorithm/constrained_dynamics_vjp.hpp>
@@ -191,6 +194,120 @@ namespace articulus_py
                     return articulus::distance(h.model, q0.data(), q1.data());
                 },
                 "model"_a, "q0"_a, "q1"_a, "The geodesic distance between two configurations.");
+            m.def(
+                "integrate_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, T dt, const In1<T>& dq,
+                    const In1<T>& dv) {
+                    auto next
+                        = vector_output<T>(nb::none(), static_cast<std::size_t>(h.model.nq()));
+                    auto dnext = vector_output<T>(nb::none(), nv(h));
+                    articulus::integrate_jvp(h.model, q.data(), v.data(), dt, dq.data(), dv.data(),
+                        next.data, dnext.data);
+                    return nb::make_tuple(next.object, dnext.object);
+                },
+                "model"_a, "q"_a, "v"_a, "dt"_a, "dq"_a, "dv"_a,
+                "Forward-mode (JVP) companion to integrate: (q_next, dq_next) for the tangent "
+                "direction (dq, dv); dq and dq_next in the tangent layout of v.");
+            m.def(
+                "integrate_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, T dt, const In1<T>& q_next_bar) {
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::integrate_vjp(
+                        h.model, q.data(), v.data(), dt, q_next_bar.data(), q_bar.data, v_bar.data);
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "model"_a, "q"_a, "v"_a, "dt"_a, "q_next_bar"_a,
+                "Reverse-mode (VJP) companion to integrate: (q_bar, v_bar) for the cotangent "
+                "q_next_bar, all in the tangent layout of v.");
+            m.def(
+                "integrate_derivatives",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, T dt) {
+                    auto dq = matrix_output<T>(nb::none(), nv(h), nv(h));
+                    auto dv = matrix_output<T>(nb::none(), nv(h), nv(h));
+                    articulus::integrate_derivatives(
+                        h.model, q.data(), v.data(), dt, dq.data, dv.data);
+                    return nb::make_tuple(dq.object, dv.object);
+                },
+                "model"_a, "q"_a, "v"_a, "dt"_a,
+                "(dq_next/dq, dq_next/dv), each (nv, nv) and block-diagonal over the joints, with "
+                "respect to the tangents of q and q_next (right-trivialized).");
+            m.def(
+                "difference_jvp",
+                [](Handle& h, const In1<T>& q0, const In1<T>& q1, const In1<T>& dq0,
+                    const In1<T>& dq1) {
+                    auto v = vector_output<T>(nb::none(), nv(h));
+                    auto dv = vector_output<T>(nb::none(), nv(h));
+                    articulus::difference_jvp(
+                        h.model, q0.data(), q1.data(), dq0.data(), dq1.data(), v.data, dv.data);
+                    return nb::make_tuple(v.object, dv.object);
+                },
+                "model"_a, "q0"_a, "q1"_a, "dq0"_a, "dq1"_a,
+                "Forward-mode (JVP) companion to difference: (v, dv) for the tangent directions "
+                "dq0, dq1 of the configurations (tangent layout of v).");
+            m.def(
+                "difference_vjp",
+                [](Handle& h, const In1<T>& q0, const In1<T>& q1, const In1<T>& v_bar) {
+                    auto q0_bar = vector_output<T>(nb::none(), nv(h));
+                    auto q1_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::difference_vjp(
+                        h.model, q0.data(), q1.data(), v_bar.data(), q0_bar.data, q1_bar.data);
+                    return nb::make_tuple(q0_bar.object, q1_bar.object);
+                },
+                "model"_a, "q0"_a, "q1"_a, "v_bar"_a,
+                "Reverse-mode (VJP) companion to difference: (q0_bar, q1_bar) for the cotangent "
+                "v_bar, in the tangent layout of v.");
+            m.def(
+                "difference_derivatives",
+                [](Handle& h, const In1<T>& q0, const In1<T>& q1) {
+                    auto dq0 = matrix_output<T>(nb::none(), nv(h), nv(h));
+                    auto dq1 = matrix_output<T>(nb::none(), nv(h), nv(h));
+                    articulus::difference_derivatives(
+                        h.model, q0.data(), q1.data(), dq0.data, dq1.data);
+                    return nb::make_tuple(dq0.object, dq1.object);
+                },
+                "model"_a, "q0"_a, "q1"_a,
+                "(dv/dq0, dv/dq1), each (nv, nv) and block-diagonal: -J_l(v)^-1 and J_r(v)^-1 per "
+                "joint, with respect to the tangents of the configurations.");
+            m.def(
+                "interpolate_jvp",
+                [](Handle& h, const In1<T>& q0, const In1<T>& q1, T alpha, const In1<T>& dq0,
+                    const In1<T>& dq1, T dalpha) {
+                    auto q = vector_output<T>(nb::none(), static_cast<std::size_t>(h.model.nq()));
+                    auto dq = vector_output<T>(nb::none(), nv(h));
+                    articulus::interpolate_jvp(h.model, q0.data(), q1.data(), alpha, dq0.data(),
+                        dq1.data(), dalpha, q.data, dq.data);
+                    return nb::make_tuple(q.object, dq.object);
+                },
+                "model"_a, "q0"_a, "q1"_a, "alpha"_a, "dq0"_a, "dq1"_a, "dalpha"_a = T(0),
+                "Forward-mode (JVP) companion to interpolate: (q, dq) for the tangent directions "
+                "(dq0, dq1, dalpha); dq in the tangent layout of v.");
+            m.def(
+                "interpolate_vjp",
+                [](Handle& h, const In1<T>& q0, const In1<T>& q1, T alpha, const In1<T>& q_bar) {
+                    auto q0_bar = vector_output<T>(nb::none(), nv(h));
+                    auto q1_bar = vector_output<T>(nb::none(), nv(h));
+                    T alpha_bar { };
+                    articulus::interpolate_vjp(h.model, q0.data(), q1.data(), alpha, q_bar.data(),
+                        q0_bar.data, q1_bar.data, alpha_bar);
+                    return nb::make_tuple(q0_bar.object, q1_bar.object, alpha_bar);
+                },
+                "model"_a, "q0"_a, "q1"_a, "alpha"_a, "q_bar"_a,
+                "Reverse-mode (VJP) companion to interpolate: (q0_bar, q1_bar, alpha_bar) for the "
+                "cotangent q_bar (tangent layout of v).");
+            m.def(
+                "interpolate_derivatives",
+                [](Handle& h, const In1<T>& q0, const In1<T>& q1, T alpha) {
+                    auto dq0 = matrix_output<T>(nb::none(), nv(h), nv(h));
+                    auto dq1 = matrix_output<T>(nb::none(), nv(h), nv(h));
+                    auto dalpha = vector_output<T>(nb::none(), nv(h));
+                    articulus::interpolate_derivatives(
+                        h.model, q0.data(), q1.data(), alpha, dq0.data, dq1.data, dalpha.data);
+                    return nb::make_tuple(dq0.object, dq1.object, dalpha.object);
+                },
+                "model"_a, "q0"_a, "q1"_a, "alpha"_a,
+                "(dq/dq0, dq/dq1, dq/dalpha): two (nv, nv) block-diagonal matrices and the (nv,) "
+                "tangent difference(q0, q1).");
 
             // ---- kinematics ----------------------------------------------------------------
             m.def(

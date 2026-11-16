@@ -41,9 +41,11 @@
 #include <articulus/algorithm/detail/core/jacobian.hpp>
 #include <articulus/algorithm/simd/detail/jacobian_context.hpp>
 #include <articulus/algorithm/simd/detail/kinematics.hpp>
+#include <articulus/algorithm/simd/detail/output_tile.hpp>
 #include <articulus/algorithm/simd/kinematics.hpp>
 #include <articulus/spatial/reference.hpp>
 
+#include <array>
 #include <cstddef>
 #include <stdexcept>
 
@@ -59,14 +61,20 @@ namespace articulus::simd
         {
             const int body
                 = target_frame >= 0 ? model.frames()[target_frame].parent_body : target_body;
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                JacobianContext<T, Width, HasMimic> context { model, workspace, q, packed_robot };
-                if (prepare_path) {
-                    articulus::detail::algorithm_core::forward_kinematics_path(context, body);
-                }
-                articulus::detail::algorithm_core::compute_target_jacobian(
-                    context, target_body, target_frame, output, reference);
-            });
+            const std::array<TileOutput<T>, 1> outputs {
+                { { output, static_cast<std::size_t>(6) * model.nv(), TileStart::overwrite } }
+            };
+            for_each_output_tile(
+                workspace, outputs, [&](int packed_robot, int, const OutputTile<T, 1>& tile) {
+                    JacobianContext<T, Width, HasMimic> context { model, workspace, q,
+                        packed_robot };
+                    tile.attach(context);
+                    if (prepare_path) {
+                        articulus::detail::algorithm_core::forward_kinematics_path(context, body);
+                    }
+                    articulus::detail::algorithm_core::compute_target_jacobian(
+                        context, target_body, target_frame, tile.output(0), reference);
+                });
         }
 
         template <class T, int Width>

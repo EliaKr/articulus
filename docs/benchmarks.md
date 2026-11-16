@@ -6,8 +6,8 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 
 ## Snapshot
 
-- Date: 2026-11-13
-- Articulus revision: `beb5780` (CUDA rows from `c08cf9d`; the two differ only in host code)
+- Date: 2026-11-14
+- Articulus revision: `a06c50a` plus the uncommitted benchmark redesign
 - Build type: `Release`
 - Runtime validation: disabled (`ARTICULUS_ENABLE_RUNTIME_VALIDATION=OFF`)
 - Compiler: GCC 16.2.1 (`-O3 -march=native`)
@@ -15,6 +15,52 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 - GPU: NVIDIA GeForce RTX 3080, compute capability 8.6
 - CUDA toolkit: 13.4.92
 - CUDA launch policy: automatic batch-aware block-size selection
+
+The rows for the derivatives of `integrate`, `difference` and `interpolate` (in the `jvp`
+and `vjp` families) were added after this run and have no cells yet.
+
+## At a glance
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/batch-dark.svg">
+  <img alt="Time per complete batch of RNEA, ABA and the ABA derivatives on Go2, G1 and Talos, for 1 to 4096 robots, on every backend" src="figures/batch-light.svg">
+</picture>
+
+Time per complete batch (log scale) for 16 to 4096 robots: Pinocchio and the scalar CPU on
+one thread (robot by robot) and on 16 threads, SIMD on 1 and 16 threads, and CUDA. The
+labels give the speed-up over Pinocchio of each SIMD bar (Pinocchio on the same number of
+threads) and of each CUDA bar (Pinocchio on its fastest thread count; "<1×" where CUDA is
+slower), compute only; the hatched caps are what the end-to-end call adds to compute (copies
+on the host, transfers on the GPU).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/speedup-dark.svg">
+  <img alt="Heatmaps of the speed-up of SIMD 16 threads, CUDA double and CUDA float over a single-threaded Pinocchio loop, per robot, algorithm and batch size" src="figures/speedup-light.svg">
+</picture>
+
+Speed-up over Pinocchio running the same batch on as many threads (CUDA: on its fastest
+thread count), per robot, algorithm and batch size, compute (top) and end-to-end (bottom).
+Blue: Articulus faster; red: Pinocchio faster.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/products-dark.svg">
+  <img alt="Heatmaps of the speed-up of the matrix-free RNEA and ABA JVPs and VJPs over the dense Jacobian route, per robot" src="figures/products-light.svg">
+</picture>
+
+Matrix-free JVPs and VJPs against the dense Jacobian plus a matrix-vector product, on one
+robot (CPU) and on 4096 robots (SIMD, 16 threads).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/problems-dark.svg">
+  <img alt="Heatmaps of whole-problem times of GRiD, frax and Bard over Articulus, per problem, robot and batch size" src="figures/problems-light.svg">
+</picture>
+
+Whole problems (simulation, trajectory optimization, BPTT, IK) against GRiD, frax and
+Bard: their time per batch over Articulus's, in single precision, end-to-end on both
+sides (see "Whole problems" below).
+
+The figures are drawn by `scripts/benchmarks/make_figures.py` from the same results as
+the tables.
 
 ## What was measured
 
@@ -79,99 +125,99 @@ The main report tables are produced by two scripts (see "Reproducing" at the end
 run with the scripts' own defaults:
 
 ```sh
-scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results --reps 7
+scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results
 scripts/benchmarks/make_tables.py --results bench-results --doc docs/benchmarks.md \
     --csv docs/benchmarks_data.csv --tex docs/implementation/benchmark_teaser.tex
+scripts/benchmarks/make_figures.py --results bench-results --out docs/figures \
+    --problems PROBLEM_RESULTS
 ```
 
-That is 7 repetitions, 32 robots for the SIMD and CPU-loop rows, 4096 robots for CUDA,
-2000 warmup + 10000 measured iterations per host cell and 100 + 300 per CUDA cell. The
-multi-step simulation rows time a whole 100-step rollout per iteration (about 100 times
-the cost of one algorithm call), so they use their own, much smaller counts: 10 warmup +
-100 measured rollouts on the host and 3 + 10 on CUDA (`--sim-iterations`,
-`--cuda-sim-iterations`). Each rollout already averages 100 steps, and their run-to-run
-spread (see the variability summary) is as small as that of the per-call cells. One
-repetition runs six host processes of `articulus_benchmarks` (the `dynamics`, `derivatives`,
-`jvp` + `vjp`, `kinematics`, `jacobian` and `center_of_mass` families) and one
-`articulus_cuda_benchmarks` process (every family, float and double), all with
-`--model all --pose all --merge-fixed on`. Those seven processes run at the same time,
-each pinned to its own core with `taskset`; the `simulation` family runs
-afterwards, alone, on the first core, since a rollout is roughly an order of magnitude more
-expensive per call than a single RNEA/ABA call and would otherwise only add noise to
-whichever of the other processes it shared a core with. That keeps a full repetition short
-(about eight minutes), and every comparison inside one process is unaffected, but
-shared cache and frequency effects mean the absolute host values are not those of an
-otherwise idle single-process run (`run_benchmarks.sh --sequential` measures them one at
-a time). The CPU frequency governor was `powersave` (not fixed), which the variability
-summary below reflects.
+**Backends.** Every family runs on every backend:
 
-**Statistics.** The whole suite is repeated seven times. Every table cell is the
-**median** of the repetitions, in nanoseconds per robot. The minimum is not used: it
-is a fine estimator for a deterministic kernel, but it hides the run-to-run
-variation that a reader needs in order to judge which differences are real. For each
-cell `docs/benchmarks_data.csv` records the number of repetitions and the minimum,
-10th, 25th, 75th and 90th percentiles and maximum (linear interpolation between order
-statistics), and the summary below describes how much the repetitions differed. A
-difference between two cells that is smaller than their spread is not meaningful.
-Five repetitions is this project's documented minimum for a reliable median (see
-`run_benchmarks.sh`'s own warning below that threshold); this report uses the
-default seven.
+- Articulus scalar CPU (`CPU`) and Pinocchio, one robot, one thread;
+- the same two over a whole batch of 16 robots or more on 8 and 16 threads (`CPU 8T`,
+  `CPU 16T`, `Pinocchio 8T`, `Pinocchio 16T`): one robot per call, a pool of workers that
+  each own a workspace (or a `pinocchio::Data`), a pack's worth of robots per job, and every
+  robot's result copied to its own slot of a batch array, as the batched backends write
+  them. They cover the dynamics and derivatives families, compute only;
+- Articulus SIMD with 1, 8 and 16 worker threads (`SIMD 1T`, `SIMD 8T`, `SIMD 16T`),
+  pinned to one core, the 8 physical cores, and all 16 hardware threads;
+- Articulus CUDA in double and single precision (`CUDA f64`, `CUDA f32`; the model is
+  built in double and cast, so both use the same inertias and geometry up to rounding),
+  with automatic launch selection.
+
+The batched backends sweep 1, 16, 32, 64, 128, 256, 512, 1024, 2048 and 4096 robots. The
+family tables show them at the **operating point of 4096 robots**; the figures, the
+batch-size sweeps below and `docs/benchmarks_data.csv` have every batch size.
+
+**Timing.** A cell is the median of 5 samples of about 2 ms each, after 10 ms of warmup: a
+sample repeats the call until it lasts 2 ms (or once, for a longer call). Noise between the
+samples of one process is negligible (a robust coefficient of variation of 0.1-0.3%); what
+varies is the process itself, its placement in memory and on the cores. So the suite is
+repeated in **separate processes** rather than with more calls, and every table cell is
+the **median over the processes**: 10 for the single-robot rows (CPU, Pinocchio), 5 for the
+SIMD sweeps and 2 for CUDA (whose processes differ by about 0.1%). The minimum is not
+used: it is a fine estimator for a deterministic kernel, but it hides the run-to-run
+variation that a reader needs in order to judge which differences are real. For each cell
+`docs/benchmarks_data.csv` records the number of processes and the minimum, 10th, 25th,
+75th and 90th percentiles and maximum (linear interpolation between order statistics), and
+the summary below describes how much the processes differed. A difference between two
+cells that is smaller than their spread is not meaningful.
+
+**Processes.** One repetition first runs the single-robot rows as six concurrent
+processes of `articulus_benchmarks` (the families split into balanced groups), each pinned
+to its own physical core with `taskset`, next to the CUDA sweep on a seventh core (in the
+first two repetitions only). Then the three SIMD sweeps run one after another, alone on
+the machine. All runs use `--model all --pose all --merge-fixed on`. The CPU frequency
+governor was `powersave` (not fixed), which the variability summary reflects. The whole
+run took 3 hours.
 
 <!-- bench:begin variability -->
-Spread of a cell = (p90 - p10) / median over the 7 repetitions.
+Spread of a cell = (p90 - p10) / median over the repetitions (processes) that measured it (10 repetition directories; the Reps column gives how many measured each backend's cells). Every batch size counts as its own cell.
 
-| Backend | Mode | Cells | Median spread | p90 of spread | Worst spread |
-|---|---|---:|---:|---:|---:|
-| CPU | compute | 464 | 4.4% | 13.3% | 75.4% |
-| CPU | end-to-end | 296 | 3.9% | 19.2% | 77.1% |
-| CPU | rollout | 21 | 5.6% | 7.6% | 8.5% |
-| CPU-loop | compute | 48 | 4.9% | 7.8% | 21.0% |
-| CPU-loop | rollout | 21 | 5.7% | 8.6% | 15.0% |
-| SIMD | compute | 464 | 4.0% | 9.7% | 43.0% |
-| SIMD | end-to-end | 296 | 4.0% | 12.7% | 42.7% |
-| SIMD | rollout | 21 | 6.2% | 9.6% | 11.7% |
-| Pinocchio | compute | 288 | 3.1% | 9.9% | 30.2% |
-| Pinocchio | rollout | 21 | 5.1% | 6.4% | 13.1% |
-| CUDA-f64 | compute | 925 | 0.3% | 0.7% | 11.1% |
-| CUDA-f64 | end-to-end | 757 | 0.6% | 1.4% | 3.2% |
-| CUDA-f32 | compute | 925 | 0.5% | 1.0% | 2.4% |
-| CUDA-f32 | end-to-end | 757 | 0.7% | 1.8% | 5.3% |
+| Backend | Mode | Reps | Cells | Median spread | p90 of spread | Worst spread |
+|---|---|---:|---:|---:|---:|---:|
+| CPU | compute | 10 | 968 | 2.1% | 6.0% | 65.8% |
+| CPU | end-to-end | 10 | 800 | 2.1% | 5.0% | 79.0% |
+| CPU | rollout | 10 | 21 | 1.9% | 4.2% | 9.9% |
+| Pinocchio | compute | 10 | 368 | 1.9% | 4.0% | 29.7% |
+| Pinocchio | rollout | 10 | 21 | 2.6% | 4.8% | 9.1% |
+| SIMD | compute | 5 | 9680 | 1.6% | 3.7% | 52.2% |
+| SIMD | end-to-end | 5 | 8000 | 1.6% | 3.5% | 53.5% |
+| SIMD | rollout | 5 | 210 | 1.3% | 2.1% | 4.9% |
+| SIMD-8T | compute | 5 | 9680 | 6.3% | 16.0% | 68.5% |
+| SIMD-8T | end-to-end | 5 | 8000 | 6.2% | 16.2% | 59.8% |
+| SIMD-8T | rollout | 5 | 210 | 4.7% | 8.4% | 15.0% |
+| SIMD-16T | compute | 5 | 9680 | 4.1% | 13.2% | 73.2% |
+| SIMD-16T | end-to-end | 5 | 8000 | 4.3% | 13.2% | 65.8% |
+| SIMD-16T | rollout | 5 | 210 | 3.0% | 6.1% | 31.2% |
+| CUDA-f64 | compute | 2 | 9250 | 0.1% | 0.6% | 10.9% |
+| CUDA-f64 | end-to-end | 2 | 7570 | 0.1% | 0.7% | 9.3% |
+| CUDA-f32 | compute | 2 | 9250 | 0.1% | 0.6% | 3.5% |
+| CUDA-f32 | end-to-end | 2 | 7570 | 0.2% | 0.9% | 10.1% |
 
 Noisiest cells:
 
 | Cell | Median (ns/robot) | p10 | p90 | Spread |
 |---|---:|---:|---:|---:|
-| Arm / neutral, CPU FrameJac-L (end-to-end) | 244.45 | 237.42 | 425.94 | 77% |
-| Arm / neutral, CPU BodyJac-W (end-to-end) | 252.96 | 248.93 | 441.24 | 76% |
-| Arm / neutral, CPU FrameJac-W (compute) | 252.63 | 250.16 | 440.72 | 75% |
-| Arm / neutral, CPU FrameJac-L (compute) | 241.21 | 236.28 | 415.52 | 74% |
-| Arm / neutral, CPU BodyJac-W (compute) | 249.43 | 247.22 | 432.50 | 74% |
-| Arm / neutral, CPU BodyJacDot-L (compute) | 507.15 | 501.70 | 825.63 | 64% |
-| Arm / neutral, CPU FK (end-to-end) | 159.41 | 151.31 | 245.47 | 59% |
-| Arm / neutral, CPU FK (compute) | 138.59 | 134.51 | 195.17 | 44% |
-| Panda / neutral, SIMD Frame-J-vjp (compute) | 168.64 | 166.27 | 238.75 | 43% |
-| Panda / neutral, SIMD Frame-vjp (end-to-end) | 336.46 | 332.53 | 476.16 | 43% |
+| Arm / neutral, CPU x1 CRBA (end-to-end) | 354 | 352 | 631 | 79% |
+| Talos / neutral, SIMD-16T x64 CRBA (compute) | 503 | 493 | 861 | 73% |
+| G1 / neutral, SIMD-8T x1024 COM-JacDot-cached (compute) | 170 | 157 | 273 | 68% |
+| Arm / neutral, CPU x1 JacobianTree (end-to-end) | 190 | 188 | 315 | 67% |
+| G1 / neutral, SIMD-16T x32 dAG-vjp (compute) | 1,080 | 1,080 | 1,799 | 66% |
+| Arm / neutral, CPU x1 NLE (compute) | 418 | 414 | 689 | 66% |
+| Talos / neutral, SIMD-16T x64 CRBA (end-to-end) | 548 | 536 | 896 | 66% |
+| Arm / neutral, CPU x1 FK (compute) | 135 | 134 | 223 | 66% |
+| Talos / neutral, SIMD-16T x32 AG-vjp (compute) | 1,180 | 1,170 | 1,938 | 65% |
+| G1 / neutral, SIMD-16T x32 dAG-vjp (end-to-end) | 1,112 | 1,101 | 1,817 | 64% |
 <!-- bench:end variability -->
 
-The host runs therefore use:
-
-- Articulus scalar CPU: one robot;
-- Articulus CPU loop: 32 independent scalar robots;
-- Articulus SIMD: 32 robots in the native packed width, with one host worker
-  thread (`--threads 1`), making this a reproducible SIMD baseline rather than
-  a threaded-SIMD stress test;
-- Pinocchio: one scalar robot, only where the Pinocchio benchmark target is
-  available;
-- Articulus CUDA: 4096 robots, with automatic CUDA launch selection, in double
-  and in single precision (`CUDA-f64` and `CUDA-f32`; the model is built in double
-  and cast, so both use the same inertias and geometry up to rounding).
-
-Both executables accept `--precision float|double|both`. The host one also takes
-`--threads N` (`--threads 0` selects host hardware concurrency); any value but 1
-also adds `CPU-parallel` rows (the scalar implementation over the batch on a
-worker pool) to the dynamics and derivatives families. The published run uses
-`--threads 1`, so it has none. CUDA uses `--threads-per-block N` for launch block
-size, a different quantity from host worker threads.
+The threaded SIMD sweeps are the noisiest cells, most of all at 32-512 robots, where a call
+lasts only a few microseconds and the threads' dispatch and placement dominate. Longer samples
+reduce that spread up to about 5 ms and not beyond (measured on 8 threads, 6 processes:
+the median range over the processes went from 8.0% to 5.1% at 4096 robots), so
+`run_benchmarks.sh` now times the threaded sweeps with 5 ms samples
+(`--threaded-sample-ms`); this snapshot still used 2 ms.
 
 **Input states.** By default (`--state fixed`, used for every published number) all robots
 in a batch share one named pose (`neutral`, or `standing`/`crouched` for Go2) as $q$, while
@@ -181,38 +227,28 @@ with $s=(\text{robot} \bmod 1024+1)/1025$). `--state random [--seed N]` instead
 gives every robot its own random configuration (valid on the manifolds and within joint
 limits) and `v`, `a`, `tau` uniform in `[-1, 1]`. In both modes a robot's state depends
 only on its index (and the seed), never on the batch size, so robot 0 is identical across
-the single-robot CPU, Pinocchio, SIMD and CUDA rows of every process and their checksums
-are comparable. The
-multi-step simulation benchmark always starts from the fixed pose. Timings do not depend on the values in
-practice: on Talos, RNEA, ABA, CRBA and the three derivatives (scalar and SIMD) in `random`
-and `fixed` mode agree within run-to-run noise (a few percent). `run_benchmarks.sh` forwards
-`--state` and `--seed`.
+the single-robot CPU, Pinocchio, SIMD and CUDA rows of every process and every batch size,
+and their checksums are comparable. The multi-step simulation benchmark always starts
+from the fixed pose. Timings do not depend on the values in practice: on Talos, RNEA, ABA,
+CRBA and the three derivatives (scalar and SIMD) in `random` and `fixed` mode agree within
+run-to-run noise (a few percent). `run_benchmarks.sh` forwards `--state` and `--seed`.
 
 **Checksums** are taken over the whole output of each algorithm for robot 0 (RNEA torques,
 ABA accelerations, CRBA/`Minv` matrices, the derivative matrices, the target body's or
 frame's pose, motion or Jacobian, the joint-column trees, the products), as the sum of
-$x+x^2$ over every entry, computed once after the timed loop. A plain sum over all entries
-does not depend on how the DoFs or spatial components are ordered (Talos's joints are
-numbered differently in the two libraries, and Pinocchio stores motions linear-first), so
-Articulus CPU, CPU loop, SIMD, CUDA and Pinocchio checksums agree to about 13 digits in
-double precision on every model and pose, in both state modes; `make_tables.py` checks that
-on every run (see "Important comparison details").
+$x+x^2$ over every entry, computed once after timing. A plain sum over all entries does
+not depend on how the DoFs or spatial components are ordered (Talos's joints are numbered
+differently in the two libraries, and Pinocchio stores motions linear-first), so Articulus
+CPU, SIMD, CUDA and Pinocchio checksums agree to about 13 digits in double precision on
+every model and pose, in both state modes; `make_tables.py` checks that on every run and
+batch size (see "Important comparison details").
 
-These are each backend's intended regime, not a scaling study: SIMD is meant for a
-handful to a few hundred packed robots and CUDA for thousands (see "SIMD batch-size
-scaling" below for where SIMD's per-robot cost starts rising), so timing SIMD at
-thousands of robots or CUDA at a few dozen would measure a regime nobody would use.
-Which backend is best at a given batch size is a separate question that this report
-does not try to answer. Note that per-robot CUDA and SIMD costs depend on the batch
-size: earlier snapshots of this report used lighter batches (16 SIMD robots, 1024 CUDA
-robots), so their absolute CUDA/SIMD numbers are not directly comparable to these.
-
-The benchmark output reports nanoseconds per batch and nanoseconds per robot.
-The tables below use nanoseconds per robot. A cell written as `C / E` contains
-compute-only and end-to-end time, respectively. Compute-only timing excludes
-the host-to-device and device-to-host transfers for CUDA and excludes the
-batch-interface copies for the host batch paths. End-to-end timing includes
-those transfers/copies. Pinocchio reports compute-only scalar CPU time.
+**Units.** The benchmark output reports nanoseconds per batch and nanoseconds per robot;
+the tables use nanoseconds per robot. Compute-only timing keeps the state and the results
+where the backend holds them: it excludes the host-to-device and device-to-host transfers
+for CUDA and the batch-interface copies for SIMD. End-to-end timing includes those
+transfers and copies; each family's end-to-end table gives the ratio of the two.
+Pinocchio reports compute-only scalar CPU time.
 
 ## Important comparison details
 
@@ -245,1133 +281,2103 @@ Every row also reports a checksum of robot 0's whole output (the sum of `x + x^2
 over its entries, which does not depend on how a library orders DoFs or spatial
 components), and every robot's input depends only on its index, never on the
 batch size. `make_tables.py` cross-checks them before writing anything: within
-one repetition, every backend's row of an algorithm (scalar CPU, CPU loop, SIMD,
-CUDA and Pinocchio) must agree to a relative 1e-6 in double precision (5e-3 in
+one repetition, every backend's row of an algorithm (scalar CPU, SIMD, CUDA and
+Pinocchio, at every batch size) must agree to a relative 1e-6 in double precision (5e-3 in
 single precision; 1e-4 and 5e-2 for the rollouts, which amplify rounding over
 their steps), or the script stops. Every cell of a table row therefore timed the
 same computation.
 
-The benchmark labels full propagation rows `FrameVelAll`/`FrameAccAll` and
-target-specific rows `FrameVelTarget`/`FrameAccTarget`. The target rows now
-exist for scalar CPU, SIMD, and CUDA, and are the like-for-like comparison with
-Pinocchio's single-frame getters. The tables below are the complete
-post-change sweep.
+## Results by family
 
-## RNEA
+Every family has the same layout: one table per robot (click a robot to open it), rows =
+the family's algorithms, columns = the backends, compute-only nanoseconds per robot, the
+batched backends at 4096 robots, the fastest cell in bold and `-` where a backend has no
+such row. Below each, the end-to-end table gives end-to-end time over compute time per
+backend (median over the robots, with the range).
 
-<!-- bench:begin rnea -->
-| Model / pose | CPU C / E | CPU loop (32) | SIMD C / E | Pinocchio C |
-|---|---:|---:|---:|---:|
-| Arm / neutral | 378.24 / 382.65 | 390.13 | 176.93 / 182.03 | 715.57 |
-| A1 / neutral | 623.59 / 630.91 | 626.99 | 298.05 / 306.29 | 1235.97 |
-| G1 / neutral | 1152.51 / 1159.38 | 1153.33 | 595.32 / 596.67 | 2476.97 |
-| Go2 / neutral | 622.66 / 630.62 | 625.65 | 306.92 / 313.73 | 1217.34 |
-| Go2 / standing | 612.63 / 621.52 | 619.36 | 304.75 / 309.19 | 1232.49 |
-| Go2 / crouched | 621.95 / 628.86 | 626.24 | 301.30 / 310.33 | 1247.04 |
-| Panda / neutral | 475.76 / 483.61 | 478.17 | 216.85 / 226.75 | 917.59 |
-| Talos / neutral | 2114.61 / 2143.76 | 2136.00 | 1171.45 / 1170.83 | 4668.53 |
-<!-- bench:end rnea -->
+**Power-of-two batches.** The batch arrays store each entry as a row of `batch_size` robots,
+so at a power-of-two batch size the rows of one robot are a power-of-two stride apart, map to
+the same cache sets and evict each other. In this snapshot the SIMD rows of the algorithms
+that write large outputs were up to 3 times slower per robot at 4096 robots than at 4000
+(Talos CRBA on one thread: 8.2 µs against 3.3 µs). The algorithms with large outputs now
+write a tile of robots into a per-worker staging block and copy each entry out in one run
+(see "Allocation, memory, and batch size" in the [usage guide](usage.md)), which brings
+that to 1.3 times (3.5 µs against 2.8 µs, faster at every batch size); the constrained and
+impulse direct solves, their derivatives and the Delassus matrix still read whole-batch
+intermediates robot by robot and remain up to 1.8 times slower at 4096 robots. CUDA is not
+affected. The next run of this report will show the new numbers.
 
-## ABA
+### Dynamics
 
-<!-- bench:begin aba -->
-| Model / pose | CPU C / E | CPU loop (32) | SIMD C / E | Pinocchio C |
-|---|---:|---:|---:|---:|
-| Arm / neutral | 966.12 / 970.82 | 968.11 | 497.23 / 502.09 | 1553.83 |
-| A1 / neutral | 1576.93 / 1586.80 | 1578.67 | 851.63 / 849.38 | 2495.95 |
-| G1 / neutral | 3130.17 / 3158.45 | 3142.22 | 1605.62 / 1600.07 | 5272.04 |
-| Go2 / neutral | 1585.44 / 1596.24 | 1593.84 | 845.53 / 850.68 | 2501.89 |
-| Go2 / standing | 1608.21 / 1626.54 | 1620.41 | 843.11 / 852.34 | 2493.79 |
-| Go2 / crouched | 1638.55 / 1641.38 | 1640.12 | 837.36 / 850.15 | 2484.21 |
-| Panda / neutral | 1226.83 / 1233.13 | 1231.37 | 635.53 / 637.84 | 2013.83 |
-| Talos / neutral | 5771.88 / 5812.60 | 5794.03 | 3100.35 / 3189.31 | 10331.71 |
-<!-- bench:end aba -->
+RNEA, ABA and CRBA. CRBA is position-only: it reads `q` but not `v`/`a`/`tau`, and writes
+the dense joint-space mass matrix. Pinocchio's CRBA is called with its default (`LOCAL`)
+convention, which computes the same output; its `WORLD` convention also computes the
+centroidal momentum matrix. The scalar CPU CRBA is a world-frame algorithm: composite
+inertias are summed in origin-referenced form, and every entry is one 6-term dot product
+$\langle S_{W,i}, I^c_{W,j}S_{W,j}\rangle$ of world-frame quantities. The SIMD CRBA uses
+the same formulation; the CUDA CRBA keeps the local-frame ancestor walk, since the
+world-frame version needs per-thread world transforms in global memory and was measured
+slower there.
 
-## Multi-step simulation
+<!-- bench:begin family-dynamics -->
+ns per robot, compute only; CPU and Pinocchio run one robot, the batched backends 4096 robots. Fastest in bold; - = not available.
 
-This benchmark reports the average cost per simulation step of a
-`steps`-step rollout: each step runs a control law that produces $\tau$
-(RNEA-based, scenario-dependent, see below), forward dynamics with ABA,
-updates velocity with $v_{\mathrm{next}}=v+dt\,a$, and integrates the configuration
-with $v_{\mathrm{next}}$. The initial state is reset before each timed rollout; reset
-time is excluded. Fixed links are merged (`--merge-fixed on`).
+<details open><summary>Arm / neutral</summary>
 
-Like RNEA/ABA/CRBA/kinematics, it reports a CPU scalar, CPU-loop, and SIMD
-row (`benchmarks/host/simulation.cpp`) plus CUDA-f64/CUDA-f32 rows
-(`benchmarks/cuda/simulation.cu`, no Pinocchio dependency there, like its
-other rows) alongside the Pinocchio reference. CUDA has no raw-pointer RNEA
-entry point the way the scalar/SIMD backends do, so its zero-velocity
-gravity-compensation call zeroes the batch's resident `v`/`a` for that one
-call and restores the real `v` before ABA; two small elementwise kernels
-(`benchmarks/cuda/simulation.cu`) apply the semi-implicit Euler velocity
-update and, for `fixed-pid-sine`, the PID correction directly on the device.
-
-The three scenarios are:
-
-- `fixed-gravity-comp`: zero-velocity RNEA gravity compensation followed by ABA;
-- `fixed-pid-sine`: a 0.5 Hz, 0.01 rad joint-space sinusoid with conservative
-  PID correction ($K_p=5$, $K_d=1$, clamped to $\pm2$) and gravity feedforward. The
-  amplitude is deliberately tiny: it keeps every backend inside a
-  checksum-matching regime rather than exercising large velocity-dependent
-  (Coriolis/centrifugal) terms much harder than `fixed-gravity-comp` already
-  does. The same uniform gains are applied to every model regardless of size;
-  for G1 specifically this sits close enough to a marginally-damped regime
-  that independent implementations' rounding differences, amplified by the
-  closed-loop feedback, can grow non-monotonically with rollout length (see
-  "Checksum verification" below) -- the checksum magnitude itself stays
-  bounded, this is not runaway instability;
-- `floating-gravity-comp`: a *static* contact-force balance, solved once at
-  the rollout's initial configuration and held fixed in the contact frame for
-  the whole rollout (open-loop -- this is not a closed-loop contact/ground
-  simulator). A1 and Go2 use all four foot frames; G1 and Talos use both
-  ankle/leg frames; Panda uses `panda_link7`. Force-only (3-DoF) contacts are
-  tried first and a full 6-DoF wrench is used when they cannot balance the
-  wrench (Panda's single contact never can; G1's two-ankle geometry also
-  cannot, unlike Talos's) or when the resulting linear system is singular.
-  Verified stable (no measurable drift) for at least 5000 steps (5 simulated
-  seconds) on Go2/A1. All four rows solve this the same dependency-free way
-  (`benchmarks/support/contact.hpp`, a minimum-norm 6x6 solve using only
-  Articulus's own `rnea`, no Eigen/Pinocchio); the Pinocchio row solves its
-  own copy with Eigen's `completeOrthogonalDecomposition()`, the minimum-norm
-  counterpart to `colPivHouseholderQr()` -- necessary because Talos's and
-  G1's two-contact full-wrench fallback is a rank-deficient 12-unknown,
-  6-equation system, and the two methods can each land on a different
-  (individually valid, near-zero residual) point in that redundant solution
-  space if left to disagree; minimum-norm gives both the same, and the
-  physically sensible one (an even split between the two feet, not the
-  arbitrary asymmetric one a plain rank-revealing QR happened to return for
-  Talos).
-
-The ratio column is Pinocchio time divided by Articulus's scalar CPU time, so
-values above 1 mean Articulus is faster.
-
-**Checksum verification.** The printed checksum is the sum, across every
-degree of freedom of one representative robot, of the rollout's final
-acceleration + velocity + tau (not accumulated across steps): a stricter test
-than summing every step's checksum, since it reflects whether the whole chain
-of `steps` accumulated operations landed in the same place, and a much
-stronger one than an earlier version of this benchmark, which checked only
-degree of freedom 0 -- numerically degenerate for `floating-gravity-comp`,
-whose DOF 0 is the free-flyer's base term and stays near the contact solve's
-own `1e-8` tolerance regardless of whether the rest of the model is right.
-The text output prints an explicit match/mismatch verdict
-(`report_checksum_match`, tolerance `1e-4` relative) for Articulus's scalar row
-vs. Pinocchio and vs. its own SIMD row, and `make_tables.py` checks every
-backend's rollout checksum with the same tolerance before writing the tables. Building this
-diagnostic surfaced and fixed two real issues that the old DOF-0 checksum
-could not have caught: the Talos contact-solver ambiguity described above,
-and a singular-matrix crash in the force-only-to-full-wrench fallback for
-G1's floating-gravity-comp (a genuinely rank-deficient force-only geometry
-for G1's two ankles, unlike Talos's) that aborted the whole benchmark run
-before the fallback could run. With both fixed, every scenario/model/pose
-combination matches to at least single-precision-float accuracy across
-scalar CPU, CPU-loop, SIMD, CUDA-f64, CUDA-f32, and Pinocchio, and the
-majority match to double-precision machine epsilon; the one systematic
-exception is G1's `fixed-pid-sine` at longer rollouts, explained above.
-
-### Fixed-base gravity compensation
-
-<!-- bench:begin simulation-fixed-gravity-comp -->
-| Model / pose | CPU ns/step | CPU loop ns/step | SIMD ns/step | CUDA-f64 C / E | CUDA-f32 C / E | Pinocchio ns/step | Pinocchio / CPU |
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| A1 / neutral | 2432.28 | 2307.92 | 1145.15 | 129.47 / 129.99 | 84.01 / 84.32 | 3691.50 | 1.52x |
-| G1 / neutral | 4337.33 | 4301.23 | 2198.93 | 238.09 / 239.18 | 160.56 / 161.10 | 7522.87 | 1.73x |
-| Go2 / neutral | 2274.18 | 2310.11 | 1154.21 | 129.30 / 129.82 | 83.77 / 84.07 | 3697.26 | 1.63x |
-| Go2 / standing | 2244.09 | 2295.38 | 1136.91 | 129.29 / 129.85 | 83.76 / 84.08 | 3704.48 | 1.65x |
-| Go2 / crouched | 2260.09 | 2256.74 | 1158.74 | 129.25 / 129.85 | 83.77 / 84.03 | 3711.38 | 1.64x |
-| Panda / neutral | 1753.14 | 1737.44 | 853.67 | 98.16 / 98.60 | 63.78 / 64.04 | 2853.32 | 1.63x |
-| Talos / neutral | 8053.43 | 8107.06 | 4295.47 | 450.43 / 452.33 | 306.32 / 307.28 | 14940.92 | 1.86x |
-<!-- bench:end simulation-fixed-gravity-comp -->
+| RNEA | 408 | 713 | 173 | 44.0 | 30.0 | 18.9 | **5.95** |
+| ABA | 966 | 1,547 | 478 | 94.7 | 68.0 | 54.4 | **40.1** |
+| CRBA | 354 | 356 | 188 | 77.7 | 34.0 | 21.6 | **6.71** |
 
-### Fixed-base sinusoidal PID
+</details>
 
-<!-- bench:begin simulation-fixed-pid-sine -->
-| Model / pose | CPU ns/step | CPU loop ns/step | SIMD ns/step | CUDA-f64 C / E | CUDA-f32 C / E | Pinocchio ns/step | Pinocchio / CPU |
+<details><summary>A1 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| A1 / neutral | 2497.09 | 2442.88 | 1155.47 | 132.03 / 132.57 | 84.31 / 84.61 | 3778.55 | 1.51x |
-| G1 / neutral | 4571.55 | 4681.12 | 2201.00 | 243.00 / 243.97 | 160.68 / 161.26 | 7823.44 | 1.71x |
-| Go2 / neutral | 2427.43 | 2416.12 | 1152.05 | 131.81 / 132.37 | 84.14 / 84.46 | 3805.82 | 1.57x |
-| Go2 / standing | 2381.51 | 2434.61 | 1149.77 | 131.84 / 132.37 | 84.19 / 84.48 | 3857.57 | 1.62x |
-| Go2 / crouched | 2451.15 | 2423.82 | 1143.07 | 131.83 / 132.37 | 84.16 / 84.47 | 3829.02 | 1.56x |
-| Panda / neutral | 1833.94 | 1873.26 | 871.73 | 100.25 / 100.67 | 64.06 / 64.34 | 3003.77 | 1.64x |
-| Talos / neutral | 8598.75 | 8665.89 | 4346.02 | 459.43 / 461.23 | 307.17 / 308.20 | 15292.69 | 1.78x |
-<!-- bench:end simulation-fixed-pid-sine -->
+| RNEA | 650 | 1,233 | 294 | 57.7 | 42.1 | 32.9 | **12.0** |
+| ABA | 1,646 | 2,502 | 798 | 138 | 104 | 89.3 | **66.3** |
+| CRBA | 585 | 549 | 480 | 133 | 49.3 | 32.9 | **12.6** |
 
-### Floating-base gravity compensation with balanced contacts
+</details>
 
-<!-- bench:begin simulation-floating-gravity-comp -->
-| Model / pose | CPU ns/step | CPU loop ns/step | SIMD ns/step | CUDA-f64 C / E | CUDA-f32 C / E | Pinocchio ns/step | Pinocchio / CPU |
+<details><summary>G1 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| A1 / neutral | 3153.46 | 3220.57 | 1500.52 | 151.95 / 152.76 | 96.07 / 96.51 | 4572.56 | 1.45x |
-| G1 / neutral | 5251.79 | 5344.44 | 2644.41 | 260.71 / 262.06 | 174.65 / 175.36 | 8345.89 | 1.59x |
-| Go2 / neutral | 3139.91 | 3252.26 | 1513.27 | 151.97 / 152.88 | 96.11 / 96.57 | 4599.05 | 1.46x |
-| Go2 / standing | 3199.53 | 3181.86 | 1489.52 | 152.00 / 152.81 | 96.16 / 96.56 | 4495.59 | 1.41x |
-| Go2 / crouched | 3154.72 | 3183.67 | 1493.56 | 152.00 / 152.86 | 96.11 / 96.54 | 4531.71 | 1.44x |
-| Panda / neutral | 2639.83 | 2619.77 | 1174.13 | 121.36 / 122.12 | 75.08 / 75.45 | 3465.60 | 1.31x |
-| Talos / neutral | 8837.48 | 9046.51 | 4958.76 | 473.34 / 475.59 | 322.21 / 323.41 | 15799.84 | 1.79x |
-<!-- bench:end simulation-floating-gravity-comp -->
+| RNEA | 1,193 | 2,425 | 552 | 89.6 | 71.3 | 61.6 | **26.6** |
+| ABA | 3,151 | 5,240 | 1,522 | 235 | 192 | 166 | **126** |
+| CRBA | 1,132 | 1,252 | 1,659 | 386 | 215 | 72.0 | **29.5** |
 
-## CRBA
+</details>
 
-CRBA is position-only: it reads `q` but not `v`/`a`/`tau`, and its output is
-the dense joint-space mass matrix rather than an `nv`-vector. The `CPU C / E`
-and `SIMD C / E` columns keep the same compute/end-to-end split as RNEA/ABA
-(end-to-end still re-copies `q` on the host side each call), and `CPU loop`
-runs the scalar CRBA over the whole batch like the RNEA/ABA tables.
+<details><summary>Go2 / neutral</summary>
 
-CRBA was initially markedly slower than Pinocchio's (unlike RNEA/ABA, which are
-faster). Two things changed since the previous snapshot of
-this report, and the second one matters for how to read the old numbers:
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA | 652 | 1,202 | 294 | 53.0 | 40.6 | 33.0 | **12.2** |
+| ABA | 1,602 | 2,504 | 791 | 139 | 102 | 89.1 | **66.2** |
+| CRBA | 591 | 541 | 513 | 131 | 49.8 | 32.9 | **12.6** |
 
-- **The Pinocchio reference is now the like-for-like one.** The benchmark used to call
-  `pinocchio::crba(..., Convention::WORLD)`, which additionally computes the centroidal
-  momentum matrix and a world-frame Jacobian (about 1.8x more expensive than the default
-  `LOCAL` convention on a 12-DoF model, for outputs neither Articulus's `crba()` nor this
-  benchmark uses). The RNEA and ABA rows never had this (`pinocchio::rnea` has no
-  convention parameter and `aba` was called with its default), so only CRBA was affected.
-  It now calls the default convention. Earlier "CRBA ties or beats Pinocchio" statements
-  compared against the inflated baseline; against the fair one the previous
-  implementation was 15-30% slower.
-- **Scalar CPU CRBA is now a world-frame algorithm.** Composite inertias are summed in
-  origin-referenced form (mass, first moment, inertia about the origin), which is plain
-  addition, and every mass-matrix entry is one 6-term dot product
-  $\langle S_{W,i}, I^c_{W,j}S_{W,j}\rangle$ ($i$ an ancestor of $j$) of world-frame quantities, so nothing
-  is transformed per (body, column) pair.
+</details>
 
-Against the fair baseline the scalar CPU CRBA is now 0.96x-1.20x of Pinocchio's time
-ratio (`P` column of the speed-up tables): ahead on Arm (1.07x), G1, Panda and Talos, and
-2-4% behind on A1 and Go2. The **SIMD CRBA uses the same world-frame formulation**
-(15-20% faster than its previous ancestor walk on Talos and Panda), but is only level with
-the scalar CPU column on Talos (0.98x - see the `S` column below): the scalar path has
-hand-written AVX2 kernels for the 6x6 inertia transforms that packing robots across lanes
-cannot beat on the deepest tree. The **CUDA CRBA keeps the local-frame ancestor walk**:
-the world-frame version needs per-thread world transforms in global memory and was
-measured 5-40% slower there. Still open: a CUDA world-frame CRBA that keeps the per-thread
-world transforms in shared memory or registers instead of global memory is untried, and so is
-closing the remaining 2-4% to Pinocchio on the quadrupeds' scalar CRBA.
+<details><summary>Go2 / standing</summary>
 
-<!-- bench:begin crba -->
-| Model / pose | CPU C / E | CPU loop (32) | SIMD C / E | Pinocchio C |
-|---|---:|---:|---:|---:|
-| Arm / neutral | 331.47 / 332.35 | 335.33 | 163.72 / 168.61 | 355.27 |
-| A1 / neutral | 565.90 / 567.77 | 569.55 | 282.12 / 291.49 | 540.55 |
-| G1 / neutral | 1091.63 / 1095.38 | 1116.50 | 747.11 / 753.27 | 1272.37 |
-| Go2 / neutral | 562.16 / 565.22 | 569.34 | 322.21 / 330.98 | 544.41 |
-| Go2 / standing | 549.81 / 552.09 | 560.11 | 314.81 / 326.81 | 532.01 |
-| Go2 / crouched | 555.49 / 559.15 | 564.77 | 321.91 / 327.20 | 543.04 |
-| Panda / neutral | 435.29 / 436.81 | 441.14 | 233.84 / 241.79 | 488.69 |
-| Talos / neutral | 2377.35 / 2364.19 | 2437.33 | 2427.57 / 2481.27 | 2852.66 |
-<!-- bench:end crba -->
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA | 642 | 1,230 | 293 | 52.5 | 41.7 | 33.0 | **12.2** |
+| ABA | 1,626 | 2,499 | 791 | 140 | 103 | 89.7 | **66.1** |
+| CRBA | 574 | 534 | 512 | 130 | 49.6 | 32.9 | **12.6** |
 
-## Analytical derivatives
+</details>
+
+<details><summary>Go2 / crouched</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA | 658 | 1,235 | 293 | 51.3 | 41.7 | 33.0 | **12.2** |
+| ABA | 1,611 | 2,503 | 792 | 139 | 104 | 89.2 | **66.2** |
+| CRBA | 593 | 541 | 512 | 128 | 49.4 | 32.9 | **12.6** |
+
+</details>
+
+<details><summary>Panda / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA | 500 | 915 | 210 | 43.3 | 33.0 | 24.4 | **8.64** |
+| ABA | 1,253 | 2,015 | 593 | 109 | 80.2 | 68.1 | **50.6** |
+| CRBA | 459 | 494 | 352 | 97.3 | 40.8 | 29.3 | **10.9** |
+
+</details>
+
+<details><summary>Talos / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA | 2,171 | 4,743 | 1,089 | 164 | 134 | 116 | **52.4** |
+| ABA | 5,874 | 10,313 | 2,895 | 432 | 379 | 313 | **238** |
+| CRBA | 2,419 | 2,868 | 7,952 | 3,824 | 3,416 | 179 | **75.1** |
+
+</details>
+<!-- bench:end family-dynamics -->
+
+<!-- bench:begin family-dynamics-end-to-end -->
+End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| RNEA | 1.01x (1.01-1.03) | 1.03x (1.01-1.06) | 1.27x (1.17-1.42) | 1.38x (1.28-1.57) | 3.45x (3.27-3.62) | 4.46x (3.73-5.70) |
+| ABA | 1.01x (1.01-1.01) | 1.02x (1.01-1.05) | 1.14x (1.10-1.21) | 1.20x (1.15-1.24) | 2.13x (2.05-2.14) | 1.79x (1.74-1.84) |
+| CRBA | 1.01x (1.00-1.01) | 1.01x (1.00-1.02) | 1.10x (1.02-1.17) | 1.21x (1.01-1.37) | 8.47x (5.96-15.42) | 11.62x (9.06-18.39) |
+<!-- bench:end family-dynamics-end-to-end -->
+
+### Analytical derivatives
 
 `rnea_derivatives` (`d tau / d q`, `d tau / d v`), `inverse_mass_matrix` (`Minv`) and
-`aba_derivatives` (`d a / d q`, `d a / d v`, `d a / d tau`; fused, so it includes its
-own `Minv`) are compared with Pinocchio's `computeRNEADerivatives`, `computeMinverse`
-and `computeABADerivatives`. Every backend is measured: the scalar CPU, the SIMD batch
-(32 robots), CUDA in double and float (4096 robots), and Pinocchio (one robot). Every
-cell is the median compute-only time in nanoseconds per robot; the CUDA and SIMD rows
-leave their results in the batch (no download), like the other compute rows. The
-ratios are in the "Derivatives speed-ups" table and the range table below. The
-checksums of the two libraries' outputs agree in every row (see "Input states").
+`aba_derivatives` (`d a / d q`, `d a / d v`, `d a / d tau`; fused, so it includes its own
+`Minv`) against Pinocchio's `computeRNEADerivatives`, `computeMinverse` and
+`computeABADerivatives`. The SIMD and CUDA rows leave their results in the batch.
 
-### RNEA derivatives
+<!-- bench:begin family-derivatives -->
+ns per robot, compute only; CPU and Pinocchio run one robot, the batched backends 4096 robots. Fastest in bold; - = not available.
 
-<!-- bench:begin derivatives-rnea -->
-| Model / pose | CPU | SIMD | CUDA f64 | CUDA f32 | Pinocchio |
-|---|---:|---:|---:|---:|---:|
-| Arm / neutral | 2125.38 | 868.58 | 223.33 | 103.63 | 2576.09 |
-| A1 / neutral | 3406.50 | 1468.56 | 311.92 | 146.97 | 4199.65 |
-| G1 / neutral | 6871.45 | 3726.19 | 733.37 | 358.86 | 8648.12 |
-| Go2 / neutral | 3340.91 | 1431.71 | 311.29 | 147.59 | 4180.66 |
-| Go2 / standing | 3316.14 | 1443.51 | 311.49 | 147.56 | 4122.32 |
-| Go2 / crouched | 3333.10 | 1442.83 | 311.45 | 147.59 | 4194.66 |
-| Panda / neutral | 2681.64 | 1146.00 | 300.06 | 138.29 | 3364.07 |
-| Talos / neutral | 13952.83 | 9290.99 | 1590.94 | 733.73 | 17816.51 |
-<!-- bench:end derivatives-rnea -->
+<details open><summary>Arm / neutral</summary>
 
-### Mass-matrix inverse
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-deriv | 2,119 | 2,606 | 888 | 169 | 118 | 222 | **105** |
+| Minv | 926 | 866 | 531 | 103 | 73.6 | 84.8 | **51.8** |
+| ABA-deriv | 3,492 | 3,809 | 1,557 | 276 | 205 | 331 | **184** |
 
-<!-- bench:begin derivatives-minv -->
-| Model / pose | CPU | SIMD | CUDA f64 | CUDA f32 | Pinocchio |
-|---|---:|---:|---:|---:|---:|
-| Arm / neutral | 883.57 | 520.54 | 84.54 | 51.57 | 855.00 |
-| A1 / neutral | 1577.78 | 925.06 | 129.03 | 85.66 | 1416.32 |
-| G1 / neutral | 3873.77 | 2496.27 | 318.61 | 206.55 | 3348.19 |
-| Go2 / neutral | 1584.09 | 915.05 | 129.14 | 85.71 | 1426.69 |
-| Go2 / standing | 1533.91 | 907.03 | 129.14 | 85.76 | 1377.99 |
-| Go2 / crouched | 1565.20 | 901.61 | 129.13 | 85.73 | 1400.71 |
-| Panda / neutral | 1231.04 | 697.37 | 118.13 | 69.38 | 1106.97 |
-| Talos / neutral | 10026.73 | 7114.90 | 874.31 | 542.46 | 8120.90 |
-<!-- bench:end derivatives-minv -->
+</details>
 
-### ABA derivatives
+<details><summary>A1 / neutral</summary>
 
-<!-- bench:begin derivatives-aba -->
-| Model / pose | CPU | SIMD | CUDA f64 | CUDA f32 | Pinocchio |
-|---|---:|---:|---:|---:|---:|
-| Arm / neutral | 3458.74 | 1495.54 | 332.24 | 183.24 | 3780.64 |
-| A1 / neutral | 5660.84 | 2709.95 | 482.53 | 268.29 | 5806.33 |
-| G1 / neutral | 12514.93 | 6606.43 | 1215.34 | 689.52 | 13902.64 |
-| Go2 / neutral | 5566.34 | 2631.16 | 481.53 | 269.22 | 5751.91 |
-| Go2 / standing | 5601.43 | 2656.13 | 481.67 | 269.34 | 5715.04 |
-| Go2 / crouched | 5476.91 | 2629.01 | 481.57 | 269.26 | 5694.76 |
-| Panda / neutral | 4537.71 | 2034.20 | 460.56 | 249.58 | 4861.38 |
-| Talos / neutral | 30280.15 | 18188.94 | 3561.24 | 1957.60 | 34958.47 |
-<!-- bench:end derivatives-aba -->
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-deriv | 3,332 | 4,223 | 1,565 | 272 | 196 | 313 | **147** |
+| Minv | 1,655 | 1,404 | 965 | 165 | 125 | 129 | **85.7** |
+| ABA-deriv | 5,639 | 5,942 | 2,739 | 460 | 363 | 484 | **269** |
 
-Range of the scalar-CPU ratio (Articulus time / Pinocchio time) over the eight model/pose rows:
+</details>
+
+<details><summary>G1 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-deriv | 6,847 | 8,859 | 5,735 | 1,324 | 916 | 732 | **365** |
+| Minv | 3,999 | 3,389 | 2,655 | 479 | 406 | 319 | **207** |
+| ABA-deriv | 12,731 | 14,644 | 9,546 | 2,547 | 1,474 | 1,215 | **692** |
+
+</details>
+
+<details><summary>Go2 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-deriv | 3,338 | 4,233 | 1,570 | 270 | 197 | 311 | **147** |
+| Minv | 1,617 | 1,416 | 974 | 166 | 122 | 129 | **85.9** |
+| ABA-deriv | 5,589 | 5,937 | 2,762 | 460 | 367 | 482 | **269** |
+
+</details>
+
+<details><summary>Go2 / standing</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-deriv | 3,345 | 4,231 | 1,564 | 267 | 197 | 310 | **147** |
+| Minv | 1,604 | 1,398 | 979 | 166 | 124 | 130 | **85.9** |
+| ABA-deriv | 5,624 | 5,911 | 2,751 | 460 | 367 | 481 | **269** |
+
+</details>
+
+<details><summary>Go2 / crouched</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-deriv | 3,349 | 4,226 | 1,560 | 269 | 196 | 310 | **147** |
+| Minv | 1,619 | 1,407 | 969 | 165 | 125 | 129 | **85.9** |
+| ABA-deriv | 5,638 | 5,943 | 2,754 | 457 | 367 | 482 | **269** |
+
+</details>
+
+<details><summary>Panda / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-deriv | 2,775 | 3,471 | 1,201 | 211 | 156 | 300 | **137** |
+| Minv | 1,293 | 1,132 | 717 | 131 | 94.4 | 118 | **69.3** |
+| ABA-deriv | 4,651 | 5,064 | 2,140 | 358 | 277 | 459 | **248** |
+
+</details>
+
+<details><summary>Talos / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-deriv | 14,078 | 18,172 | 17,327 | 8,270 | 6,652 | 1,605 | **743** |
+| Minv | 10,551 | 8,267 | 11,069 | 3,573 | 3,072 | 877 | **544** |
+| ABA-deriv | 31,025 | 37,009 | 29,386 | 13,314 | 10,892 | 3,580 | **1,963** |
+
+</details>
+<!-- bench:end family-derivatives -->
+
+<!-- bench:begin family-derivatives-end-to-end -->
+End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| RNEA-deriv | 1.00x (1.00-1.01) | 1.00x (0.99-1.01) | 1.07x (1.01-1.08) | 1.07x (1.01-1.10) | 2.40x (1.80-4.09) | 2.62x (2.04-4.36) |
+| Minv | 1.00x (1.00-1.00) | 1.00x (0.98-1.01) | 1.08x (1.04-1.20) | 1.09x (1.02-1.17) | 2.90x (2.25-3.94) | 2.57x (2.25-3.39) |
+| ABA-deriv | 1.00x (1.00-1.01) | 1.00x (0.98-1.01) | 1.05x (1.01-1.08) | 1.08x (1.03-1.11) | 2.33x (1.78-3.07) | 2.30x (1.91-2.90) |
+<!-- bench:end family-derivatives-end-to-end -->
+
+Articulus time over Pinocchio time on the scalar CPU, over the robots:
 
 <!-- bench:begin derivatives-ranges -->
 | Algorithm | Articulus time / Pinocchio time |
 |---|---:|
-| RNEA derivatives | 0.78x - 0.83x |
-| Mass-matrix inverse | 1.03x - 1.23x |
-| ABA derivatives | 0.87x - 0.98x |
+| RNEA derivatives | 0.77x - 0.81x |
+| Mass-matrix inverse | 1.07x - 1.28x |
+| ABA derivatives | 0.84x - 0.95x |
 <!-- bench:end derivatives-ranges -->
 
-## Matrix-free products (JVP and VJP)
+### Matrix-free products (JVP and VJP)
 
-The `jvp` and `vjp` families time the matrix-free products against the dense
-alternative a user would otherwise write on the same backend: assemble the
-Jacobian with the analytical derivatives above, then multiply it with a
-vectorized matrix-vector product (`benchmarks/host/matvec.hpp`). Directions are
-uniform in $[-1, 1]$; the `M` products multiply the `da` direction and the
-`Minv` products the `dtau` one, on every backend.
-
-| Product | Computes | Dense baseline |
-|---|---|---|
-| `RNEA-jvp` | $\partial\tau/\partial q\,dq + \partial\tau/\partial v\,dv + M\,da$ | `RNEA-deriv+CRBA+matvec` |
-| `M-matvec` | $M(q)\,x$ (`mass_matvec`) | `CRBA+matvec` |
-| `ABA-jvp` | $\partial a/\partial q\,dq + \partial a/\partial v\,dv + M^{-1}d\tau$ | `ABA-deriv+matvec` |
-| `Minv-matvec` | $M(q)^{-1}x$ (`inverse_mass_matvec`) | `Minv+matvec` |
-| `RNEA-vjp` | $(\bar q, \bar v, \bar a)$ for a seed $\bar\tau$ | `RNEA-deriv+CRBA+matvec^T` |
-| `ABA-vjp` | $(\bar\tau, \bar q, \bar v)$ for a seed $\bar a$ | `ABA-deriv+matvec^T` |
-| `M-matvec-vjp` | cotangents of $y = M(q)\,x$ | `CRBA+FD(2nv)+matvec` |
-| `Minv-matvec-vjp` | cotangents of $z = M(q)^{-1}x$ | `Minv+FD(2nv)+matvec` |
-| `Frame-vjp` | $(\bar q, \bar v, \bar a)$ for seeds on one frame's pose, velocity and acceleration | none |
-| `Frame-jvp` | tangents of one frame's pose, velocity and acceleration | none |
-| `Frame-J-vjp` | $\bar q$ for a seed on one frame's Jacobian | none |
-| `Frame-J-jvp` | $\partial J/\partial q\,dq$ for one frame's Jacobian | none |
-| `Body-J-vjp` | $\bar q$ for a seed on one body's Jacobian | none |
-| `Body-J-jvp` | $\partial J/\partial q\,dq$ for one body's Jacobian | none |
-| `COM-J-vjp` | $\bar q$ for a seed on the center-of-mass Jacobian | none |
-| `COM-J-jvp` | $\partial J_{\mathrm{com}}/\partial q\,dq$ | none |
+The `jvp` and `vjp` families time the matrix-free products against the dense alternative a
+user would otherwise write on the same backend: assemble the Jacobian with the analytical
+derivatives above, then multiply it with a vectorized matrix-vector product
+(`benchmarks/host/matvec.hpp`). Directions are uniform in $[-1, 1]$; the `M` products
+multiply the `da` direction and the `Minv` products the `dtau` one, on every backend. The
+frame, body and COM Jacobian products and the configuration operations (`integrate`,
+`difference`, `interpolate`) are in the same families.
 
 Articulus has no dense $\partial M/\partial q$, so the two mass-matrix reverse-mode
 baselines get $\bar q$ from central finite differences of `mass_matvec`/`inverse_mass_matvec`
-over every coordinate ($2n_v$ calls); they bound what a user without the
-products would pay rather than an optimized alternative. Pinocchio has no
-matrix-free products: its column is the same dense baseline built from
-`computeRNEADerivatives` (which also fills `M`) or `computeABADerivatives` and an
-Eigen product. The CUDA columns time the product alone (the dense baselines on
-the device are the derivatives tables above). Every row checks the product's
-output (or $\bar q$) against every other backend, and the text output of a host
-run prints each product's speed-up over its baseline and the largest difference
-between their outputs. Cells are `product / dense` compute times in ns per robot.
+over every coordinate ($2n_v$ calls); they bound what a user without the products would pay
+rather than an optimized alternative. Pinocchio has no matrix-free products: its column is
+the same dense baseline built from `computeRNEADerivatives` (which also fills `M`) or
+`computeABADerivatives` and an Eigen product. The CUDA columns time the product alone (the
+dense baselines on the device are the derivatives tables above). Every row checks the
+product's output (or $\bar q$) against every other backend.
 
-In this snapshot every product beats its dense baseline on every model: on the scalar
-CPU, RNEA-jvp/vjp by 2.6-3.4x, ABA-jvp/vjp by 1.8-2.8x, M-matvec by 1.4-1.8x and
-Minv-matvec by 1.3-2.5x (SIMD: 1.4-5.5x across the four forward products), with the gap
-growing with the model size (Talos at the top of each range). Against Pinocchio's dense
-baseline the scalar CPU products are 1.2-3.7x faster. The two mass-matrix reverse-mode products
-avoid $2n_v$ product calls, so they are 2.5-22x (CPU) and 3.0-26x (SIMD) faster than
-their finite-difference baselines.
+<!-- bench:begin family-jvp -->
+ns per robot, compute only; CPU and Pinocchio run one robot, the batched backends 4096 robots. Fastest in bold; - = not available.
 
-### Forward mode: RNEA and ABA
+<details open><summary>Arm / neutral</summary>
 
-<!-- bench:begin jvp-dynamics -->
-| Model / pose | RNEA-jvp CPU / dense | RNEA-jvp SIMD / dense | RNEA-jvp CUDA f64 | RNEA-jvp CUDA f32 | RNEA-jvp Pinocchio dense | ABA-jvp CPU / dense | ABA-jvp SIMD / dense | ABA-jvp CUDA f64 | ABA-jvp CUDA f32 | ABA-jvp Pinocchio dense |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 947.56 / 2532.63 | 410.45 / 1083.11 | 44.38 | 14.07 | 2691.10 | 1938.72 / 3533.57 | 882.24 / 1560.69 | 103.07 | 52.04 | 3904.77 |
-| A1 / neutral | 1526.87 / 4044.07 | 671.52 / 1906.57 | 76.34 | 29.87 | 4321.79 | 3128.13 / 5706.19 | 1439.90 / 2772.94 | 172.95 | 91.35 | 5932.28 |
-| G1 / neutral | 2839.99 / 8278.80 | 1280.95 / 5002.96 | 142.95 | 66.59 | 9239.06 | 6083.50 / 12950.80 | 2793.29 / 7065.05 | 317.27 | 183.56 | 14665.64 |
-| Go2 / neutral | 1530.73 / 4032.25 | 666.00 / 1913.00 | 76.76 | 29.89 | 4370.67 | 3123.32 / 5669.60 | 1421.52 / 2783.61 | 174.07 | 91.57 | 5888.65 |
-| Go2 / standing | 1503.18 / 4027.59 | 664.82 / 1883.30 | 76.78 | 29.87 | 4357.80 | 3066.59 / 5649.13 | 1425.92 / 2786.58 | 174.19 | 91.59 | 5913.33 |
-| Go2 / crouched | 1505.06 / 4055.95 | 654.14 / 1900.52 | 76.80 | 29.88 | 4282.40 | 3118.76 / 5631.32 | 1400.40 / 2800.81 | 174.17 | 91.56 | 5872.86 |
-| Panda / neutral | 1140.07 / 3255.35 | 499.15 / 1460.89 | 57.48 | 20.08 | 3516.69 | 2343.84 / 4621.87 | 1058.19 / 2115.85 | 132.08 | 67.78 | 5075.93 |
-| Talos / neutral | 5067.91 / 17070.16 | 2449.01 / 13387.98 | 272.80 | 130.18 | 18547.42 | 11039.43 / 30836.92 | 5336.19 / 19743.18 | 611.16 | 353.80 | 35181.68 |
-<!-- bench:end jvp-dynamics -->
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-jvp | 954 | - | 398 | 79.0 | 57.4 | 44.4 | **14.3** |
+| M-matvec | 235 | - | 116 | 30.7 | 20.3 | 12.3 | **4.00** |
+| ABA-jvp | 2,010 | - | 825 | 155 | 116 | 104 | **51.6** |
+| Minv-matvec | 776 | - | 388 | 77.0 | 54.7 | 50.3 | **38.2** |
+| Frame-jvp | 696 | - | 355 | 61.1 | 44.6 | 25.2 | **10.8** |
+| Frame-J-jvp | 237 | - | 174 | 61.5 | 42.4 | 13.3 | **5.23** |
+| Body-J-jvp | 233 | - | 173 | 64.0 | 44.0 | 13.3 | **5.17** |
+| COM-J-jvp | 312 | - | 174 | 74.7 | 32.0 | 17.3 | **7.38** |
+| RNEA-deriv+CRBA+matvec | 2,574 | 2,661 | 1,163 | 308 | **219** | - | - |
+| CRBA+matvec | 372 | 387 | 245 | 90.3 | **60.5** | - | - |
+| ABA-deriv+matvec | 3,576 | 3,911 | 1,579 | 335 | **266** | - | - |
+| Minv+matvec | 966 | 894 | 552 | 121 | **89.7** | - | - |
 
-### Forward mode: mass matrix and its inverse
+</details>
 
-<!-- bench:begin jvp-mass -->
-| Model / pose | M-matvec CPU / dense | M-matvec SIMD / dense | M-matvec CUDA f64 | M-matvec CUDA f32 | M-matvec Pinocchio dense | Minv-matvec CPU / dense | Minv-matvec SIMD / dense | Minv-matvec CUDA f64 | Minv-matvec CUDA f32 | Minv-matvec Pinocchio dense |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 236.09 / 353.84 | 117.24 / 184.87 | 12.30 | 4.01 | 396.52 | 712.86 / 929.18 | 405.84 / 547.34 | 50.19 | 38.31 | 899.31 |
-| A1 / neutral | 422.09 / 592.02 | 198.74 / 343.22 | 20.97 | 7.94 | 592.13 | 1191.12 / 1637.29 | 679.20 / 953.31 | 83.29 | 65.40 | 1481.22 |
-| G1 / neutral | 753.24 / 1168.18 | 394.70 / 954.42 | 39.90 | 17.43 | 1365.54 | 2384.16 / 4038.46 | 1304.82 / 2659.24 | 155.95 | 124.50 | 3575.30 |
-| Go2 / neutral | 426.82 / 593.68 | 195.82 / 354.39 | 21.20 | 7.89 | 608.02 | 1214.10 / 1643.25 | 672.76 / 959.77 | 83.74 | 65.26 | 1478.44 |
-| Go2 / standing | 416.18 / 592.11 | 199.66 / 350.98 | 21.20 | 7.91 | 584.51 | 1155.47 / 1578.23 | 678.06 / 947.61 | 83.81 | 65.27 | 1445.95 |
-| Go2 / crouched | 428.91 / 584.65 | 192.99 / 339.18 | 21.19 | 7.91 | 592.09 | 1185.45 / 1636.21 | 662.93 / 943.96 | 83.81 | 65.27 | 1465.81 |
-| Panda / neutral | 295.33 / 448.06 | 140.37 / 251.63 | 15.53 | 5.06 | 516.02 | 898.71 / 1233.71 | 505.42 / 715.33 | 63.34 | 48.73 | 1159.71 |
-| Talos / neutral | 1351.15 / 2485.62 | 750.28 / 3213.51 | 76.49 | 35.34 | 3100.67 | 4280.30 / 10496.24 | 2474.22 / 7551.05 | 296.15 | 239.25 | 8278.50 |
-<!-- bench:end jvp-mass -->
+<details><summary>A1 / neutral</summary>
 
-### Reverse mode: RNEA and ABA
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-jvp | 1,539 | - | 656 | 110 | 87.4 | 76.6 | **29.9** |
+| M-matvec | 419 | - | 194 | 33.7 | 28.6 | 21.0 | **7.52** |
+| ABA-jvp | 3,185 | - | 1,374 | 226 | 180 | 174 | **91.4** |
+| Minv-matvec | 1,268 | - | 657 | 107 | 85.4 | 83.4 | **65.1** |
+| Frame-jvp | 382 | - | 194 | 39.6 | 28.5 | 13.2 | **4.45** |
+| Frame-J-jvp | 143 | - | 91.4 | 37.7 | 31.1 | 6.96 | **3.12** |
+| Body-J-jvp | 141 | - | 91.3 | 38.9 | 31.9 | 6.94 | **3.12** |
+| COM-J-jvp | 559 | - | 296 | 95.9 | 50.8 | 29.5 | **14.2** |
+| RNEA-deriv+CRBA+matvec | 4,093 | 4,336 | 2,250 | 617 | **514** | - | - |
+| CRBA+matvec | 605 | 598 | 538 | 187 | **118** | - | - |
+| ABA-deriv+matvec | 5,713 | 6,073 | 2,884 | 652 | **589** | - | - |
+| Minv+matvec | 1,670 | 1,489 | 997 | 226 | **184** | - | - |
 
-<!-- bench:begin vjp-dynamics -->
-| Model / pose | RNEA-vjp CPU / dense | RNEA-vjp SIMD / dense | RNEA-vjp CUDA f64 | RNEA-vjp CUDA f32 | RNEA-vjp Pinocchio dense | ABA-vjp CPU / dense | ABA-vjp SIMD / dense | ABA-vjp CUDA f64 | ABA-vjp CUDA f32 | ABA-vjp Pinocchio dense |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 870.74 / 2615.49 | 389.08 / 1061.83 | 44.92 | 16.65 | 2657.05 | 1896.31 / 3626.64 | 863.14 / 1527.09 | 106.70 | 54.39 | 3808.34 |
-| A1 / neutral | 1465.32 / 3939.05 | 654.64 / 1854.81 | 77.71 | 31.84 | 4298.98 | 3116.56 / 5601.20 | 1442.31 / 2737.30 | 179.05 | 95.06 | 5833.83 |
-| G1 / neutral | 2738.70 / 8165.95 | 1257.77 / 4845.96 | 145.37 | 71.02 | 8891.52 | 6016.73 / 12726.46 | 2814.83 / 6742.27 | 328.11 | 192.64 | 14196.25 |
-| Go2 / neutral | 1462.51 / 3945.00 | 657.41 / 1827.63 | 77.70 | 31.95 | 4264.80 | 3069.74 / 5491.16 | 1419.29 / 2683.45 | 179.03 | 95.03 | 5771.57 |
-| Go2 / standing | 1470.36 / 3920.91 | 635.90 / 1785.93 | 77.67 | 31.94 | 4227.03 | 3127.41 / 5576.81 | 1401.13 / 2676.41 | 179.08 | 95.02 | 5709.99 |
-| Go2 / crouched | 1432.03 / 3904.53 | 645.05 / 1810.38 | 77.69 | 31.95 | 4265.55 | 3033.20 / 5465.99 | 1426.28 / 2715.66 | 178.93 | 95.02 | 5759.86 |
-| Panda / neutral | 1093.13 / 3192.68 | 486.59 / 1423.64 | 58.27 | 22.64 | 3484.35 | 2383.16 / 4611.41 | 1073.83 / 2076.67 | 135.67 | 70.50 | 4966.19 |
-| Talos / neutral | 5042.40 / 16838.64 | 2540.18 / 12937.02 | 275.93 | 137.75 | 18360.43 | 10978.52 / 30608.78 | 5344.91 / 18768.40 | 627.25 | 373.33 | 35099.20 |
-<!-- bench:end vjp-dynamics -->
+</details>
 
-### Reverse mode: mass matrix and its inverse
+<details><summary>G1 / neutral</summary>
 
-<!-- bench:begin vjp-mass -->
-| Model / pose | M-matvec-vjp CPU / dense | M-matvec-vjp SIMD / dense | M-matvec-vjp CUDA f64 | M-matvec-vjp CUDA f32 | Minv-matvec-vjp CPU / dense | Minv-matvec-vjp SIMD / dense | Minv-matvec-vjp CUDA f64 | Minv-matvec-vjp CUDA f32 |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 1766.79 / 4374.76 | 707.52 / 2151.03 | 80.72 | 26.85 | 3139.74 / 11520.44 | 1505.00 / 6469.16 | 144.84 | 63.94 |
-| A1 / neutral | 2955.89 / 12319.91 | 1209.81 / 6157.30 | 142.50 | 58.59 | 5365.15 / 32606.32 | 2527.08 / 18336.58 | 246.02 | 126.78 |
-| G1 / neutral | 5513.02 / 40701.92 | 2353.18 / 23102.62 | 272.76 | 134.70 | 10062.55 / 116608.50 | 4809.72 / 63832.38 | 460.05 | 277.64 |
-| Go2 / neutral | 2911.49 / 11915.53 | 1205.26 / 6110.97 | 142.45 | 58.12 | 5167.84 / 30710.96 | 2494.63 / 17772.55 | 245.90 | 126.62 |
-| Go2 / standing | 2916.04 / 12121.32 | 1163.80 / 6043.35 | 142.38 | 58.13 | 5291.23 / 31908.42 | 2508.66 / 18102.30 | 246.03 | 126.60 |
-| Go2 / crouched | 2927.05 / 12096.71 | 1180.00 / 6186.77 | 142.46 | 58.13 | 5307.35 / 31417.26 | 2488.89 / 17801.86 | 245.98 | 126.66 |
-| Panda / neutral | 2201.46 / 6835.60 | 879.14 / 3382.03 | 106.19 | 38.77 | 3988.86 / 18821.06 | 1872.08 / 10298.32 | 185.22 | 88.93 |
-| Talos / neutral | 10110.16 / 141288.23 | 4442.55 / 84289.42 | 521.57 | 265.50 | 18468.60 / 406452.92 | 9305.08 / 237441.66 | 875.04 | 542.22 |
-<!-- bench:end vjp-mass -->
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-jvp | 2,810 | - | 1,250 | 194 | 157 | 143 | **66.4** |
+| M-matvec | 745 | - | 377 | 61.7 | 49.6 | 39.9 | **17.2** |
+| ABA-jvp | 6,139 | - | 2,621 | 401 | 333 | 320 | **183** |
+| Minv-matvec | 2,522 | - | 1,232 | 185 | 154 | 156 | **124** |
+| Frame-jvp | 642 | - | 353 | 57.4 | 48.6 | 22.7 | **9.88** |
+| Frame-J-jvp | 238 | - | 183 | 80.3 | 54.3 | 14.3 | **5.05** |
+| Body-J-jvp | 235 | - | 182 | 85.9 | 54.9 | 14.2 | **5.05** |
+| COM-J-jvp | 1,030 | - | 596 | 159 | 94.0 | 56.2 | **29.6** |
+| RNEA-deriv+CRBA+matvec | 8,357 | 9,053 | 7,466 | 2,214 | **2,140** | - | - |
+| CRBA+matvec | 1,241 | 1,373 | 1,919 | 632 | **476** | - | - |
+| ABA-deriv+matvec | 12,951 | 14,979 | 9,277 | 2,833 | **2,513** | - | - |
+| Minv+matvec | 4,102 | 3,564 | 2,849 | 735 | **701** | - | - |
 
-## Host kinematics and Jacobians
+</details>
 
-The following tables contain the full host output for the same run. All
-Articulus host cells are `compute / end-to-end`; Pinocchio cells are
-compute-only. `Jacobian tree` is the full tree computation. The Pinocchio
-column additionally reports `full / cached` for that operation because the
-benchmark measures both a full tree update and the subsequent cached-tree
-path.
+<details><summary>Go2 / neutral</summary>
 
-The body and frame Jacobian rows are target-only comparisons. Articulus walks
-the selected support path. Pinocchio uses `computeJointJacobian` for the local
-body row, and `computeFrameJacobian` for the world body row (through an
-identity body frame) and both tool-frame rows. Articulus `ReferenceFrame::LocalWorldAligned`
-keeps the target origin while expressing the columns in world axes, so the
-corresponding Pinocchio reference is `LOCAL_WORLD_ALIGNED`, not Pinocchio's
-world-origin `WORLD` convention (Articulus' `ReferenceFrame::World`). These rows do not call Pinocchio's full-tree
-`computeJointJacobians`; that function is retained only for the explicitly
-labeled tree rows.
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-jvp | 1,547 | - | 654 | 110 | 88.0 | 76.5 | **30.1** |
+| M-matvec | 425 | - | 193 | 33.7 | 28.7 | 21.0 | **8.15** |
+| ABA-jvp | 3,191 | - | 1,364 | 227 | 182 | 173 | **91.4** |
+| Minv-matvec | 1,256 | - | 653 | 106 | 85.1 | 83.5 | **65.0** |
+| Frame-jvp | 384 | - | 196 | 37.2 | 28.4 | 13.2 | **4.46** |
+| Frame-J-jvp | 144 | - | 91.7 | 36.9 | 30.9 | 6.97 | **3.12** |
+| Body-J-jvp | 144 | - | 91.2 | 39.5 | 31.5 | 6.96 | **3.11** |
+| COM-J-jvp | 567 | - | 297 | 95.7 | 50.8 | 29.5 | **14.2** |
+| RNEA-deriv+CRBA+matvec | 4,102 | 4,355 | 2,254 | 609 | **513** | - | - |
+| CRBA+matvec | 618 | 610 | 538 | 190 | **121** | - | - |
+| ABA-deriv+matvec | 5,727 | 6,065 | 2,905 | 652 | **589** | - | - |
+| Minv+matvec | 1,668 | 1,480 | 1,021 | 222 | **184** | - | - |
 
-**Jacobian row definitions (read this before comparing backends).** A target
-Jacobian can be timed two ways, and the two differ by about 2-3.5x:
+</details>
 
-- `BodyJac-*` / `FrameJac-*`: computed from `q`, so the support-path forward
-  kinematics is **included**. This is what Pinocchio's `computeJointJacobian(q)`
-  does, and every backend's standard row now measures it (scalar and SIMD call the
-  `q` overload; CUDA discards the cached poses with `Batch::invalidate_body_state()`
-  before each call).
-- `BodyJac-L-cached` / `FrameJac-L-cached`: the body poses are already valid, so
-  only the Jacobian assembly is timed. Compare cached rows only with cached rows.
+<details><summary>Go2 / standing</summary>
 
-**The Jacobian tables below use the like-for-like rows.** Mixing cached-pose
-SIMD/CUDA numbers with scalar/Pinocchio numbers that include the FK overstates
-the SIMD and CUDA advantage by roughly the with-FK/cached ratio above (about
-1.9-3.3x for SIMD): the like-for-like scalar-to-SIMD body-Jacobian speed-up is
-1.2-1.8x (see the ranges table below). The `-cached` rows are in
-the raw benchmark output and the CSV rather than in the main tables; for `BodyJac-L`
-(ns/robot, median of the repetitions) they are:
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-jvp | 1,534 | - | 655 | 110 | 88.5 | 76.5 | **30.1** |
+| M-matvec | 413 | - | 197 | 34.5 | 28.7 | 21.0 | **8.12** |
+| ABA-jvp | 3,193 | - | 1,366 | 226 | 181 | 174 | **91.4** |
+| Minv-matvec | 1,252 | - | 651 | 105 | 84.9 | 83.5 | **65.2** |
+| Frame-jvp | 380 | - | 196 | 37.2 | 28.5 | 13.2 | **4.45** |
+| Frame-J-jvp | 141 | - | 91.4 | 38.0 | 31.1 | 6.97 | **3.12** |
+| Body-J-jvp | 137 | - | 91.3 | 39.4 | 31.5 | 6.96 | **3.12** |
+| COM-J-jvp | 563 | - | 298 | 95.1 | 51.3 | 29.5 | **14.2** |
+| RNEA-deriv+CRBA+matvec | 4,111 | 4,320 | 2,266 | 612 | **511** | - | - |
+| CRBA+matvec | 607 | 590 | 537 | 184 | **120** | - | - |
+| ABA-deriv+matvec | 5,727 | 6,071 | 2,905 | 650 | **590** | - | - |
+| Minv+matvec | 1,665 | 1,482 | 1,011 | 225 | **187** | - | - |
+
+</details>
+
+<details><summary>Go2 / crouched</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-jvp | 1,558 | - | 654 | 111 | 88.2 | 76.5 | **30.2** |
+| M-matvec | 430 | - | 194 | 33.9 | 28.6 | 21.0 | **8.12** |
+| ABA-jvp | 3,216 | - | 1,364 | 226 | 180 | 174 | **91.4** |
+| Minv-matvec | 1,265 | - | 653 | 105 | 84.4 | 83.4 | **65.1** |
+| Frame-jvp | 384 | - | 196 | 37.2 | 28.4 | 13.2 | **4.45** |
+| Frame-J-jvp | 143 | - | 91.1 | 38.1 | 30.7 | 6.97 | **3.12** |
+| Body-J-jvp | 144 | - | 90.9 | 39.7 | 31.7 | 6.96 | **3.12** |
+| COM-J-jvp | 574 | - | 296 | 96.9 | 50.9 | 29.5 | **14.2** |
+| RNEA-deriv+CRBA+matvec | 4,118 | 4,329 | 2,253 | 607 | **509** | - | - |
+| CRBA+matvec | 615 | 599 | 538 | 185 | **120** | - | - |
+| ABA-deriv+matvec | 5,735 | 6,085 | 2,913 | 649 | **590** | - | - |
+| Minv+matvec | 1,676 | 1,491 | 1,011 | 225 | **185** | - | - |
+
+</details>
+
+<details><summary>Panda / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-jvp | 1,170 | - | 497 | 91.2 | 69.3 | 57.3 | **20.1** |
+| M-matvec | 298 | - | 139 | 33.4 | 22.7 | 15.4 | **4.98** |
+| ABA-jvp | 2,488 | - | 1,032 | 181 | 140 | 132 | **67.3** |
+| Minv-matvec | 972 | - | 485 | 87.9 | 66.3 | 63.0 | **48.4** |
+| Frame-jvp | 795 | - | 391 | 64.7 | 50.2 | 28.4 | **12.3** |
+| Frame-J-jvp | 281 | - | 199 | 67.9 | 48.2 | 16.4 | **5.86** |
+| Body-J-jvp | 280 | - | 198 | 71.4 | 49.7 | 16.3 | **5.83** |
+| COM-J-jvp | 405 | - | 217 | 84.6 | 39.2 | 22.3 | **10.0** |
+| RNEA-deriv+CRBA+matvec | 3,344 | 3,550 | 1,623 | 409 | **326** | - | - |
+| CRBA+matvec | 479 | 524 | 380 | 125 | **85.0** | - | - |
+| ABA-deriv+matvec | 4,709 | 5,149 | 2,190 | 456 | **380** | - | - |
+| Minv+matvec | 1,317 | 1,183 | 753 | 160 | **131** | - | - |
+
+</details>
+
+<details><summary>Talos / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-jvp | 5,196 | - | 2,457 | 367 | 310 | 272 | **130** |
+| M-matvec | 1,391 | - | 748 | 117 | 95.3 | 75.9 | **35.3** |
+| ABA-jvp | 11,615 | - | 5,190 | 755 | 658 | 609 | **352** |
+| Minv-matvec | 4,723 | - | 2,435 | 347 | 307 | 295 | **238** |
+| Frame-jvp | 1,102 | - | 637 | 99.0 | 81.2 | 38.4 | **17.3** |
+| Frame-J-jvp | 436 | - | 390 | 164 | 140 | 26.3 | **12.1** |
+| Body-J-jvp | 424 | - | 390 | 164 | 133 | 26.2 | **12.0** |
+| COM-J-jvp | 1,973 | - | 1,139 | 245 | 173 | 106 | **58.7** |
+| RNEA-deriv+CRBA+matvec | 17,615 | 18,736 | 27,800 | 14,588 | **12,658** | - | - |
+| CRBA+matvec | **2,602** | 3,185 | 8,720 | 4,565 | 4,144 | - | - |
+| ABA-deriv+matvec | 31,808 | 37,560 | 31,869 | 15,963 | **13,647** | - | - |
+| Minv+matvec | 10,858 | 8,457 | 11,886 | 4,248 | **3,954** | - | - |
+
+</details>
+<!-- bench:end family-jvp -->
+
+<!-- bench:begin family-jvp-end-to-end -->
+End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T |
+|---|---:|---:|---:|---:|
+| Frame-jvp | 1.00x (1.00-1.00) | 1.00x (1.00-1.00) | 1.00x (0.99-1.00) | 1.00x (1.00-1.00) |
+| Frame-J-jvp | 1.00x (1.00-1.00) | 1.00x (1.00-1.00) | 1.04x (1.00-1.07) | 1.01x (0.96-1.02) |
+| Body-J-jvp | 1.00x (1.00-1.01) | 1.00x (0.99-1.00) | 1.00x (1.00-1.05) | 1.00x (0.99-1.02) |
+| COM-J-jvp | 1.00x (1.00-1.00) | 1.00x (1.00-1.00) | 1.01x (0.95-1.12) | 1.00x (0.99-1.01) |
+<!-- bench:end family-jvp-end-to-end -->
+
+<!-- bench:begin family-vjp -->
+ns per robot, compute only; CPU and Pinocchio run one robot, the batched backends 4096 robots. Fastest in bold; - = not available.
+
+<details open><summary>Arm / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-vjp | 908 | - | 390 | 84.3 | 61.6 | 44.7 | **16.9** |
+| ABA-vjp | 1,997 | - | 837 | 166 | 115 | 106 | **54.2** |
+| M-matvec-vjp | 1,830 | - | 687 | 151 | 107 | 80.2 | **26.7** |
+| Minv-matvec-vjp | 3,406 | - | 1,459 | 346 | 223 | 144 | **64.4** |
+| Frame-vjp | 728 | - | 386 | 74.0 | 52.9 | 29.5 | **12.3** |
+| Frame-J-vjp | 223 | - | 166 | 33.9 | 22.8 | 12.4 | **4.14** |
+| Body-J-vjp | 221 | - | 163 | 33.4 | 22.4 | 12.0 | **4.04** |
+| COM-J-vjp | 329 | - | 211 | 47.0 | 28.9 | 16.2 | **6.67** |
+| RNEA-deriv+CRBA+matvec^T | 2,584 | 2,710 | 1,202 | 303 | **222** | - | - |
+| ABA-deriv+matvec^T | 3,546 | 3,950 | 1,558 | 344 | **267** | - | - |
+| CRBA+FD(2nv)+matvec | 4,702 | - | 2,423 | 757 | **577** | - | - |
+| Minv+FD(2nv)+matvec | 13,163 | - | 6,507 | 1,535 | **1,087** | - | - |
+
+</details>
+
+<details><summary>A1 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-vjp | 1,546 | - | 639 | 118 | 90.0 | 77.6 | **31.6** |
+| ABA-vjp | 3,324 | - | 1,374 | 232 | 183 | 179 | **94.8** |
+| M-matvec-vjp | 3,104 | - | 1,134 | 211 | 156 | 142 | **57.4** |
+| Minv-matvec-vjp | 5,733 | - | 2,415 | 436 | 332 | 245 | **127** |
+| Frame-vjp | 400 | - | 218 | 44.9 | 34.9 | 14.9 | **5.54** |
+| Frame-J-vjp | 139 | - | 80.8 | 23.8 | 16.8 | 6.08 | **2.56** |
+| Body-J-vjp | 135 | - | 80.6 | 23.3 | 16.7 | 5.72 | **2.51** |
+| COM-J-vjp | 591 | - | 338 | 65.1 | 44.3 | 27.3 | **12.4** |
+| RNEA-deriv+CRBA+matvec^T | 4,134 | 4,310 | 2,234 | 603 | **493** | - | - |
+| ABA-deriv+matvec^T | 5,792 | 6,089 | 2,855 | 639 | **578** | - | - |
+| CRBA+FD(2nv)+matvec | 13,222 | - | 6,196 | 1,627 | **1,350** | - | - |
+| Minv+FD(2nv)+matvec | 35,573 | - | 17,555 | 3,370 | **2,735** | - | - |
+
+</details>
+
+<details><summary>G1 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-vjp | 2,854 | - | 1,240 | 205 | 164 | 145 | **70.8** |
+| ABA-vjp | 6,469 | - | 2,719 | 413 | 345 | 328 | **191** |
+| M-matvec-vjp | 5,695 | - | 2,237 | 357 | 286 | 272 | **134** |
+| Minv-matvec-vjp | 10,910 | - | 4,682 | 736 | 601 | 459 | **277** |
+| Frame-vjp | 674 | - | 399 | 75.8 | 52.6 | 26.5 | **11.3** |
+| Frame-J-vjp | 225 | - | 154 | 34.2 | 24.0 | 11.4 | **3.89** |
+| Body-J-vjp | 221 | - | 153 | 34.3 | 24.0 | 11.1 | **3.84** |
+| COM-J-vjp | 1,078 | - | 682 | 105 | 79.8 | 52.4 | **25.6** |
+| RNEA-deriv+CRBA+matvec^T | 8,425 | 9,109 | 7,418 | 2,197 | **2,162** | - | - |
+| ABA-deriv+matvec^T | 13,241 | 14,945 | 9,250 | 2,833 | **2,440** | - | - |
+| CRBA+FD(2nv)+matvec | 43,713 | - | 23,724 | 5,744 | **4,885** | - | - |
+| Minv+FD(2nv)+matvec | 130,510 | - | 63,714 | 11,961 | **9,938** | - | - |
+
+</details>
+
+<details><summary>Go2 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-vjp | 1,513 | - | 643 | 118 | 89.7 | 77.7 | **31.8** |
+| ABA-vjp | 3,291 | - | 1,413 | 234 | 184 | 179 | **94.7** |
+| M-matvec-vjp | 3,045 | - | 1,152 | 204 | 157 | 142 | **57.6** |
+| Minv-matvec-vjp | 5,630 | - | 2,446 | 435 | 331 | 245 | **126** |
+| Frame-vjp | 399 | - | 219 | 46.3 | 34.7 | 14.7 | **5.53** |
+| Frame-J-vjp | 137 | - | 78.9 | 23.4 | 16.9 | 6.06 | **2.56** |
+| Body-J-vjp | 136 | - | 78.1 | 23.4 | 16.7 | 5.84 | **2.51** |
+| COM-J-vjp | 603 | - | 339 | 63.9 | 44.6 | 27.3 | **12.6** |
+| RNEA-deriv+CRBA+matvec^T | 4,097 | 4,330 | 2,252 | 599 | **498** | - | - |
+| ABA-deriv+matvec^T | 5,759 | 6,068 | 2,877 | 640 | **582** | - | - |
+| CRBA+FD(2nv)+matvec | 13,168 | - | 6,175 | 1,637 | **1,345** | - | - |
+| Minv+FD(2nv)+matvec | 35,384 | - | 17,918 | 3,407 | **2,734** | - | - |
+
+</details>
+
+<details><summary>Go2 / standing</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-vjp | 1,499 | - | 644 | 119 | 89.4 | 77.7 | **31.8** |
+| ABA-vjp | 3,285 | - | 1,397 | 234 | 183 | 179 | **94.7** |
+| M-matvec-vjp | 3,021 | - | 1,144 | 209 | 157 | 142 | **57.6** |
+| Minv-matvec-vjp | 5,600 | - | 2,437 | 437 | 332 | 245 | **126** |
+| Frame-vjp | 392 | - | 218 | 46.8 | 34.5 | 14.8 | **5.53** |
+| Frame-J-vjp | 136 | - | 79.6 | 23.4 | 16.9 | 6.07 | **2.56** |
+| Body-J-vjp | 133 | - | 78.2 | 23.0 | 16.7 | 5.82 | **2.51** |
+| COM-J-vjp | 597 | - | 338 | 64.0 | 44.5 | 27.3 | **12.6** |
+| RNEA-deriv+CRBA+matvec^T | 4,067 | 4,294 | 2,242 | 595 | **487** | - | - |
+| ABA-deriv+matvec^T | 5,740 | 6,060 | 2,900 | 643 | **583** | - | - |
+| CRBA+FD(2nv)+matvec | 12,890 | - | 6,158 | 1,636 | **1,343** | - | - |
+| Minv+FD(2nv)+matvec | 34,764 | - | 17,549 | 3,371 | **2,723** | - | - |
+
+</details>
+
+<details><summary>Go2 / crouched</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-vjp | 1,522 | - | 643 | 121 | 89.9 | 77.6 | **31.8** |
+| ABA-vjp | 3,304 | - | 1,404 | 236 | 183 | 179 | **94.6** |
+| M-matvec-vjp | 3,060 | - | 1,146 | 206 | 154 | 142 | **57.6** |
+| Minv-matvec-vjp | 5,694 | - | 2,436 | 436 | 330 | 245 | **126** |
+| Frame-vjp | 399 | - | 220 | 46.7 | 34.8 | 14.7 | **5.52** |
+| Frame-J-vjp | 138 | - | 79.5 | 23.6 | 17.0 | 6.06 | **2.56** |
+| Body-J-vjp | 137 | - | 78.5 | 23.2 | 16.8 | 5.83 | **2.51** |
+| COM-J-vjp | 606 | - | 336 | 64.3 | 44.6 | 27.3 | **12.6** |
+| RNEA-deriv+CRBA+matvec^T | 4,105 | 4,355 | 2,250 | 599 | **495** | - | - |
+| ABA-deriv+matvec^T | 5,710 | 6,144 | 2,876 | 642 | **579** | - | - |
+| CRBA+FD(2nv)+matvec | 13,302 | - | 6,160 | 1,627 | **1,344** | - | - |
+| Minv+FD(2nv)+matvec | 35,186 | - | 17,823 | 3,384 | **2,732** | - | - |
+
+</details>
+
+<details><summary>Panda / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-vjp | 1,156 | - | 475 | 95.1 | 71.1 | 58.3 | **22.6** |
+| ABA-vjp | 2,515 | - | 1,039 | 186 | 140 | 135 | **69.9** |
+| M-matvec-vjp | 2,313 | - | 842 | 170 | 123 | 106 | **38.7** |
+| Minv-matvec-vjp | 4,272 | - | 1,803 | 365 | 261 | 185 | **88.4** |
+| Frame-vjp | 831 | - | 425 | 76.9 | 56.4 | 33.1 | **14.1** |
+| Frame-J-vjp | 266 | - | 181 | 36.9 | 24.7 | 13.9 | **4.69** |
+| Body-J-vjp | 264 | - | 179 | 35.9 | 24.7 | 13.6 | **4.63** |
+| COM-J-vjp | 427 | - | 242 | 54.3 | 34.3 | 20.6 | **8.85** |
+| RNEA-deriv+CRBA+matvec^T | 3,358 | 3,575 | 1,611 | 413 | **324** | - | - |
+| ABA-deriv+matvec^T | 4,692 | 5,242 | 2,198 | 465 | **390** | - | - |
+| CRBA+FD(2nv)+matvec | 7,438 | - | 3,404 | 1,070 | **821** | - | - |
+| Minv+FD(2nv)+matvec | 20,637 | - | 9,898 | 2,098 | **1,633** | - | - |
+
+</details>
+
+<details><summary>Talos / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA-vjp | 5,340 | - | 2,441 | 376 | 312 | 275 | **137** |
+| ABA-vjp | 11,957 | - | 5,324 | 795 | 672 | 627 | **372** |
+| M-matvec-vjp | 10,758 | - | 4,352 | 669 | 529 | 519 | **265** |
+| Minv-matvec-vjp | 19,996 | - | 9,169 | 1,382 | 1,152 | 870 | **540** |
+| Frame-vjp | 1,157 | - | 719 | 122 | 92.2 | 46.1 | **20.6** |
+| Frame-J-vjp | 399 | - | 292 | 55.4 | 39.0 | 19.2 | **8.54** |
+| Body-J-vjp | 389 | - | 289 | 54.6 | 39.0 | 19.1 | **8.45** |
+| COM-J-vjp | 2,049 | - | 1,306 | 192 | 149 | 98.0 | **50.5** |
+| RNEA-deriv+CRBA+matvec^T | 17,682 | 18,446 | 28,062 | 14,767 | **12,719** | - | - |
+| ABA-deriv+matvec^T | 31,984 | 36,931 | 31,940 | 16,010 | **13,772** | - | - |
+| CRBA+FD(2nv)+matvec | 154,028 | - | 94,938 | 24,311 | **20,848** | - | - |
+| Minv+FD(2nv)+matvec | 448,101 | - | 245,868 | 44,199 | **39,655** | - | - |
+
+</details>
+<!-- bench:end family-vjp -->
+
+<!-- bench:begin family-vjp-end-to-end -->
+End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T |
+|---|---:|---:|---:|---:|
+| Frame-vjp | 1.00x (0.99-1.01) | 1.00x (1.00-1.00) | 1.00x (0.99-1.00) | 1.00x (0.99-1.00) |
+| Frame-J-vjp | 1.00x (0.99-1.01) | 1.00x (1.00-1.01) | 1.00x (0.99-1.02) | 1.00x (1.00-1.01) |
+| Body-J-vjp | 1.00x (1.00-1.01) | 1.00x (1.00-1.00) | 1.01x (1.00-1.01) | 1.00x (1.00-1.01) |
+| COM-J-vjp | 1.00x (1.00-1.01) | 1.00x (1.00-1.00) | 1.00x (0.99-1.01) | 1.00x (1.00-1.00) |
+<!-- bench:end family-vjp-end-to-end -->
+
+### Kinematics
+
+Forward kinematics, frame poses, and body and frame velocities and accelerations.
+`update_frame_velocities` and `update_frame_accelerations` (`FrameVelAll`/`FrameAccAll`)
+update every registered frame, while `frame_velocity` and `frame_acceleration`
+(`FrameVelTarget`/`FrameAccTarget`) update only the selected target after the body
+kinematics are cached. The target rows and Pinocchio's
+`getFrameVelocity`/`getFrameAcceleration` are like-for-like; the all-frame rows measure
+complete frame-cache production and are compared only between Articulus backends. Every
+model gets the same fixed tool frame. The target queries cost a few nanoseconds per robot,
+so on the threaded SIMD backends they measure thread dispatch rather than the query.
+
+<!-- bench:begin family-kinematics -->
+ns per robot, compute only; CPU and Pinocchio run one robot, the batched backends 4096 robots. Fastest in bold; - = not available.
+
+<details open><summary>Arm / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| FK | 135 | 150 | 79.3 | 18.7 | 17.0 | 8.69 | **2.60** |
+| FramePose | 19.7 | 11.9 | 6.14 | 10.0 | 9.98 | 0.86 | **0.54** |
+| FK+Frames | 144 | 164 | 85.3 | 32.4 | 28.7 | 9.59 | **3.14** |
+| BodyVel | 214 | 253 | 119 | 41.3 | 35.6 | 12.0 | **3.81** |
+| FrameVelAll | 16.0 | - | 4.12 | 9.85 | 9.80 | 0.63 | **0.49** |
+| FrameVelTarget | 6.15 | 13.4 | 3.80 | 9.79 | 9.76 | 0.65 | **0.52** |
+| BodyAcc | 308 | 430 | 155 | 72.0 | 62.8 | 14.9 | **5.82** |
+| FrameAccAll | 16.0 | - | 4.09 | 9.88 | 9.70 | 0.63 | **0.50** |
+| FrameAccTarget | 5.32 | 13.4 | 3.75 | 9.86 | 9.81 | 0.65 | **0.52** |
+
+</details>
+
+<details><summary>A1 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| FK | 276 | 316 | 134 | 26.9 | 22.9 | 13.7 | **4.37** |
+| FramePose | 303 | 213 | 199 | 101 | 91.3 | 14.9 | **6.18** |
+| FK+Frames | 568 | 535 | 350 | 217 | 241 | 28.6 | **11.5** |
+| BodyVel | 394 | 425 | 206 | 56.1 | 56.0 | 19.7 | **7.80** |
+| FrameVelAll | 190 | - | 90.8 | 17.9 | 16.2 | 8.56 | **3.01** |
+| FrameVelTarget | 6.09 | 13.4 | 4.02 | 9.84 | 9.86 | 0.63 | **0.52** |
+| BodyAcc | 516 | 702 | 280 | 115 | 114 | 25.1 | **10.6** |
+| FrameAccAll | 190 | - | 91.1 | 17.7 | 16.0 | 8.59 | **3.33** |
+| FrameAccTarget | 5.23 | 13.4 | 4.06 | 9.73 | 9.71 | 0.63 | **0.52** |
+
+</details>
+
+<details><summary>G1 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| FK | 479 | 605 | 275 | 88.3 | 89.2 | 24.7 | **9.49** |
+| FramePose | 592 | 499 | 575 | 446 | 463 | 30.8 | **11.4** |
+| FK+Frames | 1,064 | 1,121 | 874 | 644 | 713 | 55.7 | **21.2** |
+| BodyVel | 691 | 885 | 488 | 304 | 323 | 35.7 | **15.9** |
+| FrameVelAll | 370 | - | 220 | 94.8 | 81.7 | 16.4 | **7.61** |
+| FrameVelTarget | 5.98 | 13.4 | 4.09 | 9.80 | 9.79 | 0.64 | **0.52** |
+| BodyAcc | 940 | 1,438 | 688 | 487 | 500 | 45.8 | **23.0** |
+| FrameAccAll | 369 | - | 220 | 94.8 | 81.9 | 16.4 | **7.59** |
+| FrameAccTarget | 5.14 | 13.4 | 4.15 | 9.69 | 9.75 | 0.64 | **0.52** |
+
+</details>
+
+<details><summary>Go2 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| FK | 290 | 324 | 134 | 26.8 | 22.5 | 13.7 | **4.39** |
+| FramePose | 455 | 361 | 364 | 236 | 245 | 23.7 | **8.60** |
+| FK+Frames | 735 | 687 | 490 | 364 | 389 | 37.5 | **13.8** |
+| BodyVel | 413 | 431 | 207 | 52.2 | 50.5 | 19.7 | **7.81** |
+| FrameVelAll | 285 | - | 145 | 24.5 | 22.5 | 12.4 | **5.82** |
+| FrameVelTarget | 6.04 | 13.4 | 4.02 | 9.88 | 9.78 | 0.64 | **0.52** |
+| BodyAcc | 536 | 703 | 282 | 110 | 104 | 25.1 | **10.7** |
+| FrameAccAll | 284 | - | 146 | 24.6 | 21.7 | 12.3 | **5.87** |
+| FrameAccTarget | 5.24 | 13.4 | 4.05 | 9.87 | 9.81 | 0.64 | **0.53** |
+
+</details>
+
+<details><summary>Go2 / standing</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| FK | 267 | 304 | 133 | 26.8 | 22.5 | 13.7 | **4.39** |
+| FramePose | 455 | 350 | 366 | 236 | 244 | 23.6 | **8.61** |
+| FK+Frames | 712 | 658 | 492 | 362 | 388 | 37.5 | **13.9** |
+| BodyVel | 387 | 411 | 207 | 53.3 | 50.3 | 19.7 | **7.80** |
+| FrameVelAll | 284 | - | 146 | 24.4 | 22.3 | 12.3 | **5.82** |
+| FrameVelTarget | 6.24 | 13.4 | 4.05 | 9.74 | 9.76 | 0.64 | **0.52** |
+| BodyAcc | 513 | 699 | 280 | 110 | 104 | 25.1 | **10.7** |
+| FrameAccAll | 284 | - | 146 | 23.9 | 21.8 | 12.3 | **5.87** |
+| FrameAccTarget | 5.24 | 13.4 | 4.06 | 9.72 | 9.81 | 0.64 | **0.53** |
+
+</details>
+
+<details><summary>Go2 / crouched</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| FK | 280 | 313 | 134 | 26.8 | 22.6 | 13.7 | **4.39** |
+| FramePose | 454 | 350 | 368 | 236 | 244 | 23.6 | **8.62** |
+| FK+Frames | 725 | 672 | 490 | 362 | 388 | 37.5 | **13.8** |
+| BodyVel | 401 | 422 | 207 | 52.1 | 51.0 | 19.7 | **7.79** |
+| FrameVelAll | 284 | - | 147 | 24.7 | 22.4 | 12.4 | **5.82** |
+| FrameVelTarget | 6.24 | 13.4 | 4.03 | 9.89 | 9.81 | 0.64 | **0.52** |
+| BodyAcc | 523 | 704 | 281 | 110 | 103 | 25.1 | **10.7** |
+| FrameAccAll | 284 | - | 146 | 24.9 | 21.7 | 12.3 | **5.87** |
+| FrameAccTarget | 5.23 | 13.4 | 4.06 | 9.80 | 9.78 | 0.64 | **0.53** |
+
+</details>
+
+<details><summary>Panda / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| FK | 173 | 212 | 93.8 | 21.0 | 17.9 | 10.4 | **3.19** |
+| FramePose | 202 | 157 | 81.2 | 19.7 | 18.7 | 10.2 | **4.27** |
+| FK+Frames | 363 | 377 | 200 | 79.6 | 71.5 | 20.6 | **8.08** |
+| BodyVel | 266 | 324 | 144 | 42.9 | 35.3 | 15.1 | **5.60** |
+| FrameVelAll | 127 | - | 58.6 | 14.5 | 13.1 | 5.91 | **1.95** |
+| FrameVelTarget | 5.97 | 13.4 | 3.99 | 9.92 | 9.80 | 0.65 | **0.52** |
+| BodyAcc | 380 | 551 | 194 | 78.0 | 59.1 | 19.1 | **7.70** |
+| FrameAccAll | 127 | - | 58.7 | 14.6 | 13.2 | 5.90 | **1.97** |
+| FrameAccTarget | 5.11 | 13.5 | 3.99 | 9.88 | 9.71 | 0.66 | **0.53** |
+
+</details>
+
+<details><summary>Talos / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| FK | 902 | 1,300 | 641 | 387 | 410 | 45.3 | **18.3** |
+| FramePose | 956 | 836 | 982 | 841 | 875 | 46.0 | **18.6** |
+| FK+Frames | 1,875 | 2,174 | 1,635 | 1,297 | 1,346 | 91.6 | **37.0** |
+| BodyVel | 1,307 | 1,777 | 1,078 | 802 | 829 | 66.5 | **29.9** |
+| FrameVelAll | 599 | - | 503 | 349 | 364 | 26.3 | **12.4** |
+| FrameVelTarget | 6.17 | 13.4 | 3.97 | 9.83 | 9.82 | 0.66 | **0.52** |
+| BodyAcc | 1,719 | 2,779 | 1,487 | 1,140 | 1,161 | 85.9 | **43.9** |
+| FrameAccAll | 594 | - | 502 | 344 | 360 | 26.3 | **12.4** |
+| FrameAccTarget | 5.32 | 13.4 | 3.99 | 9.91 | 9.81 | 0.65 | **0.52** |
+
+</details>
+<!-- bench:end family-kinematics -->
+
+<!-- bench:begin family-kinematics-end-to-end -->
+End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| FK | 1.07x (1.07-1.10) | 1.82x (1.75-2.00) | 2.87x (2.50-4.39) | 3.23x (2.36-4.55) | 20.49x (20.38-20.91) | 32.54x (25.42-37.14) |
+| FramePose | 2.05x (1.79-8.24) | 3.62x (3.37-15.59) | 4.52x (3.28-20.49) | 4.41x (3.29-23.91) | 44.74x (42.53-79.16) | 58.66x (56.22-65.73) |
+| FK+Frames | 1.15x (1.08-1.19) | 3.04x (1.77-3.08) | 3.19x (2.09-5.66) | 2.97x (2.45-6.67) | 31.41x (21.42-32.40) | 40.95x (33.64-44.33) |
+| BodyVel | 1.05x (1.04-1.06) | 1.41x (1.31-1.42) | 2.09x (1.48-2.39) | 2.21x (1.45-2.57) | 9.44x (9.13-9.96) | 13.11x (10.52-18.01) |
+| FrameVelAll | 4.98x (4.33-15.81) | 6.31x (5.04-31.59) | 22.65x (6.17-28.90) | 26.35x (5.91-32.76) | 46.02x (44.58-96.87) | 50.89x (48.51-72.11) |
+| FrameVelTarget | 67.20x (36.61-217.99) | 60.01x (35.50-290.66) | 13.72x (9.53-97.25) | 12.54x (8.22-99.75) | 141.30x (92.78-417.42) | 88.07x (60.60-266.02) |
+| BodyAcc | 1.07x (1.06-1.07) | 1.33x (1.25-1.36) | 1.69x (1.35-1.87) | 1.85x (1.35-2.04) | 7.62x (7.28-8.16) | 9.84x (7.47-12.04) |
+| FrameAccAll | 5.69x (4.75-21.86) | 7.53x (6.09-40.54) | 27.22x (7.18-34.04) | 32.27x (7.02-39.70) | 46.58x (45.00-102.01) | 51.88x (48.48-72.30) |
+| FrameAccTarget | 102.38x (60.38-327.51) | 78.12x (45.49-392.42) | 19.73x (13.09-130.03) | 18.64x (11.07-134.38) | 149.34x (98.35-454.56) | 93.81x (64.36-295.50) |
+<!-- bench:end family-kinematics-end-to-end -->
+
+### Jacobians and their time derivatives
+
+The body and frame Jacobian rows are target-only. Articulus walks the selected support
+path. Pinocchio uses `computeJointJacobian` for the local body row, and
+`computeFrameJacobian` for the world body row (through an identity body frame) and both
+tool-frame rows. Articulus `ReferenceFrame::LocalWorldAligned` keeps the target origin while
+expressing the columns in world axes, so the corresponding Pinocchio reference is
+`LOCAL_WORLD_ALIGNED`, not Pinocchio's world-origin `WORLD` convention (Articulus'
+`ReferenceFrame::World`). The `JacobianTree` rows compute every joint column, against
+Pinocchio's `computeJointJacobians`.
+
+**Row definitions.** A target Jacobian can be timed two ways, and the two differ by about
+2-3.5x:
+
+- `BodyJac-*` / `FrameJac-*`: computed from `q`, so the support-path forward kinematics is
+  **included**. This is what Pinocchio's `computeJointJacobian(q)` does, and every backend's
+  standard row measures it (scalar and SIMD call the `q` overload; CUDA discards the cached
+  poses with `Batch::invalidate_body_state()` before each call).
+- `BodyJac-L-cached` / `FrameJac-L-cached`: the body poses are already valid, so only the
+  Jacobian assembly is timed. Compare cached rows only with cached rows.
+
+The time-derivative rows follow the same rule: the standard rows include the kinematics
+(poses and the velocity pass), and the `-cached` rows read the caches that `JacDotTree`
+builds. Pinocchio has no single-target time-variation call: its `JacDotTree` is
+`computeJointJacobiansTimeVariation` (the whole tree, which also computes the Jacobians), its
+`BodyJacDot` / `FrameJacDot` rows are that plus `getJointJacobianTimeVariation` /
+`getFrameJacobianTimeVariation`, and its `-cached` rows are the getters alone.
+
+<!-- bench:begin family-jacobian -->
+ns per robot, compute only; CPU and Pinocchio run one robot, the batched backends 4096 robots. Fastest in bold; - = not available.
+
+<details open><summary>Arm / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JacobianTree | 63.0 | 193 | 20.8 | 11.4 | 10.9 | 2.46 | **1.31** |
+| BodyJac-L | 228 | 220 | 200 | 74.3 | 42.3 | 11.7 | **3.77** |
+| BodyJac-W | 245 | 273 | 200 | 77.2 | 42.0 | 12.2 | **3.80** |
+| FrameJac-L | 231 | 218 | 201 | 78.2 | 42.1 | 11.9 | **3.86** |
+| FrameJac-W | 248 | 273 | 201 | 77.9 | 42.3 | 12.4 | **3.87** |
+| BodyJac-L-cached | 93.8 | - | 109 | 65.3 | 30.3 | 3.55 | **1.52** |
+| FrameJac-L-cached | 98.0 | - | 111 | 65.9 | 30.5 | 3.82 | **1.60** |
+| JacDotTree | 360 | 403 | 203 | 91.3 | 85.7 | 17.1 | **6.14** |
+| BodyJacDot-L | 501 | 654 | 270 | 200 | 115 | 19.5 | **6.03** |
+| BodyJacDot-W | 454 | 513 | 260 | 198 | 115 | 17.6 | **5.95** |
+| FrameJacDot-L | 503 | 670 | 270 | 199 | 115 | 19.7 | **6.07** |
+| FrameJacDot-W | 457 | 534 | 259 | 198 | 115 | 17.8 | **5.99** |
+| BodyJacDot-L-cached | 173 | 252 | 130 | 139 | 59.2 | 5.11 | **1.69** |
+| FrameJacDot-L-cached | 179 | 254 | 130 | 139 | 57.3 | 5.35 | **1.77** |
+| JacobianTree-cached | - | **62.9** | - | - | - | - | - |
+
+</details>
+
+<details><summary>A1 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JacobianTree | 97.3 | 355 | 35.7 | 13.7 | 12.1 | 4.98 | **1.89** |
+| BodyJac-L | 137 | 121 | 153 | 60.6 | 31.9 | 6.22 | **2.33** |
+| BodyJac-W | 144 | 142 | 153 | 62.0 | 32.0 | 6.43 | **2.34** |
+| FrameJac-L | 141 | 118 | 154 | 62.8 | 32.1 | 6.59 | **2.40** |
+| FrameJac-W | 148 | 140 | 154 | 64.6 | 32.3 | 6.81 | **2.41** |
+| BodyJac-L-cached | 55.6 | - | 111 | 57.5 | 27.7 | 2.14 | **1.16** |
+| FrameJac-L-cached | 60.7 | - | 112 | 57.3 | 27.9 | 2.39 | **1.26** |
+| JacDotTree | 638 | 674 | 490 | 283 | 290 | 29.4 | **11.4** |
+| BodyJacDot-L | 538 | 792 | 369 | 179 | 141 | 23.4 | **9.07** |
+| BodyJacDot-W | 517 | 731 | 368 | 183 | 142 | 22.6 | **9.04** |
+| FrameJacDot-L | 541 | 1,036 | 371 | 187 | 142 | 23.7 | **9.08** |
+| FrameJacDot-W | 522 | 970 | 365 | 185 | 142 | 22.8 | **9.05** |
+| BodyJacDot-L-cached | 102 | 115 | 127 | 90.1 | 41.4 | 2.86 | **1.24** |
+| FrameJacDot-L-cached | 105 | 126 | 129 | 90.4 | 41.5 | 3.14 | **1.33** |
+| JacobianTree-cached | - | **107** | - | - | - | - | - |
+
+</details>
+
+<details><summary>G1 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JacobianTree | 176 | 708 | 106 | 29.7 | 17.9 | 8.59 | **4.98** |
+| BodyJac-L | 229 | 210 | 302 | 92.8 | 52.2 | 11.7 | **4.39** |
+| BodyJac-W | 243 | 262 | 302 | 92.7 | 52.1 | 12.1 | **4.41** |
+| FrameJac-L | 234 | 208 | 302 | 92.5 | 52.4 | 12.0 | **4.46** |
+| FrameJac-W | 247 | 262 | 303 | 92.6 | 52.3 | 12.4 | **4.48** |
+| BodyJac-L-cached | 92.4 | - | 221 | 82.7 | 42.9 | 4.98 | **1.74** |
+| FrameJac-L-cached | 97.1 | - | 221 | 82.6 | 43.0 | 5.20 | **1.82** |
+| JacDotTree | 1,164 | 1,427 | 1,099 | 781 | 794 | 54.2 | **25.0** |
+| BodyJacDot-L | 960 | 1,631 | 868 | 537 | 503 | 42.9 | **18.1** |
+| BodyJacDot-W | 919 | 1,512 | 859 | 535 | 504 | 41.4 | **18.0** |
+| FrameJacDot-L | 965 | 2,174 | 873 | 536 | 504 | 43.1 | **18.1** |
+| FrameJacDot-W | 922 | 2,054 | 867 | 534 | 503 | 41.5 | **18.0** |
+| BodyJacDot-L-cached | 162 | 223 | 246 | 115 | 56.7 | 6.23 | **1.85** |
+| FrameJacDot-L-cached | 168 | 227 | 247 | 117 | 56.7 | 6.48 | **1.93** |
+| JacobianTree-cached | - | **212** | - | - | - | - | - |
+
+</details>
+
+<details><summary>Go2 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JacobianTree | 96.9 | 372 | 35.9 | 13.2 | 12.0 | 4.94 | **1.90** |
+| BodyJac-L | 141 | 120 | 152 | 59.5 | 31.9 | 6.09 | **2.33** |
+| BodyJac-W | 147 | 142 | 155 | 61.1 | 32.0 | 6.30 | **2.34** |
+| FrameJac-L | 145 | 118 | 153 | 62.9 | 32.1 | 6.37 | **2.40** |
+| FrameJac-W | 151 | 141 | 153 | 62.9 | 32.2 | 6.59 | **2.41** |
+| BodyJac-L-cached | 57.1 | - | 110 | 57.0 | 27.7 | 2.14 | **1.16** |
+| FrameJac-L-cached | 62.6 | - | 111 | 57.1 | 27.7 | 2.39 | **1.26** |
+| JacDotTree | 640 | 718 | 486 | 282 | 298 | 29.3 | **11.4** |
+| BodyJacDot-L | 539 | 836 | 366 | 172 | 142 | 23.4 | **9.08** |
+| BodyJacDot-W | 521 | 776 | 365 | 172 | 144 | 22.6 | **9.05** |
+| FrameJacDot-L | 543 | 1,206 | 365 | 176 | 143 | 23.7 | **9.10** |
+| FrameJacDot-W | 524 | 1,140 | 360 | 175 | 146 | 22.8 | **9.06** |
+| BodyJacDot-L-cached | 100 | 115 | 126 | 81.7 | 40.6 | 2.92 | **1.24** |
+| FrameJacDot-L-cached | 105 | 126 | 127 | 81.9 | 40.6 | 3.14 | **1.33** |
+| JacobianTree-cached | - | **107** | - | - | - | - | - |
+
+</details>
+
+<details><summary>Go2 / standing</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JacobianTree | 97.9 | 351 | 35.8 | 13.1 | 12.2 | 4.95 | **1.90** |
+| BodyJac-L | 134 | 118 | 152 | 59.5 | 32.0 | 6.08 | **2.33** |
+| BodyJac-W | 142 | 139 | 152 | 60.5 | 32.0 | 6.30 | **2.34** |
+| FrameJac-L | 141 | 118 | 152 | 61.3 | 32.3 | 6.37 | **2.40** |
+| FrameJac-W | 147 | 138 | 153 | 62.2 | 32.2 | 6.59 | **2.41** |
+| BodyJac-L-cached | 56.9 | - | 111 | 57.2 | 27.6 | 2.14 | **1.16** |
+| FrameJac-L-cached | 62.8 | - | 112 | 57.1 | 27.7 | 2.39 | **1.26** |
+| JacDotTree | 630 | 678 | 486 | 280 | 295 | 29.3 | **11.4** |
+| BodyJacDot-L | 533 | 791 | 365 | 175 | 143 | 23.4 | **9.09** |
+| BodyJacDot-W | 518 | 736 | 359 | 175 | 146 | 22.6 | **9.05** |
+| FrameJacDot-L | 535 | 1,168 | 364 | 178 | 144 | 23.7 | **9.10** |
+| FrameJacDot-W | 519 | 1,103 | 358 | 175 | 147 | 22.9 | **9.05** |
+| BodyJacDot-L-cached | 102 | 115 | 127 | 82.1 | 40.9 | 2.92 | **1.24** |
+| FrameJacDot-L-cached | 107 | 126 | 128 | 83.2 | 41.4 | 3.14 | **1.33** |
+| JacobianTree-cached | - | **108** | - | - | - | - | - |
+
+</details>
+
+<details><summary>Go2 / crouched</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JacobianTree | 99.8 | 357 | 35.6 | 13.1 | 12.1 | 4.95 | **1.90** |
+| BodyJac-L | 142 | 121 | 151 | 60.2 | 32.0 | 6.08 | **2.33** |
+| BodyJac-W | 147 | 141 | 152 | 60.9 | 32.0 | 6.30 | **2.34** |
+| FrameJac-L | 147 | 119 | 152 | 61.5 | 32.2 | 6.37 | **2.40** |
+| FrameJac-W | 154 | 141 | 153 | 64.0 | 32.2 | 6.59 | **2.41** |
+| BodyJac-L-cached | 57.5 | - | 110 | 56.0 | 27.7 | 2.14 | **1.16** |
+| FrameJac-L-cached | 63.1 | - | 111 | 56.8 | 27.8 | 2.39 | **1.26** |
+| JacDotTree | 658 | 676 | 484 | 279 | 295 | 29.3 | **11.4** |
+| BodyJacDot-L | 551 | 797 | 364 | 176 | 142 | 23.4 | **9.08** |
+| BodyJacDot-W | 531 | 733 | 359 | 176 | 144 | 22.6 | **9.05** |
+| FrameJacDot-L | 554 | 1,173 | 362 | 176 | 146 | 23.7 | **9.10** |
+| FrameJacDot-W | 534 | 1,106 | 358 | 176 | 145 | 22.8 | **9.06** |
+| BodyJacDot-L-cached | 102 | 116 | 127 | 81.3 | 40.4 | 2.92 | **1.24** |
+| FrameJacDot-L-cached | 106 | 126 | 127 | 81.2 | 41.1 | 3.14 | **1.33** |
+| JacobianTree-cached | - | **108** | - | - | - | - | - |
+
+</details>
+
+<details><summary>Panda / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JacobianTree | 77.1 | 245 | 26.5 | 12.0 | 11.3 | 3.52 | **1.56** |
+| BodyJac-L | 276 | 250 | 237 | 80.9 | 46.4 | 13.4 | **4.36** |
+| BodyJac-W | 295 | 336 | 238 | 82.8 | 46.6 | 14.0 | **4.39** |
+| FrameJac-L | 280 | 248 | 238 | 84.1 | 46.5 | 13.6 | **4.46** |
+| FrameJac-W | 298 | 337 | 239 | 84.4 | 46.6 | 14.2 | **4.49** |
+| BodyJac-L-cached | 104 | - | 137 | 71.8 | 34.5 | 4.11 | **1.74** |
+| FrameJac-L-cached | 110 | - | 137 | 72.3 | 34.5 | 4.35 | **1.83** |
+| JacDotTree | 456 | 522 | 297 | 131 | 121 | 22.2 | **7.96** |
+| BodyJacDot-L | 587 | 811 | 351 | 216 | 114 | 23.7 | **7.91** |
+| BodyJacDot-W | 533 | 646 | 338 | 216 | 116 | 21.6 | **7.81** |
+| FrameJacDot-L | 592 | 980 | 357 | 218 | 119 | 24.0 | **8.09** |
+| FrameJacDot-W | 536 | 819 | 345 | 217 | 127 | 21.8 | **8.00** |
+| BodyJacDot-L-cached | 194 | 289 | 158 | 166 | 73.0 | 6.14 | **1.92** |
+| FrameJacDot-L-cached | 199 | 288 | 159 | 165 | 74.0 | 6.40 | **2.00** |
+| JacobianTree-cached | - | **79.0** | - | - | - | - | - |
+
+</details>
+
+<details><summary>Talos / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JacobianTree | 326 | 1,427 | 413 | 175 | 169 | 15.4 | **9.04** |
+| BodyJac-L | 396 | 399 | 625 | 163 | 115 | 20.6 | **9.47** |
+| BodyJac-W | 422 | 514 | 626 | 162 | 116 | 21.3 | **9.51** |
+| FrameJac-L | 401 | 394 | 626 | 161 | 116 | 20.8 | **9.58** |
+| FrameJac-W | 427 | 519 | 628 | 162 | 116 | 21.6 | **9.61** |
+| BodyJac-L-cached | 142 | - | 435 | 134 | 70.0 | 8.73 | **3.80** |
+| FrameJac-L-cached | 149 | - | 435 | 133 | 70.0 | 8.96 | **3.90** |
+| JacDotTree | 2,226 | 2,783 | 2,485 | 1,628 | 1,660 | 101 | **48.2** |
+| BodyJacDot-L | 1,783 | 3,210 | 1,873 | 1,168 | 1,148 | 81.6 | **35.6** |
+| BodyJacDot-W | 1,692 | 2,985 | 1,856 | 1,159 | 1,148 | 78.8 | **35.5** |
+| FrameJacDot-L | 1,783 | 4,114 | 1,878 | 1,165 | 1,148 | 81.8 | **35.7** |
+| FrameJacDot-W | 1,703 | 3,886 | 1,863 | 1,163 | 1,151 | 79.2 | **35.6** |
+| BodyJacDot-L-cached | 261 | 407 | 613 | 185 | 94.4 | 11.8 | **4.33** |
+| FrameJacDot-L-cached | 268 | 403 | 612 | 196 | 95.8 | 12.0 | **4.48** |
+| JacobianTree-cached | - | **402** | - | - | - | - | - |
+
+</details>
+<!-- bench:end family-jacobian -->
+
+<!-- bench:begin family-jacobian-end-to-end -->
+End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| JacobianTree | 3.74x (3.01-3.80) | 5.22x (2.75-5.45) | 4.38x (3.59-9.99) | 4.35x (3.60-16.09) | 15.93x (15.33-19.21) | 19.49x (14.09-20.37) |
+| BodyJac-L | 1.03x (1.02-1.05) | 1.18x (1.08-1.34) | 1.54x (1.28-2.14) | 1.94x (1.42-2.94) | 27.03x (9.68-27.60) | 38.70x (16.67-40.72) |
+| BodyJac-W | 1.03x (1.01-1.05) | 1.18x (1.08-1.34) | 1.54x (1.26-2.15) | 1.93x (1.43-2.93) | 26.02x (9.32-26.64) | 38.54x (16.50-40.58) |
+| FrameJac-L | 1.03x (1.01-1.05) | 1.18x (1.08-1.34) | 1.55x (1.26-2.18) | 1.93x (1.43-2.91) | 25.97x (9.51-26.64) | 37.78x (16.28-39.44) |
+| FrameJac-W | 1.03x (1.01-1.04) | 1.18x (1.08-1.33) | 1.53x (1.25-2.16) | 1.91x (1.42-2.91) | 25.14x (9.16-25.73) | 37.64x (16.20-39.38) |
+| JacDotTree | 1.01x (1.00-1.02) | 1.05x (0.98-1.08) | 1.04x (0.94-1.19) | 0.98x (0.92-1.08) | 2.97x (2.92-3.07) | 3.68x (3.12-4.32) |
+| BodyJacDot-L | 1.01x (1.00-1.01) | 1.05x (1.00-1.07) | 1.14x (1.04-1.20) | 1.17x (1.07-1.30) | 7.83x (6.20-7.91) | 10.95x (8.92-11.15) |
+| BodyJacDot-W | 1.01x (1.00-1.01) | 1.05x (1.00-1.07) | 1.15x (1.04-1.21) | 1.15x (1.07-1.29) | 8.09x (6.76-8.16) | 11.04x (8.94-11.15) |
+| FrameJacDot-L | 1.01x (1.01-1.02) | 1.05x (1.00-1.08) | 1.13x (1.05-1.22) | 1.17x (1.07-1.28) | 7.78x (6.12-7.86) | 10.92x (8.90-11.24) |
+| FrameJacDot-W | 1.01x (1.01-1.01) | 1.05x (1.00-1.07) | 1.12x (1.04-1.20) | 1.16x (1.09-1.28) | 8.04x (6.67-8.10) | 10.99x (8.91-11.14) |
+<!-- bench:end family-jacobian-end-to-end -->
+
+With the forward kinematics against with the poses cached, body Jacobian (local), ns per
+robot:
 
 <!-- bench:begin jacobian-cached -->
-| Model / pose | CPU with FK / cached | SIMD with FK / cached | CUDA f64 with FK / cached | CUDA f32 with FK / cached |
-|---|---:|---:|---:|---:|
-| Arm / neutral | 231.75 / 98.35 | 134.29 / 41.22 | 11.74 / 3.51 | 3.75 / 1.50 |
-| A1 / neutral | 141.33 / 56.69 | 78.24 / 31.97 | 6.37 / 2.12 | 2.30 / 1.15 |
-| G1 / neutral | 228.10 / 90.27 | 163.82 / 84.66 | 11.80 / 4.97 | 4.13 / 1.71 |
-| Go2 / neutral | 140.30 / 56.29 | 78.99 / 31.60 | 6.16 / 2.12 | 2.30 / 1.16 |
-| Go2 / standing | 135.91 / 57.01 | 77.86 / 31.96 | 6.16 / 2.12 | 2.30 / 1.15 |
-| Go2 / crouched | 140.85 / 56.81 | 80.60 / 32.27 | 6.16 / 2.12 | 2.30 / 1.15 |
-| Panda / neutral | 278.11 / 103.47 | 152.64 / 50.51 | 13.43 / 4.04 | 4.39 / 1.72 |
-| Talos / neutral | 400.26 / 143.36 | 326.76 / 164.89 | 20.62 / 8.66 | 9.50 / 3.86 |
+| Model / pose | CPU with FK / cached | SIMD 1T with FK / cached | SIMD 8T with FK / cached | SIMD 16T with FK / cached | CUDA f64 with FK / cached | CUDA f32 with FK / cached |
+|---|---:|---:|---:|---:|---:|---:|
+| Arm / neutral | 228 / 93.8 | 200 / 109 | 74.3 / 65.3 | 42.3 / 30.3 | 11.7 / 3.55 | 3.77 / 1.52 |
+| A1 / neutral | 137 / 55.6 | 153 / 111 | 60.6 / 57.5 | 31.9 / 27.7 | 6.22 / 2.14 | 2.33 / 1.16 |
+| G1 / neutral | 229 / 92.4 | 302 / 221 | 92.8 / 82.7 | 52.2 / 42.9 | 11.7 / 4.98 | 4.39 / 1.74 |
+| Go2 / neutral | 141 / 57.1 | 152 / 110 | 59.5 / 57.0 | 31.9 / 27.7 | 6.09 / 2.14 | 2.33 / 1.16 |
+| Go2 / standing | 134 / 56.9 | 152 / 111 | 59.5 / 57.2 | 32.0 / 27.6 | 6.08 / 2.14 | 2.33 / 1.16 |
+| Go2 / crouched | 142 / 57.5 | 151 / 110 | 60.2 / 56.0 | 32.0 / 27.7 | 6.08 / 2.14 | 2.33 / 1.16 |
+| Panda / neutral | 276 / 104 | 237 / 137 | 80.9 / 71.8 | 46.4 / 34.5 | 13.4 / 4.11 | 4.36 / 1.74 |
+| Talos / neutral | 396 / 142 | 625 / 435 | 163 / 134 | 115 / 70.0 | 20.6 / 8.73 | 9.47 / 3.80 |
 <!-- bench:end jacobian-cached -->
 
-There is one important granularity distinction for the frame-motion rows.
-`update_frame_velocities` and `update_frame_accelerations` update every
-registered frame, while `frame_velocity` and `frame_acceleration` update only
-the selected target after body kinematics are cached. The new Articulus target
-rows and the Pinocchio `getFrameVelocity`/`getFrameAcceleration` rows are
-like-for-like. The all-frame rows remain useful for measuring complete frame
-cache production and are compared only between Articulus backends.
+Frame Jacobian (local), the same:
 
-### Forward kinematics and frame poses
-
-<!-- bench:begin host-fk -->
-| Model / pose | CPU FK | SIMD FK | Pinocchio FK | CPU frame pose | SIMD frame pose | Pinocchio frame pose | CPU FK + frames | SIMD FK + frames | Pinocchio FK + frames |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 138.59 / 159.41 | 77.57 / 155.49 | 161.34 | 22.85 / 164.02 | 3.74 / 90.99 | 17.04 | 143.89 / 158.23 | 80.70 / 136.53 | 179.74 |
-| A1 / neutral | 274.98 / 290.49 | 127.07 / 250.63 | 318.67 | 303.71 / 635.04 | 107.51 / 500.37 | 213.51 | 564.89 / 630.39 | 246.69 / 578.82 | 533.54 |
-| G1 / neutral | 479.48 / 505.73 | 245.35 / 486.95 | 593.26 | 600.97 / 1242.75 | 255.19 / 1064.48 | 483.45 | 1072.68 / 1258.99 | 523.51 / 1206.98 | 1098.01 |
-| Go2 / neutral | 278.56 / 297.61 | 128.95 / 248.97 | 325.54 | 455.88 / 814.61 | 174.86 / 713.81 | 344.89 | 723.10 / 817.50 | 318.21 / 785.36 | 675.49 |
-| Go2 / standing | 269.40 / 285.98 | 128.78 / 251.90 | 302.05 | 455.80 / 819.25 | 176.04 / 712.66 | 346.39 | 715.62 / 822.45 | 318.80 / 791.53 | 648.57 |
-| Go2 / crouched | 282.36 / 298.80 | 127.74 / 248.15 | 314.55 | 456.79 / 839.64 | 178.61 / 710.29 | 345.39 | 727.19 / 834.85 | 316.92 / 789.49 | 666.56 |
-| Panda / neutral | 173.68 / 188.75 | 89.66 / 182.14 | 212.97 | 202.43 / 414.71 | 59.84 / 318.71 | 155.93 | 364.89 / 410.48 | 156.14 / 377.00 | 370.30 |
-| Talos / neutral | 909.63 / 982.96 | 491.41 / 944.31 | 1280.25 | 960.76 / 2200.48 | 453.61 / 1824.88 | 806.03 | 1881.93 / 2246.82 | 967.29 / 2084.45 | 2146.87 |
-<!-- bench:end host-fk -->
-
-### Body/frame velocities and accelerations
-
-<!-- bench:begin host-motions -->
-| Model / pose | CPU body vel | SIMD body vel | Pinocchio body vel | CPU frame vel all | SIMD frame vel all | CPU frame vel target | SIMD frame vel target | Pinocchio frame vel target | CPU body acc | SIMD body acc | Pinocchio body acc | CPU frame acc all | SIMD frame acc all | CPU frame acc target | SIMD frame acc target | Pinocchio frame acc target |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 213.17 / 220.57 | 115.88 / 167.36 | 262.59 | 18.07 / 228.00 | 2.74 / 125.47 | 5.12 / 224.06 | 2.44 / 126.30 | 13.41 | 311.71 / 322.44 | 145.71 / 194.66 | 438.65 | 18.79 / 331.45 | 2.58 / 153.79 | 5.12 / 324.35 | 2.68 / 158.76 | 13.19 |
-| A1 / neutral | 396.69 / 410.46 | 189.01 / 277.78 | 428.92 | 192.20 / 617.92 | 83.92 / 539.85 | 5.00 / 412.11 | 2.49 / 204.47 | 13.38 | 520.95 / 536.16 | 237.44 / 322.50 | 708.32 | 191.81 / 741.60 | 85.19 / 469.52 | 5.00 / 536.27 | 2.75 / 252.28 | 13.19 |
-| G1 / neutral | 691.10 / 719.33 | 361.04 / 534.10 | 872.12 | 374.59 / 1177.03 | 187.34 / 1108.14 | 5.01 / 713.98 | 2.53 / 396.92 | 13.41 | 938.99 / 967.67 | 454.05 / 630.53 | 1433.01 | 372.72 / 1425.39 | 190.43 / 957.85 | 5.00 / 957.29 | 2.71 / 489.50 | 13.19 |
-| Go2 / neutral | 397.14 / 408.41 | 189.88 / 279.03 | 437.12 | 286.47 / 728.16 | 139.04 / 746.82 | 5.14 / 409.61 | 2.43 / 209.84 | 13.41 | 523.58 / 539.80 | 237.10 / 328.24 | 700.06 | 286.44 / 856.65 | 139.46 / 608.89 | 5.13 / 536.66 | 2.67 / 258.15 | 13.19 |
-| Go2 / standing | 388.24 / 402.97 | 190.96 / 280.56 | 411.81 | 286.01 / 718.70 | 140.17 / 742.88 | 5.03 / 403.29 | 2.55 / 212.47 | 13.41 | 520.38 / 532.84 | 237.36 / 327.57 | 701.02 | 287.86 / 851.81 | 140.33 / 611.45 | 5.03 / 532.33 | 2.62 / 262.03 | 13.19 |
-| Go2 / crouched | 400.96 / 412.56 | 190.15 / 283.45 | 423.69 | 288.36 / 732.62 | 140.58 / 745.20 | 5.04 / 413.77 | 2.45 / 211.08 | 13.41 | 530.67 / 541.71 | 237.23 / 326.79 | 704.80 | 287.94 / 864.42 | 141.40 / 603.73 | 5.00 / 540.59 | 2.76 / 260.86 | 13.19 |
-| Panda / neutral | 268.78 / 280.83 | 136.19 / 205.22 | 324.12 | 129.02 / 410.64 | 54.41 / 365.61 | 5.01 / 282.91 | 2.51 / 153.00 | 13.41 | 385.33 / 399.18 | 172.63 / 241.04 | 546.46 | 128.68 / 535.29 | 53.22 / 325.05 | 5.15 / 400.44 | 2.71 / 189.93 | 13.19 |
-| Talos / neutral | 1311.61 / 1362.92 | 738.64 / 1062.20 | 1778.31 | 595.07 / 2069.41 | 312.29 / 1922.25 | 5.03 / 1337.82 | 2.48 / 777.57 | 13.35 | 1712.45 / 1776.12 | 924.11 / 1229.61 | 2774.49 | 595.85 / 2496.44 | 309.88 / 1715.73 | 5.00 / 1746.61 | 2.69 / 961.45 | 13.19 |
-<!-- bench:end host-motions -->
-
-### Jacobians
-
-<!-- bench:begin host-jacobians -->
-| Model / pose | CPU tree | SIMD tree | Pinocchio tree full / cached | CPU body J-L | SIMD body J-L | Pinocchio body J-L | CPU body J-W | SIMD body J-W | Pinocchio body J-W | CPU frame J-L | SIMD frame J-L | Pinocchio frame J-L | CPU frame J-W | SIMD frame J-W | Pinocchio frame J-W |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 65.96 / 192.21 | 12.61 / 96.59 | 196.73 / 64.39 | 231.75 / 237.58 | 134.29 / 142.63 | 218.93 | 249.43 / 252.96 | 138.61 / 147.02 | 273.36 | 241.21 / 244.45 | 136.61 / 144.94 | 218.33 | 252.63 / 260.03 | 140.90 / 149.56 | 277.52 |
-| A1 / neutral | 98.80 / 367.69 | 22.15 / 160.00 | 361.57 / 109.44 | 141.33 / 141.75 | 78.24 / 96.06 | 123.43 | 144.95 / 149.26 | 80.13 / 98.06 | 140.44 | 141.40 / 146.47 | 80.45 / 98.01 | 117.69 | 152.03 / 153.66 | 82.33 / 100.24 | 139.42 |
-| G1 / neutral | 176.85 / 659.05 | 47.64 / 337.34 | 704.58 / 210.93 | 228.10 / 232.44 | 163.82 / 201.80 | 210.26 | 240.21 / 249.29 | 166.17 / 205.28 | 260.56 | 237.20 / 240.01 | 164.93 / 204.14 | 211.11 | 246.92 / 253.11 | 168.31 / 207.73 | 262.56 |
-| Go2 / neutral | 99.56 / 369.80 | 22.25 / 165.04 | 370.22 / 109.30 | 140.30 / 145.71 | 78.99 / 98.62 | 121.91 | 147.44 / 151.15 | 80.77 / 100.08 | 142.99 | 144.66 / 151.48 | 80.45 / 99.74 | 119.09 | 153.59 / 155.68 | 83.18 / 103.41 | 140.86 |
-| Go2 / standing | 101.58 / 360.05 | 22.14 / 164.40 | 353.17 / 109.52 | 135.91 / 139.02 | 77.86 / 97.50 | 120.05 | 143.70 / 147.36 | 79.86 / 99.54 | 138.61 | 141.35 / 145.39 | 80.19 / 99.08 | 121.34 | 147.52 / 155.99 | 81.91 / 100.84 | 142.44 |
-| Go2 / crouched | 102.10 / 378.81 | 22.59 / 166.37 | 361.37 / 109.22 | 140.85 / 144.60 | 80.60 / 99.20 | 121.93 | 147.53 / 151.50 | 82.17 / 101.13 | 141.38 | 146.48 / 149.99 | 82.30 / 100.28 | 122.95 | 154.53 / 158.72 | 83.90 / 102.29 | 143.41 |
-| Panda / neutral | 79.40 / 245.32 | 16.75 / 116.38 | 255.75 / 79.97 | 278.11 / 282.78 | 152.64 / 168.11 | 251.91 | 293.52 / 297.51 | 157.06 / 173.18 | 339.12 | 281.22 / 285.36 | 154.38 / 171.34 | 248.00 | 299.21 / 303.33 | 160.60 / 176.47 | 338.85 |
-| Talos / neutral | 327.24 / 1252.47 | 124.42 / 676.56 | 1434.91 / 406.37 | 400.26 / 415.79 | 326.76 / 400.38 | 396.12 | 425.82 / 440.18 | 329.52 / 406.08 | 513.67 | 412.83 / 424.32 | 330.88 / 402.67 | 395.80 | 432.17 / 450.14 | 335.97 / 408.31 | 508.30 |
-<!-- bench:end host-jacobians -->
-
-## Center of mass and Jacobian time derivatives
-
-The `center_of_mass` family and the time-derivative rows of the `jacobian` family
-(`articulus_benchmarks`: scalar CPU, SIMD, Pinocchio; `articulus_cuda_benchmarks`: CUDA) time
-the center of mass and the time derivatives of the Jacobians, in the same runs as the rest of
-the report. All numbers are ns per robot.
-The rows are:
-
-| Row | Computes | Inputs |
-|---|---|---|
-| `COM` | COM position | `q` |
-| `COM-state` | COM position, velocity and classical acceleration | `q, v, a` |
-| `COM-Jac` | the `3 x nv` COM Jacobian | `q` |
-| `COM-JacDot` | its time derivative | `q, v` |
-| `BodyJacDot-L` / `-W` | derivative of the target body's Jacobian, `Local` / `LocalWorldAligned` | `q, v` |
-| `FrameJacDot-L` / `-W` | the same for the target frame | `q, v` |
-| `JacDotTree` | poses, velocities and the joint-column caches (`compute_jacobians_time_derivative`) for every joint | `q, v` |
-| `BodyJacDot-L-cached`, `FrameJacDot-L-cached`, `COM-JacDot-cached` | the queries above with the poses, velocities and both joint caches already valid (compute-only) | none |
-
-Like the Jacobian rows, every standard row includes the kinematics (poses, and the velocity pass for
-the derivatives): scalar and SIMD call the `(q, v)` overloads, and CUDA discards the cached body state
-with `Batch::invalidate_body_state()` before each call. The `-cached` rows read the caches that
-`JacDotTree` builds, so compare them only with each other; the cache pays off when several targets are
-queried for the same state (`Body Jdot-L` with kinematics versus cached is tabulated below).
-
-The `centroidal` family (`articulus_benchmarks` and `articulus_cuda_benchmarks`) times the nonlinear effects, the
-Coriolis matrix, the centroidal quantities and their products. It has not been added to the published tables yet:
-
-| Row | Computes | Inputs |
-|---|---|---|
-| `NLE`, `NLE-jvp`, `NLE-vjp` | `rnea(q, v, 0)` and its derivatives in `(q, v)` | `q, v` |
-| `Gravity`, `Gravity-jvp`, `Gravity-vjp` | `g(q)` and its derivatives in `q` | `q` |
-| `PE`, `KE`, `KE-grad` | the potential and kinetic energies, and the gradients of the kinetic energy | `q` or `q, v` |
-| `Coriolis` | the `nv x nv` matrix | `q, v` |
-| `Coriolis-jvp`, `Coriolis-vjp` | its dense derivatives in `(q, v)`, one pass each | `q, v` |
-| `Coriolis-mv`, `Coriolis-tmv` | `C x` and `C^T x` without forming `C` | `q, v, x` |
-| `Coriolis-mv-jvp`, `-mv-vjp`, `-tmv-jvp`, `-tmv-vjp` | their derivatives in `(q, v, x)` | `q, v, x` |
-| `CMM`, `CMM-jvp`, `CMM-vjp` | centroidal momentum and its derivatives in `(q, v)`; also `A_G x` at `v = x` | `q, v` |
-| `CMM-rate`, `CMM-rate-jvp`, `CMM-rate-vjp` | its time variation and derivatives in `(q, v, a)` | `q, v, a` |
-| `AG` | the `6 x nv` centroidal map | `q` |
-| `AG-vjp` | its gradient in `q`, one pass | `q` |
-| `AG-tmv`, `AG-tmv-jvp`, `AG-tmv-vjp` | `A_G^T f` and its derivatives in `(q, f)` | `q, f` |
-| `dAG` | the map's time variation | `q, v` |
-| `dAG-jvp`, `dAG-vjp` | its dense derivatives in `(q, v)`, one pass each | `q, v` |
-| `dAG-mv`, `dAG-tmv` | `dA_G x` and `dA_G^T f` without forming `dA_G` | `q, v, x` or `f` |
-| `dAG-mv-jvp`, `-mv-vjp`, `-tmv-jvp`, `-tmv-vjp` | their derivatives in `(q, v, x or f)` | `q, v, x` or `f` |
-| `Centroidal-deriv` | the four dense derivatives of the centroidal dynamics | `q, v, a` |
-
-Pinocchio has the `NLE`, `Gravity`, `PE`, `KE`, `Coriolis`, `CMM`, `CMM-rate`, `AG`, `dAG` and `Centroidal-deriv`
-rows (`nonLinearEffects`, `computeGeneralizedGravity`, `computePotentialEnergy`, `computeKineticEnergy` (no armature;
-the benchmark models have none), `computeCoriolisMatrix`, `computeCentroidalMomentum`,
-`computeCentroidalMomentumTimeVariation`, `computeCentroidalMap`, `computeCentroidalMapTimeVariation`,
-`computeCentroidalDynamicsDerivatives`).
-
-The `contacts` family (`articulus_benchmarks` and `articulus_cuda_benchmarks`) times the dynamics with contact forces
-and the contact functions, with contacts in world axes (`add_benchmark_contacts` in `benchmarks/support/models.hpp`), so
-the rows include the rotation of world-fixed forces: a point at each foot of A1 and Go2, a flat foot (a 6D wrench) at
-each sole of G1 and Talos, and a point at the tool of the 7-DoF arm and Panda. Each model has 12 contact rows except the
-arms (3). The contacts are never redundant: with velocity, redundant constraints conflict and the forces grow without
-bound. Every robot of a batch gets the same tangents, cotangents and forces, so the rows of every backend compute the
-same quantity and report the same checksum. It
-has not been added to the published tables yet, and has no Pinocchio rows: Pinocchio takes contact forces as joint
-wrenches that the caller computes. Its constrained-dynamics rows use the default settings (the recursive solver
-unless named) and no Baumgarte references. Pinocchio's
-`constraintDynamics` has no rows yet either.
-
-| Row | Computes | Inputs |
-|---|---|---|
-| `RNEA-contacts`, `-jvp`, `-vjp` | `rnea` with contacts and its derivatives, `lambda` included | `q, v, a, lambda` |
-| `RNEA-contacts-deriv` | `rnea_derivatives` with contacts | `q, v, a, lambda` |
-| `ABA-contacts`, `-jvp`, `-vjp` | `aba` with contacts and its derivatives | `q, v, tau, lambda` |
-| `Jc` | the stacked contact Jacobian | `q` |
-| `JcT`, `JcT-jvp`, `JcT-vjp` | `Jc^T lambda` without `Jc`, and its derivatives in `(q, lambda)` | `q, lambda` |
-| `Contact-acc`, `-jvp`, `-vjp` | the contact residual and its derivatives in `(q, v, a)` | `q, v, a` |
-| `Constrained-ABA` | `constrained_aba`, recursive solver | `q, v, tau` |
-| `Constrained-ABA-direct` | `constrained_aba`, direct solver | `q, v, tau` |
-| `Constrained-ABA-warm` | `constrained_aba`, recursive solver with `warm_start` from the forces of the previous call (a simulation loop's steady state) | `q, v, tau` |
-| `Constrained-ABA-jvp`, `-vjp`, `-deriv` | its tangent, cotangent and dense derivatives (recursive solver) | `q, v, tau` |
-| `Constrained-deriv-direct` | the dense derivatives with the direct solver, whose primal comes from the same factors | `q, v, tau` |
-| `Impulse` | `impulse_dynamics` with restitution 0 | `q, v` |
-| `Impulse-deriv-direct` | `impulse_dynamics_derivatives` with restitution 0, direct solver | `q, v` |
-| `Delassus` | the Delassus matrix `Jc M^-1 Jc^T` | `q` |
-
-**What the Pinocchio rows are.** Pinocchio has no single-target time-variation call: its `JacDotTree`
-is `computeJointJacobiansTimeVariation` (the whole tree, which also computes the Jacobians), its
-`BodyJacDot` / `FrameJacDot` rows are that plus `getJointJacobianTimeVariation` /
-`getFrameJacobianTimeVariation` (so they include the tree), its `-cached` rows are the getters alone,
-and its `COM-JacDot` is `computeCentroidalMapTimeVariation`, which also computes the angular rows (the
-linear rows are `M` times the COM Jacobian derivative, which is how the two are checked against each
-other). `COM` and `COM-state` use `centerOfMass` without the subtree COMs, and `COM-Jac` uses
-`jacobianCenterOfMass` without them. The benchmark loads the models with `--merge-fixed on`, so the
-total mass (mass welded to the fixed universe is excluded on both sides) and every result agree. The
-checksums of the scalar CPU and Pinocchio rows are computed from the outputs after timing and match
-to the printed precision; use them as a sanity check that the two sides time the same quantity. They
-use a one-robot state, because in the fixed state mode `v` and `a` depend on the batch size.
-
-`--mimic constrain` runs the scalar and SIMD rows with the mimic joints enforced (there is no
-Pinocchio equivalent; its mimic joints are independent joints), and `--free-floating-base on` adds a
-free-flyer base to the assets on every backend.
-
-### Center of mass (host)
-
-<!-- bench:begin host-com -->
-| Model / pose | CPU COM | SIMD COM | Pinocchio COM | CPU COM state | SIMD COM state | Pinocchio COM state |
+<!-- bench:begin frame-jacobian-cached -->
+| Model / pose | CPU with FK / cached | SIMD 1T with FK / cached | SIMD 8T with FK / cached | SIMD 16T with FK / cached | CUDA f64 with FK / cached | CUDA f32 with FK / cached |
 |---|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 180.93 / 190.63 | 87.47 / 91.48 | 205.04 | 394.39 / 404.58 | 175.51 / 176.81 | 543.35 |
-| A1 / neutral | 352.71 / 365.30 | 146.77 / 155.97 | 379.51 | 658.84 / 674.40 | 288.03 / 296.26 | 891.01 |
-| G1 / neutral | 629.49 / 647.27 | 287.31 / 301.04 | 729.81 | 1200.02 / 1232.91 | 561.07 / 576.81 | 1811.78 |
-| Go2 / neutral | 357.33 / 370.77 | 150.56 / 157.37 | 385.61 | 667.41 / 678.97 | 290.58 / 297.77 | 893.21 |
-| Go2 / standing | 348.73 / 359.43 | 147.97 / 155.89 | 364.35 | 656.38 / 668.66 | 290.56 / 292.96 | 891.02 |
-| Go2 / crouched | 358.69 / 369.39 | 148.49 / 154.45 | 376.54 | 663.34 / 677.48 | 290.27 / 299.03 | 894.60 |
-| Panda / neutral | 230.20 / 242.49 | 103.65 / 110.92 | 272.78 | 485.56 / 499.63 | 210.49 / 217.82 | 685.24 |
-| Talos / neutral | 1186.79 / 1219.88 | 571.12 / 600.86 | 1549.28 | 2205.03 / 2242.56 | 1127.00 / 1153.93 | 3533.30 |
-<!-- bench:end host-com -->
+| Arm / neutral | 231 / 98.0 | 201 / 111 | 78.2 / 65.9 | 42.1 / 30.5 | 11.9 / 3.82 | 3.86 / 1.60 |
+| A1 / neutral | 141 / 60.7 | 154 / 112 | 62.8 / 57.3 | 32.1 / 27.9 | 6.59 / 2.39 | 2.40 / 1.26 |
+| G1 / neutral | 234 / 97.1 | 302 / 221 | 92.5 / 82.6 | 52.4 / 43.0 | 12.0 / 5.20 | 4.46 / 1.82 |
+| Go2 / neutral | 145 / 62.6 | 153 / 111 | 62.9 / 57.1 | 32.1 / 27.7 | 6.37 / 2.39 | 2.40 / 1.26 |
+| Go2 / standing | 141 / 62.8 | 152 / 112 | 61.3 / 57.1 | 32.3 / 27.7 | 6.37 / 2.39 | 2.40 / 1.26 |
+| Go2 / crouched | 147 / 63.1 | 152 / 111 | 61.5 / 56.8 | 32.2 / 27.8 | 6.37 / 2.39 | 2.40 / 1.26 |
+| Panda / neutral | 280 / 110 | 238 / 137 | 84.1 / 72.3 | 46.5 / 34.5 | 13.6 / 4.35 | 4.46 / 1.83 |
+| Talos / neutral | 401 / 149 | 626 / 435 | 161 / 133 | 116 / 70.0 | 20.8 / 8.96 | 9.58 / 3.90 |
+<!-- bench:end frame-jacobian-cached -->
 
-### COM Jacobian and its derivative (host)
-
-<!-- bench:begin host-com-jacobians -->
-| Model / pose | CPU COM J | SIMD COM J | Pinocchio COM J | CPU COM Jdot | SIMD COM Jdot | Pinocchio COM Jdot |
-|---|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 288.11 / 302.14 | 139.39 / 143.14 | 281.07 | 490.67 / 519.22 | 211.86 / 217.08 | 1016.04 |
-| A1 / neutral | 524.89 / 535.17 | 232.70 / 242.24 | 525.15 | 867.48 / 894.16 | 361.90 / 371.83 | 1725.10 |
-| G1 / neutral | 965.00 / 984.31 | 470.09 / 489.40 | 1031.69 | 1622.33 / 1640.28 | 720.93 / 737.13 | 3456.09 |
-| Go2 / neutral | 534.55 / 545.20 | 237.49 / 244.60 | 530.19 | 881.00 / 898.62 | 367.09 / 376.33 | 1732.79 |
-| Go2 / standing | 523.96 / 546.23 | 239.03 / 243.05 | 510.87 | 859.47 / 877.04 | 365.35 / 371.38 | 1722.55 |
-| Go2 / crouched | 527.40 / 548.60 | 234.69 / 243.01 | 525.25 | 887.53 / 904.14 | 363.94 / 374.58 | 1744.02 |
-| Panda / neutral | 362.11 / 375.47 | 169.95 / 176.07 | 387.13 | 625.08 / 639.80 | 268.78 / 273.80 | 1310.96 |
-| Talos / neutral | 1825.62 / 1866.80 | 951.51 / 1001.82 | 2126.62 | 3078.22 / 3111.88 | 1438.96 / 1475.57 | 6817.67 |
-<!-- bench:end host-com-jacobians -->
-
-### Jacobian time derivatives (host)
-
-<!-- bench:begin host-jacdot -->
-| Model / pose | CPU tree | SIMD tree | Pinocchio tree | CPU body Jdot-L | SIMD body Jdot-L | Pinocchio body Jdot-L | CPU body Jdot-W | SIMD body Jdot-W | Pinocchio body Jdot-W | CPU frame Jdot-L | SIMD frame Jdot-L | Pinocchio frame Jdot-L | CPU frame Jdot-W | SIMD frame Jdot-W | Pinocchio frame Jdot-W |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 363.67 / 368.30 | 163.01 / 163.37 | 405.98 | 507.15 / 509.34 | 224.64 / 226.81 | 660.12 | 461.91 / 463.78 | 217.50 / 220.95 | 518.07 | 509.61 / 512.91 | 225.31 / 226.31 | 688.01 | 460.93 / 467.51 | 217.32 / 221.77 | 548.79 |
-| A1 / neutral | 641.61 / 649.85 | 273.28 / 275.94 | 685.03 | 545.56 / 550.00 | 263.20 / 268.51 | 803.46 | 524.98 / 528.67 | 259.42 / 265.21 | 738.20 | 549.68 / 553.47 | 264.38 / 270.47 | 1035.10 | 528.62 / 533.85 | 261.23 / 266.86 | 973.12 |
-| G1 / neutral | 1167.56 / 1175.80 | 553.13 / 578.51 | 1443.25 | 964.08 / 966.02 | 517.39 / 539.91 | 1651.84 | 917.43 / 928.09 | 517.80 / 531.97 | 1524.93 | 964.81 / 973.41 | 526.78 / 541.93 | 2202.85 | 925.06 / 930.75 | 519.42 / 536.32 | 2062.15 |
-| Go2 / neutral | 647.13 / 652.09 | 274.04 / 285.93 | 699.22 | 544.02 / 550.24 | 262.14 / 272.60 | 813.48 | 525.11 / 530.03 | 259.43 / 269.51 | 757.61 | 551.02 / 553.49 | 265.43 / 273.84 | 1187.88 | 530.17 / 534.00 | 261.10 / 270.33 | 1119.94 |
-| Go2 / standing | 641.88 / 648.27 | 280.61 / 285.44 | 676.83 | 540.14 / 543.65 | 264.11 / 270.52 | 803.38 | 522.41 / 519.34 | 261.21 / 270.09 | 737.34 | 543.80 / 547.93 | 267.03 / 274.62 | 1164.86 | 524.32 / 529.79 | 262.33 / 267.36 | 1097.52 |
-| Go2 / crouched | 658.03 / 660.48 | 278.74 / 289.20 | 684.42 | 559.27 / 553.90 | 268.41 / 275.65 | 808.09 | 535.15 / 540.34 | 264.79 / 270.62 | 739.99 | 555.12 / 566.98 | 271.11 / 275.97 | 1167.42 | 538.25 / 547.29 | 263.63 / 271.23 | 1109.38 |
-| Panda / neutral | 457.32 / 461.92 | 196.16 / 203.86 | 534.55 | 596.43 / 607.38 | 263.40 / 268.47 | 821.85 | 541.09 / 548.70 | 254.70 / 259.42 | 659.44 | 606.33 / 603.70 | 263.65 / 267.99 | 989.26 | 551.28 / 554.34 | 255.48 / 259.96 | 824.73 |
-| Talos / neutral | 2219.30 / 2253.28 | 1132.24 / 1146.34 | 2778.98 | 1797.85 / 1817.57 | 1022.98 / 1042.86 | 3218.87 | 1716.40 / 1734.29 | 1007.58 / 1031.72 | 2994.83 | 1802.45 / 1820.35 | 1028.69 / 1050.75 | 4131.39 | 1719.38 / 1735.11 | 1020.82 / 1037.26 | 3927.22 |
-<!-- bench:end host-jacdot -->
-
-### Cached Jacobian derivatives
-
-<!-- bench:begin host-jacdot-cached -->
-| Model / pose | CPU body Jdot-L | SIMD body Jdot-L | Pinocchio body Jdot-L | CPU frame Jdot-L | SIMD frame Jdot-L | Pinocchio frame Jdot-L | CPU COM Jdot | SIMD COM Jdot |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 177.25 | 74.96 | 251.99 | 178.29 | 76.34 | 261.48 | 160.71 | 59.31 |
-| A1 / neutral | 100.61 | 53.33 | 115.30 | 107.63 | 54.30 | 126.34 | 254.34 | 106.64 |
-| G1 / neutral | 160.64 | 116.22 | 222.65 | 168.77 | 116.89 | 227.26 | 478.63 | 251.02 |
-| Go2 / neutral | 100.20 | 52.73 | 115.26 | 105.87 | 53.37 | 126.38 | 255.33 | 107.53 |
-| Go2 / standing | 101.58 | 52.11 | 115.26 | 108.95 | 53.23 | 126.79 | 252.44 | 107.99 |
-| Go2 / crouched | 101.46 | 52.82 | 115.20 | 107.83 | 53.86 | 126.43 | 256.51 | 108.82 |
-| Panda / neutral | 196.45 | 86.43 | 291.84 | 200.32 | 87.71 | 291.79 | 202.60 | 80.47 |
-| Talos / neutral | 262.48 | 219.37 | 412.32 | 273.84 | 221.48 | 403.19 | 916.94 | 515.52 |
-<!-- bench:end host-jacdot-cached -->
-
-Body Jacobian derivative (local), from `(q, v)` including the kinematics versus with everything cached:
+Body Jacobian derivative (local), with the kinematics against with everything cached:
 
 <!-- bench:begin jacobian-derivative-cached -->
-| Model / pose | CPU with kinematics / cached | SIMD with kinematics / cached | CUDA f64 with kinematics / cached | CUDA f32 with kinematics / cached |
-|---|---:|---:|---:|---:|
-| Arm / neutral | 507.15 / 177.25 | 224.64 / 74.96 | 19.44 / 4.90 | 6.21 / 1.71 |
-| A1 / neutral | 545.56 / 100.61 | 263.20 / 53.33 | 23.22 / 2.86 | 9.01 / 1.23 |
-| G1 / neutral | 964.08 / 160.64 | 517.39 / 116.22 | 42.61 / 6.31 | 18.07 / 1.83 |
-| Go2 / neutral | 544.02 / 100.20 | 262.14 / 52.73 | 23.22 / 2.86 | 9.03 / 1.23 |
-| Go2 / standing | 540.14 / 101.58 | 264.11 / 52.11 | 23.21 / 2.86 | 9.04 / 1.23 |
-| Go2 / crouched | 559.27 / 101.46 | 268.41 / 52.82 | 23.20 / 2.86 | 9.03 / 1.23 |
-| Panda / neutral | 596.43 / 196.45 | 263.40 / 86.43 | 23.61 / 5.96 | 7.95 / 1.95 |
-| Talos / neutral | 1797.85 / 262.48 | 1022.98 / 219.37 | 81.72 / 13.40 | 35.33 / 4.33 |
+| Model / pose | CPU with kinematics / cached | SIMD 1T with kinematics / cached | SIMD 8T with kinematics / cached | SIMD 16T with kinematics / cached | CUDA f64 with kinematics / cached | CUDA f32 with kinematics / cached |
+|---|---:|---:|---:|---:|---:|---:|
+| Arm / neutral | 501 / 173 | 270 / 130 | 200 / 139 | 115 / 59.2 | 19.5 / 5.11 | 6.03 / 1.69 |
+| A1 / neutral | 538 / 102 | 369 / 127 | 179 / 90.1 | 141 / 41.4 | 23.4 / 2.86 | 9.07 / 1.24 |
+| G1 / neutral | 960 / 162 | 868 / 246 | 537 / 115 | 503 / 56.7 | 42.9 / 6.23 | 18.1 / 1.85 |
+| Go2 / neutral | 539 / 100 | 366 / 126 | 172 / 81.7 | 142 / 40.6 | 23.4 / 2.92 | 9.08 / 1.24 |
+| Go2 / standing | 533 / 102 | 365 / 127 | 175 / 82.1 | 143 / 40.9 | 23.4 / 2.92 | 9.09 / 1.24 |
+| Go2 / crouched | 551 / 102 | 364 / 127 | 176 / 81.3 | 142 / 40.4 | 23.4 / 2.92 | 9.08 / 1.24 |
+| Panda / neutral | 587 / 194 | 351 / 158 | 216 / 166 | 114 / 73.0 | 23.7 / 6.14 | 7.91 / 1.92 |
+| Talos / neutral | 1,783 / 261 | 1,873 / 613 | 1,168 / 185 | 1,148 / 94.4 | 81.6 / 11.8 | 35.6 / 4.33 |
 <!-- bench:end jacobian-derivative-cached -->
 
-### CUDA double precision
+### Center of mass
 
-<!-- bench:begin cuda-f64-com -->
-| Model / pose | COM | COM state | COM J | COM Jdot |
-|---|---:|---:|---:|---:|
-| Arm / neutral | 9.12 / 52.47 | 17.99 / 73.65 | 12.65 / 88.37 | 19.83 / 95.87 |
-| A1 / neutral | 14.65 / 80.31 | 30.49 / 108.57 | 20.76 / 140.94 | 35.22 / 156.19 |
-| G1 / neutral | 27.69 / 141.60 | 55.84 / 183.01 | 44.24 / 254.35 | 68.28 / 278.28 |
-| Go2 / neutral | 14.68 / 79.98 | 30.49 / 107.24 | 20.76 / 139.02 | 35.25 / 154.06 |
-| Go2 / standing | 14.68 / 79.27 | 30.49 / 107.32 | 20.75 / 140.11 | 35.25 / 155.11 |
-| Go2 / crouched | 14.67 / 79.22 | 30.49 / 107.06 | 20.77 / 138.94 | 35.24 / 153.93 |
-| Panda / neutral | 11.19 / 62.64 | 23.03 / 87.56 | 15.70 / 110.20 | 25.97 / 120.54 |
-| Talos / neutral | 51.23 / 253.06 | 104.77 / 319.77 | 86.69 / 461.92 | 131.10 / 506.97 |
-<!-- bench:end cuda-f64-com -->
+The center of mass, its velocity and acceleration, its Jacobian and the Jacobian's time
+derivative. Pinocchio's `COM` and `COM-state` use `centerOfMass` without the subtree COMs,
+`COM-Jac` uses `jacobianCenterOfMass` without them, and its `COM-JacDot` is
+`computeCentroidalMapTimeVariation`, which also computes the angular rows (the linear rows
+are `M` times the COM Jacobian derivative, which is how the two are checked against each
+other). The models are loaded with `--merge-fixed on`, so the total mass (mass welded to the
+fixed universe is excluded on both sides) and every result agree.
 
-<!-- bench:begin cuda-f64-jacdot -->
-| Model / pose | Tree | Body Jdot-L | Body Jdot-W | Frame Jdot-L | Frame Jdot-W |
-|---|---:|---:|---:|---:|---:|
-| Arm / neutral | 16.98 / 53.50 | 19.44 / 122.07 | 17.53 / 120.92 | 19.67 / 122.31 | 17.74 / 121.07 |
-| A1 / neutral | 29.22 / 87.62 | 23.22 / 187.60 | 22.40 / 186.32 | 23.49 / 187.87 | 22.66 / 187.00 |
-| G1 / neutral | 53.67 / 162.76 | 42.61 / 338.26 | 41.06 / 336.50 | 42.82 / 337.63 | 41.26 / 336.44 |
-| Go2 / neutral | 29.24 / 87.53 | 23.22 / 187.94 | 22.38 / 186.57 | 23.45 / 187.98 | 22.63 / 186.85 |
-| Go2 / standing | 29.24 / 87.62 | 23.21 / 188.12 | 22.38 / 186.36 | 23.46 / 188.22 | 22.63 / 186.81 |
-| Go2 / crouched | 29.23 / 87.37 | 23.20 / 187.22 | 22.39 / 186.04 | 23.46 / 187.82 | 22.64 / 187.12 |
-| Panda / neutral | 22.02 / 67.86 | 23.61 / 150.00 | 21.46 / 148.03 | 23.85 / 150.46 | 21.69 / 147.91 |
-| Talos / neutral | 100.62 / 298.27 | 81.72 / 622.52 | 78.81 / 621.38 | 82.06 / 623.67 | 79.11 / 620.39 |
-<!-- bench:end cuda-f64-jacdot -->
+<!-- bench:begin family-center_of_mass -->
+ns per robot, compute only; CPU and Pinocchio run one robot, the batched backends 4096 robots. Fastest in bold; - = not available.
 
-<!-- bench:begin cuda-f64-jacdot-cached -->
-| Model / pose | Body Jdot-L cached | Frame Jdot-L cached | COM Jdot cached |
-|---|---:|---:|---:|
-| Arm / neutral | 1.71 | 1.78 | 2.90 |
-| A1 / neutral | 1.23 | 1.31 | 6.91 |
-| G1 / neutral | 1.83 | 1.92 | 15.59 |
-| Go2 / neutral | 1.23 | 1.31 | 6.93 |
-| Go2 / standing | 1.23 | 1.31 | 6.93 |
-| Go2 / crouched | 1.23 | 1.31 | 6.93 |
-| Panda / neutral | 1.95 | 2.04 | 4.96 |
-| Talos / neutral | 4.33 | 4.41 | 35.12 |
-<!-- bench:end cuda-f64-jacdot-cached -->
+<details open><summary>Arm / neutral</summary>
 
-### CUDA single precision
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| COM | 181 | 202 | 93.4 | 33.2 | 32.3 | 9.20 | **2.86** |
+| COM-state | 398 | 548 | 198 | 108 | 104 | 18.2 | **6.76** |
+| COM-Jac | 290 | 280 | 161 | 88.5 | 65.6 | 12.7 | **4.15** |
+| COM-JacDot | 499 | 1,028 | 231 | 144 | 110 | 20.0 | **7.23** |
+| COM-JacDot-cached | 160 | - | 93.3 | 83.0 | 50.8 | 7.27 | **3.02** |
 
-<!-- bench:begin cuda-f32-com -->
-| Model / pose | COM | COM state | COM J | COM Jdot |
-|---|---:|---:|---:|---:|
-| Arm / neutral | 2.82 / 26.89 | 6.71 / 38.36 | 4.08 / 43.35 | 7.20 / 47.50 |
-| A1 / neutral | 4.75 / 39.98 | 11.90 / 53.61 | 8.47 / 71.87 | 12.74 / 77.31 |
-| G1 / neutral | 10.89 / 70.28 | 25.20 / 91.57 | 17.65 / 133.19 | 31.07 / 146.88 |
-| Go2 / neutral | 4.75 / 40.01 | 11.89 / 53.78 | 8.43 / 71.85 | 12.73 / 77.18 |
-| Go2 / standing | 4.75 / 40.01 | 11.89 / 53.60 | 8.43 / 71.86 | 12.74 / 77.43 |
-| Go2 / crouched | 4.75 / 40.05 | 11.89 / 53.69 | 8.43 / 72.19 | 12.73 / 77.26 |
-| Panda / neutral | 3.45 / 32.22 | 8.62 / 43.71 | 5.34 / 55.64 | 9.11 / 58.65 |
-| Talos / neutral | 22.20 / 129.82 | 47.64 / 162.55 | 43.04 / 245.90 | 64.43 / 267.49 |
-<!-- bench:end cuda-f32-com -->
+</details>
 
-<!-- bench:begin cuda-f32-jacdot -->
-| Model / pose | Tree | Body Jdot-L | Body Jdot-W | Frame Jdot-L | Frame Jdot-W |
-|---|---:|---:|---:|---:|---:|
-| Arm / neutral | 5.88 / 26.36 | 6.21 / 66.71 | 6.13 / 66.56 | 6.27 / 66.77 | 6.18 / 66.76 |
-| A1 / neutral | 11.41 / 42.68 | 9.01 / 102.98 | 9.00 / 103.04 | 9.03 / 103.19 | 9.00 / 102.89 |
-| G1 / neutral | 25.05 / 81.28 | 18.07 / 176.75 | 18.02 / 176.88 | 18.10 / 177.21 | 18.05 / 177.37 |
-| Go2 / neutral | 11.39 / 42.54 | 9.03 / 102.99 | 8.99 / 103.02 | 9.04 / 102.68 | 9.00 / 103.32 |
-| Go2 / standing | 11.38 / 42.50 | 9.04 / 103.10 | 9.01 / 103.10 | 9.04 / 103.28 | 9.00 / 102.87 |
-| Go2 / crouched | 11.39 / 42.56 | 9.03 / 102.70 | 8.99 / 103.13 | 9.04 / 102.80 | 9.01 / 102.90 |
-| Panda / neutral | 7.91 / 31.84 | 7.95 / 82.00 | 7.85 / 82.45 | 8.08 / 82.27 | 7.98 / 82.03 |
-| Talos / neutral | 47.92 / 152.77 | 35.33 / 322.17 | 35.24 / 322.03 | 35.45 / 321.06 | 35.33 / 321.84 |
-<!-- bench:end cuda-f32-jacdot -->
+<details><summary>A1 / neutral</summary>
 
-<!-- bench:begin cuda-f32-jacdot-cached -->
-| Model / pose | Body Jdot-L cached | Frame Jdot-L cached | COM Jdot cached |
-|---|---:|---:|---:|
-| Arm / neutral | 1.71 | 1.78 | 2.90 |
-| A1 / neutral | 1.23 | 1.31 | 6.91 |
-| G1 / neutral | 1.83 | 1.92 | 15.59 |
-| Go2 / neutral | 1.23 | 1.31 | 6.93 |
-| Go2 / standing | 1.23 | 1.31 | 6.93 |
-| Go2 / crouched | 1.23 | 1.31 | 6.93 |
-| Panda / neutral | 1.95 | 2.04 | 4.96 |
-| Talos / neutral | 4.33 | 4.41 | 35.12 |
-<!-- bench:end cuda-f32-jacdot-cached -->
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| COM | 350 | 386 | 159 | 41.0 | 36.5 | 14.8 | **4.77** |
+| COM-state | 659 | 895 | 384 | 169 | 182 | 30.7 | **12.0** |
+| COM-Jac | 513 | 528 | 282 | 106 | 62.2 | 21.0 | **7.94** |
+| COM-JacDot | 868 | 1,737 | 448 | 240 | 201 | 35.4 | **12.8** |
+| COM-JacDot-cached | 253 | - | 220 | 112 | 67.1 | 12.7 | **6.96** |
 
-### Speed-ups
+</details>
 
-Compute-only, in the same `P / S / C64 / C32` notation as the sections below.
+<details><summary>G1 / neutral</summary>
 
-<!-- bench:begin speedup-com -->
-| Model / pose | COM P / S / C64 / C32 | COM state P / S / C64 / C32 | COM J P / S / C64 / C32 | COM Jdot P / S / C64 / C32 |
-|---|---:|---:|---:|---:|
-| Arm / neutral | 1.13x / 2.07x / 19.83x / 64.12x | 1.38x / 2.25x / 21.92x / 58.82x | 0.98x / 2.07x / 22.78x / 70.62x | 2.07x / 2.32x / 24.75x / 68.13x |
-| A1 / neutral | 1.08x / 2.40x / 24.08x / 74.24x | 1.35x / 2.29x / 21.61x / 55.36x | 1.00x / 2.26x / 25.28x / 61.98x | 1.99x / 2.40x / 24.63x / 68.08x |
-| G1 / neutral | 1.16x / 2.19x / 22.74x / 57.79x | 1.51x / 2.14x / 21.49x / 47.62x | 1.07x / 2.05x / 21.81x / 54.66x | 2.13x / 2.25x / 23.76x / 52.21x |
-| Go2 / neutral | 1.08x / 2.37x / 24.35x / 75.20x | 1.34x / 2.30x / 21.89x / 56.14x | 0.99x / 2.25x / 25.75x / 63.42x | 1.97x / 2.40x / 24.99x / 69.19x |
-| Go2 / standing | 1.04x / 2.36x / 23.76x / 73.35x | 1.36x / 2.26x / 21.53x / 55.19x | 0.98x / 2.19x / 25.25x / 62.15x | 2.00x / 2.35x / 24.38x / 67.48x |
-| Go2 / crouched | 1.05x / 2.42x / 24.45x / 75.47x | 1.35x / 2.29x / 21.75x / 55.79x | 1.00x / 2.25x / 25.39x / 62.55x | 1.97x / 2.44x / 25.19x / 69.72x |
-| Panda / neutral | 1.18x / 2.22x / 20.57x / 66.74x | 1.41x / 2.31x / 21.08x / 56.36x | 1.07x / 2.13x / 23.07x / 67.80x | 2.10x / 2.33x / 24.06x / 68.58x |
-| Talos / neutral | 1.31x / 2.08x / 23.16x / 53.46x | 1.60x / 1.96x / 21.05x / 46.28x | 1.16x / 1.92x / 21.06x / 42.42x | 2.21x / 2.14x / 23.48x / 47.78x |
-<!-- bench:end speedup-com -->
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| COM | 630 | 742 | 339 | 98.4 | 101 | 27.9 | **11.0** |
+| COM-state | 1,197 | 1,813 | 940 | 654 | 686 | 56.3 | **25.2** |
+| COM-Jac | 960 | 1,030 | 639 | 271 | 232 | 44.7 | **17.5** |
+| COM-JacDot | 1,616 | 3,451 | 1,030 | 637 | 645 | 68.8 | **31.3** |
+| COM-JacDot-cached | 473 | - | 549 | 222 | 207 | 26.6 | **15.9** |
 
-<!-- bench:begin speedup-jacdot -->
-| Model / pose | Tree P / S / C64 / C32 | Body Jdot-L P / S / C64 / C32 | Body Jdot-W P / S / C64 / C32 | Frame Jdot-L P / S / C64 / C32 | Frame Jdot-W P / S / C64 / C32 |
-|---|---:|---:|---:|---:|---:|
-| Arm / neutral | 1.12x / 2.23x / 21.42x / 61.87x | 1.30x / 2.26x / 26.09x / 81.72x | 1.12x / 2.12x / 26.35x / 75.39x | 1.35x / 2.26x / 25.91x / 81.31x | 1.19x / 2.12x / 25.98x / 74.56x |
-| A1 / neutral | 1.07x / 2.35x / 21.96x / 56.25x | 1.47x / 2.07x / 23.49x / 60.57x | 1.41x / 2.02x / 23.44x / 58.35x | 1.88x / 2.08x / 23.40x / 60.89x | 1.84x / 2.02x / 23.33x / 58.76x |
-| G1 / neutral | 1.24x / 2.11x / 21.75x / 46.61x | 1.71x / 1.86x / 22.62x / 53.35x | 1.66x / 1.77x / 22.35x / 50.92x | 2.28x / 1.83x / 22.53x / 53.32x | 2.23x / 1.78x / 22.42x / 51.25x |
-| Go2 / neutral | 1.08x / 2.36x / 22.13x / 56.82x | 1.50x / 2.08x / 23.43x / 60.26x | 1.44x / 2.02x / 23.46x / 58.39x | 2.16x / 2.08x / 23.49x / 60.95x | 2.11x / 2.03x / 23.43x / 58.89x |
-| Go2 / standing | 1.05x / 2.29x / 21.96x / 56.43x | 1.49x / 2.05x / 23.27x / 59.78x | 1.41x / 2.00x / 23.34x / 57.98x | 2.14x / 2.04x / 23.18x / 60.18x | 2.09x / 2.00x / 23.17x / 58.26x |
-| Go2 / crouched | 1.04x / 2.36x / 22.51x / 57.79x | 1.44x / 2.08x / 24.11x / 61.92x | 1.38x / 2.02x / 23.90x / 59.51x | 2.10x / 2.05x / 23.66x / 61.43x | 2.06x / 2.04x / 23.77x / 59.76x |
-| Panda / neutral | 1.17x / 2.33x / 20.77x / 57.82x | 1.38x / 2.26x / 25.27x / 75.06x | 1.22x / 2.12x / 25.21x / 68.94x | 1.63x / 2.30x / 25.43x / 75.07x | 1.50x / 2.16x / 25.42x / 69.06x |
-| Talos / neutral | 1.25x / 1.96x / 22.06x / 46.31x | 1.79x / 1.76x / 22.00x / 50.88x | 1.74x / 1.70x / 21.78x / 48.71x | 2.29x / 1.75x / 21.96x / 50.84x | 2.28x / 1.68x / 21.74x / 48.67x |
-<!-- bench:end speedup-jacdot -->
+</details>
 
-## CUDA results (double precision)
+<details><summary>Go2 / neutral</summary>
 
-CUDA values use 4096 robots (see "What was measured" above).
-Every CUDA cell is `compute / end-to-end` in nanoseconds per robot. End-to-end
-values include batch transfers and are therefore not expected to track
-compute-only values when the algorithm is small or the model has many output
-quantities.
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| COM | 356 | 398 | 159 | 40.6 | 36.4 | 14.8 | **4.80** |
+| COM-state | 661 | 897 | 383 | 174 | 178 | 30.7 | **12.0** |
+| COM-Jac | 522 | 539 | 282 | 107 | 61.9 | 20.9 | **8.50** |
+| COM-JacDot | 875 | 1,740 | 451 | 246 | 194 | 35.4 | **12.8** |
+| COM-JacDot-cached | 255 | - | 219 | 125 | 65.9 | 12.7 | **6.92** |
 
-### Dynamics
+</details>
 
-<!-- bench:begin cuda-f64-dynamics -->
-| Model / pose | RNEA | ABA | CRBA |
-|---|---:|---:|---:|
-| Arm / neutral | 21.06 / 71.47 | 58.12 / 113.90 | 21.56 / 129.02 |
-| A1 / neutral | 32.58 / 112.67 | 88.45 / 188.16 | 32.62 / 278.87 |
-| G1 / neutral | 61.09 / 211.75 | 163.96 / 351.43 | 71.36 / 838.60 |
-| Go2 / neutral | 32.79 / 113.34 | 88.75 / 188.47 | 32.63 / 279.41 |
-| Go2 / standing | 32.81 / 113.28 | 88.69 / 188.50 | 32.62 / 279.13 |
-| Go2 / crouched | 32.79 / 113.32 | 88.72 / 188.34 | 32.60 / 279.08 |
-| Panda / neutral | 24.31 / 86.74 | 67.32 / 144.76 | 29.09 / 185.15 |
-| Talos / neutral | 114.86 / 378.38 | 311.43 / 640.97 | 176.16 / 2751.24 |
-<!-- bench:end cuda-f64-dynamics -->
+<details><summary>Go2 / standing</summary>
 
-### Forward kinematics and frame poses
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| COM | 345 | 375 | 157 | 40.5 | 36.4 | 14.8 | **4.80** |
+| COM-state | 651 | 896 | 381 | 166 | 180 | 30.7 | **12.0** |
+| COM-Jac | 515 | 517 | 284 | 109 | 63.0 | 21.0 | **8.50** |
+| COM-JacDot | 878 | 1,741 | 447 | 236 | 195 | 35.4 | **12.8** |
+| COM-JacDot-cached | 252 | - | 219 | 116 | 66.6 | 12.7 | **6.93** |
 
-<!-- bench:begin cuda-f64-fk -->
-| Model / pose | FK | Frame pose | FK + frames |
-|---|---:|---:|---:|
-| Arm / neutral | 8.70 / 184.41 | 0.88 / 69.84 | 9.66 / 208.57 |
-| A1 / neutral | 13.85 / 284.61 | 15.24 / 704.00 | 29.20 / 912.20 |
-| G1 / neutral | 24.64 / 510.51 | 30.49 / 1374.35 | 55.10 / 1750.73 |
-| Go2 / neutral | 13.74 / 283.58 | 23.90 / 1020.15 | 37.74 / 1229.40 |
-| Go2 / standing | 13.75 / 284.02 | 23.88 / 1021.22 | 37.70 / 1231.26 |
-| Go2 / crouched | 13.74 / 283.21 | 23.89 / 1021.30 | 37.67 / 1230.12 |
-| Panda / neutral | 10.39 / 218.52 | 10.15 / 466.61 | 20.53 / 632.43 |
-| Talos / neutral | 45.60 / 931.48 | 46.71 / 2220.58 | 92.35 / 2907.88 |
-<!-- bench:end cuda-f64-fk -->
+</details>
 
-### Body/frame velocities and accelerations
+<details><summary>Go2 / crouched</summary>
 
-<!-- bench:begin cuda-f64-motions -->
-| Model / pose | Body velocity | Frame velocity all | Frame velocity target | Body acceleration | Frame acceleration all | Frame acceleration target |
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| COM | 361 | 386 | 158 | 40.5 | 36.4 | 14.8 | **4.80** |
+| COM-state | 665 | 895 | 383 | 164 | 178 | 30.7 | **12.0** |
+| COM-Jac | 528 | 530 | 282 | 109 | 61.8 | 20.9 | **8.50** |
+| COM-JacDot | 886 | 1,733 | 448 | 233 | 196 | 35.5 | **12.8** |
+| COM-JacDot-cached | 251 | - | 218 | 114 | 65.8 | 12.7 | **6.93** |
+
+</details>
+
+<details><summary>Panda / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| COM | 230 | 273 | 113 | 34.7 | 34.7 | 11.2 | **3.51** |
+| COM-state | 486 | 693 | 263 | 104 | 96.3 | 23.2 | **8.71** |
+| COM-Jac | 360 | 388 | 202 | 93.4 | 59.1 | 15.8 | **5.36** |
+| COM-JacDot | 630 | 1,314 | 306 | 165 | 110 | 26.2 | **9.16** |
+| COM-JacDot-cached | 199 | - | 138 | 95.3 | 51.6 | 9.49 | **4.95** |
+
+</details>
+
+<details><summary>Talos / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| COM | 1,189 | 1,586 | 840 | 456 | 486 | 51.6 | **22.2** |
+| COM-state | 2,198 | 3,562 | 1,940 | 1,441 | 1,501 | 106 | **47.9** |
+| COM-Jac | 1,830 | 2,119 | 1,237 | 695 | 725 | 87.2 | **43.2** |
+| COM-JacDot | 3,129 | 6,836 | 2,330 | 1,366 | 1,421 | 132 | **65.1** |
+| COM-JacDot-cached | 917 | - | 1,362 | 536 | 517 | 52.9 | **35.5** |
+
+</details>
+<!-- bench:end family-center_of_mass -->
+
+<!-- bench:begin family-center_of_mass-end-to-end -->
+End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 12.20 / 120.10 | 0.63 / 61.97 | 0.65 / 62.09 | 14.95 / 122.47 | 0.63 / 64.83 | 0.65 / 64.85 |
-| A1 / neutral | 19.77 / 189.96 | 8.61 / 396.88 | 0.64 / 91.31 | 25.14 / 193.75 | 8.62 / 403.14 | 0.64 / 97.38 |
-| G1 / neutral | 35.63 / 336.41 | 16.28 / 776.70 | 0.64 / 157.52 | 45.71 / 345.20 | 16.27 / 786.15 | 0.64 / 166.78 |
-| Go2 / neutral | 19.67 / 189.76 | 12.32 / 559.10 | 0.64 / 91.53 | 24.99 / 193.99 | 12.33 / 560.90 | 0.64 / 97.20 |
-| Go2 / standing | 19.65 / 188.29 | 12.33 / 557.56 | 0.64 / 91.41 | 24.99 / 194.26 | 12.33 / 562.07 | 0.64 / 97.14 |
-| Go2 / crouched | 19.67 / 187.42 | 12.32 / 557.69 | 0.64 / 91.25 | 24.99 / 193.29 | 12.33 / 562.48 | 0.64 / 96.85 |
-| Panda / neutral | 15.16 / 152.54 | 5.88 / 276.06 | 0.64 / 73.53 | 19.04 / 155.96 | 5.93 / 280.66 | 0.64 / 77.45 |
-| Talos / neutral | 66.30 / 613.17 | 26.24 / 1264.33 | 0.64 / 277.60 | 85.59 / 631.47 | 26.23 / 1287.44 | 0.64 / 296.38 |
-<!-- bench:end cuda-f64-motions -->
+| COM | 1.03x (1.02-1.06) | 1.06x (1.04-1.16) | 1.27x (1.20-1.69) | 1.32x (1.23-1.66) | 5.34x (4.92-5.70) | 8.21x (5.78-9.40) |
+| COM-state | 1.02x (1.02-1.02) | 1.04x (1.00-1.06) | 1.12x (1.06-1.26) | 1.15x (1.05-1.19) | 3.52x (3.04-4.00) | 4.49x (3.37-5.66) |
+| COM-Jac | 1.03x (1.02-1.05) | 1.05x (1.03-1.06) | 1.14x (1.09-1.21) | 1.26x (1.10-1.36) | 6.69x (5.30-6.97) | 8.55x (5.68-10.82) |
+| COM-JacDot | 1.02x (1.00-1.04) | 1.04x (0.98-1.05) | 1.11x (1.06-1.15) | 1.14x (1.06-1.20) | 4.37x (3.84-4.69) | 5.99x (4.12-6.55) |
+<!-- bench:end family-center_of_mass-end-to-end -->
 
-### Jacobians
+### Centroidal dynamics
 
-<!-- bench:begin cuda-f64-jacobians -->
-| Model / pose | Tree | Body J-L | Body J-W | Frame J-L | Frame J-W |
-|---|---:|---:|---:|---:|---:|
-| Arm / neutral | 2.48 / 47.94 | 11.74 / 115.01 | 12.26 / 115.05 | 11.92 / 115.11 | 12.45 / 115.12 |
-| A1 / neutral | 4.92 / 77.27 | 6.37 / 170.01 | 6.58 / 170.35 | 6.72 / 170.07 | 6.92 / 171.30 |
-| G1 / neutral | 8.52 / 141.71 | 11.80 / 307.44 | 12.23 / 307.57 | 12.16 / 307.61 | 12.55 / 307.60 |
-| Go2 / neutral | 4.92 / 77.35 | 6.16 / 170.31 | 6.38 / 169.98 | 6.60 / 170.12 | 6.81 / 171.02 |
-| Go2 / standing | 4.92 / 77.20 | 6.16 / 169.93 | 6.38 / 170.36 | 6.58 / 169.64 | 6.81 / 170.37 |
-| Go2 / crouched | 4.92 / 77.23 | 6.16 / 170.06 | 6.38 / 170.28 | 6.59 / 170.14 | 6.81 / 170.83 |
-| Panda / neutral | 3.54 / 60.34 | 13.43 / 139.99 | 14.01 / 140.86 | 13.63 / 140.20 | 14.22 / 140.36 |
-| Talos / neutral | 15.31 / 258.17 | 20.62 / 561.75 | 21.38 / 562.81 | 20.86 / 561.78 | 21.62 / 563.66 |
-<!-- bench:end cuda-f64-jacobians -->
+The nonlinear effects, generalized gravity, the energies, the Coriolis matrix, the
+centroidal momentum, map and their time variations, with their matrix-free products and
+derivatives. Pinocchio has the `NLE`, `Gravity`, `PE`, `KE`, `Coriolis`, `CMM`, `CMM-rate`,
+`AG`, `dAG` and `Centroidal-deriv` rows (`nonLinearEffects`, `computeGeneralizedGravity`,
+`computePotentialEnergy`, `computeKineticEnergy` (no armature; the benchmark models have
+none), `computeCoriolisMatrix`, `computeCentroidalMomentum`,
+`computeCentroidalMomentumTimeVariation`, `computeCentroidalMap`,
+`computeCentroidalMapTimeVariation`, `computeCentroidalDynamicsDerivatives`).
 
-## CUDA float results
+<!-- bench:begin family-centroidal -->
+ns per robot, compute only; CPU and Pinocchio run one robot, the batched backends 4096 robots. Fastest in bold; - = not available.
 
-The same measurements for the device kernels in single precision (`--precision
-float`): the model is built in double and cast, so both precisions use identical
-inertias and geometry up to rounding, and the checksums of the two runs agree. Every
-cell is `compute / end-to-end` in nanoseconds per robot, 4096 robots (see
-"What was measured" above). Only the CUDA
-backend has a float row here: the host rows (scalar, SIMD, Pinocchio) are double, so
-a "C32" speed-up below compares single-precision CUDA with double-precision CPU.
+<details open><summary>Arm / neutral</summary>
 
-### Dynamics
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NLE | 418 | 695 | 174 | 46.2 | 30.8 | 18.2 | **5.99** |
+| NLE-jvp | 1,008 | - | 423 | 84.4 | 67.1 | 42.7 | **13.2** |
+| NLE-vjp | 945 | - | 425 | 105 | 74.3 | 43.7 | **15.3** |
+| Gravity | 226 | 393 | 116 | 32.5 | 21.5 | 11.7 | **4.09** |
+| Gravity-jvp | 524 | - | 235 | 65.8 | 40.3 | 24.3 | **7.87** |
+| Gravity-vjp | 443 | - | 211 | 53.3 | 33.3 | 20.8 | **7.73** |
+| PE | 235 | 166 | 94.1 | 32.0 | 21.2 | 10.9 | **3.77** |
+| KE | 203 | 404 | 112 | 28.1 | 20.1 | 10.3 | **3.44** |
+| KE-grad | 359 | - | 177 | 45.1 | 29.2 | 15.3 | **5.65** |
+| Coriolis | 1,786 | 1,471 | 714 | 119 | 93.4 | 189 | **88.5** |
+| Coriolis-jvp | 4,886 | - | 1,911 | 370 | 286 | 451 | **224** |
+| Coriolis-vjp | 3,711 | - | 1,781 | 272 | 234 | 298 | **148** |
+| AG-vjp | 1,913 | - | 1,009 | 174 | 137 | 155 | **78.2** |
+| dAG-jvp | 4,763 | - | 1,900 | 343 | 269 | 432 | **213** |
+| dAG-vjp | 3,768 | - | 1,801 | 270 | 237 | 284 | **148** |
+| Coriolis-mv | 547 | - | 216 | 47.9 | 33.6 | 23.2 | **6.65** |
+| Coriolis-tmv | 526 | - | 222 | 50.9 | 34.9 | 23.9 | **6.65** |
+| Coriolis-mv-jvp | 1,559 | - | 544 | 104 | 74.5 | 55.9 | **15.5** |
+| Coriolis-mv-vjp | 1,620 | - | 614 | 118 | 82.7 | 56.8 | **18.1** |
+| Coriolis-tmv-jvp | 1,409 | - | 497 | 95.2 | 68.0 | 49.0 | **14.8** |
+| Coriolis-tmv-vjp | 1,620 | - | 612 | 119 | 82.8 | 56.9 | **18.0** |
+| CMM | 393 | 424 | 156 | 49.0 | 30.7 | 16.1 | **4.92** |
+| CMM-jvp | 591 | - | 256 | 67.1 | 39.7 | 24.2 | **9.25** |
+| CMM-vjp | 884 | - | 365 | 95.4 | 58.7 | 34.9 | **11.9** |
+| CMM-rate | 709 | 821 | 258 | 71.7 | 50.1 | 27.3 | **8.58** |
+| CMM-rate-jvp | 1,049 | - | 436 | 103 | 71.1 | 47.5 | **15.2** |
+| CMM-rate-vjp | 1,205 | - | 483 | 122 | 82.8 | 51.2 | **16.7** |
+| AG | 646 | 386 | 410 | 113 | 72.0 | 46.5 | **34.1** |
+| AG-tmv | 371 | - | 153 | 47.8 | 30.8 | 15.8 | **5.19** |
+| AG-tmv-jvp | 809 | - | 355 | 92.3 | 58.1 | 33.5 | **11.1** |
+| AG-tmv-vjp | 883 | - | 365 | 95.2 | 61.2 | 34.8 | **11.8** |
+| dAG | 1,002 | 1,023 | 532 | 158 | 87.9 | 61.4 | **41.2** |
+| dAG-mv | 567 | - | 234 | 62.6 | 39.7 | 23.5 | **8.52** |
+| dAG-tmv | 674 | - | 281 | 79.8 | 50.1 | 28.2 | **9.28** |
+| dAG-mv-jvp | 1,420 | - | 547 | 127 | 78.1 | 52.9 | **17.7** |
+| dAG-mv-vjp | 1,951 | - | 777 | 170 | 114 | 69.6 | **25.1** |
+| dAG-tmv-jvp | 2,079 | - | 792 | 180 | 113 | 75.2 | **24.6** |
+| dAG-tmv-vjp | 1,951 | - | 777 | 170 | 115 | 69.7 | **25.1** |
+| Centroidal-deriv | 1,820 | 2,403 | 1,384 | 348 | 187 | 88.8 | **43.6** |
 
-<!-- bench:begin cuda-f32-dynamics -->
-| Model / pose | RNEA | ABA | CRBA |
-|---|---:|---:|---:|
-| Arm / neutral | 5.71 / 34.38 | 39.91 / 73.77 | 6.63 / 73.03 |
-| A1 / neutral | 11.82 / 54.78 | 65.62 / 118.82 | 12.51 / 146.95 |
-| G1 / neutral | 26.50 / 104.27 | 124.52 / 220.78 | 29.40 / 424.65 |
-| Go2 / neutral | 11.77 / 55.10 | 65.58 / 120.37 | 12.57 / 148.54 |
-| Go2 / standing | 11.78 / 55.37 | 65.61 / 120.03 | 12.57 / 149.63 |
-| Go2 / crouched | 11.78 / 54.82 | 65.60 / 119.68 | 12.56 / 148.00 |
-| Panda / neutral | 8.66 / 42.20 | 50.28 / 91.19 | 11.01 / 99.86 |
-| Talos / neutral | 52.06 / 196.40 | 235.79 / 414.81 | 74.33 / 1379.26 |
-<!-- bench:end cuda-f32-dynamics -->
+</details>
 
-### Forward kinematics and frame poses
+<details><summary>A1 / neutral</summary>
 
-<!-- bench:begin cuda-f32-fk -->
-| Model / pose | FK | Frame pose | FK + frames |
-|---|---:|---:|---:|
-| Arm / neutral | 2.58 / 94.74 | 0.53 / 35.84 | 3.11 / 107.66 |
-| A1 / neutral | 4.37 / 145.06 | 6.11 / 351.54 | 11.32 / 459.16 |
-| G1 / neutral | 9.57 / 255.80 | 11.37 / 690.89 | 21.19 / 882.03 |
-| Go2 / neutral | 4.37 / 145.44 | 8.57 / 511.03 | 13.78 / 620.12 |
-| Go2 / standing | 4.36 / 144.45 | 8.57 / 512.28 | 13.91 / 621.48 |
-| Go2 / crouched | 4.36 / 144.68 | 8.55 / 510.11 | 13.78 / 621.08 |
-| Panda / neutral | 3.15 / 120.89 | 4.25 / 242.80 | 7.98 / 335.23 |
-| Talos / neutral | 18.23 / 469.14 | 18.49 / 1117.23 | 36.76 / 1463.94 |
-<!-- bench:end cuda-f32-fk -->
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NLE | 666 | 1,213 | 290 | 50.7 | 42.1 | 32.0 | **11.1** |
+| NLE-jvp | 1,629 | - | 699 | 123 | 95.9 | 73.5 | **26.3** |
+| NLE-vjp | 1,531 | - | 704 | 129 | 103 | 75.1 | **29.8** |
+| Gravity | 402 | 686 | 197 | 42.5 | 30.8 | 19.5 | **7.14** |
+| Gravity-jvp | 906 | - | 402 | 83.0 | 59.1 | 41.5 | **15.9** |
+| Gravity-vjp | 787 | - | 355 | 68.9 | 49.3 | 35.7 | **14.5** |
+| PE | 390 | 339 | 157 | 38.0 | 26.7 | 20.1 | **6.87** |
+| KE | 375 | 681 | 184 | 37.8 | 28.2 | 17.3 | **6.37** |
+| KE-grad | 645 | - | 296 | 57.9 | 42.5 | 26.0 | **11.0** |
+| Coriolis | 2,980 | 2,468 | 1,227 | 194 | 157 | 267 | **130** |
+| Coriolis-jvp | 8,143 | - | 3,000 | 519 | 452 | 633 | **309** |
+| Coriolis-vjp | 6,167 | - | 2,836 | 404 | 370 | 429 | **226** |
+| AG-vjp | 3,260 | - | 1,710 | 255 | 225 | 236 | **123** |
+| dAG-jvp | 8,212 | - | 3,247 | 562 | 455 | 633 | **309** |
+| dAG-vjp | 6,464 | - | 3,035 | 434 | 396 | 431 | **230** |
+| Coriolis-mv | 937 | - | 361 | 63.8 | 49.0 | 38.6 | **13.0** |
+| Coriolis-tmv | 905 | - | 373 | 65.9 | 51.2 | 39.8 | **13.9** |
+| Coriolis-mv-jvp | 2,609 | - | 910 | 151 | 116 | 92.5 | **28.2** |
+| Coriolis-mv-vjp | 2,705 | - | 1,020 | 169 | 131 | 94.7 | **34.2** |
+| Coriolis-tmv-jvp | 2,358 | - | 817 | 137 | 108 | 81.5 | **26.1** |
+| Coriolis-tmv-vjp | 2,704 | - | 1,018 | 170 | 131 | 94.8 | **34.1** |
+| CMM | 628 | 719 | 255 | 55.4 | 39.0 | 28.4 | **10.1** |
+| CMM-jvp | 996 | - | 428 | 88.0 | 59.1 | 42.1 | **17.1** |
+| CMM-vjp | 1,439 | - | 603 | 119 | 83.6 | 61.9 | **21.4** |
+| CMM-rate | 1,086 | 1,363 | 418 | 83.2 | 59.5 | 48.1 | **16.8** |
+| CMM-rate-jvp | 1,679 | - | 698 | 130 | 96.7 | 82.2 | **32.5** |
+| CMM-rate-vjp | 1,917 | - | 801 | 154 | 110 | 89.3 | **33.9** |
+| AG | 1,096 | 731 | 709 | 160 | 111 | 77.5 | **58.9** |
+| AG-tmv | 605 | - | 254 | 50.1 | 38.2 | 27.3 | **9.48** |
+| AG-tmv-jvp | 1,334 | - | 590 | 112 | 80.8 | 59.5 | **21.3** |
+| AG-tmv-vjp | 1,437 | - | 603 | 114 | 82.4 | 61.8 | **21.4** |
+| dAG | 1,720 | 1,732 | 920 | 201 | 141 | 106 | **69.8** |
+| dAG-mv | 957 | - | 396 | 79.7 | 54.7 | 40.8 | **15.6** |
+| dAG-tmv | 1,126 | - | 472 | 94.5 | 67.4 | 49.9 | **17.7** |
+| dAG-mv-jvp | 2,357 | - | 918 | 172 | 118 | 90.9 | **33.9** |
+| dAG-mv-vjp | 3,256 | - | 1,308 | 230 | 171 | 121 | **46.3** |
+| dAG-tmv-jvp | 3,466 | - | 1,356 | 243 | 174 | 132 | **47.8** |
+| dAG-tmv-vjp | 3,234 | - | 1,308 | 232 | 171 | 121 | **46.3** |
+| Centroidal-deriv | 3,062 | 4,122 | 2,410 | 514 | 299 | 151 | **78.0** |
 
-### Body/frame velocities and accelerations
+</details>
 
-<!-- bench:begin cuda-f32-motions -->
-| Model / pose | Body velocity | Frame velocity all | Frame velocity target | Body acceleration | Frame acceleration all | Frame acceleration target |
+<details><summary>G1 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NLE | 1,246 | 2,380 | 548 | 87.7 | 71.3 | 59.5 | **25.1** |
+| NLE-jvp | 3,045 | - | 1,318 | 207 | 172 | 137 | **59.5** |
+| NLE-vjp | 2,901 | - | 1,346 | 213 | 175 | 140 | **68.0** |
+| Gravity | 711 | 1,431 | 381 | 61.4 | 52.0 | 37.2 | **16.5** |
+| Gravity-jvp | 1,668 | - | 780 | 129 | 102 | 80.1 | **32.4** |
+| Gravity-vjp | 1,435 | - | 678 | 110 | 86.5 | 67.0 | **28.8** |
+| PE | 725 | 645 | 303 | 57.2 | 42.7 | 44.1 | **17.3** |
+| KE | 647 | 1,393 | 351 | 55.7 | 46.7 | 32.3 | **14.4** |
+| KE-grad | 1,162 | - | 569 | 95.0 | 74.0 | 49.4 | **23.2** |
+| Coriolis | 5,911 | 5,121 | 2,819 | 481 | 438 | 638 | **329** |
+| Coriolis-jvp | 16,070 | - | 6,651 | 1,357 | 1,175 | 1,485 | **759** |
+| Coriolis-vjp | 12,198 | - | 5,835 | 820 | 755 | 984 | **545** |
+| AG-vjp | 6,210 | - | 3,357 | 476 | 439 | 511 | **293** |
+| dAG-jvp | 15,758 | - | 6,389 | 1,077 | 918 | 1,440 | **732** |
+| dAG-vjp | 12,392 | - | 5,955 | 833 | 773 | 947 | **547** |
+| Coriolis-mv | 1,709 | - | 672 | 105 | 85.8 | 71.7 | **24.8** |
+| Coriolis-tmv | 1,638 | - | 705 | 109 | 91.1 | 74.5 | **27.9** |
+| Coriolis-mv-jvp | 4,886 | - | 1,689 | 257 | 212 | 172 | **55.0** |
+| Coriolis-mv-vjp | 5,078 | - | 1,941 | 291 | 240 | 177 | **67.8** |
+| Coriolis-tmv-jvp | 4,355 | - | 1,536 | 230 | 198 | 151 | **51.4** |
+| Coriolis-tmv-vjp | 5,056 | - | 1,933 | 291 | 240 | 177 | **67.8** |
+| CMM | 1,180 | 1,463 | 489 | 81.9 | 66.9 | 58.6 | **23.6** |
+| CMM-jvp | 1,820 | - | 805 | 134 | 104 | 83.7 | **37.5** |
+| CMM-vjp | 2,716 | - | 1,168 | 193 | 149 | 124 | **51.6** |
+| CMM-rate | 2,074 | 2,700 | 799 | 130 | 104 | 95.9 | **43.1** |
+| CMM-rate-jvp | 3,132 | - | 1,298 | 209 | 170 | 157 | **74.1** |
+| CMM-rate-vjp | 3,633 | - | 1,556 | 238 | 195 | 174 | **82.8** |
+| AG | 2,122 | 1,431 | 1,347 | 290 | 212 | 150 | **122** |
+| AG-tmv | 1,129 | - | 489 | 80.4 | 65.5 | 56.3 | **22.5** |
+| AG-tmv-jvp | 2,483 | - | 1,145 | 184 | 146 | 119 | **51.7** |
+| AG-tmv-vjp | 2,691 | - | 1,164 | 188 | 148 | 124 | **51.4** |
+| dAG | 3,275 | 3,438 | 1,747 | 365 | 265 | 204 | **143** |
+| dAG-mv | 1,740 | - | 754 | 124 | 95.5 | 81.1 | **35.4** |
+| dAG-tmv | 2,099 | - | 918 | 153 | 120 | 100.0 | **42.9** |
+| dAG-mv-jvp | 4,364 | - | 1,704 | 274 | 216 | 176 | **72.1** |
+| dAG-mv-vjp | 6,095 | - | 2,500 | 386 | 315 | 238 | **103** |
+| dAG-tmv-jvp | 6,565 | - | 2,545 | 400 | 318 | 257 | **106** |
+| dAG-tmv-vjp | 6,077 | - | 2,503 | 386 | 316 | 239 | **103** |
+| Centroidal-deriv | 5,888 | 8,232 | 4,777 | 1,005 | 586 | 292 | **156** |
+
+</details>
+
+<details><summary>Go2 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NLE | 669 | 1,189 | 286 | 51.4 | 42.0 | 32.0 | **11.2** |
+| NLE-jvp | 1,648 | - | 695 | 123 | 95.9 | 73.5 | **26.5** |
+| NLE-vjp | 1,548 | - | 703 | 129 | 103 | 74.9 | **29.8** |
+| Gravity | 403 | 689 | 197 | 41.7 | 30.6 | 19.5 | **7.12** |
+| Gravity-jvp | 917 | - | 401 | 80.9 | 59.5 | 41.6 | **15.9** |
+| Gravity-vjp | 789 | - | 356 | 69.5 | 49.6 | 35.8 | **14.2** |
+| PE | 393 | 345 | 154 | 36.3 | 26.9 | 20.0 | **6.87** |
+| KE | 375 | 679 | 183 | 36.2 | 28.4 | 17.3 | **6.39** |
+| KE-grad | 649 | - | 293 | 57.7 | 42.6 | 25.9 | **11.1** |
+| Coriolis | 2,995 | 2,437 | 1,222 | 194 | 157 | 268 | **129** |
+| Coriolis-jvp | 8,173 | - | 3,028 | 518 | 454 | 630 | **309** |
+| Coriolis-vjp | 6,189 | - | 2,864 | 405 | 369 | 429 | **226** |
+| AG-vjp | 3,267 | - | 1,717 | 256 | 226 | 235 | **123** |
+| dAG-jvp | 8,286 | - | 3,269 | 565 | 458 | 632 | **308** |
+| dAG-vjp | 6,486 | - | 3,048 | 435 | 396 | 428 | **229** |
+| Coriolis-mv | 959 | - | 358 | 62.4 | 49.7 | 38.6 | **13.0** |
+| Coriolis-tmv | 910 | - | 371 | 66.0 | 51.9 | 39.9 | **13.7** |
+| Coriolis-mv-jvp | 2,622 | - | 904 | 151 | 116 | 92.5 | **28.4** |
+| Coriolis-mv-vjp | 2,733 | - | 1,019 | 171 | 131 | 95.0 | **34.5** |
+| Coriolis-tmv-jvp | 2,357 | - | 817 | 139 | 108 | 81.3 | **26.2** |
+| Coriolis-tmv-vjp | 2,738 | - | 1,021 | 171 | 131 | 94.8 | **34.4** |
+| CMM | 637 | 711 | 250 | 52.4 | 39.8 | 28.4 | **10.1** |
+| CMM-jvp | 996 | - | 420 | 85.8 | 59.9 | 42.1 | **16.9** |
+| CMM-vjp | 1,438 | - | 599 | 114 | 84.8 | 62.0 | **21.5** |
+| CMM-rate | 1,094 | 1,387 | 413 | 82.8 | 60.6 | 48.2 | **17.0** |
+| CMM-rate-jvp | 1,696 | - | 693 | 130 | 97.9 | 82.1 | **32.8** |
+| CMM-rate-vjp | 1,897 | - | 794 | 153 | 111 | 89.5 | **33.9** |
+| AG | 1,066 | 720 | 706 | 160 | 112 | 77.3 | **58.8** |
+| AG-tmv | 596 | - | 251 | 48.0 | 39.6 | 27.4 | **9.52** |
+| AG-tmv-jvp | 1,305 | - | 584 | 111 | 83.5 | 59.5 | **21.5** |
+| AG-tmv-vjp | 1,412 | - | 597 | 111 | 85.1 | 61.9 | **21.4** |
+| dAG | 1,672 | 1,711 | 909 | 206 | 141 | 106 | **69.8** |
+| dAG-mv | 938 | - | 388 | 77.8 | 55.6 | 40.7 | **15.7** |
+| dAG-tmv | 1,109 | - | 469 | 91.2 | 69.1 | 50.0 | **17.8** |
+| dAG-mv-jvp | 2,306 | - | 906 | 168 | 120 | 90.5 | **33.8** |
+| dAG-mv-vjp | 3,179 | - | 1,306 | 228 | 173 | 122 | **46.9** |
+| dAG-tmv-jvp | 3,412 | - | 1,342 | 237 | 176 | 132 | **48.1** |
+| dAG-tmv-vjp | 3,181 | - | 1,310 | 229 | 173 | 122 | **46.7** |
+| Centroidal-deriv | 3,020 | 4,016 | 2,393 | 516 | 304 | 151 | **77.6** |
+
+</details>
+
+<details><summary>Go2 / standing</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NLE | 649 | 1,141 | 288 | 53.2 | 41.9 | 32.0 | **11.2** |
+| NLE-jvp | 1,592 | - | 697 | 122 | 95.2 | 73.6 | **26.5** |
+| NLE-vjp | 1,509 | - | 703 | 129 | 102 | 74.9 | **29.7** |
+| Gravity | 385 | 644 | 196 | 41.9 | 30.5 | 19.5 | **7.11** |
+| Gravity-jvp | 879 | - | 401 | 79.5 | 58.5 | 41.6 | **15.9** |
+| Gravity-vjp | 761 | - | 355 | 67.0 | 49.3 | 35.8 | **14.2** |
+| PE | 370 | 310 | 154 | 37.2 | 26.4 | 20.1 | **6.91** |
+| KE | 351 | 631 | 184 | 36.4 | 28.1 | 17.3 | **6.38** |
+| KE-grad | 612 | - | 295 | 56.3 | 42.5 | 25.9 | **11.1** |
+| Coriolis | 2,890 | 2,325 | 1,225 | 194 | 156 | 268 | **129** |
+| Coriolis-jvp | 7,839 | - | 3,007 | 504 | 452 | 632 | **308** |
+| Coriolis-vjp | 5,955 | - | 2,843 | 406 | 368 | 429 | **226** |
+| AG-vjp | 3,179 | - | 1,712 | 257 | 226 | 236 | **124** |
+| dAG-jvp | 7,922 | - | 3,240 | 563 | 456 | 633 | **308** |
+| dAG-vjp | 6,268 | - | 3,041 | 434 | 398 | 429 | **229** |
+| Coriolis-mv | 895 | - | 360 | 63.1 | 49.3 | 38.6 | **13.1** |
+| Coriolis-tmv | 874 | - | 374 | 65.2 | 51.5 | 40.0 | **13.7** |
+| Coriolis-mv-jvp | 2,559 | - | 904 | 150 | 116 | 92.6 | **28.3** |
+| Coriolis-mv-vjp | 2,652 | - | 1,023 | 169 | 131 | 94.9 | **34.5** |
+| Coriolis-tmv-jvp | 2,299 | - | 822 | 137 | 108 | 81.4 | **26.2** |
+| Coriolis-tmv-vjp | 2,594 | - | 1,024 | 169 | 131 | 94.9 | **34.4** |
+| CMM | 583 | 665 | 252 | 51.7 | 39.2 | 28.4 | **10.1** |
+| CMM-jvp | 922 | - | 421 | 83.7 | 59.5 | 42.1 | **16.9** |
+| CMM-vjp | 1,359 | - | 603 | 112 | 83.6 | 62.0 | **21.5** |
+| CMM-rate | 1,020 | 1,287 | 415 | 81.4 | 61.2 | 48.1 | **16.9** |
+| CMM-rate-jvp | 1,570 | - | 696 | 129 | 96.4 | 82.1 | **32.8** |
+| CMM-rate-vjp | 1,810 | - | 797 | 152 | 109 | 89.3 | **33.8** |
+| AG | 1,013 | 666 | 707 | 162 | 111 | 77.6 | **58.9** |
+| AG-tmv | 562 | - | 252 | 47.2 | 38.8 | 27.4 | **9.54** |
+| AG-tmv-jvp | 1,254 | - | 586 | 111 | 81.9 | 59.5 | **21.4** |
+| AG-tmv-vjp | 1,361 | - | 601 | 111 | 83.4 | 61.9 | **21.4** |
+| dAG | 1,610 | 1,613 | 910 | 206 | 142 | 105 | **69.6** |
+| dAG-mv | 883 | - | 388 | 77.1 | 56.3 | 40.7 | **15.7** |
+| dAG-tmv | 1,071 | - | 469 | 91.6 | 69.2 | 50.0 | **17.8** |
+| dAG-mv-jvp | 2,208 | - | 907 | 168 | 121 | 90.6 | **33.8** |
+| dAG-mv-vjp | 3,052 | - | 1,315 | 226 | 173 | 122 | **47.0** |
+| dAG-tmv-jvp | 3,267 | - | 1,338 | 240 | 177 | 132 | **48.1** |
+| dAG-tmv-vjp | 3,052 | - | 1,312 | 230 | 174 | 122 | **46.7** |
+| Centroidal-deriv | 2,883 | 3,860 | 2,403 | 522 | 303 | 151 | **78.0** |
+
+</details>
+
+<details><summary>Go2 / crouched</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NLE | 633 | 1,148 | 288 | 50.3 | 41.9 | 32.0 | **11.2** |
+| NLE-jvp | 1,537 | - | 696 | 122 | 95.7 | 73.5 | **26.5** |
+| NLE-vjp | 1,452 | - | 706 | 128 | 103 | 74.8 | **29.7** |
+| Gravity | 382 | 647 | 198 | 42.2 | 30.6 | 19.5 | **7.12** |
+| Gravity-jvp | 863 | - | 404 | 79.3 | 58.6 | 41.6 | **15.9** |
+| Gravity-vjp | 749 | - | 356 | 68.2 | 49.7 | 35.8 | **14.3** |
+| PE | 372 | 323 | 157 | 37.0 | 26.5 | 20.1 | **6.87** |
+| KE | 353 | 642 | 184 | 36.9 | 28.3 | 17.3 | **6.40** |
+| KE-grad | 612 | - | 297 | 57.9 | 42.3 | 25.9 | **11.1** |
+| Coriolis | 2,821 | 2,329 | 1,225 | 193 | 157 | 268 | **130** |
+| Coriolis-jvp | 7,663 | - | 3,006 | 519 | 456 | 630 | **308** |
+| Coriolis-vjp | 5,768 | - | 2,842 | 403 | 371 | 429 | **226** |
+| AG-vjp | 3,102 | - | 1,710 | 256 | 227 | 236 | **124** |
+| dAG-jvp | 7,723 | - | 3,237 | 570 | 457 | 631 | **308** |
+| dAG-vjp | 6,094 | - | 3,032 | 435 | 398 | 428 | **229** |
+| Coriolis-mv | 900 | - | 358 | 63.1 | 49.6 | 38.6 | **13.0** |
+| Coriolis-tmv | 857 | - | 375 | 66.5 | 51.7 | 40.0 | **13.7** |
+| Coriolis-mv-jvp | 2,454 | - | 906 | 150 | 116 | 92.5 | **28.3** |
+| Coriolis-mv-vjp | 2,555 | - | 1,022 | 171 | 131 | 94.9 | **34.5** |
+| Coriolis-tmv-jvp | 2,215 | - | 821 | 136 | 107 | 81.4 | **26.1** |
+| Coriolis-tmv-vjp | 2,552 | - | 1,021 | 169 | 131 | 94.9 | **34.4** |
+| CMM | 596 | 672 | 254 | 52.5 | 39.4 | 28.4 | **10.2** |
+| CMM-jvp | 936 | - | 424 | 85.2 | 59.5 | 42.1 | **16.9** |
+| CMM-vjp | 1,362 | - | 604 | 114 | 84.9 | 62.1 | **21.5** |
+| CMM-rate | 1,029 | 1,289 | 416 | 81.6 | 59.5 | 48.1 | **17.0** |
+| CMM-rate-jvp | 1,586 | - | 697 | 128 | 95.6 | 82.1 | **32.8** |
+| CMM-rate-vjp | 1,816 | - | 811 | 153 | 109 | 89.6 | **33.8** |
+| AG | 1,031 | 676 | 707 | 162 | 111 | 77.3 | **59.2** |
+| AG-tmv | 573 | - | 255 | 46.2 | 38.6 | 27.4 | **9.55** |
+| AG-tmv-jvp | 1,267 | - | 591 | 109 | 81.8 | 59.6 | **21.4** |
+| AG-tmv-vjp | 1,362 | - | 604 | 109 | 83.0 | 61.9 | **21.4** |
+| dAG | 1,613 | 1,621 | 912 | 204 | 141 | 106 | **69.8** |
+| dAG-mv | 901 | - | 392 | 76.8 | 54.8 | 40.8 | **15.7** |
+| dAG-tmv | 1,068 | - | 474 | 90.0 | 68.2 | 49.9 | **17.8** |
+| dAG-mv-jvp | 2,223 | - | 912 | 166 | 118 | 90.4 | **33.9** |
+| dAG-mv-vjp | 3,056 | - | 1,313 | 224 | 172 | 122 | **47.0** |
+| dAG-tmv-jvp | 3,260 | - | 1,363 | 236 | 176 | 132 | **48.1** |
+| dAG-tmv-vjp | 3,055 | - | 1,310 | 229 | 173 | 122 | **46.8** |
+| Centroidal-deriv | 2,888 | 3,860 | 2,397 | 495 | 301 | 151 | **77.8** |
+
+</details>
+
+<details><summary>Panda / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NLE | 489 | 840 | 209 | 48.5 | 35.1 | 23.6 | **8.07** |
+| NLE-jvp | 1,178 | - | 512 | 98.6 | 76.5 | 55.0 | **18.3** |
+| NLE-vjp | 1,109 | - | 526 | 115 | 82.4 | 56.2 | **20.8** |
+| Gravity | 268 | 478 | 140 | 35.8 | 24.0 | 14.3 | **4.99** |
+| Gravity-jvp | 635 | - | 292 | 71.0 | 46.6 | 30.8 | **11.0** |
+| Gravity-vjp | 534 | - | 258 | 58.2 | 38.4 | 26.6 | **10.4** |
+| PE | 276 | 219 | 111 | 34.5 | 22.0 | 13.6 | **4.85** |
+| KE | 244 | 488 | 132 | 31.2 | 22.5 | 12.9 | **4.31** |
+| KE-grad | 435 | - | 213 | 48.7 | 33.7 | 19.2 | **6.95** |
+| Coriolis | 2,213 | 1,840 | 931 | 152 | **120** | 258 | 120 |
+| Coriolis-jvp | 6,059 | - | 2,540 | 494 | 394 | 604 | **304** |
+| Coriolis-vjp | 4,600 | - | 2,351 | 342 | 303 | 400 | **203** |
+| AG-vjp | 2,334 | - | 1,300 | 207 | 173 | 200 | **108** |
+| dAG-jvp | 5,792 | - | 2,430 | 425 | 355 | 572 | **275** |
+| dAG-vjp | 4,585 | - | 2,303 | 338 | 302 | 370 | **201** |
+| Coriolis-mv | 653 | - | 263 | 53.1 | 38.3 | 29.0 | **9.53** |
+| Coriolis-tmv | 628 | - | 273 | 54.1 | 40.1 | 30.0 | **10.0** |
+| Coriolis-mv-jvp | 1,841 | - | 670 | 121 | 90.1 | 70.3 | **20.5** |
+| Coriolis-mv-vjp | 1,926 | - | 765 | 137 | 100 | 71.5 | **24.8** |
+| Coriolis-tmv-jvp | 1,666 | - | 614 | 109 | 82.1 | 61.4 | **19.4** |
+| Coriolis-tmv-vjp | 1,923 | - | 763 | 138 | 100 | 71.6 | **24.9** |
+| CMM | 461 | 510 | 185 | 51.2 | 32.8 | 20.5 | **6.29** |
+| CMM-jvp | 699 | - | 311 | 74.1 | 46.9 | 31.1 | **12.0** |
+| CMM-vjp | 1,042 | - | 446 | 102 | 66.9 | 45.3 | **15.2** |
+| CMM-rate | 819 | 978 | 312 | 73.8 | 49.5 | 35.4 | **11.7** |
+| CMM-rate-jvp | 1,226 | - | 523 | 112 | 79.8 | 61.4 | **21.3** |
+| CMM-rate-vjp | 1,412 | - | 606 | 134 | 88.7 | 66.7 | **22.6** |
+| AG | 770 | 485 | 525 | 133 | 85.6 | 58.8 | **45.3** |
+| AG-tmv | 436 | - | 185 | 48.6 | 31.3 | 19.8 | **6.37** |
+| AG-tmv-jvp | 954 | - | 435 | 98.7 | 66.4 | 43.7 | **14.8** |
+| AG-tmv-vjp | 1,039 | - | 446 | 100 | 68.2 | 45.3 | **15.3** |
+| dAG | 1,210 | 1,239 | 679 | 172 | 107 | 78.2 | **53.8** |
+| dAG-mv | 670 | - | 284 | 65.0 | 43.4 | 30.1 | **11.1** |
+| dAG-tmv | 796 | - | 346 | 77.4 | 53.3 | 36.6 | **12.3** |
+| dAG-mv-jvp | 1,675 | - | 668 | 137 | 92.3 | 67.8 | **24.0** |
+| dAG-mv-vjp | 2,322 | - | 979 | 191 | 133 | 90.1 | **33.2** |
+| dAG-tmv-jvp | 2,471 | - | 991 | 197 | 135 | 97.6 | **33.2** |
+| dAG-tmv-vjp | 2,322 | - | 979 | 192 | 134 | 90.0 | **33.2** |
+| Centroidal-deriv | 2,185 | 2,966 | 1,768 | 409 | 230 | 114 | **56.5** |
+
+</details>
+
+<details><summary>Talos / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NLE | 2,071 | 4,352 | 1,066 | 157 | 132 | 111 | **49.4** |
+| NLE-jvp | 5,238 | - | 2,597 | 382 | 325 | 258 | **116** |
+| NLE-vjp | 5,102 | - | 2,635 | 388 | 329 | 265 | **132** |
+| Gravity | 1,224 | 2,529 | 772 | 116 | 96.5 | 70.0 | **33.3** |
+| Gravity-jvp | 2,960 | - | 1,558 | 234 | 194 | 152 | **65.6** |
+| Gravity-vjp | 2,582 | - | 1,346 | 198 | 163 | 126 | **57.0** |
+| PE | 1,210 | 1,321 | 600 | 89.6 | 75.6 | 81.7 | **38.5** |
+| KE | 1,126 | 2,560 | 670 | 98.5 | 85.1 | 60.3 | **28.5** |
+| KE-grad | 2,054 | - | 1,113 | 166 | 136 | 93.4 | **46.9** |
+| Coriolis | 11,212 | 9,867 | 10,124 | 3,456 | 2,865 | 1,398 | **637** |
+| Coriolis-jvp | 30,997 | - | 18,546 | 3,694 | 3,360 | 3,127 | **1,663** |
+| Coriolis-vjp | 23,063 | - | 14,095 | 2,050 | 1,821 | 2,068 | **1,159** |
+| AG-vjp | 11,215 | - | 6,700 | 943 | 875 | 1,018 | **611** |
+| dAG-jvp | 28,180 | - | 13,716 | 2,201 | 1,959 | 2,886 | **1,438** |
+| dAG-vjp | 22,400 | - | 11,941 | 1,661 | 1,553 | 1,898 | **1,139** |
+| Coriolis-mv | 3,038 | - | 1,310 | 190 | 162 | 135 | **48.0** |
+| Coriolis-tmv | 2,901 | - | 1,369 | 197 | 171 | 140 | **54.9** |
+| Coriolis-mv-jvp | 8,478 | - | 3,370 | 475 | 409 | 323 | **105** |
+| Coriolis-mv-vjp | 8,958 | - | 3,831 | 539 | 463 | 334 | **132** |
+| Coriolis-tmv-jvp | 7,660 | - | 3,015 | 427 | 379 | 283 | **98.2** |
+| Coriolis-tmv-vjp | 8,956 | - | 3,812 | 539 | 462 | 334 | **132** |
+| CMM | 2,003 | 2,653 | 972 | 145 | 121 | 112 | **54.7** |
+| CMM-jvp | 3,221 | - | 1,583 | 233 | 195 | 158 | **80.6** |
+| CMM-vjp | 4,719 | - | 2,294 | 344 | 282 | 239 | **114** |
+| CMM-rate | 3,460 | 4,974 | 1,584 | 237 | 194 | 183 | **93.7** |
+| CMM-rate-jvp | 5,373 | - | 2,575 | 379 | 319 | 298 | **149** |
+| CMM-rate-vjp | 6,331 | - | 3,070 | 439 | 365 | 332 | **169** |
+| AG | 3,702 | 2,732 | 2,905 | 664 | 527 | 281 | **233** |
+| AG-tmv | 1,921 | - | 989 | 150 | 124 | 107 | **52.6** |
+| AG-tmv-jvp | 4,396 | - | 2,271 | 330 | 277 | 229 | **114** |
+| AG-tmv-vjp | 4,720 | - | 2,284 | 342 | 281 | 239 | **114** |
+| dAG | 5,828 | 6,360 | 3,666 | 783 | 624 | 377 | **268** |
+| dAG-mv | 3,100 | - | 1,471 | 217 | 180 | 153 | **76.4** |
+| dAG-tmv | 3,709 | - | 1,819 | 266 | 226 | 191 | **93.1** |
+| dAG-mv-jvp | 7,751 | - | 3,419 | 491 | 414 | 335 | **148** |
+| dAG-mv-vjp | 10,999 | - | 4,973 | 712 | 610 | 459 | **216** |
+| dAG-tmv-jvp | 11,570 | - | 5,147 | 725 | 616 | 495 | **220** |
+| dAG-tmv-vjp | 10,892 | - | 4,973 | 718 | 613 | 459 | **216** |
+| Centroidal-deriv | 10,521 | 15,236 | 11,695 | 2,247 | 1,626 | 559 | **303** |
+
+</details>
+<!-- bench:end family-centroidal -->
+
+<!-- bench:begin family-centroidal-end-to-end -->
+End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 3.62 / 69.84 | 0.49 / 32.55 | 0.51 / 32.22 | 6.11 / 71.60 | 0.50 / 33.92 | 0.51 / 33.94 |
-| A1 / neutral | 7.78 / 104.01 | 2.92 / 207.37 | 0.51 / 46.14 | 10.61 / 106.30 | 2.79 / 209.41 | 0.51 / 49.41 |
-| G1 / neutral | 15.92 / 177.37 | 7.68 / 390.79 | 0.51 / 80.36 | 23.10 / 185.04 | 7.63 / 395.68 | 0.51 / 86.56 |
-| Go2 / neutral | 7.76 / 103.70 | 5.82 / 286.05 | 0.52 / 46.02 | 10.53 / 106.02 | 5.84 / 288.01 | 0.52 / 49.31 |
-| Go2 / standing | 7.75 / 103.60 | 5.82 / 286.99 | 0.52 / 46.06 | 10.52 / 105.75 | 5.84 / 289.17 | 0.52 / 49.26 |
-| Go2 / crouched | 7.75 / 103.73 | 5.81 / 286.40 | 0.52 / 46.04 | 10.52 / 105.88 | 5.83 / 288.59 | 0.52 / 49.58 |
-| Panda / neutral | 5.85 / 84.16 | 1.93 / 141.99 | 0.53 / 37.32 | 7.86 / 86.92 | 1.94 / 144.30 | 0.52 / 39.17 |
-| Talos / neutral | 29.72 / 319.20 | 12.20 / 645.29 | 0.51 / 142.27 | 43.67 / 332.38 | 12.23 / 659.03 | 0.51 / 155.97 |
-<!-- bench:end cuda-f32-motions -->
+| NLE | 1.02x (1.02-1.03) | 1.03x (1.02-1.04) | 1.18x (1.10-1.26) | 1.21x (1.18-1.34) | 3.53x (3.36-3.71) | 4.82x (3.91-5.61) |
+| NLE-jvp | 1.01x (1.01-1.02) | 1.01x (1.01-1.03) | 1.08x (1.07-1.17) | 1.09x (1.07-1.18) | 2.10x (2.02-2.16) | 2.61x (2.23-3.09) |
+| NLE-vjp | 1.01x (1.01-1.01) | 1.01x (1.01-1.02) | 1.07x (1.06-1.16) | 1.09x (1.07-1.17) | 2.08x (2.00-2.13) | 2.44x (2.09-2.81) |
+| Gravity | 1.04x (1.03-1.05) | 1.05x (1.04-1.06) | 1.20x (1.16-1.40) | 1.28x (1.26-1.40) | 5.14x (4.76-5.33) | 7.08x (5.30-7.97) |
+| Gravity-jvp | 1.02x (1.01-1.03) | 1.02x (1.01-1.03) | 1.10x (1.04-1.21) | 1.15x (1.14-1.24) | 2.95x (2.73-3.03) | 3.69x (3.25-4.61) |
+| Gravity-vjp | 1.02x (1.01-1.03) | 1.02x (1.02-1.03) | 1.12x (1.11-1.22) | 1.17x (1.16-1.31) | 3.26x (3.08-3.37) | 4.02x (3.51-4.63) |
+| PE | 1.03x (1.02-1.05) | 1.05x (1.05-1.06) | 1.23x (1.17-1.36) | 1.32x (1.26-1.41) | 4.03x (3.43-4.55) | 5.78x (3.71-7.17) |
+| KE | 1.04x (1.02-1.06) | 1.05x (1.04-1.05) | 1.23x (1.17-1.38) | 1.30x (1.25-1.36) | 4.52x (4.31-4.73) | 6.21x (4.66-7.33) |
+| KE-grad | 1.03x (1.01-1.04) | 1.03x (1.03-1.03) | 1.14x (1.10-1.26) | 1.20x (1.19-1.27) | 4.12x (3.81-4.22) | 4.83x (4.05-5.91) |
+| Coriolis | 1.01x (1.01-1.01) | 1.01x (1.01-1.02) | 1.04x (1.01-1.18) | 1.06x (1.02-1.16) | 1.92x (1.57-2.84) | 2.04x (1.73-3.04) |
+| Coriolis-jvp | 1.00x (1.00-1.01) | 1.00x (1.00-1.01) | 1.02x (0.99-1.05) | 1.03x (1.02-1.06) | 1.39x (1.24-1.82) | 1.44x (1.29-1.78) |
+| Coriolis-vjp | 1.01x (1.00-1.01) | 1.00x (1.00-1.01) | 1.02x (1.02-1.05) | 1.02x (1.02-1.05) | 1.18x (1.13-1.19) | 1.19x (1.13-1.19) |
+| AG-vjp | 1.01x (1.00-1.02) | 1.01x (1.00-1.02) | 1.04x (1.03-1.14) | 1.04x (1.04-1.12) | 1.33x (1.26-1.35) | 1.34x (1.23-1.36) |
+| dAG-jvp | 1.00x (1.00-1.01) | 1.00x (1.00-1.01) | 1.02x (1.01-1.04) | 1.03x (1.02-1.07) | 1.24x (1.19-1.26) | 1.29x (1.19-1.30) |
+| dAG-vjp | 1.01x (1.00-1.01) | 1.00x (1.00-1.01) | 1.02x (1.01-1.07) | 1.02x (1.02-1.07) | 1.18x (1.14-1.19) | 1.19x (1.13-1.19) |
+| Coriolis-mv | 1.02x (1.01-1.02) | 1.02x (1.02-1.03) | 1.13x (1.08-1.29) | 1.17x (1.16-1.27) | 3.10x (2.95-3.13) | 4.26x (3.98-5.23) |
+| Coriolis-tmv | 1.02x (1.01-1.03) | 1.02x (1.02-1.03) | 1.13x (1.13-1.25) | 1.17x (1.16-1.24) | 3.02x (2.89-3.07) | 4.14x (3.61-5.23) |
+| Coriolis-mv-jvp | 1.01x (1.01-1.01) | 1.01x (1.01-1.02) | 1.05x (1.05-1.13) | 1.08x (1.07-1.13) | 1.88x (1.81-1.89) | 2.51x (2.36-2.78) |
+| Coriolis-mv-vjp | 1.01x (0.99-1.01) | 1.02x (1.01-1.02) | 1.05x (1.02-1.11) | 1.07x (1.06-1.14) | 1.85x (1.79-1.88) | 2.24x (2.09-2.58) |
+| Coriolis-tmv-jvp | 1.01x (1.00-1.01) | 1.01x (1.01-1.02) | 1.06x (1.05-1.14) | 1.08x (1.08-1.16) | 2.00x (1.93-2.01) | 2.63x (2.46-2.88) |
+| Coriolis-tmv-vjp | 1.01x (1.00-1.01) | 1.02x (1.01-1.02) | 1.05x (1.04-1.13) | 1.07x (1.06-1.15) | 1.86x (1.78-1.88) | 2.23x (2.09-2.55) |
+| CMM | 1.03x (1.02-1.04) | 1.03x (1.03-1.04) | 1.16x (1.11-1.31) | 1.22x (1.18-1.33) | 3.46x (2.85-3.92) | 4.71x (3.00-6.42) |
+| CMM-jvp | 1.02x (1.02-1.03) | 1.02x (1.02-1.03) | 1.10x (1.07-1.22) | 1.14x (1.13-1.22) | 2.65x (2.32-2.95) | 3.19x (2.35-3.85) |
+| CMM-vjp | 1.01x (1.00-1.02) | 1.01x (1.01-1.02) | 1.07x (1.05-1.14) | 1.11x (1.09-1.16) | 2.31x (2.10-2.42) | 2.98x (2.25-3.37) |
+| CMM-rate | 1.01x (1.00-1.02) | 1.02x (1.01-1.02) | 1.11x (1.07-1.18) | 1.14x (1.12-1.18) | 2.45x (2.13-2.75) | 3.21x (2.17-4.19) |
+| CMM-rate-jvp | 1.01x (1.00-1.01) | 1.02x (1.01-1.03) | 1.07x (1.04-1.11) | 1.09x (1.07-1.14) | 1.85x (1.70-2.00) | 2.14x (1.73-2.78) |
+| CMM-rate-vjp | 1.01x (1.01-1.01) | 1.00x (1.00-1.01) | 1.05x (1.04-1.13) | 1.08x (1.06-1.15) | 1.91x (1.80-1.97) | 2.26x (1.86-2.68) |
+| AG | 1.02x (1.01-1.03) | 1.01x (1.01-1.02) | 1.05x (1.04-1.10) | 1.08x (1.07-1.15) | 3.09x (2.91-3.18) | 2.57x (2.21-2.75) |
+| AG-tmv | 1.03x (1.01-1.04) | 1.03x (1.03-1.04) | 1.19x (1.10-1.30) | 1.21x (1.14-1.31) | 3.95x (3.46-4.20) | 5.49x (3.73-6.37) |
+| AG-tmv-jvp | 1.02x (1.01-1.03) | 1.01x (1.01-1.02) | 1.09x (1.05-1.20) | 1.10x (1.09-1.18) | 2.36x (2.14-2.48) | 3.01x (2.26-3.48) |
+| AG-tmv-vjp | 1.01x (1.01-1.02) | 1.01x (1.01-1.02) | 1.07x (1.05-1.19) | 1.11x (1.06-1.18) | 2.31x (2.10-2.42) | 3.00x (2.25-3.37) |
+| dAG | 1.01x (1.01-1.02) | 1.01x (1.01-1.03) | 1.06x (0.96-1.08) | 1.06x (1.06-1.10) | 2.53x (2.42-2.66) | 2.33x (2.05-2.43) |
+| dAG-mv | 1.02x (1.02-1.03) | 1.02x (1.02-1.02) | 1.11x (1.07-1.13) | 1.15x (1.13-1.22) | 2.72x (2.35-3.02) | 3.42x (2.43-4.15) |
+| dAG-tmv | 1.01x (1.00-1.02) | 1.02x (1.02-1.02) | 1.09x (1.07-1.22) | 1.13x (1.11-1.18) | 2.61x (2.37-2.76) | 3.41x (2.53-4.05) |
+| dAG-mv-jvp | 1.01x (1.01-1.01) | 1.01x (1.01-1.01) | 1.05x (1.04-1.11) | 1.07x (1.06-1.10) | 1.77x (1.62-1.90) | 2.10x (1.74-2.50) |
+| dAG-mv-vjp | 1.01x (1.00-1.01) | 1.01x (1.01-1.01) | 1.04x (1.03-1.09) | 1.05x (1.05-1.10) | 1.67x (1.57-1.71) | 1.91x (1.66-2.10) |
+| dAG-tmv-jvp | 1.00x (0.99-1.01) | 1.01x (1.00-1.01) | 1.04x (1.02-1.11) | 1.05x (1.05-1.12) | 1.61x (1.53-1.66) | 1.89x (1.65-2.14) |
+| dAG-tmv-vjp | 1.01x (1.01-1.01) | 1.01x (1.00-1.01) | 1.03x (1.03-1.10) | 1.05x (1.04-1.11) | 1.66x (1.57-1.71) | 1.92x (1.66-2.11) |
+| Centroidal-deriv | 1.01x (1.00-1.01) | 1.01x (1.00-1.01) | 1.05x (1.01-1.11) | 1.03x (1.03-1.10) | 2.07x (1.96-2.14) | 2.18x (1.92-2.34) |
+<!-- bench:end family-centroidal-end-to-end -->
 
-### Jacobians
+### Contacts
 
-<!-- bench:begin cuda-f32-jacobians -->
-| Model / pose | Tree | Body J-L | Body J-W | Frame J-L | Frame J-W |
-|---|---:|---:|---:|---:|---:|
-| Arm / neutral | 1.30 / 23.94 | 3.75 / 62.89 | 3.78 / 62.87 | 3.83 / 62.84 | 3.86 / 62.85 |
-| A1 / neutral | 1.88 / 38.67 | 2.30 / 96.62 | 2.31 / 96.65 | 2.37 / 96.56 | 2.38 / 96.44 |
-| G1 / neutral | 5.01 / 70.51 | 4.13 / 162.63 | 4.15 / 162.87 | 4.22 / 162.98 | 4.23 / 162.10 |
-| Go2 / neutral | 1.88 / 38.24 | 2.30 / 96.86 | 2.31 / 96.67 | 2.36 / 96.75 | 2.38 / 96.66 |
-| Go2 / standing | 1.88 / 38.38 | 2.30 / 96.40 | 2.31 / 96.44 | 2.36 / 96.53 | 2.38 / 96.66 |
-| Go2 / crouched | 1.88 / 38.30 | 2.30 / 96.51 | 2.31 / 96.47 | 2.36 / 96.52 | 2.38 / 96.42 |
-| Panda / neutral | 1.54 / 30.32 | 4.39 / 79.68 | 4.41 / 79.97 | 4.46 / 79.86 | 4.49 / 79.61 |
-| Talos / neutral | 9.03 / 132.32 | 9.50 / 296.14 | 9.52 / 295.32 | 9.58 / 296.78 | 9.63 / 296.54 |
-<!-- bench:end cuda-f32-jacobians -->
+The dynamics with contact forces and the contact functions, with contacts in world axes
+(`add_benchmark_contacts` in `benchmarks/support/models.hpp`), so the rows include the
+rotation of world-fixed forces: a point at each foot of A1 and Go2, a flat foot (a 6D
+wrench) at each sole of G1 and Talos, and a point at the tool of the 7-DoF arm and Panda.
+The contacts are never redundant: with velocity, redundant constraints conflict and the
+forces grow without bound. Every robot of a batch gets the same tangents, cotangents and
+forces, so every backend computes the same quantity and reports the same checksum. The
+constrained-dynamics rows use the default settings (the recursive solver unless named) and
+no Baumgarte references. There are no Pinocchio rows: Pinocchio takes contact forces as
+joint wrenches that the caller computes, and its `constraintDynamics` has no rows yet.
 
-### What single precision buys on the GPU
+<!-- bench:begin family-contacts -->
+ns per robot, compute only; CPU and Pinocchio run one robot, the batched backends 4096 robots. Fastest in bold; - = not available.
 
-How many times faster the float kernels are than the double kernels (same model,
-same inputs; the range is over the eight model/pose rows):
+<details open><summary>Arm / neutral</summary>
 
-<!-- bench:begin cuda-precision-gain -->
-| Operation | Compute: f64 time / f32 time | End-to-end: f64 time / f32 time |
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| RNEA-contacts | 492 | 201 | 42.1 | 34.7 | 23.3 | **8.72** |
+| RNEA-contacts-jvp | 1,207 | 492 | 109 | 77.8 | 56.1 | **21.2** |
+| RNEA-contacts-vjp | 1,183 | 488 | 118 | 84.0 | 55.5 | **22.5** |
+| RNEA-contacts-deriv | 2,515 | 974 | 188 | 133 | 238 | **111** |
+| ABA-contacts | 1,188 | 514 | 105 | 73.5 | 57.7 | **41.9** |
+| ABA-contacts-jvp | 2,391 | 967 | 196 | 141 | 121 | **58.4** |
+| ABA-contacts-vjp | 2,408 | 987 | 208 | 144 | 123 | **60.3** |
+| Jc | 356 | 160 | 51.4 | 32.7 | 17.1 | **5.94** |
+| JcT | 248 | 118 | 32.8 | 22.0 | 12.7 | **4.42** |
+| JcT-jvp | 502 | 224 | 55.8 | 35.4 | 22.9 | **9.36** |
+| JcT-vjp | 527 | 240 | 56.8 | 37.1 | 22.5 | **9.24** |
+| Contact-acc | 332 | 140 | 38.1 | 25.7 | 15.8 | **6.67** |
+| Contact-acc-jvp | 721 | 315 | 74.3 | 49.5 | 33.9 | **13.0** |
+| Contact-acc-vjp | 756 | 327 | 90.0 | 55.2 | 35.2 | **15.2** |
+| Constrained-ABA | 2,125 | 824 | 184 | 123 | 99.9 | **57.7** |
+| Constrained-ABA-direct | 1,486 | 943 | 238 | 174 | 123 | **79.3** |
+| Constrained-ABA-warm | 1,336 | 565 | 122 | 83.5 | 72.0 | **51.0** |
+| Constrained-ABA-jvp | 5,076 | 1,913 | 393 | 284 | 231 | **112** |
+| Constrained-ABA-vjp | 5,052 | 1,893 | 386 | 274 | 232 | **116** |
+| Constrained-ABA-deriv | 8,327 | 3,118 | 713 | 508 | 640 | **390** |
+| Constrained-deriv-direct | 6,624 | 3,055 | 674 | 497 | 663 | **412** |
+| Impulse | 1,593 | 667 | 138 | 97.0 | 78.5 | **45.6** |
+| Delassus | 846 | 430 | 166 | 105 | 59.0 | **31.7** |
+| Impulse-deriv-direct | 4,113 | 2,151 | 582 | 391 | 416 | **246** |
+
+</details>
+
+<details><summary>A1 / neutral</summary>
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| RNEA-contacts | 839 | 355 | 63.2 | 50.0 | 41.2 | **16.5** |
+| RNEA-contacts-jvp | 2,088 | 868 | 155 | 119 | 99.6 | **42.5** |
+| RNEA-contacts-vjp | 2,063 | 876 | 170 | 122 | 99.2 | **42.6** |
+| RNEA-contacts-deriv | 3,922 | 1,683 | 278 | 221 | 333 | **156** |
+| ABA-contacts | 2,030 | 863 | 149 | 114 | 96.8 | **69.6** |
+| ABA-contacts-jvp | 4,030 | 1,678 | 289 | 220 | 206 | **105** |
+| ABA-contacts-vjp | 4,085 | 1,734 | 307 | 231 | 211 | **109** |
+| Jc | 808 | 316 | 85.0 | 66.5 | 32.6 | **13.1** |
+| JcT | 473 | 213 | 39.4 | 31.3 | 22.7 | **9.34** |
+| JcT-jvp | 978 | 435 | 77.5 | 57.8 | 43.8 | **18.9** |
+| JcT-vjp | 1,004 | 462 | 82.8 | 61.3 | 43.5 | **18.6** |
+| Contact-acc | 616 | 254 | 48.5 | 38.2 | 28.6 | **12.0** |
+| Contact-acc-jvp | 1,312 | 556 | 106 | 79.5 | 62.5 | **28.7** |
+| Contact-acc-vjp | 1,406 | 598 | 122 | 85.8 | 64.9 | **29.3** |
+| Constrained-ABA | 3,279 | 1,309 | 245 | 182 | 166 | **96.9** |
+| Constrained-ABA-direct | 2,885 | 2,299 | 497 | 384 | 301 | **203** |
+| Constrained-ABA-warm | 2,514 | 1,011 | 184 | 139 | 131 | **88.4** |
+| Constrained-ABA-jvp | 7,796 | 3,120 | 549 | 420 | 383 | **198** |
+| Constrained-ABA-vjp | 7,897 | 3,167 | 552 | 422 | 386 | **201** |
+| Constrained-ABA-deriv | 13,264 | 9,414 | 2,157 | 1,881 | 1,384 | **860** |
+| Constrained-deriv-direct | 10,941 | 9,904 | 2,216 | 1,945 | 1,521 | **966** |
+| Impulse | 2,349 | 1,144 | 205 | 157 | 143 | **86.4** |
+| Delassus | 1,654 | 1,547 | 363 | 268 | 203 | **122** |
+| Impulse-deriv-direct | 7,058 | 8,531 | 2,017 | 1,702 | 1,041 | **660** |
+
+</details>
+
+<details><summary>G1 / neutral</summary>
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| RNEA-contacts | 1,426 | 631 | 104 | 83.9 | 74.0 | **33.9** |
+| RNEA-contacts-jvp | 3,491 | 1,511 | 242 | 202 | 178 | **87.0** |
+| RNEA-contacts-vjp | 3,532 | 1,522 | 256 | 207 | 178 | **90.2** |
+| RNEA-contacts-deriv | 7,547 | 5,128 | 1,008 | 1,018 | 762 | **382** |
+| ABA-contacts | 3,689 | 1,618 | 245 | 208 | 176 | **131** |
+| ABA-contacts-jvp | 7,162 | 3,016 | 459 | 392 | 366 | **207** |
+| ABA-contacts-vjp | 7,303 | 3,100 | 481 | 409 | 377 | **217** |
+| Jc | 1,251 | 640 | 213 | 181 | 56.6 | **24.6** |
+| JcT | 735 | 373 | 60.3 | 50.3 | 38.8 | **18.9** |
+| JcT-jvp | 1,477 | 704 | 116 | 92.2 | 72.4 | **36.8** |
+| JcT-vjp | 1,536 | 743 | 121 | 98.4 | 73.1 | **38.1** |
+| Contact-acc | 963 | 442 | 73.9 | 61.0 | 50.1 | **25.2** |
+| Contact-acc-jvp | 2,081 | 949 | 155 | 128 | 108 | **58.4** |
+| Contact-acc-vjp | 2,233 | 1,030 | 178 | 140 | 112 | **59.8** |
+| Constrained-ABA | 6,243 | 2,609 | 415 | 344 | 311 | **186** |
+| Constrained-ABA-direct | 4,910 | 6,797 | 1,455 | 1,217 | 622 | **449** |
+| Constrained-ABA-warm | 3,965 | 1,755 | 276 | 231 | 216 | **149** |
+| Constrained-ABA-jvp | 14,620 | 5,909 | 925 | 769 | 720 | **406** |
+| Constrained-ABA-vjp | 14,845 | 5,993 | 937 | 772 | 732 | **416** |
+| Constrained-ABA-deriv | 28,123 | 28,519 | 7,810 | 7,337 | 4,917 | **3,601** |
+| Constrained-deriv-direct | 23,389 | 30,670 | 8,333 | 7,691 | 5,221 | **3,861** |
+| Impulse | 4,687 | 2,079 | 321 | 274 | 252 | **157** |
+| Delassus | 2,846 | 5,158 | 1,184 | 986 | 382 | **250** |
+| Impulse-deriv-direct | 14,219 | 25,198 | 5,874 | 5,059 | 3,271 | **2,519** |
+
+</details>
+
+<details><summary>Go2 / neutral</summary>
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| RNEA-contacts | 829 | 355 | 67.4 | 51.1 | 41.2 | **16.5** |
+| RNEA-contacts-jvp | 2,063 | 870 | 159 | 120 | 99.5 | **42.6** |
+| RNEA-contacts-vjp | 2,080 | 870 | 173 | 125 | 99.1 | **42.7** |
+| RNEA-contacts-deriv | 3,907 | 1,682 | 284 | 223 | 333 | **156** |
+| ABA-contacts | 1,983 | 870 | 151 | 115 | 96.9 | **69.4** |
+| ABA-contacts-jvp | 3,966 | 1,684 | 285 | 222 | 206 | **105** |
+| ABA-contacts-vjp | 4,061 | 1,717 | 312 | 233 | 210 | **109** |
+| Jc | 809 | 321 | 83.6 | 69.0 | 32.9 | **13.0** |
+| JcT | 467 | 214 | 41.1 | 32.2 | 22.8 | **9.07** |
+| JcT-jvp | 968 | 435 | 79.9 | 58.7 | 43.7 | **18.9** |
+| JcT-vjp | 995 | 461 | 84.7 | 62.9 | 43.6 | **18.6** |
+| Contact-acc | 605 | 256 | 50.7 | 38.6 | 28.7 | **12.2** |
+| Contact-acc-jvp | 1,304 | 559 | 112 | 79.9 | 62.5 | **28.3** |
+| Contact-acc-vjp | 1,404 | 598 | 129 | 88.3 | 64.9 | **29.3** |
+| Constrained-ABA | 3,234 | 1,319 | 253 | 187 | 166 | **96.7** |
+| Constrained-ABA-direct | 2,909 | 2,308 | 437 | 394 | 301 | **203** |
+| Constrained-ABA-warm | 2,478 | 1,018 | 188 | 141 | 132 | **88.4** |
+| Constrained-ABA-jvp | 7,735 | 3,112 | 559 | 429 | 384 | **198** |
+| Constrained-ABA-vjp | 7,914 | 3,145 | 565 | 431 | 387 | **201** |
+| Constrained-ABA-deriv | 13,371 | 9,455 | 2,035 | 1,878 | 1,383 | **861** |
+| Constrained-deriv-direct | 11,114 | 9,934 | 2,096 | 1,950 | 1,520 | **967** |
+| Impulse | 2,762 | 1,178 | 210 | 163 | 144 | **86.2** |
+| Delassus | 1,673 | 1,548 | 305 | 269 | 203 | **122** |
+| Impulse-deriv-direct | 7,125 | 8,556 | 2,027 | 1,691 | 1,043 | **661** |
+
+</details>
+
+<details><summary>Go2 / standing</summary>
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| RNEA-contacts | 814 | 356 | 65.1 | 51.4 | 41.2 | **16.5** |
+| RNEA-contacts-jvp | 2,047 | 873 | 161 | 121 | 99.5 | **42.6** |
+| RNEA-contacts-vjp | 2,033 | 875 | 171 | 125 | 99.3 | **42.8** |
+| RNEA-contacts-deriv | 3,920 | 1,685 | 282 | 223 | 332 | **155** |
+| ABA-contacts | 1,965 | 869 | 150 | 116 | 96.9 | **69.5** |
+| ABA-contacts-jvp | 3,987 | 1,683 | 287 | 224 | 206 | **105** |
+| ABA-contacts-vjp | 4,030 | 1,713 | 304 | 233 | 211 | **109** |
+| Jc | 798 | 319 | 84.4 | 70.0 | 32.8 | **13.0** |
+| JcT | 452 | 214 | 40.9 | 32.1 | 22.8 | **9.06** |
+| JcT-jvp | 953 | 435 | 79.6 | 58.9 | 43.8 | **18.9** |
+| JcT-vjp | 988 | 460 | 84.9 | 62.6 | 43.6 | **18.6** |
+| Contact-acc | 596 | 258 | 50.7 | 38.8 | 28.7 | **12.2** |
+| Contact-acc-jvp | 1,289 | 564 | 110 | 80.9 | 62.5 | **28.3** |
+| Contact-acc-vjp | 1,373 | 598 | 128 | 88.1 | 64.9 | **29.3** |
+| Constrained-ABA | 3,216 | 1,322 | 251 | 186 | 166 | **97.3** |
+| Constrained-ABA-direct | 2,871 | 2,304 | 496 | 386 | 301 | **203** |
+| Constrained-ABA-warm | 2,446 | 1,016 | 187 | 140 | 131 | **88.2** |
+| Constrained-ABA-jvp | 7,720 | 3,112 | 558 | 432 | 383 | **198** |
+| Constrained-ABA-vjp | 7,798 | 3,154 | 556 | 433 | 387 | **201** |
+| Constrained-ABA-deriv | 13,227 | 9,443 | 2,106 | 1,877 | 1,384 | **862** |
+| Constrained-deriv-direct | 10,932 | 9,941 | 2,195 | 1,947 | 1,519 | **967** |
+| Impulse | 2,739 | 1,150 | 206 | 159 | 143 | **86.2** |
+| Delassus | 1,644 | 1,545 | 368 | 267 | 203 | **122** |
+| Impulse-deriv-direct | 7,064 | 8,547 | 2,033 | 1,716 | 1,041 | **661** |
+
+</details>
+
+<details><summary>Go2 / crouched</summary>
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| RNEA-contacts | 828 | 357 | 68.6 | 51.0 | 41.2 | **16.5** |
+| RNEA-contacts-jvp | 2,081 | 876 | 159 | 120 | 99.5 | **42.7** |
+| RNEA-contacts-vjp | 2,048 | 872 | 170 | 123 | 99.1 | **42.8** |
+| RNEA-contacts-deriv | 3,868 | 1,686 | 285 | 222 | 330 | **156** |
+| ABA-contacts | 2,001 | 869 | 149 | 114 | 96.8 | **69.6** |
+| ABA-contacts-jvp | 4,029 | 1,687 | 283 | 223 | 207 | **105** |
+| ABA-contacts-vjp | 4,049 | 1,705 | 303 | 231 | 211 | **108** |
+| Jc | 807 | 319 | 85.3 | 68.4 | 32.9 | **13.0** |
+| JcT | 464 | 215 | 40.7 | 32.0 | 22.8 | **9.07** |
+| JcT-jvp | 969 | 436 | 79.7 | 58.9 | 43.7 | **18.8** |
+| JcT-vjp | 996 | 462 | 84.0 | 63.0 | 43.6 | **18.6** |
+| Contact-acc | 607 | 258 | 50.4 | 38.2 | 28.6 | **12.2** |
+| Contact-acc-jvp | 1,298 | 562 | 109 | 80.2 | 62.4 | **28.3** |
+| Contact-acc-vjp | 1,401 | 598 | 127 | 87.1 | 64.9 | **29.3** |
+| Constrained-ABA | 3,265 | 1,314 | 246 | 185 | 166 | **96.7** |
+| Constrained-ABA-direct | 2,907 | 2,290 | 439 | 384 | 301 | **203** |
+| Constrained-ABA-warm | 2,496 | 1,016 | 188 | 139 | 131 | **88.3** |
+| Constrained-ABA-jvp | 7,770 | 3,124 | 556 | 422 | 383 | **198** |
+| Constrained-ABA-vjp | 7,868 | 3,142 | 553 | 426 | 388 | **201** |
+| Constrained-ABA-deriv | 13,263 | 9,441 | 2,030 | 1,875 | 1,385 | **861** |
+| Constrained-deriv-direct | 10,972 | 9,911 | 2,105 | 1,954 | 1,520 | **967** |
+| Impulse | 2,778 | 1,181 | 208 | 163 | 144 | **86.3** |
+| Delassus | 1,675 | 1,550 | 303 | 269 | 203 | **122** |
+| Impulse-deriv-direct | 7,067 | 8,531 | 2,024 | 1,699 | 1,042 | **661** |
+
+</details>
+
+<details><summary>Panda / neutral</summary>
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| RNEA-contacts | 596 | 248 | 47.4 | 39.2 | 29.8 | **11.4** |
+| RNEA-contacts-jvp | 1,476 | 606 | 121 | 89.3 | 71.7 | **28.8** |
+| RNEA-contacts-vjp | 1,474 | 602 | 130 | 91.7 | 71.6 | **29.1** |
+| RNEA-contacts-deriv | 3,197 | 1,289 | 228 | 172 | 317 | **142** |
+| ABA-contacts | 1,460 | 630 | 117 | 86.2 | 72.5 | **52.8** |
+| ABA-contacts-jvp | 2,909 | 1,202 | 220 | 164 | 152 | **75.9** |
+| ABA-contacts-vjp | 2,969 | 1,216 | 235 | 168 | 156 | **77.7** |
+| Jc | 399 | 162 | 49.5 | 34.6 | 19.0 | **6.59** |
+| JcT | 300 | 140 | 31.5 | 23.6 | 15.9 | **5.71** |
+| JcT-jvp | 608 | 262 | 55.9 | 39.9 | 29.1 | **12.3** |
+| JcT-vjp | 635 | 291 | 56.1 | 41.5 | 28.9 | **12.5** |
+| Contact-acc | 403 | 169 | 36.7 | 27.7 | 20.2 | **8.58** |
+| Contact-acc-jvp | 869 | 378 | 77.2 | 57.4 | 43.3 | **18.5** |
+| Contact-acc-vjp | 907 | 397 | 98.0 | 61.7 | 45.4 | **20.0** |
+| Constrained-ABA | 2,519 | 1,015 | 209 | 146 | 126 | **73.6** |
+| Constrained-ABA-direct | 1,806 | 1,185 | 289 | 205 | 167 | **109** |
+| Constrained-ABA-warm | 1,577 | 697 | 131 | 97.2 | 89.9 | **62.8** |
+| Constrained-ABA-jvp | 5,955 | 2,330 | 435 | 328 | 295 | **149** |
+| Constrained-ABA-vjp | 6,065 | 2,347 | 425 | 324 | 295 | **153** |
+| Constrained-ABA-deriv | 10,002 | 4,449 | 1,000 | 809 | 953 | **606** |
+| Constrained-deriv-direct | 7,990 | 4,377 | 946 | 795 | 992 | **640** |
+| Impulse | 1,879 | 888 | 171 | 125 | 111 | **63.0** |
+| Delassus | 1,040 | 538 | 181 | 123 | 80.9 | **45.3** |
+| Impulse-deriv-direct | 4,898 | 3,110 | 746 | 592 | 610 | **393** |
+
+</details>
+
+<details><summary>Talos / neutral</summary>
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| RNEA-contacts | 2,546 | 1,263 | 185 | 158 | 138 | **65.7** |
+| RNEA-contacts-jvp | 6,290 | 2,978 | 434 | 379 | 334 | **168** |
+| RNEA-contacts-vjp | 6,486 | 3,045 | 449 | 388 | 336 | **174** |
+| RNEA-contacts-deriv | 14,770 | 17,612 | 7,964 | 6,616 | 1,644 | **758** |
+| ABA-contacts | 6,799 | 3,211 | 455 | 407 | 333 | **250** |
+| ABA-contacts-jvp | 13,055 | 5,890 | 856 | 755 | 693 | **396** |
+| ABA-contacts-vjp | 13,396 | 6,144 | 894 | 790 | 713 | **417** |
+| Jc | 1,667 | 929 | 296 | 241 | 82.0 | **37.8** |
+| JcT | 1,348 | 731 | 107 | 90.2 | 70.8 | **35.1** |
+| JcT-jvp | 2,627 | 1,342 | 199 | 164 | 133 | **68.5** |
+| JcT-vjp | 2,763 | 1,424 | 210 | 175 | 135 | **73.9** |
+| Contact-acc | 1,661 | 875 | 129 | 110 | 92.6 | **48.5** |
+| Contact-acc-jvp | 3,567 | 1,858 | 272 | 234 | 201 | **112** |
+| Contact-acc-vjp | 3,942 | 2,016 | 306 | 255 | 209 | **113** |
+| Constrained-ABA | 10,801 | 5,132 | 748 | 660 | 586 | **350** |
+| Constrained-ABA-direct | 9,481 | 20,165 | 6,730 | 5,992 | 1,573 | **1,115** |
+| Constrained-ABA-warm | 7,078 | 3,411 | 491 | 445 | 402 | **277** |
+| Constrained-ABA-jvp | 25,112 | 11,448 | 1,676 | 1,447 | 1,353 | **766** |
+| Constrained-ABA-vjp | 25,610 | 11,731 | 1,712 | 1,471 | 1,371 | **786** |
+| Constrained-ABA-deriv | 62,899 | 98,761 | 38,773 | 32,794 | 17,754 | **10,961** |
+| Constrained-deriv-direct | 54,699 | 105,598 | 40,781 | 34,548 | 18,736 | **11,725** |
+| Impulse | 7,983 | 4,098 | 591 | 518 | 479 | **326** |
+| Delassus | 5,662 | 16,528 | 6,118 | 5,482 | 1,051 | **711** |
+| Impulse-deriv-direct | 31,771 | 88,601 | 33,724 | 27,860 | 11,107 | **7,132** |
+
+</details>
+<!-- bench:end family-contacts -->
+
+<!-- bench:begin family-contacts-end-to-end -->
+End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+
+| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|
+| RNEA-contacts | 1.02x (1.01-1.03) | 1.03x (1.02-1.03) | 1.17x (1.13-1.21) | 1.17x (1.14-1.23) | 3.44x (3.37-3.65) | 4.16x (3.70-4.87) |
+| RNEA-contacts-jvp | 1.01x (1.00-1.01) | 1.01x (1.01-1.01) | 1.06x (1.05-1.11) | 1.07x (1.07-1.16) | 2.01x (1.98-2.08) | 2.23x (2.06-2.62) |
+| RNEA-contacts-vjp | 1.01x (1.01-1.02) | 1.01x (1.01-1.02) | 1.06x (1.05-1.19) | 1.08x (1.05-1.18) | 2.01x (1.97-2.10) | 2.24x (2.02-2.53) |
+| RNEA-contacts-deriv | 1.01x (1.00-1.01) | 1.00x (1.00-1.01) | 1.03x (1.01-1.04) | 1.05x (1.01-1.06) | 1.80x (1.50-2.60) | 1.93x (1.64-2.76) |
+| ABA-contacts | 1.01x (1.00-1.01) | 1.01x (1.01-1.02) | 1.06x (1.05-1.08) | 1.07x (1.07-1.13) | 2.04x (1.98-2.08) | 1.76x (1.71-1.81) |
+| ABA-contacts-jvp | 1.01x (1.00-1.01) | 1.00x (1.00-1.01) | 1.04x (1.02-1.09) | 1.04x (1.03-1.11) | 1.49x (1.48-1.51) | 1.50x (1.45-1.59) |
+| ABA-contacts-vjp | 1.01x (1.01-1.01) | 1.01x (1.00-1.01) | 1.03x (1.01-1.11) | 1.04x (1.03-1.12) | 1.48x (1.47-1.50) | 1.49x (1.42-1.57) |
+| Jc | 1.02x (1.02-1.04) | 1.03x (1.02-1.04) | 1.11x (1.09-1.14) | 1.13x (1.08-1.22) | 9.08x (6.06-12.18) | 12.03x (8.78-13.56) |
+| JcT | 1.04x (1.03-1.06) | 1.04x (1.03-1.05) | 1.22x (1.14-1.40) | 1.28x (1.22-1.44) | 5.52x (5.39-5.82) | 6.81x (6.04-8.91) |
+| JcT-jvp | 1.02x (1.01-1.03) | 1.02x (1.02-1.04) | 1.12x (1.09-1.22) | 1.16x (1.14-1.32) | 3.38x (3.28-3.65) | 3.80x (3.59-4.67) |
+| JcT-vjp | 1.02x (1.01-1.03) | 1.02x (1.02-1.04) | 1.10x (1.09-1.26) | 1.15x (1.13-1.28) | 3.37x (3.30-3.71) | 3.84x (3.40-4.64) |
+| Contact-acc | 1.03x (1.02-1.05) | 1.04x (1.03-1.05) | 1.18x (1.13-1.28) | 1.23x (1.19-1.36) | 4.42x (4.05-4.52) | 5.29x (4.05-5.57) |
+| Contact-acc-jvp | 1.02x (1.01-1.02) | 1.02x (1.01-1.02) | 1.08x (1.06-1.20) | 1.11x (1.10-1.19) | 2.59x (2.41-2.61) | 2.85x (2.32-3.36) |
+| Contact-acc-vjp | 1.01x (1.01-1.02) | 1.05x (1.03-1.06) | 1.07x (1.05-1.19) | 1.10x (1.09-1.21) | 2.55x (2.54-2.73) | 2.80x (2.57-3.22) |
+| Constrained-ABA | 1.01x (1.00-1.01) | 1.01x (1.00-1.01) | 1.05x (1.02-1.08) | 1.04x (1.04-1.09) | 1.57x (1.48-1.60) | 1.53x (1.43-1.55) |
+| Constrained-ABA-direct | 1.01x (1.00-1.02) | 1.01x (1.00-1.01) | 1.03x (1.01-1.05) | 1.06x (1.02-1.10) | 1.34x (1.18-1.43) | 1.26x (1.13-1.38) |
+| Constrained-ABA-warm | 1.01x (1.00-1.02) | 1.01x (1.01-1.02) | 1.05x (1.04-1.13) | 1.07x (1.05-1.10) | 1.76x (1.70-1.77) | 1.59x (1.53-1.60) |
+| Constrained-ABA-jvp | 1.00x (1.00-1.01) | 1.01x (1.00-1.01) | 1.02x (1.00-1.04) | 1.02x (1.02-1.05) | 1.26x (1.24-1.27) | 1.27x (1.23-1.30) |
+| Constrained-ABA-vjp | 1.00x (1.00-1.01) | 1.00x (1.00-1.01) | 1.02x (1.01-1.06) | 1.02x (1.01-1.06) | 1.26x (1.24-1.28) | 1.26x (1.23-1.29) |
+| Constrained-ABA-deriv | 1.00x (1.00-1.01) | 1.00x (1.00-1.01) | 1.00x (0.95-1.03) | 1.02x (0.99-1.03) | 1.19x (1.15-1.19) | 1.17x (1.11-1.18) |
+| Constrained-deriv-direct | 1.00x (1.00-1.01) | 1.00x (1.00-1.01) | 1.01x (1.00-1.03) | 1.01x (1.00-1.04) | 1.17x (1.14-1.18) | 1.15x (1.11-1.17) |
+| Impulse | 1.01x (1.01-1.01) | 1.01x (1.01-1.02) | 1.06x (1.04-1.10) | 1.05x (1.05-1.10) | 1.69x (1.59-1.70) | 1.61x (1.46-1.67) |
+| Delassus | 1.01x (1.00-1.02) | 1.01x (1.00-1.01) | 1.06x (1.02-1.12) | 1.09x (1.02-1.12) | 2.20x (1.42-2.31) | 2.16x (1.34-2.18) |
+| Impulse-deriv-direct | 1.01x (1.00-1.01) | 1.00x (1.00-1.00) | 1.01x (1.00-1.03) | 1.01x (1.00-1.03) | 1.25x (1.24-1.28) | 1.22x (1.16-1.28) |
+<!-- bench:end family-contacts-end-to-end -->
+
+### Multi-step simulation
+
+This family reports the average cost per simulation step of a 100-step rollout: each step
+runs a control law that produces $\tau$ (RNEA-based, scenario-dependent, see below),
+forward dynamics with ABA, updates velocity with $v_{\mathrm{next}}=v+dt\,a$, and
+integrates the configuration with $v_{\mathrm{next}}$, at `dt=0.001 s`. The initial state
+is reset before each timed rollout; reset time is excluded. The rollout stands in for the
+compute mode in the tables. CUDA has no raw-pointer RNEA entry point the way the
+scalar/SIMD backends do, so its zero-velocity gravity-compensation call zeroes the batch's
+resident `v`/`a` for that one call and restores the real `v` before ABA; two small
+elementwise kernels (`benchmarks/cuda/simulation.cu`) apply the semi-implicit Euler
+velocity update and, for `fixed-pid-sine`, the PID correction directly on the device.
+
+The three scenarios are:
+
+- `fixed-gravity-comp`: zero-velocity RNEA gravity compensation followed by ABA;
+- `fixed-pid-sine`: a 0.5 Hz, 0.01 rad joint-space sinusoid with conservative PID
+  correction ($K_p=5$, $K_d=1$, clamped to $\pm2$) and gravity feedforward. The amplitude
+  is deliberately tiny: it keeps every backend inside a checksum-matching regime. The same
+  uniform gains are applied to every model regardless of size; for G1 this sits close
+  enough to a marginally-damped regime that independent implementations' rounding
+  differences, amplified by the closed-loop feedback, can grow with rollout length (the
+  checksum magnitude itself stays bounded, this is not runaway instability);
+- `floating-gravity-comp`: a *static* contact-force balance, solved once at the rollout's
+  initial configuration and held fixed in the contact frame for the whole rollout
+  (open-loop: this is not a closed-loop contact simulator). A1 and Go2 use all four foot
+  frames; G1 and Talos use both ankle/leg frames; Panda uses `panda_link7`. Force-only
+  (3-DoF) contacts are tried first and a full 6-DoF wrench is used when they cannot balance
+  the wrench or when the resulting linear system is singular. Every Articulus row solves
+  this the same dependency-free way (`benchmarks/support/contact.hpp`, a minimum-norm 6x6
+  solve using only Articulus's own `rnea`); the Pinocchio row solves its own copy with
+  Eigen's `completeOrthogonalDecomposition()`, so that the redundant two-contact systems of
+  Talos and G1 land on the same (minimum-norm) solution on both sides.
+
+**Checksums.** A rollout's checksum is the sum, across every degree of freedom of robot 0,
+of the final acceleration + velocity + tau, so it reflects whether the whole chain of
+accumulated operations landed in the same place. `make_tables.py` checks every backend's
+rollout checksum (relative tolerance `1e-4`, `5e-2` in single precision) before writing the
+tables.
+
+<!-- bench:begin family-simulation -->
+ns per robot per step, compute only; CPU and Pinocchio run one robot, the batched backends 4096 robots. Fastest in bold; - = not available.
+
+<details open><summary>A1 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SE-Euler-fixed-gravity-comp | 2,428 | 3,849 | 1,126 | 223 | 167 | 129 | **83.6** |
+| SE-Euler-fixed-pid-sine | 2,447 | 3,943 | 1,137 | 241 | 181 | 132 | **83.7** |
+| SE-Euler-floating-gravity-comp | 3,305 | 4,673 | 1,495 | 274 | 212 | 152 | **96.2** |
+
+</details>
+
+<details><summary>G1 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SE-Euler-fixed-gravity-comp | 4,552 | 7,668 | 2,145 | 369 | 298 | 238 | **160** |
+| SE-Euler-fixed-pid-sine | 4,537 | 8,024 | 2,176 | 404 | 328 | 243 | **160** |
+| SE-Euler-floating-gravity-comp | 5,467 | 8,572 | 2,653 | 449 | 375 | 261 | **175** |
+
+</details>
+
+<details><summary>Go2 / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SE-Euler-fixed-gravity-comp | 2,363 | 3,708 | 1,125 | 224 | 166 | 129 | **83.6** |
+| SE-Euler-fixed-pid-sine | 2,446 | 3,907 | 1,145 | 239 | 182 | 132 | **83.8** |
+| SE-Euler-floating-gravity-comp | 3,353 | 4,637 | 1,511 | 274 | 212 | 152 | **96.2** |
+
+</details>
+
+<details><summary>Go2 / standing</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SE-Euler-fixed-gravity-comp | 2,356 | 3,739 | 1,127 | 227 | 167 | 129 | **83.5** |
+| SE-Euler-fixed-pid-sine | 2,421 | 3,918 | 1,146 | 243 | 181 | 132 | **83.8** |
+| SE-Euler-floating-gravity-comp | 3,320 | 4,668 | 1,508 | 276 | 211 | 152 | **96.1** |
+
+</details>
+
+<details><summary>Go2 / crouched</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SE-Euler-fixed-gravity-comp | 2,377 | 3,756 | 1,126 | 231 | 167 | 129 | **83.6** |
+| SE-Euler-fixed-pid-sine | 2,450 | 3,954 | 1,144 | 248 | 181 | 132 | **83.7** |
+| SE-Euler-floating-gravity-comp | 3,361 | 4,615 | 1,513 | 275 | 210 | 152 | **96.1** |
+
+</details>
+
+<details><summary>Panda / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SE-Euler-fixed-gravity-comp | 1,813 | 2,928 | 839 | 191 | 132 | 98.2 | **63.5** |
+| SE-Euler-fixed-pid-sine | 1,884 | 3,094 | 852 | 206 | 144 | 100 | **64.0** |
+| SE-Euler-floating-gravity-comp | 2,757 | 3,531 | 1,189 | 246 | 174 | 121 | **75.7** |
+
+</details>
+
+<details><summary>Talos / neutral</summary>
+
+| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SE-Euler-fixed-gravity-comp | 8,403 | 15,018 | 4,347 | 687 | 584 | 449 | **305** |
+| SE-Euler-fixed-pid-sine | 8,640 | 15,638 | 4,360 | 759 | 668 | 458 | **306** |
+| SE-Euler-floating-gravity-comp | 9,409 | 16,219 | 5,503 | 982 | 835 | 473 | **322** |
+
+</details>
+<!-- bench:end family-simulation -->
+
+<!-- bench:begin family-simulation-end-to-end -->
+End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+
+| Algorithm | CUDA f64 | CUDA f32 |
 |---|---:|---:|
-| RNEA | 2.21x - 3.69x | 1.93x - 2.08x |
-| ABA | 1.32x - 1.46x | 1.54x - 1.59x |
-| CRBA | 2.37x - 3.25x | 1.77x - 1.99x |
-| Forward kinematics | 2.50x - 3.38x | 1.81x - 2.00x |
-| Frame poses | 1.66x - 2.79x | 1.92x - 2.00x |
-| Body velocity | 2.23x - 3.37x | 1.72x - 1.92x |
-| Body acceleration | 1.96x - 2.45x | 1.71x - 1.90x |
-| Target frame velocity | 1.22x - 1.26x | 1.93x - 1.99x |
-| Jacobian tree | 1.70x - 2.61x | 1.95x - 2.02x |
-| Body Jacobian, local (with FK) | 2.17x - 3.13x | 1.76x - 1.90x |
-| Frame Jacobian, local (with FK) | 2.18x - 3.11x | 1.76x - 1.89x |
-<!-- bench:end cuda-precision-gain -->
+| SE-Euler-fixed-gravity-comp | 1.00x (1.00-1.01) | 1.00x (1.00-1.00) |
+| SE-Euler-fixed-pid-sine | 1.00x (1.00-1.00) | 1.00x (1.00-1.00) |
+| SE-Euler-floating-gravity-comp | 1.01x (1.00-1.01) | 1.00x (1.00-1.01) |
+<!-- bench:end family-simulation-end-to-end -->
 
-## Compute-only speed-ups
+## Batch size
+
+Per-robot time over the whole sweep for G1, ABA and the ABA derivatives (ns per robot):
+
+<!-- bench:begin sweep-g1-aba -->
+| Robots | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 5,986 | 5,878 | 5,853 | 235,157 | 67,289 |
+| 16 | 1,479 | 782 | 792 | 14,928 | 4,449 |
+| 32 | 1,488 | 474 | 481 | 7,528 | 2,264 |
+| 64 | 1,470 | 378 | 403 | 3,771 | 1,130 |
+| 128 | 1,498 | 328 | 307 | 1,856 | 564 |
+| 256 | 1,515 | 286 | 246 | 1,418 | 277 |
+| 512 | 1,521 | 255 | 213 | 773 | 375 |
+| 1024 | 1,518 | 241 | 204 | 394 | 226 |
+| 2048 | 1,519 | 237 | 193 | 237 | 155 |
+| 4096 | 1,522 | 235 | 192 | 166 | 126 |
+<!-- bench:end sweep-g1-aba -->
+
+<!-- bench:begin sweep-g1-aba-deriv -->
+| Robots | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 22,508 | 22,362 | 22,114 | 1,269,248 | 457,856 |
+| 16 | 6,131 | 2,305 | 2,344 | 92,608 | 42,912 |
+| 32 | 6,540 | 1,644 | 1,784 | 53,248 | 28,607 |
+| 64 | 6,624 | 1,324 | 1,135 | 27,001 | 14,318 |
+| 128 | 6,731 | 1,257 | 947 | 13,806 | 7,423 |
+| 256 | 6,448 | 1,146 | 907 | 7,197 | 3,837 |
+| 512 | 7,562 | 1,085 | 931 | 4,047 | 2,084 |
+| 1024 | 6,965 | 1,110 | 1,093 | 2,368 | 1,289 |
+| 2048 | 7,735 | 1,986 | 1,476 | 1,509 | 892 |
+| 4096 | 9,546 | 2,547 | 1,474 | 1,215 | 692 |
+<!-- bench:end sweep-g1-aba-deriv -->
+
+A CUDA call costs a launch whatever the batch, so at small batches it is far slower per
+robot than the CPU; SIMD's per-robot cost is flat from about 16 robots on one thread and
+keeps falling with the threads up to a few hundred robots. Where CUDA in double precision
+passes SIMD on 16 threads depends on the algorithm: RNEA and ABA at 2048-4096 robots,
+forward kinematics at 512-2048, CRBA around 2048; for some, mostly the centroidal matrix
+products, it does not within 4096 robots.
+
+## Speed-ups
 
 The speed-up convention is:
 
 ```text
-CPU scalar speed-up = Pinocchio time / Articulus CPU time
-SIMD speed-up       = Articulus CPU time / Articulus SIMD time
-CUDA speed-up       = Articulus CPU time / Articulus CUDA time
+P (CPU vs Pinocchio)   = Pinocchio time / Articulus CPU time
+SIMD / CUDA vs CPU     = Articulus CPU time / Articulus batched time per robot
 ```
 
-All values below use compute-only timings. A value greater than `1.00x` means
-that the numerator's reference is slower. In the compact tables, `P / S / C`
-means CPU scalar versus Pinocchio, SIMD versus CPU scalar, and CUDA versus CPU
-scalar, respectively. End-to-end speed-ups are intentionally not mixed into
-these values because transfer and copy costs are workload- and interface-
-dependent.
-
-For the `Tree` column, `P` compares the cached Pinocchio tree update with the
-cached Articulus tree update. The Articulus `compute` cell reuses the body FK
-already present in the workspace, while its `end-to-end` cell includes FK; the
-Pinocchio tree cell reports those corresponding `full / cached` paths. This
-keeps the compact speed-up table like-for-like.
-
-### Dynamics speed-ups
-
-<!-- bench:begin speedup-dynamics -->
-| Model / pose | RNEA P / S / C64 / C32 | ABA P / S / C64 / C32 | CRBA P / S / C64 / C32 |
-|---|---:|---:|---:|
-| Arm / neutral | 1.89x / 2.14x / 17.96x / 66.21x | 1.61x / 1.94x / 16.62x / 24.21x | 1.07x / 2.02x / 15.38x / 49.96x |
-| A1 / neutral | 1.98x / 2.09x / 19.14x / 52.76x | 1.58x / 1.85x / 17.83x / 24.03x | 0.96x / 2.01x / 17.35x / 45.23x |
-| G1 / neutral | 2.15x / 1.94x / 18.87x / 43.49x | 1.68x / 1.95x / 19.09x / 25.14x | 1.17x / 1.46x / 15.30x / 37.13x |
-| Go2 / neutral | 1.96x / 2.03x / 18.99x / 52.89x | 1.58x / 1.88x / 17.86x / 24.18x | 0.97x / 1.74x / 17.23x / 44.72x |
-| Go2 / standing | 2.01x / 2.01x / 18.67x / 51.98x | 1.55x / 1.91x / 18.13x / 24.51x | 0.97x / 1.75x / 16.86x / 43.73x |
-| Go2 / crouched | 2.01x / 2.06x / 18.97x / 52.80x | 1.52x / 1.96x / 18.47x / 24.98x | 0.98x / 1.73x / 17.04x / 44.22x |
-| Panda / neutral | 1.93x / 2.19x / 19.57x / 54.95x | 1.64x / 1.93x / 18.22x / 24.40x | 1.12x / 1.86x / 14.96x / 39.55x |
-| Talos / neutral | 2.21x / 1.81x / 18.41x / 40.62x | 1.79x / 1.86x / 18.53x / 24.48x | 1.20x / 0.98x / 13.50x / 31.98x |
-<!-- bench:end speedup-dynamics -->
-
-### Derivatives speed-ups
-
-Same columns and conventions as the dynamics table above (`P` = Pinocchio time /
-Articulus CPU time, `S` = scalar CPU / SIMD, `C64` / `C32` = scalar CPU / CUDA in double /
-float; above `1.00x` means the first is faster). `P` is the reciprocal of the ratio
-shown in the "Analytical derivatives" section.
-
-<!-- bench:begin speedup-derivatives -->
-| Model / pose | RNEA-deriv P / S / C64 / C32 | Minv P / S / C64 / C32 | ABA-deriv P / S / C64 / C32 |
-|---|---:|---:|---:|
-| Arm / neutral | 1.21x / 2.45x / 9.52x / 20.51x | 0.97x / 1.70x / 10.45x / 17.13x | 1.09x / 2.31x / 10.41x / 18.88x |
-| A1 / neutral | 1.23x / 2.32x / 10.92x / 23.18x | 0.90x / 1.71x / 12.23x / 18.42x | 1.03x / 2.09x / 11.73x / 21.10x |
-| G1 / neutral | 1.26x / 1.84x / 9.37x / 19.15x | 0.86x / 1.55x / 12.16x / 18.75x | 1.11x / 1.89x / 10.30x / 18.15x |
-| Go2 / neutral | 1.25x / 2.33x / 10.73x / 22.64x | 0.90x / 1.73x / 12.27x / 18.48x | 1.03x / 2.12x / 11.56x / 20.68x |
-| Go2 / standing | 1.24x / 2.30x / 10.65x / 22.47x | 0.90x / 1.69x / 11.88x / 17.89x | 1.02x / 2.11x / 11.63x / 20.80x |
-| Go2 / crouched | 1.26x / 2.31x / 10.70x / 22.58x | 0.89x / 1.74x / 12.12x / 18.26x | 1.04x / 2.08x / 11.37x / 20.34x |
-| Panda / neutral | 1.25x / 2.34x / 8.94x / 19.39x | 0.90x / 1.77x / 10.42x / 17.74x | 1.07x / 2.23x / 9.85x / 18.18x |
-| Talos / neutral | 1.28x / 1.50x / 8.77x / 19.02x | 0.81x / 1.41x / 11.47x / 18.48x | 1.15x / 1.66x / 8.50x / 15.47x |
-<!-- bench:end speedup-derivatives -->
-
-### Kinematics speed-ups: pose propagation
-
-<!-- bench:begin speedup-pose -->
-| Model / pose | FK P / S / C64 / C32 | Frame pose P / S / C64 / C32 | FK + frames P / S / C64 / C32 |
-|---|---:|---:|---:|
-| Arm / neutral | 1.16x / 1.79x / 15.92x / 53.77x | 0.75x / 6.11x / 25.91x / 42.98x | 1.25x / 1.78x / 14.90x / 46.24x |
-| A1 / neutral | 1.16x / 2.16x / 19.85x / 62.90x | 0.70x / 2.82x / 19.93x / 49.70x | 0.94x / 2.29x / 19.35x / 49.90x |
-| G1 / neutral | 1.24x / 1.95x / 19.46x / 50.09x | 0.80x / 2.36x / 19.71x / 52.87x | 1.02x / 2.05x / 19.47x / 50.62x |
-| Go2 / neutral | 1.17x / 2.16x / 20.27x / 63.74x | 0.76x / 2.61x / 19.08x / 53.21x | 0.93x / 2.27x / 19.16x / 52.49x |
-| Go2 / standing | 1.12x / 2.09x / 19.60x / 61.74x | 0.76x / 2.59x / 19.09x / 53.21x | 0.91x / 2.24x / 18.98x / 51.44x |
-| Go2 / crouched | 1.11x / 2.21x / 20.55x / 64.72x | 0.76x / 2.56x / 19.12x / 53.43x | 0.92x / 2.29x / 19.30x / 52.77x |
-| Panda / neutral | 1.23x / 1.94x / 16.71x / 55.22x | 0.77x / 3.38x / 19.95x / 47.68x | 1.01x / 2.34x / 17.77x / 45.71x |
-| Talos / neutral | 1.41x / 1.85x / 19.95x / 49.91x | 0.84x / 2.12x / 20.57x / 51.97x | 1.14x / 1.95x / 20.38x / 51.19x |
-<!-- bench:end speedup-pose -->
-
-### Kinematics speed-ups: motion propagation
-
-<!-- bench:begin speedup-motions -->
-| Model / pose | Body velocity P / S / C64 / C32 | Frame velocity all S / C64 / C32 | Frame velocity target P / S / C64 / C32 | Body acceleration P / S / C64 / C32 | Frame acceleration all S / C64 / C32 | Frame acceleration target P / S / C64 / C32 |
-|---|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 1.23x / 1.84x / 17.47x / 58.89x | 6.59x / 28.61x / 36.88x | 2.62x / 2.10x / 7.93x / 10.00x | 1.41x / 2.14x / 20.84x / 51.00x | 7.28x / 29.73x / 37.78x | 2.58x / 1.91x / 7.93x / 10.00x |
-| A1 / neutral | 1.08x / 2.10x / 20.06x / 50.97x | 2.29x / 22.32x / 65.89x | 2.67x / 2.01x / 7.85x / 9.78x | 1.36x / 2.19x / 20.72x / 49.12x | 2.25x / 22.26x / 68.76x | 2.64x / 1.82x / 7.85x / 9.77x |
-| G1 / neutral | 1.26x / 1.91x / 19.40x / 43.40x | 2.00x / 23.01x / 48.78x | 2.68x / 1.98x / 7.82x / 9.80x | 1.53x / 2.07x / 20.54x / 40.64x | 1.96x / 22.90x / 48.85x | 2.64x / 1.85x / 7.81x / 9.81x |
-| Go2 / neutral | 1.10x / 2.09x / 20.19x / 51.15x | 2.06x / 23.25x / 49.18x | 2.61x / 2.12x / 8.06x / 9.90x | 1.34x / 2.21x / 20.95x / 49.71x | 2.05x / 23.24x / 49.08x | 2.57x / 1.92x / 8.01x / 9.86x |
-| Go2 / standing | 1.06x / 2.03x / 19.75x / 50.08x | 2.04x / 23.20x / 49.18x | 2.66x / 1.97x / 7.87x / 9.66x | 1.35x / 2.19x / 20.82x / 49.44x | 2.05x / 23.35x / 49.28x | 2.62x / 1.92x / 7.87x / 9.72x |
-| Go2 / crouched | 1.06x / 2.11x / 20.39x / 51.71x | 2.05x / 23.40x / 49.64x | 2.66x / 2.06x / 7.88x / 9.69x | 1.33x / 2.24x / 21.24x / 50.45x | 2.04x / 23.35x / 49.41x | 2.64x / 1.81x / 7.84x / 9.64x |
-| Panda / neutral | 1.21x / 1.97x / 17.73x / 45.95x | 2.37x / 21.94x / 66.86x | 2.68x / 1.99x / 7.79x / 9.51x | 1.42x / 2.23x / 20.24x / 49.01x | 2.42x / 21.72x / 66.25x | 2.56x / 1.90x / 8.04x / 9.86x |
-| Talos / neutral | 1.36x / 1.78x / 19.78x / 44.14x | 1.91x / 22.68x / 48.78x | 2.65x / 2.03x / 7.87x / 9.89x | 1.62x / 1.85x / 20.01x / 39.21x | 1.92x / 22.72x / 48.72x | 2.64x / 1.86x / 7.81x / 9.80x |
-<!-- bench:end speedup-motions -->
-
-### Kinematics speed-ups: Jacobians
-
-<!-- bench:begin speedup-jacobians -->
-| Model / pose | Tree P / S / C64 / C32 | Body J-L P / S / C64 / C32 | Body J-W P / S / C64 / C32 | Frame J-L P / S / C64 / C32 | Frame J-W P / S / C64 / C32 |
-|---|---:|---:|---:|---:|---:|
-| Arm / neutral | 0.98x / 5.23x / 26.55x / 50.54x | 0.94x / 1.73x / 19.73x / 61.78x | 1.10x / 1.80x / 20.35x / 66.04x | 0.91x / 1.77x / 20.24x / 62.98x | 1.10x / 1.79x / 20.30x / 65.46x |
-| A1 / neutral | 1.11x / 4.46x / 20.10x / 52.44x | 0.87x / 1.81x / 22.17x / 61.36x | 0.97x / 1.81x / 22.04x / 62.71x | 0.83x / 1.76x / 21.05x / 59.60x | 0.92x / 1.85x / 21.96x / 63.81x |
-| G1 / neutral | 1.19x / 3.71x / 20.76x / 35.32x | 0.92x / 1.39x / 19.34x / 55.26x | 1.08x / 1.45x / 19.65x / 57.94x | 0.89x / 1.44x / 19.51x / 56.25x | 1.06x / 1.47x / 19.67x / 58.34x |
-| Go2 / neutral | 1.10x / 4.47x / 20.26x / 52.82x | 0.87x / 1.78x / 22.76x / 61.00x | 0.97x / 1.83x / 23.11x / 63.83x | 0.82x / 1.80x / 21.93x / 61.17x | 0.92x / 1.85x / 22.57x / 64.64x |
-| Go2 / standing | 1.08x / 4.59x / 20.63x / 53.91x | 0.88x / 1.75x / 22.06x / 59.14x | 0.96x / 1.80x / 22.52x / 62.17x | 0.86x / 1.76x / 21.47x / 59.77x | 0.97x / 1.80x / 21.65x / 62.10x |
-| Go2 / crouched | 1.07x / 4.52x / 20.76x / 54.19x | 0.87x / 1.75x / 22.85x / 61.28x | 0.96x / 1.80x / 23.13x / 63.82x | 0.84x / 1.78x / 22.22x / 61.94x | 0.93x / 1.84x / 22.70x / 65.05x |
-| Panda / neutral | 1.01x / 4.74x / 22.45x / 51.64x | 0.91x / 1.82x / 20.71x / 63.41x | 1.16x / 1.87x / 20.95x / 66.50x | 0.88x / 1.82x / 20.63x / 63.05x | 1.13x / 1.86x / 21.04x / 66.71x |
-| Talos / neutral | 1.24x / 2.63x / 21.37x / 36.25x | 0.99x / 1.22x / 19.41x / 42.15x | 1.21x / 1.29x / 19.92x / 44.71x | 0.96x / 1.25x / 19.79x / 43.08x | 1.18x / 1.29x / 19.99x / 44.88x |
-<!-- bench:end speedup-jacobians -->
-
-### Speed-up ranges across models
-
-The minimum and maximum of each speed-up over the eight model/pose rows above (same
-convention as the tables: `P` above 1 means Articulus is faster than Pinocchio; the
-Jacobian rows are the from-`q` rows that include the support-path FK).
+All values use compute-only timings, the batched backends at 4096 robots against one
+scalar robot; a value above `1.00x` means the second is faster. End-to-end speed-ups are
+intentionally not mixed into these values because transfer and copy costs are workload-
+and interface-dependent. The ranges are over the robots of the family tables.
 
 <!-- bench:begin speedup-ranges -->
-| Operation | P: Articulus vs Pinocchio | S: SIMD vs scalar | C64: CUDA f64 vs scalar | C32: CUDA f32 vs scalar |
-|---|---:|---:|---:|---:|
-| RNEA | 1.89x - 2.21x | 1.81x - 2.19x | 17.96x - 19.57x | 40.62x - 66.21x |
-| ABA | 1.52x - 1.79x | 1.85x - 1.96x | 16.62x - 19.09x | 24.03x - 25.14x |
-| CRBA | 0.96x - 1.20x | 0.98x - 2.02x | 13.50x - 17.35x | 31.98x - 49.96x |
-| Forward kinematics | 1.11x - 1.41x | 1.79x - 2.21x | 15.92x - 20.55x | 49.91x - 64.72x |
-| Frame poses | 0.70x - 0.84x | 2.12x - 6.11x | 19.08x - 25.91x | 42.98x - 53.43x |
-| FK + frames | 0.91x - 1.25x | 1.78x - 2.34x | 14.90x - 20.38x | 45.71x - 52.77x |
-| Body velocity | 1.06x - 1.36x | 1.78x - 2.11x | 17.47x - 20.39x | 43.40x - 58.89x |
-| Target frame velocity | 2.61x - 2.68x | 1.97x - 2.12x | 7.79x - 8.06x | 9.51x - 10.00x |
-| Body acceleration | 1.33x - 1.62x | 1.85x - 2.24x | 20.01x - 21.24x | 39.21x - 51.00x |
-| Target frame acceleration | 2.56x - 2.64x | 1.81x - 1.92x | 7.81x - 8.04x | 9.64x - 10.00x |
-| Jacobian tree (cached) | 0.98x - 1.24x | 2.63x - 5.23x | 20.10x - 26.55x | 35.32x - 54.19x |
-| Body Jacobian, local (with FK) | 0.87x - 0.99x | 1.22x - 1.82x | 19.34x - 22.85x | 42.15x - 63.41x |
-| Body Jacobian, world (with FK) | 0.96x - 1.21x | 1.29x - 1.87x | 19.65x - 23.13x | 44.71x - 66.50x |
-| Frame Jacobian, local (with FK) | 0.82x - 0.96x | 1.25x - 1.82x | 19.51x - 22.22x | 43.08x - 63.05x |
-| Frame Jacobian, world (with FK) | 0.92x - 1.18x | 1.29x - 1.86x | 19.67x - 22.70x | 44.88x - 66.71x |
-| RNEA derivatives | 1.21x - 1.28x | 1.50x - 2.45x | 8.77x - 10.92x | 19.02x - 23.18x |
-| Mass-matrix inverse | 0.81x - 0.97x | 1.41x - 1.77x | 10.42x - 12.27x | 17.13x - 18.75x |
-| ABA derivatives | 1.02x - 1.15x | 1.66x - 2.31x | 8.50x - 11.73x | 15.47x - 21.10x |
+Speed-up ranges over the robots; batched backends at 4096 robots against the single-robot CPU time (per robot).
+
+| Operation | P: Articulus vs Pinocchio | SIMD 1T vs CPU | SIMD 8T vs CPU | SIMD 16T vs CPU | CUDA f64 vs CPU | CUDA f32 vs CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| RNEA | 1.75x - 2.19x | 1.99x - 2.38x | 9.26x - 13.31x | 13.61x - 16.74x | 18.76x - 21.60x | 41.45x - 68.49x |
+| ABA | 1.52x - 1.76x | 2.02x - 2.11x | 10.20x - 13.60x | 14.20x - 16.43x | 17.77x - 18.98x | 24.07x - 25.06x |
+| CRBA | 0.91x - 1.19x | 0.30x - 1.88x | 0.63x - 4.71x | 0.71x - 11.99x | 13.55x - 18.01x | 32.19x - 52.76x |
+| RNEA derivatives | 1.23x - 1.29x | 0.81x - 2.39x | 1.70x - 13.16x | 2.12x - 17.95x | 8.77x - 10.80x | 18.78x - 22.84x |
+| ABA derivatives | 1.05x - 1.19x | 1.06x - 2.24x | 2.33x - 13.00x | 2.85x - 17.00x | 8.67x - 11.70x | 15.81x - 20.99x |
+| Mass-matrix inverse | 0.78x - 0.93x | 0.95x - 1.80x | 2.95x - 10.00x | 3.43x - 13.71x | 10.92x - 12.81x | 17.89x - 19.38x |
+| Forward kinematics | 1.11x - 1.44x | 1.41x - 2.17x | 2.33x - 10.85x | 2.20x - 12.89x | 15.52x - 21.16x | 49.41x - 66.06x |
+| Frame poses | 0.61x - 0.87x | 0.97x - 3.21x | 1.14x - 10.26x | 1.09x - 10.83x | 19.15x - 22.77x | 36.41x - 52.88x |
+| FK + frames | 0.92x - 1.16x | 1.15x - 1.81x | 1.45x - 4.56x | 1.39x - 5.07x | 14.97x - 20.47x | 44.88x - 53.13x |
+| Body velocity | 1.04x - 1.36x | 1.21x - 2.00x | 1.63x - 7.92x | 1.58x - 8.18x | 17.62x - 20.93x | 43.53x - 56.06x |
+| Target frame velocity | 2.15x - 2.25x | 1.46x - 1.62x | 0.60x - 0.64x | 0.61x - 0.64x | 9.17x - 9.76x | 11.38x - 11.91x |
+| Body acceleration | 1.31x - 1.62x | 1.16x - 1.98x | 1.51x - 4.87x | 1.48x - 6.43x | 19.92x - 21.37x | 39.19x - 52.86x |
+| Target frame acceleration | 2.52x - 2.64x | 1.24x - 1.42x | 0.52x - 0.54x | 0.53x - 0.54x | 7.80x - 8.32x | 9.72x - 10.19x |
+| Jacobian tree (cached) | 1.00x - 1.23x | 0.79x - 3.03x | 1.86x - 7.65x | 1.93x - 9.80x | 19.56x - 25.68x | 35.35x - 52.65x |
+| Body Jacobian, local (with FK) | 0.85x - 1.01x | 0.63x - 1.16x | 2.26x - 3.41x | 3.43x - 5.96x | 19.28x - 23.31x | 41.82x - 63.31x |
+| Frame Jacobian, local (with FK) | 0.81x - 0.98x | 0.64x - 1.17x | 2.25x - 3.33x | 3.46x - 6.01x | 19.31x - 23.13x | 41.90x - 62.68x |
+| COM Jacobian | 0.97x - 1.16x | 1.48x - 1.87x | 2.64x - 4.89x | 2.53x - 8.54x | 21.00x - 25.20x | 42.39x - 69.88x |
+| Constrained ABA | - | 2.10x - 2.58x | 11.54x - 15.04x | 16.37x - 18.13x | 18.44x - 21.27x | 30.89x - 36.84x |
+| Constrained ABA derivatives | - | 0.64x - 2.67x | 1.62x - 11.67x | 1.92x - 16.41x | 3.54x - 13.02x | 5.74x - 21.33x |
+| Centroidal derivatives | 1.32x - 1.45x | 0.90x - 1.32x | 4.68x - 5.95x | 6.47x - 10.25x | 18.81x - 20.51x | 34.71x - 41.75x |
 <!-- bench:end speedup-ranges -->
 
-## SIMD batch-size scaling (single core)
+How many times faster the float kernels are than the double kernels on the GPU (same model,
+same inputs; the range is over the robots):
 
-The main report fixes the SIMD batch at 32 robots. This section shows what
-happens away from that point. It is a separate, single-threaded measurement:
-Go2 in the neutral pose, one SIMD workspace with one thread pinned to one core,
-SIMD compute-only time per robot, on the same machine as above (Intel Core
-i7-10700K: 32 KB L1d and 256 KB L2 per core, 16 MB shared L3). The table is
-produced by `scripts/benchmarks/batch_sweep.py` and is not part of the
-generated blocks above, so regenerate it separately. "vs 32" is the change
-relative to the 32-robot row.
-
-| Robots | RNEA ns/robot | vs 32 | ABA ns/robot | vs 32 |
-|---:|---:|---:|---:|---:|
-| 8 | 285.7 | -2% | 856.3 | -4% |
-| 32 | 291.0 | +0% | 895.9 | +0% |
-| 128 | 304.3 | +5% | 951.5 | +6% |
-| 512 | 309.5 | +6% | 968.4 | +8% |
-| 1024 | 317.2 | +9% | 1010.0 | +13% |
-| 2048 | 343.3 | +18% | 1138.4 | +27% |
-| 4096 | 406.3 | +40% | 1219.5 | +36% |
-| 16384 | 499.5 | +72% | 1261.7 | +41% |
-| 65536 | 511.4 | +76% | 1284.3 | +43% |
-
-Time per robot is flat up to a few hundred robots (within 6-8% of the 32-robot
-value at 512) and then rises; by 65,536 robots RNEA and ABA are both roughly
-40-75% slower per robot than at 32, with the 4,096-65,536 range not resolved
-precisely by this snapshot for the reasons above. SIMD is therefore best used
-with a few dozen to a few hundred robots per workspace; thousands of robots are
-what CUDA is for.
-
-What this measurement does and does not show:
-
-- **Cause.** The scratch touched per packed group is tens of kilobytes for a 13-body
-  robot, and each group has its own slice, so the total working set outgrows the
-  cache as the batch grows. A throwaway single-threaded prototype (not part of the
-  library) in which every group reused one small scratch slice removed most of the
-  increase up to 16,384 robots (ABA about 950 ns, RNEA about 334 ns per robot, against
-  about 1,296 and 440 ns for the library before the scratch resizing below). That
-  points at scratch traffic rather than at the input and output arrays. Fusing the
-  transform pass into the dynamics pass, on its own, changed nothing.
-- **What is left.** At 65,536 robots the prototype still ended 9% (ABA) and 22%
-  (RNEA) above its 32-robot time. Some of the RNEA remainder depended on the batch
-  size being a power of two (354 ns at 65,636 robots against 426 ns at 65,536),
-  which is consistent with the coordinate-major input arrays being a power-of-two
-  stride apart; the streaming cost of those arrays was not separated from that.
-- **Scratch sizing.** The per-body articulated-body scratch is sized by each
-  joint's degrees of freedom. Before that change ABA measured about 1,300-1,360 ns
-  per robot at 16,384-65,536 robots, roughly 9-11% higher than in the table.
-- **Threads.** Only the single-threaded case was measured here.
-- **Since this table.** Dynamics scratch is now held once per worker, so these rows
-  overstate the rise. [Per-robot parameters](#per-robot-parameters) has newer numbers
-  for up to 2,048 robots, with one core and with eight workers.
+<!-- bench:begin cuda-precision-gain -->
+| Operation | Compute: f64 time / f32 time | End-to-end: f64 time / f32 time |
+|---|---:|---:|
+| RNEA | 2.21x - 3.17x | 1.94x - 2.10x |
+| ABA | 1.31x - 1.36x | 1.55x - 1.62x |
+| CRBA | 2.38x - 3.22x | 1.79x - 1.99x |
+| Forward kinematics | 2.48x - 3.35x | 1.82x - 2.01x |
+| Frame poses | 1.60x - 2.76x | 1.92x - 2.00x |
+| Body velocity | 2.23x - 3.15x | 1.71x - 1.93x |
+| Body acceleration | 1.96x - 2.56x | 1.73x - 1.91x |
+| Target frame velocity | 1.22x - 1.25x | 1.91x - 1.98x |
+| Jacobian tree | 1.70x - 2.63x | 1.97x - 2.01x |
+| Body Jacobian, local (with FK) | 2.17x - 3.10x | 1.77x - 1.87x |
+| Frame Jacobian, local (with FK) | 2.17x - 3.08x | 1.77x - 1.90x |
+<!-- bench:end cuda-precision-gain -->
 
 ## Per-robot parameters
 
@@ -1535,90 +2541,37 @@ The first upload takes 3.4-21.2 ms on SIMD and 3.2-20.3 ms on CUDA. Uploading to
 
 ## Interpretation
 
-The main conclusions from this snapshot are (every range is taken from the
-generated tables above; see the variability summary for how much a single cell can
-be trusted):
+The main conclusions from this snapshot (every range is from the generated tables above;
+see the variability summary for how much a single cell can be trusted):
 
-- Two implementation-level optimizations, independent of the CRBA work
-  described below, shape several of these results.
-  A static-axis specialization skips the general axis-angle rotation formula
-  for one-DoF revolute and continuous-rotation joints whose axis is exactly
-  `X`/`Y`/`Z`-aligned (every revolute joint in every asset in this report
-  qualifies); every backend's kinematics context now dispatches through it. It
-  is the main reason forward kinematics closed most of the gap to Pinocchio
-  (below), and RNEA, ABA, and the from-`q` Jacobian rows got a smaller
-  collateral speed-up, because they build the same per-body transform through
-  the same shared kinematics pass. A second change computes the ABA
-  articulated-inertia kernels exploiting their symmetry, without changing
-  results; it is a few percent on CPU/SIMD and, disproportionately, up to
-  about 14% on CUDA in single precision (see "What single precision buys on
-  the GPU"). Neither change touches frame-pose propagation, body/frame
-  velocity or acceleration assembly, or the cached-pose Jacobian rows.
-- SIMD reduces compute time per robot relative to a single scalar call by
-  1.8-2.2x for RNEA, 1.9-2.0x for ABA, 1.8-2.2x for forward kinematics and
-  2.1-6.1x for frame poses, and by 1.2-1.9x for target Jacobians when both
-  include the support-path FK. CRBA is the exception: 0.98-2.02x, level on Talos,
-  because the scalar CPU CRBA uses hand-vectorized 6x6 kernels that are hard to
-  beat on the deepest tree (see the CRBA section). Well under the four lanes
-  of a double pack is expected, because these kernels are memory-heavy. Two
-  rows exceed the lane count: the cached Jacobian tree (2.6-5.2x) and frame
-  poses on the 7-DoF arm (6.1x). They do so little work per robot that the
-  scalar call is dominated by fixed per-call cost, so those ratios are not a
-  throughput statement. The target-frame velocity and acceleration queries,
-  about 5 ns per scalar call, gain 1.8-2.1x.
-- The CPU loop is close to the scalar baseline per robot. This confirms that
-  the scalar algorithm itself is not paying a large batch-management cost.
-- CUDA compute-only timing for dynamics is 13.5-19.6x lower per robot than one
-  scalar CPU robot in double precision (RNEA 18.0-19.6x, ABA 16.6-19.1x, CRBA
-  13.5-17.4x) and 24-66x lower in single precision (RNEA 40.6-66.2x, ABA
-  24.0-25.1x, CRBA 32.0-50.0x), at 4096 robots (this snapshot's CUDA batch size
-  - see "What was measured" above). Across all measured operations (dynamics,
-  kinematics, and Jacobians) the range widens to 13.5-26.6x in double
-  precision and 24.0-66.7x in single precision, apart from the target-frame
-  velocity and acceleration queries (7.8-8.1x and 9.5-10.0x), whose scalar call
-  takes only about 5 ns. The gain from single precision
-  over double on the same CUDA kernel is far from uniform (see "What single
-  precision buys on the GPU" above): 2.5-3.4x for forward kinematics, 2.2-3.7x
-  for RNEA, 2.4-3.3x for CRBA, 1.3-1.5x for ABA, and only 1.2-1.3x for the
-  target-frame queries.
-- The end-to-end values show the expected transfer floor: for small algorithms,
-  moving the state and outputs can dominate the actual device computation.
-  Frame-only and frame-Jacobian end-to-end timings are especially sensitive to
-  transfer volume. Applications should keep data resident on the device when
-  chaining several CUDA algorithms.
-- Articulus is faster than the scalar Pinocchio reference for RNEA (1.89-2.21x)
-  and ABA (1.52-1.79x) and for the kinematics operations that do real per-body
-  work: forward kinematics (1.11-1.41x), body velocity (1.06-1.36x), and body
-  acceleration (1.33-1.62x) are all ahead. CRBA (0.96-1.20x) is the closest of
-  the three dynamics algorithms: the scalar CPU version is 2-4% behind
-  Pinocchio on A1 and Go2 and ahead on the other models; see the CRBA section for the
-  reference-convention correction behind these numbers and what changed. Target-frame velocity/acceleration queries are ahead
-  (2.56-2.68x). The local-frame target Jacobians computed from q are behind
-  Pinocchio (0.82-0.99x), while the world-aligned ones are level or ahead
-  (0.92-1.21x). Frame poses are behind (0.70-0.84x); frame-pose cells are
-  small in absolute magnitude and among the noisier comparisons in this
-  report (see the variability summary above). The topology caveat above
-  matters for all of these comparisons, and a fair optimization comparison should
-  also run both implementations with the same fixed-joint policy and, ideally, with a
-  controlled frequency governor. Pinocchio has no batched rows: it is a single-robot
-  scalar reference (Eigen may still vectorize inside one robot, which is not the
-  same thing as packing robots across lanes).
-- The analytical derivatives (`P` in the derivatives speed-up table and the ranges
-  above) are ahead of Pinocchio for RNEA derivatives (1.21-1.28x) and for the fused ABA
-  derivatives (1.02-1.15x: 2-4% on the small quadrupeds, 11-15% faster on G1 and
-  Talos), and behind for the standalone mass-matrix inverse (0.81-0.97x, i.e. 1.03-1.23x
-  slower); see the "Analytical derivatives" section, where the same data is shown as
-  Articulus / Pinocchio time. The SIMD batch backend is 1.4-2.5x faster per robot than
-  the scalar CPU (Talos, the deepest tree, at the low end; the scratch per packed robot
-  is several hundred KB) and, with the SIMD Minv, ahead of Pinocchio's `computeMinverse`
-  on every model. CUDA is 8.5-12x (double) and 15-23x (float) faster than the scalar CPU
-  at 4096 robots.
-- The SIMD run in this report is intentionally single-threaded at 32 robots
-  (the operating point the "SIMD batch-size scaling (single core)" section above
-  studies); moving between 16 and 32 changes the per-robot cost only modestly (see
-  that section). A threaded-SIMD study should still vary robot count,
-  packed width, and worker count; it should report both throughput and the cost of
-  scheduling/thread startup.
+- **One robot, against Pinocchio.** The scalar CPU is faster for RNEA (1.75-2.19x), ABA
+  (1.52-1.76x), the RNEA derivatives (1.23-1.29x), the ABA derivatives (1.05-1.19x), the
+  centroidal derivatives (1.32-1.45x), forward kinematics (1.11-1.44x), body velocities and
+  accelerations, and the target-frame queries (2.2-2.6x). It is level on CRBA (0.91-1.19x)
+  and behind on the standalone mass-matrix inverse (0.78-0.93x), on frame poses
+  (0.61-0.87x, small cells and among the noisier ones) and on the local-frame target
+  Jacobians computed from `q` (0.81-1.01x). Pinocchio is a single-robot scalar reference
+  here (Eigen may still vectorize inside one robot, which is not the same thing as packing
+  robots across lanes).
+- **SIMD.** On one thread, packing four robots per AVX2 lane set gives about 2x per robot
+  for RNEA and ABA; the memory-heavier rows gain less. The 8 physical cores add another 5-6x
+  on RNEA and ABA, and hyper-threading (16 threads) another 25-50%. The target-frame queries, a few
+  nanoseconds per robot, lose on the threaded backends: thread dispatch costs more than the
+  query. At the 4096-robot operating point the algorithms with large outputs suffer from the
+  power-of-two stride described at the top of "Results by family".
+- **CUDA** is 14-22x (double) and 24-68x (single precision) faster per robot than one scalar
+  CPU robot for the dynamics at 4096 robots, and the dense derivatives 9-13x and 16-23x.
+  Single precision gains the most on the kinematics and RNEA (2-3.4x over double) and the
+  least on ABA (1.3x) and the target-frame queries (1.2x). At small batches a CUDA call is
+  launch-bound and slower than the CPU (see "Batch size").
+- **End-to-end** values show the transfer floor: for small algorithms, moving the state and
+  outputs can dominate the device computation. Applications should keep data resident on the
+  device when chaining several CUDA algorithms (the Python bindings' `*_cuda` forms and
+  `articulus.torch` do).
+- **Matrix-free products** beat the dense route on every robot and backend, by more on the
+  larger robots (see the products figure): on Talos the RNEA products are 3.4x faster on one
+  CPU robot and about 40x on 4096 robots on SIMD (where the dense route also pays the
+  power-of-two stride).
 
 ## Cross-library comparisons
 
@@ -1630,7 +2583,7 @@ and they are kept apart from the main tables for four reasons:
   Articulus cell here is slower than the matching C++ cell above by the binding cost
   ("Python overhead" below).
 - **Batch-size sweeps.** Bard, frax and GRiD are built for large batches, so the scripts sweep from
-  1 to 4096 robots instead of the fixed 32 (SIMD) and 4096 (CUDA) of the main tables.
+  1 to 4096 robots on their own (the main tables are at one operating point).
 - **Modes differ by library.** Bard, frax and Articulus are timed compute-only (results stay
   on the device); GRiD's NumPy handle always returns host arrays, so GRiD is compared with Articulus's
   end-to-end time (the compute-only Articulus time is given for context).
@@ -2711,17 +3664,13 @@ only to study the unmerged Articulus topology. For floating-root benchmarks,
 add `--free-floating-base on`; the host Pinocchio row then uses a free-flyer
 too.
 
-The `simulation` family runs three fixed/floating-base control scenarios and
-reports a CPU scalar, CPU-loop, SIMD, and (when built) Pinocchio row per
-scenario, the same backend set as RNEA/ABA/CRBA/kinematics;
-`articulus_cuda_benchmarks` adds the matching CUDA-f64/CUDA-f32 rows (no
-Pinocchio dependency, like its other rows). See "Multi-step simulation" above
-for the scenario descriptions, including the floating-base contact-balance
-solve's modeling limits. Both executables accept `--precision float|double|both`;
-the host one also takes `--threads N` (`0` means automatic worker selection; any
-value but 1 adds `CPU-parallel` rows) and the CUDA one `--threads-per-block N`
-for explicit launch geometry. [docs/usage.md](usage.md#benchmarking) lists every
-option.
+`--robots 1,16,256,4096` runs the batched rows once per batch size (the single-robot rows
+once); `--samples`, `--sample-ms` and `--warmup-ms` set the timing (5 samples of 2 ms after
+10 ms of warmup by default) and `--backends cpu,simd,pinocchio` the host backends. Both
+executables accept `--precision float|double|both`; the host one also takes `--threads N`
+(`0` means automatic worker selection; any value but 1 runs only the SIMD rows, as
+`SIMD-<N>T`) and the CUDA one `--threads-per-block N` for explicit launch geometry.
+[docs/usage.md](usage.md#benchmarking) lists every option.
 
 ### Bard comparison script
 
@@ -2833,47 +3782,37 @@ Build the benchmarks (`-DARTICULUS_BUILD_BENCHMARKS=ON`, plus
 CUDA and Pinocchio rows), then:
 
 ```sh
-scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results --reps 7
+scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results
 scripts/benchmarks/make_tables.py --results bench-results --doc docs/benchmarks.md \
     --csv docs/benchmarks_data.csv --tex docs/implementation/benchmark_teaser.tex
+scripts/benchmarks/make_figures.py --results bench-results --out docs/figures \
+    --problems PROBLEM_RESULTS
 ```
 
 `run_benchmarks.sh` writes the `--output csv` rows of every process to
-`bench-results/rep<K>/{dynamics,derivatives,products,kinematics,jacobian,com,cuda}.csv`, plus
-`simulation.csv` (the `simulation` family, run afterwards on its own - see "What was
-measured" above) and a `meta.txt` with the git revision, CPU, GPU, compiler, the exact
-arguments and the load average before each repetition. It pins each of the seven
-concurrent processes with `taskset` (choose the cores with `--cores 'A B C D E F G'`, one
-per process) and refuses nothing about the machine's state, so check `meta.txt`: an idle
-machine, a fixed frequency governor and stable GPU clocks matter far more than the number
-of repetitions. `make_tables.py` first cross-checks every row's checksum (see "Important
-comparison details"; `--check-only` does only that, on any number of repetitions), then
-rewrites only the blocks between `<!-- bench:begin ID -->` and `<!-- bench:end ID -->` in
-this document, so the prose is never touched, and it refuses to run on fewer than five
-repetitions (`--min-reps` overrides that).
+`bench-results/rep<K>/<name>.csv` (the six single-robot groups, `cuda.csv` and
+`simd-<N>t.csv`) and a `meta.txt` with the git revision, CPU, GPU, compiler, the exact
+arguments, the load average before each repetition and the wall time of every phase. Its
+options set the repetitions (`--reps`, `--single-reps`, `--cuda-reps`), the cores
+(`--cores`, `--simd-sets`), the batch sizes (`--robots`) and the timing (`--samples`,
+`--sample-ms`, `--warmup-ms`); `--help` lists them. It refuses nothing about the machine's
+state, so check `meta.txt`: an idle machine, a fixed frequency governor and stable GPU
+clocks matter more than the number of repetitions. A full run takes about 3 hours and peaks
+at about 1.3 GB of host memory (a SIMD process at 4096 robots).
 
-The simulation tables can be repeated independently when CUDA is not available:
-
-```sh
-for rep in $(seq 1 7); do
-  mkdir -p bench-results/rep$rep
-  ./build/articulus_benchmarks --family simulation --model all --pose all \
-    --merge-fixed on --simulation-steps 100 --simulation-warmup 10 \
-    --simulation-iterations 100 --output csv > bench-results/rep$rep/simulation.csv
-done
-scripts/benchmarks/make_tables.py --results bench-results \
-  --doc docs/benchmarks.md --simulation-only \
-  --csv docs/benchmarks_simulation_data.csv
-```
+`make_tables.py` first cross-checks every row's checksum across backends and batch sizes
+(see "Important comparison details"; `--check-only` does only that), then rewrites only
+the blocks between `<!-- bench:begin ID -->` and `<!-- bench:end ID -->` in this document,
+so the prose is never touched, and it refuses to run on fewer than five repetitions
+(`--min-reps` overrides that). `--preview DIR` writes every block into a standalone
+document instead, for reviewing a run without touching the docs, and
+`--operating-point N` changes the batch size of the family tables. `make_figures.py` draws
+the figures at the top of this document from the same directory (and the whole-problem
+CSVs of `problem_benchmark.py` with `--problems`); its `PICKS` list chooses the robots,
+algorithms and batch sizes.
 
 The whole-problem tables come from `problem_benchmark.py` (see "Problem benchmark script"
 above), one run per library, and `make_tables.py --compare` on its output directory.
-
-The batch-size table is produced separately, single-threaded and pinned to one core:
-
-```sh
-scripts/benchmarks/batch_sweep.py --build-dir build --core 2 --reps 5 --csv sweep.csv
-```
 
 To measure the cost and behavior of retaining the original URDF body graph, run the
 executables directly with `--merge-fixed off`; those results should be labeled as an

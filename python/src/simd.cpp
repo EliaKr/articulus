@@ -8,6 +8,9 @@
 #include <articulus/algorithm/simd/centroidal_derivatives.hpp>
 #include <articulus/algorithm/simd/centroidal_jvp.hpp>
 #include <articulus/algorithm/simd/centroidal_vjp.hpp>
+#include <articulus/algorithm/simd/configuration_derivatives.hpp>
+#include <articulus/algorithm/simd/configuration_jvp.hpp>
+#include <articulus/algorithm/simd/configuration_vjp.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics_derivatives.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics_jvp.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
@@ -3921,6 +3924,267 @@ namespace articulus_py
                 },
                 "workspace"_a, "q0"_a, "q1"_a, nb::kw_only(), "release_gil"_a = true,
                 "The tangents v with integrate(q0, v, 1) = q1, shape (nv, batch).");
+            sub.def(
+                "integrate_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& v, T dt, const In2<T>& dq, const In2<T>& dv,
+                    bool release_gil) {
+                    VecOut<T> next(b, b.nq()), dnext(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::integrate_jvp(b.model(), b.workspace, input(b, q, b.nq(), "q"),
+                            input(b, v, b.nv(), "v"), dt, input(b, dq, b.nv(), "dq"),
+                            input(b, dv, b.nv(), "dv"), next.data(), dnext.data());
+                    });
+                    return nb::make_tuple(next.object, dnext.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "dt"_a, "dq"_a, "dv"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "Forward-mode (JVP) companion to integrate: (q_next, dq_next), shapes (nq, batch) "
+                "and (nv, batch); dq and dq_next in the tangent layout of v.");
+            sub.def(
+                "integrate_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, T dt, const In2<T>& q_next_bar,
+                    bool release_gil) {
+                    VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::integrate_vjp(b.model(), b.workspace, input(b, q, b.nq(), "q"),
+                            input(b, v, b.nv(), "v"), dt,
+                            input(b, q_next_bar, b.nv(), "q_next_bar"), q_bar.data(), v_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "dt"_a, "q_next_bar"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "Reverse-mode (VJP) companion to integrate: (q_bar, v_bar), each (nv, batch).");
+            sub.def(
+                "integrate_derivatives",
+                [](B& b, const In2<T>& q, const In2<T>& v, T dt, bool release_gil) {
+                    MatOut<T> dq(b, b.nv(), b.nv(), true), dv(b, b.nv(), b.nv(), true);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::integrate_derivatives(b.model(), b.workspace,
+                            input(b, q, b.nq(), "q"), input(b, v, b.nv(), "v"), dt, dq.data(),
+                            dv.data());
+                    });
+                    return nb::make_tuple(dq.object, dv.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "dt"_a, nb::kw_only(), "release_gil"_a = true,
+                "(dq_next/dq, dq_next/dv), each (nv, nv, batch).");
+            sub.def(
+                "difference_jvp",
+                [](B& b, const In2<T>& q0, const In2<T>& q1, const In2<T>& dq0, const In2<T>& dq1,
+                    bool release_gil) {
+                    VecOut<T> v(b, b.nv()), dv(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::difference_jvp(b.model(), b.workspace, input(b, q0, b.nq(), "q0"),
+                            input(b, q1, b.nq(), "q1"), input(b, dq0, b.nv(), "dq0"),
+                            input(b, dq1, b.nv(), "dq1"), v.data(), dv.data());
+                    });
+                    return nb::make_tuple(v.object, dv.object);
+                },
+                "workspace"_a, "q0"_a, "q1"_a, "dq0"_a, "dq1"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "Forward-mode (JVP) companion to difference: (v, dv), each (nv, batch).");
+            sub.def(
+                "difference_vjp",
+                [](B& b, const In2<T>& q0, const In2<T>& q1, const In2<T>& v_bar,
+                    bool release_gil) {
+                    VecOut<T> q0_bar(b, b.nv()), q1_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::difference_vjp(b.model(), b.workspace, input(b, q0, b.nq(), "q0"),
+                            input(b, q1, b.nq(), "q1"), input(b, v_bar, b.nv(), "v_bar"),
+                            q0_bar.data(), q1_bar.data());
+                    });
+                    return nb::make_tuple(q0_bar.object, q1_bar.object);
+                },
+                "workspace"_a, "q0"_a, "q1"_a, "v_bar"_a, nb::kw_only(), "release_gil"_a = true,
+                "Reverse-mode (VJP) companion to difference: (q0_bar, q1_bar), each (nv, batch).");
+            sub.def(
+                "difference_derivatives",
+                [](B& b, const In2<T>& q0, const In2<T>& q1, bool release_gil) {
+                    MatOut<T> dq0(b, b.nv(), b.nv(), true), dq1(b, b.nv(), b.nv(), true);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::difference_derivatives(b.model(), b.workspace,
+                            input(b, q0, b.nq(), "q0"), input(b, q1, b.nq(), "q1"), dq0.data(),
+                            dq1.data());
+                    });
+                    return nb::make_tuple(dq0.object, dq1.object);
+                },
+                "workspace"_a, "q0"_a, "q1"_a, nb::kw_only(), "release_gil"_a = true,
+                "(dv/dq0, dv/dq1), each (nv, nv, batch).");
+            sub.def(
+                "interpolate_jvp",
+                [](B& b, const In2<T>& q0, const In2<T>& q1, T alpha, const In2<T>& dq0,
+                    const In2<T>& dq1, T dalpha, bool release_gil) {
+                    VecOut<T> q(b, b.nq()), dq(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::interpolate_jvp(b.model(), b.workspace, input(b, q0, b.nq(), "q0"),
+                            input(b, q1, b.nq(), "q1"), alpha, input(b, dq0, b.nv(), "dq0"),
+                            input(b, dq1, b.nv(), "dq1"), dalpha, q.data(), dq.data());
+                    });
+                    return nb::make_tuple(q.object, dq.object);
+                },
+                "workspace"_a, "q0"_a, "q1"_a, "alpha"_a, "dq0"_a, "dq1"_a, "dalpha"_a = T(0),
+                nb::kw_only(), "release_gil"_a = true,
+                "Forward-mode (JVP) companion to interpolate: (q, dq), shapes (nq, batch) and "
+                "(nv, batch); alpha and dalpha are shared by the batch.");
+            sub.def(
+                "interpolate_vjp",
+                [](B& b, const In2<T>& q0, const In2<T>& q1, T alpha, const In2<T>& q_bar,
+                    bool release_gil) {
+                    VecOut<T> q0_bar(b, b.nv()), q1_bar(b, b.nv());
+                    Owned<T> alpha_bar(b.robots());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::interpolate_vjp(b.model(), b.workspace, input(b, q0, b.nq(), "q0"),
+                            input(b, q1, b.nq(), "q1"), alpha, input(b, q_bar, b.nv(), "q_bar"),
+                            q0_bar.data(), q1_bar.data(), alpha_bar.data());
+                    });
+                    return nb::make_tuple(
+                        q0_bar.object, q1_bar.object, make_vector(alpha_bar, b.robots()));
+                },
+                "workspace"_a, "q0"_a, "q1"_a, "alpha"_a, "q_bar"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "Reverse-mode (VJP) companion to interpolate: (q0_bar, q1_bar, alpha_bar), the "
+                "first two (nv, batch) and alpha_bar (batch,), each robot's cotangent of the "
+                "shared "
+                "alpha.");
+            sub.def(
+                "interpolate_derivatives",
+                [](B& b, const In2<T>& q0, const In2<T>& q1, T alpha, bool release_gil) {
+                    MatOut<T> dq0(b, b.nv(), b.nv(), true), dq1(b, b.nv(), b.nv(), true);
+                    VecOut<T> dalpha(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::interpolate_derivatives(b.model(), b.workspace,
+                            input(b, q0, b.nq(), "q0"), input(b, q1, b.nq(), "q1"), alpha,
+                            dq0.data(), dq1.data(), dalpha.data());
+                    });
+                    return nb::make_tuple(dq0.object, dq1.object, dalpha.object);
+                },
+                "workspace"_a, "q0"_a, "q1"_a, "alpha"_a, nb::kw_only(), "release_gil"_a = true,
+                "(dq/dq0, dq/dq1, dq/dalpha): (nv, nv, batch) twice and (nv, batch).");
+            // articulus.torch: robot-major (batch, n) arrays; a tangent left out is zero.
+            const auto optional_rows = [](const std::optional<In2<T>>& values) -> const T* {
+                return values ? values->data() : nullptr;
+            };
+            sub.def(
+                "_integrate_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, T dt, bool release_gil) {
+                    RobotMajorOut<T> next(b, b.nq());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::integrate(
+                            b.model(), b.workspace, q.data(), v.data(), dt, next.data());
+                    });
+                    return next.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "dt"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_integrate_jvp_robot_major",
+                [=](B& b, const In2<T>& v, T dt, const std::optional<In2<T>>& dq,
+                    const std::optional<In2<T>>& dv, bool release_gil) {
+                    RobotMajorOut<T> dnext(b, b.nv());
+                    const T* pdq = optional_rows(dq);
+                    const T* pdv = optional_rows(dv);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::integrate_jvp(b.model(), b.workspace,
+                            static_cast<const T*>(nullptr), v.data(), dt, pdq, pdv,
+                            static_cast<T*>(nullptr), dnext.data());
+                    });
+                    return dnext.object;
+                },
+                "workspace"_a, "v"_a, "dt"_a, "dq"_a, "dv"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_integrate_vjp_robot_major",
+                [](B& b, const In2<T>& v, T dt, const In2<T>& q_next_bar, bool release_gil) {
+                    RobotMajorOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::integrate_vjp(b.model(), b.workspace,
+                            static_cast<const T*>(nullptr), v.data(), dt, q_next_bar.data(),
+                            q_bar.data(), v_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "v"_a, "dt"_a, "q_next_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_difference_robot_major",
+                [](B& b, const In2<T>& q0, const In2<T>& q1, bool release_gil) {
+                    RobotMajorOut<T> v(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::difference(
+                            b.model(), b.workspace, q0.data(), q1.data(), v.data());
+                    });
+                    return v.object;
+                },
+                "workspace"_a, "q0"_a, "q1"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_difference_jvp_robot_major",
+                [=](B& b, const In2<T>& q0, const In2<T>& q1, const std::optional<In2<T>>& dq0,
+                    const std::optional<In2<T>>& dq1, bool release_gil) {
+                    RobotMajorOut<T> dv(b, b.nv());
+                    const T* p0 = optional_rows(dq0);
+                    const T* p1 = optional_rows(dq1);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::difference_jvp(b.model(), b.workspace, q0.data(),
+                            q1.data(), p0, p1, static_cast<T*>(nullptr), dv.data());
+                    });
+                    return dv.object;
+                },
+                "workspace"_a, "q0"_a, "q1"_a, "dq0"_a, "dq1"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_difference_vjp_robot_major",
+                [](B& b, const In2<T>& q0, const In2<T>& q1, const In2<T>& v_bar,
+                    bool release_gil) {
+                    RobotMajorOut<T> q0_bar(b, b.nv()), q1_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::difference_vjp(b.model(), b.workspace, q0.data(),
+                            q1.data(), v_bar.data(), q0_bar.data(), q1_bar.data());
+                    });
+                    return nb::make_tuple(q0_bar.object, q1_bar.object);
+                },
+                "workspace"_a, "q0"_a, "q1"_a, "v_bar"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_interpolate_robot_major",
+                [](B& b, const In2<T>& q0, const In2<T>& q1, T alpha, bool release_gil) {
+                    RobotMajorOut<T> q(b, b.nq());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::interpolate(
+                            b.model(), b.workspace, q0.data(), q1.data(), alpha, q.data());
+                    });
+                    return q.object;
+                },
+                "workspace"_a, "q0"_a, "q1"_a, "alpha"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_interpolate_jvp_robot_major",
+                [=](B& b, const In2<T>& q0, const In2<T>& q1, T alpha,
+                    const std::optional<In2<T>>& dq0, const std::optional<In2<T>>& dq1, T dalpha,
+                    bool release_gil) {
+                    RobotMajorOut<T> dq(b, b.nv());
+                    const T* p0 = optional_rows(dq0);
+                    const T* p1 = optional_rows(dq1);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::interpolate_jvp(b.model(), b.workspace, q0.data(),
+                            q1.data(), alpha, p0, p1, dalpha, static_cast<T*>(nullptr), dq.data());
+                    });
+                    return dq.object;
+                },
+                "workspace"_a, "q0"_a, "q1"_a, "alpha"_a, "dq0"_a, "dq1"_a, "dalpha"_a,
+                nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_interpolate_vjp_robot_major",
+                [](B& b, const In2<T>& q0, const In2<T>& q1, T alpha, const In2<T>& q_bar,
+                    bool release_gil) {
+                    RobotMajorOut<T> q0_bar(b, b.nv()), q1_bar(b, b.nv());
+                    Owned<T> alpha_bar(b.robots());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::interpolate_vjp(b.model(), b.workspace, q0.data(),
+                            q1.data(), alpha, q_bar.data(), q0_bar.data(), q1_bar.data(),
+                            alpha_bar.data());
+                    });
+                    return nb::make_tuple(
+                        q0_bar.object, q1_bar.object, make_vector(alpha_bar, b.robots()));
+                },
+                "workspace"_a, "q0"_a, "q1"_a, "alpha"_a, "q_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
             sub.def(
                 "distance",
                 [](B& b, const In2<T>& q0, const In2<T>& q1, bool release_gil) {

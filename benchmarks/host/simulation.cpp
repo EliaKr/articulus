@@ -169,9 +169,9 @@ namespace articulus::benchmarks
                     for (int step_index = 0; step_index < steps; ++step_index) {
                         step();
                     }
-                    elapsed += std::chrono::duration<double>(
-                        std::chrono::steady_clock::now() - start)
-                                   .count();
+                    elapsed
+                        += std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
+                               .count();
                 }
                 return elapsed;
             });
@@ -183,7 +183,8 @@ namespace articulus::benchmarks
             const articulus::Model<T>& model, ArticulusSimulationState<T>& state)
         {
             articulus::Workspace<T> workspace(model);
-            const double time = time_rollout(options, [&] { reset(state); },
+            const double time = time_rollout(
+                options, [&] { reset(state); },
                 [&] { advance_articulus(model, workspace, scenario, state); });
             // state.v (not state.next_v) holds the final velocity: the last
             // advance_articulus() call already swapped it in.
@@ -340,7 +341,7 @@ namespace articulus::benchmarks
             for (std::size_t index = 0; index < force_frames.size(); ++index) {
                 const std::string_view force_frame = force_frames[index];
                 const auto frame_id = model.getFrameId(std::string(force_frame));
-                if (frame_id >= model.nframes) {
+                if (frame_id >= static_cast<std::size_t>(model.nframes)) {
                     throw std::runtime_error(
                         "Pinocchio external-force frame not found: " + std::string(force_frame));
                 }
@@ -374,7 +375,7 @@ namespace articulus::benchmarks
             contact_effect.setZero();
             for (std::size_t frame_index = 0; frame_index < force_frames.size(); ++frame_index) {
                 const auto frame_id = model.getFrameId(std::string(force_frames[frame_index]));
-                if (frame_id >= model.nframes) {
+                if (frame_id >= static_cast<std::size_t>(model.nframes)) {
                     throw std::runtime_error("Pinocchio contact frame not found: "
                         + std::string(force_frames[frame_index]));
                 }

@@ -1,42 +1,58 @@
 #!/usr/bin/env bash
 # Run the Articulus benchmark families several times and store the raw CSV output.
 #
-#   scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results [--reps 7]
+#   scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results [--reps 5]
 #
-# Every repetition runs the host families of articulus_benchmarks (dynamics, derivatives,
-# jvp + vjp, kinematics, jacobian, center_of_mass) and every family of
-# articulus_cuda_benchmarks (float and double, simulation rollouts included) as seven
-# concurrent processes, each pinned to its own core with taskset (when available), then
-# the host simulation family on its own on the first core (a rollout is ~10x more
-# expensive per call and competing for that core would only add noise). Each process
-# writes bench-results/rep<K>/<name>.csv; scripts/benchmarks/make_tables.py turns the
-# directory into docs/benchmarks.md (and checks that every backend's checksums agree).
-# Use --sequential for the most conservative timing (slower).
+# A repetition is a fresh set of processes: what one process cannot average out is its own
+# placement in memory (code alignment, cache sets), so the medians are taken over repetitions.
+# Every repetition runs two phases:
+#   1. The single-robot rows (scalar CPU and Pinocchio) of articulus_benchmarks, the families
+#      split into six groups run as concurrent processes, each pinned to its own physical core
+#      (the first six --cores; one robot's working set stays in that core's caches). Alongside,
+#      in the first --cuda-reps repetitions only (CUDA timings vary far less between processes),
+#      articulus_cuda_benchmarks runs every family in both precisions over every --robots
+#      batch size, pinned to the seventh core.
+#   2. Alone on the machine, one after another: the SIMD rows of every family over every
+#      --robots batch size on 1, 8 and 16 worker threads (--simd-sets), each process pinned to
+#      its CPU list. After each threaded set, the same workers run the scalar CPU and Pinocchio
+#      over whole batches of 16 robots or more (CPU-<N>T, Pinocchio-<N>T; dynamics and
+#      derivatives families only).
+#      The threaded sets use longer samples (--threaded-sample-ms): their spread between processes
+#      is several times that of one thread, and 5 ms samples reduce it where 2 ms do not.
+# Phase 1 without CUDA takes well under a minute, so the single-robot rows get more processes:
+# the repetitions after --reps, up to --single-reps, run only them.
+# Each process writes OUT/rep<K>/<name>.csv; scripts/benchmarks/make_tables.py turns the
+# directory into tables (and checks that every backend's checksums agree at every batch size).
+# The batched processes allocate workspaces for the largest batch: at 4096 robots a SIMD process
+# peaks at about 1.3 GB of host memory and the CUDA process at about 0.7 GB.
 set -euo pipefail
 
 build_dir=""
 out_dir=""
-reps=7
+reps=5
+single_reps=10
+cuda_reps=2
 cores=(1 2 3 4 5 6 7)
-sequential=0
-robots_host=32
-robots_cuda=4096
-host_warmup=2000
-host_iterations=10000
-cuda_warmup=100
-cuda_iterations=300
-sim_warmup=10
-sim_iterations=100
+simd_sets=("1:1" "8:0-7" "16:0-15")
+robots="1,16,32,64,128,256,512,1024,2048,4096"
+samples=5
+sample_ms=2
+threaded_sample_ms=5
+warmup_ms=10
 sim_steps=100
-cuda_sim_warmup=3
-cuda_sim_iterations=10
 state_args=()
 
 usage() {
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
-    echo "options: --build-dir DIR --out DIR [--reps N] [--cores 'A B C D E F G'] [--sequential]"
-    echo "         [--host-robots N] [--cuda-robots N] [--host-iterations N] [--cuda-iterations N]"
-    echo "         [--sim-iterations N] [--cuda-sim-iterations N] [--sim-steps N]"
+    sed -n '2,/^set /{/^#/p}' "$0" | sed 's/^# \{0,1\}//'
+    echo
+    echo "options: --build-dir DIR --out DIR [--reps N (default $reps)]"
+    echo "         [--single-reps N (default $single_reps)] [--cuda-reps N (default $cuda_reps)]"
+    echo "         [--cores 'A B C D E F G' (default '${cores[*]}': six host groups + CUDA)]"
+    echo "         [--simd-sets 'THREADS:CPULIST ...' (default '${simd_sets[*]}')]"
+    echo "         [--robots N,N,... (default $robots)]"
+    echo "         [--samples N (default $samples)] [--sample-ms X (default $sample_ms)]"
+    echo "         [--threaded-sample-ms X (default $threaded_sample_ms; the SIMD sets with more than one thread)]"
+    echo "         [--warmup-ms X (default $warmup_ms)] [--sim-steps N (default $sim_steps)]"
     echo "         [--state fixed|random] [--seed N]"
 }
 
@@ -45,14 +61,15 @@ while [[ $# -gt 0 ]]; do
         --build-dir) build_dir="$2"; shift 2 ;;
         --out) out_dir="$2"; shift 2 ;;
         --reps) reps="$2"; shift 2 ;;
+        --single-reps) single_reps="$2"; shift 2 ;;
+        --cuda-reps) cuda_reps="$2"; shift 2 ;;
         --cores) read -r -a cores <<< "$2"; shift 2 ;;
-        --sequential) sequential=1; shift ;;
-        --host-robots) robots_host="$2"; shift 2 ;;
-        --cuda-robots) robots_cuda="$2"; shift 2 ;;
-        --host-iterations) host_iterations="$2"; shift 2 ;;
-        --cuda-iterations) cuda_iterations="$2"; shift 2 ;;
-        --sim-iterations) sim_iterations="$2"; shift 2 ;;
-        --cuda-sim-iterations) cuda_sim_iterations="$2"; shift 2 ;;
+        --simd-sets) read -r -a simd_sets <<< "$2"; shift 2 ;;
+        --robots) robots="$2"; shift 2 ;;
+        --samples) samples="$2"; shift 2 ;;
+        --sample-ms) sample_ms="$2"; shift 2 ;;
+        --threaded-sample-ms) threaded_sample_ms="$2"; shift 2 ;;
+        --warmup-ms) warmup_ms="$2"; shift 2 ;;
         --sim-steps) sim_steps="$2"; shift 2 ;;
         --state) state_args+=(--state "$2"); shift 2 ;;
         --seed) state_args+=(--seed "$2"); shift 2 ;;
@@ -65,13 +82,13 @@ if (( reps < 5 )); then
     echo "warning: fewer than 5 repetitions give unreliable medians and percentiles" >&2
 fi
 if (( ${#cores[@]} < 7 )); then
-    echo "--cores needs 7 cores (one per concurrent process)" >&2
+    echo "--cores needs 7 cores (six host groups and the CUDA process)" >&2
     exit 2
 fi
 
-pin() {  # pin CORE COMMAND...
-    local core="$1"; shift
-    if command -v taskset >/dev/null 2>&1; then taskset -c "$core" "$@"; else "$@"; fi
+pin() {  # pin CPULIST COMMAND...
+    local cpus="$1"; shift
+    if command -v taskset >/dev/null 2>&1; then taskset -c "$cpus" "$@"; else "$@"; fi
 }
 
 host="$build_dir/articulus_benchmarks"
@@ -80,16 +97,22 @@ cuda="$build_dir/articulus_cuda_benchmarks"
 have_cuda=0
 [[ -x "$cuda" ]] && have_cuda=1
 
-common=(--model all --pose all --merge-fixed on --output csv "${state_args[@]}")
-host_args=("${common[@]}" --robots "$robots_host" --threads 1 --warmup "$host_warmup" --iterations "$host_iterations")
-cuda_args=("${common[@]}" --robots "$robots_cuda" --warmup "$cuda_warmup" --iterations "$cuda_iterations" --precision both
-    --simulation-steps "$sim_steps" --simulation-warmup "$cuda_sim_warmup" --simulation-iterations "$cuda_sim_iterations")
-sim_args=("${common[@]}" --family simulation --robots "$robots_host" --threads 1
-    --simulation-steps "$sim_steps" --simulation-warmup "$sim_warmup" --simulation-iterations "$sim_iterations")
+common=(--model all --pose all --merge-fixed on --output csv --samples "$samples"
+    --sample-ms "$sample_ms" --warmup-ms "$warmup_ms" --simulation-steps "$sim_steps"
+    "${state_args[@]}")
+single_args=("${common[@]}" --robots 1 --threads 1 --backends cpu,pinocchio)
+cuda_args=("${common[@]}" --robots "$robots" --precision both)
+simd_args=("${common[@]}" --robots "$robots" --backends simd)
+# The scalar CPU and Pinocchio over a whole batch on the threaded sets' workers (CPU-<N>T,
+# Pinocchio-<N>T), for the dense per-robot families, at the batch sizes of 16 robots or more.
+loop_robots=$(tr ',' '\n' <<< "$robots" | awk '$1 >= 16' | paste -sd, -)
+loop_args=("${common[@]}" --family dynamics,derivatives --robots "$loop_robots"
+    --backends cpu,pinocchio)
 
-# name:families for the concurrent host processes.
-host_groups=(dynamics:dynamics derivatives:derivatives products:jvp,vjp kinematics:kinematics
-    jacobian:jacobian com:center_of_mass)
+# name:families of the concurrent single-robot processes, balanced by their run time
+# (centroidal, the longest, takes ~17 s at the default timing).
+host_groups=(centroidal:centroidal contacts:contacts jacobian:jacobian,simulation
+    products:jvp,vjp kinematics:kinematics,center_of_mass dynamics:dynamics,derivatives)
 
 mkdir -p "$out_dir"
 {
@@ -97,45 +120,60 @@ mkdir -p "$out_dir"
     echo "git: $(git -C "$(dirname "$0")" rev-parse --short HEAD 2>/dev/null || echo unknown)$(git -C "$(dirname "$0")" diff --quiet HEAD 2>/dev/null || echo ' (+ uncommitted changes)')"
     echo "cpu: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //')"
     echo "kernel: $(uname -sr)"
-    echo "gpu: $(nvidia-smi --query-gpu=name,driver_version,clocks.sm,clocks.mem --format=csv,noheader 2>/dev/null || echo none)"
+    echo "gpu: $(nvidia-smi --query-gpu=name,driver_version,clocks.max.sm,clocks.max.mem --format=csv,noheader 2>/dev/null || echo none)"
     echo "compiler: $(grep -m1 CMAKE_CXX_COMPILER: "$build_dir/CMakeCache.txt" 2>/dev/null | sed 's/.*=//')"
-    echo "repetitions: $reps"
-    echo "host args: ${host_args[*]}"
+    echo "repetitions: $reps with SIMD, $single_reps with the single-robot rows, $cuda_reps with CUDA"
+    echo "single-robot args: ${single_args[*]}"
+    echo "single-robot groups: ${host_groups[*]}"
     echo "cuda args: ${cuda_args[*]}"
-    echo "sim args: ${sim_args[*]}"
-    echo "cores: ${cores[*]} sequential=$sequential"
+    echo "simd args: ${simd_args[*]}"
+    echo "loop args: ${loop_args[*]}"
+    echo "simd sets (threads:cpus): ${simd_sets[*]}, sample ms with threads: $threaded_sample_ms"
+    echo "cores: ${cores[*]}"
 } > "$out_dir/meta.txt"
 
-for rep in $(seq 1 "$reps"); do
+stamp() { date +%s; }
+total_reps=$(( reps > single_reps ? reps : single_reps ))
+total_reps=$(( total_reps > cuda_reps ? total_reps : cuda_reps ))
+for rep in $(seq 1 "$total_reps"); do
     dir="$out_dir/rep$rep"
     mkdir -p "$dir"
     echo "load before rep $rep: $(cut -d' ' -f1-3 /proc/loadavg)" >> "$out_dir/meta.txt"
-    echo "[$(date +%T)] repetition $rep/$reps"
+    echo "[$(date +%T)] repetition $rep/$total_reps: phase 1$( (( rep <= single_reps )) && echo ' single-robot rows')$( (( have_cuda && rep <= cuda_reps )) && echo ' + CUDA')"
+    start=$(stamp)
     pids=()
     index=0
     for group in "${host_groups[@]}"; do
-        name="${group%%:*}"
-        core="${cores[$index]}"
-        (( sequential )) && core="${cores[0]}"
-        if (( sequential )); then
-            pin "$core" "$host" --family "${group#*:}" "${host_args[@]}" > "$dir/$name.csv"
-        else
-            pin "$core" "$host" --family "${group#*:}" "${host_args[@]}" > "$dir/$name.csv" &
-            pids+=($!)
-        fi
+        (( rep <= single_reps )) || break
+        pin "${cores[$index]}" "$host" --family "${group#*:}" "${single_args[@]}" \
+            > "$dir/${group%%:*}.csv" &
+        pids+=($!)
         index=$((index + 1))
     done
-    if (( have_cuda )); then
-        if (( sequential )); then
-            pin "${cores[0]}" "$cuda" "${cuda_args[@]}" > "$dir/cuda.csv"
-        else
-            pin "${cores[6]}" "$cuda" "${cuda_args[@]}" > "$dir/cuda.csv" &
-            pids+=($!)
-        fi
+    if (( have_cuda && rep <= cuda_reps )); then
+        pin "${cores[6]}" "$cuda" "${cuda_args[@]}" > "$dir/cuda.csv" &
+        pids+=($!)
     fi
     for pid in "${pids[@]}"; do
         wait "$pid"
     done
-    pin "${cores[0]}" "$host" "${sim_args[@]}" > "$dir/simulation.csv"
+    echo "rep $rep phase 1: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+    (( rep <= reps )) || continue
+    for set in "${simd_sets[@]}"; do
+        threads="${set%%:*}"
+        echo "[$(date +%T)] repetition $rep/$reps: SIMD, $threads thread(s)"
+        start=$(stamp)
+        timing=()
+        (( threads > 1 )) && timing=(--sample-ms "$threaded_sample_ms")
+        pin "${set#*:}" "$host" "${simd_args[@]}" "${timing[@]}" --threads "$threads" \
+            > "$dir/simd-${threads}t.csv"
+        echo "rep $rep simd ${threads}t: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+        if (( threads > 1 )) && [[ -n "$loop_robots" ]]; then
+            start=$(stamp)
+            pin "${set#*:}" "$host" "${loop_args[@]}" "${timing[@]}" --threads "$threads" \
+                > "$dir/loops-${threads}t.csv"
+            echo "rep $rep loops ${threads}t: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+        fi
+    done
 done
 echo "[$(date +%T)] done: $out_dir"

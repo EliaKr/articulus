@@ -52,6 +52,9 @@ robots on the GPU (CUDA).
 - Closed-form first-order derivatives of all of the above, as dense matrices, forward-mode JVPs and reverse-mode
   VJPs (matrix-free where possible), on scalar CPU, SIMD and CUDA.
 - Constrained dynamics derivatives through the implicit function theorem, including redundant contacts.
+- Derivatives of the configuration operations `integrate`, `difference` and `interpolate` (JVPs, VJPs and dense
+  Jacobians on every backend, and `at.integrate`, `at.difference`, `at.interpolate` in `articulus.torch`), for
+  custom integrators and configuration-residual costs.
 
 ### Backends
 

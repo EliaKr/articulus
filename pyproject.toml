@@ -1,7 +1,7 @@
 [build-system]
 # nanobind is pinned: `_core` and the plugin wheels' `_cuda` share types through nanobind's ABI tag,
 # so the wheels of one release must be built with the same nanobind (python/cuda*/pyproject.toml too).
-requires = ["scikit-build-core>=0.10", "nanobind==3.1.0"]
+requires = ["scikit-build-core>=1.0", "nanobind==3.1.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -36,7 +36,14 @@ cmake.version = ">=3.24"
 cmake.build-type = "Release"
 build-dir = "build/{wheel_tag}"
 wheel.packages = ["python/articulus"]
-sdist.include = ["include", "src", "cmake", "python", "assets/urdf/go2"]
+# Only what a source build and the Python tests need: the URDFs without their meshes (the meshes are
+# 170 MB), and nothing from local build directories.
+sdist.inclusion-mode = "explicit"
+sdist.include = ["/CMakeLists.txt", "/LICENSE", "/README.md", "/CHANGELOG.md", "/pyproject.toml",
+                 "/include/", "/src/", "/cmake/", "/python/articulus/", "/python/src/",
+                 "/python/tests/", "/python/CMakeLists.txt", "/python/README.md",
+                 "/assets/urdf/go2/go2.urdf", "/assets/urdf/g1/g1_23dof.urdf"]
+sdist.exclude = ["__pycache__/", "*.pyc"]
 
 [tool.scikit-build.cmake.define]
 ARTICULUS_BUILD_PYTHON = "ON"

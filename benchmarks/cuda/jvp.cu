@@ -1,9 +1,11 @@
 // jvp: the matrix-free forward-mode products on the device (RNEA-jvp, M-matvec, ABA-jvp,
-// Minv-matvec), with the same directions as the host rows (see host/jvp.cpp). The dense
-// baselines are the derivatives family's rows.
+// Minv-matvec, the frame / COM Jacobian tangents and Integrate-, Difference-, Interpolate-jvp),
+// with the same directions as the host rows (see host/jvp.cpp). The dense baselines are the
+// derivatives family's rows.
 
 #include <articulus/algorithm/cuda/center_of_mass.hpp>
 #include <articulus/algorithm/cuda/center_of_mass_jvp.hpp>
+#include <articulus/algorithm/cuda/configuration_jvp.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics_jvp.hpp>
 
@@ -138,6 +140,62 @@ namespace articulus::benchmarks
                         return setup.robot0(com_output, setup.nv * 3);
                     });
                 cudaFree(com_tangent);
+
+                // integrate(q, v, dt) along (dq, dv), difference(q, q1) along (dq, dv) and
+                // interpolate(q, q1, alpha) along (dq, dv, 1), q1 = integrate(q, v, 1), as on the
+                // host.
+                const T dt = T(0.05);
+                const T alpha = T(0.3);
+                const std::size_t nq_entries
+                    = static_cast<std::size_t>(setup.model.nq()) * setup.robots;
+                const std::size_t nv_entries = setup.nv * setup.robots;
+                const std::vector<T> moved = moved_configuration(setup.model, setup.state);
+                const std::vector<T> dq = make_direction<T>(direction_dq, nv, setup.robots);
+                const std::vector<T> dv = make_direction<T>(direction_dv, nv, setup.robots);
+                T* device_q = articulus::cuda::detail::allocate<T>(nq_entries);
+                T* device_moved = articulus::cuda::detail::allocate<T>(nq_entries);
+                T* device_v = articulus::cuda::detail::allocate<T>(nv_entries);
+                T* device_dq = articulus::cuda::detail::allocate<T>(nv_entries);
+                T* device_dv = articulus::cuda::detail::allocate<T>(nv_entries);
+                T* device_tangent = articulus::cuda::detail::allocate<T>(nv_entries);
+                articulus::cuda::detail::copy_to_device(device_q, setup.state.q.data(), nq_entries);
+                articulus::cuda::detail::copy_to_device(device_moved, moved.data(), nq_entries);
+                articulus::cuda::detail::copy_to_device(device_v, setup.state.v.data(), nv_entries);
+                articulus::cuda::detail::copy_to_device(device_dq, dq.data(), nv_entries);
+                articulus::cuda::detail::copy_to_device(device_dv, dv.data(), nv_entries);
+                const auto tangent = [&] {
+                    articulus::cuda::detail::check(
+                        cudaMemcpy(output.data(), device_tangent, nv_entries * sizeof(T),
+                            cudaMemcpyDeviceToHost),
+                        "configuration tangent download");
+                    return setup.robot0(output, setup.nv);
+                };
+                cuda_compute_row<T>(
+                    options, "Integrate-jvp",
+                    [&] {
+                        articulus::cuda::integrate_jvp(device_model, batch, device_q, device_v, dt,
+                            device_dq, device_dv, static_cast<T*>(nullptr), device_tangent);
+                    },
+                    tangent);
+                cuda_compute_row<T>(
+                    options, "Difference-jvp",
+                    [&] {
+                        articulus::cuda::difference_jvp(device_model, batch, device_q, device_moved,
+                            device_dq, device_dv, static_cast<T*>(nullptr), device_tangent);
+                    },
+                    tangent);
+                cuda_compute_row<T>(
+                    options, "Interpolate-jvp",
+                    [&] {
+                        articulus::cuda::interpolate_jvp(device_model, batch, device_q,
+                            device_moved, alpha, device_dq, device_dv, T(1),
+                            static_cast<T*>(nullptr), device_tangent);
+                    },
+                    tangent);
+                for (T* pointer :
+                    { device_q, device_moved, device_v, device_dq, device_dv, device_tangent }) {
+                    cudaFree(pointer);
+                }
             });
     }
 

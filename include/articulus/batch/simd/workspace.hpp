@@ -512,6 +512,7 @@ namespace articulus::simd
             scratch_slots_(checked_thread_count(threads, packed_batch_size_)),
             pack_block_stride_(pack_block_stride(model)),
             pack_blocks_(pack_block_stride_ * scratch_slots_),
+            output_tiles_(output_tile_capacity(packed_batch_size_, scratch_slots_)),
             Xup_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             pose_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             frame_pose_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
@@ -692,6 +693,30 @@ namespace articulus::simd
         T* pack_block(int worker)
         {
             return pack_blocks_.data() + pack_block_stride_ * static_cast<std::size_t>(worker);
+        }
+
+        // Staging for the large outputs of a tile of packs (detail::for_each_output_tile): at most
+        // this many bytes per worker. One worker may fill the shared last-level cache; several
+        // share it, so each keeps to about its own core's L2.
+        static constexpr std::size_t output_tile_bytes(int workers)
+        {
+            return workers > 1 ? std::size_t(256) << 10 : std::size_t(1) << 20;
+        }
+
+        // The tiles every worker gets at least, so that several workers still balance their work.
+        static constexpr int output_tiles_per_worker(int workers) { return workers > 1 ? 4 : 1; }
+
+        // Not thread-safe: call before parallel_for. `per_worker` values of that staging for each
+        // worker, from the returned pointer on. Allocated with the workspace whenever the batch is
+        // large enough for tiles, so this never grows in practice.
+        T* output_tiles(std::size_t per_worker)
+        {
+            const std::size_t size
+                = per_worker * static_cast<std::size_t>(thread_pool_.thread_count());
+            if (output_tiles_.size() < size) {
+                output_tiles_.resize(size);
+            }
+            return output_tiles_.data();
         }
 
         template <class Function> void parallel_for(int count, Function&& function) const
@@ -1426,6 +1451,14 @@ namespace articulus::simd
 
         // Room for q and the most arrays an algorithm uses at once (mass_matvec_vjp's nine, and
         // one to spare), with two cache lines between the workers' blocks.
+        // Tiles of two packs or more need that many packs for every tile of every worker.
+        static std::size_t output_tile_capacity(int packs, int workers)
+        {
+            return packs >= 2 * output_tiles_per_worker(workers) * workers
+                ? output_tile_bytes(workers) / sizeof(T) * static_cast<std::size_t>(workers)
+                : 0;
+        }
+
         static std::size_t pack_block_stride(const Model<T>& model)
         {
             constexpr std::size_t arrays = 14;
@@ -1727,6 +1760,7 @@ namespace articulus::simd
         int scratch_slots_ { };
         std::size_t pack_block_stride_ { };
         std::vector<T> pack_blocks_;
+        std::vector<T> output_tiles_;
         std::vector<packed_transform_type> Xup_;
         std::vector<packed_pose_type> pose_;
         std::vector<packed_pose_type> frame_pose_;

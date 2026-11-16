@@ -322,4 +322,66 @@ namespace articulus::simd
         is_configuration_valid(model, batch.workspace(), q, output, tolerance);
     }
 
+    // `simd::robot_major` runs `integrate`, `difference` and `interpolate` on robot-major arrays,
+    // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
+    // one robot's contiguous row at a time through the scalar maps.
+    namespace robot_major
+    {
+
+        template <class T, int Width>
+        void integrate(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, T dt, T* q_next)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_finite(dt, "integration timestep");
+            detail::validate_model_workspace(model, workspace);
+            detail::validate_buffers(workspace, q, v, q_next, true);
+#endif
+            const ModelView<T> view = model.view();
+            const std::size_t nq = static_cast<std::size_t>(model.nq());
+            const std::size_t nv = static_cast<std::size_t>(model.nv());
+            detail::for_each_configuration_robot(workspace, [&](int robot) {
+                articulus::integrate(view, q + robot * nq, v + robot * nv, dt, q_next + robot * nq);
+            });
+            workspace.invalidate_body_state();
+        }
+
+        template <class T, int Width>
+        void difference(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
+            const T* q_to, T* v)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            detail::validate_model_workspace(model, workspace);
+            detail::validate_input_buffers(workspace, q_from, q_to, v,
+                static_cast<std::size_t>(model.nv()) * workspace.batch_size());
+#endif
+            const ModelView<T> view = model.view();
+            const std::size_t nq = static_cast<std::size_t>(model.nq());
+            const std::size_t nv = static_cast<std::size_t>(model.nv());
+            detail::for_each_configuration_robot(workspace, [&](int robot) {
+                articulus::difference(view, q_from + robot * nq, q_to + robot * nq, v + robot * nv);
+            });
+        }
+
+        template <class T, int Width>
+        void interpolate(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
+            const T* q_to, T alpha, T* q_interpolated)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_finite(alpha, "interpolation parameter");
+            detail::validate_model_workspace(model, workspace);
+            detail::validate_input_buffers(workspace, q_from, q_to, q_interpolated,
+                static_cast<std::size_t>(model.nq()) * workspace.batch_size());
+#endif
+            const ModelView<T> view = model.view();
+            const std::size_t nq = static_cast<std::size_t>(model.nq());
+            detail::for_each_configuration_robot(workspace, [&](int robot) {
+                articulus::interpolate(view, q_from + robot * nq, q_to + robot * nq, alpha,
+                    q_interpolated + robot * nq);
+            });
+            workspace.invalidate_body_state();
+        }
+
+    } // namespace robot_major
+
 } // namespace articulus::simd

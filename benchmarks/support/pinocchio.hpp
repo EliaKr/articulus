@@ -8,6 +8,7 @@
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <algorithm>
 #include <pinocchio/algorithm/aba.hpp>
 #include <pinocchio/algorithm/crba.hpp>
 #include <pinocchio/algorithm/rnea.hpp>
@@ -79,7 +80,7 @@ namespace articulus::benchmarks
     template <class T>
     void copy_state_to_pinocchio(const Model<T>& model, const pinocchio::Model& pin_model,
         const BatchState<T>& source, Eigen::VectorXd& q, Eigen::VectorXd& v, Eigen::VectorXd& a,
-        Eigen::VectorXd& tau)
+        Eigen::VectorXd& tau, int robot = 0)
     {
         q.setZero();
         v.setZero();
@@ -91,12 +92,12 @@ namespace articulus::benchmarks
         }
         if (!has_joint_names) {
             for (int coordinate = 0; coordinate < source.nq; ++coordinate) {
-                q[coordinate] = static_cast<double>(source.q_at(coordinate)[0]);
+                q[coordinate] = static_cast<double>(source.q_at(coordinate)[robot]);
             }
             for (int coordinate = 0; coordinate < source.nv; ++coordinate) {
-                v[coordinate] = static_cast<double>(source.v_at(coordinate)[0]);
-                a[coordinate] = static_cast<double>(source.a_at(coordinate)[0]);
-                tau[coordinate] = static_cast<double>(source.tau_at(coordinate)[0]);
+                v[coordinate] = static_cast<double>(source.v_at(coordinate)[robot]);
+                a[coordinate] = static_cast<double>(source.a_at(coordinate)[robot]);
+                tau[coordinate] = static_cast<double>(source.tau_at(coordinate)[robot]);
             }
             return;
         }
@@ -116,23 +117,23 @@ namespace articulus::benchmarks
                 const int dimension = model.joint_models()[body].nq();
                 if (body == 1 && dimension == 7 && model.joint_models()[body].nv() == 6) {
                     q[pin_model.idx_qs[pin_joint] + 0]
-                        = static_cast<double>(source.q_at(qi + 4)[0]);
+                        = static_cast<double>(source.q_at(qi + 4)[robot]);
                     q[pin_model.idx_qs[pin_joint] + 1]
-                        = static_cast<double>(source.q_at(qi + 5)[0]);
+                        = static_cast<double>(source.q_at(qi + 5)[robot]);
                     q[pin_model.idx_qs[pin_joint] + 2]
-                        = static_cast<double>(source.q_at(qi + 6)[0]);
+                        = static_cast<double>(source.q_at(qi + 6)[robot]);
                     q[pin_model.idx_qs[pin_joint] + 3]
-                        = static_cast<double>(source.q_at(qi + 1)[0]);
+                        = static_cast<double>(source.q_at(qi + 1)[robot]);
                     q[pin_model.idx_qs[pin_joint] + 4]
-                        = static_cast<double>(source.q_at(qi + 2)[0]);
+                        = static_cast<double>(source.q_at(qi + 2)[robot]);
                     q[pin_model.idx_qs[pin_joint] + 5]
-                        = static_cast<double>(source.q_at(qi + 3)[0]);
+                        = static_cast<double>(source.q_at(qi + 3)[robot]);
                     q[pin_model.idx_qs[pin_joint] + 6]
-                        = static_cast<double>(source.q_at(qi + 0)[0]);
+                        = static_cast<double>(source.q_at(qi + 0)[robot]);
                 } else {
                     for (int coordinate = 0; coordinate < dimension; ++coordinate) {
                         q[pin_model.idx_qs[pin_joint] + coordinate]
-                            = static_cast<double>(source.q_at(qi + coordinate)[0]);
+                            = static_cast<double>(source.q_at(qi + coordinate)[robot]);
                     }
                 }
             }
@@ -141,26 +142,26 @@ namespace articulus::benchmarks
                 if (body == 1 && dimension == 6) {
                     for (int coordinate = 0; coordinate < 3; ++coordinate) {
                         v[pin_model.idx_vs[pin_joint] + coordinate]
-                            = static_cast<double>(source.v_at(vi + 3 + coordinate)[0]);
+                            = static_cast<double>(source.v_at(vi + 3 + coordinate)[robot]);
                         a[pin_model.idx_vs[pin_joint] + coordinate]
-                            = static_cast<double>(source.a_at(vi + 3 + coordinate)[0]);
+                            = static_cast<double>(source.a_at(vi + 3 + coordinate)[robot]);
                         tau[pin_model.idx_vs[pin_joint] + coordinate]
-                            = static_cast<double>(source.tau_at(vi + 3 + coordinate)[0]);
+                            = static_cast<double>(source.tau_at(vi + 3 + coordinate)[robot]);
                         v[pin_model.idx_vs[pin_joint] + 3 + coordinate]
-                            = static_cast<double>(source.v_at(vi + coordinate)[0]);
+                            = static_cast<double>(source.v_at(vi + coordinate)[robot]);
                         a[pin_model.idx_vs[pin_joint] + 3 + coordinate]
-                            = static_cast<double>(source.a_at(vi + coordinate)[0]);
+                            = static_cast<double>(source.a_at(vi + coordinate)[robot]);
                         tau[pin_model.idx_vs[pin_joint] + 3 + coordinate]
-                            = static_cast<double>(source.tau_at(vi + coordinate)[0]);
+                            = static_cast<double>(source.tau_at(vi + coordinate)[robot]);
                     }
                 } else {
                     for (int coordinate = 0; coordinate < dimension; ++coordinate) {
                         v[pin_model.idx_vs[pin_joint] + coordinate]
-                            = static_cast<double>(source.v_at(vi + coordinate)[0]);
+                            = static_cast<double>(source.v_at(vi + coordinate)[robot]);
                         a[pin_model.idx_vs[pin_joint] + coordinate]
-                            = static_cast<double>(source.a_at(vi + coordinate)[0]);
+                            = static_cast<double>(source.a_at(vi + coordinate)[robot]);
                         tau[pin_model.idx_vs[pin_joint] + coordinate]
-                            = static_cast<double>(source.tau_at(vi + coordinate)[0]);
+                            = static_cast<double>(source.tau_at(vi + coordinate)[robot]);
                     }
                 }
             }
@@ -220,11 +221,12 @@ namespace articulus::benchmarks
     };
 
     inline PinocchioInputs pinocchio_inputs(const Model<double>& model,
-        const pinocchio::Model& pin_model, const BatchState<double>& state)
+        const pinocchio::Model& pin_model, const BatchState<double>& state, int robot = 0)
     {
         PinocchioInputs inputs { Eigen::VectorXd(pin_model.nq), Eigen::VectorXd(pin_model.nv),
             Eigen::VectorXd(pin_model.nv), Eigen::VectorXd(pin_model.nv) };
-        copy_state_to_pinocchio(model, pin_model, state, inputs.q, inputs.v, inputs.a, inputs.tau);
+        copy_state_to_pinocchio(
+            model, pin_model, state, inputs.q, inputs.v, inputs.a, inputs.tau, robot);
         return inputs;
     }
 
@@ -288,13 +290,19 @@ namespace articulus::benchmarks
         host_row(options, "Pinocchio", 1, "compute", algorithm, compute, checksum);
     }
 
+    // Copies `matrix` (column-major, as Pinocchio stores it) to `out`; returns the end.
+    template <class Matrix> double* copy_out(const Matrix& matrix, double* out)
+    {
+        return std::copy(matrix.data(), matrix.data() + matrix.size(), out);
+    }
+
     // Whether a family should add Pinocchio rows for this model and precision; notes why not.
     template <class T> bool want_pinocchio_rows(const Options& options)
     {
         if constexpr (!std::is_same_v<T, double>) {
             return false;
         } else {
-            if (!report().wants_backend("Pinocchio")) {
+            if (!report().wants_backend("Pinocchio") && !report().wants_backend("Pinocchio-loop")) {
                 return false;
             }
             if (options.constrain_mimic) {

@@ -488,6 +488,63 @@ component, `dq = dv = dtau = 0`, a unit `external_force_tangent`), each `O(N_b)`
 recursion or a dense `Minv`. Articulus does not ship that looping wrapper; build it at the
 call site if the dense block is needed.
 
+#### Derivatives of integrate, difference and interpolate
+
+The configuration operations have their own JVPs, VJPs and dense Jacobians, for custom
+integrators ($q\oplus v\,dt$ outside `step`) and for costs on configuration residuals
+($q_1\ominus q_0$ in IK or trajectory optimization):
+
+```cpp
+#include <articulus/algorithm/configuration_jvp.hpp>
+#include <articulus/algorithm/configuration_vjp.hpp>
+#include <articulus/algorithm/configuration_derivatives.hpp>
+
+std::vector<double> q_next(model.nq()), dq_next(nv), q_bar(nv), v_bar(nv);
+articulus::integrate_jvp(model, q, v, dt, dq, dv, q_next.data(), dq_next.data());
+articulus::integrate_vjp(model, q, v, dt, q_next_bar, q_bar.data(), v_bar.data());
+
+std::vector<double> r(nv), dr(nv), q0_bar(nv), q1_bar(nv);
+articulus::difference_jvp(model, q0, q1, dq0, dq1, r.data(), dr.data());
+articulus::difference_vjp(model, q0, q1, r_bar, q0_bar.data(), q1_bar.data());
+
+double alpha_bar = 0.0;
+articulus::interpolate_vjp(model, q0, q1, alpha, q_bar_in, q0_bar.data(), q1_bar.data(), alpha_bar);
+
+std::vector<double> dv_dq0(nv * nv), dv_dq1(nv * nv);
+articulus::difference_derivatives(model, q0, q1, dv_dq0.data(), dv_dq1.data());
+```
+
+* Tangents and cotangents of a configuration (`dq`, `dq_next`, `q_bar`, ...) are in each
+  joint's body tangent, in the layout of `v` (`nv` entries), like every other derivative of
+  the library; Euclidean and angle joints are identity maps.
+* `integrate_jvp(model, q, v, dt, dq, dv, q_next, dq_next)`,
+  `difference_jvp(model, q_from, q_to, dq_from, dq_to, v, dv)` and
+  `interpolate_jvp(model, q_from, q_to, alpha, dq_from, dq_to, dalpha, q, dq)` return the
+  value and its tangent; the value output may be null (not computed) and tangent inputs
+  null (zero). `dt` is a constant; `alpha` is differentiable (`dalpha`, `alpha_bar`).
+* `integrate_vjp(model, q, v, dt, q_next_bar, q_bar, v_bar)`,
+  `difference_vjp(model, q_from, q_to, v_bar, q_from_bar, q_to_bar)` and
+  `interpolate_vjp(model, q_from, q_to, alpha, q_bar, q_from_bar, q_to_bar, alpha_bar)` are
+  their transposes.
+* `integrate_derivatives(model, q, v, dt, dq_next_dq, dq_next_dv)`,
+  `difference_derivatives(model, q_from, q_to, dv_dq_from, dv_dq_to)` and
+  `interpolate_derivatives(model, q_from, q_to, alpha, dq_dq_from, dq_dq_to, dq_dalpha)` build
+  the dense `nv x nv` row-major Jacobians (`dq_dalpha` is a vector). They are
+  block-diagonal over the joints, so prefer the products when only products are needed.
+* No workspace is needed; the functions have `ModelView` overloads usable in device code.
+  Fixed and mimic joints own no coordinates and are skipped. `difference` is discontinuous
+  where a joint's relative rotation reaches $\pi$; the derivatives there are those of the
+  branch returned (see the math document, Section "Derivatives of the configuration
+  operations").
+* SIMD (headers `algorithm/simd/configuration_{jvp,vjp,derivatives}.hpp`): the same names on
+  `(model, workspace, ...)` with coordinate-major, robot-fastest arrays, and
+  `simd::robot_major::` versions of the values, JVPs and VJPs; `dt`, `alpha` and `dalpha` are
+  shared by the batch, `alpha_bar` is one entry per robot. The dense Jacobians are
+  coordinate-major only, in the layout of `simd::rnea_derivatives`.
+* CUDA (headers `algorithm/cuda/configuration_{jvp,vjp,derivatives}.hpp`): `cuda::` versions
+  taking `(model, batch, ...)` and device pointers in the batch layout, float and double,
+  with an optional trailing `cudaStream_t`.
+
 The workspace is intended to be constructed once and reused in the control or
 simulation loop. The scalar algorithms do not allocate during normal calls;
 `tests/core/allocation_tests.cpp` counts every heap allocation across them,
@@ -635,6 +692,17 @@ dynamics pass (forces, articulated-body and composite inertias) is held once per
 worker instead, so it grows with the thread count and not with the batch. Memory
 scales with the number of bodies, and the articulated-body storage is sized by each
 joint's degrees of freedom, so one-DoF joints do not pay for a six-DoF worst case.
+
+Algorithms with large outputs (CRBA, the inverse mass matrix, the RNEA and ABA
+derivatives, the body, frame and COM Jacobians and their time derivatives, the
+Coriolis matrix and the dense configuration Jacobians) write a tile of up to 64
+robots into a per-worker staging block first and copy each output entry out as one
+contiguous run. Their outputs keep one row of `batch_size` robots per entry, and
+written robot by robot such rows evict each other in the cache when they are a
+multiple of 4 KiB apart (512, 1,024, 2,048, 4,096, ... robots in double precision).
+The workspace reserves that staging at construction when the batch is large enough
+for tiles: 1 MB with one worker, 256 KB per worker otherwise (4 MB with 16 workers),
+so that the workers' staging stays in their own caches.
 
 The SIMD backend targets batches of up to about 2,000 robots: on the benchmark machine
 the time per robot for ABA, RNEA and their JVPs and VJPs stays within about 15% from 64
@@ -1196,10 +1264,9 @@ applies it. On a model with mimic joints, the values belong to the independent c
 ## Benchmarking
 
 Configure with `ARTICULUS_BUILD_BENCHMARKS=ON` to build two executables:
-`articulus_benchmarks` (the host backends: one scalar robot, a scalar loop over
-the batch, a thread pool over the batch, and SIMD) and, with CUDA,
-`articulus_cuda_benchmarks`. Both run the same benchmark *families* and accept
-the same options:
+`articulus_benchmarks` (the host backends: one scalar robot, SIMD, and
+Pinocchio when built with it) and, with CUDA, `articulus_cuda_benchmarks`. Both
+run the same benchmark *families* and accept the same options:
 
 ```sh
 cmake -S . -B build-bench \
@@ -1207,24 +1274,34 @@ cmake -S . -B build-bench \
   -DARTICULUS_BUILD_BENCHMARKS=ON
 cmake --build build-bench
 ./build-bench/articulus_benchmarks --list
-./build-bench/articulus_benchmarks --family dynamics --model arm --robots 32 \
-  --warmup 100 --iterations 2000
+./build-bench/articulus_benchmarks --family dynamics --model arm --robots 1,32,4096
 ```
 
 | Family | Rows |
 |---|---|
 | `dynamics` | RNEA, ABA, CRBA |
 | `derivatives` | RNEA-deriv (dtau/dq, dtau/dv), Minv, ABA-deriv (da/dq, da/dv, da/dtau) |
-| `jvp` | RNEA/ABA and `M`/`Minv` matvec Jacobian-vector products, each against its dense baseline |
-| `vjp` | RNEA/ABA and `M`/`Minv` matvec vector-Jacobian products, each against its baseline |
+| `jvp` | RNEA/ABA, `M`/`Minv` matvec, frame/COM Jacobian and integrate/difference/interpolate Jacobian-vector products, each against its dense baseline |
+| `vjp` | the same as vector-Jacobian products, each against its baseline |
 | `kinematics` | FK, frame poses, body/frame velocities and accelerations |
 | `jacobian` | body/frame Jacobians (local `*-L`, world-aligned `*-W`), their time derivatives, the joint-column trees and the `-cached` queries |
 | `center_of_mass` | COM, COM velocity/acceleration, COM Jacobian and its derivative |
+| `centroidal` | nonlinear effects, gravity, Coriolis, energies, centroidal momentum/map/dynamics, their products and derivatives |
+| `contacts` | the dynamics with contact forces, the contact Jacobian and residual, constrained ABA, impulse dynamics, Delassus |
 | `simulation` | multi-step semi-implicit Euler rollouts (URDF robots only) |
 
 Without `--family` every family runs; `--family dynamics,jvp` selects several,
 and `--filter TEXT` keeps only the algorithms whose name contains `TEXT`
-(`--filter RNEA`). `--help` lists every option.
+(`--filter RNEA`). `--backends cpu,simd,pinocchio` selects the host backends.
+`--help` lists every option.
+
+`--robots` takes one batch size or a list (`--robots 1,16,256,4096`): the
+batched rows run once per batch size, the single-robot rows (CPU, Pinocchio)
+once. Every cell is timed by `--samples N` samples (default 5) of about
+`--sample-ms X` milliseconds each (default 2), after `--warmup-ms X` of warmup
+(default 10); a sample repeats the call until it lasts `--sample-ms` (at least
+one call), and the row reports the median sample. `--dump-samples on` adds
+every sample to the CSV.
 
 Unlike RNEA/ABA, CRBA's cost also depends on tree depth, not only on body
 count; see the [CRBA section](benchmarks.md#crba) of the benchmarks for the
@@ -1235,14 +1312,14 @@ measurements and what is still open.
 Every row names a backend, the robots it ran, the algorithm and a mode:
 
 * `CPU`: one robot on the scalar implementation;
-* `CPU-loop`: every robot of the batch, one after another, on one scalar
-  workspace (dense per-robot algorithms: dynamics and derivatives);
-* `CPU-parallel`: the same on a pool of `--threads` workers, reported only when
-  `--threads` is not 1;
-* `SIMD`: the batched host backend;
-* `CUDA-f64`, `CUDA-f32`: the device backend in double and single precision;
 * `Pinocchio`: one robot on Pinocchio, when built with
-  `ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`.
+  `ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`;
+* `SIMD` (one worker thread) and `SIMD-<N>T` (`--threads N`): the batched host
+  backend;
+* `CPU-<N>T` and `Pinocchio-<N>T` (`--threads N`, dynamics and derivatives
+  families): the scalar implementation or Pinocchio over the whole batch on `N`
+  workers, one robot per call, each robot's result copied to a batch array;
+* `CUDA-f64`, `CUDA-f32`: the device backend in double and single precision.
 
 and the modes are
 
@@ -1304,7 +1381,7 @@ same backend names, with `float` in the section header and CSV.
 
 Host SIMD execution is serial by default for reproducible baseline timings.
 `--threads N` (zero selects the hardware concurrency) sets the SIMD batch
-workers and adds the `CPU-parallel` rows:
+workers; any value other than 1 runs only the SIMD rows, named `SIMD-<N>T`:
 
 ```sh
 ./build-bench/articulus_benchmarks --family dynamics --model go2 --robots 256 --threads 0
@@ -1346,13 +1423,11 @@ backend, and it is never linked into the CUDA executable.
 ### Simulation rollouts
 
 The `simulation` family runs a multi-step rollout for every supported URDF
-asset on the CPU, CPU-loop and SIMD backends (and CUDA, Pinocchio when
-available). Each step performs the selected control computation, ABA and
-semi-implicit Euler integration. `--simulation-steps N` sets the rollout length
-and `--simulation-warmup` / `--simulation-iterations` the number of rollouts
-(they cost about `steps` algorithm calls each, so they have their own counts);
-the initial state is reset before each timed rollout, and reset time is
-excluded. The reported time is the average cost per step.
+asset on the CPU and SIMD backends (and CUDA, Pinocchio when available). Each
+step performs the selected control computation, ABA and semi-implicit Euler
+integration. `--simulation-steps N` sets the rollout length; rollouts are timed
+with the same samples as every other row, the initial state is reset before
+each rollout, and reset time is excluded. The reported time is the average cost per step.
 `--simulation-scenario all` (the default) runs zero-velocity gravity
 compensation for fixed bases (`fixed-gravity-comp`), conservative sinusoidal
 joint-space PID tracking for fixed bases (`fixed-pid-sine`), and floating-base
@@ -1370,12 +1445,14 @@ CPU row against SIMD and Pinocchio.
 
 `--output csv` writes one row per line (`family, model, pose, precision,
 scenario, backend, robots, algorithm, mode, ns_per_batch, ns_per_robot,
-checksum`). To reproduce the published report rather than a single run, use the
-scripts in `scripts/benchmarks/`: `run_benchmarks.sh` repeats every family (at
-least five repetitions, each process pinned to its own core) and
-`make_tables.py` checks the checksums and turns the repetitions into the
-medians, percentiles and tables of [docs/benchmarks.md](benchmarks.md). See
-that document's "Reproducing" section.
+checksum`, plus `samples` with `--dump-samples on`). To reproduce the published
+report rather than a single run, use the scripts in `scripts/benchmarks/`:
+`run_benchmarks.sh` runs every family in fresh, pinned processes (the
+single-robot rows in 10 processes, the SIMD sweeps in 5, CUDA in 2, by default),
+`make_tables.py` checks the checksums across every backend and batch size and
+turns the processes into the medians and tables of
+[docs/benchmarks.md](benchmarks.md), and `make_figures.py` draws its figures.
+See that document's "Reproducing" section.
 
 Each family is also a quick CTest smoke run (`ctest -L benchmark`), so a broken
 benchmark fails the test suite.

@@ -201,20 +201,27 @@ namespace articulus::simd
             a = storage.acceleration.data();
         }
 
-        detail::for_each_dynamics_pack<false>(
-            model, workspace, q, [&](int packed_robot, int worker) {
+        const std::size_t entries = static_cast<std::size_t>(model.nv()) * model.nv();
+        const std::array<detail::TileOutput<T>, 3> outputs {
+            { { ddq_dq, entries, detail::TileStart::overwrite },
+                { ddq_dv, entries, detail::TileStart::overwrite },
+                { ddq_dtau, entries, detail::TileStart::overwrite } }
+        };
+        detail::for_each_dynamics_tile<false>(model, workspace, q, outputs,
+            [&](int packed_robot, int worker, const detail::OutputTile<T, 3>& tile) {
                 detail::DynamicsPassContext<T, Width> context { model, workspace, v, nullptr,
                     packed_robot, external_forces, nullptr, tau, a };
                 context.slot = worker;
                 context.storage = &storage;
+                tile.attach(context);
                 detail::attach_contacts<ArrayLayout::coordinate_major>(
                     context, contacts, contact_arrays);
                 articulus::detail::algorithm_core::aba_derivatives(
-                    context, workspace.root_acceleration(packed_robot), ddq_dtau);
-                detail::negated_sparse_products(context, ddq_dq, ddq_dv);
-                context.poison_matrix(ddq_dtau);
-                context.poison_matrix(ddq_dq);
-                context.poison_matrix(ddq_dv);
+                    context, workspace.root_acceleration(packed_robot), tile.output(2));
+                detail::negated_sparse_products(context, tile.output(0), tile.output(1));
+                context.poison_matrix(tile.output(2));
+                context.poison_matrix(tile.output(0));
+                context.poison_matrix(tile.output(1));
             });
     }
 

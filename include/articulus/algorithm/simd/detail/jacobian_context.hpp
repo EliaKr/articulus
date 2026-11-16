@@ -19,6 +19,16 @@ namespace articulus::simd::detail
         Workspace<T, Width>& workspace;
         const T* q;
         int packed_robot;
+        // Where the Jacobian output is: the whole batch, or a worker's tile (OutputTile).
+        int out_batch_size { workspace.batch_size() };
+        int out_base { packed_robot * Width };
+
+        // The pack's robots; the lanes past the batch's end are never written.
+        int output_lanes() const
+        {
+            const int remaining = workspace.batch_size() - packed_robot * Width;
+            return remaining < Width ? remaining : Width;
+        }
 
         int body_count() const { return model.num_bodies(); }
         int frame_count() const { return model.num_frames(); }
@@ -118,14 +128,14 @@ namespace articulus::simd::detail
 
         void clear_jacobian_column(T* output, int column) const
         {
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = out_batch_size;
+            const int base = out_base;
+            const int lanes = output_lanes();
             const std::size_t output_index
                 = static_cast<std::size_t>(6 * column) * batch_size + base;
             for (int row = 0; row < 6; ++row) {
-                for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                    output[output_index + static_cast<std::size_t>(row) * batch_size + lane] = T(0);
-                }
+                store_lanes<T, Width>(value_type { }, output,
+                    output_index + static_cast<std::size_t>(row) * batch_size, lanes);
             }
         }
 
@@ -146,33 +156,32 @@ namespace articulus::simd::detail
 
         void add_jacobian(T* output, int column, const motion_type& value) const
         {
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = out_batch_size;
+            const int base = out_base;
+            const int lanes = output_lanes();
             const std::size_t output_index
                 = static_cast<std::size_t>(6 * column) * batch_size + base;
-            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                output[output_index + 0 * batch_size + lane] += value.angular.x.lane(lane);
-                output[output_index + 1 * batch_size + lane] += value.angular.y.lane(lane);
-                output[output_index + 2 * batch_size + lane] += value.angular.z.lane(lane);
-                output[output_index + 3 * batch_size + lane] += value.linear.x.lane(lane);
-                output[output_index + 4 * batch_size + lane] += value.linear.y.lane(lane);
-                output[output_index + 5 * batch_size + lane] += value.linear.z.lane(lane);
+            const value_type rows[6] { value.angular.x, value.angular.y, value.angular.z,
+                value.linear.x, value.linear.y, value.linear.z };
+            for (int row = 0; row < 6; ++row) {
+                const std::size_t index = output_index + static_cast<std::size_t>(row) * batch_size;
+                store_lanes<T, Width>(
+                    load_lanes<T, Width>(output, index, lanes) + rows[row], output, index, lanes);
             }
         }
 
         void store_jacobian(T* output, int column, const motion_type& value) const
         {
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = out_batch_size;
+            const int base = out_base;
+            const int lanes = output_lanes();
             const std::size_t output_index
                 = static_cast<std::size_t>(6 * column) * batch_size + base;
-            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                output[output_index + 0 * batch_size + lane] = value.angular.x.lane(lane);
-                output[output_index + 1 * batch_size + lane] = value.angular.y.lane(lane);
-                output[output_index + 2 * batch_size + lane] = value.angular.z.lane(lane);
-                output[output_index + 3 * batch_size + lane] = value.linear.x.lane(lane);
-                output[output_index + 4 * batch_size + lane] = value.linear.y.lane(lane);
-                output[output_index + 5 * batch_size + lane] = value.linear.z.lane(lane);
+            const value_type rows[6] { value.angular.x, value.angular.y, value.angular.z,
+                value.linear.x, value.linear.y, value.linear.z };
+            for (int row = 0; row < 6; ++row) {
+                store_lanes<T, Width>(rows[row], output,
+                    output_index + static_cast<std::size_t>(row) * batch_size, lanes);
             }
         }
     };

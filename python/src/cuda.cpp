@@ -1768,6 +1768,264 @@ namespace articulus_py
                 "(q_bar, v_bar, tau_bar) for the CUDA (batch, nv) cotangents of q_next (tangent "
                 "layout) and v_next; v_next is step_cuda's own output, the state the uploaded one. "
                 "The contact forces' cotangent is then contact_force_bar_cuda().");
+            // ---- configuration: integrate, difference, interpolate and their derivatives ----
+            // CUDA (batch, nq) configurations and (batch, nv) tangents, transposed on the device
+            // through the scratch slots; tangents of a configuration in the tangent layout of v.
+            m.def(
+                "integrate_cuda",
+                [=](B& b, const CudaIn2<T>& q, const CudaIn2<T>& v, T dt, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const T* pq = from_batch(b, 0, q, b.nq(), cuda_stream);
+                    const T* pv = from_batch(b, 1, v, b.nv(), cuda_stream);
+                    T* next = fresh(b, 2, b.nq());
+                    cu::integrate(b.model.device, b.batch, pq, pv, dt, next, cuda_stream);
+                    return outputs.to_batch(0, next, b.nq(), cuda_stream);
+                },
+                "batch"_a, "q"_a, "v"_a, "dt"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "q integrated along v for a time dt, a CUDA (batch, nq) tensor.");
+            m.def(
+                "integrate_jvp_cuda",
+                [=](B& b, const CudaIn2<T>& q, const CudaIn2<T>& v, T dt, const CudaIn2<T>& dq,
+                    const CudaIn2<T>& dv, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const T* pq = from_batch(b, 0, q, b.nq(), cuda_stream);
+                    const T* pv = from_batch(b, 1, v, b.nv(), cuda_stream);
+                    const T* pdq = from_batch(b, 2, dq, b.nv(), cuda_stream);
+                    const T* pdv = from_batch(b, 3, dv, b.nv(), cuda_stream);
+                    T* next = fresh(b, 4, b.nq());
+                    T* dnext = fresh(b, 5, b.nv());
+                    cu::integrate_jvp(
+                        b.model.device, b.batch, pq, pv, dt, pdq, pdv, next, dnext, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, next, b.nq(), cuda_stream),
+                        outputs.to_batch(1, dnext, b.nv(), cuda_stream));
+                },
+                "batch"_a, "q"_a, "v"_a, "dt"_a, "dq"_a, "dv"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(q_next, dq_next), CUDA (batch, nq) and (batch, nv) tensors: integrate and its "
+                "tangent along (dq, dv).");
+            m.def(
+                "integrate_vjp_cuda",
+                [=](B& b, const CudaIn2<T>& q, const CudaIn2<T>& v, T dt,
+                    const CudaIn2<T>& q_next_bar, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const T* pq = from_batch(b, 0, q, b.nq(), cuda_stream);
+                    const T* pv = from_batch(b, 1, v, b.nv(), cuda_stream);
+                    const T* bar = from_batch(b, 2, q_next_bar, b.nv(), cuda_stream);
+                    T* q_bar = fresh(b, 3, b.nv());
+                    T* v_bar = fresh(b, 4, b.nv());
+                    cu::integrate_vjp(
+                        b.model.device, b.batch, pq, pv, dt, bar, q_bar, v_bar, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, q_bar, b.nv(), cuda_stream),
+                        outputs.to_batch(1, v_bar, b.nv(), cuda_stream));
+                },
+                "batch"_a, "q"_a, "v"_a, "dt"_a, "q_next_bar"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(q_bar, v_bar), CUDA (batch, nv) tensors, for the cotangent q_next_bar of "
+                "integrate.");
+            m.def(
+                "integrate_derivatives_cuda",
+                [=](B& b, const CudaIn2<T>& q, const CudaIn2<T>& v, T dt, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const std::size_t dims = b.nv() * b.nv();
+                    const T* pq = from_batch(b, 0, q, b.nq(), cuda_stream);
+                    const T* pv = from_batch(b, 1, v, b.nv(), cuda_stream);
+                    T* dq = fresh(b, 2, dims);
+                    T* dv = fresh(b, 3, dims);
+                    cu::integrate_derivatives(
+                        b.model.device, b.batch, pq, pv, dt, dq, dv, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, dq, dims, cuda_stream),
+                        outputs.to_batch(1, dv, dims, cuda_stream));
+                },
+                "batch"_a, "q"_a, "v"_a, "dt"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(dq_next/dq, dq_next/dv), each a CUDA (batch, nv * nv) tensor, row-major per "
+                "robot.");
+            m.def(
+                "difference_cuda",
+                [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const T* p0 = from_batch(b, 0, q0, b.nq(), cuda_stream);
+                    const T* p1 = from_batch(b, 1, q1, b.nq(), cuda_stream);
+                    T* v = fresh(b, 2, b.nv());
+                    cu::difference(b.model.device, b.batch, p0, p1, v, cuda_stream);
+                    return outputs.to_batch(0, v, b.nv(), cuda_stream);
+                },
+                "batch"_a, "q0"_a, "q1"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "The tangents v with integrate(q0, v, 1) = q1, a CUDA (batch, nv) tensor.");
+            m.def(
+                "difference_jvp_cuda",
+                [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1, const CudaIn2<T>& dq0,
+                    const CudaIn2<T>& dq1, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const T* p0 = from_batch(b, 0, q0, b.nq(), cuda_stream);
+                    const T* p1 = from_batch(b, 1, q1, b.nq(), cuda_stream);
+                    const T* pd0 = from_batch(b, 2, dq0, b.nv(), cuda_stream);
+                    const T* pd1 = from_batch(b, 3, dq1, b.nv(), cuda_stream);
+                    T* v = fresh(b, 4, b.nv());
+                    T* dv = fresh(b, 5, b.nv());
+                    cu::difference_jvp(
+                        b.model.device, b.batch, p0, p1, pd0, pd1, v, dv, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, v, b.nv(), cuda_stream),
+                        outputs.to_batch(1, dv, b.nv(), cuda_stream));
+                },
+                "batch"_a, "q0"_a, "q1"_a, "dq0"_a, "dq1"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(v, dv), CUDA (batch, nv) tensors: difference and its tangent along (dq0, dq1).");
+            m.def(
+                "difference_vjp_cuda",
+                [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1, const CudaIn2<T>& v_bar,
+                    std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const T* p0 = from_batch(b, 0, q0, b.nq(), cuda_stream);
+                    const T* p1 = from_batch(b, 1, q1, b.nq(), cuda_stream);
+                    const T* bar = from_batch(b, 2, v_bar, b.nv(), cuda_stream);
+                    T* q0_bar = fresh(b, 3, b.nv());
+                    T* q1_bar = fresh(b, 4, b.nv());
+                    cu::difference_vjp(
+                        b.model.device, b.batch, p0, p1, bar, q0_bar, q1_bar, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, q0_bar, b.nv(), cuda_stream),
+                        outputs.to_batch(1, q1_bar, b.nv(), cuda_stream));
+                },
+                "batch"_a, "q0"_a, "q1"_a, "v_bar"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(q0_bar, q1_bar), CUDA (batch, nv) tensors, for the cotangent v_bar of "
+                "difference.");
+            m.def(
+                "difference_derivatives_cuda",
+                [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const std::size_t dims = b.nv() * b.nv();
+                    const T* p0 = from_batch(b, 0, q0, b.nq(), cuda_stream);
+                    const T* p1 = from_batch(b, 1, q1, b.nq(), cuda_stream);
+                    T* d0 = fresh(b, 2, dims);
+                    T* d1 = fresh(b, 3, dims);
+                    cu::difference_derivatives(
+                        b.model.device, b.batch, p0, p1, d0, d1, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, d0, dims, cuda_stream),
+                        outputs.to_batch(1, d1, dims, cuda_stream));
+                },
+                "batch"_a, "q0"_a, "q1"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(dv/dq0, dv/dq1), each a CUDA (batch, nv * nv) tensor, row-major per robot.");
+            m.def(
+                "interpolate_cuda",
+                [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1, T alpha,
+                    std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const T* p0 = from_batch(b, 0, q0, b.nq(), cuda_stream);
+                    const T* p1 = from_batch(b, 1, q1, b.nq(), cuda_stream);
+                    T* q = fresh(b, 2, b.nq());
+                    cu::interpolate(b.model.device, b.batch, p0, p1, alpha, q, cuda_stream);
+                    return outputs.to_batch(0, q, b.nq(), cuda_stream);
+                },
+                "batch"_a, "q0"_a, "q1"_a, "alpha"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "The configurations a fraction alpha of the way from q0 to q1, a CUDA (batch, nq) "
+                "tensor.");
+            m.def(
+                "interpolate_jvp_cuda",
+                [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1, T alpha,
+                    const CudaIn2<T>& dq0, const CudaIn2<T>& dq1, T dalpha, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const T* p0 = from_batch(b, 0, q0, b.nq(), cuda_stream);
+                    const T* p1 = from_batch(b, 1, q1, b.nq(), cuda_stream);
+                    const T* pd0 = from_batch(b, 2, dq0, b.nv(), cuda_stream);
+                    const T* pd1 = from_batch(b, 3, dq1, b.nv(), cuda_stream);
+                    T* q = fresh(b, 4, b.nq());
+                    T* dq = fresh(b, 5, b.nv());
+                    cu::interpolate_jvp(b.model.device, b.batch, p0, p1, alpha, pd0, pd1, dalpha, q,
+                        dq, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, q, b.nq(), cuda_stream),
+                        outputs.to_batch(1, dq, b.nv(), cuda_stream));
+                },
+                "batch"_a, "q0"_a, "q1"_a, "alpha"_a, "dq0"_a, "dq1"_a, "dalpha"_a = T(0),
+                nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(q, dq), CUDA (batch, nq) and (batch, nv) tensors: interpolate and its tangent "
+                "along (dq0, dq1, dalpha).");
+            m.def(
+                "interpolate_vjp_cuda",
+                [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1, T alpha,
+                    const CudaIn2<T>& q_bar, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const T* p0 = from_batch(b, 0, q0, b.nq(), cuda_stream);
+                    const T* p1 = from_batch(b, 1, q1, b.nq(), cuda_stream);
+                    const T* bar = from_batch(b, 2, q_bar, b.nv(), cuda_stream);
+                    T* q0_bar = fresh(b, 3, b.nv());
+                    T* q1_bar = fresh(b, 4, b.nv());
+                    nb::object alpha_bar = outputs.tensor(2, 1);
+                    cu::interpolate_vjp(b.model.device, b.batch, p0, p1, alpha, bar, q0_bar, q1_bar,
+                        cuda_tensor_data<T>(alpha_bar), cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, q0_bar, b.nv(), cuda_stream),
+                        outputs.to_batch(1, q1_bar, b.nv(), cuda_stream), alpha_bar);
+                },
+                "batch"_a, "q0"_a, "q1"_a, "alpha"_a, "q_bar"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(q0_bar, q1_bar, alpha_bar) for the cotangent q_bar of interpolate: CUDA (batch, "
+                "nv) tensors and a (batch, 1) one, each robot's cotangent of the shared alpha.");
+            m.def(
+                "interpolate_derivatives_cuda",
+                [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1, T alpha,
+                    std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const std::size_t dims = b.nv() * b.nv();
+                    const T* p0 = from_batch(b, 0, q0, b.nq(), cuda_stream);
+                    const T* p1 = from_batch(b, 1, q1, b.nq(), cuda_stream);
+                    T* d0 = fresh(b, 2, dims);
+                    T* d1 = fresh(b, 3, dims);
+                    T* dalpha = fresh(b, 4, b.nv());
+                    cu::interpolate_derivatives(
+                        b.model.device, b.batch, p0, p1, alpha, d0, d1, dalpha, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, d0, dims, cuda_stream),
+                        outputs.to_batch(1, d1, dims, cuda_stream),
+                        outputs.to_batch(2, dalpha, b.nv(), cuda_stream));
+                },
+                "batch"_a, "q0"_a, "q1"_a, "alpha"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(dq/dq0, dq/dq1, dq/dalpha): CUDA (batch, nv * nv) tensors, row-major per robot, "
+                "and a (batch, nv) one.");
             m.def(
                 "constrained_step_cuda",
                 [=](B& b, T dt, const PyConstraintSettings* settings,

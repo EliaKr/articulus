@@ -5,7 +5,9 @@
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/algorithm/simd/detail/kinematics.hpp>
 #include <articulus/algorithm/simd/detail/kinematics_context.hpp>
+#include <articulus/algorithm/simd/detail/output_tile.hpp>
 
+#include <array>
 #include <cstddef>
 #include <stdexcept>
 #include <type_traits>
@@ -29,6 +31,21 @@ namespace articulus::simd::detail
         });
     }
 
+    // for_each_dynamics_pack with the large outputs written through a tile (OutputTile): the job
+    // writes tile.output(i), with the tile attached to its context.
+    template <bool HasMimic, class T, int Width, std::size_t N, class Job>
+    void for_each_dynamics_tile(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const std::array<TileOutput<T>, N>& outputs, Job&& job)
+    {
+        for_each_output_tile(
+            workspace, outputs, [&](int packed_robot, int worker, const OutputTile<T, N>& tile) {
+                KinematicsContext<T, Width, HasMimic, true> context { model, workspace, q,
+                    packed_robot, worker };
+                articulus::detail::algorithm_core::compute_transforms(context);
+                job(packed_robot, worker, tile);
+            });
+    }
+
     // for_each_dynamics_pack on a PackBlock of the worker: the job reads and writes the pack
     // through it, whichever layout the caller's arrays have.
     template <bool HasMimic, ArrayLayout Layout, class T, int Width, class Job>
@@ -44,6 +61,25 @@ namespace articulus::simd::detail
             articulus::detail::algorithm_core::compute_transforms(context);
             job(packed_robot, worker, block);
         });
+    }
+
+    // for_each_block_pack with the large outputs written through a tile (OutputTile), as
+    // for_each_dynamics_tile; robot-major outputs are not tiled (pass them as null and write the
+    // caller's array).
+    template <bool HasMimic, ArrayLayout Layout, class T, int Width, std::size_t N, class Job>
+    void for_each_block_tile(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const std::array<TileOutput<T>, N>& outputs, Job&& job)
+    {
+        for_each_output_tile(
+            workspace, outputs, [&](int packed_robot, int worker, const OutputTile<T, N>& tile) {
+                PackBlock<T, Width, Layout> block { workspace.pack_block(worker),
+                    packed_robot * Width, workspace.batch_size() };
+                KinematicsContext<T, Width, HasMimic, true> context { model, workspace,
+                    block.input(q, model.nq()), packed_robot, worker };
+                block.attach(context);
+                articulus::detail::algorithm_core::compute_transforms(context);
+                job(packed_robot, worker, block, tile);
+            });
     }
 
     // for_each_block_pack with the transforms of `support` only (algorithm_core::frame_support).

@@ -39,13 +39,19 @@ namespace articulus::simd
             using P = Pack<T, Width>;
             const int nv = model.nv();
             const int batch = workspace.batch_size();
-            for_each_block_pack<false, Layout>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+            const std::array<TileOutput<T>, 1> outputs {
+                { { Layout == ArrayLayout::coordinate_major ? C : nullptr,
+                    static_cast<std::size_t>(nv) * nv, TileStart::overwrite } }
+            };
+            for_each_block_tile<false, Layout>(model, workspace, q, outputs,
+                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block,
+                    const OutputTile<T, 1>& tile) {
                     const T* pack_v = block.input(v, nv);
                     DynamicsPassContext<T, Width> context { model, workspace, pack_v, nullptr,
                         packed_robot, nullptr, nullptr };
                     context.slot = worker;
                     block.attach(context);
+                    tile.attach(context);
                     context.storage = &storage;
                     const std::size_t count = static_cast<std::size_t>(nv) * nv;
                     std::fill(context.dtau_dq_block(), context.dtau_dq_block() + count, P { });
@@ -60,7 +66,7 @@ namespace articulus::simd
                             }
                         }
                     } else {
-                        context.write_matrix(C, context.dtau_dq_block());
+                        context.write_matrix(tile.output(0), context.dtau_dq_block());
                     }
                 });
         }

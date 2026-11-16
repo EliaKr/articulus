@@ -69,15 +69,22 @@ namespace articulus::simd
         template <bool HasMimic, bool Derivative, class T, int Width>
         void com_jacobian_pass(const Model<T>& model, Workspace<T, Width>& workspace, T* output)
         {
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                CenterOfMassContext<T, Width, HasMimic> context { model, workspace, packed_robot };
-                if constexpr (Derivative) {
-                    articulus::detail::algorithm_core::compute_com_jacobian_derivative(
-                        context, output);
-                } else {
-                    articulus::detail::algorithm_core::compute_com_jacobian(context, output);
-                }
-            });
+            const std::array<TileOutput<T>, 1> outputs {
+                { { output, static_cast<std::size_t>(3) * model.nv(), TileStart::overwrite } }
+            };
+            for_each_output_tile(
+                workspace, outputs, [&](int packed_robot, int, const OutputTile<T, 1>& tile) {
+                    CenterOfMassContext<T, Width, HasMimic> context { model, workspace,
+                        packed_robot };
+                    tile.attach(context);
+                    if constexpr (Derivative) {
+                        articulus::detail::algorithm_core::compute_com_jacobian_derivative(
+                            context, tile.output(0));
+                    } else {
+                        articulus::detail::algorithm_core::compute_com_jacobian(
+                            context, tile.output(0));
+                    }
+                });
         }
 
         template <bool Derivative, class T, int Width>

@@ -37,10 +37,11 @@ namespace articulus::benchmarks
             const std::size_t nv = static_cast<std::size_t>(model.nv());
             const std::size_t robots = static_cast<std::size_t>(options.robots);
 
-            scalar_rows(options, model, state, "RNEA", uses_q | uses_v | uses_a, nv,
-                [&](ScalarWorker<T>& worker, const T* q, const T* v, const T* a, const T*, T* tau) {
-                    articulus::rnea(model, worker.workspace, q, v, a, tau);
-                });
+            const auto rnea_scalar
+                = [&](ScalarWorker<T>& worker, const T* q, const T* v, const T* a, const T*,
+                      T* tau) { articulus::rnea(model, worker.workspace, q, v, a, tau); };
+            scalar_rows(options, model, state, "RNEA", uses_q | uses_v | uses_a, nv, rnea_scalar);
+            scalar_loop_rows(options, model, state, "RNEA", nv, rnea_scalar);
             simd_rows<T, Width>(
                 options, model, state, "RNEA", uses_q | uses_v | uses_a, nv,
                 [&](View& view, SimdWorkspace&, BatchState<T>& work) {
@@ -53,10 +54,11 @@ namespace articulus::benchmarks
                     return destination.tau.data();
                 });
 
-            scalar_rows(options, model, state, "ABA", uses_q | uses_v | uses_tau, nv,
-                [&](ScalarWorker<T>& worker, const T* q, const T* v, const T*, const T* tau, T* a) {
-                    articulus::aba(model, worker.workspace, q, v, tau, a);
-                });
+            const auto aba_scalar
+                = [&](ScalarWorker<T>& worker, const T* q, const T* v, const T*, const T* tau,
+                      T* a) { articulus::aba(model, worker.workspace, q, v, tau, a); };
+            scalar_rows(options, model, state, "ABA", uses_q | uses_v | uses_tau, nv, aba_scalar);
+            scalar_loop_rows(options, model, state, "ABA", nv, aba_scalar);
             simd_rows<T, Width>(
                 options, model, state, "ABA", uses_q | uses_v | uses_tau, nv,
                 [&](View& view, SimdWorkspace&, BatchState<T>& work) {
@@ -71,10 +73,12 @@ namespace articulus::benchmarks
 
             // CRBA is position-only and its output is the dense nv x nv mass matrix.
             std::vector<T> mass_matrix(nv * nv * robots);
-            scalar_rows(options, model, state, "CRBA", uses_q, nv * nv,
-                [&](ScalarWorker<T>& worker, const T* q, const T*, const T*, const T*, T* M) {
-                    articulus::crba(model, worker.workspace, q, M);
-                });
+            const auto crba_scalar
+                = [&](ScalarWorker<T>& worker, const T* q, const T*, const T*, const T*, T* M) {
+                      articulus::crba(model, worker.workspace, q, M);
+                  };
+            scalar_rows(options, model, state, "CRBA", uses_q, nv * nv, crba_scalar);
+            scalar_loop_rows(options, model, state, "CRBA", nv * nv, crba_scalar);
             simd_rows<T, Width>(
                 options, model, state, "CRBA", uses_q, nv * nv,
                 [&](View&, SimdWorkspace& workspace, BatchState<T>& work) {
@@ -96,19 +100,35 @@ namespace articulus::benchmarks
                 check_pinocchio_dimensions(model, pin_model, spec.name);
                 pinocchio::Data data(pin_model);
                 const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);
-                pinocchio_row(
-                    options, "RNEA",
-                    [&] { return pinocchio::rnea(pin_model, data, in.q, in.v, in.a)[0]; },
-                    [&] { return checksum_matrix(data.tau); });
-                pinocchio_row(
-                    options, "ABA",
-                    [&] { return pinocchio::aba(pin_model, data, in.q, in.v, in.tau)[0]; },
-                    [&] { return checksum_matrix(data.ddq); });
+                const auto rnea = [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                    return pinocchio::rnea(pin_model, d, x.q, x.v, x.a)[0];
+                };
+                const auto aba = [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                    return pinocchio::aba(pin_model, d, x.q, x.v, x.tau)[0];
+                };
                 // Default (LOCAL) convention: WORLD also builds the centroidal momentum
                 // matrix, which Articulus's crba() does not compute.
+                const auto crba = [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                    return pinocchio::crba(pin_model, d, x.q)(0, 0);
+                };
+                const auto tau = [](const pinocchio::Data& d) { return checksum_matrix(d.tau); };
+                const auto ddq = [](const pinocchio::Data& d) { return checksum_matrix(d.ddq); };
+                const auto M = [](const pinocchio::Data& d) { return symmetric_checksum(d.M); };
                 pinocchio_row(
-                    options, "CRBA", [&] { return pinocchio::crba(pin_model, data, in.q)(0, 0); },
-                    [&] { return symmetric_checksum(data.M); });
+                    options, "RNEA", [&] { return rnea(data, in); }, [&] { return tau(data); });
+                pinocchio_row(
+                    options, "ABA", [&] { return aba(data, in); }, [&] { return ddq(data); });
+                pinocchio_row(
+                    options, "CRBA", [&] { return crba(data, in); }, [&] { return M(data); });
+                pinocchio_loop_row(
+                    options, model, pin_model, state, "RNEA", nv, rnea,
+                    [](const pinocchio::Data& d, double* o) { copy_out(d.tau, o); }, tau);
+                pinocchio_loop_row(
+                    options, model, pin_model, state, "ABA", nv, aba,
+                    [](const pinocchio::Data& d, double* o) { copy_out(d.ddq, o); }, ddq);
+                pinocchio_loop_row(
+                    options, model, pin_model, state, "CRBA", nv * nv, crba,
+                    [](const pinocchio::Data& d, double* o) { copy_out(d.M, o); }, M);
             }
 #else
             (void)spec;

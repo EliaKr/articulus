@@ -12,11 +12,15 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/configuration_derivative_cases.hpp"
+#include "../support/cuda_device_array.hpp"
 #include "../support/small_rotation_case.hpp"
 #include "../support/test_runner.hpp"
 using articulus_test::expect_near;
@@ -425,6 +429,92 @@ template <class T> void test_cuda_integrate_matches_reference()
     articulus_test::expect_integrate_result(next, reference, "CUDA integrate()");
 }
 
+// The device JVPs, VJPs and dense Jacobians of integrate, difference and interpolate match the
+// scalar ones robot by robot (one thread per robot through the same per-joint code), on more than
+// one block of robots and a model with every joint type, a fixed and a mimic joint.
+template <class T> void test_cuda_configuration_derivatives_match_scalar()
+{
+    namespace cd = articulus_test::configuration_derivatives;
+    using Array = articulus_test::DeviceArray<T>;
+    constexpr int robots = 70;
+    const articulus::Model<T> model = cd::make_model<T>();
+    const auto states = cd::make_states<T>(robots, 0xc0da5U);
+    const auto r = cd::scalar_results(model, states);
+    const int nq = model.nq();
+    const int nv = model.nv();
+    const T tolerance = std::is_same_v<T, float> ? T(5e-5) : T(1e-11);
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> batch(
+        device_model, robots, articulus::cuda::LaunchConfig::automatic_config());
+    const auto upload = [&](const std::vector<T>& rows, int dims) {
+        return std::make_unique<Array>(cd::coordinate_major(rows, robots, dims));
+    };
+    const auto output = [&](int dims) {
+        return std::make_unique<Array>(static_cast<std::size_t>(dims) * robots);
+    };
+    const auto expect_columns = [&](const Array& actual, const std::vector<T>& expected, int dims,
+                                    const std::string& message) {
+        const std::vector<T> rows = cd::robot_major(actual.download(), robots, dims);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            expect_near(rows[i], expected[i], tolerance * (T(1) + std::abs(expected[i])),
+                "CUDA " + message);
+        }
+    };
+    const auto q_from = upload(states.q_from, nq), q_to = upload(states.q_to, nq),
+               v = upload(states.v, nv), dq_from = upload(states.dq_from, nv),
+               dq_to = upload(states.dq_to, nv), dv = upload(states.dv, nv),
+               bar = upload(states.bar, nv);
+    const auto q_next = output(nq), first = output(nv), second = output(nv),
+               dense_first = output(nv * nv), dense_second = output(nv * nv), alpha_bar = output(1);
+    namespace cu = articulus::cuda;
+
+    cu::integrate_jvp(device_model, batch, q_from->data, v->data, T(cd::dt), dq_from->data,
+        dv->data, q_next->data, first->data);
+    expect_columns(*q_next, r.q_next, nq, "integrate_jvp value");
+    expect_columns(*first, r.dq_next, nv, "integrate_jvp");
+    cu::integrate_vjp(device_model, batch, q_from->data, v->data, T(cd::dt), bar->data, first->data,
+        second->data);
+    expect_columns(*first, r.integrate_q_bar, nv, "integrate_vjp q_bar");
+    expect_columns(*second, r.integrate_v_bar, nv, "integrate_vjp v_bar");
+    cu::integrate_derivatives(device_model, batch, q_from->data, v->data, T(cd::dt),
+        dense_first->data, dense_second->data);
+    expect_columns(*dense_first, r.dq_next_dq, nv * nv, "integrate_derivatives d/dq");
+    expect_columns(*dense_second, r.dq_next_dv, nv * nv, "integrate_derivatives d/dv");
+
+    cu::difference_jvp(device_model, batch, q_from->data, q_to->data, dq_from->data, dq_to->data,
+        first->data, second->data);
+    expect_columns(*first, r.difference, nv, "difference_jvp value");
+    expect_columns(*second, r.ddifference, nv, "difference_jvp");
+    cu::difference_vjp(
+        device_model, batch, q_from->data, q_to->data, bar->data, first->data, second->data);
+    expect_columns(*first, r.difference_from_bar, nv, "difference_vjp q_from_bar");
+    expect_columns(*second, r.difference_to_bar, nv, "difference_vjp q_to_bar");
+    cu::difference_derivatives(
+        device_model, batch, q_from->data, q_to->data, dense_first->data, dense_second->data);
+    expect_columns(*dense_first, r.dv_dq_from, nv * nv, "difference_derivatives d/dq_from");
+    expect_columns(*dense_second, r.dv_dq_to, nv * nv, "difference_derivatives d/dq_to");
+
+    cu::interpolate_jvp(device_model, batch, q_from->data, q_to->data, T(cd::alpha), dq_from->data,
+        dq_to->data, T(cd::dalpha), q_next->data, first->data);
+    expect_columns(*q_next, r.interpolated, nq, "interpolate_jvp value");
+    expect_columns(*first, r.dinterpolated, nv, "interpolate_jvp");
+    cu::interpolate_vjp(device_model, batch, q_from->data, q_to->data, T(cd::alpha), bar->data,
+        first->data, second->data, alpha_bar->data);
+    expect_columns(*first, r.interpolate_from_bar, nv, "interpolate_vjp q_from_bar");
+    expect_columns(*second, r.interpolate_to_bar, nv, "interpolate_vjp q_to_bar");
+    expect_columns(*alpha_bar, r.alpha_bar, 1, "interpolate_vjp alpha_bar");
+    cu::interpolate_derivatives(device_model, batch, q_from->data, q_to->data, T(cd::alpha),
+        dense_first->data, dense_second->data, first->data);
+    expect_columns(*dense_first, r.dq_dq_from, nv * nv, "interpolate_derivatives d/dq_from");
+    expect_columns(*dense_second, r.dq_dq_to, nv * nv, "interpolate_derivatives d/dq_to");
+    expect_columns(*first, r.dq_dalpha, nv, "interpolate_derivatives d/dalpha");
+
+    // The value outputs may be null.
+    cu::difference_jvp(device_model, batch, q_from->data, q_to->data, dq_from->data, dq_to->data,
+        static_cast<T*>(nullptr), second->data);
+    expect_columns(*second, r.ddifference, nv, "difference_jvp without its value");
+}
+
 articulus_test::TestCases cuda_configuration_cases()
 {
     return {
@@ -446,5 +536,9 @@ articulus_test::TestCases cuda_configuration_cases()
             [] { test_cuda_integrate_matches_reference<float>(); } },
         { "integrate_matches_reference<double>",
             [] { test_cuda_integrate_matches_reference<double>(); } },
+        { "derivatives_match_scalar<float>",
+            [] { test_cuda_configuration_derivatives_match_scalar<float>(); } },
+        { "derivatives_match_scalar<double>",
+            [] { test_cuda_configuration_derivatives_match_scalar<double>(); } },
     };
 }
