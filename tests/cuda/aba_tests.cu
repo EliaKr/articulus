@@ -48,9 +48,9 @@ template <class T> void test_cuda_one_dof_aba()
     std::vector<T> external_forces(static_cast<std::size_t>(6) * model.num_bodies() * batch_size);
     for (int env = 0; env < batch_size; ++env) {
         const T scale = T(env + 1);
-        host_state.q_at(0)[env] = T(0.15) * scale;
-        host_state.v_at(0)[env] = -T(0.08) + T(0.01) * scale;
-        host_state.tau_at(0)[env] = T(0.4) - T(0.03) * scale;
+        host_state.q_of(env)[0] = T(0.15) * scale;
+        host_state.v_of(env)[0] = -T(0.08) + T(0.01) * scale;
+        host_state.tau_of(env)[0] = T(0.4) - T(0.03) * scale;
         articulus_test::set_batched_external_force(external_forces, 1, batch_size, env,
             { { T(0.02) * scale, -T(0.01), T(0.015) }, { T(0.1), -T(0.04), T(0.03) } });
     }
@@ -67,9 +67,9 @@ template <class T> void test_cuda_one_dof_aba()
 
     articulus::Workspace<T> workspace(model);
     for (int env = 0; env < batch_size; ++env) {
-        const T q[] = { host_state.q_at(0)[env] };
-        const T v[] = { host_state.v_at(0)[env] };
-        const T tau[] = { host_state.tau_at(0)[env] };
+        const T q[] = { host_state.q_of(env)[0] };
+        const T v[] = { host_state.v_of(env)[0] };
+        const T tau[] = { host_state.tau_of(env)[0] };
         const articulus::SpatialForce<T> external[]
             = { articulus_test::get_batched_external_force(external_forces, 0, batch_size, env),
                   articulus_test::get_batched_external_force(external_forces, 1, batch_size, env) };
@@ -77,7 +77,7 @@ template <class T> void test_cuda_one_dof_aba()
         articulus::aba(model, workspace, q, v, tau, external, expected);
         const T tolerance = std::is_same_v<T, float> ? T(4e-4) : T(4e-12);
         expect_near(
-            host_state.a_at(0)[env], expected[0], tolerance, "CUDA one-DoF ABA differs from CPU");
+            host_state.a_of(env)[0], expected[0], tolerance, "CUDA one-DoF ABA differs from CPU");
     }
 }
 
@@ -123,21 +123,21 @@ template <class T> void test_cuda_free_floating_base()
             v[coordinate] = T(0.02) * (T(coordinate) - T(2)) + T(0.003) * scale;
             a[coordinate] = -T(0.015) * (T(coordinate) - T(1)) + T(0.002) * scale;
             tau[coordinate] = T(0.06) * (T(coordinate) - T(3)) + T(0.01) * scale;
-            state.v_at(coordinate)[environment] = v[coordinate];
-            state.a_at(coordinate)[environment] = a[coordinate];
-            state.tau_at(coordinate)[environment] = tau[coordinate];
-            input_tau[static_cast<std::size_t>(coordinate) * batch_size + environment]
+            state.v_of(environment)[coordinate] = v[coordinate];
+            state.a_of(environment)[coordinate] = a[coordinate];
+            state.tau_of(environment)[coordinate] = tau[coordinate];
+            input_tau[static_cast<std::size_t>(environment) * model.nv() + coordinate]
                 = tau[coordinate];
         }
         for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
-            state.q_at(coordinate)[environment] = q[coordinate];
+            state.q_of(environment)[coordinate] = q[coordinate];
         }
 
         std::vector<articulus::SE3<T>> poses(static_cast<std::size_t>(model.num_bodies()));
         articulus::forward_kinematics(model, scalar_workspace, q, poses.data());
         articulus::rnea(model, scalar_workspace, q, v, a, tau);
         for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-            expected_tau[static_cast<std::size_t>(coordinate) * batch_size + environment]
+            expected_tau[static_cast<std::size_t>(environment) * model.nv() + coordinate]
                 = tau[coordinate];
         }
         T expected_a[7] { };
@@ -146,15 +146,15 @@ template <class T> void test_cuda_free_floating_base()
         T lane_tau[7] { };
         for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
             lane_tau[coordinate]
-                = input_tau[static_cast<std::size_t>(coordinate) * batch_size + environment];
+                = input_tau[static_cast<std::size_t>(environment) * model.nv() + coordinate];
         }
         articulus::aba(model, scalar_workspace, q, v, lane_tau, expected_a);
         for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-            expected_accelerations[static_cast<std::size_t>(coordinate) * batch_size + environment]
+            expected_accelerations[static_cast<std::size_t>(environment) * model.nv() + coordinate]
                 = expected_a[coordinate];
         }
         for (int body = 0; body < model.num_bodies(); ++body) {
-            expected_poses[static_cast<std::size_t>(body) * batch_size + environment] = poses[body];
+            expected_poses[static_cast<std::size_t>(environment) * model.num_bodies() + body] = poses[body];
         }
     }
 
@@ -224,12 +224,12 @@ template <class T> void test_cuda_two_dof_aba()
     std::vector<T> external_forces(static_cast<std::size_t>(6) * model.num_bodies() * batch_size);
     for (int env = 0; env < batch_size; ++env) {
         const T scale = T(env + 1);
-        host_state.q_at(0)[env] = -T(0.12) * scale;
-        host_state.q_at(1)[env] = T(0.04) * scale;
-        host_state.v_at(0)[env] = T(0.06) - T(0.01) * scale;
-        host_state.v_at(1)[env] = -T(0.03) + T(0.015) * scale;
-        host_state.tau_at(0)[env] = T(0.25) - T(0.02) * scale;
-        host_state.tau_at(1)[env] = -T(0.15) + T(0.03) * scale;
+        host_state.q_of(env)[0] = -T(0.12) * scale;
+        host_state.q_of(env)[1] = T(0.04) * scale;
+        host_state.v_of(env)[0] = T(0.06) - T(0.01) * scale;
+        host_state.v_of(env)[1] = -T(0.03) + T(0.015) * scale;
+        host_state.tau_of(env)[0] = T(0.25) - T(0.02) * scale;
+        host_state.tau_of(env)[1] = -T(0.15) + T(0.03) * scale;
         articulus_test::set_batched_external_force(external_forces, 1, batch_size, env,
             { { -T(0.01) * scale, T(0.02), T(0.03) }, { T(0.04), -T(0.05), T(0.02) } });
     }
@@ -246,9 +246,9 @@ template <class T> void test_cuda_two_dof_aba()
 
     articulus::Workspace<T> workspace(model);
     for (int env = 0; env < batch_size; ++env) {
-        const T q[] = { host_state.q_at(0)[env], host_state.q_at(1)[env] };
-        const T v[] = { host_state.v_at(0)[env], host_state.v_at(1)[env] };
-        const T tau[] = { host_state.tau_at(0)[env], host_state.tau_at(1)[env] };
+        const T q[] = { host_state.q_of(env)[0], host_state.q_of(env)[1] };
+        const T v[] = { host_state.v_of(env)[0], host_state.v_of(env)[1] };
+        const T tau[] = { host_state.tau_of(env)[0], host_state.tau_of(env)[1] };
         const articulus::SpatialForce<T> external[]
             = { articulus_test::get_batched_external_force(external_forces, 0, batch_size, env),
                   articulus_test::get_batched_external_force(external_forces, 1, batch_size, env) };
@@ -256,7 +256,7 @@ template <class T> void test_cuda_two_dof_aba()
         articulus::aba(model, workspace, q, v, tau, external, expected);
         const T tolerance = std::is_same_v<T, float> ? T(5e-4) : T(5e-12);
         for (int coordinate = 0; coordinate < 2; ++coordinate) {
-            expect_near(host_state.a_at(coordinate)[env], expected[coordinate], tolerance,
+            expect_near(host_state.a_of(env)[coordinate], expected[coordinate], tolerance,
                 "CUDA two-DoF ABA differs from CPU");
         }
     }
@@ -327,7 +327,7 @@ template <class T> void test_cuda_aba_scale_aware_tolerance()
                 articulus::Mat3<T>(izz, T(0), T(0), T(0), izz, T(0), T(0), T(0), izz)));
         articulus::BatchState<T> state(model, batch_size);
         for (int robot = 0; robot < batch_size; ++robot) {
-            state.tau_at(0)[robot] = T(1e-3);
+            state.tau_of(robot)[0] = T(1e-3);
         }
         articulus::cuda::DeviceModel<T> device_model(model);
         articulus::cuda::Batch<T> device_batch(
@@ -339,7 +339,7 @@ template <class T> void test_cuda_aba_scale_aware_tolerance()
         device_batch.download_accelerations(state);
         const T expected = T(1e-3) / izz;
         for (int robot = 0; robot < batch_size; ++robot) {
-            expect_near(state.a_at(0)[robot], expected, std::abs(expected) * T(1e-4),
+            expect_near(state.a_of(robot)[0], expected, std::abs(expected) * T(1e-4),
                 "CUDA light-link ABA acceleration mismatch");
         }
     }
@@ -359,7 +359,7 @@ template <class T> void test_cuda_aba_scale_aware_tolerance()
         articulus::BatchState<T> state(model, batch_size);
         for (int c = 0; c < model.nv(); ++c) {
             for (int robot = 0; robot < batch_size; ++robot) {
-                state.a_at(c)[robot] = T(555);
+                state.a_of(robot)[c] = T(555);
             }
         }
         articulus::cuda::DeviceModel<T> device_model(model);
@@ -374,7 +374,7 @@ template <class T> void test_cuda_aba_scale_aware_tolerance()
         // both must be NaN so no joint keeps a stale or plausible value.
         for (int c = 0; c < model.nv(); ++c) {
             for (int robot = 0; robot < batch_size; ++robot) {
-                if (!std::isnan(state.a_at(c)[robot])) {
+                if (!std::isnan(state.a_of(robot)[c])) {
                     throw std::runtime_error(
                         "CUDA singular collinear-joint robot kept a non-NaN acceleration");
                 }
@@ -408,14 +408,14 @@ template <class T> void test_cuda_aba_failure_is_per_robot()
     articulus::BatchState<T> state(model, batch_size);
     for (int robot = 0; robot < batch_size; ++robot) {
         for (int c = 0; c < 3; ++c) {
-            state.q_at(c)[robot] = T(0.1) * T(c + 1) + T(0.01) * T(robot);
-            state.v_at(c)[robot] = T(0.05) * T(c + 1);
-            state.tau_at(c)[robot] = T(0.5) - T(0.005) * T(robot);
-            state.a_at(c)[robot] = T(555);
+            state.q_of(robot)[c] = T(0.1) * T(c + 1) + T(0.01) * T(robot);
+            state.v_of(robot)[c] = T(0.05) * T(c + 1);
+            state.tau_of(robot)[c] = T(0.5) - T(0.005) * T(robot);
+            state.a_of(robot)[c] = T(555);
         }
     }
     for (const int robot : bad) {
-        state.q_at(2)[robot] = std::numeric_limits<T>::quiet_NaN();
+        state.q_of(robot)[2] = std::numeric_limits<T>::quiet_NaN();
     }
 
     articulus::cuda::DeviceModel<T> device_model(model);
@@ -433,7 +433,7 @@ template <class T> void test_cuda_aba_failure_is_per_robot()
     for (int robot = 0; robot < batch_size; ++robot) {
         if (is_bad(robot)) {
             for (int c = 0; c < 3; ++c) {
-                if (!std::isnan(result.a_at(c)[robot])) {
+                if (!std::isnan(result.a_of(robot)[c])) {
                     throw std::runtime_error("CUDA failed robot has a non-NaN acceleration");
                 }
             }
@@ -441,13 +441,13 @@ template <class T> void test_cuda_aba_failure_is_per_robot()
         }
         std::vector<T> q(3), v(3), tau(3), a(3);
         for (int c = 0; c < 3; ++c) {
-            q[c] = state.q_at(c)[robot];
-            v[c] = state.v_at(c)[robot];
-            tau[c] = state.tau_at(c)[robot];
+            q[c] = state.q_of(robot)[c];
+            v[c] = state.v_of(robot)[c];
+            tau[c] = state.tau_of(robot)[c];
         }
         articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a.data());
         for (int c = 0; c < 3; ++c) {
-            expect_near(result.a_at(c)[robot], a[c], relative * (T(1) + std::abs(a[c])),
+            expect_near(result.a_of(robot)[c], a[c], relative * (T(1) + std::abs(a[c])),
                 "CUDA healthy robot disturbed by a failed robot in the batch");
         }
     }
@@ -479,14 +479,14 @@ template <class T> void test_cuda_aba_external_forces_match_cpu()
         chain.inputs(env, q, v, a);
         T tau[9] { };
         for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-            tau[coordinate] = chain.state.tau_at(coordinate)[env];
+            tau[coordinate] = chain.state.tau_of(env)[coordinate];
         }
         articulus::SpatialForce<T> external_force_at_body[3] { };
         chain.forces(env, external_force_at_body);
         T expected_a[9] { };
         articulus::aba(model, host_workspace, q, v, tau, external_force_at_body, expected_a);
         for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-            expect_near(result.a_at(coordinate)[env], expected_a[coordinate],
+            expect_near(result.a_of(env)[coordinate], expected_a[coordinate],
                 Chain::motion_tolerance,
                 "CUDA ABA differs from CPU at environment " + std::to_string(env) + ", coordinate "
                     + std::to_string(coordinate));
@@ -514,8 +514,8 @@ template <class T> void test_cuda_mimic_aba(bool floating = false)
     m.batch.download_accelerations(acceleration_state);
     for (int dof = 0; dof < nv; ++dof) {
         for (int environment = 0; environment < batch_size; ++environment) {
-            expect_near(acceleration_state.a_at(dof)[environment],
-                e_aba[static_cast<std::size_t>(dof) * batch_size + environment],
+            expect_near(acceleration_state.a_of(environment)[dof],
+                e_aba[static_cast<std::size_t>(environment) * nv + dof],
                 articulus_test::cuda_mimic::MimicBatch<T>::tolerance,
                 "CUDA mimic ABA differs from CPU");
         }
@@ -538,8 +538,8 @@ template <class T> void test_cuda_block_scratch_matches_workspace()
         return values;
     };
     std::vector<articulus::SpatialInertia<T>> inertias;
-    for (int body = 0; body < chain.model.num_bodies(); ++body) {
-        for (int env = 0; env < batch_size; ++env) {
+    for (int env = 0; env < batch_size; ++env) {
+        for (int body = 0; body < chain.model.num_bodies(); ++body) {
             auto inertia = chain.model.inertia()[body];
             inertia.mass *= T(1) + T(0.05) * T(env);
             inertias.push_back(inertia);

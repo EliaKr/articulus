@@ -97,13 +97,13 @@ def test_contact_jacobian_is_written_robot_major_into_out(go2):
     b = batch(go2, q, v, tau)
     b.upload_contacts(contacts)
     host = cu.Batch(cu.DeviceModel(go2), go2, ROBOTS)
-    host.upload(q=q.cpu().numpy().T.copy(), v=v.cpu().numpy().T.copy(), tau=tau.cpu().numpy().T.copy())
+    host.upload(q=q.cpu().numpy(), v=v.cpu().numpy(), tau=tau.cpu().numpy())
     host.upload_contacts(contacts)
     rows = contacts.force_dimension
     out = torch.full((ROBOTS, go2.nv * rows), float("nan"), dtype=torch.float64, device="cuda")
     Jc = cu.contact_jacobian_cuda(b, out=out)
     assert Jc is out
-    reference = np.moveaxis(np.asarray(cu.contact_jacobian(host)), -1, 0)      # (batch, rows, nv)
+    reference = np.asarray(cu.contact_jacobian(host))      # (batch, rows, nv)
     np.testing.assert_array_equal(Jc.reshape(ROBOTS, go2.nv, rows).transpose(1, 2).cpu().numpy(),
                                   reference)
 
@@ -166,10 +166,10 @@ def test_uploads_and_contact_sets_reuse_the_batch_arrays(go2):
     robots = list(range(0, ROBOTS, 2))
     bodies = [go2.inertia(body) for body in range(go2.num_bodies)]
     k = len(robots)
-    mass = np.repeat(np.array([i.mass for i in bodies])[:, None], k, axis=1)
-    com = np.repeat(np.array([i.com for i in bodies])[:, :, None], k, axis=2)
-    inertia_com = np.repeat(np.array([i.inertia_com for i in bodies])[:, :, :, None], k, axis=3)
-    gravity = np.repeat(np.array([[0.0], [0.0], [-9.81]]), k, axis=1)
+    mass = np.repeat(np.array([i.mass for i in bodies])[None], k, axis=0)
+    com = np.repeat(np.array([i.com for i in bodies])[None], k, axis=0)
+    inertia_com = np.repeat(np.array([i.inertia_com for i in bodies])[None], k, axis=0)
+    gravity = np.repeat(np.array([[0.0, 0.0, -9.81]]), k, axis=0)
     sets = [arti.ContactSet(go2, [("FL_foot", arti.ContactKind.POINT)]),
             arti.ContactSet(go2, [("FL_foot", arti.ContactKind.POINT),
                                   ("RR_foot", arti.ContactKind.WRENCH)])]

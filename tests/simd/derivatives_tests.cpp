@@ -66,13 +66,13 @@ namespace articulus_test::simd_derivatives
                 tau_env[dof] = T(0.3) * T((dof * 3 + environment * 2) % 9 - 4);
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                q[static_cast<std::size_t>(environment) * nq + coordinate]
                     = q_env[coordinate];
             }
             for (int dof = 0; dof < nv; ++dof) {
-                v[static_cast<std::size_t>(dof) * batch_size + environment] = v_env[dof];
-                a[static_cast<std::size_t>(dof) * batch_size + environment] = a_env[dof];
-                tau[static_cast<std::size_t>(dof) * batch_size + environment] = tau_env[dof];
+                v[static_cast<std::size_t>(environment) * nv + dof] = v_env[dof];
+                a[static_cast<std::size_t>(environment) * nv + dof] = a_env[dof];
+                tau[static_cast<std::size_t>(environment) * nv + dof] = tau_env[dof];
             }
 
             expected_dq[environment].resize(nv2);
@@ -106,7 +106,7 @@ namespace articulus_test::simd_derivatives
 
         const T tolerance = std::is_same_v<T, float> ? T(2e-3) : T(1e-9);
         const auto at = [&](const std::vector<T>& values, int row, int column, int environment) {
-            return values[static_cast<std::size_t>(row * nv + column) * batch_size + environment];
+            return values[(static_cast<std::size_t>(environment) * nv + row) * nv + column];
         };
         for (int environment = 0; environment < batch_size; ++environment) {
             for (int row = 0; row < nv; ++row) {
@@ -129,7 +129,7 @@ namespace articulus_test::simd_derivatives
                 }
             }
             for (int dof = 0; dof < nv; ++dof) {
-                expect_near(acc[static_cast<std::size_t>(dof) * batch_size + environment],
+                expect_near(acc[static_cast<std::size_t>(environment) * nv + dof],
                     expected_acc[environment][dof], tolerance,
                     "SIMD ABA-derivative acceleration does not match scalar");
             }

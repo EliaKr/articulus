@@ -99,7 +99,7 @@ namespace articulus_test::simd_jacobian
             for (int row = 0; row < 6; ++row) {
                 for (int robot = 0; robot < batch_size; ++robot) {
                     const std::size_t index
-                        = (static_cast<std::size_t>(6 * column + row) * batch_size) + robot;
+                        = static_cast<std::size_t>(robot) * 6 * columns + 6 * column + row;
                     expect_near(actual[index], expected[index], tolerance, message);
                 }
             }
@@ -129,7 +129,7 @@ namespace articulus_test::simd_jacobian
                 make_configuration(model, robot, q_lane.data());
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(coordinate) * batch_size + robot] = q_lane[coordinate];
+                q[static_cast<std::size_t>(robot) * nq + coordinate] = q_lane[coordinate];
             }
 
             std::vector<T> body_local(static_cast<std::size_t>(6) * nv);
@@ -145,13 +145,13 @@ namespace articulus_test::simd_jacobian
             articulus::frame_jacobian(model, scalar_workspace, q_lane.data(), target_frame,
                 frame_world.data(), articulus::ReferenceFrame::LocalWorldAligned);
             for (int column = 0; column < 6 * nv; ++column) {
-                expected_body_local[static_cast<std::size_t>(column) * batch_size + robot]
+                expected_body_local[static_cast<std::size_t>(robot) * 6 * nv + column]
                     = body_local[column];
-                expected_body_world[static_cast<std::size_t>(column) * batch_size + robot]
+                expected_body_world[static_cast<std::size_t>(robot) * 6 * nv + column]
                     = body_world[column];
-                expected_frame_local[static_cast<std::size_t>(column) * batch_size + robot]
+                expected_frame_local[static_cast<std::size_t>(robot) * 6 * nv + column]
                     = frame_local[column];
-                expected_frame_world[static_cast<std::size_t>(column) * batch_size + robot]
+                expected_frame_world[static_cast<std::size_t>(robot) * 6 * nv + column]
                     = frame_world[column];
             }
         }
@@ -203,7 +203,7 @@ namespace articulus_test::simd_jacobian
             std::vector<T> q_lane(static_cast<std::size_t>(model.nq()));
             make_configuration(model, robot, q_lane.data());
             for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
-                state.q_at(coordinate)[robot] = q_lane[coordinate];
+                state.q_of(robot)[coordinate] = q_lane[coordinate];
             }
         }
         articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
@@ -279,7 +279,7 @@ namespace articulus_test::simd_jacobian
                             state.v[r].data(), index, expected.data(), reference);
                     }
                     for (std::size_t i = 0; i < expected.size(); ++i) {
-                        const std::size_t at = i * batch_size + robot;
+                        const std::size_t at = robot * expected.size() + i;
                         const std::string label = name + (is_frame ? " frame " : " body ")
                             + std::to_string(index) + " robot " + std::to_string(robot);
                         expect_near(packed[at], expected[i], tolerance, label + " dJ");
@@ -305,12 +305,12 @@ namespace articulus_test::simd_jacobian
             std::vector<T> v_robot(static_cast<std::size_t>(nv));
             for (int i = 0; i < nv; ++i) {
                 v_robot[static_cast<std::size_t>(i)]
-                    = v2[static_cast<std::size_t>(i) * batch_size + robot];
+                    = v2[static_cast<std::size_t>(robot) * nv + i];
             }
             articulus::body_jacobian_time_derivative(
                 model, scalar, state.q[r].data(), v_robot.data(), last, expected.data());
             for (std::size_t i = 0; i < expected.size(); ++i) {
-                expect_near(cached[i * batch_size + robot], expected[i], tolerance,
+                expect_near(cached[robot * expected.size() + i], expected[i], tolerance,
                     name + " stale SIMD rate cache");
             }
         }

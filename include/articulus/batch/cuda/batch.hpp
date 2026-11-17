@@ -563,7 +563,7 @@ namespace articulus::cuda
     /**
      * @brief CUDA-resident state and reusable scratch for independent robots.
      *
-     * State arrays use coordinate-major/environment-fastest storage, matching
+     * State arrays are robot-major (each robot's values contiguous), matching
      * `BatchState` and SIMD. Algorithm calls enqueue work on a supplied CUDA
      * stream; synchronize before reading host downloads or device results.
      */
@@ -1056,7 +1056,7 @@ namespace articulus::cuda
          * robot on the device; until then all robots share the model's values at no cost. Meant
          * for resets, not for every step: the derived values are computed on the host.
          *
-         * @param inertias `inertias[body * batch_size + robot]`.
+         * @param inertias `inertias[robot * num_bodies + body]`.
          * @throws std::invalid_argument When the size is wrong, an inertia is not finite, or a
          * mass is negative.
          */
@@ -1071,17 +1071,17 @@ namespace articulus::cuda
                 articulus::detail::check_body_inertia(inertia);
             }
             ensure_inertia_overrides();
-            std::vector<CompactInertia<T>> robot_major(inertias.size());
+            std::vector<CompactInertia<T>> compact(inertias.size());
             std::vector<T> tolerances(inertias.size());
             for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch_size_); ++robot) {
                 model_owner_->host_model().joint_inertia_tolerances(
-                    inertias.data() + robot, batch_size_, tolerances.data() + robot * bodies, 1);
+                    inertias.data() + robot * bodies, 1, tolerances.data() + robot * bodies, 1);
                 for (std::size_t body = 0; body < bodies; ++body) {
-                    robot_major[robot * bodies + body]
-                        = CompactInertia<T>::from(inertias[body * batch_size_ + robot]);
+                    compact[robot * bodies + body]
+                        = CompactInertia<T>::from(inertias[robot * bodies + body]);
                 }
             }
-            detail::copy_to_device(robot_inertia_, robot_major.data(), robot_major.size());
+            detail::copy_to_device(robot_inertia_, compact.data(), compact.size());
             detail::copy_to_device(
                 robot_joint_inertia_tolerance_, tolerances.data(), tolerances.size());
             invalidate_computed_state();
@@ -1096,7 +1096,7 @@ namespace articulus::cuda
          * they are in place on every stream.
          *
          * @param robots The robots to change, each at most once.
-         * @param inertias `inertias[body * robots.size() + i]` for `robots[i]`.
+         * @param inertias `inertias[i * num_bodies + body]` for `robots[i]`.
          * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
          */
         // clang-format on
@@ -1119,10 +1119,10 @@ namespace articulus::cuda
             T* staged_tolerances = staged_inertias + robots.size() * inertia_words;
             for (std::size_t i = 0; i < robots.size(); ++i) {
                 model_owner_->host_model().joint_inertia_tolerances(
-                    inertias.data() + i, robots.size(), staged_tolerances + i * bodies, 1);
+                    inertias.data() + i * bodies, 1, staged_tolerances + i * bodies, 1);
                 for (std::size_t body = 0; body < bodies; ++body) {
                     const CompactInertia<T> compact
-                        = CompactInertia<T>::from(inertias[body * robots.size() + i]);
+                        = CompactInertia<T>::from(inertias[i * bodies + body]);
                     std::memcpy(
                         staged_inertias + i * inertia_words + body * 10, &compact, sizeof(compact));
                 }
@@ -1184,7 +1184,7 @@ namespace articulus::cuda
         // clang-format off
         /**
          * @brief Give every robot its own armature, without changing the model.
-         * @param armature `armature[coordinate * batch_size + robot]`.
+         * @param armature `armature[robot * nv + coordinate]`.
          * @throws std::invalid_argument When the size is wrong or a value is negative or not finite.
          */
         // clang-format on
@@ -1204,7 +1204,7 @@ namespace articulus::cuda
          * they are in place on every stream.
          *
          * @param robots The robots to change, each at most once.
-         * @param armature `armature[coordinate * robots.size() + i]` for `robots[i]`.
+         * @param armature `armature[i * nv + coordinate]` for `robots[i]`.
          * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
          */
         // clang-format on
@@ -1237,7 +1237,7 @@ namespace articulus::cuda
         // clang-format off
         /**
          * @brief Give every robot its own joint friction, without changing the model.
-         * @param friction `friction[coordinate * batch_size + robot]`.
+         * @param friction `friction[robot * nv + coordinate]`.
          * @param velocity_scale The same layout; see `Model::with_friction`.
          * @throws std::invalid_argument When a size is wrong, a friction is negative or not finite,
          * or a scale is not positive and finite.
@@ -1396,8 +1396,8 @@ namespace articulus::cuda
                 * sizeof(T);
         }
 
-        // Forces use body/component/environment-fastest storage:
-        // forces[(body * 6 + component) * batch_size + environment]. Components
+        // Forces are robot-major:
+        // forces[(environment * num_bodies + body) * 6 + component]. Components
         // are torque x/y/z followed by force x/y/z. They are expressed in the
         // corresponding body frame, including the root at body zero.
         void upload_external_forces(const std::vector<T>& forces)
@@ -1479,7 +1479,7 @@ namespace articulus::cuda
         int contact_force_dimension() const { return contact_dimension_; }
         int contact_count() const { return contact_count_; }
 
-        // forces[entry * batch_size + robot], the set's force_dimension() entries per robot.
+        // forces[robot * force_dimension() + entry], the set's force_dimension() entries per robot.
         void upload_contact_forces(const std::vector<T>& forces)
         {
             require_contact_values(forces, "contact forces");
@@ -1526,8 +1526,8 @@ namespace articulus::cuda
 
         // JVP tangent inputs: dq/dv use the same right (body-local) tangent layout as
         // q/v; da is also mass_matvec's own input direction x; dtau is also
-        // inverse_mass_matvec's own input direction x. Same coordinate-major,
-        // environment-fastest layout as v_data()/tau_data().
+        // inverse_mass_matvec's own input direction x. Same robot-major layout as
+        // v_data()/tau_data().
         void upload_dq(const std::vector<T>& values)
         {
             ensure_jvp_input_storage();
@@ -1606,8 +1606,7 @@ namespace articulus::cuda
 
         void clear_external_force_tangent() { has_external_force_tangent_ = false; }
 
-        // JVP outputs, same coordinate-major, environment-fastest layout as
-        // tau_data()/a_data(); allocated on first use.
+        // JVP outputs, same robot-major layout as tau_data()/a_data(); allocated on first use.
         T* rnea_jvp_dtau_device()
         {
             if (rnea_jvp_dtau_ == nullptr) {
@@ -1645,8 +1644,8 @@ namespace articulus::cuda
         }
 
         // VJP cotangent inputs: tau_bar is rnea_vjp's own input (cotangent on tau_data());
-        // a_bar is aba_vjp's own input (cotangent on a_data()). Same coordinate-major,
-        // environment-fastest layout as tau_data()/a_data().
+        // a_bar is aba_vjp's own input (cotangent on a_data()). Same robot-major layout
+        // as tau_data()/a_data().
         void upload_tau_bar(const std::vector<T>& values)
         {
             ensure_vjp_input_storage();
@@ -1739,8 +1738,7 @@ namespace articulus::cuda
             return vjp_a_bar_;
         }
 
-        // VJP outputs, same coordinate-major, environment-fastest layout as
-        // tau_data()/a_data(); allocated on first use.
+        // VJP outputs, same robot-major layout as tau_data()/a_data(); allocated on first use.
         T* rnea_vjp_q_bar_device()
         {
             if (rnea_vjp_q_bar_ == nullptr) {
@@ -1830,7 +1828,7 @@ namespace articulus::cuda
 
         // Cotangent input shared by both entry points: mass_matvec_vjp's own y_bar
         // (cotangent on mass_matvec_Mx_device()) and inverse_mass_matvec_vjp's own z_bar (cotangent
-        // on inverse_mass_matvec_z_device()). Same coordinate-major, environment-fastest layout.
+        // on inverse_mass_matvec_z_device()). Same robot-major layout.
         void upload_inverse_mass_matvec_vjp_y_bar(const std::vector<T>& values)
         {
             ensure_inverse_mass_matvec_vjp_scratch_storage();
@@ -1887,8 +1885,7 @@ namespace articulus::cuda
         }
 
         // Downloads any of the nv x batch JVP outputs above (or the primal
-        // tau_data()/a_data() buffers) into a flat, coordinate-major/environment-fastest
-        // host vector, resizing it first.
+        // tau_data()/a_data() buffers) into a flat, robot-major host vector, resizing it first.
         void download(const T* source, std::vector<T>& output) const
         {
             const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
@@ -1918,7 +1915,7 @@ namespace articulus::cuda
 
         /**
          * @brief Scratch device array `slot` with room for `count` values, for one call at a time
-         * (the coordinate-major side of a transpose, a result before its download): allocated at
+         * (a staged result before its download): allocated at
          * first use, and again only for a request larger than any before, which only a larger
          * contact set makes. `upload_contacts(set, true)` gives them back.
          */
@@ -1953,9 +1950,8 @@ namespace articulus::cuda
             return mass_matrix_;
         }
 
-        // Dense nv x nv outputs, row-major per robot with an
-        // environment-fastest dimension: out[(row * nv + column) * batch_size
-        // + environment]. Allocated on first use.
+        // Dense nv x nv outputs, robot-major and row-major per robot:
+        // out[(environment * nv + row) * nv + column]. Allocated on first use.
         T* dtau_dq_device()
         {
             ensure_derivative_storage();
@@ -2014,7 +2010,7 @@ namespace articulus::cuda
 
         ModelView<T> model_view() const { return model_; }
 
-        // Host output is body-major: poses[body * batch_size + environment].
+        // Host output is robot-major: poses[environment * num_bodies + body].
         void download_body_poses(std::vector<SE3<T>>& poses) const
         {
             const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
@@ -2034,9 +2030,10 @@ namespace articulus::cuda
             detail::check(
                 cudaMemcpy(poses.data(), pose_, count * sizeof(SE3<T>), cudaMemcpyDeviceToHost),
                 "cudaMemcpy body poses D2H");
+            to_robot_major(poses, static_cast<std::size_t>(model_.njoints), batch_size_);
         }
 
-        // Host output is frame-major: poses[frame * batch_size + environment].
+        // Host output is robot-major: poses[environment * num_frames + frame].
         void download_frame_poses(std::vector<SE3<T>>& poses) const
         {
             const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
@@ -2056,10 +2053,11 @@ namespace articulus::cuda
             detail::check(cudaMemcpy(poses.data(), frame_pose_, count * sizeof(SE3<T>),
                               cudaMemcpyDeviceToHost),
                 "cudaMemcpy frame poses D2H");
+            to_robot_major(poses, static_cast<std::size_t>(model_.nframes), batch_size_);
         }
 
-        // Host output is column-major with a batch-fastest dimension:
-        // output[(6 * column + row) * batch_size + environment].
+        // Host output is robot-major, each robot's Jacobian column-major:
+        // output[(environment * nv + column) * 6 + row].
         void download_jacobian(std::vector<T>& output) const
         {
             const std::size_t count = static_cast<std::size_t>(6) * model_.nv * batch_size_;
@@ -2081,8 +2079,8 @@ namespace articulus::cuda
                 "cudaMemcpy Jacobian D2H");
         }
 
-        // Center-of-mass results. Vectors: output[component * batch_size + environment];
-        // Jacobians (3 x nv, column-major): output[(3 * column + row) * batch_size + environment].
+        // Center-of-mass results, robot-major. Vectors: output[environment * 3 + component];
+        // Jacobians (3 x nv, column-major): output[(environment * nv + column) * 3 + row].
         void download_center_of_mass(std::vector<T>& output) const
         {
             download_center_of_mass_buffer(com_, 3, com_valid_, output, "center of mass");
@@ -2112,17 +2110,16 @@ namespace articulus::cuda
                 com_jacobian_derivative_valid_, output, "center-of-mass Jacobian derivative");
         }
 
-        // Time derivative of the last body/frame Jacobian: output[(6 * column + row) *
-        // batch_size + environment], like download_jacobian.
+        // Time derivative of the last body/frame Jacobian: output[(environment * nv + column) * 6 +
+        // row], like download_jacobian.
         void download_jacobian_time_derivative(std::vector<T>& output) const
         {
             download_center_of_mass_buffer(jacobian_derivative_, 6 * model_.nv,
                 jacobian_derivative_valid_, output, "Jacobian time derivative");
         }
 
-        // Host output is row-major per robot with an environment-fastest
-        // dimension across robots: output[(row * nv + column) * batch_size +
-        // environment].
+        // Host output is robot-major, each robot's matrix row-major:
+        // output[(environment * nv + row) * nv + column].
         void download_mass_matrix(std::vector<T>& output) const
         {
             const std::size_t count = static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_;
@@ -2230,7 +2227,7 @@ namespace articulus::cuda
                 "cudaMemcpy accelerations D2H");
         }
 
-        // Host output is body-major: values[body * batch_size + environment].
+        // Host output is robot-major: values[environment * num_bodies + body].
         // Workspace motion is local by default. LocalWorldAligned converts the axes while
         // retaining the body's origin; World also moves the reference point to the world origin,
         // matching the CPU ReferenceFrame API.
@@ -2246,7 +2243,7 @@ namespace articulus::cuda
             download_body_motions(a_, output, reference, "body accelerations");
         }
 
-        // Host output is frame-major: values[frame * batch_size + environment].
+        // Host output is robot-major: values[environment * num_frames + frame].
         void download_frame_velocities(std::vector<SpatialMotion<T>>& output,
             ReferenceFrame reference = ReferenceFrame::Local) const
         {
@@ -2402,9 +2399,8 @@ namespace articulus::cuda
         T* jacobian_ { };
         // Time derivative of the last body/frame Jacobian, 6 x nv, like jacobian_.
         T* jacobian_derivative_ { };
-        // Center of mass (allocated on first use). Vectors are component-major and
-        // environment-fastest, out[component * batch_size + environment]; the 3 x nv Jacobians
-        // are column-major, out[(3 * column + row) * batch_size + environment].
+        // Center of mass (allocated on first use), robot-major: vectors out[environment * 3 +
+        // component]; the 3 x nv Jacobians column-major, out[(environment * nv + column) * 3 + row].
         T* com_subtree_mass_ { };
         Vec3<T>* com_subtree_moment_ { };
         Vec3<T>* com_subtree_moment_rate_ { };
@@ -2456,7 +2452,7 @@ namespace articulus::cuda
         bool has_external_force_tangent_ { false };
         // The attached contact set (upload_contacts): its host arrays, kept for the tree batch,
         // and their device copies; the forces, their tangents and the VJPs' cotangents,
-        // entry * batch_size + robot; and the per-body scratch, allocated with the first set.
+        // robot * force_dimension + entry; and the per-body scratch, allocated with the first set.
         int contact_count_ { };
         int contact_dimension_ { };
         // What the contact arrays hold room for: the largest set since the last reallocation.
@@ -2793,8 +2789,7 @@ namespace articulus::cuda
             for (const JointValues& array : arrays) {
                 for (std::size_t i = 0; i < robots.size(); ++i) {
                     for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
-                        staged[i * nv + coordinate]
-                            = (*array.values)[coordinate * robots.size() + i];
+                        staged[i * nv + coordinate] = (*array.values)[i * nv + coordinate];
                     }
                 }
                 staged += robots.size() * nv;
@@ -3435,6 +3430,19 @@ namespace articulus::cuda
                 "cudaMemcpy center of mass D2H");
         }
 
+        // The workspace's per-body/per-frame device arrays hold item * batch + robot; the host
+        // outputs are robot-major, values[robot * items + item].
+        template <class U>
+        static void to_robot_major(std::vector<U>& values, std::size_t items, std::size_t robots)
+        {
+            const std::vector<U> device_order(values);
+            for (std::size_t robot = 0; robot < robots; ++robot) {
+                for (std::size_t item = 0; item < items; ++item) {
+                    values[robot * items + item] = device_order[item * robots + robot];
+                }
+            }
+        }
+
         void download_body_motions(const SpatialMotion<T>* source,
             std::vector<SpatialMotion<T>>& output, ReferenceFrame reference,
             const char* label) const
@@ -3466,13 +3474,14 @@ namespace articulus::cuda
             detail::check(cudaMemcpy(output.data(), source, count * sizeof(SpatialMotion<T>),
                               cudaMemcpyDeviceToHost),
                 "cudaMemcpy body motion D2H");
-            if (reference == ReferenceFrame::Local) {
-                return;
+            if (reference != ReferenceFrame::Local) {
+                const SE3<T>* poses = download_poses(pose_, count);
+                for (std::size_t index = 0; index < count; ++index) {
+                    output[index]
+                        = articulus::express_motion(output[index], poses[index], reference);
+                }
             }
-            const SE3<T>* poses = download_poses(pose_, count);
-            for (std::size_t index = 0; index < count; ++index) {
-                output[index] = articulus::express_motion(output[index], poses[index], reference);
-            }
+            to_robot_major(output, static_cast<std::size_t>(model_.njoints), batch_size_);
         }
 
         // Host staging for a world-frame conversion: sized once, on the first such download.
@@ -3520,6 +3529,7 @@ namespace articulus::cuda
                               cudaMemcpyDeviceToHost),
                 "cudaMemcpy frame motion D2H");
             if (reference == ReferenceFrame::Local) {
+                to_robot_major(output, static_cast<std::size_t>(model_.nframes), batch_size_);
                 return;
             }
             const std::size_t body_count = static_cast<std::size_t>(model_.njoints) * batch_size_;
@@ -3533,6 +3543,7 @@ namespace articulus::cuda
                     * frame_descriptors_[frame].Xframe.to_pose();
                 output[index] = articulus::express_motion(output[index], frame_pose, reference);
             }
+            to_robot_major(output, static_cast<std::size_t>(model_.nframes), batch_size_);
         }
 
         void download_target_frame_motion(const SpatialMotion<T>* source, int frame,
@@ -3588,22 +3599,22 @@ namespace articulus::cuda
 
         template <class U>
         friend void body_jacobian_jvp(
-            const DeviceModel<U>&, Batch<U>&, int, U*, U*, bool, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, int, U*, U*, cudaStream_t);
         template <class U>
         friend void body_jacobian_vjp(
-            const DeviceModel<U>&, Batch<U>&, int, const U*, bool, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, int, const U*, cudaStream_t);
         template <class U>
         friend void frame_jacobian_jvp(
-            const DeviceModel<U>&, Batch<U>&, int, U*, U*, bool, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, int, U*, U*, cudaStream_t);
         template <class U>
         friend void frame_jacobian_vjp(
-            const DeviceModel<U>&, Batch<U>&, int, const U*, bool, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, int, const U*, cudaStream_t);
         template <class U>
         friend void center_of_mass_jacobian_jvp(
-            const DeviceModel<U>&, Batch<U>&, U*, U*, bool, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, U*, U*, cudaStream_t);
         template <class U>
         friend void center_of_mass_jacobian_vjp(
-            const DeviceModel<U>&, Batch<U>&, const U*, bool, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
         template <class U> friend struct detail::DynamicsProductAccess;
         template <class U> friend struct detail::DenseDerivativeAccess;
         template <class U> friend struct detail::ContactAccess;
@@ -3614,28 +3625,28 @@ namespace articulus::cuda
         friend void coriolis_matrix(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void centroidal_map_columns(
-            const DeviceModel<U>&, Batch<U>&, U*, U*, U*, bool, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, U*, U*, U*, cudaStream_t);
         template <class U>
         friend void centroidal_map_jvp(
-            const DeviceModel<U>&, Batch<U>&, U*, U*, U*, U*, bool, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, U*, U*, U*, U*, cudaStream_t);
         template <class U>
         friend void centroidal_dynamics_derivatives(
-            const DeviceModel<U>&, Batch<U>&, U*, U*, U*, U*, bool, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, U*, U*, U*, U*, cudaStream_t);
         template <class U>
         friend void center_of_mass_vjp(
-            const DeviceModel<U>&, Batch<U>&, const U*, bool, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
         template <class U>
         friend void frame_kinematics(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&, U*,
-            U*, U*, bool, ReferenceFrame, cudaStream_t);
+            U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void body_states(
-            const DeviceModel<U>&, Batch<U>&, U*, U*, U*, ReferenceFrame, bool, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, U*, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void frame_kinematics_jvp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
-            U*, U*, U*, bool, cudaStream_t);
+            U*, U*, U*, cudaStream_t);
         template <class U>
         friend void frame_kinematics_vjp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
-            const U*, const U*, const U*, bool, cudaStream_t);
+            const U*, const U*, const U*, cudaStream_t);
         template <class U>
         friend void forward_kinematics(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>

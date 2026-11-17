@@ -5,9 +5,9 @@
  * @file energy.hpp
  * @brief Packed CPU SIMD generalized gravity and energies.
  *
- * Same quantities and conventions as the scalar `algorithm/energy.hpp`, one robot per lane. Coordinate arrays are
- * `array[coordinate * batch + robot]` and energies `energy[robot]`; in `simd::robot_major`,
- * `array[robot * nv + coordinate]`. Per-robot parameters (gravity, inertia, armature) are honored.
+ * Same quantities and conventions as the scalar `algorithm/energy.hpp`, one robot per lane. Coordinate
+ * arrays are robot-major, `array[robot * nv + coordinate]`, and energies `energy[robot]`.
+ * Per-robot parameters (gravity, inertia, armature) are honored.
  *
  * The tangents are in `energy_jvp.hpp` and the cotangents in `energy_vjp.hpp`.
  */
@@ -21,7 +21,7 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <DynamicsProduct Product, ArrayLayout Layout, class T, int Width>
+        template <DynamicsProduct Product, class T, int Width>
         void energy_product(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* dq, const T* y_bar, T* y, T* dy, T* energy, T* q_bar, T* v_bar)
         {
@@ -34,7 +34,7 @@ namespace articulus::simd
             arguments.h = energy;
             arguments.q_bar = q_bar;
             arguments.v_bar = v_bar;
-            run_dynamics_product<Product, Layout>(model, workspace, q, arguments);
+            run_dynamics_product<Product>(model, workspace, q, arguments);
         }
 
     } // namespace detail
@@ -48,7 +48,7 @@ namespace articulus::simd
     {
         detail::require_coordinate_arrays(model, workspace, g);
         detail::energy_product<detail::DynamicsProduct::generalized_gravity,
-            ArrayLayout::coordinate_major, T, Width>(
+            T, Width>(
             model, workspace, q, nullptr, nullptr, nullptr, g, nullptr, nullptr, nullptr, nullptr);
     }
 
@@ -63,7 +63,7 @@ namespace articulus::simd
         T* energy, T* q_bar = nullptr)
     {
         detail::energy_product<detail::DynamicsProduct::potential_energy,
-            ArrayLayout::coordinate_major, T, Width>(model, workspace, q, nullptr, nullptr, nullptr,
+            T, Width>(model, workspace, q, nullptr, nullptr, nullptr,
             nullptr, nullptr, energy, q_bar, nullptr);
     }
 
@@ -79,42 +79,9 @@ namespace articulus::simd
     {
         detail::require_coordinate_arrays(model, workspace, v);
         detail::energy_product<detail::DynamicsProduct::kinetic_energy,
-            ArrayLayout::coordinate_major, T, Width>(
+            T, Width>(
             model, workspace, q, v, nullptr, nullptr, nullptr, nullptr, energy, q_bar, v_bar);
     }
 
-    namespace robot_major
-    {
-
-        template <class T, int Width>
-        void generalized_gravity(
-            const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* g)
-        {
-            detail::require_coordinate_arrays(model, workspace, g);
-            detail::energy_product<detail::DynamicsProduct::generalized_gravity,
-                ArrayLayout::robot_major, T, Width>(model, workspace, q, nullptr, nullptr, nullptr,
-                g, nullptr, nullptr, nullptr, nullptr);
-        }
-
-        template <class T, int Width>
-        void potential_energy(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            T* energy, T* q_bar = nullptr)
-        {
-            detail::energy_product<detail::DynamicsProduct::potential_energy,
-                ArrayLayout::robot_major, T, Width>(model, workspace, q, nullptr, nullptr, nullptr,
-                nullptr, nullptr, energy, q_bar, nullptr);
-        }
-
-        template <class T, int Width>
-        void kinetic_energy(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            const T* v, T* energy, T* q_bar = nullptr, T* v_bar = nullptr)
-        {
-            detail::require_coordinate_arrays(model, workspace, v);
-            detail::energy_product<detail::DynamicsProduct::kinetic_energy,
-                ArrayLayout::robot_major, T, Width>(
-                model, workspace, q, v, nullptr, nullptr, nullptr, nullptr, energy, q_bar, v_bar);
-        }
-
-    } // namespace robot_major
 
 } // namespace articulus::simd

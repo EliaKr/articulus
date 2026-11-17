@@ -25,34 +25,8 @@ namespace articulus_test::frame_kinematics_cases
         return model;
     }
 
-    template <class T>
-    std::vector<T> to_robot_major(const std::vector<T>& values, int dimension, int batch)
-    {
-        std::vector<T> result(values.size());
-        for (int robot = 0; robot < batch; ++robot) {
-            for (int coordinate = 0; coordinate < dimension; ++coordinate) {
-                result[static_cast<std::size_t>(robot) * dimension + coordinate]
-                    = values[static_cast<std::size_t>(coordinate) * batch + robot];
-            }
-        }
-        return result;
-    }
-
-    template <class T>
-    std::vector<T> to_coordinate_major(const std::vector<T>& values, int dimension, int batch)
-    {
-        std::vector<T> result(values.size());
-        for (int robot = 0; robot < batch; ++robot) {
-            for (int coordinate = 0; coordinate < dimension; ++coordinate) {
-                result[static_cast<std::size_t>(coordinate) * batch + robot]
-                    = values[static_cast<std::size_t>(robot) * dimension + coordinate];
-            }
-        }
-        return result;
-    }
-
-    // Inputs in the batch layout: x[coordinate * batch + robot], frame arrays
-    // array[(index * 6 + component) * batch + robot].
+    // Inputs in the batch layout, robot-major: x[robot * dimension + coordinate], frame arrays
+    // array[(robot * count + index) * 6 + component].
     template <class T> struct Inputs
     {
         std::vector<T> q, v, a, dq, dv, da, pose_bar, velocity_bar, acceleration_bar;
@@ -68,7 +42,7 @@ namespace articulus_test::frame_kinematics_cases
             for (int robot = 0; robot < batch; ++robot) {
                 articulus::random_configuration(model, rng, one.data());
                 for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
-                    q[static_cast<std::size_t>(coordinate) * batch + robot]
+                    q[static_cast<std::size_t>(robot) * model.nq() + coordinate]
                         = one[static_cast<std::size_t>(coordinate)];
                 }
             }
@@ -119,13 +93,13 @@ namespace articulus_test::frame_kinematics_cases
             std::vector<T> one(static_cast<std::size_t>(size));
             for (int i = 0; i < size; ++i) {
                 one[static_cast<std::size_t>(i)]
-                    = batched[static_cast<std::size_t>(i) * batch + robot];
+                    = batched[static_cast<std::size_t>(robot) * size + i];
             }
             return one;
         };
         const auto scatter = [&](const std::vector<T>& one, std::vector<T>& batched, int robot) {
             for (std::size_t i = 0; i < one.size(); ++i) {
-                batched[i * batch + robot] = one[i];
+                batched[static_cast<std::size_t>(robot) * one.size() + i] = one[i];
             }
         };
         const std::size_t n = static_cast<std::size_t>(nv);

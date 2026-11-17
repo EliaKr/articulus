@@ -43,7 +43,8 @@ namespace articulus::benchmarks
             const Model<T> model = model_double.template cast<T>();
             const BatchState<T> state = make_state(model, options.robots, pose);
             const std::size_t nv = static_cast<std::size_t>(model.nv());
-            // One nv x nv matrix of every robot; a family's outputs follow each other.
+            // One nv x nv matrix of every robot; a family's outputs follow each other (robot 0's
+            // block of each at `first`, `second` and `third`).
             const std::size_t matrix = nv * nv * static_cast<std::size_t>(options.robots);
             std::vector<T> outputs(3 * matrix);
             T* first = outputs.data();
@@ -68,7 +69,8 @@ namespace articulus::benchmarks
                 [&](Batch& batch, BatchState<T>&) {
                     articulus::simd::rnea_derivatives(model, batch, first, second);
                     return first;
-                });
+                },
+                2);
 
             const auto minv_scalar
                 = [&](ScalarWorker<T>& worker, const T* q, const T*, const T*, const T*, T* out) {
@@ -105,7 +107,8 @@ namespace articulus::benchmarks
                 [&](Batch& batch, BatchState<T>&) {
                     articulus::simd::aba_derivatives(model, batch, first, second, third);
                     return first;
-                });
+                },
+                3);
 
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             if constexpr (std::is_same_v<T, double>) {

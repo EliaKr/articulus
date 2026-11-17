@@ -65,7 +65,7 @@ namespace articulus::benchmarks
                     options, "Frame-jvp",
                     [&] {
                         articulus::cuda::frame_kinematics_jvp(device_model, batch, frames,
-                            pose_tangent, velocity_tangent, acceleration_tangent, false, nullptr);
+                            pose_tangent, velocity_tangent, acceleration_tangent, nullptr);
                     },
                     [&] {
                         articulus::cuda::detail::check(
@@ -90,7 +90,7 @@ namespace articulus::benchmarks
                                                            jacobian_entries * sizeof(T), nullptr),
                             "cudaMemsetAsync Jacobian tangent");
                         articulus::cuda::frame_jacobian_jvp(device_model, batch, targets.frame,
-                            static_cast<T*>(nullptr), jacobian_tangent, false, nullptr);
+                            static_cast<T*>(nullptr), jacobian_tangent, nullptr);
                     },
                     [&] {
                         articulus::cuda::detail::check(
@@ -108,7 +108,7 @@ namespace articulus::benchmarks
                                                            jacobian_entries * sizeof(T), nullptr),
                             "cudaMemsetAsync body Jacobian tangent");
                         articulus::cuda::body_jacobian_jvp(device_model, batch, targets.body,
-                            static_cast<T*>(nullptr), jacobian_tangent, false, nullptr);
+                            static_cast<T*>(nullptr), jacobian_tangent, nullptr);
                     },
                     [&] {
                         articulus::cuda::detail::check(
@@ -130,7 +130,7 @@ namespace articulus::benchmarks
                             cudaMemsetAsync(com_tangent, 0, com_entries * sizeof(T), nullptr),
                             "cudaMemsetAsync COM Jacobian tangent");
                         articulus::cuda::center_of_mass_jacobian_jvp(device_model, batch,
-                            static_cast<T*>(nullptr), com_tangent, false, nullptr);
+                            static_cast<T*>(nullptr), com_tangent, nullptr);
                     },
                     [&] {
                         articulus::cuda::detail::check(

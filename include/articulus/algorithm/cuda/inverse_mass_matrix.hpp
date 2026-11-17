@@ -25,7 +25,7 @@ namespace articulus::cuda
      * Position-only (like `crba`). Read with `Batch::download_inverse_mass_matrix` or
      * `Batch::inverse_mass_matrix_device`.
      *
-     * @layout Entry-major, environment-fastest, symmetric, fully written.
+     * @layout Robot-major (as `crba`), symmetric, fully written.
      * @hint The first call allocates the scratch; call once before timing.
      */
     // clang-format on

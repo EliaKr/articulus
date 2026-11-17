@@ -11,8 +11,8 @@
  * contact set enter the constrained step through `tau`: add @f$J_e^{\mathsf T}f_e@f$
  * (`contact_jacobian_transpose_matvec` on a batch holding that set) to it before uploading.
  *
- * The outputs are device arrays of the caller in the batch layout (`q_next[coordinate *
- * batch_size + robot]`, tangents and cotangents of `q` in the tangent layout of `v`; they may be
+ * The outputs are device arrays of the caller in the batch layout (`q_next[robot * nq +
+ * coordinate]`, tangents and cotangents of `q` in the tangent layout of `v`; they may be
  * the batch's own `q_data()`/`v_data()`). The JVPs read the uploaded tangents (`dq`, `dv`, `dtau`,
  * and the contact forces' tangent); the VJPs take the step's own `v_next`, recompute the dynamics
  * and write the contact forces' cotangent to `contact_force_bar_device()`. `q_next_bar`,

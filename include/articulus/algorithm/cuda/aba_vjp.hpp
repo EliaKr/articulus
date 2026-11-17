@@ -31,7 +31,7 @@ namespace articulus::cuda
      * `Batch::a_data` and the cotangents to `Batch::aba_vjp_tau_bar_device`/
      * `aba_vjp_q_bar_device`/`aba_vjp_v_bar_device`.
      *
-     * @layout Coordinate-major, environment-fastest, like `aba`.
+     * @layout Robot-major, like `aba`.
      * @impl One thread per robot, asynchronous on the batch stream; mimic joints are
      * supported via the same constraint-embedding cluster recursion `aba_jvp` reuses for its
      * own matrix-free solve.

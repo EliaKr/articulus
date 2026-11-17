@@ -26,7 +26,7 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
+        template <bool HasMimic, class T, int Width>
         void rnea_jvp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
             const T* external_force_tangents, T* tau, T* dtau,
@@ -35,8 +35,8 @@ namespace articulus::simd
             const ContactSetView<T> contact_arrays = contact_view(contacts);
             auto& jvp_storage = workspace.jvp_storage();
             const int nv = model.nv();
-            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+            for_each_block_pack<HasMimic>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_a = block.input(a, nv);
                     const T* pack_dq = block.input(dq, nv);
@@ -48,7 +48,7 @@ namespace articulus::simd
                         pack_a, packed_robot, external_forces, pack_tau };
                     context.slot = worker;
                     block.attach(context);
-                    attach_contacts<Layout>(context, contacts, contact_arrays);
+                    attach_contacts(context, contacts, contact_arrays);
                     context.dq_input = pack_dq;
                     context.dv_input = pack_dv;
                     context.da_input = pack_da;
@@ -64,7 +64,7 @@ namespace articulus::simd
 
     } // namespace detail
 
-    template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T, int Width>
+    template <bool Validate, class T, int Width>
     void rnea_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
         const T* external_force_tangents, T* tau, T* dtau,
@@ -90,10 +90,10 @@ namespace articulus::simd
         workspace.invalidate_body_state();
 
         if (model.num_mimic_joints() > 0) {
-            detail::rnea_jvp_pass<true, Layout>(model, workspace, q, v, a, dq, dv, da,
+            detail::rnea_jvp_pass<true>(model, workspace, q, v, a, dq, dv, da,
                 external_forces, external_force_tangents, tau, dtau, contacts);
         } else {
-            detail::rnea_jvp_pass<false, Layout>(model, workspace, q, v, a, dq, dv, da,
+            detail::rnea_jvp_pass<false>(model, workspace, q, v, a, dq, dv, da,
                 external_forces, external_force_tangents, tau, dtau, contacts);
         }
     }
@@ -105,7 +105,7 @@ namespace articulus::simd
      *
      * @param model Shared articulated model.
      * @param workspace SIMD workspace built for `model` and the batch size.
-     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param q Configurations, `q[env * nq + coordinate]`.
      * @param v Velocities, same layout as `a`/`tau`.
      * @param a Accelerations, same layout.
      * @param dq Tangent direction for `q` (same tangent layout as `v`).
@@ -147,7 +147,7 @@ namespace articulus::simd
     // clang-format off
     /**
      * @overload
-     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`, and `contacts.tangents`
+     * @brief With contacts: `contacts.forces[robot * force_dimension + entry]`, and `contacts.tangents`
      * in the same layout (or null). They add to any `external_forces` (which may be null).
      */
     // clang-format on
@@ -160,45 +160,28 @@ namespace articulus::simd
             external_force_tangents, tau, dtau, &contacts);
     }
 
-    // `simd::robot_major` runs the same algorithm on robot-major arrays,
-    // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
-    // without external forces.
-    namespace robot_major
+    // With contacts: `contacts.forces[robot * force_dimension + entry]`, and
+    // `contacts.tangents` in the same layout (or null).
+    template <class T, int Width>
+    void rnea_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* a, const T* dq, const T* dv, const T* da, const ContactForces<T>& contacts,
+        T* tau, T* dtau)
     {
+        rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da,
+            static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), tau, dtau,
+            &contacts);
+    }
 
-        template <class T, int Width>
-        void rnea_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-            const T* a, const T* dq, const T* dv, const T* da, T* tau, T* dtau)
-        {
-            rnea_jvp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, a, dq, dv, da,
-                static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), tau, dtau);
-        }
-
-        // With contacts: `contacts.forces[robot * force_dimension + entry]`, and
-        // `contacts.tangents` in the same layout (or null).
-        template <class T, int Width>
-        void rnea_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-            const T* a, const T* dq, const T* dv, const T* da, const ContactForces<T>& contacts,
-            T* tau, T* dtau)
-        {
-            rnea_jvp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, a, dq, dv, da,
-                static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), tau, dtau,
-                &contacts);
-        }
-
-        // With body-local wrenches in the batch's own layout,
-        // `external_forces[(body * 6 + component) * batch + robot]` whatever the layout of the
-        // other arrays, and contacts as above; `external_force_tangents` in the
-        // wrenches' layout. Any of them may be null.
-        template <class T, int Width>
-        void rnea_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-            const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
-            const T* external_force_tangents, const ContactForces<T>* contacts, T* tau, T* dtau)
-        {
-            rnea_jvp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, a, dq, dv, da,
-                external_forces, external_force_tangents, tau, dtau, contacts);
-        }
-
-    } // namespace robot_major
+    // With body-local wrenches, `external_forces[(robot * num_bodies + body) * 6 + component]`,
+    // and contacts as above; `external_force_tangents` in the wrenches' layout. Any of them may
+    // be null.
+    template <class T, int Width>
+    void rnea_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
+        const T* external_force_tangents, const ContactForces<T>* contacts, T* tau, T* dtau)
+    {
+        rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da,
+            external_forces, external_force_tangents, tau, dtau, contacts);
+    }
 
 } // namespace articulus::simd

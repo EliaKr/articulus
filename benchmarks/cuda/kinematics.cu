@@ -23,9 +23,9 @@ namespace articulus::benchmarks
                 std::vector<SE3<T>> body_poses(bodies * robots), frame_poses(frames * robots);
                 std::vector<SpatialMotion<T>> body_motions(bodies * robots),
                     frame_motions(frames * robots), target_motion(robots);
-                // Robot 0 of the target body/frame in a downloaded body-major array.
-                const std::size_t body = static_cast<std::size_t>(target.body) * robots;
-                const std::size_t frame = static_cast<std::size_t>(target.frame) * robots;
+                // Robot 0 of the target body/frame in a downloaded robot-major array.
+                const std::size_t body = static_cast<std::size_t>(target.body);
+                const std::size_t frame = static_cast<std::size_t>(target.frame);
 
                 cuda_rows<T>(
                     options, "FK",

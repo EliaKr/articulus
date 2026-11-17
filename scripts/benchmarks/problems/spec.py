@@ -160,8 +160,8 @@ def make_inputs(articulus, problem: str, name: str, robots: int, seed: int = 1) 
         goal = random_configurations(info, rng, robots)
         workspace = articulus.batch.BatchWorkspace(model, robots, threads=1)
         pose, _, _ = articulus.batch.frame_kinematics(
-            workspace, np.ascontiguousarray(goal.T), ik_frame_indices(model))
-        pose = np.moveaxis(np.asarray(pose), -1, 0)          # (robots, frames, 12)
+            workspace, np.ascontiguousarray(goal), ik_frame_indices(model))
+        pose = np.asarray(pose)                              # (robots, frames, 12)
         r = pose[..., :9].reshape(robots, -1, 3, 3)
         p = pose[..., 9:]
         start = np.repeat(info.neutral[None], robots, axis=0)

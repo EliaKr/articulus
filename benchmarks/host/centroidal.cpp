@@ -47,6 +47,7 @@
 #include <articulus/algorithm/simd/nonlinear_effects_vjp.hpp>
 #include <articulus/simd.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <string_view>
 #include <type_traits>
@@ -73,17 +74,15 @@ namespace articulus::benchmarks
             return values;
         }
 
-        // cotangent's values of `entries` for every robot, coordinate-major: robot 0 gets what the
+        // cotangent's values of `entries` for every robot, robot-major: robot 0 gets what the
         // CPU rows use (whatever the batch size), so the rows of every backend compute the same
         // quantity.
         template <class T> std::vector<T> cotangent(std::size_t entries, std::size_t robots)
         {
             const std::vector<T> one = cotangent<T>(entries);
             std::vector<T> values(entries * robots);
-            for (std::size_t i = 0; i < entries; ++i) {
-                for (std::size_t robot = 0; robot < robots; ++robot) {
-                    values[i * robots + robot] = one[i];
-                }
+            for (std::size_t robot = 0; robot < robots; ++robot) {
+                std::copy(one.begin(), one.end(), values.begin() + robot * entries);
             }
             return values;
         }
@@ -369,7 +368,7 @@ namespace articulus::benchmarks
                         batch.upload_state(state);
                         compute();
                     },
-                    [&, entries] { return checksum_entries(out.data(), entries, count); });
+                    [&, entries] { return checksum_entries(out.data(), entries); });
             };
 
             row("NLE", [&] { simd::nonlinear_effects(model, ws, q, v, y.data()); }, y, nv);

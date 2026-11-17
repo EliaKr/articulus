@@ -74,33 +74,35 @@ namespace articulus::benchmarks
 
             const std::size_t nq = static_cast<std::size_t>(host_model.nq());
             const std::size_t nv = static_cast<std::size_t>(host_model.nv());
-            const std::size_t stride = static_cast<std::size_t>(options.robots);
+            const std::size_t robots = static_cast<std::size_t>(options.robots);
 
             articulus::BatchState<T> source(host_model, options.robots);
             for (int robot = 0; robot < options.robots; ++robot) {
                 for (std::size_t c = 0; c < nq; ++c) {
-                    source.q_at(static_cast<int>(c))[robot] = static_cast<T>(initial_q[c]);
+                    source.q_of(robot)[static_cast<int>(c)] = static_cast<T>(initial_q[c]);
                 }
                 for (std::size_t c = 0; c < nv; ++c) {
-                    source.v_at(static_cast<int>(c))[robot] = T(0);
+                    source.v_of(robot)[static_cast<int>(c)] = T(0);
                 }
             }
             batch.upload_state(source);
 
             if (!external_forces.empty()) {
                 std::vector<T> replicated(
-                    static_cast<std::size_t>(6) * host_model.num_bodies() * stride);
-                for (int body = 0; body < host_model.num_bodies(); ++body) {
-                    const auto& force = external_forces[static_cast<std::size_t>(body)];
-                    const std::size_t body_offset = static_cast<std::size_t>(body) * 6 * stride;
-                    for (int robot = 0; robot < options.robots; ++robot) {
-                        const std::size_t robot_offset = static_cast<std::size_t>(robot);
-                        replicated[body_offset + 0 * stride + robot_offset] = T(force.torque.x);
-                        replicated[body_offset + 1 * stride + robot_offset] = T(force.torque.y);
-                        replicated[body_offset + 2 * stride + robot_offset] = T(force.torque.z);
-                        replicated[body_offset + 3 * stride + robot_offset] = T(force.force.x);
-                        replicated[body_offset + 4 * stride + robot_offset] = T(force.force.y);
-                        replicated[body_offset + 5 * stride + robot_offset] = T(force.force.z);
+                    static_cast<std::size_t>(6) * host_model.num_bodies() * robots);
+                // Robot-major: robot r's wrench of body b at (r * bodies + b) * 6, torque first.
+                const std::size_t bodies = static_cast<std::size_t>(host_model.num_bodies());
+                for (int robot = 0; robot < options.robots; ++robot) {
+                    for (std::size_t body = 0; body < bodies; ++body) {
+                        const auto& force = external_forces[body];
+                        T* wrench
+                            = replicated.data() + (static_cast<std::size_t>(robot) * bodies + body) * 6;
+                        wrench[0] = T(force.torque.x);
+                        wrench[1] = T(force.torque.y);
+                        wrench[2] = T(force.torque.z);
+                        wrench[3] = T(force.force.x);
+                        wrench[4] = T(force.force.y);
+                        wrench[5] = T(force.force.z);
                     }
                 }
                 batch.upload_external_forces(replicated);
@@ -110,27 +112,27 @@ namespace articulus::benchmarks
             // configuration, so a "compute" reset never leaves the device (an
             // "end-to-end" reset instead re-uploads from the host every time,
             // like the other rows in this file).
-            std::vector<T> initial_q_flat(nq * stride);
+            std::vector<T> initial_q_flat(nq * robots);
             for (int robot = 0; robot < options.robots; ++robot) {
                 for (std::size_t c = 0; c < nq; ++c) {
-                    initial_q_flat[c * stride + static_cast<std::size_t>(robot)]
+                    initial_q_flat[static_cast<std::size_t>(robot) * nq + c]
                         = static_cast<T>(initial_q[c]);
                 }
             }
-            T* initial_q_device = articulus::cuda::detail::allocate<T>(nq * stride);
+            T* initial_q_device = articulus::cuda::detail::allocate<T>(nq * robots);
             articulus::cuda::detail::copy_to_device(
-                initial_q_device, initial_q_flat.data(), nq * stride);
-            T* initial_state_q_device = articulus::cuda::detail::allocate<T>(nq * stride);
-            T* initial_state_v_device = articulus::cuda::detail::allocate<T>(nv * stride);
+                initial_q_device, initial_q_flat.data(), nq * robots);
+            T* initial_state_q_device = articulus::cuda::detail::allocate<T>(nq * robots);
+            T* initial_state_v_device = articulus::cuda::detail::allocate<T>(nv * robots);
             articulus::cuda::detail::check(cudaMemcpy(initial_state_q_device, batch.q_data(),
-                                               nq * stride * sizeof(T), cudaMemcpyDeviceToDevice),
+                                               nq * robots * sizeof(T), cudaMemcpyDeviceToDevice),
                 "simulation initial q snapshot");
             articulus::cuda::detail::check(cudaMemcpy(initial_state_v_device, batch.v_data(),
-                                               nv * stride * sizeof(T), cudaMemcpyDeviceToDevice),
+                                               nv * robots * sizeof(T), cudaMemcpyDeviceToDevice),
                 "simulation initial v snapshot");
-            T* saved_v_device = articulus::cuda::detail::allocate<T>(nv * stride);
+            T* saved_v_device = articulus::cuda::detail::allocate<T>(nv * robots);
 
-            const int nv_count = static_cast<int>(nv * stride);
+            const int nv_count = static_cast<int>(nv * robots);
             const int blocks = simulation_blocks_for(nv_count, simulation_block_size);
             const T amplitude = T(pid_amplitude);
             const T omega = T(2.0 * simulation_pi * pid_frequency);
@@ -149,14 +151,14 @@ namespace articulus::benchmarks
             // instead of a device-throughput one.
             const auto step_once = [&] {
                 articulus::cuda::detail::check(
-                    cudaMemcpyAsync(saved_v_device, batch.v_data(), nv * stride * sizeof(T),
+                    cudaMemcpyAsync(saved_v_device, batch.v_data(), nv * robots * sizeof(T),
                         cudaMemcpyDeviceToDevice, nullptr),
                     "simulation save v");
                 articulus::cuda::detail::check(
-                    cudaMemsetAsync(batch.v_data(), 0, nv * stride * sizeof(T), nullptr),
+                    cudaMemsetAsync(batch.v_data(), 0, nv * robots * sizeof(T), nullptr),
                     "simulation zero v");
                 articulus::cuda::detail::check(
-                    cudaMemsetAsync(batch.a_data(), 0, nv * stride * sizeof(T), nullptr),
+                    cudaMemsetAsync(batch.a_data(), 0, nv * robots * sizeof(T), nullptr),
                     "simulation zero a");
                 batch.invalidate_body_state();
                 articulus::cuda::rnea(device_model, batch);
@@ -166,7 +168,7 @@ namespace articulus::benchmarks
                         batch.q_data(), saved_v_device, batch.tau_data());
                 }
                 articulus::cuda::detail::check(
-                    cudaMemcpyAsync(batch.v_data(), saved_v_device, nv * stride * sizeof(T),
+                    cudaMemcpyAsync(batch.v_data(), saved_v_device, nv * robots * sizeof(T),
                         cudaMemcpyDeviceToDevice, nullptr),
                     "simulation restore v");
                 batch.invalidate_body_state();
@@ -179,11 +181,11 @@ namespace articulus::benchmarks
 
             const auto reset_compute = [&] {
                 articulus::cuda::detail::check(
-                    cudaMemcpyAsync(batch.q_data(), initial_state_q_device, nq * stride * sizeof(T),
+                    cudaMemcpyAsync(batch.q_data(), initial_state_q_device, nq * robots * sizeof(T),
                         cudaMemcpyDeviceToDevice, nullptr),
                     "simulation reset q (device)");
                 articulus::cuda::detail::check(
-                    cudaMemcpyAsync(batch.v_data(), initial_state_v_device, nv * stride * sizeof(T),
+                    cudaMemcpyAsync(batch.v_data(), initial_state_v_device, nv * robots * sizeof(T),
                         cudaMemcpyDeviceToDevice, nullptr),
                     "simulation reset v (device)");
                 batch.invalidate_body_state();
@@ -255,7 +257,7 @@ namespace articulus::benchmarks
                         fill_state(host_model, source, pose, false);
                         std::vector<double> initial_q(static_cast<std::size_t>(host_model.nq()));
                         for (int c = 0; c < host_model.nq(); ++c) {
-                            initial_q[static_cast<std::size_t>(c)] = source.q_at(c)[0];
+                            initial_q[static_cast<std::size_t>(c)] = source.q_of(0)[c];
                         }
                         std::vector<SpatialForce<double>> external_forces;
                         if (uses_floating_balance(scenario)) {

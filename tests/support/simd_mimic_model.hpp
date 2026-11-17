@@ -88,7 +88,7 @@ namespace articulus_test::simd_mimic
     template <class T> struct Inputs
     {
         int batch_size;
-        // Batched, coordinate-major.
+        // Batched, robot-major.
         std::vector<T> q, v, a, tau, dq, dv, dtau, x, tau_bar, a_bar, external, external_tangent;
         // One entry per lane.
         std::vector<std::vector<T>> q_env, v_env, a_env, tau_env, dq_env, dv_env, dtau_env, x_env,
@@ -138,11 +138,10 @@ namespace articulus_test::simd_mimic
             external_tangent_env[static_cast<std::size_t>(bodies - 1)]
                 = { { T(-0.1), T(0.2), T(0.05) }, { T(0.2), T(-0.3), T(0.1) } };
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                in.q[static_cast<std::size_t>(coordinate) * batch_size + environment]
-                    = q_env[coordinate];
+                in.q[static_cast<std::size_t>(environment) * nq + coordinate] = q_env[coordinate];
             }
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+                const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
                 in.v[idx] = v_env[dof];
                 in.a[idx] = a_env[dof];
                 in.tau[idx] = tau_env[dof];
@@ -177,13 +176,14 @@ namespace articulus_test::simd_mimic
 
     template <class T> constexpr T tolerance = std::is_same_v<T, float> ? T(5e-3) : T(1e-9);
 
-    // Writes one lane's scalar result into a coordinate-major batched buffer.
+    // Writes one lane's scalar result into its block of a robot-major batched buffer.
     template <class T>
     void scatter(
         std::vector<T>& batched, const std::vector<T>& lane, int batch_size, int environment)
     {
+        (void)batch_size;
         for (std::size_t entry = 0; entry < lane.size(); ++entry) {
-            batched[entry * batch_size + environment] = lane[entry];
+            batched[static_cast<std::size_t>(environment) * lane.size() + entry] = lane[entry];
         }
     }
 

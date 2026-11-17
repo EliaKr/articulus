@@ -25,7 +25,7 @@ namespace articulus::cuda
      * `Batch::tau_data` and the cotangents to `Batch::rnea_vjp_q_bar_device`/
      * `rnea_vjp_v_bar_device`/`rnea_vjp_a_bar_device`.
      *
-     * @layout Coordinate-major, environment-fastest, like `rnea`.
+     * @layout Robot-major, like `rnea`.
      * @impl One thread per robot, asynchronous on the batch stream; mimic joints are
      * supported (the torque-cotangent expansion/coordinate-cotangent reduction duality
      * mirrors `rnea_jvp`'s own mimic projection, in the same local-frame pass, no tree

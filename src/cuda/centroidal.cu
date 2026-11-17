@@ -19,7 +19,7 @@ namespace articulus::cuda
         template <class T, bool HasMimic>
         __global__ void centroidal_map_columns_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* v, T* map, T* map_rate,
-            T* inertia, T* inertia_rate, bool robot_major)
+            T* inertia, T* inertia_rate)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -29,7 +29,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_transforms(kinematics);
             detail::DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env,
                 nullptr, nullptr };
-            context.frame_major_count = robot_major ? 1 : 0;
+            context.frame_blocks = 1;
             articulus::detail::algorithm_core::centroidal_map_columns(
                 context, v, map, map_rate, inertia, inertia_rate);
         }
@@ -37,7 +37,7 @@ namespace articulus::cuda
         template <class T, bool HasMimic>
         __global__ void centroidal_dynamics_derivatives_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a, T* dh_dq,
-            T* dhdot_dq, T* dhdot_dv, T* dhdot_da, bool robot_major)
+            T* dhdot_dq, T* dhdot_dv, T* dhdot_da)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -47,7 +47,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_transforms(kinematics);
             detail::DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env,
                 nullptr, nullptr };
-            context.frame_major_count = robot_major ? 1 : 0;
+            context.frame_blocks = 1;
             articulus::detail::algorithm_core::centroidal_dynamics_derivatives(
                 context, v, a, dh_dq, dhdot_dq, dhdot_dv, dhdot_da);
         }
@@ -55,7 +55,7 @@ namespace articulus::cuda
         // The map, its rate along `direction` and the inertia with its rate, each optional.
         template <class T>
         void launch_centroidal_map(Batch<T>& batch, int& threads, const T* direction, T* map,
-            T* map_rate, T* inertia, T* inertia_rate, bool robot_major, cudaStream_t stream)
+            T* map_rate, T* inertia, T* inertia_rate, cudaStream_t stream)
         {
             const std::size_t bytes = static_cast<std::size_t>(batch.model_view().nv) * 6
                 * batch.batch_size() * sizeof(T);
@@ -73,14 +73,14 @@ namespace articulus::cuda
             detail::launch_kernel(batch, kernel, threads, stream, "centroidal map kernel launch",
                 batch.model_view(), batch.workspace_view(), batch.q_data(),
                 rates ? direction : static_cast<const T*>(nullptr), map, map_rate, inertia,
-                inertia_rate, robot_major);
+                inertia_rate);
         }
 
     } // namespace
 
     template <class T>
     void centroidal_map_columns(const DeviceModel<T>& model, Batch<T>& batch, T* map, T* map_rate,
-        T* inertia, bool robot_major, cudaStream_t stream)
+        T* inertia, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -92,14 +92,13 @@ namespace articulus::cuda
         }
         batch.ensure_world_transform_storage();
         launch_centroidal_map(batch, batch.automatic_centroidal_map_threads_,
-            static_cast<const T*>(batch.v_data()), map, map_rate, inertia, static_cast<T*>(nullptr),
-            robot_major, stream);
+            static_cast<const T*>(batch.v_data()), map, map_rate, inertia, static_cast<T*>(nullptr), stream);
         batch.invalidate_computed_state();
     }
 
     template <class T>
     void centroidal_map_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* map, T* map_tangent,
-        T* inertia, T* inertia_tangent, bool robot_major, cudaStream_t stream)
+        T* inertia, T* inertia_tangent, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -111,14 +110,13 @@ namespace articulus::cuda
         }
         batch.ensure_world_transform_storage();
         launch_centroidal_map(batch, batch.automatic_centroidal_map_threads_,
-            static_cast<const T*>(batch.dq_data()), map, map_tangent, inertia, inertia_tangent,
-            robot_major, stream);
+            static_cast<const T*>(batch.dq_data()), map, map_tangent, inertia, inertia_tangent, stream);
         batch.invalidate_computed_state();
     }
 
     template <class T>
     void centroidal_dynamics_derivatives(const DeviceModel<T>& model, Batch<T>& batch, T* dh_dq,
-        T* dhdot_dq, T* dhdot_dv, T* dhdot_da, bool robot_major, cudaStream_t stream)
+        T* dhdot_dq, T* dhdot_dv, T* dhdot_da, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -136,13 +134,13 @@ namespace articulus::cuda
             batch.automatic_centroidal_dynamics_derivatives_threads_, stream,
             "centroidal dynamics derivatives kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(), dh_dq, dhdot_dq,
-            dhdot_dv, dhdot_da, robot_major);
+            dhdot_dv, dhdot_da);
         batch.invalidate_computed_state();
     }
 
     template <class T>
     void centroidal_momentum(
-        const DeviceModel<T>& model, Batch<T>& batch, T* h, bool robot_major, cudaStream_t stream)
+        const DeviceModel<T>& model, Batch<T>& batch, T* h, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -151,12 +149,12 @@ namespace articulus::cuda
         arguments.x = batch.v_data();
         arguments.h = h;
         detail::launch_dynamics_product<DynamicsProduct::centroidal_momentum>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_map_matvec(
-        const DeviceModel<T>& model, Batch<T>& batch, T* h, bool robot_major, cudaStream_t stream)
+        const DeviceModel<T>& model, Batch<T>& batch, T* h, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -165,12 +163,11 @@ namespace articulus::cuda
         arguments.x = batch.a_data();
         arguments.h = h;
         detail::launch_dynamics_product<DynamicsProduct::centroidal_momentum>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
-    void centroidal_map_transpose_matvec(const DeviceModel<T>& model, Batch<T>& batch, const T* f,
-        bool robot_major, cudaStream_t stream)
+    void centroidal_map_transpose_matvec(const DeviceModel<T>& model, Batch<T>& batch, const T* f, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -179,12 +176,11 @@ namespace articulus::cuda
         arguments.f = f;
         arguments.y = batch.tau_data();
         detail::launch_dynamics_product<DynamicsProduct::centroidal_map_transpose_matvec>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
-    void centroidal_momentum_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* h, T* dh,
-        bool robot_major, cudaStream_t stream)
+    void centroidal_momentum_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* h, T* dh, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -196,12 +192,11 @@ namespace articulus::cuda
         arguments.h = h;
         arguments.dh = dh;
         detail::launch_dynamics_product<DynamicsProduct::centroidal_momentum_jvp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
-    void centroidal_map_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* h, T* dh,
-        bool robot_major, cudaStream_t stream)
+    void centroidal_map_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* h, T* dh, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -213,12 +208,11 @@ namespace articulus::cuda
         arguments.h = h;
         arguments.dh = dh;
         detail::launch_dynamics_product<DynamicsProduct::centroidal_momentum_jvp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
-    void centroidal_momentum_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* h_bar, T* h,
-        bool robot_major, cudaStream_t stream)
+    void centroidal_momentum_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* h_bar, T* h, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -230,12 +224,12 @@ namespace articulus::cuda
         arguments.q_bar = batch.rnea_vjp_q_bar_device();
         arguments.x_bar = batch.rnea_vjp_v_bar_device();
         detail::launch_dynamics_product<DynamicsProduct::centroidal_momentum_vjp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_map_matvec_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* h_bar,
-        T* h, bool robot_major, cudaStream_t stream)
+        T* h, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -247,12 +241,12 @@ namespace articulus::cuda
         arguments.q_bar = batch.rnea_vjp_q_bar_device();
         arguments.x_bar = batch.rnea_vjp_a_bar_device();
         detail::launch_dynamics_product<DynamicsProduct::centroidal_momentum_vjp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_map_transpose_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch,
-        const T* f, const T* df, bool robot_major, cudaStream_t stream)
+        const T* f, const T* df, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -264,12 +258,12 @@ namespace articulus::cuda
         arguments.y = batch.tau_data();
         arguments.dy = batch.rnea_jvp_dtau_device();
         detail::launch_dynamics_product<DynamicsProduct::centroidal_map_transpose_matvec_jvp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_map_transpose_matvec_vjp(const DeviceModel<T>& model, Batch<T>& batch,
-        const T* f, T* f_bar, bool robot_major, cudaStream_t stream)
+        const T* f, T* f_bar, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -281,12 +275,12 @@ namespace articulus::cuda
         arguments.q_bar = batch.rnea_vjp_q_bar_device();
         arguments.x_bar = batch.tau_data();
         detail::launch_dynamics_product<DynamicsProduct::centroidal_momentum_vjp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_momentum_time_variation(const DeviceModel<T>& model, Batch<T>& batch, T* h,
-        T* dh, bool robot_major, cudaStream_t stream)
+        T* dh, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -297,12 +291,12 @@ namespace articulus::cuda
         arguments.h = h;
         arguments.dh = dh;
         detail::launch_dynamics_product<DynamicsProduct::centroidal_momentum_time_variation>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_momentum_time_variation_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* dh,
-        T* ddh, bool robot_major, cudaStream_t stream)
+        T* ddh, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -316,12 +310,12 @@ namespace articulus::cuda
         arguments.h = dh;
         arguments.dh = ddh;
         detail::launch_dynamics_product<DynamicsProduct::centroidal_momentum_time_variation_jvp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_momentum_time_variation_vjp(const DeviceModel<T>& model, Batch<T>& batch,
-        const T* dh_bar, T* dh, bool robot_major, cudaStream_t stream)
+        const T* dh_bar, T* dh, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -335,12 +329,12 @@ namespace articulus::cuda
         arguments.v_bar = batch.rnea_vjp_v_bar_device();
         arguments.x_bar = batch.rnea_vjp_a_bar_device();
         detail::launch_dynamics_product<DynamicsProduct::centroidal_momentum_time_variation_vjp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_map_time_variation_matvec(
-        const DeviceModel<T>& model, Batch<T>& batch, T* h, bool robot_major, cudaStream_t stream)
+        const DeviceModel<T>& model, Batch<T>& batch, T* h, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -350,12 +344,12 @@ namespace articulus::cuda
         arguments.dq = batch.v_data();
         arguments.dh = h;
         detail::launch_dynamics_product<DynamicsProduct::centroidal_momentum_jvp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_map_time_variation_transpose_matvec(const DeviceModel<T>& model,
-        Batch<T>& batch, const T* f, bool robot_major, cudaStream_t stream)
+        Batch<T>& batch, const T* f, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -365,12 +359,12 @@ namespace articulus::cuda
         arguments.f = f;
         arguments.y = batch.tau_data();
         detail::launch_dynamics_product<DynamicsProduct::centroidal_map_rate_transpose_matvec>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_map_time_variation_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch,
-        T* h, T* dh, bool robot_major, cudaStream_t stream)
+        T* h, T* dh, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -384,12 +378,12 @@ namespace articulus::cuda
         arguments.h = h;
         arguments.dh = dh;
         detail::launch_dynamics_product<DynamicsProduct::centroidal_map_rate_matvec_jvp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_map_time_variation_matvec_vjp(const DeviceModel<T>& model, Batch<T>& batch,
-        const T* h_bar, T* h, bool robot_major, cudaStream_t stream)
+        const T* h_bar, T* h, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -403,12 +397,12 @@ namespace articulus::cuda
         arguments.v_bar = batch.rnea_vjp_v_bar_device();
         arguments.x_bar = batch.rnea_vjp_a_bar_device();
         detail::launch_dynamics_product<DynamicsProduct::centroidal_map_rate_matvec_vjp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_map_time_variation_transpose_matvec_jvp(const DeviceModel<T>& model,
-        Batch<T>& batch, const T* f, const T* df, bool robot_major, cudaStream_t stream)
+        Batch<T>& batch, const T* f, const T* df, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -422,12 +416,12 @@ namespace articulus::cuda
         arguments.y = batch.tau_data();
         arguments.dy = batch.rnea_jvp_dtau_device();
         detail::launch_dynamics_product<DynamicsProduct::centroidal_map_rate_transpose_matvec_jvp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
     void centroidal_map_time_variation_transpose_matvec_vjp(const DeviceModel<T>& model,
-        Batch<T>& batch, const T* f, T* f_bar, bool robot_major, cudaStream_t stream)
+        Batch<T>& batch, const T* f, T* f_bar, cudaStream_t stream)
     {
         if (!detail::begin_dynamics_product(model, batch)) {
             return;
@@ -441,93 +435,93 @@ namespace articulus::cuda
         arguments.v_bar = batch.rnea_vjp_v_bar_device();
         arguments.x_bar = batch.tau_data();
         detail::launch_dynamics_product<DynamicsProduct::centroidal_map_rate_matvec_vjp>(
-            batch, arguments, static_cast<const T*>(nullptr), robot_major, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template void centroidal_map_columns<float>(
-        const DeviceModel<float>&, Batch<float>&, float*, float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, float*, float*, float*, cudaStream_t);
     template void centroidal_map_columns<double>(
-        const DeviceModel<double>&, Batch<double>&, double*, double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, double*, double*, double*, cudaStream_t);
     template void centroidal_map_jvp<float>(const DeviceModel<float>&, Batch<float>&, float*,
-        float*, float*, float*, bool, cudaStream_t);
+        float*, float*, float*, cudaStream_t);
     template void centroidal_map_jvp<double>(const DeviceModel<double>&, Batch<double>&, double*,
-        double*, double*, double*, bool, cudaStream_t);
+        double*, double*, double*, cudaStream_t);
     template void centroidal_dynamics_derivatives<float>(const DeviceModel<float>&, Batch<float>&,
-        float*, float*, float*, float*, bool, cudaStream_t);
+        float*, float*, float*, float*, cudaStream_t);
     template void centroidal_dynamics_derivatives<double>(const DeviceModel<double>&,
-        Batch<double>&, double*, double*, double*, double*, bool, cudaStream_t);
+        Batch<double>&, double*, double*, double*, double*, cudaStream_t);
     template void centroidal_momentum<float>(
-        const DeviceModel<float>&, Batch<float>&, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
     template void centroidal_momentum<double>(
-        const DeviceModel<double>&, Batch<double>&, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, double*, cudaStream_t);
     template void centroidal_map_matvec<float>(
-        const DeviceModel<float>&, Batch<float>&, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
     template void centroidal_map_matvec<double>(
-        const DeviceModel<double>&, Batch<double>&, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, double*, cudaStream_t);
     template void centroidal_map_transpose_matvec<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
     template void centroidal_map_transpose_matvec<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
     template void centroidal_momentum_jvp<float>(
-        const DeviceModel<float>&, Batch<float>&, float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
     template void centroidal_momentum_jvp<double>(
-        const DeviceModel<double>&, Batch<double>&, double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
     template void centroidal_map_matvec_jvp<float>(
-        const DeviceModel<float>&, Batch<float>&, float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
     template void centroidal_map_matvec_jvp<double>(
-        const DeviceModel<double>&, Batch<double>&, double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
     template void centroidal_momentum_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     template void centroidal_momentum_vjp<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, const double*, double*, cudaStream_t);
     template void centroidal_map_matvec_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     template void centroidal_map_matvec_vjp<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, const double*, double*, cudaStream_t);
     template void centroidal_map_transpose_matvec_jvp<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, const float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, const float*, cudaStream_t);
     template void centroidal_map_transpose_matvec_jvp<double>(const DeviceModel<double>&,
-        Batch<double>&, const double*, const double*, bool, cudaStream_t);
+        Batch<double>&, const double*, const double*, cudaStream_t);
     template void centroidal_map_transpose_matvec_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     template void centroidal_map_transpose_matvec_vjp<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, const double*, double*, cudaStream_t);
     template void centroidal_momentum_time_variation<float>(
-        const DeviceModel<float>&, Batch<float>&, float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
     template void centroidal_momentum_time_variation<double>(
-        const DeviceModel<double>&, Batch<double>&, double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
     template void centroidal_momentum_time_variation_jvp<float>(
-        const DeviceModel<float>&, Batch<float>&, float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
     template void centroidal_momentum_time_variation_jvp<double>(
-        const DeviceModel<double>&, Batch<double>&, double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
     template void centroidal_momentum_time_variation_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     template void centroidal_momentum_time_variation_vjp<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, const double*, double*, cudaStream_t);
     template void centroidal_map_time_variation_matvec<float>(
-        const DeviceModel<float>&, Batch<float>&, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
     template void centroidal_map_time_variation_matvec<double>(
-        const DeviceModel<double>&, Batch<double>&, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, double*, cudaStream_t);
     template void centroidal_map_time_variation_transpose_matvec<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
     template void centroidal_map_time_variation_transpose_matvec<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
     template void centroidal_map_time_variation_matvec_jvp<float>(
-        const DeviceModel<float>&, Batch<float>&, float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
     template void centroidal_map_time_variation_matvec_jvp<double>(
-        const DeviceModel<double>&, Batch<double>&, double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
     template void centroidal_map_time_variation_matvec_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     template void centroidal_map_time_variation_matvec_vjp<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, const double*, double*, cudaStream_t);
     template void centroidal_map_time_variation_transpose_matvec_jvp<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, const float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, const float*, cudaStream_t);
     template void centroidal_map_time_variation_transpose_matvec_jvp<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, const double*, bool,
+        const DeviceModel<double>&, Batch<double>&, const double*, const double*,
         cudaStream_t);
     template void centroidal_map_time_variation_transpose_matvec_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     template void centroidal_map_time_variation_transpose_matvec_vjp<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, const double*, double*, cudaStream_t);
 
 } // namespace articulus::cuda

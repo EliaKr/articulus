@@ -6,6 +6,8 @@
 
 #include <cuda_runtime_api.h>
 
+#include <algorithm>
+
 namespace articulus::benchmarks
 {
 
@@ -40,16 +42,14 @@ namespace articulus::benchmarks
             return values;
         }
 
-        // fill's values of `entries` for every robot, coordinate-major: robot 0 gets what the
+        // fill's values of `entries` for every robot, robot-major: robot 0 gets what the
         // CPU rows use, so the rows of every backend compute the same quantity.
         template <class T> std::vector<T> fill(std::size_t entries, std::size_t robots)
         {
             const std::vector<T> one = fill<T>(entries);
             std::vector<T> values(entries * robots);
-            for (std::size_t i = 0; i < entries; ++i) {
-                for (std::size_t robot = 0; robot < robots; ++robot) {
-                    values[i * robots + robot] = one[i];
-                }
+            for (std::size_t robot = 0; robot < robots; ++robot) {
+                std::copy(one.begin(), one.end(), values.begin() + robot * entries);
             }
             return values;
         }

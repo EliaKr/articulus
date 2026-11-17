@@ -197,9 +197,9 @@ namespace articulus::benchmarks
             std::vector<SpatialMotion<T>> frame_motions(
                 static_cast<std::size_t>(model.num_frames()) * robots);
             std::vector<SpatialMotion<T>> target_motion(static_cast<std::size_t>(robots));
-            // Robot 0 of the target body/frame in a downloaded body-major array.
-            const std::size_t body = static_cast<std::size_t>(target.body) * robots;
-            const std::size_t frame = static_cast<std::size_t>(target.frame) * robots;
+            // Robot 0 of the target body/frame in a downloaded robot-major array.
+            const std::size_t body = static_cast<std::size_t>(target.body);
+            const std::size_t frame = static_cast<std::size_t>(target.frame);
 
             rows(
                 options, "SIMD", robots, "FK",

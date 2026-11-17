@@ -54,22 +54,22 @@ namespace articulus::cuda::detail
             return this->workspace.com_subtree_moment_rate[this->at(body)];
         }
 
+        // The caller's COM Jacobians: robot-major, each robot's column-major 3 x nv.
         __device__ void clear_com_jacobian(T* output) const
         {
+            T* robot = output + static_cast<std::size_t>(this->environment) * 3 * this->model.nv;
             for (int i = 0; i < 3 * this->model.nv; ++i) {
-                output[static_cast<std::size_t>(i) * this->workspace.batch_size + this->environment]
-                    = T(0);
+                robot[i] = T(0);
             }
         }
 
         __device__ void add_com_column(T* output, int column, const Vec3<T>& value) const
         {
-            const std::size_t index
-                = static_cast<std::size_t>(3 * column) * this->workspace.batch_size
-                + this->environment;
-            output[index] += value.x;
-            output[index + this->workspace.batch_size] += value.y;
-            output[index + 2 * static_cast<std::size_t>(this->workspace.batch_size)] += value.z;
+            T* entry = output
+                + (static_cast<std::size_t>(this->environment) * this->model.nv + column) * 3;
+            entry[0] += value.x;
+            entry[1] += value.y;
+            entry[2] += value.z;
         }
     };
 

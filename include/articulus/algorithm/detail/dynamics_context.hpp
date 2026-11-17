@@ -178,7 +178,7 @@ namespace articulus::detail
         // with them by then too). See detail/core/aba_jvp.hpp.
         T* ddq_output { nullptr };
         // The batched backends' robot-major marker for frame arrays; never set here.
-        int frame_major_count { 0 };
+        int frame_blocks { 0 };
 
         ARTICULUS_HD int body_count() const { return model.njoints; }
         ARTICULUS_HD int frame_count() const { return model.nframes; }

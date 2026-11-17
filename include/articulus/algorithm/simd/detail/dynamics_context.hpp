@@ -28,7 +28,7 @@ namespace articulus::simd::detail
         const T* a_input;
         int packed_robot;
         // Optional body/component/robot SoA forces:
-        // external_forces[(body * 6 + component) * batch_size + robot].
+        // external_forces[(robot * num_bodies + body) * 6 + component].
         const T* external_forces { nullptr };
         T* tau_output { nullptr };
         const T* tau_input { nullptr };
@@ -75,14 +75,12 @@ namespace articulus::simd::detail
         typename Workspace<T, Width>::VjpStorage* vjp_storage { nullptr };
 
         // Contacts (core/contacts.hpp): the set, its forces, their tangents and cotangents. The
-        // force arrays hold the whole batch, `array[entry * batch_size + robot]`, or with
-        // contact_robot_major `array[robot * force_dimension + entry]`. With a set, the external
-        // wrenches include its contacts'.
+        // force arrays hold the whole batch, robot-major, `array[robot * force_dimension +
+        // entry]`. With a set, the external wrenches include its contacts'.
         const ContactSetView<T>* contact_set { nullptr };
         const T* contact_forces { nullptr };
         const T* contact_force_tangents { nullptr };
         T* contact_force_cotangents { nullptr };
-        bool contact_robot_major { false };
         // The constrained dynamics (core/constrained_aba.hpp): the solve's step buffer, in the
         // coordinate arrays' layout, and the contacts' reference placements, in the force arrays'.
         T* constraint_step_data { nullptr };
@@ -413,8 +411,7 @@ namespace articulus::simd::detail
         }
 
         // CRBA's dense mass-matrix output. Row-major per robot (matching the
-        // scalar backend), entry-major with a batch-fastest dimension across
-        // robots: M[(row * nv + column) * batch_size + environment].
+        // scalar backend), robot-major: M[(environment * nv + row) * nv + column].
         void clear_mass_matrix(T* M) const
         {
             const int batch_size = out_batch_size;
@@ -675,8 +672,8 @@ namespace articulus::simd::detail
         {
             SpatialForce<value_type> result = external_forces == nullptr
                 ? SpatialForce<value_type> { }
-                : load_external_force<T, Width>(
-                      external_forces, body, workspace.batch_size(), packed_robot * Width);
+                : load_external_force<T, Width>(external_forces, body, model.num_bodies(),
+                      workspace.batch_size(), packed_robot * Width);
             if (contact_set != nullptr) {
                 result += contact_wrench(body);
             }
@@ -688,24 +685,12 @@ namespace articulus::simd::detail
             return workspace.contact_wrench(body, scratch());
         }
 
-        // Value `entry` of contact `contact`'s reference, 7 values per contact:
-        // `references[(contact * 7 + entry) * batch_size + robot]`, or with contact_robot_major
+        // Value `entry` of contact `contact`'s reference, 7 values per contact, robot-major:
         // `references[robot * 7 * count + contact * 7 + entry]`.
         value_type constraint_reference(int contact, int entry) const
         {
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
-            const int index = contact * 7 + entry;
-            if (!contact_robot_major) {
-                return load_coordinate<T, Width>(constraint_references, index, batch_size, base);
-            }
-            const int stride = contact_set->count * 7;
-            std::array<T, Width> values { };
-            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                values[static_cast<std::size_t>(lane)]
-                    = constraint_references[static_cast<std::size_t>(base + lane) * stride + index];
-            }
-            return value_type::load(values.data());
+            return load_robot_major<T, Width>(constraint_references, contact * 7 + entry,
+                contact_set->count * 7, workspace.batch_size(), packed_robot * Width);
         }
 
         SpatialForce<value_type>& constraint_force(int contact)
@@ -846,38 +831,19 @@ namespace articulus::simd::detail
 
         value_type contact_value(const T* array, int entry) const
         {
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
-            if (!contact_robot_major) {
-                return load_coordinate<T, Width>(array, entry, batch_size, base);
-            }
-            const int dimension = contact_set->force_dimension;
-            std::array<T, Width> values { };
-            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                values[static_cast<std::size_t>(lane)]
-                    = array[static_cast<std::size_t>(base + lane) * dimension + entry];
-            }
-            return value_type::load(values.data());
+            return load_robot_major<T, Width>(array, entry, contact_set->force_dimension,
+                workspace.batch_size(), packed_robot * Width);
         }
 
         void store_contact_value(T* array, int entry, value_type value) const
         {
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
-            if (!contact_robot_major) {
-                store_coordinate<T, Width>(value, array, entry, batch_size, base);
-                return;
-            }
-            const int dimension = contact_set->force_dimension;
-            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                array[static_cast<std::size_t>(base + lane) * dimension + entry] = value.lane(lane);
-            }
+            store_robot_major<T, Width>(value, array, entry, contact_set->force_dimension,
+                workspace.batch_size(), packed_robot * Width);
         }
 
-        // Jc += value at (row, coordinate), the matrix of each robot column-major,
-        // `Jc[(coordinate * force_dimension + row) * batch_size + robot]`, or with
-        // contact_robot_major `Jc[robot * force_dimension * nv + coordinate * force_dimension +
-        // row]`. A mimic column adds to its source's.
+        // Jc += value at (row, coordinate), the matrix of each robot column-major, robot-major:
+        // `Jc[robot * force_dimension * nv + coordinate * force_dimension + row]`. A mimic column
+        // adds to its source's.
         void add_contact_jacobian_entry(
             T* Jc, int row, int body, int column, value_type value) const
         {
@@ -894,9 +860,8 @@ namespace articulus::simd::detail
             const int dimension = contact_set->force_dimension;
             const std::size_t entry = static_cast<std::size_t>(coordinate) * dimension + row;
             for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                const std::size_t index = contact_robot_major
-                    ? static_cast<std::size_t>(base + lane) * dimension * model.nv() + entry
-                    : entry * batch_size + base + lane;
+                const std::size_t index
+                    = static_cast<std::size_t>(base + lane) * dimension * model.nv() + entry;
                 Jc[index] += value.lane(lane);
             }
         }
@@ -1001,18 +966,14 @@ namespace articulus::simd::detail
                 value, tau_output, model.v_index()[body] + column, io_batch_size, io_base);
         }
 
-        // Frame arrays of frame_kinematics: coordinate-major,
-        // array[(index * entries + entry) * batch_size + robot], or with frame_major_count set to
-        // the number of frames, robot-major, array[robot * count * entries + index * entries +
-        // entry].
-        int frame_major_count { 0 };
+        // Frame arrays of frame_kinematics, robot-major with frame_blocks blocks of `entries` values
+        // per robot: array[robot * frame_blocks * entries + index * entries + entry].
+        int frame_blocks { 0 };
 
         std::size_t frame_array_index(int index, int entries, int entry, int robot) const
         {
-            const std::size_t coordinate = static_cast<std::size_t>(index) * entries + entry;
-            return frame_major_count > 0
-                ? static_cast<std::size_t>(robot) * frame_major_count * entries + coordinate
-                : coordinate * workspace.batch_size() + robot;
+            return static_cast<std::size_t>(robot) * frame_blocks * entries
+                + static_cast<std::size_t>(index) * entries + entry;
         }
 
         value_type load_frame_entry(const T* array, int index, int entries, int entry) const
@@ -1186,8 +1147,8 @@ namespace articulus::simd::detail
         {
             SpatialForce<value_type> result = external_force_tangents == nullptr
                 ? SpatialForce<value_type> { }
-                : load_external_force<T, Width>(
-                      external_force_tangents, body, workspace.batch_size(), packed_robot * Width);
+                : load_external_force<T, Width>(external_force_tangents, body,
+                      model.num_bodies(), workspace.batch_size(), packed_robot * Width);
             if (contact_set != nullptr) {
                 result += contact_tangent(body);
             }

@@ -5,8 +5,8 @@
  * @file configuration.hpp
  * @brief CUDA batch manifold configuration entry points.
  *
- * Device buffers use coordinate-major/environment-fastest storage and calls
- * are enqueued on the supplied stream.
+ * Device buffers are robot-major and calls are enqueued on the supplied
+ * stream.
  */
 // clang-format on
 
@@ -17,8 +17,8 @@
 namespace articulus::cuda
 {
 
-    // Configuration buffers use the same degree-of-freedom-major layout as
-    // BatchState: values[dof * batch_size + environment]. The input and
+    // Configuration buffers use the same robot-major layout as BatchState:
+    // values[environment * dofs + dof]. The input and
     // output pointers are device pointers owned by the caller. This keeps the
     // algorithms useful with application-managed state buffers while the
     // three-argument overloads below operate on Batch's current q/v buffers.

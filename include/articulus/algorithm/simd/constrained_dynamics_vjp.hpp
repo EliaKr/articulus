@@ -49,13 +49,13 @@ namespace articulus::simd
         }
 
         // The frames of every robot's contacts at q, and J in them.
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         void constraint_maps(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
             ConstraintBatch<T>& d)
         {
             begin_frame_pass(d);
-            constraint_run<Layout>(model, workspace, set, settings, q,
+            constraint_run(model, workspace, set, settings, q,
                 static_cast<const T*>(nullptr), false, ConstraintExternal<T> { },
                 [&](auto& context, auto&, int) {
                     articulus::detail::algorithm_core::contact_world_transforms(context);
@@ -65,36 +65,36 @@ namespace articulus::simd
 
         // `given` (contact batch array) onto what can change least-norm frame forces, each robot's
         // To P From given, into `projected`.
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         void project_cotangents(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
             ConstraintBatch<T>& d, const T* given, T* projected)
         {
             const std::size_t B = d.B, K = d.K;
-            constraint_maps<Layout>(model, workspace, set, settings, q, d);
+            constraint_maps(model, workspace, set, settings, q, d);
             workspace.parallel_for(static_cast<int>(B), [&](int index, int worker) {
                 const std::size_t robot = static_cast<std::size_t>(index);
                 T* vectors = nullptr;
                 auto direct = constraint_robot(d, settings, worker, robot, false, vectors);
-                gather<Layout>(given, K, B, robot, vectors);
+                gather(given, K, robot, vectors);
                 if (articulus::detail::direct_singular(direct)) {
                     articulus::detail::direct_project_cotangent(direct, vectors, vectors);
                 }
-                scatter<Layout>(projected, K, B, robot, vectors);
+                scatter(projected, K, robot, vectors);
             });
         }
 
         // The direct solves of a cotangent: each robot's K (w1, y) = (b1, -lambda_bar), with
         // lambda_bar projected for redundant contacts; w1 into `w1_out` and w2 = -y into `w2_out`.
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         void direct_cotangent(Workspace<T, Width>& workspace, const ConstraintSettings<T>& settings,
             ConstraintBatch<T>& d, const T* b1_in, const T* lambda_bar, T* w1_out, T* w2_out)
         {
-            direct_solves<Layout>(workspace, settings, d, b1_in, lambda_bar, T(-1), true, w1_out,
+            direct_solves(workspace, settings, d, b1_in, lambda_bar, T(-1), true, w1_out,
                 false, w2_out, T(-1));
         }
 
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         ConstraintResult<T> constrained_aba_vjp(const Model<T>& model,
             Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
             const T* tau, const T* a_bar, const T* lambda_bar,
@@ -104,13 +104,13 @@ namespace articulus::simd
             const int nv = model.nv(), m = set.force_dimension();
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
             if (settings.solver == ConstraintSolver::Direct) {
-                const ConstraintResult<T> result = constrained_aba<Layout>(
+                const ConstraintResult<T> result = constrained_aba(
                     model, workspace, set, q, v, tau, settings, a, lambda, references, external);
-                auto d = constraint_batch<Layout>(model, workspace, set, q, 2 * B);
+                auto d = constraint_batch(model, workspace, set, q, 2 * B);
                 T* w2 = workspace.constraint_values(1, m);
-                constraint_maps<Layout>(model, workspace, set, settings, q, d);
-                direct_cotangent<Layout>(workspace, settings, d, a_bar, lambda_bar, tau_bar, w2);
-                constraint_run<Layout>(model, workspace, set, settings, q, references, true,
+                constraint_maps(model, workspace, set, settings, q, d);
+                direct_cotangent(workspace, settings, d, a_bar, lambda_bar, tau_bar, w2);
+                constraint_run(model, workspace, set, settings, q, references, true,
                     external, [&](auto& context, auto& block, int packed_robot) {
                         context.v_input = block.input(v, nv);
                         const T* pack_a = block.input(a, nv);
@@ -132,7 +132,7 @@ namespace articulus::simd
                 return result;
             }
             const auto run = [&](const T* cotangent_of_lambda) {
-                return constraint_run<Layout>(model, workspace, set, settings, q, references, true,
+                return constraint_run(model, workspace, set, settings, q, references, true,
                     external, [&](auto& context, auto& block, int packed_robot) {
                         context.v_input = block.input(v, nv);
                         context.tau_input = block.input(tau, nv);
@@ -175,16 +175,16 @@ namespace articulus::simd
             };
             ConstraintResult<T> result = run(lambda_bar);
             if (lambda_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
-                auto d = constraint_batch<Layout>(
+                auto d = constraint_batch(
                     model, workspace, set, q, B * static_cast<std::size_t>(m));
-                project_cotangents<Layout>(
+                project_cotangents(
                     model, workspace, set, settings, q, d, lambda_bar, d.extra);
                 result = run(d.extra);
             }
             return result;
         }
 
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         ConstraintResult<T> impulse_dynamics_vjp(const Model<T>& model,
             Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
             T restitution, const T* v_plus_bar, const T* impulse_bar,
@@ -194,14 +194,14 @@ namespace articulus::simd
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
             const std::size_t count = B * static_cast<std::size_t>(nv);
             if (settings.solver == ConstraintSolver::Direct) {
-                const ConstraintResult<T> result = impulse_dynamics<Layout>(
+                const ConstraintResult<T> result = detail::impulse_dynamics(
                     model, workspace, set, q, v, restitution, settings, v_plus, impulse);
-                auto d = constraint_batch<Layout>(model, workspace, set, q, 2 * B + count);
+                auto d = constraint_batch(model, workspace, set, q, 2 * B + count);
                 T* W1 = d.extra + 2 * B;
                 T* w2 = workspace.constraint_values(1, m);
-                constraint_maps<Layout>(model, workspace, set, settings, q, d);
-                direct_cotangent<Layout>(workspace, settings, d, v_plus_bar, impulse_bar, W1, w2);
-                constraint_run<Layout>(model, workspace, set, settings, q,
+                constraint_maps(model, workspace, set, settings, q, d);
+                direct_cotangent(workspace, settings, d, v_plus_bar, impulse_bar, W1, w2);
+                constraint_run(model, workspace, set, settings, q,
                     static_cast<const T*>(nullptr), true, ConstraintExternal<T> { },
                     [&](auto& context, auto& block, int) {
                         const T* pack_v = block.input(v, nv);
@@ -235,7 +235,7 @@ namespace articulus::simd
                 return result;
             }
             const auto run = [&](const T* cotangent_of_impulse) {
-                return constraint_run<Layout>(model, workspace, set, settings, q,
+                return constraint_run(model, workspace, set, settings, q,
                     static_cast<const T*>(nullptr), true, ConstraintExternal<T> { },
                     [&](auto& context, auto& block, int packed_robot) {
                         const T* pack_v = block.input(v, nv);
@@ -285,9 +285,9 @@ namespace articulus::simd
             };
             ConstraintResult<T> result = run(impulse_bar);
             if (impulse_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
-                auto d = constraint_batch<Layout>(
+                auto d = constraint_batch(
                     model, workspace, set, q, B * static_cast<std::size_t>(m));
-                project_cotangents<Layout>(
+                project_cotangents(
                     model, workspace, set, settings, q, d, impulse_bar, d.extra);
                 result = run(d.extra);
             }
@@ -297,7 +297,7 @@ namespace articulus::simd
     } // namespace detail
 
     // clang-format off
-    /** @brief See `articulus::constrained_aba_vjp`, for every robot (coordinate-major arrays). */
+    /** @brief See `articulus::constrained_aba_vjp`, for every robot. */
     // clang-format on
     template <class T, int Width>
     ConstraintResult<T> constrained_aba_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
@@ -305,13 +305,13 @@ namespace articulus::simd
         const T* lambda_bar, const ConstraintSettings<T>& settings, T* a, T* lambda, T* q_bar,
         T* v_bar, T* tau_bar, const T* references = nullptr, const T* external_forces = nullptr)
     {
-        return detail::constrained_aba_vjp<ArrayLayout::coordinate_major>(model, workspace, set, q,
+        return detail::constrained_aba_vjp(model, workspace, set, q,
             v, tau, a_bar, lambda_bar, settings, a, lambda, q_bar, v_bar, tau_bar, references,
             detail::ConstraintExternal<T> { external_forces });
     }
 
     // clang-format off
-    /** @brief See `articulus::impulse_dynamics_vjp`, for every robot (coordinate-major arrays). */
+    /** @brief See `articulus::impulse_dynamics_vjp`, for every robot. */
     // clang-format on
     template <class T, int Width>
     ConstraintResult<T> impulse_dynamics_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
@@ -319,36 +319,9 @@ namespace articulus::simd
         const T* impulse_bar, const ConstraintSettings<T>& settings, T* v_plus, T* impulse,
         T* q_bar, T* v_bar)
     {
-        return detail::impulse_dynamics_vjp<ArrayLayout::coordinate_major>(model, workspace, set, q,
+        return detail::impulse_dynamics_vjp(model, workspace, set, q,
             v, restitution, v_plus_bar, impulse_bar, settings, v_plus, impulse, q_bar, v_bar);
     }
 
-    namespace robot_major
-    {
-
-        template <class T, int Width>
-        ConstraintResult<T> constrained_aba_vjp(const Model<T>& model,
-            Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
-            const T* tau, const T* a_bar, const T* lambda_bar,
-            const ConstraintSettings<T>& settings, T* a, T* lambda, T* q_bar, T* v_bar, T* tau_bar,
-            const T* references = nullptr, const T* external_forces = nullptr)
-        {
-            return simd::detail::constrained_aba_vjp<ArrayLayout::robot_major>(model, workspace,
-                set, q, v, tau, a_bar, lambda_bar, settings, a, lambda, q_bar, v_bar, tau_bar,
-                references, simd::detail::ConstraintExternal<T> { external_forces });
-        }
-
-        template <class T, int Width>
-        ConstraintResult<T> impulse_dynamics_vjp(const Model<T>& model,
-            Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
-            T restitution, const T* v_plus_bar, const T* impulse_bar,
-            const ConstraintSettings<T>& settings, T* v_plus, T* impulse, T* q_bar, T* v_bar)
-        {
-            return simd::detail::impulse_dynamics_vjp<ArrayLayout::robot_major>(model, workspace,
-                set, q, v, restitution, v_plus_bar, impulse_bar, settings, v_plus, impulse, q_bar,
-                v_bar);
-        }
-
-    } // namespace robot_major
 
 } // namespace articulus::simd

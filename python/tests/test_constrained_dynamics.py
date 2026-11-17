@@ -164,7 +164,7 @@ def test_derivatives(make, solver):
 
 
 def per_robot(function, *arrays):
-    return np.stack([function(*(x[:, i] for x in arrays)) for i in range(arrays[0].shape[1])], axis=-1)
+    return np.stack([function(*(x[i] for x in arrays)) for i in range(arrays[0].shape[0])])
 
 
 @pytest.mark.parametrize("make", MODELS)
@@ -172,10 +172,10 @@ def test_batch_matches_scalar(make):
     model, contacts = make()
     count = 7
     rng = np.random.default_rng(11)
-    q = np.stack([arti.random_configuration(model, seed=20 + i) for i in range(count)], axis=1)
-    v, tau, dq, dv, dtau, a_bar = (rng.uniform(-1, 1, (model.nv, count)) for _ in range(6))
-    lam_bar = rng.uniform(-1, 1, (contacts.force_dimension, count))
-    refs = np.stack([references(model, contacts, q[:, i], 30 + i) for i in range(count)], axis=1)
+    q = np.stack([arti.random_configuration(model, seed=20 + i) for i in range(count)])
+    v, tau, dq, dv, dtau, a_bar = (rng.uniform(-1, 1, (count, model.nv)) for _ in range(6))
+    lam_bar = rng.uniform(-1, 1, (count, contacts.force_dimension))
+    refs = np.stack([references(model, contacts, q[i], 30 + i) for i in range(count)])
     s = settings_of(S.RECURSIVE, True)
     ws = arti.batch.BatchWorkspace(model, count)
 
@@ -199,9 +199,9 @@ def test_batch_matches_scalar(make):
     got = arti.batch.constrained_aba_derivatives(ws, contacts, q, v, tau, settings=s, references=refs)
     for k in range(6):
         for i in range(count):
-            expected = arti.constrained_aba_derivatives(model, contacts, q[:, i], v[:, i], tau[:, i], settings=s,
-                                                        references=refs[:, i])[k]
-            np.testing.assert_allclose(got[k][:, :, i], expected, atol=1e-8)
+            expected = arti.constrained_aba_derivatives(model, contacts, q[i], v[i], tau[i], settings=s,
+                                                        references=refs[i])[k]
+            np.testing.assert_allclose(got[k][i], expected, atol=1e-8)
     got = arti.batch.impulse_dynamics(ws, contacts, q, v, restitution=0.3, settings=s)
     for k in range(2):
         np.testing.assert_allclose(got[k], scalar(k, lambda q, v: arti.impulse_dynamics(
@@ -212,7 +212,7 @@ def test_batch_matches_scalar(make):
             model, contacts, *x[:3], impulse_bar=x[3], restitution=0.3, settings=s), q, v, a_bar, lam_bar), atol=1e-8)
     G = arti.batch.delassus(ws, contacts, q, damping=0.1)
     for i in range(count):
-        np.testing.assert_allclose(G[:, :, i], arti.delassus(model, contacts, q[:, i], damping=0.1), atol=1e-10)
+        np.testing.assert_allclose(G[i], arti.delassus(model, contacts, q[i], damping=0.1), atol=1e-10)
 
 
 def test_float32():
@@ -252,7 +252,7 @@ def test_settings_and_errors():
 @pytest.mark.parametrize("make", MODELS)
 def test_warm_start(make):
     """lambda_guess / impulse_guess: from the solution nothing is refined, from a perturbed guess
-    the solution is the cold one; the same on the batch in both layouts and for the JVP/VJP."""
+    the solution is the cold one; the same on the batch and for the JVP/VJP."""
     model, contacts = make()
     q, v, tau = state(model, 17)
     rng = np.random.default_rng(18)
@@ -289,18 +289,14 @@ def test_warm_start(make):
         close(x, y)
 
     count = 5
-    qs = np.stack([arti.random_configuration(model, seed=40 + i) for i in range(count)], axis=1)
-    vs, taus, dq, dv, dtau, a_bar = (rng.uniform(-1, 1, (model.nv, count)) for _ in range(6))
+    qs = np.stack([arti.random_configuration(model, seed=40 + i) for i in range(count)])
+    vs, taus, dq, dv, dtau, a_bar = (rng.uniform(-1, 1, (count, model.nv)) for _ in range(6))
     ws = arti.batch.BatchWorkspace(model, count)
     a, lam, _ = arti.batch.constrained_aba(ws, contacts, qs, vs, taus)
     a_warm, lam_warm, warm = arti.batch.constrained_aba(ws, contacts, qs, vs, taus, lambda_guess=lam)
     assert warm.iterations == 0
     close(a_warm, a)
     close(lam_warm, lam)
-    got = arti.batch._constrained_aba_robot_major(ws, contacts, qs.T.copy(), vs.T.copy(), taus.T.copy(),
-                                                  lambda_guess=lam.T.copy())
-    assert got[2].iterations == 0
-    close(got[0], a.T)
     with pytest.raises(ValueError, match="lambda_guess"):
         arti.batch.constrained_aba(ws, contacts, qs, vs, taus, lambda_guess=lam.T.copy())
     cold = arti.batch.constrained_aba_jvp(ws, contacts, qs, vs, taus, dq, dv, dtau)

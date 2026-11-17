@@ -31,9 +31,9 @@ $n_q\ne n_v$ for a joint, so \code{Configuration} is the carrier-aware $q$: it k
 \code{se3}, \code{so3}, or \code{se2} block as the matching manifold type, and every other block as a plain tensor.
 For a model without such joints, a plain tensor works directly.
 
-PyTorch's convention is $(\text{batch},\text{dims})$, the opposite of the library's own $(\text{dims},\text{batch})$. On
-the CPU these operations read such tensors in place through \code{simd::robot\_major}
-(Section~\ref{sec:simd-pack-blocks}), keep them for the backward pass with \code{save\_for\_backward}, so changing one in
+PyTorch's convention, $(\text{batch},\text{dims})$, is the library's own robot-major layout. On the CPU these
+operations read such tensors in place (Section~\ref{sec:simd-pack-blocks}), on CUDA they copy them into the batch's
+buffers on the caller's stream, and they keep them for the backward pass with \code{save\_for\_backward}, so changing one in
 place between the two raises PyTorch's own error, and return only the gradients PyTorch asks for.
 
 With \code{threads=0}, the default, the CPU path runs on PyTorch's own OpenMP threads, because a pool of ours competes

@@ -38,8 +38,8 @@ namespace articulus::simd::detail
 #endif
     }
 
-    // Points one pack's context at the set and the batch's force arrays, in the call's layout.
-    template <ArrayLayout Layout, class Context, class T>
+    // Points one pack's context at the set and the batch's robot-major force arrays.
+    template <class Context, class T>
     void attach_contacts(
         Context& context, const ContactForces<T>* contacts, const ContactSetView<T>& view)
     {
@@ -50,7 +50,6 @@ namespace articulus::simd::detail
         context.contact_forces = contacts->forces;
         context.contact_force_tangents = contacts->tangents;
         context.contact_force_cotangents = contacts->cotangents;
-        context.contact_robot_major = Layout == ArrayLayout::robot_major;
     }
 
 } // namespace articulus::simd::detail

@@ -7,8 +7,8 @@
  *
  * Same conventions as the scalar `algorithm/jacobian_time_derivative.hpp`, one robot per thread.
  * The state comes from the batch (`q` and `v`); the result stays on the device and is read
- * back with `Batch::download_jacobian_time_derivative`, column-major and environment-fastest
- * like `download_jacobian` (`out[(6 * column + row) * batch + robot]`). Cached body poses and
+ * back with `Batch::download_jacobian_time_derivative`, robot-major and column-major per robot
+ * like `download_jacobian` (`out[(robot * nv + column) * 6 + row]`). Cached body poses and
  * velocities are reused when valid.
  */
 // clang-format on

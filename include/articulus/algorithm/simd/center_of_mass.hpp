@@ -7,8 +7,8 @@
  *
  * Same quantities and conventions as the scalar `algorithm/center_of_mass.hpp`, evaluated for
  * every robot of a batch. `Vec3<T>` outputs hold one entry per robot, `output[robot]`. The
- * `3 x nv` Jacobians are column-major and environment-fastest, like the other batched
- * Jacobians: entry `(row, column)` of robot `r` is `output[(3 * column + row) * batch + r]`.
+ * `3 x nv` Jacobians are robot-major, each robot's column-major like the other batched
+ * Jacobians: entry `(row, column)` of robot `r` is `output[(r * nv + column) * 3 + row]`.
  * Total mass is the scalar `articulus::total_mass(model)`.
  *
  * The tangents are in `center_of_mass_jvp.hpp` and the cotangents in `center_of_mass_vjp.hpp`.
@@ -254,20 +254,20 @@ namespace articulus::simd
     {
 
         // The center of mass, with its tangent along dq when dq is not null.
-        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
+        template <bool HasMimic, class T, int Width>
         void center_of_mass_primal_pass(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, const T* dq, T* com, T* com_tangent)
         {
             auto& jvp_storage = workspace.jvp_storage();
             const int nv = model.nv();
-            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+            for_each_block_pack<HasMimic>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_dq = block.input(dq, nv);
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
                         nullptr, packed_robot, nullptr, nullptr };
                     context.slot = worker;
                     block.attach(context);
-                    context.frame_major_count = Layout == ArrayLayout::robot_major ? 1 : 0;
+                    context.frame_blocks = 1;
                     context.dq_input = pack_dq;
                     context.jvp_storage = &jvp_storage;
                     articulus::detail::algorithm_core::center_of_mass_primal(
@@ -277,32 +277,27 @@ namespace articulus::simd
 
     } // namespace detail
 
-    namespace robot_major
+    // clang-format off
+    /**
+     * @brief The center of mass of every robot, and with `dq` its tangent `J_com(q) dq`, from
+     * `q[robot * nq + coordinate]`, into `com[robot * 3 + entry]`.
+     */
+    // clang-format on
+    template <class T, int Width>
+    void center_of_mass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* dq, T* com, T* com_tangent)
     {
-
-        // clang-format off
-        /**
-         * @brief The center of mass of every robot, and with `dq` its tangent `J_com(q) dq`, from
-         * `q[robot * nq + coordinate]`, into `com[robot * 3 + entry]`.
-         */
-        // clang-format on
-        template <class T, int Width>
-        void center_of_mass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            const T* dq, T* com, T* com_tangent)
-        {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            detail::validate_workspace(model, workspace);
+        detail::validate_workspace(model, workspace);
 #endif
-            workspace.invalidate_body_state();
-            if (model.num_mimic_joints() > 0) {
-                detail::center_of_mass_primal_pass<true, ArrayLayout::robot_major>(
-                    model, workspace, q, dq, com, com_tangent);
-            } else {
-                detail::center_of_mass_primal_pass<false, ArrayLayout::robot_major>(
-                    model, workspace, q, dq, com, com_tangent);
-            }
+        workspace.invalidate_body_state();
+        if (model.num_mimic_joints() > 0) {
+            detail::center_of_mass_primal_pass<true>(
+                model, workspace, q, dq, com, com_tangent);
+        } else {
+            detail::center_of_mass_primal_pass<false>(
+                model, workspace, q, dq, com, com_tangent);
         }
-
-    } // namespace robot_major
+    }
 
 } // namespace articulus::simd

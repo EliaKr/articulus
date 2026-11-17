@@ -16,8 +16,8 @@ namespace articulus
     /**
      * @brief Host state container shared by SIMD and CUDA batch workflows.
      *
-     * Arrays use degree-of-freedom-major, environment-fastest storage:
-     * `value[coordinate * batch_size + environment]`. `q` has `nq`
+     * Arrays are robot-major, each environment's values contiguous:
+     * `value[environment * dimension + coordinate]`. `q` has `nq`
      * coordinates per environment; `v`, `a`, and `tau` have `nv`.
      */
     // clang-format on
@@ -43,24 +43,21 @@ namespace articulus
             a(static_cast<std::size_t>(nv) * batch_size),
             tau(static_cast<std::size_t>(nv) * batch_size)
         {
-            std::vector<T> neutral(static_cast<std::size_t>(nq));
-            model.neutral_configuration(neutral.data());
-            for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                for (int env = 0; env < batch_size; ++env) {
-                    q_at(coordinate)[env] = neutral[coordinate];
-                }
+            for (int env = 0; env < batch_size; ++env) {
+                model.neutral_configuration(q_of(env));
             }
         }
 
-        T* q_at(int dof) { return data_at(q, dof, nq, "q"); }
-        T* v_at(int dof) { return data_at(v, dof, nv, "v"); }
-        T* a_at(int dof) { return data_at(a, dof, nv, "a"); }
-        T* tau_at(int dof) { return data_at(tau, dof, nv, "tau"); }
+        // Environment `env`'s values: nq for q, nv for the others.
+        T* q_of(int env) { return robot_of(q, env, nq, "q"); }
+        T* v_of(int env) { return robot_of(v, env, nv, "v"); }
+        T* a_of(int env) { return robot_of(a, env, nv, "a"); }
+        T* tau_of(int env) { return robot_of(tau, env, nv, "tau"); }
 
-        const T* q_at(int dof) const { return data_at(q, dof, nq, "q"); }
-        const T* v_at(int dof) const { return data_at(v, dof, nv, "v"); }
-        const T* a_at(int dof) const { return data_at(a, dof, nv, "a"); }
-        const T* tau_at(int dof) const { return data_at(tau, dof, nv, "tau"); }
+        const T* q_of(int env) const { return robot_of(q, env, nq, "q"); }
+        const T* v_of(int env) const { return robot_of(v, env, nv, "v"); }
+        const T* a_of(int env) const { return robot_of(a, env, nv, "a"); }
+        const T* tau_of(int env) const { return robot_of(tau, env, nv, "tau"); }
 
         // clang-format off
         /** @brief Check dimensions and vector lengths independently of build flags. */
@@ -91,41 +88,39 @@ namespace articulus
             }
         }
 
-        template <class Vector> T* data_at(Vector& values, int dof, int dimension, const char* name)
+        template <class Vector> T* robot_of(Vector& values, int env, int dimension, const char* name)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            if (dof < 0 || dof >= dimension) {
+            if (env < 0 || env >= batch_size) {
                 throw std::out_of_range(
-                    std::string("BatchState ") + name + " index is out of range");
+                    std::string("BatchState ") + name + " environment is out of range");
             }
             if (values.size() != expected_size(dimension, batch_size)) {
                 throw std::invalid_argument(
                     std::string("BatchState ") + name + " size does not match its dimensions");
             }
 #else
-            (void)dimension;
             (void)name;
 #endif
-            return values.data() + static_cast<std::size_t>(dof) * batch_size;
+            return values.data() + static_cast<std::size_t>(env) * dimension;
         }
 
         template <class Vector>
-        const T* data_at(const Vector& values, int dof, int dimension, const char* name) const
+        const T* robot_of(const Vector& values, int env, int dimension, const char* name) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            if (dof < 0 || dof >= dimension) {
+            if (env < 0 || env >= batch_size) {
                 throw std::out_of_range(
-                    std::string("BatchState ") + name + " index is out of range");
+                    std::string("BatchState ") + name + " environment is out of range");
             }
             if (values.size() != expected_size(dimension, batch_size)) {
                 throw std::invalid_argument(
                     std::string("BatchState ") + name + " size does not match its dimensions");
             }
 #else
-            (void)dimension;
             (void)name;
 #endif
-            return values.data() + static_cast<std::size_t>(dof) * batch_size;
+            return values.data() + static_cast<std::size_t>(env) * dimension;
         }
 
         static int checked_batch_size(int value)
@@ -223,8 +218,9 @@ namespace articulus
         SpatialMatrix6<T>* tangent_inertia6 { };
         SpatialMatrix6<T>* tangent_coriolis6 { };
         // Contacts (see the CUDA Batch::upload_contacts): the set's device arrays and whether one
-        // is attached; the forces, their tangents and cotangents, entry * batch_size +
-        // environment, each null when absent; per-body scratch, body * batch_size + environment.
+        // is attached; the forces, their tangents and cotangents, robot-major (environment *
+        // force_dimension + entry), each null when absent; per-body scratch, body * batch_size +
+        // environment.
         ContactSetView<T> contact_set { };
         bool has_contacts { false };
         const T* contact_forces { };

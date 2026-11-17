@@ -45,14 +45,14 @@ namespace articulus_test::scalar_model
 
         articulus::BatchState<T> state(model, 3);
         expect(state.nq == model.nq() && state.nv == model.nv(), "BatchState model dimensions");
-        state.q_at(0)[2] = 1.25;
-        state.v_at(1)[1] = -0.5;
-        state.a_at(2)[0] = 0.75;
-        state.tau_at(3)[2] = -1.0;
-        expect_near(state.q[2], 1.25, 0.0, "BatchState q layout");
-        expect_near(state.v[1 * state.batch_size + 1], -0.5, 0.0, "BatchState v layout");
-        expect_near(state.a[2 * state.batch_size], 0.75, 0.0, "BatchState a layout");
-        expect_near(state.tau[3 * state.batch_size + 2], -1.0, 0.0, "BatchState tau layout");
+        state.q_of(2)[0] = 1.25;
+        state.v_of(1)[1] = -0.5;
+        state.a_of(0)[2] = 0.75;
+        state.tau_of(2)[3] = -1.0;
+        expect_near(state.q[2 * state.nq], 1.25, 0.0, "BatchState q layout");
+        expect_near(state.v[1 * state.nv + 1], -0.5, 0.0, "BatchState v layout");
+        expect_near(state.a[2], 0.75, 0.0, "BatchState a layout");
+        expect_near(state.tau[2 * state.nv + 3], -1.0, 0.0, "BatchState tau layout");
         expect_throws([&] { articulus::BatchState<T> invalid(model, -1); },
             "negative BatchState size accepted");
     }
@@ -157,7 +157,7 @@ namespace articulus_test::scalar_model
             articulus::JointModel<float>::revolute({ 0.0F, 0.0F, 1.0F }),
             articulus::SE3<float>::identity());
         articulus::BatchState<float> state(direct_model, 4);
-        state.q_at(0)[2] = 0.25F;
+        state.q_of(2)[0] = 0.25F;
         articulus::Workspace<float> workspace(model);
         const float q[] = { 0.25F };
         const float v[] = { 0.0F };
@@ -514,10 +514,10 @@ namespace articulus_test::scalar_model
         articulus::BatchState<T> state(manifold_model, 3);
         expect(state.q.size() == 12 && state.v.size() == 9, "batch state storage size");
         for (int environment = 0; environment < state.batch_size; ++environment) {
-            expect_near(state.q_at(0)[environment], 1.0, 0.0, "batch neutral quaternion");
+            expect_near(state.q_of(environment)[0], 1.0, 0.0, "batch neutral quaternion");
             for (int coordinate = 1; coordinate < state.nq; ++coordinate) {
                 expect_near(
-                    state.q_at(coordinate)[environment], 0.0, 0.0, "batch neutral configuration");
+                    state.q_of(environment)[coordinate], 0.0, 0.0, "batch neutral configuration");
             }
         }
         articulus::BatchState<T> empty_state(manifold_model, 0);

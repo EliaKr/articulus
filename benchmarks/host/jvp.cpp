@@ -63,7 +63,7 @@ namespace articulus::benchmarks
     namespace
     {
 
-        // The tangent directions of every robot (robot-fastest). M-matvec multiplies `da`,
+        // The tangent directions of every robot (robot-major). M-matvec multiplies `da`,
         // Minv-matvec multiplies `dtau`, like the CUDA rows.
         template <class T> struct Tangents
         {
@@ -186,9 +186,9 @@ namespace articulus::benchmarks
                     articulus::simd::rnea_derivatives(
                         model, workspace, q, v, state.a.data(), A.data(), B.data());
                     articulus::simd::crba(model, workspace, q, C.data());
-                    batched_matvec<T, Width>(A.data(), t.dq.data(), y1.data(), nv, robots);
-                    batched_matvec<T, Width>(B.data(), t.dv.data(), y2.data(), nv, robots);
-                    batched_matvec<T, Width>(C.data(), t.da.data(), y3.data(), nv, robots);
+                    batched_matvec(A.data(), t.dq.data(), y1.data(), nv, robots);
+                    batched_matvec(B.data(), t.dv.data(), y2.data(), nv, robots);
+                    batched_matvec(C.data(), t.da.data(), y3.data(), nv, robots);
                     sum3();
                 },
                 { { &fast, &dense } });
@@ -201,7 +201,7 @@ namespace articulus::benchmarks
                 },
                 [&] {
                     articulus::simd::crba(model, workspace, q, C.data());
-                    batched_matvec<T, Width>(C.data(), t.da.data(), dense.data(), nv, robots);
+                    batched_matvec(C.data(), t.da.data(), dense.data(), nv, robots);
                 },
                 { { &fast, &dense } });
 
@@ -215,9 +215,9 @@ namespace articulus::benchmarks
                 [&] {
                     articulus::simd::aba_derivatives(model, workspace, q, v, state.tau.data(),
                         A.data(), B.data(), C.data(), primal.data());
-                    batched_matvec<T, Width>(A.data(), t.dq.data(), y1.data(), nv, robots);
-                    batched_matvec<T, Width>(B.data(), t.dv.data(), y2.data(), nv, robots);
-                    batched_matvec<T, Width>(C.data(), t.dtau.data(), y3.data(), nv, robots);
+                    batched_matvec(A.data(), t.dq.data(), y1.data(), nv, robots);
+                    batched_matvec(B.data(), t.dv.data(), y2.data(), nv, robots);
+                    batched_matvec(C.data(), t.dtau.data(), y3.data(), nv, robots);
                     sum3();
                 },
                 { { &fast, &dense } });
@@ -231,7 +231,7 @@ namespace articulus::benchmarks
                 },
                 [&] {
                     articulus::simd::inverse_mass_matrix(model, workspace, q, C.data());
-                    batched_matvec<T, Width>(C.data(), t.dtau.data(), dense.data(), nv, robots);
+                    batched_matvec(C.data(), t.dtau.data(), dense.data(), nv, robots);
                 },
                 { { &fast, &dense } });
         }
@@ -246,10 +246,10 @@ namespace articulus::benchmarks
             pinocchio::Data data(pin_model);
             const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);
             const Tangents<double> t(model.nv(), 1);
-            const Eigen::VectorXd dq = to_pinocchio_tangent(model, pin_model, t.dq, 1);
-            const Eigen::VectorXd dv = to_pinocchio_tangent(model, pin_model, t.dv, 1);
-            const Eigen::VectorXd da = to_pinocchio_tangent(model, pin_model, t.da, 1);
-            const Eigen::VectorXd dtau = to_pinocchio_tangent(model, pin_model, t.dtau, 1);
+            const Eigen::VectorXd dq = to_pinocchio_tangent(model, pin_model, t.dq);
+            const Eigen::VectorXd dv = to_pinocchio_tangent(model, pin_model, t.dv);
+            const Eigen::VectorXd da = to_pinocchio_tangent(model, pin_model, t.da);
+            const Eigen::VectorXd dtau = to_pinocchio_tangent(model, pin_model, t.dtau);
             Eigen::VectorXd out(pin_model.nv);
             const auto checksum = [&] { return checksum_matrix(out); };
 
@@ -308,7 +308,7 @@ namespace articulus::benchmarks
             const auto first = [&](const std::vector<T>& values) {
                 std::vector<T> one(n);
                 for (std::size_t i = 0; i < n; ++i) {
-                    one[i] = values[i * robots];
+                    one[i] = values[i];
                 }
                 return one;
             };
@@ -323,7 +323,7 @@ namespace articulus::benchmarks
                     pose.data(), velocity.data(), acceleration.data());
             };
             host_rows(options, "CPU", 1, "Frame-jvp", compute, compute,
-                [&] { return checksum_entries(pose.data(), std::size_t { 6 }, 1); });
+                [&] { return checksum_entries(pose.data(), std::size_t { 6 }); });
 
             articulus::simd::Workspace<T, Width> batch(model, robots, options.threads);
             apply_parameter_mode(options, model, robots, batch);
@@ -336,7 +336,7 @@ namespace articulus::benchmarks
                     batch_velocity.data(), batch_acceleration.data());
             };
             host_rows(options, "SIMD", robots, "Frame-jvp", compute_batch, compute_batch,
-                [&] { return checksum_entries(batch_pose.data(), std::size_t { 6 }, robots); });
+                [&] { return checksum_entries(batch_pose.data(), std::size_t { 6 }); });
 
             std::vector<T> tangent(n * 6), batch_tangent(n * 6 * robots);
             const auto compute_jacobian = [&] {
@@ -344,27 +344,27 @@ namespace articulus::benchmarks
                     static_cast<T*>(nullptr), tangent.data());
             };
             host_rows(options, "CPU", 1, "Frame-J-jvp", compute_jacobian, compute_jacobian,
-                [&] { return checksum_entries(tangent.data(), n * 6, 1); });
+                [&] { return checksum_entries(tangent.data(), n * 6); });
             const auto compute_jacobian_batch = [&] {
                 articulus::simd::frame_jacobian_jvp(model, batch, state.q.data(), dq.data(), frame,
                     static_cast<T*>(nullptr), batch_tangent.data());
             };
             host_rows(options, "SIMD", robots, "Frame-J-jvp", compute_jacobian_batch,
                 compute_jacobian_batch,
-                [&] { return checksum_entries(batch_tangent.data(), n * 6, robots); });
+                [&] { return checksum_entries(batch_tangent.data(), n * 6); });
 
             const auto compute_body = [&] {
                 articulus::body_jacobian_jvp(model, workspace, in.q.data(), one_dq.data(), body,
                     static_cast<T*>(nullptr), tangent.data());
             };
             host_rows(options, "CPU", 1, "Body-J-jvp", compute_body, compute_body,
-                [&] { return checksum_entries(tangent.data(), n * 6, 1); });
+                [&] { return checksum_entries(tangent.data(), n * 6); });
             const auto compute_body_batch = [&] {
                 articulus::simd::body_jacobian_jvp(model, batch, state.q.data(), dq.data(), body,
                     static_cast<T*>(nullptr), batch_tangent.data());
             };
             host_rows(options, "SIMD", robots, "Body-J-jvp", compute_body_batch, compute_body_batch,
-                [&] { return checksum_entries(batch_tangent.data(), n * 6, robots); });
+                [&] { return checksum_entries(batch_tangent.data(), n * 6); });
 
             std::vector<T> com_tangent(n * 3), batch_com_tangent(n * 3 * robots);
             const auto compute_com = [&] {
@@ -372,13 +372,13 @@ namespace articulus::benchmarks
                     static_cast<T*>(nullptr), com_tangent.data());
             };
             host_rows(options, "CPU", 1, "COM-J-jvp", compute_com, compute_com,
-                [&] { return checksum_entries(com_tangent.data(), n * 3, 1); });
+                [&] { return checksum_entries(com_tangent.data(), n * 3); });
             const auto compute_com_batch = [&] {
                 articulus::simd::center_of_mass_jacobian_jvp(model, batch, state.q.data(),
                     dq.data(), static_cast<T*>(nullptr), batch_com_tangent.data());
             };
             host_rows(options, "SIMD", robots, "COM-J-jvp", compute_com_batch, compute_com_batch,
-                [&] { return checksum_entries(batch_com_tangent.data(), n * 3, robots); });
+                [&] { return checksum_entries(batch_com_tangent.data(), n * 3); });
         }
 
         // integrate(q, v, dt) along (dq, dv), difference(q, q1) along (dq, dv) and
@@ -401,7 +401,7 @@ namespace articulus::benchmarks
             const auto first = [&](const std::vector<T>& values, std::size_t count) {
                 std::vector<T> one(count);
                 for (std::size_t i = 0; i < count; ++i) {
-                    one[i] = values[i * static_cast<std::size_t>(robots)];
+                    one[i] = values[i];
                 }
                 return one;
             };
@@ -480,9 +480,9 @@ namespace articulus::benchmarks
                 [&] {
                     articulus::simd::integrate_derivatives(
                         model, workspace, q, state.v.data(), dt, batch_A.data(), batch_B.data());
-                    batched_matvec<T, Width>(
+                    batched_matvec(
                         batch_A.data(), t.dq.data(), batch_y1.data(), nv, robots);
-                    batched_matvec<T, Width>(
+                    batched_matvec(
                         batch_B.data(), t.dv.data(), batch_y2.data(), nv, robots);
                     batch_sum(nullptr);
                 },
@@ -497,9 +497,9 @@ namespace articulus::benchmarks
                 [&] {
                     articulus::simd::difference_derivatives(
                         model, workspace, q, moved.data(), batch_A.data(), batch_B.data());
-                    batched_matvec<T, Width>(
+                    batched_matvec(
                         batch_A.data(), t.dq.data(), batch_y1.data(), nv, robots);
-                    batched_matvec<T, Width>(
+                    batched_matvec(
                         batch_B.data(), t.dv.data(), batch_y2.data(), nv, robots);
                     batch_sum(nullptr);
                 },
@@ -515,9 +515,9 @@ namespace articulus::benchmarks
                 [&] {
                     articulus::simd::interpolate_derivatives(model, workspace, q, moved.data(),
                         alpha, batch_A.data(), batch_B.data(), batch_c.data());
-                    batched_matvec<T, Width>(
+                    batched_matvec(
                         batch_A.data(), t.dq.data(), batch_y1.data(), nv, robots);
-                    batched_matvec<T, Width>(
+                    batched_matvec(
                         batch_B.data(), t.dv.data(), batch_y2.data(), nv, robots);
                     batch_sum(batch_c.data());
                 },

@@ -108,29 +108,29 @@ template <class T> struct ConfigurationBatch
             q_env[13] = -T(0.03) * scale;
             q_env[14] = T(0.02) * scale;
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q_from[static_cast<std::size_t>(coordinate) * batch_size + env] = q_env[coordinate];
+                q_from[static_cast<std::size_t>(env) * nq + coordinate] = q_env[coordinate];
             }
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
                 v_env[coordinate] = T(0.01) * (T(coordinate) - T(4)) + T(0.002) * scale;
-                v[static_cast<std::size_t>(coordinate) * batch_size + env] = v_env[coordinate];
+                v[static_cast<std::size_t>(env) * nv + coordinate] = v_env[coordinate];
             }
             T q_to_env[15] { };
             articulus::integrate(model, q_env, v_env, T(0.025), q_to_env);
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q_to[static_cast<std::size_t>(coordinate) * batch_size + env]
+                q_to[static_cast<std::size_t>(env) * nq + coordinate]
                     = q_to_env[coordinate];
             }
             T difference_env[13] { };
             articulus::difference(model, q_env, q_to_env, difference_env);
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                expected_difference[static_cast<std::size_t>(coordinate) * batch_size + env]
+                expected_difference[static_cast<std::size_t>(env) * nv + coordinate]
                     = difference_env[coordinate];
             }
             expected_distance[env] = articulus::distance(model, q_env, q_to_env);
             T interpolation_env[15] { };
             articulus::interpolate(model, q_env, q_to_env, T(0.5), interpolation_env);
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                expected_interpolation[static_cast<std::size_t>(coordinate) * batch_size + env]
+                expected_interpolation[static_cast<std::size_t>(env) * nq + coordinate]
                     = interpolation_env[coordinate];
             }
         }
@@ -141,14 +141,14 @@ template <class T> struct ConfigurationBatch
             T q_env[15] { };
             T v_env[13] { };
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q_env[coordinate] = q_from[static_cast<std::size_t>(coordinate) * batch_size + env];
+                q_env[coordinate] = q_from[static_cast<std::size_t>(env) * nq + coordinate];
             }
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                v_env[coordinate] = v[static_cast<std::size_t>(coordinate) * batch_size + env];
+                v_env[coordinate] = v[static_cast<std::size_t>(env) * nv + coordinate];
             }
             articulus::integrate(model, q_env, v_env, T(0.025), q_env);
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                expected[static_cast<std::size_t>(coordinate) * batch_size + env]
+                expected[static_cast<std::size_t>(env) * nq + coordinate]
                     = q_env[coordinate];
             }
         }
@@ -291,7 +291,7 @@ template <class T> void test_cuda_zero_and_neutral()
         "CUDA zero output D2H");
     for (int env = 0; env < batch_size; ++env) {
         for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            expect_near(actual[static_cast<std::size_t>(coordinate) * batch_size + env],
+            expect_near(actual[static_cast<std::size_t>(env) * nq + coordinate],
                 expected_zero[coordinate], tolerance, "CUDA zero configuration differs from CPU");
         }
     }
@@ -303,7 +303,7 @@ template <class T> void test_cuda_zero_and_neutral()
         "CUDA neutral output D2H");
     for (int env = 0; env < batch_size; ++env) {
         for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            expect_near(actual[static_cast<std::size_t>(coordinate) * batch_size + env],
+            expect_near(actual[static_cast<std::size_t>(env) * nq + coordinate],
                 expected_neutral[coordinate], tolerance,
                 "CUDA neutral configuration differs from CPU");
         }
@@ -334,7 +334,7 @@ template <class T> void test_cuda_random_and_validity()
     for (int env = 0; env < batch_size; ++env) {
         T q_env[15] { };
         for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            q_env[coordinate] = actual[static_cast<std::size_t>(coordinate) * batch_size + env];
+            q_env[coordinate] = actual[static_cast<std::size_t>(env) * nq + coordinate];
         }
         if (!articulus::is_configuration_valid(model, q_env, tolerance)) {
             throw std::runtime_error("CUDA random configuration is invalid");
@@ -355,7 +355,7 @@ template <class T> void test_cuda_random_and_validity()
         }
     }
     std::vector<T> invalid_configuration = actual;
-    invalid_configuration[batch_size] = T(2);
+    invalid_configuration[1] = T(2);
     articulus::cuda::detail::copy_to_device(d_random, invalid_configuration.data(), q_count);
     articulus::cuda::is_configuration_valid(device_model, device_batch, d_random, d_valid);
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA invalidity synchronization");
@@ -447,14 +447,16 @@ template <class T> void test_cuda_configuration_derivatives_match_scalar()
     articulus::cuda::Batch<T> batch(
         device_model, robots, articulus::cuda::LaunchConfig::automatic_config());
     const auto upload = [&](const std::vector<T>& rows, int dims) {
-        return std::make_unique<Array>(cd::coordinate_major(rows, robots, dims));
+        (void)dims;
+        return std::make_unique<Array>(rows);
     };
     const auto output = [&](int dims) {
         return std::make_unique<Array>(static_cast<std::size_t>(dims) * robots);
     };
     const auto expect_columns = [&](const Array& actual, const std::vector<T>& expected, int dims,
                                     const std::string& message) {
-        const std::vector<T> rows = cd::robot_major(actual.download(), robots, dims);
+        (void)dims;
+        const std::vector<T> rows = actual.download();
         for (std::size_t i = 0; i < rows.size(); ++i) {
             expect_near(rows[i], expected[i], tolerance * (T(1) + std::abs(expected[i])),
                 "CUDA " + message);

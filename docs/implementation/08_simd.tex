@@ -9,9 +9,10 @@ robots. The same body index and same joint type are evaluated in all lanes:
 \end{equation}
 conceptually stores the same vector component for $W$ environments.
 
-With the layouts of Section~\ref{sec:batched-layouts}, loading one coordinate for a SIMD group is therefore contiguous. Full groups
-use one vector load/store; the final short group uses a temporary lane array
-and stores only valid lanes. When there are several packed groups, the SIMD
+With the robot-major layouts of Section~\ref{sec:batched-layouts}, a group's robots are $W$ consecutive
+blocks: loading a group gathers them into lanes with an in-register transpose ($4\times4$ \code{double} or
+$8\times8$ \code{float} on AVX2), and storing scatters them back. The final short group repeats its last
+valid robot in the empty lanes and stores only valid lanes. When there are several packed groups, the SIMD
 workspace can distribute groups over worker threads. Each worker still runs
 the same body recursion within its packed group.
 
@@ -34,19 +35,10 @@ requested.
 The dynamics algorithms run a pack's transforms and its recursion in one job, on scratch held once per worker thread,
 so the scratch stays in that worker's cache whatever the batch size. Those jobs also keep the pack's input and output
 coordinates in a small block per worker (\code{detail::PackBlock}), and the recursion reads and updates that block.
-Neighbouring packs share cache lines in the caller's coordinate-major arrays, and other workers may be running them,
-while a reverse pass updates its outputs many times; only the finished outputs reach the caller's arrays. The block
-costs a copy per pack: forward RNEA is about 5\% slower below about 256 robots, and the gains from it are largest for
-the VJPs on several workers (about 20--35\% at 2,048 robots on eight workers). False sharing is the likely
-cause of those gains, though it was not isolated.
-
-The block also makes the layout of the caller's arrays a detail of loading and storing a pack.
-\code{simd::robot\_major} runs RNEA, ABA, the mass-matrix products and their JVPs and VJPs on robot-major arrays,
-$\code{value}[\text{robot}\cdot n+\text{coordinate}]$, the default layout of a framework tensor, with no whole-array
-copy. External forces keep their own layout, so these overloads do not take them.
-
-Two instantiations of one algorithm may fuse floating-point operations differently, so the two layouts agree to
-rounding rather than bit for bit (\code{tests/simd/robot\_major\_tests.cpp}).
+Loading the block is where the caller's robot-major blocks are transposed into lanes, and storing it is where they
+are transposed back; a reverse pass, which updates its outputs many times, only ever touches the block. Large
+outputs (dense matrices, Jacobians, frame arrays) go through a per-worker tile instead, flushed to the caller's
+arrays with the same transpose once the pack is done.
 
 A workspace normally owns a pool of threads, but one built with an \code{ExternalThreadTeam} runs its jobs on another
 runtime's threads, such as PyTorch's OpenMP team (Section~\ref{sec:bindings}). Worker indices then come from the order

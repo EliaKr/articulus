@@ -9,11 +9,10 @@
  *
  * The same quantities and conventions as the scalar `algorithm/constrained_dynamics.hpp`, for every robot of a
  * batch, with one contact set for the whole batch and the layouts of `simd/contacts.hpp`. The references are
- * `references[(contact * 7 + entry) * batch_size + robot]`, or in `simd::robot_major`
- * `references[robot * 7 * contacts + contact * 7 + entry]`. Body-local wrenches (`external_forces`, and their
- * tangents for the JVPs) are in `aba`'s batch layout, `[(body * 6 + component) * batch_size + robot]`, in both
- * namespaces. A pack iterates until all its robots have converged;
- * the result is the most refinements and the largest residual over the batch.
+ * `references[(robot * contacts + contact) * 7 + entry]`. Body-local wrenches (`external_forces`, and their
+ * tangents for the JVPs) are in `aba`'s layout, `[(robot * num_bodies + body) * 6 + component]`. A pack
+ * iterates until all its robots have converged; the result is the most refinements and the largest residual over
+ * the batch.
  *
  * @guide{math,Section "Constrained dynamics"}
  */
@@ -38,7 +37,7 @@ namespace articulus::simd
     {
 
         // Body-local wrenches and their tangents, `aba`'s layout
-        // (`forces[(body * 6 + component) * batch + robot]`), either null.
+        // (`forces[(robot * num_bodies + body) * 6 + component]`), either null.
         template <class T> struct ConstraintExternal
         {
             const T* forces { nullptr };
@@ -63,7 +62,7 @@ namespace articulus::simd
 
         // `job(context, block, packed_robot)` for every pack, with the set attached, the
         // transforms at q, the body-local wrenches, and the constraint scratch.
-        template <bool HasMimic, ArrayLayout Layout, class T, int Width, class Job>
+        template <bool HasMimic, class T, int Width, class Job>
         void constraint_pass(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const T* q, const T* references, bool cotangents,
             const ConstraintExternal<T>& external, Job&& job)
@@ -73,13 +72,13 @@ namespace articulus::simd
             auto* jvp_storage = &workspace.jvp_storage();
             auto* vjp_storage = cotangents ? &workspace.vjp_storage() : nullptr;
             auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
-            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+            for_each_block_pack<HasMimic>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
                         nullptr, packed_robot, nullptr, nullptr };
                     context.slot = worker;
                     block.attach(context);
-                    attach_contacts<Layout>(context, &contacts, arrays);
+                    attach_contacts(context, &contacts, arrays);
                     context.jvp_storage = jvp_storage;
                     context.vjp_storage = vjp_storage;
                     if constexpr (HasMimic) {
@@ -96,7 +95,7 @@ namespace articulus::simd
 
         // Validation, the scratch, and the pass; the result over the batch from what each job
         // recorded with record_constraint_status.
-        template <ArrayLayout Layout, class T, int Width, class Job>
+        template <class T, int Width, class Job>
         ConstraintResult<T> constraint_run(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
             const T* references, bool cotangents, const ConstraintExternal<T>& external, Job&& job)
@@ -119,10 +118,10 @@ namespace articulus::simd
             workspace.reserve_constraints(set.size(), set.force_dimension());
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
-                constraint_pass<true, Layout>(
+                constraint_pass<true>(
                     model, workspace, set, q, references, cotangents, external, job);
             } else {
-                constraint_pass<false, Layout>(
+                constraint_pass<false>(
                     model, workspace, set, q, references, cotangents, external, job);
             }
             ConstraintResult<T> result { };
@@ -157,23 +156,19 @@ namespace articulus::simd
         }
 
         // Index of value `entry` (of `entries` per robot) of robot `robot` in a batch array.
-        template <ArrayLayout Layout>
-        std::size_t batch_index(
-            std::size_t entry, std::size_t entries, std::size_t batch, std::size_t robot)
+        inline std::size_t batch_index(std::size_t entry, std::size_t entries, std::size_t robot)
         {
-            return Layout == ArrayLayout::robot_major ? robot * entries + entry
-                                                      : entry * batch + robot;
+            return robot * entries + entry;
         }
 
-        // The batch's dense arrays (coordinate-major, as the dense SIMD outputs are; J in the
-        // frames in the layout of the passes that write it), and each worker's scalar dense solve
-        // with its vectors.
+        // The batch's dense arrays (robot-major, as the dense SIMD outputs are; the contacts'
+        // frames lane-wise, robot fastest, as the passes store them), and each worker's scalar
+        // dense solve with its vectors.
         template <class T> struct ConstraintBatch
         {
             std::size_t B, N, K, count;
             T *Dq, *Dv, *M, *Jc, *R2q, *R2v, *frames, *workers, *extra;
             std::size_t per_worker, dense;
-            bool robot_major;
             ModelView<T> model;
             ContactSetView<T> set;
         };
@@ -192,8 +187,7 @@ namespace articulus::simd
             std::fill(d.Jc, d.Jc + d.B * d.K * d.N, T(0));
         }
 
-        // `q` is in the layout `Layout`; the dense SIMD functions take it coordinate-major.
-        template <ArrayLayout Layout = ArrayLayout::coordinate_major, class T, int Width>
+        template <class T, int Width>
         ConstraintBatch<T> constraint_batch(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const T* q, std::size_t extra = 0)
         {
@@ -204,7 +198,6 @@ namespace articulus::simd
             d.N = static_cast<std::size_t>(model.nv());
             d.K = static_cast<std::size_t>(set.force_dimension());
             d.count = static_cast<std::size_t>(set.size());
-            d.robot_major = Layout == ArrayLayout::robot_major;
             d.model = model.view();
             d.set = set.view();
             d.dense = articulus::detail::constraint_dense_size<T>(
@@ -213,11 +206,8 @@ namespace articulus::simd
             const std::size_t square = d.N * d.N, wide = d.K * d.N, maps = 12 * d.count;
             const std::size_t workers
                 = static_cast<std::size_t>(workspace.thread_count()) * d.per_worker;
-            const std::size_t transposed = Layout == ArrayLayout::robot_major
-                ? d.B * static_cast<std::size_t>(model.nq())
-                : 0;
             auto& dense = workspace.constraint_dense(
-                d.B * (3 * square + 3 * wide + maps) + workers + extra + transposed);
+                d.B * (3 * square + 3 * wide + maps) + workers + extra);
             d.Dq = dense.data();
             d.Dv = d.Dq + d.B * square;
             d.M = d.Dv + d.B * square;
@@ -227,18 +217,7 @@ namespace articulus::simd
             d.frames = d.R2v + d.B * wide;
             d.workers = d.frames + d.B * maps;
             d.extra = d.workers + workers;
-            const T* coordinate_q = q;
-            if (Layout == ArrayLayout::robot_major) {
-                T* major = d.extra + extra;
-                const std::size_t nq = static_cast<std::size_t>(model.nq());
-                for (std::size_t robot = 0; robot < d.B; ++robot) {
-                    for (std::size_t i = 0; i < nq; ++i) {
-                        major[i * d.B + robot] = q[robot * nq + i];
-                    }
-                }
-                coordinate_q = major;
-            }
-            crba(model, workspace, coordinate_q, d.M);
+            crba(model, workspace, q, d.M);
             begin_frame_pass(d);
             return d;
         }
@@ -257,22 +236,22 @@ namespace articulus::simd
             auto scratch
                 = articulus::detail::constraint_dense_layout(own, d.model, d.set, settings);
             for (std::size_t i = 0; i < N * N; ++i) {
-                scratch.M[i] = d.M[i * B + robot];
+                scratch.M[i] = d.M[robot * N * N + i];
             }
             for (std::size_t i = 0; i < K * N; ++i) {
-                scratch.Jc[i] = d.robot_major ? d.Jc[robot * K * N + i] : d.Jc[i * B + robot];
+                scratch.Jc[i] = d.Jc[robot * K * N + i];
             }
             for (std::size_t i = 0; i < 12 * d.count; ++i) {
                 scratch.frames[i] = d.frames[i * B + robot];
             }
             if (derivatives) {
                 for (std::size_t i = 0; i < N * N; ++i) {
-                    scratch.Dq[i] = d.Dq[i * B + robot];
-                    scratch.Dv[i] = d.Dv[i * B + robot];
+                    scratch.Dq[i] = d.Dq[robot * N * N + i];
+                    scratch.Dv[i] = d.Dv[robot * N * N + i];
                 }
                 for (std::size_t i = 0; i < K * N; ++i) {
-                    scratch.R2q[i] = d.R2q[i * B + robot];
-                    scratch.R2v[i] = d.R2v[i * B + robot];
+                    scratch.R2q[i] = d.R2q[robot * K * N + i];
+                    scratch.R2v[i] = d.R2v[robot * K * N + i];
                 }
             }
             scratch.solve.prepare();
@@ -315,20 +294,10 @@ namespace articulus::simd
                 = articulus::detail::constraint_dense_layout(own, d.model, d.set, settings);
             vectors = own + (size - 2 * N - 2 * K);
             for (std::size_t i = 0; i < N * N; ++i) {
-                scratch.M[i] = load_dense_lanes<T, Width>(d.M, i, B, base);
+                scratch.M[i] = load_dense_robots<T, Width>(d.M, i, N * N, B, base);
             }
             for (std::size_t i = 0; i < K * N; ++i) {
-                if (!d.robot_major) {
-                    scratch.Jc[i] = load_dense_lanes<T, Width>(d.Jc, i, B, base);
-                    continue;
-                }
-                std::array<T, Width> lanes { };
-                for (int lane = 0; lane < Width; ++lane) {
-                    const int robot = base + lane < B ? base + lane : B - 1;
-                    lanes[static_cast<std::size_t>(lane)]
-                        = d.Jc[static_cast<std::size_t>(robot) * K * N + i];
-                }
-                scratch.Jc[i] = P::load(lanes.data());
+                scratch.Jc[i] = load_dense_robots<T, Width>(d.Jc, i, K * N, B, base);
             }
             for (std::size_t i = 0; i < 12 * d.count; ++i) {
                 scratch.frames[i] = load_dense_lanes<T, Width>(d.frames, i, B, base);
@@ -339,7 +308,7 @@ namespace articulus::simd
 
         // Entry `entry` (of `entries` per robot) of a pack's robots in a batch array of layout
         // `Layout` (a short last pack repeats its last robot), scaled; and the store back.
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         Pack<T, Width> gather_pack(const T* batch_array, std::size_t entry, std::size_t entries,
             std::size_t B, int base, T scale = T(1))
         {
@@ -348,49 +317,48 @@ namespace articulus::simd
                 const std::size_t robot = static_cast<std::size_t>(
                     base + lane < static_cast<int>(B) ? base + lane : static_cast<int>(B) - 1);
                 lanes[static_cast<std::size_t>(lane)] = batch_array != nullptr
-                    ? scale * batch_array[batch_index<Layout>(entry, entries, B, robot)]
+                    ? scale * batch_array[batch_index(entry, entries, robot)]
                     : T(0);
             }
             return Pack<T, Width>::load(lanes.data());
         }
 
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         void scatter_pack(T* batch_array, std::size_t entry, std::size_t entries, std::size_t B,
             int base, const Pack<T, Width>& value, bool add = false)
         {
             for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
-                T& target = batch_array[batch_index<Layout>(
-                    entry, entries, B, static_cast<std::size_t>(base + lane))];
+                T& target = batch_array[batch_index(entry, entries, static_cast<std::size_t>(base + lane))];
                 target = add ? target + value.lane(lane) : value.lane(lane);
             }
         }
 
-        template <ArrayLayout Layout, class T>
-        void gather(const T* batch_array, std::size_t entries, std::size_t B, std::size_t robot,
+        template <class T>
+        void gather(const T* batch_array, std::size_t entries, std::size_t robot,
             T* values, T scale = T(1))
         {
             for (std::size_t i = 0; i < entries; ++i) {
                 values[i] = batch_array != nullptr
-                    ? scale * batch_array[batch_index<Layout>(i, entries, B, robot)]
+                    ? scale * batch_array[batch_index(i, entries, robot)]
                     : T(0);
             }
         }
 
-        template <ArrayLayout Layout, class T>
-        void scatter(T* batch_array, std::size_t entries, std::size_t B, std::size_t robot,
+        template <class T>
+        void scatter(T* batch_array, std::size_t entries, std::size_t robot,
             const T* values, bool add = false)
         {
             for (std::size_t i = 0; i < entries; ++i) {
-                T& target = batch_array[batch_index<Layout>(i, entries, B, robot)];
+                T& target = batch_array[batch_index(i, entries, robot)];
                 target = add ? target + values[i] : values[i];
             }
         }
 
         // Each robot's x and y of K (x, y) = (b1, scale_b2 * b2) on whole packs, with b2 projected
         // for redundant contacts when `project`: x into `x_out` (added when `add_x`), scale_y * y
-        // into `y_out`. b1 and b2 are batch arrays in `Layout` (null is zero). A pack with a
+        // into `y_out`. b1 and b2 are robot-major batch arrays (null is zero). A pack with a
         // singular lane solves its robots one by one, and only those can need the projection.
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         void direct_solves(Workspace<T, Width>& workspace, const ConstraintSettings<T>& settings,
             ConstraintBatch<T>& d, const T* b1, const T* b2, T scale_b2, bool project, T* x_out,
             bool add_x, T* y_out, T scale_y)
@@ -403,8 +371,8 @@ namespace articulus::simd
                 T* v2 = v1 + N;
                 T* x = v2 + K;
                 T* y = x + N;
-                gather<Layout>(b1, N, B, robot, v1);
-                gather<Layout>(b2, K, B, robot, v2, scale_b2);
+                gather(b1, N, robot, v1);
+                gather(b2, K, robot, v2, scale_b2);
                 if (project && articulus::detail::direct_singular(direct)) {
                     articulus::detail::direct_project_cotangent(direct, v2, v2);
                 }
@@ -412,8 +380,8 @@ namespace articulus::simd
                 for (std::size_t c = 0; c < K; ++c) {
                     y[c] *= scale_y;
                 }
-                scatter<Layout>(x_out, N, B, robot, x, add_x);
-                scatter<Layout>(y_out, K, B, robot, y);
+                scatter(x_out, N, robot, x, add_x);
+                scatter(y_out, K, robot, y);
             };
             Pack<T, Width>* packs = reserve_constraint_packs(d, workspace);
             workspace.parallel_for(workspace.packed_batch_size(), [&](int pack, int worker) {
@@ -432,17 +400,17 @@ namespace articulus::simd
                 P* x = v2 + K;
                 P* y = x + N;
                 for (std::size_t i = 0; i < N; ++i) {
-                    v1[i] = gather_pack<Layout, T, Width>(b1, i, N, B, base);
+                    v1[i] = gather_pack<T, Width>(b1, i, N, B, base);
                 }
                 for (std::size_t c = 0; c < K; ++c) {
-                    v2[c] = gather_pack<Layout, T, Width>(b2, c, K, B, base, scale_b2);
+                    v2[c] = gather_pack<T, Width>(b2, c, K, B, base, scale_b2);
                 }
                 articulus::detail::direct_solve(direct, b1 != nullptr ? v1 : nullptr, v2, x, y);
                 for (std::size_t i = 0; i < N; ++i) {
-                    scatter_pack<Layout>(x_out, i, N, B, base, x[i], add_x);
+                    scatter_pack(x_out, i, N, B, base, x[i], add_x);
                 }
                 for (std::size_t c = 0; c < K; ++c) {
-                    scatter_pack<Layout>(y_out, c, K, B, base, y[c] * P(scale_y));
+                    scatter_pack(y_out, c, K, B, base, y[c] * P(scale_y));
                 }
             });
         }
@@ -450,7 +418,7 @@ namespace articulus::simd
         // The direct solve of every robot: the free dynamics (or the impulses' free residual)
         // with the maps in a pass, then each robot's x and y of K (x, y) = (0, -r); x is added
         // to `jump`'s robot. Per-robot iterations and residuals go to `status` (2 per robot).
-        template <ArrayLayout Layout, class T, int Width, class Free>
+        template <class T, int Width, class Free>
         ConstraintResult<T> direct_run(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
             const T* references, const ConstraintExternal<T>& external, ConstraintBatch<T>& d,
@@ -459,7 +427,7 @@ namespace articulus::simd
             const std::size_t B = d.B, N = d.N, K = d.K;
             T* r = workspace.constraint_values(2, set.force_dimension());
             begin_frame_pass(d);
-            constraint_run<Layout>(model, workspace, set, settings, q, references, false, external,
+            constraint_run(model, workspace, set, settings, q, references, false, external,
                 [&](auto& context, auto& block, int packed_robot) {
                     free(context, block, packed_robot, r);
                     constraint_frame_pass(context, d);
@@ -472,15 +440,15 @@ namespace articulus::simd
                 T* b2 = vectors;
                 T* x = b2 + K;
                 T* y = x + N;
-                gather<Layout>(r, K, B, robot, b2, T(-1));
+                gather(r, K, robot, b2, T(-1));
                 status[2 * robot] = T(articulus::detail::direct_solve(
                     direct, static_cast<const T*>(nullptr), b2, x, y));
                 for (std::size_t c = 0; c < K; ++c) {
                     b2[c] = -b2[c];
                 }
                 status[2 * robot + 1] = articulus::detail::direct_residual(direct, x, b2);
-                scatter<Layout>(jump, N, B, robot, x, true);
-                scatter<Layout>(forces, K, B, robot, y);
+                scatter(jump, N, robot, x, true);
+                scatter(forces, K, robot, y);
             };
             Pack<T, Width>* packs = reserve_constraint_packs(d, workspace);
             workspace.parallel_for(workspace.packed_batch_size(), [&](int pack, int worker) {
@@ -498,17 +466,17 @@ namespace articulus::simd
                 P* x = b2 + K;
                 P* y = x + N;
                 for (std::size_t c = 0; c < K; ++c) {
-                    b2[c] = gather_pack<Layout, T, Width>(r, c, K, B, base, T(-1));
+                    b2[c] = gather_pack<T, Width>(r, c, K, B, base, T(-1));
                 }
                 const int iterations = articulus::detail::direct_solve(
                     direct, static_cast<const P*>(nullptr), b2, x, y);
                 articulus::detail::negate_values(b2, static_cast<int>(K));
                 const P residual = articulus::detail::direct_residual(direct, x, b2);
                 for (std::size_t i = 0; i < N; ++i) {
-                    scatter_pack<Layout>(jump, i, N, B, base, x[i], true);
+                    scatter_pack(jump, i, N, B, base, x[i], true);
                 }
                 for (std::size_t c = 0; c < K; ++c) {
-                    scatter_pack<Layout>(forces, c, K, B, base, y[c]);
+                    scatter_pack(forces, c, K, B, base, y[c]);
                 }
                 for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
                     status[2 * (base + lane)] = T(iterations);
@@ -523,7 +491,7 @@ namespace articulus::simd
             return result;
         }
 
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         ConstraintResult<T> constrained_aba(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const T* q, const T* v, const T* tau,
             const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references,
@@ -531,9 +499,9 @@ namespace articulus::simd
         {
             const int nv = model.nv();
             if (settings.solver == ConstraintSolver::Direct) {
-                auto d = constraint_batch<Layout>(
+                auto d = constraint_batch(
                     model, workspace, set, q, 2 * static_cast<std::size_t>(workspace.batch_size()));
-                return direct_run<Layout>(model, workspace, set, settings, q, references, external,
+                return direct_run(model, workspace, set, settings, q, references, external,
                     d, a, lambda, [&](auto& context, auto& block, int packed_robot, T* r) {
                         context.v_input = block.input(v, nv);
                         context.tau_input = block.input(tau, nv);
@@ -545,7 +513,7 @@ namespace articulus::simd
                         block.store(pack_a, a, nv);
                     });
             }
-            return constraint_run<Layout>(model, workspace, set, settings, q, references, false,
+            return constraint_run(model, workspace, set, settings, q, references, false,
                 external, [&](auto& context, auto& block, int packed_robot) {
                     context.v_input = block.input(v, nv);
                     context.tau_input = block.input(tau, nv);
@@ -560,18 +528,18 @@ namespace articulus::simd
                 });
         }
 
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         ConstraintResult<T> impulse_dynamics(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const T* q, const T* v, T restitution,
             const ConstraintSettings<T>& settings, T* v_plus, T* impulse)
         {
             const int nv = model.nv();
             if (settings.solver == ConstraintSolver::Direct) {
-                auto d = constraint_batch<Layout>(
+                auto d = constraint_batch(
                     model, workspace, set, q, 2 * static_cast<std::size_t>(workspace.batch_size()));
                 const std::size_t count = static_cast<std::size_t>(workspace.batch_size()) * nv;
                 std::copy(v, v + count, v_plus);
-                return direct_run<Layout>(model, workspace, set, settings, q,
+                return direct_run(model, workspace, set, settings, q,
                     static_cast<const T*>(nullptr), ConstraintExternal<T> { }, d, v_plus, impulse,
                     [&](auto& context, auto& block, int, T* r) {
                         context.v_input = block.input(v, nv);
@@ -580,7 +548,7 @@ namespace articulus::simd
                             context, Pack<T, Width>(restitution), r);
                     });
             }
-            return constraint_run<Layout>(model, workspace, set, settings, q,
+            return constraint_run(model, workspace, set, settings, q,
                 static_cast<const T*>(nullptr), false, ConstraintExternal<T> { },
                 [&](auto& context, auto& block, int packed_robot) {
                     const T* pack_v = block.input(v, nv);
@@ -599,7 +567,7 @@ namespace articulus::simd
     } // namespace detail
 
     // clang-format off
-    /** @brief See `articulus::constrained_aba`, for every robot (coordinate-major arrays). */
+    /** @brief See `articulus::constrained_aba`, for every robot. */
     // clang-format on
     template <class T, int Width>
     ConstraintResult<T> constrained_aba(const Model<T>& model, Workspace<T, Width>& workspace,
@@ -607,26 +575,26 @@ namespace articulus::simd
         const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr,
         const T* external_forces = nullptr)
     {
-        return detail::constrained_aba<ArrayLayout::coordinate_major>(model, workspace, set, q, v,
+        return detail::constrained_aba(model, workspace, set, q, v,
             tau, settings, a, lambda, references,
             detail::ConstraintExternal<T> { external_forces });
     }
 
     // clang-format off
-    /** @brief See `articulus::impulse_dynamics`, for every robot (coordinate-major arrays). */
+    /** @brief See `articulus::impulse_dynamics`, for every robot. */
     // clang-format on
     template <class T, int Width>
     ConstraintResult<T> impulse_dynamics(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, T restitution,
         const ConstraintSettings<T>& settings, T* v_plus, T* impulse)
     {
-        return detail::impulse_dynamics<ArrayLayout::coordinate_major>(
+        return detail::impulse_dynamics(
             model, workspace, set, q, v, restitution, settings, v_plus, impulse);
     }
 
     // clang-format off
     /**
-     * @brief See `articulus::delassus`: `G[(column * force_dimension + row) * batch_size + robot]`.
+     * @brief See `articulus::delassus`: `G[(robot * force_dimension + column) * force_dimension + row]`.
      * @complexity `simd::crba`, one pass for the contacts' frames and per-robot tree-sparse solves.
      */
     // clang-format on
@@ -638,7 +606,7 @@ namespace articulus::simd
         auto d = detail::constraint_batch(model, workspace, set, q);
         const std::size_t B = d.B, K = d.K;
         const int m = static_cast<int>(K);
-        detail::constraint_run<ArrayLayout::coordinate_major>(model, workspace, set, settings, q,
+        detail::constraint_run(model, workspace, set, settings, q,
             static_cast<const T*>(nullptr), false, detail::ConstraintExternal<T> { },
             [&](auto& context, auto&, int) {
                 articulus::detail::algorithm_core::contact_world_transforms(context);
@@ -668,9 +636,9 @@ namespace articulus::simd
             if (!packed.dense.solve.failed) {
                 const auto* values = delassus_of(packed.dense);
                 for (std::size_t i = 0; i < K * K; ++i) {
-                    detail::store_dense_lanes<T, Width>(
+                    detail::store_dense_robots<T, Width>(
                         values[i] + Pack<T, Width>(i % (K + 1) == 0 ? damping : T(0)), G, i,
-                        static_cast<int>(B), base);
+                        K * K, static_cast<int>(B), base);
                 }
                 return;
             }
@@ -680,35 +648,11 @@ namespace articulus::simd
                 auto direct = detail::constraint_robot(d, settings, worker, robot, false, vectors);
                 const T* values = delassus_of(direct.dense);
                 for (std::size_t i = 0; i < K * K; ++i) {
-                    G[i * B + robot] = values[i] + (i % (K + 1) == 0 ? damping : T(0));
+                    G[robot * K * K + i] = values[i] + (i % (K + 1) == 0 ? damping : T(0));
                 }
             }
         });
     }
 
-    namespace robot_major
-    {
-
-        template <class T, int Width>
-        ConstraintResult<T> constrained_aba(const Model<T>& model, Workspace<T, Width>& workspace,
-            const ContactSet<T>& set, const T* q, const T* v, const T* tau,
-            const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr,
-            const T* external_forces = nullptr)
-        {
-            return simd::detail::constrained_aba<ArrayLayout::robot_major>(model, workspace, set, q,
-                v, tau, settings, a, lambda, references,
-                simd::detail::ConstraintExternal<T> { external_forces });
-        }
-
-        template <class T, int Width>
-        ConstraintResult<T> impulse_dynamics(const Model<T>& model, Workspace<T, Width>& workspace,
-            const ContactSet<T>& set, const T* q, const T* v, T restitution,
-            const ConstraintSettings<T>& settings, T* v_plus, T* impulse)
-        {
-            return simd::detail::impulse_dynamics<ArrayLayout::robot_major>(
-                model, workspace, set, q, v, restitution, settings, v_plus, impulse);
-        }
-
-    } // namespace robot_major
 
 } // namespace articulus::simd

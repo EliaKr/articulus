@@ -10,9 +10,8 @@
 for $(a,\lambda)$, with $\lambda$ in the contacts' coordinates as the dynamics of Section~\ref{sec:impl-contacts} take
 it. Next to \code{constrained\_aba} are \code{impulse\_dynamics} ($v^+$ and the impulses of an impact with restitution
 $e$) and \code{delassus} ($G=J_cM^{-1}J_c^{\mathsf T}+\epsilon I$). Each has \code{\_jvp}, \code{\_vjp} and dense
-\code{\_derivatives} in the split headers, and the SIMD (\code{simd::}, both layouts) and CUDA (\code{cuda::}, on the
-batch's attached set) versions take the same arguments in their layouts. The dense SIMD outputs are coordinate-major
-only, as the other dense SIMD outputs.
+\code{\_derivatives} in the split headers, and the SIMD (\code{simd::}) and CUDA (\code{cuda::}, on the
+batch's attached set) versions take the same arguments, robot-major, as the other batched functions.
 
 \code{ConstraintSettings} (\code{model/contacts.hpp}) selects the solver (\code{Recursive} or \code{Direct}), the
 proximal parameter $\mu$ and its adaptation (\code{mu\_min}, \code{mu\_decrease}, \code{mu\_stall}), the tolerance and
@@ -192,10 +191,10 @@ case: the refinements start from $y_f=0$ and return the least-norm $\delta\lambd
   batch-sized contact-value arrays; the direct and dense paths (\code{constraint\_batch}) reserve them first.
   \code{ConstraintBatch} holds \code{simd::crba}'s $M$, and $J_{\mathrm{loc}}$ and the frames' transforms from the
   pass that needs them (\code{constraint\_frame\_pass}, after \code{begin\_frame\_pass} zeroes $J_{\mathrm{loc}}$: the walk
-  adds). $J_{\mathrm{loc}}$ is in the layout of that pass, robot-major for the robot-major functions
-  (\code{robot\_major}); the frames are always coordinate-major. The dense work runs on whole packs on the worker
-  threads: \code{constraint\_pack} gathers a pack's $M$, $J_{\mathrm{loc}}$ and frames (contiguous loads of the
-  coordinate-major arrays; a short last pack repeats its last robot) into the pack scratch of
+  adds). $M$ and $J_{\mathrm{loc}}$ are robot-major; the frames are kept lane-wise (entry-major with the robots
+  inside), as the passes store them. The dense work runs on whole packs on the worker
+  threads: \code{constraint\_pack} gathers a pack's $M$, $J_{\mathrm{loc}}$ and frames (transposing loads of the
+  robot-major blocks; a short last pack repeats its last robot) into the pack scratch of
   \code{Workspace::constraint\_packs}, sized before the parallel loop (\code{reserve\_constraint\_packs}), and the dense
   solve runs with $T$ a pack (\code{simd/detail/pack\_dense.hpp} gives its lane-wise tests). A pack takes that path only
   when every lane's $M$ and $G$ factor exactly; otherwise the solve sets \code{fallback} and the pack's robots go through

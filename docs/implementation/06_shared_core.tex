@@ -57,9 +57,9 @@ three backends.
 Backend & Parallel unit & Primary storage view & Main overhead\\
 \midrule
 Scalar CPU & one robot, one tree & contiguous per-robot vectors & none beyond fixed-size arithmetic\\
-SIMD CPU & one lane per robot & coordinate/component-major SoA & packing groups and tail handling\\
-Threaded SIMD & one packed group per worker & SoA groups & worker scheduling\\
-CUDA & one thread per robot & coordinate/component-major, environment-fastest SoA & launch and device memory\\
+SIMD CPU & one lane per robot & robot-major arrays, packed SoA lanes inside & packing groups and tail handling\\
+Threaded SIMD & one packed group per worker & packed groups & worker scheduling\\
+CUDA & one thread per robot & robot-major arrays, environment-fastest scratch & launch and device memory\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -67,18 +67,24 @@ CUDA & one thread per robot & coordinate/component-major, environment-fastest So
 \subsection{Batched layouts}
 \label{sec:batched-layouts}
 
-Both batched backends use the same layouts. With $B$ the batch size, the state arrays use
+Both batched backends use the same caller-facing layout: robot-major. A batch array is the
+single-robot arrays stacked, robot $r$'s block at $r$ times their size and in exactly the scalar
+entry order (row-major dense matrices, column-major Jacobians). The state arrays use
 \begin{equation}
-  q[\text{coordinate}\cdot B+\text{robot}],
+  q[\text{robot}\cdot n_q+\text{coordinate}],
   \label{eq:batch-layout}
 \end{equation}
-and likewise $v$, $a$, and $\tau$. External wrenches use
+and likewise $v$, $a$, and $\tau$ with $n_v$. External wrenches use
 \begin{equation}
-  F_{\mathrm{ext}}[(6\cdot\text{body}+\text{component})\cdot B+\text{robot}],
-  \qquad \text{component}=\text{torque }x,y,z,\text{ then force }x,y,z.
+  F_{\mathrm{ext}}[(\text{robot}\cdot n_b+\text{body})\cdot 6+\text{component}],
+  \qquad \text{component}=\text{torque }x,y,z,\text{ then force }x,y,z,
   \label{eq:batch-external-force-layout}
 \end{equation}
-The scalar API instead takes one body-local \code{SpatialForce<T>} per body.
+the memory of one body-local \code{SpatialForce<T>} per body and robot. This is the
+\code{(batch, dims)} layout of NumPy arrays and framework tensors, so bindings use them in place.
+The internal workspaces keep their own layouts: SIMD packs hold one coordinate of $W$ robots per
+register, and CUDA scratch is environment-fastest; only a pack's or a thread's loads and stores see
+the caller's arrays.
 
 \subsection{Where backends differ on purpose}
 

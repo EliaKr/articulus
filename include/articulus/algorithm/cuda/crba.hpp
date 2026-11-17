@@ -25,7 +25,7 @@ namespace articulus::cuda
      * Position-only. Read the result with `Batch::download_mass_matrix`
      * or `Batch::mass_matrix_device()`.
      *
-     * @layout Entry-major, environment-fastest: `M[(row * nv + column) * B + env]`.
+     * @layout Robot-major: `M[(env * nv + row) * nv + column]`.
      * @impl One thread per robot; composite inertias are accumulated leaves-to-root in scratch.
      * @complexity @f$O(N_b\,d)@f$ for tree depth @f$d@f$.
      */

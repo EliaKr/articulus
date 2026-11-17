@@ -94,8 +94,8 @@ namespace articulus::detail::algorithm_core
     // Fill the dense nv x nv joint-space mass matrix M from the composite
     // inertias accumulate_composite_inertia left behind. Every entry belongs
     // to a joint pair is written explicitly through the context (which owns
-    // M's actual layout: a flat row-major matrix for the scalar backend, an
-    // entry-major/robot-fastest batch layout for SIMD and CUDA), including
+    // M's actual layout: a flat row-major matrix for the scalar backend, one
+    // such matrix per robot (robot-major) for SIMD and CUDA), including
     // the symmetric mirror of every off-diagonal block; entries for unrelated
     // joint pairs are never touched, so the caller must have already cleared
     // M once (see crba() below).

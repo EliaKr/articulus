@@ -26,7 +26,7 @@ namespace articulus::cuda
      *
      * Reads uploaded `q` and `dtau` (== `x`), writes to `Batch::inverse_mass_matvec_z_device`.
      *
-     * @layout Coordinate-major, environment-fastest, like `inverse_mass_matrix`.
+     * @layout Robot-major, like `inverse_mass_matrix`.
      * @impl One thread per robot, asynchronous on the batch stream; position-only. Mimic
      * joints are supported through the same constraint-embedding cluster factorization
      * `inverse_mass_matrix` itself builds.

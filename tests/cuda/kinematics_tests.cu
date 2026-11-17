@@ -55,8 +55,8 @@ namespace
         for (int coordinate = 0; coordinate < nq; ++coordinate) {
             for (int robot = 0; robot < batch_size; ++robot) {
                 const T value = static_cast<T>(2.5 * unit(generator));
-                aligned_state.q_at(coordinate)[robot] = value;
-                general_state.q_at(coordinate)[robot] = value;
+                aligned_state.q_of(robot)[coordinate] = value;
+                general_state.q_of(robot)[coordinate] = value;
             }
         }
         for (int coordinate = 0; coordinate < nv; ++coordinate) {
@@ -64,12 +64,12 @@ namespace
                 const T v = static_cast<T>(1.5 * unit(generator));
                 const T a = static_cast<T>(1.5 * unit(generator));
                 const T tau = static_cast<T>(1.5 * unit(generator));
-                aligned_state.v_at(coordinate)[robot] = v;
-                general_state.v_at(coordinate)[robot] = v;
-                aligned_state.a_at(coordinate)[robot] = a;
-                general_state.a_at(coordinate)[robot] = a;
-                aligned_state.tau_at(coordinate)[robot] = tau;
-                general_state.tau_at(coordinate)[robot] = tau;
+                aligned_state.v_of(robot)[coordinate] = v;
+                general_state.v_of(robot)[coordinate] = v;
+                aligned_state.a_of(robot)[coordinate] = a;
+                general_state.a_of(robot)[coordinate] = a;
+                aligned_state.tau_of(robot)[coordinate] = tau;
+                general_state.tau_of(robot)[coordinate] = tau;
             }
         }
 
@@ -115,14 +115,14 @@ namespace
         for (int coordinate = 0; coordinate < nv; ++coordinate) {
             for (int robot = 0; robot < batch_size; ++robot) {
                 const double tau_scale
-                    = 1.0 + std::abs(static_cast<double>(tau_g.tau_at(coordinate)[robot]));
-                articulus_test::expect_near(tau_a.tau_at(coordinate)[robot],
-                    tau_g.tau_at(coordinate)[robot], tolerance * tau_scale,
+                    = 1.0 + std::abs(static_cast<double>(tau_g.tau_of(robot)[coordinate]));
+                articulus_test::expect_near(tau_a.tau_of(robot)[coordinate],
+                    tau_g.tau_of(robot)[coordinate], tolerance * tau_scale,
                     "CUDA axis-aligned RNEA matches the general path");
                 const double acc_scale
-                    = 1.0 + std::abs(static_cast<double>(acc_g.a_at(coordinate)[robot]));
-                articulus_test::expect_near(acc_a.a_at(coordinate)[robot],
-                    acc_g.a_at(coordinate)[robot], tolerance * acc_scale,
+                    = 1.0 + std::abs(static_cast<double>(acc_g.a_of(robot)[coordinate]));
+                articulus_test::expect_near(acc_a.a_of(robot)[coordinate],
+                    acc_g.a_of(robot)[coordinate], tolerance * acc_scale,
                     "CUDA axis-aligned ABA matches the general path");
             }
         }
@@ -210,7 +210,7 @@ template <class T> void test_cuda_forward_kinematics()
                 "CUDA body pose differs from CPU");
         }
         for (int frame = 0; frame < model.num_frames(); ++frame) {
-            expect_pose_near(device_frame_poses[chain.body_index(frame, env)],
+            expect_pose_near(device_frame_poses[chain.frame_index(frame, env)],
                 host_workspace.frame_pose[frame], Chain<T>::pose_tolerance,
                 "CUDA frame pose differs from CPU");
         }
@@ -282,7 +282,7 @@ template <class T> void test_cuda_velocities()
     chain.batch.download_frame_velocity(
         tool, target_world_frame_velocity, articulus::ReferenceFrame::LocalWorldAligned);
     for (int env = 0; env < batch_size; ++env) {
-        const std::size_t frame_index = chain.body_index(tool, env);
+        const std::size_t frame_index = chain.frame_index(tool, env);
         expect_motion_near(target_frame_velocity[env], device_frame_velocities[frame_index],
             split_tolerance, "CUDA target frame velocity differs from all-frame result");
         expect_motion_near(target_world_frame_velocity[env],
@@ -315,7 +315,7 @@ template <class T> void test_cuda_velocities()
                 "CUDA world body velocity differs from CPU");
         }
         for (int frame = 0; frame < model.num_frames(); ++frame) {
-            const std::size_t frame_index = chain.body_index(frame, env);
+            const std::size_t frame_index = chain.frame_index(frame, env);
             expect_motion_near(device_frame_velocities[frame_index],
                 expected_frame_velocities[frame], motion_tolerance,
                 "CUDA frame velocity differs from CPU");
@@ -398,7 +398,7 @@ template <class T> void test_cuda_accelerations()
     chain.batch.download_frame_acceleration(
         tool, target_world_frame_acceleration, articulus::ReferenceFrame::LocalWorldAligned);
     for (int env = 0; env < batch_size; ++env) {
-        const std::size_t frame_index = chain.body_index(tool, env);
+        const std::size_t frame_index = chain.frame_index(tool, env);
         expect_motion_near(target_frame_acceleration[env], device_frame_accelerations[frame_index],
             split_tolerance, "CUDA target frame acceleration differs from all-frame result");
         expect_motion_near(target_world_frame_acceleration[env],
@@ -433,7 +433,7 @@ template <class T> void test_cuda_accelerations()
                 "CUDA world body acceleration differs from CPU");
         }
         for (int frame = 0; frame < model.num_frames(); ++frame) {
-            const std::size_t frame_index = chain.body_index(frame, env);
+            const std::size_t frame_index = chain.frame_index(frame, env);
             expect_motion_near(device_frame_accelerations[frame_index],
                 expected_frame_accelerations[frame], motion_tolerance,
                 "CUDA frame acceleration differs from CPU");
@@ -508,7 +508,7 @@ template <class T> void test_cuda_world_reference_frame()
                 origin_bodies[body], motion_tolerance, "CUDA World body velocity differs");
         }
         for (int frame = 0; frame < model.num_frames(); ++frame) {
-            expect_motion_near(origin_frame_velocities[chain.body_index(frame, env)],
+            expect_motion_near(origin_frame_velocities[chain.frame_index(frame, env)],
                 origin_frames[frame], motion_tolerance, "CUDA World frame velocity differs");
         }
         expect_motion_near(origin_target_velocity[env], origin_frames[tool], motion_tolerance,
@@ -520,7 +520,7 @@ template <class T> void test_cuda_world_reference_frame()
                 origin_bodies[body], motion_tolerance, "CUDA World body acceleration differs");
         }
         for (int frame = 0; frame < model.num_frames(); ++frame) {
-            expect_motion_near(origin_frame_accelerations[chain.body_index(frame, env)],
+            expect_motion_near(origin_frame_accelerations[chain.frame_index(frame, env)],
                 origin_frames[frame], motion_tolerance, "CUDA World frame acceleration differs");
         }
         expect_motion_near(origin_target_acceleration[env], origin_frames[tool], motion_tolerance,
@@ -529,7 +529,7 @@ template <class T> void test_cuda_world_reference_frame()
         articulus::frame_jacobian(
             model, host_workspace, q, tool, jacobian.data(), articulus::ReferenceFrame::World);
         for (int column = 0; column < 6 * model.nv(); ++column) {
-            expect_near(origin_frame_jacobian[static_cast<std::size_t>(column) * batch_size + env],
+            expect_near(origin_frame_jacobian[static_cast<std::size_t>(env) * 6 * model.nv() + column],
                 jacobian[column], Chain<T>::jacobian_tolerance,
                 "CUDA World frame Jacobian differs");
         }
@@ -548,7 +548,7 @@ template <class T> void test_cuda_mimic_kinematics(bool floating = false)
         std::vector<articulus::SE3<T>> pose(static_cast<std::size_t>(bodies));
         articulus::forward_kinematics(m.model, workspace, m.q[environment].data(), pose.data());
         for (int body = 0; body < bodies; ++body) {
-            e_pose[static_cast<std::size_t>(body) * batch_size + environment] = pose[body];
+            e_pose[static_cast<std::size_t>(environment) * bodies + body] = pose[body];
         }
     }
     articulus::cuda::forward_kinematics(m.device_model, m.batch);

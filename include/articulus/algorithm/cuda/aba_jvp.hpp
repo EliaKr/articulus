@@ -29,7 +29,7 @@ namespace articulus::cuda
      * Reads uploaded `q`, `v`, `tau` (and `dq`/`dv`/`dtau`), writes the primal `a` to
      * `Batch::a_data` and the tangent to `Batch::aba_jvp_da_device`.
      *
-     * @layout Coordinate-major, environment-fastest, like `aba`.
+     * @layout Robot-major, like `aba`.
      * @impl One thread per robot, asynchronous on the batch stream; mimic joints are
      * supported through the same constraint-embedding cluster factorization `aba` itself
      * leaves behind, via a second RHS-only pass.

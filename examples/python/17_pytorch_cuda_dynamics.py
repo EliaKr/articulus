@@ -46,10 +46,10 @@ def main() -> int:
     report = Report()
 
     # ---- correctness: the CUDA path matches the CPU path, at the large batch size ----------
-    q_native, v_native, tau_native = random_states(model, args.robots)   # (nv, N) batch-last
-    q_cpu = torch.tensor(q_native.T, dtype=torch.float64)
-    v_cpu = torch.tensor(v_native.T, dtype=torch.float64)
-    tau_cpu = torch.tensor(tau_native.T, dtype=torch.float64)
+    q_native, v_native, tau_native = random_states(model, args.robots)   # (N, nv)
+    q_cpu = torch.tensor(q_native, dtype=torch.float64)
+    v_cpu = torch.tensor(v_native, dtype=torch.float64)
+    tau_cpu = torch.tensor(tau_native, dtype=torch.float64)
     q_cuda, v_cuda, tau_cuda = q_cpu.cuda(), v_cpu.cuda(), tau_cpu.cuda()
 
     a_cpu = at.aba(model, q_cpu, v_cpu, tau_cpu, threads=args.cpu_threads)

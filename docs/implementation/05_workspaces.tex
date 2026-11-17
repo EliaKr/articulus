@@ -8,7 +8,7 @@ invalidates what, and how storage is laid out for the scalar, SIMD, and CUDA bac
 \textbf{Picture.} A dependency graph: $q$ feeds transforms and poses; $(v,a)$ feed motions; motions feed forces and derivative scratch. Changing an input
 invalidates everything downstream of it and nothing else.
 
-\textbf{Key rules.} Document what each API invalidates; batched layouts are robot-fastest so that one loop over a body reads contiguous lanes; a
+\textbf{Key rules.} Document what each API invalidates; batched arrays are robot-major (each robot's block the scalar layout) and packed into lanes inside the workspace; a
 target query leaves unrelated cache entries \emph{unavailable}, not stale.
 \end{ataglance}
 
@@ -125,23 +125,18 @@ a spatial motion. Dense matrices such as $M$, $M^{-1}$, and derivative outputs
 are row-major because row access is used by callers and by the matrix products
 in the derivative chain rule.
 
-For a SIMD batch, a lane represents one independent robot. Coordinates are
-usually coordinate-major with robot/environment fastest, while unpacked body
-and frame outputs are body/frame-major with robot fastest:
+For a SIMD batch, a lane represents one independent robot inside the workspace,
+but every array the caller passes or receives is robot-major: robot $r$'s block
+is the scalar array, at $r$ times its size. Unpacked body and frame outputs are
 \begin{equation}
-  \code{value}[\text{body}\cdot B+\text{robot}].
+  \code{value}[\text{robot}\cdot n_b+\text{body}],
 \end{equation}
-The layout is chosen so one core loop reads the same body quantity for many
-robots. It is not chosen to make one robot's six coordinates adjacent. The dense
-matrix outputs ($M$, $M^{-1}$, $\partial\tau/\partial q$, $\partial\tau/\partial v$,
-$\partial a/\partial q$, $\partial a/\partial v$) follow the same rule with the
-matrix entry as the slow index,
-$\code{out}[(\text{row}\cdot n_v+\text{column})\cdot B+\text{robot}]$, on both SIMD and
-CUDA; the CUDA batch keeps them on the device until they are explicitly downloaded.
-The batched state arrays $q$, $v$, $a$, and $\tau$ use
-$\code{value}[\text{coordinate}\cdot B+\text{robot}]$. External wrenches use
-the same robot-fastest SoA convention on both backends:
-$\code{external}[(\text{body}\cdot6+\text{component})\cdot B+\text{robot}]$,
+the dense matrix outputs ($M$, $M^{-1}$, $\partial\tau/\partial q$, $\partial\tau/\partial v$,
+$\partial a/\partial q$, $\partial a/\partial v$)
+$\code{out}[(\text{robot}\cdot n_v+\text{row})\cdot n_v+\text{column}]$, on both SIMD and
+CUDA (the CUDA batch keeps them on the device until they are explicitly downloaded),
+the state arrays $\code{value}[\text{robot}\cdot n+\text{coordinate}]$, and external
+wrenches $\code{external}[(\text{robot}\cdot n_b+\text{body})\cdot6+\text{component}]$,
 with torque $(x,y,z)$ followed by force $(x,y,z)$.
 
 

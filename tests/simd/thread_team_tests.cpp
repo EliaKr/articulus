@@ -47,7 +47,7 @@ namespace articulus_test::simd_thread_team
             articulus::neutral(model, neutral.data());
             for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
                 for (int robot = 0; robot < batch; ++robot) {
-                    q[static_cast<std::size_t>(coordinate * batch + robot)]
+                    q[static_cast<std::size_t>(robot * model.nq() + coordinate)]
                         = neutral[static_cast<std::size_t>(coordinate)];
                 }
             }

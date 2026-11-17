@@ -59,14 +59,14 @@ template <class T> void test_cuda_crba_matches_scalar()
         q[10] = T(-0.02) * scale;
         q[11] = T(0.01) * scale;
         for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            state.q_at(coordinate)[environment] = q[coordinate];
+            state.q_of(environment)[coordinate] = q[coordinate];
         }
 
         std::vector<T> M(static_cast<std::size_t>(nv) * nv);
         articulus::crba(model, scalar_workspace, q.data(), M.data());
         for (int row = 0; row < nv; ++row) {
             for (int column = 0; column < nv; ++column) {
-                expected_M[static_cast<std::size_t>(row * nv + column) * batch_size + environment]
+                expected_M[(static_cast<std::size_t>(environment) * nv + row) * nv + column]
                     = M[static_cast<std::size_t>(row) * nv + column];
             }
         }

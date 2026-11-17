@@ -147,15 +147,15 @@ def step_dynamics(model, workspace, q, v, tau, dt, external_forces=None):
 
 def random_states(model, robots, seed=1):
     """N random valid configurations with random velocities and accelerations, in the batch layout (the batch
-    is the LAST axis): q (nq, N), v and a (nv, N)."""
+    is the FIRST axis): q (N, nq), v and a (N, nv)."""
     rng = np.random.default_rng(seed)
-    q = np.stack([arti.random_configuration(model, seed=seed * 100003 + i) for i in range(robots)], axis=1)
-    return q, rng.uniform(-1, 1, (model.nv, robots)), rng.uniform(-1, 1, (model.nv, robots))
+    q = np.stack([arti.random_configuration(model, seed=seed * 100003 + i) for i in range(robots)])
+    return q, rng.uniform(-1, 1, (robots, model.nv)), rng.uniform(-1, 1, (robots, model.nv))
 
 
 def scalar_reference(model, q, v, a, robot, frame):
     """What the scalar algorithms give for one robot of the batch: (tau, M, J)."""
-    qi, vi, ai = q[:, robot], v[:, robot], a[:, robot]
+    qi, vi, ai = q[robot], v[robot], a[robot]
     return arti.rnea(model, qi, vi, ai), arti.crba(model, qi), arti.frame_jacobian(model, qi, frame)
 
 

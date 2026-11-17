@@ -36,10 +36,10 @@ OPERATIONS = ("Jacobian", "RNEA", "ABA", "CRBA")
 class States:
     """Both layouts are prepared once, before any timed operation."""
 
-    q_soa: np.ndarray
-    v_soa: np.ndarray
-    a_soa: np.ndarray
-    tau_soa: np.ndarray
+    q_rows: np.ndarray
+    v_rows: np.ndarray
+    a_rows: np.ndarray
+    tau_rows: np.ndarray
     q_batch: object
     qd_batch: object
     qdd_batch: object
@@ -90,18 +90,18 @@ def torch_dtype(torch, name: str):
 def make_states(articulus, model, robots: int, dtype: np.dtype, seed: int, torch):
     q, v, a, tau = (x.astype(dtype, copy=False) for x in random_states(articulus, model, robots, seed))
 
-    # Bard's public API is batch-first; Articulus' SIMD/CUDA APIs are batch-last.  These
-    # transposes are intentionally outside timing regions.
-    q_soa = np.ascontiguousarray(q.T)
-    v_soa = np.ascontiguousarray(v.T)
-    a_soa = np.ascontiguousarray(a.T)
-    tau_soa = np.ascontiguousarray(tau.T)
+    # Bard's and Articulus' SIMD/CUDA APIs are both batch-first; Articulus reads NumPy arrays,
+    # Bard tensors, both prepared outside the timing regions.
+    q_rows = np.ascontiguousarray(q)
+    v_rows = np.ascontiguousarray(v)
+    a_rows = np.ascontiguousarray(a)
+    tau_rows = np.ascontiguousarray(tau)
     device = torch.device("cpu")
     return States(
-        q_soa,
-        v_soa,
-        a_soa,
-        tau_soa,
+        q_rows,
+        v_rows,
+        a_rows,
+        tau_rows,
         torch.from_numpy(q).to(device=device),
         torch.from_numpy(v).to(device=device),
         torch.from_numpy(a).to(device=device),
@@ -112,10 +112,10 @@ def make_states(articulus, model, robots: int, dtype: np.dtype, seed: int, torch
 def move_bard_states(states: States, torch, dtype, device: str) -> States:
     device_obj = torch.device(device)
     return States(
-        states.q_soa,
-        states.v_soa,
-        states.a_soa,
-        states.tau_soa,
+        states.q_rows,
+        states.v_rows,
+        states.a_rows,
+        states.tau_rows,
         states.q_batch.to(device=device_obj, dtype=dtype),
         states.qd_batch.to(device=device_obj, dtype=dtype),
         states.qdd_batch.to(device=device_obj, dtype=dtype),
@@ -132,15 +132,13 @@ def synchronize(device: str, torch, articulus=None) -> None:
 
 
 def bard_output(operation: str, output) -> np.ndarray:
-    """Convert Bard's batch-first result to Articulus' batch-last convention."""
+    """Convert Bard's result to Articulus' convention (both are batch-first)."""
     result = output.detach().cpu().numpy()
     if operation == "Jacobian":
         # Bard uses [linear; angular] spatial rows, while Articulus uses [angular; linear].
-        return np.transpose(result[:, [3, 4, 5, 0, 1, 2], :], (1, 2, 0))
-    if operation in ("RNEA", "ABA"):
-        return np.transpose(result, (1, 0))
-    if operation == "CRBA":
-        return np.transpose(result, (1, 2, 0))
+        return result[:, [3, 4, 5, 0, 1, 2], :]
+    if operation in ("RNEA", "ABA", "CRBA"):
+        return result
     raise ValueError(f"unknown operation: {operation}")
 
 
@@ -232,14 +230,14 @@ def run_articulus_simd(
         states = make_states(articulus, model, robots, np_dtype, args.seed, torch)
         workspace = workspace_type(model, robots, threads=args.threads)
         operations = {
-            "Jacobian": lambda: articulus.batch.frame_jacobian(workspace, states.q_soa, frame),
+            "Jacobian": lambda: articulus.batch.frame_jacobian(workspace, states.q_rows, frame),
             "RNEA": lambda: articulus.batch.rnea(
-                workspace, states.q_soa, states.v_soa, states.a_soa
+                workspace, states.q_rows, states.v_rows, states.a_rows
             ),
             "ABA": lambda: articulus.batch.aba(
-                workspace, states.q_soa, states.v_soa, states.tau_soa
+                workspace, states.q_rows, states.v_rows, states.tau_rows
             ),
-            "CRBA": lambda: articulus.batch.crba(workspace, states.q_soa),
+            "CRBA": lambda: articulus.batch.crba(workspace, states.q_rows),
         }
         for operation in OPERATIONS:
             elapsed = time_operation(operations[operation], args.warmup, args.iterations)
@@ -282,7 +280,7 @@ def run_articulus_cuda(
         device_model = device_model_type(model)
         batch = batch_type(device_model, model, robots)
         # Upload once; no upload/download is performed by any timed operation.
-        batch.upload(q=states.q_soa, v=states.v_soa, a=states.a_soa, tau=states.tau_soa)
+        batch.upload(q=states.q_rows, v=states.v_rows, a=states.a_rows, tau=states.tau_rows)
         articulus.cuda.synchronize()
         operations = {
             "Jacobian": lambda: articulus.cuda.frame_jacobian(
@@ -296,7 +294,7 @@ def run_articulus_cuda(
             if operation == "ABA":
                 # RNEA writes its torque result into the CUDA batch. Restore the independent ABA
                 # input before timing so operation order cannot affect either timing or checks.
-                batch.upload(tau=states.tau_soa)
+                batch.upload(tau=states.tau_rows)
                 articulus.cuda.synchronize()
             elapsed = time_operation(
                 operations[operation],
@@ -307,7 +305,7 @@ def run_articulus_cuda(
             results_out.record(model_name, "Articulus-CUDA", "compute", precision, robots,
                                model.nq, model.nv, operation, elapsed)
             if operation == "ABA":
-                batch.upload(tau=states.tau_soa)
+                batch.upload(tau=states.tau_rows)
                 articulus.cuda.synchronize()
             if operation == "Jacobian":
                 result = articulus.cuda.frame_jacobian(batch, frame)

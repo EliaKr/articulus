@@ -151,8 +151,8 @@ namespace articulus::benchmarks
     {
         std::vector<T> result;
         result.reserve(values.size() * robots);
-        for (const T value : values) {
-            result.insert(result.end(), static_cast<std::size_t>(robots), value);
+        for (int robot = 0; robot < robots; ++robot) {
+            result.insert(result.end(), values.begin(), values.end());
         }
         return result;
     }
@@ -168,9 +168,8 @@ namespace articulus::benchmarks
         }
         std::vector<SpatialInertia<T>> inertias;
         inertias.reserve(static_cast<std::size_t>(model.num_bodies()) * robots);
-        for (int body = 0; body < model.num_bodies(); ++body) {
-            inertias.insert(
-                inertias.end(), static_cast<std::size_t>(robots), model.inertia()[body]);
+        for (int robot = 0; robot < robots; ++robot) {
+            inertias.insert(inertias.end(), model.inertia().begin(), model.inertia().end());
         }
         target.upload_inertias(inertias);
         target.upload_gravity(

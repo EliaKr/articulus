@@ -6,11 +6,10 @@
  * @brief Packed CPU SIMD nonlinear effects; their JVP and VJP are in `nonlinear_effects_jvp.hpp` and
  * `nonlinear_effects_vjp.hpp`.
  *
- * Same quantities and conventions as the scalar `algorithm/nonlinear_effects.hpp`, one robot per lane. Coordinate
- * arrays are `array[coordinate * batch + robot]`, 6-vectors `array[entry * batch + robot]` and
- * `6 x nv` matrices `array[(column * 6 + entry) * batch + robot]`; in `simd::robot_major`,
- * `array[robot * nv + coordinate]`, `array[robot * 6 + entry]` and
- * `array[robot * nv * 6 + column * 6 + entry]`. Per-robot parameters are honored.
+ * Same quantities and conventions as the scalar `algorithm/nonlinear_effects.hpp`, one robot per lane. Every
+ * array is robot-major, each robot's values in the scalar order: coordinate arrays
+ * `array[robot * nv + coordinate]`, 6-vectors `array[robot * 6 + entry]` and `6 x nv` matrices
+ * `array[(robot * nv + column) * 6 + entry]`. Per-robot parameters are honored.
  */
 // clang-format on
 
@@ -38,7 +37,7 @@ namespace articulus::simd
     // clang-format off
     /**
      * @overload
-     * @brief With body-local wrenches, `forces[(body * 6 + component) * batch + robot]`, as `rnea`.
+     * @brief With body-local wrenches, `forces[(robot * num_bodies + body) * 6 + component]`, as `rnea`.
      */
     // clang-format on
     template <class T, int Width>
@@ -67,7 +66,7 @@ namespace articulus::simd
     // clang-format off
     /**
      * @overload
-     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`. They add to any
+     * @brief With contacts: `contacts.forces[robot * force_dimension + entry]`. They add to any
      * `external_forces` (which may be null).
      */
     // clang-format on
@@ -83,35 +82,17 @@ namespace articulus::simd
             model, workspace, q, arguments, external_forces, &contacts);
     }
 
-    namespace robot_major
+    // With contacts: `contacts.forces[robot * force_dimension + entry]`.
+    template <class T, int Width>
+    void nonlinear_effects(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const ContactForces<T>& contacts, T* h)
     {
-
-        template <class T, int Width>
-        void nonlinear_effects(
-            const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v, T* y)
-        {
-            detail::require_coordinate_arrays(model, workspace, v, y);
-            detail::DynamicsProductArguments<T> arguments;
-            arguments.v = v;
-            arguments.y = y;
-            detail::run_dynamics_product<detail::DynamicsProduct::nonlinear_effects,
-                ArrayLayout::robot_major>(model, workspace, q, arguments);
-        }
-
-        // With contacts: `contacts.forces[robot * force_dimension + entry]`.
-        template <class T, int Width>
-        void nonlinear_effects(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            const T* v, const ContactForces<T>& contacts, T* h)
-        {
-            detail::require_coordinate_arrays(model, workspace, v, h);
-            detail::DynamicsProductArguments<T> arguments;
-            arguments.v = v;
-            arguments.y = h;
-            detail::run_dynamics_product<detail::DynamicsProduct::nonlinear_effects,
-                ArrayLayout::robot_major>(
-                model, workspace, q, arguments, static_cast<const T*>(nullptr), &contacts);
-        }
-
-    } // namespace robot_major
+        detail::require_coordinate_arrays(model, workspace, v, h);
+        detail::DynamicsProductArguments<T> arguments;
+        arguments.v = v;
+        arguments.y = h;
+        detail::run_dynamics_product<detail::DynamicsProduct::nonlinear_effects>(
+            model, workspace, q, arguments, static_cast<const T*>(nullptr), &contacts);
+    }
 
 } // namespace articulus::simd

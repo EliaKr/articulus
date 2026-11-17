@@ -136,10 +136,10 @@ namespace articulus::benchmarks
             synchronize("CUDA benchmark state upload");
         }
 
-        // Robot 0's `count` entries of a robot-fastest array.
+        // Robot 0's `count` entries of a robot-major array.
         double robot0(const std::vector<T>& values, std::size_t count) const
         {
-            return checksum_entries(values.data(), count, static_cast<std::size_t>(robots));
+            return checksum_entries(values.data(), count);
         }
 
         Model<T> model;

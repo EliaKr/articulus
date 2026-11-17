@@ -64,7 +64,7 @@ namespace articulus::simd::detail
             }
         }
 
-        // Column-major 3 x nv, environment-fastest: output[(3 * column + row) * batch + robot].
+        // Column-major 3 x nv into the pack's tile: output[(3 * column + row) * Width + lane].
         void add_com_column(T* output, int column, const Vec3<value_type>& value) const
         {
             const int batch_size = this->out_batch_size;

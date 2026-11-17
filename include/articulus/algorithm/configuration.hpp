@@ -203,14 +203,11 @@ namespace articulus
             }
         }
 
-        // Validity check for a configuration whose coordinate `c` is stored at
-        // `q[c * stride]`. Stride 1 is an ordinary contiguous configuration; a
-        // batch stored coordinate-major passes its batch size (with `q` offset to
-        // the robot). Each joint is gathered into a small stack array, so no
-        // storage is allocated for either layout.
+        // Validity check for one contiguous configuration (a robot-major batch passes
+        // each robot's row). Each joint is gathered into a small stack array, so no
+        // storage is allocated.
         template <class T>
-        bool is_configuration_valid_strided(
-            const ModelView<T>& model, const T* q, std::size_t stride, T tolerance)
+        bool configuration_valid(const ModelView<T>& model, const T* q, T tolerance)
         {
             if (!(tolerance >= T(0)) || !std::isfinite(tolerance)) {
                 return false;
@@ -223,7 +220,7 @@ namespace articulus
                 const int dimension = model.joint_models[i].nq();
                 T joint_q[max_joint_nq] { };
                 for (int coordinate = 0; coordinate < dimension; ++coordinate) {
-                    const T value = q[static_cast<std::size_t>(qi + coordinate) * stride];
+                    const T value = q[qi + coordinate];
                     if (!std::isfinite(value)) {
                         return false;
                     }
@@ -537,7 +534,7 @@ namespace articulus
         if (model.nq > 0 && q == nullptr) {
             return false;
         }
-        return detail::is_configuration_valid_strided(model, q, 1, tolerance);
+        return detail::configuration_valid(model, q, tolerance);
     }
 
     // clang-format off

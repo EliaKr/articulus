@@ -276,31 +276,31 @@ def test_scalar_and_batch_bindings():
     frames = frames_of(model)
     count = 5
     rng = np.random.default_rng(3)
-    q, v, a = rng.uniform(-0.5, 0.5, (3, model.nv, count))
+    q, v, a = rng.uniform(-0.5, 0.5, (3, count, model.nv))
     workspace = batch.BatchWorkspace(model, count)
     pose, velocity, acceleration = batch.frame_kinematics(workspace, q, frames, v, a)
-    assert pose.shape == (2, 12, count) and velocity.shape == (2, 6, count)
-    pose_bar, velocity_bar, acceleration_bar = rng.uniform(-1, 1, (3, 2, 6, count))
+    assert pose.shape == (count, 2, 12) and velocity.shape == (count, 2, 6)
+    pose_bar, velocity_bar, acceleration_bar = rng.uniform(-1, 1, (3, count, 2, 6))
     q_bar, v_bar, a_bar = batch.frame_kinematics_vjp(workspace, q, frames, pose_bar, velocity_bar, acceleration_bar, v, a)
-    dq, dv, da = rng.uniform(-1, 1, (3, model.nv, count))
+    dq, dv, da = rng.uniform(-1, 1, (3, count, model.nv))
     pose_t, velocity_t, acceleration_t = batch.frame_kinematics_jvp(workspace, q, frames, dq, v, dv, a, da)
     for i in range(count):
-        expected = arti.frame_kinematics(model, q[:, i], frames, v[:, i], a[:, i])
-        np.testing.assert_allclose(pose[..., i], expected[0], atol=1e-10)
-        np.testing.assert_allclose(velocity[..., i], expected[1], atol=1e-10)
-        np.testing.assert_allclose(acceleration[..., i], expected[2], atol=1e-10)
-        tangents = arti.frame_kinematics_jvp(model, q[:, i], frames, dq[:, i], v[:, i], dv[:, i], a[:, i], da[:, i])
-        np.testing.assert_allclose(pose_t[..., i], tangents[0], atol=1e-10)
-        np.testing.assert_allclose(velocity_t[..., i], tangents[1], atol=1e-10)
-        np.testing.assert_allclose(acceleration_t[..., i], tangents[2], atol=1e-10)
-        cotangents = arti.frame_kinematics_vjp(model, q[:, i], frames, pose_bar[..., i], velocity_bar[..., i], acceleration_bar[..., i], v[:, i], a[:, i])
-        np.testing.assert_allclose(q_bar[:, i], cotangents[0], atol=1e-10)
-        np.testing.assert_allclose(v_bar[:, i], cotangents[1], atol=1e-10)
-        np.testing.assert_allclose(a_bar[:, i], cotangents[2], atol=1e-10)
-    com_bar = rng.uniform(-1, 1, (3, count))
+        expected = arti.frame_kinematics(model, q[i], frames, v[i], a[i])
+        np.testing.assert_allclose(pose[i], expected[0], atol=1e-10)
+        np.testing.assert_allclose(velocity[i], expected[1], atol=1e-10)
+        np.testing.assert_allclose(acceleration[i], expected[2], atol=1e-10)
+        tangents = arti.frame_kinematics_jvp(model, q[i], frames, dq[i], v[i], dv[i], a[i], da[i])
+        np.testing.assert_allclose(pose_t[i], tangents[0], atol=1e-10)
+        np.testing.assert_allclose(velocity_t[i], tangents[1], atol=1e-10)
+        np.testing.assert_allclose(acceleration_t[i], tangents[2], atol=1e-10)
+        cotangents = arti.frame_kinematics_vjp(model, q[i], frames, pose_bar[i], velocity_bar[i], acceleration_bar[i], v[i], a[i])
+        np.testing.assert_allclose(q_bar[i], cotangents[0], atol=1e-10)
+        np.testing.assert_allclose(v_bar[i], cotangents[1], atol=1e-10)
+        np.testing.assert_allclose(a_bar[i], cotangents[2], atol=1e-10)
+    com_bar = rng.uniform(-1, 1, (count, 3))
     com_q_bar = batch.center_of_mass_vjp(workspace, q, com_bar)
     for i in range(count):
-        np.testing.assert_allclose(com_q_bar[:, i], arti.center_of_mass_vjp(model, q[:, i], com_bar[:, i]), atol=1e-10)
+        np.testing.assert_allclose(com_q_bar[i], arti.center_of_mass_vjp(model, q[i], com_bar[i]), atol=1e-10)
 
 
 @pytest.mark.parametrize("make_model", [fixed_base_model, floating_model])
@@ -309,19 +309,19 @@ def test_batch_jacobian_vjps_match_the_scalar_library(make_model):
     model = make_model()
     count = 5
     rng = np.random.default_rng(4)
-    q = np.stack([np.asarray(arti.random_configuration(model, seed=i)) for i in range(count)], 1)
+    q = np.stack([np.asarray(arti.random_configuration(model, seed=i)) for i in range(count)])
     workspace = batch.BatchWorkspace(model, count)
-    jacobian_bar = rng.uniform(-1, 1, (6, model.nv, count))     # the shape frame_jacobian returns
+    jacobian_bar = rng.uniform(-1, 1, (count, 6, model.nv))     # the shape frame_jacobian returns
     frame, body = frames_of(model)[0], model.num_bodies - 1
     frame_q_bar = batch.frame_jacobian_vjp(workspace, q, frame, jacobian_bar)
     body_q_bar = batch.body_jacobian_vjp(workspace, q, body, jacobian_bar)
-    assert frame_q_bar.shape == (model.nv, count)
+    assert frame_q_bar.shape == (count, model.nv)
     for i in range(count):
-        bar = np.ascontiguousarray(jacobian_bar[..., i].T)
-        np.testing.assert_allclose(frame_q_bar[:, i], arti.frame_jacobian_vjp(model, q[:, i], frame, bar), atol=1e-10)
-        np.testing.assert_allclose(body_q_bar[:, i], arti.body_jacobian_vjp(model, q[:, i], body, bar), atol=1e-10)
+        bar = np.ascontiguousarray(jacobian_bar[i].T)
+        np.testing.assert_allclose(frame_q_bar[i], arti.frame_jacobian_vjp(model, q[i], frame, bar), atol=1e-10)
+        np.testing.assert_allclose(body_q_bar[i], arti.body_jacobian_vjp(model, q[i], body, bar), atol=1e-10)
     with pytest.raises(ValueError, match="shape"):
-        batch.frame_jacobian_vjp(workspace, q, frame, np.zeros((model.nv, 6, count)))
+        batch.frame_jacobian_vjp(workspace, q, frame, np.zeros((count, 6, model.nv + 1)))
 
 
 @pytest.mark.parametrize("device", DEVICES)

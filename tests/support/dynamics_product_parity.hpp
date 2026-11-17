@@ -2,7 +2,7 @@
 
 // The oracle of the batched Coriolis and centroidal tests: every product of every robot from the
 // scalar routines, each robot on a model of its own. Results are keyed by name and robot-major,
-// `values[robot * entries + entry]`, whichever layout a backend returned them in.
+// `values[robot * entries + entry]`, as every backend returns them.
 
 #include <articulus/algorithm/centroidal_derivatives.hpp>
 #include <articulus/algorithm/centroidal_jvp.hpp>
@@ -75,33 +75,6 @@ namespace articulus_test::product_parity
             }
         }
     };
-
-    // array[robot * entries + entry] from array[entry * batch + robot].
-    template <class T>
-    std::vector<T> to_robot_major(const std::vector<T>& values, int entries, int batch)
-    {
-        std::vector<T> result(values.size());
-        for (int robot = 0; robot < batch; ++robot) {
-            for (int entry = 0; entry < entries; ++entry) {
-                result[static_cast<std::size_t>(robot) * entries + entry]
-                    = values[static_cast<std::size_t>(entry) * batch + robot];
-            }
-        }
-        return result;
-    }
-
-    template <class T>
-    std::vector<T> to_coordinate_major(const std::vector<T>& values, int entries, int batch)
-    {
-        std::vector<T> result(values.size());
-        for (int robot = 0; robot < batch; ++robot) {
-            for (int entry = 0; entry < entries; ++entry) {
-                result[static_cast<std::size_t>(entry) * batch + robot]
-                    = values[static_cast<std::size_t>(robot) * entries + entry];
-            }
-        }
-        return result;
-    }
 
     template <class T>
     Results<T> scalar_results(const std::vector<articulus::Model<T>>& models, const Inputs<T>& in)

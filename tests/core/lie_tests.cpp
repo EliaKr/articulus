@@ -317,20 +317,9 @@ namespace articulus_test::scalar_lie
         const auto reference = make_small_rotation_case<T>(batch);
         std::vector<T> difference(static_cast<std::size_t>(reference.nv) * batch);
         for (int robot = 0; robot < batch; ++robot) {
-            std::vector<T> from(static_cast<std::size_t>(reference.nq));
-            std::vector<T> to(static_cast<std::size_t>(reference.nq));
-            std::vector<T> value(static_cast<std::size_t>(reference.nv));
-            for (int c = 0; c < reference.nq; ++c) {
-                from[static_cast<std::size_t>(c)]
-                    = reference.q_from[static_cast<std::size_t>(c) * batch + robot];
-                to[static_cast<std::size_t>(c)]
-                    = reference.q_to[static_cast<std::size_t>(c) * batch + robot];
-            }
-            articulus::difference(model, from.data(), to.data(), value.data());
-            for (int c = 0; c < reference.nv; ++c) {
-                difference[static_cast<std::size_t>(c) * batch + robot]
-                    = value[static_cast<std::size_t>(c)];
-            }
+            const std::size_t r = static_cast<std::size_t>(robot);
+            articulus::difference(model, reference.q_from.data() + r * reference.nq,
+                reference.q_to.data() + r * reference.nq, difference.data() + r * reference.nv);
         }
         expect_small_rotation_result(difference, reference, "scalar difference()");
     }
@@ -475,22 +464,10 @@ namespace articulus_test::scalar_lie
         const auto reference = make_integrate_case<T>(batch);
         std::vector<T> next(static_cast<std::size_t>(reference.nq) * batch);
         for (int robot = 0; robot < batch; ++robot) {
-            std::vector<T> q(static_cast<std::size_t>(reference.nq));
-            std::vector<T> v(static_cast<std::size_t>(reference.nv));
-            std::vector<T> out(static_cast<std::size_t>(reference.nq));
-            for (int c = 0; c < reference.nq; ++c) {
-                q[static_cast<std::size_t>(c)]
-                    = reference.q[static_cast<std::size_t>(c) * batch + robot];
-            }
-            for (int c = 0; c < reference.nv; ++c) {
-                v[static_cast<std::size_t>(c)]
-                    = reference.v[static_cast<std::size_t>(c) * batch + robot];
-            }
-            articulus::integrate(model, q.data(), v.data(), reference.dt, out.data());
-            for (int c = 0; c < reference.nq; ++c) {
-                next[static_cast<std::size_t>(c) * batch + robot]
-                    = out[static_cast<std::size_t>(c)];
-            }
+            const std::size_t r = static_cast<std::size_t>(robot);
+            articulus::integrate(model, reference.q.data() + r * reference.nq,
+                reference.v.data() + r * reference.nv, reference.dt,
+                next.data() + r * reference.nq);
         }
         expect_integrate_result(next, reference, "scalar integrate()");
     }

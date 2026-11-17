@@ -8,10 +8,10 @@
  *
  * @details
  * The scalar `articulus::integrate_vjp`, `difference_vjp` and `interpolate_vjp` on every robot
- * of the workspace's batch, through the same per-joint maps, in the coordinate-major layout or
- * (`simd::robot_major`) the robot-major one; cotangents of a configuration are in the tangent
- * layout of `v`, and the cotangent inputs may be null (zero). `interpolate_vjp`'s `alpha_bar` holds one cotangent per robot,
- * `alpha_bar[robot]`, in both layouts (the batch's shared `alpha` has their sum).
+ * of the workspace's batch, through the same per-joint maps, on robot-major arrays; cotangents
+ * of a configuration are in the tangent layout of `v`, and the cotangent inputs may be null
+ * (zero). `interpolate_vjp`'s `alpha_bar` holds one cotangent per robot, `alpha_bar[robot]` (the
+ * batch's shared `alpha` has their sum).
  *
  * @see articulus::integrate_vjp, articulus::difference_vjp, articulus::interpolate_vjp
  */
@@ -26,7 +26,7 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         void integrate_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, T dt, const T* q_next_bar, T* q_bar, T* v_bar)
         {
@@ -42,23 +42,14 @@ namespace articulus::simd
 #endif
             const ModelView<T> view = model.view();
             const int nv = model.nv();
-            for_each_configuration_pack<Layout>(workspace, [&](auto& rows, int lanes) {
-                const T* pack_v = rows.input(v, nv);
-                const T* pack_bar = rows.input(q_next_bar, nv);
-                T* pack_q_bar = rows.output(q_bar, nv);
-                T* pack_v_bar = rows.output(v_bar, nv);
-                for (int lane = 0; lane < lanes; ++lane) {
-                    articulus::detail::algorithm_core::integrate_vjp_strided(view,
-                        rows.row(pack_v, lane, nv), dt, rows.row(pack_bar, lane, nv),
-                        rows.row(pack_q_bar, lane, nv), rows.row(pack_v_bar, lane, nv),
-                        rows.stride);
-                }
-                rows.store(pack_q_bar, q_bar, nv);
-                rows.store(pack_v_bar, v_bar, nv);
+            for_each_configuration_robot(workspace, [&](int robot) {
+                articulus::detail::algorithm_core::integrate_vjp(view,
+                    robot_row(v, robot, nv), dt, robot_row(q_next_bar, robot, nv),
+                    robot_row(q_bar, robot, nv), robot_row(v_bar, robot, nv));
             });
         }
 
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         void difference_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q_from, const T* q_to, const T* v_bar, T* q_from_bar, T* q_to_bar)
         {
@@ -72,24 +63,15 @@ namespace articulus::simd
             const ModelView<T> view = model.view();
             const int nq = model.nq();
             const int nv = model.nv();
-            for_each_configuration_pack<Layout>(workspace, [&](auto& rows, int lanes) {
-                const T* pack_from = rows.input(q_from, nq);
-                const T* pack_to = rows.input(q_to, nq);
-                const T* pack_bar = rows.input(v_bar, nv);
-                T* pack_from_bar = rows.output(q_from_bar, nv);
-                T* pack_to_bar = rows.output(q_to_bar, nv);
-                for (int lane = 0; lane < lanes; ++lane) {
-                    articulus::detail::algorithm_core::difference_vjp_strided(view,
-                        rows.row(pack_from, lane, nq), rows.row(pack_to, lane, nq),
-                        rows.row(pack_bar, lane, nv), rows.row(pack_from_bar, lane, nv),
-                        rows.row(pack_to_bar, lane, nv), rows.stride);
-                }
-                rows.store(pack_from_bar, q_from_bar, nv);
-                rows.store(pack_to_bar, q_to_bar, nv);
+            for_each_configuration_robot(workspace, [&](int robot) {
+                articulus::detail::algorithm_core::difference_vjp(view,
+                    robot_row(q_from, robot, nq), robot_row(q_to, robot, nq),
+                    robot_row(v_bar, robot, nv), robot_row(q_from_bar, robot, nv),
+                    robot_row(q_to_bar, robot, nv));
             });
         }
 
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         void interpolate_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q_from, const T* q_to, T alpha, const T* q_bar, T* q_from_bar, T* q_to_bar,
             T* alpha_bar)
@@ -106,22 +88,12 @@ namespace articulus::simd
             const ModelView<T> view = model.view();
             const int nq = model.nq();
             const int nv = model.nv();
-            for_each_configuration_pack<Layout>(workspace, [&](auto& rows, int lanes) {
-                const T* pack_from = rows.input(q_from, nq);
-                const T* pack_to = rows.input(q_to, nq);
-                const T* pack_bar = rows.input(q_bar, nv);
-                T* pack_from_bar = rows.output(q_from_bar, nv);
-                T* pack_to_bar = rows.output(q_to_bar, nv);
-                for (int lane = 0; lane < lanes; ++lane) {
-                    articulus::detail::algorithm_core::interpolate_vjp_strided(view,
-                        rows.row(pack_from, lane, nq), rows.row(pack_to, lane, nq), alpha,
-                        rows.row(pack_bar, lane, nv), rows.row(pack_from_bar, lane, nv),
-                        rows.row(pack_to_bar, lane, nv),
-                        alpha_bar != nullptr ? alpha_bar + rows.block.base + lane : nullptr,
-                        rows.stride);
-                }
-                rows.store(pack_from_bar, q_from_bar, nv);
-                rows.store(pack_to_bar, q_to_bar, nv);
+            for_each_configuration_robot(workspace, [&](int robot) {
+                articulus::detail::algorithm_core::interpolate_vjp(view,
+                    robot_row(q_from, robot, nq), robot_row(q_to, robot, nq), alpha,
+                    robot_row(q_bar, robot, nv), robot_row(q_from_bar, robot, nv),
+                    robot_row(q_to_bar, robot, nv),
+                    alpha_bar != nullptr ? alpha_bar + robot : nullptr);
             });
         }
 
@@ -129,11 +101,11 @@ namespace articulus::simd
 
     // clang-format off
     /**
-     * @brief Cotangents of `integrate(q, v, dt)`'s inputs for every robot (coordinate-major).
+     * @brief Cotangents of `integrate(q, v, dt)`'s inputs for every robot.
      *
      * @param model Articulated model.
      * @param workspace Workspace paired with `model`.
-     * @param q Configurations, `q[coordinate * batch + robot]` (do not enter the cotangents).
+     * @param q Configurations, `q[robot * nq + coordinate]` (do not enter the cotangents).
      * @param v Tangent velocities, same layout.
      * @param dt Time step shared by the batch.
      * @param q_next_bar Cotangents of `q_next` (tangent layout of `v`).
@@ -147,13 +119,13 @@ namespace articulus::simd
     void integrate_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, T dt, const T* q_next_bar, T* q_bar, T* v_bar)
     {
-        detail::integrate_vjp_impl<ArrayLayout::coordinate_major>(
+        detail::integrate_vjp_impl(
             model, workspace, q, v, dt, q_next_bar, q_bar, v_bar);
     }
 
     // clang-format off
     /**
-     * @brief Cotangents of `difference(q_from, q_to)`'s inputs for every robot (coordinate-major).
+     * @brief Cotangents of `difference(q_from, q_to)`'s inputs for every robot.
      * @see articulus::difference_vjp
      */
     // clang-format on
@@ -161,14 +133,14 @@ namespace articulus::simd
     void difference_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
         const T* q_to, const T* v_bar, T* q_from_bar, T* q_to_bar)
     {
-        detail::difference_vjp_impl<ArrayLayout::coordinate_major>(
+        detail::difference_vjp_impl(
             model, workspace, q_from, q_to, v_bar, q_from_bar, q_to_bar);
     }
 
     // clang-format off
     /**
      * @brief Cotangents of `interpolate(q_from, q_to, alpha)`'s inputs for every robot
-     * (coordinate-major); `alpha_bar[robot]` is each robot's cotangent of the shared `alpha`.
+     * `alpha_bar[robot]` is each robot's cotangent of the shared `alpha`.
      * @see articulus::interpolate_vjp
      */
     // clang-format on
@@ -176,37 +148,9 @@ namespace articulus::simd
     void interpolate_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
         const T* q_to, T alpha, const T* q_bar, T* q_from_bar, T* q_to_bar, T* alpha_bar)
     {
-        detail::interpolate_vjp_impl<ArrayLayout::coordinate_major>(
+        detail::interpolate_vjp_impl(
             model, workspace, q_from, q_to, alpha, q_bar, q_from_bar, q_to_bar, alpha_bar);
     }
 
-    namespace robot_major
-    {
-
-        template <class T, int Width>
-        void integrate_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            const T* v, T dt, const T* q_next_bar, T* q_bar, T* v_bar)
-        {
-            detail::integrate_vjp_impl<ArrayLayout::robot_major>(
-                model, workspace, q, v, dt, q_next_bar, q_bar, v_bar);
-        }
-
-        template <class T, int Width>
-        void difference_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
-            const T* q_to, const T* v_bar, T* q_from_bar, T* q_to_bar)
-        {
-            detail::difference_vjp_impl<ArrayLayout::robot_major>(
-                model, workspace, q_from, q_to, v_bar, q_from_bar, q_to_bar);
-        }
-
-        template <class T, int Width>
-        void interpolate_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
-            const T* q_to, T alpha, const T* q_bar, T* q_from_bar, T* q_to_bar, T* alpha_bar)
-        {
-            detail::interpolate_vjp_impl<ArrayLayout::robot_major>(
-                model, workspace, q_from, q_to, alpha, q_bar, q_from_bar, q_to_bar, alpha_bar);
-        }
-
-    } // namespace robot_major
 
 } // namespace articulus::simd

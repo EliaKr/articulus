@@ -33,14 +33,14 @@ namespace articulus::cuda::detail
         const T* v_input;
         const T* a_input;
         int environment;
-        // Optional body/component/environment SoA forces:
-        // external_forces[(body * 6 + component) * batch_size + environment].
+        // Optional body-local forces, robot-major:
+        // external_forces[(environment * bodies + body) * 6 + component].
         const T* external_forces;
         T* tau_output;
         const T* tau_input;
         T* acceleration_output;
-        // Derivative outputs (see Batch::dtau_dq_device and friends); each is
-        // an nv x nv matrix in the usual entry-major, environment-fastest layout.
+        // Derivative outputs (see Batch::dtau_dq_device and friends); each robot's nv x nv
+        // matrix row-major and contiguous.
         T* dtau_dq_output { nullptr };
         T* dtau_dv_output { nullptr };
 
@@ -67,18 +67,15 @@ namespace articulus::cuda::detail
         T* a_bar_output { nullptr };
 
         // Contacts (core/contacts.hpp), set by attach_contacts for the kernels that take them:
-        // the set, and its forces, tangents and cotangents (entry * batch_size + environment).
-        // With a set, the external wrenches include its contacts'.
+        // the set, and its forces, tangents and cotangents (environment * force_dimension +
+        // entry). With a set, the external wrenches include its contacts'.
         const ContactSetView<T>* contact_set { nullptr };
-        // add_contact_jacobian_entry writes Jc robot-major, each robot's (nv * force_dimension)
-        // entries contiguous, instead of environment-fastest.
-        bool contact_robot_major { false };
         const T* contact_forces { nullptr };
         const T* contact_force_tangents { nullptr };
         T* contact_force_cotangents { nullptr };
         // The constrained dynamics (core/constrained_aba.hpp), set by attach_constraints: the
-        // solve's step and base, batch-layout like dtau_output; the mu of the current factors;
-        // the references, (contact * 7 + entry) * batch_size + environment.
+        // solve's step and base, robot-major like dtau_output; the mu of the current factors;
+        // the references, (environment * contacts + contact) * 7 + entry.
         T* constraint_step_data { nullptr };
         T* constraint_base_data { nullptr };
         T constraint_mu { };
@@ -302,6 +299,25 @@ namespace articulus::cuda::detail
             return base[index * workspace.batch_size + environment];
         }
 
+        // --- The caller's batch arrays: robot-major, each robot's values contiguous ---
+        // Entry `entry` of this robot in an array of `entries` values per robot.
+        __device__ std::size_t robot_entry(std::size_t entry, std::size_t entries) const
+        {
+            return static_cast<std::size_t>(environment) * entries + entry;
+        }
+
+        // Coordinate `coordinate` of this robot in an nv-vector array.
+        __device__ std::size_t coordinate_entry(int coordinate) const
+        {
+            return robot_entry(static_cast<std::size_t>(coordinate), model.nv);
+        }
+
+        // Entry `index` of this robot's nv x nv matrix (row-major).
+        template <class U> __device__ U& matrix_element(U* base, std::size_t index) const
+        {
+            return base[robot_entry(index, static_cast<std::size_t>(model.nv) * model.nv)];
+        }
+
         __device__ int ancestor_column_begin(int body) const
         {
             return model.ancestor_column_offset[body];
@@ -375,7 +391,7 @@ namespace articulus::cuda::detail
 
         __device__ T& minv_entry(T* Minv, int row, int column) const
         {
-            return element(Minv, static_cast<std::size_t>(row) * model.nv + column);
+            return matrix_element(Minv, static_cast<std::size_t>(row) * model.nv + column);
         }
 
         __device__ void minv_finish(T*) const { }
@@ -409,12 +425,12 @@ namespace articulus::cuda::detail
 
         __device__ void store_dtau_dq_entry(int row, int k, T value)
         {
-            element(dtau_dq_output, static_cast<std::size_t>(row) * model.nv + k) = value;
+            matrix_element(dtau_dq_output, static_cast<std::size_t>(row) * model.nv + k) = value;
         }
 
         __device__ void store_dtau_dv_entry(int row, int k, T value)
         {
-            element(dtau_dv_output, static_cast<std::size_t>(row) * model.nv + k) = value;
+            matrix_element(dtau_dv_output, static_cast<std::size_t>(row) * model.nv + k) = value;
         }
 
         __device__ void store_dtau_dq(int body, int column, int k, T value)
@@ -433,39 +449,36 @@ namespace articulus::cuda::detail
         {
             const T nan = std::numeric_limits<T>::quiet_NaN();
             for (int entry = 0; entry < model.nv * model.nv; ++entry) {
-                element(output, entry) = nan;
+                matrix_element(output, entry) = nan;
             }
         }
 
-        // CRBA's dense mass-matrix output. Row-major per robot (matching the
-        // scalar backend), entry-major with an environment-fastest dimension
-        // across robots: M[(row * nv + column) * batch_size + environment].
+        // CRBA's dense mass-matrix output. Row-major per robot (matching the scalar backend),
+        // robot-major across robots: M[(environment * nv + row) * nv + column].
         __device__ void clear_mass_matrix(T* M) const
         {
             const int nv = model.nv;
             for (int entry = 0; entry < nv * nv; ++entry) {
-                M[static_cast<std::size_t>(entry) * workspace.batch_size + environment] = T(0);
+                matrix_element(M, static_cast<std::size_t>(entry)) = T(0);
             }
         }
 
         __device__ void store_mass_matrix_entry(T* M, int row, int column, T value) const
         {
-            const int nv = model.nv;
-            M[(static_cast<std::size_t>(row) * nv + column) * workspace.batch_size + environment]
-                = value;
+            matrix_element(M, static_cast<std::size_t>(row) * model.nv + column) = value;
         }
 
         __device__ T tau(int body, int column) const
         {
             const int vi = model.v_index[body];
-            return vi >= 0 ? tau_input[(vi + column) * workspace.batch_size + environment] : T(0);
+            return vi >= 0 ? tau_input[coordinate_entry(vi + column)] : T(0);
         }
 
         __device__ void store_acceleration(int body, int column, T value)
         {
             const int vi = model.v_index[body];
             if (vi >= 0) {
-                acceleration_output[(vi + column) * workspace.batch_size + environment] = value;
+                acceleration_output[coordinate_entry(vi + column)] = value;
             }
         }
 
@@ -533,8 +546,7 @@ namespace articulus::cuda::detail
                 return;
             }
             for (int dof = 0; dof < model.nv; ++dof) {
-                acceleration_output[static_cast<std::size_t>(dof) * workspace.batch_size
-                    + environment] = std::numeric_limits<T>::quiet_NaN();
+                acceleration_output[coordinate_entry(dof)] = std::numeric_limits<T>::quiet_NaN();
             }
         }
 
@@ -557,16 +569,14 @@ namespace articulus::cuda::detail
                 if (model.nmimic > 0 && model.mimic_source[body] >= 0) {
                     return model.joint_subspaces[body * 6]
                         * (model.mimic_multiplier[body]
-                            * input[model.v_index[model.mimic_source[body]] * workspace.batch_size
-                                + environment]);
+                            * input[coordinate_entry(model.v_index[model.mimic_source[body]])]);
                 }
             }
             const int vi = model.v_index[body];
             if (vi >= 0) {
                 const SpatialMotion<T>* subspaces = model.joint_subspaces + body * 6;
                 for (int column = 0; column < model.joint_nv[body]; ++column) {
-                    result += subspaces[column]
-                        * input[(vi + column) * workspace.batch_size + environment];
+                    result += subspaces[column] * input[coordinate_entry(vi + column)];
                 }
             }
             return result;
@@ -622,14 +632,13 @@ namespace articulus::cuda::detail
 
         __device__ T constraint_reference(int contact, int entry) const
         {
-            return constraint_references[static_cast<std::size_t>(contact * 7 + entry)
-                    * workspace.batch_size
-                + environment];
+            return constraint_references[robot_entry(
+                static_cast<std::size_t>(contact * 7 + entry), contact_set->count * 7)];
         }
 
         __device__ T& coordinate(T* array, int index) const
         {
-            return array[static_cast<std::size_t>(index) * workspace.batch_size + environment];
+            return array[coordinate_entry(index)];
         }
 
         // The mass solve's residual is the step buffer, b (null is zero), and so is its result.
@@ -701,17 +710,16 @@ namespace articulus::cuda::detail
 
         __device__ T contact_value(const T* array, int entry) const
         {
-            return array[static_cast<std::size_t>(entry) * workspace.batch_size + environment];
+            return array[robot_entry(static_cast<std::size_t>(entry), contact_set->force_dimension)];
         }
 
         __device__ void store_contact_value(T* array, int entry, T value) const
         {
-            array[static_cast<std::size_t>(entry) * workspace.batch_size + environment] = value;
+            array[robot_entry(static_cast<std::size_t>(entry), contact_set->force_dimension)] = value;
         }
 
-        // Jc[(coordinate * force_dimension + row) * batch_size + environment] += value (with
-        // contact_robot_major, Jc[environment * nv * force_dimension + coordinate *
-        // force_dimension + row]), a mimic column onto its source's.
+        // Jc[(environment * nv + coordinate) * force_dimension + row] += value, a mimic column onto
+        // its source's.
         __device__ void add_contact_jacobian_entry(
             T* Jc, int row, int body, int column, T value) const
         {
@@ -724,17 +732,13 @@ namespace articulus::cuda::detail
             }
             const std::size_t entry
                 = static_cast<std::size_t>(coordinate) * contact_set->force_dimension + row;
-            if (contact_robot_major) {
-                Jc[static_cast<std::size_t>(environment) * model.nv * contact_set->force_dimension
-                    + entry] += value;
-            } else {
-                Jc[entry * workspace.batch_size + environment] += value;
-            }
+            Jc[robot_entry(entry, static_cast<std::size_t>(model.nv) * contact_set->force_dimension)]
+                += value;
         }
 
         __device__ void add_dtau_dq_entry(int row, int k, T value)
         {
-            element(dtau_dq_output, static_cast<std::size_t>(row) * model.nv + k) += value;
+            matrix_element(dtau_dq_output, static_cast<std::size_t>(row) * model.nv + k) += value;
         }
 
         __device__ SpatialForce<T> body_external_force(int body) const
@@ -742,15 +746,9 @@ namespace articulus::cuda::detail
             if (external_forces == nullptr) {
                 return SpatialForce<T> { };
             }
-            const std::size_t first_component = static_cast<std::size_t>(body) * 6;
-            return {
-                { external_forces[(first_component + 0) * workspace.batch_size + environment],
-                    external_forces[(first_component + 1) * workspace.batch_size + environment],
-                    external_forces[(first_component + 2) * workspace.batch_size + environment] },
-                { external_forces[(first_component + 3) * workspace.batch_size + environment],
-                    external_forces[(first_component + 4) * workspace.batch_size + environment],
-                    external_forces[(first_component + 5) * workspace.batch_size + environment] }
-            };
+            const T* f = external_forces + robot_entry(static_cast<std::size_t>(body) * 6,
+                             static_cast<std::size_t>(model.njoints) * 6);
+            return { { f[0], f[1], f[2] }, { f[3], f[4], f[5] } };
         }
 
         // Mimic hooks (see core/rnea.hpp project_mimic_torques).
@@ -759,7 +757,7 @@ namespace articulus::cuda::detail
         __device__ void accumulate_mimic_torque(int index)
         {
             const int body = model.mimic_bodies[index];
-            tau_output[model.v_index[model.mimic_source[body]] * workspace.batch_size + environment]
+            tau_output[coordinate_entry(model.v_index[model.mimic_source[body]])]
                 += model.mimic_multiplier[body]
                 * articulus::detail::algorithm_core::motion_force_dot(
                     model.joint_subspaces[body * 6], force(body));
@@ -817,13 +815,13 @@ namespace articulus::cuda::detail
 
         __device__ void store_torque(int body, int column, T value)
         {
-            tau_output[(model.v_index[body] + column) * workspace.batch_size + environment] = value;
+            tau_output[coordinate_entry(model.v_index[body] + column)] = value;
         }
 
         // See core/joint_dynamics.hpp.
         __device__ T coordinate_value(const T* input, int coordinate) const
         {
-            return input[static_cast<std::size_t>(coordinate) * workspace.batch_size + environment];
+            return input[coordinate_entry(coordinate)];
         }
 
         __device__ T aba_torque(int body, int column) const
@@ -876,41 +874,36 @@ namespace articulus::cuda::detail
 
         __device__ void add_torque(int body, int column, T value)
         {
-            tau_output[(model.v_index[body] + column) * workspace.batch_size + environment]
+            tau_output[coordinate_entry(model.v_index[body] + column)]
                 += value;
         }
 
         __device__ void add_torque_tangent(int body, int column, T value)
         {
-            dtau_output[(model.v_index[body] + column) * workspace.batch_size + environment]
+            dtau_output[coordinate_entry(model.v_index[body] + column)]
                 += value;
         }
 
         __device__ void add_mass_matrix_diagonal(T* M, int coordinate, T value) const
         {
             const int nv = model.nv;
-            M[(static_cast<std::size_t>(coordinate) * nv + coordinate) * workspace.batch_size
-                + environment] += value;
+            matrix_element(M, static_cast<std::size_t>(coordinate) * nv + coordinate) += value;
         }
 
         __device__ void add_dtau_dv_diagonal(int coordinate, T value)
         {
-            element(dtau_dv_output, static_cast<std::size_t>(coordinate) * model.nv + coordinate)
+            matrix_element(dtau_dv_output, static_cast<std::size_t>(coordinate) * model.nv + coordinate)
                 += value;
         }
 
-        // Frame arrays of frame_kinematics: coordinate-major,
-        // array[(index * entries + entry) * batch_size + environment], or with frame_major_count
-        // set to the number of frames, robot-major,
-        // array[environment * count * entries + index * entries + entry].
-        int frame_major_count { 0 };
+        // Frame arrays of frame_kinematics, robot-major with frame_blocks blocks of `entries`
+        // values per robot: array[environment * frame_blocks * entries + index * entries + entry].
+        int frame_blocks { 0 };
 
         __device__ std::size_t frame_array_index(int index, int entries, int entry) const
         {
-            const std::size_t coordinate = static_cast<std::size_t>(index) * entries + entry;
-            return frame_major_count > 0
-                ? static_cast<std::size_t>(environment) * frame_major_count * entries + coordinate
-                : coordinate * workspace.batch_size + environment;
+            return robot_entry(static_cast<std::size_t>(index) * entries + entry,
+                static_cast<std::size_t>(frame_blocks) * entries);
         }
 
         __device__ int jacobian_coordinate(int body, int column) const
@@ -1079,24 +1072,15 @@ namespace articulus::cuda::detail
             if (external_force_tangents == nullptr) {
                 return SpatialForce<T> { };
             }
-            const std::size_t first_component = static_cast<std::size_t>(body) * 6;
-            return { { external_force_tangents[(first_component + 0) * workspace.batch_size
-                           + environment],
-                         external_force_tangents[(first_component + 1) * workspace.batch_size
-                             + environment],
-                         external_force_tangents[(first_component + 2) * workspace.batch_size
-                             + environment] },
-                { external_force_tangents[(first_component + 3) * workspace.batch_size
-                      + environment],
-                    external_force_tangents[(first_component + 4) * workspace.batch_size
-                        + environment],
-                    external_force_tangents[(first_component + 5) * workspace.batch_size
-                        + environment] } };
+            const T* f = external_force_tangents
+                + robot_entry(static_cast<std::size_t>(body) * 6,
+                    static_cast<std::size_t>(model.njoints) * 6);
+            return { { f[0], f[1], f[2] }, { f[3], f[4], f[5] } };
         }
 
         __device__ void store_torque_tangent(int body, int column, T value)
         {
-            dtau_output[(model.v_index[body] + column) * workspace.batch_size + environment]
+            dtau_output[coordinate_entry(model.v_index[body] + column)]
                 = value;
         }
 
@@ -1107,8 +1091,8 @@ namespace articulus::cuda::detail
         __device__ void accumulate_mimic_torque_tangent(int index)
         {
             const int body = model.mimic_bodies[index];
-            dtau_output[model.v_index[model.mimic_source[body]] * workspace.batch_size
-                + environment] += model.mimic_multiplier[body]
+            dtau_output[coordinate_entry(model.v_index[model.mimic_source[body]])]
+                += model.mimic_multiplier[body]
                 * articulus::detail::algorithm_core::motion_force_dot(
                     model.joint_subspaces[body * 6], tangent_force(body));
         }
@@ -1119,14 +1103,14 @@ namespace articulus::cuda::detail
         // context).
         __device__ T residual_component(int body, int column) const
         {
-            return dtau_output[(model.v_index[body] + column) * workspace.batch_size + environment];
+            return dtau_output[coordinate_entry(model.v_index[body] + column)];
         }
 
         __device__ void store_ddq(int body, int column, T value)
         {
             const int vi = model.v_index[body];
             if (vi >= 0) {
-                ddq_output[(vi + column) * workspace.batch_size + environment] = value;
+                ddq_output[coordinate_entry(vi + column)] = value;
             }
         }
 
@@ -1139,7 +1123,7 @@ namespace articulus::cuda::detail
         {
             const T nan = std::numeric_limits<T>::quiet_NaN();
             for (int dof = 0; dof < model.nv; ++dof) {
-                buffer[static_cast<std::size_t>(dof) * workspace.batch_size + environment] = nan;
+                buffer[coordinate_entry(dof)] = nan;
             }
         }
 
@@ -1169,15 +1153,13 @@ namespace articulus::cuda::detail
 
         __device__ T tau_bar(int body, int column) const
         {
-            return tau_bar_input[(model.v_index[body] + column) * workspace.batch_size
-                + environment];
+            return tau_bar_input[coordinate_entry(model.v_index[body] + column)];
         }
 
         // aba_vjp() only: the cotangent on aba()'s own output a.
         __device__ T acceleration_bar(int body, int column) const
         {
-            return acceleration_bar_input[(model.v_index[body] + column) * workspace.batch_size
-                + environment];
+            return acceleration_bar_input[coordinate_entry(model.v_index[body] + column)];
         }
 
         // The number of columns the reverse traversal's cross-product
@@ -1199,12 +1181,12 @@ namespace articulus::cuda::detail
         {
             if constexpr (HasMimic) {
                 if (model.mimic_source[body] >= 0) {
-                    output[model.v_index[model.mimic_source[body]] * workspace.batch_size
-                        + environment] += model.mimic_multiplier[body] * value;
+                    output[coordinate_entry(model.v_index[model.mimic_source[body]])]
+                        += model.mimic_multiplier[body] * value;
                     return;
                 }
             }
-            output[(model.v_index[body] + column) * workspace.batch_size + environment] += value;
+            output[coordinate_entry(model.v_index[body] + column)] += value;
         }
 
         __device__ void accumulate_q_bar(int body, int column, T value)
@@ -1227,19 +1209,19 @@ namespace articulus::cuda::detail
         // ordinary (non-mimic) body/column, so a direct index is safe here.
         __device__ void negate_q_bar(int body, int column)
         {
-            const int index = (model.v_index[body] + column) * workspace.batch_size + environment;
+            const std::size_t index = coordinate_entry(model.v_index[body] + column);
             q_bar_output[index] = -q_bar_output[index];
         }
 
         __device__ void negate_v_bar(int body, int column)
         {
-            const int index = (model.v_index[body] + column) * workspace.batch_size + environment;
+            const std::size_t index = coordinate_entry(model.v_index[body] + column);
             v_bar_output[index] = -v_bar_output[index];
         }
 
         __device__ void negate_a_bar(int body, int column)
         {
-            const int index = (model.v_index[body] + column) * workspace.batch_size + environment;
+            const std::size_t index = coordinate_entry(model.v_index[body] + column);
             a_bar_output[index] = -a_bar_output[index];
         }
 

@@ -70,15 +70,15 @@ template <class T> void test_cuda_vjp_match_scalar()
             tau[dof] = T(0.3) * T((dof * 3 + environment * 2) % 9 - 4);
             tau_bar_env[dof] = T(0.15) * T((dof * 2 + environment * 5) % 8 - 4);
             a_bar_env[dof] = T(0.25) * T((dof * 11 + environment * 7) % 13 - 6);
-            state.v_at(dof)[environment] = v[dof];
-            state.a_at(dof)[environment] = a[dof];
-            state.tau_at(dof)[environment] = tau[dof];
-            const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+            state.v_of(environment)[dof] = v[dof];
+            state.a_of(environment)[dof] = a[dof];
+            state.tau_of(environment)[dof] = tau[dof];
+            const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
             tau_bar[idx] = tau_bar_env[static_cast<std::size_t>(dof)];
             a_bar[idx] = a_bar_env[static_cast<std::size_t>(dof)];
         }
         for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            state.q_at(coordinate)[environment] = q[coordinate];
+            state.q_of(environment)[coordinate] = q[coordinate];
         }
 
         std::vector<T> tau_out(static_cast<std::size_t>(nv)), q_bar(tau_out), v_bar(tau_out),
@@ -91,7 +91,7 @@ template <class T> void test_cuda_vjp_match_scalar()
             aba_a.data(), tau_bar_out.data(), q_bar2.data(), v_bar2.data());
 
         for (int dof = 0; dof < nv; ++dof) {
-            const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+            const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
             e_tau[idx] = tau_out[static_cast<std::size_t>(dof)];
             e_q_bar[idx] = q_bar[static_cast<std::size_t>(dof)];
             e_v_bar[idx] = v_bar[static_cast<std::size_t>(dof)];
@@ -192,12 +192,12 @@ template <class T> void test_cuda_inverse_mass_matvec_vjp_match_scalar()
         for (int dof = 0; dof < nv; ++dof) {
             x_env[dof] = T(0.2) * T((dof * 5 + environment) % 7 - 3);
             y_bar_env[dof] = T(0.15) * T((dof * 2 + environment * 5) % 8 - 4);
-            const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+            const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
             x[idx] = x_env[static_cast<std::size_t>(dof)];
             y_bar[idx] = y_bar_env[static_cast<std::size_t>(dof)];
         }
         for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            state.q_at(coordinate)[environment] = q[coordinate];
+            state.q_of(environment)[coordinate] = q[coordinate];
         }
 
         std::vector<T> y(static_cast<std::size_t>(nv)), q_bar(y), x_bar(y);
@@ -208,7 +208,7 @@ template <class T> void test_cuda_inverse_mass_matvec_vjp_match_scalar()
             y_bar_env.data(), z.data(), qz_bar.data(), xz_bar.data());
 
         for (int dof = 0; dof < nv; ++dof) {
-            const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+            const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
             e_y[idx] = y[static_cast<std::size_t>(dof)];
             e_q_bar[idx] = q_bar[static_cast<std::size_t>(dof)];
             e_x_bar[idx] = x_bar[static_cast<std::size_t>(dof)];

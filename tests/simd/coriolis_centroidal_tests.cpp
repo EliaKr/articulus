@@ -33,23 +33,17 @@ namespace articulus_test::simd_coriolis_centroidal
 
     using namespace articulus_test::product_parity;
 
-    // Every product of the coordinate-major API, returned robot-major for the comparison.
+    // Every product, with the external-force overloads where there are some.
     template <class T, int Width>
-    Results<T> coordinate_major_results(const articulus::Model<T>& model,
+    Results<T> batch_results(const articulus::Model<T>& model,
         articulus::simd::Workspace<T, Width>& ws, const Inputs<T>& in)
     {
         namespace simd = articulus::simd;
         const int batch = in.batch;
         const int nv = in.nv;
-        const std::vector<T> q_data = to_coordinate_major(in.q, in.nq, batch);
-        const auto packed = [&](const std::vector<T>& values, int entries) {
-            return to_coordinate_major(values, entries, batch);
-        };
-        const auto v_data = packed(in.v, nv), a_data = packed(in.a, nv), x_data = packed(in.x, nv),
-                   dq_data = packed(in.dq, nv), dv_data = packed(in.dv, nv),
-                   dx_data = packed(in.dx, nv), da_data = packed(in.da, nv),
-                   bar_data = packed(in.y_bar, nv), f_data = packed(in.f, 6),
-                   df_data = packed(in.df, 6), bar6_data = packed(in.bar6, 6);
+        const auto &q_data = in.q, &v_data = in.v, &a_data = in.a, &x_data = in.x,
+                   &dq_data = in.dq, &dv_data = in.dv, &dx_data = in.dx, &da_data = in.da,
+                   &bar_data = in.y_bar, &f_data = in.f, &df_data = in.df, &bar6_data = in.bar6;
         const T* q = q_data.data();
         const T* v = v_data.data();
         const T* a = a_data.data();
@@ -63,11 +57,9 @@ namespace articulus_test::simd_coriolis_centroidal
         const T* df = df_data.data();
         const T* bar6 = bar6_data.data();
 
-        std::map<std::string, std::vector<T>> raw;
-        std::map<std::string, int> sizes;
+        Results<T> out;
         const auto slot = [&](const char* name, int entries) {
-            sizes[name] = entries;
-            auto& values = raw[name];
+            auto& values = out[name];
             values.assign(static_cast<std::size_t>(entries) * batch, T(0));
             return values.data();
         };
@@ -125,15 +117,15 @@ namespace articulus_test::simd_coriolis_centroidal
             slot("Ig", 36), slot("map_h", 6));
         simd::centroidal_dynamics_derivatives(model, ws, q, v, a, slot("dh_dq", nv * 6),
             slot("dhdot_dq", nv * 6), slot("dhdot_dv", nv * 6), slot("dhdot_da", nv * 6));
-        const auto matrix_bar = packed(in.matrix_bar, nv * nv);
-        const auto map_bar = packed(in.map_bar, nv * 6);
-        const auto rate_bar = packed(in.rate_bar, nv * 6);
+        const auto& matrix_bar = in.matrix_bar;
+        const auto& map_bar = in.map_bar;
+        const auto& rate_bar = in.rate_bar;
         simd::coriolis_matrix_jvp(
             model, ws, q, v, dq, dv, slot("C_jvp_y", nv * nv), slot("C_jvp_dy", nv * nv));
         simd::coriolis_matrix_vjp(
             model, ws, q, v, matrix_bar.data(), slot("C_vjp_q", nv), slot("C_vjp_v", nv));
         simd::centroidal_map_vjp(model, ws, q, map_bar.data(), slot("A_vjp_q", nv));
-        const auto inertia_bar = packed(in.inertia_bar, 36);
+        const auto& inertia_bar = in.inertia_bar;
         simd::centroidal_map_vjp(
             model, ws, q, map_bar.data(), inertia_bar.data(), slot("AI_vjp_q", nv));
         simd::centroidal_map_jvp(model, ws, q, dq, slot("AI_jvp_A", nv * 6),
@@ -149,18 +141,15 @@ namespace articulus_test::simd_coriolis_centroidal
         simd::potential_energy(model, ws, q, slot("V", 1), slot("V_q", nv));
         simd::kinetic_energy(model, ws, q, v, slot("T", 1), slot("T_q", nv), slot("T_v", nv));
 
-        Results<T> out;
-        for (const auto& [name, values] : raw) {
-            out[name] = to_robot_major(values, sizes[name], batch);
-        }
         return out;
     }
 
+    // Every product through the plain overloads (no external forces).
     template <class T, int Width>
-    Results<T> robot_major_results(const articulus::Model<T>& model,
+    Results<T> plain_results(const articulus::Model<T>& model,
         articulus::simd::Workspace<T, Width>& ws, const Inputs<T>& in)
     {
-        namespace major = articulus::simd::robot_major;
+        namespace simd = articulus::simd;
         const int batch = in.batch;
         const int nv = in.nv;
         const T* q = in.q.data();
@@ -181,73 +170,73 @@ namespace articulus_test::simd_coriolis_centroidal
             values.assign(static_cast<std::size_t>(entries) * batch, T(0));
             return values.data();
         };
-        major::nonlinear_effects(model, ws, q, v, slot("nle", nv));
-        major::nonlinear_effects_jvp(
+        simd::nonlinear_effects(model, ws, q, v, slot("nle", nv));
+        simd::nonlinear_effects_jvp(
             model, ws, q, v, dq, dv, slot("nle_jvp_y", nv), slot("nle_jvp_dy", nv));
-        major::nonlinear_effects_vjp(model, ws, q, v, y_bar, slot("nle_vjp_y", nv),
+        simd::nonlinear_effects_vjp(model, ws, q, v, y_bar, slot("nle_vjp_y", nv),
             slot("nle_vjp_q", nv), slot("nle_vjp_v", nv));
-        major::coriolis_matrix(model, ws, q, v, slot("C", nv * nv));
-        major::coriolis_matvec(model, ws, q, v, x, slot("Cx", nv));
-        major::coriolis_transpose_matvec(model, ws, q, v, x, slot("Ctx", nv));
-        major::coriolis_matvec_jvp(
+        simd::coriolis_matrix(model, ws, q, v, slot("C", nv * nv));
+        simd::coriolis_matvec(model, ws, q, v, x, slot("Cx", nv));
+        simd::coriolis_transpose_matvec(model, ws, q, v, x, slot("Ctx", nv));
+        simd::coriolis_matvec_jvp(
             model, ws, q, v, x, dq, dv, dx, slot("Cx_jvp_y", nv), slot("Cx_jvp_dy", nv));
-        major::coriolis_transpose_matvec_jvp(
+        simd::coriolis_transpose_matvec_jvp(
             model, ws, q, v, x, dq, dv, dx, slot("Ctx_jvp_y", nv), slot("Ctx_jvp_dy", nv));
-        major::coriolis_matvec_vjp(model, ws, q, v, x, y_bar, slot("Cx_vjp_y", nv),
+        simd::coriolis_matvec_vjp(model, ws, q, v, x, y_bar, slot("Cx_vjp_y", nv),
             slot("Cx_vjp_q", nv), slot("Cx_vjp_v", nv), slot("Cx_vjp_x", nv));
-        major::coriolis_transpose_matvec_vjp(model, ws, q, v, x, y_bar, slot("Ctx_vjp_y", nv),
+        simd::coriolis_transpose_matvec_vjp(model, ws, q, v, x, y_bar, slot("Ctx_vjp_y", nv),
             slot("Ctx_vjp_q", nv), slot("Ctx_vjp_v", nv), slot("Ctx_vjp_x", nv));
-        major::centroidal_momentum(model, ws, q, v, slot("h", 6));
-        major::centroidal_map_matvec(model, ws, q, x, slot("Ax", 6));
-        major::centroidal_map_transpose_matvec(model, ws, q, f, slot("Atf", nv));
-        major::centroidal_momentum_jvp(
+        simd::centroidal_momentum(model, ws, q, v, slot("h", 6));
+        simd::centroidal_map_matvec(model, ws, q, x, slot("Ax", 6));
+        simd::centroidal_map_transpose_matvec(model, ws, q, f, slot("Atf", nv));
+        simd::centroidal_momentum_jvp(
             model, ws, q, v, dq, dv, slot("h_jvp_y", 6), slot("h_jvp_dy", 6));
-        major::centroidal_momentum_vjp(
+        simd::centroidal_momentum_vjp(
             model, ws, q, v, bar6, slot("h_vjp_q", nv), slot("h_vjp_v", nv), slot("h_vjp_y", 6));
-        major::centroidal_map_transpose_matvec_jvp(
+        simd::centroidal_map_transpose_matvec_jvp(
             model, ws, q, dq, f, df, slot("Atf_jvp_y", nv), slot("Atf_jvp_dy", nv));
-        major::centroidal_map_transpose_matvec_vjp(model, ws, q, y_bar, f, slot("Atf_vjp_y", nv),
+        simd::centroidal_map_transpose_matvec_vjp(model, ws, q, y_bar, f, slot("Atf_vjp_y", nv),
             slot("Atf_vjp_q", nv), slot("Atf_vjp_f", 6));
-        major::centroidal_momentum_time_variation(
+        simd::centroidal_momentum_time_variation(
             model, ws, q, v, a, slot("tv_h", 6), slot("tv_dh", 6));
-        major::centroidal_momentum_time_variation_jvp(
+        simd::centroidal_momentum_time_variation_jvp(
             model, ws, q, v, a, dq, dv, da, slot("tv_jvp_y", 6), slot("tv_jvp_dy", 6));
-        major::centroidal_momentum_time_variation_vjp(model, ws, q, v, a, bar6,
+        simd::centroidal_momentum_time_variation_vjp(model, ws, q, v, a, bar6,
             slot("tv_vjp_q", nv), slot("tv_vjp_v", nv), slot("tv_vjp_a", nv), slot("tv_vjp_y", 6));
-        major::centroidal_map_time_variation_matvec(model, ws, q, v, x, slot("dAx", 6));
-        major::centroidal_map_time_variation_transpose_matvec(model, ws, q, v, f, slot("dAtf", nv));
-        major::centroidal_map_time_variation_matvec_jvp(
+        simd::centroidal_map_time_variation_matvec(model, ws, q, v, x, slot("dAx", 6));
+        simd::centroidal_map_time_variation_transpose_matvec(model, ws, q, v, f, slot("dAtf", nv));
+        simd::centroidal_map_time_variation_matvec_jvp(
             model, ws, q, v, x, dq, dv, dx, slot("dAx_jvp_y", 6), slot("dAx_jvp_dy", 6));
-        major::centroidal_map_time_variation_matvec_vjp(model, ws, q, v, x, bar6,
+        simd::centroidal_map_time_variation_matvec_vjp(model, ws, q, v, x, bar6,
             slot("dAx_vjp_q", nv), slot("dAx_vjp_v", nv), slot("dAx_vjp_x", nv),
             slot("dAx_vjp_y", 6));
-        major::centroidal_map_time_variation_transpose_matvec_jvp(
+        simd::centroidal_map_time_variation_transpose_matvec_jvp(
             model, ws, q, v, dq, dv, f, df, slot("dAtf_jvp_y", nv), slot("dAtf_jvp_dy", nv));
-        major::centroidal_map_time_variation_transpose_matvec_vjp(model, ws, q, v, y_bar, f,
+        simd::centroidal_map_time_variation_transpose_matvec_vjp(model, ws, q, v, y_bar, f,
             slot("dAtf_vjp_y", nv), slot("dAtf_vjp_q", nv), slot("dAtf_vjp_v", nv),
             slot("dAtf_vjp_f", 6));
-        major::centroidal_map_time_variation(
+        simd::centroidal_map_time_variation(
             model, ws, q, v, slot("A", nv * 6), slot("dA", nv * 6), slot("Ig", 36));
-        major::coriolis_matrix_jvp(
+        simd::coriolis_matrix_jvp(
             model, ws, q, v, dq, dv, slot("C_jvp_y", nv * nv), slot("C_jvp_dy", nv * nv));
-        major::coriolis_matrix_vjp(
+        simd::coriolis_matrix_vjp(
             model, ws, q, v, in.matrix_bar.data(), slot("C_vjp_q", nv), slot("C_vjp_v", nv));
-        major::centroidal_map_vjp(model, ws, q, in.map_bar.data(), slot("A_vjp_q", nv));
-        major::centroidal_map_vjp(
+        simd::centroidal_map_vjp(model, ws, q, in.map_bar.data(), slot("A_vjp_q", nv));
+        simd::centroidal_map_vjp(
             model, ws, q, in.map_bar.data(), in.inertia_bar.data(), slot("AI_vjp_q", nv));
-        major::centroidal_map_jvp(model, ws, q, dq, slot("AI_jvp_A", nv * 6),
+        simd::centroidal_map_jvp(model, ws, q, dq, slot("AI_jvp_A", nv * 6),
             slot("AI_jvp_dA", nv * 6), slot("AI_jvp_I", 36), slot("AI_jvp_dI", 36));
-        major::centroidal_map_time_variation_jvp(
+        simd::centroidal_map_time_variation_jvp(
             model, ws, q, v, dq, dv, slot("dA_jvp_y", nv * 6), slot("dA_jvp_dy", nv * 6));
-        major::centroidal_map_time_variation_vjp(
+        simd::centroidal_map_time_variation_vjp(
             model, ws, q, v, in.rate_bar.data(), slot("dA_vjp_q", nv), slot("dA_vjp_v", nv));
-        major::generalized_gravity(model, ws, q, slot("g", nv));
-        major::generalized_gravity_jvp(model, ws, q, dq, slot("g_jvp_y", nv), slot("g_jvp_dy", nv));
-        major::generalized_gravity_vjp(
+        simd::generalized_gravity(model, ws, q, slot("g", nv));
+        simd::generalized_gravity_jvp(model, ws, q, dq, slot("g_jvp_y", nv), slot("g_jvp_dy", nv));
+        simd::generalized_gravity_vjp(
             model, ws, q, y_bar, slot("g_vjp_y", nv), slot("g_vjp_q", nv));
-        major::potential_energy(model, ws, q, slot("V", 1), slot("V_q", nv));
-        major::kinetic_energy(model, ws, q, v, slot("T", 1), slot("T_q", nv), slot("T_v", nv));
-        major::centroidal_dynamics_derivatives(model, ws, q, v, a, slot("dh_dq", nv * 6),
+        simd::potential_energy(model, ws, q, slot("V", 1), slot("V_q", nv));
+        simd::kinetic_energy(model, ws, q, v, slot("T", 1), slot("T_q", nv), slot("T_v", nv));
+        simd::centroidal_dynamics_derivatives(model, ws, q, v, a, slot("dh_dq", nv * 6),
             slot("dhdot_dq", nv * 6), slot("dhdot_dv", nv * 6), slot("dhdot_da", nv * 6));
         return out;
     }
@@ -258,9 +247,8 @@ namespace articulus_test::simd_coriolis_centroidal
         const std::string& label)
     {
         const Results<T> expected = scalar_results(models, in);
-        expect_results_match(
-            expected, coordinate_major_results(model, ws, in), label + " coordinate");
-        expect_results_match(expected, robot_major_results(model, ws, in), label + " robot-major");
+        expect_results_match(expected, batch_results(model, ws, in), label);
+        expect_results_match(expected, plain_results(model, ws, in), label + " plain");
     }
 
     // A batch that is not a multiple of the width, the same parameters for every robot.
@@ -300,18 +288,19 @@ namespace articulus_test::simd_coriolis_centroidal
     template <class T, int Width> void test_external_forces(const articulus::Model<T>& model)
     {
         const int batch = Width + 1;
-        const int nv = model.nv();
         const Inputs<T> in(model, batch, 94);
         std::vector<T> forces(static_cast<std::size_t>(model.num_bodies()) * 6 * batch, T(0));
         for (int robot = 0; robot < batch; ++robot) {
             for (int component = 0; component < 6; ++component) {
-                forces[(static_cast<std::size_t>(model.num_bodies() - 1) * 6 + component) * batch
-                    + robot] = T(0.1) * T(component + 1) * T(robot + 1);
+                forces[(static_cast<std::size_t>(robot) * model.num_bodies() + model.num_bodies() - 1)
+                        * 6
+                    + component]
+                    = T(0.1) * T(component + 1) * T(robot + 1);
             }
         }
         articulus::simd::Workspace<T, Width> ws(model, batch);
-        const auto q = to_coordinate_major(in.q, in.nq, batch);
-        const auto v = to_coordinate_major(in.v, nv, batch);
+        const auto& q = in.q;
+        const auto& v = in.v;
         std::vector<T> zero(v.size(), T(0)), tau(v.size()), h(v.size());
         articulus::simd::rnea(
             model, ws, q.data(), v.data(), zero.data(), forces.data(), tau.data());

@@ -146,7 +146,7 @@ namespace articulus::simd
 
     // clang-format off
     /**
-     * @brief Per robot, see `articulus::centroidal_map_time_variation_jvp`, each `[(column * 6 + entry) * batch + robot]`.
+     * @brief Per robot, see `articulus::centroidal_map_time_variation_jvp`, each `[(robot * nv + column) * 6 + entry]`.
      */
     // clang-format on
     template <class T, int Width>
@@ -154,14 +154,14 @@ namespace articulus::simd
         const T* q, const T* v, const T* dq, const T* dv, T* map_rate, T* dmap_rate)
     {
         detail::require_coordinate_arrays(model, workspace, v, dq, dv);
-        detail::dense_jvp_coordinate_major(model, workspace, q, v, dq, dv, static_cast<T*>(nullptr),
+        detail::dense_jvp(model, workspace, q, v, dq, dv, static_cast<T*>(nullptr),
             static_cast<T*>(nullptr), map_rate, dmap_rate);
     }
 
     // clang-format off
     /**
      * @brief Per robot, see `articulus::centroidal_map_jvp`: the map and its tangent in the layout of
-     * `centroidal_map`, the inertias `inertia[(row * 6 + column) * batch + robot]`, any output null.
+     * `centroidal_map`, the inertias `inertia[(robot * 6 + row) * 6 + column]`, any output null.
      */
     // clang-format on
     template <class T, int Width>
@@ -169,136 +169,9 @@ namespace articulus::simd
         const T* dq, T* map, T* map_tangent, T* inertia, T* inertia_tangent)
     {
         detail::require_coordinate_arrays(model, workspace, dq);
-        detail::centroidal_map_run<ArrayLayout::coordinate_major>(
+        detail::centroidal_map_run(
             model, workspace, q, dq, map, map_tangent, inertia, inertia_tangent);
     }
 
-    namespace robot_major
-    {
-
-        template <class T, int Width>
-        void centroidal_momentum_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
-            const T* q, const T* v, const T* dq, const T* dv, T* h, T* dh)
-        {
-            detail::require_coordinate_arrays(model, workspace, v, dq, dv);
-            detail::DynamicsProductArguments<T> arguments;
-            arguments.x = v;
-            arguments.dq = dq;
-            arguments.dx = dv;
-            arguments.h = h;
-            arguments.dh = dh;
-            detail::run_dynamics_product<detail::DynamicsProduct::centroidal_momentum_jvp,
-                ArrayLayout::robot_major>(model, workspace, q, arguments);
-        }
-
-        template <class T, int Width>
-        void centroidal_map_matvec_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
-            const T* q, const T* x, const T* dq, const T* dx, T* h, T* dh)
-        {
-            detail::require_coordinate_arrays(model, workspace, x, dq, dx);
-            detail::DynamicsProductArguments<T> arguments;
-            arguments.x = x;
-            arguments.dq = dq;
-            arguments.dx = dx;
-            arguments.h = h;
-            arguments.dh = dh;
-            detail::run_dynamics_product<detail::DynamicsProduct::centroidal_momentum_jvp,
-                ArrayLayout::robot_major>(model, workspace, q, arguments);
-        }
-
-        template <class T, int Width>
-        void centroidal_map_transpose_matvec_jvp(const Model<T>& model,
-            Workspace<T, Width>& workspace, const T* q, const T* dq, const T* f, const T* df, T* y,
-            T* dy)
-        {
-            detail::require_coordinate_arrays(model, workspace, dq, y, dy);
-            detail::DynamicsProductArguments<T> arguments;
-            arguments.f = f;
-            arguments.dq = dq;
-            arguments.df = df;
-            arguments.y = y;
-            arguments.dy = dy;
-            detail::run_dynamics_product<
-                detail::DynamicsProduct::centroidal_map_transpose_matvec_jvp,
-                ArrayLayout::robot_major>(model, workspace, q, arguments);
-        }
-
-        template <class T, int Width>
-        void centroidal_momentum_time_variation_jvp(const Model<T>& model,
-            Workspace<T, Width>& workspace, const T* q, const T* v, const T* a, const T* dq,
-            const T* dv, const T* da, T* dh, T* ddh)
-        {
-            detail::require_coordinate_arrays(model, workspace, v, a, dq, dv, da);
-            detail::DynamicsProductArguments<T> arguments;
-            arguments.v = v;
-            arguments.a = a;
-            arguments.dq = dq;
-            arguments.dv = dv;
-            arguments.da = da;
-            arguments.h = dh;
-            arguments.dh = ddh;
-            detail::run_dynamics_product<
-                detail::DynamicsProduct::centroidal_momentum_time_variation_jvp,
-                ArrayLayout::robot_major>(model, workspace, q, arguments);
-        }
-
-        template <class T, int Width>
-        void centroidal_map_time_variation_matvec_jvp(const Model<T>& model,
-            Workspace<T, Width>& workspace, const T* q, const T* v, const T* x, const T* dq,
-            const T* dv, const T* dx, T* h, T* dh)
-        {
-            detail::require_coordinate_arrays(model, workspace, v, x, dq, dv, dx);
-            detail::DynamicsProductArguments<T> arguments;
-            arguments.v = v;
-            arguments.x = x;
-            arguments.dq = dq;
-            arguments.dv = dv;
-            arguments.dx = dx;
-            arguments.h = h;
-            arguments.dh = dh;
-            detail::run_dynamics_product<detail::DynamicsProduct::centroidal_map_rate_matvec_jvp,
-                ArrayLayout::robot_major>(model, workspace, q, arguments);
-        }
-
-        template <class T, int Width>
-        void centroidal_map_time_variation_transpose_matvec_jvp(const Model<T>& model,
-            Workspace<T, Width>& workspace, const T* q, const T* v, const T* dq, const T* dv,
-            const T* f, const T* df, T* y, T* dy)
-        {
-            detail::require_coordinate_arrays(model, workspace, v, dq, dv, y, dy);
-            detail::DynamicsProductArguments<T> arguments;
-            arguments.v = v;
-            arguments.f = f;
-            arguments.dq = dq;
-            arguments.dv = dv;
-            arguments.df = df;
-            arguments.y = y;
-            arguments.dy = dy;
-            detail::run_dynamics_product<
-                detail::DynamicsProduct::centroidal_map_rate_transpose_matvec_jvp,
-                ArrayLayout::robot_major>(model, workspace, q, arguments);
-        }
-
-        template <class T, int Width>
-        void centroidal_map_time_variation_jvp(const Model<T>& model,
-            Workspace<T, Width>& workspace, const T* q, const T* v, const T* dq, const T* dv,
-            T* map_rate, T* dmap_rate)
-        {
-            detail::require_coordinate_arrays(model, workspace, v, dq, dv);
-            detail::dense_jvp_robot_major(model, workspace, q, v, dq, dv, static_cast<T*>(nullptr),
-                static_cast<T*>(nullptr), map_rate, dmap_rate);
-        }
-
-        // `inertia[robot * 36 + row * 6 + column]`, as its tangent; any output null.
-        template <class T, int Width>
-        void centroidal_map_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            const T* dq, T* map, T* map_tangent, T* inertia, T* inertia_tangent)
-        {
-            detail::require_coordinate_arrays(model, workspace, dq);
-            detail::centroidal_map_run<ArrayLayout::robot_major>(
-                model, workspace, q, dq, map, map_tangent, inertia, inertia_tangent);
-        }
-
-    } // namespace robot_major
 
 } // namespace articulus::simd

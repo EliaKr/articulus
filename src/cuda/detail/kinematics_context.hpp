@@ -45,15 +45,16 @@ namespace articulus::cuda::detail
             if constexpr (HasMimic) {
                 if (model.nmimic > 0 && model.mimic_source[body] >= 0) {
                     joint_q[0] = model.mimic_multiplier[body]
-                            * q[model.q_index[model.mimic_source[body]] * workspace.batch_size
-                                + environment]
+                            * q[static_cast<std::size_t>(environment) * model.nq
+                                + model.q_index[model.mimic_source[body]]]
                         + model.mimic_offset[body];
                     return model.joint_models[body].compose_transform(model.Xtree[body], joint_q);
                 }
             }
             if (qi >= 0) {
                 for (int coordinate = 0; coordinate < model.joint_nq[body]; ++coordinate) {
-                    joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + environment];
+                    joint_q[coordinate]
+                        = q[static_cast<std::size_t>(environment) * model.nq + qi + coordinate];
                 }
             }
             return model.joint_models[body].compose_transform(model.Xtree[body], joint_q);

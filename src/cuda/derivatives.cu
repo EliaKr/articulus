@@ -34,7 +34,7 @@ namespace articulus::cuda
         // available vector width on a different axis. Here, there is neither a free row axis
         // (one robot per thread) nor a Pack<T, Width> lane axis, so the `Rows` unrolling below
         // is left to the compiler (#pragma unroll) rather than explicit intrinsics, and reads
-        // go through the batch-strided context.element() accessor instead of flat pointers.
+        // go through the context.matrix_element() accessor (each robot's block) instead.
         template <class Context, class T>
         __device__ void negated_sparse_products(
             Context& context, const T* minv, T* ddq_dq, T* ddq_dv)
@@ -55,14 +55,14 @@ namespace articulus::cuda
                         T acc_q[Rows] { };
                         T acc_v[Rows] { };
                         const auto accumulate = [&](int k) {
-                            const T value_q = context.element(
+                            const T value_q = context.matrix_element(
                                 context.dtau_dq_output, static_cast<std::size_t>(k) * nv + column);
-                            const T value_v = context.element(
+                            const T value_v = context.matrix_element(
                                 context.dtau_dv_output, static_cast<std::size_t>(k) * nv + column);
 #pragma unroll
                             for (int i = 0; i < Rows; ++i) {
                                 if (i < count) {
-                                    const T m = context.element(const_cast<T*>(minv),
+                                    const T m = context.matrix_element(const_cast<T*>(minv),
                                         static_cast<std::size_t>(k) * nv + start + i);
                                     acc_q[i] += value_q * m;
                                     acc_v[i] += value_v * m;
@@ -110,9 +110,9 @@ namespace articulus::cuda
             // The recursion only writes structurally nonzero entries; the
             // outputs are dense.
             for (int entry = 0; entry < model.nv * model.nv; ++entry) {
-                context.element(dtau_dq, entry) = T(0);
+                context.matrix_element(dtau_dq, entry) = T(0);
                 if constexpr (!AtRest) {
-                    context.element(dtau_dv, entry) = T(0);
+                    context.matrix_element(dtau_dv, entry) = T(0);
                 }
             }
             if constexpr (AtRest) {

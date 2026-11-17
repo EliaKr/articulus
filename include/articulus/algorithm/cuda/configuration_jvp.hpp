@@ -8,7 +8,7 @@
  *
  * @details The scalar maps on every robot of the batch, one thread per robot through the same
  * per-joint code (`articulus::detail::algorithm_core`). Arrays are device pointers of the caller
- * in the batch layout, `q[coordinate * batch_size + robot]`, tangents of a configuration in the
+ * in the batch layout, `q[robot * nq + coordinate]`, tangents of a configuration in the
  * tangent layout of `v`; `dt`, `alpha` and `dalpha` are shared by the batch. Tangent inputs and
  * the value outputs (`q_next`, `v`, `q`) may be null (zero, not computed), and outputs may alias
  * the matching inputs. The calls are asynchronous on `stream`.

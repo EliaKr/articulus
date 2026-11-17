@@ -78,7 +78,7 @@ namespace articulus_test::simd_kinematics
             q_lane[4] = T(-0.08) * scale; // translation3 y
             q_lane[5] = T(0.03) * scale; // translation3 z
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                q[static_cast<std::size_t>(environment) * nq + coordinate]
                     = q_lane[coordinate];
             }
             std::vector<articulus::SE3<T>> body_poses(static_cast<std::size_t>(model.num_bodies()));
@@ -87,11 +87,11 @@ namespace articulus_test::simd_kinematics
             articulus::forward_frame_kinematics(
                 model, reference_workspace, q_lane.data(), body_poses.data(), frame_poses.data());
             for (int body = 0; body < model.num_bodies(); ++body) {
-                expected_bodies[static_cast<std::size_t>(body) * batch_size + environment]
+                expected_bodies[static_cast<std::size_t>(environment) * model.num_bodies() + body]
                     = body_poses[body];
             }
             for (int frame = 0; frame < model.num_frames(); ++frame) {
-                expected_frames[static_cast<std::size_t>(frame) * batch_size + environment]
+                expected_frames[static_cast<std::size_t>(environment) * model.num_frames() + frame]
                     = frame_poses[frame];
             }
         }
@@ -161,7 +161,7 @@ namespace articulus_test::simd_kinematics
             q_lane[se3 + 5] = T(-0.03) * scale;
             q_lane[se3 + 6] = T(0.02) * scale;
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                q[static_cast<std::size_t>(environment) * nq + coordinate]
                     = q_lane[coordinate];
             }
 
@@ -171,11 +171,11 @@ namespace articulus_test::simd_kinematics
             articulus::forward_frame_kinematics(
                 model, reference_workspace, q_lane.data(), body_poses.data(), frame_poses.data());
             for (int body = 0; body < model.num_bodies(); ++body) {
-                expected_bodies[static_cast<std::size_t>(body) * batch_size + environment]
+                expected_bodies[static_cast<std::size_t>(environment) * model.num_bodies() + body]
                     = body_poses[body];
             }
             for (int frame = 0; frame < model.num_frames(); ++frame) {
-                expected_frames[static_cast<std::size_t>(frame) * batch_size + environment]
+                expected_frames[static_cast<std::size_t>(environment) * model.num_frames() + frame]
                     = frame_poses[frame];
             }
         }
@@ -308,13 +308,13 @@ namespace articulus_test::simd_kinematics
                 a_lane[coordinate] = T(-0.011) * (T(coordinate) - T(2)) + T(0.001) * scale;
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                q[static_cast<std::size_t>(environment) * nq + coordinate]
                     = q_lane[coordinate];
             }
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                v[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                v[static_cast<std::size_t>(environment) * nv + coordinate]
                     = v_lane[coordinate];
-                a[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                a[static_cast<std::size_t>(environment) * nv + coordinate]
                     = a_lane[coordinate];
             }
 
@@ -330,46 +330,38 @@ namespace articulus_test::simd_kinematics
                 v_lane.data(), body_velocities.data(), frame_velocities.data(),
                 articulus::ReferenceFrame::Local);
             for (int body = 0; body < model.num_bodies(); ++body) {
-                expected_body_velocities_local[static_cast<std::size_t>(body) * batch_size
-                    + environment] = body_velocities[body];
+                expected_body_velocities_local[static_cast<std::size_t>(environment) * model.num_bodies() + body] = body_velocities[body];
             }
             for (int frame = 0; frame < model.num_frames(); ++frame) {
-                expected_frame_velocities_local[static_cast<std::size_t>(frame) * batch_size
-                    + environment] = frame_velocities[frame];
+                expected_frame_velocities_local[static_cast<std::size_t>(environment) * model.num_frames() + frame] = frame_velocities[frame];
             }
             articulus::update_frame_velocities(model, reference_workspace, frame_velocities.data(),
                 articulus::ReferenceFrame::LocalWorldAligned);
             articulus::forward_velocities(model, reference_workspace, q_lane.data(), v_lane.data(),
                 body_velocities.data(), articulus::ReferenceFrame::LocalWorldAligned);
             for (int body = 0; body < model.num_bodies(); ++body) {
-                expected_body_velocities_world[static_cast<std::size_t>(body) * batch_size
-                    + environment] = body_velocities[body];
+                expected_body_velocities_world[static_cast<std::size_t>(environment) * model.num_bodies() + body] = body_velocities[body];
             }
             for (int frame = 0; frame < model.num_frames(); ++frame) {
-                expected_frame_velocities_world[static_cast<std::size_t>(frame) * batch_size
-                    + environment] = frame_velocities[frame];
+                expected_frame_velocities_world[static_cast<std::size_t>(environment) * model.num_frames() + frame] = frame_velocities[frame];
             }
             articulus::forward_frame_accelerations(model, reference_workspace, q_lane.data(),
                 v_lane.data(), a_lane.data(), body_accelerations.data(), frame_accelerations.data(),
                 articulus::ReferenceFrame::Local);
             for (int body = 0; body < model.num_bodies(); ++body) {
-                expected_body_accelerations_local[static_cast<std::size_t>(body) * batch_size
-                    + environment] = body_accelerations[body];
+                expected_body_accelerations_local[static_cast<std::size_t>(environment) * model.num_bodies() + body] = body_accelerations[body];
             }
             for (int frame = 0; frame < model.num_frames(); ++frame) {
-                expected_frame_accelerations_local[static_cast<std::size_t>(frame) * batch_size
-                    + environment] = frame_accelerations[frame];
+                expected_frame_accelerations_local[static_cast<std::size_t>(environment) * model.num_frames() + frame] = frame_accelerations[frame];
             }
             articulus::forward_frame_accelerations(model, reference_workspace, q_lane.data(),
                 v_lane.data(), a_lane.data(), body_accelerations.data(), frame_accelerations.data(),
                 articulus::ReferenceFrame::LocalWorldAligned);
             for (int body = 0; body < model.num_bodies(); ++body) {
-                expected_body_accelerations_world[static_cast<std::size_t>(body) * batch_size
-                    + environment] = body_accelerations[body];
+                expected_body_accelerations_world[static_cast<std::size_t>(environment) * model.num_bodies() + body] = body_accelerations[body];
             }
             for (int frame = 0; frame < model.num_frames(); ++frame) {
-                expected_frame_accelerations_world[static_cast<std::size_t>(frame) * batch_size
-                    + environment] = frame_accelerations[frame];
+                expected_frame_accelerations_world[static_cast<std::size_t>(environment) * model.num_frames() + frame] = frame_accelerations[frame];
             }
         }
         return states;
@@ -447,16 +439,14 @@ namespace articulus_test::simd_kinematics
             target_frame_velocities.data(), articulus::ReferenceFrame::Local);
         for (int environment = 0; environment < batch_size; ++environment) {
             expect_motion_near(target_frame_velocities[environment],
-                expected_frame_velocities_local[static_cast<std::size_t>(target_frame) * batch_size
-                    + environment],
+                expected_frame_velocities_local[static_cast<std::size_t>(environment) * model.num_frames() + target_frame],
                 tolerance, "SIMD target frame velocity mismatch");
         }
         articulus::simd::frame_velocity(model, workspace, target_frame,
             target_frame_velocities.data(), articulus::ReferenceFrame::LocalWorldAligned);
         for (int environment = 0; environment < batch_size; ++environment) {
             expect_motion_near(target_frame_velocities[environment],
-                expected_frame_velocities_world[static_cast<std::size_t>(target_frame) * batch_size
-                    + environment],
+                expected_frame_velocities_world[static_cast<std::size_t>(environment) * model.num_frames() + target_frame],
                 tolerance, "SIMD target world frame velocity mismatch");
         }
     }
@@ -522,18 +512,14 @@ namespace articulus_test::simd_kinematics
             target_frame_accelerations.data(), articulus::ReferenceFrame::Local);
         for (int environment = 0; environment < batch_size; ++environment) {
             expect_motion_near(target_frame_accelerations[environment],
-                expected_frame_accelerations_local[static_cast<std::size_t>(target_frame)
-                        * batch_size
-                    + environment],
+                expected_frame_accelerations_local[static_cast<std::size_t>(environment) * model.num_frames() + target_frame],
                 tolerance, "SIMD target frame acceleration mismatch");
         }
         articulus::simd::frame_acceleration(model, workspace, target_frame,
             target_frame_accelerations.data(), articulus::ReferenceFrame::LocalWorldAligned);
         for (int environment = 0; environment < batch_size; ++environment) {
             expect_motion_near(target_frame_accelerations[environment],
-                expected_frame_accelerations_world[static_cast<std::size_t>(target_frame)
-                        * batch_size
-                    + environment],
+                expected_frame_accelerations_world[static_cast<std::size_t>(environment) * model.num_frames() + target_frame],
                 tolerance, "SIMD target world frame acceleration mismatch");
         }
 
@@ -620,8 +606,7 @@ namespace articulus_test::simd_kinematics
             articulus::ReferenceFrame::Local);
         for (int environment = 0; environment < batch_size; ++environment) {
             expect_motion_near(target_frame_velocities[environment],
-                expected_frame_velocities_local[static_cast<std::size_t>(target_frame) * batch_size
-                    + environment],
+                expected_frame_velocities_local[static_cast<std::size_t>(environment) * model.num_frames() + target_frame],
                 tolerance, "SIMD Batch target frame velocity mismatch");
         }
     }
@@ -697,9 +682,7 @@ namespace articulus_test::simd_kinematics
             target_frame_accelerations.data(), articulus::ReferenceFrame::LocalWorldAligned);
         for (int environment = 0; environment < batch_size; ++environment) {
             expect_motion_near(target_frame_accelerations[environment],
-                expected_frame_accelerations_world[static_cast<std::size_t>(target_frame)
-                        * batch_size
-                    + environment],
+                expected_frame_accelerations_world[static_cast<std::size_t>(environment) * model.num_frames() + target_frame],
                 tolerance, "SIMD Batch target world frame acceleration mismatch");
         }
     }
@@ -738,9 +721,9 @@ namespace articulus_test::simd_kinematics
             const T lane_v[] = { T(0.4) + T(0.1) * T(robot), T(1.3) - T(0.2) * T(robot) };
             const T lane_a[] = { T(-0.25) * T(robot + 1), T(0.8) };
             for (int i = 0; i < 2; ++i) {
-                q[static_cast<std::size_t>(i) * batch_size + robot] = lane_q[i];
-                v[static_cast<std::size_t>(i) * batch_size + robot] = lane_v[i];
-                a[static_cast<std::size_t>(i) * batch_size + robot] = lane_a[i];
+                q[static_cast<std::size_t>(robot) * 2 + i] = lane_q[i];
+                v[static_cast<std::size_t>(robot) * 2 + i] = lane_v[i];
+                a[static_cast<std::size_t>(robot) * 2 + i] = lane_a[i];
             }
             std::vector<articulus::SpatialMotion<T>> lane(bodies);
             articulus::forward_velocities(
@@ -748,12 +731,12 @@ namespace articulus_test::simd_kinematics
             expected_frame_velocity[robot]
                 = articulus::frame_velocity(model, scalar, tool, ReferenceFrame::World);
             for (std::size_t body = 0; body < bodies; ++body) {
-                expected_velocities[body * batch_size + robot] = lane[body];
+                expected_velocities[robot * bodies + body] = lane[body];
             }
             articulus::forward_accelerations(
                 model, scalar, lane_q, lane_v, lane_a, lane.data(), ReferenceFrame::World);
             for (std::size_t body = 0; body < bodies; ++body) {
-                expected_accelerations[body * batch_size + robot] = lane[body];
+                expected_accelerations[robot * bodies + body] = lane[body];
             }
             std::vector<T> body_jacobian(static_cast<std::size_t>(6) * nv);
             std::vector<T> frame_jacobian(body_jacobian.size());
@@ -762,9 +745,9 @@ namespace articulus_test::simd_kinematics
             articulus::frame_jacobian(
                 model, scalar, lane_q, tool, frame_jacobian.data(), ReferenceFrame::World);
             for (int column = 0; column < 6 * nv; ++column) {
-                expected_body_jacobian[static_cast<std::size_t>(column) * batch_size + robot]
+                expected_body_jacobian[static_cast<std::size_t>(robot) * 6 * nv + column]
                     = body_jacobian[column];
-                expected_frame_jacobian[static_cast<std::size_t>(column) * batch_size + robot]
+                expected_frame_jacobian[static_cast<std::size_t>(robot) * 6 * nv + column]
                     = frame_jacobian[column];
             }
         }
@@ -830,26 +813,26 @@ namespace articulus_test::simd_kinematics
         for (int robot = 0; robot < batch_size; ++robot) {
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
                 const T value = static_cast<T>(2.5 * unit(generator));
-                aligned_batch.q_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                aligned_batch.q_data()[static_cast<std::size_t>(robot) * nq + coordinate]
                     = value;
-                general_batch.q_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                general_batch.q_data()[static_cast<std::size_t>(robot) * nq + coordinate]
                     = value;
             }
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
                 const T v = static_cast<T>(1.5 * unit(generator));
                 const T a = static_cast<T>(1.5 * unit(generator));
                 const T tau = static_cast<T>(1.5 * unit(generator));
-                aligned_batch.v_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                aligned_batch.v_data()[static_cast<std::size_t>(robot) * nv + coordinate]
                     = v;
-                general_batch.v_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                general_batch.v_data()[static_cast<std::size_t>(robot) * nv + coordinate]
                     = v;
-                aligned_batch.a_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                aligned_batch.a_data()[static_cast<std::size_t>(robot) * nv + coordinate]
                     = a;
-                general_batch.a_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                general_batch.a_data()[static_cast<std::size_t>(robot) * nv + coordinate]
                     = a;
-                aligned_batch.tau_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                aligned_batch.tau_data()[static_cast<std::size_t>(robot) * nv + coordinate]
                     = tau;
-                general_batch.tau_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                general_batch.tau_data()[static_cast<std::size_t>(robot) * nv + coordinate]
                     = tau;
             }
         }
@@ -869,7 +852,7 @@ namespace articulus_test::simd_kinematics
         articulus::simd::aba(general, general_batch);
         for (int coordinate = 0; coordinate < nv; ++coordinate) {
             for (int robot = 0; robot < batch_size; ++robot) {
-                const std::size_t index = static_cast<std::size_t>(coordinate) * batch_size + robot;
+                const std::size_t index = static_cast<std::size_t>(robot) * nv + coordinate;
                 const double tau_scale
                     = 1.0 + std::abs(static_cast<double>(general_batch.tau_data()[index]));
                 const double acc_scale
@@ -918,7 +901,7 @@ namespace articulus_test::simd_kinematics
             articulus::forward_velocities(model, scalar_workspace, in.q_env[environment].data(),
                 in.v_env[environment].data(), velocity.data());
             for (int body = 0; body < bodies; ++body) {
-                const std::size_t index = static_cast<std::size_t>(body) * batch_size + environment;
+                const std::size_t index = static_cast<std::size_t>(environment) * bodies + body;
                 expect_near(poses[index].translation.x, pose[body].translation.x, tolerance,
                     "SIMD mimic pose x");
                 expect_near(poses[index].translation.y, pose[body].translation.y, tolerance,

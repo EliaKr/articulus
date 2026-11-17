@@ -17,13 +17,13 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         void contact_jacobian_transpose_matvec_jvp(const Model<T>& model,
             Workspace<T, Width>& workspace, const ContactForces<T>& contacts, const T* q,
             const T* dq, T* y, T* dy)
         {
             const int nv = model.nv();
-            contact_run<Layout>(model, workspace, q, contacts, [&](auto& context, auto& block) {
+            contact_run(model, workspace, q, contacts, [&](auto& context, auto& block) {
                 context.dq_input = block.input(dq, nv);
                 T* pack_y = block.output(nv);
                 T* pack_dy = block.output(nv);
@@ -34,14 +34,14 @@ namespace articulus::simd
             });
         }
 
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         void contact_acceleration_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const T* q, const T* v, const T* a, const T* dq, const T* dv,
             const T* da, T* r, T* dr)
         {
             const int nv = model.nv();
             auto& jvp_storage = workspace.jvp_storage();
-            contact_run<Layout>(
+            contact_run(
                 model, workspace, q, ContactForces<T> { &set }, [&](auto& context, auto& block) {
                     context.v_input = block.input(v, nv);
                     context.a_input = block.input(a, nv);
@@ -63,7 +63,7 @@ namespace articulus::simd
         Workspace<T, Width>& workspace, const ContactForces<T>& contacts, const T* q, const T* dq,
         T* y, T* dy)
     {
-        detail::contact_jacobian_transpose_matvec_jvp<ArrayLayout::coordinate_major>(
+        detail::contact_jacobian_transpose_matvec_jvp(
             model, workspace, contacts, q, dq, y, dy);
     }
 
@@ -75,31 +75,9 @@ namespace articulus::simd
         const ContactSet<T>& set, const T* q, const T* v, const T* a, const T* dq, const T* dv,
         const T* da, T* r, T* dr)
     {
-        detail::contact_acceleration_jvp<ArrayLayout::coordinate_major>(
+        detail::contact_acceleration_jvp(
             model, workspace, set, q, v, a, dq, dv, da, r, dr);
     }
 
-    namespace robot_major
-    {
-
-        template <class T, int Width>
-        void contact_jacobian_transpose_matvec_jvp(const Model<T>& model,
-            Workspace<T, Width>& workspace, const ContactForces<T>& contacts, const T* q,
-            const T* dq, T* y, T* dy)
-        {
-            detail::contact_jacobian_transpose_matvec_jvp<ArrayLayout::robot_major>(
-                model, workspace, contacts, q, dq, y, dy);
-        }
-
-        template <class T, int Width>
-        void contact_acceleration_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
-            const ContactSet<T>& set, const T* q, const T* v, const T* a, const T* dq, const T* dv,
-            const T* da, T* r, T* dr)
-        {
-            detail::contact_acceleration_jvp<ArrayLayout::robot_major>(
-                model, workspace, set, q, v, a, dq, dv, da, r, dr);
-        }
-
-    } // namespace robot_major
 
 } // namespace articulus::simd

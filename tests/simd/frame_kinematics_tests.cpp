@@ -39,42 +39,6 @@ namespace articulus_test::simd_frame_kinematics
     }
 
     template <class T, int Width>
-    Results<T> robot_major_results(const articulus::Model<T>& model,
-        articulus::simd::Workspace<T, Width>& workspace, const Inputs<T>& in,
-        const std::vector<int>& frames, int batch)
-    {
-        namespace rm = articulus::simd::robot_major;
-        const int count = static_cast<int>(frames.size());
-        const int nq = model.nq(), nv = model.nv(), motions = count * 6, poses = count * 12;
-        const auto q = to_robot_major(in.q, nq, batch), v = to_robot_major(in.v, nv, batch),
-                   a = to_robot_major(in.a, nv, batch), dq = to_robot_major(in.dq, nv, batch),
-                   dv = to_robot_major(in.dv, nv, batch), da = to_robot_major(in.da, nv, batch),
-                   pose_bar = to_robot_major(in.pose_bar, motions, batch),
-                   velocity_bar = to_robot_major(in.velocity_bar, motions, batch),
-                   acceleration_bar = to_robot_major(in.acceleration_bar, motions, batch);
-        Results<T> raw(nv, batch, count);
-        rm::frame_kinematics(model, workspace, q.data(), v.data(), a.data(), frames.data(), count,
-            raw.pose.data(), raw.velocity.data(), raw.acceleration.data());
-        rm::frame_kinematics_jvp(model, workspace, q.data(), v.data(), a.data(), dq.data(),
-            dv.data(), da.data(), frames.data(), count, raw.pose_tangent.data(),
-            raw.velocity_tangent.data(), raw.acceleration_tangent.data());
-        rm::frame_kinematics_vjp(model, workspace, q.data(), v.data(), a.data(), frames.data(),
-            count, pose_bar.data(), velocity_bar.data(), acceleration_bar.data(), raw.q_bar.data(),
-            raw.v_bar.data(), raw.a_bar.data());
-        Results<T> out(nv, batch, count);
-        out.pose = to_coordinate_major(raw.pose, poses, batch);
-        out.velocity = to_coordinate_major(raw.velocity, motions, batch);
-        out.acceleration = to_coordinate_major(raw.acceleration, motions, batch);
-        out.pose_tangent = to_coordinate_major(raw.pose_tangent, motions, batch);
-        out.velocity_tangent = to_coordinate_major(raw.velocity_tangent, motions, batch);
-        out.acceleration_tangent = to_coordinate_major(raw.acceleration_tangent, motions, batch);
-        out.q_bar = to_coordinate_major(raw.q_bar, nv, batch);
-        out.v_bar = to_coordinate_major(raw.v_bar, nv, batch);
-        out.a_bar = to_coordinate_major(raw.a_bar, nv, batch);
-        return out;
-    }
-
-    template <class T, int Width>
     void test_matches_scalar(const articulus::Model<T>& original, int threads)
     {
         const articulus::Model<T> model = with_frames(original);
@@ -86,8 +50,6 @@ namespace articulus_test::simd_frame_kinematics
         articulus::simd::Workspace<T, Width> workspace(model, batch, threads);
         expect_results_near(
             batch_results(model, workspace, in, frames, batch), expected, tolerance_of<T>());
-        expect_results_near(
-            robot_major_results(model, workspace, in, frames, batch), expected, tolerance_of<T>());
     }
 
     // Accelerations and velocities see each robot's joint values only through q, v and a, so the
@@ -122,24 +84,24 @@ namespace articulus_test::simd_frame_kinematics
             std::vector<T> q(static_cast<std::size_t>(model.nq())), dq(nv), one_bar(nv * 6),
                 J(nv * 6), dJ(nv * 6), q_bar(nv);
             for (int i = 0; i < model.nq(); ++i) {
-                q[static_cast<std::size_t>(i)] = in.q[static_cast<std::size_t>(i) * batch + robot];
+                q[static_cast<std::size_t>(i)] = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
             }
             for (std::size_t i = 0; i < nv; ++i) {
-                dq[i] = in.dq[i * batch + robot];
+                dq[i] = in.dq[robot * nv + i];
             }
             for (std::size_t i = 0; i < nv * 6; ++i) {
-                one_bar[i] = bar[i * batch + robot];
+                one_bar[i] = bar[robot * nv * 6 + i];
             }
             articulus::frame_jacobian_jvp(
                 model, scalar, q.data(), dq.data(), frame, J.data(), dJ.data());
             articulus::frame_jacobian_vjp(
                 model, scalar, q.data(), frame, one_bar.data(), q_bar.data());
             for (std::size_t i = 0; i < nv * 6; ++i) {
-                expected_J[i * batch + robot] = J[i];
-                expected_dJ[i * batch + robot] = dJ[i];
+                expected_J[robot * nv * 6 + i] = J[i];
+                expected_dJ[robot * nv * 6 + i] = dJ[i];
             }
             for (std::size_t i = 0; i < nv; ++i) {
-                expected_q_bar[i * batch + robot] = q_bar[i];
+                expected_q_bar[robot * nv + i] = q_bar[i];
             }
         }
         const auto near = [](const std::vector<T>& x, const std::vector<T>& y, const char* name) {
@@ -156,20 +118,6 @@ namespace articulus_test::simd_frame_kinematics
         near(J, expected_J, "batched Jacobian");
         near(dJ, expected_dJ, "batched Jacobian tangent");
         near(q_bar, expected_q_bar, "batched Jacobian cotangent");
-
-        const int dims = model.nv() * 6;
-        const auto q_major = to_robot_major(in.q, model.nq(), batch);
-        const auto dq_major = to_robot_major(in.dq, model.nv(), batch);
-        const auto bar_major = to_robot_major(bar, dims, batch);
-        std::vector<T> J_major(bar.size()), dJ_major(bar.size()), q_bar_major(nv * batch);
-        articulus::simd::robot_major::frame_jacobian_jvp(model, workspace, q_major.data(),
-            dq_major.data(), frame, J_major.data(), dJ_major.data());
-        articulus::simd::robot_major::frame_jacobian_vjp(
-            model, workspace, q_major.data(), frame, bar_major.data(), q_bar_major.data());
-        near(to_coordinate_major(J_major, dims, batch), expected_J, "robot-major Jacobian");
-        near(to_coordinate_major(dJ_major, dims, batch), expected_dJ, "robot-major tangent");
-        near(
-            to_coordinate_major(q_bar_major, model.nv(), batch), expected_q_bar, "robot-major VJP");
     }
 
     template <class T, int Width> void test_body_jacobian(const articulus::Model<T>& model)
@@ -196,24 +144,24 @@ namespace articulus_test::simd_frame_kinematics
                     J(nv * 6), dJ(nv * 6), q_bar(nv);
                 for (int i = 0; i < model.nq(); ++i) {
                     q[static_cast<std::size_t>(i)]
-                        = in.q[static_cast<std::size_t>(i) * batch + robot];
+                        = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
                 }
                 for (std::size_t i = 0; i < nv; ++i) {
-                    dq[i] = in.dq[i * batch + robot];
+                    dq[i] = in.dq[robot * nv + i];
                 }
                 for (std::size_t i = 0; i < nv * 6; ++i) {
-                    one_bar[i] = bar[i * batch + robot];
+                    one_bar[i] = bar[robot * nv * 6 + i];
                 }
                 articulus::body_jacobian_jvp(
                     model, scalar, q.data(), dq.data(), body, J.data(), dJ.data());
                 articulus::body_jacobian_vjp(
                     model, scalar, q.data(), body, one_bar.data(), q_bar.data());
                 for (std::size_t i = 0; i < nv * 6; ++i) {
-                    expected_J[i * batch + robot] = J[i];
-                    expected_dJ[i * batch + robot] = dJ[i];
+                    expected_J[robot * nv * 6 + i] = J[i];
+                    expected_dJ[robot * nv * 6 + i] = dJ[i];
                 }
                 for (std::size_t i = 0; i < nv; ++i) {
-                    expected_q_bar[i * batch + robot] = q_bar[i];
+                    expected_q_bar[robot * nv + i] = q_bar[i];
                 }
             }
             std::vector<T> J(bar.size()), dJ(bar.size()), q_bar(nv * batch);
@@ -224,20 +172,6 @@ namespace articulus_test::simd_frame_kinematics
             near(J, expected_J, "batched body Jacobian");
             near(dJ, expected_dJ, "batched body Jacobian tangent");
             near(q_bar, expected_q_bar, "batched body Jacobian cotangent");
-
-            const int dims = model.nv() * 6;
-            const auto q_major = to_robot_major(in.q, model.nq(), batch);
-            const auto dq_major = to_robot_major(in.dq, model.nv(), batch);
-            const auto bar_major = to_robot_major(bar, dims, batch);
-            std::vector<T> J_major(bar.size()), dJ_major(bar.size()), q_bar_major(nv * batch);
-            articulus::simd::robot_major::body_jacobian_jvp(model, workspace, q_major.data(),
-                dq_major.data(), body, J_major.data(), dJ_major.data());
-            articulus::simd::robot_major::body_jacobian_vjp(
-                model, workspace, q_major.data(), body, bar_major.data(), q_bar_major.data());
-            near(to_coordinate_major(J_major, dims, batch), expected_J, "robot-major Jacobian");
-            near(to_coordinate_major(dJ_major, dims, batch), expected_dJ, "robot-major tangent");
-            near(to_coordinate_major(q_bar_major, model.nv(), batch), expected_q_bar,
-                "robot-major VJP");
         }
     }
 

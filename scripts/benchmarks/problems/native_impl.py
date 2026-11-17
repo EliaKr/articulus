@@ -28,11 +28,11 @@ class ArticulusSimdSimulation:
         self.workspace = workspace_type(self.model, robots, threads=1)
         self.robots = robots
         self.lib = type("Lib", (), {"name": "Articulus"})
-        as_batch_last = lambda x: np.ascontiguousarray(x.T.astype(self.dtype))
-        self.q0, self.v0 = as_batch_last(inputs.q), as_batch_last(inputs.v)
-        self.target = as_batch_last(inputs.q_target)
-        self.kp = info.kp.astype(self.dtype)[:, None]
-        self.kd = info.kd.astype(self.dtype)[:, None]
+        rows = lambda x: np.ascontiguousarray(x, dtype=self.dtype)
+        self.q0, self.v0 = rows(inputs.q), rows(inputs.v)
+        self.target = rows(inputs.q_target)
+        self.kp = info.kp.astype(self.dtype)
+        self.kd = info.kd.astype(self.dtype)
         self.tau = np.zeros_like(self.v0)
         if inputs.scale is not None:
             self._upload(inputs.scale)
@@ -42,17 +42,17 @@ class ArticulusSimdSimulation:
         mass = np.array([self.model.inertia(b).mass for b in bodies])
         com = np.array([self.model.inertia(b).com for b in bodies])
         rot = np.array([self.model.inertia(b).inertia_com for b in bodies])
-        full = np.concatenate([np.ones((1, self.robots)), scale.T], axis=0)  # (bodies, robots)
+        full = np.concatenate([np.ones((self.robots, 1)), scale], axis=1)  # (robots, bodies)
         cast = lambda x: np.ascontiguousarray(x.astype(self.dtype))
         self.workspace.upload_inertias(
-            cast(full * mass[:, None]),
-            cast(np.broadcast_to(com[:, :, None], com.shape + (self.robots,))),
-            cast(full[:, None, None, :] * rot[:, :, :, None]))
+            cast(full * mass),
+            cast(np.broadcast_to(com, (self.robots,) + com.shape)),
+            cast(full[:, :, None, None] * rot))
 
     def run(self):
         q, v, tau = self.q0, self.v0.copy(), self.tau
         for _ in range(spec.SIM_STEPS):
-            tau[6:] = self.kp * (self.target - q[7:]) - self.kd * v[6:]
+            tau[:, 6:] = self.kp * (self.target - q[:, 7:]) - self.kd * v[:, 6:]
             a = np.asarray(self.batch.aba(self.workspace, q, v, tau))
             v += spec.DT * a
             q = np.asarray(self.batch.integrate(self.workspace, q, v, spec.DT))
@@ -60,13 +60,13 @@ class ArticulusSimdSimulation:
 
     def outputs(self, result):
         q, v = result
-        return {"q": q.T.astype(np.float64), "v": v.T.astype(np.float64)}
+        return {"q": q.astype(np.float64), "v": v.astype(np.float64)}
 
 
 class _ArticulusSimdProblem:
     """A problem's loop on articulus.batch (SIMD, one thread) and articulus.manifold, with its
     backward pass written out by hand from the library's VJPs: no autograd. Arrays are
-    (dim, robots), the batch's layout; the floating base is the SE(3) part of q."""
+    (robots, dim), the batch's layout; the floating base is the SE(3) part of q."""
 
     mode = "end-to-end"
 
@@ -83,22 +83,22 @@ class _ArticulusSimdProblem:
         self.robots = robots
         self.lib = type("Lib", (), {"name": "Articulus"})
 
-    def as_batch_last(self, x):
-        return np.ascontiguousarray(np.moveaxis(np.asarray(x), 0, -1).astype(self.dtype))
+    def rows(self, x):
+        return np.ascontiguousarray(x, dtype=self.dtype)
 
     def integrate_vjp(self, xi, q_bar):
         """Cotangents of (q, dq) for q' = integrate(q, dq, 1) with dq's base part xi, given the
         cotangent q_bar of q': the base is q (x) exp(xi), the joints q + dq."""
         m = self.manifold
-        xi = np.ascontiguousarray(xi.T)
+        xi = np.ascontiguousarray(xi)
         base_bar, increment_bar = m.se3_compose_vjp(m.se3_exp(xi),
-                                                    np.ascontiguousarray(q_bar[:6].T))
+                                                    np.ascontiguousarray(q_bar[:, :6]))
         dq_bar = np.empty_like(q_bar)
-        dq_bar[:6] = m.se3_exp_vjp(xi, increment_bar).T
-        dq_bar[6:] = q_bar[6:]
+        dq_bar[:, :6] = m.se3_exp_vjp(xi, increment_bar)
+        dq_bar[:, 6:] = q_bar[:, 6:]
         previous = np.empty_like(q_bar)
-        previous[:6] = base_bar.T
-        previous[6:] = q_bar[6:]
+        previous[:, :6] = base_bar
+        previous[:, 6:] = q_bar[:, 6:]
         return previous, dq_bar
 
 
@@ -108,8 +108,8 @@ class ArticulusSimdBptt(_ArticulusSimdProblem):
 
     def __init__(self, model_name, robots, precision, inputs, info):
         super().__init__(model_name, robots, precision)
-        self.q0, self.v0 = self.as_batch_last(inputs.q), self.as_batch_last(inputs.v)
-        self.target = self.as_batch_last(inputs.q_target)
+        self.q0, self.v0 = self.rows(inputs.q), self.rows(inputs.v)
+        self.target = self.rows(inputs.q_target)
 
     def loss_and_grad(self, u):
         batch, ws, nv = self.batch, self.workspace, self.model.nv
@@ -117,32 +117,32 @@ class ArticulusSimdBptt(_ArticulusSimdProblem):
         q, v = self.q0, self.v0
         states, loss = [], 0.0
         for k in range(steps):
-            tau = np.zeros((nv, self.robots), self.dtype)
-            tau[6:] = u[k]
+            tau = np.zeros((self.robots, nv), self.dtype)
+            tau[:, 6:] = u[k]
             v_next = v + dt * np.asarray(batch.aba(ws, q, v, tau))
             q_next = np.asarray(batch.integrate(ws, q, v_next, dt))
             states.append((q, v, tau, v_next, q_next))
-            loss += float(((q_next[7:] - self.target) ** 2).sum())
+            loss += float(((q_next[:, 7:] - self.target) ** 2).sum())
             q, v = q_next, v_next
         loss = loss / steps + spec.BPTT_EFFORT_WEIGHT * float((u * u).sum())
         # Backward, from the last step: q_bar and v_bar are the cotangents of the state after
         # step k, q in the tangent space.
-        q_bar = np.zeros((nv, self.robots), self.dtype)
+        q_bar = np.zeros((self.robots, nv), self.dtype)
         v_bar = np.zeros_like(q_bar)
         u_bar = 2.0 * spec.BPTT_EFFORT_WEIGHT * u
         for k in reversed(range(steps)):
             q_k, v_k, tau, v_next, q_next = states[k]
-            q_bar[6:] += (2.0 / steps) * (q_next[7:] - self.target)
-            q_bar, dq_bar = self.integrate_vjp(dt * v_next[:6], q_bar)
+            q_bar[:, 6:] += (2.0 / steps) * (q_next[:, 7:] - self.target)
+            q_bar, dq_bar = self.integrate_vjp(dt * v_next[:, :6], q_bar)
             v_bar = v_bar + dt * dq_bar                          # now the cotangent of v_next
             _, tau_bar, aba_q_bar, aba_v_bar = batch.aba_vjp(ws, q_k, v_k, tau, dt * v_bar)
             q_bar += aba_q_bar
             v_bar = v_bar + aba_v_bar
-            u_bar[k] += np.asarray(tau_bar)[6:]
+            u_bar[k] += np.asarray(tau_bar)[:, 6:]
         return loss, u_bar
 
     def run(self):
-        u = np.zeros((spec.BPTT_STEPS, self.model.nv - 6, self.robots), self.dtype)
+        u = np.zeros((spec.BPTT_STEPS, self.robots, self.model.nv - 6), self.dtype)
         losses = []
         for _ in range(spec.BPTT_ITERATIONS):
             loss, grad = self.loss_and_grad(u)
@@ -152,7 +152,7 @@ class ArticulusSimdBptt(_ArticulusSimdProblem):
 
     def outputs(self, result):
         losses, u = result
-        return {"loss": losses.astype(np.float64), "u": np.moveaxis(u, -1, 0).astype(np.float64)}
+        return {"loss": losses.astype(np.float64), "u": np.swapaxes(u, 0, 1).astype(np.float64)}
 
 
 def _hat(w):
@@ -179,20 +179,19 @@ class ArticulusSimdInverseKinematics(_ArticulusSimdProblem):
         super().__init__(model_name, robots, precision, ik_frames=True)
         self.frames = spec.ik_frame_indices(self.model)
         cast = lambda x: np.ascontiguousarray(x, dtype=self.dtype)
-        self.q0 = self.as_batch_last(inputs.q)
+        self.q0 = self.rows(inputs.q)
         self.target_p, self.target_r = cast(inputs.target_p), cast(inputs.target_r)
-        self.goal = self.as_batch_last(inputs.q_goal[:, 7:])
+        self.goal = self.rows(inputs.q_goal[:, 7:])
         rows = 6 * len(self.frames)
         self.damping = (spec.IK_DAMPING * np.eye(rows)).astype(self.dtype)
 
     def _frames(self, q):
         """World rotations and positions, and local Jacobians, rows angular first."""
         batch, ws = self.batch, self.workspace
-        pose = np.moveaxis(np.asarray(batch.frame_kinematics(ws, q, self.frames)[0]), -1, 0)
+        pose = np.asarray(batch.frame_kinematics(ws, q, self.frames)[0])   # (robots, frames, 12)
         rotation = pose[..., :9].reshape(self.robots, -1, 3, 3)
         batch.compute_jacobians(ws, q)
-        local = np.stack([np.moveaxis(np.asarray(batch.frame_jacobian(ws, frame)), -1, 0)
-                          for frame in self.frames], 1)
+        local = np.stack([np.asarray(batch.frame_jacobian(ws, frame)) for frame in self.frames], 1)
         return rotation, pose[..., 9:], local
 
     def run(self):
@@ -208,18 +207,17 @@ class ArticulusSimdInverseKinematics(_ArticulusSimdProblem):
                                     0.5 * _vee_antisymmetric(relative)], -1).reshape(robots, -1)
             system = jac @ np.swapaxes(jac, 1, 2) + self.damping
             step = np.linalg.solve(system, error[..., None])[..., 0]
-            dq = np.ascontiguousarray((np.swapaxes(jac, 1, 2) @ step[..., None])[..., 0].T)
+            dq = np.ascontiguousarray((np.swapaxes(jac, 1, 2) @ step[..., None])[..., 0])
             history.append((q, rotation, local, jac, system, step, dq))
             q = np.asarray(self.batch.integrate(self.workspace, q, dq, 1.0))
         # Backward from loss = |q_joints - goal|^2.
-        q_bar = np.zeros((nv, robots), self.dtype)
-        q_bar[6:] = 2.0 * (q[7:] - self.goal)
+        q_bar = np.zeros((robots, nv), self.dtype)
+        q_bar[:, 6:] = 2.0 * (q[:, 7:] - self.goal)
         target_p_bar = np.zeros_like(self.target_p)
         target_r_bar = np.zeros_like(self.target_r)
         frames = len(self.frames)
         for q_k, rotation, local, jac, system, step, dq in reversed(history):
-            q_bar, dq_bar = self.integrate_vjp(dq[:6], q_bar)
-            dq_bar = np.ascontiguousarray(dq_bar.T)                       # (robots, nv)
+            q_bar, dq_bar = self.integrate_vjp(dq[:, :6], q_bar)          # (robots, nv) each
             # dq = J^T step, step = A^-1 e, A = J J^T + damping (symmetric).
             jac_bar = step[:, :, None] * dq_bar[:, None, :]
             error_bar = np.linalg.solve(system, (jac @ dq_bar[..., None]))[..., 0]
@@ -241,19 +239,19 @@ class ArticulusSimdInverseKinematics(_ArticulusSimdProblem):
             local_bar = np.concatenate([rotation_t @ angular_bar, rotation_t @ linear_bar], 2)
             for index, frame in enumerate(self.frames):
                 q_bar += self.batch.frame_jacobian_vjp(
-                    self.workspace, q_k, frame, self.as_batch_last(local_bar[:, index]))
+                    self.workspace, q_k, frame, local_bar[:, index])
             # The poses: a local twist (theta, u) moves R by R [theta]x and p by R u.
             pose_bar = np.concatenate([_vee_antisymmetric(rotation_t @ rotation_bar),
                                        (rotation_t @ position_bar[..., None])[..., 0]], -1)
             q_bar += self.batch.frame_kinematics_vjp(self.workspace, q_k, self.frames,
-                                                     pose_bar=self.as_batch_last(pose_bar))[0]
+                                                     pose_bar=self.rows(pose_bar))[0]
         # R_target = exp(theta) R_goal at theta = 0.
         grad_theta = _vee_antisymmetric(target_r_bar @ np.swapaxes(self.target_r, -1, -2))
         return q, target_p_bar, grad_theta
 
     def outputs(self, result):
         q, grad_p, grad_theta = result
-        return {"q": q.T.astype(np.float64), "grad_p": grad_p.astype(np.float64),
+        return {"q": q.astype(np.float64), "grad_p": grad_p.astype(np.float64),
                 "grad_theta": grad_theta.astype(np.float64)}
 
 
@@ -281,9 +279,9 @@ class ArticulusTrajopt(Trajopt):
         self.dtype = np.float32 if precision == "float" else np.float64
         model = spec.load_articulus(articulus, model_name, precision)
         self.lib = _named("Articulus")
-        as_batch_last = lambda x: np.ascontiguousarray(x.T.astype(self.dtype))
-        self.q, self.v = as_batch_last(inputs.q), as_batch_last(inputs.v)
-        self.x = as_batch_last(inputs.tau if problem == "trajopt_fd" else inputs.a)
+        rows = lambda x: np.ascontiguousarray(x, dtype=self.dtype)
+        self.q, self.v = rows(inputs.q), rows(inputs.v)
+        self.x = rows(inputs.tau if problem == "trajopt_fd" else inputs.a)
         if device == "cpu":
             self.ns = articulus.batch
             workspace_type = (self.ns.BatchWorkspace if precision == "double"
@@ -315,12 +313,11 @@ class ArticulusTrajopt(Trajopt):
         return tau, dq, dv, mass
 
     def canonical(self, result):
-        last = lambda x: np.moveaxis(np.asarray(x), -1, 0)
         if self.problem == "trajopt_fd":
             dq, dv, dtau, a = result
-            return {"x": last(a), "dq": last(dq), "dv": last(dv), "dx": last(dtau)}
+            return {"x": a, "dq": dq, "dv": dv, "dx": dtau}
         tau, dq, dv, mass = result
-        return {"x": last(tau), "dq": last(dq), "dv": last(dv), "dx": last(mass)}
+        return {"x": tau, "dq": dq, "dv": dv, "dx": mass}
 
 
 class ArticulusResidentTrajopt(Trajopt):

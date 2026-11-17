@@ -25,7 +25,7 @@ namespace articulus::cuda
      * Reads uploaded `q`, `v`, `a` (and `dq`/`dv`/`da`), writes the primal `tau` to
      * `Batch::tau_data` and the tangent to `Batch::rnea_jvp_dtau_device`.
      *
-     * @layout Coordinate-major, environment-fastest, like `rnea`.
+     * @layout Robot-major, like `rnea`.
      * @impl One thread per robot, asynchronous on the batch stream; mimic joints are
      * supported (projected onto the independent coordinates in the same local-frame pass,
      * no tree expansion).

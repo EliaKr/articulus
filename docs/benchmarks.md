@@ -3079,7 +3079,7 @@ batch at 32 robots, and at most about 100 ns at 4096, where it is often below th
 `articulus.torch` adds about 0.7-0.8 µs per robot at 32 robots, nearly all of it a fixed cost per call
 (about 2 µs per robot for forward plus backward, which an empty `torch.autograd.Function` costs by itself).
 At 4096 robots it is within noise of C++ on one core (-5% to +5%), because it reads `(batch, dims)` tensors
-in place through `simd::robot_major`.
+in place, the SIMD functions' own layout.
 The Python CUDA rows match C++ to within about 1%, because they launch the same kernels, so
 the small negative values in the table are noise.
 
@@ -3810,8 +3810,8 @@ PYTHONPATH=build-prebuilt-pinocchio/python \
 ```
 
 The script reports batch and per-robot times for Jacobian, RNEA, ABA, and
-CRBA. It prepares Bard's batch-first tensors and Articulus' batch-last
-tensors before timing; Bard's `update_kinematics()` and all
+CRBA. It prepares Bard's tensors and Articulus' arrays (both batch-first)
+before timing; Bard's `update_kinematics()` and all
 transfers/conversions are also outside the timed regions. `--floating-base`
 enables the same floating-base model in both libraries, `--threads` controls
 Articulus SIMD workers, and `--torch-threads` controls Bard's CPU PyTorch

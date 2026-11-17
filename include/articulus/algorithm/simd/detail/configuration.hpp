@@ -1,7 +1,6 @@
 #pragma once
 
 #include <articulus/algorithm/configuration.hpp>
-#include <articulus/algorithm/simd/detail/output_tile.hpp>
 #include <articulus/algorithm/simd/detail/packed_io.hpp>
 #include <articulus/batch/simd/batch.hpp>
 #include <articulus/simd/manifold.hpp>
@@ -221,115 +220,16 @@ namespace articulus::simd
             }
         }
 
-        // One robot's row of a (robots, dimension) array for the strided per-robot kernels of
-        // algorithm_core (configuration_derivatives.hpp): its first coordinate (null stays null)
-        // and the distance between coordinates.
-        template <ArrayLayout Layout, class P>
-        P* robot_row(P* array, int robot, int dimension, int batch_size)
+        // One robot's row of a robot-major (robots, dimension) array, for the per-robot kernels of
+        // algorithm_core (configuration_derivatives.hpp); null stays null.
+        template <class P> P* robot_row(P* array, int robot, int dimension)
         {
-            if (array == nullptr) {
-                return nullptr;
-            }
-            if constexpr (Layout == ArrayLayout::robot_major) {
-                return array + static_cast<std::size_t>(robot) * dimension;
-            } else {
-                (void)dimension;
-                (void)batch_size;
-                return array + robot;
-            }
-        }
-
-        template <ArrayLayout Layout> std::size_t robot_stride(int batch_size)
-        {
-            return Layout == ArrayLayout::robot_major ? 1 : static_cast<std::size_t>(batch_size);
-        }
-
-        // Whether rows batch_size apart alias in the cache: a multiple of 4 KiB apart, a robot's
-        // coordinates share a few cache sets and evict each other.
-        template <class T> bool aliased_rows(int batch_size)
-        {
-            return static_cast<std::size_t>(batch_size) * sizeof(T) % 4096 == 0;
-        }
-
-        // One pack of the configuration functions: its robots' arrays, the caller's own or, when
-        // the caller's rows alias in the cache, staged in the worker's PackBlock (rows Width
-        // apart). row(array, lane, dimension) is a robot's first coordinate in an input()/output()
-        // array (null stays null), `stride` the distance between its coordinates; store() copies a
-        // staged output to the caller's.
-        template <ArrayLayout Layout, class T, int Width> struct ConfigurationRows
-        {
-            PackBlock<T, Width, Layout> block;
-            bool staged;
-            std::size_t stride;
-
-            const T* input(const T* array, int dimension)
-            {
-                return staged ? block.input(array, dimension) : array;
-            }
-
-            T* output(T* array, int dimension)
-            {
-                return staged && array != nullptr ? block.output(dimension) : array;
-            }
-
-            void store(const T* rows, T* array, int dimension) const
-            {
-                if (staged && array != nullptr) {
-                    block.store(rows, array, dimension);
-                }
-            }
-
-            template <class P> P* row(P* array, int lane, int dimension) const
-            {
-                if (array == nullptr) {
-                    return nullptr;
-                }
-                return staged
-                    ? array + lane
-                    : robot_row<Layout>(array, block.base + lane, dimension, block.batch_size);
-            }
-        };
-
-        // `function(rows, lanes)` for every pack: the configuration functions run each of its
-        // `lanes` robots through the scalar per-joint maps, in either layout.
-        template <ArrayLayout Layout, class T, int Width, class Function>
-        void for_each_configuration_pack(Workspace<T, Width>& workspace, Function&& function)
-        {
-            const int batch_size = workspace.batch_size();
-            const bool staged
-                = Layout == ArrayLayout::coordinate_major && aliased_rows<T>(batch_size);
-            const std::size_t stride
-                = staged ? static_cast<std::size_t>(Width) : robot_stride<Layout>(batch_size);
-            workspace.parallel_for(
-                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                    ConfigurationRows<Layout, T, Width> rows {
-                        { workspace.pack_block(worker), packed_robot * Width, batch_size }, staged,
-                        stride
-                    };
-                    const int remaining = batch_size - packed_robot * Width;
-                    function(rows, remaining < Width ? remaining : Width);
-                });
-        }
-
-        // for_each_configuration_pack with the large outputs written through a tile (OutputTile):
-        // `function(block, lanes, tile)`, the block for the pack's inputs.
-        template <class T, int Width, std::size_t N, class Function>
-        void for_each_configuration_tile(Workspace<T, Width>& workspace,
-            const std::array<TileOutput<T>, N>& outputs, Function&& function)
-        {
-            const int batch_size = workspace.batch_size();
-            for_each_output_tile(workspace, outputs,
-                [&](int packed_robot, int worker, const OutputTile<T, N>& tile) {
-                    PackBlock<T, Width, ArrayLayout::coordinate_major> block {
-                        workspace.pack_block(worker), packed_robot * Width, batch_size
-                    };
-                    const int remaining = batch_size - packed_robot * Width;
-                    function(block, remaining < Width ? remaining : Width, tile);
-                });
+            return array != nullptr ? array + static_cast<std::size_t>(robot) * dimension
+                                    : nullptr;
         }
 
         // `function(robot)` for every robot, a pack of them per job: the configuration
-        // derivatives run each robot through the scalar per-joint maps, in either layout.
+        // derivatives and products run each robot through the scalar per-joint maps.
         template <class T, int Width, class Function>
         void for_each_configuration_robot(Workspace<T, Width>& workspace, Function&& function)
         {

@@ -43,11 +43,10 @@ lumps mass welded to the universe into the universe.
 \subsection{Backend parity}
 
 For the same model, state, and pose, scalar CPU, SIMD, and CUDA should agree
-within precision-dependent tolerances. The comparison must account for layout:
-scalar state arrays are per-robot, SIMD/CUDA $q$, $v$, $a$, and $\tau$ arrays
-are coordinate-major with robot-fastest lanes, and batched external wrenches
-are component-major with robot-fastest lanes. Compare after unpacking to a
-common body/frame and coordinate order. Independent implementations such as Pinocchio~\cite{carpentier2019,pinocchio} are useful as
+within precision-dependent tolerances. The batched arrays are robot-major, so
+robot $r$'s block of a SIMD or CUDA output compares directly with the scalar
+output for that robot; only a library with another coordinate or spatial order
+(such as Pinocchio's) needs unpacking to a common body/frame and coordinate order. Independent implementations such as Pinocchio~\cite{carpentier2019,pinocchio} are useful as
 an external reference, but internal backend parity should be checked even
 when an external reference is unavailable.
 
