@@ -695,16 +695,9 @@ namespace articulus::simd
             return pack_blocks_.data() + pack_block_stride_ * static_cast<std::size_t>(worker);
         }
 
-        // Staging for the large outputs of a tile of packs (detail::for_each_output_tile): at most
-        // this many bytes per worker. One worker may fill the shared last-level cache; several
-        // share it, so each keeps to about its own core's L2.
-        static constexpr std::size_t output_tile_bytes(int workers)
-        {
-            return workers > 1 ? std::size_t(256) << 10 : std::size_t(1) << 20;
-        }
-
-        // The tiles every worker gets at least, so that several workers still balance their work.
-        static constexpr int output_tiles_per_worker(int workers) { return workers > 1 ? 4 : 1; }
+        // Staging for the large outputs of one pack (detail::for_each_output_tile), reserved with
+        // the workspace for every worker: one pack of a humanoid's dense derivatives fits.
+        static constexpr std::size_t output_tile_bytes = std::size_t(256) << 10;
 
         // Not thread-safe: call before parallel_for. `per_worker` values of that staging for each
         // worker, from the returned pointer on. Allocated with the workspace (output_tile_bytes per
@@ -1449,16 +1442,14 @@ namespace articulus::simd
             return selected < useful_threads ? selected : useful_threads;
         }
 
-        // Room for q and the most arrays an algorithm uses at once (mass_matvec_vjp's nine, and
-        // one to spare), with two cache lines between the workers' blocks.
-        // Tiles of two packs or more need that many packs for every tile of every worker.
         static std::size_t output_tile_capacity(int packs, int workers)
         {
-            return packs > 0
-                ? output_tile_bytes(workers) / sizeof(T) * static_cast<std::size_t>(workers)
-                : 0;
+            return packs > 0 ? output_tile_bytes / sizeof(T) * static_cast<std::size_t>(workers)
+                             : 0;
         }
 
+        // Room for q and the most arrays an algorithm uses at once (mass_matvec_vjp's nine, and
+        // one to spare), with two cache lines between the workers' blocks.
         static std::size_t pack_block_stride(const Model<T>& model)
         {
             constexpr std::size_t arrays = 14;
