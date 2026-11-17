@@ -20,7 +20,7 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/batch-dark.svg">
-  <img alt="Time per complete batch of RNEA, ABA and the ABA derivatives on Go2, G1 and Talos, for 1 to 4096 robots, on every backend" src="figures/batch-light.svg">
+  <img alt="Time per complete batch of RNEA, ABA, the ABA derivatives and the ABA VJP on Go2, G1 and Talos, for 16 to 4096 robots, on every backend" src="figures/batch-light.svg">
 </picture>
 
 Time per complete batch (log scale) for 16 to 4096 robots: Pinocchio and the scalar CPU on
@@ -28,15 +28,17 @@ one thread (robot by robot) and on 16 threads, SIMD on 1 and 16 threads, and CUD
 labels give the speed-up over Pinocchio of each SIMD bar (Pinocchio on the same number of
 threads) and of each CUDA bar (Pinocchio on its fastest thread count; "<1×" where CUDA is
 slower), compute only; the hatched caps are what the end-to-end call adds to compute (copies
-on the host, transfers on the GPU).
+on the host, transfers on the GPU). Pinocchio has no VJP: in the ABA VJP row its bars are the
+ABA derivatives a VJP would be computed from (without the product with the cotangent).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/speedup-dark.svg">
-  <img alt="Heatmaps of the speed-up of SIMD 16 threads, CUDA double and CUDA float over a single-threaded Pinocchio loop, per robot, algorithm and batch size" src="figures/speedup-light.svg">
+  <img alt="Heatmaps of the speed-up of the scalar CPU on 16 threads, SIMD on 16 threads, CUDA double and CUDA float over Pinocchio, per robot, algorithm and batch size" src="figures/speedup-light.svg">
 </picture>
 
 Speed-up over Pinocchio running the same batch on as many threads (CUDA: on its fastest
-thread count), per robot, algorithm and batch size, compute (top) and end-to-end (bottom).
+thread count), per robot, algorithm and batch size, compute (top) and end-to-end (bottom). The
+first column is Articulus's scalar algorithms looped over the batch the same way (no SIMD).
 Blue: Articulus faster; red: Pinocchio faster.
 
 <picture>
@@ -55,6 +57,15 @@ robot (CPU) and on 4096 robots (SIMD, 16 threads).
 Whole problems (simulation, trajectory optimization, BPTT, IK) against GRiD, frax and
 Bard: their time per batch over Articulus's, in single precision, end-to-end on both
 sides (see "Whole problems" below).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="figures/problems-best-dark.svg">
+  <img alt="Heatmap of the fastest other library's time over the fastest Articulus scheme's, per problem, robot and batch size" src="figures/problems-best-light.svg">
+</picture>
+
+The same problems, best against best: the fastest other library (any backend and timing mode)
+over the fastest Articulus scheme. The cell border gives the Articulus scheme (SIMD on one
+thread or CUDA), the small line the other library.
 
 The figures are drawn by `scripts/benchmarks/make_figures.py` from the same results as
 the tables.
