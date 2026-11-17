@@ -6,26 +6,27 @@
 \toprule
 Operation (ns/robot) & CPU & SIMD & CUDA f64 & CUDA f32 & Pinocchio\\
 \midrule
-RNEA & 622.66 & 306.92 & 32.79 & 11.77 & 1217.34\\
-ABA & 1585.44 & 845.53 & 88.75 & 65.58 & 2501.89\\
-Forward kinematics & 278.56 & 128.95 & 13.74 & 4.37 & 325.54\\
+RNEA & 651.97 & 287.89 & 32.88 & 12.10 & 1206.77\\
+ABA & 1609.79 & 795.65 & 89.07 & 66.05 & 2511.91\\
+Forward kinematics & 291.57 & 132.23 & 13.68 & 4.40 & 322.88\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-In this snapshot, the SIMD path is about $2.03\times$ faster than scalar for RNEA and the
-CUDA compute path is about $19.0\times$ faster per robot in double precision and
-$52.9\times$ in single precision (the f32 column uses single precision while every other
+In this snapshot, the SIMD path is about $2.26\times$ faster than scalar for RNEA and the
+CUDA compute path is about $19.8\times$ faster per robot in double precision and
+$53.9\times$ in single precision (the f32 column uses single precision while every other
 column uses double, so it is a different-precision comparison). For ABA the corresponding factors
-are about $1.88\times$, $17.9\times$ and $24.2\times$; for forward kinematics they are
-about $2.16\times$, $20.3\times$ and $63.7\times$. Against the scalar Pinocchio
-reference, Articulus is about $1.96\times$ faster for RNEA, $1.58\times$ faster for ABA and
-$1.17\times$ faster for forward kinematics on this pose. A target
-frame velocity query takes $5.14$~ns on scalar CPU, $2.43$~ns per SIMD batch robot,
-and $0.64$~ns per CUDA (f64) robot; target acceleration takes $5.13$~ns, $2.67$~ns,
+are about $2.02\times$, $18.1\times$ and $24.4\times$; for forward kinematics they are
+about $2.20\times$, $21.3\times$ and $66.2\times$. Against the scalar Pinocchio
+reference, Articulus is about $1.85\times$ faster for RNEA, $1.56\times$ faster for ABA and
+$1.11\times$ faster for forward kinematics on this pose. A target
+frame velocity query takes $5.37$~ns on scalar CPU, $4.43$~ns per SIMD batch robot,
+and $0.64$~ns per CUDA (f64) robot; target acceleration takes $5.19$~ns, $4.32$~ns,
 and $0.64$~ns, respectively. These are compute-only comparisons: end-to-end CUDA timings
 include transfers, and all measurements use the same valid pose and fixed-joint policy for the
-rows shown. Every value is the median of 7 repetitions.
+rows shown. Every value is the median of up to 10 repetitions; the batched columns are per
+robot at 4096 robots.
 
 The ratio to Pinocchio over the benchmarked models, compute-only and on the scalar CPU path, is
 below; above $1$ means Articulus is faster. The Go2 column is its neutral pose, and the last
@@ -38,15 +39,15 @@ column also covers the standing and crouched poses.
 \toprule
 Pinocchio / Articulus CPU & Arm & A1 & G1 & Go2 & Panda & Talos & All rows\\
 \midrule
-RNEA & 1.89 & 1.98 & 2.15 & 1.96 & 1.93 & 2.21 & 1.89--2.21\\
-ABA & 1.61 & 1.58 & 1.68 & 1.58 & 1.64 & 1.79 & 1.52--1.79\\
-CRBA & 1.07 & 0.96 & 1.17 & 0.97 & 1.12 & 1.20 & 0.96--1.20\\
-Forward kinematics & 1.16 & 1.16 & 1.24 & 1.17 & 1.23 & 1.41 & 1.11--1.41\\
-Frame poses & 0.75 & 0.70 & 0.80 & 0.76 & 0.77 & 0.84 & 0.70--0.84\\
-Target frame velocity & 2.62 & 2.67 & 2.68 & 2.61 & 2.68 & 2.65 & 2.61--2.68\\
-RNEA derivatives & 1.21 & 1.23 & 1.26 & 1.25 & 1.25 & 1.28 & 1.21--1.28\\
-ABA derivatives & 1.09 & 1.03 & 1.11 & 1.03 & 1.07 & 1.15 & 1.02--1.15\\
-Mass-matrix inverse & 0.97 & 0.90 & 0.86 & 0.90 & 0.90 & 0.81 & 0.81--0.97\\
+RNEA & 1.76 & 1.90 & 2.03 & 1.85 & 1.84 & 2.19 & 1.76--2.19\\
+ABA & 1.63 & 1.52 & 1.65 & 1.56 & 1.60 & 1.75 & 1.52--1.75\\
+CRBA & 1.03 & 0.94 & 1.12 & 0.92 & 1.11 & 1.21 & 0.92--1.21\\
+Forward kinematics & 1.12 & 1.14 & 1.24 & 1.11 & 1.21 & 1.44 & 1.10--1.44\\
+Frame poses & 0.62 & 0.72 & 0.86 & 0.80 & 0.79 & 0.89 & 0.62--0.89\\
+Target frame velocity & 2.44 & 2.50 & 2.55 & 2.50 & 2.55 & 2.44 & 2.44--2.55\\
+RNEA derivatives & 1.21 & 1.24 & 1.27 & 1.25 & 1.23 & 1.27 & 1.21--1.27\\
+ABA derivatives & 1.09 & 1.04 & 1.14 & 1.04 & 1.08 & 1.18 & 1.04--1.18\\
+Mass-matrix inverse & 0.90 & 0.82 & 0.83 & 0.84 & 0.86 & 0.77 & 0.77--0.90\\
 \bottomrule
 \end{tabular}
 \end{center}

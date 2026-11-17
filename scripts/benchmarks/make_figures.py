@@ -274,6 +274,7 @@ def figure_batch(run, theme):
             ax.grid(False, axis="x")
             tops = []
             group_tops = {}
+            bottom = None
             for k, (backend, implementation, threads) in enumerate(bars):
                 single = backend in make_tables.SINGLE_ROBOT
                 color = bar_color(theme, implementation, threads)
@@ -285,6 +286,7 @@ def figure_batch(run, theme):
                     x = g + (k - (len(bars) - 1) / 2) * width
                     base = compute * n / 1e3
                     ax.bar(x, base, width * 0.92, color=color, linewidth=0)
+                    bottom = base if bottom is None else min(bottom, base)
                     top = base
                     if end is not None and end > compute * 1.02:
                         ax.bar(x, (end - compute) * n / 1e3, width * 0.92, bottom=base,
@@ -300,8 +302,9 @@ def figure_batch(run, theme):
             ax.set_xticks(range(len(batches)))
             ax.set_xticklabels([robots_label(n) for n in batches], fontsize=7.5)
             ax.set_xlim(-0.5, len(batches) - 0.5)
-            low, high = ax.get_ylim()
-            ax.set_ylim(low, high * 12)
+            # Bars start at 0, so the log autoscale floor can sit above the shortest bar.
+            high = ax.get_ylim()[1]
+            ax.set_ylim(bottom / 2 if bottom else ax.get_ylim()[0], high * 12)
             # Every label of a group in one row above its tallest bar.
             for g, x, text in tops:
                 ax.text(x, group_tops[g] * 1.25, text, rotation=90, ha="center", va="bottom",
