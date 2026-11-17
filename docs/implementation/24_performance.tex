@@ -142,7 +142,7 @@ at small batches, until a large batch fills the GPU for both.
 The host benchmark executables share the same command-line controls:
 \code{--precision float|double} selects the scalar type (double is the
 default), and \code{--threads N} selects SIMD host workers, with zero meaning
-automatic hardware concurrency. The RNEA, ABA, and derivative benchmarks also
+one per physical core. The RNEA, ABA, and derivative benchmarks also
 use that worker count for their explicit scalar-parallel rows. CUDA uses
 \code{--threads-per-block N} for launch geometry; \code{--threads N} remains a
 backward-compatible alias there and does not mean host worker threads.

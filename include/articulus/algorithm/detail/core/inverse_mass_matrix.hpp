@@ -145,9 +145,11 @@ namespace articulus::detail::algorithm_core
     //   are NOT each other's ancestor/descendant but share a common actuated
     //   ancestor (e.g. siblings) - unlike M, which is exactly zero for such a
     //   pair, Minv generally is not (a standard elimination-tree fact). This
-    //   pass injects each body's ancestor correction, using a dense
-    //   njoints x nv scratch (inverse_mass_matrix_fcrb). Zero-DoF bodies pass
-    //   their parent's state through unchanged.
+    //   pass injects each body's ancestor correction, carrying one row of nv
+    //   forces per body from parent to children (inverse_mass_matrix_fcrb,
+    //   rows shared between bodies that are never live at once: see
+    //   SubtreeColumns::carry_slot). Zero-DoF bodies pass their parent's state
+    //   through unchanged.
     //
     // The result is written as an upper triangle and mirrored once at the end.
     //
@@ -293,12 +295,12 @@ namespace articulus::detail::algorithm_core
 
             if (dimension == 0) {
                 // A zero-DoF body adds nothing of its own: its descendants see
-                // exactly the state its parent carries (world frame). Bodies
-                // with no joint ancestor keep their (never written) zeros.
-                if (has_ancestor) {
-                    for (int column = 0; column < nv; ++column) {
-                        context.minv_fcrb(body, column) = context.minv_fcrb(parent, column);
-                    }
+                // exactly the state its parent carries (world frame), zero
+                // without a joint ancestor. A row may have served another body
+                // before, so it is always written.
+                for (int column = 0; column < nv; ++column) {
+                    context.minv_fcrb(body, column)
+                        = has_ancestor ? context.minv_fcrb(parent, column) : SpatialForce<T> { };
                 }
                 continue;
             }

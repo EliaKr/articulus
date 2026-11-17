@@ -325,7 +325,7 @@ articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
   `download_aba_derivatives` (or the `dtau_dq_device()`, `dtau_dv_device()`,
   `inverse_mass_matrix_device()`, `ddq_dq_device()`, `ddq_dv_device()` pointers), in the
   same robot-major `nv x nv` layout as `download_mass_matrix`.
-  The device scratch (about 150-250 KB per robot on a humanoid) is allocated on the
+  The device scratch (about 125-180 KB per robot on a humanoid in double, G1 to Talos) is allocated on the
   first call that needs it. `aba_derivatives` also writes the primal accelerations and
   overwrites the `dtau/dq`, `dtau/dv` buffers (used as scratch).
 
@@ -649,7 +649,7 @@ workspace must outlive the view.
 
 The optional workspace thread count controls parallel execution across packed
 robot groups. `1` is serial, a positive value selects that many participating
-threads, and `0` chooses hardware concurrency capped by the number of packed
+threads, and `0` chooses one thread per physical core, capped by the number of packed
 groups:
 
 ```cpp
@@ -1364,7 +1364,7 @@ float|double|both` selects the scalar type; host rows of a float run carry the
 same backend names, with `float` in the section header and CSV.
 
 Host SIMD execution is serial by default for reproducible baseline timings.
-`--threads N` (zero selects the hardware concurrency) sets the SIMD batch
+`--threads N` (zero selects one per physical core) sets the SIMD batch
 workers; any value other than 1 runs only the SIMD rows, named `SIMD-<N>T`:
 
 ```sh

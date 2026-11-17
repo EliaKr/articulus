@@ -188,7 +188,7 @@ what it holds. `articulus.batch` has the same functions on a `BatchWorkspace`.
 ```python
 import articulus.batch as batch
 
-ws = batch.BatchWorkspace(model, batch_size=256, threads=4)      # threads: 1 = serial, 0 = hardware concurrency
+ws = batch.BatchWorkspace(model, batch_size=256, threads=4)      # threads: 1 = serial, 0 = one per physical core
 Q = np.stack([arti.random_configuration(model, seed=i) for i in range(256)])   # (batch, nq)
 tau = batch.rnea(ws, Q, V, A)                                     # (batch, nv)
 M = batch.crba(ws, Q)                                             # (batch, nv, nv)

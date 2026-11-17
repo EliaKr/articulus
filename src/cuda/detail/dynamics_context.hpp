@@ -383,7 +383,8 @@ namespace articulus::cuda::detail
 
         __device__ SpatialForce<T>& minv_fcrb(int body, int column)
         {
-            return element(workspace.minv_fcrb, static_cast<std::size_t>(body) * model.nv + column);
+            return element(workspace.minv_fcrb,
+                static_cast<std::size_t>(model.minv_carry_slot[body]) * model.nv + column);
         }
 
         // Minv works directly in its output.

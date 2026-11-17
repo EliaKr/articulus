@@ -667,7 +667,7 @@ referenced arrays and workspace alive for the view's lifetime.
 The SIMD workspace also owns a persistent CPU executor. Its optional `threads`
 constructor argument uses `1` for serial execution, a positive value for an
 explicit number of participating threads, and `0` for automatic
-hardware-concurrency selection capped by the number of packed robot groups.
+selection of one thread per physical core, capped by the number of packed robot groups.
 Threading partitions independent
 robots; it does not change the SIMD lane layout or the serial topological order
 of the body recursion. A workspace must not be used by overlapping algorithm

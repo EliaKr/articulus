@@ -317,6 +317,8 @@ namespace articulus::cuda
             d_subtree_column_offset_ = detail::allocate<std::int32_t>(njoints_ + 1);
             d_subtree_columns_ = detail::allocate<std::int32_t>(subtree.columns.size());
             d_subtree_child_offset_ = detail::allocate<std::int32_t>(njoints_);
+            d_minv_carry_slot_ = detail::allocate<std::int32_t>(njoints_);
+            minv_carry_slots_ = subtree.carry_slots;
             detail::copy_to_device(d_ancestor_column_offset_, host.ancestor_column_offset,
                 static_cast<std::size_t>(njoints_) + 1);
             detail::copy_to_device(d_ancestor_columns_, host.ancestor_columns, ancestor_total);
@@ -325,6 +327,8 @@ namespace articulus::cuda
             detail::copy_to_device(
                 d_subtree_columns_, subtree.columns.data(), subtree.columns.size());
             detail::copy_to_device(d_subtree_child_offset_, subtree.child_offset.data(),
+                static_cast<std::size_t>(njoints_));
+            detail::copy_to_device(d_minv_carry_slot_, subtree.carry_slot.data(),
                 static_cast<std::size_t>(njoints_));
             d_lower_q_limits_ = detail::allocate<T>(host.nq);
             d_upper_q_limits_ = detail::allocate<T>(host.nq);
@@ -368,6 +372,8 @@ namespace articulus::cuda
                 d_subtree_column_offset_, d_subtree_columns_, d_subtree_child_offset_ };
             view_.compact_inertia = d_compact_inertia_;
             view_.coordinate_parent = d_coordinate_parent_;
+            view_.minv_carry_slot = d_minv_carry_slot_;
+            view_.minv_carry_slots = minv_carry_slots_;
             if (!model.armature().empty()) {
                 view_.armature = upload_extra(model.armature());
             }
@@ -409,6 +415,7 @@ namespace articulus::cuda
             cudaFree(d_subtree_column_offset_);
             cudaFree(d_subtree_columns_);
             cudaFree(d_subtree_child_offset_);
+            cudaFree(d_minv_carry_slot_);
             cudaFree(d_joint_info_);
             cudaFree(d_lower_q_limits_);
             cudaFree(d_upper_q_limits_);
@@ -432,6 +439,8 @@ namespace articulus::cuda
         // subtree_column_offset): computed host-side in the constructor, so Batch's lazy Minv
         // scratch allocation can read it directly instead of a device round trip.
         int subtree_column_total() const { return subtree_total_; }
+        // Rows of the inverse mass matrix's root-to-leaf scratch (minv_carry_slots of the view).
+        int minv_carry_slot_count() const { return minv_carry_slots_; }
         const std::vector<FrameModelView<T>>& host_frames() const { return host_frames_; }
         // A copy of the model on the host: per-robot inertia uploads derive their tolerances from
         // it.
@@ -526,6 +535,7 @@ namespace articulus::cuda
         std::unique_ptr<DeviceModel> tree_;
         int tree_nv_ { };
         int subtree_total_ { };
+        int minv_carry_slots_ { };
         int njoints_ { };
         int nframes_ { };
         std::vector<FrameModelView<T>> host_frames_;
@@ -548,6 +558,7 @@ namespace articulus::cuda
         std::int32_t* d_ancestor_column_offset_ { };
         std::int32_t* d_ancestor_columns_ { };
         std::int32_t* d_subtree_column_offset_ { };
+        std::int32_t* d_minv_carry_slot_ { };
         std::int32_t* d_subtree_columns_ { };
         std::int32_t* d_subtree_child_offset_ { };
         JointInfoView<T>* d_joint_info_ { };
@@ -3302,15 +3313,16 @@ namespace articulus::cuda
             }
             ensure_world_transform_storage();
             const std::size_t batch = static_cast<std::size_t>(batch_size_);
-            const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
             const std::size_t nv = static_cast<std::size_t>(model_.nv);
-            // Host-derived: DeviceModel already computed this building the CSR table it uploaded
-            // as subtree_column_offset, so this avoids a synchronous device round trip here.
+            // Host-derived: DeviceModel already computed these building the tables it uploaded
+            // (subtree_column_offset, minv_carry_slot), so this avoids a device round trip here.
             const int subtree_total = model_owner_->subtree_column_total();
+            const std::size_t carry_slots
+                = static_cast<std::size_t>(model_owner_->minv_carry_slot_count());
             world_subspace_ = detail::allocate_zeroed<SpatialMotion<T>>(nv * batch);
             subtree_force_ = detail::allocate_zeroed<SpatialForce<T>>(
                 static_cast<std::size_t>(subtree_total) * batch);
-            minv_fcrb_ = detail::allocate_zeroed<SpatialForce<T>>(bodies * nv * batch);
+            minv_fcrb_ = detail::allocate_zeroed<SpatialForce<T>>(carry_slots * nv * batch);
             minv_u_ = detail::allocate_zeroed<SpatialForce<T>>(nv * batch);
             minv_udinv_ = detail::allocate_zeroed<SpatialForce<T>>(nv * batch);
             minv_ = detail::allocate_zeroed<T>(matrix_count());

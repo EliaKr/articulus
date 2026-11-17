@@ -8,6 +8,7 @@
 // clang-format on
 
 #include <articulus/algorithm/detail/subtree_columns.hpp>
+#include <articulus/batch/simd/detail/cpu_topology.hpp>
 #include <articulus/model/model.hpp>
 #include <articulus/simd/pack.hpp>
 #include <articulus/spatial/reference.hpp>
@@ -321,7 +322,8 @@ namespace articulus::simd
             // sum over bodies of subtree column counts (one packed block each).
             int subtree_total { };
             std::vector<SpatialForce<pack_type>> subtree_force;
-            // Minv pass 3: njoints x nv per packed robot.
+            // Minv pass 3: subtree.carry_slots rows of nv per worker (a row per body that is
+            // live at once, see articulus::detail::SubtreeColumns::carry_slot).
             std::vector<SpatialForce<pack_type>> minv_fcrb;
             std::vector<SpatialForce<pack_type>> minv_u;
             std::vector<SpatialForce<pack_type>> minv_udinv;
@@ -446,14 +448,14 @@ namespace articulus::simd
         DerivativeStorage& minv_storage()
         {
             if (derivative_storage_.subtree.offset.empty()) {
-                const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
                 const std::size_t nv = static_cast<std::size_t>(model_->nv());
                 const std::size_t packed = static_cast<std::size_t>(thread_pool_.thread_count());
                 derivative_storage_.subtree = articulus::detail::build_subtree_columns(*model_);
                 derivative_storage_.subtree_total = derivative_storage_.subtree.offset.back();
                 derivative_storage_.subtree_force.resize(
                     static_cast<std::size_t>(derivative_storage_.subtree_total) * packed);
-                derivative_storage_.minv_fcrb.resize(bodies * nv * packed);
+                derivative_storage_.minv_fcrb.resize(
+                    static_cast<std::size_t>(derivative_storage_.subtree.carry_slots) * nv * packed);
                 derivative_storage_.minv_u.resize(nv * packed);
                 derivative_storage_.minv_udinv.resize(nv * packed);
                 derivative_storage_.minv.resize(nv * nv * packed);
@@ -485,9 +487,9 @@ namespace articulus::simd
             return storage;
         }
 
-        // `threads == 1` keeps execution serial. `threads == 0` selects the
-        // available hardware concurrency, capped by the number of packed
-        // robot groups in this workspace.
+        // `threads == 1` keeps execution serial. `threads == 0` selects one
+        // thread per physical core, capped by the number of packed robot groups
+        // in this workspace.
         Workspace(const Model<T>& model, int batch_size, int threads = 1) :
             Workspace(model, batch_size, threads, ExternalThreadTeam { })
         { }
@@ -1435,9 +1437,7 @@ namespace articulus::simd
             if (requested < 0) {
                 throw std::invalid_argument("SIMD thread count cannot be negative");
             }
-            const int hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
-            const int automatic_threads = hardware_threads > 0 ? hardware_threads : 1;
-            const int selected = requested == 0 ? automatic_threads : requested;
+            const int selected = requested == 0 ? detail::physical_core_count() : requested;
             const int useful_threads = packed_batch_size > 0 ? packed_batch_size : 1;
             return selected < useful_threads ? selected : useful_threads;
         }

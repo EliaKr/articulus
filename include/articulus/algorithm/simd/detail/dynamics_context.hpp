@@ -270,7 +270,9 @@ namespace articulus::simd::detail
 
         SpatialForce<value_type>& minv_fcrb(int body, int column)
         {
-            return storage->minv_fcrb[(static_cast<std::size_t>(slot) * model.num_bodies() + body)
+            const auto& subtree = storage->subtree;
+            return storage->minv_fcrb[(static_cast<std::size_t>(slot) * subtree.carry_slots
+                                          + subtree.carry_slot[static_cast<std::size_t>(body)])
                     * model.nv()
                 + column];
         }

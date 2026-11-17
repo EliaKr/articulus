@@ -18,6 +18,8 @@
 
 #include "options.hpp"
 
+#include <articulus/batch/simd/detail/cpu_topology.hpp>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -59,9 +61,8 @@ namespace articulus::benchmarks
             filter_ = options.filter;
             backends_ = options.backends;
             dump_samples_ = options.dump_samples;
-            threads_ = options.threads == 0
-                ? static_cast<int>(std::max(1u, std::thread::hardware_concurrency()))
-                : options.threads;
+            threads_ = options.threads == 0 ? articulus::simd::detail::physical_core_count()
+                                            : options.threads;
             if (format_ == OutputFormat::Csv) {
                 std::cout << "family,model,pose,precision,scenario,backend,robots,algorithm,mode,"
                              "ns_per_batch,ns_per_robot,checksum"

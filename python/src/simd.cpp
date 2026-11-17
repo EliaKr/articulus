@@ -267,7 +267,7 @@ namespace articulus_py
                     },
                     "model"_a, "batch_size"_a, "threads"_a = 1, nb::kw_only(),
                     "openmp_parallel"_a = 0, nb::keep_alive<1, 2>(),
-                    "threads: 1 = serial, N = that many threads, 0 = hardware concurrency. "
+                    "threads: 1 = serial, N = that many threads, 0 = one per physical core. "
                     "openmp_parallel: the address of a GOMP_parallel to run on a team of `threads` "
                     "threads instead of starting any; articulus.torch uses it for PyTorch's.")
                 .def_prop_ro(
@@ -2936,10 +2936,6 @@ namespace articulus_py
                 },
                 "workspace"_a, "q0"_a, "q1"_a, "alpha"_a, nb::kw_only(), "release_gil"_a = true,
                 "(dq/dq0, dq/dq1, dq/dalpha): (batch, nv, nv) twice and (batch, nv).");
-            // articulus.torch: robot-major (batch, n) arrays; a tangent left out is zero.
-            const auto optional_rows = [](const std::optional<In2<T>>& values) -> const T* {
-                return values ? values->data() : nullptr;
-            };
             sub.def(
                 "distance",
                 [](B& b, const In2<T>& q0, const In2<T>& q1, bool release_gil) {
