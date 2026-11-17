@@ -47,9 +47,14 @@ PICKS = {
     "batch_algorithms": [("RNEA", "RNEA", "RNEA"), ("ABA", "ABA", "ABA"),
                          ("ABA derivatives", "ABA-deriv", "ABA-deriv"),
                          ("ABA VJP", "ABA-vjp", "ABA-deriv")],
-    # Figure 2: (label, algorithm) row groups, one column per backend.
-    "speedup_algorithms": [("RNEA", "RNEA"), ("ABA", "ABA"), ("CRBA", "CRBA"), ("Minv", "Minv"),
-                           ("∇RNEA", "RNEA-deriv"), ("∇ABA", "ABA-deriv")],
+    # Figure 2: (label, algorithm, Pinocchio's algorithm) row groups, one column per backend;
+    # the VJPs against the derivatives Pinocchio would compute them from.
+    "speedup_algorithms": [("RNEA", "RNEA", "RNEA"), ("ABA", "ABA", "ABA"),
+                           ("CRBA", "CRBA", "CRBA"), ("Minv", "Minv", "Minv"),
+                           ("∇RNEA", "RNEA-deriv", "RNEA-deriv"),
+                           ("∇ABA", "ABA-deriv", "ABA-deriv"),
+                           ("RNEA VJP", "RNEA-vjp", "RNEA-deriv"),
+                           ("ABA VJP", "ABA-vjp", "ABA-deriv")],
     "speedup_backends": ("CPU-16T", "SIMD-16T", "CUDA-f64", "CUDA-f32"),
     # Figure 3: (label, product, dense route), one panel per backend.
     "products": [("RNEA JVP", "RNEA-jvp", "RNEA-deriv+CRBA+matvec"),
@@ -361,21 +366,26 @@ def figure_speedup(run, theme):
     algorithms, robots = PICKS["speedup_algorithms"], PICKS["robots"]
     batches = PICKS["batches"]
     backends = PICKS["speedup_backends"]
-    rows = [(row, label, algo) for label, algo in algorithms for row in robots
-            if run.get(row, "Pinocchio", algo)]
-    height = 0.22 * len(rows) * 2 + 1.3
+    rows = [(row, label, algo, pin_algo) for label, algo, pin_algo in algorithms
+            for row in robots if run.get(row, "Pinocchio", pin_algo)]
+    # The products are timed compute only: the end-to-end half keeps the rows that have it.
+    modes = [("compute", rows),
+             ("end-to-end", [r for r in rows if any(run.get(r[0], b, r[2], "end-to-end", robots=n)
+                                                    for b in backends for n in batches)])]
+    height = 0.22 * (len(modes[0][1]) + len(modes[1][1])) + 1.4
     fig, grid = plt.subplots(2, len(backends), squeeze=False, figsize=(3.3 * len(backends) + 1.2,
-                                                                         height))
+                                                                         height),
+                             gridspec_kw={"height_ratios": [len(m[1]) for m in modes]})
     fig.patch.set_facecolor(theme["surface"])
-    fig.subplots_adjust(left=0.16, right=0.99, top=1 - 0.45 / height, bottom=0.9 / height,
-                        wspace=0.08, hspace=0.16)
-    for m, mode in enumerate(("compute", "end-to-end")):
+    fig.subplots_adjust(left=0.16, right=0.99, top=1 - 0.45 / height, bottom=0.95 / height,
+                        wspace=0.08, hspace=0.75 / (height / 2))
+    for m, (mode, mode_rows) in enumerate(modes):
         for c, backend in enumerate(backends):
             values = []
-            for row, _, algo in rows:
+            for row, _, algo, pin_algo in mode_rows:
                 line = []
                 for n in batches:
-                    pin = pinocchio_per_robot(run, row, backend, algo, n)
+                    pin = pinocchio_per_robot(run, row, backend, pin_algo, n)
                     value = run.get(row, backend, algo, mode, robots=n)
                     if value is None and backend.startswith("CPU-"):
                         # The threaded loops already write every robot into a batch array.
@@ -384,7 +394,7 @@ def figure_speedup(run, theme):
                 values.append(line)
             ax = grid[m][c]
             what = "compute" if mode == "compute" else "end-to-end (with copies / transfers)"
-            heatmap(ax, theme, [f"{row[0]} · {label}" for row, label, _ in rows], batches,
+            heatmap(ax, theme, [f"{row[0]} · {label}" for row, label, _, _ in mode_rows], batches,
                     values, f"{LABELS[backend]}, {what}")
             if c:
                 ax.set_yticklabels([])
@@ -392,7 +402,8 @@ def figure_speedup(run, theme):
                 "Pinocchio runs the batch on as many threads as the CPU and SIMD columns (one robot "
                 "per call, a pool of workers); the CUDA columns against Pinocchio's fastest thread "
                 "count.\nCPU 16T: Articulus's scalar algorithms over the batch the same way (no "
-                "SIMD); they write a batch array, so compute and end-to-end are the same.")
+                "SIMD); they write a batch array, so compute and end-to-end are the same. VJP rows: "
+                "against Pinocchio's derivatives (without the product with the cotangent), compute only.")
     return fig
 
 

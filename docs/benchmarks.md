@@ -39,7 +39,9 @@ ABA derivatives a VJP would be computed from (without the product with the cotan
 Speed-up over Pinocchio running the same batch on as many threads (CUDA: on its fastest
 thread count), per robot, algorithm and batch size, compute (top) and end-to-end (bottom). The
 first column is Articulus's scalar algorithms looped over the batch the same way (no SIMD).
-Blue: Articulus faster; red: Pinocchio faster.
+Pinocchio has no VJP: the VJP rows compare with the derivatives it would compute them from
+(compute only; the products have no end-to-end timing). Blue: Articulus faster; red:
+Pinocchio faster.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/products-dark.svg">
