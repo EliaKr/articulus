@@ -66,14 +66,19 @@ namespace articulus::simd
             { { dtau_dq, entries, detail::TileStart::overwrite },
                 { AtRest ? nullptr : dtau_dv, entries, detail::TileStart::overwrite } }
         };
-        detail::for_each_dynamics_tile<false>(model, workspace, q, outputs,
-            [&](int packed_robot, int worker, const detail::OutputTile<T, 2>& tile) {
-                detail::DynamicsPassContext<T, Width> context { model, workspace, v, a,
+        const int nv = model.nv();
+        detail::for_each_block_tile<false>(model, workspace, q, outputs,
+            [&](int packed_robot, int worker, detail::PackBlock<T, Width>& block,
+                const detail::OutputTile<T, 2>& tile) {
+                const T* pack_v = block.input(v, nv);
+                const T* pack_a = block.input(a, nv);
+                detail::DynamicsPassContext<T, Width> context { model, workspace, pack_v, pack_a,
                     packed_robot, external_forces, nullptr };
                 context.slot = worker;
                 context.storage = &storage;
+                block.attach(context);
                 tile.attach(context);
-                detail::attach_contacts<ArrayLayout::coordinate_major>(
+                detail::attach_contacts(
                     context, contacts, contact_arrays);
                 // The recursion only writes structurally nonzero entries; the
                 // outputs are dense.
@@ -118,15 +123,15 @@ namespace articulus::simd
      *
      * @param model Shared articulated model.
      * @param workspace SIMD workspace (derivative scratch allocated on first use).
-     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param q Configurations, `q[env * nq + coordinate]`.
      * @param v Velocities, same layout as `a`.
      * @param a Accelerations, same layout.
      * @param external_forces Optional body-local wrenches (constant in each body frame), laid
-     * out as `F[(body * 6 + component) * batch_size + env]`, or `nullptr`.
-     * @param dtau_dq Output, `dtau_dq[(row * nv + column) * batch_size + env]`, dense.
+     * out as `F[(env * num_bodies + body) * 6 + component]`, or `nullptr`.
+     * @param dtau_dq Output, `dtau_dq[(env * nv + row) * nv + column]`, dense.
      * @param dtau_dv Output, same layout, dense.
      *
-     * Matrices use `out[(row * nv + column) * batch_size + environment]`.
+     * Matrices use `out[(environment * nv + row) * nv + column]`.
      * The first call allocates derivative-only workspace storage.
      *
      * @math
@@ -174,7 +179,7 @@ namespace articulus::simd
     // clang-format off
     /**
      * @overload
-     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`. They add to any
+     * @brief With contacts: `contacts.forces[robot * force_dimension + entry]`. They add to any
      * `external_forces` (which may be null).
      */
     // clang-format on

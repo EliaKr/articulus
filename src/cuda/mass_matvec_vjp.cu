@@ -41,7 +41,7 @@ namespace articulus::cuda
             // detail/core/rnea_vjp.hpp); discard need not be zeroed between the two
             // calls below since it is never read.
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 q_bar[idx] = T(0);
                 x_bar[idx] = T(0);
                 discard[idx] = T(0);
@@ -62,7 +62,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
 
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 q_bar0[idx] = T(0);
                 discard[idx] = T(0);
             }
@@ -79,7 +79,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
 
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 y[idx] -= tau0[idx];
                 q_bar[idx] -= q_bar0[idx];
             }
@@ -92,7 +92,7 @@ namespace articulus::cuda
         {
             const int nv = model.nv;
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 q_bar[idx] = T(0);
                 x_bar[idx] = T(0);
                 discard[idx] = T(0);
@@ -113,7 +113,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
 
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 q_bar0[idx] = T(0);
                 discard[idx] = T(0);
             }
@@ -130,7 +130,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
 
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 y[idx] -= tau0[idx];
                 q_bar[idx] -= q_bar0[idx];
             }
@@ -202,7 +202,7 @@ namespace articulus::cuda
 
             const int nv = model.nv;
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * workspace.batch_size + env;
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 z[idx] = x[idx];
             }
             context.dtau_output = z;
@@ -213,7 +213,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::solve_mass_from_aba_factors(context);
 
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * workspace.batch_size + env;
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 x_bar[idx] = z_bar[idx];
             }
             context.dtau_output = x_bar;
@@ -226,7 +226,7 @@ namespace articulus::cuda
             mass_matvec_vjp_device(context, model, zero_v, z, x_bar, tau0, q_bar, discard, tau0,
                 q_bar0, discard, env, workspace.batch_size);
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * workspace.batch_size + env;
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 q_bar[idx] = -q_bar[idx];
             }
             if (!ok) {
@@ -258,7 +258,7 @@ namespace articulus::cuda
 
             const int nv = model.nv;
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * workspace.batch_size + env;
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 z[idx] = x[idx];
             }
             context.dtau_output = z;
@@ -269,7 +269,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::solve_mass_clustered_from_aba_factors(context);
 
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * workspace.batch_size + env;
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 x_bar[idx] = z_bar[idx];
             }
             context.dtau_output = x_bar;
@@ -282,7 +282,7 @@ namespace articulus::cuda
             mass_matvec_vjp_device(context, model, zero_v, z, x_bar, tau0, q_bar, discard, tau0,
                 q_bar0, discard, env, workspace.batch_size);
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * workspace.batch_size + env;
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 q_bar[idx] = -q_bar[idx];
             }
             if (!ok) {

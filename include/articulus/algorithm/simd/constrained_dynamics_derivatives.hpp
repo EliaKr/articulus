@@ -6,8 +6,8 @@
  * @brief Packed CPU SIMD dense derivatives of the constrained dynamics and of the impulses: see
  * `articulus::constrained_aba_derivatives` and `articulus::impulse_dynamics_derivatives`.
  *
- * Coordinate-major arrays only, as the other dense derivatives: `da_dq[(row * nv + column) * batch_size + robot]`
- * and `dlambda_dq[(row * nv + column) * batch_size + robot]` with `force_dimension()` rows. The derivatives of the
+ * Robot-major arrays, as the other dense derivatives: `da_dq[(robot * nv + row) * nv + column]`
+ * and `dlambda_dq[(robot * force_dimension() + row) * nv + column]`. The derivatives of the
  * equations come packed (`simd::rnea_derivatives`, `simd::crba`, the residual's walk with the contacts' frames'
  * Jacobian); each robot's mass matrix is then factored on the tree's sparsity and the closed-form solve runs robot by
  * robot on the worker threads.
@@ -44,7 +44,7 @@ namespace articulus::simd
             std::fill(d.R2q, d.R2q + d.B * d.K * d.N, T(0));
             std::fill(d.R2v, d.R2v + d.B * d.K * d.N, T(0));
             begin_frame_pass(d);
-            constraint_run<ArrayLayout::coordinate_major>(model, workspace, set, settings, q,
+            constraint_run(model, workspace, set, settings, q,
                 references, false, ConstraintExternal<T> { }, [&](auto& context, auto& block, int) {
                     context.v_input = block.input(v, nv);
                     context.a_input = block.input(a, nv);
@@ -59,9 +59,9 @@ namespace articulus::simd
         }
 
         // The closed-form solves in the frames, a pack of robots at a time: `pack_solve(scratch,
-        // base)` with the pack's matrices gathered (contiguous loads of the coordinate-major batch
-        // arrays) and factored. A pack whose factors are not exact in every lane (a singular M or
-        // G: redundant contacts) goes robot by robot through `robot_solve(scratch, robot)`.
+        // base)` with the pack's matrices gathered from the robot-major batch arrays and
+        // factored. A pack whose factors are not exact in every lane (a singular M or G:
+        // redundant contacts) goes robot by robot through `robot_solve(scratch, robot)`.
         template <class T, int Width, class PackSolve, class RobotSolve>
         void constraint_dense_packs(Workspace<T, Width>& workspace,
             const ConstraintSettings<T>& settings, ConstraintBatch<T>& d, PackSolve&& pack_solve,
@@ -78,14 +78,17 @@ namespace articulus::simd
                 const int base = pack * Width;
                 auto scratch = articulus::detail::constraint_dense_layout(
                     packs + static_cast<std::size_t>(worker) * size, d.model, d.set, settings);
+                // The dense arrays robot-major, the frames lane-wise.
                 const auto gather = [&](const T* batch, std::size_t count, P* values) {
                     for (std::size_t i = 0; i < count; ++i) {
-                        values[i] = load_dense_lanes<T, Width>(batch, i, B, base);
+                        values[i] = load_dense_robots<T, Width>(batch, i, count, B, base);
                     }
                 };
                 gather(d.M, N * N, scratch.M);
                 gather(d.Jc, K * N, scratch.Jc);
-                gather(d.frames, 12 * d.count, scratch.frames);
+                for (std::size_t i = 0; i < 12 * d.count; ++i) {
+                    scratch.frames[i] = load_dense_lanes<T, Width>(d.frames, i, B, base);
+                }
                 gather(d.Dq, N * N, scratch.Dq);
                 gather(d.Dv, N * N, scratch.Dv);
                 gather(d.R2q, K * N, scratch.R2q);
@@ -104,7 +107,7 @@ namespace articulus::simd
             });
         }
 
-        // A pack's rows of a solve (count each) into a coordinate-major batch output when given.
+        // A pack's rows of a solve (count each) into a robot-major batch output when given.
         template <class T, int Width>
         void store_pack_rows(
             T* output, const Pack<T, Width>* values, std::size_t count, int B, int base)
@@ -113,19 +116,19 @@ namespace articulus::simd
                 return;
             }
             for (std::size_t i = 0; i < count; ++i) {
-                store_dense_lanes<T, Width>(values[i], output, i, B, base);
+                store_dense_robots<T, Width>(values[i], output, i, count, B, base);
             }
         }
 
         template <class T>
         void scatter_rows(
-            T* output, const T* values, std::size_t count, std::size_t batch, std::size_t robot)
+            T* output, const T* values, std::size_t count, std::size_t robot)
         {
             if (output == nullptr) {
                 return;
             }
             for (std::size_t i = 0; i < count; ++i) {
-                output[i * batch + robot] = values[i];
+                output[robot * count + i] = values[i];
             }
         }
 
@@ -148,7 +151,7 @@ namespace articulus::simd
         ConstraintResult<T> result { };
         if (settings.solver == ConstraintSolver::Direct) {
             const int nv = model.nv();
-            result = detail::direct_run<ArrayLayout::coordinate_major>(model, workspace, set,
+            result = detail::direct_run(model, workspace, set,
                 settings, q, references, external, d, a, lambda,
                 [&](auto& context, auto& block, int packed_robot, T* r) {
                     context.v_input = block.input(v, nv);
@@ -200,8 +203,8 @@ namespace articulus::simd
             },
             [&](auto& scratch, std::size_t robot) {
                 solves(scratch, [&](T* da, T* dl, const T* X, const T* Y) {
-                    detail::scatter_rows(da, X, N * N, B, robot);
-                    detail::scatter_rows(dl, Y, K * N, B, robot);
+                    detail::scatter_rows(da, X, N * N, robot);
+                    detail::scatter_rows(dl, Y, K * N, robot);
                 });
             });
         return result;
@@ -271,8 +274,8 @@ namespace articulus::simd
             },
             [&](auto& scratch, std::size_t robot) {
                 solves(scratch, [&](T* dx, T* dy, const T* X, const T* Y) {
-                    detail::scatter_rows(dx, X, N * N, B, robot);
-                    detail::scatter_rows(dy, Y, K * N, B, robot);
+                    detail::scatter_rows(dx, X, N * N, robot);
+                    detail::scatter_rows(dy, Y, K * N, robot);
                 });
             });
         return result;

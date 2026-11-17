@@ -9,8 +9,9 @@ rigid-body dynamics see~\cite{plancher2022}):
   +\texttt{threadIdx.x}.
 \end{equation}
 Each thread runs the serial body recursion for one robot. Model arrays and
-workspace arrays use robot-fastest storage, so neighboring threads access
-neighboring environments for the same body, coordinate, or joint column.
+workspace scratch use environment-fastest storage, so neighboring threads access
+neighboring environments for the same body, coordinate, or joint column; the
+caller's arrays are robot-major, each thread reading and writing its own block.
 The robot model is uploaded once to device memory; each batch owns device
 storage for $q$, $v$, $a$, $\tau$, transforms, motions, forces, and ABA
 scratch. The public state and external-force arrays use the layouts of
@@ -19,7 +20,7 @@ Section~\ref{sec:batched-layouts}.
 The target-frame velocity and acceleration kernels use the same core operation
 with a fixed frame index. A kernel thread writes one selected frame value for
 its environment; it does not populate unrelated frame entries. A local target
-download copies one frame-major slice. A \code{LocalWorldAligned} or \code{World} target
+download copies the selected frame of every robot. A \code{LocalWorldAligned} or \code{World} target
 download additionally copies the selected frame's parent-body poses so the
 cached local motion can be rotated into world axes (and, for \code{World},
 moved to the world origin) without downloading the complete pose or frame
@@ -33,7 +34,7 @@ fill the device, while large batches amortize launch and memory costs.
 CUDA Jacobian queries follow the same scopes as scalar code. A full cache
 kernel computes one world motion-subspace block per joint and robot. A target
 query may first compute only the target support path, then a target kernel
-assembles columns. The output is still angular-first and robot-fastest.
+assembles columns. The output is angular-first, column-major per robot, robot-major.
 
 
 \subsection{CUDA hot paths}

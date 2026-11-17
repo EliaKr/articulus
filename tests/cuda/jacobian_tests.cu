@@ -85,8 +85,8 @@ namespace
                         const std::string label = name + (is_frame ? " frame " : " body ")
                             + std::to_string(index) + " robot " + std::to_string(robot);
                         expect_near(
-                            packed[i * batch_size + robot], expected[i], tolerance, label + " dJ");
-                        expect_near(rate_packed[i * batch_size + robot], expected[i], tolerance,
+                            packed[robot * expected.size() + i], expected[i], tolerance, label + " dJ");
+                        expect_near(rate_packed[robot * expected.size() + i], expected[i], tolerance,
                             label + " rate-cached dJ");
                     }
                 }
@@ -111,7 +111,7 @@ namespace
                 articulus::body_jacobian_time_derivative(
                     model, scalar, other.q[r].data(), other.v[r].data(), last, expected.data());
                 for (std::size_t i = 0; i < expected.size(); ++i) {
-                    expect_near(rate_packed[i * batch_size + robot], expected[i], tolerance,
+                    expect_near(rate_packed[robot * expected.size() + i], expected[i], tolerance,
                         name + (rebuild ? " rebuilt" : " stale") + " CUDA rate cache");
                 }
             }

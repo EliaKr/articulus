@@ -45,9 +45,10 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            const std::size_t B = static_cast<std::size_t>(batch_size);
+            const std::size_t nq_size = static_cast<std::size_t>(model.nq);
+            const std::size_t nv_size = static_cast<std::size_t>(model.nv);
             for (int i = 0; i < model.nv; ++i) {
-                const std::size_t entry = i * B + robot;
+                const std::size_t entry = robot * nv_size + i;
                 v_next[entry] = v[entry] + dt * a[entry];
             }
             for (int joint = 0; joint < model.njoints; ++joint) {
@@ -60,14 +61,14 @@ namespace articulus::cuda
                 T joint_v[6] { };
                 T joint_q_next[7] { };
                 for (int i = 0; i < model.joint_nq[joint]; ++i) {
-                    joint_q[i] = q[(qi + i) * B + robot];
+                    joint_q[i] = q[robot * nq_size + qi + i];
                 }
                 for (int i = 0; i < model.joint_nv[joint]; ++i) {
-                    joint_v[i] = v_next[(vi + i) * B + robot];
+                    joint_v[i] = v_next[robot * nv_size + vi + i];
                 }
                 model.joint_models[joint].integrate(joint_q, joint_v, dt, joint_q_next);
                 for (int i = 0; i < model.joint_nq[joint]; ++i) {
-                    q_next[(qi + i) * B + robot] = joint_q_next[i];
+                    q_next[robot * nq_size + qi + i] = joint_q_next[i];
                 }
             }
         }
@@ -81,9 +82,9 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            const std::size_t B = static_cast<std::size_t>(batch_size);
+            const std::size_t nv_size = static_cast<std::size_t>(model.nv);
             for (int i = 0; i < model.nv; ++i) {
-                const std::size_t entry = i * B + robot;
+                const std::size_t entry = robot * nv_size + i;
                 dv_next[entry] = dv[entry] + dt * da[entry];
             }
             for (int joint = 0; joint < model.njoints; ++joint) {
@@ -97,7 +98,7 @@ namespace articulus::cuda
                 T velocity_tangent[6] { };
                 T result[6] { };
                 for (int i = 0; i < count; ++i) {
-                    const std::size_t entry = (vi + i) * B + robot;
+                    const std::size_t entry = robot * nv_size + vi + i;
                     velocity[i] = v[entry] + dt * a[entry];
                     tangent[i] = dq[entry];
                     velocity_tangent[i] = dv_next[entry];
@@ -105,7 +106,7 @@ namespace articulus::cuda
                 model.joint_models[joint].integrate_jvp(
                     velocity, dt, tangent, velocity_tangent, result);
                 for (int i = 0; i < count; ++i) {
-                    dq_next[(vi + i) * B + robot] = result[i];
+                    dq_next[robot * nv_size + vi + i] = result[i];
                 }
             }
         }
@@ -120,7 +121,7 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            const std::size_t B = static_cast<std::size_t>(batch_size);
+            const std::size_t nv_size = static_cast<std::size_t>(model.nv);
             for (int joint = 0; joint < model.njoints; ++joint) {
                 if (model.q_index[joint] < 0) {
                     continue;
@@ -132,14 +133,14 @@ namespace articulus::cuda
                 T joint_q_bar[6] { };
                 T joint_v_bar[6] { };
                 for (int i = 0; i < count; ++i) {
-                    const std::size_t entry = (vi + i) * B + robot;
+                    const std::size_t entry = robot * nv_size + vi + i;
                     velocity[i] = v_next[entry];
                     bar[i] = q_next_bar != nullptr ? q_next_bar[entry] : T(0);
                 }
                 model.joint_models[joint].integrate_vjp(
                     velocity, dt, bar, joint_q_bar, joint_v_bar);
                 for (int i = 0; i < count; ++i) {
-                    const std::size_t entry = (vi + i) * B + robot;
+                    const std::size_t entry = robot * nv_size + vi + i;
                     const T total
                         = joint_v_bar[i] + (v_next_bar != nullptr ? v_next_bar[entry] : T(0));
                     q_bar[entry] = joint_q_bar[i];
@@ -160,9 +161,9 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            const std::size_t B = static_cast<std::size_t>(batch_size);
+            const std::size_t nv_size = static_cast<std::size_t>(nv);
             for (int i = 0; i < nv; ++i) {
-                const std::size_t entry = i * B + robot;
+                const std::size_t entry = robot * nv_size + i;
                 q_bar[entry] += dynamics_q_bar[entry];
                 v_bar[entry] += dynamics_v_bar[entry];
             }

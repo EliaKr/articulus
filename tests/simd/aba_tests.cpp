@@ -56,12 +56,12 @@ namespace articulus_test::simd_aba
                 v[coordinate] = T(0.02) * (T(coordinate) - T(2)) + T(0.003) * scale;
                 a[coordinate] = T(-0.015) * (T(coordinate) - T(1)) + T(0.002) * scale;
                 tau[coordinate] = T(0.06) * (T(coordinate) - T(3)) + T(0.01) * scale;
-                state.v_at(coordinate)[environment] = v[coordinate];
-                state.a_at(coordinate)[environment] = a[coordinate];
-                state.tau_at(coordinate)[environment] = tau[coordinate];
+                state.v_of(environment)[coordinate] = v[coordinate];
+                state.a_of(environment)[coordinate] = a[coordinate];
+                state.tau_of(environment)[coordinate] = tau[coordinate];
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                state.q_at(coordinate)[environment] = q[coordinate];
+                state.q_of(environment)[coordinate] = q[coordinate];
             }
 
             const std::vector<T> input_tau = tau;
@@ -69,17 +69,17 @@ namespace articulus_test::simd_aba
             articulus::forward_kinematics(model, scalar_workspace, q.data(), poses.data());
             articulus::rnea(model, scalar_workspace, q.data(), v.data(), a.data(), tau.data());
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                expected_tau[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                expected_tau[static_cast<std::size_t>(environment) * nv + coordinate]
                     = tau[coordinate];
             }
             articulus::aba(
                 model, scalar_workspace, q.data(), v.data(), input_tau.data(), scalar_a.data());
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                expected_a[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                expected_a[static_cast<std::size_t>(environment) * nv + coordinate]
                     = scalar_a[coordinate];
             }
             for (int body = 0; body < model.num_bodies(); ++body) {
-                expected_poses[static_cast<std::size_t>(body) * batch_size + environment]
+                expected_poses[static_cast<std::size_t>(environment) * model.num_bodies() + body]
                     = poses[body];
             }
         }
@@ -89,7 +89,7 @@ namespace articulus_test::simd_aba
         for (int environment = 0; environment < batch_size; ++environment) {
             const T scale = T(environment + 1);
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                state.tau_at(coordinate)[environment]
+                state.tau_of(environment)[coordinate]
                     = T(0.06) * (T(coordinate) - T(3)) + T(0.01) * scale;
             }
         }
@@ -114,7 +114,7 @@ namespace articulus_test::simd_aba
         for (int environment = 0; environment < batch_size; ++environment) {
             const T scale = T(environment + 1);
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                state.tau_at(coordinate)[environment]
+                state.tau_of(environment)[coordinate]
                     = T(0.06) * (T(coordinate) - T(3)) + T(0.01) * scale;
             }
         }
@@ -207,14 +207,14 @@ namespace articulus_test::simd_aba
             const auto model = make_light_link_model<T>(izz);
             articulus::BatchState<T> state(model, batch_size);
             for (int robot = 0; robot < batch_size; ++robot) {
-                state.tau_at(0)[robot] = T(1e-3);
+                state.tau_of(robot)[0] = T(1e-3);
             }
             articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
             articulus::simd::aba(
                 model, workspace, state.q.data(), state.v.data(), state.tau.data(), state.a.data());
             const T expected = T(1e-3) / izz;
             for (int robot = 0; robot < batch_size; ++robot) {
-                expect_near(state.a_at(0)[robot], expected, std::abs(expected) * T(1e-4),
+                expect_near(state.a_of(robot)[0], expected, std::abs(expected) * T(1e-4),
                     "SIMD light-link ABA acceleration mismatch");
             }
         }
@@ -272,17 +272,17 @@ namespace articulus_test::simd_aba
         articulus::BatchState<T> state(model, batch);
         for (int robot = 0; robot < batch; ++robot) {
             for (int c = 0; c < model.nq(); ++c) {
-                state.q_at(c)[robot] = T(0.1) * T(c + 1) + T(0.01) * T(robot);
+                state.q_of(robot)[c] = T(0.1) * T(c + 1) + T(0.01) * T(robot);
             }
             for (int c = 0; c < model.nv(); ++c) {
-                state.v_at(c)[robot] = T(0.05) * T(c + 1);
-                state.tau_at(c)[robot] = T(0.5) - T(0.02) * T(robot);
-                state.a_at(c)[robot] = T(555);
+                state.v_of(robot)[c] = T(0.05) * T(c + 1);
+                state.tau_of(robot)[c] = T(0.5) - T(0.02) * T(robot);
+                state.a_of(robot)[c] = T(555);
             }
         }
         for (const int robot : bad) {
             // A NaN in the last joint reaches that robot's joint-space inertia.
-            state.q_at(2)[robot] = std::numeric_limits<T>::quiet_NaN();
+            state.q_of(robot)[2] = std::numeric_limits<T>::quiet_NaN();
         }
 
         std::vector<std::vector<T>> reference(static_cast<std::size_t>(batch));
@@ -293,9 +293,9 @@ namespace articulus_test::simd_aba
             }
             std::vector<T> q(3), v(3), tau(3), a(3);
             for (int c = 0; c < 3; ++c) {
-                q[c] = state.q_at(c)[robot];
-                v[c] = state.v_at(c)[robot];
-                tau[c] = state.tau_at(c)[robot];
+                q[c] = state.q_of(robot)[c];
+                v[c] = state.v_of(robot)[c];
+                tau[c] = state.tau_of(robot)[c];
             }
             articulus::aba(model, scalar_workspace, q.data(), v.data(), tau.data(), a.data());
             reference[static_cast<std::size_t>(robot)] = a;
@@ -310,7 +310,7 @@ namespace articulus_test::simd_aba
                 model, workspace, run.q.data(), run.v.data(), run.tau.data(), run.a.data());
             for (int robot = 0; robot < batch; ++robot) {
                 for (int c = 0; c < 3; ++c) {
-                    const T value = run.a_at(c)[robot];
+                    const T value = run.a_of(robot)[c];
                     if (is_bad(robot)) {
                         expect(std::isnan(value), "failed robot has a non-NaN acceleration");
                     } else {

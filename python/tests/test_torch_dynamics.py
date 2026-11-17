@@ -133,16 +133,16 @@ def test_aba_rnea_match_batch_module_on_floating_base():
     config = build_config(model, xi, [a0, a1])
     acceleration = at.aba(model, config, v, tau)
 
-    q_native = np.ascontiguousarray((config.assemble()[0]).detach().numpy().T)
-    v_native = np.ascontiguousarray((v).detach().numpy().T)
-    tau_native = np.ascontiguousarray((tau).detach().numpy().T)
+    q_native = config.assemble()[0].detach().numpy()
+    v_native = v.detach().numpy()
+    tau_native = tau.detach().numpy()
     workspace = arti.batch.BatchWorkspace(model, n)
     expected_a = arti.batch.aba(workspace, q_native, v_native, tau_native)
-    np.testing.assert_allclose(acceleration.detach().numpy().T, expected_a, atol=1e-9)
+    np.testing.assert_allclose(acceleration.detach().numpy(), expected_a, atol=1e-9)
 
     torque = at.rnea(model, build_config(model, xi, [a0, a1]), v, tau)
     expected_tau = arti.batch.rnea(workspace, q_native, v_native, tau_native)
-    np.testing.assert_allclose(torque.detach().numpy().T, expected_tau, atol=1e-9)
+    np.testing.assert_allclose(torque.detach().numpy(), expected_tau, atol=1e-9)
 
 
 def test_backward_only_returns_the_needed_gradients():

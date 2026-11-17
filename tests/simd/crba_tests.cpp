@@ -50,7 +50,7 @@ namespace articulus_test::simd_crba
             q[10] = T(-0.02) * scale;
             q[11] = T(0.01) * scale;
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                state.q_at(coordinate)[environment] = q[coordinate];
+                state.q_of(environment)[coordinate] = q[coordinate];
             }
 
             std::vector<T> M(static_cast<std::size_t>(nv) * nv);
@@ -66,9 +66,8 @@ namespace articulus_test::simd_crba
         for (int environment = 0; environment < batch_size; ++environment) {
             for (int row = 0; row < nv; ++row) {
                 for (int column = 0; column < nv; ++column) {
-                    const T actual = actual_M[static_cast<std::size_t>(row * nv + column)
-                            * static_cast<std::size_t>(batch_size)
-                        + static_cast<std::size_t>(environment)];
+                    const T actual = actual_M[(static_cast<std::size_t>(environment) * nv + row) * nv
+                        + column];
                     const T expected = expected_M[static_cast<std::size_t>(environment)]
                                                  [static_cast<std::size_t>(row) * nv + column];
                     expect_near(

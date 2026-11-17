@@ -46,8 +46,9 @@ namespace articulus::simd
                 workspace.invalidate_body_state();
                 const std::array<TileOutput<T>, 1> outputs { { { M,
                     static_cast<std::size_t>(model.nv()) * model.nv(), TileStart::overwrite } } };
-                for_each_dynamics_tile<false>(model, workspace, q, outputs,
-                    [&](int packed_robot, int worker, const OutputTile<T, 1>& tile) {
+                for_each_block_tile<false>(model, workspace, q, outputs,
+                    [&](int packed_robot, int worker, PackBlock<T, Width>&,
+                        const OutputTile<T, 1>& tile) {
                         detail::DynamicsPassContext<T, Width> context { model, workspace, nullptr,
                             nullptr, packed_robot, nullptr, nullptr, nullptr, nullptr };
                         context.slot = worker;
@@ -88,12 +89,11 @@ namespace articulus::simd
      *
      * @param model Shared articulated model.
      * @param workspace SIMD workspace for `model` and the batch size.
-     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param q Configurations, `q[env * nq + coordinate]`.
      * @param M Output, `nv * nv * batch_size` entries, fully written (structural zeros included).
      *
-     * @layout The output is entry-major/environment-fastest:
-     * `M[(row * nv + column) * batch_size + environment]`, so one robot's matrix is strided by
-     * `batch_size`.
+     * @layout The output is robot-major, each robot's matrix contiguous and row-major:
+     * `M[(environment * nv + row) * nv + column]`.
      * @math @f$M_{kl}=s_k^{\mathsf T}I^c_{b(l)}s_l@f$ for @f$b(k)@f$ an ancestor of or equal to
      * @f$b(l)@f$, else 0.
      * @hint Position-only (no `v`, `a`, `tau`, or external forces).

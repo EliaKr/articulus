@@ -13,15 +13,15 @@ TOL = dict(rtol=1e-9, atol=1e-9)
 
 def states(model, count, seed):
     rng = np.random.default_rng(seed)
-    q = np.stack([arti.random_configuration(model, seed=seed * 1000 + i) for i in range(count)], axis=1)
-    return q, *(rng.uniform(-1, 1, (model.nv, count)) for _ in range(3))
+    q = np.stack([arti.random_configuration(model, seed=seed * 1000 + i) for i in range(count)])
+    return q, *(rng.uniform(-1, 1, (count, model.nv)) for _ in range(3))
 
 
 def stacked(results):
-    """Per-robot results (tuples or arrays) stacked on a last axis."""
+    """Per-robot results (tuples or arrays) stacked on a first axis."""
     if isinstance(results[0], tuple):
         return tuple(stacked([r[k] for r in results]) for k in range(len(results[0])))
-    return np.stack([np.asarray(r) for r in results], axis=-1)
+    return np.stack([np.asarray(r) for r in results])
 
 
 def assert_close(got, expected):
@@ -70,7 +70,7 @@ def test_batch_matches_scalar(seed, floating, mimic):
     q1 = states(model, count, seed + 1)[0]
     rng = np.random.default_rng(seed)
     last = model.num_bodies - 1
-    robot = lambda function, *arrays: stacked([function(*(a[..., i] for a in arrays)) for i in range(count)])  # noqa: E731
+    robot = lambda function, *arrays: stacked([function(*(a[i] for a in arrays)) for i in range(count)])  # noqa: E731
 
     assert_close(batch.difference(ws, q, q1), robot(lambda x, y: arti.difference(model, x, y), q, q1))
     assert_close(batch.interpolate(ws, q, q1, 0.3), robot(lambda x, y: arti.interpolate(model, x, y, alpha=0.3), q, q1))
@@ -81,13 +81,13 @@ def test_batch_matches_scalar(seed, floating, mimic):
     assert_close(batch.center_of_mass_jvp(ws, q, dq), robot(lambda x, y: arti.center_of_mass_jvp(model, x, y), q, dq))
     assert_close(batch.center_of_mass_jacobian_jvp(ws, q, dq),
                  robot(lambda x, y: arti.center_of_mass_jacobian_jvp(model, x, y), q, dq))
-    J_bar = rng.uniform(-1, 1, (3, model.nv, count))
+    J_bar = rng.uniform(-1, 1, (count, 3, model.nv))
     assert_close(batch.center_of_mass_jacobian_vjp(ws, q, J_bar),
                  robot(lambda x, y: arti.center_of_mass_jacobian_vjp(model, x, y.T.copy()), q, J_bar))
 
     assert_close(batch.coriolis_matrix_jvp(ws, q, v, dq, dv),
                  robot(lambda *x: arti.coriolis_matrix_jvp(model, *x), q, v, dq, dv))
-    C_bar = rng.uniform(-1, 1, (model.nv, model.nv, count))
+    C_bar = rng.uniform(-1, 1, (count, model.nv, model.nv))
     assert_close(batch.coriolis_matrix_vjp(ws, q, v, C_bar),
                  robot(lambda x, y, z: arti.coriolis_matrix_vjp(model, x, y, z.copy()), q, v, C_bar))
     assert_close(batch.generalized_gravity_jvp(ws, q, dq), robot(lambda *x: arti.generalized_gravity_jvp(model, *x), q, dq))
@@ -104,7 +104,7 @@ def test_batch_matches_scalar(seed, floating, mimic):
     assert_close(batch.centroidal_map_jvp(ws, q, dq), robot(lambda *x: arti.centroidal_map_jvp(model, *x), q, dq))
     assert_close(batch.centroidal_map_time_variation_jvp(ws, q, v, dq, dv),
                  robot(lambda *x: arti.centroidal_map_time_variation_jvp(model, *x), q, v, dq, dv))
-    map_bar, I_bar, h_bar = (rng.uniform(-1, 1, shape) for shape in ((6, model.nv, count), (6, 6, count), (6, count)))
+    map_bar, I_bar, h_bar = (rng.uniform(-1, 1, shape) for shape in ((count, 6, model.nv), (count, 6, 6), (count, 6)))
     assert_close(batch.centroidal_map_vjp(ws, q, map_bar, v, inertia_bar=I_bar, momentum_bar=h_bar),
                  robot(lambda x, m, y, i, h: arti.centroidal_map_vjp(model, x, m.T.copy(), y, inertia_bar=i.copy(),
                                                                      momentum_bar=h), q, map_bar, v, I_bar, h_bar))
@@ -126,11 +126,11 @@ def test_cuda_matches_batch(seed, floating, mimic):
     b = cu.Batch(cu.DeviceModel(model), model, count)
     q, v, dq, dv = states(model, count, seed)
     rng = np.random.default_rng(seed)
-    device = lambda x: torch.tensor(np.ascontiguousarray(x.T), device="cuda")  # noqa: E731
+    device = lambda x: torch.tensor(x, device="cuda")  # noqa: E731
     b.upload_cuda(q=device(q), v=device(v))
     b.upload_tangents_cuda(dq=device(dq), dv=device(dv))
     host = lambda x, *shape: x.cpu().numpy().reshape(count, *shape)  # noqa: E731
-    columns = lambda x, rows: np.moveaxis(host(x, model.nv, rows), 0, -1).transpose(1, 0, 2)  # noqa: E731
+    columns = lambda x, rows: host(x, model.nv, rows).transpose(0, 2, 1)  # noqa: E731
     last = model.num_bodies - 1
 
     for (got, expected) in zip(cu.frame_jacobian_jvp_cuda(b, 0), batch.frame_jacobian_jvp(ws, q, dq, 0)):
@@ -141,51 +141,51 @@ def test_cuda_matches_batch(seed, floating, mimic):
         np.testing.assert_allclose(columns(got, 3), expected, **TOL)
     np.testing.assert_allclose(columns(cu.center_of_mass_jacobian_cuda(b), 3), batch.center_of_mass_jacobian(ws, q), **TOL)
     for (got, expected) in zip(cu.center_of_mass_jvp_cuda(b), batch.center_of_mass_jvp(ws, q, dq)):
-        np.testing.assert_allclose(host(got, 3).T, expected, **TOL)
+        np.testing.assert_allclose(host(got, 3), expected, **TOL)
 
     b.upload_cuda(q=device(q), v=device(v))
     b.upload_tangents_cuda(dq=device(dq), dv=device(dv))
     A, inertia, momentum = cu.centroidal_map_cuda(b, velocity=True)
     expected = batch.centroidal_map(ws, q, v)
     np.testing.assert_allclose(columns(A, 6), expected[0], **TOL)
-    np.testing.assert_allclose(np.moveaxis(host(inertia, 6, 6), 0, -1), expected[1], **TOL)
-    np.testing.assert_allclose(host(momentum, 6).T, expected[2], **TOL)
+    np.testing.assert_allclose(host(inertia, 6, 6), expected[1], **TOL)
+    np.testing.assert_allclose(host(momentum, 6), expected[2], **TOL)
     np.testing.assert_allclose(columns(cu.centroidal_map_time_variation_cuda(b), 6),
                                batch.centroidal_map_time_variation(ws, q, v), **TOL)
     primal, tangent = cu.centroidal_map_jvp_cuda(b, velocity=True)
     expected = batch.centroidal_map_jvp(ws, q, dq, v, dv)
     for got, want in zip(primal + tangent, expected[0] + expected[1]):
-        shape = want.shape[:-1]
+        shape = want.shape[1:]
         if want.ndim == 3 and shape[1] == model.nv:
             np.testing.assert_allclose(columns(got, 6), want, **TOL)
         else:
-            np.testing.assert_allclose(np.moveaxis(host(got, *shape), 0, -1), want, **TOL)
+            np.testing.assert_allclose(host(got, *shape), want, **TOL)
     for got, want in zip(cu.coriolis_matrix_jvp_cuda(b), batch.coriolis_matrix_jvp(ws, q, v, dq, dv)):
-        np.testing.assert_allclose(np.moveaxis(host(got, model.nv, model.nv), 0, -1), want, **TOL)
+        np.testing.assert_allclose(host(got, model.nv, model.nv), want, **TOL)
 
-    map_bar, I_bar, h_bar = (rng.uniform(-1, 1, shape) for shape in ((6, model.nv, count), (6, 6, count), (6, count)))
-    flat_map = torch.tensor(np.ascontiguousarray(map_bar.transpose(2, 1, 0).reshape(count, -1)), device="cuda")
-    flat_inertia = torch.tensor(np.ascontiguousarray(I_bar.transpose(2, 0, 1).reshape(count, 36)), device="cuda")
+    map_bar, I_bar, h_bar = (rng.uniform(-1, 1, shape) for shape in ((count, 6, model.nv), (count, 6, 6), (count, 6)))
+    flat_map = torch.tensor(np.ascontiguousarray(map_bar.transpose(0, 2, 1).reshape(count, -1)), device="cuda")
+    flat_inertia = torch.tensor(I_bar.reshape(count, 36), device="cuda")
     q_bar, v_bar = cu.centroidal_map_vjp_cuda(b, flat_map, inertia_bar=flat_inertia, momentum_bar=device(h_bar))
     expected = batch.centroidal_map_vjp(ws, q, map_bar, v, inertia_bar=I_bar, momentum_bar=h_bar)
-    np.testing.assert_allclose(host(q_bar, model.nv).T, expected[0], **TOL)
-    np.testing.assert_allclose(host(v_bar, model.nv).T, expected[1], **TOL)
+    np.testing.assert_allclose(host(q_bar, model.nv), expected[0], **TOL)
+    np.testing.assert_allclose(host(v_bar, model.nv), expected[1], **TOL)
     q_bar, v_bar = cu.centroidal_map_time_variation_vjp_cuda(b, flat_map)
     expected = batch.centroidal_map_time_variation_vjp(ws, q, v, map_bar)
-    np.testing.assert_allclose(host(q_bar, model.nv).T, expected[0], **TOL)
-    np.testing.assert_allclose(host(v_bar, model.nv).T, expected[1], **TOL)
+    np.testing.assert_allclose(host(q_bar, model.nv), expected[0], **TOL)
+    np.testing.assert_allclose(host(v_bar, model.nv), expected[1], **TOL)
 
     energy_bar = rng.uniform(-1, 1, count)
     V, q_bar = cu.potential_energy_vjp_cuda(b, torch.tensor(energy_bar[:, None], device="cuda"))
     expected = batch.potential_energy_vjp(ws, q, energy_bar)
     np.testing.assert_allclose(V.cpu().numpy()[:, 0], expected[0], **TOL)
-    np.testing.assert_allclose(host(q_bar, model.nv).T, expected[1], **TOL)
+    np.testing.assert_allclose(host(q_bar, model.nv), expected[1], **TOL)
     T, q_bar, v_bar = cu.kinetic_energy_vjp_cuda(b)
     expected = batch.kinetic_energy_vjp(ws, q, v)
     np.testing.assert_allclose(T.cpu().numpy()[:, 0], expected[0], **TOL)
     np.testing.assert_allclose(cu.kinetic_energy_cuda(b).cpu().numpy()[:, 0], expected[0], **TOL)
-    np.testing.assert_allclose(host(q_bar, model.nv).T, expected[1], **TOL)
-    np.testing.assert_allclose(host(v_bar, model.nv).T, expected[2], **TOL)
+    np.testing.assert_allclose(host(q_bar, model.nv), expected[1], **TOL)
+    np.testing.assert_allclose(host(v_bar, model.nv), expected[2], **TOL)
 
 
 def _needs_cuda():
@@ -221,8 +221,8 @@ def test_torch_centroidal_map_and_center_of_mass_with_motion(device, floating):
     model = revolute_model(floating)
     count = 3
     _, v, a, joints = states(model, count, 4)
-    v, a = (torch.tensor(x.T.copy(), dtype=torch.float64, device=device, requires_grad=True) for x in (v, a))
-    joints = torch.tensor(joints[-3:].T.copy(), dtype=torch.float64, device=device, requires_grad=True)
+    v, a = (torch.tensor(x, dtype=torch.float64, device=device, requires_grad=True) for x in (v, a))
+    joints = torch.tensor(joints[:, -3:].copy(), dtype=torch.float64, device=device, requires_grad=True)
     xi = torch.tensor(np.random.default_rng(5).uniform(-0.5, 0.5, (count, 6)), dtype=torch.float64,
                       device=device, requires_grad=True)
     if floating:
@@ -262,24 +262,24 @@ def test_constrained_external_forces_match_the_torque():
     ws = batch.BatchWorkspace(model, count)
     q, v, tau, _ = states(model, count, 21)
     rng = np.random.default_rng(22)
-    wrenches = rng.uniform(-1, 1, (model.num_bodies, 6, count))
+    wrenches = rng.uniform(-1, 1, (count, model.num_bodies, 6))
     settings = arti.ConstraintSettings(solver=arti.ConstraintSolver.DIRECT)
     zero = np.zeros(model.nv)
     for i in range(count):
-        f = wrenches[..., i].copy()
-        transposed = arti.rnea(model, q[:, i], zero, zero) - arti.rnea(model, q[:, i], zero, zero, external_forces=f)
-        with_wrenches = arti.constrained_aba(model, contacts, q[:, i], v[:, i], tau[:, i], settings=settings,
+        f = wrenches[i].copy()
+        transposed = arti.rnea(model, q[i], zero, zero) - arti.rnea(model, q[i], zero, zero, external_forces=f)
+        with_wrenches = arti.constrained_aba(model, contacts, q[i], v[i], tau[i], settings=settings,
                                              external_forces=f)
-        through_tau = arti.constrained_aba(model, contacts, q[:, i], v[:, i], tau[:, i] + transposed,
+        through_tau = arti.constrained_aba(model, contacts, q[i], v[i], tau[i] + transposed,
                                            settings=settings)
         np.testing.assert_allclose(with_wrenches[0], through_tau[0], **TOL)
         np.testing.assert_allclose(with_wrenches[1], through_tau[1], **TOL)
     a, lam, _ = batch.constrained_aba(ws, contacts, q, v, tau, settings=settings, external_forces=wrenches)
     for i in range(count):
-        expected = arti.constrained_aba(model, contacts, q[:, i], v[:, i], tau[:, i], settings=settings,
-                                        external_forces=wrenches[..., i].copy())
-        np.testing.assert_allclose(a[:, i], expected[0], **TOL)
-        np.testing.assert_allclose(lam[:, i], expected[1], **TOL)
+        expected = arti.constrained_aba(model, contacts, q[i], v[i], tau[i], settings=settings,
+                                        external_forces=wrenches[i].copy())
+        np.testing.assert_allclose(a[i], expected[0], **TOL)
+        np.testing.assert_allclose(lam[i], expected[1], **TOL)
     q_next, v_next, _, _ = batch.constrained_step(ws, contacts, q, v, tau, 0.01, settings=settings,
                                                   external_forces=wrenches)
     np.testing.assert_allclose(v_next, v + 0.01 * a, **TOL)

@@ -86,7 +86,7 @@ namespace
                 model, scalar, data.q[r].data(), data.v[r].data(), data.a[r].data(), &c, &vc, &ac);
             const std::string label = name + " robot " + std::to_string(robot);
             for (int i = 0; i < 3; ++i) {
-                const std::size_t at = static_cast<std::size_t>(i) * batch_size + robot;
+                const std::size_t at = static_cast<std::size_t>(robot) * 3 + i;
                 expect_near(com[at], c[i], tolerance, label + " COM");
                 expect_near(com_again[at], c[i], tolerance, label + " COM after velocity");
                 expect_near(vcom[at], vc[i], tolerance, label + " COM velocity");
@@ -97,7 +97,7 @@ namespace
             articulus::center_of_mass_jacobian_time_derivative(
                 model, scalar, data.q[r].data(), data.v[r].data(), dj.data());
             for (std::size_t entry = 0; entry < j.size(); ++entry) {
-                const std::size_t at = entry * batch_size + robot;
+                const std::size_t at = robot * j.size() + entry;
                 expect_near(jacobian[at], j[entry], tolerance, label + " COM Jacobian");
                 expect_near(
                     derivative[at], dj[entry], tolerance, label + " COM Jacobian derivative");
@@ -126,15 +126,15 @@ namespace
             std::vector<T> q(static_cast<std::size_t>(model.nq())), bar(3), out(nv);
             for (int i = 0; i < model.nq(); ++i) {
                 q[static_cast<std::size_t>(i)]
-                    = in.q[static_cast<std::size_t>(i) * batch_size + robot];
+                    = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
             }
             for (int i = 0; i < 3; ++i) {
                 bar[static_cast<std::size_t>(i)]
-                    = com_bar[static_cast<std::size_t>(i) * batch_size + robot];
+                    = com_bar[static_cast<std::size_t>(robot) * 3 + i];
             }
             articulus::center_of_mass_vjp(model, scalar, q.data(), bar.data(), out.data());
             for (std::size_t i = 0; i < nv; ++i) {
-                expected[i * batch_size + robot] = out[i];
+                expected[robot * nv + i] = out[i];
             }
         }
         articulus::cuda::DeviceModel<T> device_model(model);
@@ -143,7 +143,7 @@ namespace
         state.q = in.q;
         batch.upload_state(state);
         DeviceArray<T> device_bar(com_bar);
-        articulus::cuda::center_of_mass_vjp(device_model, batch, device_bar.data, false, nullptr);
+        articulus::cuda::center_of_mass_vjp(device_model, batch, device_bar.data, nullptr);
         std::vector<T> q_bar(expected.size());
         articulus::cuda::detail::check(cudaDeviceSynchronize(), "synchronize");
         articulus::cuda::detail::check(cudaMemcpy(q_bar.data(), batch.rnea_vjp_q_bar_device(),
@@ -165,35 +165,30 @@ namespace
             bar[i] = T(0.1) * T(i % 11) - T(0.4);
         }
         std::vector<T> expected_J(entries), expected_dJ(entries), expected_q_bar(nv * batch_size);
-        std::vector<T> major_J(entries), major_dJ(entries), major_bar(entries);
         articulus::Workspace<T> scalar(model);
         for (int robot = 0; robot < batch_size; ++robot) {
-            const std::size_t r = static_cast<std::size_t>(robot);
             std::vector<T> q(static_cast<std::size_t>(model.nq())), dq(nv), one_bar(nv * 3),
                 J(nv * 3), dJ(nv * 3), q_bar(nv);
             for (int i = 0; i < model.nq(); ++i) {
                 q[static_cast<std::size_t>(i)]
-                    = in.q[static_cast<std::size_t>(i) * batch_size + robot];
+                    = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
             }
             for (std::size_t i = 0; i < nv; ++i) {
-                dq[i] = in.dq[i * batch_size + robot];
+                dq[i] = in.dq[robot * nv + i];
             }
             for (std::size_t i = 0; i < nv * 3; ++i) {
-                one_bar[i] = bar[i * batch_size + robot];
-                major_bar[r * nv * 3 + i] = one_bar[i];
+                one_bar[i] = bar[robot * nv * 3 + i];
             }
             articulus::center_of_mass_jacobian_jvp(
                 model, scalar, q.data(), dq.data(), J.data(), dJ.data());
             articulus::center_of_mass_jacobian_vjp(
                 model, scalar, q.data(), one_bar.data(), q_bar.data());
             for (std::size_t i = 0; i < nv * 3; ++i) {
-                expected_J[i * batch_size + robot] = J[i];
-                expected_dJ[i * batch_size + robot] = dJ[i];
-                major_J[r * nv * 3 + i] = J[i];
-                major_dJ[r * nv * 3 + i] = dJ[i];
+                expected_J[robot * nv * 3 + i] = J[i];
+                expected_dJ[robot * nv * 3 + i] = dJ[i];
             }
             for (std::size_t i = 0; i < nv; ++i) {
-                expected_q_bar[i * batch_size + robot] = q_bar[i];
+                expected_q_bar[robot * nv + i] = q_bar[i];
             }
         }
         articulus::cuda::DeviceModel<T> device_model(model);
@@ -202,15 +197,15 @@ namespace
         state.q = in.q;
         batch.upload_state(state);
         batch.upload_dq(in.dq);
-        const auto check_layout = [&](bool robot_major, const std::vector<T>& device_seed,
+        const auto check = [&](const std::vector<T>& device_seed,
                                       const std::vector<T>& want_J, const std::vector<T>& want_dJ,
                                       const std::vector<T>& want_q_bar) {
             const std::vector<T> zeros(entries, T(0));
             DeviceArray<T> J(zeros), dJ(zeros), device_bar(device_seed);
             articulus::cuda::center_of_mass_jacobian_jvp(
-                device_model, batch, J.data, dJ.data, robot_major, nullptr);
+                device_model, batch, J.data, dJ.data, nullptr);
             articulus::cuda::center_of_mass_jacobian_vjp(
-                device_model, batch, device_bar.data, robot_major, nullptr);
+                device_model, batch, device_bar.data, nullptr);
             const std::vector<T> J_host = J.download(), dJ_host = dJ.download();
             std::vector<T> q_bar(want_q_bar.size());
             articulus::cuda::detail::check(cudaMemcpy(q_bar.data(), batch.rnea_vjp_q_bar_device(),
@@ -224,9 +219,7 @@ namespace
                 expect_near(q_bar[i], want_q_bar[i], tolerance_of<T>(), "device COM cotangent");
             }
         };
-        // q_bar stays coordinate-major: only the frame arrays follow robot_major.
-        check_layout(false, bar, expected_J, expected_dJ, expected_q_bar);
-        check_layout(true, major_bar, major_J, major_dJ, expected_q_bar);
+        check(bar, expected_J, expected_dJ, expected_q_bar);
     }
 
 } // namespace

@@ -114,8 +114,8 @@ namespace articulus_test::simd_parameters
         articulus::simd::Workspace<T, Width> workspace(shared, batch);
         const std::vector<int> robots { 0, batch - 1 };
         std::vector<T> armature, damping, friction, velocity;
-        for (int i = 0; i < nv; ++i) {
-            for (const int robot : robots) {
+        for (const int robot : robots) {
+            for (int i = 0; i < nv; ++i) {
                 armature.push_back(varied_armature<T>(i, robot + 10));
                 damping.push_back(varied_damping<T>(i, robot + 10));
                 friction.push_back(varied_friction<T>(i, robot + 10));
@@ -142,7 +142,7 @@ namespace articulus_test::simd_parameters
             std::vector<T> own(static_cast<std::size_t>(nv));
             for (int i = 0; i < nv; ++i) {
                 own[static_cast<std::size_t>(i)]
-                    = damping[static_cast<std::size_t>(i) * robots.size() + r];
+                    = damping[static_cast<std::size_t>(r) * nv + i];
             }
             only_damping[static_cast<std::size_t>(robots[r])] = shared.with_damping(own);
         }
@@ -233,9 +233,10 @@ namespace articulus_test::simd_parameters
         std::vector<articulus::SpatialInertia<T>> some(static_cast<std::size_t>(bodies) * 2);
         for (int body = 0; body < bodies; ++body) {
             for (int i = 0; i < 2; ++i) {
-                some[static_cast<std::size_t>(body) * 2 + i]
-                    = parameters.inertias[static_cast<std::size_t>(body) * batch
-                        + robots[static_cast<std::size_t>(i)]];
+                some[static_cast<std::size_t>(i) * bodies + body]
+                    = parameters.inertias[static_cast<std::size_t>(robots[static_cast<std::size_t>(i)])
+                            * bodies
+                        + body];
             }
         }
         workspace.upload_inertias(robots, some);

@@ -193,7 +193,7 @@ namespace articulus::benchmarks
             articulus::simd::Batch<T, Width> batch(model, robots, options.threads);
             std::vector<T> jacobian(6 * nv * static_cast<std::size_t>(robots));
             const auto checksum = [&] {
-                return checksum_entries(jacobian.data(), 6 * nv, static_cast<std::size_t>(robots));
+                return checksum_entries(jacobian.data(), 6 * nv);
             };
             const T* q = work.q.data();
             const T* v = work.v.data();

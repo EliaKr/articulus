@@ -22,23 +22,9 @@ namespace articulus::simd
     {
         detail::require_coordinate_arrays(model, workspace, g_bar, g, q_bar);
         detail::energy_product<detail::DynamicsProduct::generalized_gravity_vjp,
-            ArrayLayout::coordinate_major, T, Width>(
+            T, Width>(
             model, workspace, q, nullptr, nullptr, g_bar, g, nullptr, nullptr, q_bar, nullptr);
     }
 
-    namespace robot_major
-    {
-
-        template <class T, int Width>
-        void generalized_gravity_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
-            const T* q, const T* g_bar, T* g, T* q_bar)
-        {
-            detail::require_coordinate_arrays(model, workspace, g_bar, g, q_bar);
-            detail::energy_product<detail::DynamicsProduct::generalized_gravity_vjp,
-                ArrayLayout::robot_major, T, Width>(
-                model, workspace, q, nullptr, nullptr, g_bar, g, nullptr, nullptr, q_bar, nullptr);
-        }
-
-    } // namespace robot_major
 
 } // namespace articulus::simd

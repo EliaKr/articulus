@@ -36,7 +36,7 @@ The generic $\dot J$ needs only the Jacobian context plus one accessor, \code{ve
 \code{JacobianDerivativeContext}. The COM code adds the link \code{mass} and \code{center}, the cached
 \code{acceleration}, the subtree scratch and the $3\times n_v$ output hooks; that is the
 \code{CenterOfMassContext}, derived from the former. Each backend supplies both: the scalar ones sit over the
-\code{Workspace}, the SIMD ones over pack-major arrays, and the CUDA ones over environment-fastest device arrays.
+\code{Workspace}, the SIMD ones over a pack's block, and the CUDA ones over each thread's block of the robot-major device arrays.
 The scratch is three per-body arrays (subtree mass, subtree moment and its rate); nothing is allocated per call.
 
 \subsection{Pseudocode}

@@ -39,7 +39,7 @@ namespace articulus::simd
         // (q, v=0, a=x) seeded with y_bar into (y, q_bar, discard, x_bar), then at (q, v=0, a=0)
         // seeded with the same y_bar into (tau0, q_bar0, discard, discard), and combines
         // y -= tau0 and q_bar -= q_bar0; see articulus::mass_matvec_vjp for the identity.
-        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
+        template <bool HasMimic, class T, int Width>
         void mass_matvec_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
         {
@@ -47,8 +47,8 @@ namespace articulus::simd
             const int nv = model.nv();
             const int bodies = model.num_bodies();
             const std::size_t entries = static_cast<std::size_t>(nv) * Width;
-            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+            for_each_block_pack<HasMimic>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_x = block.input(x, nv);
                     const T* pack_y_bar = block.input(y_bar, nv);
                     const T* pack_zero = block.output(nv);
@@ -99,7 +99,7 @@ namespace articulus::simd
                 });
         }
 
-        template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T,
+        template <bool Validate, class T,
             int Width>
         void mass_matvec_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
@@ -120,9 +120,9 @@ namespace articulus::simd
 #endif
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
-                mass_matvec_vjp_pass<true, Layout>(model, workspace, q, x, y_bar, y, q_bar, x_bar);
+                mass_matvec_vjp_pass<true>(model, workspace, q, x, y_bar, y, q_bar, x_bar);
             } else {
-                mass_matvec_vjp_pass<false, Layout>(model, workspace, q, x, y_bar, y, q_bar, x_bar);
+                mass_matvec_vjp_pass<false>(model, workspace, q, x, y_bar, y, q_bar, x_bar);
             }
         }
 
@@ -135,7 +135,7 @@ namespace articulus::simd
      *
      * @param model Shared articulated model (mimic joints are supported).
      * @param workspace SIMD workspace built for `model` and the batch size.
-     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param q Configurations, `q[env * nq + coordinate]`.
      * @param x Input vector, same layout.
      * @param y_bar Cotangent on `y`, same layout.
      * @param y Output @f$y=M(q)x@f$, same layout (same as `mass_matvec(..., x, y)`).
@@ -155,7 +155,7 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T,
+        template <bool Validate, class T,
             int Width>
         void inverse_mass_matvec_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar)
@@ -175,10 +175,10 @@ namespace articulus::simd
             (void)Validate;
 #endif
             const std::size_t n = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
-            inverse_mass_matvec_impl<false, Layout>(model, workspace, q, x, z);
-            inverse_mass_matvec_impl<false, Layout>(model, workspace, q, z_bar, x_bar);
+            inverse_mass_matvec_impl<false>(model, workspace, q, x, z);
+            inverse_mass_matvec_impl<false>(model, workspace, q, z_bar, x_bar);
             auto& storage = workspace.vjp_storage();
-            mass_matvec_vjp_impl<false, Layout>(model, workspace, q, z, x_bar,
+            mass_matvec_vjp_impl<false>(model, workspace, q, z, x_bar,
                 storage.mass_y.data(), q_bar, storage.mass_x_bar.data());
             for (std::size_t i = 0; i < n; ++i) {
                 q_bar[i] = -q_bar[i];
@@ -194,7 +194,7 @@ namespace articulus::simd
      *
      * @param model Shared articulated model (mimic joints are supported).
      * @param workspace SIMD workspace built for `model` and the batch size.
-     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param q Configurations, `q[env * nq + coordinate]`.
      * @param x Input vector, same layout.
      * @param z_bar Cotangent on `z`, same layout.
      * @param z Output @f$z=M(q)^{-1}x@f$, same layout (same as `inverse_mass_matvec(..., x, z)`).
@@ -211,26 +211,5 @@ namespace articulus::simd
         detail::inverse_mass_matvec_vjp_impl<true>(model, workspace, q, x, z_bar, z, q_bar, x_bar);
     }
 
-    // `simd::robot_major` runs the same algorithms on robot-major arrays, as in `mass_matvec.hpp`.
-    namespace robot_major
-    {
-
-        template <class T, int Width>
-        void mass_matvec_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
-        {
-            simd::detail::mass_matvec_vjp_impl<true, ArrayLayout::robot_major>(
-                model, workspace, q, x, y_bar, y, q_bar, x_bar);
-        }
-
-        template <class T, int Width>
-        void inverse_mass_matvec_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
-            const T* q, const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar)
-        {
-            simd::detail::inverse_mass_matvec_vjp_impl<true, ArrayLayout::robot_major>(
-                model, workspace, q, x, z_bar, z, q_bar, x_bar);
-        }
-
-    } // namespace robot_major
 
 } // namespace articulus::simd

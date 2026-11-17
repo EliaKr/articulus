@@ -9,10 +9,10 @@
  *
  * The same quantities and conventions as the scalar `algorithm/constrained_dynamics.hpp`, one robot per thread,
  * with the contact set attached to the batch (`Batch::upload_contacts`). The configuration, velocity and torques
- * are the batch's state (`upload_state`, `upload_tau`); the outputs are device arrays of the caller: coordinates
- * `a[coordinate * batch_size + robot]`, contact values `lambda[entry * batch_size + robot]`, dense matrices
- * `G[(column * force_dimension + row) * batch_size + robot]`. The references, when given, are a device array
- * `references[(contact * 7 + entry) * batch_size + robot]`.
+ * are the batch's state (`upload_state`, `upload_tau`); the outputs are robot-major device arrays of the caller:
+ * coordinates `a[robot * nv + coordinate]`, contact values `lambda[robot * force_dimension + entry]`, dense matrices
+ * `G[(robot * force_dimension + column) * force_dimension + row]`. The references, when given, are a device array
+ * `references[(robot * contacts + contact) * 7 + entry]`.
  *
  * Each robot refines (with its own adaptive mu) until it converges; its refinements and final residual are kept
  * in the batch (`Batch::constraint_iterations_device`, `constraint_residual_device`,

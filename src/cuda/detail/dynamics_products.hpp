@@ -18,8 +18,7 @@ namespace articulus::cuda::detail
     // families do), each with its own occupancy cache in the Batch.
     template <class T, bool HasMimic, DynamicsProduct Product>
     __global__ void dynamics_product_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
-        const T* q, DynamicsProductArguments<T> arguments, const T* external_forces,
-        bool robot_major)
+        const T* q, DynamicsProductArguments<T> arguments, const T* external_forces)
     {
         const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
         if (env >= workspace.batch_size) {
@@ -29,7 +28,7 @@ namespace articulus::cuda::detail
         articulus::detail::algorithm_core::compute_transforms(kinematics);
         DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env,
             external_forces, nullptr };
-        context.frame_major_count = robot_major ? 1 : 0;
+        context.frame_blocks = 1;
         // The nonlinear effects take the batch's contacts, as RNEA does.
         if constexpr (Product == DynamicsProduct::nonlinear_effects
             || Product == DynamicsProduct::nonlinear_effects_jvp
@@ -121,7 +120,7 @@ namespace articulus::cuda::detail
 
     template <DynamicsProduct Product, class T>
     void launch_dynamics_product(Batch<T>& batch, const DynamicsProductArguments<T>& arguments,
-        const T* external_forces, bool robot_major, cudaStream_t stream)
+        const T* external_forces, cudaStream_t stream)
     {
         using Access = DynamicsProductAccess<T>;
         if constexpr (articulus::detail::algorithm_core::dynamics_product_needs_jvp(Product)) {
@@ -145,7 +144,7 @@ namespace articulus::cuda::detail
                                   : dynamics_product_kernel<T, false, Product>;
         launch_kernel(batch, kernel, Access::template threads<Product>(batch), stream,
             "dynamics product kernel launch", batch.model_view(), batch.workspace_view(),
-            static_cast<const T*>(batch.q_data()), arguments, external_forces, robot_major);
+            static_cast<const T*>(batch.q_data()), arguments, external_forces);
         Access::invalidate(batch);
     }
 

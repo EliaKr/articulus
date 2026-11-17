@@ -9,8 +9,8 @@
  * thread. The state comes from the
  * batch (`q`, and `v`, `a` where used); results stay on the device and are read back with
  * `Batch::download_center_of_mass*`.
- * Vectors are component-major and environment-fastest (`out[component * batch + robot]`),
- * matrices column-major and environment-fastest (`out[(3 * column + row) * batch + robot]`).
+ * Outputs are robot-major: vectors `out[robot * 3 + component]`, matrices column-major per robot
+ * (`out[(robot * nv + column) * 3 + row]`).
  * Cached body poses/velocities/accelerations are reused when valid.
  *
  * The tangents are in `center_of_mass_jvp.hpp` and the cotangents in `center_of_mass_vjp.hpp`.

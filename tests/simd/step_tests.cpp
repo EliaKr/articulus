@@ -52,19 +52,6 @@ namespace articulus_test::simd_step
         return static_cast<T>(sum);
     }
 
-    template <class T>
-    std::vector<T> robot_major(const std::vector<T>& coordinate_major, int dimension, int batch)
-    {
-        std::vector<T> values(coordinate_major.size());
-        for (int robot = 0; robot < batch; ++robot) {
-            for (int coordinate = 0; coordinate < dimension; ++coordinate) {
-                values[static_cast<std::size_t>(robot) * dimension + coordinate]
-                    = coordinate_major[static_cast<std::size_t>(coordinate) * batch + robot];
-            }
-        }
-        return values;
-    }
-
     template <class T> std::vector<T> random_vector(std::size_t size, unsigned seed, T range)
     {
         std::mt19937_64 rng(seed);
@@ -98,7 +85,7 @@ namespace articulus_test::simd_step
         }
     }
 
-    // One step family on coordinate-major arrays, for any mode: `f` are the given forces (the
+    // One step family on robot-major arrays, for any mode: `f` are the given forces (the
     // contact forces of step, the external forces of constrained_step), `lambda` the solved
     // ones (constrained modes only).
     template <class T, int Width> struct Family
@@ -110,7 +97,6 @@ namespace articulus_test::simd_step
         const articulus::ContactSet<T>* given;
         const articulus::ContactSet<T>* constraints;
         articulus::ConstraintSettings<T> settings;
-        bool robot_major_layout { false };
         // Body-local wrenches and their tangents, in the batch layout (null: none).
         const T* wrenches { nullptr };
         const T* wrench_tangents { nullptr };
@@ -136,17 +122,9 @@ namespace articulus_test::simd_step
         {
             const T* none = nullptr;
             namespace simd = articulus::simd;
-            namespace major = articulus::simd::robot_major;
             const auto contacts = forces(f);
             const auto* external = has_given() ? &contacts : nullptr;
-            if (robot_major_layout) {
-                if (constrained()) {
-                    major::constrained_step(model, ws, *constraints, q, v, tau, dt, settings,
-                        q_next, v_next, lambda, none, external, wrenches);
-                } else {
-                    major::step(model, ws, q, v, tau, dt, wrenches, external, q_next, v_next);
-                }
-            } else if (constrained()) {
+            if (constrained()) {
                 simd::constrained_step(model, ws, *constraints, q, v, tau, dt, settings, q_next,
                     v_next, lambda, none, external, wrenches);
             } else if (wrenches != nullptr) {
@@ -187,19 +165,9 @@ namespace articulus_test::simd_step
         {
             const T* none = nullptr;
             namespace simd = articulus::simd;
-            namespace major = articulus::simd::robot_major;
             const auto contacts = forces(f, nullptr, f_bar);
             const auto* external = has_given() ? &contacts : nullptr;
-            if (robot_major_layout) {
-                if (constrained()) {
-                    major::constrained_step_vjp(model, ws, *constraints, q, v, tau, dt, v_next,
-                        q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar, tau_bar,
-                        none, external, wrenches);
-                } else {
-                    major::step_vjp(model, ws, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
-                        wrenches, external, q_bar, v_bar, tau_bar);
-                }
-            } else if (constrained()) {
+            if (constrained()) {
                 simd::constrained_step_vjp(model, ws, *constraints, q, v, tau, dt, v_next,
                     q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar, tau_bar,
                     none, external, wrenches);
@@ -389,31 +357,7 @@ namespace articulus_test::simd_step
                 label + " vjp is not the transpose of the jvp: " + std::to_string(forward)
                     + " against " + std::to_string(reverse));
 
-            // Robot-major, and the cotangent of v_next alone (a null q_next_bar).
-            family.robot_major_layout = true;
-            const auto rq = robot_major(q, nq, batch), rv = robot_major(v, nv, batch),
-                       rtau = robot_major(tau, nv, batch), rf = robot_major(f, fdim, batch);
-            std::vector<T> rq_next(nq_size), rv_next(nv_size), rl(l_size);
-            family.forward(ws, rq.data(), rv.data(), rtau.data(), rf.data(), dt, rq_next.data(),
-                rv_next.data(), rl.data());
-            expect_close(label + " robot-major q_next", rq_next, robot_major(q_next, nq, batch),
-                relative_tolerance<T>());
-            expect_close(label + " robot-major v_next", rv_next, robot_major(v_next, nv, batch),
-                relative_tolerance<T>());
-            std::vector<T> rq_bar(nv_size), rv_bar(nv_size), rtau_bar(nv_size), rf_bar(f_size),
-                rvl(l_size);
-            family.vjp(ws, rq.data(), rv.data(), rtau.data(), rf.data(), dt, rv_next.data(),
-                robot_major(q_next_bar, nv, batch).data(),
-                robot_major(v_next_bar, nv, batch).data(),
-                robot_major(lambda_bar, ldim, batch).data(), rvl.data(), rq_bar.data(),
-                rv_bar.data(), rtau_bar.data(), rf_bar.data());
-            expect_close(label + " robot-major q_bar", rq_bar, robot_major(q_bar, nv, batch),
-                relative_tolerance<T>());
-            expect_close(label + " robot-major tau_bar", rtau_bar, robot_major(tau_bar, nv, batch),
-                relative_tolerance<T>());
-            expect_close(label + " robot-major f_bar", rf_bar, robot_major(f_bar, fdim, batch),
-                relative_tolerance<T>());
-            family.robot_major_layout = false;
+            // The cotangent of v_next alone (a null q_next_bar).
 
             std::vector<T> zero(nv_size, T(0)), nq_bar(nv_size), nv_bar(nv_size), ntau_bar(nv_size),
                 nf_bar(f_size), nl(l_size), zq_bar(nv_size), zv_bar(nv_size), ztau_bar(nv_size),

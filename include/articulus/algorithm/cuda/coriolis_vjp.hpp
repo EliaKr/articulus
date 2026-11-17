@@ -42,13 +42,12 @@ namespace articulus::cuda
      */
     // clang-format on
     template <class T>
-    void coriolis_matrix_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* C_bar,
-        bool robot_major, cudaStream_t stream = nullptr);
+    void coriolis_matrix_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* C_bar, cudaStream_t stream = nullptr);
 
     extern template void coriolis_matrix_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
     extern template void coriolis_matrix_vjp<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
     extern template void coriolis_matvec_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void coriolis_matvec_vjp<double>(

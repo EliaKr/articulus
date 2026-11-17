@@ -20,8 +20,8 @@ namespace articulus::benchmarks
     {
         std::vector<SpatialInertia<T>> inertias;
         inertias.reserve(static_cast<std::size_t>(model.num_bodies()) * robots);
-        for (int body = 0; body < model.num_bodies(); ++body) {
-            for (int robot = 0; robot < robots; ++robot) {
+        for (int robot = 0; robot < robots; ++robot) {
+            for (int body = 0; body < model.num_bodies(); ++body) {
                 SpatialInertia<T> inertia = model.inertia()[body];
                 const T scale = T(0.9) + T(0.2) * T(robot % 101) / T(100);
                 inertia.mass *= scale;
@@ -54,9 +54,10 @@ namespace articulus::benchmarks
             for (int robot = 0; robot < count; robot += 16) {
                 robots.push_back(robot);
             }
-            for (int body = 0; body < model.num_bodies(); ++body) {
-                for (const int robot : robots) {
-                    inertias.push_back(all[static_cast<std::size_t>(body) * count + robot]);
+            const std::size_t bodies = static_cast<std::size_t>(model.num_bodies());
+            for (const int robot : robots) {
+                for (std::size_t body = 0; body < bodies; ++body) {
+                    inertias.push_back(all[static_cast<std::size_t>(robot) * bodies + body]);
                 }
             }
         }

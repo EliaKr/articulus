@@ -37,18 +37,17 @@ namespace articulus::cuda
     // clang-format off
     /**
      * @brief See `articulus::coriolis_matrix_jvp`, at the batch's `q` and `v` along its `dq_data` and
-     * `dv_data`, into device arrays `(row * nv + column) * batch + robot`, or with `robot_major`
-     * `robot * nv * nv + row * nv + column` (`C` may be null).
+     * `dv_data`, into robot-major device arrays `(robot * nv + row) * nv + column` (`C` may be
+     * null).
      */
     // clang-format on
     template <class T>
-    void coriolis_matrix_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* C, T* dC,
-        bool robot_major, cudaStream_t stream = nullptr);
+    void coriolis_matrix_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* C, T* dC, cudaStream_t stream = nullptr);
 
     extern template void coriolis_matrix_jvp<float>(
-        const DeviceModel<float>&, Batch<float>&, float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
     extern template void coriolis_matrix_jvp<double>(
-        const DeviceModel<double>&, Batch<double>&, double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
     extern template void coriolis_matvec_jvp<float>(
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void coriolis_matvec_jvp<double>(

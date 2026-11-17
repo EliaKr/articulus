@@ -376,7 +376,6 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/jacobian_time_derivative.cu
         src/cuda/jvp.cu
         src/cuda/kinematics.cu
-        src/cuda/layout.cu
         src/cuda/frame_kinematics.cu
         src/cuda/manifold.cu
         src/cuda/nonlinear_effects.cu
@@ -745,7 +744,6 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/jvp_tests.cpp
             tests/simd/vjp_tests.cpp
             tests/simd/parameters_tests.cpp
-            tests/simd/robot_major_tests.cpp
             tests/simd/step_tests.cpp
             tests/simd/thread_team_tests.cpp
             tests/simd/frame_kinematics_tests.cpp

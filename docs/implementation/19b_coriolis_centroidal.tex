@@ -205,8 +205,7 @@ $\delta c$ from \code{composite\_center}; \code{centroidal\_map\_jvp} is that pa
 \code{inertia\_bar} argument of \code{dense\_vjp}: the rotational block $B$ of $\bar I_G$ is added to the upper left
 block of every $\bar I_i$ in the root-to-leaf pass, and $M((B+B^{\mathsf T})c-2\operatorname{tr}(B)c)$ to $\bar c$
 before it is spread over the first moments. A mimic model needs no lift for it, the inertia having no coordinate
-index; on CUDA, a robot-major $\bar I_G$ is transposed for the tree batch, which runs coordinate-major, into 36
-extra entries per robot of \code{dense\_frames}.
+index; on CUDA the tree batch reads the robot-major $\bar I_G$ as given.
 
 A mimic model runs on its tree layout: the cotangents are lifted, $\bar C_{\mathrm{tree}}=G\bar CG^{\mathsf T}$ and
 $\bar A_{\mathrm{tree}}=\bar AG^{\mathsf T}$ entry by entry (\code{mimic\_lift\_row}), and the results projected,

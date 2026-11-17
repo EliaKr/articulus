@@ -97,11 +97,12 @@ user never pays for it). The chain-rule kernel is the register-blocked form abov
 with the accumulators as packed vectors.
 
 \paragraph{CUDA.} One thread per robot, with environment-fastest element-major
-scratch (index $\text{element}\cdot B+\text{env}$) as everywhere else, zero-initialized at
-allocation because a few pass-3 rows are read before any write (rows of a zero-DoF
-body directly under the universe). The footprint is about $150$--$250$\,KB per robot
-on a humanoid (roughly $1\,$GB for $4096$ Talos robots in double), which is why it is
-allocated on demand. The Minv/derivative kernels use the world-frame recursions
+scratch (index $\text{element}\cdot B+\text{env}$) as everywhere else. Pass 3 carries one
+row of $n_v$ forces per body from parent to children, and bodies share rows: a body's row is
+reused once its last child has read it, so a tree needs only as many rows as are live at once
+(three or four for the humanoids, instead of one per body). The footprint is about
+$125$--$180$\,KB per robot on a humanoid in double (G1 to Talos; about $0.7$\,GB for $4096$
+Talos robots), which is why it is allocated on demand. The Minv/derivative kernels use the world-frame recursions
 unchanged; unlike CRBA there is no cheaper local-frame alternative here, so the
 per-thread global-memory footprint is simply the price, and the kernels still run
 about $8$--$13\times$ (double) and $16$--$22\times$ (float) faster than the scalar CPU

@@ -106,7 +106,7 @@ namespace articulus::benchmarks
             const T* v = state.v.data();
             const auto upload = [&] { batch.upload_state(state); };
             const auto matrix_checksum = [&](const std::vector<T>& values) {
-                return checksum_entries(values.data(), 3 * nv, count);
+                return checksum_entries(values.data(), 3 * nv);
             };
 
             host_rows(

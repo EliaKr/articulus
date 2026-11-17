@@ -85,11 +85,11 @@ namespace articulus_test::simd_jvp
                 = { { T(-0.1), T(0.2), T(0.05) }, { T(0.2), T(-0.3), T(0.1) } };
 
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                q[static_cast<std::size_t>(environment) * nq + coordinate]
                     = q_env[coordinate];
             }
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+                const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
                 v[idx] = v_env[dof];
                 tau[idx] = tau_env[dof];
                 dq[idx] = dq_env[dof];
@@ -137,7 +137,7 @@ namespace articulus_test::simd_jvp
         for (int environment = 0; environment < batch_size; ++environment) {
             const Expected& e = expected[static_cast<std::size_t>(environment)];
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+                const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
                 expect_near(tau_out[idx], e.tau[static_cast<std::size_t>(dof)], tolerance,
                     "SIMD rnea_jvp tau does not match scalar");
                 expect_near(dtau_out[idx], e.dtau[static_cast<std::size_t>(dof)], tolerance,

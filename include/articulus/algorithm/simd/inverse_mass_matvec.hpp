@@ -33,7 +33,7 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
+        template <bool HasMimic, class T, int Width>
         void inverse_mass_matvec_pass(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* z)
         {
@@ -41,8 +41,8 @@ namespace articulus::simd
             auto& storage = workspace.minv_storage();
             const int nv = model.nv();
             auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
-            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+            for_each_block_pack<HasMimic>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     // The residual that aba_jvp's solve would eliminate, dtau - g, is exactly x
                     // here (dq = dv = 0 makes g identically zero), so the pack's z starts as x and
                     // dtau_output/ddq_output alias it: every later write only follows reads
@@ -82,7 +82,7 @@ namespace articulus::simd
                 });
         }
 
-        template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T,
+        template <bool Validate, class T,
             int Width>
         void inverse_mass_matvec_impl(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* z)
@@ -100,9 +100,9 @@ namespace articulus::simd
 #endif
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
-                inverse_mass_matvec_pass<true, Layout>(model, workspace, q, x, z);
+                inverse_mass_matvec_pass<true>(model, workspace, q, x, z);
             } else {
-                inverse_mass_matvec_pass<false, Layout>(model, workspace, q, x, z);
+                inverse_mass_matvec_pass<false>(model, workspace, q, x, z);
             }
         }
 
@@ -115,7 +115,7 @@ namespace articulus::simd
      *
      * @param model Shared articulated model (mimic joints are supported).
      * @param workspace SIMD workspace built for `model` and the batch size.
-     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param q Configurations, `q[env * nq + coordinate]`.
      * @param x Input vector, same layout.
      * @param z Output @f$M(q)^{-1}x@f$, same layout.
      *
@@ -129,20 +129,5 @@ namespace articulus::simd
         detail::inverse_mass_matvec_impl<true>(model, workspace, q, x, z);
     }
 
-    // `simd::robot_major` runs the same algorithm on robot-major arrays,
-    // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
-    // without external forces.
-    namespace robot_major
-    {
-
-        template <class T, int Width>
-        void inverse_mass_matvec(
-            const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* z)
-        {
-            simd::detail::inverse_mass_matvec_impl<true, ArrayLayout::robot_major>(
-                model, workspace, q, x, z);
-        }
-
-    } // namespace robot_major
 
 } // namespace articulus::simd

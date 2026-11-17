@@ -39,12 +39,12 @@ template <class T> void test_cuda_rnea_external_forces()
     std::vector<T> external_forces(static_cast<std::size_t>(6) * model.num_bodies() * batch_size);
     for (int environment = 0; environment < batch_size; ++environment) {
         const T scale = T(environment + 1);
-        host_state.q_at(0)[environment] = T(0.1) * scale;
-        host_state.q_at(1)[environment] = -T(0.15) * scale;
-        host_state.v_at(0)[environment] = T(0.2) * scale;
-        host_state.v_at(1)[environment] = -T(0.1) * scale;
-        host_state.a_at(0)[environment] = -T(0.3) * scale;
-        host_state.a_at(1)[environment] = T(0.25) * scale;
+        host_state.q_of(environment)[0] = T(0.1) * scale;
+        host_state.q_of(environment)[1] = -T(0.15) * scale;
+        host_state.v_of(environment)[0] = T(0.2) * scale;
+        host_state.v_of(environment)[1] = -T(0.1) * scale;
+        host_state.a_of(environment)[0] = -T(0.3) * scale;
+        host_state.a_of(environment)[1] = T(0.25) * scale;
         articulus_test::set_batched_external_force(external_forces, hinge, batch_size, environment,
             { { T(0.05) * scale, -T(0.02), T(0.03) }, { T(0.2), -T(0.1) * scale, T(0.04) } });
         articulus_test::set_batched_external_force(external_forces, slider, batch_size, environment,
@@ -62,9 +62,9 @@ template <class T> void test_cuda_rnea_external_forces()
 
     articulus::Workspace<T> workspace(model);
     for (int environment = 0; environment < batch_size; ++environment) {
-        T q[2] { host_state.q_at(0)[environment], host_state.q_at(1)[environment] };
-        T v[2] { host_state.v_at(0)[environment], host_state.v_at(1)[environment] };
-        T a[2] { host_state.a_at(0)[environment], host_state.a_at(1)[environment] };
+        T q[2] { host_state.q_of(environment)[0], host_state.q_of(environment)[1] };
+        T v[2] { host_state.v_of(environment)[0], host_state.v_of(environment)[1] };
+        T a[2] { host_state.a_of(environment)[0], host_state.a_of(environment)[1] };
         articulus::SpatialForce<T> environment_forces[3] { };
         for (int body = 0; body < model.num_bodies(); ++body) {
             environment_forces[body] = articulus_test::get_batched_external_force(
@@ -74,7 +74,7 @@ template <class T> void test_cuda_rnea_external_forces()
         articulus::rnea(model, workspace, q, v, a, environment_forces, expected_tau);
         const T tolerance = std::is_same_v<T, float> ? T(3e-4) : T(3e-12);
         for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-            expect_near(host_state.tau_at(coordinate)[environment], expected_tau[coordinate],
+            expect_near(host_state.tau_of(environment)[coordinate], expected_tau[coordinate],
                 tolerance, "CUDA external-force RNEA differs from CPU");
         }
     }
@@ -114,7 +114,7 @@ template <class T> void test_cuda_rnea_matches_cpu()
         T expected[9] { };
         articulus::rnea(model, host_workspace, q, v, a, external_force_at_body, expected);
         for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-            expect_near(chain.state.tau_at(coordinate)[env], expected[coordinate],
+            expect_near(chain.state.tau_of(env)[coordinate], expected[coordinate],
                 Chain::rnea_tolerance, "CUDA RNEA differs from CPU");
         }
     }
@@ -140,8 +140,8 @@ template <class T> void test_cuda_mimic_rnea(bool floating = false)
     m.batch.download_tau(tau_state);
     for (int dof = 0; dof < nv; ++dof) {
         for (int environment = 0; environment < batch_size; ++environment) {
-            expect_near(tau_state.tau_at(dof)[environment],
-                e_rnea[static_cast<std::size_t>(dof) * batch_size + environment],
+            expect_near(tau_state.tau_of(environment)[dof],
+                e_rnea[static_cast<std::size_t>(environment) * nv + dof],
                 articulus_test::cuda_mimic::MimicBatch<T>::tolerance,
                 "CUDA mimic RNEA differs from CPU");
         }

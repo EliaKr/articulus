@@ -124,7 +124,7 @@ def main() -> None:
             for robots in args.robots:
                 q, v, a, tau = (x.astype(dtype) for x in
                                 random_states(articulus, model, robots, args.seed))
-                q_soa, v_soa, a_soa, tau_soa = (np.ascontiguousarray(x.T) for x in (q, v, a, tau))
+                q_rows, v_rows, a_rows, tau_rows = (np.ascontiguousarray(x) for x in (q, v, a, tau))
                 workspace = (articulus.Workspace if precision == "double"
                              else articulus.Workspace32)(model)
                 batch_workspace = (articulus.batch.BatchWorkspace if precision == "double"
@@ -139,15 +139,15 @@ def main() -> None:
                                                  out=out),
                 }
                 batched = {
-                    "RNEA": lambda: articulus.batch.rnea(batch_workspace, q_soa, v_soa, a_soa),
-                    "ABA": lambda: articulus.batch.aba(batch_workspace, q_soa, v_soa, tau_soa),
+                    "RNEA": lambda: articulus.batch.rnea(batch_workspace, q_rows, v_rows, a_rows),
+                    "ABA": lambda: articulus.batch.aba(batch_workspace, q_rows, v_rows, tau_rows),
                 }
                 if have_cuda:
                     device_model = (articulus.cuda.DeviceModel if precision == "double"
                                     else articulus.cuda.DeviceModel32)(model)
                     batch = (articulus.cuda.Batch if precision == "double"
                              else articulus.cuda.Batch32)(device_model, model, robots)
-                    batch.upload(q=q_soa, v=v_soa, a=a_soa, tau=tau_soa)
+                    batch.upload(q=q_rows, v=v_rows, a=a_rows, tau=tau_rows)
                     articulus.cuda.synchronize()
                     cuda_calls = {"RNEA": articulus.cuda.rnea, "ABA": articulus.cuda.aba}
                 if torch is not None:

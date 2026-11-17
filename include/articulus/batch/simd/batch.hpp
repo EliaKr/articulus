@@ -26,8 +26,8 @@ namespace articulus::simd
      *
      * The view borrows `q`, `v`, `a`, `tau`, and optional external-force
      * storage. It either owns a reusable SIMD workspace or borrows one supplied
-     * by the caller. All scalar arrays, including external forces, use
-     * coordinate/component-major storage with the environment fastest.
+     * by the caller. All scalar arrays, including external forces, are robot-major: each
+     * environment's values are contiguous, in the scalar API's order.
      */
     // clang-format on
     template <class T, int Width = native_width_v<T>> class BatchView
@@ -247,8 +247,8 @@ namespace articulus::simd
             destination.a = state_.a;
         }
 
-        // Host output is column-major with a batch-fastest dimension:
-        // output[(6 * column + row) * batch_size + environment].
+        // Host output is robot-major, each robot's Jacobian column-major:
+        // output[(environment * nv + column) * 6 + row].
         void download_jacobian(std::vector<T>& output) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -356,7 +356,7 @@ namespace articulus::simd
                 throw std::invalid_argument("SIMD external-force input has an incorrect size");
             }
 #endif
-            // forces[(body * 6 + component) * batch_size() + robot]. The buffer was sized at
+            // forces[(robot * num_bodies + body) * 6 + component]. The buffer was sized at
             // construction, so this copy does not allocate.
             external_forces_ = forces;
             has_external_forces_ = expected != 0;
@@ -386,9 +386,10 @@ namespace articulus::simd
                 throw std::logic_error("No batched body poses have been computed");
             }
 #endif
-            workspace_.parallel_for(model_->num_bodies(), [&](int body) {
-                for (int robot = 0; robot < batch_size(); ++robot) {
-                    output[static_cast<std::size_t>(body) * batch_size() + robot]
+            const int count = model_->num_bodies();
+            workspace_.parallel_for(batch_size(), [&](int robot) {
+                for (int body = 0; body < count; ++body) {
+                    output[static_cast<std::size_t>(robot) * count + body]
                         = workspace_.body_pose(body, robot);
                 }
             });
@@ -406,15 +407,16 @@ namespace articulus::simd
                 throw std::logic_error("No batched frame poses have been computed");
             }
 #endif
-            workspace_.parallel_for(model_->num_frames(), [&](int frame) {
-                for (int robot = 0; robot < batch_size(); ++robot) {
-                    output[static_cast<std::size_t>(frame) * batch_size() + robot]
+            const int count = model_->num_frames();
+            workspace_.parallel_for(batch_size(), [&](int robot) {
+                for (int frame = 0; frame < count; ++frame) {
+                    output[static_cast<std::size_t>(robot) * count + frame]
                         = workspace_.frame_pose(frame, robot);
                 }
             });
         }
 
-        // Host output is body-major: values[body * batch_size + environment].
+        // Host output is robot-major: values[environment * num_bodies + body].
         void download_body_velocities(std::vector<SpatialMotion<T>>& output,
             ReferenceFrame reference = ReferenceFrame::Local) const
         {
@@ -427,7 +429,7 @@ namespace articulus::simd
             download_body_motions(output, reference, true);
         }
 
-        // Host output is frame-major: values[frame * batch_size + environment].
+        // Host output is robot-major: values[environment * num_frames + frame].
         void download_frame_velocities(std::vector<SpatialMotion<T>>& output,
             ReferenceFrame reference = ReferenceFrame::Local) const
         {
@@ -498,9 +500,10 @@ namespace articulus::simd
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }
 #endif
-            workspace_.parallel_for(model_->num_bodies(), [&](int body) {
-                for (int robot = 0; robot < batch_size(); ++robot) {
-                    output[static_cast<std::size_t>(body) * batch_size() + robot] = acceleration
+            const int count = model_->num_bodies();
+            workspace_.parallel_for(batch_size(), [&](int robot) {
+                for (int body = 0; body < count; ++body) {
+                    output[static_cast<std::size_t>(robot) * count + body] = acceleration
                         ? workspace_.body_acceleration(body, robot, reference)
                         : workspace_.body_velocity(body, robot, reference);
                 }
@@ -531,9 +534,10 @@ namespace articulus::simd
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }
 #endif
-            workspace_.parallel_for(model_->num_frames(), [&](int frame) {
-                for (int robot = 0; robot < batch_size(); ++robot) {
-                    output[static_cast<std::size_t>(frame) * batch_size() + robot] = acceleration
+            const int count = model_->num_frames();
+            workspace_.parallel_for(batch_size(), [&](int robot) {
+                for (int frame = 0; frame < count; ++frame) {
+                    output[static_cast<std::size_t>(robot) * count + frame] = acceleration
                         ? workspace_.frame_acceleration(frame, robot, reference)
                         : workspace_.frame_velocity(frame, robot, reference);
                 }

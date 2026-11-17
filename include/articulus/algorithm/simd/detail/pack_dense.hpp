@@ -57,9 +57,27 @@ namespace articulus::detail
 namespace articulus::simd::detail
 {
 
-    // Entry `entry` of the robots base .. base + Width - 1 of a coordinate-major batch array
-    // (`array[entry * batch_size + robot]`); a short last pack repeats its last robot in the
-    // lanes past the batch's end, so they factor as a real robot does.
+    // Entry `entry` of the robots base .. base + Width - 1 of a lane-wise batch array
+    // (`array[entry * batch_size + robot]`, the constraint frames); a short last pack repeats its
+    // last robot in the lanes past the batch's end, so they factor as a real robot does.
+    template <class T, int Width>
+    Pack<T, Width> load_dense_lanes(const T* array, std::size_t entry, int batch_size, int base);
+
+    // Entry `entry` of the robots base .. base + Width - 1 of a robot-major batch array with
+    // `entries` values per robot; a short last pack repeats its last robot.
+    template <class T, int Width>
+    Pack<T, Width> load_dense_robots(
+        const T* array, std::size_t entry, std::size_t entries, int batch_size, int base)
+    {
+        std::array<T, Width> lanes { };
+        for (int lane = 0; lane < Width; ++lane) {
+            const int robot = base + lane < batch_size ? base + lane : batch_size - 1;
+            lanes[static_cast<std::size_t>(lane)]
+                = array[static_cast<std::size_t>(robot) * entries + entry];
+        }
+        return Pack<T, Width>::load(lanes.data());
+    }
+
     template <class T, int Width>
     Pack<T, Width> load_dense_lanes(const T* array, std::size_t entry, int batch_size, int base)
     {
@@ -75,15 +93,14 @@ namespace articulus::simd::detail
         return Pack<T, Width>::load(lanes.data());
     }
 
-    // The pack's robots into a coordinate-major batch array; the lanes past the batch's end are
-    // not written. `add` accumulates instead.
+    // Entry `entry` of the robots base .. base + Width - 1 into a robot-major batch array with
+    // `entries` values per robot (lanes past the batch are not written).
     template <class T, int Width>
-    void store_dense_lanes(const Pack<T, Width>& value, T* array, std::size_t entry, int batch_size,
-        int base, bool add = false)
+    void store_dense_robots(const Pack<T, Width>& value, T* array, std::size_t entry,
+        std::size_t entries, int batch_size, int base)
     {
-        T* values = array + entry * static_cast<std::size_t>(batch_size) + base;
         for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-            values[lane] = add ? values[lane] + value.lane(lane) : value.lane(lane);
+            array[static_cast<std::size_t>(base + lane) * entries + entry] = value.lane(lane);
         }
     }
 

@@ -1,6 +1,6 @@
-"""Many robots at once on the CPU with packed SIMD. A batch stores N robots with the batch as the LAST axis (q is
-(nq, N), tau (nv, N), matrices (nv, nv, N)), so one SIMD register holds one coordinate of several robots and the
-same algorithm runs on all of them; the arrays are used in place, without copies. Here: RNEA, CRBA, a frame
+"""Many robots at once on the CPU with packed SIMD. A batch stores N robots with the batch as the FIRST axis (q is
+(N, nq), tau (N, nv), matrices (N, nv, nv)): each robot's block is what the single-robot call would give, and the
+library packs several robots into one SIMD register internally; the arrays are used in place, without copies. Here: RNEA, CRBA, a frame
 Jacobian and an ABA round trip on N random states, checked against the scalar algorithms and timed against a
 scalar loop."""
 import sys
@@ -26,16 +26,16 @@ print(f"{args.robot}: {N} robots, nv={nv}, {args.threads} thread(s)")
 
 # ---- results, checked against the scalar algorithms -----------------------------------------------------
 # Every call returns a new array (a zero-copy view of the buffer the library wrote into).
-tau = batch.rnea(ws, q, v, a)              # (nv, N)
-M = batch.crba(ws, q)                      # (nv, nv, N)
-J = batch.frame_jacobian(ws, q, frame)     # (6, nv, N), in the local frame
+tau = batch.rnea(ws, q, v, a)              # (N, nv)
+M = batch.crba(ws, q)                      # (N, nv, nv)
+J = batch.frame_jacobian(ws, q, frame)     # (N, 6, nv), in the local frame
 
 report = Report()
 worst = 0.0
 for sample in (0, N // 2, N - 1):
     tau_ref, M_ref, J_ref = scalar_reference(model, q, v, a, sample, frame)
-    worst = max(worst, np.abs(tau[:, sample] - tau_ref).max(), np.abs(M[..., sample] - M_ref).max(),
-                np.abs(J[..., sample] - J_ref).max())
+    worst = max(worst, np.abs(tau[sample] - tau_ref).max(), np.abs(M[sample] - M_ref).max(),
+                np.abs(J[sample] - J_ref).max())
 report.small(worst, 1e-9, "RNEA, CRBA and Jacobian of 3 sample robots match the scalar algorithms")
 
 # ABA is the inverse of RNEA: feeding the torques back must give the accelerations we started from.
@@ -45,7 +45,7 @@ report.small(np.abs(batch.aba(ws, q, v, tau) - a).max(), 1e-7, "ABA(RNEA(a)) = a
 scalar_robots = min(N, 256)
 scalar_workspace = arti.Workspace(model)
 scalar_us = 1e6 * seconds_per_call(args.repetitions, lambda: [
-    arti.rnea(model, q[:, i], v[:, i], a[:, i], workspace=scalar_workspace) for i in range(scalar_robots)]) / scalar_robots
+    arti.rnea(model, q[i], v[i], a[i], workspace=scalar_workspace) for i in range(scalar_robots)]) / scalar_robots
 batch_us = 1e6 * seconds_per_call(args.repetitions, lambda: batch.rnea(ws, q, v, a)) / N
 aba_us = 1e6 * seconds_per_call(args.repetitions, lambda: batch.aba(ws, q, v, tau)) / N
 print(f"RNEA per robot: scalar loop {scalar_us:.3f} us (with slicing and call overhead), SIMD batch {batch_us:.3f} us "

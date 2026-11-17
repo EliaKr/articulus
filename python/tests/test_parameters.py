@@ -12,34 +12,35 @@ needs_cuda = pytest.mark.skipif(cu is None or not cu.is_available(), reason="no 
 
 
 def parameters(model, count, seed=0):
-    """mass (bodies, count), com (bodies, 3, count), inertia_com (bodies, 3, 3, count), gravity
-    (3, count): the model's values, different for every robot."""
+    """mass (count, bodies), com (count, bodies, 3), inertia_com (count, bodies, 3, 3), gravity
+    (count, 3): the model's values, different for every robot."""
     rng = np.random.default_rng(seed)
     inertias = [model.inertia(body) for body in range(model.num_bodies)]
-    scale = rng.uniform(0.5, 2.0, (model.num_bodies, count))
-    mass = np.stack([i.mass * s for i, s in zip(inertias, scale)])
-    com = np.stack([i.com[:, None] + rng.uniform(-0.01, 0.01, (3, count)) for i in inertias])
-    inertia_com = np.stack([i.inertia_com[:, :, None] * s for i, s in zip(inertias, scale)])
-    gravity = np.asarray(model.gravity)[:, None] + rng.uniform(-1.0, 1.0, (3, count))
+    scale = rng.uniform(0.5, 2.0, (count, model.num_bodies))
+    mass = np.stack([i.mass * scale[:, body] for body, i in enumerate(inertias)], axis=1)
+    com = np.stack([i.com + rng.uniform(-0.01, 0.01, (count, 3)) for i in inertias], axis=1)
+    inertia_com = np.stack([i.inertia_com * scale[:, body, None, None]
+                            for body, i in enumerate(inertias)], axis=1)
+    gravity = np.asarray(model.gravity) + rng.uniform(-1.0, 1.0, (count, 3))
     return mass, com, inertia_com, gravity
 
 
 def robot_model(model, mass, com, inertia_com, gravity, robot):
     inertia = arti.Inertia32 if isinstance(model, arti.Model32) else arti.Inertia
-    inertias = [inertia(mass[body, robot], com[body, :, robot], inertia_com[body, :, :, robot])
+    inertias = [inertia(mass[robot, body], com[robot, body], inertia_com[robot, body])
                 for body in range(model.num_bodies)]
-    return model.with_inertias(inertias).with_gravity(gravity[:, robot])
+    return model.with_inertias(inertias).with_gravity(gravity[robot])
 
 
 def states(model, count, seed=0):
     rng = np.random.default_rng(seed)
-    q = np.stack([arti.random_configuration(model, seed=seed * 1000 + i) for i in range(count)], axis=1)
-    return q, rng.uniform(-1, 1, (model.nv, count)), rng.uniform(-1, 1, (model.nv, count))
+    q = np.stack([arti.random_configuration(model, seed=seed * 1000 + i) for i in range(count)])
+    return q, rng.uniform(-1, 1, (count, model.nv)), rng.uniform(-1, 1, (count, model.nv))
 
 
 def expected_dynamics(models, q, v, a, tau):
-    return (np.stack([arti.rnea(m, q[:, i], v[:, i], a[:, i]) for i, m in enumerate(models)], axis=1),
-            np.stack([arti.aba(m, q[:, i], v[:, i], tau[:, i]) for i, m in enumerate(models)], axis=1))
+    return (np.stack([arti.rnea(m, q[i], v[i], a[i]) for i, m in enumerate(models)]),
+            np.stack([arti.aba(m, q[i], v[i], tau[i]) for i, m in enumerate(models)]))
 
 
 def cuda_batch(model, count):
@@ -70,7 +71,7 @@ def test_every_robot_has_its_own_parameters(make, dynamics, seed, floating, mimi
     model = make_tree(seed, floating, mimic)
     workspace = make(model, count)
     q, v, a = states(model, count, seed)
-    tau = np.random.default_rng(seed + 1).uniform(-1, 1, (model.nv, count))
+    tau = np.random.default_rng(seed + 1).uniform(-1, 1, (count, model.nv))
     mass, com, inertia_com, gravity = parameters(model, count, seed)
     assert workspace.parameter_override_bytes == 0
     version = workspace.parameter_version
@@ -90,13 +91,12 @@ def test_partial_upload_and_clear(make, dynamics):
     model = make_tree(2, True, False)
     workspace = make(model, count)
     q, v, a = states(model, count)
-    tau = np.random.default_rng(1).uniform(-1, 1, (model.nv, count))
+    tau = np.random.default_rng(1).uniform(-1, 1, (count, model.nv))
     mass, com, inertia_com, gravity = parameters(model, count)
     robots = [7, 0, 4]
 
-    workspace.upload_inertias(mass[:, robots], com[:, :, robots], inertia_com[:, :, :, robots],
-                              robots=robots)
-    workspace.upload_gravity(gravity[:, robots], robots=np.array(robots))
+    workspace.upload_inertias(mass[robots], com[robots], inertia_com[robots], robots=robots)
+    workspace.upload_gravity(gravity[robots], robots=np.array(robots))
     models = [robot_model(model, mass, com, inertia_com, gravity, i) if i in robots else model
               for i in range(count)]
     for result, expected in zip(dynamics(workspace, q, v, a, tau), expected_dynamics(models, q, v, a, tau)):
@@ -116,25 +116,25 @@ def test_invalid_uploads(make, dynamics):
     workspace = make(model, count)
     mass, com, inertia_com, gravity = parameters(model, count)
     with pytest.raises(ValueError, match="mass must have shape"):
-        workspace.upload_inertias(mass[:, :2], com, inertia_com)
+        workspace.upload_inertias(mass[:2], com, inertia_com)
     with pytest.raises(ValueError, match="com must have shape"):
-        workspace.upload_inertias(mass, com[:, :, :2], inertia_com)
+        workspace.upload_inertias(mass, com[:2], inertia_com)
     with pytest.raises(ValueError, match="inertia_com must have shape"):
-        workspace.upload_inertias(mass, com, inertia_com[:, :, :, :2])
+        workspace.upload_inertias(mass, com, inertia_com[:2])
     with pytest.raises(ValueError, match="gravity must have shape"):
-        workspace.upload_gravity(gravity[:2])
+        workspace.upload_gravity(gravity[:, :2])
     negative = mass.copy()
     negative[1, 1] = -1.0
     with pytest.raises(ValueError, match="negative"):
         workspace.upload_inertias(negative, com, inertia_com)
     asymmetric = inertia_com.copy()
-    asymmetric[1, 0, 1, 1] += 1.0
+    asymmetric[1, 1, 0, 1] += 1.0
     with pytest.raises(ValueError, match="symmetric"):
         workspace.upload_inertias(mass, com, asymmetric)
     with pytest.raises(ValueError, match="out of range"):
-        workspace.upload_gravity(gravity[:, :1], robots=[count])
+        workspace.upload_gravity(gravity[:1], robots=[count])
     with pytest.raises(ValueError, match="repeated"):
-        workspace.upload_gravity(gravity[:, :2], robots=[1, 1])
+        workspace.upload_gravity(gravity[:2], robots=[1, 1])
     assert workspace.parameter_override_bytes == 0
 
 
@@ -152,11 +152,11 @@ def test_device_uploads_match_host_uploads(seed, floating, mimic, partial):
     robots = [3, 0, 4] if partial else list(range(count))
     host, device = cuda_batch(model, count), cuda_batch(model, count)
 
-    def pick(array):    # (..., count) -> (..., len(robots)), as the host uploads take them
-        return np.ascontiguousarray(array[..., robots])
+    def pick(array):    # (count, ...) -> (len(robots), ...), as the host uploads take them
+        return np.ascontiguousarray(array[robots])
 
-    def rows(array):    # (..., count) -> CUDA (len(robots), -1), as the device uploads take them
-        return torch.tensor(np.moveaxis(pick(array), -1, 0).reshape(len(robots), -1), device="cuda")
+    def rows(array):    # (count, ...) -> CUDA (len(robots), -1), as the device uploads take them
+        return torch.tensor(pick(array).reshape(len(robots), -1), device="cuda")
 
     given = dict(robots=robots) if partial else {}
     host.upload_inertias(pick(mass), pick(com), pick(inertia_com), **given)
@@ -178,23 +178,23 @@ def test_device_uploads_match_host_uploads(seed, floating, mimic, partial):
 
 
 def joint_values(model, count, seed=0):
-    """armature, damping, friction, velocity_scale, each (nv, count), different for every robot."""
+    """armature, damping, friction, velocity_scale, each (count, nv), different for every robot."""
     rng = np.random.default_rng(seed)
-    return (rng.uniform(0.02, 0.3, (model.nv, count)), rng.uniform(0.05, 0.5, (model.nv, count)),
-            rng.uniform(0.02, 0.2, (model.nv, count)), rng.uniform(0.1, 0.4, (model.nv, count)))
+    return (rng.uniform(0.02, 0.3, (count, model.nv)), rng.uniform(0.05, 0.5, (count, model.nv)),
+            rng.uniform(0.02, 0.2, (count, model.nv)), rng.uniform(0.1, 0.4, (count, model.nv)))
 
 
 def robot_joint_model(model, armature, damping, friction, scale, robot):
-    return model.with_armature(armature[:, robot]).with_damping(damping[:, robot]).with_friction(
-        friction[:, robot], scale[:, robot])
+    return model.with_armature(armature[robot]).with_damping(damping[robot]).with_friction(
+        friction[robot], scale[robot])
 
 
 def test_model_joint_dynamics_definition():
     model = make_tree(2, True, False)
     q, v, a = states(model, 1)
-    q, v, a = q[:, 0], v[:, 0], a[:, 0]
+    q, v, a = q[0], v[0], a[0]
     values = joint_values(model, 1)
-    armature, damping, friction, scale = (x[:, 0] for x in values)
+    armature, damping, friction, scale = (x[0] for x in values)
     with_values = robot_joint_model(model, *values, 0)
     assert model.armature.size == 0 and with_values.armature.size == model.nv
     np.testing.assert_allclose(with_values.friction_velocity, scale)
@@ -222,7 +222,7 @@ def test_every_robot_has_its_own_joint_dynamics(make, dynamics, seed, floating, 
     model = make_tree(seed, floating, mimic)
     workspace = make(model, count)
     q, v, a = states(model, count, seed)
-    tau = np.random.default_rng(seed + 1).uniform(-1, 1, (model.nv, count))
+    tau = np.random.default_rng(seed + 1).uniform(-1, 1, (count, model.nv))
     values = joint_values(model, count, seed)
     version = workspace.parameter_version
     workspace.upload_armature(values[0])
@@ -243,7 +243,7 @@ def test_shared_joint_dynamics_have_no_per_robot_cost(make, dynamics):
     workspace = make(model, count)
     assert workspace.parameter_override_bytes == 0
     q, v, a = states(model, count)
-    tau = np.random.default_rng(1).uniform(-1, 1, (model.nv, count))
+    tau = np.random.default_rng(1).uniform(-1, 1, (count, model.nv))
     for result, expected in zip(dynamics(workspace, q, v, a, tau),
                                 expected_dynamics([model] * count, q, v, a, tau)):
         np.testing.assert_allclose(result, expected, rtol=1e-9, atol=1e-9)
@@ -256,12 +256,12 @@ def test_partial_joint_dynamics_upload_and_clear(make, dynamics):
     model = robot_joint_model(plain, *joint_values(plain, 1, 5), 0)
     workspace = make(model, count)
     q, v, a = states(model, count)
-    tau = np.random.default_rng(1).uniform(-1, 1, (model.nv, count))
+    tau = np.random.default_rng(1).uniform(-1, 1, (count, model.nv))
     values = joint_values(plain, count)
     robots = [7, 0, 4]
-    workspace.upload_armature(values[0][:, robots], robots=robots)
-    workspace.upload_damping(values[1][:, robots], robots=robots)
-    workspace.upload_friction(values[2][:, robots], values[3][:, robots], robots=robots)
+    workspace.upload_armature(values[0][robots], robots=robots)
+    workspace.upload_damping(values[1][robots], robots=robots)
+    workspace.upload_friction(values[2][robots], values[3][robots], robots=robots)
     models = [robot_joint_model(plain, *values, i) if i in robots else model for i in range(count)]
     for result, expected in zip(dynamics(workspace, q, v, a, tau), expected_dynamics(models, q, v, a, tau)):
         np.testing.assert_allclose(result, expected, rtol=1e-9, atol=1e-9)
@@ -279,15 +279,15 @@ def test_invalid_joint_dynamics_uploads(make, dynamics):
     workspace = make(model, count)
     armature, damping, friction, scale = joint_values(model, count)
     with pytest.raises(ValueError, match="armature must have shape"):
-        workspace.upload_armature(armature[:, :2])
+        workspace.upload_armature(armature[:2])
     with pytest.raises(ValueError, match="velocity_scale must have shape"):
-        workspace.upload_friction(friction, scale[:, :2])
+        workspace.upload_friction(friction, scale[:2])
     with pytest.raises(ValueError, match="invalid value"):
         workspace.upload_damping(-damping)
     with pytest.raises(ValueError, match="invalid value"):
         workspace.upload_friction(friction, scale * 0.0)
     with pytest.raises(ValueError, match="repeated"):
-        workspace.upload_armature(armature[:, :2], robots=[1, 1])
+        workspace.upload_armature(armature[:2], robots=[1, 1])
     assert workspace.parameter_override_bytes == 0
 
 
@@ -304,9 +304,9 @@ def test_float32():
     assert result.dtype == np.float32
     for i in range(count):
         np.testing.assert_allclose(
-            result[:, i],
-            arti.rnea(robot_model(model32, mass, com, inertia_com, gravity, i), q[:, i], v[:, i],
-                      acceleration[:, i]),
+            result[i],
+            arti.rnea(robot_model(model32, mass, com, inertia_com, gravity, i), q[i], v[i],
+                      acceleration[i]),
             rtol=2e-3, atol=2e-3)
 
 
@@ -340,13 +340,12 @@ def tensors(model, count, device, seed=0):
                          requires_grad=True) for _ in range(3)]
 
 
-def batch_first(mass, com, inertia_com, gravity):
-    return (torch.as_tensor(np.moveaxis(mass, -1, 0)), torch.as_tensor(np.moveaxis(com, -1, 0)),
-            torch.as_tensor(np.moveaxis(inertia_com, -1, 0)), torch.as_tensor(np.moveaxis(gravity, -1, 0)))
+def as_tensors(*arrays):
+    return tuple(torch.as_tensor(array) for array in arrays)
 
 
-def cpu_columns(tensor):
-    return tensor.detach().cpu().numpy().T
+def cpu_array(tensor):
+    return tensor.detach().cpu().numpy()
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -355,7 +354,7 @@ def test_torch_dynamics_use_the_workspace(device):
     model = fixed_base_model()
     workspace = at.make_workspace(model, count, device=device)
     params = parameters(model, count)
-    mass, com, inertia_com, gravity = batch_first(*params)
+    mass, com, inertia_com, gravity = as_tensors(*params)
     at.upload_inertias(workspace, mass.to(device), com.to(device), inertia_com.to(device))
     at.upload_gravity(workspace, gravity.to(device))
     q, v, a = tensors(model, count, device)
@@ -363,19 +362,19 @@ def test_torch_dynamics_use_the_workspace(device):
 
     tau = at.rnea(model, q, v, a, workspace=workspace)
     acceleration = at.aba(model, q, v, tau.detach(), workspace=workspace)
-    expected_tau, _ = expected_dynamics(models, cpu_columns(q), cpu_columns(v), cpu_columns(a), cpu_columns(a))
-    np.testing.assert_allclose(cpu_columns(tau), expected_tau, rtol=1e-9, atol=1e-9)
-    np.testing.assert_allclose(cpu_columns(acceleration), cpu_columns(a), rtol=1e-7, atol=1e-7)
+    expected_tau, _ = expected_dynamics(models, cpu_array(q), cpu_array(v), cpu_array(a), cpu_array(a))
+    np.testing.assert_allclose(cpu_array(tau), expected_tau, rtol=1e-9, atol=1e-9)
+    np.testing.assert_allclose(cpu_array(acceleration), cpu_array(a), rtol=1e-7, atol=1e-7)
 
     product = at.mass_matvec(model, q, a, workspace=workspace)
     back = at.inverse_mass_matvec(model, q, product.detach(), workspace=workspace)
-    np.testing.assert_allclose(cpu_columns(back), cpu_columns(a), rtol=1e-7, atol=1e-7)
+    np.testing.assert_allclose(cpu_array(back), cpu_array(a), rtol=1e-7, atol=1e-7)
 
     # The same call without the workspace still uses the model's own values.
     nominal = at.rnea(model, q, v, a)
-    expected_nominal, _ = expected_dynamics([model] * count, cpu_columns(q), cpu_columns(v),
-                                            cpu_columns(a), cpu_columns(a))
-    np.testing.assert_allclose(cpu_columns(nominal), expected_nominal, rtol=1e-9, atol=1e-9)
+    expected_nominal, _ = expected_dynamics([model] * count, cpu_array(q), cpu_array(v),
+                                            cpu_array(a), cpu_array(a))
+    np.testing.assert_allclose(cpu_array(nominal), expected_nominal, rtol=1e-9, atol=1e-9)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -384,7 +383,7 @@ def test_torch_gradient_uses_each_robots_parameters(device):
     model = fixed_base_model()
     workspace = at.make_workspace(model, count, device=device)
     params = parameters(model, count)
-    mass, com, inertia_com, gravity = batch_first(*params)
+    mass, com, inertia_com, gravity = as_tensors(*params)
     at.upload_inertias(workspace, mass, com, inertia_com)
     at.upload_gravity(workspace, gravity)
     q, v, tau = tensors(model, count, device)
@@ -410,7 +409,7 @@ def test_torch_partial_upload_takes_batch_first_values(device):
     model = fixed_base_model()
     workspace = at.make_workspace(model, count, device=device)
     params = parameters(model, count)
-    mass, com, inertia_com, gravity = batch_first(*params)
+    mass, com, inertia_com, gravity = as_tensors(*params)
     robots = torch.tensor([3, 1], device=device)
     mass, com, inertia_com, gravity = (x.to(device)[robots] for x in (mass, com, inertia_com, gravity))
     at.upload_inertias(workspace, mass, com, inertia_com, robots=robots)
@@ -418,8 +417,8 @@ def test_torch_partial_upload_takes_batch_first_values(device):
     q, v, a = tensors(model, count, device)
     tau = at.rnea(model, q, v, a, workspace=workspace)
     models = [robot_model(model, *params, i) if i in (3, 1) else model for i in range(count)]
-    expected, _ = expected_dynamics(models, cpu_columns(q), cpu_columns(v), cpu_columns(a), cpu_columns(a))
-    np.testing.assert_allclose(cpu_columns(tau), expected, rtol=1e-9, atol=1e-9)
+    expected, _ = expected_dynamics(models, cpu_array(q), cpu_array(v), cpu_array(a), cpu_array(a))
+    np.testing.assert_allclose(cpu_array(tau), expected, rtol=1e-9, atol=1e-9)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -429,10 +428,9 @@ def test_torch_joint_dynamics_gradient(device):
     model = plain.with_armature(np.full(plain.nv, 0.1)).with_damping(np.full(plain.nv, 0.2))
     workspace = at.make_workspace(model, count, device=device)
     values = joint_values(plain, count)
-    first = (lambda x: torch.as_tensor(x.T))
-    at.upload_armature(workspace, first(values[0]).to(device))
-    at.upload_damping(workspace, first(values[1]))
-    at.upload_friction(workspace, first(values[2]), first(values[3]))
+    at.upload_armature(workspace, torch.as_tensor(values[0]).to(device))
+    at.upload_damping(workspace, torch.as_tensor(values[1]))
+    at.upload_friction(workspace, torch.as_tensor(values[2]), torch.as_tensor(values[3]))
     q, v, tau = tensors(plain, count, device)
     cotangent = torch.tensor(np.random.default_rng(5).uniform(-1, 1, (count, plain.nv)),
                              dtype=torch.float64, device=device)
@@ -484,7 +482,7 @@ def test_torch_backward_refuses_changed_parameters(device):
     workspace = at.make_workspace(model, count, device=device)
     q, v, a = tensors(model, count, device)
     tau = at.rnea(model, q, v, a, workspace=workspace)
-    _, _, _, gravity = batch_first(*parameters(model, count))
+    _, _, _, gravity = as_tensors(*parameters(model, count))
     at.upload_gravity(workspace, gravity)
     with pytest.raises(RuntimeError, match="parameters changed"):
         tau.sum().backward()
@@ -504,7 +502,7 @@ def test_torch_configuration_with_workspace():
                    arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
     workspace = at.make_workspace(model, count)
     params = parameters(model, count)
-    mass, com, inertia_com, gravity = batch_first(*params)
+    mass, com, inertia_com, gravity = as_tensors(*params)
     at.upload_inertias(workspace, mass, com, inertia_com)
     at.upload_gravity(workspace, gravity)
     rng = np.random.default_rng(3)
@@ -560,12 +558,12 @@ CONFIG_DEVICES = [("cpu", "cpu"), pytest.param("cuda:0", "cuda:0", marks=needs_t
 
 
 def uploaded_workspace(model, count, device):
-    """A workspace with its own armature, damping and friction, and the (nv, count) values."""
+    """A workspace with its own armature, damping and friction, and the (count, nv) values."""
     values = joint_values(model, count, 7)
     workspace = at.make_workspace(model, count, device=device)
-    at.upload_armature(workspace, torch.as_tensor(values[0].T))
-    at.upload_damping(workspace, torch.as_tensor(values[1].T))
-    at.upload_friction(workspace, torch.as_tensor(values[2].T), torch.as_tensor(values[3].T))
+    at.upload_armature(workspace, torch.as_tensor(values[0]))
+    at.upload_damping(workspace, torch.as_tensor(values[1]))
+    at.upload_friction(workspace, torch.as_tensor(values[2]), torch.as_tensor(values[3]))
     return workspace, values
 
 

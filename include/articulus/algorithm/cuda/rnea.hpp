@@ -25,7 +25,7 @@ namespace articulus::cuda
      *
      * @param model Device copy of the shared model.
      * @param batch Device batch; its `tau` output and validity flags are updated.
-     * @layout Coordinate-major, environment-fastest (`x[coordinate * B + env]`).
+     * @layout Robot-major (`x[env * nv + coordinate]`).
      * @impl One thread per robot; see `articulus::cuda::Batch`. Asynchronous on the batch stream.
      * @complexity @f$O(N_b)@f$ per robot, @f$N_b@f$ bodies.
      */

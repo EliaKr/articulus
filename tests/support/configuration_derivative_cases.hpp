@@ -100,33 +100,6 @@ namespace articulus_test::configuration_derivatives
         return states;
     }
 
-    // Robot-major (robots, dims) to coordinate-major (dims, robots) and back.
-    template <class T>
-    std::vector<T> coordinate_major(const std::vector<T>& rows, int robots, int dims)
-    {
-        std::vector<T> result(rows.size());
-        for (int robot = 0; robot < robots; ++robot) {
-            for (int i = 0; i < dims; ++i) {
-                result[static_cast<std::size_t>(i) * robots + robot]
-                    = rows[static_cast<std::size_t>(robot) * dims + i];
-            }
-        }
-        return result;
-    }
-
-    template <class T>
-    std::vector<T> robot_major(const std::vector<T>& columns, int robots, int dims)
-    {
-        std::vector<T> result(columns.size());
-        for (int robot = 0; robot < robots; ++robot) {
-            for (int i = 0; i < dims; ++i) {
-                result[static_cast<std::size_t>(robot) * dims + i]
-                    = columns[static_cast<std::size_t>(i) * robots + robot];
-            }
-        }
-        return result;
-    }
-
     // The scalar results of every configuration derivative for each robot, robot-major (dense
     // matrices nv * nv per robot, row-major), the reference of the batched backends.
     template <class T> struct Results

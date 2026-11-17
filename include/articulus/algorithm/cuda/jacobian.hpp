@@ -28,7 +28,7 @@
  * support-path kinematics first. Results stay on the device; fetch them with
  * `Batch::download_jacobian` or the `Batch::jacobian_device()` pointer.
  *
- * @layout Column-major, environment-fastest: `output[(6 * column + row) * batch_size + robot]`.
+ * @layout Robot-major, each robot\'s Jacobian column-major: `output[(robot * nv + column) * 6 + row]`.
  *
  * @failure
  * Argument, model/batch, index, and launch-configuration checks run synchronously before

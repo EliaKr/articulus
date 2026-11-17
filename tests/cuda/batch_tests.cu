@@ -73,10 +73,10 @@ namespace
             articulus::BatchState<T> input(model, batch_size);
             for (int environment = 0; environment < batch_size; ++environment) {
                 const T scale = T(environment + 1);
-                input.q_at(0)[environment] = T(0.07) * scale;
-                input.v_at(0)[environment] = -T(0.03) + T(0.01) * scale;
-                input.a_at(0)[environment] = T(0.02) * scale;
-                input.tau_at(0)[environment] = T(0.15) - T(0.02) * scale;
+                input.q_of(environment)[0] = T(0.07) * scale;
+                input.v_of(environment)[0] = -T(0.03) + T(0.01) * scale;
+                input.a_of(environment)[0] = T(0.02) * scale;
+                input.tau_of(environment)[0] = T(0.15) - T(0.02) * scale;
             }
             const std::vector<T> input_tau = input.tau;
 
@@ -187,9 +187,9 @@ namespace
 
             articulus::Workspace<T> reference_workspace(model);
             for (int environment = 0; environment < batch_size; ++environment) {
-                T q[1] { input.q_at(0)[environment] };
-                T v[1] { input.v_at(0)[environment] };
-                T a[1] { input.a_at(0)[environment] };
+                T q[1] { input.q_of(environment)[0] };
+                T v[1] { input.v_of(environment)[0] };
+                T a[1] { input.a_of(environment)[0] };
                 T tau[1] { input_tau[environment] };
                 std::vector<articulus::SE3<T>> expected_body(static_cast<std::size_t>(body_count));
                 std::vector<articulus::SE3<T>> expected_frame(
@@ -215,15 +215,14 @@ namespace
 
                 for (int body = 0; body < body_count; ++body) {
                     articulus_test::expect_pose_near(
-                        body_poses[static_cast<std::size_t>(body) * batch_size + environment],
+                        body_poses[static_cast<std::size_t>(environment) * body_count + body],
                         expected_body[body], tolerance, "CUDA boundary FK body mismatch");
                     articulus_test::expect_motion_near(
-                        body_velocities[static_cast<std::size_t>(body) * batch_size + environment],
+                        body_velocities[static_cast<std::size_t>(environment) * body_count + body],
                         expected_body_velocity[body], tolerance,
                         "CUDA boundary body velocity mismatch");
                     articulus_test::expect_motion_near(
-                        body_accelerations[static_cast<std::size_t>(body) * batch_size
-                            + environment],
+                        body_accelerations[static_cast<std::size_t>(environment) * body_count + body],
                         expected_body_acceleration[body], tolerance,
                         "CUDA boundary body acceleration mismatch");
                 }
@@ -234,9 +233,9 @@ namespace
                 articulus_test::expect_motion_near(frame_accelerations[environment],
                     expected_frame_acceleration[0], tolerance,
                     "CUDA boundary frame acceleration mismatch");
-                articulus_test::expect_near(rnea_output.tau_at(0)[environment], expected_tau[0],
+                articulus_test::expect_near(rnea_output.tau_of(environment)[0], expected_tau[0],
                     tolerance, "CUDA boundary RNEA mismatch");
-                articulus_test::expect_near(aba_output.a_at(0)[environment],
+                articulus_test::expect_near(aba_output.a_of(environment)[0],
                     expected_acceleration[0], tolerance, "CUDA boundary ABA mismatch");
 
                 T expected_next[1] { };

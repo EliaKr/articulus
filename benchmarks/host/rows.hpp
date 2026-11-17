@@ -170,30 +170,38 @@ namespace articulus::benchmarks
     }
 #endif
 
-    // `compute(view, workspace, work)` runs the batched algorithm on the robot-fastest
+    // `compute(view, workspace, work)` runs the batched algorithm on the robot-major
     // state `work` (a copy of `state`, so an algorithm that writes its output into the
-    // state does not change the next algorithm's inputs) and returns its robot-fastest
+    // state does not change the next algorithm's inputs) and returns its robot-major
     // output. `end_to_end(batch, destination)` runs it on a Batch whose state was just
-    // uploaded and returns the downloaded output.
+    // uploaded and returns the downloaded output. An output of `parts` arrays one after the
+    // other (each `output_size / parts` values per robot) checks robot 0's block of each.
     template <class T, int Width, class Compute, class EndToEnd>
     void simd_rows(const Options& options, const Model<T>& model, const BatchState<T>& state,
         std::string_view algorithm, unsigned inputs, std::size_t output_size, Compute&& compute,
-        EndToEnd&& end_to_end)
+        EndToEnd&& end_to_end, std::size_t parts = 1)
     {
         if (!report().wants(algorithm) || !report().wants_backend("SIMD")) {
             return;
         }
         const int robots = options.robots;
-        const std::size_t stride = static_cast<std::size_t>(robots);
+        const std::size_t part = output_size / parts;
         BatchState<T> work = state;
+        const T* output = nullptr;
+        const auto checksum = [&] {
+            double sum = 0.0;
+            for (std::size_t index = 0; index < parts; ++index) {
+                sum += checksum_entries(output + index * part * robots, part);
+            }
+            return sum;
+        };
         articulus::simd::Workspace<T, Width> workspace(model, robots, options.threads);
         apply_parameter_mode(options, model, robots, workspace);
         articulus::simd::BatchView<T, Width> view(model, workspace, work);
-        const T* output = nullptr;
         host_row(
             options, "SIMD", robots, "compute", algorithm,
             [&] { output = compute(view, workspace, work); },
-            [&] { return checksum_entries(output, output_size, stride); });
+            checksum);
 
         BatchState<T> destination(model, robots);
         articulus::simd::Batch<T, Width> batch(model, robots, options.threads);
@@ -207,7 +215,7 @@ namespace articulus::benchmarks
                 }
                 output = end_to_end(batch, destination);
             },
-            [&] { return checksum_entries(output, output_size, stride); });
+            checksum);
     }
 
 } // namespace articulus::benchmarks

@@ -58,21 +58,21 @@ namespace articulus_test
                     { T(0.01) * scale, -T(0.02) * scale, T(0.015) * scale });
                 const auto free_rotation = articulus::Quaternion<T>::exp(
                     { -T(0.015) * scale, T(0.01) * scale, T(0.02) * scale });
-                state.q_at(0)[env] = ball_rotation.w;
-                state.q_at(1)[env] = ball_rotation.x;
-                state.q_at(2)[env] = ball_rotation.y;
-                state.q_at(3)[env] = ball_rotation.z;
-                state.q_at(4)[env] = free_rotation.w;
-                state.q_at(5)[env] = free_rotation.x;
-                state.q_at(6)[env] = free_rotation.y;
-                state.q_at(7)[env] = free_rotation.z;
-                state.q_at(8)[env] = T(0.01) * scale;
-                state.q_at(9)[env] = -T(0.02) * scale;
-                state.q_at(10)[env] = T(0.015) * scale;
+                state.q_of(env)[0] = ball_rotation.w;
+                state.q_of(env)[1] = ball_rotation.x;
+                state.q_of(env)[2] = ball_rotation.y;
+                state.q_of(env)[3] = ball_rotation.z;
+                state.q_of(env)[4] = free_rotation.w;
+                state.q_of(env)[5] = free_rotation.x;
+                state.q_of(env)[6] = free_rotation.y;
+                state.q_of(env)[7] = free_rotation.z;
+                state.q_of(env)[8] = T(0.01) * scale;
+                state.q_of(env)[9] = -T(0.02) * scale;
+                state.q_of(env)[10] = T(0.015) * scale;
                 for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-                    state.v_at(coordinate)[env]
+                    state.v_of(env)[coordinate]
                         = T(0.01) * (T(coordinate) - T(3)) + T(0.001) * scale;
-                    state.a_at(coordinate)[env]
+                    state.a_of(env)[coordinate]
                         = -T(0.015) * (T(coordinate) - T(4)) + T(0.0005) * scale;
                 }
                 set_batched_external_force(external_forces, 1, batch_size, env,
@@ -90,11 +90,11 @@ namespace articulus_test
         void inputs(int env, T* q, T* v, T* a) const
         {
             for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
-                q[coordinate] = state.q_at(coordinate)[env];
+                q[coordinate] = state.q_of(env)[coordinate];
             }
             for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-                v[coordinate] = state.v_at(coordinate)[env];
-                a[coordinate] = state.a_at(coordinate)[env];
+                v[coordinate] = state.v_of(env)[coordinate];
+                a[coordinate] = state.a_of(env)[coordinate];
             }
         }
 
@@ -108,13 +108,20 @@ namespace articulus_test
 
         std::size_t body_index(int body, int env) const
         {
-            return static_cast<std::size_t>(body) * batch_size + env;
+            return static_cast<std::size_t>(env) * model.num_bodies() + body;
         }
 
-        // Entry (row, column) of robot `env` in a downloaded column-major 6 x nv batch Jacobian.
+        // Frame `frame` of robot `env` in a downloaded robot-major batch of frame values.
+        std::size_t frame_index(int frame, int env) const
+        {
+            return static_cast<std::size_t>(env) * model.num_frames() + frame;
+        }
+
+        // Entry (row, column) of robot `env` in a downloaded robot-major batch of column-major
+        // 6 x nv Jacobians.
         std::size_t jacobian_index(int row, int column, int env) const
         {
-            return (static_cast<std::size_t>(6) * column + row) * batch_size + env;
+            return (static_cast<std::size_t>(env) * model.nv() + column) * 6 + row;
         }
 
     private:

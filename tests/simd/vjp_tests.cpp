@@ -68,11 +68,11 @@ namespace articulus_test::simd_vjp
                 a_bar_env[dof] = T(0.25) * T((dof * 11 + environment * 7) % 13 - 6);
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                q[static_cast<std::size_t>(environment) * nq + coordinate]
                     = q_env[coordinate];
             }
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+                const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
                 v[idx] = v_env[dof];
                 tau_in[idx] = tau_in_env[dof];
                 tau_bar[idx] = tau_bar_env[dof];
@@ -110,7 +110,7 @@ namespace articulus_test::simd_vjp
         for (int environment = 0; environment < batch_size; ++environment) {
             const Expected& e = expected[static_cast<std::size_t>(environment)];
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+                const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
                 expect_near(tau_out[idx], e.tau[static_cast<std::size_t>(dof)], tolerance,
                     "SIMD rnea_vjp tau does not match scalar");
                 expect_near(q_bar_out[idx], e.q_bar[static_cast<std::size_t>(dof)], tolerance,
@@ -165,11 +165,11 @@ namespace articulus_test::simd_vjp
                 y_bar_env[dof] = T(0.3) * T((dof * 3 + environment * 2) % 9 - 4);
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                q[static_cast<std::size_t>(environment) * nq + coordinate]
                     = q_env[coordinate];
             }
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+                const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
                 x[idx] = x_env[dof];
                 y_bar[idx] = y_bar_env[dof];
             }
@@ -200,7 +200,7 @@ namespace articulus_test::simd_vjp
         for (int environment = 0; environment < batch_size; ++environment) {
             const Expected& e = expected[static_cast<std::size_t>(environment)];
             for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+                const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
                 expect_near(y[idx], e.y[static_cast<std::size_t>(dof)], tolerance,
                     "SIMD mass_matvec_vjp y does not match scalar");
                 expect_near(q_bar[idx], e.q_bar[static_cast<std::size_t>(dof)], tolerance,

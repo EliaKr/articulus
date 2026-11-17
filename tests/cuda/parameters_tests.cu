@@ -100,8 +100,7 @@ namespace
         std::vector<T> com(static_cast<std::size_t>(3) * out.com.size());
         batch.download_center_of_mass(com);
         for (std::size_t robot = 0; robot < out.com.size(); ++robot) {
-            out.com[robot]
-                = { com[robot], com[robot + out.com.size()], com[robot + 2 * out.com.size()] };
+            out.com[robot] = { com[3 * robot], com[3 * robot + 1], com[3 * robot + 2] };
         }
         return out;
     }
@@ -138,8 +137,8 @@ namespace
         std::vector<articulus::Vec3<T>> some_gravity;
         for (std::size_t i = 0; i < robots.size(); ++i) {
             for (int body = 0; body < bodies; ++body) {
-                some[static_cast<std::size_t>(body) * robots.size() + i]
-                    = parameters.inertias[static_cast<std::size_t>(body) * batch_size + robots[i]];
+                some[i * bodies + body] = parameters.inertias[
+                    static_cast<std::size_t>(robots[i]) * bodies + body];
             }
             some_gravity.push_back(parameters.gravity[static_cast<std::size_t>(robots[i])]);
         }
@@ -197,8 +196,8 @@ namespace
         articulus::cuda::Batch<T> batch(device_model, batch_size);
         const std::vector<int> robots { 0, 20, batch_size - 1 };
         std::vector<T> armature, damping, friction, velocity;
-        for (int i = 0; i < nv; ++i) {
-            for (const int robot : robots) {
+        for (const int robot : robots) {
+            for (int i = 0; i < nv; ++i) {
                 armature.push_back(varied_armature<T>(i, robot + 10));
                 damping.push_back(varied_damping<T>(i, robot + 10));
                 friction.push_back(varied_friction<T>(i, robot + 10));

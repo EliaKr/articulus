@@ -119,12 +119,12 @@ namespace articulus_test::cuda_mimic
                     v_env[dof] = uniform(rng);
                     a_env[dof] = uniform(rng);
                     tau_env[dof] = uniform(rng);
-                    state.v_at(dof)[environment] = v_env[dof];
-                    state.a_at(dof)[environment] = a_env[dof];
-                    state.tau_at(dof)[environment] = tau_env[dof];
+                    state.v_of(environment)[dof] = v_env[dof];
+                    state.a_of(environment)[dof] = a_env[dof];
+                    state.tau_of(environment)[dof] = tau_env[dof];
                 }
                 for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                    state.q_at(coordinate)[environment] = q_env[coordinate];
+                    state.q_of(environment)[coordinate] = q_env[coordinate];
                 }
                 std::vector<articulus::SpatialForce<T>> force(static_cast<std::size_t>(bodies));
                 force[static_cast<std::size_t>(bodies - 1)]
@@ -144,7 +144,7 @@ namespace articulus_test::cuda_mimic
                     tau_bar_env[static_cast<std::size_t>(dof)] = uniform(rng);
                     a_bar_env[static_cast<std::size_t>(dof)] = uniform(rng);
                     const std::size_t idx
-                        = static_cast<std::size_t>(dof) * batch_size + environment;
+                        = static_cast<std::size_t>(environment) * nv + dof;
                     dq_batch[idx] = dq_env[static_cast<std::size_t>(dof)];
                     dv_batch[idx] = dv_env[static_cast<std::size_t>(dof)];
                     dtau_batch[idx] = dtau_env[static_cast<std::size_t>(dof)];
@@ -176,7 +176,7 @@ namespace articulus_test::cuda_mimic
         void scatter(std::vector<T>& batched, const std::vector<T>& lane, int environment) const
         {
             for (std::size_t entry = 0; entry < lane.size(); ++entry) {
-                batched[entry * batch_size + environment] = lane[entry];
+                batched[environment * lane.size() + entry] = lane[entry];
             }
         }
 

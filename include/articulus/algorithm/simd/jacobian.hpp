@@ -28,7 +28,7 @@
  * kinematics for the `q` overloads); @f$O(N_b)@f$ for the cache. Each robot's work runs
  * independently across packed lanes.
  *
- * @layout Column-major, environment-fastest: `output[(6 * column + row) * batch_size + robot]`.
+ * @layout Robot-major, each robot's Jacobian column-major: `output[(robot * nv + column) * 6 + row]`.
  *
  * @failure An unknown `ReferenceFrame` or out-of-range body/frame index throws
  * `std::invalid_argument`/`std::out_of_range` when `ARTICULUS_ENABLE_RUNTIME_VALIDATION` is on;
@@ -65,9 +65,12 @@ namespace articulus::simd
                 { { output, static_cast<std::size_t>(6) * model.nv(), TileStart::overwrite } }
             };
             for_each_output_tile(
-                workspace, outputs, [&](int packed_robot, int, const OutputTile<T, 1>& tile) {
-                    JacobianContext<T, Width, HasMimic> context { model, workspace, q,
-                        packed_robot };
+                workspace, outputs, [&](int packed_robot, int worker, const OutputTile<T, 1>& tile) {
+                    PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
+                        workspace.batch_size() };
+                    JacobianContext<T, Width, HasMimic> context { model, workspace,
+                        block.input(q, model.nq()), packed_robot };
+                    block.attach(context);
                     tile.attach(context);
                     if (prepare_path) {
                         articulus::detail::algorithm_core::forward_kinematics_path(context, body);

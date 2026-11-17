@@ -41,8 +41,8 @@ namespace articulus
         const ModelView<T>& model, const T* q, const T* v, T dt, T* dq_next_dq, T* dq_next_dv)
     {
         (void)q;
-        detail::algorithm_core::integrate_derivatives_strided(
-            model, v, dt, dq_next_dq, dq_next_dv, 1);
+        detail::algorithm_core::integrate_derivatives(
+            model, v, dt, dq_next_dq, dq_next_dv);
     }
 
     // clang-format off
@@ -81,8 +81,8 @@ namespace articulus
     ARTICULUS_HD void difference_derivatives(
         const ModelView<T>& model, const T* q_from, const T* q_to, T* dv_dq_from, T* dv_dq_to)
     {
-        detail::algorithm_core::difference_derivatives_strided(
-            model, q_from, q_to, dv_dq_from, dv_dq_to, 1);
+        detail::algorithm_core::difference_derivatives(
+            model, q_from, q_to, dv_dq_from, dv_dq_to);
     }
 
     // clang-format off
@@ -127,8 +127,8 @@ namespace articulus
     ARTICULUS_HD void interpolate_derivatives(const ModelView<T>& model, const T* q_from,
         const T* q_to, T alpha, T* dq_dq_from, T* dq_dq_to, T* dq_dalpha)
     {
-        detail::algorithm_core::interpolate_derivatives_strided(
-            model, q_from, q_to, alpha, dq_dq_from, dq_dq_to, dq_dalpha, 1);
+        detail::algorithm_core::interpolate_derivatives(
+            model, q_from, q_to, alpha, dq_dq_from, dq_dq_to, dq_dalpha);
     }
 
     // clang-format off

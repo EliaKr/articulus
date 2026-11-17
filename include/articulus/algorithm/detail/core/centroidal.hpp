@@ -397,8 +397,8 @@ namespace articulus::detail::algorithm_core
     // A 6 x nv or 6 x 6 frame array's row count of a robot-major output.
     template <class Context> ARTICULUS_HD void set_frame_array_size(Context& context, int count)
     {
-        if (context.frame_major_count > 0) {
-            context.frame_major_count = count;
+        if (context.frame_blocks > 0) {
+            context.frame_blocks = count;
         }
     }
 

@@ -44,9 +44,10 @@ namespace articulus::detail
         const int* crba_subtree_columns_data { nullptr };
         const int* crba_subtree_child_offset_data { nullptr };
         SpatialInertia<T>* crba_composite_inertia_data { nullptr };
-        // inverse_mass_matrix() pass-3 scratch: dense njoints x nv (see
-        // Workspace::inverse_mass_matrix_fcrb).
+        // inverse_mass_matrix() pass-3 scratch: rows of nv, body `b` in row
+        // inverse_mass_matrix_carry_slot_data[b] (see Workspace::inverse_mass_matrix_fcrb).
         SpatialForce<T>* inverse_mass_matrix_fcrb_data { nullptr };
+        const int* inverse_mass_matrix_carry_slot_data { nullptr };
         SpatialTransform<T>* minv_world_transform_data { nullptr };
         SpatialMotion<T>* world_subspace_data { nullptr };
         // Per velocity coordinate, world frame: U and U * Dinv (Minv only).
@@ -178,7 +179,7 @@ namespace articulus::detail
         // with them by then too). See detail/core/aba_jvp.hpp.
         T* ddq_output { nullptr };
         // The batched backends' robot-major marker for frame arrays; never set here.
-        int frame_major_count { 0 };
+        int frame_blocks { 0 };
 
         ARTICULUS_HD int body_count() const { return model.njoints; }
         ARTICULUS_HD int frame_count() const { return model.nframes; }
@@ -426,8 +427,9 @@ namespace articulus::detail
         // Minv pass-3 scratch entry for (body, global column).
         ARTICULUS_HD SpatialForce<T>& minv_fcrb(int body, int column)
         {
-            return inverse_mass_matrix_fcrb_data[static_cast<std::size_t>(body) * model.nv
-                + column];
+            return inverse_mass_matrix_fcrb_data
+                [static_cast<std::size_t>(inverse_mass_matrix_carry_slot_data[body]) * model.nv
+                    + column];
         }
 
         // Derivative outputs. With HasMimic they belong to the tree layout of a mimic

@@ -8,6 +8,7 @@
 // clang-format on
 
 #include <articulus/algorithm/detail/subtree_columns.hpp>
+#include <articulus/batch/simd/detail/cpu_topology.hpp>
 #include <articulus/model/model.hpp>
 #include <articulus/simd/pack.hpp>
 #include <articulus/spatial/reference.hpp>
@@ -321,7 +322,8 @@ namespace articulus::simd
             // sum over bodies of subtree column counts (one packed block each).
             int subtree_total { };
             std::vector<SpatialForce<pack_type>> subtree_force;
-            // Minv pass 3: njoints x nv per packed robot.
+            // Minv pass 3: subtree.carry_slots rows of nv per worker (a row per body that is
+            // live at once, see articulus::detail::SubtreeColumns::carry_slot).
             std::vector<SpatialForce<pack_type>> minv_fcrb;
             std::vector<SpatialForce<pack_type>> minv_u;
             std::vector<SpatialForce<pack_type>> minv_udinv;
@@ -446,14 +448,14 @@ namespace articulus::simd
         DerivativeStorage& minv_storage()
         {
             if (derivative_storage_.subtree.offset.empty()) {
-                const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
                 const std::size_t nv = static_cast<std::size_t>(model_->nv());
                 const std::size_t packed = static_cast<std::size_t>(thread_pool_.thread_count());
                 derivative_storage_.subtree = articulus::detail::build_subtree_columns(*model_);
                 derivative_storage_.subtree_total = derivative_storage_.subtree.offset.back();
                 derivative_storage_.subtree_force.resize(
                     static_cast<std::size_t>(derivative_storage_.subtree_total) * packed);
-                derivative_storage_.minv_fcrb.resize(bodies * nv * packed);
+                derivative_storage_.minv_fcrb.resize(
+                    static_cast<std::size_t>(derivative_storage_.subtree.carry_slots) * nv * packed);
                 derivative_storage_.minv_u.resize(nv * packed);
                 derivative_storage_.minv_udinv.resize(nv * packed);
                 derivative_storage_.minv.resize(nv * nv * packed);
@@ -485,9 +487,9 @@ namespace articulus::simd
             return storage;
         }
 
-        // `threads == 1` keeps execution serial. `threads == 0` selects the
-        // available hardware concurrency, capped by the number of packed
-        // robot groups in this workspace.
+        // `threads == 1` keeps execution serial. `threads == 0` selects one
+        // thread per physical core, capped by the number of packed robot groups
+        // in this workspace.
         Workspace(const Model<T>& model, int batch_size, int threads = 1) :
             Workspace(model, batch_size, threads, ExternalThreadTeam { })
         { }
@@ -695,20 +697,13 @@ namespace articulus::simd
             return pack_blocks_.data() + pack_block_stride_ * static_cast<std::size_t>(worker);
         }
 
-        // Staging for the large outputs of a tile of packs (detail::for_each_output_tile): at most
-        // this many bytes per worker. One worker may fill the shared last-level cache; several
-        // share it, so each keeps to about its own core's L2.
-        static constexpr std::size_t output_tile_bytes(int workers)
-        {
-            return workers > 1 ? std::size_t(256) << 10 : std::size_t(1) << 20;
-        }
-
-        // The tiles every worker gets at least, so that several workers still balance their work.
-        static constexpr int output_tiles_per_worker(int workers) { return workers > 1 ? 4 : 1; }
+        // Staging for the large outputs of one pack (detail::for_each_output_tile), reserved with
+        // the workspace for every worker: one pack of a humanoid's dense derivatives fits.
+        static constexpr std::size_t output_tile_bytes = std::size_t(256) << 10;
 
         // Not thread-safe: call before parallel_for. `per_worker` values of that staging for each
-        // worker, from the returned pointer on. Allocated with the workspace whenever the batch is
-        // large enough for tiles, so this never grows in practice.
+        // worker, from the returned pointer on. Allocated with the workspace (output_tile_bytes per
+        // worker); grows only for a model whose one pack of outputs exceeds that.
         T* output_tiles(std::size_t per_worker)
         {
             const std::size_t size
@@ -820,7 +815,7 @@ namespace articulus::simd
          * The first upload allocates the ten numbers of an inertia and one tolerance per body and
          * robot; until then all robots share the model's values at no cost.
          *
-         * @param inertias `inertias[body * batch_size + robot]`.
+         * @param inertias `inertias[robot * num_bodies + body]`.
          * @throws std::invalid_argument When the size is wrong, an inertia is not finite, or a
          * mass is negative.
          */
@@ -836,7 +831,7 @@ namespace articulus::simd
             }
             ensure_inertia_overrides();
             for (int robot = 0; robot < batch_size_; ++robot) {
-                set_robot_inertias(robot, inertias.data() + robot, batch_size_);
+                set_robot_inertias(robot, inertias.data() + robot * bodies, 1);
             }
         }
 
@@ -844,7 +839,7 @@ namespace articulus::simd
         /**
          * @brief `upload_inertias` for some robots only; the others keep their values.
          * @param robots The robots to change, each at most once.
-         * @param inertias `inertias[body * robots.size() + i]` for `robots[i]`.
+         * @param inertias `inertias[i * num_bodies + body]` for `robots[i]`.
          * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
          */
         // clang-format on
@@ -861,7 +856,7 @@ namespace articulus::simd
             check_robots(robots);
             ensure_inertia_overrides();
             for (std::size_t i = 0; i < robots.size(); ++i) {
-                set_robot_inertias(robots[i], inertias.data() + i, robots.size());
+                set_robot_inertias(robots[i], inertias.data() + i * bodies, 1);
             }
         }
 
@@ -918,7 +913,7 @@ namespace articulus::simd
         // clang-format off
         /**
          * @brief Give every robot its own armature, without changing the model.
-         * @param armature `armature[coordinate * batch_size + robot]`.
+         * @param armature `armature[robot * nv + coordinate]`.
          * @throws std::invalid_argument When the size is wrong or a value is negative or not finite.
          */
         // clang-format on
@@ -932,7 +927,7 @@ namespace articulus::simd
         /**
          * @brief `upload_armature` for some robots only; the others keep their values.
          * @param robots The robots to change, each at most once.
-         * @param armature `armature[coordinate * robots.size() + i]` for `robots[i]`.
+         * @param armature `armature[i * nv + coordinate]` for `robots[i]`.
          * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
          */
         // clang-format on
@@ -959,7 +954,7 @@ namespace articulus::simd
         // clang-format off
         /**
          * @brief Give every robot its own joint friction, without changing the model.
-         * @param friction `friction[coordinate * batch_size + robot]`.
+         * @param friction `friction[robot * nv + coordinate]`.
          * @param velocity_scale The same layout; see `Model::with_friction`.
          * @throws std::invalid_argument When a size is wrong, a friction is negative or not finite,
          * or a scale is not positive and finite.
@@ -1442,23 +1437,19 @@ namespace articulus::simd
             if (requested < 0) {
                 throw std::invalid_argument("SIMD thread count cannot be negative");
             }
-            const int hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
-            const int automatic_threads = hardware_threads > 0 ? hardware_threads : 1;
-            const int selected = requested == 0 ? automatic_threads : requested;
+            const int selected = requested == 0 ? detail::physical_core_count() : requested;
             const int useful_threads = packed_batch_size > 0 ? packed_batch_size : 1;
             return selected < useful_threads ? selected : useful_threads;
         }
 
-        // Room for q and the most arrays an algorithm uses at once (mass_matvec_vjp's nine, and
-        // one to spare), with two cache lines between the workers' blocks.
-        // Tiles of two packs or more need that many packs for every tile of every worker.
         static std::size_t output_tile_capacity(int packs, int workers)
         {
-            return packs >= 2 * output_tiles_per_worker(workers) * workers
-                ? output_tile_bytes(workers) / sizeof(T) * static_cast<std::size_t>(workers)
-                : 0;
+            return packs > 0 ? output_tile_bytes / sizeof(T) * static_cast<std::size_t>(workers)
+                             : 0;
         }
 
+        // Room for q and the most arrays an algorithm uses at once (mass_matvec_vjp's nine, and
+        // one to spare), with two cache lines between the workers' blocks.
         static std::size_t pack_block_stride(const Model<T>& model)
         {
             constexpr std::size_t arrays = 14;
@@ -1649,8 +1640,7 @@ namespace articulus::simd
                 const std::size_t packed = static_cast<std::size_t>(robots[i] / Width);
                 const int lane = robots[i] % Width;
                 for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
-                    set_lane(robot_values[packed * nv + coordinate], lane,
-                        values[coordinate * robots.size() + i]);
+                    set_lane(robot_values[packed * nv + coordinate], lane, values[i * nv + coordinate]);
                 }
             }
         }

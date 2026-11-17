@@ -23,7 +23,7 @@ namespace articulus::cuda
      *
      * Reads uploaded `q` and `da` (== `x`), writes to `Batch::mass_matvec_Mx_device`.
      *
-     * @layout Coordinate-major, environment-fastest, like `crba`.
+     * @layout Robot-major, like `crba`.
      * @impl One thread per robot, asynchronous on the batch stream; position-only (no `v`,
      * bias, gravity, or external-force state). Mimic joints are supported directly, no tree
      * expansion.

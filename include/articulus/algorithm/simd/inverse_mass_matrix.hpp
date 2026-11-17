@@ -39,8 +39,9 @@ namespace articulus::simd
                 static_cast<std::size_t>(model.nv()) * model.nv(), TileStart::overwrite } } };
             if constexpr (HasMimic) {
                 auto& clusters = workspace.mimic_storage();
-                for_each_dynamics_tile<HasMimic>(model, workspace, q, outputs,
-                    [&](int packed_robot, int worker, const OutputTile<T, 1>& tile) {
+                for_each_block_tile<HasMimic>(model, workspace, q, outputs,
+                    [&](int packed_robot, int worker, PackBlock<T, Width>&,
+                        const OutputTile<T, 1>& tile) {
                         DynamicsPassContext<T, Width> context { model, workspace, nullptr, nullptr,
                             packed_robot, nullptr, nullptr, nullptr, nullptr };
                         context.slot = worker;
@@ -52,8 +53,9 @@ namespace articulus::simd
                         context.poison_matrix(tile.output(0));
                     });
             } else {
-                for_each_dynamics_tile<HasMimic>(model, workspace, q, outputs,
-                    [&](int packed_robot, int worker, const OutputTile<T, 1>& tile) {
+                for_each_block_tile<HasMimic>(model, workspace, q, outputs,
+                    [&](int packed_robot, int worker, PackBlock<T, Width>&,
+                        const OutputTile<T, 1>& tile) {
                         DynamicsPassContext<T, Width> context { model, workspace, nullptr, nullptr,
                             packed_robot, nullptr, nullptr, nullptr, nullptr };
                         context.slot = worker;
@@ -102,11 +104,11 @@ namespace articulus::simd
      *
      * @param model Shared articulated model.
      * @param workspace SIMD workspace (its Minv scratch is allocated on first use).
-     * @param q Configurations, `q[coordinate * batch_size + env]`.
-     * @param Minv Output, `Minv[(row * nv + column) * batch_size + env]`, symmetric, fully written.
+     * @param q Configurations, `q[env * nq + coordinate]`.
+     * @param Minv Output, `Minv[(env * nv + row) * nv + column]`, symmetric, fully written.
      *
-     * The output uses entry-major/environment-fastest storage and derivative
-     * scratch is allocated lazily by the SIMD workspace.
+     * The output is robot-major (each robot's matrix contiguous) and derivative scratch is
+     * allocated lazily by the SIMD workspace.
      *
      * @math @f$(M^{-1})_{ic}=D_i^{-1}u_i^{(c)}-D_i^{-1}U_i^{\mathsf
      * T}\,{}^{i}X_{p(i)}A^{(c)}_{p(i)}@f$ per column

@@ -150,10 +150,10 @@ def articulus_q_to_grid(q: np.ndarray, perm: np.ndarray) -> np.ndarray:
 class States:
     """Both layouts are prepared once, before any timed operation."""
 
-    q_art: np.ndarray  # (nq, B) batch-last, Articulus q layout
-    v_art: np.ndarray  # (nv, B)
-    a_art: np.ndarray  # (nv, B)
-    tau_art: np.ndarray  # (nv, B)
+    q_art: np.ndarray  # (B, nq) batch-first, Articulus q layout
+    v_art: np.ndarray  # (B, nv)
+    a_art: np.ndarray  # (B, nv)
+    tau_art: np.ndarray  # (B, nv)
     q_grid: np.ndarray  # (B, nq) batch-first, GRiD q layout
     qd_grid: np.ndarray  # (B, nv) batch-first, GRiD v layout
     qdd_grid: np.ndarray  # (B, nv)
@@ -170,10 +170,10 @@ def make_states(
     tau_grid = tau[:, perm].astype(dtype, copy=False)
 
     return States(
-        np.ascontiguousarray(q.astype(dtype, copy=False).T),
-        np.ascontiguousarray(v.astype(dtype, copy=False).T),
-        np.ascontiguousarray(a.astype(dtype, copy=False).T),
-        np.ascontiguousarray(tau.astype(dtype, copy=False).T),
+        np.ascontiguousarray(q.astype(dtype, copy=False)),
+        np.ascontiguousarray(v.astype(dtype, copy=False)),
+        np.ascontiguousarray(a.astype(dtype, copy=False)),
+        np.ascontiguousarray(tau.astype(dtype, copy=False)),
         np.ascontiguousarray(q_grid),
         np.ascontiguousarray(qd_grid),
         np.ascontiguousarray(qdd_grid),
@@ -182,13 +182,13 @@ def make_states(
 
 
 def grid_output_to_articulus(operation: str, output: np.ndarray, perm: np.ndarray) -> np.ndarray:
-    """Convert GRiD's batch-first result to Articulus's batch-last, Articulus-convention
-    layout: undo ``perm``, then move the batch axis to the end."""
+    """Convert GRiD's result to Articulus's coordinate order (both are batch-first): undo
+    ``perm``."""
     inverse = np.argsort(perm)
     if operation in ("RNEA", "ABA"):
-        return np.transpose(output[:, inverse], (1, 0))
+        return output[:, inverse]
     if operation in ("CRBA", "Minv"):
-        return np.transpose(output[:, inverse][:, :, inverse], (1, 2, 0))
+        return output[:, inverse][:, :, inverse]
     raise ValueError(f"unknown operation: {operation}")
 
 

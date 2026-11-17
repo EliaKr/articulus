@@ -224,22 +224,22 @@ def test_raw_cuda_bindings_match_batch(constrained):
     if constrained:
         batch.upload_contacts(contacts)
         upload()
-        expected = B._constrained_step_robot_major(ws, contacts, q, v, tau, DT, settings=settings)[:3]
+        expected = B.constrained_step(ws, contacts, q, v, tau, DT, settings=settings)[:3]
         actual = arti.cuda.constrained_step_cuda(batch, DT, settings=settings)
-        jvp = B._constrained_step_jvp_robot_major(ws, contacts, q, v, tau, dq, dv, dtau, DT, settings=settings)[3:6]
+        jvp = B.constrained_step_jvp(ws, contacts, q, v, tau, dq, dv, dtau, DT, settings=settings)[3:6]
         actual_jvp = arti.cuda.constrained_step_jvp_cuda(batch, DT, settings=settings)[3:]
-        vjp = B._constrained_step_vjp_robot_major(ws, contacts, q, v, tau, DT, expected[1], q_next_bar=qb,
+        vjp = B.constrained_step_vjp(ws, contacts, q, v, tau, DT, expected[1], q_next_bar=qb,
                                                   v_next_bar=vb, lambda_bar=lb, settings=settings)[1:4]
         upload()
         actual_vjp = arti.cuda.constrained_step_vjp_cuda(batch, DT, T(expected[1]), q_next_bar=T(qb), v_next_bar=T(vb),
                                                          lambda_bar=T(lb), settings=settings)[1:]
     else:
         upload()
-        expected = B._step_robot_major(ws, q, v, tau, DT)
+        expected = B.step(ws, q, v, tau, DT)
         actual = arti.cuda.step_cuda(batch, DT)
-        jvp = B._step_jvp_robot_major(ws, q, v, tau, dq, dv, dtau, DT)[2:]
+        jvp = B.step_jvp(ws, q, v, tau, dq, dv, dtau, DT)[2:]
         actual_jvp = arti.cuda.step_jvp_cuda(batch, DT)[2:]
-        vjp = B._step_vjp_robot_major(ws, q, v, tau, DT, expected[1], q_next_bar=qb, v_next_bar=vb)
+        vjp = B.step_vjp(ws, q, v, tau, DT, expected[1], q_next_bar=qb, v_next_bar=vb)
         upload()
         actual_vjp = arti.cuda.step_vjp_cuda(batch, DT, T(expected[1]), q_next_bar=T(qb), v_next_bar=T(vb))
     for a, b in zip((*actual, *actual_jvp, *actual_vjp), (*expected, *jvp, *vjp)):

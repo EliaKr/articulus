@@ -30,45 +30,42 @@ namespace
     {
         const Inputs<T>& b = in.base;
         const int size = b.batch, nv = b.nv, dim = in.dimension;
-        const auto major = [&](const std::vector<T>& values, int entries) {
-            return to_coordinate_major(values, entries, size);
-        };
         const auto wait = [] { cu::detail::check(cudaDeviceSynchronize(), "contact tests"); };
         const auto upload_state = [&] {
             wait();
             articulus::BatchState<T> state(host_model, size);
-            state.q = major(b.q, b.nq);
-            state.v = major(b.v, nv);
-            state.a = major(b.a, nv);
-            state.tau = major(in.tau, nv);
+            state.q = b.q;
+            state.v = b.v;
+            state.a = b.a;
+            state.tau = in.tau;
             batch.upload_state(state);
             batch.upload_tau(state);
         };
         batch.upload_contacts(set);
-        batch.upload_contact_forces(major(in.lambda, dim));
-        batch.upload_contact_force_tangent(major(in.dlambda, dim));
-        batch.upload_dq(major(b.dq, nv));
-        batch.upload_dv(major(b.dv, nv));
-        batch.upload_da(major(b.da, nv));
-        batch.upload_dtau(major(in.dtau, nv));
-        batch.upload_tau_bar(major(b.y_bar, nv));
-        batch.upload_a_bar(major(b.y_bar, nv));
+        batch.upload_contact_forces(in.lambda);
+        batch.upload_contact_force_tangent(in.dlambda);
+        batch.upload_dq(b.dq);
+        batch.upload_dv(b.dv);
+        batch.upload_da(b.da);
+        batch.upload_dtau(in.dtau);
+        batch.upload_tau_bar(b.y_bar);
+        batch.upload_a_bar(b.y_bar);
 
         Results<T> out;
         const auto coordinates = [&](const char* name, const T* source) {
             wait();
             std::vector<T> values;
             batch.download(source, values);
-            out[name] = to_robot_major(values, nv, size);
+            out[name] = values;
         };
         const auto lambda_bar = [&](const char* name) {
             wait();
             std::vector<T> values;
             batch.download_contact_force_bar(values);
-            out[name] = to_robot_major(values, dim, size);
+            out[name] = values;
         };
-        const auto device = [&](const char* name, DeviceArray<T>& array, int entries) {
-            out[name] = to_robot_major(array.download(), entries, size);
+        const auto device = [&](const char* name, DeviceArray<T>& array) {
+            out[name] = array.download();
         };
         const auto matrices
             = [&](const char* first, const char* second, const char* third, auto&& download) {
@@ -76,16 +73,16 @@ namespace
                   const std::size_t count = static_cast<std::size_t>(nv) * nv * size;
                   std::vector<T> a(count), c(count), d(count);
                   download(a, c, d);
-                  out[first] = to_robot_major(a, nv * nv, size);
-                  out[second] = to_robot_major(c, nv * nv, size);
+                  out[first] = a;
+                  out[second] = c;
                   if (third != nullptr) {
-                      out[third] = to_robot_major(d, nv * nv, size);
+                      out[third] = d;
                   }
               };
         DeviceArray<T> y(static_cast<std::size_t>(nv) * size), dy(y.size),
             r(static_cast<std::size_t>(dim) * size), dr(r.size),
-            Jc(static_cast<std::size_t>(dim) * nv * size), y_bar(major(b.y_bar, nv)),
-            r_bar(major(in.r_bar, dim));
+            Jc(static_cast<std::size_t>(dim) * nv * size), y_bar(b.y_bar),
+            r_bar(in.r_bar);
 
         upload_state();
         cu::rnea(model, batch);
@@ -114,23 +111,23 @@ namespace
         lambda_bar("h_vjp_l");
 
         cu::contact_jacobian(model, batch, Jc.data);
-        device("Jc", Jc, dim * nv);
+        device("Jc", Jc);
         cu::contact_jacobian_transpose_matvec(model, batch, y.data);
-        device("Jtl", y, nv);
+        device("Jtl", y);
         cu::contact_jacobian_transpose_matvec_jvp(model, batch, y.data, dy.data);
-        device("Jtl_jvp_y", y, nv);
-        device("Jtl_jvp_dy", dy, nv);
+        device("Jtl_jvp_y", y);
+        device("Jtl_jvp_dy", dy);
         cu::contact_jacobian_transpose_matvec_vjp(model, batch, y_bar.data, y.data);
-        device("Jtl_vjp_y", y, nv);
+        device("Jtl_vjp_y", y);
         coordinates("Jtl_vjp_q", batch.rnea_vjp_q_bar_device());
         lambda_bar("Jtl_vjp_l");
         cu::contact_acceleration(model, batch, r.data);
-        device("r", r, dim);
+        device("r", r);
         cu::contact_acceleration_jvp(model, batch, r.data, dr.data);
-        device("r_jvp_y", r, dim);
-        device("r_jvp_dy", dr, dim);
+        device("r_jvp_y", r);
+        device("r_jvp_dy", dr);
         cu::contact_acceleration_vjp(model, batch, r_bar.data, r.data);
-        device("r_vjp_y", r, dim);
+        device("r_vjp_y", r);
         coordinates("r_vjp_q", batch.rnea_vjp_q_bar_device());
         coordinates("r_vjp_v", batch.rnea_vjp_v_bar_device());
         coordinates("r_vjp_a", batch.rnea_vjp_a_bar_device());

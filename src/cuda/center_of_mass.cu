@@ -19,9 +19,11 @@ namespace articulus::cuda
         template <class T>
         __device__ void store_vector(T* output, int env, int batch_size, const Vec3<T>& value)
         {
-            output[env] = value.x;
-            output[batch_size + env] = value.y;
-            output[2 * static_cast<std::size_t>(batch_size) + env] = value.z;
+            (void)batch_size;
+            T* robot = output + static_cast<std::size_t>(env) * 3;
+            robot[0] = value.x;
+            robot[1] = value.y;
+            robot[2] = value.z;
         }
 
         // HasMimic selects whether mimic-joint resolution is compiled in, same as the other
@@ -84,8 +86,7 @@ namespace articulus::cuda
 
         template <class T, bool HasMimic>
         __global__ void center_of_mass_vjp_kernel(ModelView<T> model,
-            BatchWorkspaceView<T> workspace, const T* q, const T* com_bar, T* q_bar,
-            bool robot_major)
+            BatchWorkspaceView<T> workspace, const T* q, const T* com_bar, T* q_bar)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -95,7 +96,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_transforms(kinematics);
             detail::DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env,
                 nullptr, nullptr };
-            context.frame_major_count = robot_major ? 1 : 0;
+            context.frame_blocks = 1;
             context.q_bar_output = q_bar;
             articulus::detail::algorithm_core::center_of_mass_vjp(context, com_bar);
         }
@@ -103,7 +104,7 @@ namespace articulus::cuda
         template <class T, bool HasMimic>
         __global__ void center_of_mass_jacobian_jvp_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* dq, T* jacobian,
-            T* jacobian_tangent, bool robot_major)
+            T* jacobian_tangent)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -113,7 +114,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_transforms(kinematics);
             detail::DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env,
                 nullptr, nullptr };
-            context.frame_major_count = robot_major ? model.nv : 0;
+            context.frame_blocks = model.nv;
             context.dq_input = dq;
             articulus::detail::algorithm_core::center_of_mass_jacobian_columns(
                 context, jacobian, jacobian_tangent);
@@ -121,8 +122,7 @@ namespace articulus::cuda
 
         template <class T, bool HasMimic>
         __global__ void center_of_mass_jacobian_vjp_kernel(ModelView<T> model,
-            BatchWorkspaceView<T> workspace, const T* q, const T* jacobian_bar, T* q_bar,
-            bool robot_major)
+            BatchWorkspaceView<T> workspace, const T* q, const T* jacobian_bar, T* q_bar)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -132,7 +132,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_transforms(kinematics);
             detail::DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env,
                 nullptr, nullptr };
-            context.frame_major_count = robot_major ? model.nv : 0;
+            context.frame_blocks = model.nv;
             context.q_bar_output = q_bar;
             articulus::detail::algorithm_core::center_of_mass_jacobian_vjp(context, jacobian_bar);
         }
@@ -276,8 +276,7 @@ namespace articulus::cuda
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
 
     template <class T>
-    void center_of_mass_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* com_bar,
-        bool robot_major, cudaStream_t stream)
+    void center_of_mass_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* com_bar, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -295,13 +294,13 @@ namespace articulus::cuda
             = mimic ? center_of_mass_vjp_kernel<T, true> : center_of_mass_vjp_kernel<T, false>;
         detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_vjp_threads_, stream,
             "center of mass VJP kernel launch", batch.model_view(), batch.workspace_view(),
-            batch.q_data(), com_bar, q_bar, robot_major);
+            batch.q_data(), com_bar, q_bar);
         batch.invalidate_computed_state();
     }
 
     template <class T>
     void center_of_mass_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* jacobian,
-        T* jacobian_tangent, bool robot_major, cudaStream_t stream)
+        T* jacobian_tangent, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -317,14 +316,13 @@ namespace articulus::cuda
                                   : center_of_mass_jacobian_jvp_kernel<T, false>;
         detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_jacobian_jvp_threads_,
             stream, "center of mass Jacobian JVP kernel launch", batch.model_view(),
-            batch.workspace_view(), batch.q_data(), batch.dq_data(), jacobian, jacobian_tangent,
-            robot_major);
+            batch.workspace_view(), batch.q_data(), batch.dq_data(), jacobian, jacobian_tangent);
         batch.invalidate_computed_state();
     }
 
     template <class T>
     void center_of_mass_jacobian_vjp(const DeviceModel<T>& model, Batch<T>& batch,
-        const T* jacobian_bar, bool robot_major, cudaStream_t stream)
+        const T* jacobian_bar, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -343,22 +341,22 @@ namespace articulus::cuda
                                   : center_of_mass_jacobian_vjp_kernel<T, false>;
         detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_jacobian_vjp_threads_,
             stream, "center of mass Jacobian VJP kernel launch", batch.model_view(),
-            batch.workspace_view(), batch.q_data(), jacobian_bar, q_bar, robot_major);
+            batch.workspace_view(), batch.q_data(), jacobian_bar, q_bar);
         batch.invalidate_computed_state();
     }
 
     template void center_of_mass_jacobian_jvp<float>(
-        const DeviceModel<float>&, Batch<float>&, float*, float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
     template void center_of_mass_jacobian_jvp<double>(
-        const DeviceModel<double>&, Batch<double>&, double*, double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
     template void center_of_mass_jacobian_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
     template void center_of_mass_jacobian_vjp<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
 
     template void center_of_mass_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
     template void center_of_mass_vjp<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
 
 } // namespace articulus::cuda

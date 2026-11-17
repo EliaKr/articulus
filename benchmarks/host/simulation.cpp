@@ -202,44 +202,44 @@ namespace articulus::benchmarks
             const int batch_size = options.robots;
             const std::size_t nq = static_cast<std::size_t>(model.nq());
             const std::size_t nv = static_cast<std::size_t>(model.nv());
-            const std::size_t stride = static_cast<std::size_t>(batch_size);
+            const std::size_t robots = static_cast<std::size_t>(batch_size);
             articulus::simd::Workspace<T, Width> workspace(model, batch_size, options.threads);
             apply_parameter_mode(options, model, batch_size, workspace);
 
-            std::vector<T> q(nq * stride);
-            std::vector<T> v(nv * stride, T(0));
-            std::vector<T> tau(nv * stride);
-            std::vector<T> acceleration(nv * stride);
-            std::vector<T> next_v(nv * stride);
-            std::vector<T> next_q(nq * stride);
-            const std::vector<T> zero_v(nv * stride, T(0));
-            const std::vector<T> zero_a(nv * stride, T(0));
-            std::vector<T> desired_q(nv * stride);
-            std::vector<T> desired_v(nv * stride, T(0));
+            std::vector<T> q(nq * robots);
+            std::vector<T> v(nv * robots, T(0));
+            std::vector<T> tau(nv * robots);
+            std::vector<T> acceleration(nv * robots);
+            std::vector<T> next_v(nv * robots);
+            std::vector<T> next_q(nq * robots);
+            const std::vector<T> zero_v(nv * robots, T(0));
+            const std::vector<T> zero_a(nv * robots, T(0));
+            std::vector<T> desired_q(nv * robots);
+            std::vector<T> desired_v(nv * robots, T(0));
 
             for (int robot = 0; robot < batch_size; ++robot) {
-                for (std::size_t coordinate = 0; coordinate < nq; ++coordinate) {
-                    q[coordinate * stride + static_cast<std::size_t>(robot)]
-                        = initial_q[coordinate];
-                }
+                std::copy(initial_q.begin(), initial_q.begin() + static_cast<std::ptrdiff_t>(nq),
+                    q.begin() + static_cast<std::ptrdiff_t>(robot * nq));
             }
             const std::vector<T> initial_q_batch = q;
 
             std::vector<T> replicated_forces;
             const T* forces_ptr = nullptr;
             if (!external_forces.empty()) {
-                replicated_forces.resize(static_cast<std::size_t>(6) * model.num_bodies() * stride);
-                for (int body = 0; body < model.num_bodies(); ++body) {
-                    const auto& force = external_forces[static_cast<std::size_t>(body)];
-                    const std::size_t body_offset = static_cast<std::size_t>(body) * 6 * stride;
-                    for (int robot = 0; robot < batch_size; ++robot) {
-                        const std::size_t robot_offset = static_cast<std::size_t>(robot);
-                        replicated_forces[body_offset + 0 * stride + robot_offset] = force.torque.x;
-                        replicated_forces[body_offset + 1 * stride + robot_offset] = force.torque.y;
-                        replicated_forces[body_offset + 2 * stride + robot_offset] = force.torque.z;
-                        replicated_forces[body_offset + 3 * stride + robot_offset] = force.force.x;
-                        replicated_forces[body_offset + 4 * stride + robot_offset] = force.force.y;
-                        replicated_forces[body_offset + 5 * stride + robot_offset] = force.force.z;
+                replicated_forces.resize(static_cast<std::size_t>(6) * model.num_bodies() * robots);
+                // Robot-major: robot r's wrench of body b at (r * bodies + b) * 6, torque first.
+                const std::size_t bodies = static_cast<std::size_t>(model.num_bodies());
+                for (int robot = 0; robot < batch_size; ++robot) {
+                    for (std::size_t body = 0; body < bodies; ++body) {
+                        const auto& force = external_forces[body];
+                        T* wrench = replicated_forces.data()
+                            + (static_cast<std::size_t>(robot) * bodies + body) * 6;
+                        wrench[0] = force.torque.x;
+                        wrench[1] = force.torque.y;
+                        wrench[2] = force.torque.z;
+                        wrench[3] = force.force.x;
+                        wrench[4] = force.force.y;
+                        wrench[5] = force.force.z;
                     }
                 }
                 forces_ptr = replicated_forces.data();
@@ -261,16 +261,16 @@ namespace articulus::benchmarks
                     const T sine = T(std::sin(omega * time_value));
                     const T cosine = T(std::cos(omega * time_value));
                     for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
-                        const T dq = initial_q_batch[coordinate * stride] + T(pid_amplitude) * sine;
+                        const T dq = initial_q_batch[coordinate] + T(pid_amplitude) * sine;
                         const T dv = T(pid_amplitude) * omega * cosine;
                         for (int robot = 0; robot < batch_size; ++robot) {
-                            desired_q[coordinate * stride + static_cast<std::size_t>(robot)] = dq;
-                            desired_v[coordinate * stride + static_cast<std::size_t>(robot)] = dv;
+                            desired_q[robot * nv + coordinate] = dq;
+                            desired_v[robot * nv + coordinate] = dv;
                         }
                     }
                     articulus::simd::rnea<T, Width>(model, workspace, q.data(), zero_v.data(),
                         zero_a.data(), forces_ptr, tau.data());
-                    for (std::size_t i = 0; i < nv * stride; ++i) {
+                    for (std::size_t i = 0; i < nv * robots; ++i) {
                         const T correction = std::clamp(
                             T(pid_kp) * (desired_q[i] - q[i]) + T(pid_kd) * (desired_v[i] - v[i]),
                             T(-pid_correction_limit), T(pid_correction_limit));
@@ -282,7 +282,7 @@ namespace articulus::benchmarks
                 }
                 articulus::simd::aba<T, Width>(model, workspace, q.data(), v.data(), tau.data(),
                     forces_ptr, acceleration.data());
-                for (std::size_t i = 0; i < nv * stride; ++i) {
+                for (std::size_t i = 0; i < nv * robots; ++i) {
                     next_v[i] = v[i] + T(timestep) * acceleration[i];
                 }
                 articulus::simd::integrate<T, Width>(
@@ -554,7 +554,7 @@ namespace articulus::benchmarks
                     fill_state(articulus_model, source, pose, false);
                     for (int coordinate = 0; coordinate < articulus_model.nq(); ++coordinate) {
                         initial_q[static_cast<std::size_t>(coordinate)]
-                            = source.q_at(coordinate)[0];
+                            = source.q_of(0)[coordinate];
                     }
                 }
                 if (uses_floating_balance(scenario)) {

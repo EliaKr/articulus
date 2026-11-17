@@ -73,10 +73,10 @@ template <class T> void test_cuda_jvp_match_scalar()
             dq_env[dof] = T(0.15) * T((dof * 2 + environment * 5) % 8 - 4);
             dv_env[dof] = T(0.25) * T((dof * 11 + environment * 7) % 13 - 6);
             dtau_env[dof] = T(0.35) * T((dof * 13 + environment * 4) % 10 - 5);
-            state.v_at(dof)[environment] = v[dof];
-            state.a_at(dof)[environment] = a[dof];
-            state.tau_at(dof)[environment] = tau[dof];
-            const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+            state.v_of(environment)[dof] = v[dof];
+            state.a_of(environment)[dof] = a[dof];
+            state.tau_of(environment)[dof] = tau[dof];
+            const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
             dq[idx] = dq_env[static_cast<std::size_t>(dof)];
             dv[idx] = dv_env[static_cast<std::size_t>(dof)];
             dtau[idx] = dtau_env[static_cast<std::size_t>(dof)];
@@ -84,13 +84,13 @@ template <class T> void test_cuda_jvp_match_scalar()
             x[idx] = T(0.45) * T((dof * 17 + environment * 9) % 12 - 6);
         }
         for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            state.q_at(coordinate)[environment] = q[coordinate];
+            state.q_of(environment)[coordinate] = q[coordinate];
         }
 
         std::vector<T> x_env(static_cast<std::size_t>(nv));
         for (int dof = 0; dof < nv; ++dof) {
             x_env[static_cast<std::size_t>(dof)]
-                = x[static_cast<std::size_t>(dof) * batch_size + environment];
+                = x[static_cast<std::size_t>(environment) * nv + dof];
         }
 
         std::vector<T> tau_out(static_cast<std::size_t>(nv)), dtau_out(tau_out);
@@ -107,7 +107,7 @@ template <class T> void test_cuda_jvp_match_scalar()
         articulus::inverse_mass_matvec(model, workspace, jvp, q.data(), dtau_env.data(), z.data());
 
         for (int dof = 0; dof < nv; ++dof) {
-            const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+            const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
             e_tau[idx] = tau_out[static_cast<std::size_t>(dof)];
             e_dtau[idx] = dtau_out[static_cast<std::size_t>(dof)];
             e_a[idx] = aba_a[static_cast<std::size_t>(dof)];

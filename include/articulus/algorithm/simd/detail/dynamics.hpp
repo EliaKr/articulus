@@ -16,44 +16,16 @@
 namespace articulus::simd::detail
 {
 
-    // One job per pack: its transforms, then job(packed_robot, worker), which runs a
-    // DynamicsPassContext with slot = worker. Doing both in one job, on one block of scratch per
-    // worker, keeps everything between them in cache and wakes the thread pool once per call.
+    // One job per pack on a PackBlock of the worker: the pack's q gathered, its transforms, then
+    // job(packed_robot, worker, block), which reads and writes the pack through the block. Doing
+    // both in one job, on one block of scratch per worker, keeps everything between them in cache
+    // and wakes the thread pool once per call.
     template <bool HasMimic, class T, int Width, class Job>
-    void for_each_dynamics_pack(
-        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, Job&& job)
-    {
-        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-            KinematicsContext<T, Width, HasMimic, true> context { model, workspace, q, packed_robot,
-                worker };
-            articulus::detail::algorithm_core::compute_transforms(context);
-            job(packed_robot, worker);
-        });
-    }
-
-    // for_each_dynamics_pack with the large outputs written through a tile (OutputTile): the job
-    // writes tile.output(i), with the tile attached to its context.
-    template <bool HasMimic, class T, int Width, std::size_t N, class Job>
-    void for_each_dynamics_tile(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const std::array<TileOutput<T>, N>& outputs, Job&& job)
-    {
-        for_each_output_tile(
-            workspace, outputs, [&](int packed_robot, int worker, const OutputTile<T, N>& tile) {
-                KinematicsContext<T, Width, HasMimic, true> context { model, workspace, q,
-                    packed_robot, worker };
-                articulus::detail::algorithm_core::compute_transforms(context);
-                job(packed_robot, worker, tile);
-            });
-    }
-
-    // for_each_dynamics_pack on a PackBlock of the worker: the job reads and writes the pack
-    // through it, whichever layout the caller's arrays have.
-    template <bool HasMimic, ArrayLayout Layout, class T, int Width, class Job>
     void for_each_block_pack(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, Job&& job)
     {
         workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-            PackBlock<T, Width, Layout> block { workspace.pack_block(worker), packed_robot * Width,
+            PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
                 workspace.batch_size() };
             KinematicsContext<T, Width, HasMimic, true> context { model, workspace,
                 block.input(q, model.nq()), packed_robot, worker };
@@ -63,16 +35,15 @@ namespace articulus::simd::detail
         });
     }
 
-    // for_each_block_pack with the large outputs written through a tile (OutputTile), as
-    // for_each_dynamics_tile; robot-major outputs are not tiled (pass them as null and write the
-    // caller's array).
-    template <bool HasMimic, ArrayLayout Layout, class T, int Width, std::size_t N, class Job>
+    // for_each_block_pack with the large outputs written through a tile (OutputTile): the job
+    // writes tile.output(i), with the tile attached to its context.
+    template <bool HasMimic, class T, int Width, std::size_t N, class Job>
     void for_each_block_tile(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const std::array<TileOutput<T>, N>& outputs, Job&& job)
     {
         for_each_output_tile(
             workspace, outputs, [&](int packed_robot, int worker, const OutputTile<T, N>& tile) {
-                PackBlock<T, Width, Layout> block { workspace.pack_block(worker),
+                PackBlock<T, Width> block { workspace.pack_block(worker),
                     packed_robot * Width, workspace.batch_size() };
                 KinematicsContext<T, Width, HasMimic, true> context { model, workspace,
                     block.input(q, model.nq()), packed_robot, worker };
@@ -83,12 +54,12 @@ namespace articulus::simd::detail
     }
 
     // for_each_block_pack with the transforms of `support` only (algorithm_core::frame_support).
-    template <bool HasMimic, ArrayLayout Layout, class T, int Width, class Job>
+    template <bool HasMimic, class T, int Width, class Job>
     void for_each_support_pack(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const int* support, int support_count, Job&& job)
     {
         workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-            PackBlock<T, Width, Layout> block { workspace.pack_block(worker), packed_robot * Width,
+            PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
                 workspace.batch_size() };
             KinematicsContext<T, Width, HasMimic, true> context { model, workspace,
                 block.input(q, model.nq()), packed_robot, worker };
@@ -163,7 +134,7 @@ namespace articulus::simd::detail
 
     template <class T, int Width>
     SpatialForce<Pack<T, Width>> load_external_force(
-        const T* source, int body, int batch_size, int base);
+        const T* source, int body, int bodies, int batch_size, int base);
 
     template <class T, int Width>
     SpatialMotion<Pack<T, Width>> packed_joint_subspace(const JointModelView<T>& joint, int column)
@@ -187,17 +158,17 @@ namespace articulus::simd::detail
         return result;
     }
 
+    // Body `body`'s wrench of the robots base .. base + Width - 1 from robot-major external
+    // forces, `source[(robot * bodies + body) * 6 + component]`.
     template <class T, int Width>
     SpatialForce<Pack<T, Width>> load_external_force(
-        const T* source, int body, int batch_size, int base)
+        const T* source, int body, int bodies, int batch_size, int base)
     {
-        const int first_component = body * 6;
-        return { { load_coordinate<T, Width>(source, first_component, batch_size, base),
-                     load_coordinate<T, Width>(source, first_component + 1, batch_size, base),
-                     load_coordinate<T, Width>(source, first_component + 2, batch_size, base) },
-            { load_coordinate<T, Width>(source, first_component + 3, batch_size, base),
-                load_coordinate<T, Width>(source, first_component + 4, batch_size, base),
-                load_coordinate<T, Width>(source, first_component + 5, batch_size, base) } };
+        const int first = body * 6, entries = bodies * 6;
+        const auto load = [&](int component) {
+            return load_robot_major<T, Width>(source, first + component, entries, batch_size, base);
+        };
+        return { { load(0), load(1), load(2) }, { load(3), load(4), load(5) } };
     }
 
     template <class T, int Width> Pack<T, Width> packed_abs(Pack<T, Width> value)

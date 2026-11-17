@@ -81,9 +81,9 @@ def test_scalar_identities_and_adjoints(seed, floating, mimic):
 
 
 def per_robot(function, *arrays):
-    """Stacks function(robot's columns) over the last axis of each (dims, batch) array."""
-    count = arrays[0].shape[-1]
-    return np.stack([function(*(x[..., i] for x in arrays)) for i in range(count)], axis=-1)
+    """Stacks function(robot's rows) over the first axis of each (batch, dims) array."""
+    count = arrays[0].shape[0]
+    return np.stack([function(*(x[i] for x in arrays)) for i in range(count)])
 
 
 @pytest.mark.parametrize("seed,floating,mimic", TREES[:4])
@@ -91,9 +91,9 @@ def test_batch_matches_scalar(seed, floating, mimic):
     model, contacts = with_contacts(seed, floating, mimic)
     count = 7
     rng = np.random.default_rng(seed)
-    q = np.stack([arti.random_configuration(model, seed=seed * 100 + i) for i in range(count)], axis=1)
-    v, a, bar = (rng.uniform(-1, 1, (model.nv, count)) for _ in range(3))
-    lam = rng.uniform(-1, 1, (contacts.force_dimension, count))
+    q = np.stack([arti.random_configuration(model, seed=seed * 100 + i) for i in range(count)])
+    v, a, bar = (rng.uniform(-1, 1, (count, model.nv)) for _ in range(3))
+    lam = rng.uniform(-1, 1, (count, contacts.force_dimension))
     ws = arti.batch.BatchWorkspace(model, count)
     kw = dict(contacts=contacts, contact_forces=lam)
 
@@ -102,13 +102,13 @@ def test_batch_matches_scalar(seed, floating, mimic):
                                atol=1e-9)
     expected = per_robot(lambda *x: np.concatenate(arti.rnea_vjp(model, *x[:4], contacts=contacts, contact_forces=x[4])),
                          q, v, a, bar, lam)
-    got = np.concatenate(arti.batch.rnea_vjp(ws, q, v, a, bar, **kw), axis=0)
+    got = np.concatenate(arti.batch.rnea_vjp(ws, q, v, a, bar, **kw), axis=1)
     np.testing.assert_allclose(got, expected, atol=1e-9)
     np.testing.assert_allclose(arti.batch.contact_jacobian(ws, contacts, q),
                                per_robot(lambda x: arti.contact_jacobian(model, contacts, x), q), atol=1e-12)
     np.testing.assert_allclose(arti.batch.contact_acceleration(ws, contacts, q, v, a),
                                per_robot(lambda *x: arti.contact_acceleration(model, contacts, *x), q, v, a), atol=1e-10)
-    got = np.concatenate(arti.batch.contact_jacobian_transpose_matvec_vjp(ws, contacts, q, bar, lam), axis=0)
+    got = np.concatenate(arti.batch.contact_jacobian_transpose_matvec_vjp(ws, contacts, q, bar, lam), axis=1)
     expected = per_robot(lambda *x: np.concatenate(arti.contact_jacobian_transpose_matvec_vjp(model, contacts, *x)),
                          q, bar, lam)
     np.testing.assert_allclose(got, expected, atol=1e-10)
@@ -139,10 +139,10 @@ def test_cuda_matches_scalar(seed, floating, mimic):
     model, contacts = with_contacts(seed, floating, mimic)
     count = 9
     rng = np.random.default_rng(seed)
-    q = np.stack([arti.random_configuration(model, seed=seed * 100 + i) for i in range(count)], axis=1)
-    v, a, bar = (rng.uniform(-1, 1, (model.nv, count)) for _ in range(3))
+    q = np.stack([arti.random_configuration(model, seed=seed * 100 + i) for i in range(count)])
+    v, a, bar = (rng.uniform(-1, 1, (count, model.nv)) for _ in range(3))
     m = contacts.force_dimension
-    lam, r_bar = rng.uniform(-1, 1, (m, count)), rng.uniform(-1, 1, (m, count))
+    lam, r_bar = rng.uniform(-1, 1, (count, m)), rng.uniform(-1, 1, (count, m))
     device = cu.DeviceModel(model)
     b = cu.Batch(device, model, count)
     b.upload(q=q, v=v, a=a)
@@ -165,7 +165,7 @@ def test_cuda_matches_scalar(seed, floating, mimic):
                                per_robot(lambda *x: arti.contact_jacobian_transpose_matvec(model, contacts, *x), q, lam), atol=1e-10)
     np.testing.assert_allclose(cu.contact_acceleration(b),
                                per_robot(lambda *x: arti.contact_acceleration(model, contacts, *x), q, v, a), atol=1e-10)
-    got = np.concatenate(cu.contact_acceleration_vjp(b, r_bar), axis=0)
+    got = np.concatenate(cu.contact_acceleration_vjp(b, r_bar), axis=1)
     expected = per_robot(lambda *x: np.concatenate(arti.contact_acceleration_vjp(model, contacts, *x)), q, v, a, r_bar)
     np.testing.assert_allclose(got, expected, atol=1e-9)
     b.clear_contacts()

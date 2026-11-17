@@ -8,10 +8,9 @@
  *
  * @details Every one of `SE3<T>`/`SO3<T>`/`SE2<T>`'s relevant methods is already qualified
  * `ARTICULUS_HD` (host and device) -- these kernels do not reimplement any math, they only call
- * that existing, already-validated code once per thread, one thread per (batch) robot. Unlike
- * the dynamics `Batch<T>` (coordinate-major, environment-fastest), there is no batch container
- * here at all: every function takes a raw `(batch, dims)` row-major buffer directly (the same
- * layout a PyTorch tensor already uses), so there is nothing to transpose.
+ * that existing, already-validated code once per thread, one thread per (batch) robot. There is
+ * no batch container here: every function takes a raw `(batch, dims)` row-major buffer directly
+ * (the robot-major layout of the dynamics `Batch<T>` and of a PyTorch tensor).
  */
 // clang-format on
 

@@ -10,7 +10,7 @@ namespace articulus::examples
 {
 
     // N random valid configurations with random velocities and accelerations, in the batch layout
-    // (coordinate-major, robot fastest: q[coordinate * N + robot]).
+    // (robot-major: robot r's q at q + r * nq).
     inline BatchState<double> random_states(const Model<double>& model, int robots, unsigned seed)
     {
         BatchState<double> state(model, robots);
@@ -20,11 +20,11 @@ namespace articulus::examples
         for (int robot = 0; robot < robots; ++robot) {
             random_configuration(model, rng, q.data());
             for (int c = 0; c < model.nq(); ++c) {
-                state.q_at(c)[robot] = q[c];
+                state.q_of(robot)[c] = q[c];
             }
             for (int c = 0; c < model.nv(); ++c) {
-                state.v_at(c)[robot] = uniform(rng);
-                state.a_at(c)[robot] = uniform(rng);
+                state.v_of(robot)[c] = uniform(rng);
+                state.a_of(robot)[c] = uniform(rng);
             }
         }
         return state;
@@ -43,11 +43,11 @@ namespace articulus::examples
         const int nq = model.nq(), nv = model.nv();
         Vec q(nq), v(nv), a(nv);
         for (int c = 0; c < nq; ++c) {
-            q[c] = state.q_at(c)[robot];
+            q[c] = state.q_of(robot)[c];
         }
         for (int c = 0; c < nv; ++c) {
-            v[c] = state.v_at(c)[robot];
-            a[c] = state.a_at(c)[robot];
+            v[c] = state.v_of(robot)[c];
+            a[c] = state.a_of(robot)[c];
         }
         Reference reference { Vec(nv), Vec(nv * nv), Vec(6 * nv) };
         rnea(model, workspace, q.data(), v.data(), a.data(), reference.tau.data());
@@ -57,21 +57,21 @@ namespace articulus::examples
     }
 
     // Largest absolute difference between what the batch computed for `robot` and the scalar
-    // reference. Batch outputs: tau[c * N + r]; mass matrix M[(i * nv + j) * N + r]; Jacobian J[(6
-    // * col + row) * N + r].
-    inline double worst_error(const Reference& reference, const Vec& tau, const Vec& M,
-        const Vec& J, int robots, int robot)
+    // reference. A batch output is the scalar outputs stacked robot by robot, so robot r's block
+    // starts at r times the scalar output's size.
+    inline double worst_error(
+        const Reference& reference, const Vec& tau, const Vec& M, const Vec& J, int robot)
     {
         double worst = 0;
-        for (std::size_t i = 0; i < reference.tau.size(); ++i) {
-            worst = std::max(worst, std::abs(tau[i * robots + robot] - reference.tau[i]));
-        }
-        for (std::size_t i = 0; i < reference.M.size(); ++i) {
-            worst = std::max(worst, std::abs(M[i * robots + robot] - reference.M[i]));
-        }
-        for (std::size_t i = 0; i < reference.J.size(); ++i) {
-            worst = std::max(worst, std::abs(J[i * robots + robot] - reference.J[i]));
-        }
+        const auto compare = [&](const Vec& batch, const Vec& scalar) {
+            const std::size_t base = static_cast<std::size_t>(robot) * scalar.size();
+            for (std::size_t i = 0; i < scalar.size(); ++i) {
+                worst = std::max(worst, std::abs(batch[base + i] - scalar[i]));
+            }
+        };
+        compare(tau, reference.tau);
+        compare(M, reference.M);
+        compare(J, reference.J);
         return worst;
     }
 

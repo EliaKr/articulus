@@ -300,6 +300,8 @@ namespace articulus
             context.crba_subtree_columns_data = workspace.crba_subtree_columns_data();
             context.crba_subtree_child_offset_data = workspace.crba_subtree_child_offset_data();
             context.inverse_mass_matrix_fcrb_data = workspace.inverse_mass_matrix_fcrb_data();
+            context.inverse_mass_matrix_carry_slot_data
+                = workspace.inverse_mass_matrix_carry_slot_data();
             context.minv_world_transform_data = workspace.minv_world_transform_data();
             context.world_subspace_data = workspace.world_subspace_data();
             context.minv_world_u_data = workspace.minv_world_u_data();

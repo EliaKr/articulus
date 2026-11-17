@@ -6,7 +6,7 @@
  * @brief Packed CPU SIMD time derivatives of the body and frame geometric Jacobians.
  *
  * Same conventions as the scalar `algorithm/jacobian_time_derivative.hpp` and the same output
- * layout as the batched Jacobians (column-major, environment-fastest). Requires the body poses
+ * layout as the batched Jacobians (robot-major, each robot's column-major). Requires the body poses
  * and velocities; the `(q, v)` overloads compute them.
  */
 // clang-format on

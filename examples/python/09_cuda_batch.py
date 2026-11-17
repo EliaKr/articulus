@@ -1,4 +1,4 @@
-"""Many robots at once on the GPU. The batch lives on the device (batch = last axis); the host uploads the
+"""Many robots at once on the GPU. The batch lives on the device (batch = first axis); the host uploads the
 states once, launches algorithms (asynchronous), and downloads only what it needs. Here: RNEA, CRBA, a frame
 Jacobian and an ABA round trip on N random states, checked against the scalar algorithms and timed."""
 import sys
@@ -39,8 +39,8 @@ report = Report()
 worst = 0.0
 for sample in (0, N // 2, N - 1):
     tau_ref, M_ref, J_ref = scalar_reference(model, q, v, a, sample, frame)
-    worst = max(worst, np.abs(tau[:, sample] - tau_ref).max(), np.abs(M[..., sample] - M_ref).max(),
-                np.abs(J[..., sample] - J_ref).max())
+    worst = max(worst, np.abs(tau[sample] - tau_ref).max(), np.abs(M[sample] - M_ref).max(),
+                np.abs(J[sample] - J_ref).max())
 report.small(worst, 1e-9, "RNEA, CRBA and Jacobian of 3 sample robots match the scalar algorithms")
 
 # ABA reads the device's q, v and the tau RNEA just left there.

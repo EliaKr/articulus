@@ -20,7 +20,7 @@ namespace articulus::cuda
         DynamicsProductArguments<T> arguments;
         arguments.y = batch.tau_data();
         detail::launch_dynamics_product<DynamicsProduct::generalized_gravity>(
-            batch, arguments, static_cast<const T*>(nullptr), false, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
@@ -34,7 +34,7 @@ namespace articulus::cuda
         arguments.y = batch.tau_data();
         arguments.dy = batch.rnea_jvp_dtau_device();
         detail::launch_dynamics_product<DynamicsProduct::generalized_gravity_jvp>(
-            batch, arguments, static_cast<const T*>(nullptr), false, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
@@ -48,7 +48,7 @@ namespace articulus::cuda
         arguments.y = batch.tau_data();
         arguments.q_bar = batch.rnea_vjp_q_bar_device();
         detail::launch_dynamics_product<DynamicsProduct::generalized_gravity_vjp>(
-            batch, arguments, static_cast<const T*>(nullptr), false, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
@@ -62,7 +62,7 @@ namespace articulus::cuda
         arguments.h = energy;
         arguments.q_bar = gradient ? batch.rnea_vjp_q_bar_device() : nullptr;
         detail::launch_dynamics_product<DynamicsProduct::potential_energy>(
-            batch, arguments, static_cast<const T*>(nullptr), false, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
@@ -78,7 +78,7 @@ namespace articulus::cuda
         arguments.q_bar = gradient ? batch.rnea_vjp_q_bar_device() : nullptr;
         arguments.v_bar = gradient ? batch.rnea_vjp_v_bar_device() : nullptr;
         detail::launch_dynamics_product<DynamicsProduct::kinetic_energy>(
-            batch, arguments, static_cast<const T*>(nullptr), false, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template void generalized_gravity<float>(

@@ -147,18 +147,19 @@ namespace articulus::simd
         std::fill_n(ddq_dq, n * n * batch, T(0));
         std::fill_n(ddq_dv, n * n * batch, T(0));
         // Column c of da/dx is -sum_k Minv[.][k] D[k][c]; Minv is symmetric, so Minv[.][k] is row
-        // k.
-        for (std::size_t k = 0; k < n; ++k) {
-            for (std::size_t column = 0; column < n; ++column) {
-                const T* value_q = tree.reduced_a.data() + (k * n + column) * batch;
-                const T* value_v = tree.reduced_b.data() + (k * n + column) * batch;
+        // k. Each robot's matrices are contiguous.
+        for (std::size_t e = 0; e < batch; ++e) {
+            const T* minv = ddq_dtau + e * n * n;
+            const T* d_q = tree.reduced_a.data() + e * n * n;
+            const T* d_v = tree.reduced_b.data() + e * n * n;
+            T* out_q = ddq_dq + e * n * n;
+            T* out_v = ddq_dv + e * n * n;
+            for (std::size_t k = 0; k < n; ++k) {
                 for (std::size_t r = 0; r < n; ++r) {
-                    const T* row = ddq_dtau + (k * n + r) * batch;
-                    T* out_q = ddq_dq + (r * n + column) * batch;
-                    T* out_v = ddq_dv + (r * n + column) * batch;
-                    for (std::size_t e = 0; e < batch; ++e) {
-                        out_q[e] -= value_q[e] * row[e];
-                        out_v[e] -= value_v[e] * row[e];
+                    const T weight = minv[k * n + r];
+                    for (std::size_t column = 0; column < n; ++column) {
+                        out_q[r * n + column] -= d_q[k * n + column] * weight;
+                        out_v[r * n + column] -= d_v[k * n + column] * weight;
                     }
                 }
             }
@@ -207,14 +208,20 @@ namespace articulus::simd
                 { ddq_dv, entries, detail::TileStart::overwrite },
                 { ddq_dtau, entries, detail::TileStart::overwrite } }
         };
-        detail::for_each_dynamics_tile<false>(model, workspace, q, outputs,
-            [&](int packed_robot, int worker, const detail::OutputTile<T, 3>& tile) {
-                detail::DynamicsPassContext<T, Width> context { model, workspace, v, nullptr,
-                    packed_robot, external_forces, nullptr, tau, a };
+        const int nv = model.nv();
+        detail::for_each_block_tile<false>(model, workspace, q, outputs,
+            [&](int packed_robot, int worker, detail::PackBlock<T, Width>& block,
+                const detail::OutputTile<T, 3>& tile) {
+                const T* pack_v = block.input(v, nv);
+                const T* pack_tau = block.input(tau, nv);
+                T* pack_a = block.output(nv);
+                detail::DynamicsPassContext<T, Width> context { model, workspace, pack_v, nullptr,
+                    packed_robot, external_forces, nullptr, pack_tau, pack_a };
                 context.slot = worker;
                 context.storage = &storage;
+                block.attach(context);
                 tile.attach(context);
-                detail::attach_contacts<ArrayLayout::coordinate_major>(
+                detail::attach_contacts(
                     context, contacts, contact_arrays);
                 articulus::detail::algorithm_core::aba_derivatives(
                     context, workspace.root_acceleration(packed_robot), tile.output(2));
@@ -222,6 +229,7 @@ namespace articulus::simd
                 context.poison_matrix(tile.output(2));
                 context.poison_matrix(tile.output(0));
                 context.poison_matrix(tile.output(1));
+                block.store(pack_a, a, nv);
             });
     }
 
@@ -232,12 +240,12 @@ namespace articulus::simd
      *
      * @param model Shared articulated model.
      * @param workspace SIMD workspace (derivative scratch allocated on first use).
-     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param q Configurations, `q[env * nq + coordinate]`.
      * @param v Velocities, same layout as `a`.
      * @param tau Applied generalized forces, same layout.
      * @param external_forces Optional body-local wrenches laid out as
-     * `F[(body * 6 + component) * batch_size + env]`, or `nullptr`.
-     * @param ddq_dq Output @f$\partial a/\partial q@f$, `[(row * nv + column) * batch_size + env]`.
+     * `F[(env * num_bodies + body) * 6 + component]`, or `nullptr`.
+     * @param ddq_dq Output @f$\partial a/\partial q@f$, `[(env * nv + row) * nv + column]`.
      * @param ddq_dv Output @f$\partial a/\partial v@f$, same layout.
      * @param ddq_dtau Output @f$\partial a/\partial\tau=M^{-1}@f$, same layout.
      * @param a Optional output for the primal accelerations (as `aba` would return).
@@ -312,7 +320,7 @@ namespace articulus::simd
     // clang-format off
     /**
      * @overload
-     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`. They add to any
+     * @brief With contacts: `contacts.forces[robot * force_dimension + entry]`. They add to any
      * `external_forces` (which may be null).
      */
     // clang-format on

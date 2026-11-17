@@ -104,11 +104,11 @@ namespace articulus_test::simd_configuration
                 v_lane[coordinate] = T(0.01) * (T(coordinate) - T(5)) + T(0.001) * scale;
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                q[static_cast<std::size_t>(environment) * nq + coordinate]
                     = q_lane[coordinate];
             }
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                v[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                v[static_cast<std::size_t>(environment) * nv + coordinate]
                     = v_lane[coordinate];
             }
 
@@ -120,13 +120,12 @@ namespace articulus_test::simd_configuration
             articulus::interpolate(
                 model, q_lane.data(), next_lane.data(), T(0.5), interpolation_lane.data());
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                expected_next[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                expected_next[static_cast<std::size_t>(environment) * nq + coordinate]
                     = next_lane[coordinate];
-                expected_interpolation[static_cast<std::size_t>(coordinate) * batch_size
-                    + environment] = interpolation_lane[coordinate];
+                expected_interpolation[static_cast<std::size_t>(environment) * nq + coordinate] = interpolation_lane[coordinate];
             }
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                expected_difference[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                expected_difference[static_cast<std::size_t>(environment) * nv + coordinate]
                     = difference_lane[coordinate];
             }
             expected_distance[environment]
@@ -157,13 +156,11 @@ namespace articulus_test::simd_configuration
             T se3_dot { };
             for (int coordinate = 0; coordinate < 4; ++coordinate) {
                 so3_dot
-                    += actual[static_cast<std::size_t>(so3 + coordinate) * batch_size + environment]
-                    * expected_next[static_cast<std::size_t>(so3 + coordinate) * batch_size
-                        + environment];
+                    += actual[static_cast<std::size_t>(environment) * nq + so3 + coordinate]
+                    * expected_next[static_cast<std::size_t>(environment) * nq + so3 + coordinate];
                 se3_dot
-                    += actual[static_cast<std::size_t>(se3 + coordinate) * batch_size + environment]
-                    * expected_next[static_cast<std::size_t>(se3 + coordinate) * batch_size
-                        + environment];
+                    += actual[static_cast<std::size_t>(environment) * nq + se3 + coordinate]
+                    * expected_next[static_cast<std::size_t>(environment) * nq + se3 + coordinate];
             }
             const T so3_sign = so3_dot < T(0) ? T(-1) : T(1);
             const T se3_sign = se3_dot < T(0) ? T(-1) : T(1);
@@ -171,10 +168,9 @@ namespace articulus_test::simd_configuration
                 const T sign = coordinate >= so3 && coordinate < so3 + 4
                     ? so3_sign
                     : (coordinate >= se3 && coordinate < se3 + 4 ? se3_sign : T(1));
-                expect_near(actual[static_cast<std::size_t>(coordinate) * batch_size + environment],
+                expect_near(actual[static_cast<std::size_t>(environment) * nq + coordinate],
                     sign
-                        * expected_next[static_cast<std::size_t>(coordinate) * batch_size
-                            + environment],
+                        * expected_next[static_cast<std::size_t>(environment) * nq + coordinate],
                     T(3e-5), "SIMD configuration integrate mismatch");
             }
         }
@@ -186,13 +182,11 @@ namespace articulus_test::simd_configuration
             T se3_dot { };
             for (int coordinate = 0; coordinate < 4; ++coordinate) {
                 so3_dot
-                    += actual[static_cast<std::size_t>(so3 + coordinate) * batch_size + environment]
-                    * expected_interpolation[static_cast<std::size_t>(so3 + coordinate) * batch_size
-                        + environment];
+                    += actual[static_cast<std::size_t>(environment) * nq + so3 + coordinate]
+                    * expected_interpolation[static_cast<std::size_t>(environment) * nq + so3 + coordinate];
                 se3_dot
-                    += actual[static_cast<std::size_t>(se3 + coordinate) * batch_size + environment]
-                    * expected_interpolation[static_cast<std::size_t>(se3 + coordinate) * batch_size
-                        + environment];
+                    += actual[static_cast<std::size_t>(environment) * nq + se3 + coordinate]
+                    * expected_interpolation[static_cast<std::size_t>(environment) * nq + se3 + coordinate];
             }
             const T so3_sign = so3_dot < T(0) ? T(-1) : T(1);
             const T se3_sign = se3_dot < T(0) ? T(-1) : T(1);
@@ -200,10 +194,9 @@ namespace articulus_test::simd_configuration
                 const T sign = coordinate >= so3 && coordinate < so3 + 4
                     ? so3_sign
                     : (coordinate >= se3 && coordinate < se3 + 4 ? se3_sign : T(1));
-                expect_near(actual[static_cast<std::size_t>(coordinate) * batch_size + environment],
+                expect_near(actual[static_cast<std::size_t>(environment) * nq + coordinate],
                     sign
-                        * expected_interpolation[static_cast<std::size_t>(coordinate) * batch_size
-                            + environment],
+                        * expected_interpolation[static_cast<std::size_t>(environment) * nq + coordinate],
                     T(3e-5), "SIMD configuration interpolate mismatch");
             }
         }
@@ -254,14 +247,14 @@ namespace articulus_test::simd_configuration
         articulus::simd::zero(model, workspace, actual.data());
         for (int environment = 0; environment < batch_size; ++environment) {
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                expect_near(actual[static_cast<std::size_t>(coordinate) * batch_size + environment],
+                expect_near(actual[static_cast<std::size_t>(environment) * nq + coordinate],
                     expected_zero[coordinate], T(3e-6), "SIMD zero configuration mismatch");
             }
         }
         articulus::simd::neutral(model, workspace, actual.data());
         for (int environment = 0; environment < batch_size; ++environment) {
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                expect_near(actual[static_cast<std::size_t>(coordinate) * batch_size + environment],
+                expect_near(actual[static_cast<std::size_t>(environment) * nq + coordinate],
                     expected_neutral[coordinate], T(3e-6), "SIMD neutral configuration mismatch");
             }
         }
@@ -284,7 +277,7 @@ namespace articulus_test::simd_configuration
                 throw std::runtime_error("SIMD random configuration is invalid");
             }
         }
-        actual[static_cast<std::size_t>(so3) * batch_size] = T(2);
+        actual[static_cast<std::size_t>(so3)] = T(2);
         articulus::simd::is_configuration_valid(model, workspace, actual.data(), valid.data());
         if (valid[0] != 0) {
             throw std::runtime_error("SIMD validity accepted an invalid quaternion");
@@ -399,7 +392,7 @@ namespace articulus_test::simd_configuration
             for (int environment = 0; environment < batch_size; ++environment) {
                 articulus::random_configuration(model, scalar_generator, scalar.data(), T(2));
                 for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                    if (batched[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                    if (batched[static_cast<std::size_t>(environment) * nq + coordinate]
                         != scalar[static_cast<std::size_t>(coordinate)]) {
                         throw std::runtime_error(
                             "SIMD random configuration differs from the scalar sequence");
@@ -415,8 +408,8 @@ namespace articulus_test::simd_configuration
     }
 
     // The batched JVPs, VJPs and dense Jacobians of integrate, difference and interpolate match the
-    // scalar ones robot by robot, coordinate-major and robot-major, on a batch with a partial
-    // trailing pack and a model with every joint type, a fixed and a mimic joint.
+    // scalar ones robot by robot, on a batch with a partial trailing pack and a model with every
+    // joint type, a fixed and a mimic joint.
     template <class T, int Width> void test_derivatives_match_scalar()
     {
         namespace cd = articulus_test::configuration_derivatives;
@@ -439,108 +432,64 @@ namespace articulus_test::simd_configuration
         const auto vectors
             = [&](int dims) { return std::vector<T>(static_cast<std::size_t>(dims) * robots); };
 
-        // Robot-major: the states' own layout.
+        // The states' own arrays, robot-major, with the dense Jacobians.
         {
-            auto q_next = vectors(nq), dq_next = vectors(nv), q_bar = vectors(nv),
-                 v_bar = vectors(nv), value = vectors(nv), tangent = vectors(nv),
-                 from_bar = vectors(nv), to_bar = vectors(nv), q = vectors(nq), dq = vectors(nv);
-            std::vector<T> alpha_bar(static_cast<std::size_t>(robots));
-            namespace rm = articulus::simd::robot_major;
-            rm::integrate_jvp(model, workspace, states.q_from.data(), states.v.data(), T(cd::dt),
-                states.dq_from.data(), states.dv.data(), q_next.data(), dq_next.data());
-            expect_rows(q_next, r.q_next, "robot-major integrate_jvp value");
-            expect_rows(dq_next, r.dq_next, "robot-major integrate_jvp");
-            rm::integrate(
-                model, workspace, states.q_from.data(), states.v.data(), T(cd::dt), q_next.data());
-            expect_rows(q_next, r.q_next, "robot-major integrate");
-            rm::integrate_vjp(model, workspace, states.q_from.data(), states.v.data(), T(cd::dt),
-                states.bar.data(), q_bar.data(), v_bar.data());
-            expect_rows(q_bar, r.integrate_q_bar, "robot-major integrate_vjp q_bar");
-            expect_rows(v_bar, r.integrate_v_bar, "robot-major integrate_vjp v_bar");
-            rm::difference_jvp(model, workspace, states.q_from.data(), states.q_to.data(),
-                states.dq_from.data(), states.dq_to.data(), value.data(), tangent.data());
-            expect_rows(value, r.difference, "robot-major difference_jvp value");
-            expect_rows(tangent, r.ddifference, "robot-major difference_jvp");
-            rm::difference(
-                model, workspace, states.q_from.data(), states.q_to.data(), value.data());
-            expect_rows(value, r.difference, "robot-major difference");
-            rm::difference_vjp(model, workspace, states.q_from.data(), states.q_to.data(),
-                states.bar.data(), from_bar.data(), to_bar.data());
-            expect_rows(from_bar, r.difference_from_bar, "robot-major difference_vjp q_from_bar");
-            expect_rows(to_bar, r.difference_to_bar, "robot-major difference_vjp q_to_bar");
-            rm::interpolate_jvp(model, workspace, states.q_from.data(), states.q_to.data(),
-                T(cd::alpha), states.dq_from.data(), states.dq_to.data(), T(cd::dalpha), q.data(),
-                dq.data());
-            expect_rows(q, r.interpolated, "robot-major interpolate_jvp value");
-            expect_rows(dq, r.dinterpolated, "robot-major interpolate_jvp");
-            rm::interpolate(
-                model, workspace, states.q_from.data(), states.q_to.data(), T(cd::alpha), q.data());
-            expect_rows(q, r.interpolated, "robot-major interpolate");
-            rm::interpolate_vjp(model, workspace, states.q_from.data(), states.q_to.data(),
-                T(cd::alpha), states.bar.data(), from_bar.data(), to_bar.data(), alpha_bar.data());
-            expect_rows(from_bar, r.interpolate_from_bar, "robot-major interpolate_vjp q_from_bar");
-            expect_rows(to_bar, r.interpolate_to_bar, "robot-major interpolate_vjp q_to_bar");
-            expect_rows(alpha_bar, r.alpha_bar, "robot-major interpolate_vjp alpha_bar");
-        }
-
-        // Coordinate-major, the batch's own layout, with the dense Jacobians.
-        {
-            const auto columns = [&](const std::vector<T>& rows, int dims) {
-                return cd::coordinate_major(rows, robots, dims);
-            };
-            const auto q_from = columns(states.q_from, nq), q_to = columns(states.q_to, nq),
-                       v = columns(states.v, nv), dq_from = columns(states.dq_from, nv),
-                       dq_to = columns(states.dq_to, nv), dv = columns(states.dv, nv),
-                       bar = columns(states.bar, nv);
             auto q_next = vectors(nq), dq_next = vectors(nv), q_bar = vectors(nv),
                  v_bar = vectors(nv), value = vectors(nv), tangent = vectors(nv),
                  from_bar = vectors(nv), to_bar = vectors(nv), q = vectors(nq), dq = vectors(nv),
                  first = vectors(nv * nv), second = vectors(nv * nv), third = vectors(nv);
             std::vector<T> alpha_bar(static_cast<std::size_t>(robots));
-            const auto expect_columns
-                = [&](const std::vector<T>& actual, const std::vector<T>& expected, int dims,
-                      const std::string& message) {
-                      expect_rows(cd::robot_major(actual, robots, dims), expected, message);
-                  };
-            articulus::simd::integrate_jvp(model, workspace, q_from.data(), v.data(), T(cd::dt),
-                dq_from.data(), dv.data(), q_next.data(), dq_next.data());
-            expect_columns(q_next, r.q_next, nq, "integrate_jvp value");
-            expect_columns(dq_next, r.dq_next, nv, "integrate_jvp");
-            articulus::simd::integrate_vjp(model, workspace, q_from.data(), v.data(), T(cd::dt),
-                bar.data(), q_bar.data(), v_bar.data());
-            expect_columns(q_bar, r.integrate_q_bar, nv, "integrate_vjp q_bar");
-            expect_columns(v_bar, r.integrate_v_bar, nv, "integrate_vjp v_bar");
-            articulus::simd::integrate_derivatives(
-                model, workspace, q_from.data(), v.data(), T(cd::dt), first.data(), second.data());
-            expect_columns(first, r.dq_next_dq, nv * nv, "integrate_derivatives d/dq");
-            expect_columns(second, r.dq_next_dv, nv * nv, "integrate_derivatives d/dv");
-            articulus::simd::difference_jvp(model, workspace, q_from.data(), q_to.data(),
-                dq_from.data(), dq_to.data(), value.data(), tangent.data());
-            expect_columns(value, r.difference, nv, "difference_jvp value");
-            expect_columns(tangent, r.ddifference, nv, "difference_jvp");
-            articulus::simd::difference_vjp(model, workspace, q_from.data(), q_to.data(),
-                bar.data(), from_bar.data(), to_bar.data());
-            expect_columns(from_bar, r.difference_from_bar, nv, "difference_vjp q_from_bar");
-            expect_columns(to_bar, r.difference_to_bar, nv, "difference_vjp q_to_bar");
-            articulus::simd::difference_derivatives(
-                model, workspace, q_from.data(), q_to.data(), first.data(), second.data());
-            expect_columns(first, r.dv_dq_from, nv * nv, "difference_derivatives d/dq_from");
-            expect_columns(second, r.dv_dq_to, nv * nv, "difference_derivatives d/dq_to");
-            articulus::simd::interpolate_jvp(model, workspace, q_from.data(), q_to.data(),
-                T(cd::alpha), dq_from.data(), dq_to.data(), T(cd::dalpha), q.data(), dq.data());
-            expect_columns(q, r.interpolated, nq, "interpolate_jvp value");
-            expect_columns(dq, r.dinterpolated, nv, "interpolate_jvp");
-            articulus::simd::interpolate_vjp(model, workspace, q_from.data(), q_to.data(),
-                T(cd::alpha), bar.data(), from_bar.data(), to_bar.data(), alpha_bar.data());
-            expect_columns(from_bar, r.interpolate_from_bar, nv, "interpolate_vjp q_from_bar");
-            expect_columns(to_bar, r.interpolate_to_bar, nv, "interpolate_vjp q_to_bar");
+            namespace simd = articulus::simd;
+            simd::integrate_jvp(model, workspace, states.q_from.data(), states.v.data(), T(cd::dt),
+                states.dq_from.data(), states.dv.data(), q_next.data(), dq_next.data());
+            expect_rows(q_next, r.q_next, "integrate_jvp value");
+            expect_rows(dq_next, r.dq_next, "integrate_jvp");
+            simd::integrate(
+                model, workspace, states.q_from.data(), states.v.data(), T(cd::dt), q_next.data());
+            expect_rows(q_next, r.q_next, "integrate");
+            simd::integrate_vjp(model, workspace, states.q_from.data(), states.v.data(), T(cd::dt),
+                states.bar.data(), q_bar.data(), v_bar.data());
+            expect_rows(q_bar, r.integrate_q_bar, "integrate_vjp q_bar");
+            expect_rows(v_bar, r.integrate_v_bar, "integrate_vjp v_bar");
+            simd::difference_jvp(model, workspace, states.q_from.data(), states.q_to.data(),
+                states.dq_from.data(), states.dq_to.data(), value.data(), tangent.data());
+            expect_rows(value, r.difference, "difference_jvp value");
+            expect_rows(tangent, r.ddifference, "difference_jvp");
+            simd::difference(
+                model, workspace, states.q_from.data(), states.q_to.data(), value.data());
+            expect_rows(value, r.difference, "difference");
+            simd::difference_vjp(model, workspace, states.q_from.data(), states.q_to.data(),
+                states.bar.data(), from_bar.data(), to_bar.data());
+            expect_rows(from_bar, r.difference_from_bar, "difference_vjp q_from_bar");
+            expect_rows(to_bar, r.difference_to_bar, "difference_vjp q_to_bar");
+            simd::interpolate_jvp(model, workspace, states.q_from.data(), states.q_to.data(),
+                T(cd::alpha), states.dq_from.data(), states.dq_to.data(), T(cd::dalpha), q.data(),
+                dq.data());
+            expect_rows(q, r.interpolated, "interpolate_jvp value");
+            expect_rows(dq, r.dinterpolated, "interpolate_jvp");
+            simd::interpolate(
+                model, workspace, states.q_from.data(), states.q_to.data(), T(cd::alpha), q.data());
+            expect_rows(q, r.interpolated, "interpolate");
+            simd::interpolate_vjp(model, workspace, states.q_from.data(), states.q_to.data(),
+                T(cd::alpha), states.bar.data(), from_bar.data(), to_bar.data(), alpha_bar.data());
+            expect_rows(from_bar, r.interpolate_from_bar, "interpolate_vjp q_from_bar");
+            expect_rows(to_bar, r.interpolate_to_bar, "interpolate_vjp q_to_bar");
             expect_rows(alpha_bar, r.alpha_bar, "interpolate_vjp alpha_bar");
-            articulus::simd::interpolate_derivatives(model, workspace, q_from.data(), q_to.data(),
+            simd::integrate_derivatives(model, workspace, states.q_from.data(), states.v.data(),
+                T(cd::dt), first.data(), second.data());
+            expect_rows(first, r.dq_next_dq, "integrate_derivatives d/dq");
+            expect_rows(second, r.dq_next_dv, "integrate_derivatives d/dv");
+            simd::difference_derivatives(model, workspace, states.q_from.data(), states.q_to.data(),
+                first.data(), second.data());
+            expect_rows(first, r.dv_dq_from, "difference_derivatives d/dq_from");
+            expect_rows(second, r.dv_dq_to, "difference_derivatives d/dq_to");
+            simd::interpolate_derivatives(model, workspace, states.q_from.data(), states.q_to.data(),
                 T(cd::alpha), first.data(), second.data(), third.data());
-            expect_columns(first, r.dq_dq_from, nv * nv, "interpolate_derivatives d/dq_from");
-            expect_columns(second, r.dq_dq_to, nv * nv, "interpolate_derivatives d/dq_to");
-            expect_columns(third, r.dq_dalpha, nv, "interpolate_derivatives d/dalpha");
+            expect_rows(first, r.dq_dq_from, "interpolate_derivatives d/dq_from");
+            expect_rows(second, r.dq_dq_to, "interpolate_derivatives d/dq_to");
+            expect_rows(third, r.dq_dalpha, "interpolate_derivatives d/dalpha");
         }
+
     }
 
     TestCases cases()

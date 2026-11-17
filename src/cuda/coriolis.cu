@@ -31,7 +31,7 @@ namespace articulus::cuda
                 nullptr, nullptr, nullptr };
             context.dtau_dq_output = C;
             for (int entry = 0; entry < model.nv * model.nv; ++entry) {
-                context.element(C, entry) = T(0);
+                context.matrix_element(C, entry) = T(0);
             }
             articulus::detail::algorithm_core::coriolis_matrix(context);
         }
@@ -76,7 +76,7 @@ namespace articulus::cuda
         arguments.x = batch.a_data();
         arguments.y = batch.tau_data();
         detail::launch_dynamics_product<DynamicsProduct::coriolis_matvec>(
-            batch, arguments, static_cast<const T*>(nullptr), false, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
@@ -91,7 +91,7 @@ namespace articulus::cuda
         arguments.x = batch.a_data();
         arguments.y = batch.tau_data();
         detail::launch_dynamics_product<DynamicsProduct::coriolis_transpose_matvec>(
-            batch, arguments, static_cast<const T*>(nullptr), false, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
@@ -109,7 +109,7 @@ namespace articulus::cuda
         arguments.y = batch.tau_data();
         arguments.dy = batch.rnea_jvp_dtau_device();
         detail::launch_dynamics_product<DynamicsProduct::coriolis_matvec_jvp>(
-            batch, arguments, static_cast<const T*>(nullptr), false, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
@@ -128,7 +128,7 @@ namespace articulus::cuda
         arguments.y = batch.tau_data();
         arguments.dy = batch.rnea_jvp_dtau_device();
         detail::launch_dynamics_product<DynamicsProduct::coriolis_transpose_matvec_jvp>(
-            batch, arguments, static_cast<const T*>(nullptr), false, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
@@ -146,7 +146,7 @@ namespace articulus::cuda
         arguments.v_bar = batch.rnea_vjp_v_bar_device();
         arguments.x_bar = batch.rnea_vjp_a_bar_device();
         detail::launch_dynamics_product<DynamicsProduct::coriolis_matvec_vjp>(
-            batch, arguments, static_cast<const T*>(nullptr), false, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template <class T>
@@ -165,7 +165,7 @@ namespace articulus::cuda
         arguments.v_bar = batch.rnea_vjp_v_bar_device();
         arguments.x_bar = batch.tau_data();
         detail::launch_dynamics_product<DynamicsProduct::coriolis_matvec_vjp>(
-            batch, arguments, static_cast<const T*>(nullptr), false, stream);
+            batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
     template void coriolis_matrix<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);

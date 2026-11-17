@@ -30,7 +30,7 @@ def batches(model, precision):
     device_model, batch_type = ((cu.DeviceModel32, cu.Batch32) if float32
                                 else (cu.DeviceModel, cu.Batch))
     host = batch_type(device_model(model), model, ROBOTS)
-    host.upload(q=q.T.copy(), v=v.T.copy(), a=a.T.copy())
+    host.upload(q=q, v=v, a=a)
     device = batch_type(device_model(model), model, ROBOTS)
     tensor = lambda x: torch.tensor(x, dtype=torch_dtype, device="cuda")
     device.upload_cuda(q=tensor(q), v=tensor(v), a=tensor(a))
@@ -51,7 +51,7 @@ def test_body_poses_match_the_host(model, precision):
     bodies = model.num_bodies
     poses = cu.forward_kinematics_cuda(device)
     assert poses.is_cuda and poses.shape == (ROBOTS, bodies * 12)
-    expected = np.moveaxis(np.asarray(cu.forward_kinematics(host)), -1, 0)     # (batch, bodies, 4, 4)
+    expected = np.asarray(cu.forward_kinematics(host))     # (batch, bodies, 4, 4)
     got = poses.reshape(ROBOTS, bodies, 12).cpu().numpy()
     np.testing.assert_array_equal(got[:, :, :9].reshape(ROBOTS, bodies, 3, 3), expected[:, :, :3, :3])
     np.testing.assert_array_equal(got[:, :, 9:], expected[:, :, :3, 3])
@@ -65,7 +65,7 @@ def test_body_motions_match_the_host(model, precision, reference):
     for name in ("forward_velocities", "forward_accelerations"):
         got = getattr(cu, name + "_cuda")(device, reference)
         assert got.is_cuda and got.shape == (ROBOTS, bodies * 6)
-        expected = np.moveaxis(np.asarray(getattr(cu, name)(host, reference)), -1, 0)   # (batch, bodies, 6)
+        expected = np.asarray(getattr(cu, name)(host, reference))   # (batch, bodies, 6)
         # The host expresses the motions on the host, the device on the device: the same formula,
         # so equal to rounding.
         tolerance = 1e-5 if precision == "float" else 1e-12

@@ -4,8 +4,8 @@
 
 #include <cuda_runtime_api.h>
 
-// The CUDA batch API. Same conventions as `articulus.batch`: the batch is the LAST axis of every
-// array ((dim, batch), which is the device layout). State is uploaded from numpy arrays into
+// The CUDA batch API. Same conventions as `articulus.batch`: the batch is the FIRST axis of every
+// array ((batch, dim), which is the device layout). State is uploaded from numpy arrays into
 // device memory, algorithms run there, and results are either downloaded (`download=True`, the
 // default: the call synchronizes and returns numpy arrays) or kept on the device and fetched later
 // with the Batch.download_* methods.
@@ -16,10 +16,20 @@ namespace articulus_py
     namespace
     {
 
+        // (batch, dims) device rows from `source` into `destination`, enqueued on `stream`: the
+        // Batch's arrays and torch tensors share the robot-major layout.
+        template <class T>
+        void copy_rows(T* destination, const T* source, int dims, int batch, cudaStream_t stream)
+        {
+            articulus::cuda::detail::check(cudaMemcpyAsync(destination, source,
+                                  sizeof(T) * static_cast<std::size_t>(dims) * batch,
+                                  cudaMemcpyDeviceToDevice, stream),
+                "device row copy");
+        }
+
         // A read-only CUDA input: accepted directly from a torch CUDA tensor's existing device
         // memory (no copy to access it -- nanobind imports it via DLPack), ordinary (batch, dims)
-        // row-major; see batch_major_to_coordinate_major for the device-side transpose into
-        // Batch's own coordinate-major layout. Its caster (below) never converts a tensor of the
+        // row-major, the Batch's own layout. Its caster (below) never converts a tensor of the
         // other precision: the float64 and float32 overloads of a call would otherwise both take
         // it, the one registered first would win and quietly compute in its own precision.
         template <class T>
@@ -185,11 +195,12 @@ namespace articulus_py
             std::size_t bodies() const { return static_cast<std::size_t>(model.bodies); }
         };
 
+        // `rows` values per robot, robot-major: (batch, rows).
         template <class T>
         nb::object rows_by_batch(Owned<T>& d, std::size_t rows, std::size_t batch)
         {
             return nb::cast(
-                nb::ndarray<nb::numpy, T, nb::ndim<2>>(d.data(), { rows, batch }, d.owner));
+                nb::ndarray<nb::numpy, T, nb::ndim<2>>(d.data(), { batch, rows }, d.owner));
         }
 
         // A fresh (batch, dims) CUDA tensor, allocated by calling back into torch.empty rather
@@ -260,12 +271,12 @@ namespace articulus_py
                 return given;
             }
 
-            // Output `index` filled from a (dims, batch) coordinate-major device array.
+            // Output `index` filled from a (batch, dims) device array.
             nb::object to_batch(
                 std::size_t index, const T* source, std::size_t dims, cudaStream_t stream) const
             {
                 nb::object result = tensor(index, dims);
-                cu::coordinate_major_to_batch_major(cuda_tensor_data<T>(result), source,
+                copy_rows(cuda_tensor_data<T>(result), source,
                     static_cast<int>(dims), static_cast<int>(batch_), stream);
                 return result;
             }
@@ -303,24 +314,23 @@ namespace articulus_py
             std::vector<nb::object> given_;
         };
 
-        // Entry (r, c) of robot k at (rows * c + r) * batch + k: (rows, cols, batch) strided view.
+        // Entry (r, c) of robot k at (k * cols + c) * rows + r: (batch, rows, cols) strided view.
         template <class T>
         nb::object column_major_batch(
             Owned<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
         {
-            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { rows, cols, batch },
+            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { batch, rows, cols },
                 d.owner,
-                { static_cast<std::int64_t>(batch), static_cast<std::int64_t>(rows * batch), 1 }));
+                { static_cast<std::int64_t>(rows * cols), 1, static_cast<std::int64_t>(rows) }));
         }
 
-        // Entry (r, c) of robot k at (r * cols + c) * batch + k: C-contiguous (rows, cols, batch).
+        // Entry (r, c) of robot k at (k * rows + r) * cols + c: C-contiguous (batch, rows, cols).
         template <class T>
         nb::object row_major_batch(
             Owned<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
         {
-            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { rows, cols, batch },
-                d.owner,
-                { static_cast<std::int64_t>(cols * batch), static_cast<std::int64_t>(batch), 1 }));
+            return nb::cast(
+                nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { batch, rows, cols }, d.owner));
         }
 
         template <class T> void copy_into(std::vector<T>& target, const In2<T>& source)
@@ -349,9 +359,8 @@ namespace articulus_py
                     b.batch.download_body_velocities(*d.storage, reference);
                 }
             });
-            const auto batch = static_cast<std::int64_t>(b.robots());
             return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(reinterpret_cast<T*>(d.data()),
-                { b.bodies(), 6, b.robots() }, d.owner, { 6 * batch, 1, 6 }));
+                { b.robots(), b.bodies(), 6 }, d.owner));
         }
 
         template <class T> void bind_cuda_precision(nb::module_& m, const char* suffix)
@@ -376,9 +385,8 @@ namespace articulus_py
                 .def_prop_ro("nv", [](const DM& self) { return self.nv; });
 
             nb::class_<B> cls(m, name("Batch").c_str(),
-                "A batch of robots resident on the GPU. Arrays have the batch as their LAST axis: "
-                "q is "
-                "(nq, batch), v and tau (nv, batch). Upload the state, run algorithms "
+                "A batch of robots resident on the GPU. Arrays have the batch as their FIRST axis: "
+                "q is (batch, nq), v and tau (batch, nv). Upload the state, run algorithms "
                 "(asynchronous until a "
                 "download or synchronize()), and download results. Calls that transfer, launch or "
                 "wait take "
@@ -429,8 +437,8 @@ namespace articulus_py
                     },
                     "mass"_a, "com"_a, "inertia_com"_a, nb::kw_only(), "robots"_a = none,
                     "release_gil"_a = true,
-                    "Give each robot its own body inertias: mass is (num_bodies, batch), com "
-                    "(num_bodies, 3, batch) and inertia_com, about the center of mass, "
+                    "Give each robot its own body inertias: mass is (batch, num_bodies), com "
+                    "(batch, num_bodies, 3) and inertia_com, about the center of mass, "
                     "(num_bodies, "
                     "3, 3, batch). With `robots`, batch is len(robots), the other robots keep "
                     "their "
@@ -456,7 +464,7 @@ namespace articulus_py
                         });
                     },
                     "gravity"_a, nb::kw_only(), "robots"_a = none, "release_gil"_a = true,
-                    "Give each robot its own gravity: gravity is (3, batch). With `robots`, batch "
+                    "Give each robot its own gravity: gravity is (batch, 3). With `robots`, batch "
                     "is len(robots) and the other robots keep their values. Waits for the device "
                     "on every stream.")
                 .def(
@@ -478,7 +486,7 @@ namespace articulus_py
                         });
                     },
                     "armature"_a, nb::kw_only(), "robots"_a = none, "release_gil"_a = true,
-                    "Give each robot its own armature, (nv, batch). With `robots`, batch is "
+                    "Give each robot its own armature, (batch, nv). With `robots`, batch is "
                     "len(robots) and the other robots keep their values. Waits for the device on "
                     "every stream.")
                 .def(
@@ -500,7 +508,7 @@ namespace articulus_py
                         });
                     },
                     "damping"_a, nb::kw_only(), "robots"_a = none, "release_gil"_a = true,
-                    "Give each robot its own damping, (nv, batch). With `robots`, batch is "
+                    "Give each robot its own damping, (batch, nv). With `robots`, batch is "
                     "len(robots) and the other robots keep their values. Waits for the device on "
                     "every stream.")
                 .def(
@@ -526,7 +534,7 @@ namespace articulus_py
                     },
                     "friction"_a, "velocity_scale"_a, nb::kw_only(), "robots"_a = none,
                     "release_gil"_a = true,
-                    "Give each robot its own joint friction and velocity scale, both (nv, batch). "
+                    "Give each robot its own joint friction and velocity scale, both (batch, nv). "
                     "With `robots`, batch is len(robots) and the other robots keep their values. "
                     "Waits for the device on every stream.")
                 .def(
@@ -669,8 +677,8 @@ namespace articulus_py
                         const std::optional<CudaIn2<T>>& a, const std::optional<CudaIn2<T>>& tau,
                         std::uintptr_t stream) {
                         // Ordinary (batch, dims) row-major tensors (e.g. straight from PyTorch),
-                        // transposed into Batch's own (dims, batch) layout on the device via
-                        // batch_major_to_coordinate_major, enqueued on the caller's stream (e.g.
+                        // copied into the Batch's arrays (the same layout) on the device,
+                        // enqueued on the caller's stream (e.g.
                         // torch.cuda.current_stream().cuda_stream) for correct ordering against
                         // whatever produced these tensors.
                         const cudaStream_t cuda_stream = to_stream(stream);
@@ -694,22 +702,22 @@ namespace articulus_py
                         select_device(b.model.device_id);
                         std::lock_guard<std::mutex> lock(b.mutex);
                         if (q) {
-                            cu::batch_major_to_coordinate_major(b.batch.q_data(), q->data(),
+                            copy_rows(b.batch.q_data(), q->data(),
                                 static_cast<int>(b.nq()), static_cast<int>(b.robots()),
                                 cuda_stream);
                         }
                         if (v) {
-                            cu::batch_major_to_coordinate_major(b.batch.v_data(), v->data(),
+                            copy_rows(b.batch.v_data(), v->data(),
                                 static_cast<int>(b.nv()), static_cast<int>(b.robots()),
                                 cuda_stream);
                         }
                         if (a) {
-                            cu::batch_major_to_coordinate_major(b.batch.a_data(), a->data(),
+                            copy_rows(b.batch.a_data(), a->data(),
                                 static_cast<int>(b.nv()), static_cast<int>(b.robots()),
                                 cuda_stream);
                         }
                         if (tau) {
-                            cu::batch_major_to_coordinate_major(b.batch.tau_data(), tau->data(),
+                            copy_rows(b.batch.tau_data(), tau->data(),
                                 static_cast<int>(b.nv()), static_cast<int>(b.robots()),
                                 cuda_stream);
                         }
@@ -752,22 +760,22 @@ namespace articulus_py
                         select_device(b.model.device_id);
                         std::lock_guard<std::mutex> lock(b.mutex);
                         if (dq) {
-                            cu::batch_major_to_coordinate_major(b.batch.dq_data(), dq->data(),
+                            copy_rows(b.batch.dq_data(), dq->data(),
                                 static_cast<int>(b.nv()), static_cast<int>(b.robots()),
                                 cuda_stream);
                         }
                         if (dv) {
-                            cu::batch_major_to_coordinate_major(b.batch.dv_data(), dv->data(),
+                            copy_rows(b.batch.dv_data(), dv->data(),
                                 static_cast<int>(b.nv()), static_cast<int>(b.robots()),
                                 cuda_stream);
                         }
                         if (da) {
-                            cu::batch_major_to_coordinate_major(b.batch.da_data(), da->data(),
+                            copy_rows(b.batch.da_data(), da->data(),
                                 static_cast<int>(b.nv()), static_cast<int>(b.robots()),
                                 cuda_stream);
                         }
                         if (dtau) {
-                            cu::batch_major_to_coordinate_major(b.batch.dtau_data(), dtau->data(),
+                            copy_rows(b.batch.dtau_data(), dtau->data(),
                                 static_cast<int>(b.nv()), static_cast<int>(b.robots()),
                                 cuda_stream);
                         }
@@ -799,17 +807,17 @@ namespace articulus_py
                         select_device(b.model.device_id);
                         std::lock_guard<std::mutex> lock(b.mutex);
                         if (tau_bar) {
-                            cu::batch_major_to_coordinate_major(b.batch.vjp_tau_bar_data(),
+                            copy_rows(b.batch.vjp_tau_bar_data(),
                                 tau_bar->data(), static_cast<int>(b.nv()),
                                 static_cast<int>(b.robots()), cuda_stream);
                         }
                         if (a_bar) {
-                            cu::batch_major_to_coordinate_major(b.batch.vjp_a_bar_data(),
+                            copy_rows(b.batch.vjp_a_bar_data(),
                                 a_bar->data(), static_cast<int>(b.nv()),
                                 static_cast<int>(b.robots()), cuda_stream);
                         }
                         if (y_bar) {
-                            cu::batch_major_to_coordinate_major(
+                            copy_rows(
                                 b.batch.inverse_mass_matvec_vjp_y_bar_data(), y_bar->data(),
                                 static_cast<int>(b.nv()), static_cast<int>(b.robots()),
                                 cuda_stream);
@@ -831,7 +839,7 @@ namespace articulus_py
                         });
                     },
                     "forces"_a, nb::kw_only(), "release_gil"_a = true,
-                    "Body-local wrenches (moment, force) of shape (num_bodies, 6, batch).")
+                    "Body-local wrenches (moment, force) of shape (batch, num_bodies, 6).")
                 .def(
                     "upload_external_forces_cuda",
                     [](B& b, const std::optional<CudaIn2<T>>& forces,
@@ -847,14 +855,14 @@ namespace articulus_py
                         select_device(b.model.device_id);
                         std::lock_guard<std::mutex> lock(b.mutex);
                         if (forces) {
-                            cu::batch_major_to_coordinate_major(
+                            copy_rows(
                                 b.batch.external_forces_upload_device(), forces->data(),
                                 static_cast<int>(dims), static_cast<int>(b.robots()), cuda_stream);
                         } else {
                             b.batch.clear_external_forces();
                         }
                         if (tangents) {
-                            cu::batch_major_to_coordinate_major(
+                            copy_rows(
                                 b.batch.external_force_tangent_upload_device(), tangents->data(),
                                 static_cast<int>(dims), static_cast<int>(b.robots()), cuda_stream);
                         } else {
@@ -911,7 +919,7 @@ namespace articulus_py
                         });
                     },
                     "forces"_a, nb::kw_only(), "release_gil"_a = true,
-                    "The contact forces, (force_dimension, batch).")
+                    "The contact forces, (batch, force_dimension).")
                 .def(
                     "upload_contact_force_tangents",
                     [](B& b, const In2<T>& tangents, bool release_gil) {
@@ -921,7 +929,7 @@ namespace articulus_py
                         });
                     },
                     "tangents"_a, nb::kw_only(), "release_gil"_a = true,
-                    "The JVPs' contact force tangents, (force_dimension, batch).")
+                    "The JVPs' contact force tangents, (batch, force_dimension).")
                 .def("clear_contact_force_tangents",
                     [](B& b) { b.batch.clear_contact_force_tangent(); })
                 .def(
@@ -935,7 +943,7 @@ namespace articulus_py
                         return rows_by_batch(d, dimension, b.robots());
                     },
                     nb::kw_only(), "release_gil"_a = true,
-                    "The last VJP's lambda_bar, (force_dimension, batch).")
+                    "The last VJP's lambda_bar, (batch, force_dimension).")
                 .def(
                     "upload_contact_forces_cuda",
                     [](B& b, const std::optional<CudaIn2<T>>& forces,
@@ -954,12 +962,12 @@ namespace articulus_py
                         select_device(b.model.device_id);
                         std::lock_guard<std::mutex> lock(b.mutex);
                         if (forces) {
-                            cu::batch_major_to_coordinate_major(b.batch.contact_forces_data(),
+                            copy_rows(b.batch.contact_forces_data(),
                                 forces->data(), static_cast<int>(dimension),
                                 static_cast<int>(b.robots()), cuda_stream);
                         }
                         if (tangents) {
-                            cu::batch_major_to_coordinate_major(
+                            copy_rows(
                                 b.batch.contact_force_tangent_data(), tangents->data(),
                                 static_cast<int>(dimension), static_cast<int>(b.robots()),
                                 cuda_stream);
@@ -1019,7 +1027,7 @@ namespace articulus_py
                         });
                     },
                     "forces"_a, nb::kw_only(), "release_gil"_a = true,
-                    "Tangent direction for the external wrenches, shape (num_bodies, 6, batch) "
+                    "Tangent direction for the external wrenches, shape (batch, num_bodies, 6) "
                     "(used by rnea_jvp/aba_jvp when external_forces are also uploaded).")
                 .def(
                     "upload_cotangents",
@@ -1161,38 +1169,38 @@ namespace articulus_py
                     nb::kw_only(), "release_gil"_a = true, doc);
             };
             download_method(
-                "download_tau", fetch_tau, "Joint torques of the last rnea, (nv, batch).");
+                "download_tau", fetch_tau, "Joint torques of the last rnea, (batch, nv).");
             download_method("download_accelerations", fetch_acc,
-                "Accelerations of the last aba / aba_derivatives, (nv, batch).");
-            download_method("download_mass_matrix", fetch_mass, "Mass matrices, (nv, nv, batch).");
+                "Accelerations of the last aba / aba_derivatives, (batch, nv).");
+            download_method("download_mass_matrix", fetch_mass, "Mass matrices, (batch, nv, nv).");
             download_method("download_inverse_mass_matrix", fetch_minv,
-                "Inverse mass matrices, (nv, nv, batch).");
+                "Inverse mass matrices, (batch, nv, nv).");
             download_method(
                 "download_rnea_derivatives", fetch_rnea_derivatives, "(dtau/dq, dtau/dv).");
             download_method(
-                "download_rnea_jvp_dtau", fetch_rnea_jvp_dtau, "rnea_jvp's dtau, (nv, batch).");
+                "download_rnea_jvp_dtau", fetch_rnea_jvp_dtau, "rnea_jvp's dtau, (batch, nv).");
             download_method("download_mass_matvec", fetch_mass_matvec_Mx,
-                "mass_matvec's M(q) @ x, (nv, batch).");
-            download_method("download_aba_jvp_da", fetch_aba_jvp_da, "aba_jvp's da, (nv, batch).");
+                "mass_matvec's M(q) @ x, (batch, nv).");
+            download_method("download_aba_jvp_da", fetch_aba_jvp_da, "aba_jvp's da, (batch, nv).");
             download_method("download_inverse_mass_matvec", fetch_inverse_mass_matvec_z,
-                "inverse_mass_matvec's M(q)^-1 @ x, (nv, batch).");
+                "inverse_mass_matvec's M(q)^-1 @ x, (batch, nv).");
             download_method(
-                "download_jacobian", fetch_jac, "The last body/frame Jacobian, (6, nv, batch).");
+                "download_jacobian", fetch_jac, "The last body/frame Jacobian, (batch, 6, nv).");
             download_method("download_jacobian_time_derivative", fetch_jdot,
-                "The last Jacobian time derivative, (6, nv, batch).");
-            download_method("download_center_of_mass", fetch_com, "(3, batch).");
-            download_method("download_center_of_mass_velocity", fetch_vcom, "(3, batch).");
-            download_method("download_center_of_mass_acceleration", fetch_acom, "(3, batch).");
-            download_method("download_center_of_mass_jacobian", fetch_com_jac, "(3, nv, batch).");
+                "The last Jacobian time derivative, (batch, 6, nv).");
+            download_method("download_center_of_mass", fetch_com, "(batch, 3).");
+            download_method("download_center_of_mass_velocity", fetch_vcom, "(batch, 3).");
+            download_method("download_center_of_mass_acceleration", fetch_acom, "(batch, 3).");
+            download_method("download_center_of_mass_jacobian", fetch_com_jac, "(batch, 3, nv).");
             download_method("download_center_of_mass_jacobian_time_derivative", fetch_com_jdot,
-                "(3, nv, batch).");
+                "(batch, 3, nv).");
             cls.def(
                    "download_body_poses",
                    [sync](B& b, bool release) {
                        sync(b, release);
                        return download_poses(b, release);
                    },
-                   nb::kw_only(), "release_gil"_a = true, "Body poses, (num_bodies, 4, 4, batch).")
+                   nb::kw_only(), "release_gil"_a = true, "Body poses, (batch, num_bodies, 4, 4).")
                 .def(
                     "download_body_velocities",
                     [sync](B& b, ReferenceFrame reference, bool release) {
@@ -1309,7 +1317,7 @@ namespace articulus_py
                 "a fresh CUDA (batch, nv) tensor. Overwrites the accelerations the same way "
                 "aba_cuda() does.");
             // ---- contacts (the batch's set; see Batch.upload_contacts) ------------------------
-            // numpy: (dims, batch) arrays, through a device scratch array.
+            // numpy: (batch, dims) arrays, through a device scratch array.
             const auto contact_dimension = [](B& b) {
                 require(b.batch.has_contacts(), "upload_contacts first");
                 return static_cast<std::size_t>(b.batch.contact_force_dimension());
@@ -1336,7 +1344,7 @@ namespace articulus_py
                     return column_major_batch(d, rows, b.nv(), b.robots());
                 },
                 "batch"_a, nb::kw_only(), "release_gil"_a = true,
-                "The stacked contact Jacobian, (force_dimension, nv, batch).");
+                "The stacked contact Jacobian, (batch, force_dimension, nv).");
             m.def(
                 "contact_jacobian_transpose_matvec",
                 [=](B& b, bool release) {
@@ -1349,7 +1357,7 @@ namespace articulus_py
                     return rows_by_batch(d, b.nv(), b.robots());
                 },
                 "batch"_a, nb::kw_only(), "release_gil"_a = true,
-                "Jc^T lambda of the uploaded contact forces, (nv, batch).");
+                "Jc^T lambda of the uploaded contact forces, (batch, nv).");
             m.def(
                 "contact_jacobian_transpose_matvec_jvp",
                 [=](B& b, bool release) {
@@ -1372,7 +1380,7 @@ namespace articulus_py
                 "contact_jacobian_transpose_matvec_vjp",
                 [=](B& b, const In2<T>& y_bar, bool release) {
                     const std::size_t rows = contact_dimension(b);
-                    require(y_bar.size() == b.nv() * b.robots(), "y_bar must be (nv, batch)");
+                    require(y_bar.size() == b.nv() * b.robots(), "y_bar must be (batch, nv)");
                     const std::size_t count = b.nv() * b.robots();
                     T* y = b.batch.scratch_device(0, count);
                     T* bar = b.batch.scratch_device(1, y_bar.size());
@@ -1390,7 +1398,7 @@ namespace articulus_py
                         rows_by_batch(lambda_bar, rows, b.robots()));
                 },
                 "batch"_a, "y_bar"_a, nb::kw_only(), "release_gil"_a = true,
-                "(y, q_bar, lambda_bar) for the cotangent y_bar (nv, batch) of Jc^T lambda.");
+                "(y, q_bar, lambda_bar) for the cotangent y_bar (batch, nv) of Jc^T lambda.");
             m.def(
                 "contact_acceleration",
                 [=](B& b, bool release) {
@@ -1405,7 +1413,7 @@ namespace articulus_py
                 "batch"_a, nb::kw_only(), "release_gil"_a = true,
                 "The contact accelerations (see articulus.contact_acceleration) at the uploaded q, "
                 "v, a, "
-                "(force_dimension, batch).");
+                "(batch, force_dimension).");
             m.def(
                 "contact_acceleration_jvp",
                 [=](B& b, bool release) {
@@ -1427,7 +1435,7 @@ namespace articulus_py
                 [=](B& b, const In2<T>& r_bar, bool release) {
                     const std::size_t rows = contact_dimension(b);
                     require(r_bar.size() == rows * b.robots(),
-                        "r_bar must be (force_dimension, batch)");
+                        "r_bar must be (batch, force_dimension)");
                     const std::size_t count = rows * b.robots();
                     T* r = b.batch.scratch_device(0, count);
                     T* bar = b.batch.scratch_device(1, r_bar.size());
@@ -1449,7 +1457,7 @@ namespace articulus_py
                         rows_by_batch(a_bar, b.nv(), b.robots()));
                 },
                 "batch"_a, "r_bar"_a, nb::kw_only(), "release_gil"_a = true,
-                "(r, q_bar, v_bar, a_bar) for the cotangent r_bar (force_dimension, batch).");
+                "(r, q_bar, v_bar, a_bar) for the cotangent r_bar (batch, force_dimension).");
 
             // torch: CUDA (batch, dims) tensors, transposed on the device through the batch's
             // scratch slots (Batch::scratch_device), which a call never allocates again.
@@ -1461,7 +1469,7 @@ namespace articulus_py
                 require(tensor.shape(0) == b.robots() && tensor.shape(1) == dims,
                     "contact cotangents must have shape (batch, dims)");
                 T* scratch = b.batch.scratch_device(slot, dims * b.robots());
-                cu::batch_major_to_coordinate_major(scratch, tensor.data(), static_cast<int>(dims),
+                copy_rows(scratch, tensor.data(), static_cast<int>(dims),
                     static_cast<int>(b.robots()), stream);
                 return scratch;
             };
@@ -1475,7 +1483,7 @@ namespace articulus_py
                     const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
                     nb::object Jc = outputs.tensor(0, dims);
                     cu::contact_jacobian(
-                        b.model.device, b.batch, cuda_tensor_data<T>(Jc), true, cuda_stream);
+                        b.model.device, b.batch, cuda_tensor_data<T>(Jc), cuda_stream);
                     return Jc;
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -2301,7 +2309,7 @@ namespace articulus_py
                     cu::frame_kinematics(b.model.device, b.batch, frames,
                         cuda_tensor_data<T>(pose_out),
                         velocity ? cuda_tensor_data<T>(velocity_out) : nullptr,
-                        acceleration ? cuda_tensor_data<T>(acceleration_out) : nullptr, true,
+                        acceleration ? cuda_tensor_data<T>(acceleration_out) : nullptr,
                         reference, cuda_stream);
                     return nb::make_tuple(pose_out, velocity_out, acceleration_out);
                 },
@@ -2327,7 +2335,7 @@ namespace articulus_py
                     cu::frame_kinematics_jvp(b.model.device, b.batch, frames,
                         cuda_tensor_data<T>(pose_out),
                         velocity ? cuda_tensor_data<T>(velocity_out) : nullptr,
-                        acceleration ? cuda_tensor_data<T>(acceleration_out) : nullptr, true,
+                        acceleration ? cuda_tensor_data<T>(acceleration_out) : nullptr,
                         cuda_stream);
                     return nb::make_tuple(pose_out, velocity_out, acceleration_out);
                 },
@@ -2347,7 +2355,7 @@ namespace articulus_py
                     cu::frame_kinematics_vjp(b.model.device, b.batch, frames,
                         pose_bar ? pose_bar->data() : nullptr,
                         velocity_bar ? velocity_bar->data() : nullptr,
-                        acceleration_bar ? acceleration_bar->data() : nullptr, true, cuda_stream);
+                        acceleration_bar ? acceleration_bar->data() : nullptr, cuda_stream);
                     return nb::make_tuple(
                         outputs.to_batch(0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream),
                         outputs.to_batch(1, b.batch.rnea_vjp_v_bar_device(), b.nv(), cuda_stream),
@@ -2374,7 +2382,7 @@ namespace articulus_py
                     nb::object J = outputs.tensor(0, dims);
                     J.attr("zero_")();
                     cu::frame_jacobian_jvp(b.model.device, b.batch, frame, cuda_tensor_data<T>(J),
-                        static_cast<T*>(nullptr), true, cuda_stream);
+                        static_cast<T*>(nullptr), cuda_stream);
                     return J;
                 },
                 "batch"_a, "frame"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
@@ -2394,7 +2402,7 @@ namespace articulus_py
                     J.attr("zero_")();
                     dJ.attr("zero_")();
                     cu::frame_jacobian_jvp(b.model.device, b.batch, frame, cuda_tensor_data<T>(J),
-                        cuda_tensor_data<T>(dJ), true, cuda_stream);
+                        cuda_tensor_data<T>(dJ), cuda_stream);
                     return nb::make_tuple(J, dJ);
                 },
                 "batch"_a, "frame"_a, nb::kw_only(), "stream"_a = 0,
@@ -2410,7 +2418,7 @@ namespace articulus_py
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
                     cu::frame_jacobian_vjp(
-                        b.model.device, b.batch, frame, jacobian_bar.data(), true, cuda_stream);
+                        b.model.device, b.batch, frame, jacobian_bar.data(), cuda_stream);
                     return outputs.to_batch(
                         0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream);
                 },
@@ -2433,7 +2441,7 @@ namespace articulus_py
                     nb::object J = outputs.tensor(0, dims);
                     J.attr("zero_")();
                     cu::body_jacobian_jvp(b.model.device, b.batch, body, cuda_tensor_data<T>(J),
-                        static_cast<T*>(nullptr), true, cuda_stream);
+                        static_cast<T*>(nullptr), cuda_stream);
                     return J;
                 },
                 "batch"_a, "body"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
@@ -2453,7 +2461,7 @@ namespace articulus_py
                     J.attr("zero_")();
                     dJ.attr("zero_")();
                     cu::body_jacobian_jvp(b.model.device, b.batch, body, cuda_tensor_data<T>(J),
-                        cuda_tensor_data<T>(dJ), true, cuda_stream);
+                        cuda_tensor_data<T>(dJ), cuda_stream);
                     return nb::make_tuple(J, dJ);
                 },
                 "batch"_a, "body"_a, nb::kw_only(), "stream"_a = 0,
@@ -2469,7 +2477,7 @@ namespace articulus_py
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
                     cu::body_jacobian_vjp(
-                        b.model.device, b.batch, body, jacobian_bar.data(), true, cuda_stream);
+                        b.model.device, b.batch, body, jacobian_bar.data(), cuda_stream);
                     return outputs.to_batch(
                         0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream);
                 },
@@ -2612,7 +2620,7 @@ namespace articulus_py
                     const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
                     nb::object h_out = outputs.tensor(0, 6);
                     cu::centroidal_momentum(
-                        b.model.device, b.batch, cuda_tensor_data<T>(h_out), true, cuda_stream);
+                        b.model.device, b.batch, cuda_tensor_data<T>(h_out), cuda_stream);
                     return h_out;
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -2626,7 +2634,7 @@ namespace articulus_py
                     const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
                     nb::object h_out = outputs.tensor(0, 6);
                     cu::centroidal_map_matvec(
-                        b.model.device, b.batch, cuda_tensor_data<T>(h_out), true, cuda_stream);
+                        b.model.device, b.batch, cuda_tensor_data<T>(h_out), cuda_stream);
                     return h_out;
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -2639,7 +2647,7 @@ namespace articulus_py
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
                     cu::centroidal_map_transpose_matvec(
-                        b.model.device, b.batch, f.data(), true, cuda_stream);
+                        b.model.device, b.batch, f.data(), cuda_stream);
                     return outputs.to_batch(0, b.batch.tau_data(), b.nv(), cuda_stream);
                 },
                 "batch"_a, "f"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -2654,7 +2662,7 @@ namespace articulus_py
                     nb::object h_out = outputs.tensor(0, 6);
                     nb::object dh_out = outputs.tensor(1, 6);
                     cu::centroidal_momentum_jvp(b.model.device, b.batch, cuda_tensor_data<T>(h_out),
-                        cuda_tensor_data<T>(dh_out), true, cuda_stream);
+                        cuda_tensor_data<T>(dh_out), cuda_stream);
                     return nb::make_tuple(h_out, dh_out);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -2669,7 +2677,7 @@ namespace articulus_py
                     nb::object h_out = outputs.tensor(0, 6);
                     nb::object dh_out = outputs.tensor(1, 6);
                     cu::centroidal_map_matvec_jvp(b.model.device, b.batch,
-                        cuda_tensor_data<T>(h_out), cuda_tensor_data<T>(dh_out), true, cuda_stream);
+                        cuda_tensor_data<T>(h_out), cuda_tensor_data<T>(dh_out), cuda_stream);
                     return nb::make_tuple(h_out, dh_out);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -2684,7 +2692,7 @@ namespace articulus_py
                     const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
                     nb::object h_out = outputs.tensor(2, 6);
                     cu::centroidal_momentum_vjp(b.model.device, b.batch, h_bar.data(),
-                        cuda_tensor_data<T>(h_out), true, cuda_stream);
+                        cuda_tensor_data<T>(h_out), cuda_stream);
                     return nb::make_tuple(
                         outputs.to_batch(0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream),
                         outputs.to_batch(1, b.batch.rnea_vjp_v_bar_device(), b.nv(), cuda_stream),
@@ -2703,7 +2711,7 @@ namespace articulus_py
                     const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
                     nb::object h_out = outputs.tensor(2, 6);
                     cu::centroidal_map_matvec_vjp(b.model.device, b.batch, h_bar.data(),
-                        cuda_tensor_data<T>(h_out), true, cuda_stream);
+                        cuda_tensor_data<T>(h_out), cuda_stream);
                     return nb::make_tuple(
                         outputs.to_batch(0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream),
                         outputs.to_batch(1, b.batch.rnea_vjp_a_bar_device(), b.nv(), cuda_stream),
@@ -2721,7 +2729,7 @@ namespace articulus_py
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
                     cu::centroidal_map_transpose_matvec_jvp(
-                        b.model.device, b.batch, f.data(), df.data(), true, cuda_stream);
+                        b.model.device, b.batch, f.data(), df.data(), cuda_stream);
                     return nb::make_tuple(
                         outputs.to_batch(0, b.batch.tau_data(), b.nv(), cuda_stream),
                         outputs.to_batch(1, b.batch.rnea_jvp_dtau_device(), b.nv(), cuda_stream));
@@ -2739,7 +2747,7 @@ namespace articulus_py
                     const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
                     nb::object f_bar_out = outputs.tensor(2, 6);
                     cu::centroidal_map_transpose_matvec_vjp(b.model.device, b.batch, f.data(),
-                        cuda_tensor_data<T>(f_bar_out), true, cuda_stream);
+                        cuda_tensor_data<T>(f_bar_out), cuda_stream);
                     return nb::make_tuple(
                         outputs.to_batch(0, b.batch.tau_data(), b.nv(), cuda_stream),
                         outputs.to_batch(1, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream),
@@ -2758,7 +2766,7 @@ namespace articulus_py
                     nb::object h_out = outputs.tensor(0, 6);
                     nb::object dh_out = outputs.tensor(1, 6);
                     cu::centroidal_momentum_time_variation(b.model.device, b.batch,
-                        cuda_tensor_data<T>(h_out), cuda_tensor_data<T>(dh_out), true, cuda_stream);
+                        cuda_tensor_data<T>(h_out), cuda_tensor_data<T>(dh_out), cuda_stream);
                     return nb::make_tuple(h_out, dh_out);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -2774,7 +2782,7 @@ namespace articulus_py
                     nb::object dh_out = outputs.tensor(0, 6);
                     nb::object ddh_out = outputs.tensor(1, 6);
                     cu::centroidal_momentum_time_variation_jvp(b.model.device, b.batch,
-                        cuda_tensor_data<T>(dh_out), cuda_tensor_data<T>(ddh_out), true,
+                        cuda_tensor_data<T>(dh_out), cuda_tensor_data<T>(ddh_out),
                         cuda_stream);
                     return nb::make_tuple(dh_out, ddh_out);
                 },
@@ -2790,7 +2798,7 @@ namespace articulus_py
                     const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
                     nb::object dh_out = outputs.tensor(3, 6);
                     cu::centroidal_momentum_time_variation_vjp(b.model.device, b.batch,
-                        dh_bar.data(), cuda_tensor_data<T>(dh_out), true, cuda_stream);
+                        dh_bar.data(), cuda_tensor_data<T>(dh_out), cuda_stream);
                     return nb::make_tuple(
                         outputs.to_batch(0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream),
                         outputs.to_batch(1, b.batch.rnea_vjp_v_bar_device(), b.nv(), cuda_stream),
@@ -2809,7 +2817,7 @@ namespace articulus_py
                     const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
                     nb::object h_out = outputs.tensor(0, 6);
                     cu::centroidal_map_time_variation_matvec(
-                        b.model.device, b.batch, cuda_tensor_data<T>(h_out), true, cuda_stream);
+                        b.model.device, b.batch, cuda_tensor_data<T>(h_out), cuda_stream);
                     return h_out;
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -2823,7 +2831,7 @@ namespace articulus_py
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
                     cu::centroidal_map_time_variation_transpose_matvec(
-                        b.model.device, b.batch, f.data(), true, cuda_stream);
+                        b.model.device, b.batch, f.data(), cuda_stream);
                     return outputs.to_batch(0, b.batch.tau_data(), b.nv(), cuda_stream);
                 },
                 "batch"_a, "f"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -2838,7 +2846,7 @@ namespace articulus_py
                     nb::object h_out = outputs.tensor(0, 6);
                     nb::object dh_out = outputs.tensor(1, 6);
                     cu::centroidal_map_time_variation_matvec_jvp(b.model.device, b.batch,
-                        cuda_tensor_data<T>(h_out), cuda_tensor_data<T>(dh_out), true, cuda_stream);
+                        cuda_tensor_data<T>(h_out), cuda_tensor_data<T>(dh_out), cuda_stream);
                     return nb::make_tuple(h_out, dh_out);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -2853,7 +2861,7 @@ namespace articulus_py
                     const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
                     nb::object h_out = outputs.tensor(3, 6);
                     cu::centroidal_map_time_variation_matvec_vjp(b.model.device, b.batch,
-                        h_bar.data(), cuda_tensor_data<T>(h_out), true, cuda_stream);
+                        h_bar.data(), cuda_tensor_data<T>(h_out), cuda_stream);
                     return nb::make_tuple(
                         outputs.to_batch(0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream),
                         outputs.to_batch(1, b.batch.rnea_vjp_v_bar_device(), b.nv(), cuda_stream),
@@ -2873,7 +2881,7 @@ namespace articulus_py
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
                     cu::centroidal_map_time_variation_transpose_matvec_jvp(
-                        b.model.device, b.batch, f.data(), df.data(), true, cuda_stream);
+                        b.model.device, b.batch, f.data(), df.data(), cuda_stream);
                     return nb::make_tuple(
                         outputs.to_batch(0, b.batch.tau_data(), b.nv(), cuda_stream),
                         outputs.to_batch(1, b.batch.rnea_jvp_dtau_device(), b.nv(), cuda_stream));
@@ -2890,7 +2898,7 @@ namespace articulus_py
                     const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
                     nb::object f_bar_out = outputs.tensor(3, 6);
                     cu::centroidal_map_time_variation_transpose_matvec_vjp(b.model.device, b.batch,
-                        f.data(), cuda_tensor_data<T>(f_bar_out), true, cuda_stream);
+                        f.data(), cuda_tensor_data<T>(f_bar_out), cuda_stream);
                     return nb::make_tuple(
                         outputs.to_batch(0, b.batch.tau_data(), b.nv(), cuda_stream),
                         outputs.to_batch(1, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream),
@@ -3042,8 +3050,7 @@ namespace articulus_py
                     nb::object pose = outputs.tensor(0, b.bodies() * 12);
                     cu::forward_kinematics(b.model.device, b.batch, cuda_stream);
                     cu::body_states(b.model.device, b.batch, cuda_tensor_data<T>(pose),
-                        static_cast<T*>(nullptr), static_cast<T*>(nullptr), ReferenceFrame::Local,
-                        true, cuda_stream);
+                        static_cast<T*>(nullptr), static_cast<T*>(nullptr), ReferenceFrame::Local, cuda_stream);
                     return pose;
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -3059,7 +3066,7 @@ namespace articulus_py
                     nb::object velocity = outputs.tensor(0, b.bodies() * 6);
                     cu::forward_velocities(b.model.device, b.batch, cuda_stream);
                     cu::body_states(b.model.device, b.batch, static_cast<T*>(nullptr),
-                        cuda_tensor_data<T>(velocity), static_cast<T*>(nullptr), reference, true,
+                        cuda_tensor_data<T>(velocity), static_cast<T*>(nullptr), reference,
                         cuda_stream);
                     return velocity;
                 },
@@ -3077,8 +3084,7 @@ namespace articulus_py
                     nb::object acceleration = outputs.tensor(0, b.bodies() * 6);
                     cu::forward_accelerations(b.model.device, b.batch, cuda_stream);
                     cu::body_states(b.model.device, b.batch, static_cast<T*>(nullptr),
-                        static_cast<T*>(nullptr), cuda_tensor_data<T>(acceleration), reference,
-                        true, cuda_stream);
+                        static_cast<T*>(nullptr), cuda_tensor_data<T>(acceleration), reference, cuda_stream);
                     return acceleration;
                 },
                 "batch"_a, "reference"_a = local, nb::kw_only(), "stream"_a = 0,
@@ -3096,15 +3102,15 @@ namespace articulus_py
                     if (!velocity) {
                         cu::centroidal_map_columns(b.model.device, b.batch,
                             cuda_tensor_data<T>(map), static_cast<T*>(nullptr),
-                            static_cast<T*>(nullptr), true, cuda_stream);
+                            static_cast<T*>(nullptr), cuda_stream);
                         return map;
                     }
                     nb::object inertia = outputs.tensor(1, 36);
                     nb::object momentum = outputs.tensor(2, 6);
                     cu::centroidal_map_columns(b.model.device, b.batch, cuda_tensor_data<T>(map),
-                        static_cast<T*>(nullptr), cuda_tensor_data<T>(inertia), true, cuda_stream);
+                        static_cast<T*>(nullptr), cuda_tensor_data<T>(inertia), cuda_stream);
                     cu::centroidal_momentum(
-                        b.model.device, b.batch, cuda_tensor_data<T>(momentum), true, cuda_stream);
+                        b.model.device, b.batch, cuda_tensor_data<T>(momentum), cuda_stream);
                     return nb::make_tuple(map, inertia, momentum);
                 },
                 "batch"_a, nb::kw_only(), "velocity"_a = false, "stream"_a = 0,
@@ -3121,7 +3127,7 @@ namespace articulus_py
                     const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
                     nb::object rate = outputs.tensor(0, b.nv() * 6);
                     cu::centroidal_map_columns(b.model.device, b.batch, static_cast<T*>(nullptr),
-                        cuda_tensor_data<T>(rate), static_cast<T*>(nullptr), true, cuda_stream);
+                        cuda_tensor_data<T>(rate), static_cast<T*>(nullptr), cuda_stream);
                     return rate;
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -3139,7 +3145,7 @@ namespace articulus_py
                     if (!velocity) {
                         cu::centroidal_map_jvp(b.model.device, b.batch, cuda_tensor_data<T>(map),
                             cuda_tensor_data<T>(dmap), static_cast<T*>(nullptr),
-                            static_cast<T*>(nullptr), true, cuda_stream);
+                            static_cast<T*>(nullptr), cuda_stream);
                         return nb::make_tuple(map, dmap);
                     }
                     nb::object inertia = outputs.tensor(1, 36);
@@ -3148,9 +3154,9 @@ namespace articulus_py
                     nb::object dmomentum = outputs.tensor(5, 6);
                     cu::centroidal_map_jvp(b.model.device, b.batch, cuda_tensor_data<T>(map),
                         cuda_tensor_data<T>(dmap), cuda_tensor_data<T>(inertia),
-                        cuda_tensor_data<T>(dinertia), true, cuda_stream);
+                        cuda_tensor_data<T>(dinertia), cuda_stream);
                     cu::centroidal_momentum_jvp(b.model.device, b.batch,
-                        cuda_tensor_data<T>(momentum), cuda_tensor_data<T>(dmomentum), true,
+                        cuda_tensor_data<T>(momentum), cuda_tensor_data<T>(dmomentum),
                         cuda_stream);
                     return nb::make_tuple(nb::make_tuple(map, inertia, momentum),
                         nb::make_tuple(dmap, dinertia, dmomentum));
@@ -3174,7 +3180,7 @@ namespace articulus_py
                     nb::object dhdot_da = outputs.tensor(3, dims);
                     cu::centroidal_dynamics_derivatives(b.model.device, b.batch,
                         cuda_tensor_data<T>(dh_dq), cuda_tensor_data<T>(dhdot_dq),
-                        cuda_tensor_data<T>(dhdot_dv), cuda_tensor_data<T>(dhdot_da), true,
+                        cuda_tensor_data<T>(dhdot_dv), cuda_tensor_data<T>(dhdot_da),
                         cuda_stream);
                     return nb::make_tuple(dh_dq, dhdot_dq, dhdot_dv, dhdot_da);
                 },
@@ -3305,7 +3311,7 @@ namespace articulus_py
                     nb::object C = outputs.tensor(0, b.nv() * b.nv());
                     nb::object dC = outputs.tensor(1, b.nv() * b.nv());
                     cu::coriolis_matrix_jvp(b.model.device, b.batch, cuda_tensor_data<T>(C),
-                        cuda_tensor_data<T>(dC), true, cuda_stream);
+                        cuda_tensor_data<T>(dC), cuda_stream);
                     return nb::make_tuple(C, dC);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -3319,7 +3325,7 @@ namespace articulus_py
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
                     cu::coriolis_matrix_vjp(
-                        b.model.device, b.batch, C_bar.data(), true, cuda_stream);
+                        b.model.device, b.batch, C_bar.data(), cuda_stream);
                     return nb::make_tuple(
                         outputs.to_batch(0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream),
                         outputs.to_batch(1, b.batch.rnea_vjp_v_bar_device(), b.nv(), cuda_stream));
@@ -3341,7 +3347,7 @@ namespace articulus_py
                         out, momentum_bar ? 2 : 1, b.robots(), b.model.device_id);
                     cu::centroidal_map_vjp(b.model.device, b.batch,
                         map_bar ? map_bar->data() : nullptr,
-                        inertia_bar ? inertia_bar->data() : nullptr, true, cuda_stream);
+                        inertia_bar ? inertia_bar->data() : nullptr, cuda_stream);
                     nb::object q_bar
                         = outputs.to_batch(0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream);
                     if (!momentum_bar) {
@@ -3349,10 +3355,10 @@ namespace articulus_py
                     }
                     nb::object momentum = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
                     cu::centroidal_momentum_vjp(b.model.device, b.batch, momentum_bar->data(),
-                        cuda_tensor_data<T>(momentum), true, cuda_stream);
+                        cuda_tensor_data<T>(momentum), cuda_stream);
                     nb::object momentum_q_bar
                         = new_cuda_tensor<T>(b.robots(), b.nv(), b.model.device_id);
-                    cu::coordinate_major_to_batch_major(cuda_tensor_data<T>(momentum_q_bar),
+                    copy_rows(cuda_tensor_data<T>(momentum_q_bar),
                         b.batch.rnea_vjp_q_bar_device(), static_cast<int>(b.nv()),
                         static_cast<int>(b.robots()), cuda_stream);
                     q_bar.attr("add_")(momentum_q_bar);
@@ -3373,7 +3379,7 @@ namespace articulus_py
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
                     cu::centroidal_map_time_variation_vjp(
-                        b.model.device, b.batch, map_rate_bar.data(), true, cuda_stream);
+                        b.model.device, b.batch, map_rate_bar.data(), cuda_stream);
                     return nb::make_tuple(
                         outputs.to_batch(0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream),
                         outputs.to_batch(1, b.batch.rnea_vjp_v_bar_device(), b.nv(), cuda_stream));
@@ -3392,7 +3398,7 @@ namespace articulus_py
                     nb::object rate = outputs.tensor(0, b.nv() * 6);
                     nb::object drate = outputs.tensor(1, b.nv() * 6);
                     cu::centroidal_map_time_variation_jvp(b.model.device, b.batch,
-                        cuda_tensor_data<T>(rate), cuda_tensor_data<T>(drate), true, cuda_stream);
+                        cuda_tensor_data<T>(rate), cuda_tensor_data<T>(drate), cuda_stream);
                     return nb::make_tuple(rate, drate);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -3409,7 +3415,7 @@ namespace articulus_py
                     nb::object J = outputs.tensor(0, b.nv() * 3);
                     J.attr("zero_")();
                     cu::center_of_mass_jacobian_jvp(b.model.device, b.batch, cuda_tensor_data<T>(J),
-                        static_cast<T*>(nullptr), true, cuda_stream);
+                        static_cast<T*>(nullptr), cuda_stream);
                     return J;
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -3426,7 +3432,7 @@ namespace articulus_py
                     J.attr("zero_")();
                     dJ.attr("zero_")();
                     cu::center_of_mass_jacobian_jvp(b.model.device, b.batch, cuda_tensor_data<T>(J),
-                        cuda_tensor_data<T>(dJ), true, cuda_stream);
+                        cuda_tensor_data<T>(dJ), cuda_stream);
                     return nb::make_tuple(J, dJ);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -3440,7 +3446,7 @@ namespace articulus_py
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
                     cu::center_of_mass_jacobian_vjp(
-                        b.model.device, b.batch, jacobian_bar.data(), true, cuda_stream);
+                        b.model.device, b.batch, jacobian_bar.data(), cuda_stream);
                     return outputs.to_batch(
                         0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream);
                 },
@@ -3501,7 +3507,7 @@ namespace articulus_py
                     std::lock_guard<std::mutex> lock(b.mutex);
                     const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
                     cu::center_of_mass_vjp(
-                        b.model.device, b.batch, com_bar.data(), true, cuda_stream);
+                        b.model.device, b.batch, com_bar.data(), cuda_stream);
                     return outputs.to_batch(
                         0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream);
                 },
@@ -3530,14 +3536,14 @@ namespace articulus_py
                 "aba_cuda() itself does.");
             simple(
                 "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass,
-                "Mass matrices, (nv, nv, batch).");
+                "Mass matrices, (batch, nv, nv).");
             simple(
                 "inverse_mass_matrix",
                 [](B& b) { cu::inverse_mass_matrix(b.model.device, b.batch); }, fetch_minv,
-                "Inverse mass matrices, (nv, nv, batch).");
+                "Inverse mass matrices, (batch, nv, nv).");
             simple(
                 "rnea_derivatives", [](B& b) { cu::rnea_derivatives(b.model.device, b.batch); },
-                fetch_rnea_derivatives, "(dtau/dq, dtau/dv), each (nv, nv, batch).");
+                fetch_rnea_derivatives, "(dtau/dq, dtau/dv), each (batch, nv, nv).");
             m.def(
                 "aba_derivatives",
                 [=](B& b, bool download, bool release) -> nb::object {
@@ -3556,7 +3562,7 @@ namespace articulus_py
                         row_major_batch(dtau, b.nv(), b.nv(), b.robots()), fetch_acc(b, release));
                 },
                 "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
-                "(da/dq, da/dv, da/dtau, a): each matrix (nv, nv, batch), a (nv, batch).");
+                "(da/dq, da/dv, da/dtau, a): each matrix (batch, nv, nv), a (batch, nv).");
 
             // ---- forward-mode (JVP) and reverse-mode (VJP) companions ----------------------
             m.def(
@@ -3576,7 +3582,7 @@ namespace articulus_py
             simple(
                 "mass_matvec", [](B& b) { cu::mass_matvec(b.model.device, b.batch); },
                 fetch_mass_matvec_Mx,
-                "M(q) @ x directly, without assembling M, (nv, batch). Needs x uploaded via "
+                "M(q) @ x directly, without assembling M, (batch, nv). Needs x uploaded via "
                 "upload_tangents(da=...).");
             m.def(
                 "mass_matvec_cuda",
@@ -3630,7 +3636,7 @@ namespace articulus_py
                 "inverse_mass_matvec",
                 [](B& b) { cu::inverse_mass_matvec(b.model.device, b.batch); },
                 fetch_inverse_mass_matvec_z,
-                "M(q)^-1 @ x directly, without assembling the inverse mass matrix, (nv, batch). "
+                "M(q)^-1 @ x directly, without assembling the inverse mass matrix, (batch, nv). "
                 "Needs x uploaded via upload_tangents(dtau=...).");
             m.def(
                 "inverse_mass_matvec_cuda",
@@ -3765,7 +3771,7 @@ namespace articulus_py
             simple(
                 "forward_kinematics", [](B& b) { cu::forward_kinematics(b.model.device, b.batch); },
                 [](B& b, bool release) { return download_poses(b, release); },
-                "Body poses, (num_bodies, 4, 4, batch).");
+                "Body poses, (batch, num_bodies, 4, 4).");
             m.def(
                 "forward_velocities",
                 [=](B& b, ReferenceFrame reference, bool download, bool release) -> nb::object {
@@ -3777,7 +3783,7 @@ namespace articulus_py
                     return download_motions(b, false, reference, release);
                 },
                 "batch"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
-                "release_gil"_a = true, "Body spatial velocities, (num_bodies, 6, batch).");
+                "release_gil"_a = true, "Body spatial velocities, (batch, num_bodies, 6).");
             m.def(
                 "forward_accelerations",
                 [=](B& b, ReferenceFrame reference, bool download, bool release) -> nb::object {
@@ -3789,7 +3795,7 @@ namespace articulus_py
                     return download_motions(b, true, reference, release);
                 },
                 "batch"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
-                "release_gil"_a = true, "Body spatial accelerations, (num_bodies, 6, batch).");
+                "release_gil"_a = true, "Body spatial accelerations, (batch, num_bodies, 6).");
 
             // Jacobians and their time derivatives. Like the C++ API, a call reuses the poses (and
             // velocities) the batch already holds and otherwise computes them from the state.
@@ -3806,7 +3812,7 @@ namespace articulus_py
                     return fetch_jac(b, release);
                 },
                 "batch"_a, "body"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
-                "release_gil"_a = true, "Body Jacobians, (6, nv, batch).");
+                "release_gil"_a = true, "Body Jacobians, (batch, 6, nv).");
             m.def(
                 "frame_jacobian",
                 [=](B& b, int frame, ReferenceFrame reference, bool download,
@@ -3820,7 +3826,7 @@ namespace articulus_py
                     return fetch_jac(b, release);
                 },
                 "batch"_a, "frame"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
-                "release_gil"_a = true, "Frame Jacobians, (6, nv, batch).");
+                "release_gil"_a = true, "Frame Jacobians, (batch, 6, nv).");
             m.def(
                 "compute_jacobians",
                 [=](B& b, bool release) {
@@ -3846,7 +3852,7 @@ namespace articulus_py
                 },
                 "batch"_a, "body"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
                 "release_gil"_a = true,
-                "Time derivative of the body Jacobians, (6, nv, batch); uses q and v of the "
+                "Time derivative of the body Jacobians, (batch, 6, nv); uses q and v of the "
                 "batch.");
             m.def(
                 "frame_jacobian_time_derivative",
@@ -3863,7 +3869,7 @@ namespace articulus_py
                     return fetch_jdot(b, release);
                 },
                 "batch"_a, "frame"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
-                "release_gil"_a = true, "Time derivative of the frame Jacobians, (6, nv, batch).");
+                "release_gil"_a = true, "Time derivative of the frame Jacobians, (batch, 6, nv).");
             m.def(
                 "compute_jacobians_time_derivative",
                 [=](B& b, bool release) {
@@ -3879,11 +3885,11 @@ namespace articulus_py
             simple(
                 "center_of_mass_jacobian",
                 [](B& b) { cu::center_of_mass_jacobian(b.model.device, b.batch); }, fetch_com_jac,
-                "Center-of-mass Jacobians, (3, nv, batch).");
+                "Center-of-mass Jacobians, (batch, 3, nv).");
             simple(
                 "center_of_mass_jacobian_time_derivative",
                 [](B& b) { cu::center_of_mass_jacobian_time_derivative(b.model.device, b.batch); },
-                fetch_com_jdot, "Time derivative of the center-of-mass Jacobians, (3, nv, batch).");
+                fetch_com_jdot, "Time derivative of the center-of-mass Jacobians, (batch, 3, nv).");
             m.def(
                 "center_of_mass",
                 [=](B& b, bool velocity, bool acceleration, bool download,
@@ -3913,7 +3919,7 @@ namespace articulus_py
                 },
                 "batch"_a, nb::kw_only(), "velocity"_a = false, "acceleration"_a = false,
                 "download"_a = true, "release_gil"_a = true,
-                "World center of mass (3, batch): com, (com, velocity) with velocity=True, or "
+                "World center of mass (batch, 3): com, (com, velocity) with velocity=True, or "
                 "(com, "
                 "velocity, classical acceleration) with acceleration=True.");
         }

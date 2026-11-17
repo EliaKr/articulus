@@ -118,12 +118,15 @@ namespace articulus
         std::vector<int> crba_subtree_child_offset;
 
         // inverse_mass_matrix()'s pass 3 (root -> leaf ancestor-correction)
-        // scratch: dense njoints x nv, unlike CRBA's subtree-restricted
+        // scratch: rows of nv forces, unlike CRBA's subtree-restricted
         // crba_subtree_force. Minv generally has fill-in for sibling pairs
         // sharing a common actuated ancestor (M itself does not, but its
         // inverse does), so pass 3 cannot restrict itself to any one body's
-        // own subtree the way pass 2 and CRBA can - it needs every column.
+        // own subtree the way pass 2 and CRBA can - it needs every column. A
+        // body's row is only read by its children, so bodies share rows
+        // (inverse_mass_matrix_carry_slot, see SubtreeColumns::carry_slot).
         std::vector<SpatialForce<T>> inverse_mass_matrix_fcrb;
+        std::vector<int> inverse_mass_matrix_carry_slot;
 
         // rnea_derivatives()'s own-ancestor-chain restriction: for body i,
         // d(v_i)/dq_k (etc.) is nonzero only when k belongs to i itself or
@@ -220,8 +223,6 @@ namespace articulus
             articulated_D_inverse_scalar(static_cast<std::size_t>(njoints)),
             articulated_u(static_cast<std::size_t>(njoints) * 6),
             crba_composite_inertia(static_cast<std::size_t>(njoints)),
-            inverse_mass_matrix_fcrb(
-                static_cast<std::size_t>(njoints) * static_cast<std::size_t>(nv)),
             model_(&model)
         {
             initialize_crba_subtree_storage(model);
@@ -271,6 +272,10 @@ namespace articulus
 
         SpatialInertia<T>* crba_composite_inertia_data() { return crba_composite_inertia.data(); }
         SpatialForce<T>* inverse_mass_matrix_fcrb_data() { return inverse_mass_matrix_fcrb.data(); }
+        const int* inverse_mass_matrix_carry_slot_data() const
+        {
+            return inverse_mass_matrix_carry_slot.data();
+        }
         const int* ancestor_column_offset_data() const { return ancestor_column_offset.data(); }
         const int* ancestor_columns_data() const { return ancestor_columns.data(); }
 
@@ -397,6 +402,9 @@ namespace articulus
         void initialize_crba_subtree_storage(const Model<T>& model)
         {
             detail::SubtreeColumns lists = detail::build_subtree_columns(model);
+            inverse_mass_matrix_fcrb.resize(static_cast<std::size_t>(lists.carry_slots)
+                * static_cast<std::size_t>(model.nv()));
+            inverse_mass_matrix_carry_slot = std::move(lists.carry_slot);
             crba_subtree_child_offset = std::move(lists.child_offset);
             crba_subtree_column_offset = std::move(lists.offset);
             crba_subtree_columns = std::move(lists.columns);

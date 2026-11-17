@@ -47,7 +47,7 @@ namespace articulus_test::per_robot
 
     template <class T> struct Parameters
     {
-        // inertias[body * batch + robot], as the uploads take them.
+        // inertias[robot * bodies + body], as the uploads take them.
         std::vector<articulus::SpatialInertia<T>> inertias;
         std::vector<articulus::Vec3<T>> gravity;
         std::vector<articulus::Model<T>> models;
@@ -63,7 +63,7 @@ namespace articulus_test::per_robot
             for (int body = 0; body < bodies; ++body) {
                 own[static_cast<std::size_t>(body)]
                     = varied_inertia(model.inertia()[body], body, robot);
-                parameters.inertias[static_cast<std::size_t>(body) * batch + robot]
+                parameters.inertias[static_cast<std::size_t>(robot) * bodies + body]
                     = own[static_cast<std::size_t>(body)];
             }
             parameters.gravity.push_back(varied_gravity<T>(robot));
@@ -94,7 +94,7 @@ namespace articulus_test::per_robot
     }
 
     // Armature, damping and friction: the same for all robots through the model, or different per
-    // robot, in the layout of the uploads: values[coordinate * batch + robot].
+    // robot, in the layout of the uploads: values[robot * nv + coordinate].
     template <class T> struct JointParameters
     {
         std::vector<T> armature, damping, friction, friction_velocity;
@@ -129,7 +129,7 @@ namespace articulus_test::per_robot
         parameters.friction_velocity.resize(count);
         for (int robot = 0; robot < batch; ++robot) {
             for (int i = 0; i < model.nv(); ++i) {
-                const std::size_t index = static_cast<std::size_t>(i) * batch + robot;
+                const std::size_t index = static_cast<std::size_t>(robot) * model.nv() + i;
                 parameters.armature[index] = varied_armature<T>(i, robot);
                 parameters.damping[index] = varied_damping<T>(i, robot);
                 parameters.friction[index] = varied_friction<T>(i, robot);
@@ -140,7 +140,7 @@ namespace articulus_test::per_robot
         return parameters;
     }
 
-    // Inputs in the batch layout: x[coordinate * batch + robot].
+    // Inputs in the batch layout: x[robot * dimension + coordinate].
     template <class T> struct Inputs
     {
         articulus::BatchState<T> state;
@@ -158,13 +158,13 @@ namespace articulus_test::per_robot
             for (int robot = 0; robot < batch; ++robot) {
                 articulus::random_configuration(model, rng, q.data());
                 for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
-                    state.q_at(coordinate)[robot] = q[static_cast<std::size_t>(coordinate)];
+                    state.q_of(robot)[coordinate] = q[static_cast<std::size_t>(coordinate)];
                 }
                 for (int dof = 0; dof < model.nv(); ++dof) {
-                    state.v_at(dof)[robot] = uniform(rng);
-                    state.a_at(dof)[robot] = uniform(rng);
-                    state.tau_at(dof)[robot] = uniform(rng);
-                    const std::size_t index = static_cast<std::size_t>(dof) * batch + robot;
+                    state.v_of(robot)[dof] = uniform(rng);
+                    state.a_of(robot)[dof] = uniform(rng);
+                    state.tau_of(robot)[dof] = uniform(rng);
+                    const std::size_t index = static_cast<std::size_t>(robot) * nv + dof;
                     for (auto* values : { &dq, &dv, &da, &dtau, &tau_bar, &a_bar }) {
                         (*values)[index] = uniform(rng);
                     }
@@ -173,7 +173,7 @@ namespace articulus_test::per_robot
         }
     };
 
-    // Every algorithm's output, batch layout (matrices [(row * nv + column) * batch + robot]).
+    // Every algorithm's output, batch layout (matrices [robot * nv * nv + row * nv + column]).
     template <class T> struct Results
     {
         std::vector<T> tau, a, M, Minv, dtau_dq, dtau_dv, ddq_dq, ddq_dv, ddq_dtau;
@@ -218,7 +218,7 @@ namespace articulus_test::per_robot
                 std::vector<T> one(static_cast<std::size_t>(size));
                 for (int i = 0; i < size; ++i) {
                     one[static_cast<std::size_t>(i)]
-                        = batched[static_cast<std::size_t>(i) * batch + robot];
+                        = batched[static_cast<std::size_t>(robot) * size + i];
                 }
                 return one;
             };
@@ -229,7 +229,7 @@ namespace articulus_test::per_robot
                        a_bar = gather(in.a_bar, nv);
             const auto scatter = [&](const std::vector<T>& one, std::vector<T>& batched) {
                 for (std::size_t i = 0; i < one.size(); ++i) {
-                    batched[i * batch + robot] = one[i];
+                    batched[static_cast<std::size_t>(robot) * one.size() + i] = one[i];
                 }
             };
             std::vector<T> vector1(n), vector2(n), vector3(n), vector4(n);

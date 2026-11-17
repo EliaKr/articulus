@@ -75,10 +75,10 @@ cotangents of the bodies' velocities and accelerations for RNEA-VJP's reverse pa
 \code{contact\_motion}), and \code{attach\_contacts} (\code{detail/contacts.hpp}) points the context at the set's view and
 the caller's arrays.
 
-\paragraph{SIMD.} One set serves the batch, and each robot has its own forces, \code{forces[entry * batch + robot]},
-or \code{forces[robot * force\_dimension + entry]} in \code{simd::robot\_major}. The pass context reads them straight
-from the caller's arrays in either layout (\code{contact\_value}, \code{store\_contact\_value}), not through the
-per-pack blocks, which are sized for coordinate arrays. The per-body scratch is per worker slot in the workspace, like
+\paragraph{SIMD.} One set serves the batch, and each robot has its own forces,
+\code{forces[robot * force\_dimension + entry]}. The pass context reads them straight from the caller's arrays
+(\code{contact\_value}, \code{store\_contact\_value}), a lane per robot, not through the per-pack blocks, which are
+sized for coordinate arrays. The per-body scratch is per worker slot in the workspace, like
 the world transforms. Each \code{\_pass}/\code{\_impl} takes an optional \code{ContactForces*}, attached after
 \code{block.attach}. \code{simd::contact\_jacobian} writes \code{Jc[(column * force\_dimension + row) * batch + robot]}.
 

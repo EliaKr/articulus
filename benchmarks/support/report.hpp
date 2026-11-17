@@ -18,6 +18,8 @@
 
 #include "options.hpp"
 
+#include <articulus/batch/simd/detail/cpu_topology.hpp>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -59,9 +61,8 @@ namespace articulus::benchmarks
             filter_ = options.filter;
             backends_ = options.backends;
             dump_samples_ = options.dump_samples;
-            threads_ = options.threads == 0
-                ? static_cast<int>(std::max(1u, std::thread::hardware_concurrency()))
-                : options.threads;
+            threads_ = options.threads == 0 ? articulus::simd::detail::physical_core_count()
+                                            : options.threads;
             if (format_ == OutputFormat::Csv) {
                 std::cout << "family,model,pose,precision,scenario,backend,robots,algorithm,mode,"
                              "ns_per_batch,ns_per_robot,checksum"
@@ -298,15 +299,14 @@ namespace articulus::benchmarks
 
     inline double checksum_value(double x) { return x + x * x; }
 
-    // Sum of (x + x^2) over `count` entries `stride` apart: one robot's whole output from a
-    // robot-fastest batch array when `stride` is the robot count. A plain sum over entries,
-    // so it does not depend on how a library orders DoFs or spatial components.
-    template <class T>
-    double checksum_entries(const T* values, std::size_t count, std::size_t stride = 1)
+    // Sum of (x + x^2) over the first `count` entries: robot 0's whole output of a robot-major
+    // batch array. A plain sum over entries, so it does not depend on how a library orders DoFs
+    // or spatial components.
+    template <class T> double checksum_entries(const T* values, std::size_t count)
     {
         double sum = 0.0;
         for (std::size_t index = 0; index < count; ++index) {
-            sum += checksum_value(static_cast<double>(values[index * stride]));
+            sum += checksum_value(static_cast<double>(values[index]));
         }
         return sum;
     }

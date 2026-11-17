@@ -46,7 +46,7 @@ namespace articulus
         const T* q_next_bar, T* q_bar, T* v_bar)
     {
         (void)q;
-        detail::algorithm_core::integrate_vjp_strided(model, v, dt, q_next_bar, q_bar, v_bar, 1);
+        detail::algorithm_core::integrate_vjp(model, v, dt, q_next_bar, q_bar, v_bar);
     }
 
     // clang-format off
@@ -87,8 +87,8 @@ namespace articulus
     ARTICULUS_HD void difference_vjp(const ModelView<T>& model, const T* q_from, const T* q_to,
         const T* v_bar, T* q_from_bar, T* q_to_bar)
     {
-        detail::algorithm_core::difference_vjp_strided(
-            model, q_from, q_to, v_bar, q_from_bar, q_to_bar, 1);
+        detail::algorithm_core::difference_vjp(
+            model, q_from, q_to, v_bar, q_from_bar, q_to_bar);
     }
 
     // clang-format off
@@ -134,8 +134,8 @@ namespace articulus
     ARTICULUS_HD void interpolate_vjp(const ModelView<T>& model, const T* q_from, const T* q_to,
         T alpha, const T* q_bar, T* q_from_bar, T* q_to_bar, T& alpha_bar)
     {
-        detail::algorithm_core::interpolate_vjp_strided(
-            model, q_from, q_to, alpha, q_bar, q_from_bar, q_to_bar, &alpha_bar, 1);
+        detail::algorithm_core::interpolate_vjp(
+            model, q_from, q_to, alpha, q_bar, q_from_bar, q_to_bar, &alpha_bar);
     }
 
     // clang-format off

@@ -117,8 +117,12 @@ namespace articulus::simd::detail
     void compute_kinematics_path_impl(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, int body)
     {
-        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-            KinematicsContext<T, Width, HasMimic> context { model, workspace, q, packed_robot };
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+            PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
+                workspace.batch_size() };
+            KinematicsContext<T, Width, HasMimic> context { model, workspace,
+                block.input(q, model.nq()), packed_robot };
+            block.attach(context);
             articulus::detail::algorithm_core::forward_kinematics_path(context, body);
         });
     }

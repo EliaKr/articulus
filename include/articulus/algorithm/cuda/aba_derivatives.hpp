@@ -28,7 +28,7 @@ namespace articulus::cuda
      *
      * @math @f$\partial a/\partial x=-M^{-1}\,\partial\tau/\partial x\big|_{a=a^{*}}@f$ for
      * @f$x\in\{q,v\}@f$.
-     * @layout Entry-major, environment-fastest, dense.
+     * @layout Robot-major, dense: robot `r`\'s row-major `nv x nv` block at `r * nv * nv`.
      */
     // clang-format on
     template <class T> inline void aba_derivatives(const DeviceModel<T>& model, Batch<T>& batch)

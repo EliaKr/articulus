@@ -132,25 +132,29 @@ RNEA today; see "Mimic joints" in `core.md`).
 ## Shared state layout
 
 `BatchState<T>` is the host-side state container shared by the SIMD and CUDA
-batch APIs. It stores one contiguous array for each state quantity:
+batch APIs. It stores one contiguous array for each state quantity, robot by
+robot (robot-major, the `(batch, dims)` layout of a NumPy array or a framework
+tensor):
 
 ```text
-q[coordinate * batch_size + robot]
-v[coordinate * batch_size + robot]
-a[coordinate * batch_size + robot]
-tau[coordinate * batch_size + robot]
+q[robot * nq + coordinate]
+v[robot * nv + coordinate]
+a[robot * nv + coordinate]
+tau[robot * nv + coordinate]
 ```
 
+`q_of(robot)`, `v_of(robot)`, `a_of(robot)` and `tau_of(robot)` point at one
+robot's block. Every batch array follows the same rule: robot `r`'s block is
+exactly what the single-robot function reads or writes, at `r` times its size.
 The `coordinate` index is a global model index, not a body index. `q` has
 length `model.nq()` per robot; `v`, `a`, and `tau` have length `model.nv()` per
 robot. Configuration, tangent, velocity, acceleration, and force layouts are
 defined by the joint type in [core.md](core.md).
 
-For batched SIMD and CUDA external wrenches, use component-major, robot-fastest
-storage:
+Batched SIMD and CUDA external wrenches are robot-major too:
 
 ```text
-external_forces[(body * 6 + component) * batch_size + robot]
+external_forces[(robot * num_bodies + body) * 6 + component]
 ```
 
 Each wrench is expressed in the corresponding body frame, including body zero
@@ -308,8 +312,8 @@ articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
   q, Minv)` and `simd::aba_derivatives(model, workspace, q, v, tau[,
   external_forces], ddq_dq, ddq_dv, ddq_dtau[, a])`, plus `Batch`/`BatchView`
   overloads that take only the output pointers. Outputs use the same dense
-  `nv x nv` batch layout as `simd::crba` (`out[(row * nv + column) * batch_size +
-  environment]`). They need no `DerivativeWorkspace`: the `simd::Workspace`
+  `nv x nv` batch layout as `simd::crba` (`out[(environment * nv + row) * nv +
+  column]`). They need no `DerivativeWorkspace`: the `simd::Workspace`
   allocates its Minv/derivative scratch on the first call that needs it (so that
   first call allocates; later calls do not).
 * CUDA versions live in `articulus::cuda` (headers `algorithm/cuda/rnea_derivatives.hpp`,
@@ -320,8 +324,8 @@ articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
   `Batch::download_rnea_derivatives`, `download_inverse_mass_matrix` and
   `download_aba_derivatives` (or the `dtau_dq_device()`, `dtau_dv_device()`,
   `inverse_mass_matrix_device()`, `ddq_dq_device()`, `ddq_dv_device()` pointers), in the
-  same `nv x nv` entry-major, environment-fastest layout as `download_mass_matrix`.
-  The device scratch (about 150-250 KB per robot on a humanoid) is allocated on the
+  same robot-major `nv x nv` layout as `download_mass_matrix`.
+  The device scratch (about 125-180 KB per robot on a humanoid in double, G1 to Talos) is allocated on the
   first call that needs it. `aba_derivatives` also writes the primal accelerations and
   overwrites the `dtau/dq`, `dtau/dv` buffers (used as scratch).
 
@@ -380,8 +384,7 @@ articulus::inverse_mass_matvec(model, workspace, jvp, q, dtau.data(), Minv_x.dat
 * All four also have a packed CPU SIMD backend (headers `algorithm/simd/rnea_jvp.hpp`,
   `mass_matvec.hpp`, `aba_jvp.hpp`, `inverse_mass_matvec.hpp`): the exact same shared
   recursions evaluated on `Width` independent robots per pack, including mimic-model
-  support, with the batch layout `simd::rnea`/`aba`/`crba` already use (coordinate-major,
-  environment-fastest) --
+  support, with the batch layout `simd::rnea`/`aba`/`crba` already use (robot-major) --
   `simd::rnea_jvp(model, workspace, q, v, a, dq, dv, da[, external_forces,
   external_force_tangents], tau, dtau)`, `simd::mass_matvec(model, workspace, q, x, Mx)`,
   `simd::aba_jvp(model, workspace, q, v, tau, dq, dv, dtau[, external_forces,
@@ -537,10 +540,9 @@ articulus::difference_derivatives(model, q0, q1, dv_dq0.data(), dv_dq1.data());
   branch returned (see the math document, Section "Derivatives of the configuration
   operations").
 * SIMD (headers `algorithm/simd/configuration_{jvp,vjp,derivatives}.hpp`): the same names on
-  `(model, workspace, ...)` with coordinate-major, robot-fastest arrays, and
-  `simd::robot_major::` versions of the values, JVPs and VJPs; `dt`, `alpha` and `dalpha` are
-  shared by the batch, `alpha_bar` is one entry per robot. The dense Jacobians are
-  coordinate-major only, in the layout of `simd::rnea_derivatives`.
+  `(model, workspace, ...)` with robot-major arrays; `dt`, `alpha` and `dalpha` are shared by
+  the batch, `alpha_bar` is one entry per robot. The dense Jacobians are in the layout of
+  `simd::rnea_derivatives`.
 * CUDA (headers `algorithm/cuda/configuration_{jvp,vjp,derivatives}.hpp`): `cuda::` versions
   taking `(model, batch, ...)` and device pointers in the batch layout, float and double,
   with an optional trailing `cudaStream_t`.
@@ -582,11 +584,11 @@ constexpr int robots = 8;
 const auto model = make_model<float>();
 articulus::BatchState<float> input(model, robots);
 
-// Fill input.q, input.v, and input.a in coordinate-major layout.
+// Fill input.q, input.v, and input.a, one robot's block at a time.
 for (int robot = 0; robot < robots; ++robot) {
-    input.q_at(0)[robot] = 0.1F * robot;
-    input.v_at(0)[robot] = 0.0F;
-    input.a_at(0)[robot] = 1.0F;
+    input.q_of(robot)[0] = 0.1F * robot;
+    input.v_of(robot)[0] = 0.0F;
+    input.a_of(robot)[0] = 1.0F;
 }
 
 articulus::simd::Batch<float> batch(model, robots, 1);
@@ -624,7 +626,7 @@ articulus::simd::aba(model, batch);         // reads input.tau, writes input.a
 ```
 
 The center of mass and the Jacobian derivatives take the same batch state. `Vec3` outputs are
-indexed by robot, matrices are column-major and environment-fastest like the batched
+indexed by robot, matrices are robot-major and column-major per robot like the batched
 Jacobians:
 
 ```cpp
@@ -641,13 +643,13 @@ articulus::simd::body_jacobian_time_derivative(model, batch.workspace(), body, d
 ```
 
 `BatchView` stores pointers to the supplied `BatchState` (or to caller-owned
-coordinate-major arrays) and does not copy them. Its workspace can either be
+robot-major arrays) and does not copy them. Its workspace can either be
 owned by the view or supplied by the caller, as above. The referenced state and
 workspace must outlive the view.
 
 The optional workspace thread count controls parallel execution across packed
 robot groups. `1` is serial, a positive value selects that many participating
-threads, and `0` chooses hardware concurrency capped by the number of packed
+threads, and `0` chooses one thread per physical core, capped by the number of packed
 groups:
 
 ```cpp
@@ -711,9 +713,8 @@ rise earlier, above about 1,000 robots. See
 [Per-robot parameters](benchmarks.md#per-robot-parameters). For thousands of robots,
 prefer CUDA.
 
-CUDA and SIMD use different external-force storage because CUDA retains the
-array-of-`SpatialForce` upload API while SIMD uses component-major storage for
-contiguous vector loads:
+The SIMD batch takes the wrenches as one flat robot-major array, six values per body
+(torque first), the memory of a robot-major array of `SpatialForce`:
 
 ```cpp
 std::vector<float> external(
@@ -751,7 +752,7 @@ Use `forward_velocities` or `forward_accelerations` when only body results are
 needed. Use `update_frames`, `update_frame_velocities`, or
 `update_frame_accelerations` when the corresponding body pass has already been
 run in the same workspace. The `Batch` overloads read resident state and the
-low-level `Workspace` overloads accept explicit coordinate-major `q`, `v`, and
+low-level `Workspace` overloads accept explicit robot-major `q`, `v`, and
 `a` arrays.
 
 When only one frame is needed, avoid the all-frame propagation and unpack just
@@ -771,22 +772,8 @@ articulus::simd::frame_acceleration(
 
 The target operation evaluates the selected frame for every robot using SIMD
 packed arithmetic; it does not update unrelated frame entries. The output
-arrays contain one value per robot, unlike all-frame output, which is
-frame-major.
-
-### Robot-major arrays
-
-Arrays stored one robot after another (`q[robot * nq + coordinate]`, the
-default `(batch, dims)` layout of a framework tensor) do not need a transpose.
-`simd::robot_major` runs RNEA, ABA, the mass-matrix products and their JVPs and
-VJPs on them directly, for both inputs and outputs:
-
-```cpp
-articulus::simd::robot_major::aba(model, workspace, q.data(), v.data(), tau.data(), a.data());
-```
-
-These overloads take no external forces. Everything else uses the
-coordinate-major layout above.
+arrays contain one value per robot, unlike all-frame output, which holds every
+frame of robot 0, then every frame of robot 1, and so on.
 
 ## Many robots on CUDA
 
@@ -831,8 +818,8 @@ articulus::cuda::crba(device_model, batch);
 cudaDeviceSynchronize();
 std::vector<T> mass_matrix(
     static_cast<std::size_t>(model.nv()) * model.nv() * robots);
-batch.download_mass_matrix(mass_matrix);   // row-major per robot,
-                                            // environment-fastest across robots
+batch.download_mass_matrix(mass_matrix);   // row-major nv x nv,
+                                            // one robot after another
 ```
 
 CUDA uses the same high-level operation names as the scalar and SIMD paths;
@@ -880,7 +867,7 @@ batch.download_frame_acceleration(
     tool_frame, tool_acceleration, articulus::ReferenceFrame::LocalWorldAligned);
 ```
 
-Local target downloads copy one frame-major device slice. LocalWorldAligned and World target
+Local target downloads copy the selected frame of every robot. LocalWorldAligned and World target
 downloads additionally copy only the selected frame's parent-body poses for
 axis (and, for World, origin) conversion.
 
@@ -895,8 +882,8 @@ algorithms. For example, `cuda::integrate` accepts device pointers for `q`,
 dt)` operates on the batch's resident buffers.
 
 The CUDA center of mass and Jacobian derivatives keep their results on the device, like the
-other batched Jacobians; vectors are component-major (`out[c * robots + robot]`) and
-matrices column-major, environment-fastest:
+other batched Jacobians; vectors are robot-major (`out[robot * 3 + c]`) and matrices
+robot-major, column-major per robot:
 
 ```cpp
 articulus::cuda::center_of_mass_acceleration(device_model, batch);  // position, velocity, acceleration
@@ -941,11 +928,11 @@ build a new model; for different values per robot of a batch, upload them to the
 const articulus::Model<double> moon = model.with_gravity({ 0.0, 0.0, -1.62 });
 const articulus::Model<double> heavier = model.with_inertia(body, payload_inertia);
 
-// inertias[body * batch_size + robot] and one gravity vector per robot
+// inertias[robot * num_bodies + body] and one gravity vector per robot
 batch.upload_inertias(inertias);
 batch.upload_gravity(gravity);
 
-// A reset of some robots: inertias[body * robots.size() + i] for robots[i]
+// A reset of some robots: inertias[i * num_bodies + body] for robots[i]
 batch.upload_inertias(robots, some_inertias);
 
 batch.clear_parameter_overrides(); // back to the model's values; frees the memory
@@ -988,8 +975,8 @@ visited. `center_of_mass_jacobian_jvp` and
 `center_of_mass_jacobian_vjp` do the same for `J_com(q)`, over the whole tree: the tangent is
 `center_of_mass_jacobian_time_derivative` at `v = dq`, and the cotangent is one pass from the root and one back.
 
-A pose's tangent and cotangent live on the frame's local twist, angular first. `simd::` takes every array per robot,
-`simd::robot_major::` reads and writes `(batch, dims)` arrays, and `cuda::` takes device arrays. As for RNEA, the
+A pose's tangent and cotangent live on the frame's local twist, angular first. `simd::` takes robot-major
+`(batch, dims)` arrays, and `cuda::` takes device arrays in the same layout. As for RNEA, the
 tangents are in `algorithm/frame_kinematics_jvp.hpp` and the cotangents in `algorithm/frame_kinematics_vjp.hpp`, with
 the same names under `algorithm/simd/` and `algorithm/cuda/`.
 
@@ -1060,7 +1047,7 @@ articulus::centroidal_map_time_variation_vjp(model, workspace, derivatives, q, v
 
 The tangent of `A_G` along `dq` needs no function of its own: it is `centroidal_map_time_variation(q, dq)`.
 
-`simd::` and `simd::robot_major::` take the same arrays per robot (an energy is `energy[robot]`), and honor per-robot
+`simd::` takes robot-major arrays (an energy is `energy[robot]`), and honors per-robot
 parameters. `cuda::` reads the
 state from the batch, with `x` in its `a`, `dx` in its `da` and `y_bar` in its `tau_bar`, writes coordinate results to
 `tau_data`, `rnea_jvp_dtau_device` and `rnea_vjp_*_bar_device`, and takes 6-vectors and maps as device arrays
@@ -1103,8 +1090,7 @@ classical acceleration of each point contact and the time derivative of each wre
 coordinates and without gravity. It equals `Jc a + dJc v` except for a point contact in `Local` axes, where the
 classical acceleration adds `w x (Jc v)`, which vanishes at a contact at rest.
 
-`simd::` takes one set for the batch and each robot's forces, `forces[entry * batch + robot]` (in
-`simd::robot_major::`, `forces[robot * force_dimension + entry]`), in the same overloads. On CUDA the set and the
+`simd::` takes one set for the batch and each robot's forces, `forces[robot * force_dimension + entry]`. On CUDA the set and the
 forces are batch state, like the external forces: `Batch::upload_contacts(contacts)`, `upload_contact_forces(...)`,
 `upload_contact_force_tangent(...)`, and `contact_force_bar_device()` for the VJPs' `lambda_bar`; `clear_contacts()`
 detaches the set. The math is in [articulus_math.pdf](articulus_math.pdf), Section "Contacts".
@@ -1153,9 +1139,8 @@ references are constants. The dense `_derivatives` take their primal from the so
 > single direction, the `_jvp` and `_vjp` functions (which `articulus.torch` uses) are much cheaper than a dense
 > matrix, with either solver.
 
-`simd::` takes the batch in both
-layouts (references `[(contact * 7 + entry) * batch + robot]`, or robot-major), with the dense derivatives
-coordinate-major only; `cuda::` runs on the batch's attached set and state, with each robot's status from
+`simd::` takes robot-major arrays
+(references `[(robot * contacts + contact) * 7 + entry]`); `cuda::` runs on the batch's attached set and state, with each robot's status from
 `Batch::download_constraint_status`.
 
 > [!WARNING]
@@ -1186,7 +1171,7 @@ The math is in [articulus_math.pdf](articulus_math.pdf), Section "Constrained dy
 A step advances every robot by one semi-implicit Euler step, `v' = v + dt a` then `q' = integrate(q, v', dt)` (the
 floating base on SE(3), every joint on its own group), with `a` from `aba` (given contact forces optional) or from
 `constrained_aba`. Both take body-local wrenches (`external_forces`, in `aba`'s batch layout
-`[(body * 6 + component) * batch_size + robot]`, in both namespaces), and the forces of a second contact set (the
+`[(robot * num_bodies + body) * 6 + component]`, in both namespaces), and the forces of a second contact set (the
 `applied` forces) enter the constrained step as `tau + J_a^T f_a`. The JVPs and VJPs are those of the composition; tangents and cotangents of `q` are in the
 tangent layout of `v`, as for `aba_vjp`.
 
@@ -1210,9 +1195,8 @@ The VJPs take the step's own `v_next` and recompute the dynamics; a null `q_next
 zero. Given forces' tangents and cotangents go through `ContactForces::tangents` and `::cotangents`, as for `aba`; the
 body wrenches' tangents are a JVP argument (`external_force_tangents`), and their cotangent is `J_i(q) tau_bar`, the
 bodies' local velocities at `v = tau_bar` (`forward_velocities`), so no VJP returns it. With
-`settings.warm_start`, `lambda` is also the solver's initial guess (pass the previous step's). `simd::robot_major::` has
-the same functions (taking the contact forces by pointer, null for none); the scratch is allocated in the workspace on
-the first call.
+`settings.warm_start`, `lambda` is also the solver's initial guess (pass the previous step's). The SIMD scratch is
+allocated in the workspace on the first call.
 
 `cuda::step`, `step_jvp`, `step_vjp`, `constrained_step`, `constrained_step_jvp` and `constrained_step_vjp` run on the
 batch's uploaded state, tangents and attached contact set, into device arrays of the caller in the batch layout (which
@@ -1247,7 +1231,7 @@ Values on a model are shared by all robots of a batch, with no per-robot memory.
 in the layout of `q` and `v`:
 
 ```cpp
-// values[coordinate * batch_size + robot]
+// values[robot * nv + coordinate]
 batch.upload_armature(armature);
 batch.upload_damping(damping);
 batch.upload_friction(friction, velocity_scale);
@@ -1380,7 +1364,7 @@ float|double|both` selects the scalar type; host rows of a float run carry the
 same backend names, with `float` in the section header and CSV.
 
 Host SIMD execution is serial by default for reproducible baseline timings.
-`--threads N` (zero selects the hardware concurrency) sets the SIMD batch
+`--threads N` (zero selects one per physical core) sets the SIMD batch
 workers; any value other than 1 runs only the SIMD rows, named `SIMD-<N>T`:
 
 ```sh

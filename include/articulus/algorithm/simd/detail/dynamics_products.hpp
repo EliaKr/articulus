@@ -30,7 +30,7 @@ namespace articulus::simd::detail
 #endif
     }
 
-    template <DynamicsProduct Product, bool HasMimic, ArrayLayout Layout, class T, int Width>
+    template <DynamicsProduct Product, bool HasMimic, class T, int Width>
     void dynamics_product_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const DynamicsProductArguments<T>& arguments, const T* external_forces,
         const ContactForces<T>* contacts)
@@ -45,8 +45,8 @@ namespace articulus::simd::detail
             vjp_storage = &workspace.vjp_storage();
         }
         const int nv = model.nv();
-        for_each_block_pack<HasMimic, Layout>(model, workspace, q,
-            [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+        for_each_block_pack<HasMimic>(model, workspace, q,
+            [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                 DynamicsProductArguments<T> pack = arguments;
                 pack.v = block.input(arguments.v, nv);
                 pack.x = block.input(arguments.x, nv);
@@ -68,8 +68,8 @@ namespace articulus::simd::detail
                     nullptr, packed_robot, external_forces, nullptr };
                 context.slot = worker;
                 block.attach(context);
-                attach_contacts<Layout>(context, contacts, contact_arrays);
-                context.frame_major_count = Layout == ArrayLayout::robot_major ? 1 : 0;
+                attach_contacts(context, contacts, contact_arrays);
+                context.frame_blocks = 1;
                 context.jvp_storage = jvp_storage;
                 context.vjp_storage = vjp_storage;
                 articulus::detail::algorithm_core::run_dynamics_product<Product>(
@@ -87,7 +87,7 @@ namespace articulus::simd::detail
             });
     }
 
-    template <DynamicsProduct Product, ArrayLayout Layout = ArrayLayout::coordinate_major, class T,
+    template <DynamicsProduct Product, class T,
         int Width>
     void run_dynamics_product(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const DynamicsProductArguments<T>& arguments,
@@ -97,10 +97,10 @@ namespace articulus::simd::detail
         validate_contacts(model, workspace, contacts);
         workspace.invalidate_body_state();
         if (model.num_mimic_joints() > 0) {
-            dynamics_product_pass<Product, true, Layout>(
+            dynamics_product_pass<Product, true>(
                 model, workspace, q, arguments, external_forces, contacts);
         } else {
-            dynamics_product_pass<Product, false, Layout>(
+            dynamics_product_pass<Product, false>(
                 model, workspace, q, arguments, external_forces, contacts);
         }
     }

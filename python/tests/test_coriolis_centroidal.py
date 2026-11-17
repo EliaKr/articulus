@@ -116,7 +116,7 @@ def test_batch_matches_scalar_in_the_public_layout():
     model = model_of()
     workspace = batch.BatchWorkspace(model, COUNT)
     rng = np.random.default_rng(3)
-    q, v, a = (rng.uniform(-1, 1, (model.nv, COUNT)) for _ in range(3))
+    q, v, a = (rng.uniform(-1, 1, (COUNT, model.nv)) for _ in range(3))
     h = batch.nonlinear_effects(workspace, q, v)
     C = batch.coriolis_matrix(workspace, q, v)
     momentum = batch.centroidal_momentum(workspace, q, v)
@@ -124,13 +124,13 @@ def test_batch_matches_scalar_in_the_public_layout():
     dA = batch.centroidal_map_time_variation(workspace, q, v)
     y = batch.coriolis_matvec(workspace, q, v, a)
     for robot in range(COUNT):
-        q_r, v_r, a_r = q[:, robot], v[:, robot], a[:, robot]
-        np.testing.assert_allclose(h[:, robot], arti.nonlinear_effects(model, q_r, v_r), atol=1e-12)
-        np.testing.assert_allclose(C[:, :, robot], arti.coriolis_matrix(model, q_r, v_r), atol=1e-12)
-        np.testing.assert_allclose(momentum[:, robot], arti.centroidal_momentum(model, q_r, v_r), atol=1e-12)
-        np.testing.assert_allclose(A[:, :, robot], arti.centroidal_map(model, q_r), atol=1e-12)
-        np.testing.assert_allclose(dA[:, :, robot], arti.centroidal_map_time_variation(model, q_r, v_r), atol=1e-12)
-        np.testing.assert_allclose(y[:, robot], arti.coriolis_matvec(model, q_r, v_r, a_r), atol=1e-12)
+        q_r, v_r, a_r = q[robot], v[robot], a[robot]
+        np.testing.assert_allclose(h[robot], arti.nonlinear_effects(model, q_r, v_r), atol=1e-12)
+        np.testing.assert_allclose(C[robot], arti.coriolis_matrix(model, q_r, v_r), atol=1e-12)
+        np.testing.assert_allclose(momentum[robot], arti.centroidal_momentum(model, q_r, v_r), atol=1e-12)
+        np.testing.assert_allclose(A[robot], arti.centroidal_map(model, q_r), atol=1e-12)
+        np.testing.assert_allclose(dA[robot], arti.centroidal_map_time_variation(model, q_r, v_r), atol=1e-12)
+        np.testing.assert_allclose(y[robot], arti.coriolis_matvec(model, q_r, v_r, a_r), atol=1e-12)
 
 
 def test_cuda_matches_scalar():

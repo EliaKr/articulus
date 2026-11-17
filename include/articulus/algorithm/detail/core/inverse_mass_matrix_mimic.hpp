@@ -242,10 +242,11 @@ namespace articulus::detail::algorithm_core
             const int* vars = model.alive_vars + a0;
 
             if (dimension == 0 && k == 0) {
-                if (has_ancestor) {
-                    for (int column = 0; column < nv; ++column) {
-                        context.minv_fcrb(body, column) = context.minv_fcrb(parent, column);
-                    }
+                // The parent's state, zero without a joint ancestor; a row may have served
+                // another body before, so it is always written.
+                for (int column = 0; column < nv; ++column) {
+                    context.minv_fcrb(body, column)
+                        = has_ancestor ? context.minv_fcrb(parent, column) : SpatialForce<T> { };
                 }
                 continue;
             }
@@ -253,6 +254,11 @@ namespace articulus::detail::algorithm_core
             const int vi = context.velocity_index(body);
             const auto& world = context.minv_world_transform(body);
             const int start = k > 0 ? context.mimic_minv_start()[body] : vi;
+            // The columns before `start` are never computed here: zero, as a row may have
+            // served another body before.
+            for (int column = 0; column < start; ++column) {
+                context.minv_fcrb(body, column) = SpatialForce<T> { };
+            }
             const SpatialForce<T>* ub = context.mimic_ub() + a0;
             const SpatialForce<T>* ustar = context.mimic_ustar() + a0;
             const T* dstar = context.mimic_dstar() + context.mimic_sq_offset()[body];

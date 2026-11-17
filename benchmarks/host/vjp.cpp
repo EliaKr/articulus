@@ -68,7 +68,7 @@ namespace articulus::benchmarks
     namespace
     {
 
-        // The cotangent seeds and products' inputs of every robot (robot-fastest).
+        // The cotangent seeds and products' inputs of every robot (robot-major).
         // M-matvec-vjp takes x = da and Minv-matvec-vjp x = dtau, like the jvp family and CUDA.
         template <class T> struct Cotangents
         {
@@ -98,10 +98,10 @@ namespace articulus::benchmarks
                 for (int r = 0; r < robots; ++r) {
                     T dot = T(0);
                     for (int j = 0; j < nv; ++j) {
-                        const std::size_t index = static_cast<std::size_t>(j) * robots + r;
+                        const std::size_t index = static_cast<std::size_t>(r) * nv + j;
                         dot += y_bar[index] * (plus[index] - minus[index]);
                     }
-                    q_bar[static_cast<std::size_t>(i) * robots + r] = dot / (T(2) * eps);
+                    q_bar[static_cast<std::size_t>(r) * nv + i] = dot / (T(2) * eps);
                 }
             }
         }
@@ -229,11 +229,11 @@ namespace articulus::benchmarks
                     articulus::simd::rnea_derivatives(
                         model, workspace, q, v, state.a.data(), A.data(), B.data());
                     articulus::simd::crba(model, workspace, q, C.data());
-                    batched_matvec_transpose<T, Width>(
+                    batched_matvec_transpose(
                         A.data(), c.tau_bar.data(), dense_q_bar.data(), nv, robots);
-                    batched_matvec_transpose<T, Width>(
+                    batched_matvec_transpose(
                         B.data(), c.tau_bar.data(), dense_v_bar.data(), nv, robots);
-                    batched_matvec_transpose<T, Width>(
+                    batched_matvec_transpose(
                         C.data(), c.tau_bar.data(), dense_a_bar.data(), nv, robots);
                 },
                 { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar }, { &a_bar, &dense_a_bar } });
@@ -247,11 +247,11 @@ namespace articulus::benchmarks
                 [&] {
                     articulus::simd::aba_derivatives(model, workspace, q, v, state.tau.data(),
                         A.data(), B.data(), C.data(), primal.data());
-                    batched_matvec_transpose<T, Width>(
+                    batched_matvec_transpose(
                         A.data(), c.a_bar.data(), dense_q_bar.data(), nv, robots);
-                    batched_matvec_transpose<T, Width>(
+                    batched_matvec_transpose(
                         B.data(), c.a_bar.data(), dense_v_bar.data(), nv, robots);
-                    batched_matvec_transpose<T, Width>(
+                    batched_matvec_transpose(
                         C.data(), c.a_bar.data(), dense_a_bar.data(), nv, robots);
                 },
                 { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar }, { &a_bar, &dense_a_bar } });
@@ -259,16 +259,18 @@ namespace articulus::benchmarks
             std::vector<T> unit(n, T(0)), q_plus(state.q.size()), q_minus(state.q.size()), plus(n),
                 minus(n);
             const auto perturb = [&](int i, T eps) {
-                std::fill(unit.begin() + static_cast<std::ptrdiff_t>(i) * robots,
-                    unit.begin() + static_cast<std::ptrdiff_t>(i + 1) * robots, T(1));
+                for (int r = 0; r < robots; ++r) {
+                    unit[static_cast<std::size_t>(r) * nv + i] = T(1);
+                }
                 articulus::simd::integrate(model, workspace, q, unit.data(), eps, q_plus.data());
                 articulus::simd::integrate(model, workspace, q, unit.data(), -eps, q_minus.data());
-                std::fill(unit.begin() + static_cast<std::ptrdiff_t>(i) * robots,
-                    unit.begin() + static_cast<std::ptrdiff_t>(i + 1) * robots, T(0));
+                for (int r = 0; r < robots; ++r) {
+                    unit[static_cast<std::size_t>(r) * nv + i] = T(0);
+                }
             };
             const auto mvp_fd = [&] {
                 articulus::simd::crba(model, workspace, q, C.data());
-                batched_matvec<T, Width>(C.data(), c.y_bar.data(), dense_v_bar.data(), nv, robots);
+                batched_matvec(C.data(), c.y_bar.data(), dense_v_bar.data(), nv, robots);
                 finite_difference_q_bar(
                     nv, robots, c.y_bar, plus, minus, dense_q_bar, perturb, [&] {
                         articulus::simd::mass_matvec(
@@ -287,7 +289,7 @@ namespace articulus::benchmarks
 
             const auto minv_fd = [&] {
                 articulus::simd::inverse_mass_matrix(model, workspace, q, C.data());
-                batched_matvec<T, Width>(C.data(), c.y_bar.data(), dense_v_bar.data(), nv, robots);
+                batched_matvec(C.data(), c.y_bar.data(), dense_v_bar.data(), nv, robots);
                 finite_difference_q_bar(
                     nv, robots, c.y_bar, plus, minus, dense_q_bar, perturb, [&] {
                         articulus::simd::inverse_mass_matvec(
@@ -315,8 +317,8 @@ namespace articulus::benchmarks
             pinocchio::Data data(pin_model);
             const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);
             const Cotangents<double> c(model.nv(), 1);
-            const Eigen::VectorXd tau_bar = to_pinocchio_tangent(model, pin_model, c.tau_bar, 1);
-            const Eigen::VectorXd a_bar = to_pinocchio_tangent(model, pin_model, c.a_bar, 1);
+            const Eigen::VectorXd tau_bar = to_pinocchio_tangent(model, pin_model, c.tau_bar);
+            const Eigen::VectorXd a_bar = to_pinocchio_tangent(model, pin_model, c.a_bar);
             Eigen::VectorXd q_bar(pin_model.nv), v_bar(pin_model.nv), x_bar(pin_model.nv);
             const auto checksum = [&] { return checksum_matrix(q_bar); };
 
@@ -355,7 +357,7 @@ namespace articulus::benchmarks
             const std::vector<T> bar = make_direction<T>(direction_tau_bar, 6, robots);
             std::vector<T> one_bar(6);
             for (std::size_t i = 0; i < 6; ++i) {
-                one_bar[i] = bar[i * robots];
+                one_bar[i] = bar[i];
             }
             const RobotInputs<T> in = first_robot(model, state);
             Workspace<T> workspace(model);
@@ -367,7 +369,7 @@ namespace articulus::benchmarks
                     q_bar.data(), v_bar.data(), a_bar.data());
             };
             host_rows(options, "CPU", 1, "Frame-vjp", compute, compute,
-                [&] { return checksum_entries(q_bar.data(), n, 1); });
+                [&] { return checksum_entries(q_bar.data(), n); });
 
             articulus::simd::Workspace<T, Width> batch(model, robots, options.threads);
             apply_parameter_mode(options, model, robots, batch);
@@ -379,58 +381,58 @@ namespace articulus::benchmarks
                     batch_q_bar.data(), batch_v_bar.data(), batch_a_bar.data());
             };
             host_rows(options, "SIMD", robots, "Frame-vjp", compute_batch, compute_batch,
-                [&] { return checksum_entries(batch_q_bar.data(), n, robots); });
+                [&] { return checksum_entries(batch_q_bar.data(), n); });
 
             const std::vector<T> jacobian_bar
                 = make_direction<T>(direction_tau_bar, 6 * nv, robots);
             std::vector<T> one_jacobian_bar(n * 6);
             for (std::size_t i = 0; i < n * 6; ++i) {
-                one_jacobian_bar[i] = jacobian_bar[i * robots];
+                one_jacobian_bar[i] = jacobian_bar[i];
             }
             const auto compute_jacobian = [&] {
                 articulus::frame_jacobian_vjp(
                     model, workspace, in.q.data(), frame, one_jacobian_bar.data(), q_bar.data());
             };
             host_rows(options, "CPU", 1, "Frame-J-vjp", compute_jacobian, compute_jacobian,
-                [&] { return checksum_entries(q_bar.data(), n, 1); });
+                [&] { return checksum_entries(q_bar.data(), n); });
             const auto compute_jacobian_batch = [&] {
                 articulus::simd::frame_jacobian_vjp(
                     model, batch, state.q.data(), frame, jacobian_bar.data(), batch_q_bar.data());
             };
             host_rows(options, "SIMD", robots, "Frame-J-vjp", compute_jacobian_batch,
                 compute_jacobian_batch,
-                [&] { return checksum_entries(batch_q_bar.data(), n, robots); });
+                [&] { return checksum_entries(batch_q_bar.data(), n); });
 
             const auto compute_body = [&] {
                 articulus::body_jacobian_vjp(
                     model, workspace, in.q.data(), body, one_jacobian_bar.data(), q_bar.data());
             };
             host_rows(options, "CPU", 1, "Body-J-vjp", compute_body, compute_body,
-                [&] { return checksum_entries(q_bar.data(), n, 1); });
+                [&] { return checksum_entries(q_bar.data(), n); });
             const auto compute_body_batch = [&] {
                 articulus::simd::body_jacobian_vjp(
                     model, batch, state.q.data(), body, jacobian_bar.data(), batch_q_bar.data());
             };
             host_rows(options, "SIMD", robots, "Body-J-vjp", compute_body_batch, compute_body_batch,
-                [&] { return checksum_entries(batch_q_bar.data(), n, robots); });
+                [&] { return checksum_entries(batch_q_bar.data(), n); });
 
             const std::vector<T> com_bar = make_direction<T>(direction_tau_bar, 3 * nv, robots);
             std::vector<T> one_com_bar(n * 3);
             for (std::size_t i = 0; i < n * 3; ++i) {
-                one_com_bar[i] = com_bar[i * robots];
+                one_com_bar[i] = com_bar[i];
             }
             const auto compute_com = [&] {
                 articulus::center_of_mass_jacobian_vjp(
                     model, workspace, in.q.data(), one_com_bar.data(), q_bar.data());
             };
             host_rows(options, "CPU", 1, "COM-J-vjp", compute_com, compute_com,
-                [&] { return checksum_entries(q_bar.data(), n, 1); });
+                [&] { return checksum_entries(q_bar.data(), n); });
             const auto compute_com_batch = [&] {
                 articulus::simd::center_of_mass_jacobian_vjp(
                     model, batch, state.q.data(), com_bar.data(), batch_q_bar.data());
             };
             host_rows(options, "SIMD", robots, "COM-J-vjp", compute_com_batch, compute_com_batch,
-                [&] { return checksum_entries(batch_q_bar.data(), n, robots); });
+                [&] { return checksum_entries(batch_q_bar.data(), n); });
         }
 
         // The cotangents of integrate(q, v, dt), difference(q, q1) and interpolate(q, q1, alpha)
@@ -452,10 +454,10 @@ namespace articulus::benchmarks
             const RobotInputs<T> in = first_robot(model, state);
             std::vector<T> q1(nq), bar(n);
             for (std::size_t i = 0; i < nq; ++i) {
-                q1[i] = moved[i * static_cast<std::size_t>(robots)];
+                q1[i] = moved[i];
             }
             for (std::size_t i = 0; i < n; ++i) {
-                bar[i] = c.y_bar[i * static_cast<std::size_t>(robots)];
+                bar[i] = c.y_bar[i];
             }
             std::vector<T> A(n * n), B(n * n), d(n), first(n), second(n), dense_first(n),
                 dense_second(n);
@@ -521,9 +523,9 @@ namespace articulus::benchmarks
                 [&] {
                     articulus::simd::integrate_derivatives(
                         model, workspace, q, state.v.data(), dt, batch_A.data(), batch_B.data());
-                    batched_matvec_transpose<T, Width>(
+                    batched_matvec_transpose(
                         batch_A.data(), c.y_bar.data(), batch_dense_first.data(), nv, robots);
-                    batched_matvec_transpose<T, Width>(
+                    batched_matvec_transpose(
                         batch_B.data(), c.y_bar.data(), batch_dense_second.data(), nv, robots);
                 },
                 { { &batch_first, &batch_dense_first }, { &batch_second, &batch_dense_second } });
@@ -537,9 +539,9 @@ namespace articulus::benchmarks
                 [&] {
                     articulus::simd::difference_derivatives(
                         model, workspace, q, moved.data(), batch_A.data(), batch_B.data());
-                    batched_matvec_transpose<T, Width>(
+                    batched_matvec_transpose(
                         batch_A.data(), c.y_bar.data(), batch_dense_first.data(), nv, robots);
-                    batched_matvec_transpose<T, Width>(
+                    batched_matvec_transpose(
                         batch_B.data(), c.y_bar.data(), batch_dense_second.data(), nv, robots);
                 },
                 { { &batch_first, &batch_dense_first }, { &batch_second, &batch_dense_second } });
@@ -554,9 +556,9 @@ namespace articulus::benchmarks
                 [&] {
                     articulus::simd::interpolate_derivatives(model, workspace, q, moved.data(),
                         alpha, batch_A.data(), batch_B.data(), batch_d.data());
-                    batched_matvec_transpose<T, Width>(
+                    batched_matvec_transpose(
                         batch_A.data(), c.y_bar.data(), batch_dense_first.data(), nv, robots);
-                    batched_matvec_transpose<T, Width>(
+                    batched_matvec_transpose(
                         batch_B.data(), c.y_bar.data(), batch_dense_second.data(), nv, robots);
                 },
                 { { &batch_first, &batch_dense_first }, { &batch_second, &batch_dense_second } });

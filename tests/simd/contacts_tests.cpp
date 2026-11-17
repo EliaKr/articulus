@@ -36,28 +36,21 @@ namespace articulus_test::simd_contacts
 
     using namespace articulus_test::contact_parity;
 
-    // The coordinate-major API, returned robot-major.
+    // Every function with its external forces (none here) and contacts.
     template <class T, int Width>
-    Results<T> coordinate_major_results(const articulus::Model<T>& model,
+    Results<T> batch_results(const articulus::Model<T>& model,
         articulus::simd::Workspace<T, Width>& ws, const articulus::ContactSet<T>& set,
         const ContactInputs<T>& in)
     {
         namespace simd = articulus::simd;
         const Inputs<T>& b = in.base;
         const int batch = b.batch, nv = b.nv, dim = in.dimension;
-        const auto major = [&](const std::vector<T>& values, int entries) {
-            return to_coordinate_major(values, entries, batch);
-        };
-        const auto q = major(b.q, b.nq), v = major(b.v, nv), a = major(b.a, nv),
-                   dq = major(b.dq, nv), dv = major(b.dv, nv), da = major(b.da, nv),
-                   bar = major(b.y_bar, nv), tau = major(in.tau, nv), dtau = major(in.dtau, nv),
-                   lambda = major(in.lambda, dim), dlambda = major(in.dlambda, dim),
-                   r_bar = major(in.r_bar, dim);
-        Results<T> raw;
-        std::map<std::string, int> entries;
+        const auto &q = b.q, &v = b.v, &a = b.a, &dq = b.dq, &dv = b.dv, &da = b.da,
+                   &bar = b.y_bar, &tau = in.tau, &dtau = in.dtau, &lambda = in.lambda,
+                   &dlambda = in.dlambda, &r_bar = in.r_bar;
+        Results<T> out;
         const auto slot = [&](const char* name, int count) -> T* {
-            entries[name] = count;
-            auto& values = raw[name];
+            auto& values = out[name];
             values.assign(static_cast<std::size_t>(count) * batch, T(0));
             return values.data();
         };
@@ -102,20 +95,16 @@ namespace articulus_test::simd_contacts
         simd::contact_acceleration_vjp(model, ws, set, q.data(), v.data(), a.data(), r_bar.data(),
             slot("r_vjp_y", dim), slot("r_vjp_q", nv), slot("r_vjp_v", nv), slot("r_vjp_a", nv));
 
-        Results<T> out;
-        for (const auto& [name, values] : raw) {
-            out[name] = to_robot_major(values, entries[name], batch);
-        }
         return out;
     }
 
-    // The robot-major API, which has no dense derivatives and no body wrenches.
+    // The overloads with contacts only (no external-force argument; no dense derivatives).
     template <class T, int Width>
-    Results<T> robot_major_results(const articulus::Model<T>& model,
+    Results<T> contacts_only_results(const articulus::Model<T>& model,
         articulus::simd::Workspace<T, Width>& ws, const articulus::ContactSet<T>& set,
         const ContactInputs<T>& in)
     {
-        namespace major = articulus::simd::robot_major;
+        namespace simd = articulus::simd;
         const Inputs<T>& b = in.base;
         const int batch = b.batch, nv = b.nv, dim = in.dimension;
         const T *q = b.q.data(), *v = b.v.data(), *a = b.a.data(), *dq = b.dq.data(),
@@ -133,31 +122,31 @@ namespace articulus_test::simd_contacts
             return articulus::ContactForces<T> { &set, in.lambda.data(), nullptr, slot(name, dim) };
         };
 
-        major::rnea(model, ws, q, v, a, forces, slot("rnea", nv));
-        major::rnea_jvp(model, ws, q, v, a, dq, dv, da, tangents, slot("rnea_jvp_y", nv),
+        simd::rnea(model, ws, q, v, a, forces, slot("rnea", nv));
+        simd::rnea_jvp(model, ws, q, v, a, dq, dv, da, tangents, slot("rnea_jvp_y", nv),
             slot("rnea_jvp_dy", nv));
-        major::rnea_vjp(model, ws, q, v, a, bar, cotangents("rnea_vjp_l"), slot("rnea_vjp_y", nv),
+        simd::rnea_vjp(model, ws, q, v, a, bar, cotangents("rnea_vjp_l"), slot("rnea_vjp_y", nv),
             slot("rnea_vjp_q", nv), slot("rnea_vjp_v", nv), slot("rnea_vjp_a", nv));
-        major::aba(model, ws, q, v, tau, forces, slot("aba", nv));
-        major::aba_jvp(model, ws, q, v, tau, dq, dv, dtau, tangents, slot("aba_jvp_y", nv),
+        simd::aba(model, ws, q, v, tau, forces, slot("aba", nv));
+        simd::aba_jvp(model, ws, q, v, tau, dq, dv, dtau, tangents, slot("aba_jvp_y", nv),
             slot("aba_jvp_dy", nv));
-        major::aba_vjp(model, ws, q, v, tau, bar, cotangents("aba_vjp_l"), slot("aba_vjp_y", nv),
+        simd::aba_vjp(model, ws, q, v, tau, bar, cotangents("aba_vjp_l"), slot("aba_vjp_y", nv),
             slot("aba_vjp_tau", nv), slot("aba_vjp_q", nv), slot("aba_vjp_v", nv));
-        major::nonlinear_effects(model, ws, q, v, forces, slot("h", nv));
-        major::nonlinear_effects_jvp(
+        simd::nonlinear_effects(model, ws, q, v, forces, slot("h", nv));
+        simd::nonlinear_effects_jvp(
             model, ws, q, v, dq, dv, tangents, slot("h_jvp_y", nv), slot("h_jvp_dy", nv));
-        major::nonlinear_effects_vjp(model, ws, q, v, bar, cotangents("h_vjp_l"),
+        simd::nonlinear_effects_vjp(model, ws, q, v, bar, cotangents("h_vjp_l"),
             slot("h_vjp_y", nv), slot("h_vjp_q", nv), slot("h_vjp_v", nv));
-        major::contact_jacobian(model, ws, set, q, slot("Jc", dim * nv));
-        major::contact_jacobian_transpose_matvec(model, ws, forces, q, slot("Jtl", nv));
-        major::contact_jacobian_transpose_matvec_jvp(
+        simd::contact_jacobian(model, ws, set, q, slot("Jc", dim * nv));
+        simd::contact_jacobian_transpose_matvec(model, ws, forces, q, slot("Jtl", nv));
+        simd::contact_jacobian_transpose_matvec_jvp(
             model, ws, tangents, q, dq, slot("Jtl_jvp_y", nv), slot("Jtl_jvp_dy", nv));
-        major::contact_jacobian_transpose_matvec_vjp(model, ws, cotangents("Jtl_vjp_l"), q, bar,
+        simd::contact_jacobian_transpose_matvec_vjp(model, ws, cotangents("Jtl_vjp_l"), q, bar,
             slot("Jtl_vjp_y", nv), slot("Jtl_vjp_q", nv));
-        major::contact_acceleration(model, ws, set, q, v, a, slot("r", dim));
-        major::contact_acceleration_jvp(
+        simd::contact_acceleration(model, ws, set, q, v, a, slot("r", dim));
+        simd::contact_acceleration_jvp(
             model, ws, set, q, v, a, dq, dv, da, slot("r_jvp_y", dim), slot("r_jvp_dy", dim));
-        major::contact_acceleration_vjp(model, ws, set, q, v, a, r_bar, slot("r_vjp_y", dim),
+        simd::contact_acceleration_vjp(model, ws, set, q, v, a, r_bar, slot("r_vjp_y", dim),
             slot("r_vjp_q", nv), slot("r_vjp_v", nv), slot("r_vjp_a", nv));
         return out;
     }
@@ -171,10 +160,9 @@ namespace articulus_test::simd_contacts
         const int batch = ws.batch_size();
         const ContactInputs<T> in(model, batch, set.force_dimension(), 93);
         const Results<T> expected = scalar_results(models, contacts, in);
+        expect_results_match(expected, batch_results(model, ws, set, in), label);
         expect_results_match(
-            expected, coordinate_major_results(model, ws, set, in), label + " coordinate");
-        expect_results_match(
-            expected, robot_major_results(model, ws, set, in), label + " robot-major");
+            expected, contacts_only_results(model, ws, set, in), label + " contacts only");
     }
 
     // A batch that is not a multiple of the width, the same parameters for every robot.

@@ -26,7 +26,7 @@ namespace articulus::cuda
      * Writes @f$y@f$ to `Batch::mass_matvec_Mx_device`, @f$\bar q@f$ to
      * `Batch::mass_matvec_vjp_q_bar_device`, and @f$\bar x@f$ to `Batch::mass_matvec_vjp_x_bar_device`.
      *
-     * @layout Coordinate-major, environment-fastest, like `mass_matvec`.
+     * @layout Robot-major, like `mass_matvec`.
      * @impl One thread per robot, asynchronous on the batch stream; position-only (no `v`,
      * bias, gravity, or external-force state of its own). Mimic joints are supported.
      * @see articulus::mass_matvec_vjp
@@ -46,7 +46,7 @@ namespace articulus::cuda
      * Writes @f$z@f$ to `Batch::inverse_mass_matvec_z_device`, @f$\bar q@f$ to
      * `Batch::inverse_mass_matvec_vjp_q_bar_device`, and @f$\bar x@f$ to `Batch::inverse_mass_matvec_vjp_x_bar_device`.
      *
-     * @layout Coordinate-major, environment-fastest, like `inverse_mass_matrix`.
+     * @layout Robot-major, like `inverse_mass_matrix`.
      * @impl One thread per robot, asynchronous on the batch stream; position-only. Mimic
      * joints are supported through the same constraint-embedding cluster factorization
      * `inverse_mass_matrix` itself builds.

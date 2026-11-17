@@ -37,18 +37,22 @@ namespace articulus::simd
             const Model<T>& model, Workspace<T, Width>& workspace, const T* q, SE3<T>* output)
         {
             const int batch_size = workspace.batch_size();
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+            const int bodies = model.num_bodies();
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
                 const int base = packed_robot * Width;
-                KinematicsContext<T, Width, HasMimic> context { model, workspace, q, packed_robot };
+                PackBlock<T, Width> block { workspace.pack_block(worker), base, batch_size };
+                KinematicsContext<T, Width, HasMimic> context { model, workspace,
+                    block.input(q, model.nq()), packed_robot };
+                block.attach(context);
                 articulus::detail::algorithm_core::forward_kinematics(context);
-                for (int body = 0; body < model.num_bodies(); ++body) {
-                    const std::size_t index = workspace.body_index(body, packed_robot);
-
-                    if (output != nullptr) {
-                        for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                            output[static_cast<std::size_t>(body) * batch_size + base + lane]
-                                = unpack_pose(workspace.pose_data()[index], lane);
-                        }
+                if (output == nullptr) {
+                    return;
+                }
+                for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                    SE3<T>* robot = output + static_cast<std::size_t>(base + lane) * bodies;
+                    for (int body = 0; body < bodies; ++body) {
+                        robot[body] = unpack_pose(
+                            workspace.pose_data()[workspace.body_index(body, packed_robot)], lane);
                     }
                 }
             });
@@ -58,9 +62,12 @@ namespace articulus::simd
         void compute_velocities_impl(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* v)
         {
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                detail::DynamicsContext<T, Width, HasMimic> context { model, workspace, v, nullptr,
-                    packed_robot };
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
+                    workspace.batch_size() };
+                detail::DynamicsContext<T, Width, HasMimic> context { model, workspace,
+                    block.input(v, model.nv()), nullptr, packed_robot };
+                block.attach(context);
                 articulus::detail::algorithm_core::forward_velocities(context);
             });
         }
@@ -79,9 +86,12 @@ namespace articulus::simd
         void compute_accelerations_impl(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* a)
         {
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                detail::DynamicsContext<T, Width, HasMimic> context { model, workspace, nullptr, a,
-                    packed_robot };
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
+                    workspace.batch_size() };
+                detail::DynamicsContext<T, Width, HasMimic> context { model, workspace,
+                    nullptr, block.input(a, model.nv()), packed_robot };
+                block.attach(context);
                 articulus::detail::algorithm_core::forward_accelerations(context);
             });
         }
@@ -147,14 +157,15 @@ namespace articulus::simd
             if (output == nullptr) {
                 return;
             }
-            workspace.parallel_for(model.num_bodies(), [&](int body) {
-                for (int robot = 0; robot < workspace.batch_size(); ++robot) {
+            const int bodies = model.num_bodies();
+            workspace.parallel_for(workspace.batch_size(), [&](int robot) {
+                for (int body = 0; body < bodies; ++body) {
                     SpatialMotion<Pack<T, Width>> value
                         = motions[workspace.body_index(body, robot / Width)];
                     value = articulus::express_motion(value,
                         workspace.pose_data()[workspace.body_index(body, robot / Width)],
                         reference);
-                    output[static_cast<std::size_t>(body) * workspace.batch_size() + robot]
+                    output[static_cast<std::size_t>(robot) * bodies + body]
                         = Workspace<T, Width>::unpack_motion(value, robot % Width);
                 }
             });
@@ -168,8 +179,9 @@ namespace articulus::simd
             if (output == nullptr) {
                 return;
             }
-            workspace.parallel_for(model.num_frames(), [&](int frame) {
-                for (int robot = 0; robot < workspace.batch_size(); ++robot) {
+            const int frames = model.num_frames();
+            workspace.parallel_for(workspace.batch_size(), [&](int robot) {
+                for (int frame = 0; frame < frames; ++frame) {
                     SpatialMotion<Pack<T, Width>> value
                         = motions[workspace.frame_index(frame, robot / Width)];
                     if (reference != ReferenceFrame::Local) {
@@ -179,7 +191,7 @@ namespace articulus::simd
                         value = articulus::express_motion(
                             value, body_pose * workspace.frame_transform_data()[frame], reference);
                     }
-                    output[static_cast<std::size_t>(frame) * workspace.batch_size() + robot]
+                    output[static_cast<std::size_t>(robot) * frames + frame]
                         = Workspace<T, Width>::unpack_motion(value, robot % Width);
                 }
             });
@@ -209,8 +221,8 @@ namespace articulus::simd
 
     } // namespace detail
 
-    // Compute body poses for every robot in the batch. Scalar outputs use
-    // body-major, robot-fastest storage: output[body * batch_size + robot].
+    // Compute body poses for every robot in the batch. Outputs are robot-major:
+    // output[robot * num_bodies + body].
     template <class T, int Width = native_width_v<T>>
     void forward_kinematics(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, SE3<T>* output = nullptr)
@@ -232,8 +244,7 @@ namespace articulus::simd
     }
 
     // Update only registered frame poses from body poses already computed in
-    // the same workspace. Scalar outputs use frame-major, robot-fastest
-    // storage: output[frame * batch_size + robot].
+    // the same workspace. Outputs are robot-major: output[robot * num_frames + frame].
     template <class T, int Width = native_width_v<T>>
     void update_frames(
         const Model<T>& model, Workspace<T, Width>& workspace, SE3<T>* output = nullptr)
@@ -255,13 +266,16 @@ namespace articulus::simd
             const int base = packed_robot * Width;
             detail::KinematicsContext<T, Width> context { model, workspace, nullptr, packed_robot };
             articulus::detail::algorithm_core::update_frames(context);
-            for (int frame = 0; frame < model.num_frames(); ++frame) {
-                const std::size_t frame_index = workspace.frame_index(frame, packed_robot);
-                if (output != nullptr) {
-                    for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                        output[static_cast<std::size_t>(frame) * batch_size + base + lane]
-                            = detail::unpack_pose(workspace.frame_pose_data()[frame_index], lane);
-                    }
+            if (output == nullptr) {
+                return;
+            }
+            const int frames = model.num_frames();
+            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                SE3<T>* robot = output + static_cast<std::size_t>(base + lane) * frames;
+                for (int frame = 0; frame < frames; ++frame) {
+                    robot[frame] = detail::unpack_pose(
+                        workspace.frame_pose_data()[workspace.frame_index(frame, packed_robot)],
+                        lane);
                 }
             }
         });

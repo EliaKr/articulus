@@ -27,13 +27,13 @@ namespace articulus_test
                 a.emplace_back(static_cast<std::size_t>(model.nv()));
                 articulus::random_configuration(model, rng, q.back().data());
                 for (int i = 0; i < model.nq(); ++i) {
-                    state.q_at(i)[robot] = q.back()[static_cast<std::size_t>(i)];
+                    state.q_of(robot)[i] = q.back()[static_cast<std::size_t>(i)];
                 }
                 for (int i = 0; i < model.nv(); ++i) {
                     v.back()[static_cast<std::size_t>(i)] = static_cast<T>(u(rng));
                     a.back()[static_cast<std::size_t>(i)] = static_cast<T>(u(rng));
-                    state.v_at(i)[robot] = v.back()[static_cast<std::size_t>(i)];
-                    state.a_at(i)[robot] = a.back()[static_cast<std::size_t>(i)];
+                    state.v_of(robot)[i] = v.back()[static_cast<std::size_t>(i)];
+                    state.a_of(robot)[i] = a.back()[static_cast<std::size_t>(i)];
                 }
             }
         }

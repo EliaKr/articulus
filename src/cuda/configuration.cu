@@ -58,21 +58,25 @@ namespace articulus::cuda
 #endif
         }
 
+        // Coordinates coordinate .. coordinate + n - 1 of robot `environment`'s row of a
+        // robot-major configuration array with `nq` values per robot.
         template <class T>
         __device__ void load_configuration(
-            const T* source, int coordinate, int batch_size, int environment, T* destination, int n)
+            const T* source, int coordinate, int nq, int environment, T* destination, int n)
         {
+            const T* row = source + static_cast<std::size_t>(environment) * nq + coordinate;
             for (int i = 0; i < n; ++i) {
-                destination[i] = source[(coordinate + i) * batch_size + environment];
+                destination[i] = row[i];
             }
         }
 
         template <class T>
         __device__ void store_configuration(
-            T* destination, int coordinate, int batch_size, int environment, const T* source, int n)
+            T* destination, int coordinate, int nq, int environment, const T* source, int n)
         {
+            T* row = destination + static_cast<std::size_t>(environment) * nq + coordinate;
             for (int i = 0; i < n; ++i) {
-                destination[(coordinate + i) * batch_size + environment] = source[i];
+                row[i] = source[i];
             }
         }
 
@@ -301,7 +305,7 @@ namespace articulus::cuda
                             model.upper_q_limits + qi, unbounded_range, state, joint_q);
                     },
                     model.joint_models[i].model);
-                store_configuration(q, qi, batch_size, environment, joint_q, nq);
+                store_configuration(q, qi, model.nq, environment, joint_q, nq);
             }
         }
 
@@ -321,7 +325,7 @@ namespace articulus::cuda
                 }
                 const int nq = model.joint_nq[i];
                 T joint_q[7] { };
-                load_configuration(q, qi, batch_size, environment, joint_q, nq);
+                load_configuration(q, qi, model.nq, environment, joint_q, nq);
                 for (int coordinate = 0; coordinate < nq; ++coordinate) {
                     const T value = joint_q[coordinate];
                     if (!isfinite(value)
@@ -352,11 +356,11 @@ namespace articulus::cuda
             interpolate_derivatives_kernel_index,
         };
 
-        // Robot `robot`'s first coordinate of a batch-layout array (null stays null); the
-        // strided per-robot maps step through it by the batch size.
-        template <class P> __device__ P* robot_entry(P* array, int robot)
+        // Robot `robot`'s row of a robot-major array with `dimension` values per robot (null stays
+        // null), which the per-robot maps read contiguously.
+        template <class P> __device__ P* robot_entry(P* array, int robot, int dimension)
         {
-            return array == nullptr ? nullptr : array + robot;
+            return array == nullptr ? nullptr : array + static_cast<std::size_t>(robot) * dimension;
         }
 
         template <class T>
@@ -367,10 +371,9 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            articulus::detail::algorithm_core::integrate_jvp_strided(model, robot_entry(q, robot),
-                robot_entry(v, robot), dt, robot_entry(dq, robot), robot_entry(dv, robot),
-                robot_entry(q_next, robot), robot_entry(dq_next, robot),
-                static_cast<std::size_t>(batch_size));
+            articulus::detail::algorithm_core::integrate_jvp(model, robot_entry(q, robot, model.nq),
+                robot_entry(v, robot, model.nv), dt, robot_entry(dq, robot, model.nv), robot_entry(dv, robot, model.nv),
+                robot_entry(q_next, robot, model.nq), robot_entry(dq_next, robot, model.nv));
         }
 
         template <class T>
@@ -381,9 +384,9 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            articulus::detail::algorithm_core::integrate_vjp_strided(model, robot_entry(v, robot),
-                dt, robot_entry(q_next_bar, robot), robot_entry(q_bar, robot),
-                robot_entry(v_bar, robot), static_cast<std::size_t>(batch_size));
+            articulus::detail::algorithm_core::integrate_vjp(model, robot_entry(v, robot, model.nv),
+                dt, robot_entry(q_next_bar, robot, model.nv), robot_entry(q_bar, robot, model.nv),
+                robot_entry(v_bar, robot, model.nv));
         }
 
         template <class T>
@@ -394,9 +397,9 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            articulus::detail::algorithm_core::integrate_derivatives_strided(model,
-                robot_entry(v, robot), dt, robot_entry(dq_next_dq, robot),
-                robot_entry(dq_next_dv, robot), static_cast<std::size_t>(batch_size));
+            articulus::detail::algorithm_core::integrate_derivatives(model,
+                robot_entry(v, robot, model.nv), dt, robot_entry(dq_next_dq, robot, model.nv * model.nv),
+                robot_entry(dq_next_dv, robot, model.nv * model.nv));
         }
 
         template <class T>
@@ -407,10 +410,9 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            articulus::detail::algorithm_core::difference_jvp_strided(model,
-                robot_entry(q_from, robot), robot_entry(q_to, robot), robot_entry(dq_from, robot),
-                robot_entry(dq_to, robot), robot_entry(v, robot), robot_entry(dv, robot),
-                static_cast<std::size_t>(batch_size));
+            articulus::detail::algorithm_core::difference_jvp(model,
+                robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq), robot_entry(dq_from, robot, model.nv),
+                robot_entry(dq_to, robot, model.nv), robot_entry(v, robot, model.nv), robot_entry(dv, robot, model.nv));
         }
 
         template <class T>
@@ -421,10 +423,9 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            articulus::detail::algorithm_core::difference_vjp_strided(model,
-                robot_entry(q_from, robot), robot_entry(q_to, robot), robot_entry(v_bar, robot),
-                robot_entry(q_from_bar, robot), robot_entry(q_to_bar, robot),
-                static_cast<std::size_t>(batch_size));
+            articulus::detail::algorithm_core::difference_vjp(model,
+                robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq), robot_entry(v_bar, robot, model.nv),
+                robot_entry(q_from_bar, robot, model.nv), robot_entry(q_to_bar, robot, model.nv));
         }
 
         template <class T>
@@ -435,10 +436,9 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            articulus::detail::algorithm_core::difference_derivatives_strided(model,
-                robot_entry(q_from, robot), robot_entry(q_to, robot),
-                robot_entry(dv_dq_from, robot), robot_entry(dv_dq_to, robot),
-                static_cast<std::size_t>(batch_size));
+            articulus::detail::algorithm_core::difference_derivatives(model,
+                robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq),
+                robot_entry(dv_dq_from, robot, model.nv * model.nv), robot_entry(dv_dq_to, robot, model.nv * model.nv));
         }
 
         template <class T>
@@ -449,11 +449,10 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            articulus::detail::algorithm_core::interpolate_jvp_strided(model,
-                robot_entry(q_from, robot), robot_entry(q_to, robot), alpha,
-                robot_entry(dq_from, robot), robot_entry(dq_to, robot), dalpha,
-                robot_entry(q, robot), robot_entry(dq, robot),
-                static_cast<std::size_t>(batch_size));
+            articulus::detail::algorithm_core::interpolate_jvp(model,
+                robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq), alpha,
+                robot_entry(dq_from, robot, model.nv), robot_entry(dq_to, robot, model.nv), dalpha,
+                robot_entry(q, robot, model.nq), robot_entry(dq, robot, model.nv));
         }
 
         template <class T>
@@ -464,11 +463,10 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            articulus::detail::algorithm_core::interpolate_vjp_strided(model,
-                robot_entry(q_from, robot), robot_entry(q_to, robot), alpha,
-                robot_entry(q_bar, robot), robot_entry(q_from_bar, robot),
-                robot_entry(q_to_bar, robot), robot_entry(alpha_bar, robot),
-                static_cast<std::size_t>(batch_size));
+            articulus::detail::algorithm_core::interpolate_vjp(model,
+                robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq), alpha,
+                robot_entry(q_bar, robot, model.nv), robot_entry(q_from_bar, robot, model.nv),
+                robot_entry(q_to_bar, robot, model.nv), robot_entry(alpha_bar, robot, 1));
         }
 
         template <class T>
@@ -479,10 +477,10 @@ namespace articulus::cuda
             if (robot >= batch_size) {
                 return;
             }
-            articulus::detail::algorithm_core::interpolate_derivatives_strided(model,
-                robot_entry(q_from, robot), robot_entry(q_to, robot), alpha,
-                robot_entry(dq_dq_from, robot), robot_entry(dq_dq_to, robot),
-                robot_entry(dq_dalpha, robot), static_cast<std::size_t>(batch_size));
+            articulus::detail::algorithm_core::interpolate_derivatives(model,
+                robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq), alpha,
+                robot_entry(dq_dq_from, robot, model.nv * model.nv), robot_entry(dq_dq_to, robot, model.nv * model.nv),
+                robot_entry(dq_dalpha, robot, model.nv));
         }
 
         // Launches a configuration derivative kernel on the batch, with its cached block size.

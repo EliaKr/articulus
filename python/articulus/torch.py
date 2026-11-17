@@ -963,7 +963,7 @@ def _current_stream_handle(torch, device_index: int) -> int:
 
 
 def _host_array(tensor) -> np.ndarray:
-    """The memory of a (batch, dims) CPU tensor, which the robot-major algorithms read in place."""
+    """The memory of a (batch, dims) CPU tensor, which the native algorithms read in place."""
     if tensor.ndim != 2:
         raise ValueError(
             f"expected a (batch, dims) tensor for the dynamics; got shape {tuple(tensor.shape)}")
@@ -1376,8 +1376,20 @@ def _stream(like: Any) -> int:
     return _current_stream_handle(_require_torch(), like.device.index)
 
 
+def _columns_bar(bar: np.ndarray, rows: int) -> np.ndarray:
+    """A (batch, nv * rows) columns cotangent as the (batch, rows, nv) view the native VJPs read in
+    place."""
+    return np.swapaxes(bar.reshape(bar.shape[0], -1, rows), 1, 2)
+
+
 def _from_host(array: np.ndarray, like: Any) -> Any:
-    """A native result as a tensor of `like`'s dtype, with its array kept for `_host`."""
+    """A native result as a tensor of `like`'s dtype, with its array kept for `_host`. A native
+    Jacobian, a (batch, rows, nv) view of column-major memory, becomes that memory: the
+    C-contiguous (batch, nv, rows) columns."""
+    if array.ndim == 3 and not array.flags.c_contiguous:
+        columns = np.swapaxes(array, 1, 2)
+        if columns.flags.c_contiguous:
+            array = columns
     result = _require_torch().from_numpy(array)
     if result.dtype != like.dtype:
         return result.to(dtype=like.dtype)
@@ -1504,7 +1516,7 @@ def _aba(q, v, tau, model, spec):
         stream = _stream(v)
         _upload_state(batch, stream, q, v=v, tau=tau)
         return _cuda.aba_cuda(batch, stream=stream, out=_take_out())
-    return _from_host(_batch._aba_robot_major(batch, _host_array(q), _host_array(v),
+    return _from_host(_batch.aba(batch, _host_array(q), _host_array(v),
                                               _host_array(tau)), v)
 
 
@@ -1517,7 +1529,7 @@ def _aba_vjp(q, v, tau, a_bar, model, spec):
         _upload_state(batch, stream, q, v=v, tau=tau, cotangents={"a_bar": a_bar})
         _, tau_bar, q_bar, v_bar = _cuda.aba_vjp_cuda(batch, stream=stream)
         return q_bar, v_bar, tau_bar
-    _, tau_bar, q_bar, v_bar = _batch._aba_vjp_robot_major(
+    _, tau_bar, q_bar, v_bar = _batch.aba_vjp(
         batch, _host_array(q), _host_array(v), _host_array(tau), _host_array(a_bar))
     return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(tau_bar, v)
 
@@ -1531,7 +1543,7 @@ def _aba_jvp(q, v, tau, dq, dv, dtau, model, spec):
         _upload_state(batch, stream, q, v=v, tau=tau,
                       tangents={"dq": dq, "dv": dv, "dtau": dtau})
         return _cuda.aba_jvp_cuda(batch, stream=stream)
-    return _from_host(_batch._aba_jvp_robot_major(
+    return _from_host(_batch.aba_jvp(
         batch, *(_host_array(x) for x in (q, v, tau, dq, dv, dtau)))[1], v)
 
 
@@ -1542,7 +1554,7 @@ def _rnea(q, v, a, model, spec):
         stream = _stream(v)
         _upload_state(batch, stream, q, v=v, a=a)
         return _cuda.rnea_cuda(batch, stream=stream, out=_take_out())
-    return _from_host(_batch._rnea_robot_major(batch, _host_array(q), _host_array(v),
+    return _from_host(_batch.rnea(batch, _host_array(q), _host_array(v),
                                                _host_array(a)), v)
 
 
@@ -1554,7 +1566,7 @@ def _rnea_vjp(q, v, a, tau_bar, model, spec):
         stream = _stream(v)
         _upload_state(batch, stream, q, v=v, a=a, cotangents={"tau_bar": tau_bar})
         return _cuda.rnea_vjp_cuda(batch, stream=stream)[1:]
-    _, q_bar, v_bar, a_bar = _batch._rnea_vjp_robot_major(
+    _, q_bar, v_bar, a_bar = _batch.rnea_vjp(
         batch, _host_array(q), _host_array(v), _host_array(a), _host_array(tau_bar))
     return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(a_bar, v)
 
@@ -1567,7 +1579,7 @@ def _rnea_jvp(q, v, a, dq, dv, da, model, spec):
         stream = _stream(v)
         _upload_state(batch, stream, q, v=v, a=a, tangents={"dq": dq, "dv": dv, "da": da})
         return _cuda.rnea_jvp_cuda(batch, stream=stream)
-    return _from_host(_batch._rnea_jvp_robot_major(
+    return _from_host(_batch.rnea_jvp(
         batch, *(_host_array(x) for x in (q, v, a, dq, dv, da)))[1], v)
 
 
@@ -1578,7 +1590,7 @@ def _mass_matvec(q, x, model, spec):
         stream = _stream(x)
         _upload_state(batch, stream, q, tangents={"da": x})
         return _cuda.mass_matvec_cuda(batch, stream=stream, out=_take_out())
-    return _from_host(_batch._mass_matvec_robot_major(batch, _host_array(q), _host_array(x)), x)
+    return _from_host(_batch.mass_matvec(batch, _host_array(q), _host_array(x)), x)
 
 
 @_native("mass_matvec_vjp(Tensor q, Tensor x, Tensor y_bar, int model, int spec) "
@@ -1589,7 +1601,7 @@ def _mass_matvec_vjp(q, x, y_bar, model, spec):
         stream = _stream(x)
         _upload_state(batch, stream, q, tangents={"da": x}, cotangents={"y_bar": y_bar})
         return _cuda.mass_matvec_vjp_cuda(batch, stream=stream)[1:]
-    _, q_bar, x_bar = _batch._mass_matvec_vjp_robot_major(
+    _, q_bar, x_bar = _batch.mass_matvec_vjp(
         batch, _host_array(q), _host_array(x), _host_array(y_bar))
     return _from_host(q_bar, x), _from_host(x_bar, x)
 
@@ -1601,7 +1613,7 @@ def _inverse_mass_matvec(q, x, model, spec):
         stream = _stream(x)
         _upload_state(batch, stream, q, tangents={"dtau": x})
         return _cuda.inverse_mass_matvec_cuda(batch, stream=stream, out=_take_out())
-    return _from_host(_batch._inverse_mass_matvec_robot_major(batch, _host_array(q),
+    return _from_host(_batch.inverse_mass_matvec(batch, _host_array(q),
                                                               _host_array(x)), x)
 
 
@@ -1613,7 +1625,7 @@ def _inverse_mass_matvec_vjp(q, x, y_bar, model, spec):
         stream = _stream(x)
         _upload_state(batch, stream, q, tangents={"dtau": x}, cotangents={"y_bar": y_bar})
         return _cuda.inverse_mass_matvec_vjp_cuda(batch, stream=stream)[1:]
-    _, q_bar, x_bar = _batch._inverse_mass_matvec_vjp_robot_major(
+    _, q_bar, x_bar = _batch.inverse_mass_matvec_vjp(
         batch, _host_array(q), _host_array(x), _host_array(y_bar))
     return _from_host(q_bar, x), _from_host(x_bar, x)
 
@@ -1890,6 +1902,11 @@ def _as_array(tensor):
     return None if tensor is None else _host_array(tensor)
 
 
+def _per_frame(tensor, frames):
+    """A (batch, len(frames) * k) cotangent as the (batch, frames, k) array the native reads."""
+    return None if tensor is None else _host_array(tensor).reshape(tensor.shape[0], len(frames), -1)
+
+
 def _width(tensor, columns):
     """`columns` if `tensor` is given, else 0: the width of an optional native output."""
     return 0 if tensor is None else columns
@@ -1920,8 +1937,8 @@ def _frame_kinematics(q, v, a, frames, reference, model, spec):
             reference=reference, stream=stream)
     else:
         pose, velocity, acceleration = (
-            None if array is None else _from_host(array, q)
-            for array in _batch._frame_kinematics_robot_major(
+            None if array is None else _from_host(array.reshape(array.shape[0], -1), q)
+            for array in _batch.frame_kinematics(
                 batch, _host_array(q), frames, v=_as_array(v), a=_as_array(a),
                 reference=reference))
     return pose, _optional(velocity, q), _optional(acceleration, q)
@@ -1946,9 +1963,10 @@ def _frame_kinematics_vjp(q, v, a, pose_bar, velocity_bar, acceleration_bar, fra
     else:
         q_bar, v_bar, a_bar = (
             None if array is None else _from_host(array, q)
-            for array in _batch._frame_kinematics_vjp_robot_major(
-                batch, _host_array(q), frames, pose_bar=_as_array(pose_bar),
-                velocity_bar=_as_array(velocity_bar), acceleration_bar=_as_array(acceleration_bar),
+            for array in _batch.frame_kinematics_vjp(
+                batch, _host_array(q), frames, pose_bar=_per_frame(pose_bar, frames),
+                velocity_bar=_per_frame(velocity_bar, frames),
+                acceleration_bar=_per_frame(acceleration_bar, frames),
                 v=_as_array(v), a=_as_array(a)))
     return (q_bar, _optional(v_bar if v is not None else None, q),
             _optional(a_bar if a is not None else None, q))
@@ -1974,8 +1992,8 @@ def _frame_kinematics_jvp(q, dq, v, dv, a, da, frames, model, spec):
             batch, frames, velocity=v is not None, acceleration=a is not None, stream=stream)
     else:
         pose, velocity, acceleration = (
-            None if array is None else _from_host(array, q)
-            for array in _batch._frame_kinematics_jvp_robot_major(
+            None if array is None else _from_host(array.reshape(array.shape[0], -1), q)
+            for array in _batch.frame_kinematics_jvp(
                 batch, _host_array(q), frames, _host_array(dq), v=_as_array(v), dv=_as_array(dv),
                 a=_as_array(a), da=_as_array(da)))
     return pose, _optional(velocity, q), _optional(acceleration, q)
@@ -1991,13 +2009,8 @@ def _frame_jacobian(q, frame, reference, model, spec):
         stream = _stream(q)
         _upload_state(batch, stream, q)
         jacobian = _cuda.frame_jacobian_cuda(batch, frame, reference=reference, stream=stream)
-    elif reference != ReferenceFrame.LOCAL:
-        # The native Jacobian in `reference`, on the coordinate-major arrays: (6, nv, batch).
-        jacobian = _from_host(_batch.frame_jacobian(
-            batch, np.ascontiguousarray(_host_array(q).T), frame, reference), q)
-        return jacobian.permute(2, 1, 0).contiguous()
     else:
-        jacobian = _from_host(_batch._frame_jacobian_robot_major(batch, _host_array(q), frame)[0], q)
+        jacobian = _from_host(_batch.frame_jacobian(batch, _host_array(q), frame, reference), q)
     return jacobian.reshape(q.shape[0], -1, 6)
 
 
@@ -2015,9 +2028,8 @@ def _frame_jacobian_jvp(q, dq, frame, jacobian, model, spec):
         _upload_state(batch, stream, q, tangents={"dq": dq})
         values, tangent = _cuda.frame_jacobian_jvp_cuda(batch, frame, stream=stream)
     else:
-        values, tangent = _batch._frame_jacobian_robot_major(batch, _host_array(q), frame,
-                                                             _host_array(dq), jacobian=jacobian)
-        values = None if values is None else _from_host(values, q)
+        values, tangent = _batch.frame_jacobian_jvp(batch, _host_array(q), _host_array(dq), frame)
+        values = _from_host(values, q)
         tangent = _from_host(tangent, q)
     shape = (q.shape[0], -1, 6)
     values = values.reshape(shape) if jacobian else q.new_empty(q.shape[0], 0, 6)
@@ -2032,8 +2044,8 @@ def _frame_jacobian_vjp(q, bar, frame, model, spec):
         stream = _stream(q)
         _upload_state(batch, stream, q)
         return _cuda.frame_jacobian_vjp_cuda(batch, frame, bar.contiguous(), stream=stream)
-    return _from_host(_batch._frame_jacobian_vjp_robot_major(
-        batch, _host_array(q), frame, np.ascontiguousarray(_host_array(bar))), q)
+    return _from_host(_batch.frame_jacobian_vjp(
+        batch, _host_array(q), frame, _columns_bar(_host_array(bar), 6)), q)
 
 
 @_native("body_jacobian(Tensor q, Tensor? dq, int body, int model, int spec) -> Tensor",
@@ -2051,10 +2063,10 @@ def _body_jacobian(q, dq, body, model, spec):
             _upload_state(batch, stream, q, tangents={"dq": dq})
             result = _cuda.body_jacobian_jvp_cuda(batch, body, stream=stream)[1]
     elif dq is None:
-        result = _from_host(_batch._body_jacobian_robot_major(batch, _host_array(q), body)[0], q)
+        result = _from_host(_batch.body_jacobian(batch, _host_array(q), body), q)
     else:
-        result = _from_host(_batch._body_jacobian_robot_major(
-            batch, _host_array(q), body, _host_array(dq), jacobian=False)[1], q)
+        result = _from_host(_batch.body_jacobian_jvp(
+            batch, _host_array(q), _host_array(dq), body)[1], q)
     return result.reshape(q.shape[0], -1, 6)
 
 
@@ -2066,8 +2078,8 @@ def _body_jacobian_vjp(q, bar, body, model, spec):
         stream = _stream(q)
         _upload_state(batch, stream, q)
         return _cuda.body_jacobian_vjp_cuda(batch, body, bar.contiguous(), stream=stream)
-    return _from_host(_batch._body_jacobian_vjp_robot_major(
-        batch, _host_array(q), body, np.ascontiguousarray(_host_array(bar))), q)
+    return _from_host(_batch.body_jacobian_vjp(
+        batch, _host_array(q), body, _columns_bar(_host_array(bar), 6)), q)
 
 
 @_tracks_parameters
@@ -2486,12 +2498,11 @@ def make_workspace(model: Any, batch_size: int, *, device: Any = "cpu", threads:
 
 
 def _upload_array(torch, workspace: Any, array: Any) -> np.ndarray:
-    """A `(batch, ...)` tensor or array as the `(..., batch)` host array the uploads read."""
+    """A `(batch, ...)` tensor or array as the host array the uploads read."""
     dtype = np.float32 if type(workspace).__name__.endswith("32") else np.float64
     if isinstance(array, np.ndarray) and not array.flags.writeable:
         array = array.copy()
-    tensor = torch.as_tensor(array).detach().movedim(0, -1)
-    return np.ascontiguousarray(tensor.numpy(), dtype=dtype)
+    return np.ascontiguousarray(torch.as_tensor(array).detach().cpu().numpy(), dtype=dtype)
 
 
 def _upload_robots(robots: Any) -> "list[int] | None":
@@ -2667,10 +2678,10 @@ def _detach_contacts(batch: Any, attached: Any) -> None:
 
 
 def _native_wrenches(wrenches: Any) -> "np.ndarray | None":
-    """CPU wrenches in the batch layout the native calls read, (num_bodies, 6, batch)."""
+    """CPU wrenches as the native calls read them, (batch, num_bodies, 6)."""
     if wrenches is None:
         return None
-    return np.ascontiguousarray(wrenches.detach().permute(1, 2, 0).numpy())
+    return np.ascontiguousarray(wrenches.detach().numpy())
 
 
 def _upload_wrenches(batch: Any, wrenches: Any, tangents: Any, stream: int) -> None:
@@ -2705,9 +2716,8 @@ def _forward_velocities(q, v, model, spec):
         _upload_state(batch, stream, q, v=v)
         twists = _cuda.forward_velocities_cuda(batch, ReferenceFrame.LOCAL, stream=stream)
         return twists.reshape(q.shape[0], -1, 6)
-    twists = _batch.forward_velocities(batch, np.ascontiguousarray(_host_array(q).T),
-                                       np.ascontiguousarray(_host_array(v).T), ReferenceFrame.LOCAL)
-    return _from_host(np.ascontiguousarray(twists.transpose(2, 0, 1)), q)
+    return _from_host(_batch.forward_velocities(batch, _host_array(q), _host_array(v),
+                                                ReferenceFrame.LOCAL), q)
 
 
 # ---- ABA and RNEA with contact forces and body-local wrenches ------------------------------------
@@ -2739,7 +2749,7 @@ def _contact_dynamics_native(q, v, x, forces, wrenches, contacts, first, model, 
         result = (_cuda.aba_cuda if first else _cuda.rnea_cuda)(batch, stream=stream)
         _release_contact_state(batch, attached, stream, wrenches)
         return result
-    native = _batch._aba_robot_major if first else _batch._rnea_robot_major
+    native = _batch.aba if first else _batch.rnea
     return _from_host(native(batch, _host_array(q), _host_array(v), _host_array(x),
                              contacts=_OBJECTS[contacts], contact_forces=_optional_host(forces),
                              external_forces=_native_wrenches(wrenches)), v)
@@ -2771,10 +2781,10 @@ def _contact_dynamics_vjp(q, v, x, forces, wrenches, grad, contacts, first, mode
     options = dict(contacts=_OBJECTS[contacts], contact_forces=_optional_host(forces),
                    external_forces=_native_wrenches(wrenches))
     if first:
-        result = _batch._aba_vjp_robot_major(batch, *arrays, **options)
+        result = _batch.aba_vjp(batch, *arrays, **options)
         x_bar, q_bar, v_bar = result[1:4]
     else:
-        result = _batch._rnea_vjp_robot_major(batch, *arrays, **options)
+        result = _batch.rnea_vjp(batch, *arrays, **options)
         q_bar, v_bar, x_bar = result[1:4]
     lambda_bar = _from_host(result[4], v) if with_contacts else None
     return (_from_host(q_bar, v), _from_host(v_bar, v), _from_host(x_bar, v),
@@ -2797,7 +2807,7 @@ def _contact_dynamics_jvp(q, v, x, forces, wrenches, dq, dv, dx, dforces, dwrenc
             batch.clear_contact_force_tangents()
         _release_contact_state(batch, attached, stream, wrenches)
         return result
-    native = _batch._aba_jvp_robot_major if first else _batch._rnea_jvp_robot_major
+    native = _batch.aba_jvp if first else _batch.rnea_jvp
     return _from_host(native(
         batch, *(_host_array(tensor) for tensor in (q, v, x, dq, dv, dx)),
         contacts=_OBJECTS[contacts], contact_forces=_optional_host(forces),
@@ -2820,7 +2830,7 @@ def _contact_acceleration(q, v, a, contacts, model, spec):
         result = _cuda.contact_acceleration_cuda(batch, stream=stream)
         _detach_contacts(batch, attached)
         return result
-    return _from_host(_batch._contact_acceleration_robot_major(
+    return _from_host(_batch.contact_acceleration(
         batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host_array(a)), v)
 
 
@@ -2834,7 +2844,7 @@ def _contact_acceleration_vjp(q, v, a, grad, contacts, model, spec):
         result = _cuda.contact_acceleration_vjp_cuda(batch, grad.contiguous(), stream=stream)[1:]
         _detach_contacts(batch, attached)
         return result
-    _, q_bar, v_bar, a_bar = _batch._contact_acceleration_vjp_robot_major(
+    _, q_bar, v_bar, a_bar = _batch.contact_acceleration_vjp(
         batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host_array(a),
         _host_array(grad.contiguous()))
     return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(a_bar, v)
@@ -2850,7 +2860,7 @@ def _contact_acceleration_jvp(q, v, a, dq, dv, da, contacts, model, spec):
         result = _cuda.contact_acceleration_jvp_cuda(batch, stream=stream)[1]
         _detach_contacts(batch, attached)
         return result
-    return _from_host(_batch._contact_acceleration_jvp_robot_major(
+    return _from_host(_batch.contact_acceleration_jvp(
         batch, _OBJECTS[contacts], *(_host_array(tensor) for tensor in (q, v, a, dq, dv, da)))[1],
         v)
 
@@ -2874,7 +2884,7 @@ def _contact_jacobian_transpose_matvec(q, forces, contacts, model, spec):
         _detach_contacts(batch, attached)
         return result
     batch = _call_workspace(model, spec, forces)
-    return _from_host(_batch._contact_jacobian_transpose_matvec_robot_major(
+    return _from_host(_batch.contact_jacobian_transpose_matvec(
         batch, _OBJECTS[contacts], _host_array(q), _host_array(forces)), forces)
 
 
@@ -2891,7 +2901,7 @@ def _contact_jacobian_transpose_matvec_vjp(q, forces, grad, contacts, model, spe
         _detach_contacts(batch, attached)
         return q_bar, lambda_bar
     batch = _call_workspace(model, spec, forces)
-    _, q_bar, lambda_bar = _batch._contact_jacobian_transpose_matvec_vjp_robot_major(
+    _, q_bar, lambda_bar = _batch.contact_jacobian_transpose_matvec_vjp(
         batch, _OBJECTS[contacts], _host_array(q), _host_array(grad.contiguous()),
         _host_array(forces))
     return _from_host(q_bar, forces), _from_host(lambda_bar, forces)
@@ -2911,7 +2921,7 @@ def _contact_jacobian_transpose_matvec_jvp(q, forces, dq, dforces, contacts, mod
         _detach_contacts(batch, attached)
         return dy
     batch = _call_workspace(model, spec, forces)
-    _, dy = _batch._contact_jacobian_transpose_matvec_jvp_robot_major(
+    _, dy = _batch.contact_jacobian_transpose_matvec_jvp(
         batch, _OBJECTS[contacts], _host_array(q), _host_array(dq.contiguous()),
         _host_array(forces), contact_force_tangents=_host_array(dforces.contiguous()))
     return _from_host(dy, forces)
@@ -2954,12 +2964,12 @@ def _constrained_dynamics_native(q, v, x, wrenches, references, guess, contacts,
         return result[0], result[1]
     arrays = (_host_array(q), _host_array(v))
     if first:
-        y, lam, _ = _batch._constrained_aba_robot_major(
+        y, lam, _ = _batch.constrained_aba(
             batch, _OBJECTS[contacts], *arrays, _host_array(x), settings=settings,
             references=_as_array(references), lambda_guess=_as_array(guess),
             external_forces=_native_wrenches(wrenches))
     else:
-        y, lam, _ = _batch._impulse_dynamics_robot_major(
+        y, lam, _ = _batch.impulse_dynamics(
             batch, _OBJECTS[contacts], *arrays, restitution=restitution, settings=settings,
             impulse_guess=_as_array(guess))
     return _from_host(y, v), _from_host(lam, v)
@@ -2995,14 +3005,14 @@ def _constrained_dynamics_vjp(q, v, x, wrenches, references, forces, y_bar, lamb
         return q_bar, v_bar, _optional(x_bar, v)
     arrays = (_host_array(q), _host_array(v))
     if first:
-        _, _, q_bar, v_bar, x_bar, _ = _batch._constrained_aba_vjp_robot_major(
+        _, _, q_bar, v_bar, x_bar, _ = _batch.constrained_aba_vjp(
             batch, _OBJECTS[contacts], *arrays, _host_array(x), _host_array(y_bar.contiguous()),
             lambda_bar=_optional_host(lambda_bar), settings=settings,
             references=_as_array(references), lambda_guess=_host_array(forces),
             external_forces=_native_wrenches(wrenches))
         x_bar = _from_host(x_bar, v)
     else:
-        _, _, q_bar, v_bar, _ = _batch._impulse_dynamics_vjp_robot_major(
+        _, _, q_bar, v_bar, _ = _batch.impulse_dynamics_vjp(
             batch, _OBJECTS[contacts], *arrays, _host_array(y_bar.contiguous()),
             impulse_bar=_optional_host(lambda_bar), restitution=restitution, settings=settings,
             impulse_guess=_host_array(forces))
@@ -3038,13 +3048,13 @@ def _constrained_dynamics_jvp(q, v, x, wrenches, references, forces, dq, dv, dx,
     arrays = (_host_array(q), _host_array(v))
     tangents = (_host_array(dq), _host_array(dv))
     if first:
-        _, _, dy, dlam, _ = _batch._constrained_aba_jvp_robot_major(
+        _, _, dy, dlam, _ = _batch.constrained_aba_jvp(
             batch, _OBJECTS[contacts], *arrays, _host_array(x), *tangents, _host_array(dx),
             settings=settings, references=_as_array(references), lambda_guess=_host_array(forces),
             external_forces=_native_wrenches(wrenches),
             external_force_tangents=_native_wrenches(dwrenches))
     else:
-        _, _, dy, dlam, _ = _batch._impulse_dynamics_jvp_robot_major(
+        _, _, dy, dlam, _ = _batch.impulse_dynamics_jvp(
             batch, _OBJECTS[contacts], *arrays, *tangents, restitution=restitution,
             settings=settings, impulse_guess=_host_array(forces))
     return _from_host(dy, v), _from_host(dlam, v)
@@ -3065,7 +3075,7 @@ def _step_native(q, v, tau, forces, wrenches, contacts, dt, model, spec):
         q_next, v_next = _cuda.step_cuda(batch, dt, stream=stream)
         _release_contact_state(batch, attached, stream, wrenches)
         return q_next, v_next
-    q_next, v_next = _batch._step_robot_major(
+    q_next, v_next = _batch.step(
         batch, _host_array(q), _host_array(v), _host_array(tau), dt,
         external_forces=_native_wrenches(wrenches), contacts=_OBJECTS[contacts],
         contact_forces=_as_array(forces))
@@ -3093,7 +3103,7 @@ def _step_vjp(q, v, tau, forces, wrenches, v_next, q_next_bar, v_next_bar, conta
         forces_bar = batch.contact_force_bar_cuda(stream=stream) if with_contacts else None
         _release_contact_state(batch, attached, stream, wrenches)
         return q_bar, v_bar, tau_bar, _optional(forces_bar, v)
-    result = _batch._step_vjp_robot_major(
+    result = _batch.step_vjp(
         batch, _host_array(q), _host_array(v), _host_array(tau), dt, _host_array(v_next),
         q_next_bar=_optional_host(q_next_bar), v_next_bar=_optional_host(v_next_bar),
         external_forces=_native_wrenches(wrenches), contacts=_OBJECTS[contacts],
@@ -3120,7 +3130,7 @@ def _step_jvp(q, v, tau, forces, wrenches, dq, dv, dtau, dforces, dwrenches, con
             batch.clear_contact_force_tangents()
         _release_contact_state(batch, attached, stream, wrenches)
         return dq_next, dv_next
-    _, _, dq_next, dv_next = _batch._step_jvp_robot_major(
+    _, _, dq_next, dv_next = _batch.step_jvp(
         batch, *(_host_array(tensor) for tensor in (q, v, tau, dq, dv, dtau)), dt,
         external_forces=_native_wrenches(wrenches),
         external_force_tangents=_native_wrenches(dwrenches), contacts=_OBJECTS[contacts],
@@ -3165,7 +3175,7 @@ def _constrained_step_native(q, v, tau, forces, wrenches, references, guess, con
         _release_contact_state(batch, attached, stream, wrenches)
         return q_next, v_next, lam
     batch = _call_workspace(model, spec, v)
-    q_next, v_next, lam, _ = _batch._constrained_step_robot_major(
+    q_next, v_next, lam, _ = _batch.constrained_step(
         batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host_array(tau), dt,
         settings=settings, references=_as_array(references), lambda_guess=_as_array(guess),
         external_forces=_native_wrenches(wrenches), applied=_OBJECTS[applied],
@@ -3206,7 +3216,7 @@ def _constrained_step_vjp(q, v, tau, forces, wrenches, references, lam, v_next, 
             q_bar = q_bar + applied_q_bar
         return q_bar, v_bar, tau_bar, _optional(forces_bar, v)
     batch = _call_workspace(model, spec, v)
-    result = _batch._constrained_step_vjp_robot_major(
+    result = _batch.constrained_step_vjp(
         batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host_array(tau), dt,
         _host_array(v_next), q_next_bar=_optional_host(q_next_bar),
         v_next_bar=_optional_host(v_next_bar), lambda_bar=_optional_host(lambda_bar),
@@ -3242,7 +3252,7 @@ def _constrained_step_jvp(q, v, tau, forces, wrenches, references, lam, dq, dv, 
         _release_contact_state(batch, attached, stream, wrenches)
         return result[3], result[4], result[5]
     batch = _call_workspace(model, spec, v)
-    result = _batch._constrained_step_jvp_robot_major(
+    result = _batch.constrained_step_jvp(
         batch, _OBJECTS[contacts], *(_host_array(tensor) for tensor in (q, v, tau, dq, dv, dtau)),
         dt, settings=settings, references=_as_array(references), lambda_guess=_host_array(lam),
         external_forces=_native_wrenches(wrenches),
@@ -3733,7 +3743,7 @@ def _integrate(q, v, dt, model, spec):
     batch = _call_workspace(model, spec, v)
     if v.is_cuda:
         return _cuda.integrate_cuda(batch, q.contiguous(), v.contiguous(), dt, stream=_stream(v))
-    return _from_host(_batch._integrate_robot_major(batch, _host_array(q), _host_array(v), dt), v)
+    return _from_host(_batch.integrate(batch, _host_array(q), _host_array(v), dt), v)
 
 
 @_native("integrate_jvp(Tensor q, Tensor v, Tensor dq, Tensor dv, float dt, int model, int spec) "
@@ -3744,8 +3754,8 @@ def _integrate_jvp(q, v, dq, dv, dt, model, spec):
     if v.is_cuda:
         return _cuda.integrate_jvp_cuda(batch, q.contiguous(), v.contiguous(), dt,
                                         dq.contiguous(), dv.contiguous(), stream=_stream(v))[1]
-    return _from_host(_batch._integrate_jvp_robot_major(
-        batch, _host_array(v), dt, _host_array(dq), _host_array(dv)), v)
+    return _from_host(_batch.integrate_jvp(
+        batch, _host_array(q), _host_array(v), dt, _host_array(dq), _host_array(dv))[1], v)
 
 
 @_native("integrate_vjp(Tensor q, Tensor v, Tensor q_next_bar, float dt, int model, int spec) "
@@ -3756,8 +3766,8 @@ def _integrate_vjp(q, v, q_next_bar, dt, model, spec):
     if v.is_cuda:
         return _cuda.integrate_vjp_cuda(batch, q.contiguous(), v.contiguous(), dt,
                                         q_next_bar.contiguous(), stream=_stream(v))
-    q_bar, v_bar = _batch._integrate_vjp_robot_major(batch, _host_array(v), dt,
-                                                     _host_array(q_next_bar))
+    q_bar, v_bar = _batch.integrate_vjp(batch, _host_array(q), _host_array(v), dt,
+                                        _host_array(q_next_bar))
     return _from_host(q_bar, v), _from_host(v_bar, v)
 
 
@@ -3767,7 +3777,7 @@ def _difference(q0, q1, model, spec):
     batch = _call_workspace(model, spec, q0)
     if q0.is_cuda:
         return _cuda.difference_cuda(batch, q0.contiguous(), q1.contiguous(), stream=_stream(q0))
-    return _from_host(_batch._difference_robot_major(batch, _host_array(q0), _host_array(q1)), q0)
+    return _from_host(_batch.difference(batch, _host_array(q0), _host_array(q1)), q0)
 
 
 @_native("difference_jvp(Tensor q0, Tensor q1, Tensor dq0, Tensor dq1, int model, int spec) "
@@ -3778,8 +3788,8 @@ def _difference_jvp(q0, q1, dq0, dq1, model, spec):
         return _cuda.difference_jvp_cuda(batch, q0.contiguous(), q1.contiguous(),
                                          dq0.contiguous(), dq1.contiguous(),
                                          stream=_stream(q0))[1]
-    return _from_host(_batch._difference_jvp_robot_major(
-        batch, _host_array(q0), _host_array(q1), _host_array(dq0), _host_array(dq1)), q0)
+    return _from_host(_batch.difference_jvp(
+        batch, _host_array(q0), _host_array(q1), _host_array(dq0), _host_array(dq1))[1], q0)
 
 
 @_native("difference_vjp(Tensor q0, Tensor q1, Tensor v_bar, int model, int spec) "
@@ -3790,7 +3800,7 @@ def _difference_vjp(q0, q1, v_bar, model, spec):
     if q0.is_cuda:
         return _cuda.difference_vjp_cuda(batch, q0.contiguous(), q1.contiguous(),
                                          v_bar.contiguous(), stream=_stream(q0))
-    q0_bar, q1_bar = _batch._difference_vjp_robot_major(
+    q0_bar, q1_bar = _batch.difference_vjp(
         batch, _host_array(q0), _host_array(q1), _host_array(v_bar))
     return _from_host(q0_bar, q0), _from_host(q1_bar, q0)
 
@@ -3804,7 +3814,7 @@ def _interpolate(q0, q1, alpha, model, spec):
     if q0.is_cuda:
         return _cuda.interpolate_cuda(batch, q0.contiguous(), q1.contiguous(), float(alpha),
                                       stream=_stream(q0))
-    return _from_host(_batch._interpolate_robot_major(
+    return _from_host(_batch.interpolate(
         batch, _host_array(q0), _host_array(q1), float(alpha)), q0)
 
 
@@ -3817,9 +3827,9 @@ def _interpolate_jvp(q0, q1, alpha, dq0, dq1, dalpha, model, spec):
         return _cuda.interpolate_jvp_cuda(batch, q0.contiguous(), q1.contiguous(), float(alpha),
                                           dq0.contiguous(), dq1.contiguous(), float(dalpha),
                                           stream=_stream(q0))[1]
-    return _from_host(_batch._interpolate_jvp_robot_major(
+    return _from_host(_batch.interpolate_jvp(
         batch, _host_array(q0), _host_array(q1), float(alpha), _host_array(dq0),
-        _host_array(dq1), float(dalpha)), q0)
+        _host_array(dq1), float(dalpha))[1], q0)
 
 
 @_native("interpolate_vjp(Tensor q0, Tensor q1, Tensor alpha, Tensor q_bar, int model, int spec) "
@@ -3836,7 +3846,7 @@ def _interpolate_vjp(q0, q1, alpha, q_bar, model, spec):
             batch, q0.contiguous(), q1.contiguous(), float(alpha), q_bar.contiguous(),
             stream=_stream(q0))
         return q0_bar, q1_bar, alpha_bar.reshape(-1)
-    q0_bar, q1_bar, alpha_bar = _batch._interpolate_vjp_robot_major(
+    q0_bar, q1_bar, alpha_bar = _batch.interpolate_vjp(
         batch, _host_array(q0), _host_array(q1), float(alpha), _host_array(q_bar))
     return _from_host(q0_bar, q0), _from_host(q1_bar, q0), _from_host(alpha_bar, q0)
 
@@ -4050,7 +4060,7 @@ def _product_native(name: str) -> None:
         arrays, (model, spec, out) = rest[:len(keys)], rest[len(keys):]
         batch = _call_workspace(model, spec, q)
         if not q.is_cuda:
-            result = getattr(_batch, f"_{name}_robot_major")(
+            result = getattr(_batch, name)(
                 batch, _host_array(q), *[np.ascontiguousarray(_host_array(array))
                                          for array in arrays])
             result = (tuple(_from_host(item, q) for item in result) if isinstance(result, tuple)
@@ -4103,7 +4113,7 @@ def _coriolis_matrix(q, v, model, spec):
         _upload_state(batch, stream, q, v=v)
         result = _cuda.coriolis_matrix_cuda(batch, stream=stream)
     else:
-        result = _from_host(_batch._coriolis_matrix_robot_major(batch, _host_array(q),
+        result = _from_host(_batch.coriolis_matrix(batch, _host_array(q),
                                                                 _host_array(v)), q)
     return result.reshape(q.shape[0], v.shape[1], v.shape[1])
 
@@ -4122,14 +4132,18 @@ def _coriolis_matrix_jvp(q, v, dq, dv, model, spec):
 
 
 def _dense_native(q, model, spec, name, *, v=None, dq=None, dv=None, bar=None):
-    """One dense derivative in a single native pass: the robot-major SIMD helper
-    `_{name}_robot_major`, or on CUDA `{name}_cuda` after uploading q, v and the tangents. `bar` is
+    """One dense derivative in a single native pass: the SIMD binding
+    `{name}`, or on CUDA `{name}_cuda` after uploading q, v and the tangents. `bar` is
     the flat (batch, nv * nv) or (batch, nv * 6) cotangent."""
     batch = _call_workspace(model, spec, q)
     if not q.is_cuda:
-        arrays = [np.ascontiguousarray(_host_array(value)) for value in (v, dq, dv, bar)
-                  if value is not None]
-        result = getattr(_batch, f"_{name}_robot_major")(batch, _host_array(q), *arrays)
+        if bar is not None:
+            bar = _host_array(bar.contiguous())
+            bar = (bar.reshape(bar.shape[0], v.shape[1], v.shape[1])
+                   if name.startswith("coriolis") else _columns_bar(bar, 6))
+        arrays = [_host_array(value) for value in (v, dq, dv) if value is not None]
+        result = getattr(_batch, name)(batch, _host_array(q), *arrays,
+                                       *([] if bar is None else [bar]))
         return (tuple(_from_host(item, q) for item in result) if isinstance(result, tuple)
                 else _from_host(result, q))
     stream = _stream(q)
@@ -4141,9 +4155,8 @@ def _dense_native(q, model, spec, name, *, v=None, dq=None, dv=None, bar=None):
 
 
 def _tangent_of(result):
-    """The tangent of a native JVP: the CUDA ones return (primal, tangent), the robot-major helpers
-    the tangent alone."""
-    return result[1] if isinstance(result, tuple) else result
+    """The tangent of a native JVP's (primal, tangent)."""
+    return result[1]
 
 
 @_native("centroidal_map(Tensor q, Tensor? v, int model, int spec) -> Tensor",
@@ -4160,9 +4173,9 @@ def _centroidal_map(q, v, model, spec):
             _upload_state(batch, stream, q, v=v)
             values = _cuda.centroidal_map_time_variation_cuda(batch, stream=stream)
     elif v is None:
-        values = _from_host(_batch._centroidal_map_robot_major(batch, _host_array(q)), q)
+        values = _from_host(_batch.centroidal_map(batch, _host_array(q)), q)
     else:
-        values = _from_host(_batch._centroidal_map_time_variation_robot_major(
+        values = _from_host(_batch.centroidal_map_time_variation(
             batch, _host_array(q), np.ascontiguousarray(_host_array(v))), q)
     return values.reshape(q.shape[0], -1, 6)
 
@@ -4203,7 +4216,7 @@ def _map_state(q, values):
 def _centroidal_map_state(q, v, model, spec):
     batch = _call_workspace(model, spec, q)
     if not q.is_cuda:
-        return _map_state(q, _batch._centroidal_map_robot_major(
+        return _map_state(q, _batch.centroidal_map(
             batch, _host_array(q), np.ascontiguousarray(_host_array(v))))
     stream = _stream(q)
     _upload_state(batch, stream, q, v=v)
@@ -4216,11 +4229,10 @@ def _centroidal_map_state(q, v, model, spec):
 def _centroidal_map_state_vjp(q, v, map_bar, inertia_bar, momentum_bar, model, spec):
     batch = _call_workspace(model, spec, q)
     if not q.is_cuda:
-        arrays = [np.ascontiguousarray(_host_array(value)) for value in (map_bar, v, inertia_bar,
-                                                                         momentum_bar)]
-        q_bar, v_bar = _batch._centroidal_map_vjp_robot_major(
-            batch, _host_array(q), arrays[0], arrays[1], inertia_bar=arrays[2],
-            momentum_bar=arrays[3])
+        q_bar, v_bar = _batch.centroidal_map_vjp(
+            batch, _host_array(q), _columns_bar(_host_array(map_bar.contiguous()), 6),
+            _host_array(v), inertia_bar=_host(inertia_bar.contiguous()).reshape(-1, 6, 6),
+            momentum_bar=_host_array(momentum_bar.contiguous()))
         return _from_host(q_bar, q), _from_host(v_bar, q)
     stream = _stream(q)
     _upload_state(batch, stream, q, v=v)
@@ -4234,7 +4246,7 @@ def _centroidal_map_state_vjp(q, v, map_bar, inertia_bar, momentum_bar, model, s
 def _centroidal_map_state_jvp(q, v, dq, dv, model, spec):
     batch = _call_workspace(model, spec, q)
     if not q.is_cuda:
-        _, tangent = _batch._centroidal_map_jvp_robot_major(
+        _, tangent = _batch.centroidal_map_jvp(
             batch, _host_array(q), *[np.ascontiguousarray(_host_array(value))
                                      for value in (dq, v, dv)])
         return _map_state(q, tangent)
@@ -4252,7 +4264,7 @@ def _center_of_mass(q, model, spec):
         stream = _stream(q)
         _upload_state(batch, stream, q)
         return _cuda.center_of_mass_cuda(batch, stream=stream)
-    return _from_host(_batch._center_of_mass_robot_major(batch, _host_array(q))[0], q)
+    return _from_host(_batch.center_of_mass(batch, _host_array(q)), q)
 
 
 @_native("center_of_mass_vjp(Tensor q, Tensor com_bar, int model, int spec) -> Tensor",
@@ -4263,7 +4275,7 @@ def _center_of_mass_vjp(q, com_bar, model, spec):
         stream = _stream(q)
         _upload_state(batch, stream, q)
         return _cuda.center_of_mass_vjp_cuda(batch, com_bar.contiguous(), stream=stream)
-    return _from_host(_batch._center_of_mass_vjp_robot_major(batch, _host_array(q),
+    return _from_host(_batch.center_of_mass_vjp(batch, _host_array(q),
                                                              _host_array(com_bar)), q)
 
 
@@ -4276,8 +4288,7 @@ def _center_of_mass_jvp(q, dq, model, spec):
         stream = _stream(q)
         _upload_state(batch, stream, q, tangents={"dq": dq})
         return _cuda.center_of_mass_jvp_cuda(batch, stream=stream)[1]
-    return _from_host(_batch._center_of_mass_robot_major(batch, _host_array(q),
-                                                         _host_array(dq))[1], q)
+    return _from_host(_batch.center_of_mass_jvp(batch, _host_array(q), _host_array(dq))[1], q)
 
 
 @_native("center_of_mass_jacobian(Tensor q, Tensor? dq, int model, int spec) -> Tensor",
@@ -4294,10 +4305,10 @@ def _center_of_mass_jacobian(q, dq, model, spec):
             _upload_state(batch, stream, q, tangents={"dq": dq})
             result = _cuda.center_of_mass_jacobian_jvp_cuda(batch, stream=stream)[1]
     elif dq is None:
-        result = _from_host(_batch._center_of_mass_jacobian_robot_major(batch, _host_array(q))[0], q)
+        result = _from_host(_batch.center_of_mass_jacobian(batch, _host_array(q)), q)
     else:
-        result = _from_host(_batch._center_of_mass_jacobian_robot_major(
-            batch, _host_array(q), _host_array(dq), jacobian=False)[1], q)
+        result = _from_host(_batch.center_of_mass_jacobian_jvp(
+            batch, _host_array(q), _host_array(dq))[1], q)
     return result.reshape(q.shape[0], -1, 3)
 
 
@@ -4309,8 +4320,8 @@ def _center_of_mass_jacobian_vjp(q, bar, model, spec):
         stream = _stream(q)
         _upload_state(batch, stream, q)
         return _cuda.center_of_mass_jacobian_vjp_cuda(batch, bar.contiguous(), stream=stream)
-    return _from_host(_batch._center_of_mass_jacobian_vjp_robot_major(
-        batch, _host_array(q), np.ascontiguousarray(_host_array(bar))), q)
+    return _from_host(_batch.center_of_mass_jacobian_vjp(
+        batch, _host_array(q), _columns_bar(_host_array(bar), 3)), q)
 
 
 class _Runner:

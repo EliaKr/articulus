@@ -37,18 +37,18 @@ MODELS = [pytest.param(every_joint, id="every_joint")] + [
 
 
 def states(model, count, seed):
-    """(q0, q1, v, dq0, dq1, dv, bar), each (n, count): q1 is q0 moved by a moderate tangent."""
+    """(q0, q1, v, dq0, dq1, dv, bar), each (count, n): q1 is q0 moved by a moderate tangent."""
     rng = np.random.default_rng(seed)
-    q0 = np.stack([arti.random_configuration(model, seed=seed * 100 + i) for i in range(count)], axis=1)
-    q1 = np.stack([arti.integrate(model, q0[:, i], 0.5 * rng.standard_normal(model.nv), 1.0)
-                   for i in range(count)], axis=1)
-    return (q0, q1, *(rng.standard_normal((model.nv, count)) for _ in range(5)))
+    q0 = np.stack([arti.random_configuration(model, seed=seed * 100 + i) for i in range(count)])
+    q1 = np.stack([arti.integrate(model, q0[i], 0.5 * rng.standard_normal(model.nv), 1.0)
+                   for i in range(count)])
+    return (q0, q1, *(rng.standard_normal((count, model.nv)) for _ in range(5)))
 
 
 @pytest.mark.parametrize("make", MODELS)
 def test_jvps_match_finite_differences(make):
     model = make()
-    q0, q1, v, dq0, dq1, dv, _ = (x[:, 0] for x in states(model, 1, 3))
+    q0, q1, v, dq0, dq1, dv, _ = (x[0] for x in states(model, 1, 3))
     h = 1e-6
 
     def moved(q, d, s):
@@ -76,7 +76,7 @@ def test_jvps_match_finite_differences(make):
 @pytest.mark.parametrize("make", MODELS)
 def test_vjps_are_adjoints_and_jacobians_match(make):
     model = make()
-    q0, q1, v, dq0, dq1, dv, bar = (x[:, 0] for x in states(model, 1, 5))
+    q0, q1, v, dq0, dq1, dv, bar = (x[0] for x in states(model, 1, 5))
     tol = dict(rtol=1e-10, atol=1e-10)
 
     _, tangent = arti.integrate_jvp(model, q0, v, DT, dq0, dv)
@@ -100,12 +100,12 @@ def test_vjps_are_adjoints_and_jacobians_match(make):
 
 
 def scalar(model, q0, q1, v, dq0, dq1, dv, bar):
-    """Every result of the scalar functions, robot by robot, stacked on a last axis."""
-    count = q0.shape[1]
+    """Every result of the scalar functions, robot by robot, stacked on a first axis."""
+    count = q0.shape[0]
 
     def each(function):
-        results = [function(*(x[:, i] for x in (q0, q1, v, dq0, dq1, dv, bar))) for i in range(count)]
-        return tuple(np.stack([np.asarray(r[k]) for r in results], axis=-1) for k in range(len(results[0])))
+        results = [function(*(x[i] for x in (q0, q1, v, dq0, dq1, dv, bar))) for i in range(count)]
+        return tuple(np.stack([np.asarray(r[k]) for r in results]) for k in range(len(results[0])))
 
     return {
         "integrate_jvp": each(lambda a, b, v_, d0, d1, dv_, w: arti.integrate_jvp(model, a, v_, DT, d0, dv_)),
@@ -143,29 +143,6 @@ def test_batch_matches_scalar(make):
     assert_results(batch.interpolate_jvp(ws, q0, q1, ALPHA, dq0, dq1, DALPHA), expected["interpolate_jvp"], tol)
     assert_results(batch.interpolate_vjp(ws, q0, q1, ALPHA, bar), expected["interpolate_vjp"], tol)
     assert_results(batch.interpolate_derivatives(ws, q0, q1, ALPHA), expected["interpolate_derivatives"], tol)
-
-    # The robot-major entry points articulus.torch uses: (batch, n) arrays, a missing tangent zero.
-    rows = {name: np.ascontiguousarray(x.T) for name, x in zip(("q0", "q1", "v", "dq0", "dq1", "dv", "bar"), data)}
-    np.testing.assert_allclose(batch._integrate_robot_major(ws, rows["q0"], rows["v"], DT),
-                               expected["integrate_jvp"][0].T, **tol)
-    np.testing.assert_allclose(batch._integrate_jvp_robot_major(ws, rows["v"], DT, rows["dq0"], rows["dv"]),
-                               expected["integrate_jvp"][1].T, **tol)
-    np.testing.assert_allclose(batch._integrate_jvp_robot_major(ws, rows["v"], DT, None, rows["dv"]),
-                               batch.integrate_jvp(ws, q0, v, DT, 0 * dq0, dv)[1].T, **tol)
-    assert_results([x.T for x in batch._integrate_vjp_robot_major(ws, rows["v"], DT, rows["bar"])],
-                   expected["integrate_vjp"], tol)
-    np.testing.assert_allclose(batch._difference_robot_major(ws, rows["q0"], rows["q1"]),
-                               expected["difference_jvp"][0].T, **tol)
-    np.testing.assert_allclose(batch._difference_jvp_robot_major(ws, rows["q0"], rows["q1"], rows["dq0"], rows["dq1"]),
-                               expected["difference_jvp"][1].T, **tol)
-    assert_results([x.T for x in batch._difference_vjp_robot_major(ws, rows["q0"], rows["q1"], rows["bar"])],
-                   expected["difference_vjp"], tol)
-    np.testing.assert_allclose(batch._interpolate_robot_major(ws, rows["q0"], rows["q1"], ALPHA),
-                               expected["interpolate_jvp"][0].T, **tol)
-    np.testing.assert_allclose(batch._interpolate_jvp_robot_major(
-        ws, rows["q0"], rows["q1"], ALPHA, rows["dq0"], rows["dq1"], DALPHA), expected["interpolate_jvp"][1].T, **tol)
-    q0_bar, q1_bar, alpha_bar = batch._interpolate_vjp_robot_major(ws, rows["q0"], rows["q1"], ALPHA, rows["bar"])
-    assert_results((q0_bar.T, q1_bar.T, alpha_bar), expected["interpolate_vjp"], tol)
 
 
 def test_batch_float32_matches_float64():
@@ -216,16 +193,13 @@ def test_cuda_matches_scalar(make, float32):
         device_model, kind, dtype = cu.DeviceModel(model), cu.Batch, torch.float64
         b = kind(device_model, model, count)
         tol = dict(rtol=1e-10, atol=1e-10)
-    q0, q1, v, dq0, dq1, dv, bar = (torch.tensor(np.ascontiguousarray(x.T), dtype=dtype, device="cuda") for x in data)
+    q0, q1, v, dq0, dq1, dv, bar = (torch.tensor(x, dtype=dtype, device="cuda") for x in data)
 
-    def check(got, expected_rows, dense=()):
+    def check(got, expected_rows, dense=()):     # (batch, ...) each, a dense one (batch, nv * nv)
         got = got if isinstance(got, tuple) else (got,)
-        for index, (g, e) in enumerate(zip(got, expected_rows)):
-            g = g.double().cpu().numpy()
-            e = np.asarray(e)
-            if index in dense:                      # (batch, nv * nv) row-major per robot
-                e = e.reshape(model.nv * model.nv, -1)
-            np.testing.assert_allclose(g.reshape(count, -1), e.reshape(-1, count).T, **tol)
+        for g, e in zip(got, expected_rows):
+            np.testing.assert_allclose(g.double().cpu().numpy().reshape(count, -1),
+                                       np.asarray(e).reshape(count, -1), **tol)
 
     check(cu.integrate_cuda(b, q0, v, DT), expected["integrate_jvp"][:1])
     check(cu.integrate_jvp_cuda(b, q0, v, DT, dq0, dv), expected["integrate_jvp"])

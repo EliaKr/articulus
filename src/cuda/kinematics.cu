@@ -11,10 +11,10 @@ namespace articulus::cuda
     {
 
         // The batch's body states, exported (see body_states): poses as 12 entries, motions as 6 in
-        // `reference`, robot-major or environment-fastest.
+        // `reference`, robot-major.
         template <class T>
         __global__ void body_states_kernel(BatchWorkspaceView<T> workspace, T* pose, T* velocity,
-            T* acceleration, ReferenceFrame reference, bool robot_major)
+            T* acceleration, ReferenceFrame reference)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -22,9 +22,7 @@ namespace articulus::cuda
             }
             const int bodies = workspace.njoints;
             const auto index = [&](int body, int entries, int entry) {
-                const std::size_t coordinate = static_cast<std::size_t>(body) * entries + entry;
-                return robot_major ? static_cast<std::size_t>(env) * bodies * entries + coordinate
-                                   : coordinate * workspace.batch_size + env;
+                return (static_cast<std::size_t>(env) * bodies + body) * entries + entry;
             };
             const auto store_motion = [&](T* array, int body, const SpatialMotion<T>& motion) {
                 array[index(body, 6, 0)] = motion.angular.x;
@@ -385,7 +383,7 @@ namespace articulus::cuda
 
     template <class T>
     void body_states(const DeviceModel<T>& model, Batch<T>& batch, T* pose, T* velocity,
-        T* acceleration, ReferenceFrame reference, bool robot_major, cudaStream_t stream)
+        T* acceleration, ReferenceFrame reference, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -407,13 +405,13 @@ namespace articulus::cuda
         }
         detail::launch_kernel(batch, body_states_kernel<T>, batch.automatic_body_states_threads_,
             stream, "body_states kernel launch", batch.workspace_view(), pose, velocity,
-            acceleration, reference, robot_major);
+            acceleration, reference);
     }
 
     template void body_states<float>(const DeviceModel<float>&, Batch<float>&, float*, float*,
-        float*, ReferenceFrame, bool, cudaStream_t);
+        float*, ReferenceFrame, cudaStream_t);
     template void body_states<double>(const DeviceModel<double>&, Batch<double>&, double*, double*,
-        double*, ReferenceFrame, bool, cudaStream_t);
+        double*, ReferenceFrame, cudaStream_t);
 
     template void forward_kinematics<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void forward_kinematics<double>(

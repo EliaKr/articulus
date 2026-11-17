@@ -9,14 +9,14 @@ pytestmark = pytest.mark.skipif(cu is None or not cu.is_available(), reason="no 
 
 
 def per_robot(function, *arrays):
-    return np.stack([function(*(a[..., i] for a in arrays)) for i in range(arrays[0].shape[-1])], axis=-1)
+    return np.stack([function(*(a[i] for a in arrays)) for i in range(arrays[0].shape[0])])
 
 
 def make_batch(model, count, seed=0):
     rng = np.random.default_rng(seed)
-    q = np.stack([arti.random_configuration(model, seed=seed * 1000 + i) for i in range(count)], axis=1)
-    v = rng.uniform(-1, 1, (model.nv, count))
-    a = rng.uniform(-1, 1, (model.nv, count))
+    q = np.stack([arti.random_configuration(model, seed=seed * 1000 + i) for i in range(count)])
+    v = rng.uniform(-1, 1, (count, model.nv))
+    a = rng.uniform(-1, 1, (count, model.nv))
     if isinstance(model, arti.Model32):
         q, v, a = (x.astype(np.float32) for x in (q, v, a))
     device = cu.DeviceModel32(model) if isinstance(model, arti.Model32) else cu.DeviceModel(model)
@@ -46,9 +46,9 @@ def test_cuda_matches_scalar(seed, floating, mimic):
 
     np.testing.assert_allclose(cu.center_of_mass(b), per_robot(lambda x: arti.center_of_mass(model, x), q), **tol)
     c, vc, ac = cu.center_of_mass(b, velocity=True, acceleration=True)
-    scalar = [arti.center_of_mass(model, q[:, i], v[:, i], a[:, i]) for i in range(count)]
+    scalar = [arti.center_of_mass(model, q[i], v[i], a[i]) for i in range(count)]
     for k, value in enumerate((c, vc, ac)):
-        np.testing.assert_allclose(value, np.stack([s[k] for s in scalar], axis=-1), **tol)
+        np.testing.assert_allclose(value, np.stack([s[k] for s in scalar]), **tol)
     assert len(cu.center_of_mass(b, velocity=True)) == 2
     np.testing.assert_allclose(cu.center_of_mass_jacobian(b), per_robot(lambda x: arti.center_of_mass_jacobian(model, x), q), **tol)
     np.testing.assert_allclose(cu.center_of_mass_jacobian_time_derivative(b),
@@ -61,14 +61,14 @@ def test_cuda_matches_scalar(seed, floating, mimic):
     np.testing.assert_allclose(cu.crba(b), per_robot(lambda x: arti.crba(model, x), q), **tol)
     np.testing.assert_allclose(cu.inverse_mass_matrix(b), per_robot(lambda x: arti.inverse_mass_matrix(model, x), q), **tol)
     dq, dv = cu.rnea_derivatives(b)
-    sdq = [arti.rnea_derivatives(model, q[:, i], v[:, i], a[:, i]) for i in range(count)]
-    np.testing.assert_allclose(dq, np.stack([s[0] for s in sdq], axis=-1), **tol)
-    np.testing.assert_allclose(dv, np.stack([s[1] for s in sdq], axis=-1), **tol)
+    sdq = [arti.rnea_derivatives(model, q[i], v[i], a[i]) for i in range(count)]
+    np.testing.assert_allclose(dq, np.stack([s[0] for s in sdq]), **tol)
+    np.testing.assert_allclose(dv, np.stack([s[1] for s in sdq]), **tol)
     b.upload(a=a)
     ddq, ddv, ddtau, acc = cu.aba_derivatives(b)
-    sd = [arti.aba_derivatives(model, q[:, i], v[:, i], tau[:, i]) for i in range(count)]
+    sd = [arti.aba_derivatives(model, q[i], v[i], tau[i]) for i in range(count)]
     for got, k in ((ddq, 0), (ddv, 1), (ddtau, 2), (acc, 3)):
-        np.testing.assert_allclose(got, np.stack([s[k] for s in sd], axis=-1), rtol=1e-7, atol=1e-7)
+        np.testing.assert_allclose(got, np.stack([s[k] for s in sd]), rtol=1e-7, atol=1e-7)
 
 
 @pytest.mark.parametrize("seed,floating,mimic", TREES)
@@ -81,7 +81,7 @@ def test_cuda_jvp_vjp_matches_scalar(seed, floating, mimic):
     tau = cu.rnea(b)
     b.upload(tau=tau)
     rng = np.random.default_rng(seed + 3000)
-    dq, dv, da, dtau = [rng.uniform(-1, 1, (model.nv, count)) for _ in range(4)]
+    dq, dv, da, dtau = [rng.uniform(-1, 1, (count, model.nv)) for _ in range(4)]
 
     b.upload_tangents(dq=dq, dv=dv, da=da)
     tau_jvp, dtau_jvp = cu.rnea_jvp(b)
@@ -105,7 +105,7 @@ def test_cuda_jvp_vjp_matches_scalar(seed, floating, mimic):
         per_robot(lambda *x: arti.aba_jvp(model, *x)[1], q, v, tau, dq, dv, dtau), **tol)
 
     b.upload(q=q, v=v, a=a, tau=tau)
-    tau_bar = rng.uniform(-1, 1, (model.nv, count))
+    tau_bar = rng.uniform(-1, 1, (count, model.nv))
     b.upload_cotangents(tau_bar=tau_bar)
     tau_vjp, q_bar, v_bar, a_bar = cu.rnea_vjp(b)
     np.testing.assert_allclose(tau_vjp, tau, **tol)
@@ -114,7 +114,7 @@ def test_cuda_jvp_vjp_matches_scalar(seed, floating, mimic):
             per_robot(lambda *x, k=k: arti.rnea_vjp(model, *x)[k], q, v, a, tau_bar), **tol)
 
     b.upload(q=q, v=v, a=a, tau=tau)
-    a_bar_in = rng.uniform(-1, 1, (model.nv, count))
+    a_bar_in = rng.uniform(-1, 1, (count, model.nv))
     b.upload_cotangents(a_bar=a_bar_in)
     a_vjp, tau_bar2, q_bar2, v_bar2 = cu.aba_vjp(b)
     b.upload(a=a_vjp)
@@ -125,7 +125,7 @@ def test_cuda_jvp_vjp_matches_scalar(seed, floating, mimic):
 
     b.upload(q=q, v=v, a=a, tau=tau)
     b.upload_tangents(da=da)
-    y_bar = rng.uniform(-1, 1, (model.nv, count))
+    y_bar = rng.uniform(-1, 1, (count, model.nv))
     b.upload_cotangents(y_bar=y_bar)
     y, qb, xb = cu.mass_matvec_vjp(b)
     for got, k in ((y, 0), (qb, 1), (xb, 2)):
@@ -143,7 +143,7 @@ def test_cuda_external_forces_and_state_persistence():
     model = make_tree(2, floating=True, mimic=True)
     count = 9
     device, b, q, v, a = make_batch(model, count, 2)
-    forces = np.random.default_rng(3).uniform(-1, 1, (model.num_bodies, 6, count))
+    forces = np.random.default_rng(3).uniform(-1, 1, (count, model.num_bodies, 6))
     b.upload_external_forces(forces)
     tau = cu.rnea(b)
     expected = per_robot(lambda x, y, z, f: arti.rnea(model, x, y, z, external_forces=f), q, v, a, forces)
@@ -153,7 +153,7 @@ def test_cuda_external_forces_and_state_persistence():
     b.clear_external_forces()
     np.testing.assert_allclose(cu.rnea(b), per_robot(lambda x, y, z: arti.rnea(model, x, y, z), q, v, a), atol=1e-8)
     # Uploading only q keeps the last v and a.
-    q2 = np.stack([arti.random_configuration(model, seed=90 + i) for i in range(count)], axis=1)
+    q2 = np.stack([arti.random_configuration(model, seed=90 + i) for i in range(count)])
     b.upload(q=q2)
     np.testing.assert_allclose(cu.rnea(b), per_robot(lambda x, y, z: arti.rnea(model, x, y, z), q2, v, a), atol=1e-8)
 
@@ -174,7 +174,7 @@ def test_cuda_deferred_downloads_and_caches():
     assert cu.crba(b, download=False) is None
     np.testing.assert_allclose(b.download_mass_matrix(), per_robot(lambda x: arti.crba(model, x), q), atol=1e-8)
     cu.forward_kinematics(b, download=False)
-    assert b.download_body_poses().shape == (model.num_bodies, 4, 4, count)
+    assert b.download_body_poses().shape == (count, model.num_bodies, 4, 4)
     cu.center_of_mass(b, velocity=True, download=False)
     if arti.has_runtime_validation:  # a library check, compiled out otherwise
         with pytest.raises(RuntimeError):
@@ -202,7 +202,7 @@ def test_cuda_float32():
     model = make_tree(2, floating=True, mimic=True).to_float32()
     device, b, q, v, a = make_batch(model, 20, 2)
     tau = cu.rnea(b)
-    assert tau.dtype == np.float32 and tau.shape == (model.nv, 20)
+    assert tau.dtype == np.float32 and tau.shape == (20, model.nv)
     reference = per_robot(lambda x, y, z: arti.rnea(model, x, y, z), q, v, a)
     np.testing.assert_allclose(tau, reference, rtol=2e-3, atol=2e-3)
     assert cu.crba(b).dtype == np.float32 and cu.body_jacobian(b, 1).dtype == np.float32
@@ -261,8 +261,8 @@ def test_cuda_tensor_jacobians_and_center_of_mass_match_host(seed, floating, mim
     model = make_tree(seed, floating, mimic)
     count = 37
     _, b, q, v, a = make_batch(model, count, seed)
-    tensor = lambda x: torch.tensor(np.ascontiguousarray(x.T), device="cuda")  # noqa: E731
-    as_host = lambda J: J.reshape(count, model.nv, 6).permute(2, 1, 0).cpu().numpy()  # noqa: E731
+    tensor = lambda x: torch.tensor(x, device="cuda")  # noqa: E731
+    as_host = lambda J: J.reshape(count, model.nv, 6).transpose(1, 2).cpu().numpy()  # noqa: E731
     tol = dict(rtol=1e-10, atol=1e-10)
     last = model.num_bodies - 1
     R = arti.ReferenceFrame
@@ -278,8 +278,8 @@ def test_cuda_tensor_jacobians_and_center_of_mass_match_host(seed, floating, mim
     c, vc, ac = cu.center_of_mass_cuda(b, velocity=True, acceleration=True)
     for got, expected in zip((c, vc, ac), cu.center_of_mass(b, velocity=True, acceleration=True)):
         assert got.is_cuda
-        np.testing.assert_allclose(got.cpu().numpy().T, expected, **tol)
+        np.testing.assert_allclose(got.cpu().numpy(), expected, **tol)
     assert len(cu.center_of_mass_cuda(b, velocity=True)) == 2
-    np.testing.assert_allclose(cu.center_of_mass_cuda(b).cpu().numpy().T, cu.center_of_mass(b), **tol)
+    np.testing.assert_allclose(cu.center_of_mass_cuda(b).cpu().numpy(), cu.center_of_mass(b), **tol)
     with pytest.raises(Exception, match="needs the velocity"):
         cu.center_of_mass_cuda(b, acceleration=True)

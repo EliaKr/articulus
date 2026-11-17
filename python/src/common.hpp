@@ -198,56 +198,51 @@ namespace articulus_py
         }
     }
 
-    // Per-robot parameters of a batch, with the batch as the last axis: mass (bodies, batch), com
-    // (bodies, 3, batch), inertia_com (bodies, 3, 3, batch) into
-    // inertias[body * batch + robot]. `batch` is the number of robots being uploaded.
+    // Per-robot parameters of a batch, robot-major: mass (batch, bodies), com (batch, bodies, 3),
+    // inertia_com (batch, bodies, 3, 3) into inertias[robot * bodies + body]. `batch` is the
+    // number of robots being uploaded.
     template <class T>
     std::vector<articulus::SpatialInertia<T>> inertias_from_arrays(const In2<T>& mass,
         const In3<T>& com, const In4<T>& inertia_com, std::size_t bodies, std::size_t batch)
     {
-        require(mass.shape(0) == bodies && mass.shape(1) == batch,
-            "mass must have shape (num_bodies, batch)");
-        require(com.shape(0) == bodies && com.shape(1) == 3 && com.shape(2) == batch,
-            "com must have shape (num_bodies, 3, batch)");
-        require(inertia_com.shape(0) == bodies && inertia_com.shape(1) == 3
-                && inertia_com.shape(2) == 3 && inertia_com.shape(3) == batch,
-            "inertia_com must have shape (num_bodies, 3, 3, batch)");
+        require(mass.shape(0) == batch && mass.shape(1) == bodies,
+            "mass must have shape (batch, num_bodies)");
+        require(com.shape(0) == batch && com.shape(1) == bodies && com.shape(2) == 3,
+            "com must have shape (batch, num_bodies, 3)");
+        require(inertia_com.shape(0) == batch && inertia_com.shape(1) == bodies
+                && inertia_com.shape(2) == 3 && inertia_com.shape(3) == 3,
+            "inertia_com must have shape (batch, num_bodies, 3, 3)");
         std::vector<articulus::SpatialInertia<T>> inertias(bodies * batch);
-        for (std::size_t body = 0; body < bodies; ++body) {
-            for (std::size_t robot = 0; robot < batch; ++robot) {
-                articulus::SpatialInertia<T>& inertia = inertias[body * batch + robot];
-                inertia.mass = mass.data()[body * batch + robot];
-                const T* center = com.data() + (body * 3) * batch + robot;
-                inertia.center = { center[0], center[batch], center[2 * batch] };
-                const T* entries = inertia_com.data() + (body * 9) * batch + robot;
-                for (std::size_t entry = 0; entry < 9; ++entry) {
-                    inertia.inertia_com.v[entry] = entries[entry * batch];
-                }
-            }
+        for (std::size_t index = 0; index < bodies * batch; ++index) {
+            articulus::SpatialInertia<T>& inertia = inertias[index];
+            inertia.mass = mass.data()[index];
+            const T* center = com.data() + index * 3;
+            inertia.center = { center[0], center[1], center[2] };
+            std::copy_n(inertia_com.data() + index * 9, 9, inertia.inertia_com.v);
         }
         return inertias;
     }
 
-    // A (nv, batch) array of joint values as the uploads take them.
+    // A (batch, nv) array of joint values as the uploads take them.
     template <class T>
     std::vector<T> joint_values_from_array(
         const In2<T>& values, std::size_t nv, std::size_t batch, const char* name)
     {
-        require(values.shape(0) == nv && values.shape(1) == batch,
-            std::string(name) + " must have shape (nv, batch)");
+        require(values.shape(0) == batch && values.shape(1) == nv,
+            std::string(name) + " must have shape (batch, nv)");
         return std::vector<T>(values.data(), values.data() + values.size());
     }
 
-    // gravity (3, batch) into one vector per robot.
+    // gravity (batch, 3) into one vector per robot.
     template <class T>
     std::vector<articulus::Vec3<T>> gravity_from_array(const In2<T>& gravity, std::size_t batch)
     {
-        require(gravity.shape(0) == 3 && gravity.shape(1) == batch,
-            "gravity must have shape (3, batch)");
+        require(gravity.shape(0) == batch && gravity.shape(1) == 3,
+            "gravity must have shape (batch, 3)");
         std::vector<articulus::Vec3<T>> vectors(batch);
         for (std::size_t robot = 0; robot < batch; ++robot) {
-            vectors[robot] = { gravity.data()[robot], gravity.data()[batch + robot],
-                gravity.data()[2 * batch + robot] };
+            vectors[robot] = { gravity.data()[3 * robot], gravity.data()[3 * robot + 1],
+                gravity.data()[3 * robot + 2] };
         }
         return vectors;
     }
@@ -311,8 +306,8 @@ namespace articulus_py
             buffer.data(), { rows, cols }, buffer.owner, { row_stride, col_stride }));
     }
 
-    // A view of `buffer` with arbitrary (element) strides, used to present the library's
-    // batch-last layouts as numpy arrays without copying.
+    // A view of `buffer` with arbitrary (element) strides, used to present column-major
+    // (Jacobian) blocks with their (rows, cols) axes without copying.
     template <class T>
     nb::object make_strided3(Owned<T>& buffer, std::size_t a, std::size_t b, std::size_t c,
         std::int64_t stride_a, std::int64_t stride_b, std::int64_t stride_c)
@@ -490,27 +485,20 @@ namespace articulus_py
         out[15] = 1;
     }
 
-    // Packs one SE3 per (body, robot), body-major, into a (bodies, 4, 4, robots) array of
-    // homogeneous matrices: the batch-last layout the Python API returns poses in, for both the
+    // Packs one SE3 per (robot, body), robot-major, into a (robots, bodies, 4, 4) array of
+    // homogeneous matrices: the batch-first layout the Python API returns poses in, for both the
     // SIMD and CUDA backends.
     template <class T>
     nb::object pack_poses(
         std::size_t bodies, std::size_t robots, const std::vector<articulus::SE3<T>>& poses)
     {
-        Owned<T> buffer(bodies * 16 * robots);
-        std::array<T, 16> matrix { };
-        for (std::size_t body = 0; body < bodies; ++body) {
-            for (std::size_t robot = 0; robot < robots; ++robot) {
-                write_se3(poses[body * robots + robot], matrix.data());
-                for (std::size_t e = 0; e < 16; ++e) {
-                    buffer.data()[(body * 16 + e) * robots + robot] = matrix[e];
-                }
-            }
+        Owned<T> buffer(robots * bodies * 16);
+        for (std::size_t index = 0; index < robots * bodies; ++index) {
+            write_se3(poses[index], buffer.data() + index * 16);
         }
         return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<4>>(buffer.data(),
-            { bodies, 4, 4, robots }, buffer.owner,
-            { static_cast<std::int64_t>(16 * robots), static_cast<std::int64_t>(4 * robots),
-                static_cast<std::int64_t>(robots), 1 }));
+            { robots, bodies, 4, 4 }, buffer.owner,
+            { static_cast<std::int64_t>(16 * bodies), 16, 4, 1 }));
     }
 
     // The contact arguments of a call: the set, its forces (zero when not given) and their

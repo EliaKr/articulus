@@ -14,20 +14,20 @@ from conftest import make_tree
 def make_case(count=256, seed=3):
     model = make_tree(seed, True, True, 40)
     rng = np.random.default_rng(seed)
-    q = np.stack([arti.random_configuration(model, seed=i) for i in range(count)], axis=1)
-    v = rng.uniform(-1, 1, (model.nv, count))
-    a = rng.uniform(-1, 1, (model.nv, count))
+    q = np.stack([arti.random_configuration(model, seed=i) for i in range(count)])
+    v = rng.uniform(-1, 1, (count, model.nv))
+    a = rng.uniform(-1, 1, (count, model.nv))
     return model, q, v, a
 
 
 @pytest.mark.parametrize("release_gil", [True, False])
 def test_threads_with_own_workspaces_agree(release_gil):
     model, q, v, a = make_case()
-    reference = batch.rnea(batch.BatchWorkspace(model, q.shape[1]), q, v, a)
+    reference = batch.rnea(batch.BatchWorkspace(model, q.shape[0]), q, v, a)
     results = [None] * 4
 
     def work(i):
-        ws = batch.BatchWorkspace(model, q.shape[1])
+        ws = batch.BatchWorkspace(model, q.shape[0])
         for _ in range(20):
             results[i] = batch.rnea(ws, q, v, a, release_gil=release_gil)
 

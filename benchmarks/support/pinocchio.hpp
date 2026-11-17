@@ -92,12 +92,12 @@ namespace articulus::benchmarks
         }
         if (!has_joint_names) {
             for (int coordinate = 0; coordinate < source.nq; ++coordinate) {
-                q[coordinate] = static_cast<double>(source.q_at(coordinate)[robot]);
+                q[coordinate] = static_cast<double>(source.q_of(robot)[coordinate]);
             }
             for (int coordinate = 0; coordinate < source.nv; ++coordinate) {
-                v[coordinate] = static_cast<double>(source.v_at(coordinate)[robot]);
-                a[coordinate] = static_cast<double>(source.a_at(coordinate)[robot]);
-                tau[coordinate] = static_cast<double>(source.tau_at(coordinate)[robot]);
+                v[coordinate] = static_cast<double>(source.v_of(robot)[coordinate]);
+                a[coordinate] = static_cast<double>(source.a_of(robot)[coordinate]);
+                tau[coordinate] = static_cast<double>(source.tau_of(robot)[coordinate]);
             }
             return;
         }
@@ -117,23 +117,23 @@ namespace articulus::benchmarks
                 const int dimension = model.joint_models()[body].nq();
                 if (body == 1 && dimension == 7 && model.joint_models()[body].nv() == 6) {
                     q[pin_model.idx_qs[pin_joint] + 0]
-                        = static_cast<double>(source.q_at(qi + 4)[robot]);
+                        = static_cast<double>(source.q_of(robot)[qi + 4]);
                     q[pin_model.idx_qs[pin_joint] + 1]
-                        = static_cast<double>(source.q_at(qi + 5)[robot]);
+                        = static_cast<double>(source.q_of(robot)[qi + 5]);
                     q[pin_model.idx_qs[pin_joint] + 2]
-                        = static_cast<double>(source.q_at(qi + 6)[robot]);
+                        = static_cast<double>(source.q_of(robot)[qi + 6]);
                     q[pin_model.idx_qs[pin_joint] + 3]
-                        = static_cast<double>(source.q_at(qi + 1)[robot]);
+                        = static_cast<double>(source.q_of(robot)[qi + 1]);
                     q[pin_model.idx_qs[pin_joint] + 4]
-                        = static_cast<double>(source.q_at(qi + 2)[robot]);
+                        = static_cast<double>(source.q_of(robot)[qi + 2]);
                     q[pin_model.idx_qs[pin_joint] + 5]
-                        = static_cast<double>(source.q_at(qi + 3)[robot]);
+                        = static_cast<double>(source.q_of(robot)[qi + 3]);
                     q[pin_model.idx_qs[pin_joint] + 6]
-                        = static_cast<double>(source.q_at(qi + 0)[robot]);
+                        = static_cast<double>(source.q_of(robot)[qi + 0]);
                 } else {
                     for (int coordinate = 0; coordinate < dimension; ++coordinate) {
                         q[pin_model.idx_qs[pin_joint] + coordinate]
-                            = static_cast<double>(source.q_at(qi + coordinate)[robot]);
+                            = static_cast<double>(source.q_of(robot)[qi + coordinate]);
                     }
                 }
             }
@@ -142,26 +142,26 @@ namespace articulus::benchmarks
                 if (body == 1 && dimension == 6) {
                     for (int coordinate = 0; coordinate < 3; ++coordinate) {
                         v[pin_model.idx_vs[pin_joint] + coordinate]
-                            = static_cast<double>(source.v_at(vi + 3 + coordinate)[robot]);
+                            = static_cast<double>(source.v_of(robot)[vi + 3 + coordinate]);
                         a[pin_model.idx_vs[pin_joint] + coordinate]
-                            = static_cast<double>(source.a_at(vi + 3 + coordinate)[robot]);
+                            = static_cast<double>(source.a_of(robot)[vi + 3 + coordinate]);
                         tau[pin_model.idx_vs[pin_joint] + coordinate]
-                            = static_cast<double>(source.tau_at(vi + 3 + coordinate)[robot]);
+                            = static_cast<double>(source.tau_of(robot)[vi + 3 + coordinate]);
                         v[pin_model.idx_vs[pin_joint] + 3 + coordinate]
-                            = static_cast<double>(source.v_at(vi + coordinate)[robot]);
+                            = static_cast<double>(source.v_of(robot)[vi + coordinate]);
                         a[pin_model.idx_vs[pin_joint] + 3 + coordinate]
-                            = static_cast<double>(source.a_at(vi + coordinate)[robot]);
+                            = static_cast<double>(source.a_of(robot)[vi + coordinate]);
                         tau[pin_model.idx_vs[pin_joint] + 3 + coordinate]
-                            = static_cast<double>(source.tau_at(vi + coordinate)[robot]);
+                            = static_cast<double>(source.tau_of(robot)[vi + coordinate]);
                     }
                 } else {
                     for (int coordinate = 0; coordinate < dimension; ++coordinate) {
                         v[pin_model.idx_vs[pin_joint] + coordinate]
-                            = static_cast<double>(source.v_at(vi + coordinate)[robot]);
+                            = static_cast<double>(source.v_of(robot)[vi + coordinate]);
                         a[pin_model.idx_vs[pin_joint] + coordinate]
-                            = static_cast<double>(source.a_at(vi + coordinate)[robot]);
+                            = static_cast<double>(source.a_of(robot)[vi + coordinate]);
                         tau[pin_model.idx_vs[pin_joint] + coordinate]
-                            = static_cast<double>(source.tau_at(vi + coordinate)[robot]);
+                            = static_cast<double>(source.tau_of(robot)[vi + coordinate]);
                     }
                 }
             }
@@ -230,16 +230,16 @@ namespace articulus::benchmarks
         return inputs;
     }
 
-    // An Articulus tangent vector (robot 0 of a robot-fastest array with `stride` robots) in
-    // Pinocchio's velocity ordering.
+    // An Articulus tangent vector (robot 0 of a robot-major array) in Pinocchio's velocity
+    // ordering.
     template <class T>
-    Eigen::VectorXd to_pinocchio_tangent(const Model<double>& model,
-        const pinocchio::Model& pin_model, const std::vector<T>& values, int stride)
+    Eigen::VectorXd to_pinocchio_tangent(
+        const Model<double>& model, const pinocchio::Model& pin_model, const std::vector<T>& values)
     {
         Eigen::VectorXd result(pin_model.nv);
         for (int index = 0; index < model.nv(); ++index) {
             result[pinocchio_velocity_index(model, pin_model, index)]
-                = static_cast<double>(values[static_cast<std::size_t>(index) * stride]);
+                = static_cast<double>(values[static_cast<std::size_t>(index)]);
         }
         return result;
     }

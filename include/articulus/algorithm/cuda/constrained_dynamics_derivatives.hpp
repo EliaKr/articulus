@@ -5,8 +5,8 @@
  * @file constrained_dynamics_derivatives.hpp
  * @brief CUDA dense derivatives of the constrained dynamics and of the impulses: see
  * `articulus::constrained_aba_derivatives` and `articulus::impulse_dynamics_derivatives`. The matrices are
- * `da_dq[(row * nv + column) * batch_size + robot]` and `dlambda_dq[(row * nv + column) * batch_size + robot]`
- * with `force_dimension()` rows; any may be null.
+ * robot-major, row-major per robot: `da_dq[(robot * nv + row) * nv + column]` and
+ * `dlambda_dq[(robot * force_dimension + row) * nv + column]` with `force_dimension()` rows; any may be null.
  *
  * @guide{math,Section "Derivatives of the constrained dynamics"}
  */

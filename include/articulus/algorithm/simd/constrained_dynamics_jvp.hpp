@@ -23,7 +23,7 @@ namespace articulus::simd
         // The direct solves of a tangent: `rhs(context, block, packed_robot, R, Rc)` writes the
         // right-hand side's coordinates into R (batch layout) and its contact rows into Rc; then
         // each robot's x and y go to x_out and y_out.
-        template <ArrayLayout Layout, class T, int Width, class Rhs>
+        template <class T, int Width, class Rhs>
         void direct_tangent(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
             const T* references, const ConstraintExternal<T>& external, ConstraintBatch<T>& d,
@@ -32,16 +32,16 @@ namespace articulus::simd
             T* R = d.extra + 2 * d.B;
             T* Rc = workspace.constraint_values(1, set.force_dimension());
             begin_frame_pass(d);
-            constraint_run<Layout>(model, workspace, set, settings, q, references, false, external,
+            constraint_run(model, workspace, set, settings, q, references, false, external,
                 [&](auto& context, auto& block, int packed_robot) {
                     rhs(context, block, packed_robot, R, Rc);
                     constraint_frame_pass(context, d);
                 });
-            direct_solves<Layout>(
+            direct_solves(
                 workspace, settings, d, R, Rc, T(1), false, x_out, true, y_out, T(1));
         }
 
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         ConstraintResult<T> constrained_aba_jvp(const Model<T>& model,
             Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
             const T* tau, const T* dq, const T* dv, const T* dtau,
@@ -51,12 +51,12 @@ namespace articulus::simd
             const int nv = model.nv(), m = set.force_dimension();
             if (settings.solver == ConstraintSolver::Direct) {
                 const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
-                const ConstraintResult<T> result = constrained_aba<Layout>(
+                const ConstraintResult<T> result = constrained_aba(
                     model, workspace, set, q, v, tau, settings, a, lambda, references, external);
-                auto d = constraint_batch<Layout>(
+                auto d = constraint_batch(
                     model, workspace, set, q, 2 * B + B * static_cast<std::size_t>(nv));
                 std::fill(da, da + B * static_cast<std::size_t>(nv), T(0));
-                direct_tangent<Layout>(model, workspace, set, settings, q, references, external, d,
+                direct_tangent(model, workspace, set, settings, q, references, external, d,
                     da, dlambda, [&](auto& context, auto& block, int packed_robot, T* R, T* Rc) {
                         context.v_input = block.input(v, nv);
                         const T* pack_a = block.input(a, nv);
@@ -73,7 +73,7 @@ namespace articulus::simd
                     });
                 return result;
             }
-            return constraint_run<Layout>(model, workspace, set, settings, q, references, false,
+            return constraint_run(model, workspace, set, settings, q, references, false,
                 external, [&](auto& context, auto& block, int packed_robot) {
                     context.v_input = block.input(v, nv);
                     context.tau_input = block.input(tau, nv);
@@ -103,7 +103,7 @@ namespace articulus::simd
                 });
         }
 
-        template <ArrayLayout Layout, class T, int Width>
+        template <class T, int Width>
         ConstraintResult<T> impulse_dynamics_jvp(const Model<T>& model,
             Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
             T restitution, const T* dq, const T* dv, const ConstraintSettings<T>& settings,
@@ -113,11 +113,11 @@ namespace articulus::simd
             if (settings.solver == ConstraintSolver::Direct) {
                 const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
                 const std::size_t count = B * static_cast<std::size_t>(nv);
-                const ConstraintResult<T> result = impulse_dynamics<Layout>(
+                const ConstraintResult<T> result = detail::impulse_dynamics(
                     model, workspace, set, q, v, restitution, settings, v_plus, impulse);
-                auto d = constraint_batch<Layout>(model, workspace, set, q, 2 * B + count);
+                auto d = constraint_batch(model, workspace, set, q, 2 * B + count);
                 std::copy(dv, dv + count, dv_plus);
-                direct_tangent<Layout>(model, workspace, set, settings, q,
+                direct_tangent(model, workspace, set, settings, q,
                     static_cast<const T*>(nullptr), ConstraintExternal<T> { }, d, dv_plus, dimpulse,
                     [&](auto& context, auto& block, int, T* R, T* Rc) {
                         const T* pack_v = block.input(v, nv);
@@ -144,7 +144,7 @@ namespace articulus::simd
                     });
                 return result;
             }
-            return constraint_run<Layout>(model, workspace, set, settings, q,
+            return constraint_run(model, workspace, set, settings, q,
                 static_cast<const T*>(nullptr), false, ConstraintExternal<T> { },
                 [&](auto& context, auto& block, int packed_robot) {
                     const T* pack_v = block.input(v, nv);
@@ -182,7 +182,7 @@ namespace articulus::simd
     } // namespace detail
 
     // clang-format off
-    /** @brief See `articulus::constrained_aba_jvp`, for every robot (coordinate-major arrays). */
+    /** @brief See `articulus::constrained_aba_jvp`, for every robot. */
     // clang-format on
     template <class T, int Width>
     ConstraintResult<T> constrained_aba_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
@@ -191,49 +191,22 @@ namespace articulus::simd
         const T* references = nullptr, const T* external_forces = nullptr,
         const T* external_force_tangents = nullptr)
     {
-        return detail::constrained_aba_jvp<ArrayLayout::coordinate_major>(model, workspace, set, q,
+        return detail::constrained_aba_jvp(model, workspace, set, q,
             v, tau, dq, dv, dtau, settings, a, lambda, da, dlambda, references,
             detail::ConstraintExternal<T> { external_forces, external_force_tangents });
     }
 
     // clang-format off
-    /** @brief See `articulus::impulse_dynamics_jvp`, for every robot (coordinate-major arrays). */
+    /** @brief See `articulus::impulse_dynamics_jvp`, for every robot. */
     // clang-format on
     template <class T, int Width>
     ConstraintResult<T> impulse_dynamics_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, T restitution, const T* dq, const T* dv,
         const ConstraintSettings<T>& settings, T* v_plus, T* impulse, T* dv_plus, T* dimpulse)
     {
-        return detail::impulse_dynamics_jvp<ArrayLayout::coordinate_major>(model, workspace, set, q,
+        return detail::impulse_dynamics_jvp(model, workspace, set, q,
             v, restitution, dq, dv, settings, v_plus, impulse, dv_plus, dimpulse);
     }
 
-    namespace robot_major
-    {
-
-        template <class T, int Width>
-        ConstraintResult<T> constrained_aba_jvp(const Model<T>& model,
-            Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
-            const T* tau, const T* dq, const T* dv, const T* dtau,
-            const ConstraintSettings<T>& settings, T* a, T* lambda, T* da, T* dlambda,
-            const T* references = nullptr, const T* external_forces = nullptr,
-            const T* external_force_tangents = nullptr)
-        {
-            return simd::detail::constrained_aba_jvp<ArrayLayout::robot_major>(model, workspace,
-                set, q, v, tau, dq, dv, dtau, settings, a, lambda, da, dlambda, references,
-                simd::detail::ConstraintExternal<T> { external_forces, external_force_tangents });
-        }
-
-        template <class T, int Width>
-        ConstraintResult<T> impulse_dynamics_jvp(const Model<T>& model,
-            Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
-            T restitution, const T* dq, const T* dv, const ConstraintSettings<T>& settings,
-            T* v_plus, T* impulse, T* dv_plus, T* dimpulse)
-        {
-            return simd::detail::impulse_dynamics_jvp<ArrayLayout::robot_major>(model, workspace,
-                set, q, v, restitution, dq, dv, settings, v_plus, impulse, dv_plus, dimpulse);
-        }
-
-    } // namespace robot_major
 
 } // namespace articulus::simd

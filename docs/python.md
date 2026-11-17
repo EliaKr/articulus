@@ -188,38 +188,37 @@ what it holds. `articulus.batch` has the same functions on a `BatchWorkspace`.
 ```python
 import articulus.batch as batch
 
-ws = batch.BatchWorkspace(model, batch_size=256, threads=4)      # threads: 1 = serial, 0 = hardware concurrency
-Q = np.stack([arti.random_configuration(model, seed=i) for i in range(256)], axis=1)   # (nq, batch)
-tau = batch.rnea(ws, Q, V, A)                                     # (nv, batch)
-M = batch.crba(ws, Q)                                             # (nv, nv, batch)
-J = batch.frame_jacobian(ws, Q, foot)                             # (6, nv, batch)
+ws = batch.BatchWorkspace(model, batch_size=256, threads=4)      # threads: 1 = serial, 0 = one per physical core
+Q = np.stack([arti.random_configuration(model, seed=i) for i in range(256)])   # (batch, nq)
+tau = batch.rnea(ws, Q, V, A)                                     # (batch, nv)
+M = batch.crba(ws, Q)                                             # (batch, nv, nv)
+J = batch.frame_jacobian(ws, Q, foot)                             # (batch, 6, nv)
 ```
 
-**The batch is the last axis.** State arrays are `(dim, batch)`: `q` is `(nq, batch)`, `v`, `a` and `tau` are
-`(nv, batch)`. That is the library's own layout (coordinate-major, robot-fastest, so that one SIMD pack holds one
-coordinate of several robots), which makes the arrays C-contiguous and lets the bindings read inputs in place and
-return outputs as zero-copy views of freshly allocated buffers (each call returns a new array), with no packing or unpacking.
-Use `Q = np.stack(qs, axis=1)` to build a batch, and `Q[:, i]` for robot `i`. (`articulus.torch` takes robot-major
-`(batch, dim)` tensors instead, and its dynamics ops read them in place.)
-An array in another layout, such as a transposed `(batch, nq)` one, is a strided view: it is converted with a copy,
-and the shape is not checked (the batch is the last axis).
+**The batch is the first axis.** State arrays are `(batch, dim)`: `q` is `(batch, nq)`, `v`, `a` and `tau` are
+`(batch, nv)`, and robot `i`'s row is what the single-robot function takes. That is the library's own layout
+(robot-major; the SIMD kernels pack several robots into a register internally), which makes the arrays
+C-contiguous and lets the bindings read inputs in place and return outputs as zero-copy views of freshly allocated
+buffers (each call returns a new array), with no packing or unpacking. Use `Q = np.stack(qs)` to build a batch, and
+`Q[i]` for robot `i`; `articulus.torch` takes the same layout as tensors. An array in another layout, such as a
+transposed one, is a strided view: it is converted with a copy.
 
-External-force arrays use the same component-major, batch-last convention as the state arrays:
-`(num_bodies, 6, batch)`. Their flat storage is
-`external_forces[(body * 6 + component) * batch + robot]`, so a C-contiguous NumPy array is passed
+External-force arrays are `(batch, num_bodies, 6)`, flat storage
+`external_forces[(robot * num_bodies + body) * 6 + component]`, so a C-contiguous NumPy array is passed
 to the SIMD kernels zero-copy. As with all inputs, a different dtype or layout is converted by the
 array caster.
 
-Outputs follow the same rule: matrices are `(n, n, batch)`, Jacobians `(rows, cols, batch)` (strided views),
-poses `(num_bodies, 4, 4, batch)` (converted from the library's pose structs, so this one is a copy), spatial
-motions `(num_bodies, 6, batch)`, center of mass `(3, batch)`. External forces are inputs in the
-`(num_bodies, 6, batch)` layout described above.
+Outputs follow the same rule: matrices are `(batch, n, n)`, Jacobians `(batch, rows, cols)` (strided views of each
+robot's column-major Jacobian), poses `(batch, num_bodies, 4, 4)` (converted from the library's pose structs, so
+this one is a copy), spatial motions `(batch, num_bodies, 6)`, center of mass `(batch, 3)`. A Jacobian cotangent is
+any `(batch, rows, cols)` array; one with the strides of a Jacobian output (column-major per robot) is read in
+place.
 Available: `forward_kinematics`, `forward_velocities`, `forward_accelerations`, `body_jacobian`, `frame_jacobian`, the
 two `*_time_derivative`, `center_of_mass`, `center_of_mass_jacobian` (+ its derivative), the cached-state
 functions above, `nonlinear_effects`, `generalized_gravity`, `potential_energy` and `kinetic_energy` (energies are
 `(batch,)`), `coriolis_matrix`, `centroidal_map`, `centroidal_map_time_variation`,
 `centroidal_dynamics_derivatives`, their matrix-free products as in the C++ API (`coriolis_matvec`,
-`centroidal_momentum`, `centroidal_map_transpose_matvec`, ... with their `_jvp` and `_vjp`; 6-vectors are `(6, batch)`), `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `rnea_derivatives`, `aba_derivatives`, `integrate`,
+`centroidal_momentum`, `centroidal_map_transpose_matvec`, ... with their `_jvp` and `_vjp`; 6-vectors are `(batch, 6)`), `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `rnea_derivatives`, `aba_derivatives`, `integrate`,
 `difference`, `interpolate` (each with `_jvp`, `_vjp` and `_derivatives`, see "Configuration derivatives" below),
 `distance`, `random_configuration`, `is_configuration_valid` (`rnea`, `aba` and the derivatives accept
 `external_forces`). `BatchWorkspace32` is the float32 version.
@@ -240,11 +239,11 @@ dr_dq0, dr_dq1 = arti.difference_derivatives(model, q0, q1)          # (nv, nv) 
 dq_dq, dq_dv = arti.integrate_derivatives(model, q, v, dt)
 dq_dq0, dq_dq1, dq_dalpha = arti.interpolate_derivatives(model, q0, q1, alpha)
 
-q_next, dq_next = arti.batch.integrate_jvp(workspace, q, v, dt, dq, dv)   # (nq, batch), (nv, batch)
+q_next, dq_next = arti.batch.integrate_jvp(workspace, q, v, dt, dq, dv)   # (batch, nq), (batch, nv)
 ```
 
-The batch versions take `(dims, batch)` arrays, `dt` and `alpha` shared by the batch, and return `alpha_bar` per robot
-and the Jacobians as `(nv, nv, batch)`. On CUDA they are `integrate_cuda`, `difference_cuda`, `interpolate_cuda` and
+The batch versions take `(batch, dims)` arrays, `dt` and `alpha` shared by the batch, and return `alpha_bar` per robot
+and the Jacobians as `(batch, nv, nv)`. On CUDA they are `integrate_cuda`, `difference_cuda`, `interpolate_cuda` and
 their `_jvp_cuda`, `_vjp_cuda` and `_derivatives_cuda` forms on `(batch, dims)` tensors (see "Tensors in, tensors
 out" below). `difference` is discontinuous where a joint's relative rotation reaches $\pi$; the derivatives there are
 those of the branch returned. For autograd, use `at.integrate`, `at.difference` and `at.interpolate` (below).
@@ -258,14 +257,14 @@ assert cu is not None and cu.is_available()
 
 device = cu.DeviceModel(model)                                     # copies the model to the GPU (a snapshot)
 batch = cu.Batch(device, model, batch_size=4096)                   # DeviceModel32 / Batch32 for float32 models
-batch.upload(q=Q, v=V, a=A)                                        # (nq, batch), (nv, batch): host -> device
+batch.upload(q=Q, v=V, a=A)                                        # (batch, nq), (batch, nv): host -> device
 
-tau = cu.rnea(batch)                                               # runs on the GPU, downloads (nv, batch)
+tau = cu.rnea(batch)                                               # runs on the GPU, downloads (batch, nv)
 batch.upload(tau=tau)
 a = cu.aba(batch)
-M = cu.crba(batch)                                                 # (nv, nv, batch)
-com, vcom, acom = cu.center_of_mass(batch, velocity=True, acceleration=True)   # (3, batch) each
-J = cu.body_jacobian(batch, body, arti.ReferenceFrame.WORLD)       # (6, nv, batch)
+M = cu.crba(batch)                                                 # (batch, nv, nv)
+com, vcom, acom = cu.center_of_mass(batch, velocity=True, acceleration=True)   # (batch, 3) each
+J = cu.body_jacobian(batch, body, arti.ReferenceFrame.WORLD)       # (batch, 6, nv)
 
 # keep results on the device between steps: download=False, then fetch what you need
 cu.rnea(batch, download=False)
@@ -273,9 +272,9 @@ cu.crba(batch, download=False)
 tau, M = batch.download_tau(), batch.download_mass_matrix()
 ```
 
-The arrays follow the same conventions as `articulus.batch` (the batch is the last axis, which is also the device
-layout; matrices `(n, n, batch)`, Jacobians `(rows, cols, batch)`, poses `(num_bodies, 4, 4, batch)`, motions
-`(num_bodies, 6, batch)`). The functions are `forward_kinematics`, `forward_velocities`, `forward_accelerations`,
+The arrays follow the same conventions as `articulus.batch` (the batch is the first axis, which is also the device
+layout; matrices `(batch, n, n)`, Jacobians `(batch, rows, cols)`, poses `(batch, num_bodies, 4, 4)`, motions
+`(batch, num_bodies, 6)`). The functions are `forward_kinematics`, `forward_velocities`, `forward_accelerations`,
 `body_jacobian`, `frame_jacobian`, the two `*_time_derivative`, `center_of_mass`, `center_of_mass_jacobian` (+ its
 derivative), `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `rnea_derivatives` and `aba_derivatives`. The nonlinear
 effects, Coriolis, centroidal and configuration (`integrate_cuda`, `difference_cuda`, `interpolate_cuda` and their
@@ -312,8 +311,8 @@ cu.aba_derivatives_cuda(batch, out=(dq, dv, dtau, a))      # nothing allocated: 
 ```
 
 A batch allocates its device arrays once, when it is built or at a call's first use of them, and never again: the
-per-robot parameter uploads stage through one buffer, the calls' scratch (the transposes between the batch's and
-PyTorch's layouts, the host calls' device results) is kept per batch, and with `out=` a `*_cuda` call allocates nothing
+per-robot parameter uploads stage through one buffer, the calls' scratch (the host calls' device results) is kept
+per batch, and with `out=` a `*_cuda` call allocates nothing
 at all, which also lets a loop of them be captured in a CUDA graph. The scratch is the batch's, like its state, so a
 batch serves one stream at a time. A contact set's arrays are kept when the set changes and grow only for a set larger
 than any the batch has held; `batch.upload_contacts(contacts, reallocate=True)` frees them and allocates them for this
@@ -321,7 +320,7 @@ set, to give back what a larger earlier one took.
 
 The state lives on the device. `batch.upload(q=, v=, a=, tau=)` transfers the arrays given (the others keep their
 last values, zero at first; uploading `q`, `v` or `a` invalidates every computed result), and
-`upload_external_forces((num_bodies, 6, batch))` / `clear_external_forces()` set the body wrenches used by `rnea`, `aba`
+`upload_external_forces((batch, num_bodies, 6))` / `clear_external_forces()` set the body wrenches used by `rnea`, `aba`
 and the forward dynamics. Algorithms are asynchronous; `download=True` (the default) synchronizes and returns the result,
 `download=False` returns `None` and leaves it on the device for the `batch.download_*` methods
 (`download_tau`, `download_accelerations`, `download_mass_matrix`, `download_jacobian`, `download_body_poses`, the
@@ -349,25 +348,25 @@ friction but stiffer: the largest slope is `friction / velocity_scale`. `model.w
 applies the damping and friction of a URDF's `<dynamics>` tags, which are otherwise only descriptive.
 
 For values per robot, `BatchWorkspace` and `cu.Batch` have `upload_armature(armature)`, `upload_damping(damping)` and
-`upload_friction(friction, velocity_scale)`, each array `(nv, batch)`, with the same `robots=` and
+`upload_friction(friction, velocity_scale)`, each array `(batch, nv)`, with the same `robots=` and
 `clear_parameter_overrides()` as the uploads below.
 
 ### Different parameters per robot
 
 `BatchWorkspace` and `cu.Batch` can give each robot its own inertias and gravity, without changing the model. The
-arrays have the batch as their last axis:
+arrays have the batch as their first axis:
 
 ```python
 masses = np.array([model.inertia(body).mass for body in range(model.num_bodies)])
-mass = masses[:, None] * rng.uniform(0.8, 1.2, (model.num_bodies, batch_size))       # (num_bodies, batch)
-com = ...                                                                            # (num_bodies, 3, batch)
-inertia_com = ...                                                                    # (num_bodies, 3, 3, batch)
+mass = masses * rng.uniform(0.8, 1.2, (batch_size, model.num_bodies))                # (batch, num_bodies)
+com = ...                                                                            # (batch, num_bodies, 3)
+inertia_com = ...                                                                    # (batch, num_bodies, 3, 3)
 
 ws.upload_inertias(mass, com, inertia_com)
-ws.upload_gravity(gravity)                                                           # (3, batch)
+ws.upload_gravity(gravity)                                                           # (batch, 3)
 
 # Reset some robots: the batch axis is then len(robots), and the others keep their values.
-ws.upload_gravity(gravity[:, robots], robots=robots)
+ws.upload_gravity(gravity[robots], robots=robots)
 
 ws.clear_parameter_overrides()                                                       # back to the model's values
 ```
@@ -426,12 +425,12 @@ is the classical acceleration of each point contact and the time derivative of e
 coordinates; it is `Jc a + dJc v` except for a point contact in `LOCAL` axes, which adds `w x (Jc v)`, zero at rest.
 `ContactSet32` goes with a `Model32`.
 
-`arti.batch` takes the same keywords and functions, with forces of shape `(force_dimension, batch)`. On CUDA the set
+`arti.batch` takes the same keywords and functions, with forces of shape `(batch, force_dimension)`. On CUDA the set
 and forces are batch state, as the external forces are:
 
 ```python
 b.upload_contacts(contacts)
-b.upload_contact_forces(lam_batch)                            # (force_dimension, batch)
+b.upload_contact_forces(lam_batch)                            # (batch, force_dimension)
 tau = cu.rnea(b)                                              # includes the contacts
 cu.rnea_vjp(b); lam_bar = b.download_contact_force_bar()
 r = cu.contact_acceleration(b)
@@ -462,7 +461,7 @@ a, lam, result = arti.constrained_aba(model, contacts, q, v, tau, lambda_guess=l
 `ConstraintSettings` is one class for `Model` and `Model32`: `mu`, `tolerance` and `mu_min` left as `None` take the
 precision's defaults (float64 `1e-4`, `1e-10`, `1e-9`; float32 `1e-3`, `1e-5`, `1e-5`). A residual above the tolerance
 means the solve did not converge, and its derivatives are those of the last iterate. `arti.batch` has the same
-functions with `(dim, batch)` arrays, references `(7 * contacts, batch)` and dense outputs `(rows, nv, batch)`; its
+functions with `(batch, dim)` arrays, references `(batch, 7 * contacts)` and dense outputs `(batch, rows, nv)`; its
 result is the largest over the batch. On CUDA, `cu.constrained_aba_cuda(b, settings=..., references=...)` and the other
 `*_cuda` functions take and return CUDA `(batch, dim)` tensors on the batch's attached set and state, the dense outputs
 `(batch, rows * nv)`; `b.download_constraint_status()` gives each robot's refinements and residual. `lambda_guess=`
@@ -482,7 +481,7 @@ q_next, v_next, lam, result = B.constrained_step(ws, contacts, q, v, tau, dt, se
                                                  applied=wrenches, applied_forces=w)        # tau + J_a^T w
 ```
 
-`external_forces` are body-local wrenches, `(num_bodies, 6, batch)` in both layouts, as for `aba`; the constrained
+`external_forces` are body-local wrenches, `(batch, num_bodies, 6)`, as for `aba`; the constrained
 dynamics (`constrained_aba`, its `_jvp`, `_vjp` and `_derivatives`, on every surface) take them too. Their cotangent is
 not returned: it is `J_i(q) tau_bar` per body, the bodies' local velocities at `v = tau_bar` (`forward_velocities`).
 
@@ -700,8 +699,8 @@ Q-correction is needed in 2D, since SO(2) is abelian).
 `threads=` (default `0`, PyTorch's own threads; see "PyTorch's threads" below) selects the underlying `BatchWorkspace`,
 cached per `(model, batch size, threads)` the same way the C++/plain-batch API caches its own workspaces.
 
-On the CPU, the dynamics ops read `(batch, dim)` tensors in place through the robot-major SIMD algorithms
-(`simd::robot_major` in C++), with no transpose or whole-array copy. The backward pass reads the same
+On the CPU, the dynamics ops read `(batch, dim)` tensors in place, the SIMD algorithms' own layout, with no
+transpose or whole-array copy. The backward pass reads the same
 tensors, so changing one in place between forward and backward raises PyTorch's usual
 "modified by an inplace operation" error.
 

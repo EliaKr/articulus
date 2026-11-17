@@ -19,7 +19,7 @@ namespace articulus::cuda
     // clang-format off
     /**
      * @brief The dense Coriolis matrix at the batch's `q` and `v`, written to
-     * `Batch::dtau_dq_device`, `(row * nv + column) * batch + robot`.
+     * `Batch::dtau_dq_device`, `(robot * nv + row) * nv + column`.
      */
     // clang-format on
     template <class T>

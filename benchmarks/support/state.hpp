@@ -103,12 +103,12 @@ namespace articulus::benchmarks
                 random_configuration(model, generator, q.data());
                 std::uniform_real_distribution<T> unit(T(-1), T(1));
                 for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
-                    state.q_at(coordinate)[robot] = q[static_cast<std::size_t>(coordinate)];
+                    state.q_of(robot)[coordinate] = q[static_cast<std::size_t>(coordinate)];
                 }
                 for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-                    state.v_at(coordinate)[robot] = unit(generator);
-                    state.a_at(coordinate)[robot] = unit(generator);
-                    state.tau_at(coordinate)[robot] = unit(generator);
+                    state.v_of(robot)[coordinate] = unit(generator);
+                    state.a_of(robot)[coordinate] = unit(generator);
+                    state.tau_of(robot)[coordinate] = unit(generator);
                 }
             }
             return;
@@ -117,15 +117,15 @@ namespace articulus::benchmarks
         for (int robot = 0; robot < state.batch_size; ++robot) {
             const T robot_scale = T(robot % 1024 + 1) / T(1025);
             for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
-                state.q_at(coordinate)[robot]
+                state.q_of(robot)[coordinate]
                     = T(0.1) * std::sin(T(coordinate + 1) * T(0.7) + robot_scale);
             }
             for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-                state.v_at(coordinate)[robot]
+                state.v_of(robot)[coordinate]
                     = T(0.2) * std::cos(T(coordinate + 1) * T(0.4) - robot_scale);
-                state.a_at(coordinate)[robot]
+                state.a_of(robot)[coordinate]
                     = T(0.1) * std::sin(T(coordinate + 1) * T(0.3) + robot_scale);
-                state.tau_at(coordinate)[robot]
+                state.tau_of(robot)[coordinate]
                     = T(0.15) * std::cos(T(coordinate + 1) * T(0.2) + robot_scale);
             }
         }
@@ -135,7 +135,7 @@ namespace articulus::benchmarks
             configure_pose(model, pose, pose_q.data());
             for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
                 for (int robot = 0; robot < state.batch_size; ++robot) {
-                    state.q_at(coordinate)[robot] = pose_q[static_cast<std::size_t>(coordinate)];
+                    state.q_of(robot)[coordinate] = pose_q[static_cast<std::size_t>(coordinate)];
                 }
             }
         }
@@ -167,12 +167,12 @@ namespace articulus::benchmarks
         for (int robot = 0; robot < robots; ++robot) {
             const std::size_t r = static_cast<std::size_t>(robot);
             for (std::size_t c = 0; c < nq; ++c) {
-                inputs.q[r * nq + c] = state.q_at(static_cast<int>(c))[robot];
+                inputs.q[r * nq + c] = state.q_of(robot)[static_cast<int>(c)];
             }
             for (std::size_t c = 0; c < nv; ++c) {
-                inputs.v[r * nv + c] = state.v_at(static_cast<int>(c))[robot];
-                inputs.a[r * nv + c] = state.a_at(static_cast<int>(c))[robot];
-                inputs.tau[r * nv + c] = state.tau_at(static_cast<int>(c))[robot];
+                inputs.v[r * nv + c] = state.v_of(robot)[static_cast<int>(c)];
+                inputs.a[r * nv + c] = state.a_of(robot)[static_cast<int>(c)];
+                inputs.tau[r * nv + c] = state.tau_of(robot)[static_cast<int>(c)];
             }
         }
         return inputs;
@@ -183,7 +183,7 @@ namespace articulus::benchmarks
         return pack_robots(model, state, 1);
     }
 
-    // The second configuration of the integrate/difference/interpolate rows, robot-fastest like
+    // The second configuration of the integrate/difference/interpolate rows, robot-major like
     // `state.q`: every robot's q moved by its v, integrate(q, v, 1), by the scalar function, so
     // every backend reads the same values.
     template <class T>
@@ -194,13 +194,9 @@ namespace articulus::benchmarks
         const std::size_t nv = static_cast<std::size_t>(model.nv());
         const std::size_t robots = static_cast<std::size_t>(state.batch_size);
         std::vector<T> moved(nq * robots);
-        std::vector<T> robot_q(nq);
         for (std::size_t robot = 0; robot < robots; ++robot) {
             integrate(model, rows.q.data() + robot * nq, rows.v.data() + robot * nv, T(1),
-                robot_q.data());
-            for (std::size_t c = 0; c < nq; ++c) {
-                moved[c * robots + robot] = robot_q[c];
-            }
+                moved.data() + robot * nq);
         }
         return moved;
     }
@@ -218,7 +214,7 @@ namespace articulus::benchmarks
     };
 
     // A tangent or cotangent direction for the JVP/VJP rows: `count` values per robot,
-    // uniform in [-1, 1], laid out robot-fastest (entry i of robot r at i * robots + r).
+    // uniform in [-1, 1], robot-major (entry i of robot r at r * count + i).
     // `stream` selects an independent direction; robot r's values depend only on
     // (stream, r), so robot 0 matches the scalar rows' direction.
     template <class T> std::vector<T> make_direction(unsigned stream, int count, int robots)
@@ -228,7 +224,7 @@ namespace articulus::benchmarks
         for (int robot = 0; robot < robots; ++robot) {
             auto generator = robot_generator(0xa17eb1cdULL, stream, robot);
             for (int i = 0; i < count; ++i) {
-                values[static_cast<std::size_t>(i) * robots + robot]
+                values[static_cast<std::size_t>(robot) * count + i]
                     = static_cast<T>(uniform(generator));
             }
         }

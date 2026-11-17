@@ -36,15 +36,16 @@ namespace articulus::cuda::detail
             if constexpr (HasMimic) {
                 if (model.nmimic > 0 && model.mimic_source[body] >= 0) {
                     joint_q[0] = model.mimic_multiplier[body]
-                            * q[model.q_index[model.mimic_source[body]] * workspace.batch_size
-                                + environment]
+                            * q[static_cast<std::size_t>(environment) * model.nq
+                                + model.q_index[model.mimic_source[body]]]
                         + model.mimic_offset[body];
                     return model.joint_models[body].compose_transform(model.Xtree[body], joint_q);
                 }
             }
             if (qi >= 0) {
                 for (int coordinate = 0; coordinate < model.joint_nq[body]; ++coordinate) {
-                    joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + environment];
+                    joint_q[coordinate]
+                        = q[static_cast<std::size_t>(environment) * model.nq + qi + coordinate];
                 }
             }
             return model.joint_models[body].compose_transform(model.Xtree[body], joint_q);
@@ -96,10 +97,11 @@ namespace articulus::cuda::detail
 
         __device__ void clear_jacobian_column(T* output, int column) const
         {
+            // The caller's Jacobians: robot-major, each robot's column-major 6 x nv.
             const std::size_t output_index
-                = static_cast<std::size_t>(6 * column) * workspace.batch_size + environment;
+                = (static_cast<std::size_t>(environment) * model.nv + column) * 6;
             for (int row = 0; row < 6; ++row) {
-                output[output_index + static_cast<std::size_t>(row) * workspace.batch_size] = T(0);
+                output[output_index + static_cast<std::size_t>(row)] = T(0);
             }
         }
 
@@ -119,26 +121,28 @@ namespace articulus::cuda::detail
 
         __device__ void add_jacobian(T* output, int column, const motion_type& value) const
         {
+            // The caller's Jacobians: robot-major, each robot's column-major 6 x nv.
             const std::size_t output_index
-                = static_cast<std::size_t>(6 * column) * workspace.batch_size + environment;
-            output[output_index + 0 * workspace.batch_size] += value.angular.x;
-            output[output_index + 1 * workspace.batch_size] += value.angular.y;
-            output[output_index + 2 * workspace.batch_size] += value.angular.z;
-            output[output_index + 3 * workspace.batch_size] += value.linear.x;
-            output[output_index + 4 * workspace.batch_size] += value.linear.y;
-            output[output_index + 5 * workspace.batch_size] += value.linear.z;
+                = (static_cast<std::size_t>(environment) * model.nv + column) * 6;
+            output[output_index + 0] += value.angular.x;
+            output[output_index + 1] += value.angular.y;
+            output[output_index + 2] += value.angular.z;
+            output[output_index + 3] += value.linear.x;
+            output[output_index + 4] += value.linear.y;
+            output[output_index + 5] += value.linear.z;
         }
 
         __device__ void store_jacobian(T* output, int column, const motion_type& value) const
         {
+            // The caller's Jacobians: robot-major, each robot's column-major 6 x nv.
             const std::size_t output_index
-                = static_cast<std::size_t>(6 * column) * workspace.batch_size + environment;
-            output[output_index + 0 * workspace.batch_size] = value.angular.x;
-            output[output_index + 1 * workspace.batch_size] = value.angular.y;
-            output[output_index + 2 * workspace.batch_size] = value.angular.z;
-            output[output_index + 3 * workspace.batch_size] = value.linear.x;
-            output[output_index + 4 * workspace.batch_size] = value.linear.y;
-            output[output_index + 5 * workspace.batch_size] = value.linear.z;
+                = (static_cast<std::size_t>(environment) * model.nv + column) * 6;
+            output[output_index + 0] = value.angular.x;
+            output[output_index + 1] = value.angular.y;
+            output[output_index + 2] = value.angular.z;
+            output[output_index + 3] = value.linear.x;
+            output[output_index + 4] = value.linear.y;
+            output[output_index + 5] = value.linear.z;
         }
     };
 

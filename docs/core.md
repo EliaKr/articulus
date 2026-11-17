@@ -508,25 +508,28 @@ when using or extending them are:
 
 ## Batched execution
 
-`BatchState<T>` stores state degree-of-freedom-major with a batch-fastest inner
-dimension:
+Every batch array the caller sees is robot-major: environment `e`'s block is exactly what the
+single-robot function reads or writes, at `e` times its size (the `(batch, dims)` layout of a
+NumPy array or a framework tensor). `BatchState<T>` stores the state that way:
 
 ```text
-q[coordinate * batch_size + environment]
-v[coordinate * batch_size + environment]
-a[coordinate * batch_size + environment]
-tau[coordinate * batch_size + environment]
+q[environment * nq + coordinate]
+v[environment * nv + coordinate]
+a[environment * nv + coordinate]
+tau[environment * nv + coordinate]
 ```
+
+The internal workspaces keep their own layouts (packed SIMD lanes, structure-of-arrays device
+scratch); only the loads and stores of a pack or a thread see the caller's arrays.
 
 The CUDA `DeviceModel` contains device copies of the model arrays. CUDA `Batch`
 owns device state and scratch memory, and exposes batched FK, frame propagation,
-body/frame velocities and accelerations, Jacobians, RNEA, ABA, and CRBA. Body motion
-storage is body-major and frame motion storage is frame-major, both with
-environment-fastest storage. Batched Jacobian output is column-major with rows
-and environments inside each column:
+body/frame velocities and accelerations, Jacobians, RNEA, ABA, and CRBA. Downloaded body and
+frame motions hold every body (frame) of environment 0, then of environment 1, and so on.
+Batched Jacobian output is column-major per environment, like the scalar Jacobian:
 
 ```text
-output[(6 * column + row) * batch_size + environment]
+output[(environment * nv + column) * 6 + row]
 ```
 
 `cuda::compute_jacobians(model, batch)` computes and caches one
@@ -537,9 +540,8 @@ support path. The same resident-q behavior is used by the SIMD batch facade.
 Full `forward_kinematics` remains available when all body poses are needed.
 
 CUDA and SIMD RNEA/ABA consume optional external forces uploaded through
-`Batch::upload_external_forces()`. The input uses component-major,
-environment-fastest storage, shared by both backends:
-`forces[(body * 6 + component) * batch_size + environment]`, with torque
+`Batch::upload_external_forces()`. The input is robot-major, shared by both backends:
+`forces[(environment * num_bodies + body) * 6 + component]`, with torque
 components followed by force components.
 `Batch::clear_external_forces()` restores the no-external-force behavior.
 `Batch::upload_tau()` supplies generalized forces to ABA, and
@@ -553,8 +555,8 @@ world origin).
 `cuda::crba(device_model, batch)` reads only the state `q` buffer; unlike
 RNEA/ABA, `Batch` has no dedicated output field for it, so it lazily allocates
 and owns device storage on first use, retrieved with
-`Batch::download_mass_matrix()` (row-major per robot, environment-fastest
-across robots: `M[(row * nv + column) * batch_size + environment]`).
+`Batch::download_mass_matrix()` (row-major per robot, one robot after another:
+`M[(environment * nv + row) * nv + column]`).
 
 For a single registered frame, `cuda::frame_velocity()` or
 `cuda::frame_acceleration()` launches a target-only propagation after the body
@@ -604,16 +606,12 @@ device generator, honors scalar position limits, and produces valid
 principal-angle and quaternion representations without adding a cuRAND
 dependency.
 
-`Batch`'s own buffers (`q_data()`, `v_data()`, ...) are coordinate-major, environment-fastest --
-bit-identical to a row-major `(dims, batch)` array -- while an external caller's own layout is
-often `(batch, dims)` row-major (a framework tensor's default, e.g. PyTorch's), the opposite axis
-order: not a reinterpretation, a genuine transpose. `cuda::batch_major_to_coordinate_major`/
-`coordinate_major_to_batch_major` (`include/articulus/batch/cuda/layout.hpp`) do that transpose
-entirely on the device (one thread per element, asynchronous on a caller-given stream), so an
-external buffer in either layout can be copied into or out of `Batch`'s own buffers without a
-host round trip. This is what `articulus.torch`'s CUDA path (`python/src/cuda.cpp`'s
-`upload_cuda`/`*_cuda` bindings, see `docs/python.md`'s "Differentiable dynamics (PyTorch)") uses
-to accept and return ordinary `(batch, dims)` PyTorch CUDA tensors.
+`Batch`'s own buffers (`q_data()`, `v_data()`, ...) are robot-major, bit-identical to a row-major
+`(batch, dims)` array, so an external buffer in that layout (a PyTorch CUDA tensor) is copied into
+or out of them with a plain device-to-device copy on a caller-given stream. This is what
+`articulus.torch`'s CUDA path (`python/src/cuda.cpp`'s `upload_cuda`/`*_cuda` bindings, see
+`docs/python.md`'s "Differentiable dynamics (PyTorch)") uses to accept and return ordinary
+`(batch, dims)` PyTorch CUDA tensors.
 
 The CPU SIMD API uses `articulus::simd::Batch<T, Width>` as the convenient
 state-owning façade around one reusable `articulus::simd::Workspace<T, Width>`.
@@ -621,12 +619,11 @@ Each SIMD lane is an independent robot; the workspace owns packed body
 transforms, body poses, frame transforms, and frame poses. The lower-level
 workspace API remains available when the caller owns the flat input/output
 arrays. `simd::forward_kinematics`, `simd::update_frames`, and
-`simd::forward_frame_kinematics` write optional scalar pose outputs using
-body/frame-major, robot-fastest storage:
+`simd::forward_frame_kinematics` write optional scalar pose outputs, robot-major:
 
 ```text
-body_output[body * batch_size + robot]
-frame_output[frame * batch_size + robot]
+body_output[robot * num_bodies + body]
+frame_output[robot * num_frames + frame]
 ```
 
 The CPU SIMD FK path handles full SIMD groups and a scalar-valid tail through
@@ -634,7 +631,7 @@ the same packed workspace; invalid tail lanes are zero-filled on input loads
 and are never written to outputs.
 
 SIMD exposes the same high-level kinematics operation families as the scalar
-path, with coordinate-major input arrays and body/frame-major output arrays:
+path, with robot-major input and output arrays:
 
 * `simd::forward_velocities(model, workspace, q, v, body_output, reference)`
   computes body velocities and `simd::update_frame_velocities` updates frame
@@ -661,7 +658,7 @@ and `simd::Batch::download_body_*`/`download_frame_*` provide the same output
 and `ReferenceFrame` vocabulary as the CUDA batch.
 
 `simd::BatchView` is the non-owning alternative. It references caller-owned
-coordinate-major `q`, `v`, `a`, and `tau` arrays and can reference a caller-owned
+robot-major `q`, `v`, `a`, and `tau` arrays and can reference a caller-owned
 `simd::Workspace`; therefore it performs no state copies or state allocations.
 The view has the same algorithm overloads as `simd::Batch`, including
 configuration, kinematics, RNEA, ABA, and CRBA. The caller must keep the
@@ -670,22 +667,20 @@ referenced arrays and workspace alive for the view's lifetime.
 The SIMD workspace also owns a persistent CPU executor. Its optional `threads`
 constructor argument uses `1` for serial execution, a positive value for an
 explicit number of participating threads, and `0` for automatic
-hardware-concurrency selection capped by the number of packed robot groups.
+selection of one thread per physical core, capped by the number of packed robot groups.
 Threading partitions independent
 robots; it does not change the SIMD lane layout or the serial topological order
 of the body recursion. A workspace must not be used by overlapping algorithm
 calls.
 
 CPU SIMD RNEA and ABA reuse that same workspace. Generalized `q`, `v`, `a`,
-and `tau` arrays use the degree-of-freedom-major layout above, as do external
-forces, which use component-major, robot-fastest storage:
-`external[(body * 6 + component) * batch_size + robot]`. RNEA writes batched `tau`,
+and `tau` arrays use the robot-major layout above, as do external forces:
+`external[(robot * num_bodies + body) * 6 + component]`. RNEA writes batched `tau`,
 and ABA writes batched `a`; both algorithms express external forces in their
 corresponding body frames. `simd::crba` reuses the same workspace but reads
 only `q` and, unlike RNEA/ABA, has no dedicated `Batch` output field: pass a
 caller-owned buffer sized `model.nv() * model.nv() * batch_size`, row-major
-per robot with an entry-major, batch-fastest dimension across robots
-(`M[(row * nv + column) * batch_size + robot]`).
+per robot, one robot after another (`M[(robot * nv + row) * nv + column]`).
 
 ## Changing parameters
 
@@ -712,8 +707,8 @@ reading 392 bytes per body from memory. There is one exception: CUDA's plain ABA
 that reads the model's precomputed arrays while no inertias are uploaded, because the compact read makes
 it about 10% slower in `double` at large batches, for a reason we have not found.
 
-A batch without uploads allocates nothing. Storage is robot-major, one robot's bodies being contiguous,
-whatever the upload layout (`inertias[body * batch_size + robot]`). A tree-layout workspace or batch of a
+A batch without uploads allocates nothing. Uploads and storage are robot-major, one robot's bodies being
+contiguous (`inertias[robot * num_bodies + body]`). A tree-layout workspace or batch of a
 mimic model reads the arrays of its owner, since it has the same bodies. Tail lanes of the last SIMD pack
 keep the model's values, so they never look singular.
 
@@ -723,12 +718,10 @@ memory, and the thread pool wakes once per call. The kinematics queries keep the
 and dynamics leaves none to query: it invalidates the workspace's body state, as it always has.
 
 Those jobs also keep the pack's input and output coordinates in a small block per worker
-(`detail::PackBlock`), and the recursion reads and updates that block. Neighbouring packs share cache
-lines in the caller's coordinate-major arrays and other workers may be running them, and the reverse
-passes update their outputs many times, so only the finished outputs reach the caller's arrays. The same
-block makes the layout of those arrays a detail of loading and storing a pack: `simd::robot_major` runs
-RNEA, ABA, the mass-matrix products and their JVPs and VJPs on robot-major arrays
-(`q[robot * nq + coordinate]`) with no whole-array copy. External forces keep their own layout.
+(`detail::PackBlock`), and the recursion reads and updates that block. Loading a pack gathers its robots'
+blocks of the caller's robot-major arrays into the lanes (a register transpose), and storing scatters them
+back, so the reverse passes, which update their outputs many times, only ever touch the block; large
+outputs (dense matrices, Jacobians) go through a per-worker tile with the same transposing flush.
 
 Frame kinematics (`frame_kinematics`, `_jvp`, `_vjp`) reuse the same recursions. Their velocity and acceleration parts are
 RNEA's JVP forward passes and VJP reverse passes, seeded at the frames instead of from the force recursion. A pose's

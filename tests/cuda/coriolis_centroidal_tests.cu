@@ -21,53 +21,44 @@ namespace
 
     namespace cu = articulus::cuda;
 
-    // Runs every product on the device against the scalar routines, with the 6-vectors and maps
-    // on device arrays in both layouts. Coordinate results are coordinate-major in the Batch's own
-    // arrays. Both `x` and `a` travel in the batch's `a`, and both `dx` and `da` in its `da`.
+    // Runs every product on the device against the scalar routines, the 6-vectors and maps on
+    // device arrays and the coordinate results in the Batch's own arrays, all robot-major. Both
+    // `x` and `a` travel in the batch's `a`, and both `dx` and `da` in its `da`.
     template <class T>
     Results<T> device_results(const cu::DeviceModel<T>& model, cu::Batch<T>& batch,
-        const articulus::Model<T>& host_model, const Inputs<T>& in, bool robot_major)
+        const articulus::Model<T>& host_model, const Inputs<T>& in)
     {
         const int size = in.batch;
         const int nv = in.nv;
-        const auto wide = [&](const std::vector<T>& values, int entries) {
-            return robot_major ? values : to_coordinate_major(values, entries, size);
-        };
-        const auto unwide = [&](const std::vector<T>& values, int entries) {
-            return robot_major ? values : to_robot_major(values, entries, size);
-        };
         const auto wait = [] { cu::detail::check(cudaDeviceSynchronize(), "product tests"); };
         const auto upload = [&](const std::vector<T>& second) {
             wait();
             articulus::BatchState<T> state(host_model, size);
-            state.q = to_coordinate_major(in.q, in.nq, size);
-            state.v = to_coordinate_major(in.v, nv, size);
-            state.a = to_coordinate_major(second, nv, size);
+            state.q = in.q;
+            state.v = in.v;
+            state.a = second;
             batch.upload_state(state);
         };
-        batch.upload_dq(to_coordinate_major(in.dq, nv, size));
-        batch.upload_dv(to_coordinate_major(in.dv, nv, size));
-        batch.upload_tau_bar(to_coordinate_major(in.y_bar, nv, size));
+        batch.upload_dq(in.dq);
+        batch.upload_dv(in.dv);
+        batch.upload_tau_bar(in.y_bar);
         const auto upload_da = [&](const std::vector<T>& values) {
             wait();
-            batch.upload_da(to_coordinate_major(values, nv, size));
+            batch.upload_da(values);
         };
-        DeviceArray<T> f(wide(in.f, 6)), df(wide(in.df, 6)), bar6(wide(in.bar6, 6));
+        DeviceArray<T> f(in.f), df(in.df), bar6(in.bar6);
         Results<T> out;
         const auto fetch = [&](const char* name, T* source) {
             wait();
             std::vector<T> values;
             batch.download(source, values);
-            out[name] = to_robot_major(values, nv, size);
+            out[name] = values;
         };
         const auto y = [&](const char* name) { fetch(name, batch.tau_data()); };
         const auto dy = [&](const char* name) { fetch(name, batch.rnea_jvp_dtau_device()); };
         const auto q_bar = [&](const char* name) { fetch(name, batch.rnea_vjp_q_bar_device()); };
         const auto v_bar = [&](const char* name) { fetch(name, batch.rnea_vjp_v_bar_device()); };
         const auto x_bar = [&](const char* name) { fetch(name, batch.rnea_vjp_a_bar_device()); };
-        const auto fetch_wide = [&](const char* name, DeviceArray<T>& array, int entries) {
-            out[name] = unwide(array.download(), entries);
-        };
         DeviceArray<T> h6(static_cast<std::size_t>(size) * 6),
             dh6(static_cast<std::size_t>(size) * 6);
 
@@ -89,7 +80,7 @@ namespace
         cu::detail::check(cudaMemcpy(C.data(), batch.dtau_dq_device(), C.size() * sizeof(T),
                               cudaMemcpyDeviceToHost),
             "download C");
-        out["C"] = to_robot_major(C, nv * nv, size);
+        out["C"] = C;
 
         cu::coriolis_matvec(model, batch);
         y("Cx");
@@ -112,116 +103,116 @@ namespace
         v_bar("Ctx_vjp_v");
         x_bar("Ctx_vjp_x");
 
-        cu::centroidal_momentum(model, batch, h6.data, robot_major);
-        fetch_wide("h", h6, 6);
-        cu::centroidal_map_matvec(model, batch, h6.data, robot_major);
-        fetch_wide("Ax", h6, 6);
-        cu::centroidal_map_transpose_matvec(model, batch, f.data, robot_major);
+        cu::centroidal_momentum(model, batch, h6.data);
+        out["h"] = h6.download();
+        cu::centroidal_map_matvec(model, batch, h6.data);
+        out["Ax"] = h6.download();
+        cu::centroidal_map_transpose_matvec(model, batch, f.data);
         y("Atf");
-        cu::centroidal_momentum_jvp(model, batch, h6.data, dh6.data, robot_major);
-        fetch_wide("h_jvp_y", h6, 6);
-        fetch_wide("h_jvp_dy", dh6, 6);
-        cu::centroidal_map_matvec_jvp(model, batch, h6.data, dh6.data, robot_major);
-        fetch_wide("Ax_jvp_y", h6, 6);
-        fetch_wide("Ax_jvp_dy", dh6, 6);
-        cu::centroidal_momentum_vjp(model, batch, bar6.data, h6.data, robot_major);
+        cu::centroidal_momentum_jvp(model, batch, h6.data, dh6.data);
+        out["h_jvp_y"] = h6.download();
+        out["h_jvp_dy"] = dh6.download();
+        cu::centroidal_map_matvec_jvp(model, batch, h6.data, dh6.data);
+        out["Ax_jvp_y"] = h6.download();
+        out["Ax_jvp_dy"] = dh6.download();
+        cu::centroidal_momentum_vjp(model, batch, bar6.data, h6.data);
         q_bar("h_vjp_q");
         v_bar("h_vjp_v");
-        fetch_wide("h_vjp_y", h6, 6);
-        cu::centroidal_map_matvec_vjp(model, batch, bar6.data, h6.data, robot_major);
+        out["h_vjp_y"] = h6.download();
+        cu::centroidal_map_matvec_vjp(model, batch, bar6.data, h6.data);
         q_bar("Ax_vjp_q");
         x_bar("Ax_vjp_x");
-        fetch_wide("Ax_vjp_y", h6, 6);
-        cu::centroidal_map_transpose_matvec_jvp(model, batch, f.data, df.data, robot_major);
+        out["Ax_vjp_y"] = h6.download();
+        cu::centroidal_map_transpose_matvec_jvp(model, batch, f.data, df.data);
         y("Atf_jvp_y");
         dy("Atf_jvp_dy");
-        cu::centroidal_map_transpose_matvec_vjp(model, batch, f.data, h6.data, robot_major);
+        cu::centroidal_map_transpose_matvec_vjp(model, batch, f.data, h6.data);
         y("Atf_vjp_y");
         q_bar("Atf_vjp_q");
-        fetch_wide("Atf_vjp_f", h6, 6);
+        out["Atf_vjp_f"] = h6.download();
 
         upload(in.a);
         upload_da(in.da);
-        cu::centroidal_momentum_time_variation(model, batch, h6.data, dh6.data, robot_major);
-        fetch_wide("tv_h", h6, 6);
-        fetch_wide("tv_dh", dh6, 6);
-        cu::centroidal_momentum_time_variation_jvp(model, batch, h6.data, dh6.data, robot_major);
-        fetch_wide("tv_jvp_y", h6, 6);
-        fetch_wide("tv_jvp_dy", dh6, 6);
-        cu::centroidal_momentum_time_variation_vjp(model, batch, bar6.data, h6.data, robot_major);
+        cu::centroidal_momentum_time_variation(model, batch, h6.data, dh6.data);
+        out["tv_h"] = h6.download();
+        out["tv_dh"] = dh6.download();
+        cu::centroidal_momentum_time_variation_jvp(model, batch, h6.data, dh6.data);
+        out["tv_jvp_y"] = h6.download();
+        out["tv_jvp_dy"] = dh6.download();
+        cu::centroidal_momentum_time_variation_vjp(model, batch, bar6.data, h6.data);
         q_bar("tv_vjp_q");
         v_bar("tv_vjp_v");
         x_bar("tv_vjp_a");
-        fetch_wide("tv_vjp_y", h6, 6);
+        out["tv_vjp_y"] = h6.download();
 
         upload(in.x);
         upload_da(in.dx);
-        cu::centroidal_map_time_variation_matvec(model, batch, h6.data, robot_major);
-        fetch_wide("dAx", h6, 6);
-        cu::centroidal_map_time_variation_transpose_matvec(model, batch, f.data, robot_major);
+        cu::centroidal_map_time_variation_matvec(model, batch, h6.data);
+        out["dAx"] = h6.download();
+        cu::centroidal_map_time_variation_transpose_matvec(model, batch, f.data);
         y("dAtf");
-        cu::centroidal_map_time_variation_matvec_jvp(model, batch, h6.data, dh6.data, robot_major);
-        fetch_wide("dAx_jvp_y", h6, 6);
-        fetch_wide("dAx_jvp_dy", dh6, 6);
-        cu::centroidal_map_time_variation_matvec_vjp(model, batch, bar6.data, h6.data, robot_major);
+        cu::centroidal_map_time_variation_matvec_jvp(model, batch, h6.data, dh6.data);
+        out["dAx_jvp_y"] = h6.download();
+        out["dAx_jvp_dy"] = dh6.download();
+        cu::centroidal_map_time_variation_matvec_vjp(model, batch, bar6.data, h6.data);
         q_bar("dAx_vjp_q");
         v_bar("dAx_vjp_v");
         x_bar("dAx_vjp_x");
-        fetch_wide("dAx_vjp_y", h6, 6);
+        out["dAx_vjp_y"] = h6.download();
         cu::centroidal_map_time_variation_transpose_matvec_jvp(
-            model, batch, f.data, df.data, robot_major);
+            model, batch, f.data, df.data);
         y("dAtf_jvp_y");
         dy("dAtf_jvp_dy");
         cu::centroidal_map_time_variation_transpose_matvec_vjp(
-            model, batch, f.data, h6.data, robot_major);
+            model, batch, f.data, h6.data);
         y("dAtf_vjp_y");
         q_bar("dAtf_vjp_q");
         v_bar("dAtf_vjp_v");
-        fetch_wide("dAtf_vjp_f", h6, 6);
+        out["dAtf_vjp_f"] = h6.download();
 
         const std::size_t map_size = static_cast<std::size_t>(nv) * 6 * size;
         DeviceArray<T> A(map_size), dA(map_size), Ig(static_cast<std::size_t>(36) * size);
-        cu::centroidal_map_columns(model, batch, A.data, dA.data, Ig.data, robot_major);
-        fetch_wide("A", A, nv * 6);
-        fetch_wide("dA", dA, nv * 6);
-        fetch_wide("Ig", Ig, 36);
+        cu::centroidal_map_columns(model, batch, A.data, dA.data, Ig.data);
+        out["A"] = A.download();
+        out["dA"] = dA.download();
+        out["Ig"] = Ig.download();
 
         upload(in.a);
         DeviceArray<T> dh_dq(map_size), dhdot_dq(map_size), dhdot_dv(map_size), dhdot_da(map_size);
         cu::centroidal_dynamics_derivatives(
-            model, batch, dh_dq.data, dhdot_dq.data, dhdot_dv.data, dhdot_da.data, robot_major);
-        fetch_wide("dh_dq", dh_dq, nv * 6);
-        fetch_wide("dhdot_dq", dhdot_dq, nv * 6);
-        fetch_wide("dhdot_dv", dhdot_dv, nv * 6);
-        fetch_wide("dhdot_da", dhdot_da, nv * 6);
+            model, batch, dh_dq.data, dhdot_dq.data, dhdot_dv.data, dhdot_da.data);
+        out["dh_dq"] = dh_dq.download();
+        out["dhdot_dq"] = dhdot_dq.download();
+        out["dhdot_dv"] = dhdot_dv.download();
+        out["dhdot_da"] = dhdot_da.download();
 
-        DeviceArray<T> matrix_bar(wide(in.matrix_bar, nv * nv)), map_bar(wide(in.map_bar, nv * 6)),
-            rate_bar(wide(in.rate_bar, nv * 6));
+        DeviceArray<T> matrix_bar(in.matrix_bar), map_bar(in.map_bar),
+            rate_bar(in.rate_bar);
         const std::size_t square = static_cast<std::size_t>(nv) * nv * size;
         DeviceArray<T> C_jvp(square), dC_jvp(square), dA_jvp(map_size), ddA_jvp(map_size);
-        cu::coriolis_matrix_jvp(model, batch, C_jvp.data, dC_jvp.data, robot_major);
-        fetch_wide("C_jvp_y", C_jvp, nv * nv);
-        fetch_wide("C_jvp_dy", dC_jvp, nv * nv);
-        cu::coriolis_matrix_vjp(model, batch, matrix_bar.data, robot_major);
+        cu::coriolis_matrix_jvp(model, batch, C_jvp.data, dC_jvp.data);
+        out["C_jvp_y"] = C_jvp.download();
+        out["C_jvp_dy"] = dC_jvp.download();
+        cu::coriolis_matrix_vjp(model, batch, matrix_bar.data);
         q_bar("C_vjp_q");
         v_bar("C_vjp_v");
-        cu::centroidal_map_vjp(model, batch, map_bar.data, robot_major);
+        cu::centroidal_map_vjp(model, batch, map_bar.data);
         q_bar("A_vjp_q");
-        DeviceArray<T> inertia_bar(wide(in.inertia_bar, 36));
-        cu::centroidal_map_vjp(model, batch, map_bar.data, inertia_bar.data, robot_major);
+        DeviceArray<T> inertia_bar(in.inertia_bar);
+        cu::centroidal_map_vjp(model, batch, map_bar.data, inertia_bar.data);
         q_bar("AI_vjp_q");
         DeviceArray<T> AI_A(map_size), AI_dA(map_size), AI_I(static_cast<std::size_t>(36) * size),
             AI_dI(static_cast<std::size_t>(36) * size);
         cu::centroidal_map_jvp(
-            model, batch, AI_A.data, AI_dA.data, AI_I.data, AI_dI.data, robot_major);
-        fetch_wide("AI_jvp_A", AI_A, nv * 6);
-        fetch_wide("AI_jvp_dA", AI_dA, nv * 6);
-        fetch_wide("AI_jvp_I", AI_I, 36);
-        fetch_wide("AI_jvp_dI", AI_dI, 36);
-        cu::centroidal_map_time_variation_jvp(model, batch, dA_jvp.data, ddA_jvp.data, robot_major);
-        fetch_wide("dA_jvp_y", dA_jvp, nv * 6);
-        fetch_wide("dA_jvp_dy", ddA_jvp, nv * 6);
-        cu::centroidal_map_time_variation_vjp(model, batch, rate_bar.data, robot_major);
+            model, batch, AI_A.data, AI_dA.data, AI_I.data, AI_dI.data);
+        out["AI_jvp_A"] = AI_A.download();
+        out["AI_jvp_dA"] = AI_dA.download();
+        out["AI_jvp_I"] = AI_I.download();
+        out["AI_jvp_dI"] = AI_dI.download();
+        cu::centroidal_map_time_variation_jvp(model, batch, dA_jvp.data, ddA_jvp.data);
+        out["dA_jvp_y"] = dA_jvp.download();
+        out["dA_jvp_dy"] = ddA_jvp.download();
+        cu::centroidal_map_time_variation_vjp(model, batch, rate_bar.data);
         q_bar("dA_vjp_q");
         v_bar("dA_vjp_v");
 
@@ -235,10 +226,10 @@ namespace
         q_bar("g_vjp_q");
         DeviceArray<T> energy(static_cast<std::size_t>(size));
         cu::potential_energy(model, batch, energy.data, true);
-        fetch_wide("V", energy, 1);
+        out["V"] = energy.download();
         q_bar("V_q");
         cu::kinetic_energy(model, batch, energy.data, true);
-        fetch_wide("T", energy, 1);
+        out["T"] = energy.download();
         q_bar("T_q");
         v_bar("T_v");
         return out;
@@ -250,10 +241,7 @@ namespace
         const std::string& label)
     {
         const Results<T> expected = scalar_results(models, in);
-        expect_results_match(
-            expected, device_results(device, batch, model, in, false), label + " coordinate");
-        expect_results_match(
-            expected, device_results(device, batch, model, in, true), label + " robot-major");
+        expect_results_match(expected, device_results(device, batch, model, in), label);
     }
 
     template <class T> void test_shared(const articulus::Model<T>& model, int size)
@@ -302,8 +290,8 @@ namespace
             }
         }
         articulus::BatchState<T> state(model, size);
-        state.q = to_coordinate_major(in.q, in.nq, size);
-        state.v = to_coordinate_major(in.v, in.nv, size);
+        state.q = in.q;
+        state.v = in.v;
         std::fill(state.a.begin(), state.a.end(), T(0));
         batch.upload_state(state);
         batch.upload_external_forces(forces);

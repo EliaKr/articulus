@@ -409,15 +409,14 @@ namespace articulus_test::simd_allocations
         report.require_none("SIMD derivative and product calls");
     }
 
-    // Every SIMD function that takes contacts, in both layouts, with world-fixed contacts that
-    // take the extra passes.
+    // Every SIMD function that takes contacts, with world-fixed contacts that take the extra
+    // passes.
     template <class T> void check_contact_calls_do_not_allocate(int threads, int batch_size)
     {
         constexpr int width = articulus::simd::native_width_v<T>;
         using articulus::ContactKind;
         using articulus::ReferenceFrame;
         namespace simd = articulus::simd;
-        namespace major = articulus::simd::robot_major;
         articulus::Model<T> model = make_mixed_joint_model<T>();
         const int tip = model.add_frame("contact_tip", model.num_bodies() - 1,
             articulus::SE3<T> { articulus::SO3<T>::exp({ T(0.1), T(-0.2), T(0.3) }),
@@ -438,7 +437,7 @@ namespace articulus_test::simd_allocations
             std::vector<T> one(static_cast<std::size_t>(model.nq()));
             articulus::random_configuration(model, generator, one.data());
             for (std::size_t i = 0; i < one.size(); ++i) {
-                q[i * robots + robot] = one[i];
+                q[robot * one.size() + i] = one[i];
             }
         }
         std::vector<T> x(nv * robots, T(0.1)), o0(nv * robots), o1(nv * robots), o2(nv * robots),
@@ -520,18 +519,12 @@ namespace articulus_test::simd_allocations
                 simd::contact_acceleration_vjp(model, ws, set, qd, xd, xd, lambda.data(), r.data(),
                     o0.data(), o1.data(), o2.data());
             });
-            check("robot_major rnea_vjp with contacts", [&] {
-                major::rnea_vjp(model, ws, qd, xd, xd, xd, cotangents, o0.data(), o1.data(),
+            check("rnea_vjp with contacts only", [&] {
+                simd::rnea_vjp(model, ws, qd, xd, xd, xd, cotangents, o0.data(), o1.data(),
                     o2.data(), o3.data());
             });
-            check("robot_major aba_jvp with contacts", [&] {
-                major::aba_jvp(model, ws, qd, xd, xd, xd, xd, xd, tangents, o0.data(), o1.data());
-            });
-            check("robot_major contact_jacobian",
-                [&] { major::contact_jacobian(model, ws, set, qd, Jc.data()); });
-            check("robot_major contact_acceleration_vjp", [&] {
-                major::contact_acceleration_vjp(model, ws, set, qd, xd, xd, lambda.data(), r.data(),
-                    o0.data(), o1.data(), o2.data());
+            check("aba_jvp with contacts only", [&] {
+                simd::aba_jvp(model, ws, qd, xd, xd, xd, xd, xd, tangents, o0.data(), o1.data());
             });
             check("constrained_aba", [&] {
                 simd::constrained_aba(model, ws, set, qd, xd, xd, settings, o0.data(),
@@ -564,10 +557,6 @@ namespace articulus_test::simd_allocations
                     o0.data(), lambda_out.data(), m0.data(), m1.data(), c0.data(), c1.data());
             });
             check("delassus", [&] { simd::delassus(model, ws, set, qd, G.data()); });
-            check("robot_major constrained_aba_jvp", [&] {
-                major::constrained_aba_jvp(model, ws, set, qd, xd, xd, xd, xd, xd, settings,
-                    o0.data(), lambda_out.data(), o1.data(), r.data(), references.data());
-            });
             check("constrained_aba direct", [&] {
                 simd::constrained_aba(model, ws, set, qd, xd, xd, direct, o0.data(),
                     lambda_out.data(), references.data());
@@ -577,12 +566,12 @@ namespace articulus_test::simd_allocations
                     o0.data(), lambda_out.data(), o1.data(), o2.data(), o3.data(),
                     references.data());
             });
-            check("robot_major constrained_aba_jvp direct", [&] {
-                major::constrained_aba_jvp(model, ws, set, qd, xd, xd, xd, xd, xd, direct,
+            check("constrained_aba_jvp direct", [&] {
+                simd::constrained_aba_jvp(model, ws, set, qd, xd, xd, xd, xd, xd, direct,
                     o0.data(), lambda_out.data(), o1.data(), r.data(), references.data());
             });
-            check("robot_major impulse_dynamics_jvp", [&] {
-                major::impulse_dynamics_jvp(model, ws, set, qd, xd, T(0.2), xd, xd, settings,
+            check("impulse_dynamics_jvp", [&] {
+                simd::impulse_dynamics_jvp(model, ws, set, qd, xd, T(0.2), xd, xd, settings,
                     o0.data(), lambda_out.data(), o1.data(), r.data());
             });
         }

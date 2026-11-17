@@ -127,17 +127,17 @@ namespace articulus::benchmarks
     // as "0.00" even after 5000 steps and is within the noise floor of the
     // contact solve's own 1e-8 tolerance). Summing every DOF instead gives a
     // checksum that actually reacts to a wrong body/joint anywhere in the
-    // model. `batch_size` is the row stride of the flat, DOF-major,
-    // environment-fastest arrays (1 for the scalar backend).
+    // model. The arrays are robot-major, `batch_size` robots (1 for the scalar
+    // backend); `environment` picks the robot.
     template <class T>
     double checksum_all_dof(const std::vector<T>& acceleration, const std::vector<T>& velocity,
         const std::vector<T>& tau, int batch_size, int environment = 0)
     {
-        const std::size_t stride = static_cast<std::size_t>(std::max(batch_size, 1));
-        const std::size_t count = acceleration.size() / stride;
+        const std::size_t count
+            = acceleration.size() / static_cast<std::size_t>(std::max(batch_size, 1));
         double sum = 0.0;
         for (std::size_t coordinate = 0; coordinate < count; ++coordinate) {
-            const std::size_t index = coordinate * stride + static_cast<std::size_t>(environment);
+            const std::size_t index = static_cast<std::size_t>(environment) * count + coordinate;
             sum += static_cast<double>(acceleration[index]) + static_cast<double>(velocity[index])
                 + static_cast<double>(tau[index]);
         }

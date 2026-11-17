@@ -189,12 +189,6 @@ def operation_inputs(operation: str, q, v, a, tau, ones):
             "RNEA-VJP": (q, v, a, ones)}[operation]
 
 
-def batch_last(result) -> np.ndarray:
-    """frax's batch-first result -> Articulus's batch-last layout."""
-    result = np.asarray(result)
-    return np.moveaxis(result, 0, -1)
-
-
 def tolerances(operation: str, precision: str, expected) -> dict[str, tuple[float, float]]:
     rtol, fraction = (VJP_TOLERANCES if operation.endswith("VJP") else TOLERANCES)[precision]
     scale = max(1.0, float(np.max(np.abs(expected)))) if expected is not None else 1.0
@@ -209,7 +203,7 @@ def articulus_vjp_result(operation: str, outputs, floating: bool) -> np.ndarray:
     else:
         tau, q_bar, v_bar, a_bar = outputs
         parts = [tau, v_bar, a_bar] if floating else [tau, q_bar, v_bar, a_bar]
-    return np.concatenate([np.asarray(part) for part in parts])
+    return np.concatenate([np.asarray(part) for part in parts], axis=1)
 
 
 # ---- frax side ----------------------------------------------------------------------------
@@ -272,7 +266,7 @@ def run_frax(args, results_out: Results, jax, frax, articulus, model_name: str, 
             if np.asarray(output).dtype != np_dtype:
                 raise RuntimeError(f"{model_name} {operation}: frax returned "
                                    f"{np.asarray(output).dtype}, expected {np_dtype}")
-            results[robots][operation] = batch_last(output)
+            results[robots][operation] = np.asarray(output)   # batch-first, like Articulus
     return results
 
 
@@ -290,10 +284,10 @@ def check(model_name: str, backend: str, device: str, precision: str, robots: in
 
 
 def articulus_states(articulus, model, robots: int, precision: str, seed: int):
-    """Batch-last (q, v, a, tau) and an all-ones cotangent, Articulus's SIMD/CUDA layout."""
+    """Batch-first (q, v, a, tau) and an all-ones cotangent, Articulus's SIMD/CUDA layout."""
     np_dtype = precision_dtype(precision)
     states = random_states(articulus, model, robots, seed)
-    q, v, a, tau = (np.ascontiguousarray(x.T.astype(np_dtype)) for x in states)
+    q, v, a, tau = (np.ascontiguousarray(x.astype(np_dtype)) for x in states)
     return q, v, a, tau, np.ones_like(v)
 
 

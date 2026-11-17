@@ -36,7 +36,7 @@ namespace articulus::simd
         // pattern used by rnea_pass/kinematics/jacobian: HasMimic = true runs the
         // constraint-embedding recursion of algorithm/detail/core/aba_mimic.hpp, HasMimic =
         // false the plain elimination.
-        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
+        template <bool HasMimic, class T, int Width>
         void aba_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
             const T* tau, const T* external_forces, T* a,
             const ContactForces<T>* contacts = nullptr)
@@ -44,8 +44,8 @@ namespace articulus::simd
             const ContactSetView<T> contact_arrays = contact_view(contacts);
             const int nv = model.nv();
             auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
-            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+            for_each_block_pack<HasMimic>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_tau = block.input(tau, nv);
                     T* pack_a = block.output(nv);
@@ -53,7 +53,7 @@ namespace articulus::simd
                         nullptr, packed_robot, external_forces, nullptr, pack_tau, pack_a };
                     context.slot = worker;
                     block.attach(context);
-                    attach_contacts<Layout>(context, contacts, contact_arrays);
+                    attach_contacts(context, contacts, contact_arrays);
                     if constexpr (HasMimic) {
                         context.mimic_storage = clusters;
                     }
@@ -75,7 +75,7 @@ namespace articulus::simd
     // clang-format off
     /** @brief Compute forward dynamics for every independent batch environment. */
     // clang-format on
-    template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T, int Width>
+    template <bool Validate, class T, int Width>
     void aba_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* external_forces, T* a, const ContactForces<T>* contacts = nullptr)
     {
@@ -97,10 +97,10 @@ namespace articulus::simd
         detail::validate_contacts(model, workspace, contacts);
         workspace.invalidate_body_state();
         if (model.num_mimic_joints() > 0) {
-            detail::aba_pass<true, Layout>(
+            detail::aba_pass<true>(
                 model, workspace, q, v, tau, external_forces, a, contacts);
         } else {
-            detail::aba_pass<false, Layout>(
+            detail::aba_pass<false>(
                 model, workspace, q, v, tau, external_forces, a, contacts);
         }
     }
@@ -111,19 +111,19 @@ namespace articulus::simd
      *
      * @param model Shared articulated model.
      * @param workspace SIMD workspace built for `model` and the batch size.
-     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param q Configurations, `q[env * nq + coordinate]`.
      * @param v Velocities, same layout as `a`.
      * @param tau Applied generalized forces, same layout as `a`.
      * @param external_forces Optional body-local wrenches,
-     * `F[(body * 6 + component) * batch_size + env]`, or `nullptr`.
-     * @param a Output accelerations, `a[coordinate * batch_size + env]`.
+     * `F[(env * num_bodies + body) * 6 + component]`, or `nullptr`.
+     * @param a Output accelerations, `a[env * nv + coordinate]`.
      *
      * @math The same elimination as `articulus::aba`: per joint
      * @f$U=I^AS@f$, @f$D=S^{\mathsf T}U@f$, @f$u=\tau-S^{\mathsf T}p^A@f$, @f$\bar
      * I^A=I^A-UD^{-1}U^{\mathsf T}@f$,
      * @f$\bar p^A=p^A+\bar I^Ac+UD^{-1}u@f$ leaves-to-root, then
      * @f$a=D^{-1}(u-U^{\mathsf T}(XA_p+c))@f$ root-to-leaves.
-     * @layout See `rnea`: coordinate-major/environment-fastest arrays.
+     * @layout See `rnea`: robot-major arrays.
      */
     // clang-format on
     template <class T, int Width = native_width_v<T>>
@@ -178,7 +178,7 @@ namespace articulus::simd
     // clang-format off
     /**
      * @overload
-     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`. They add to any
+     * @brief With contacts: `contacts.forces[robot * force_dimension + entry]`. They add to any
      * `external_forces` (which may be null).
      */
     // clang-format on
@@ -189,40 +189,23 @@ namespace articulus::simd
         aba_impl<true>(model, workspace, q, v, tau, external_forces, a, &contacts);
     }
 
-    // `simd::robot_major` runs the same algorithm on robot-major arrays,
-    // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
-    // without external forces.
-    namespace robot_major
+    // With contacts: `contacts.forces[robot * force_dimension + entry]`.
+    template <class T, int Width>
+    void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const ContactForces<T>& contacts, T* a)
     {
+        aba_impl<true>(
+            model, workspace, q, v, tau, static_cast<const T*>(nullptr), a, &contacts);
+    }
 
-        template <class T, int Width>
-        void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-            const T* tau, T* a)
-        {
-            aba_impl<true, ArrayLayout::robot_major>(
-                model, workspace, q, v, tau, static_cast<const T*>(nullptr), a);
-        }
-
-        // With contacts: `contacts.forces[robot * force_dimension + entry]`.
-        template <class T, int Width>
-        void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-            const T* tau, const ContactForces<T>& contacts, T* a)
-        {
-            aba_impl<true, ArrayLayout::robot_major>(
-                model, workspace, q, v, tau, static_cast<const T*>(nullptr), a, &contacts);
-        }
-
-        // With body-local wrenches in the batch's own layout,
-        // `external_forces[(body * 6 + component) * batch + robot]` whatever the layout of the
-        // other arrays, and contacts as above; either may be null.
-        template <class T, int Width>
-        void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-            const T* tau, const T* external_forces, const ContactForces<T>* contacts, T* a)
-        {
-            aba_impl<true, ArrayLayout::robot_major>(
-                model, workspace, q, v, tau, external_forces, a, contacts);
-        }
-
-    } // namespace robot_major
+    // With body-local wrenches, `external_forces[(robot * num_bodies + body) * 6 + component]`,
+    // and contacts as above; either may be null.
+    template <class T, int Width>
+    void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const T* external_forces, const ContactForces<T>* contacts, T* a)
+    {
+        aba_impl<true>(
+            model, workspace, q, v, tau, external_forces, a, contacts);
+    }
 
 } // namespace articulus::simd

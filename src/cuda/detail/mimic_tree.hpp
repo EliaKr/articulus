@@ -8,8 +8,8 @@
 // CRBA and the derivatives of a model with mimic joints run on the batch of the model's tree layout
 // (Batch::mimic_tree_batch(): every mimic joint an ordinary coordinate) and the dense result is
 // projected onto the independent coordinates, out[map(i)][map(j)] += w(i) w(j) dense[i][j]
-// (algorithm/detail/mimic_tree.hpp). One thread per environment, arrays in the batch layout. The
-// per-body/per-row arithmetic is the same as the scalar backend's
+// (algorithm/detail/mimic_tree.hpp). One thread per environment, robot-major arrays (each robot's
+// block is the scalar single-robot case). The per-body/per-row arithmetic is the same as the scalar backend's
 // (articulus::detail::mimic_expand_body_position/_rate/mimic_project_row); this file only adds
 // the one-thread-per-environment kernel launch.
 namespace articulus::cuda::detail
@@ -25,17 +25,21 @@ namespace articulus::cuda::detail
         if (env >= batch) {
             return;
         }
-        const std::size_t stride = static_cast<std::size_t>(batch);
         const std::size_t e = static_cast<std::size_t>(env);
+        const std::size_t nq = model.nq, nv = model.nv, tree_nq = model.tree_nq,
+                          tree_nv = model.tree_nv;
         for (int body = 0; body < model.njoints; ++body) {
             if (q != nullptr) {
-                articulus::detail::mimic_expand_body_position(model, body, q, tree_q, stride, e);
+                articulus::detail::mimic_expand_body_position(
+                    model, body, q + e * nq, tree_q + e * tree_nq);
             }
             if (v != nullptr) {
-                articulus::detail::mimic_expand_body_rate(model, body, v, tree_v, stride, e);
+                articulus::detail::mimic_expand_body_rate(
+                    model, body, v + e * nv, tree_v + e * tree_nv);
             }
             if (a != nullptr) {
-                articulus::detail::mimic_expand_body_rate(model, body, a, tree_a, stride, e);
+                articulus::detail::mimic_expand_body_rate(
+                    model, body, a + e * nv, tree_a + e * tree_nv);
             }
         }
     }
@@ -51,14 +55,15 @@ namespace articulus::cuda::detail
         }
         const int n = model.nv;
         const int nt = model.tree_nv;
-        const std::size_t stride = static_cast<std::size_t>(batch);
         const std::size_t e = static_cast<std::size_t>(env);
+        T* robot = out + e * n * n;
+        const T* tree = dense + e * nt * nt;
         for (int entry = 0; entry < n * n; ++entry) {
-            out[static_cast<std::size_t>(entry) * stride + e] = T(0);
+            robot[entry] = T(0);
         }
         for (int i = 0; i < nt; ++i) {
             articulus::detail::mimic_project_row(layout.tree_map, layout.tree_weight, i, nt,
-                dense + static_cast<std::size_t>(i) * nt * stride, out, n, stride, e);
+                tree + static_cast<std::size_t>(i) * nt, robot, n);
         }
     }
 
@@ -71,21 +76,23 @@ namespace articulus::cuda::detail
         if (env >= batch) {
             return;
         }
+        const std::size_t offset = static_cast<std::size_t>(env) * n * n;
+        minv += offset;
+        dtau_dq += offset;
+        dtau_dv += offset;
+        ddq_dq += offset;
+        ddq_dv += offset;
         for (int column = 0; column < n; ++column) {
             for (int r = 0; r < n; ++r) {
                 T accumulate_q { };
                 T accumulate_v { };
                 for (int k = 0; k < n; ++k) {
-                    const T inverse = minv[(static_cast<std::size_t>(k) * n + r) * batch + env];
-                    accumulate_q
-                        += dtau_dq[(static_cast<std::size_t>(k) * n + column) * batch + env]
-                        * inverse;
-                    accumulate_v
-                        += dtau_dv[(static_cast<std::size_t>(k) * n + column) * batch + env]
-                        * inverse;
+                    const T inverse = minv[k * n + r];
+                    accumulate_q += dtau_dq[k * n + column] * inverse;
+                    accumulate_v += dtau_dv[k * n + column] * inverse;
                 }
-                ddq_dq[(static_cast<std::size_t>(r) * n + column) * batch + env] = -accumulate_q;
-                ddq_dv[(static_cast<std::size_t>(r) * n + column) * batch + env] = -accumulate_v;
+                ddq_dq[r * n + column] = -accumulate_q;
+                ddq_dv[r * n + column] = -accumulate_v;
             }
         }
     }
@@ -97,9 +104,9 @@ namespace articulus::cuda::detail
         if (env >= batch) {
             return;
         }
+        T* robot = M + static_cast<std::size_t>(env) * model.nv * model.nv;
         for (int i = 0; i < model.nv; ++i) {
-            M[(static_cast<std::size_t>(i) * model.nv + i) * batch + env]
-                += model.joint_armature(i, env);
+            robot[i * model.nv + i] += model.joint_armature(i, env);
         }
     }
 
@@ -111,9 +118,10 @@ namespace articulus::cuda::detail
         if (env >= batch) {
             return;
         }
+        T* robot = dtau_dv + static_cast<std::size_t>(env) * model.nv * model.nv;
+        const T* velocity = v + static_cast<std::size_t>(env) * model.nv;
         for (int i = 0; i < model.nv; ++i) {
-            dtau_dv[(static_cast<std::size_t>(i) * model.nv + i) * batch + env]
-                += model.joint_passive_slope(i, env, v[static_cast<std::size_t>(i) * batch + env]);
+            robot[i * model.nv + i] += model.joint_passive_slope(i, env, velocity[i]);
         }
     }
 

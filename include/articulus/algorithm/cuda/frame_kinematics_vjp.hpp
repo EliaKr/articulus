@@ -20,31 +20,31 @@ namespace articulus::cuda
     template <class T>
     void frame_kinematics_vjp(const DeviceModel<T>& model, Batch<T>& batch,
         const std::vector<int>& frames, const T* pose_bar, const T* velocity_bar,
-        const T* acceleration_bar, bool robot_major, cudaStream_t stream);
+        const T* acceleration_bar, cudaStream_t stream);
 
     /** @brief The `q` cotangent of a frame's local Jacobian, written to
      * `Batch::rnea_vjp_q_bar_device`. */
     template <class T>
     void frame_jacobian_vjp(const DeviceModel<T>& model, Batch<T>& batch, int frame,
-        const T* jacobian_bar, bool robot_major, cudaStream_t stream);
+        const T* jacobian_bar, cudaStream_t stream);
 
     /** @brief The `q` cotangent of a body's local Jacobian, written to
      * `Batch::rnea_vjp_q_bar_device`. */
     template <class T>
     void body_jacobian_vjp(const DeviceModel<T>& model, Batch<T>& batch, int body,
-        const T* jacobian_bar, bool robot_major, cudaStream_t stream);
+        const T* jacobian_bar, cudaStream_t stream);
 
     extern template void body_jacobian_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, int, const float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, int, const float*, cudaStream_t);
     extern template void body_jacobian_vjp<double>(
-        const DeviceModel<double>&, Batch<double>&, int, const double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, int, const double*, cudaStream_t);
     extern template void frame_jacobian_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, int, const float*, bool, cudaStream_t);
+        const DeviceModel<float>&, Batch<float>&, int, const float*, cudaStream_t);
     extern template void frame_jacobian_vjp<double>(
-        const DeviceModel<double>&, Batch<double>&, int, const double*, bool, cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, int, const double*, cudaStream_t);
     extern template void frame_kinematics_vjp<float>(const DeviceModel<float>&, Batch<float>&,
-        const std::vector<int>&, const float*, const float*, const float*, bool, cudaStream_t);
+        const std::vector<int>&, const float*, const float*, const float*, cudaStream_t);
     extern template void frame_kinematics_vjp<double>(const DeviceModel<double>&, Batch<double>&,
-        const std::vector<int>&, const double*, const double*, const double*, bool, cudaStream_t);
+        const std::vector<int>&, const double*, const double*, const double*, cudaStream_t);
 
 } // namespace articulus::cuda

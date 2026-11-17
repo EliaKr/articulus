@@ -65,7 +65,7 @@ namespace articulus::benchmarks
                     "Frame-vjp",
                     [&] {
                         articulus::cuda::frame_kinematics_vjp(device_model, batch, frames,
-                            device_bar, device_bar, device_bar, false, nullptr);
+                            device_bar, device_bar, device_bar, nullptr);
                     },
                     [&] { return batch.rnea_vjp_q_bar_device(); });
                 cudaFree(device_bar);
@@ -79,14 +79,14 @@ namespace articulus::benchmarks
                     "Frame-J-vjp",
                     [&] {
                         articulus::cuda::frame_jacobian_vjp(device_model, batch, targets.frame,
-                            device_jacobian_bar, false, nullptr);
+                            device_jacobian_bar, nullptr);
                     },
                     [&] { return batch.rnea_vjp_q_bar_device(); });
                 row(
                     "Body-J-vjp",
                     [&] {
                         articulus::cuda::body_jacobian_vjp(
-                            device_model, batch, targets.body, device_jacobian_bar, false, nullptr);
+                            device_model, batch, targets.body, device_jacobian_bar, nullptr);
                     },
                     [&] { return batch.rnea_vjp_q_bar_device(); });
                 cudaFree(device_jacobian_bar);
@@ -100,7 +100,7 @@ namespace articulus::benchmarks
                     "COM-J-vjp",
                     [&] {
                         articulus::cuda::center_of_mass_jacobian_vjp(
-                            device_model, batch, device_com_bar, false, nullptr);
+                            device_model, batch, device_com_bar, nullptr);
                     },
                     [&] { return batch.rnea_vjp_q_bar_device(); });
                 cudaFree(device_com_bar);

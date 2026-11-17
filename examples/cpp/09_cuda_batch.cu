@@ -1,4 +1,4 @@
-// Many robots at once on the GPU. The batch lives on the device (coordinate-major, robot fastest);
+// Many robots at once on the GPU. The batch lives on the device (robot-major, as on the host);
 // the host uploads the states once, launches algorithms (asynchronous), and downloads only what it
 // needs. Here: RNEA, CRBA, a frame Jacobian and an ABA round trip on N random states, checked
 // against the scalar algorithms and timed.
@@ -63,7 +63,7 @@ int main(int argc, char** argv)
         double worst = 0;
         for (const int sample : { 0, robots / 2, robots - 1 }) {
             const Reference reference = scalar_reference(model, workspace, state, sample, frame);
-            worst = std::max(worst, worst_error(reference, result.tau, M, J, robots, sample));
+            worst = std::max(worst, worst_error(reference, result.tau, M, J, sample));
         }
         report.small(
             worst, 1e-9, "RNEA, CRBA and Jacobian of 3 sample robots match the scalar algorithms");
@@ -74,7 +74,7 @@ int main(int argc, char** argv)
         double roundtrip = 0;
         for (int c = 0; c < nv; ++c) {
             for (int r = 0; r < robots; ++r) {
-                roundtrip = std::max(roundtrip, std::abs(result.a_at(c)[r] - state.a_at(c)[r]));
+                roundtrip = std::max(roundtrip, std::abs(result.a_of(r)[c] - state.a_of(r)[c]));
             }
         }
         report.small(roundtrip, 1e-7, "ABA(RNEA(a)) = a for every robot");

@@ -56,7 +56,7 @@ namespace articulus
     ARTICULUS_HD void integrate_jvp(const ModelView<T>& model, const T* q, const T* v, T dt,
         const T* dq, const T* dv, T* q_next, T* dq_next)
     {
-        detail::algorithm_core::integrate_jvp_strided(model, q, v, dt, dq, dv, q_next, dq_next, 1);
+        detail::algorithm_core::integrate_jvp(model, q, v, dt, dq, dv, q_next, dq_next);
     }
 
     // clang-format off
@@ -104,8 +104,8 @@ namespace articulus
     ARTICULUS_HD void difference_jvp(const ModelView<T>& model, const T* q_from, const T* q_to,
         const T* dq_from, const T* dq_to, T* v, T* dv)
     {
-        detail::algorithm_core::difference_jvp_strided(
-            model, q_from, q_to, dq_from, dq_to, v, dv, 1);
+        detail::algorithm_core::difference_jvp(
+            model, q_from, q_to, dq_from, dq_to, v, dv);
     }
 
     // clang-format off
@@ -148,8 +148,8 @@ namespace articulus
     ARTICULUS_HD void interpolate_jvp(const ModelView<T>& model, const T* q_from, const T* q_to,
         T alpha, const T* dq_from, const T* dq_to, T dalpha, T* q, T* dq)
     {
-        detail::algorithm_core::interpolate_jvp_strided(
-            model, q_from, q_to, alpha, dq_from, dq_to, dalpha, q, dq, 1);
+        detail::algorithm_core::interpolate_jvp(
+            model, q_from, q_to, alpha, dq_from, dq_to, dalpha, q, dq);
     }
 
     // clang-format off

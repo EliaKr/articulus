@@ -29,55 +29,28 @@ namespace articulus_test::simd_constrained
     namespace
     {
 
-        // The coordinate-major API (with the dense derivatives), or the robot-major one, returned
-        // robot-major.
+        // Every batched function, with the dense derivatives.
         template <class T, int Width>
         Results<T> batched(const articulus::Model<T>& model,
             articulus::simd::Workspace<T, Width>& ws, const Case& c, const ContactInputs<T>& in,
-            const std::vector<T>& references, bool robot_major)
+            const std::vector<T>& references)
         {
             namespace simd = articulus::simd;
-            namespace major = articulus::simd::robot_major;
             const Inputs<T>& b = in.base;
             const int batch = b.batch, nv = b.nv, dim = in.dimension;
-            const int count = static_cast<int>(c.contacts.size());
             const articulus::ContactSet<T> set(model, c.contacts);
             const ConstraintSettings<T> settings = settings_of<T>(c.baumgarte, c.solver);
-            const auto layout = [&](const std::vector<T>& values, int entries) {
-                return robot_major ? values : to_coordinate_major(values, entries, batch);
-            };
-            const auto q = layout(b.q, b.nq), v = layout(b.v, nv), dq = layout(b.dq, nv),
-                       dv = layout(b.dv, nv), bar = layout(b.y_bar, nv), tau = layout(in.tau, nv),
-                       dtau = layout(in.dtau, nv), r_bar = layout(in.r_bar, dim),
-                       refs_values = layout(references, count * 7);
-            const T* refs = c.baumgarte ? refs_values.data() : nullptr;
-            Results<T> raw;
-            std::map<std::string, int> entries;
+            const auto &q = b.q, &v = b.v, &dq = b.dq, &dv = b.dv, &bar = b.y_bar, &tau = in.tau,
+                       &dtau = in.dtau, &r_bar = in.r_bar;
+            const T* refs = c.baumgarte ? references.data() : nullptr;
+            Results<T> out;
             const auto slot = [&](const char* name, int size) -> T* {
-                entries[name] = size;
-                auto& values = raw[name];
+                auto& values = out[name];
                 values.assign(static_cast<std::size_t>(size) * batch, T(0));
                 return values.data();
             };
             const T e = T(0.3);
-            if (robot_major) {
-                major::constrained_aba(model, ws, set, q.data(), v.data(), tau.data(), settings,
-                    slot("a", nv), slot("lambda", dim), refs);
-                major::constrained_aba_jvp(model, ws, set, q.data(), v.data(), tau.data(),
-                    dq.data(), dv.data(), dtau.data(), settings, slot("jvp_a", nv),
-                    slot("jvp_lambda", dim), slot("jvp_da", nv), slot("jvp_dlambda", dim), refs);
-                major::constrained_aba_vjp(model, ws, set, q.data(), v.data(), tau.data(),
-                    bar.data(), r_bar.data(), settings, slot("vjp_a", nv), slot("vjp_lambda", dim),
-                    slot("vjp_q", nv), slot("vjp_v", nv), slot("vjp_tau", nv), refs);
-                major::impulse_dynamics(model, ws, set, q.data(), v.data(), e, settings,
-                    slot("v_plus", nv), slot("impulse", dim));
-                major::impulse_dynamics_jvp(model, ws, set, q.data(), v.data(), e, dq.data(),
-                    dv.data(), settings, slot("ijvp_v", nv), slot("ijvp_i", dim),
-                    slot("ijvp_dv", nv), slot("ijvp_di", dim));
-                major::impulse_dynamics_vjp(model, ws, set, q.data(), v.data(), e, bar.data(),
-                    r_bar.data(), settings, slot("ivjp_v", nv), slot("ivjp_i", dim),
-                    slot("ivjp_q", nv), slot("ivjp_vbar", nv));
-            } else {
+            {
                 simd::constrained_aba(model, ws, set, q.data(), v.data(), tau.data(), settings,
                     slot("a", nv), slot("lambda", dim), refs);
                 simd::constrained_aba_jvp(model, ws, set, q.data(), v.data(), tau.data(), dq.data(),
@@ -103,10 +76,6 @@ namespace articulus_test::simd_constrained
                     slot("dvp_dv", nv * nv), slot("di_dq", dim * nv), slot("di_dv", dim * nv));
                 simd::delassus(model, ws, set, q.data(), slot("G", dim * dim), T(0.1));
             }
-            Results<T> out;
-            for (const auto& [name, values] : raw) {
-                out[name] = robot_major ? values : to_robot_major(values, entries[name], batch);
-            }
             return out;
         }
 
@@ -126,10 +95,8 @@ namespace articulus_test::simd_constrained
             // 4.3e-3 of the impulses' velocity tangent (measured).
             const T solve_tolerance
                 = c.solver == articulus::ConstraintSolver::Direct ? T(1e-2) : tolerance_of<T>();
-            expect_constrained_match(expected, batched(model, ws, c, in, references, false), batch,
-                label + " coordinate", solve_tolerance);
-            expect_constrained_match(expected, batched(model, ws, c, in, references, true), batch,
-                label + " robot-major", solve_tolerance);
+            expect_constrained_match(
+                expected, batched(model, ws, c, in, references), batch, label, solve_tolerance);
         }
 
     } // namespace
@@ -203,9 +170,7 @@ namespace articulus_test::simd_constrained
         const articulus::ContactSet<T> set(model, c.contacts);
         const int dim = set.force_dimension();
         const ContactInputs<T> in(model, batch, dim, 73);
-        const auto q = to_coordinate_major(in.base.q, in.base.nq, batch),
-                   v = to_coordinate_major(in.base.v, nv, batch),
-                   tau = to_coordinate_major(in.tau, nv, batch);
+        const auto &q = in.base.q, &v = in.base.v, &tau = in.tau;
         std::vector<T> a(static_cast<std::size_t>(nv) * batch),
             lambda(static_cast<std::size_t>(dim) * batch), r(lambda.size());
         const ConstraintSettings<T> settings { };
@@ -223,7 +188,6 @@ namespace articulus_test::simd_constrained
     template <class T, int Width> void test_fresh_direct(const articulus::Model<T>& base)
     {
         namespace simd = articulus::simd;
-        namespace major = articulus::simd::robot_major;
         using Workspace = articulus::simd::Workspace<T, Width>;
         const articulus::Model<T> model = with_contact_frames(base);
         const int batch = 2 * Width + 1, nv = model.nv();
@@ -233,14 +197,8 @@ namespace articulus_test::simd_constrained
         const int dim = set.force_dimension();
         const ContactInputs<T> in(model, batch, dim, 75);
         const ConstraintSettings<T> settings = settings_of<T>(false, c.solver);
-        const auto coordinate = [&](const std::vector<T>& values, int entries) {
-            return to_coordinate_major(values, entries, batch);
-        };
-        const auto q = coordinate(in.base.q, in.base.nq), v = coordinate(in.base.v, nv),
-                   tau = coordinate(in.tau, nv), dq = coordinate(in.base.dq, nv),
-                   dv = coordinate(in.base.dv, nv), bar = coordinate(in.base.y_bar, nv),
-                   r_bar = coordinate(in.r_bar, dim);
-        const T* rq = in.base.q.data();
+        const auto &q = in.base.q, &v = in.base.v, &tau = in.tau, &dq = in.base.dq,
+                   &dv = in.base.dv, &bar = in.base.y_bar, &r_bar = in.r_bar;
         const std::size_t N = static_cast<std::size_t>(nv) * batch,
                           M = static_cast<std::size_t>(dim) * batch;
         const T e = T(0.3);
@@ -310,25 +268,14 @@ namespace articulus_test::simd_constrained
         run("delassus", [&](Workspace& ws, std::vector<T>& out) {
             simd::delassus(model, ws, set, q.data(), outputs(out, { M * dim }));
         });
-        // Robot-major: the same arrays serve as robot-major inputs of the same sizes.
-        run("robot-major constrained_aba", [&](Workspace& ws, std::vector<T>& out) {
-            T* a = outputs(out, { N, M });
-            major::constrained_aba(model, ws, set, rq, v.data(), tau.data(), settings, a, a + N);
-        });
-        run("robot-major impulse_dynamics_vjp", [&](Workspace& ws, std::vector<T>& out) {
-            T* a = outputs(out, { N, M, N, N });
-            major::impulse_dynamics_vjp(model, ws, set, rq, v.data(), e, bar.data(), r_bar.data(),
-                settings, a, a + N, a + N + M, a + 2 * N + M);
-        });
     }
 
-    // Warm start in both layouts: from each robot's solution there is nothing to refine (double;
+    // Warm start: from each robot's solution there is nothing to refine (double;
     // float may take one refinement for its roundoff), and from a perturbed guess every robot gets
     // the cold solution; the same for the impulses.
     template <class T, int Width> void test_warm_start(const articulus::Model<T>& base)
     {
         namespace simd = articulus::simd;
-        namespace major = articulus::simd::robot_major;
         const articulus::Model<T> model = with_contact_frames(base);
         const int batch = 2 * Width + 1, nv = model.nv();
         articulus::simd::Workspace<T, Width> ws(model, batch);
@@ -350,24 +297,16 @@ namespace articulus_test::simd_constrained
                   }
                   expect(error <= accuracy * scale, what);
               };
-        for (const bool robot_major : { false, true }) {
-            const auto layout = [&](const std::vector<T>& values, int entries) {
-                return robot_major ? values : to_coordinate_major(values, entries, batch);
-            };
-            const auto q = layout(in.base.q, in.base.nq), v = layout(in.base.v, nv),
-                       tau = layout(in.tau, nv), noise = layout(in.r_bar, dim);
+        {
+            const auto &q = in.base.q, &v = in.base.v, &tau = in.tau, &noise = in.r_bar;
             const auto solve = [&](const ConstraintSettings<T>& settings, T* a, T* lambda) {
-                return robot_major ? major::constrained_aba(model, ws, set, q.data(), v.data(),
-                                         tau.data(), settings, a, lambda)
-                                   : simd::constrained_aba(model, ws, set, q.data(), v.data(),
-                                         tau.data(), settings, a, lambda);
+                return simd::constrained_aba(
+                    model, ws, set, q.data(), v.data(), tau.data(), settings, a, lambda);
             };
             const auto impulses
                 = [&](const ConstraintSettings<T>& settings, T* v_plus, T* impulse) {
-                      return robot_major ? major::impulse_dynamics(model, ws, set, q.data(),
-                                               v.data(), T(0.2), settings, v_plus, impulse)
-                                         : simd::impulse_dynamics(model, ws, set, q.data(),
-                                               v.data(), T(0.2), settings, v_plus, impulse);
+                      return simd::impulse_dynamics(
+                          model, ws, set, q.data(), v.data(), T(0.2), settings, v_plus, impulse);
                   };
             ConstraintSettings<T> cold { }, warm { };
             warm.warm_start = true;

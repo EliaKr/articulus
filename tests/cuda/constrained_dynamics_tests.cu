@@ -32,34 +32,28 @@ namespace
     {
         const Inputs<T>& b = in.base;
         const int size = b.batch, nv = b.nv, dim = in.dimension;
-        const int count = static_cast<int>(c.contacts.size());
-        const auto major = [&](const std::vector<T>& values, int entries) {
-            return to_coordinate_major(values, entries, size);
-        };
         const auto wait = [] { cu::detail::check(cudaDeviceSynchronize(), "constrained tests"); };
         const articulus::ContactSet<T> set(model, c.contacts);
         articulus::BatchState<T> state(model, size);
-        state.q = major(b.q, b.nq);
-        state.v = major(b.v, nv);
-        state.a = major(b.a, nv);
-        state.tau = major(in.tau, nv);
+        state.q = b.q;
+        state.v = b.v;
+        state.a = b.a;
+        state.tau = in.tau;
         batch.upload_state(state);
         batch.upload_tau(state);
         batch.upload_contacts(set);
         // Forces the batch holds for the inverse dynamics: the constrained dynamics ignore them.
-        batch.upload_contact_forces(major(in.lambda, dim));
-        batch.upload_dq(major(b.dq, nv));
-        batch.upload_dv(major(b.dv, nv));
-        batch.upload_dtau(major(in.dtau, nv));
+        batch.upload_contact_forces(in.lambda);
+        batch.upload_dq(b.dq);
+        batch.upload_dv(b.dv);
+        batch.upload_dtau(in.dtau);
         const ConstraintSettings<T> settings = settings_of<T>(c.baumgarte, c.solver);
-        DeviceArray<T> refs(major(references, count * 7)), a_bar(major(b.y_bar, nv)),
-            lambda_bar(major(in.r_bar, dim));
+        DeviceArray<T> refs(references), a_bar(b.y_bar),
+            lambda_bar(in.r_bar);
         const T* refs_data = c.baumgarte ? refs.data : nullptr;
 
         std::map<std::string, DeviceArray<T>> arrays;
-        std::map<std::string, int> entries;
         const auto slot = [&](const char* name, int size_per_robot) -> T* {
-            entries[name] = size_per_robot;
             auto [it, inserted]
                 = arrays.emplace(std::piecewise_construct, std::forward_as_tuple(name),
                     std::forward_as_tuple(static_cast<std::size_t>(size_per_robot) * size));
@@ -88,7 +82,7 @@ namespace
         wait();
         Results<T> out;
         for (auto& [name, array] : arrays) {
-            out[name] = to_robot_major(array.download(), entries[name], size);
+            out[name] = array.download();
         }
         // The dense derivatives leave the batch's state as it was.
         std::vector<T> v_after;
@@ -177,9 +171,9 @@ namespace
         const articulus::ContactSet<T> set(model, c.contacts);
         const ContactInputs<T> in(model, size, set.force_dimension(), 74);
         articulus::BatchState<T> state(model, size);
-        state.q = to_coordinate_major(in.base.q, in.base.nq, size);
-        state.v = to_coordinate_major(in.base.v, model.nv(), size);
-        state.tau = to_coordinate_major(in.tau, model.nv(), size);
+        state.q = in.base.q;
+        state.v = in.base.v;
+        state.tau = in.tau;
         batch.upload_state(state);
         batch.upload_tau(state);
         DeviceArray<T> a(static_cast<std::size_t>(model.nv()) * size),
@@ -216,13 +210,13 @@ namespace
         const int dim = set.force_dimension();
         const ContactInputs<T> in(model, size, dim, 77);
         articulus::BatchState<T> state(model, size);
-        state.q = to_coordinate_major(in.base.q, in.base.nq, size);
-        state.v = to_coordinate_major(in.base.v, nv, size);
-        state.tau = to_coordinate_major(in.tau, nv, size);
+        state.q = in.base.q;
+        state.v = in.base.v;
+        state.tau = in.tau;
         batch.upload_state(state);
         batch.upload_tau(state);
         batch.upload_contacts(set);
-        const std::vector<T> noise = to_coordinate_major(in.r_bar, dim, size);
+        const std::vector<T> noise = in.r_bar;
         // Two converged solves differ in their forces by about the tolerance over the Delassus
         // matrix's smallest eigenvalue: in float on this model (condition about 4e3) up to 3% of
         // the impulses (measured), while the velocities and accelerations agree to 0.5%.

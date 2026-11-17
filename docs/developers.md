@@ -580,8 +580,8 @@ nothing to the mathematics: a binding normalizes NumPy dtype/layout, calls the s
 and returns NumPy arrays. The core bindings deliberately do not validate array sizes, shapes, indices, or workspace
 pairing on every call; callers must satisfy the same preconditions as C++ callers so the fast path stays fast. The
 viewer binding is separate and may validate its scene/update inputs at its API boundary. The Python `Model` is the C++ model plus lazily created default workspaces that are
-dropped when the model changes; batch functions use the SIMD workspace's own coordinate-major layout (the batch is the last numpy
-axis), reading inputs in place and returning views of the output buffers. `articulus.torch` takes `(batch, dims)` tensors instead: on the CPU it reads them in place through `simd::robot_major`, and on CUDA it transposes them on the device. Every algorithm exposed in C++ should get a Python binding and a pytest check (an identity or a finite
+dropped when the model changes; batch functions use the library's robot-major layout (the batch is the first numpy
+axis), reading inputs in place and returning views of the output buffers. `articulus.torch` takes the same `(batch, dims)` layout as tensors: on the CPU it reads their memory in place, and on CUDA it copies them into the batch's buffers on the device. Every algorithm exposed in C++ should get a Python binding and a pytest check (an identity or a finite
 difference) in the same change; see `docs/python.md`. The CUDA extension (`articulus._cuda`) is separate so that a
 base install never needs CUDA; it shares the `Model` type with `_core` through nanobind's type registry and links a
 copy of the CUDA backend compiled with runtime validation (the production backend does not validate). Types that
@@ -666,18 +666,20 @@ inverse mass matrix a direct structured recursion.
 Jacobians are column-major because a column is a spatial motion and target
 assembly writes/reads one joint coordinate at a time. Dense matrices are
 row-major because callers commonly use them as ordinary `M[row * nv + column]`
-arrays and the derivative kernels write dense rows. Batched state is
-coordinate-major with environment-fastest storage:
+arrays and the derivative kernels write dense rows. Every batch array a caller
+sees is robot-major: environment `e`'s block is the single-robot array, at `e`
+times its size,
 
 ```math
-\mathrm{state}[cB+e],
-\qquad 0\le c<n,\quad 0\le e<B.
+\mathrm{state}[e\,n+c],
+\qquad 0\le c<n,\quad 0\le e<B,
 ```
 
-That makes one coordinate contiguous across SIMD lanes and CUDA threads. Batch
-workspace values use the same environment-fastest principle, while host
-downloads may expose body-major or frame-major arrays where that is the natural
-consumer view.
+the `(batch, dims)` layout of NumPy and framework tensors. The internal
+workspaces keep the layouts that suit their loops: SIMD packs hold one
+coordinate of `Width` robots in a register (loads and stores transpose a pack's
+blocks), and CUDA scratch is environment-fastest so that neighbouring threads
+access contiguous memory.
 
 ### 6.8 Share equations, specialize scheduling
 
@@ -818,7 +820,7 @@ For a new algorithm:
 2. add packed storage and accessors to the SIMD workspace/context;
 3. provide workspace, owning `Batch`, and non-owning `BatchView` overloads when
    the algorithm has a natural batch result;
-4. use coordinate-major/environment-fastest state indexing;
+4. read and write the caller's arrays robot-major, through the pack's block;
 5. document whether an output is written into the batch or downloaded into a
    host vector, including the exact stride; and
 6. test widths explicitly as well as `native_width_v<T>` where practical.
@@ -1043,7 +1045,7 @@ sections. Use them in this order after the `@brief`/`@param` block:
 | <tt>\@impl</tt> | Short implementation notes: pass structure, scratch, why a fast path is valid. |
 | <tt>\@complexity</tt> | Cost in bodies, `nv`, and depth. |
 | <tt>\@hint</tt> | Practical advice: preconditions, when to prefer another routine. |
-| <tt>\@layout</tt> | Array shapes and strides (e.g. coordinate-major/environment-fastest). |
+| <tt>\@layout</tt> | Array shapes and strides (e.g. robot-major, column-major per robot). |
 | <tt>\@failure</tt> | What happens on singular input; note what is gated by `ARTICULUS_ENABLE_RUNTIME_VALIDATION`. |
 | <tt>\@guide{math,Section "..."}</tt> | Link to a section of `articulus_math.pdf` (`implementation` for `articulus_implementation.pdf`). `scripts/check_docs.py` checks the title. |
 

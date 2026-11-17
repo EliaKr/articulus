@@ -19,7 +19,10 @@ namespace articulus::simd::detail
         Workspace<T, Width>& workspace;
         const T* q;
         int packed_robot;
-        // Where the Jacobian output is: the whole batch, or a worker's tile (OutputTile).
+        // Where q is: the pack's block (PackBlock::attach sets Width and 0).
+        int io_batch_size { workspace.batch_size() };
+        int io_base { packed_robot * Width };
+        // Where the Jacobian output is: a worker's tile (OutputTile).
         int out_batch_size { workspace.batch_size() };
         int out_base { packed_robot * Width };
 
@@ -40,8 +43,8 @@ namespace articulus::simd::detail
 
         ARTICULUS_FORCEINLINE transform_type compose_joint_transform(int body) const
         {
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = io_batch_size;
+            const int base = io_base;
             const int qi = model.q_index()[body];
             Pack<T, Width> joint_q[7] { };
             bool mimic_body = false;

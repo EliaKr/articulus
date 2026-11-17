@@ -46,7 +46,7 @@ namespace articulus_test
         int batch { };
         int nq { };
         int nv { };
-        // Coordinate-major, robot-fastest: value[coordinate * batch + robot].
+        // Robot-major: value[robot * dimension + coordinate].
         std::vector<T> q_from;
         std::vector<T> q_to;
         std::vector<long double> reference;
@@ -125,8 +125,8 @@ namespace articulus_test
             for (int c = 0; c < result.nq; ++c) {
                 const T from_value = static_cast<T>(from[static_cast<std::size_t>(c)]);
                 const T to_value = static_cast<T>(to[static_cast<std::size_t>(c)]);
-                result.q_from[static_cast<std::size_t>(c) * batch + robot] = from_value;
-                result.q_to[static_cast<std::size_t>(c) * batch + robot] = to_value;
+                result.q_from[static_cast<std::size_t>(robot) * result.nq + c] = from_value;
+                result.q_to[static_cast<std::size_t>(robot) * result.nq + c] = to_value;
                 from_reference[static_cast<std::size_t>(c)] = static_cast<LD>(from_value);
                 to_reference[static_cast<std::size_t>(c)] = static_cast<LD>(to_value);
             }
@@ -134,7 +134,7 @@ namespace articulus_test
             articulus::difference(
                 reference_model, from_reference.data(), to_reference.data(), difference.data());
             for (int c = 0; c < result.nv; ++c) {
-                result.reference[static_cast<std::size_t>(c) * batch + robot]
+                result.reference[static_cast<std::size_t>(robot) * result.nv + c]
                     = difference[static_cast<std::size_t>(c)];
             }
         }
@@ -154,8 +154,8 @@ namespace articulus_test
             const long double error = std::fabs(static_cast<long double>(actual[i]) - expected);
             const long double bound = 8.0L * epsilon * (1.0L + std::fabs(expected));
             if (!(error <= bound)) {
-                const int coordinate = static_cast<int>(i) / reference.batch;
-                const int robot = static_cast<int>(i) % reference.batch;
+                const int coordinate = static_cast<int>(i) % reference.nv;
+                const int robot = static_cast<int>(i) / reference.nv;
                 throw std::runtime_error(label + ": coordinate " + std::to_string(coordinate)
                     + " of robot " + std::to_string(robot) + " is off by "
                     + std::to_string(static_cast<double>(error / epsilon)) + " eps (limit 8)");
@@ -180,7 +180,7 @@ namespace articulus_test
         int nq { };
         int nv { };
         T dt { 1 };
-        // Coordinate-major, robot-fastest.
+        // Robot-major.
         std::vector<T> q;
         std::vector<T> v;
         std::vector<long double> reference;
@@ -254,19 +254,19 @@ namespace articulus_test
             std::vector<LD> twist_reference(twist.size());
             for (int c = 0; c < result.nq; ++c) {
                 const T value = static_cast<T>(from[static_cast<std::size_t>(c)]);
-                result.q[static_cast<std::size_t>(c) * batch + robot] = value;
+                result.q[static_cast<std::size_t>(robot) * result.nq + c] = value;
                 from_reference[static_cast<std::size_t>(c)] = static_cast<LD>(value);
             }
             for (int c = 0; c < result.nv; ++c) {
                 const T value = static_cast<T>(twist[static_cast<std::size_t>(c)]);
-                result.v[static_cast<std::size_t>(c) * batch + robot] = value;
+                result.v[static_cast<std::size_t>(robot) * result.nv + c] = value;
                 twist_reference[static_cast<std::size_t>(c)] = static_cast<LD>(value);
             }
             std::vector<LD> next(static_cast<std::size_t>(result.nq));
             articulus::integrate(
                 reference_model, from_reference.data(), twist_reference.data(), LD(1), next.data());
             for (int c = 0; c < result.nq; ++c) {
-                result.reference[static_cast<std::size_t>(c) * batch + robot]
+                result.reference[static_cast<std::size_t>(robot) * result.nq + c]
                     = next[static_cast<std::size_t>(c)];
             }
         }
@@ -283,8 +283,8 @@ namespace articulus_test
             const long double expected = reference.reference[i];
             const long double error = std::fabs(static_cast<long double>(actual[i]) - expected);
             if (!(error <= 8.0L * epsilon * (1.0L + std::fabs(expected)))) {
-                const int coordinate = static_cast<int>(i) / reference.batch;
-                const int robot = static_cast<int>(i) % reference.batch;
+                const int coordinate = static_cast<int>(i) % reference.nq;
+                const int robot = static_cast<int>(i) / reference.nq;
                 throw std::runtime_error(label + ": coordinate " + std::to_string(coordinate)
                     + " of robot " + std::to_string(robot) + " is "
                     + std::to_string(static_cast<double>(actual[i])) + ", expected "

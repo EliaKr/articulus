@@ -1,6 +1,6 @@
-// Many robots at once on the CPU with packed SIMD. A batch stores N robots coordinate-major
-// (q[coordinate * N + robot]), so one SIMD register holds one coordinate of several robots and the
-// same algorithm runs on all of them. Here: RNEA, CRBA, a frame Jacobian and an ABA round trip on N
+// Many robots at once on the CPU with packed SIMD. A batch stores N robots robot-major (robot r's q
+// at q + r * nq, each block what the single-robot call reads), and the library packs several robots
+// into one SIMD register internally so the same algorithm runs on all of them. Here: RNEA, CRBA, a frame Jacobian and an ABA round trip on N
 // random states, checked against the scalar algorithms and timed against a scalar loop.
 #include "batch_workload.hpp"
 
@@ -41,7 +41,7 @@ int main(int argc, char** argv)
             J(static_cast<std::size_t>(6) * nv * robots);
         simd::rnea(model, batch); // tau = RNEA(q, v, a) for every robot
         batch.download_tau(result);
-        simd::crba(model, batch, M.data()); // mass matrices, row-major, robot fastest
+        simd::crba(model, batch, M.data()); // mass matrices, row-major, one per robot
         simd::frame_jacobian(model, batch, frame); // Jacobians (in the local frame) of one frame
         batch.download_jacobian(J);
 
@@ -50,7 +50,7 @@ int main(int argc, char** argv)
         double worst = 0;
         for (const int sample : { 0, robots / 2, robots - 1 }) {
             const Reference reference = scalar_reference(model, workspace, state, sample, frame);
-            worst = std::max(worst, worst_error(reference, result.tau, M, J, robots, sample));
+            worst = std::max(worst, worst_error(reference, result.tau, M, J, sample));
         }
         report.small(
             worst, 1e-9, "RNEA, CRBA and Jacobian of 3 sample robots match the scalar algorithms");
@@ -62,7 +62,7 @@ int main(int argc, char** argv)
         double roundtrip = 0;
         for (int c = 0; c < nv; ++c) {
             for (int r = 0; r < robots; ++r) {
-                roundtrip = std::max(roundtrip, std::abs(result.a_at(c)[r] - state.a_at(c)[r]));
+                roundtrip = std::max(roundtrip, std::abs(result.a_of(r)[c] - state.a_of(r)[c]));
             }
         }
         report.small(roundtrip, 1e-7, "ABA(RNEA(a)) = a for every robot");
@@ -74,11 +74,11 @@ int main(int argc, char** argv)
         const auto scalar_loop = [&] {
             for (int robot_index = 0; robot_index < scalar_robots; ++robot_index) {
                 for (int c = 0; c < model.nq(); ++c) {
-                    q[c] = state.q_at(c)[robot_index];
+                    q[c] = state.q_of(robot_index)[c];
                 }
                 for (int c = 0; c < nv; ++c) {
-                    v[c] = state.v_at(c)[robot_index];
-                    a[c] = state.a_at(c)[robot_index];
+                    v[c] = state.v_of(robot_index)[c];
+                    a[c] = state.a_of(robot_index)[c];
                 }
                 rnea(model, workspace, q.data(), v.data(), a.data(), tau.data());
             }

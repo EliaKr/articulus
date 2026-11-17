@@ -252,6 +252,11 @@ namespace articulus
         // root): the sparsity of M = L^T D L (algorithm/detail/tree_factor.hpp). With mimic
         // joints M couples branches in the public coordinates and this is i - 1 (dense).
         const std::int32_t* coordinate_parent { };
+        // The row of the inverse mass matrix's root-to-leaf scratch each body uses, out of
+        // minv_carry_slots (see algorithm/detail/subtree_columns.hpp). Like the subtree columns,
+        // only device models fill these; host algorithms keep their own copies.
+        const std::int32_t* minv_carry_slot { };
+        int minv_carry_slots { };
 
         ARTICULUS_HD bool has_joint_dynamics() const
         {

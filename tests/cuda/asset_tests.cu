@@ -64,15 +64,15 @@ namespace
                     ? articulus_test::robot_assets::representative_configuration(asset, model)
                     : articulus_test::robot_assets::random_configuration(model, generator);
                 for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                    source.q_at(coordinate)[environment] = q[static_cast<std::size_t>(coordinate)];
+                    source.q_of(environment)[coordinate] = q[static_cast<std::size_t>(coordinate)];
                 }
                 const T scale = T(environment + 1) / T(batch_size + 1);
                 for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                    source.v_at(coordinate)[environment]
+                    source.v_of(environment)[coordinate]
                         = T(0.025) * std::sin(T(coordinate + 1) * T(0.31) + scale);
-                    source.a_at(coordinate)[environment]
+                    source.a_of(environment)[coordinate]
                         = T(0.018) * std::cos(T(coordinate + 1) * T(0.27) - scale);
-                    source.tau_at(coordinate)[environment]
+                    source.tau_of(environment)[coordinate]
                         = T(0.06) * std::sin(T(coordinate + 1) * T(0.19) + scale);
                 }
                 for (int body = 0; body < body_count; ++body) {
@@ -99,12 +99,12 @@ namespace
             tau.resize(v.size());
             forces.resize(static_cast<std::size_t>(model.num_bodies()));
             for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
-                q[static_cast<std::size_t>(coordinate)] = source.q_at(coordinate)[environment];
+                q[static_cast<std::size_t>(coordinate)] = source.q_of(environment)[coordinate];
             }
             for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-                v[static_cast<std::size_t>(coordinate)] = source.v_at(coordinate)[environment];
-                a[static_cast<std::size_t>(coordinate)] = source.a_at(coordinate)[environment];
-                tau[static_cast<std::size_t>(coordinate)] = source.tau_at(coordinate)[environment];
+                v[static_cast<std::size_t>(coordinate)] = source.v_of(environment)[coordinate];
+                a[static_cast<std::size_t>(coordinate)] = source.a_of(environment)[coordinate];
+                tau[static_cast<std::size_t>(coordinate)] = source.tau_of(environment)[coordinate];
             }
             for (int body = 0; body < model.num_bodies(); ++body) {
                 forces[body] = articulus_test::get_batched_external_force(
@@ -202,7 +202,7 @@ namespace
                 articulus::ReferenceFrame::LocalWorldAligned);
 
             for (int body = 0; body < body_count; ++body) {
-                const std::size_t index = static_cast<std::size_t>(body) * batch_size + environment;
+                const std::size_t index = static_cast<std::size_t>(environment) * body_count + body;
                 articulus_test::expect_pose_near(actual_body_poses[index],
                     expected_body_poses[body], pose_tolerance,
                     fixture.name + " CUDA body FK mismatch");
@@ -221,7 +221,7 @@ namespace
             }
             for (int frame = 0; frame < frame_count; ++frame) {
                 const std::size_t index
-                    = static_cast<std::size_t>(frame) * batch_size + environment;
+                    = static_cast<std::size_t>(environment) * frame_count + frame;
                 articulus_test::expect_pose_near(actual_frame_poses[index],
                     expected_frame_poses[frame], pose_tolerance,
                     fixture.name + " CUDA frame FK mismatch");
@@ -268,7 +268,7 @@ namespace
             fixture.lane(environment, q, v, a, tau, forces);
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
                 tau[static_cast<std::size_t>(coordinate)]
-                    = input_tau[static_cast<std::size_t>(coordinate) * batch_size + environment];
+                    = input_tau[static_cast<std::size_t>(environment) * nv + coordinate];
             }
             std::vector<T> expected_tau(static_cast<std::size_t>(nv));
             std::vector<T> expected_a(static_cast<std::size_t>(nv));
@@ -277,9 +277,9 @@ namespace
             articulus::aba(model, reference_workspace, q.data(), v.data(), tau.data(),
                 forces.data(), expected_a.data());
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                articulus_test::expect_near(rnea_output.tau_at(coordinate)[environment],
+                articulus_test::expect_near(rnea_output.tau_of(environment)[coordinate],
                     expected_tau[coordinate], tolerance, fixture.name + " CUDA RNEA mismatch");
-                articulus_test::expect_near(aba_output.a_at(coordinate)[environment],
+                articulus_test::expect_near(aba_output.a_of(environment)[coordinate],
                     expected_a[coordinate], tolerance, fixture.name + " CUDA ABA mismatch");
             }
         }
@@ -321,7 +321,7 @@ namespace
             for (int column = 0; column < nv; ++column) {
                 for (int row = 0; row < 6; ++row) {
                     const std::size_t index
-                        = (static_cast<std::size_t>(6 * column + row) * batch_size) + environment;
+                        = static_cast<std::size_t>(environment) * 6 * nv + 6 * column + row;
                     articulus_test::expect_near(actual_body_jacobian[index],
                         expected_body_jacobian[static_cast<std::size_t>(6 * column + row)],
                         jacobian_tolerance, fixture.name + " CUDA body Jacobian mismatch");

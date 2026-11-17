@@ -145,10 +145,10 @@ namespace articulus_test::scalar_errors
         expect_throws_as<std::invalid_argument>(
             [&] { state.validate(); }, "malformed BatchState storage is accepted");
         expect_throws_as<std::invalid_argument>(
-            [&] { state.q_at(0); }, "BatchState accessor accepts malformed storage");
+            [&] { state.q_of(0); }, "BatchState accessor accepts malformed storage");
         articulus::BatchState<T> valid_state(model, 2);
         expect_throws_as<std::out_of_range>(
-            [&] { valid_state.q_at(model.nq()); }, "BatchState accepts an invalid q index");
+            [&] { valid_state.q_of(2); }, "BatchState accepts an invalid environment");
 
         articulus::Model<T> singular;
         singular.add_root();

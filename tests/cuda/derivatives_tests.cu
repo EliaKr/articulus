@@ -68,12 +68,12 @@ template <class T> void test_cuda_derivatives_match_scalar()
             v[dof] = T(0.1) * T((dof * 7 + environment * 3) % 11 - 5);
             a[dof] = T(0.2) * T((dof * 5 + environment) % 7 - 3);
             tau[dof] = T(0.3) * T((dof * 3 + environment * 2) % 9 - 4);
-            state.v_at(dof)[environment] = v[dof];
-            state.a_at(dof)[environment] = a[dof];
-            state.tau_at(dof)[environment] = tau[dof];
+            state.v_of(environment)[dof] = v[dof];
+            state.a_of(environment)[dof] = a[dof];
+            state.tau_of(environment)[dof] = tau[dof];
         }
         for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            state.q_at(coordinate)[environment] = q[coordinate];
+            state.q_of(environment)[coordinate] = q[coordinate];
         }
 
         std::vector<T> dq(nv2), dv(nv2), minv(nv2), ddq(nv2), ddv(nv2), ddtau(nv2), acc(nv);
@@ -83,7 +83,7 @@ template <class T> void test_cuda_derivatives_match_scalar()
         articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(), tau.data(),
             ddq.data(), ddv.data(), ddtau.data(), acc.data());
         for (std::size_t entry = 0; entry < nv2; ++entry) {
-            const std::size_t index = entry * batch_size + environment;
+            const std::size_t index = environment * nv2 + entry;
             e_dq[index] = dq[entry];
             e_dv[index] = dv[entry];
             e_minv[index] = minv[entry];
@@ -92,7 +92,7 @@ template <class T> void test_cuda_derivatives_match_scalar()
             e_ddtau[index] = ddtau[entry];
         }
         for (int dof = 0; dof < nv; ++dof) {
-            e_acc[static_cast<std::size_t>(dof) * batch_size + environment] = acc[dof];
+            e_acc[static_cast<std::size_t>(environment) * nv + dof] = acc[dof];
         }
     }
 
@@ -131,8 +131,8 @@ template <class T> void test_cuda_derivatives_match_scalar()
     batch.download_accelerations(accelerations);
     for (int dof = 0; dof < nv; ++dof) {
         for (int environment = 0; environment < batch_size; ++environment) {
-            expect_near(accelerations.a_at(dof)[environment],
-                e_acc[static_cast<std::size_t>(dof) * batch_size + environment], tolerance,
+            expect_near(accelerations.a_of(environment)[dof],
+                e_acc[static_cast<std::size_t>(environment) * nv + dof], tolerance,
                 "CUDA ABA-derivative acceleration differs from CPU");
         }
     }
@@ -187,8 +187,8 @@ template <class T> void test_cuda_mimic_derivatives(bool floating = false)
     m.batch.download_accelerations(acceleration_state);
     for (int dof = 0; dof < nv; ++dof) {
         for (int environment = 0; environment < batch_size; ++environment) {
-            expect_near(acceleration_state.a_at(dof)[environment],
-                e_acc[static_cast<std::size_t>(dof) * batch_size + environment],
+            expect_near(acceleration_state.a_of(environment)[dof],
+                e_acc[static_cast<std::size_t>(environment) * nv + dof],
                 articulus_test::cuda_mimic::MimicBatch<T>::tolerance,
                 "CUDA mimic ABA-derivative acceleration differs from CPU");
         }

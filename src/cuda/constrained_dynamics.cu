@@ -180,12 +180,16 @@ namespace articulus::cuda
             workspace.constraint_residual[env] = math::sqrt(residual_squared);
         }
 
+        // Robot `env`'s `entries` values of a robot-major batch array (null is zero), scaled; and
+        // the store back. `B` (the batch size) is unused: rows are contiguous.
         template <class T>
         __device__ void gather(const T* batch_array, std::size_t entries, std::size_t B, int env,
             T* values, T scale = T(1))
         {
+            (void)B;
+            const T* row = batch_array + static_cast<std::size_t>(env) * entries;
             for (std::size_t i = 0; i < entries; ++i) {
-                values[i] = batch_array != nullptr ? scale * batch_array[i * B + env] : T(0);
+                values[i] = batch_array != nullptr ? scale * row[i] : T(0);
             }
         }
 
@@ -193,17 +197,28 @@ namespace articulus::cuda
         __device__ void scatter(
             T* batch_array, std::size_t entries, std::size_t B, int env, const T* values, bool add)
         {
+            (void)B;
             if (batch_array == nullptr) {
                 return;
             }
+            T* row = batch_array + static_cast<std::size_t>(env) * entries;
             for (std::size_t i = 0; i < entries; ++i) {
-                T& target = batch_array[i * B + env];
-                target = add ? target + values[i] : values[i];
+                row[i] = add ? row[i] + values[i] : values[i];
             }
         }
 
-        // This robot's frame-space dense solve, from the batch-layout M, J and frames (and the
-        // derivative matrices), factored; `vectors` gets 2 n + 2 m values of scratch.
+        // The contacts' frames, which the passes store lane-wise (entry * B + env).
+        template <class T>
+        __device__ void gather_frames(const T* frames, std::size_t entries, std::size_t B, int env,
+            T* values)
+        {
+            for (std::size_t i = 0; i < entries; ++i) {
+                values[i] = frames[i * B + env];
+            }
+        }
+
+        // This robot's frame-space dense solve, from the robot-major M and J, the lane-wise frames
+        // (and the robot-major derivative matrices), factored; `vectors` gets 2 n + 2 m values of scratch.
         template <class T>
         __device__ dense::ConstraintDirect<T> robot_direct(const ModelView<T>& model,
             const BatchWorkspaceView<T>& workspace, const Arguments<T>& arguments, int env, int n,
@@ -219,7 +234,8 @@ namespace articulus::cuda
             vectors = own + dense::constraint_dense_size<T>(n, m, count);
             gather(arguments.M, N * N, B, env, scratch.M);
             gather(arguments.Jc, K * N, B, env, scratch.Jc);
-            gather(arguments.frames, 12 * static_cast<std::size_t>(count), B, env, scratch.frames);
+            gather_frames(
+                arguments.frames, 12 * static_cast<std::size_t>(count), B, env, scratch.frames);
             if (derivatives) {
                 gather(arguments.Dq, N * N, B, env, scratch.Dq);
                 gather(arguments.Dv, N * N, B, env, scratch.Dv);
@@ -236,13 +252,13 @@ namespace articulus::cuda
         __device__ void frame_pass(Context& context, const Arguments<T>& arguments, int env, int n,
             int m, bool jacobian = true)
         {
-            const std::size_t B = static_cast<std::size_t>(context.workspace.batch_size);
             core::store_constraint_frames(context, arguments.frames);
             if (!jacobian) {
                 return;
             }
-            for (std::size_t i = 0; i < static_cast<std::size_t>(n) * m; ++i) {
-                arguments.Jc[i * B + env] = T(0);
+            const std::size_t entries = static_cast<std::size_t>(n) * m;
+            for (std::size_t i = 0; i < entries; ++i) {
+                arguments.Jc[static_cast<std::size_t>(env) * entries + i] = T(0);
             }
             core::constraint_frame_jacobian(context, arguments.Jc);
         }
@@ -551,7 +567,7 @@ namespace articulus::cuda
                 gather(values_of(workspace, m, 1), K, B, env, b2);
                 dense::direct_solve(direct, b1, b2, x, y);
                 for (std::size_t i = 0; i < N; ++i) {
-                    x[i] += arguments.dv[i * B + env];
+                    x[i] += arguments.dv[static_cast<std::size_t>(env) * N + i];
                 }
                 scatter(arguments.da, N, B, env, x, false);
                 scatter(arguments.dlambda, K, B, env, y, false);
@@ -564,7 +580,7 @@ namespace articulus::cuda
         }
 
         // The frames and J of every robot at q, with `delassus` its Delassus matrix into
-        // arguments.outputs[0] (`G[(column * m + row) * batch_size + env]`) plus damping.
+        // arguments.outputs[0] (`G[(env * m + column) * m + row]`) plus damping.
         template <class T, bool HasMimic>
         __global__ void maps_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
             Arguments<T> arguments, bool delassus)
@@ -597,10 +613,9 @@ namespace articulus::cuda
                 dense::constraint_frame_map(scratch.set, scratch.frames,
                     dense::ConstraintMap::motion_to_coordinates, values + row * m);
             }
-            const std::size_t B = static_cast<std::size_t>(workspace.batch_size);
+            T* G = arguments.outputs[0] + static_cast<std::size_t>(env) * m * m;
             for (int i = 0; i < m * m; ++i) {
-                arguments.outputs[0][static_cast<std::size_t>(i) * B + env]
-                    = values[i] + (i % (m + 1) == 0 ? arguments.damping : T(0));
+                G[i] = values[i] + (i % (m + 1) == 0 ? arguments.damping : T(0));
             }
         }
 
@@ -621,10 +636,11 @@ namespace articulus::cuda
             auto context = constraint_context<T, HasMimic>(
                 model, workspace, q, env, v, nullptr, nullptr, arguments.references, &arguments);
             context.a_input = arguments.a;
+            const std::size_t robot = static_cast<std::size_t>(env) * K * N;
             for (std::size_t i = 0; i < K * N; ++i) {
-                arguments.R2q[i * B + env] = T(0);
+                arguments.R2q[robot + i] = T(0);
                 if (!arguments.impulse) {
-                    arguments.R2v[i * B + env] = T(0);
+                    arguments.R2v[robot + i] = T(0);
                 }
             }
             core::forward_velocities(context);
@@ -632,7 +648,7 @@ namespace articulus::cuda
             core::contact_world_transforms(context);
             const ConstraintSettings<T> plain { };
             for (std::size_t i = 0; i < K * N; ++i) {
-                arguments.Jc[i * B + env] = T(0);
+                arguments.Jc[robot + i] = T(0);
             }
             core::constraint_residual_derivatives(context,
                 arguments.impulse ? plain : arguments.settings, arguments.R2q,
@@ -645,7 +661,7 @@ namespace articulus::cuda
                 T* output = arguments.outputs[which];
                 if (output != nullptr) {
                     for (std::size_t i = 0; i < count; ++i) {
-                        output[i * B + env] = values[i];
+                        output[static_cast<std::size_t>(env) * count + i] = values[i];
                     }
                 }
             };
