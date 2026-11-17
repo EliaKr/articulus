@@ -59,11 +59,14 @@ robots on the GPU (CUDA).
 ### Backends
 
 - **Scalar CPU:** the header-only reference path; no mandatory third-party dependencies, C++17.
-- **SIMD CPU:** AVX2 packs of robots (SLEEF built and embedded for vectorized transcendentals) on batch-first
-  (robot-major) arrays, a thread pool for multi-core batches; a portable non-vectorized fallback on other CPUs.
+- **SIMD CPU:** AVX2 packs of robots (SLEEF built and embedded for vectorized transcendentals), a thread pool for
+  multi-core batches (one worker per physical core by default); a portable non-vectorized fallback on other CPUs.
 - **CUDA:** one generic kernel per algorithm that reads any model at runtime (no per-robot code generation), float
   and double; shared-memory scratch for small batches; device-resident uploads and downloads; capturable in CUDA
   graphs.
+- **One batch layout:** every batch array, in C++ (SIMD and CUDA), NumPy and PyTorch, is batch-first
+  (robot-major): robot `r`'s block is exactly the single-robot array, so arrays and tensors pass between the
+  backends and the frameworks without transposes.
 
 ### Python
 
