@@ -328,8 +328,9 @@ center-of-mass ones, ...), and `cu.synchronize()` waits explicitly. Fetching a r
 invalidated by an upload, raises `RuntimeError`. Body and frame indices are not checked.
 
 `DeviceModel` is a snapshot of the model at construction. `Batch(..., threads_per_block=0)` chooses the block size by
-occupancy (`0`) or uses the given one. `cu.device_count()` and `cu.is_available()` report the devices. Not exposed yet:
-the configuration operations (`integrate`, `random_configuration`, ...) and frame-level motion downloads. `Model` does
+occupancy (`0`) or uses the given one. `cu.device_count()` and `cu.is_available()` report the devices. Not exposed on CUDA:
+`random_configuration`, `neutral`, `distance` and `is_configuration_valid` (use `articulus.batch` or the scalar
+functions), and host downloads of frame motions (`frame_kinematics_cuda` gives them as tensors). `Model` does
 not change once it is in use: `model.gravity` is read-only, and `model.with_gravity(g)`, `with_inertia(body, inertia)`
 and `with_inertias(inertias)` return a new model.
 

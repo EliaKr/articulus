@@ -248,7 +248,8 @@ namespace articulus_py
             nb::class_<B>(sub, (std::string("BatchWorkspace") + suffix).c_str(),
                 "A batch of robots of one model evaluated together with packed SIMD. Arrays have "
                 "the batch as their FIRST axis (q is (batch, nq), v and tau are (batch, nv)): the "
-                "library's native layout, used in place and returned as views. The workspace also holds the "
+                "library's native layout, used in place and returned as views. The workspace also "
+                "holds the "
                 "cached state (poses, velocities, joint Jacobians) used by the cached-state "
                 "functions.")
                 .def(
@@ -322,8 +323,8 @@ namespace articulus_py
                     "release_gil"_a = true,
                     "Give each robot its own body inertias: mass is (batch, num_bodies), com "
                     "(batch, num_bodies, 3) and inertia_com, about the center of mass, "
-                    "(num_bodies, "
-                    "3, 3, batch). With `robots`, batch is len(robots) and the other robots keep "
+                    "(batch, num_bodies, 3, 3). With `robots`, batch is len(robots) and the other "
+                    "robots keep "
                     "their values. The model does not change.")
                 .def(
                     "upload_gravity",
@@ -789,7 +790,8 @@ namespace articulus_py
                 "pose's on its local twist: (q_bar, v_bar, a_bar), each (batch, nv).");
             sub.def(
                 "frame_jacobian_vjp",
-                [](B& b, const In2<T>& q, int frame, const JacobianIn<T>& jacobian_bar, bool release_gil) {
+                [](B& b, const In2<T>& q, int frame, const JacobianIn<T>& jacobian_bar,
+                    bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const JacobianColumns<T> columns(b, jacobian_bar, "jacobian_bar");
                     VecOut<T> q_bar(b, b.nv());
@@ -805,7 +807,8 @@ namespace articulus_py
                 "(batch, 6, nv) on it, without any second-order tensor.");
             sub.def(
                 "body_jacobian_vjp",
-                [](B& b, const In2<T>& q, int body, const JacobianIn<T>& jacobian_bar, bool release_gil) {
+                [](B& b, const In2<T>& q, int body, const JacobianIn<T>& jacobian_bar,
+                    bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const JacobianColumns<T> columns(b, jacobian_bar, "jacobian_bar");
                     VecOut<T> q_bar(b, b.nv());
@@ -1472,9 +1475,8 @@ namespace articulus_py
                     return nb::make_tuple(out.object, inertia.object, momentum.object);
                 },
                 "workspace"_a, "q"_a, "v"_a = none, nb::kw_only(), "release_gil"_a = true,
-                "Centroidal maps, shape (batch, 6, nv), angular rows first; with v, (maps, the (6, "
-                "6, "
-                "batch) inertias at the centers of mass, the (batch, 6) momenta).");
+                "Centroidal maps, shape (batch, 6, nv), angular rows first; with v, (maps, the "
+                "(batch, 6, 6) inertias at the centers of mass, the (batch, 6) momenta).");
             sub.def(
                 "centroidal_map_time_variation",
                 [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
@@ -2111,7 +2113,7 @@ namespace articulus_py
             bind_layout("Coordinate arrays (batch, n), contact arrays (batch, force_dimension), "
                         "references (batch, 7 * contacts):");
 
-            // ---- semi-implicit Euler steps -------------------------------------------------------
+            // ---- semi-implicit Euler steps ---------------------------------------------------
             const auto tangent_of = [](const B& b, const std::optional<In2<T>>& values,
                                         const char* message) -> const T* {
                 require(!values || values->size() == static_cast<std::size_t>(b.nv()) * b.robots(),
@@ -2265,8 +2267,9 @@ namespace articulus_py
                     "release_gil"_a = true,
                     (std::string(shapes)
                         + " (q_next, v_next, lambda, result): one semi-implicit Euler step of "
-                          "constrained_aba, with the body-local external_forces (num_bodies, 6, "
-                          "batch) and the applied forces (a contact set and its forces) added to "
+                          "constrained_aba, with the body-local external_forces (batch, "
+                          "num_bodies, 6) and the applied forces (a contact set and its forces) "
+                          "added to "
                           "tau as J_a^T f_a.")
                         .c_str());
                 sub.def(
@@ -2439,8 +2442,8 @@ namespace articulus_py
                 },
                 "workspace"_a, "contacts"_a, "q"_a, nb::kw_only(), "damping"_a = T(0),
                 "release_gil"_a = true,
-                "Every robot's Delassus matrix plus damping I, (force_dimension, force_dimension, "
-                "batch).");
+                "Every robot's Delassus matrix plus damping I, (batch, force_dimension, "
+                "force_dimension).");
 
             // ---- dynamics ------------------------------------------------------------------
             sub.def(
@@ -2655,8 +2658,8 @@ namespace articulus_py
                     return z.object;
                 },
                 "workspace"_a, "q"_a, "x"_a, nb::kw_only(), "release_gil"_a = true,
-                "M(q)^-1 @ x directly, without assembling the inverse mass matrix, shape (nv, "
-                "batch).");
+                "M(q)^-1 @ x directly, without assembling the inverse mass matrix, shape (batch, "
+                "nv).");
             sub.def(
                 "rnea_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& tau_bar,
@@ -2691,8 +2694,8 @@ namespace articulus_py
                 "workspace"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(),
                 "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
                 "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to rnea: (tau, q_bar, v_bar, a_bar), each (nv, "
-                "batch).");
+                "Reverse-mode (VJP) companion to rnea: (tau, q_bar, v_bar, a_bar), each (batch, "
+                "nv).");
             sub.def(
                 "aba_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& a_bar,
@@ -2727,8 +2730,8 @@ namespace articulus_py
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
                 "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
                 "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar), each (nv, "
-                "batch).");
+                "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar), each (batch, "
+                "nv).");
             sub.def(
                 "mass_matvec_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& y_bar, bool release_gil) {
@@ -2743,8 +2746,8 @@ namespace articulus_py
                     return nb::make_tuple(y.object, q_bar.object, x_bar.object);
                 },
                 "workspace"_a, "q"_a, "x"_a, "y_bar"_a, nb::kw_only(), "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to mass_matvec: (y, q_bar, x_bar), each (nv, "
-                "batch).");
+                "Reverse-mode (VJP) companion to mass_matvec: (y, q_bar, x_bar), each (batch, "
+                "nv).");
             sub.def(
                 "inverse_mass_matvec_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& z_bar, bool release_gil) {
@@ -2759,8 +2762,8 @@ namespace articulus_py
                     return nb::make_tuple(z.object, q_bar.object, x_bar.object);
                 },
                 "workspace"_a, "q"_a, "x"_a, "z_bar"_a, nb::kw_only(), "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to inverse_mass_matvec: (z, q_bar, x_bar), each (nv, "
-                "batch).");
+                "Reverse-mode (VJP) companion to inverse_mass_matvec: (z, q_bar, x_bar), each "
+                "(batch, nv).");
 
             // ---- configuration -------------------------------------------------------------
             sub.def(

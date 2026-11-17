@@ -102,6 +102,5 @@ python 17_pytorch_cuda_dynamics.py --robots 65536
 
 Compare the printed per-robot timings against example 09's raw `articulus.cuda` numbers (no
 PyTorch, no autograd carrier) to see what the PyTorch layer costs on top of the bare CUDA kernels
--- mostly the device-to-device transpose between PyTorch's `(batch, dims)` layout and `Batch`'s
-own coordinate-major one (`cuda::batch_major_to_coordinate_major`/`coordinate_major_to_batch_major`
-in `include/articulus/batch/cuda/layout.hpp`), plus the fresh output allocation each call.
+-- the device-to-device copies between the tensors and `Batch`'s buffers (both `(batch, dims)`,
+so no transpose), the autograd bookkeeping, and the fresh output allocation each call.

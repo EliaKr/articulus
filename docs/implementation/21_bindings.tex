@@ -57,10 +57,8 @@ theirs is that of RNEA or ABA at $\dot q=0$, minus the same at $x=0$, which canc
 
 Passing CUDA tensors enqueues the call on PyTorch's current CUDA stream, so it is only ordered against work on that
 stream; crossing streams without synchronizing is the caller's responsibility, as with any custom CUDA PyTorch
-operation. The CUDA kernels read and write only the library's own layout, so here inputs and outputs are transposed on
-the device (\code{cuda::batch\_major\_to\_coordinate\_major}, \code{cuda::coordinate\_major\_to\_batch\_major}). A
-forward and backward pair of ABA makes twelve such transposes, which, with the rest of the PyTorch layer, cost about 3--5\% at
-4,096 robots and more. Every op runs on the device of its arguments, which must all be on one: the CPU path reads host
+operation. A $(\text{batch},\text{dims})$ tensor is already in the batch's own layout, so inputs and outputs are
+plain device-to-device copies into and out of the batch's buffers, on that stream. Every op runs on the device of its arguments, which must all be on one: the CPU path reads host
 memory and the CUDA bindings accept device arrays only, so a call mixing devices fails instead of copying, and a wrapper
 around every public op turns that failure into an error naming each argument's device (read only on failure, so the
 successful call pays nothing for it). \code{Configuration.to} and \code{SE3.to} are the explicit, differentiable moves.

@@ -439,8 +439,8 @@ namespace articulus_py
                     "release_gil"_a = true,
                     "Give each robot its own body inertias: mass is (batch, num_bodies), com "
                     "(batch, num_bodies, 3) and inertia_com, about the center of mass, "
-                    "(num_bodies, "
-                    "3, 3, batch). With `robots`, batch is len(robots), the other robots keep "
+                    "(batch, num_bodies, 3, 3). With `robots`, batch is len(robots), the other "
+                    "robots keep "
                     "their "
                     "values, and the changed values reach the device in one transfer. Waits for "
                     "the "
@@ -1235,8 +1235,8 @@ namespace articulus_py
             };
             simple(
                 "rnea", [](B& b) { cu::rnea(b.model.device, b.batch); }, fetch_tau,
-                "Inverse dynamics (uses q, v, a and any uploaded external forces): torques (nv, "
-                "batch).");
+                "Inverse dynamics (uses q, v, a and any uploaded external forces): torques (batch, "
+                "nv).");
             m.def(
                 "rnea_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
@@ -1272,8 +1272,8 @@ namespace articulus_py
                 "itself does.");
             simple(
                 "aba", [](B& b) { cu::aba(b.model.device, b.batch); }, fetch_acc,
-                "Forward dynamics (uses q, v, tau and any external forces): accelerations (nv, "
-                "batch).");
+                "Forward dynamics (uses q, v, tau and any external forces): accelerations (batch, "
+                "nv).");
             m.def(
                 "aba_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
@@ -3050,7 +3050,8 @@ namespace articulus_py
                     nb::object pose = outputs.tensor(0, b.bodies() * 12);
                     cu::forward_kinematics(b.model.device, b.batch, cuda_stream);
                     cu::body_states(b.model.device, b.batch, cuda_tensor_data<T>(pose),
-                        static_cast<T*>(nullptr), static_cast<T*>(nullptr), ReferenceFrame::Local, cuda_stream);
+                        static_cast<T*>(nullptr), static_cast<T*>(nullptr), ReferenceFrame::Local,
+                        cuda_stream);
                     return pose;
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -3084,7 +3085,8 @@ namespace articulus_py
                     nb::object acceleration = outputs.tensor(0, b.bodies() * 6);
                     cu::forward_accelerations(b.model.device, b.batch, cuda_stream);
                     cu::body_states(b.model.device, b.batch, static_cast<T*>(nullptr),
-                        static_cast<T*>(nullptr), cuda_tensor_data<T>(acceleration), reference, cuda_stream);
+                        static_cast<T*>(nullptr), cuda_tensor_data<T>(acceleration), reference,
+                        cuda_stream);
                     return acceleration;
                 },
                 "batch"_a, "reference"_a = local, nb::kw_only(), "stream"_a = 0,

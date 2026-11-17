@@ -80,7 +80,8 @@ the caller's arrays.
 (\code{contact\_value}, \code{store\_contact\_value}), a lane per robot, not through the per-pack blocks, which are
 sized for coordinate arrays. The per-body scratch is per worker slot in the workspace, like
 the world transforms. Each \code{\_pass}/\code{\_impl} takes an optional \code{ContactForces*}, attached after
-\code{block.attach}. \code{simd::contact\_jacobian} writes \code{Jc[(column * force\_dimension + row) * batch + robot]}.
+\code{block.attach}. \code{simd::contact\_jacobian} writes each robot's Jacobian column-major,
+\code{Jc[(robot * nv + column) * force\_dimension + row]}.
 
 \paragraph{CUDA.} The set and its forces are batch state, as the external forces are:
 \begin{itemize}

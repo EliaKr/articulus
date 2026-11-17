@@ -10,9 +10,9 @@ against the scalar functions, then time the batch against an equivalent scalar l
 
 ## Walkthrough
 
-`random_states` builds a `BatchState` in coordinate-major layout — the batch is the *last* axis, so
-one SIMD register loads contiguous values across robots for a single coordinate rather than across
-coordinates of a single robot:
+`random_states` builds a `BatchState` in the batch layout: robot-major, the batch is the *first*
+axis, and each robot's block is exactly what the scalar functions read. The SIMD workspace packs
+several robots into each register internally:
 
 ```cpp
 const BatchState<double> state = random_states(model, robots, 1);
@@ -22,8 +22,8 @@ batch.upload_state(state);
 
 > **`simd::Batch<T>(model, robots, threads)`** — owns the packed state and workspace for `robots`
 > independent robots; `threads` controls how many worker threads split the packed groups (`1` =
-> serial, `0` = hardware concurrency). **`Batch::upload_state(state)`** — a host-to-host copy from
-> the plain `BatchState` into the batch's internal packed layout; after this call the batch, not
+> serial, `0` = one per physical core). **`Batch::upload_state(state)`** — a host-to-host copy of
+> the plain `BatchState` into the batch's own state (same layout); after this call the batch, not
 > `state`, is what the algorithms below read.
 
 Three algorithms are run back to back on the already-uploaded batch, each writing into the batch's
@@ -32,7 +32,7 @@ own storage or a caller-provided buffer:
 ```cpp
 simd::rnea(model, batch);                      // tau = RNEA(q, v, a) for every robot
 batch.download_tau(result);
-simd::crba(model, batch, M.data());             // mass matrices, row-major, robot fastest
+simd::crba(model, batch, M.data());             // mass matrices, row-major, one per robot
 simd::frame_jacobian(model, batch, frame);      // Jacobians (in the local frame) of one frame
 batch.download_jacobian(J);
 ```
@@ -49,7 +49,7 @@ robot's own state:
 ```cpp
 for (const int sample : { 0, robots / 2, robots - 1 }) {
     const Reference reference = scalar_reference(model, workspace, state, sample, frame);
-    worst = std::max(worst, worst_error(reference, result.tau, M, J, robots, sample));
+    worst = std::max(worst, worst_error(reference, result.tau, M, J, sample));
 }
 ```
 

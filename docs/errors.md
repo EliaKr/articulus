@@ -40,7 +40,7 @@ structural checks in the shipped default configuration.
 | Exception | Meaning | Typical examples |
 | --- | --- | --- |
 | `std::invalid_argument` | The supplied object, dimensions, buffer, or scalar parameter is not an acceptable input. | null non-empty buffer, mismatched `BatchState`, negative batch size, non-finite `dt`, invalid limits, workspace/model mismatch |
-| `std::out_of_range` | An index or named model element is outside the model. | invalid body/frame index, unknown body/frame name, invalid `BatchState::q_at()` index |
+| `std::out_of_range` | An index or named model element is outside the model. | invalid body/frame index, unknown body/frame name, invalid `BatchState::q_of()` environment |
 | `std::logic_error` | The inputs may be well-formed, but the requested operation is not valid for the current workspace state. | `update_frames` before FK, frame motion update before body motion propagation, downloading a result that has not been computed |
 | `std::domain_error` | The requested numerical operation has no valid result for the supplied model. | single-robot `aba`, `inverse_mass_matrix` and `aba_derivatives` detect a non-positive-definite joint-space inertia, **only when per-call validation is enabled** (batched calls never throw; see [ABA failure reporting](#aba-failure-reporting)) |
 | `std::runtime_error` | A backend or external-resource operation failed. | CUDA runtime/launch failure, failure to open a URDF file |
