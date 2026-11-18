@@ -1,4 +1,4 @@
-# 12 — dynamics_derivatives {#ex12}
+# 12. Dynamics derivatives
 
 ## The big picture
 

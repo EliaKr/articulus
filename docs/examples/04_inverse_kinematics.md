@@ -1,4 +1,4 @@
-# 04 — inverse_kinematics {#ex04}
+# 4. Inverse kinematics
 
 ## The big picture
 

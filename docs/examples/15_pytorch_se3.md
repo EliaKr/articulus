@@ -1,4 +1,4 @@
-# 15 — pytorch_se3 {#ex15}
+# 15. PyTorch: SE(3) poses
 
 Python only: there is no C++ port, since PyTorch is a Python library (and an optional dependency
 -- the rest of Articulus does not need it installed; the example prints a message and exits 0 if
@@ -14,7 +14,7 @@ pose-valued quantities, with `SE3.exp`/`.compose`/`.inverse`/`.act`/`log6` each 
 under the hood. The quaternion-translation storage inside an `SE3` never gets a PyTorch gradient;
 what `.backward()` actually propagates is the pose's intrinsic six-dimensional body tangent,
 carried through the graph by a same-shaped "carrier" tensor (see `python/articulus/torch.py`'s
-module docstring, and docs/python.md's "Differentiable SE(3) poses (PyTorch)").
+module docstring, and [Differentiable SE(3) poses](../guides/pytorch.md#differentiable-se3-poses-pytorch)).
 
 ## Walkthrough
 

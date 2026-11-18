@@ -37,8 +37,8 @@ articulus_benchmarks --filter Jac --model arm      # algorithms whose name conta
 articulus_benchmarks --output csv > rows.csv       # machine-readable rows
 ```
 
-[docs/usage.md](../docs/usage.md#benchmarking) describes every option and row, and
-[docs/benchmarks.md](../docs/benchmarks.md) the published report, which
+[Running the benchmarks](../docs/benchmarks/running.md) describes every option and row, and
+the [benchmark report](../docs/benchmarks/index.md) the published results, which
 `scripts/benchmarks/run_benchmarks.sh` and `scripts/benchmarks/make_tables.py` regenerate.
 
 ## Conventions

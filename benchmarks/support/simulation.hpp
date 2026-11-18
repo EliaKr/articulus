@@ -175,7 +175,7 @@ namespace articulus::benchmarks
     // relative, not fractions of a percent) without flagging G1's benign
     // case at the default step count. A longer G1 fixed-pid-sine rollout may
     // still occasionally print a MISMATCH; that is expected, see above, and
-    // is reported in docs/benchmarks.md rather than hidden.
+    // is reported in docs/benchmarks/results/simulation.md rather than hidden.
     inline bool report_checksum_match(
         const char* label, double reference, double candidate, double tolerance = 1e-4)
     {

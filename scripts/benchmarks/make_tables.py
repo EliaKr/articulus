@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Turn raw benchmark repetitions into the tables of docs/benchmarks.md.
+"""Turn raw benchmark repetitions into the tables of the benchmark pages (docs/benchmarks/).
 
     scripts/benchmarks/make_tables.py --results bench-results \\
-        --doc docs/benchmarks.md --csv docs/benchmarks_data.csv \\
+        --doc docs/benchmarks/*.md docs/benchmarks/results/*.md --csv docs/benchmarks_data.csv \\
         --tex docs/implementation/benchmark_teaser.tex
 
     scripts/benchmarks/make_tables.py --results bench-results --preview preview/
@@ -248,7 +248,7 @@ def family_tables(cells, family, algorithms):
              "robots. Fastest in bold; - = not available.", ""]
     for index, row in enumerate(rows):
         open_attribute = " open" if index == 0 else ""
-        lines += [f"<details{open_attribute}><summary>{row[0]} / {row[1]}</summary>", ""]
+        lines += [f"<details markdown=\"1\"{open_attribute}><summary>{row[0]} / {row[1]}</summary>", ""]
         lines += robot_table(cells, row, algorithms, columns)
         lines += ["", "</details>", ""]
     return lines[:-1]
@@ -630,14 +630,38 @@ def problem_tables(data):
 
 
 # ---------------------------------------------------------------------------- document
-def rewrite_blocks(text, blocks):
+def rewrite_blocks(text, blocks, found=None):
     for block_id, lines in blocks.items():
         pattern = re.compile(rf"(<!-- bench:begin {re.escape(block_id)} -->\n).*?(<!-- bench:end {re.escape(block_id)} -->)",
                              re.S)
         if not pattern.search(text):
-            print(f"warning: no marker block '{block_id}' in the document", file=sys.stderr)
+            if found is None:
+                print(f"warning: no marker block '{block_id}' in the document", file=sys.stderr)
             continue
+        if found is not None:
+            found.add(block_id)
         text = pattern.sub(lambda m: m.group(1) + "\n".join(lines) + "\n" + m.group(2), text)
+    return text
+
+
+def rewrite_docs(paths, blocks):
+    """Rewrite the marker blocks of every document in `paths`; a block may live in any of them."""
+    found = set()
+    for path in paths:
+        with open(path) as handle:
+            text = handle.read()
+        with open(path, "w") as handle:
+            handle.write(rewrite_blocks(text, blocks, found))
+    for block_id in blocks:
+        if block_id not in found:
+            print(f"warning: no marker block '{block_id}' in the documents", file=sys.stderr)
+
+
+def read_docs(paths):
+    text = ""
+    for path in paths:
+        with open(path) as handle:
+            text += handle.read() + "\n"
     return text
 
 
@@ -857,7 +881,8 @@ def preview_document(blocks, reps, cells):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--results", help="directory written by run_benchmarks.sh")
-    parser.add_argument("--doc", help="markdown document with bench:begin/bench:end blocks")
+    parser.add_argument("--doc", nargs="+",
+                        help="markdown documents with bench:begin/bench:end blocks (each block in one of them)")
     parser.add_argument("--csv", help="write per-cell statistics here")
     parser.add_argument("--tex", help="write the LaTeX benchmark teaser here")
     parser.add_argument("--preview", metavar="DIR",
@@ -885,17 +910,13 @@ def main():
         if not blocks:
             sys.exit(f"no cross-library rows in {args.compare}")
         if args.doc:
-            with open(args.doc) as handle:
-                text = handle.read()
-            with open(args.doc, "w") as handle:
-                handle.write(rewrite_blocks(text, blocks))
+            rewrite_docs(args.doc, blocks)
         print(f"{len(blocks)} cross-library tables: {', '.join(sorted(blocks))}")
 
     if args.cross_library_tex:
         if not args.doc:
             parser.error("--cross-library-tex needs --doc")
-        with open(args.doc) as handle:
-            write_cross_library(args.cross_library_tex, handle.read())
+        write_cross_library(args.cross_library_tex, read_docs(args.doc))
 
     if args.compare or (args.cross_library_tex and not args.results):
         return
@@ -928,10 +949,7 @@ def main():
         sys.exit(f"missing measurements ({len(cells.missing)}), e.g. {sorted(cells.missing)[:3]}")
 
     if args.doc:
-        with open(args.doc) as handle:
-            text = handle.read()
-        with open(args.doc, "w") as handle:
-            handle.write(rewrite_blocks(text, blocks))
+        rewrite_docs(args.doc, blocks)
     if args.csv:
         write_csv(args.csv, cells)
     if args.tex:

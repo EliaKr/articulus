@@ -1,4 +1,4 @@
-# 08 — simd_batch {#ex08}
+# 8. SIMD batch
 
 ## The big picture
 
@@ -93,4 +93,4 @@ const double batch_us = microseconds(repetitions, [&] { simd::rnea(model, batch)
 ```
 
 A batch size that is not a multiple of the SIMD width exercises the tail-lane handling
-(`docs/usage.md`'s "Allocation, memory, and batch size") without a dedicated test binary.
+([SIMD batches: allocation, memory, and batch size](../guides/simd.md#allocation-memory-and-batch-size)) without a dedicated test binary.

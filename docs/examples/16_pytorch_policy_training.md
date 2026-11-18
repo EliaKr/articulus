@@ -1,4 +1,4 @@
-# 16 — pytorch_policy_training {#ex16}
+# 16. PyTorch: policy training
 
 Python only: there is no C++ port, since PyTorch is a Python library (and an optional dependency
 -- the rest of Articulus does not need it installed; the example prints a message and exits 0 if
@@ -18,7 +18,7 @@ call in the unrolled graph -- into the policy's weights, optimized with `torch.o
 ## Walkthrough
 
 **The setup.** A fixed-base Panda arm (`nq == nv`, so `q` is a plain `(batch, nv)` tensor, no
-`Configuration` needed -- see docs/python.md's "Differentiable dynamics (PyTorch)"). `tau` combines
+`Configuration` needed -- see [PyTorch: differentiable dynamics](../guides/pytorch.md#differentiable-dynamics-pytorch)). `tau` combines
 three terms, the same `g(q) - K_d v` structure as example 06's gravity compensation (so the rollout
 is stable before the policy learns anything) plus the learned correction:
 

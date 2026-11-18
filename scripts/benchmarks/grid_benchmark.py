@@ -9,7 +9,7 @@ exposes. There is no Jacobian row: GRiD's analogue (``end_effector_pose_gradient
 end-effector-specific, not an arbitrary-frame ``frame_jacobian`` like Articulus/Bard's, so it
 is intentionally excluded here, the same way the Bard comparison documents its own exclusions
 (see ``bard_benchmark.py`` and the "Important comparison details" section of
-``docs/benchmarks.md``).
+``docs/benchmarks/cross-library.md``).
 
 Model registration (URDF parsing, CUDA codegen, nvcc compile, caching under
 ``~/.cache/grid-rbd/``) happens once per (model, precision), before any timed region --
@@ -21,7 +21,7 @@ on this backend, unlike Articulus's CUDA path), so every GRiD timing here is inh
 end-to-end. Articulus is therefore timed and printed in *both* modes -- "compute" (``download=
 False``, device-resident) and "end-to-end" (``download=True``) -- but only the end-to-end row is
 the fair comparison against GRiD; the compute row is for context, same spirit as the "C / E"
-pairs in ``docs/benchmarks.md``.
+pairs in ``docs/benchmarks/cross-library.md``.
 
 Only use Go2 and G1 (the two robots common to Articulus's assets, GRiD's shipped config, and
 the existing Bard comparison), and only ``algorithm_list=["inverse_dynamics", "aba", "crba",

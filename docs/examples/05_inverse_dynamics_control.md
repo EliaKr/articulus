@@ -1,4 +1,4 @@
-# 05 — inverse_dynamics_control {#ex05}
+# 5. Inverse-dynamics control
 
 ## The big picture
 

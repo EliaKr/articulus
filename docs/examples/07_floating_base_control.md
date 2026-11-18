@@ -1,4 +1,4 @@
-# 07 — floating_base_control {#ex07}
+# 7. Floating-base control
 
 ## The big picture
 

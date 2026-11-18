@@ -7,6 +7,7 @@
 
 PROJECT_NAME           = "Articulus Dynamics"
 PROJECT_BRIEF          = "Low-latency rigid-body kinematics and dynamics"
+PROJECT_LOGO           = docs/assets/articulus_logo_small.png
 PROJECT_NUMBER         = "0.1.0"
 OUTPUT_DIRECTORY       = docs/api
 CREATE_SUBDIRS         = NO
@@ -15,19 +16,10 @@ FULL_PATH_NAMES        = YES
 STRIP_FROM_PATH        = .
 
 INPUT                 = include/articulus \
-                        docs/developers.md \
-                        docs/core.md \
-                        docs/usage.md \
-                        docs/examples.md \
-                        docs/examples \
-                        docs/python.md \
-                        docs/errors.md \
-                        docs/benchmarks.md
+                        docs/doxygen/mainpage.md
 EXAMPLE_PATH          = examples
 IMAGE_PATH            = docs/assets
-HTML_EXTRA_FILES      = docs/articulus_math.pdf \
-                        docs/articulus_implementation.pdf \
-                        docs/doxygen/awesome/doxygen-awesome-darkmode-toggle.js \
+HTML_EXTRA_FILES      = docs/doxygen/awesome/doxygen-awesome-darkmode-toggle.js \
                         docs/doxygen/awesome/doxygen-awesome-fragment-copy-button.js \
                         docs/doxygen/awesome/doxygen-awesome-paragraph-link.js \
                         docs/doxygen/awesome/doxygen-awesome-interactive-toc.js \
@@ -38,7 +30,7 @@ RECURSIVE             = YES
 EXCLUDE               = include/articulus/algorithm/detail
 EXCLUDE_PATTERNS      = */detail/*
 
-USE_MDFILE_AS_MAINPAGE = docs/developers.md
+USE_MDFILE_AS_MAINPAGE = docs/doxygen/mainpage.md
 MARKDOWN_SUPPORT       = YES
 MARKDOWN_STRICT        = YES
 # Do not infer links from ordinary prose/code paths. File paths in the Markdown
@@ -132,7 +124,7 @@ ALIASES               += "math=\par Mathematical definition^^" \
                          "hint=\par Hints^^" \
                          "layout=\par Memory layout^^" \
                          "failure=\par Failure behaviour^^" \
-                         "guide{2}=\par Reference^^ \2 of <a href=\"articulus_\1.pdf\">articulus_\1.pdf</a>^^"
+                         "guide{2}=\par Reference^^ \2 of <a href=\"../../articulus_\1.pdf\">articulus_\1.pdf</a>^^"
 
 EXCLUDE_SYMBOLS        = articulus::detail articulus::detail::* articulus::simd::detail \
                          articulus::simd::detail::* articulus::cuda::detail articulus::cuda::detail::*

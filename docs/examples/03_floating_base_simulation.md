@@ -1,4 +1,4 @@
-# 03 — floating_base_simulation {#ex03}
+# 3. Floating-base simulation
 
 ## The big picture
 

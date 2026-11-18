@@ -1,4 +1,4 @@
-# 13 — directional_derivatives_jvp {#ex13}
+# 13. Directional derivatives (JVP)
 
 ## The big picture
 
@@ -14,9 +14,9 @@ specifically to prove the tangent-length convention holds even when `nq != nv`.
 
 Formally, a JVP evaluates the directional derivative of a map $f$ at $x$ along a direction
 $\delta x$:
-```math
+$$
 \mathrm df(x)[\delta x] = \left.\frac{d}{d\varepsilon}\right|_{\varepsilon=0} f(x+\varepsilon\,\delta x) = Jf(x)\,\delta x,
-```
+$$
 computed without ever forming the Jacobian $Jf$ — only the (cheap) one-sided limit along one
 direction. The four functions below are four different $f$'s sharing this one definition, all fed
 the same random $\delta x = (dq, dv, dx)$:

@@ -4,7 +4,7 @@ The `SE3`/`SO3`/`SE2` manifold types run on CPU and CUDA tensors, built on `arti
 and `articulus.cuda`'s batched primal operations and their analytic, matrix-free JVPs/VJPs (see
 `include/articulus/manifold/se3.hpp` and the "Derivation of the SE(3) exponential and its
 Jacobians" and "Differentiating geometric operations" sections of `docs/articulus_math.pdf`). `aba`/`rnea`/`mass_matvec`/`inverse_mass_matvec` are not: each also has a CUDA path
-(see their own paragraph below and `docs/python.md`'s "Differentiable dynamics (PyTorch)").
+(see their own paragraph below and `docs/guides/pytorch.md`'s "Differentiable dynamics (PyTorch)").
 
 The central design question for a pose-valued PyTorch layer is: a pose's persistent storage
 `(quaternion, translation) in R^7` and its intrinsic local perturbation `R^6` have different
@@ -847,7 +847,7 @@ def _thread_team(torch) -> "tuple[int, int] | None":
             warnings.warn(
                 f"articulus.torch cannot run on PyTorch's threads ({_OPENMP_PARALLEL[1]}), so "
                 "threads=0 uses a thread pool of its own, which can compete with PyTorch's "
-                "threads and slow both down; see 'PyTorch's threads' in docs/python.md",
+                "threads and slow both down; see 'PyTorch's threads' in docs/guides/pytorch.md",
                 RuntimeWarning, stacklevel=2)
     parallel = _OPENMP_PARALLEL[0]
     return None if parallel is None else (parallel, torch.get_num_threads())

@@ -2,8 +2,8 @@
 
 // A small, dependency-free (no Eigen, no Pinocchio) static contact-wrench
 // solver used by the floating-base simulation scenario. cuda/simulation.cu
-// intentionally links neither Eigen nor Pinocchio (see docs/core.md: "it is
-// not linked into the CUDA benchmark"), so its floating-balance rows need an
+// intentionally links neither Eigen nor Pinocchio (Pinocchio is never linked into the CUDA
+// executable; see docs/benchmarks/running.md), so its floating-balance rows need an
 // Articulus-only way to compute the same physical quantity that
 // host/simulation.cpp obtains from Pinocchio for its own Pinocchio
 // reference row. host/simulation.cpp uses this solver too for every

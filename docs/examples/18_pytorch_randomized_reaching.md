@@ -1,4 +1,4 @@
-# 18 — pytorch_randomized_reaching {#ex18}
+# 18. PyTorch: randomized reaching
 
 Python only: there is no C++ port, since PyTorch is a Python library. Optional, like example 15: it prints a message and
 exits 0 if PyTorch is not installed. It runs on the GPU when one is available; `--device cpu` forces the CPU.

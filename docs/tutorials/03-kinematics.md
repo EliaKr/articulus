@@ -1,0 +1,107 @@
+# 3. Kinematics, frames and Jacobians
+
+Kinematics answers where everything is and how fast it moves, given `q` and `v`.
+
+## Poses
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/03_kinematics.py:poses"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/03_kinematics.cpp:poses"
+    ```
+
+Python returns poses as 4x4 homogeneous matrices; C++ as `SE3` values (a rotation matrix and a
+translation). All are the poses of the bodies and frames in the world.
+
+## Velocities
+
+A spatial velocity has an angular and a linear part, in that order everywhere in Articulus. It can be
+expressed in three ways (`ReferenceFrame`):
+
+| | axes | linear velocity of |
+|---|---|---|
+| `LOCAL` | the frame's own | the frame's origin |
+| `LOCAL_WORLD_ALIGNED` | the world's | the frame's origin |
+| `WORLD` | the world's | the point at the world origin |
+
+`LOCAL_WORLD_ALIGNED` is usually what you want for a foot or an end effector: "how fast does the foot
+move, in world coordinates".
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/03_kinematics.py:frame_kinematics"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/03_kinematics.cpp:velocity"
+    ```
+
+## Jacobians
+
+A frame's Jacobian `J` (6 x `nv`) maps the robot's velocity to the frame's: `J v` is the frame velocity,
+in the same reference frame.
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/03_kinematics.py:jacobian"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/03_kinematics.cpp:jacobian"
+    ```
+
+In C++ the Jacobian is column-major, `J[6 * column + row]` (each column is one coordinate's motion).
+
+## The center of mass
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/03_kinematics.py:com"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/03_kinematics.cpp:com"
+    ```
+
+## Reuse the work: the workspace
+
+Every function that takes `q` recomputes the kinematics from scratch. When you need several things at
+the same state, compute the poses once into a **workspace** and query it. With `compute_jacobians`, each
+Jacobian then only transforms what is specific to its frame:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/03_kinematics.py:workspace"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/03_kinematics.cpp:workspace"
+    ```
+
+In C++ you always pass a workspace; in Python every model has a default one, and you pass your own with
+`workspace=` to cache results or to use the model from several threads (one workspace per thread).
+[Workspaces](../concepts/workspaces.md) explains what each kind of workspace holds.
+
+## Next
+
+- [Lesson 4](04-dynamics.md): dynamics.
+- [One robot on the CPU](../guides/cpu.md): every kinematics function, the Jacobian time derivatives.
+- [Frames and conventions](../concepts/frames.md): the exact conventions of poses, motions and forces.

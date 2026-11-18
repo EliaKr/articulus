@@ -22,7 +22,7 @@
 //
 // Each visited body adds its own column, eliminates its regular coordinate
 // (D q = u_j - U^T A_lock - (S^T Ub) y), eliminates the variables whose lca it
-// is, and passes the rest (Ub, Db, e) to its parent. See docs/core.md.
+// is, and passes the rest (Ub, Db, e) to its parent. See docs/concepts/mimic.md.
 namespace articulus::detail::algorithm_core
 {
 

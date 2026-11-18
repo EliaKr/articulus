@@ -1,0 +1,258 @@
+# Documentation site (Zensical). Build from the repository root:
+#
+#     zensical build        # into site/
+#     zensical serve        # live preview on localhost:8000
+#
+# The C++ API reference is the Doxygen HTML (docs/Doxyfile), built separately and copied into
+# site/reference/cpp/ by the `articulus_docs` CMake target. Neither site/ nor docs/api/ is tracked.
+
+[project]
+site_name = "Articulus Dynamics"
+site_description = "Rigid-body kinematics and dynamics, with analytical derivatives, on one robot, SIMD batches and CUDA"
+site_url = "https://lar.upatras.gr/articulus/"
+repo_url = "https://github.com/upatras-lar/articulus"
+repo_name = "upatras-lar/articulus"
+edit_uri = "edit/master/docs/"
+copyright = "Copyright &copy; 2026 Konstantinos Chatzilygeroudis and the Laboratory of Automation and Robotics (LAR), University of Patras"
+docs_dir = "docs"
+site_dir = "site"
+
+# docs/ also holds the LaTeX guides, the Doxygen configuration and generated Doxygen output.
+exclude_docs = """
+api/
+doxygen/
+Doxyfile
+common/
+implementation/
+math/
+*.tex
+*.bib
+*.csv
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.run.xml
+*.toc
+benchmarks/figures/*.pdf
+"""
+
+extra_css = ["stylesheets/articulus.css"]
+extra_javascript = [
+  "javascripts/mathjax.js",
+  "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js",
+]
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = [
+    "getting-started/installation.md",
+    "getting-started/quickstart.md",
+  ] },
+  { "Tutorials" = [
+    "tutorials/index.md",
+    "tutorials/01-models.md",
+    "tutorials/02-configurations.md",
+    "tutorials/03-kinematics.md",
+    "tutorials/04-dynamics.md",
+    "tutorials/05-derivatives.md",
+    "tutorials/06-jvp-vjp.md",
+    "tutorials/07-simd.md",
+    "tutorials/08-cuda.md",
+    "tutorials/09-pytorch.md",
+    "tutorials/10-viewer.md",
+  ] },
+  { "Guides" = [
+    "guides/index.md",
+    { "Basics" = [
+      "guides/models.md",
+      "guides/cpu.md",
+      "guides/simd.md",
+      "guides/cuda.md",
+    ] },
+    { "Dynamics" = [
+      "guides/centroidal.md",
+      "guides/contacts.md",
+      "guides/constrained-dynamics.md",
+      "guides/simulation.md",
+      "guides/joint-dynamics.md",
+      "guides/parameters.md",
+    ] },
+    { "Python" = [
+      "guides/python.md",
+      "guides/pytorch.md",
+    ] },
+    "guides/viewer.md",
+    "guides/errors.md",
+  ] },
+  { "Differentiation" = [
+    "differentiation/index.md",
+    "differentiation/coverage.md",
+    "differentiation/dense.md",
+    "differentiation/jvp.md",
+    "differentiation/vjp.md",
+    "differentiation/kinematics.md",
+    "differentiation/configuration.md",
+    "differentiation/ml.md",
+  ] },
+  { "Concepts" = [
+    "concepts/workspaces.md",
+    "concepts/state-layout.md",
+    "concepts/configurations.md",
+    "concepts/frames.md",
+    "concepts/backends.md",
+    "concepts/mimic.md",
+    "concepts/limits.md",
+  ] },
+  { "Examples" = [
+    "examples/index.md",
+    { "Single robot" = [
+      "examples/01_basics.md",
+      "examples/02_fixed_base_simulation.md",
+      "examples/03_floating_base_simulation.md",
+      "examples/04_inverse_kinematics.md",
+      "examples/05_inverse_dynamics_control.md",
+      "examples/06_gravity_compensation.md",
+      "examples/07_floating_base_control.md",
+    ] },
+    { "Batches" = [
+      "examples/08_simd_batch.md",
+      "examples/09_cuda_batch.md",
+    ] },
+    { "Viewer" = [
+      "examples/10_visualize_robot.md",
+      "examples/11_multi_robot_viewer.md",
+    ] },
+    { "Derivatives" = [
+      "examples/12_dynamics_derivatives.md",
+      "examples/13_directional_derivatives_jvp.md",
+      "examples/14_cotangents_vjp.md",
+    ] },
+    { "PyTorch" = [
+      "examples/15_pytorch_se3.md",
+      "examples/16_pytorch_policy_training.md",
+      "examples/17_pytorch_cuda_dynamics.md",
+      "examples/18_pytorch_randomized_reaching.md",
+      "examples/19_pytorch_cuda_graphs.md",
+    ] },
+  ] },
+  { "Benchmarks" = [
+    "benchmarks/index.md",
+    "benchmarks/methodology.md",
+    { "Results by family" = [
+      "benchmarks/results/index.md",
+      "benchmarks/results/dynamics.md",
+      "benchmarks/results/derivatives.md",
+      "benchmarks/results/products.md",
+      "benchmarks/results/kinematics.md",
+      "benchmarks/results/jacobians.md",
+      "benchmarks/results/center-of-mass.md",
+      "benchmarks/results/centroidal.md",
+      "benchmarks/results/contacts.md",
+      "benchmarks/results/simulation.md",
+    ] },
+    "benchmarks/scaling.md",
+    "benchmarks/parameters.md",
+    "benchmarks/cross-library.md",
+    "benchmarks/problems.md",
+    "benchmarks/running.md",
+  ] },
+  { "FAQ" = "faq.md" },
+  { "Developers" = [
+    "developers/index.md",
+    "developers/building.md",
+    "developers/testing.md",
+    "developers/guides.md",
+  ] },
+  { "API" = [
+    { "C++ reference" = "reference/index.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+logo = "assets/articulus_logo_small.svg"
+favicon = "assets/articulus_logo_small.png"
+features = [
+  "content.code.annotate",
+  "content.code.copy",
+  "content.code.select",
+  "content.action.edit",
+  "content.footnote.tooltips",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.tabs.sticky",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/upatras-lar/articulus"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.arithmatex.generic = true
+pymdownx.betterem = {}
+pymdownx.caret = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.mark = {}
+pymdownx.smartsymbols = {}
+pymdownx.snippets.base_path = ["."]
+pymdownx.snippets.check_paths = true
+pymdownx.snippets.dedent_subsections = true
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tabbed.combine_header_slug = true
+pymdownx.tasklist.custom_checkbox = true
+pymdownx.tilde = {}

@@ -1,4 +1,4 @@
-# 19 — pytorch_cuda_graphs {#ex19}
+# 19. PyTorch: CUDA graphs
 
 Python only: there is no C++ port, since PyTorch is a Python library. Doubly optional: it prints
 a message and exits 0 if PyTorch is not installed, and again if there is no CUDA build or device

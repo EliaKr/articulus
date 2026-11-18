@@ -1,4 +1,4 @@
-# 10 — visualize_robot {#ex10}
+# 10. Visualize a robot
 
 ## The big picture
 

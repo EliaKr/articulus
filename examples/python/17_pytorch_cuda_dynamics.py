@@ -175,7 +175,7 @@ def main() -> int:
 
 
 # Everything that creates a Model/Workspace/Batch lives inside main(), not at module scope -- see
-# docs/python.md's "Differentiable dynamics (PyTorch)" and example 16's own comment on why.
+# docs/guides/pytorch.md's "Differentiable dynamics (PyTorch)" and example 16's own comment on why.
 status = main()
 gc.collect()
 sys.exit(status)

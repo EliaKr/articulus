@@ -142,7 +142,7 @@ def main():
 # main() returns, those locals drop to zero refcount immediately (while the extension modules are
 # still fully alive to destroy them normally), rather than surviving to interpreter shutdown, whose
 # module-teardown order is unspecified and can otherwise trip nanobind's own leak check with a
-# "leaked ... instances!" warning that is not an actual memory leak (see docs/python.md,
+# "leaked ... instances!" warning that is not an actual memory leak (see docs/guides/pytorch.md,
 # "Differentiable dynamics (PyTorch)"). gc.collect() sweeps up anything still held only via a
 # reference cycle (e.g. an autograd graph referencing its own saved context).
 status = main()

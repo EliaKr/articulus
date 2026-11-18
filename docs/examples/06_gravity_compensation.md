@@ -1,4 +1,4 @@
-# 06 — gravity_compensation {#ex06}
+# 6. Gravity compensation
 
 ## The big picture
 

@@ -1,10 +1,10 @@
-# Building Articulus
+# Building from source
 
 This covers the full build surface: the quick path, the optional backends and
 loaders, and the dependency-resolution modes that back them. For writing code
-against an already-built Articulus, see [usage.md](usage.md); for the guided
-examples, see [examples.md](examples.md); for the Python package, see
-[python.md](python.md).
+against an already-built Articulus, see the [Guides](../guides/index.md); for the guided
+examples, see [Examples](../examples/index.md); for the Python package, see
+[Python bindings](../guides/python.md) and [Installation](../getting-started/installation.md).
 
 ## Quick build and test
 
@@ -16,49 +16,6 @@ ctest --test-dir build --output-on-failure
 
 The public core API is header-only and has no mandatory dependencies. Every
 backend and loader below is opt-in through a CMake option.
-
-## Installing
-
-`cmake --install` writes the headers, the static helper libraries of the backends that were built,
-and a relocatable CMake package. Fetch the dependencies so the SIMD math and the URDF loader are
-included:
-
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DARTICULUS_DEPENDENCY_MODE=FETCH
-cmake --build build
-cmake --install build --prefix /opt/articulus
-```
-
-Then, in another project (with `CMAKE_PREFIX_PATH` containing the prefix):
-
-```cmake
-find_package(articulus 0.1 REQUIRED COMPONENTS urdf)
-target_link_libraries(my_app PRIVATE articulus::articulus articulus::urdf)
-```
-
-| Target | Component | Installed when | Contents |
-| --- | --- | --- | --- |
-| `articulus::articulus` | always | always | the headers; links the SIMD math helper when SLEEF was found |
-| `articulus::urdf` | `urdf` | the URDF loader is built | the URDF parser |
-| `articulus::viewer` | `viewer` | `ARTICULUS_BUILD_VIEWER=ON` | the browser viewer, with its page embedded in the library |
-| `articulus::cuda` | `cuda` | `ARTICULUS_BUILD_CUDA=ON` | the CUDA backend; the consumer also needs `enable_language(CUDA)` |
-
-SLEEF and TinyXML2 stay private: consumers never look for them. TinyXML2 is compiled into the
-libraries when its sources are available, and otherwise its archive is installed under a private name
-next to them, as the SLEEF archive always is (`libarticulus_private_sleef.a`).
-
-A package minor version is only compatible with itself until 1.0. A prebuilt shared SLEEF or
-TinyXML2 (`ARTICULUS_REQUIRE_STATIC_DEPENDENCIES=OFF`) cannot be packaged, so it turns the install
-rules off with a warning. Use `ARTICULUS_INSTALL=OFF` to omit them yourself; it defaults to `ON` in a
-top-level project and `OFF` with the Python bindings or under `add_subdirectory`.
-
-Set `ARTICULUS_NATIVE_ARCHITECTURE` to a baseline such as `x86-64-v3` for a package that will be
-used on other machines. The architecture is part of the package: Release consumers compile with the
-same `-march` as the libraries, which is what gives them the AVX2 SIMD path. With
-`ARTICULUS_ENABLE_NATIVE_ARCHITECTURE=OFF` no flag is added, and consumers choose for themselves.
-
-`ctest` covers this with `articulus_install`, which installs the build tree to a temporary prefix
-and builds and runs the project in `tests/install` against it.
 
 ## Continuous integration
 
@@ -136,13 +93,13 @@ cmake --build build-examples
 
 Add `-DARTICULUS_BUILD_CUDA=ON` for the CUDA example and
 `-DARTICULUS_BUILD_VIEWER=ON` for the browser viewer; see
-[examples.md](examples.md) for what each of the fourteen guided examples shows.
+[Examples](../examples/index.md) for what each of the fourteen guided examples shows.
 
 URDFs that omit a simulator-provided floating base can opt into one with
 `free_floating_base` (the guided examples pass it for floating robots), or
 directly through `UrdfOptions::free_floating_base`. Programmatic models use
 `Model::add_free_floating_base(...)`. The repository-local URDF fixtures are
-under [assets/urdf](../assets/urdf); only the URDF text is bundled, meshes are
+under [assets/urdf](https://github.com/upatras-lar/articulus/blob/master/assets/urdf); only the URDF text is bundled, meshes are
 intentionally left for applications to resolve separately.
 
 ## CUDA backend

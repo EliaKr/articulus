@@ -10,7 +10,7 @@ namespace articulus_py
     {
 
         // Packing/unpacking matches the SE(3)/free-joint configuration layout documented in
-        // docs/core.md: a pose is (quaternion[w,x,y,z], translation[3]), a twist (and every
+        // docs/concepts/configurations.md: a pose is (quaternion[w,x,y,z], translation[3]), a twist (and every
         // tangent/cotangent on a pose) is (angular[3], linear[3]) -- the same angular-first
         // order as every other spatial vector in the library.
 

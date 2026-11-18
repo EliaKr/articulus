@@ -2,6 +2,7 @@
 /build-*/
 /bench-results*/
 /docs/api/
+/site/
 .DS_Store
 handoff.md
 derivatives-pytorch-jax.md

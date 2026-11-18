@@ -1,4 +1,4 @@
-# 17 — pytorch_cuda_dynamics {#ex17}
+# 17. PyTorch: CUDA dynamics
 
 Python only: there is no C++ port, since PyTorch is a Python library. Doubly optional: it prints
 a message and exits 0 if PyTorch is not installed (like example 15), and again if there is no
@@ -78,7 +78,7 @@ a = at.aba(floating, config_cuda, v_float.cuda(), tau_float.cuda())
 ```
 
 This works because `SE3`/`SO3`/`SE2`'s own `.exp()`/`.from_gram_schmidt()` have a CUDA
-implementation (see docs/python.md's "Differentiable SE(3) poses" section) -- `xi_cuda` never
+implementation (see [Differentiable SE(3) poses](../guides/pytorch.md#differentiable-se3-poses-pytorch)) -- `xi_cuda` never
 leaves the GPU, from the manifold exponential map through the dynamics call and back through
 `backward()`.
 

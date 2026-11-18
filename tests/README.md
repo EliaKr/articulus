@@ -63,8 +63,8 @@ The backend directories use the same family names, so the same algorithm family 
   Pinocchio asset tests are each backend's `asset` family).
 - `../python/tests/` contains the pytest suite of the Python bindings (model building, dynamics identities,
   finite-difference checks of the derivatives, batch-versus-scalar parity on SIMD and, when a device is present, CUDA, validation and `float32`); see
-  `docs/python.md`.
-- `../examples/cpp/` and `../examples/python/` hold the guided examples ([docs/examples.md](../docs/examples.md)).
+  `docs/guides/python.md`.
+- `../examples/cpp/` and `../examples/python/` hold the guided examples ([docs/examples/index.md](../docs/examples/index.md)).
   They verify their own results, so each C++ example is a CTest test (`articulus_example_*`, when examples and
   tests are both enabled) and the Python ones run under `python/tests/test_examples.py`.
 - `pinocchio/` contains comparison tests only; Pinocchio is not part of the

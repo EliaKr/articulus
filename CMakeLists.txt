@@ -153,6 +153,21 @@ if(ARTICULUS_BUILD_DOCS)
     if(TARGET articulus_pdfs)
         add_dependencies(articulus_docs articulus_pdfs)
     endif()
+
+    # The documentation site (zensical.toml): the guides from docs/, then the Doxygen reference
+    # copied into site/reference/cpp/. Both site/ and docs/api/ are generated and not tracked.
+    find_program(ARTICULUS_ZENSICAL zensical)
+    if(ARTICULUS_ZENSICAL)
+        add_custom_target(articulus_site
+            COMMAND "${ARTICULUS_ZENSICAL}" build --clean
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/html"
+                "${CMAKE_CURRENT_SOURCE_DIR}/site/reference/cpp"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            COMMENT "Building the documentation site into site/")
+        add_dependencies(articulus_site articulus_docs)
+    else()
+        message(STATUS "zensical not found (pip install zensical): the articulus_site target is not available")
+    endif()
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusDependencies.cmake")
@@ -542,7 +557,7 @@ if(ARTICULUS_BUILD_BENCHMARKS)
             benchmarks/host/contacts.cpp
             benchmarks/host/simulation.cpp)
 
-    # Memory and upload cost of per-robot parameters (docs/benchmarks.md); glibc's mallinfo2 and,
+    # Memory and upload cost of per-robot parameters (docs/benchmarks/parameters.md); glibc's mallinfo2 and,
     # on the device, cudaMemGetInfo measure the memory. Not smoke-tested: they are not rows.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(articulus_parameter_cost benchmarks/host/parameter_cost.cpp)
@@ -584,7 +599,7 @@ if(ARTICULUS_BUILD_BENCHMARKS)
     endif()
 endif()
 
-# The guided examples in examples/cpp (mirrored in examples/python; see docs/examples.md): each one runs
+# The guided examples in examples/cpp (mirrored in examples/python; see docs/examples/index.md): each one runs
 # headless by default, checks its own results, and takes --viewer to watch it in a browser when the viewer is
 # built. The SIMD example is always built, the CUDA one when the CUDA backend is.
 if(ARTICULUS_BUILD_EXAMPLES AND TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")

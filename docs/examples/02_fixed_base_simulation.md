@@ -1,4 +1,4 @@
-# 02 — fixed_base_simulation {#ex02}
+# 2. Fixed-base simulation
 
 ## The big picture
 

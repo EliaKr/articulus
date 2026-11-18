@@ -1,0 +1,76 @@
+/* Articulus colors (from the logo: orange #e57e46, charcoal #2c2e32) and layout tweaks. */
+
+:root,
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #2c2e32;
+  --md-primary-fg-color--light: #474a4a;
+  --md-primary-fg-color--dark: #1e2023;
+  --md-accent-fg-color: #c45f27;
+  --md-accent-fg-color--transparent: rgba(229, 126, 70, 0.1);
+  --md-typeset-a-color: #b3541f; /* darker than the logo's orange, for contrast on white */
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #e57e46;
+  --md-primary-fg-color--light: #f0a37a;
+  --md-primary-fg-color--dark: #c45f27;
+  --md-accent-fg-color: #f0a37a;
+  --md-accent-fg-color--transparent: rgba(229, 126, 70, 0.12);
+  --md-typeset-a-color: #ef9564;
+}
+
+/* Wider pages: the code examples are written for 100-column lines. */
+.md-grid {
+  max-width: 1500px;
+}
+
+/* The logo is dark on transparent: give it a light tile in the dark scheme. */
+[data-md-color-scheme="slate"] .md-header__button.md-logo img {
+  background: #f5f5f5;
+  border-radius: 6px;
+  padding: 2px;
+}
+
+/* Home page. */
+.articulus-hero {
+  text-align: center;
+  margin: 0 auto 2rem;
+}
+
+.articulus-hero-logo {
+  width: min(560px, 90%);
+}
+
+[data-md-color-scheme="slate"] .articulus-hero-logo {
+  background: #f5f5f5;
+  border-radius: 12px;
+  padding: 0.6rem 1rem;
+}
+
+.articulus-hero p strong {
+  font-size: 1.15em;
+}
+
+.articulus-hero .md-button {
+  margin: 0.25rem;
+}
+
+/* Benchmark tables are wide: let them scroll rather than squeeze. */
+.md-typeset details table:not([class]) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  font-size: 0.68rem;
+}
+
+/* The home page has its own hero instead of a title. */
+.md-content__inner:has(.articulus-hero) > h1 {
+  display: none;
+}
+
+/* Cards: at most three per row, so six cards make two even rows. */
+@media screen and (min-width: 60em) {
+  .md-typeset .grid.cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

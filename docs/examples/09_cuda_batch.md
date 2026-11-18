@@ -1,4 +1,4 @@
-# 09 — cuda_batch {#ex09}
+# 9. CUDA batch
 
 ## The big picture
 

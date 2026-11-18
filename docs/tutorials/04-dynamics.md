@@ -1,0 +1,96 @@
+# 4. Dynamics
+
+The equations of motion of a robot are
+
+$$
+M(q)\,a + h(q, v) = \tau
+$$
+
+where $a$ are the accelerations, $\tau$ the joint forces, $M$ the mass matrix and $h = C(q,v)\,v + g(q)$
+the Coriolis, centrifugal and gravity terms. All sizes are `nv`.
+
+## Inverse and forward dynamics
+
+- **RNEA** (inverse dynamics) computes the forces $\tau$ that produce given accelerations: what a
+  controller needs.
+- **ABA** (forward dynamics) computes the accelerations $a$ that given forces produce: what a simulator
+  needs.
+
+Both run in time linear in the number of bodies, without ever forming $M$.
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/04_dynamics.py:rnea_aba"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/04_dynamics.cpp:rnea_aba"
+    ```
+
+For the floating base, the first six entries of $\tau$ are a wrench on the base. A real legged robot
+cannot produce it without contacts ([Contacts](../guides/contacts.md)); for now, it is the force a
+"hand of god" would apply.
+
+## The terms of the equation
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/04_dynamics.py:terms"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/04_dynamics.cpp:terms"
+    ```
+
+`crba` computes $M(q)$ with the composite rigid-body algorithm, and `inverse_mass_matrix` computes
+$M(q)^{-1}$ directly from the articulated-body recursion, without inverting a matrix.
+
+## External forces
+
+A wrench on a body (a push, a payload, a contact you computed yourself) is one `(torque, force)` pair
+per body, in that body's frame:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/04_dynamics.py:external"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/04_dynamics.cpp:external"
+    ```
+
+## A first simulation
+
+ABA and `integrate` are all a simulator needs. With no torques and nothing to stand on, Go2 falls:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/04_dynamics.py:simulate"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/04_dynamics.cpp:simulate"
+    ```
+
+The semi-implicit Euler step updates the velocity first and moves with the new one, which keeps
+energy much better than the explicit order. Articulus has this step built in for batches, with its
+derivatives ([Simulation steps](../guides/simulation.md)).
+
+## Next
+
+- [Lesson 5](05-derivatives.md): derivatives.
+- [Nonlinear effects, Coriolis and centroidal dynamics](../guides/centroidal.md),
+  [Contacts](../guides/contacts.md), [Constrained dynamics](../guides/constrained-dynamics.md) and
+  [Armature, damping and friction](../guides/joint-dynamics.md).

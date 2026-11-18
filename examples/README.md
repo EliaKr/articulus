@@ -27,5 +27,5 @@ plus five Python-only examples (15-19, PyTorch):
 
 Every example runs headless, checks its own results (non-zero exit on failure) and, where it makes sense, takes
 `--viewer`. How to build and run them, the common options and the design notes are in
-[../docs/examples.md](../docs/examples.md), with one detailed walkthrough page per example in
+[../docs/examples/index.md](../docs/examples/index.md), with one detailed walkthrough page per example in
 [../docs/examples/](../docs/examples/). `common.hpp` / `common.py` hold the shared helpers.

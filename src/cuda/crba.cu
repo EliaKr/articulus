@@ -33,7 +33,7 @@ namespace articulus::cuda
             // local instead of adding a second per-body force matrix" choice
             // applies. crba() (the original dense-SpatialMatrix6 ancestor
             // walk) and crba_subtree() (the scalar CPU backend's choice) are
-            // still available for comparison; see the CRBA section of docs/benchmarks.md.
+            // still available for comparison; see docs/benchmarks/results/dynamics.md.
             articulus::detail::algorithm_core::crba_rigid(dynamics_context, M);
         }
 

@@ -1,4 +1,4 @@
-# 01 — basics {#ex01}
+# 1. Basics
 
 ## The big picture
 
@@ -65,9 +65,9 @@ forward_frame_kinematics(model, workspace, q.data(), body_poses.data(), frame_po
 
 Every dynamics call from here on evaluates or inverts one equation, the joint-space equations of
 motion:
-```math
+$$
 M(q)\dot v + h(q, v) = \tau,\qquad h(q,v) = C(q,v)v + g(q),
-```
+$$
 where $h$ bundles the velocity-dependent Coriolis/centrifugal terms and gravity, and $M(q)$ is the
 joint-space mass matrix. `rnea(q, v, a)` evaluates the left-hand side at a *given* acceleration — it
 returns $M(q)a + h(q,v)$ — which is affine in `a`, so calling it once with the real `a` and once with

@@ -181,7 +181,7 @@ Pinocchio's linear-then-angular layout, quaternion order and free-flyer tangent 
 ## Guided examples
 
 Sources: [`../examples/cpp/`](../examples/cpp), [`../examples/python/`](../examples/python) (see
-[`../docs/examples.md`](../docs/examples.md)); Python driver:
+[`../docs/examples/index.md`](../docs/examples/index.md)); Python driver:
 [`../python/tests/test_examples.py`](../python/tests/test_examples.py).
 
 Each example exits non-zero when one of its own checks fails; CTest runs the C++ executables

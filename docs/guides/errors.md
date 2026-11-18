@@ -1,4 +1,4 @@
-# Invalid input and error behavior
+# Errors and invalid input
 
 Articulus checks its inputs in two tiers. The exception type identifies whether
 the problem is in the caller's data, the requested index, the operation order,

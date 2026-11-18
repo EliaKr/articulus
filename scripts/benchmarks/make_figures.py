@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Curated benchmark figures for the docs and the paper, from a run_benchmarks.sh result directory.
 
-    scripts/benchmarks/make_figures.py --results bench-results --out docs/figures \\
+    scripts/benchmarks/make_figures.py --results bench-results --out docs/benchmarks/figures \\
         [--problems ~/articulus-problems/results-2026-11-11]
 
 Every figure is written three times: <name>-light.svg and <name>-dark.svg for the docs (a

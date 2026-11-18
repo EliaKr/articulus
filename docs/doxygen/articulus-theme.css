@@ -27,3 +27,18 @@
 }
 #articulus-search-results .as-badge { background: transparent; border: 1px solid var(--separator-color); color: var(--page-secondary-foreground-color); }
 #articulus-search-results .as-empty { padding: 12px; color: var(--page-secondary-foreground-color); }
+
+/* Articulus colors, matching the documentation site (logo orange and charcoal). */
+html {
+  --primary-color: #b3541f;
+  --primary-dark-color: #8f4318;
+  --primary-light-color: #e57e46;
+}
+html.dark-mode {
+  --primary-color: #e57e46;
+  --primary-dark-color: #f0a37a;
+  --primary-light-color: #c45f27;
+}
+
+#articulus-site-link { font-size: 0.85em; margin-top: 2px; }
+#articulus-site-link a { color: var(--primary-color); }

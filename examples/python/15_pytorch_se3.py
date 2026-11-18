@@ -1,7 +1,7 @@
 """Differentiable SE(3) poses with PyTorch (`articulus.torch`): fit two unknown poses a, b by
 gradient descent so that their composition a @ b matches a target pose, through the
 six-dimensional log6 residual -- end to end with ordinary `loss.backward()`, with no quaternion
-ever carrying a gradient (see docs/python.md, "Differentiable SE(3) poses (PyTorch)", and the
+ever carrying a gradient (see docs/guides/pytorch.md, "Differentiable SE(3) poses (PyTorch)", and the
 SE(3)-derivative sections of docs/articulus_math.pdf). A second part does the same for `aba`/`rnea` on a model with
 a floating (SE3) base, a ball (SO3) joint and a planar (SE2) joint, via `at.Configuration` --
 checked the same way, with `torch.autograd.gradcheck`. This is Python-only: PyTorch is an
@@ -90,7 +90,7 @@ report.small(float((moved_fitted - moved_target).abs().max()), 1e-3,
 # ---- Part 2: aba/rnea through a Configuration, with SE3/SO3/SE2/revolute joints ----------------
 # `Configuration` auto-wraps each body's q-block by its joint kind (`model.joint_kinds`): an SE3
 # for the floating base, an SO3 for the ball joint, an SE2 for the planar one, and a plain tensor
-# for the revolute hinge -- callers never slice q by hand (see docs/python.md, "Differentiable
+# for the revolute hinge -- callers never slice q by hand (see docs/guides/pytorch.md, "Differentiable
 # dynamics (PyTorch)"). Gradients flow from aba's/rnea's output straight back into xi_base,
 # xi_ball, xi_planar and angle, through the same carrier mechanism Part 1 used for SE3 alone.
 model = arti.Model()

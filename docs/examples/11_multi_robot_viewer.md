@@ -1,4 +1,4 @@
-# 11 — multi_robot_viewer {#ex11}
+# 11. Multi-robot viewer
 
 ## The big picture
 

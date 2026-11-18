@@ -24,12 +24,12 @@ public core API is header-only, with no mandatory dependencies.
   depending on the algorithm and precision (see [Benchmarks](#benchmarks)).
 - **Mimic joints that work on every algorithm, including ABA.** Real DOF folding for mimic
   joints across kinematics, RNEA, ABA, CRBA, and their derivatives (see
-  [docs/core.md](docs/core.md#mimic-joints)).
+  [Mimic joints](docs/concepts/mimic.md)).
 - **Analytical derivatives on every backend**, not only on the scalar reference path: dense
   Jacobians, forward-mode JVPs and reverse-mode VJPs, matrix-free where possible.
 - **Per-robot parameters for domain randomization.** Every robot of a batch can carry its own
   inertias, gravity, armature, damping and friction, on SIMD and CUDA alike, for every algorithm
-  and its state derivatives (see [docs/benchmarks.md](docs/benchmarks.md#per-robot-parameters) for
+  and its state derivatives (see [the benchmarks](docs/benchmarks/parameters.md) for
   the cost).
 - **Contacts and constrained dynamics.** Contact forces in RNEA and ABA, a proximal constrained
   ABA and a direct solver, impulse dynamics and the Delassus matrix, all with derivatives on every
@@ -165,14 +165,14 @@ through time on robots that each have their own masses, gravity, armature, dampi
 
 The same algorithms run batched on CPU SIMD lanes or on the GPU through the matching
 `articulus::simd`/CUDA entry points (C++) or `articulus.cuda` (Python) and a shared
-`BatchState` layout; see [docs/usage.md](docs/usage.md) and [docs/python.md](docs/python.md).
+`BatchState` layout; see the [tutorials](docs/tutorials/index.md) and [guides](docs/guides/index.md).
 Nineteen guided examples cover the basics through SIMD/CUDA batches, a multi-robot viewer, the
-analytical-derivative APIs and PyTorch training loops (see [docs/examples.md](docs/examples.md)).
+analytical-derivative APIs and PyTorch training loops (see [Examples](docs/examples/index.md)).
 
 ## Benchmarks
 
 The numbers below are a snapshot from the reproducible methodology in
-[docs/benchmarks.md](docs/benchmarks.md) (which has the full tables, every model/pose combination,
+[the benchmark report](docs/benchmarks/index.md) (which has the full tables, every model/pose combination,
 and run-to-run variability); treat them as directional, not a guarantee for your own hardware.
 Speed-up convention: `P` is Pinocchio time / Articulus scalar-CPU time, `S` is scalar-CPU /
 Articulus SIMD time, `C64`/`C32` are scalar-CPU / Articulus CUDA time in double/float. Values
@@ -185,7 +185,7 @@ above `1.00x` mean Articulus is faster.
 | CRBA | 0.96x – 1.20x | 0.98x – 2.02x | 13.50x – 17.35x | 31.98x – 49.96x |
 
 Scalar-CPU CRBA has runtime comparable to Pinocchio, with time ratios of 0.96x–1.20x (see the
-[CRBA section](docs/benchmarks.md#crba) for profiling details). Scalar-CPU RNEA and ABA show
+[dynamics results](docs/benchmarks/results/dynamics.md) for profiling details). Scalar-CPU RNEA and ABA show
 1.52x–2.21x speedups relative to Pinocchio. Across these three algorithms, SIMD provides
 0.98x–2.19x speedups relative to scalar CPU, and CUDA provides 13.50x–66.21x depending on
 precision.
@@ -196,8 +196,8 @@ Optional cross-library comparisons are also in `scripts/benchmarks/`: against
 autodiff against the analytical VJPs) in `frax_benchmark.py`, and against
 [GRiD](https://github.com/A2R-Lab/GRiD) (RNEA/ABA/CRBA/Minv, fed Articulus's own Go2/G1 URDFs so
 both libraries load byte-identical models) in `grid_benchmark.py`; see
-[docs/benchmarks.md](docs/benchmarks.md#running-the-benchmark-executables-directly) for the exact
-invocations and [Cross-library comparisons](docs/benchmarks.md#cross-library-comparisons) for the
+[Running the benchmarks](docs/benchmarks/running.md) for the exact
+invocations and [Cross-library comparisons](docs/benchmarks/cross-library.md) for the
 results. Articulus has lower measured runtimes than Bard except for three configurations
 (the G1 double-precision Jacobian on the CPU from 1024 robots). Relative to frax, Articulus has
 lower runtimes in every measured CPU configuration (3.1–15x speedups on dynamics, up to 54x on
@@ -207,7 +207,7 @@ GRiD, Articulus has lower runtimes for RNEA, ABA and Minv from about 1024 robots
 CRBA runtimes. GRiD's per-robot-parallel kernels have lower runtimes on small GPU batches, by up
 to about 10% for RNEA and ABA in single precision and more in double.
 
-`problem_benchmark.py` times [whole problems](docs/benchmarks.md#whole-problems) instead of
+`problem_benchmark.py` times [whole problems](docs/benchmarks/problems.md) instead of
 single calls, the same math in Articulus, GRiD, frax and Bard, from 1 to 4096 robots: a PD-controlled
 rollout (with and without per-robot inertias), a trajectory-optimization iteration on forward and
 on inverse dynamics, backpropagation through time and differentiable IK. On the CPU, Articulus's
@@ -235,29 +235,30 @@ ctest --test-dir build --output-on-failure
 Everything else — building the examples, the CUDA and viewer backends, installing and using the
 CMake package, formatting, benchmark CLI flags, the dependency-resolution modes
 (`AUTO`/`FETCH`/`PREBUILT`), the private dependency cache, and the optional Pinocchio comparison
-tests — is in [docs/build.md](docs/build.md).
+tests — is in [Building from source](docs/developers/building.md).
 
 ## Documentation
 
-The two PDF guides are the heart of the documentation: the mathematics guide states the
-conventions and derives each algorithm and its derivatives step by step, and the implementation
-guide explains how the code realizes them on every backend and how they are tested. The Markdown
-guides below cover day-to-day use.
+The documentation site (sources in [`docs/`](docs/index.md), built with `zensical build`; see
+[Documentation workflow](docs/developers/index.md#14-documentation-workflow)) has:
 
-| Doc | Covers |
+| Section | Covers |
 |---|---|
-| [docs/usage.md](docs/usage.md) | Step-by-step API guide: one robot, a SIMD batch, a CUDA batch |
-| [docs/examples.md](docs/examples.md) | The nineteen guided examples, one page each in `docs/examples/` |
-| [docs/python.md](docs/python.md) | The Python bindings |
-| [docs/build.md](docs/build.md) | Every build option, backend, and dependency mode |
-| [docs/core.md](docs/core.md) | Implementation contracts: frames, storage layouts, manifolds, limits |
-| [docs/developers.md](docs/developers.md) | Architecture, conventions, extension workflow, testing checklist |
-| [docs/errors.md](docs/errors.md) | The exception taxonomy and invalid-input rules |
-| [docs/benchmarks.md](docs/benchmarks.md) | Full benchmark methodology and tables |
-| [docs/articulus_math.pdf](docs/articulus_math.pdf) ([.tex](docs/articulus_math.tex)) | Mathematics and algorithms: conventions and derivations |
-| [docs/articulus_implementation.pdf](docs/articulus_implementation.pdf) ([.tex](docs/articulus_implementation.tex)) | Implementation guide: architecture, backends, verification, performance |
+| [Getting started](docs/getting-started/installation.md) | Installation and a five-minute [quickstart](docs/getting-started/quickstart.md) |
+| [Tutorials](docs/tutorials/index.md) | Ten short lessons, in C++ and Python: models, configurations, kinematics, dynamics, derivatives, JVPs/VJPs, SIMD, CUDA, PyTorch, the viewer |
+| [Guides](docs/guides/index.md) | Each topic in depth: backends, contacts, constrained dynamics, simulation, per-robot parameters, Python, PyTorch, the viewer, errors |
+| [Differentiation](docs/differentiation/index.md) | Dense derivatives, JVPs and VJPs: what exists, on which backend, and how to use them in ML pipelines |
+| [Concepts](docs/concepts/workspaces.md) | Workspaces, state layout, configurations and manifolds, frames, backends, mimic joints, limits |
+| [Examples](docs/examples/index.md) | The nineteen guided examples, one page each |
+| [Benchmarks](docs/benchmarks/index.md) | Methodology, results by family, scaling, per-robot parameters, cross-library comparisons |
+| [FAQ](docs/faq.md) | Common questions |
+| [Developer guide](docs/developers/index.md) | Architecture, conventions, extension workflow, [building](docs/developers/building.md), [testing](docs/developers/testing.md) |
 
-Public headers carry Doxygen comments; `docs/developers.md` covers generating the HTML reference.
+The two PDF guides state the conventions and derive each algorithm and its derivatives step by step
+([mathematics](docs/articulus_math.pdf), [.tex](docs/articulus_math.tex)), and explain how the code realizes them
+on every backend and how they are tested ([implementation](docs/articulus_implementation.pdf),
+[.tex](docs/articulus_implementation.tex)). The C++ API reference is generated by Doxygen from the public headers
+and is part of the site.
 
 ## References and acknowledgments
 

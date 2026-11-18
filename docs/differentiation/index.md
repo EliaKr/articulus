@@ -1,0 +1,82 @@
+# Differentiation
+
+Every algorithm in Articulus has closed-form derivatives, written by hand from the spatial-algebra
+recursions rather than produced by automatic differentiation or finite differences, and available on
+every backend: one robot on the CPU, SIMD batches and CUDA batches. They come in three forms.
+
+<div class="grid cards" markdown>
+
+-   :material-matrix: **Dense derivatives**
+
+    ---
+
+    The whole Jacobian, `nv` x `nv` for the dynamics: $\partial\tau/\partial q$, $\partial a/\partial
+    v$, ... For linearizations (MPC, LQR, DDP) and small models.
+
+    [Dense derivatives](dense.md)
+
+-   :material-arrow-right-bold: **JVPs (forward mode)**
+
+    ---
+
+    The change of the outputs along one input direction, $J\,\dot x$, without forming $J$. For
+    sensitivities, Newton-Krylov solvers, directional checks.
+
+    [JVPs](jvp.md)
+
+-   :material-arrow-left-bold: **VJPs (reverse mode)**
+
+    ---
+
+    The gradient of a weighted output with respect to every input, $J^{\mathsf T}\bar y$, without forming
+    $J$. For gradients of losses, backpropagation through time, learning.
+
+    [VJPs](vjp.md)
+
+</div>
+
+## Why matrix-free products matter
+
+A dense derivative of the dynamics costs about `nv` times the dynamics themselves: one column per
+coordinate. Most uses only need its product with a vector, and a JVP or a VJP computes that product in
+one or two passes over the robot, about two to three times the cost of the algorithm alone. For a
+humanoid, that is an order of magnitude less than building the matrix and multiplying it:
+
+![Speed-up of the matrix-free RNEA and ABA JVPs and VJPs over the dense Jacobian route](../benchmarks/figures/products-light.svg#only-light)
+![Speed-up of the matrix-free RNEA and ABA JVPs and VJPs over the dense Jacobian route](../benchmarks/figures/products-dark.svg#only-dark)
+
+The VJPs are what makes Articulus fast inside learning pipelines: the backward pass of
+`articulus.torch.aba` is one call of `aba_vjp`, not a traced graph of the algorithm and not a dense
+Jacobian ([ML pipelines](ml.md)).
+
+## Which one do I need?
+
+| Task | Use |
+|---|---|
+| gradient of a scalar loss (training, trajectory optimization with a first-order method) | VJP |
+| backpropagation through a simulated rollout | VJP of each step (`step_vjp`, or `articulus.torch`) |
+| sensitivity of the outputs to one parameter or direction | JVP |
+| Gauss-Newton or a linearization for MPC / iLQR / DDP | dense derivatives (or `nv` JVPs on a GPU batch) |
+| matrix-vector products with $M$ or $M^{-1}$ | `mass_matvec`, `inverse_mass_matvec` (no matrix) |
+
+## Conventions shared by every derivative
+
+- **Tangent layout.** A derivative with respect to `q` is taken along the joints' tangent directions,
+  so it has `nv` entries per direction even when `nq > nv` (quaternions). Perturb `q` with `integrate`,
+  not by adding to it ([Configurations](../concepts/configurations.md)).
+- **Same layouts as the values.** Tangents and cotangents have the layout of the quantity they belong
+  to: `dq`, `q_bar` like `v`; a matrix cotangent like the matrix.
+- **The value comes free.** A JVP returns the value and its tangent; a VJP returns the value and the
+  cotangents of every input, so a forward and backward pass is one call.
+- **Exact adjoints.** Every VJP is the exact transpose of its JVP: $\bar y\cdot\dot y = \bar x\cdot\dot
+  x$ holds to rounding, and the tests check it for every function.
+
+## In this section
+
+- [Coverage](coverage.md): every differentiable function, per backend and in PyTorch.
+- [Dense derivatives](dense.md), [JVPs](jvp.md), [VJPs](vjp.md): RNEA, ABA and the mass matrix.
+- [Kinematics](kinematics.md): frames, Jacobians and the center of mass.
+- [Configuration operations](configuration.md): `integrate`, `difference`, `interpolate`.
+- [ML pipelines](ml.md): PyTorch, batches with randomized parameters, CUDA graphs.
+
+The derivations are in [Mathematics and algorithms](../articulus_math.pdf).

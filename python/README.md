@@ -41,7 +41,7 @@ matrices; a Jacobian is returned as a Fortran-ordered $(6,n_v)$ array; `Referenc
 `LOCAL_WORLD_ALIGNED` and `WORLD` select the axes and origin of returned motions and Jacobians.
 Inputs must be numpy arrays (other dtypes are converted). Core numerical bindings follow the C++ size/index rules;
 the optional viewer binding additionally validates pose shapes, finite values and primitive dimensions before serving
-JSON (see `../docs/python.md`). C++ `std::invalid_argument` maps to `ValueError`, `std::out_of_range` to `IndexError`
+JSON (see `../docs/guides/python.md`). C++ `std::invalid_argument` maps to `ValueError`, `std::out_of_range` to `IndexError`
 and `std::logic_error` to `RuntimeError`.
 
 ## Installing
@@ -66,7 +66,7 @@ pip install . -Ccmake.define.ARTICULUS_DEPENDENCY_MODE=PREBUILT \
 ```
 
 Add `-Ccmake.define.ARTICULUS_BUILD_CUDA=ON` to also build the CUDA batch backend into the package
-(`articulus.cuda`; see `docs/python.md`).
+(`articulus.cuda`; see `docs/guides/cuda.md`).
 
 For development, configure the repository with `-DARTICULUS_BUILD_PYTHON=ON`, build the `_core`
 target and run `PYTHONPATH=<build>/python python -m pytest python/tests`.

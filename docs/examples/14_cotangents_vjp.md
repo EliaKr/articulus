@@ -1,4 +1,4 @@
-# 14 — cotangents_vjp {#ex14}
+# 14. Cotangents (VJP)
 
 ## The big picture
 
