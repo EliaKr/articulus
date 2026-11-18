@@ -186,10 +186,11 @@ principal-angle and quaternion representations without adding a cuRAND
 dependency.
 
 `Batch`'s own buffers (`q_data()`, `v_data()`, ...) are robot-major, bit-identical to a row-major
-`(batch, dims)` array, so an external buffer in that layout (a PyTorch CUDA tensor) is copied into
-or out of them with a plain device-to-device copy on a caller-given stream. This is what
-`articulus.torch`'s CUDA path (`python/src/cuda.cpp`'s `upload_cuda`/`*_cuda` bindings, see
-[PyTorch: differentiable dynamics](../guides/pytorch.md#differentiable-dynamics-pytorch)) uses to accept and return ordinary
+`(batch, dims)` array, so an external buffer in that layout (a PyTorch CUDA tensor) can stand in for
+one of them: `Batch::bind(cuda::BatchArray::q, data)` makes the batch read and write it in place,
+with no copy (see [CUDA batches](../guides/cuda.md)). This is how `articulus.torch`'s CUDA path
+(`python/src/cuda.cpp`'s `*_cuda` bindings, see
+[PyTorch: differentiable dynamics](../guides/pytorch.md#differentiable-dynamics-pytorch)) accepts and returns ordinary
 `(batch, dims)` PyTorch CUDA tensors.
 
 The CPU SIMD API uses `articulus::simd::Batch<T, Width>` as the convenient

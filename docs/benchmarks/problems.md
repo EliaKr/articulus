@@ -368,11 +368,11 @@ What the tables show:
 The trajopt tables above time an iteration from host inputs to host outputs. In a pipeline whose
 state already lives on the GPU, as PyTorch tensors or JAX arrays, the inputs are uploaded and the
 derivatives consumed there: these tables time the same iteration with the inputs already on the
-device and the results left there (`problem_benchmark.py --trajopt-io device`). Articulus uploads
-with `Batch.upload_cuda` and computes with `aba_derivatives_cuda`, or `rnea_cuda`,
-`rnea_derivatives_cuda` and `crba_cuda`, into preallocated `out=` tensors, so the iteration
-allocates nothing; GRiD takes device tensors and leaves its outputs on the device; frax's arrays
-are placed on the device once. The first column repeats Articulus's host-to-host time from the
+device and the results left there (`problem_benchmark.py --trajopt-io device`). Articulus passes
+the `DeviceModel` and the input tensors to `aba_derivatives_cuda`, or `rnea_cuda`,
+`rnea_derivatives_cuda` and `crba_cuda`, which read them in place and write into preallocated
+`out=` tensors, so the iteration copies and allocates nothing; GRiD takes device tensors and
+leaves its outputs on the device; frax's arrays are placed on the device once. The first column repeats Articulus's host-to-host time from the
 tables above. Every output matches the others (`--check`, as above).
 
 - **What staying on the device saves** grows with the batch: at 4096 robots Articulus's

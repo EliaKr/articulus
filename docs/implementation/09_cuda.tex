@@ -17,6 +17,19 @@ storage for $q$, $v$, $a$, $\tau$, transforms, motions, forces, and ABA
 scratch. The public state and external-force arrays use the layouts of
 Section~\ref{sec:batched-layouts}.
 
+The kernels reach the state, the tangents and cotangents, and the dense and vector results
+(mass matrix and its inverse, the RNEA and ABA derivatives, the JVP and VJP outputs, the last
+Jacobian, the center of mass, the mass-matrix products) only through the batch's pointers, so
+\code{Batch::bind(array, data)} can point one of them at caller-owned device memory in the same
+robot-major layout. A call then reads and writes that memory directly, with no copy in or out.
+Binding allocates the batch's own array first, since the lazy allocations test these pointers,
+then swaps the pointer and keeps the batch's own for \code{unbind}; the destructor restores
+every own pointer before freeing. Bound arrays must not overlap: the derivative kernels also use
+their output arrays as staging, so two outputs sharing memory would corrupt each other. Binding
+and unbinding drop the cached state, but the batch cannot see writes into a bound input, so after
+one the caller calls \code{invalidate\_body\_state()}. A result written into a bound output is
+not in the batch's own array after \code{unbind}.
+
 The target-frame velocity and acceleration kernels use the same core operation
 with a fixed frame index. A kernel thread writes one selected frame value for
 its environment; it does not populate unrelated frame entries. A local target

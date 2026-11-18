@@ -846,8 +846,12 @@ backend, add it to the private bridge or provide a documented fallback.
 CUDA uses a host `Model<T>` copied into a `cuda::DeviceModel<T>`. The device
 model owns device copies of all static arrays required by the core, including
 precomputed ancestor/subtree lists. `cuda::Batch<T>` owns device state and
-workspace; operations are asynchronous with respect to the supplied
-`cudaStream_t` unless the caller synchronizes.
+workspace, or uses caller-owned arrays bound to it (`Batch::bind`); operations are
+asynchronous with respect to the supplied `cudaStream_t` unless the caller
+synchronizes. A new CUDA algorithm reads and writes the batch's arrays only through
+its accessors (`q_data()`, `mass_matrix_device()`, ...), never a cached copy of a
+pointer, so that a bound array is honored; a new output the Python layer should be
+able to write in place gets a `cuda::BatchArray` entry.
 
 For a new CUDA algorithm:
 

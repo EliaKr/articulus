@@ -102,5 +102,5 @@ python 17_pytorch_cuda_dynamics.py --robots 65536
 
 Compare the printed per-robot timings against example 09's raw `articulus.cuda` numbers (no
 PyTorch, no autograd carrier) to see what the PyTorch layer costs on top of the bare CUDA kernels
--- the device-to-device copies between the tensors and `Batch`'s buffers (both `(batch, dims)`,
-so no transpose), the autograd bookkeeping, and the fresh output allocation each call.
+-- binding the tensors to `Batch`'s arrays (both `(batch, dims)`, so they are read and written in
+place, with no copy), the autograd bookkeeping, and the fresh output allocation each call.
