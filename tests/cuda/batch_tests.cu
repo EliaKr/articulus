@@ -10,10 +10,18 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <map>
+#include <memory>
+#include <random>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/cuda_device_array.hpp"
+#include "../support/cuda_mimic_batch.hpp"
+#include "../support/models.hpp"
 #include "../support/test_runner.hpp"
 
 namespace
@@ -222,7 +230,8 @@ namespace
                         expected_body_velocity[body], tolerance,
                         "CUDA boundary body velocity mismatch");
                     articulus_test::expect_motion_near(
-                        body_accelerations[static_cast<std::size_t>(environment) * body_count + body],
+                        body_accelerations[static_cast<std::size_t>(environment) * body_count
+                            + body],
                         expected_body_acceleration[body], tolerance,
                         "CUDA boundary body acceleration mismatch");
                 }
@@ -274,6 +283,167 @@ namespace
         }
     }
 
+    // Every bindable array of one batch bound to caller memory (the outputs filled with NaN
+    // first), the same inputs uploaded to a second batch: each algorithm writes identical results.
+    template <class T> void test_cuda_bound_arrays(const articulus::Model<T>& model)
+    {
+        using articulus::cuda::BatchArray;
+        using articulus_test::DeviceArray;
+        constexpr int batch_size = 37;
+        const int nq = model.nq();
+        const int nv = model.nv();
+        articulus::cuda::DeviceModel<T> device_model(model);
+        articulus::cuda::Batch<T> owned(device_model, batch_size);
+        articulus::cuda::Batch<T> bound(device_model, batch_size);
+
+        std::mt19937_64 rng(11);
+        std::uniform_real_distribution<T> uniform(T(-0.6), T(0.6));
+        articulus::BatchState<T> state(model, batch_size);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            articulus::random_configuration(model, rng, state.q_of(environment));
+            for (int dof = 0; dof < nv; ++dof) {
+                state.v_of(environment)[dof] = uniform(rng);
+                state.a_of(environment)[dof] = uniform(rng);
+                state.tau_of(environment)[dof] = uniform(rng);
+            }
+        }
+        const auto random_vector = [&] {
+            std::vector<T> values(static_cast<std::size_t>(nv) * batch_size);
+            for (T& value : values) {
+                value = uniform(rng);
+            }
+            return values;
+        };
+        const std::vector<T> dq = random_vector(), dv = random_vector(), da = random_vector(),
+                             dtau = random_vector(), tau_bar = random_vector(),
+                             a_bar = random_vector();
+        owned.upload_state(state);
+        owned.upload_tau(state);
+        owned.upload_dq(dq);
+        owned.upload_dv(dv);
+        owned.upload_da(da);
+        owned.upload_dtau(dtau);
+        owned.upload_tau_bar(tau_bar);
+        owned.upload_a_bar(a_bar);
+
+        const std::vector<std::pair<BatchArray, const std::vector<T>*>> inputs {
+            { BatchArray::q, &state.q }, { BatchArray::v, &state.v }, { BatchArray::a, &state.a },
+            { BatchArray::tau, &state.tau }, { BatchArray::dq, &dq }, { BatchArray::dv, &dv },
+            { BatchArray::da, &da }, { BatchArray::dtau, &dtau }, { BatchArray::tau_bar, &tau_bar },
+            { BatchArray::a_bar, &a_bar }
+        };
+        const BatchArray outputs[] { BatchArray::mass_matrix, BatchArray::inverse_mass_matrix,
+            BatchArray::dtau_dq, BatchArray::dtau_dv, BatchArray::ddq_dq, BatchArray::ddq_dv,
+            BatchArray::rnea_jvp_dtau, BatchArray::aba_jvp_da, BatchArray::rnea_vjp_q_bar,
+            BatchArray::rnea_vjp_v_bar, BatchArray::rnea_vjp_a_bar, BatchArray::aba_vjp_tau_bar,
+            BatchArray::aba_vjp_q_bar, BatchArray::aba_vjp_v_bar };
+        // The batch's own q, which must survive the binding unchanged.
+        bound.upload_state(state);
+        const std::vector<T> own_q_before = state.q;
+        std::map<BatchArray, std::unique_ptr<DeviceArray<T>>> memory;
+        for (const auto& [array, values] : inputs) {
+            memory[array] = std::make_unique<DeviceArray<T>>(*values);
+            bound.bind(array, memory[array]->data);
+        }
+        for (const BatchArray array : outputs) {
+            memory[array] = std::make_unique<DeviceArray<T>>(
+                std::vector<T>(bound.array_size(array), std::numeric_limits<T>::quiet_NaN()));
+            bound.bind(array, memory[array]->data);
+        }
+        for (const auto& [array, values] : memory) {
+            articulus_test::expect(bound.is_bound(array) && !owned.is_bound(array),
+                "CUDA bound array not reported bound");
+        }
+        articulus_test::expect(bound.q_data() == memory[BatchArray::q]->data
+                && bound.array_size(BatchArray::q) == static_cast<std::size_t>(nq) * batch_size,
+            "CUDA bound q is not the caller's memory");
+
+        const auto compare = [&](BatchArray array, const T* own, const char* message) {
+            const std::vector<T> expected = download_values(own, owned.array_size(array), message);
+            const std::vector<T> actual = memory[array]->download();
+            for (std::size_t entry = 0; entry < expected.size(); ++entry) {
+                articulus_test::expect(actual[entry] == expected[entry], message);
+            }
+        };
+        const auto run = [&](auto algorithm) {
+            algorithm(owned);
+            algorithm(bound);
+            articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA bound synchronization");
+        };
+
+        run([&](auto& batch) { articulus::cuda::rnea(device_model, batch); });
+        compare(BatchArray::tau, owned.tau_data(), "CUDA bound rnea mismatch");
+        run([&](auto& batch) { articulus::cuda::aba(device_model, batch); });
+        compare(BatchArray::a, owned.a_data(), "CUDA bound aba mismatch");
+        run([&](auto& batch) { articulus::cuda::crba(device_model, batch); });
+        compare(BatchArray::mass_matrix, owned.mass_matrix_device(), "CUDA bound crba mismatch");
+        run([&](auto& batch) { articulus::cuda::inverse_mass_matrix(device_model, batch); });
+        compare(BatchArray::inverse_mass_matrix, owned.inverse_mass_matrix_device(),
+            "CUDA bound inverse_mass_matrix mismatch");
+        run([&](auto& batch) { articulus::cuda::rnea_derivatives(device_model, batch); });
+        compare(BatchArray::dtau_dq, owned.dtau_dq_device(), "CUDA bound dtau/dq mismatch");
+        compare(BatchArray::dtau_dv, owned.dtau_dv_device(), "CUDA bound dtau/dv mismatch");
+        run([&](auto& batch) { articulus::cuda::aba_derivatives(device_model, batch); });
+        compare(BatchArray::ddq_dq, owned.ddq_dq_device(), "CUDA bound da/dq mismatch");
+        compare(BatchArray::ddq_dv, owned.ddq_dv_device(), "CUDA bound da/dv mismatch");
+        compare(BatchArray::inverse_mass_matrix, owned.inverse_mass_matrix_device(),
+            "CUDA bound da/dtau mismatch");
+        compare(BatchArray::a, owned.a_data(), "CUDA bound aba_derivatives a mismatch");
+        run([&](auto& batch) { articulus::cuda::rnea_jvp(device_model, batch); });
+        compare(BatchArray::rnea_jvp_dtau, owned.rnea_jvp_dtau_device(),
+            "CUDA bound rnea_jvp mismatch");
+        run([&](auto& batch) { articulus::cuda::aba_jvp(device_model, batch); });
+        compare(BatchArray::aba_jvp_da, owned.aba_jvp_da_device(), "CUDA bound aba_jvp mismatch");
+        run([&](auto& batch) { articulus::cuda::rnea_vjp(device_model, batch); });
+        compare(BatchArray::rnea_vjp_q_bar, owned.rnea_vjp_q_bar_device(),
+            "CUDA bound rnea_vjp q_bar mismatch");
+        compare(BatchArray::rnea_vjp_v_bar, owned.rnea_vjp_v_bar_device(),
+            "CUDA bound rnea_vjp v_bar mismatch");
+        compare(BatchArray::rnea_vjp_a_bar, owned.rnea_vjp_a_bar_device(),
+            "CUDA bound rnea_vjp a_bar mismatch");
+        run([&](auto& batch) { articulus::cuda::aba_vjp(device_model, batch); });
+        compare(BatchArray::aba_vjp_tau_bar, owned.aba_vjp_tau_bar_device(),
+            "CUDA bound aba_vjp tau_bar mismatch");
+        compare(BatchArray::aba_vjp_q_bar, owned.aba_vjp_q_bar_device(),
+            "CUDA bound aba_vjp q_bar mismatch");
+        compare(BatchArray::aba_vjp_v_bar, owned.aba_vjp_v_bar_device(),
+            "CUDA bound aba_vjp v_bar mismatch");
+
+        // A bound input written in place, then invalidated: the next call reads the new values.
+        articulus::BatchState<T> moved(model, batch_size);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            articulus::random_configuration(model, rng, moved.q_of(environment));
+        }
+        articulus::cuda::detail::copy_to_device(
+            memory[BatchArray::q]->data, moved.q.data(), moved.q.size());
+        bound.invalidate_body_state();
+        state.q = moved.q;
+        owned.upload_state(state);
+        run([&](auto& batch) { articulus::cuda::crba(device_model, batch); });
+        compare(BatchArray::mass_matrix, owned.mass_matrix_device(),
+            "CUDA bound crba after an in-place write mismatch");
+
+        // Overlapping another bound array is refused; unbinding restores the batch's own array.
+        articulus_test::expect_throws(
+            [&] { bound.bind(BatchArray::v, memory[BatchArray::q]->data + 1); },
+            "CUDA bind accepted an array overlapping a bound one");
+        T* const caller_q = bound.q_data();
+        bound.unbind(BatchArray::q);
+        articulus_test::expect(!bound.is_bound(BatchArray::q) && bound.q_data() != caller_q,
+            "CUDA unbind did not restore the batch's own q");
+        bound.unbind_all();
+        for (const BatchArray array : outputs) {
+            articulus_test::expect(!bound.is_bound(array), "CUDA unbind_all left an array bound");
+        }
+        // The batch's own q still holds what it held before the binding.
+        const std::vector<T> own_q = download_values(
+            bound.q_data(), bound.array_size(BatchArray::q), "CUDA own q download");
+        for (std::size_t index = 0; index < own_q.size(); ++index) {
+            articulus_test::expect(
+                own_q[index] == own_q_before[index], "CUDA unbind changed the batch's own q");
+        }
+    }
+
 } // namespace
 
 articulus_test::TestCases cuda_batch_cases()
@@ -281,5 +451,18 @@ articulus_test::TestCases cuda_batch_cases()
     return {
         { "batch_size_boundaries<float>", [] { test_cuda_batch_size_boundaries<float>(); } },
         { "batch_size_boundaries<double>", [] { test_cuda_batch_size_boundaries<double>(); } },
+        { "bound_arrays<float>",
+            [] {
+                test_cuda_bound_arrays<float>(articulus_test::models::branching_tree<float>());
+            } },
+        { "bound_arrays<double>",
+            [] {
+                test_cuda_bound_arrays<double>(articulus_test::models::branching_tree<double>());
+            } },
+        { "bound_arrays_mimic<double>",
+            [] {
+                test_cuda_bound_arrays<double>(
+                    articulus_test::cuda_mimic::make_mimic_model<double>(true));
+            } },
     };
 }

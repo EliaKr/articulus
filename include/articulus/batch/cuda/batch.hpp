@@ -57,6 +57,44 @@ namespace articulus::cuda
         static constexpr LaunchConfig automatic_config() { return { automatic }; }
     };
 
+    // clang-format off
+    /**
+     * @brief The arrays of a `Batch` that can be bound to caller-owned device memory (`Batch::bind`).
+     *
+     * Each is robot-major: `(batch, nq)` for `q`, `(batch, nv * nv)` (row-major per robot) for the
+     * matrices, `(batch, nv)` for the others. The inputs are the state (`q`, `v`, `a`, `tau`), the
+     * JVP tangents (`dq`, `dv`, `da`, `dtau`) and the VJP cotangents (`tau_bar`, `a_bar`); `a` and
+     * `tau` are also the outputs of `aba` and `rnea`.
+     */
+    // clang-format on
+    enum class BatchArray
+    {
+        q,
+        v,
+        a,
+        tau,
+        dq,
+        dv,
+        da,
+        dtau,
+        tau_bar,
+        a_bar,
+        mass_matrix,
+        inverse_mass_matrix,
+        dtau_dq,
+        dtau_dv,
+        ddq_dq,
+        ddq_dv,
+        rnea_jvp_dtau,
+        aba_jvp_da,
+        rnea_vjp_q_bar,
+        rnea_vjp_v_bar,
+        rnea_vjp_a_bar,
+        aba_vjp_tau_bar,
+        aba_vjp_q_bar,
+        aba_vjp_v_bar,
+    };
+
     template <class T> class DeviceModel;
     template <class T> class Batch;
 
@@ -628,6 +666,11 @@ namespace articulus::cuda
 
         ~Batch()
         {
+            for (std::size_t index = 0; index < own_arrays_.size(); ++index) {
+                if (own_arrays_[index] != nullptr) {
+                    array_member(static_cast<BatchArray>(index)) = own_arrays_[index];
+                }
+            }
             cudaFree(tolerance_geometry_);
             cudaFree(robot_inertia_);
             cudaFree(robot_joint_inertia_tolerance_);
@@ -1059,6 +1102,103 @@ namespace articulus::cuda
         const T* a_data() const { return a_device_; }
         T* tau_data() { return tau_; }
         const T* tau_data() const { return tau_; }
+
+        // clang-format off
+        /**
+         * @brief Use caller-owned device memory for one of the batch's arrays instead of its own.
+         *
+         * `data` holds `array_size(array)` values in the layout of the batch's own array (see
+         * `BatchArray`); the algorithms then read and write it directly, with no copy in or out,
+         * and the accessors (`q_data()`, `mass_matrix_device()`, ...) return it. `nullptr`
+         * restores the batch's own array (`unbind`). The memory must stay valid while bound and
+         * must not overlap another bound array.
+         *
+         * Binding and unbinding invalidate the computed state. The batch cannot see in-place
+         * writes to a bound input: after writing one, call `invalidate_body_state()` before the
+         * next algorithm. A result written to a bound output is not in the batch's own array:
+         * after `unbind`, that array still holds what it held before the binding.
+         */
+        // clang-format on
+        void bind(BatchArray array, T* data)
+        {
+            if (data == nullptr) {
+                unbind(array);
+                return;
+            }
+            const std::size_t index = static_cast<std::size_t>(array);
+            const std::size_t size = array_size(array);
+            for (std::size_t other = 0; other < own_arrays_.size(); ++other) {
+                if (other == index || own_arrays_[other] == nullptr || size == 0) {
+                    continue;
+                }
+                const BatchArray bound = static_cast<BatchArray>(other);
+                const T* begin = array_member(bound);
+                if (data < begin + array_size(bound) && begin < data + size) {
+                    throw std::invalid_argument(
+                        "CUDA batch: a bound array overlaps another bound array");
+                }
+            }
+            // The batch's own storage first: the lazy allocations test these pointers.
+            ensure_array_storage(array);
+            T*& member = array_member(array);
+            if (own_arrays_[index] == nullptr) {
+                own_arrays_[index] = member;
+            }
+            member = data;
+            invalidate_body_state();
+        }
+
+        /** @brief Restore the batch's own array (no-op when `array` is not bound). */
+        void unbind(BatchArray array)
+        {
+            const std::size_t index = static_cast<std::size_t>(array);
+            if (own_arrays_[index] == nullptr) {
+                return;
+            }
+            array_member(array) = own_arrays_[index];
+            own_arrays_[index] = nullptr;
+            invalidate_body_state();
+        }
+
+        /** @brief Restore every bound array. */
+        void unbind_all()
+        {
+            for (std::size_t index = 0; index < own_arrays_.size(); ++index) {
+                unbind(static_cast<BatchArray>(index));
+            }
+        }
+
+        /** @brief The device memory of `array`: the bound memory, or the batch's own. */
+        T* array_data(BatchArray array)
+        {
+            ensure_array_storage(array);
+            return array_member(array);
+        }
+
+        bool is_bound(BatchArray array) const
+        {
+            return own_arrays_[static_cast<std::size_t>(array)] != nullptr;
+        }
+
+        /** @brief The number of values of `array`, over the whole batch. */
+        std::size_t array_size(BatchArray array) const
+        {
+            const std::size_t batch = static_cast<std::size_t>(batch_size_);
+            const std::size_t nv = static_cast<std::size_t>(model_.nv);
+            switch (array) {
+            case BatchArray::q:
+                return static_cast<std::size_t>(model_.nq) * batch;
+            case BatchArray::mass_matrix:
+            case BatchArray::inverse_mass_matrix:
+            case BatchArray::dtau_dq:
+            case BatchArray::dtau_dv:
+            case BatchArray::ddq_dq:
+            case BatchArray::ddq_dv:
+                return nv * nv * batch;
+            default:
+                return nv * batch;
+            }
+        }
 
         // clang-format off
         /**
@@ -2366,6 +2506,8 @@ namespace articulus::cuda
         int automatic_configuration_neutral_threads_ { };
         int automatic_configuration_random_threads_ { };
         int automatic_configuration_valid_threads_ { };
+        // The batch's own allocation of each bound array, by BatchArray; nullptr: not bound.
+        std::array<T*, static_cast<std::size_t>(BatchArray::aba_vjp_v_bar) + 1> own_arrays_ { };
         T* q_ { };
         T* v_device_ { };
         T* a_device_ { };
@@ -3385,6 +3527,117 @@ namespace articulus::cuda
             if (mass_matrix_ == nullptr) {
                 mass_matrix_ = detail::allocate<T>(
                     static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_);
+            }
+        }
+
+        // The member holding `array` (the batch's own allocation, or the bound memory).
+        T*& array_member(BatchArray array)
+        {
+            switch (array) {
+            case BatchArray::q:
+                return q_;
+            case BatchArray::v:
+                return v_device_;
+            case BatchArray::a:
+                return a_device_;
+            case BatchArray::tau:
+                return tau_;
+            case BatchArray::dq:
+                return dq_;
+            case BatchArray::dv:
+                return dv_;
+            case BatchArray::da:
+                return da_;
+            case BatchArray::dtau:
+                return dtau_;
+            case BatchArray::tau_bar:
+                return vjp_tau_bar_;
+            case BatchArray::a_bar:
+                return vjp_a_bar_;
+            case BatchArray::mass_matrix:
+                return mass_matrix_;
+            case BatchArray::inverse_mass_matrix:
+                return minv_;
+            case BatchArray::dtau_dq:
+                return dtau_dq_;
+            case BatchArray::dtau_dv:
+                return dtau_dv_;
+            case BatchArray::ddq_dq:
+                return ddq_dq_;
+            case BatchArray::ddq_dv:
+                return ddq_dv_;
+            case BatchArray::rnea_jvp_dtau:
+                return rnea_jvp_dtau_;
+            case BatchArray::aba_jvp_da:
+                return aba_jvp_da_;
+            case BatchArray::rnea_vjp_q_bar:
+                return rnea_vjp_q_bar_;
+            case BatchArray::rnea_vjp_v_bar:
+                return rnea_vjp_v_bar_;
+            case BatchArray::rnea_vjp_a_bar:
+                return rnea_vjp_a_bar_;
+            case BatchArray::aba_vjp_tau_bar:
+                return aba_vjp_tau_bar_;
+            case BatchArray::aba_vjp_q_bar:
+                return aba_vjp_q_bar_;
+            case BatchArray::aba_vjp_v_bar:
+                return aba_vjp_v_bar_;
+            }
+            throw std::invalid_argument("CUDA batch: unknown array");
+        }
+
+        // Allocates the batch's own storage of `array` (and what is allocated with it).
+        void ensure_array_storage(BatchArray array)
+        {
+            switch (array) {
+            case BatchArray::dq:
+            case BatchArray::dv:
+            case BatchArray::da:
+            case BatchArray::dtau:
+                ensure_jvp_input_storage();
+                break;
+            case BatchArray::tau_bar:
+            case BatchArray::a_bar:
+                ensure_vjp_input_storage();
+                break;
+            case BatchArray::mass_matrix:
+                ensure_mass_matrix_storage();
+                break;
+            case BatchArray::inverse_mass_matrix:
+                ensure_minv_storage();
+                break;
+            case BatchArray::dtau_dq:
+            case BatchArray::dtau_dv:
+            case BatchArray::ddq_dq:
+            case BatchArray::ddq_dv:
+                ensure_derivative_storage();
+                break;
+            case BatchArray::rnea_jvp_dtau:
+                rnea_jvp_dtau_device();
+                break;
+            case BatchArray::aba_jvp_da:
+                aba_jvp_da_device();
+                break;
+            case BatchArray::rnea_vjp_q_bar:
+                rnea_vjp_q_bar_device();
+                break;
+            case BatchArray::rnea_vjp_v_bar:
+                rnea_vjp_v_bar_device();
+                break;
+            case BatchArray::rnea_vjp_a_bar:
+                rnea_vjp_a_bar_device();
+                break;
+            case BatchArray::aba_vjp_tau_bar:
+                aba_vjp_tau_bar_device();
+                break;
+            case BatchArray::aba_vjp_q_bar:
+                aba_vjp_q_bar_device();
+                break;
+            case BatchArray::aba_vjp_v_bar:
+                aba_vjp_v_bar_device();
+                break;
+            default:
+                break;
             }
         }
 

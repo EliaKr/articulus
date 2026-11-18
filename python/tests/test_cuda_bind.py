@@ -1,0 +1,245 @@
+"""articulus.cuda's tensor calls with no copy in or out: given a DeviceModel and the input tensors
+(rnea_cuda(device_model, q, v, a)), or on a batch bound to the caller's tensors (Batch.bind), they
+read the inputs in place and write the outputs in place, with the results of upload_cuda and the
+call."""
+import numpy as np
+import pytest
+
+import articulus as arti
+from conftest import make_tree
+
+torch = pytest.importorskip("torch")
+
+cu = arti.cuda
+pytestmark = pytest.mark.skipif(
+    cu is None or not cu.is_available() or not torch.cuda.is_available(),
+    reason="no CUDA build or device available (for articulus, or for PyTorch)")
+
+ROBOTS = 33
+
+# Each call: its inputs, uploaded with upload_cuda (the state) or upload_tangents_cuda /
+# upload_cotangents_cuda, and its number of outputs.
+CALLS = {
+    "rnea_cuda": (("q", "v", "a"), 1),
+    "aba_cuda": (("q", "v", "tau"), 1),
+    "crba_cuda": (("q",), 1),
+    "inverse_mass_matrix_cuda": (("q",), 1),
+    "rnea_derivatives_cuda": (("q", "v", "a"), 2),
+    "aba_derivatives_cuda": (("q", "v", "tau"), 4),
+    "rnea_jvp_cuda": (("q", "v", "a", "dq", "dv", "da"), 1),
+    "aba_jvp_cuda": (("q", "v", "tau", "dq", "dv", "dtau"), 1),
+    "rnea_vjp_cuda": (("q", "v", "a", "tau_bar"), 4),
+    "aba_vjp_cuda": (("q", "v", "tau", "a_bar"), 4),
+}
+STATE, TANGENTS, COTANGENTS = ("q", "v", "a", "tau"), ("dq", "dv", "da", "dtau"), ("tau_bar", "a_bar")
+
+
+def setup(model, dtype, seed=0):
+    rng = np.random.default_rng(seed)
+    q = np.stack([np.asarray(arti.random_configuration(model, seed=seed + i)) for i in range(ROBOTS)])
+    tensor = lambda x: torch.tensor(x, dtype=dtype, device="cuda")
+    inputs = {"q": tensor(q)}
+    for name in STATE[1:] + TANGENTS + COTANGENTS:
+        inputs[name] = tensor(rng.uniform(-1, 1, (ROBOTS, model.nv)))
+    single = dtype == torch.float32
+    if single:
+        model = model.to_float32()
+    device = (cu.DeviceModel32 if single else cu.DeviceModel)(model)
+    make = lambda: (cu.Batch32 if single else cu.Batch)(device, model, ROBOTS)
+    return model, device, make, inputs
+
+
+def go2_setup(go2_path):
+    return setup(arti.load_urdf(go2_path, free_floating_base=True), torch.float64)
+
+
+def upload(batch, inputs, names):
+    batch.upload_cuda(**{n: inputs[n] for n in names if n in STATE})
+    if any(n in TANGENTS for n in names):
+        batch.upload_tangents_cuda(**{n: inputs[n] for n in names if n in TANGENTS})
+    if any(n in COTANGENTS for n in names):
+        batch.upload_cotangents_cuda(**{n: inputs[n] for n in names if n in COTANGENTS})
+
+
+def as_tuple(result):
+    return result if isinstance(result, tuple) else (result,)
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+@pytest.mark.parametrize("mimic", [False, True])
+@pytest.mark.parametrize("name", sorted(CALLS))
+def test_device_model_calls_match_upload(name, mimic, dtype):
+    model, device, make, inputs = setup(make_tree(3, floating=True, mimic=mimic), dtype)
+    names, count = CALLS[name]
+    call = getattr(cu, name)
+    uploaded = make()
+    upload(uploaded, inputs, names)
+    expected = as_tuple(call(uploaded))
+    args = [inputs[n] for n in names]
+    for got, want in zip(as_tuple(call(device, *args)), expected):
+        assert torch.equal(got, want)
+    out = tuple(torch.full_like(t, float("nan")) for t in expected)
+    written = as_tuple(call(device, *args, out=out if count > 1 else out[0]))
+    for got, put, want in zip(written, out, expected):
+        assert got is put and torch.equal(got, want)
+    device.clear_scratch()
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+@pytest.mark.parametrize("mimic", [False, True])
+@pytest.mark.parametrize("name", sorted(CALLS))
+def test_bound_batch_calls_match_upload(name, mimic, dtype):
+    model, device, make, inputs = setup(make_tree(3, floating=True, mimic=mimic), dtype)
+    names, count = CALLS[name]
+    call = getattr(cu, name)
+    uploaded = make()
+    upload(uploaded, inputs, names)
+    expected = [t.clone() for t in as_tuple(call(uploaded))]
+    # The outputs a batch can bind, in the call's order; the others are copied out.
+    outputs = {
+        "rnea_cuda": ("tau",), "aba_cuda": ("a",), "crba_cuda": ("mass_matrix",),
+        "inverse_mass_matrix_cuda": ("inverse_mass_matrix",),
+        "rnea_derivatives_cuda": ("dtau_dq", "dtau_dv"),
+        "aba_derivatives_cuda": ("ddq_dq", "ddq_dv", "inverse_mass_matrix", "a"),
+        "rnea_jvp_cuda": ("rnea_jvp_dtau",), "aba_jvp_cuda": ("aba_jvp_da",),
+        "rnea_vjp_cuda": ("tau", "rnea_vjp_q_bar", "rnea_vjp_v_bar", "rnea_vjp_a_bar"),
+        "aba_vjp_cuda": ("a", "aba_vjp_tau_bar", "aba_vjp_q_bar", "aba_vjp_v_bar"),
+    }[name]
+    bound = {n: torch.full_like(t, float("nan")) for n, t in zip(outputs, expected)}
+    batch = make()
+    batch.bind(**{n: inputs[n] for n in names}, **bound)
+    for got, n, want in zip(as_tuple(call(batch)), outputs, expected):
+        assert got is bound[n] and torch.equal(got, want)
+
+
+def test_bound_batch_reads_and_writes_the_bound_tensors(go2_path):
+    model, device, make, inputs = go2_setup(go2_path)
+    nv = model.nv
+    reference = make()
+    reference.upload_cuda(q=inputs["q"], v=inputs["v"], tau=inputs["tau"])
+    expected = [t.clone() for t in cu.aba_derivatives_cuda(reference)]
+    expected_M = cu.crba_cuda(reference).clone()
+
+    batch = make()
+    q, v, tau = (inputs[n].clone() for n in ("q", "v", "tau"))
+    nan = lambda *shape: torch.full(shape, float("nan"), dtype=torch.float64, device="cuda")  # noqa: E731
+    dq, dv, minv, a, M = (nan(ROBOTS, nv, nv), nan(ROBOTS, nv, nv), nan(ROBOTS, nv * nv), nan(ROBOTS, nv),
+                          nan(ROBOTS, nv, nv))
+    batch.bind(q=q, v=v, tau=tau, ddq_dq=dq, ddq_dv=dv, inverse_mass_matrix=minv, a=a, mass_matrix=M)
+    assert set(batch.bound) == {"q", "v", "tau", "ddq_dq", "ddq_dv", "inverse_mass_matrix", "a", "mass_matrix"}
+    result = cu.aba_derivatives_cuda(batch)
+    for got, bound, want in zip(result, (dq, dv, minv, a), expected):
+        assert got is bound and torch.equal(got.reshape(want.shape), want)
+    assert cu.crba_cuda(batch) is M and torch.equal(M.reshape(expected_M.shape), expected_M)
+
+    # out= wins over a bound output: written there, the bound tensor left as it is.
+    M.fill_(float("nan"))
+    out = torch.empty_like(expected_M)
+    assert cu.crba_cuda(batch, out=out) is out and torch.equal(out, expected_M)
+    assert M.isnan().all()
+    # An output not bound is computed in the batch and copied out.
+    assert torch.equal(cu.rnea_cuda(batch), cu.rnea_cuda(reference))
+
+    # A bound input written in place is read again.
+    q.copy_(inputs["q"].flip(0))
+    reference.upload_cuda(q=q)
+    assert torch.equal(cu.crba_cuda(batch).reshape(expected_M.shape), cu.crba_cuda(reference))
+    # Calls without bindable outputs read the bound inputs too.
+    assert torch.equal(cu.forward_kinematics_cuda(batch), cu.forward_kinematics_cuda(reference))
+
+    batch.unbind("mass_matrix")
+    assert "mass_matrix" not in batch.bound
+    fresh = cu.crba_cuda(batch)
+    assert fresh is not M and torch.equal(fresh, cu.crba_cuda(reference))
+    batch.unbind()
+    assert batch.bound == {}
+
+
+def test_an_input_written_in_place_is_read_again(go2_path):
+    model, device, make, inputs = go2_setup(go2_path)
+    q = inputs["q"].clone()
+    first = cu.crba_cuda(device, q).clone()
+    q.copy_(inputs["q"].flip(0))
+    second = cu.crba_cuda(device, q)
+    reference = make()
+    reference.upload_cuda(q=q)
+    assert not torch.equal(first, second)
+    assert torch.equal(second, cu.crba_cuda(reference))
+
+
+def test_aliased_inputs_and_outputs(go2_path):
+    model, device, make, inputs = go2_setup(go2_path)
+    q, v = inputs["q"], inputs["v"]
+    reference = make()
+    reference.upload_cuda(q=q, v=v, a=v)
+    expected = cu.rnea_cuda(reference).clone()
+    # One tensor for both v and a.
+    assert torch.equal(cu.rnea_cuda(device, q, v, v), expected)
+    # out= aliasing an input: computed in the batch, then copied out.
+    a = v.clone()
+    assert cu.rnea_cuda(device, q, v, a, out=a) is a
+    assert torch.equal(a, expected)
+
+
+def test_ordered_on_the_given_stream(go2_path):
+    model, device, make, inputs = go2_setup(go2_path)
+    reference = make()
+    reference.upload_cuda(q=inputs["q"], v=inputs["v"], tau=inputs["tau"])
+    expected = cu.aba_cuda(reference).clone()
+    side = torch.cuda.Stream()
+    with torch.cuda.stream(side):
+        # Produced on the side stream right before the call reads them there.
+        q, v, tau = (inputs[n] * 1.0 for n in ("q", "v", "tau"))
+        a = cu.aba_cuda(device, q, v, tau, stream=side.cuda_stream)
+    side.synchronize()
+    assert torch.equal(a, expected)
+
+
+def test_inputs_are_checked(go2_path):
+    model, device, make, inputs = go2_setup(go2_path)
+    q, v, a = inputs["q"], inputs["v"], inputs["a"]
+    with pytest.raises(ValueError, match="v must have shape"):
+        cu.rnea_cuda(device, q, q, a)
+    with pytest.raises(ValueError, match="a must have shape"):
+        cu.rnea_cuda(device, q, v, a[:-1])
+    with pytest.raises(ValueError, match="must be on CUDA device"):
+        cu.crba_cuda(device, q.cpu())
+    with pytest.raises(ValueError, match="must be float64"):
+        cu.crba_cuda(device, q.float())
+    with pytest.raises(ValueError, match="contiguous"):
+        cu.rnea_cuda(device, q, v.t().contiguous().t(), a)
+    with pytest.raises(ValueError, match="torch tensor"):
+        cu.crba_cuda(device, q.cpu().numpy())
+    with pytest.raises(TypeError):  # a batch takes its inputs uploaded or bound, not per call
+        cu.crba_cuda(make(), q=q)
+
+
+def test_bind_is_checked(go2_path):
+    model, device, make, inputs = go2_setup(go2_path)
+    batch = make()
+    with pytest.raises(ValueError, match="no array named"):
+        batch.bind(x=inputs["q"])
+    with pytest.raises(ValueError, match="rows of"):
+        batch.bind(v=inputs["q"])
+    with pytest.raises(ValueError, match="float64"):
+        batch.bind(v=inputs["v"].float())
+    with pytest.raises(ValueError, match="overlaps"):
+        batch.bind(v=inputs["v"], a=inputs["v"])
+    batch.unbind()
+    # None unbinds.
+    batch.bind(q=inputs["q"])
+    batch.bind(q=None)
+    assert batch.bound == {}
+
+
+def test_torch_layer_binds_and_handles_aliased_inputs(go2_path):
+    import articulus.torch as at
+    model = arti.load_urdf(go2_path)
+    _, device, make, inputs = setup(model, torch.float64)
+    q, v, tau = inputs["q"], inputs["v"], inputs["tau"]
+    reference = make()
+    reference.upload_cuda(q=q, v=v, tau=tau)
+    assert torch.equal(at.aba(model, q, v, tau), cu.aba_cuda(reference))
+    # One tensor for both v and a: uploaded instead of bound.
+    reference.upload_cuda(q=q, v=v, a=v)
+    assert torch.equal(at.rnea(model, q, v, v), cu.rnea_cuda(reference))

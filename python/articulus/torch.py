@@ -1493,8 +1493,34 @@ def _check_state(torch, tensor: Any, name: str, last_dim: int, like: Any) -> Non
 
 
 # ---- aba, rnea, mass_matvec, inverse_mass_matvec ---------------------------------------------------
-# Each native takes q and its inputs (batch, nv), and on CUDA uploads them into the cached batch
-# before the call: the batch is shared scratch another call may have overwritten since.
+# Each native takes q and its inputs (batch, nv). On CUDA, aba and rnea (and their JVPs and VJPs)
+# bind them and their outputs to the cached batch for the call (no copy in or out); the others
+# upload them into the cached batch before the call: the batch is shared scratch another call may
+# have overwritten since.
+def _bound_call(call, batch, stream, inputs, outputs):
+    """`call` on `batch`, reading `inputs` and writing `outputs` ({name: tensor}) in place."""
+    inputs = {key: value.contiguous() for key, value in inputs.items()}
+    try:
+        batch.bind(**inputs, **outputs)
+    except ValueError:  # inputs sharing memory (one tensor for v and a): uploaded instead
+        batch.unbind()
+        state = dict(inputs)
+        tangents = {key: state.pop(key) for key in ("dq", "dv", "da", "dtau") if key in state}
+        cotangents = {key: state.pop(key) for key in ("tau_bar", "a_bar") if key in state}
+        _upload_state(batch, stream, state.pop("q"), tangents=tangents, cotangents=cotangents,
+                      **state)
+        out = tuple(outputs.values())
+        return call(batch, stream=stream, out=out if len(out) > 1 else out[0])
+    try:
+        return call(batch, stream=stream)
+    finally:
+        batch.unbind()
+
+
+def _empty(like, count=1):
+    return tuple(like.new_empty(like.shape) for _ in range(count))
+
+
 def _upload_state(batch: Any, stream: int, q: Any, *, tangents=None, cotangents=None, **state):
     batch.upload_cuda(q=q.contiguous(), stream=stream,
                       **{key: value.contiguous() for key, value in state.items()})
@@ -1514,8 +1540,9 @@ def _aba(q, v, tau, model, spec):
     batch = _call_workspace(model, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_state(batch, stream, q, v=v, tau=tau)
-        return _cuda.aba_cuda(batch, stream=stream, out=_take_out())
+        a = _take_out()
+        return _bound_call(_cuda.aba_cuda, batch, stream, {"q": q, "v": v, "tau": tau},
+                           {"a": _empty(v)[0] if a is None else a})
     return _from_host(_batch.aba(batch, _host_array(q), _host_array(v),
                                               _host_array(tau)), v)
 
@@ -1526,8 +1553,9 @@ def _aba_vjp(q, v, tau, a_bar, model, spec):
     batch = _call_workspace(model, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_state(batch, stream, q, v=v, tau=tau, cotangents={"a_bar": a_bar})
-        _, tau_bar, q_bar, v_bar = _cuda.aba_vjp_cuda(batch, stream=stream)
+        _, tau_bar, q_bar, v_bar = _bound_call(
+            _cuda.aba_vjp_cuda, batch, stream, {"q": q, "v": v, "tau": tau, "a_bar": a_bar},
+            dict(zip(("a", "aba_vjp_tau_bar", "aba_vjp_q_bar", "aba_vjp_v_bar"), _empty(v, 4))))
         return q_bar, v_bar, tau_bar
     _, tau_bar, q_bar, v_bar = _batch.aba_vjp(
         batch, _host_array(q), _host_array(v), _host_array(tau), _host_array(a_bar))
@@ -1540,9 +1568,10 @@ def _aba_jvp(q, v, tau, dq, dv, dtau, model, spec):
     batch = _call_workspace(model, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_state(batch, stream, q, v=v, tau=tau,
-                      tangents={"dq": dq, "dv": dv, "dtau": dtau})
-        return _cuda.aba_jvp_cuda(batch, stream=stream)
+        return _bound_call(
+            _cuda.aba_jvp_cuda, batch, stream,
+            {"q": q, "v": v, "tau": tau, "dq": dq, "dv": dv, "dtau": dtau},
+            {"aba_jvp_da": _empty(v)[0]})
     return _from_host(_batch.aba_jvp(
         batch, *(_host_array(x) for x in (q, v, tau, dq, dv, dtau)))[1], v)
 
@@ -1552,8 +1581,9 @@ def _rnea(q, v, a, model, spec):
     batch = _call_workspace(model, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_state(batch, stream, q, v=v, a=a)
-        return _cuda.rnea_cuda(batch, stream=stream, out=_take_out())
+        tau = _take_out()
+        return _bound_call(_cuda.rnea_cuda, batch, stream, {"q": q, "v": v, "a": a},
+                           {"tau": _empty(v)[0] if tau is None else tau})
     return _from_host(_batch.rnea(batch, _host_array(q), _host_array(v),
                                                _host_array(a)), v)
 
@@ -1564,8 +1594,10 @@ def _rnea_vjp(q, v, a, tau_bar, model, spec):
     batch = _call_workspace(model, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_state(batch, stream, q, v=v, a=a, cotangents={"tau_bar": tau_bar})
-        return _cuda.rnea_vjp_cuda(batch, stream=stream)[1:]
+        return _bound_call(
+            _cuda.rnea_vjp_cuda, batch, stream, {"q": q, "v": v, "a": a, "tau_bar": tau_bar},
+            dict(zip(("tau", "rnea_vjp_q_bar", "rnea_vjp_v_bar", "rnea_vjp_a_bar"),
+                     _empty(v, 4))))[1:]
     _, q_bar, v_bar, a_bar = _batch.rnea_vjp(
         batch, _host_array(q), _host_array(v), _host_array(a), _host_array(tau_bar))
     return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(a_bar, v)
@@ -1577,8 +1609,10 @@ def _rnea_jvp(q, v, a, dq, dv, da, model, spec):
     batch = _call_workspace(model, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_state(batch, stream, q, v=v, a=a, tangents={"dq": dq, "dv": dv, "da": da})
-        return _cuda.rnea_jvp_cuda(batch, stream=stream)
+        return _bound_call(
+            _cuda.rnea_jvp_cuda, batch, stream,
+            {"q": q, "v": v, "a": a, "dq": dq, "dv": dv, "da": da},
+            {"rnea_jvp_dtau": _empty(v)[0]})
     return _from_host(_batch.rnea_jvp(
         batch, *(_host_array(x) for x in (q, v, a, dq, dv, da)))[1], v)
 

@@ -106,6 +106,25 @@ algorithms. For example, `cuda::integrate` accepts device pointers for `q`,
 `v`, and `q_next`; the convenience overload `cuda::integrate(model, batch,
 dt)` operates on the batch's resident buffers.
 
+The dynamics can use caller-owned device memory too: `batch.bind(cuda::BatchArray::q, q)`
+makes the batch read and write `q` where it is instead of its own array, with no copy, until
+`batch.unbind(cuda::BatchArray::q)` (or `unbind_all()`). The bindable arrays are the state (`q`, `v`, `a`, `tau`),
+the JVP tangents and VJP cotangents, and the outputs of `crba`, `inverse_mass_matrix`, the RNEA and ABA
+derivatives, JVPs and VJPs (`BatchArray` lists them, `batch.array_size(array)` gives their sizes). Each is
+robot-major, `(batch, dims)`; bound arrays must not overlap. Binding and unbinding invalidate the computed state, but
+the batch cannot see writes into a bound input: call `batch.invalidate_body_state()` after writing one. A result
+written into a bound output is not in the batch's own array after `unbind`.
+
+```cpp
+batch.bind(articulus::cuda::BatchArray::q, q_device);           // (batch, nq), the caller's
+batch.bind(articulus::cuda::BatchArray::mass_matrix, M_device); // (batch, nv * nv)
+articulus::cuda::crba(device_model, batch, stream);              // reads q_device, writes M_device
+// ... the caller writes new values into q_device ...
+batch.invalidate_body_state();
+articulus::cuda::crba(device_model, batch, stream);
+batch.unbind_all();
+```
+
 The CUDA center of mass and Jacobian derivatives keep their results on the device, like the
 other batched Jacobians; vectors are robot-major (`out[robot * 3 + c]`) and matrices
 robot-major, column-major per robot:
@@ -204,6 +223,35 @@ dq, dv, dtau = (torch.empty(4096, nv, nv, **f64) for _ in range(3))
 a = torch.empty(4096, nv, **f64)
 batch.upload_cuda(q=q, v=v, tau=tau)
 cu.aba_derivatives_cuda(batch, out=(dq, dv, dtau, a))      # nothing allocated: writes into the four tensors
+```
+
+`rnea_cuda`, `aba_cuda`, `crba_cuda`, `inverse_mass_matrix_cuda`, `rnea_derivatives_cuda`, `aba_derivatives_cuda` and
+the JVPs and VJPs of `rnea_cuda` and `aba_cuda` can also run with no copy in or out, in two ways:
+
+- **Given a `DeviceModel`**, they take their inputs as arguments, `cu.aba_cuda(device_model, q, v, tau, out=)`: each a
+  contiguous `(batch, dims)` torch CUDA tensor of the model's device and dtype, read where it is, and the outputs written
+  straight into `out=` (or fresh tensors). The call computes in a batch the `DeviceModel` keeps per batch size (shared
+  parameters, no external forces or contacts; one stream at a time); `device_model.clear_scratch()` frees them.
+- **On a bound batch.** `batch.bind(q=q, v=v, tau=tau, a=a, mass_matrix=M, ...)` makes the batch use those tensors as
+  its arrays: the inputs (`q`, `v`, `a`, `tau`, `dq`, `dv`, `da`, `dtau`, `tau_bar`, `a_bar`) are read where they are,
+  and a call writes a bound output there and returns that tensor: `cu.crba_cuda(batch)` returns `M`. An `out=` tensor
+  wins over a bound output (the call writes into it and leaves the bound tensor as it is), and an output not bound is
+  computed in the batch and copied out, as on any batch. Every other `*_cuda` call (kinematics, Jacobians, ...) reads
+  the bound inputs too. With an input bound, each `*_cuda` call recomputes from it, so writing new values into a bound
+  tensor in place needs no other step. `batch.unbind("q", ...)` (or `batch.unbind()` for all) restores the batch's own
+  arrays, `batch.bound` lists the bound tensors, and uploads write into them. The output names are `mass_matrix`,
+  `inverse_mass_matrix`, `dtau_dq`, `dtau_dv`, `ddq_dq`, `ddq_dv` (`da/dtau` is `inverse_mass_matrix`),
+  `rnea_jvp_dtau`, `aba_jvp_da`, `rnea_vjp_q_bar`/`_v_bar`/`_a_bar` and `aba_vjp_tau_bar`/`_q_bar`/`_v_bar`; `a` and
+  `tau` are the outputs of `aba` and `rnea`. Bound tensors must not overlap.
+
+```python
+a = torch.empty(4096, nv, **f64)
+cu.aba_cuda(device_model, q, v, tau, out=a)                 # reads q, v, tau in place, writes into a
+
+batch.bind(q=q, v=v, tau=tau, a=a)                          # a batch keeps its per-robot parameters
+for _ in range(steps):
+    ...                                                     # new values written into q, v, tau in place
+    cu.aba_cuda(batch)                                      # returns a, written in place
 ```
 
 A batch allocates its device arrays once, when it is built or at a call's first use of them, and never again: the
