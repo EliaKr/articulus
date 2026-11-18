@@ -15,8 +15,8 @@
 #   2. Alone on the machine, one after another: the SIMD rows of every family over every
 #      --robots batch size on 1, 8 and 16 worker threads (--simd-sets), each process pinned to
 #      its CPU list. After each threaded set, the same workers run the scalar CPU and Pinocchio
-#      over whole batches of 16 robots or more (CPU-<N>T, Pinocchio-<N>T; dynamics and
-#      derivatives families only).
+#      over whole batches of 16 robots or more (CPU-<N>T, Pinocchio-<N>T; dynamics, derivatives
+#      and vjp families only, the last for the CPU VJPs).
 #      The threaded sets use longer samples (--threaded-sample-ms): their spread between processes
 #      is several times that of one thread, and 5 ms samples reduce it where 2 ms do not.
 # Phase 1 without CUDA takes well under a minute, so the single-robot rows get more processes:
@@ -104,9 +104,9 @@ single_args=("${common[@]}" --robots 1 --threads 1 --backends cpu,pinocchio)
 cuda_args=("${common[@]}" --robots "$robots" --precision both)
 simd_args=("${common[@]}" --robots "$robots" --backends simd)
 # The scalar CPU and Pinocchio over a whole batch on the threaded sets' workers (CPU-<N>T,
-# Pinocchio-<N>T), for the dense per-robot families, at the batch sizes of 16 robots or more.
+# Pinocchio-<N>T), for the dynamics, derivatives and VJP families, at batches of 16 robots or more.
 loop_robots=$(tr ',' '\n' <<< "$robots" | awk '$1 >= 16' | paste -sd, -)
-loop_args=("${common[@]}" --family dynamics,derivatives --robots "$loop_robots"
+loop_args=("${common[@]}" --family dynamics,derivatives,vjp --robots "$loop_robots"
     --backends cpu,pinocchio)
 
 # name:families of the concurrent single-robot processes, balanced by their run time

@@ -15,6 +15,7 @@
 #include "families.hpp"
 #include "matvec.hpp"
 #include "products.hpp"
+#include "rows.hpp"
 
 #include "../support/models.hpp"
 #include "../support/pinocchio.hpp"
@@ -55,6 +56,7 @@
 #include <articulus/simd.hpp>
 
 #include <cstddef>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -200,6 +202,60 @@ namespace articulus::benchmarks
                 minv_fd, { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar } });
         }
 
+        template <class T> struct VjpWorker
+        {
+            explicit VjpWorker(const Model<T>& model) : workspace(model), vjp(model) { }
+
+            Workspace<T> workspace;
+            VjpWorkspace<T> vjp;
+        };
+
+        // CPU-<N>T rows of RNEA-vjp and ABA-vjp, as the derivatives family's CPU-<N>T rows: the
+        // scalar VJP of every robot, each with its own inputs and cotangent, on --threads workers.
+        // A robot's slot holds its three cotangents, q_bar first (the checksum, as on the other
+        // backends), then the primal.
+        template <class T>
+        void cpu_loop_rows(const Options& options, const Model<T>& model, const BatchState<T>& state)
+        {
+            if (!report().wants_backend("CPU-loop")) {
+                return;
+            }
+            const int robots = options.robots;
+            const std::size_t nq = static_cast<std::size_t>(model.nq());
+            const std::size_t n = static_cast<std::size_t>(model.nv());
+            const std::size_t slot = 4 * n;
+            const RobotInputs<T> in = pack_robots(model, state, robots);
+            const Cotangents<T> c(model.nv(), robots);
+            std::vector<T> out(slot * static_cast<std::size_t>(robots));
+            articulus::simd::detail::ThreadPool pool(report().threads());
+            std::vector<std::unique_ptr<VjpWorker<T>>> workers;
+            for (int worker = 0; worker < pool.thread_count(); ++worker) {
+                workers.push_back(std::make_unique<VjpWorker<T>>(model));
+            }
+            const auto loop_row = [&](std::string_view algorithm, auto&& vjp) {
+                host_row(
+                    options, "CPU-loop", robots, "compute", algorithm,
+                    [&] {
+                        for_each_loop_robot(pool, robots, [&](int robot, int worker) {
+                            const std::size_t r = static_cast<std::size_t>(robot);
+                            vjp(*workers[static_cast<std::size_t>(worker)], r, out.data() + r * slot);
+                        });
+                    },
+                    [&] { return checksum_entries(out.data(), n); });
+            };
+            loop_row("RNEA-vjp", [&](VjpWorker<T>& w, std::size_t r, T* o) {
+                articulus::rnea_vjp(model, w.workspace, w.vjp, in.q.data() + r * nq,
+                    in.v.data() + r * n, in.a.data() + r * n, c.tau_bar.data() + r * n, o + 3 * n,
+                    o, o + n, o + 2 * n);
+            });
+            // ABA-vjp's cotangents: q_bar, v_bar, tau_bar.
+            loop_row("ABA-vjp", [&](VjpWorker<T>& w, std::size_t r, T* o) {
+                articulus::aba_vjp(model, w.workspace, w.vjp, in.q.data() + r * nq,
+                    in.v.data() + r * n, in.tau.data() + r * n, c.a_bar.data() + r * n, o + 3 * n,
+                    o + 2 * n, o, o + n);
+            });
+        }
+
         template <class T>
         void simd_rows(const Options& options, const Model<T>& model, const BatchState<T>& state)
         {
@@ -342,6 +398,40 @@ namespace articulus::benchmarks
                     return q_bar[0];
                 },
                 checksum);
+
+            // The same dense routes over a batch (Pinocchio-<N>T): the derivatives of every robot,
+            // then its three cotangents into its slot (q_bar first). Every robot takes robot 0's
+            // cotangent.
+            const std::size_t n = static_cast<std::size_t>(pin_model.nv);
+            using Out = Eigen::Map<Eigen::VectorXd>;
+            pinocchio_loop_row(
+                options, model, pin_model, state, "RNEA-deriv+CRBA+matvec^T", 3 * n,
+                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                    pinocchio::computeRNEADerivatives(pin_model, d, x.q, x.v, x.a);
+                },
+                [&](const pinocchio::Data& d, double* o) {
+                    Out(o, pin_model.nv).noalias() = d.dtau_dq.transpose() * tau_bar;
+                    Out(o + n, pin_model.nv).noalias() = d.dtau_dv.transpose() * tau_bar;
+                    Out(o + 2 * n, pin_model.nv).noalias()
+                        = d.M.selfadjointView<Eigen::Upper>() * tau_bar;
+                },
+                [&](const pinocchio::Data& d) {
+                    return checksum_matrix(Eigen::VectorXd(d.dtau_dq.transpose() * tau_bar));
+                });
+            pinocchio_loop_row(
+                options, model, pin_model, state, "ABA-deriv+matvec^T", 3 * n,
+                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                    pinocchio::computeABADerivatives(pin_model, d, x.q, x.v, x.tau);
+                },
+                [&](const pinocchio::Data& d, double* o) {
+                    Out(o, pin_model.nv).noalias() = d.ddq_dq.transpose() * a_bar;
+                    Out(o + n, pin_model.nv).noalias() = d.ddq_dv.transpose() * a_bar;
+                    Out(o + 2 * n, pin_model.nv).noalias()
+                        = d.Minv.selfadjointView<Eigen::Upper>() * a_bar;
+                },
+                [&](const pinocchio::Data& d) {
+                    return checksum_matrix(Eigen::VectorXd(d.ddq_dq.transpose() * a_bar));
+                });
         }
 #endif
 
@@ -572,6 +662,7 @@ namespace articulus::benchmarks
             const Model<T> model = model_double.template cast<T>();
             const BatchState<T> state = make_state(model, options.robots, pose);
             cpu_rows(options, model, state);
+            cpu_loop_rows(options, model, state);
             simd_rows(options, model, state);
             frame_rows(options, model, state, targets.frame, targets.body);
             configuration_rows(options, model, state);

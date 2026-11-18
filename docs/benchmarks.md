@@ -29,7 +29,7 @@ labels give the speed-up over Pinocchio of each SIMD bar (Pinocchio on the same 
 threads) and of each CUDA bar (Pinocchio on its fastest thread count; "<1×" where CUDA is
 slower), compute only; the hatched caps are what the end-to-end call adds to compute (copies
 on the host, transfers on the GPU). Pinocchio has no VJP: in the ABA VJP row its bars are the
-ABA derivatives a VJP would be computed from (without the product with the cotangent).
+ABA derivatives followed by the products with the cotangent.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/speedup-dark.svg">
@@ -39,8 +39,8 @@ ABA derivatives a VJP would be computed from (without the product with the cotan
 Speed-up over Pinocchio running the same batch on as many threads (CUDA: on its fastest
 thread count), per robot, algorithm and batch size, compute (top) and end-to-end (bottom). The
 first column is Articulus's scalar algorithms looped over the batch the same way (no SIMD).
-Pinocchio has no VJP: the VJP rows compare with the derivatives it would compute them from
-(compute only; the products have no end-to-end timing). Blue: Articulus faster; red:
+Pinocchio has no VJP: the VJP rows compare with its derivatives followed by the products with
+the cotangent (compute only; the products have no end-to-end timing). Blue: Articulus faster; red:
 Pinocchio faster.
 
 <picture>

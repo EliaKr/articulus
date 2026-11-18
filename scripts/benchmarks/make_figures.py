@@ -43,18 +43,19 @@ PICKS = {
     # Batch sizes of figures 1 and 2 (the threaded Pinocchio and CPU loops start at 16).
     "batches": [16, 64, 256, 1024, 4096],
     # Figure 1: one row of panels per (label, algorithm, Pinocchio's algorithm); bars in the order
-    # of BATCH_BARS. Pinocchio has no VJP: its bars there are the ABA derivatives a VJP needs.
+    # of BATCH_BARS. Pinocchio has no VJP: its bars there are its dense route (the ABA
+    # derivatives, then the products with the cotangent).
     "batch_algorithms": [("RNEA", "RNEA", "RNEA"), ("ABA", "ABA", "ABA"),
                          ("ABA derivatives", "ABA-deriv", "ABA-deriv"),
-                         ("ABA VJP", "ABA-vjp", "ABA-deriv")],
+                         ("ABA VJP", "ABA-vjp", "ABA-deriv+matvec^T")],
     # Figure 2: (label, algorithm, Pinocchio's algorithm) row groups, one column per backend;
-    # the VJPs against the derivatives Pinocchio would compute them from.
+    # the VJPs against Pinocchio's dense route (derivatives, then the products with the cotangent).
     "speedup_algorithms": [("RNEA", "RNEA", "RNEA"), ("ABA", "ABA", "ABA"),
                            ("CRBA", "CRBA", "CRBA"), ("Minv", "Minv", "Minv"),
                            ("∇RNEA", "RNEA-deriv", "RNEA-deriv"),
                            ("∇ABA", "ABA-deriv", "ABA-deriv"),
-                           ("RNEA VJP", "RNEA-vjp", "RNEA-deriv"),
-                           ("ABA VJP", "ABA-vjp", "ABA-deriv")],
+                           ("RNEA VJP", "RNEA-vjp", "RNEA-deriv+CRBA+matvec^T"),
+                           ("ABA VJP", "ABA-vjp", "ABA-deriv+matvec^T")],
     "speedup_backends": ("CPU-16T", "SIMD-16T", "CUDA-f64", "CUDA-f32"),
     # Figure 3: (label, product, dense route), one panel per backend.
     "products": [("RNEA JVP", "RNEA-jvp", "RNEA-deriv+CRBA+matvec"),
@@ -353,7 +354,7 @@ def figure_batch(run, theme):
     fig.text(0.5, 0.008, "Log-scale time axis. Labels: speed-up over Pinocchio of the SIMD bars "
              "(Pinocchio with the same threads) and of the CUDA bars (Pinocchio's fastest thread "
              "count, \"<1×\" where CUDA is slower), compute only. ABA VJP: Pinocchio bars are its "
-             "ABA derivatives (without the product with the cotangent).", ha="center", va="bottom",
+             "ABA derivatives followed by the products with the cotangent.", ha="center", va="bottom",
              fontsize=8, color=theme["muted"])
     return fig
 
@@ -403,7 +404,8 @@ def figure_speedup(run, theme):
                 "per call, a pool of workers); the CUDA columns against Pinocchio's fastest thread "
                 "count.\nCPU 16T: Articulus's scalar algorithms over the batch the same way (no "
                 "SIMD); they write a batch array, so compute and end-to-end are the same. VJP rows: "
-                "against Pinocchio's derivatives (without the product with the cotangent), compute only.")
+                "against Pinocchio's derivatives followed by the products with the cotangent, "
+                "compute only.")
     return fig
 
 
