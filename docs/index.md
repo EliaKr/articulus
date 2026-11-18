@@ -140,7 +140,14 @@ comparisons with GRiD, frax and Bard.
 | Differentiating through dynamics | [Differentiation](differentiation/index.md) |
 | Complete programs | [Examples](examples/index.md) |
 | The API | [C++ reference](reference/index.md) |
-| Changing Articulus | [Developer guide](developers/index.md) |
+| Changing Articulus | [Contributing](developers/contributing.md) and the [Developer guide](developers/index.md) |
+
+## Use of AI tools
+
+Articulus is developed with the help of LLM coding assistants, for code, tests, derivations and
+documentation. We review everything they produce and take full responsibility for the code and the
+mathematics. Every algorithm is checked by the test suite against finite differences, closed forms and
+Pinocchio. If you find an error, please [open an issue](https://github.com/upatras-lar/articulus/issues).
 
 Articulus is developed at the [Laboratory of Automation and Robotics](https://lar.upatras.gr) of the
 University of Patras, under the BSD 3-Clause license.

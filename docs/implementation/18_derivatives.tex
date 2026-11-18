@@ -73,7 +73,7 @@ piece of the ABA-derivative call on the deepest robots, and it is arithmetic-bou
 (a few flops per loaded byte once the accumulators are in registers), so the only
 lever left is to reduce work by structure, as above.
 
-The measured picture (\code{docs/benchmarks.md}, scalar CPU against Pinocchio's~\cite{pinocchio}
+The measured picture (\code{docs/benchmarks/index.md}, scalar CPU against Pinocchio's~\cite{pinocchio}
 single-robot code): RNEA derivatives are \benchPinRneaDerivFaster{}$\times$ faster and the fused ABA
 derivatives \benchPinAbaDerivFaster{}$\times$ faster; the standalone inverse is \benchPinMinvSlower{}$\times$
 \emph{slower}. Profiles attribute the remaining gap of the standalone inverse to the

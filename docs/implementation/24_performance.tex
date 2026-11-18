@@ -95,7 +95,7 @@ are nanoseconds per robot; they are not universal constants and will vary with t
 compiler, processor, GPU, clock state, and build options. The tables and the
 paragraph between them are generated from the raw benchmark repetitions by
 \code{scripts/benchmarks/make\_tables.py}, so they always agree with the full report
-in \code{docs/benchmarks.md}.
+in \code{docs/benchmarks/index.md}.
 
 \input{implementation/benchmark_teaser.tex}
 
@@ -121,7 +121,7 @@ tables do the same, with JAX's CPU backend on one thread, and compare frax's \co
 the analytical Articulus VJPs. The GRiD
 tables use CUDA on both sides, and the last one times GRiD-torch's autograd backward pass against
 the matrix-free Articulus VJP. The full tables and the library versions are in
-\code{docs/benchmarks.md}, from which this summary is generated.
+\code{docs/benchmarks/index.md}, from which this summary is generated.
 
 \input{implementation/benchmark_cross_library.tex}
 

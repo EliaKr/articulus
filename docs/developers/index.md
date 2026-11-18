@@ -587,7 +587,7 @@ and returns NumPy arrays. The core bindings deliberately do not validate array s
 pairing on every call; callers must satisfy the same preconditions as C++ callers so the fast path stays fast. The
 viewer binding is separate and may validate its scene/update inputs at its API boundary. The Python `Model` is the C++ model plus lazily created default workspaces that are
 dropped when the model changes; batch functions use the library's robot-major layout (the batch is the first numpy
-axis), reading inputs in place and returning views of the output buffers. `articulus.torch` takes the same `(batch, dims)` layout as tensors: on the CPU it reads their memory in place, and on CUDA it copies them into the batch's buffers on the device. Every algorithm exposed in C++ should get a Python binding and a pytest check (an identity or a finite
+axis), reading inputs in place and returning views of the output buffers. `articulus.torch` takes the same `(batch, dims)` layout as tensors: on the CPU it reads their memory in place, and on CUDA it binds them to the batch's arrays (`Batch.bind`), so the calls read and write them in place. Every algorithm exposed in C++ should get a Python binding and a pytest check (an identity or a finite
 difference) in the same change; see `docs/python.md`. The CUDA extension (`articulus._cuda`) is separate so that a
 base install never needs CUDA; it shares the `Model` type with `_core` through nanobind's type registry and links a
 copy of the CUDA backend compiled with runtime validation (the production backend does not validate). Types that

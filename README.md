@@ -252,7 +252,7 @@ The documentation site (sources in [`docs/`](docs/index.md), built with `zensica
 | [Examples](docs/examples/index.md) | The nineteen guided examples, one page each |
 | [Benchmarks](docs/benchmarks/index.md) | Methodology, results by family, scaling, per-robot parameters, cross-library comparisons |
 | [FAQ](docs/faq.md) | Common questions |
-| [Developer guide](docs/developers/index.md) | Architecture, conventions, extension workflow, [building](docs/developers/building.md), [testing](docs/developers/testing.md) |
+| [Developer guide](docs/developers/index.md) | Architecture, conventions, extension workflow, [contributing](docs/developers/contributing.md), [building](docs/developers/building.md), [testing](docs/developers/testing.md) |
 
 The two PDF guides state the conventions and derive each algorithm and its derivatives step by step
 ([mathematics](docs/articulus_math.pdf), [.tex](docs/articulus_math.tex)), and explain how the code realizes them
@@ -309,6 +309,15 @@ Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF loader), the
 for the optional comparison tests and benchmarks only, Pinocchio with Eigen, Boost, urdfdom, and console_bridge.
 The URDF robot descriptions under `assets/` (Unitree A1, G1, Go2; Franka Emika Panda; TALOS) are third-party
 assets and remain subject to their own licenses.
+
+## Use of AI tools
+
+Articulus is developed with the help of LLM coding assistants, for code, tests, derivations and
+documentation. We review everything they produce and take full responsibility for the code and the
+mathematics. Every algorithm is checked by the test suite against finite differences, closed forms and
+Pinocchio. If you find an error, please [open an issue](https://github.com/upatras-lar/articulus/issues).
+Contributors may use these tools as well, under the same responsibility (see
+[Contributing](CONTRIBUTING.md)).
 
 ## License
 

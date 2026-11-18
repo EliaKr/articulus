@@ -164,6 +164,7 @@ nav = [
   { "FAQ" = "faq.md" },
   { "Developers" = [
     "developers/index.md",
+    "developers/contributing.md",
     "developers/building.md",
     "developers/testing.md",
     "developers/guides.md",
