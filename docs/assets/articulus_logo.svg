@@ -4,10 +4,13 @@
    data-name="Layer 1"
    viewBox="0 0 642.96893 188.90857"
    version="1.1"
-   sodipodi:docname="articulus_logo_v2.svg"
+   sodipodi:docname="articulus_logo.svg"
    width="642.96893"
    height="188.90857"
    inkscape:version="1.4.4 (dcaf3e7d9e, 2026-05-05)"
+   inkscape:export-filename="articulus_logo.png"
+   inkscape:export-xdpi="384.01999"
+   inkscape:export-ydpi="384.01999"
    xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
    xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
    xmlns="http://www.w3.org/2000/svg"
@@ -23,7 +26,7 @@
      inkscape:deskcolor="#d1d1d1"
      inkscape:zoom="1.3092879"
      inkscape:cx="343.69828"
-     inkscape:cy="72.940412"
+     inkscape:cy="72.940413"
      inkscape:window-width="1920"
      inkscape:window-height="1011"
      inkscape:window-x="0"
@@ -220,7 +223,7 @@
      id="path16" />
   <g
      id="g62"
-     transform="translate(-54.919815,-127.19466)">
+     transform="translate(-50.095533,-127.19466)">
     <path
        class="cls-6"
        d="m 75.71,301.58 v 4.72 h 6.75 v -4.72 h 0.78 v 10.79 h -0.78 v -5.41 h -6.75 v 5.41 h -0.78 v -10.79 z"
