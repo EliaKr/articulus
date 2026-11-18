@@ -12,7 +12,6 @@ site_description = "Rigid-body kinematics and dynamics, with analytical derivati
 site_url = "https://lar.upatras.gr/articulus/"
 repo_url = "https://github.com/upatras-lar/articulus"
 repo_name = "upatras-lar/articulus"
-edit_uri = "edit/master/docs/"
 copyright = "Copyright &copy; 2026 Konstantinos Chatzilygeroudis and the Laboratory of Automation and Robotics (LAR), University of Patras"
 docs_dir = "docs"
 site_dir = "site"
@@ -182,7 +181,6 @@ features = [
   "content.code.annotate",
   "content.code.copy",
   "content.code.select",
-  "content.action.edit",
   "content.footnote.tooltips",
   "content.tabs.link",
   "content.tooltips",
