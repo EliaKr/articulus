@@ -225,24 +225,40 @@ batch.upload_cuda(q=q, v=v, tau=tau)
 cu.aba_derivatives_cuda(batch, out=(dq, dv, dtau, a))      # nothing allocated: writes into the four tensors
 ```
 
-`rnea_cuda`, `aba_cuda`, `crba_cuda`, `inverse_mass_matrix_cuda`, `rnea_derivatives_cuda`, `aba_derivatives_cuda` and
-the JVPs and VJPs of `rnea_cuda` and `aba_cuda` can also run with no copy in or out, in two ways:
+The calls that take their inputs as arguments (the contacts, constrained and impulse dynamics, `step_cuda`,
+`integrate_cuda`, `difference_cuda`, `interpolate_cuda` and their JVPs, VJPs and derivatives) read those tensors where
+they are and write their outputs straight into `out=` (or fresh tensors), with no copy in or out. The others compute
+in the batch's arrays and copy the results out, and the batch keeps them; they can run with no copy too, in two ways:
 
-- **Given a `DeviceModel`**, they take their inputs as arguments, `cu.aba_cuda(device_model, q, v, tau, out=)`: each a
-  contiguous `(batch, dims)` torch CUDA tensor of the model's device and dtype, read where it is, and the outputs written
-  straight into `out=` (or fresh tensors). The call computes in a batch the `DeviceModel` keeps per batch size (shared
-  parameters, no external forces or contacts; one stream at a time); `device_model.clear_scratch()` frees them.
+- **Given a `DeviceModel`**, they take their inputs as arguments: `cu.aba_cuda(device_model, q, v, tau, out=)`, each
+  input a contiguous `(batch, dims)` torch CUDA tensor of the model's device and dtype, read where it is, and the
+  outputs written straight into `out=` (or fresh tensors). That covers `rnea_cuda`, `aba_cuda`, `crba_cuda`,
+  `inverse_mass_matrix_cuda`, `rnea_derivatives_cuda`, `aba_derivatives_cuda`, `mass_matvec_cuda(dm, q, x)`,
+  `inverse_mass_matvec_cuda(dm, q, x)`, `nonlinear_effects_cuda(dm, q, v)`, `generalized_gravity_cuda(dm, q)`,
+  `coriolis_matvec_cuda(dm, q, v, x)` and its transpose, `kinetic_energy_cuda(dm, q, v)`,
+  `potential_energy_cuda(dm, q)`, `center_of_mass_cuda(dm, q, v=None, a=None)`, `frame_jacobian_cuda(dm, q, frame)`,
+  `body_jacobian_cuda(dm, q, body)` and their time derivatives `(dm, q, v, frame)`, the JVPs and VJPs of all of these
+  (tangents and cotangents after the primal inputs, as `mass_matvec_vjp_cuda(dm, q, x, y_bar)`), and
+  `integrate_cuda`, `difference_cuda`, `interpolate_cuda` and theirs. The call computes in a batch the `DeviceModel`
+  keeps per batch size (shared parameters, no external forces or contacts; one stream at a time);
+  `device_model.clear_scratch()` frees them.
 - **On a bound batch.** `batch.bind(q=q, v=v, tau=tau, a=a, mass_matrix=M, ...)` makes the batch use those tensors as
-  its arrays: the inputs (`q`, `v`, `a`, `tau`, `dq`, `dv`, `da`, `dtau`, `tau_bar`, `a_bar`) are read where they are,
-  and a call writes a bound output there and returns that tensor: `cu.crba_cuda(batch)` returns `M`. An `out=` tensor
-  wins over a bound output (the call writes into it and leaves the bound tensor as it is), and an output not bound is
-  computed in the batch and copied out, as on any batch. Every other `*_cuda` call (kinematics, Jacobians, ...) reads
-  the bound inputs too. With an input bound, each `*_cuda` call recomputes from it, so writing new values into a bound
-  tensor in place needs no other step. `batch.unbind("q", ...)` (or `batch.unbind()` for all) restores the batch's own
-  arrays, `batch.bound` lists the bound tensors, and uploads write into them. The output names are `mass_matrix`,
-  `inverse_mass_matrix`, `dtau_dq`, `dtau_dv`, `ddq_dq`, `ddq_dv` (`da/dtau` is `inverse_mass_matrix`),
-  `rnea_jvp_dtau`, `aba_jvp_da`, `rnea_vjp_q_bar`/`_v_bar`/`_a_bar` and `aba_vjp_tau_bar`/`_q_bar`/`_v_bar`; `a` and
-  `tau` are the outputs of `aba` and `rnea`. Bound tensors must not overlap.
+  its arrays: the inputs (`q`, `v`, `a`, `tau`, `dq`, `dv`, `da`, `dtau`, `tau_bar`, `a_bar`, `y_bar`) are read where
+  they are, and a call writes a bound output there and returns that tensor: `cu.crba_cuda(batch)` returns `M`. An
+  `out=` tensor wins over a bound output (the call writes into it and leaves the bound tensor as it is), and an output
+  not bound is computed in the batch and copied out, as on any batch. Every `*_cuda` call reads the bound inputs.
+  With an input bound, each `*_cuda` call recomputes from it, so writing new values into a bound tensor in place needs
+  no other step. `batch.unbind("q", ...)` (or `batch.unbind()` for all) restores the batch's own arrays,
+  `batch.bound` lists the bound tensors, and uploads write into them. Bound tensors must not overlap.
+
+  The outputs are named after the batch's arrays, and several calls share one: `tau` is the output of `rnea`,
+  `nonlinear_effects`, `generalized_gravity` and the Coriolis products; `rnea_vjp_q_bar`/`_v_bar`/`_a_bar` the
+  cotangents of the RNEA, Coriolis, centroidal, energy, kinematics and Jacobian VJPs; `rnea_jvp_dtau` the tangent of the
+  RNEA-like JVPs; `a` the output of `aba`; and `mass_matrix`, `inverse_mass_matrix`, `dtau_dq`, `dtau_dv` (also the
+  Coriolis matrix: `dtau_dq`), `ddq_dq`, `ddq_dv` (`da/dtau` is `inverse_mass_matrix`), `aba_jvp_da`,
+  `aba_vjp_tau_bar`/`_q_bar`/`_v_bar`, `jacobian`, `jacobian_time_derivative`, `center_of_mass` (and `_velocity`,
+  `_acceleration`, `_jacobian_time_derivative`), `mass_matvec_Mx`, `inverse_mass_matvec_z` and
+  `mass_matvec_vjp_q_bar`/`_x_bar`, `inverse_mass_matvec_vjp_q_bar`/`_x_bar` those of the call they name.
 
 ```python
 a = torch.empty(4096, nv, **f64)

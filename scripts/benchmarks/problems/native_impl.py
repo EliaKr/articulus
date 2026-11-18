@@ -322,7 +322,8 @@ class ArticulusTrajopt(Trajopt):
 
 class ArticulusResidentTrajopt(Trajopt):
     """The same iteration on inputs already on the device, as PyTorch tensors, results left there:
-    upload_cuda, then the dense *_cuda calls writing into preallocated out= tensors."""
+    the dense *_cuda calls given the DeviceModel and the input tensors (read in place) writing
+    into preallocated out= tensors, with no copy in or out."""
 
     mode = "device-resident"
 
@@ -338,7 +339,6 @@ class ArticulusResidentTrajopt(Trajopt):
         self.x = tensor(inputs.tau if problem == "trajopt_fd" else inputs.a)
         float32 = precision == "float"
         device_model = (self.cu.DeviceModel32 if float32 else self.cu.DeviceModel)(model)
-        self.batch = (self.cu.Batch32 if float32 else self.cu.Batch)(device_model, model, robots)
         self._device_model = device_model
         nv = model.nv
         matrix = lambda: torch.empty(robots, nv * nv, dtype=dtype, device="cuda")
@@ -346,14 +346,13 @@ class ArticulusResidentTrajopt(Trajopt):
 
     def run(self):
         cu, out = self.cu, self.out
+        model, q, v, x = self._device_model, self.q, self.v, self.x
         if self.problem == "trajopt_fd":
-            self.batch.upload_cuda(q=self.q, v=self.v, tau=self.x)
-            cu.aba_derivatives_cuda(self.batch, out=out)       # (da/dq, da/dv, da/dtau, a)
+            cu.aba_derivatives_cuda(model, q, v, x, out=out)   # (da/dq, da/dv, da/dtau, a)
         else:
-            self.batch.upload_cuda(q=self.q, v=self.v, a=self.x)
-            cu.rnea_cuda(self.batch, out=out[3])
-            cu.rnea_derivatives_cuda(self.batch, out=(out[0], out[1]))
-            cu.crba_cuda(self.batch, out=out[2])
+            cu.rnea_cuda(model, q, v, x, out=out[3])
+            cu.rnea_derivatives_cuda(model, q, v, x, out=(out[0], out[1]))
+            cu.crba_cuda(model, q, out=out[2])
         self.torch.cuda.synchronize()
         return out
 

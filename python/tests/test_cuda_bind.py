@@ -243,3 +243,139 @@ def test_torch_layer_binds_and_handles_aliased_inputs(go2_path):
     # One tensor for both v and a: uploaded instead of bound.
     reference.upload_cuda(q=q, v=v, a=v)
     assert torch.equal(at.rnea(model, q, v, v), cu.rnea_cuda(reference))
+
+
+# The DeviceModel forms of the other calls: positional tensors (name, the batch array the batch form
+# reads it from), then extra arguments built by `extras(model, inputs)`.
+FRAME = lambda model, inputs: (model.num_frames - 1,)  # noqa: E731
+BODY = lambda model, inputs: (model.num_bodies - 1,)  # noqa: E731
+SUBSET = {
+    "mass_matvec_cuda": ("q x:da", None), "mass_matvec_vjp_cuda": ("q x:da y_bar:y_bar", None),
+    "inverse_mass_matvec_cuda": ("q x:dtau", None),
+    "inverse_mass_matvec_vjp_cuda": ("q x:dtau y_bar:y_bar", None),
+    "nonlinear_effects_cuda": ("q v", None), "nonlinear_effects_jvp_cuda": ("q v dq dv", None),
+    "nonlinear_effects_vjp_cuda": ("q v y_bar:tau_bar", None),
+    "generalized_gravity_cuda": ("q", None), "generalized_gravity_jvp_cuda": ("q dq", None),
+    "generalized_gravity_vjp_cuda": ("q y_bar:tau_bar", None),
+    "potential_energy_cuda": ("q", None), "potential_energy_vjp_cuda": ("q", None),
+    "kinetic_energy_cuda": ("q v", None), "kinetic_energy_vjp_cuda": ("q v", None),
+    "coriolis_matvec_cuda": ("q v x:a", None), "coriolis_transpose_matvec_cuda": ("q v x:a", None),
+    "coriolis_matvec_jvp_cuda": ("q v x:a dq dv dx:da", None),
+    "coriolis_transpose_matvec_jvp_cuda": ("q v x:a dq dv dx:da", None),
+    "coriolis_matvec_vjp_cuda": ("q v x:a y_bar:tau_bar", None),
+    "coriolis_transpose_matvec_vjp_cuda": ("q v x:a y_bar:tau_bar", None),
+    "center_of_mass_jvp_cuda": ("q dq", None),
+    "center_of_mass_vjp_cuda": ("q", lambda model, inputs: (inputs["com_bar"],)),
+    "frame_jacobian_cuda": ("q", FRAME), "frame_jacobian_jvp_cuda": ("q dq", FRAME),
+    "frame_jacobian_vjp_cuda": ("q", lambda model, inputs: (model.num_frames - 1, inputs["J_bar"])),
+    "body_jacobian_cuda": ("q", BODY), "body_jacobian_jvp_cuda": ("q dq", BODY),
+    "body_jacobian_vjp_cuda": ("q", lambda model, inputs: (model.num_bodies - 1, inputs["J_bar"])),
+    "frame_jacobian_time_derivative_cuda": ("q v", FRAME),
+    "body_jacobian_time_derivative_cuda": ("q v", BODY),
+}
+
+
+def subset_inputs(model, inputs):
+    nv = model.nv
+    more = dict(inputs)
+    for name in ("x", "dx", "y_bar"):
+        more[name] = torch.randn_like(inputs["v"])
+    more["com_bar"] = torch.randn(ROBOTS, 3, dtype=inputs["v"].dtype, device="cuda")
+    more["J_bar"] = torch.randn(ROBOTS, 6 * nv, dtype=inputs["v"].dtype, device="cuda")
+    return more
+
+
+def upload_arrays(batch, arrays):
+    state = {k: v for k, v in arrays.items() if k in STATE}
+    tangents = {k: v for k, v in arrays.items() if k in TANGENTS}
+    cotangents = {k: v for k, v in arrays.items() if k in COTANGENTS + ("y_bar",)}
+    batch.upload_cuda(**state)
+    if tangents:
+        batch.upload_tangents_cuda(**tangents)
+    if cotangents:
+        batch.upload_cotangents_cuda(**cotangents)
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+@pytest.mark.parametrize("name", sorted(SUBSET))
+def test_device_model_subset_matches_upload(name, dtype, go2_path):
+    model, device, make, inputs = setup(arti.load_urdf(go2_path, free_floating_base=True), dtype)
+    inputs = subset_inputs(model, inputs)
+    spec, extras = SUBSET[name]
+    tensors = [t.split(":") for t in spec.split()]
+    tensors = [(t[0], t[1] if len(t) > 1 else t[0]) for t in tensors]
+    extra = extras(model, inputs) if extras else ()
+    call = getattr(cu, name)
+    reference = make()
+    upload_arrays(reference, {array: inputs[t] for t, array in tensors})
+    expected = [t.clone() for t in as_tuple(call(reference, *extra))]
+    got = as_tuple(call(device, *(inputs[t] for t, _ in tensors), *extra))
+    assert len(got) == len(expected)
+    for g, w in zip(got, expected):
+        assert torch.equal(g, w)
+    # out= is written in place.
+    out = tuple(torch.full_like(t, float("nan")) for t in expected)
+    written = as_tuple(call(device, *(inputs[t] for t, _ in tensors), *extra,
+                            out=out if len(out) > 1 else out[0]))
+    for g, o, w in zip(written, out, expected):
+        assert g is o and torch.equal(g, w)
+
+
+def test_device_model_center_of_mass(go2_path):
+    model, device, make, inputs = go2_setup(go2_path)
+    q, v, a = inputs["q"], inputs["v"], inputs["a"]
+    reference = make()
+    reference.upload_cuda(q=q, v=v, a=a)
+    assert torch.equal(cu.center_of_mass_cuda(device, q), cu.center_of_mass_cuda(reference))
+    for got, want in zip(cu.center_of_mass_cuda(device, q, v),
+                         cu.center_of_mass_cuda(reference, velocity=True)):
+        assert torch.equal(got, want)
+    for got, want in zip(cu.center_of_mass_cuda(device, q, v, a),
+                         cu.center_of_mass_cuda(reference, velocity=True, acceleration=True)):
+        assert torch.equal(got, want)
+
+
+@pytest.mark.parametrize("name", ["integrate_cuda", "difference_cuda", "interpolate_cuda"])
+def test_device_model_configuration_and_aliased_out(name, go2_path):
+    model, device, make, inputs = go2_setup(go2_path)
+    q0 = inputs["q"]
+    q1 = inputs["q"].flip(0).contiguous()
+    args = {"integrate_cuda": (q0, inputs["v"], 0.01), "difference_cuda": (q0, q1),
+            "interpolate_cuda": (q0, q1, 0.3)}[name]
+    call = getattr(cu, name)
+    expected = call(make(), *args).clone()
+    assert torch.equal(call(device, *args), expected)
+    # out= aliasing an input: computed in scratch, then copied.
+    if name == "difference_cuda":   # v is (batch, nv): alias the output with a slice of q0's rows
+        return
+    out = args[0].clone()
+    aliased = (out,) + args[1:]
+    expected = call(make(), *aliased).clone()
+    assert call(make(), *aliased, out=out) is out and torch.equal(out, expected)
+
+
+def test_bound_batch_other_outputs_are_written_in_place(go2_path):
+    model, device, make, inputs = go2_setup(go2_path)
+    inputs = subset_inputs(model, inputs)
+    nv = model.nv
+    reference = make()
+    reference.upload_cuda(q=inputs["q"], v=inputs["v"], a=inputs["x"])
+    reference.upload_tangents_cuda(da=inputs["x"])
+    nan = lambda *shape: torch.full(shape, float("nan"), dtype=torch.float64, device="cuda")  # noqa: E731
+    Mx, tau, J, com, com_v = nan(ROBOTS, nv), nan(ROBOTS, nv), nan(ROBOTS, 6 * nv), nan(ROBOTS, 3), nan(ROBOTS, 3)
+    batch = make()
+    batch.bind(q=inputs["q"], v=inputs["v"], a=inputs["x"], da=inputs["x"].clone(), mass_matvec_Mx=Mx,
+               tau=tau, jacobian=J, center_of_mass=com, center_of_mass_velocity=com_v)
+    assert cu.mass_matvec_cuda(batch) is Mx and torch.equal(Mx, cu.mass_matvec_cuda(reference))
+    assert cu.coriolis_matvec_cuda(batch) is tau
+    assert torch.equal(tau, cu.coriolis_matvec_cuda(reference))
+    frame = model.num_frames - 1
+    for reference_frame in (arti.ReferenceFrame.WORLD, arti.ReferenceFrame.LOCAL):
+        J.fill_(float("nan"))
+        got = cu.frame_jacobian_cuda(batch, frame, reference=reference_frame)
+        assert got is J and torch.equal(J, cu.frame_jacobian_cuda(reference, frame, reference=reference_frame))
+    got = cu.center_of_mass_cuda(batch, velocity=True)
+    want = cu.center_of_mass_cuda(reference, velocity=True)
+    assert got[0] is com and got[1] is com_v
+    assert torch.equal(com, want[0]) and torch.equal(com_v, want[1])
+    batch.unbind()

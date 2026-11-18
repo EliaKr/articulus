@@ -64,7 +64,9 @@ namespace articulus::cuda
      * Each is robot-major: `(batch, nq)` for `q`, `(batch, nv * nv)` (row-major per robot) for the
      * matrices, `(batch, nv)` for the others. The inputs are the state (`q`, `v`, `a`, `tau`), the
      * JVP tangents (`dq`, `dv`, `da`, `dtau`) and the VJP cotangents (`tau_bar`, `a_bar`); `a` and
-     * `tau` are also the outputs of `aba` and `rnea`.
+     * `tau` are also the outputs of `aba` and `rnea`. The Jacobians are `(batch, 6 * nv)` and
+     * `(batch, 3 * nv)`, columns contiguous; the center of mass and its derivatives `(batch, 3)`.
+     * `y_bar` is the cotangent of `mass_matvec_vjp` and `inverse_mass_matvec_vjp`, an input.
      */
     // clang-format on
     enum class BatchArray
@@ -93,6 +95,19 @@ namespace articulus::cuda
         aba_vjp_tau_bar,
         aba_vjp_q_bar,
         aba_vjp_v_bar,
+        jacobian,
+        jacobian_time_derivative,
+        center_of_mass,
+        center_of_mass_velocity,
+        center_of_mass_acceleration,
+        center_of_mass_jacobian_time_derivative,
+        mass_matvec_Mx,
+        inverse_mass_matvec_z,
+        mass_matvec_vjp_q_bar,
+        mass_matvec_vjp_x_bar,
+        inverse_mass_matvec_vjp_q_bar,
+        inverse_mass_matvec_vjp_x_bar,
+        y_bar,
     };
 
     template <class T> class DeviceModel;
@@ -1183,20 +1198,34 @@ namespace articulus::cuda
         /** @brief The number of values of `array`, over the whole batch. */
         std::size_t array_size(BatchArray array) const
         {
-            const std::size_t batch = static_cast<std::size_t>(batch_size_);
+            return array_dims(array) * static_cast<std::size_t>(batch_size_);
+        }
+
+        /** @brief The number of values of `array` per robot. */
+        std::size_t array_dims(BatchArray array) const
+        {
             const std::size_t nv = static_cast<std::size_t>(model_.nv);
             switch (array) {
             case BatchArray::q:
-                return static_cast<std::size_t>(model_.nq) * batch;
+                return static_cast<std::size_t>(model_.nq);
             case BatchArray::mass_matrix:
             case BatchArray::inverse_mass_matrix:
             case BatchArray::dtau_dq:
             case BatchArray::dtau_dv:
             case BatchArray::ddq_dq:
             case BatchArray::ddq_dv:
-                return nv * nv * batch;
+                return nv * nv;
+            case BatchArray::jacobian:
+            case BatchArray::jacobian_time_derivative:
+                return 6 * nv;
+            case BatchArray::center_of_mass_jacobian_time_derivative:
+                return 3 * nv;
+            case BatchArray::center_of_mass:
+            case BatchArray::center_of_mass_velocity:
+            case BatchArray::center_of_mass_acceleration:
+                return 3;
             default:
-                return nv * batch;
+                return nv;
             }
         }
 
@@ -2507,7 +2536,7 @@ namespace articulus::cuda
         int automatic_configuration_random_threads_ { };
         int automatic_configuration_valid_threads_ { };
         // The batch's own allocation of each bound array, by BatchArray; nullptr: not bound.
-        std::array<T*, static_cast<std::size_t>(BatchArray::aba_vjp_v_bar) + 1> own_arrays_ { };
+        std::array<T*, static_cast<std::size_t>(BatchArray::y_bar) + 1> own_arrays_ { };
         T* q_ { };
         T* v_device_ { };
         T* a_device_ { };
@@ -3582,6 +3611,32 @@ namespace articulus::cuda
                 return aba_vjp_q_bar_;
             case BatchArray::aba_vjp_v_bar:
                 return aba_vjp_v_bar_;
+            case BatchArray::jacobian:
+                return jacobian_;
+            case BatchArray::jacobian_time_derivative:
+                return jacobian_derivative_;
+            case BatchArray::center_of_mass:
+                return com_;
+            case BatchArray::center_of_mass_velocity:
+                return com_velocity_;
+            case BatchArray::center_of_mass_acceleration:
+                return com_acceleration_;
+            case BatchArray::center_of_mass_jacobian_time_derivative:
+                return com_jacobian_derivative_;
+            case BatchArray::mass_matvec_Mx:
+                return mass_matvec_Mx_;
+            case BatchArray::inverse_mass_matvec_z:
+                return inverse_mass_matvec_z_;
+            case BatchArray::mass_matvec_vjp_q_bar:
+                return mass_matvec_vjp_q_bar_;
+            case BatchArray::mass_matvec_vjp_x_bar:
+                return mass_matvec_vjp_x_bar_;
+            case BatchArray::inverse_mass_matvec_vjp_q_bar:
+                return inverse_mass_matvec_vjp_q_bar_;
+            case BatchArray::inverse_mass_matvec_vjp_x_bar:
+                return inverse_mass_matvec_vjp_x_bar_;
+            case BatchArray::y_bar:
+                return inverse_mass_matvec_vjp_y_bar_;
             }
             throw std::invalid_argument("CUDA batch: unknown array");
         }
@@ -3635,6 +3690,31 @@ namespace articulus::cuda
                 break;
             case BatchArray::aba_vjp_v_bar:
                 aba_vjp_v_bar_device();
+                break;
+            case BatchArray::jacobian:
+                ensure_jacobian_storage();
+                break;
+            case BatchArray::jacobian_time_derivative:
+                ensure_jacobian_derivative_storage();
+                break;
+            case BatchArray::center_of_mass:
+            case BatchArray::center_of_mass_velocity:
+            case BatchArray::center_of_mass_acceleration:
+            case BatchArray::center_of_mass_jacobian_time_derivative:
+                ensure_center_of_mass_storage();
+                break;
+            case BatchArray::mass_matvec_Mx:
+                mass_matvec_Mx_device();
+                break;
+            case BatchArray::inverse_mass_matvec_z:
+                inverse_mass_matvec_z_device();
+                break;
+            case BatchArray::mass_matvec_vjp_q_bar:
+            case BatchArray::mass_matvec_vjp_x_bar:
+            case BatchArray::inverse_mass_matvec_vjp_q_bar:
+            case BatchArray::inverse_mass_matvec_vjp_x_bar:
+            case BatchArray::y_bar:
+                ensure_inverse_mass_matvec_vjp_scratch_storage();
                 break;
             default:
                 break;
