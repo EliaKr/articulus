@@ -328,8 +328,8 @@ namespace articulus::cuda
                 d_subtree_columns_, subtree.columns.data(), subtree.columns.size());
             detail::copy_to_device(d_subtree_child_offset_, subtree.child_offset.data(),
                 static_cast<std::size_t>(njoints_));
-            detail::copy_to_device(d_minv_carry_slot_, subtree.carry_slot.data(),
-                static_cast<std::size_t>(njoints_));
+            detail::copy_to_device(
+                d_minv_carry_slot_, subtree.carry_slot.data(), static_cast<std::size_t>(njoints_));
             d_lower_q_limits_ = detail::allocate<T>(host.nq);
             d_upper_q_limits_ = detail::allocate<T>(host.nq);
             d_velocity_limits_ = detail::allocate<T>(host.nv);
@@ -689,6 +689,7 @@ namespace articulus::cuda
             cudaFree(dtau_dv_);
             cudaFree(ddq_dq_);
             cudaFree(ddq_dv_);
+            cudaFree(matrix_stage_);
             cudaFree(jvp_tangent_velocity_);
             cudaFree(jvp_tangent_acceleration_);
             cudaFree(jvp_tangent_force_);
@@ -2411,7 +2412,8 @@ namespace articulus::cuda
         // Time derivative of the last body/frame Jacobian, 6 x nv, like jacobian_.
         T* jacobian_derivative_ { };
         // Center of mass (allocated on first use), robot-major: vectors out[environment * 3 +
-        // component]; the 3 x nv Jacobians column-major, out[(environment * nv + column) * 3 + row].
+        // component]; the 3 x nv Jacobians column-major, out[(environment * nv + column) * 3 +
+        // row].
         T* com_subtree_mass_ { };
         Vec3<T>* com_subtree_moment_ { };
         Vec3<T>* com_subtree_moment_rate_ { };
@@ -2448,6 +2450,9 @@ namespace articulus::cuda
         T* dtau_dv_ { };
         T* ddq_dq_ { };
         T* ddq_dv_ { };
+        // One nv x nv matrix per robot of coordinate-major staging for the dense derivative
+        // kernels (src/cuda/detail/staged_matrices.hpp).
+        T* matrix_stage_ { };
         // JVP tangent scratch (allocated on first use): one spatial quantity per body,
         // like v_/a_/f_ above.
         SpatialMotion<T>* jvp_tangent_velocity_ { };
@@ -3366,6 +3371,15 @@ namespace articulus::cuda
             ddq_dv_ = detail::allocate_zeroed<T>(matrix_count());
         }
 
+        // Allocated once, never resized: captured CUDA graphs keep the pointer.
+        T* ensure_matrix_stage()
+        {
+            if (matrix_stage_ == nullptr) {
+                matrix_stage_ = detail::allocate<T>(matrix_count());
+            }
+            return matrix_stage_;
+        }
+
         void ensure_mass_matrix_storage()
         {
             if (mass_matrix_ == nullptr) {
@@ -3610,14 +3624,12 @@ namespace articulus::cuda
         }
 
         template <class U>
-        friend void body_jacobian_jvp(
-            const DeviceModel<U>&, Batch<U>&, int, U*, U*, cudaStream_t);
+        friend void body_jacobian_jvp(const DeviceModel<U>&, Batch<U>&, int, U*, U*, cudaStream_t);
         template <class U>
         friend void body_jacobian_vjp(
             const DeviceModel<U>&, Batch<U>&, int, const U*, cudaStream_t);
         template <class U>
-        friend void frame_jacobian_jvp(
-            const DeviceModel<U>&, Batch<U>&, int, U*, U*, cudaStream_t);
+        friend void frame_jacobian_jvp(const DeviceModel<U>&, Batch<U>&, int, U*, U*, cudaStream_t);
         template <class U>
         friend void frame_jacobian_vjp(
             const DeviceModel<U>&, Batch<U>&, int, const U*, cudaStream_t);
@@ -3645,8 +3657,7 @@ namespace articulus::cuda
         friend void centroidal_dynamics_derivatives(
             const DeviceModel<U>&, Batch<U>&, U*, U*, U*, U*, cudaStream_t);
         template <class U>
-        friend void center_of_mass_vjp(
-            const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
+        friend void center_of_mass_vjp(const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
         template <class U>
         friend void frame_kinematics(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&, U*,
             U*, U*, ReferenceFrame, cudaStream_t);
@@ -3654,8 +3665,8 @@ namespace articulus::cuda
         friend void body_states(
             const DeviceModel<U>&, Batch<U>&, U*, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
-        friend void frame_kinematics_jvp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
-            U*, U*, U*, cudaStream_t);
+        friend void frame_kinematics_jvp(
+            const DeviceModel<U>&, Batch<U>&, const std::vector<int>&, U*, U*, U*, cudaStream_t);
         template <class U>
         friend void frame_kinematics_vjp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
             const U*, const U*, const U*, cudaStream_t);

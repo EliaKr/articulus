@@ -20,8 +20,10 @@ namespace articulus::cuda::detail
     // from the workspace view (always the workspace's arrays, never shared memory), for a kernel
     // that runs faster that way (aba_derivatives_kernel in double). It covers the scratch of the
     // forward/inverse dynamics and their derivatives, not the JVP/VJP tangents and cotangents.
+    // CoordinateMajorMatrices makes every matrix_element() array coordinate-major staging instead
+    // of the caller's robot-major array (detail/staged_matrices.hpp).
     template <class T, bool HasMimic = false, bool PrecomputedInertia = false,
-        bool WorkspaceScratch = false>
+        bool WorkspaceScratch = false, bool CoordinateMajorMatrices = false>
     struct DynamicsContext
     {
         static constexpr bool has_mimic = HasMimic;
@@ -312,10 +314,15 @@ namespace articulus::cuda::detail
             return robot_entry(static_cast<std::size_t>(coordinate), model.nv);
         }
 
-        // Entry `index` of this robot's nv x nv matrix (row-major).
+        // Entry `index` of this robot's nv x nv matrix (row-major): robot-major, or
+        // coordinate-major staging with CoordinateMajorMatrices.
         template <class U> __device__ U& matrix_element(U* base, std::size_t index) const
         {
-            return base[robot_entry(index, static_cast<std::size_t>(model.nv) * model.nv)];
+            if constexpr (CoordinateMajorMatrices) {
+                return element(base, index);
+            } else {
+                return base[robot_entry(index, static_cast<std::size_t>(model.nv) * model.nv)];
+            }
         }
 
         __device__ int ancestor_column_begin(int body) const
@@ -711,12 +718,14 @@ namespace articulus::cuda::detail
 
         __device__ T contact_value(const T* array, int entry) const
         {
-            return array[robot_entry(static_cast<std::size_t>(entry), contact_set->force_dimension)];
+            return array[robot_entry(
+                static_cast<std::size_t>(entry), contact_set->force_dimension)];
         }
 
         __device__ void store_contact_value(T* array, int entry, T value) const
         {
-            array[robot_entry(static_cast<std::size_t>(entry), contact_set->force_dimension)] = value;
+            array[robot_entry(static_cast<std::size_t>(entry), contact_set->force_dimension)]
+                = value;
         }
 
         // Jc[(environment * nv + coordinate) * force_dimension + row] += value, a mimic column onto
@@ -733,8 +742,8 @@ namespace articulus::cuda::detail
             }
             const std::size_t entry
                 = static_cast<std::size_t>(coordinate) * contact_set->force_dimension + row;
-            Jc[robot_entry(entry, static_cast<std::size_t>(model.nv) * contact_set->force_dimension)]
-                += value;
+            Jc[robot_entry(
+                entry, static_cast<std::size_t>(model.nv) * contact_set->force_dimension)] += value;
         }
 
         __device__ void add_dtau_dq_entry(int row, int k, T value)
@@ -747,8 +756,9 @@ namespace articulus::cuda::detail
             if (external_forces == nullptr) {
                 return SpatialForce<T> { };
             }
-            const T* f = external_forces + robot_entry(static_cast<std::size_t>(body) * 6,
-                             static_cast<std::size_t>(model.njoints) * 6);
+            const T* f = external_forces
+                + robot_entry(static_cast<std::size_t>(body) * 6,
+                    static_cast<std::size_t>(model.njoints) * 6);
             return { { f[0], f[1], f[2] }, { f[3], f[4], f[5] } };
         }
 
@@ -875,14 +885,12 @@ namespace articulus::cuda::detail
 
         __device__ void add_torque(int body, int column, T value)
         {
-            tau_output[coordinate_entry(model.v_index[body] + column)]
-                += value;
+            tau_output[coordinate_entry(model.v_index[body] + column)] += value;
         }
 
         __device__ void add_torque_tangent(int body, int column, T value)
         {
-            dtau_output[coordinate_entry(model.v_index[body] + column)]
-                += value;
+            dtau_output[coordinate_entry(model.v_index[body] + column)] += value;
         }
 
         __device__ void add_mass_matrix_diagonal(T* M, int coordinate, T value) const
@@ -893,8 +901,8 @@ namespace articulus::cuda::detail
 
         __device__ void add_dtau_dv_diagonal(int coordinate, T value)
         {
-            matrix_element(dtau_dv_output, static_cast<std::size_t>(coordinate) * model.nv + coordinate)
-                += value;
+            matrix_element(dtau_dv_output,
+                static_cast<std::size_t>(coordinate) * model.nv + coordinate) += value;
         }
 
         // Frame arrays of frame_kinematics, robot-major with frame_blocks blocks of `entries`
@@ -1081,8 +1089,7 @@ namespace articulus::cuda::detail
 
         __device__ void store_torque_tangent(int body, int column, T value)
         {
-            dtau_output[coordinate_entry(model.v_index[body] + column)]
-                = value;
+            dtau_output[coordinate_entry(model.v_index[body] + column)] = value;
         }
 
         // Mimic hook, mirroring accumulate_mimic_torque() above: the tangent of the

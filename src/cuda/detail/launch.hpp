@@ -49,6 +49,42 @@ namespace articulus::cuda::detail
         return std::min(occupancy_block_size, std::min(grid_limited_block, batch_limited_block));
     }
 
+    // launch_kernel below for a kernel declared with __launch_bounds__(max_block_size): a larger
+    // launch_config() block size is clamped to it (0: no bound).
+    template <class T, class Kernel, class... Args>
+    void launch_bounded_kernel(const Batch<T>& batch, int max_block_size, Kernel kernel,
+        int& automatic_threads_cache, cudaStream_t stream, const char* error_message,
+        Args&&... args)
+    {
+        int block_size = batch.launch_config().threads_per_block;
+        if (block_size == LaunchConfig::automatic) {
+            if (automatic_threads_cache == 0) {
+                automatic_threads_cache = automatic_threads_per_block(kernel, batch.batch_size());
+            }
+            block_size = automatic_threads_cache;
+        }
+        if (max_block_size > 0) {
+            block_size = std::min(block_size, max_block_size);
+        }
+        const int blocks = blocks_for(batch.batch_size(), block_size);
+        kernel<<<blocks, block_size, 0, stream>>>(std::forward<Args>(args)...);
+        check(cudaGetLastError(), error_message);
+    }
+
+    // True on a device of compute capability major.minor (the current device).
+    inline bool device_is(int major, int minor)
+    {
+        int device = 0;
+        check(cudaGetDevice(&device), "cudaGetDevice");
+        int device_major = 0;
+        int device_minor = 0;
+        check(cudaDeviceGetAttribute(&device_major, cudaDevAttrComputeCapabilityMajor, device),
+            "cudaDeviceGetAttribute compute capability");
+        check(cudaDeviceGetAttribute(&device_minor, cudaDevAttrComputeCapabilityMinor, device),
+            "cudaDeviceGetAttribute compute capability");
+        return device_major == major && device_minor == minor;
+    }
+
     // Block size (batch.launch_config(), falling back to automatic_threads_per_block and
     // automatic_threads_cache when set to LaunchConfig::automatic), grid size (blocks_for), launch,
     // and error check, in one call. automatic_threads_cache is a caller-owned cache (normally one
@@ -58,16 +94,8 @@ namespace articulus::cuda::detail
     void launch_kernel(const Batch<T>& batch, Kernel kernel, int& automatic_threads_cache,
         cudaStream_t stream, const char* error_message, Args&&... args)
     {
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (automatic_threads_cache == 0) {
-                automatic_threads_cache = automatic_threads_per_block(kernel, batch.batch_size());
-            }
-            block_size = automatic_threads_cache;
-        }
-        const int blocks = blocks_for(batch.batch_size(), block_size);
-        kernel<<<blocks, block_size, 0, stream>>>(std::forward<Args>(args)...);
-        check(cudaGetLastError(), error_message);
+        launch_bounded_kernel(batch, 0, kernel, automatic_threads_cache, stream, error_message,
+            std::forward<Args>(args)...);
     }
 
     // Same launch/error-check combinator as above, for internal kernels launched with a fixed

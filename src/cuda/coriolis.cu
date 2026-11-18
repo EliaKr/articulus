@@ -6,6 +6,9 @@
 
 #include "detail/dynamics_products.hpp"
 #include "detail/mimic_tree.hpp"
+#include "detail/staged_matrices.hpp"
+
+#include <type_traits>
 
 namespace articulus::cuda
 {
@@ -18,8 +21,8 @@ namespace articulus::cuda
     {
 
         template <class T>
-        __global__ void coriolis_matrix_kernel(
-            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* v, T* C)
+        __device__ __forceinline__ void coriolis_matrix_robot(
+            ModelView<T>& model, BatchWorkspaceView<T>& workspace, const T* q, const T* v, T* C)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -27,13 +30,34 @@ namespace articulus::cuda
             }
             detail::KinematicsContext<T, false> kinematics { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics);
-            detail::DynamicsContext<T, false> context { model, workspace, v, nullptr, env, nullptr,
-                nullptr, nullptr, nullptr };
+            // C is coordinate-major staging.
+            detail::DynamicsContext<T, false, false, false, true> context { model, workspace, v,
+                nullptr, env, nullptr, nullptr, nullptr, nullptr };
             context.dtau_dq_output = C;
             for (int entry = 0; entry < model.nv * model.nv; ++entry) {
                 context.matrix_element(C, entry) = T(0);
             }
             articulus::detail::algorithm_core::coriolis_matrix(context);
+        }
+
+        template <class T>
+        __global__ void coriolis_matrix_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* v, T* C)
+        {
+            coriolis_matrix_robot(model, workspace, q, v, C);
+        }
+
+        // In float on compute capability 8.6 and 8.9 (48 warps per SM), four blocks of 256 threads
+        // per SM (at most 64 registers, a little spilled) run the kernel about 25% faster from 1024
+        // robots on than the compiler's own register choice. Measured on 8.6 only; in double the
+        // same occupancy spills too much, so every other case keeps coriolis_matrix_kernel.
+        constexpr int coriolis_bounded_threads = 256;
+
+        __global__ void __launch_bounds__(coriolis_bounded_threads, 4)
+            coriolis_matrix_bounded_kernel(ModelView<float> model,
+                BatchWorkspaceView<float> workspace, const float* q, const float* v, float* C)
+        {
+            coriolis_matrix_robot(model, workspace, q, v, C);
         }
 
     } // namespace
@@ -57,10 +81,24 @@ namespace articulus::cuda
             detail::project_mimic_matrix(batch.model_view(), model.mimic_layout(),
                 batch.batch_size(), tree.dtau_dq_device(), batch.dtau_dq_device(), stream);
         } else {
-            detail::launch_kernel(batch, coriolis_matrix_kernel<T>,
-                batch.automatic_coriolis_matrix_threads_, stream, "Coriolis matrix kernel launch",
-                batch.model_view(), batch.workspace_view(), batch.q_data(), batch.v_data(),
-                batch.dtau_dq_device());
+            T* stage = batch.ensure_matrix_stage();
+            bool bounded = false;
+            if constexpr (std::is_same_v<T, float>) {
+                bounded = detail::device_is(8, 6) || detail::device_is(8, 9);
+                if (bounded) {
+                    detail::launch_bounded_kernel(batch, coriolis_bounded_threads,
+                        coriolis_matrix_bounded_kernel, batch.automatic_coriolis_matrix_threads_,
+                        stream, "Coriolis matrix kernel launch", batch.model_view(),
+                        batch.workspace_view(), batch.q_data(), batch.v_data(), stage);
+                }
+            }
+            if (!bounded) {
+                detail::launch_kernel(batch, coriolis_matrix_kernel<T>,
+                    batch.automatic_coriolis_matrix_threads_, stream,
+                    "Coriolis matrix kernel launch", batch.model_view(), batch.workspace_view(),
+                    batch.q_data(), batch.v_data(), stage);
+            }
+            detail::stage_to_robot_major(batch, batch.dtau_dq_device(), stage, stream);
         }
         batch.invalidate_computed_state();
     }

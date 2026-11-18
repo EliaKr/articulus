@@ -9,6 +9,7 @@
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 #include "detail/mimic_tree.hpp"
+#include "detail/staged_matrices.hpp"
 
 #include <type_traits>
 
@@ -102,8 +103,9 @@ namespace articulus::cuda
             detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T, false> context { model, workspace, v, a, env,
-                external_forces, nullptr, nullptr, nullptr };
+            // dtau_dq and dtau_dv are coordinate-major staging.
+            detail::DynamicsContext<T, false, false, false, true> context { model, workspace, v, a,
+                env, external_forces, nullptr, nullptr, nullptr };
             detail::attach_contacts(context);
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
@@ -183,8 +185,9 @@ namespace articulus::cuda
                 workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T, false, false, local_context> context { model, workspace, v,
-                nullptr, env, external_forces, nullptr, tau, a };
+            // All five matrices are coordinate-major staging.
+            detail::DynamicsContext<T, false, false, local_context, true> context { model,
+                workspace, v, nullptr, env, external_forces, nullptr, tau, a };
             detail::attach_contacts(context);
             if constexpr (local_context) {
                 if (context.workspace.has_contacts) {
@@ -256,10 +259,15 @@ namespace articulus::cuda
             batch.mark_rnea_derivatives();
             return;
         }
+        // Staged: dtau/dv to dtau_dq_ and dtau/dq to the stage, each then transposed into an
+        // output buffer already free (dtau/dv first).
+        T* stage = batch.ensure_matrix_stage();
         detail::launch_kernel(batch, rnea_derivatives_kernel<T>,
             batch.automatic_rnea_derivatives_threads_, stream, "RNEA derivatives kernel launch",
             batch.model_view(), batch.workspace_view(), batch.q_data(), batch.v_data(),
-            batch.a_data(), batch.external_forces_device(), batch.dtau_dq_, batch.dtau_dv_);
+            batch.a_data(), batch.external_forces_device(), stage, batch.dtau_dq_);
+        detail::stage_to_robot_major(batch, batch.dtau_dv_, batch.dtau_dq_, stream);
+        detail::stage_to_robot_major(batch, batch.dtau_dq_, stage, stream);
         const bool keep_minv = batch.minv_valid_;
         const bool keep_aba = batch.aba_derivatives_valid_;
         batch.invalidate_computed_state();
@@ -282,11 +290,13 @@ namespace articulus::cuda
         if (model.has_mimic()) {
             rnea_derivatives_mimic<true>(model, batch, batch.a_data(), stream);
         } else {
+            T* stage = batch.ensure_matrix_stage();
             detail::launch_kernel(batch, rnea_derivatives_kernel<T, true>,
                 batch.automatic_rnea_derivatives_threads_, stream,
                 "RNEA derivatives at rest kernel launch", batch.model_view(),
                 batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(),
-                batch.external_forces_device(), batch.dtau_dq_, batch.dtau_dv_);
+                batch.external_forces_device(), stage, batch.dtau_dv_);
+            detail::stage_to_robot_major(batch, batch.dtau_dq_, stage, stream);
         }
         // Not the derivatives of the batch's state: nothing is marked valid.
         const bool keep_minv = batch.minv_valid_;
@@ -349,12 +359,18 @@ namespace articulus::cuda
             batch.mark_inverse_mass_matrix();
             return;
         }
-        // dtau/dq and dtau/dv are scratch here (overwriting any RNEA result).
+        // dtau/dq and dtau/dv are scratch here (overwriting any RNEA result): they stay staged in
+        // their own buffers. The outputs are staged one buffer along (da/dq in ddq_dv_, da/dv in
+        // minv_, da/dtau in the stage), each then transposed into the buffer its predecessor freed.
+        T* stage = batch.ensure_matrix_stage();
         detail::launch_kernel(batch, aba_derivatives_kernel<T>,
             batch.automatic_aba_derivatives_threads_, stream, "ABA derivatives kernel launch",
             batch.model_view(), batch.workspace_view(), batch.q_data(), batch.v_data(),
             batch.tau_data(), batch.external_forces_device(), batch.a_data(), batch.dtau_dq_,
-            batch.dtau_dv_, batch.ddq_dq_, batch.ddq_dv_, batch.minv_);
+            batch.dtau_dv_, batch.ddq_dv_, batch.minv_, stage);
+        detail::stage_to_robot_major(batch, batch.ddq_dq_, batch.ddq_dv_, stream);
+        detail::stage_to_robot_major(batch, batch.ddq_dv_, batch.minv_, stream);
+        detail::stage_to_robot_major(batch, batch.minv_, stage, stream);
         batch.invalidate_computed_state();
         batch.mark_generalized_accelerations();
         batch.mark_aba_derivatives();
