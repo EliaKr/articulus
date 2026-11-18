@@ -6,8 +6,8 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 
 ## Snapshot
 
-- Date: 2026-11-17
-- Articulus revision: `5a1b175`
+- Date: 2026-11-18
+- Articulus revision: `f20a18a`
 - Build type: `Release`
 - Runtime validation: disabled (`ARTICULUS_ENABLE_RUNTIME_VALIDATION=OFF`)
 - Compiler: GCC 16.2.1 (`-O3 -march=native`)
@@ -67,35 +67,33 @@ the tables.
 The main conclusions from this snapshot (every range is from the generated tables above;
 see the variability summary for how much a single cell can be trusted):
 
-- **One robot, against Pinocchio.** The scalar CPU is faster for RNEA (1.76-2.19x), ABA
-  (1.52-1.75x), the RNEA derivatives (1.21-1.27x), the ABA derivatives (1.04-1.18x), the
-  centroidal derivatives (1.33-1.47x), forward kinematics (1.10-1.44x), body velocities and
-  accelerations, and the target-frame queries (2.4-2.7x). It is level on CRBA (0.92-1.21x)
-  and behind on the standalone mass-matrix inverse (0.77-0.90x), on frame poses
-  (0.62-0.89x, small cells and among the noisier ones) and on the local-frame target
-  Jacobians computed from `q` (0.80-0.99x). Pinocchio is a single-robot scalar reference
+- **One robot, against Pinocchio.** The scalar CPU is faster for RNEA (1.75-2.19x), ABA
+  (1.51-1.74x), the RNEA derivatives (1.22-1.28x), the ABA derivatives (1.03-1.15x), the
+  centroidal derivatives (1.32-1.46x), forward kinematics (1.11-1.47x), body velocities and
+  accelerations, and the target-frame queries (2.4-2.7x). It is level on CRBA (0.90-1.21x)
+  and behind on the standalone mass-matrix inverse (0.78-0.95x), on frame poses
+  (0.63-0.88x, small cells and among the noisier ones) and on the local-frame target
+  Jacobians computed from `q` (0.83-0.97x). Pinocchio is a single-robot scalar reference
   here (Eigen may still vectorize inside one robot, which is not the same thing as packing
   robots across lanes).
 - **SIMD.** On one thread, packing four robots per AVX2 lane set gives about 2x per robot
-  for RNEA and ABA (1.98-2.40x); the memory-heavier rows gain less. The 8 physical cores add
-  another 3.8-6.9x on RNEA and ABA, and hyper-threading (16 threads) another 14-53%. The
+  for RNEA and ABA (2.08-2.40x); the memory-heavier rows gain less. The 8 physical cores add
+  another 4.2-6.8x on RNEA and ABA, and hyper-threading (16 threads) another 14-42%. The
   target-frame queries, a few nanoseconds per robot, lose on the threaded backends: thread
   dispatch costs more than the query.
 - **Threaded batches, against Pinocchio.** Looping Pinocchio over the batch on 16 threads
   is 11-12x faster than one thread for RNEA and ABA at 4096 robots, and SIMD on 16 threads
-  is still 2.1-3.0x (RNEA) and 2.0-2.5x (ABA) faster. For CRBA, the mass-matrix inverse and
-  the dense derivatives it is 1.2-2.1x faster on the smaller robots (A1, Arm, Go2, Panda) but
-  behind on the large outputs: Talos from 1024 robots (0.38-0.49x) and G1 at 4096 (0.74-0.96x).
-  There SIMD scales only 2.2-2.4x from 1 to 16 threads (Talos; 6-7.6x on the smaller
-  robots) and is slower than Articulus's own scalar loop on 16 threads (Talos CRBA: 0.41x):
-  most likely because the coordinate-major batch layout spreads each robot's output over the
-  whole batch (tens of megabytes in all), while the loops write one contiguous block per
-  robot. The scalar loops keep their single-robot ratios (RNEA 1.36-1.68x, ABA 1.30-1.58x
-  over Pinocchio on 16 threads).
-- **CUDA** is 14-21x (double) and 24-66x (single precision) faster per robot than one scalar
-  CPU robot for the dynamics at 4096 robots, and the dense derivatives 9-12x and 16-23x.
-  Single precision gains the most on the kinematics and RNEA (2.2-3.3x over double) and the
-  least on ABA (1.3x) and the target-frame queries (1.2x). At small batches a CUDA call is
+  is still 2.1-3.2x (RNEA) and 2.0-2.5x (ABA) faster. For CRBA, the mass-matrix inverse and
+  the dense derivatives it is 1.2-2.1x faster on the smaller robots (A1, Arm, Go2, Panda) and
+  1.1-1.6x on G1 at 4096 robots. On Talos, whose outputs are the largest, it is about level
+  from 1024 robots (0.77-1.21x): SIMD scales 2.6-6.5x from 1 to 16 threads there (5.6-7.7x on
+  the smaller robots), least for CRBA, which is behind Articulus's own scalar loop on 16
+  threads (0.66x at 4096 robots). The scalar loops keep their single-robot ratios (RNEA
+  1.35-1.69x, ABA 1.30-1.57x over Pinocchio on 16 threads).
+- **CUDA** is 9.1-22x (double) and 14-74x (single precision) faster per robot than one scalar
+  CPU robot for the dynamics at 4096 robots (CRBA at the low end), and the dense derivatives
+  8.4-11x and 15-22x. Single precision gains the most on the kinematics and RNEA (2.3-3.4x over
+  double) and the least on ABA (1.3-1.4x) and the target-frame queries (1.2x). At small batches a CUDA call is
   launch-bound and slower than the CPU (see "Batch size").
 - **End-to-end** values show the transfer floor: for small algorithms, moving the state and
   outputs can dominate the device computation, and for the dense outputs (CRBA, the inverse,
@@ -104,6 +102,6 @@ see the variability summary for how much a single cell can be trusted):
   when chaining several CUDA algorithms (the Python bindings' `*_cuda` forms and
   `articulus.torch` do).
 - **Matrix-free products** beat the dense route on every robot and backend, by more on the
-  larger robots (see the products figure): the RNEA products are 2.7-3.4x faster on one CPU
-  robot and 3.1-28x on 4096 robots on SIMD with 16 threads (Talos 27-28x), the ABA products
-  1.7-2.7x and 2.3-21x.
+  larger robots (see the products figure): the RNEA products are 2.6-3.4x faster on one CPU
+  robot and 3.5-19x on 4096 robots on SIMD with 16 threads (Talos 19x), the ABA products
+  1.7-2.7x and 2.4-11x.

@@ -116,43 +116,43 @@ Spread of a cell = (p90 - p10) / median over the repetitions (processes) that me
 
 | Backend | Mode | Reps | Cells | Median spread | p90 of spread | Worst spread |
 |---|---|---:|---:|---:|---:|---:|
-| CPU | compute | 10 | 1064 | 2.3% | 4.7% | 17.5% |
-| CPU | end-to-end | 10 | 800 | 2.1% | 4.1% | 10.4% |
-| CPU | rollout | 10 | 21 | 3.7% | 4.7% | 5.1% |
-| Pinocchio | compute | 10 | 368 | 2.0% | 4.1% | 9.2% |
-| Pinocchio | rollout | 10 | 21 | 3.0% | 3.5% | 4.6% |
-| CPU-8T | compute | 5 | 432 | 2.3% | 10.5% | 32.5% |
-| CPU-16T | compute | 5 | 432 | 0.9% | 2.3% | 9.9% |
-| Pinocchio-8T | compute | 5 | 432 | 1.2% | 2.9% | 10.6% |
-| Pinocchio-16T | compute | 5 | 432 | 1.0% | 2.6% | 34.8% |
-| SIMD | compute | 5 | 10640 | 1.8% | 4.0% | 95.7% |
-| SIMD | end-to-end | 5 | 8000 | 1.7% | 3.8% | 57.0% |
-| SIMD | rollout | 5 | 210 | 1.7% | 3.0% | 6.8% |
-| SIMD-8T | compute | 5 | 10640 | 6.3% | 15.0% | 70.4% |
-| SIMD-8T | end-to-end | 5 | 8000 | 6.3% | 15.7% | 47.4% |
-| SIMD-8T | rollout | 5 | 210 | 4.2% | 9.6% | 23.0% |
-| SIMD-16T | compute | 5 | 10640 | 4.1% | 13.0% | 72.8% |
-| SIMD-16T | end-to-end | 5 | 8000 | 4.2% | 14.0% | 56.4% |
-| SIMD-16T | rollout | 5 | 210 | 3.0% | 7.4% | 28.2% |
-| CUDA-f64 | compute | 2 | 9730 | 0.1% | 0.6% | 11.5% |
-| CUDA-f64 | end-to-end | 2 | 7570 | 0.2% | 1.0% | 11.7% |
-| CUDA-f32 | compute | 2 | 9730 | 0.1% | 0.7% | 3.8% |
-| CUDA-f32 | end-to-end | 2 | 7570 | 0.2% | 1.1% | 13.0% |
+| CPU | compute | 10 | 1064 | 2.2% | 5.4% | 15.2% |
+| CPU | end-to-end | 10 | 800 | 2.1% | 4.2% | 13.9% |
+| CPU | rollout | 10 | 21 | 2.0% | 2.8% | 4.2% |
+| Pinocchio | compute | 10 | 368 | 2.2% | 3.8% | 9.7% |
+| Pinocchio | rollout | 10 | 21 | 2.4% | 3.9% | 4.3% |
+| CPU-8T | compute | 5 | 576 | 2.4% | 22.7% | 65.0% |
+| CPU-16T | compute | 5 | 576 | 1.7% | 3.9% | 12.9% |
+| Pinocchio-8T | compute | 5 | 576 | 1.6% | 4.1% | 18.7% |
+| Pinocchio-16T | compute | 5 | 576 | 1.8% | 4.2% | 10.8% |
+| SIMD | compute | 5 | 10640 | 1.5% | 3.6% | 22.1% |
+| SIMD | end-to-end | 5 | 8000 | 1.6% | 3.7% | 92.2% |
+| SIMD | rollout | 5 | 210 | 1.2% | 2.3% | 4.7% |
+| SIMD-8T | compute | 5 | 10640 | 5.6% | 15.1% | 40.4% |
+| SIMD-8T | end-to-end | 5 | 8000 | 5.5% | 15.8% | 36.3% |
+| SIMD-8T | rollout | 5 | 210 | 5.3% | 16.0% | 21.8% |
+| SIMD-16T | compute | 5 | 10640 | 3.6% | 11.4% | 60.0% |
+| SIMD-16T | end-to-end | 5 | 8000 | 3.9% | 12.6% | 67.0% |
+| SIMD-16T | rollout | 5 | 210 | 2.9% | 6.6% | 31.6% |
+| CUDA-f64 | compute | 2 | 9730 | 0.1% | 0.6% | 8.0% |
+| CUDA-f64 | end-to-end | 2 | 7570 | 0.1% | 0.7% | 7.8% |
+| CUDA-f32 | compute | 2 | 9730 | 0.2% | 0.6% | 7.8% |
+| CUDA-f32 | end-to-end | 2 | 7570 | 0.2% | 0.9% | 9.4% |
 
 Noisiest cells:
 
 | Cell | Median (ns/robot) | p10 | p90 | Spread |
 |---|---:|---:|---:|---:|
-| Talos / neutral, SIMD x1 BodyJac-L-cached (compute) | 803 | 799 | 1,567 | 96% |
-| G1 / neutral, SIMD x1 BodyJac-L-cached (compute) | 442 | 441 | 862 | 95% |
-| Talos / neutral, SIMD x1 FrameJac-L-cached (compute) | 808 | 805 | 1,571 | 95% |
-| G1 / neutral, SIMD x1 FrameJac-L-cached (compute) | 446 | 445 | 865 | 94% |
-| Go2 / standing, SIMD x1 BodyJac-L-cached (compute) | 235 | 232 | 453 | 94% |
-| Go2 / neutral, SIMD x1 FrameJac-L-cached (compute) | 240 | 239 | 459 | 92% |
-| Go2 / standing, SIMD x1 FrameJac-L-cached (compute) | 240 | 238 | 459 | 92% |
-| Go2 / crouched, SIMD x1 BodyJac-L-cached (compute) | 235 | 232 | 449 | 92% |
-| Go2 / crouched, SIMD x1 FrameJac-L-cached (compute) | 240 | 239 | 459 | 92% |
-| Go2 / neutral, SIMD x1 BodyJac-L-cached (compute) | 235 | 232 | 447 | 91% |
+| Talos / neutral, SIMD x1 CRBA (end-to-end) | 10,191 | 10,003 | 19,396 | 92% |
+| G1 / neutral, SIMD x1 CRBA (end-to-end) | 3,615 | 3,581 | 6,138 | 71% |
+| Talos / neutral, SIMD-16T x32 AG-vjp (end-to-end) | 1,178 | 1,173 | 1,961 | 67% |
+| Arm / neutral, CPU-8T x512 CRBA (compute) | 103 | 66.3 | 133 | 65% |
+| Arm / neutral, CPU-8T x4096 CRBA (compute) | 92.8 | 53.7 | 112 | 62% |
+| Talos / neutral, SIMD-16T x32 Constrained-ABA-deriv (compute) | 9,024 | 8,987 | 14,400 | 60% |
+| Talos / neutral, SIMD-16T x32 dAG-tmv-vjp (end-to-end) | 931 | 916 | 1,452 | 58% |
+| Panda / neutral, SIMD x1 CRBA (end-to-end) | 1,081 | 1,074 | 1,690 | 57% |
+| Go2 / neutral, SIMD-16T x16 Coriolis-jvp (end-to-end) | 1,303 | 1,242 | 1,979 | 57% |
+| Arm / neutral, CPU-8T x256 CRBA (compute) | 112 | 78.1 | 140 | 55% |
 <!-- bench:end variability -->
 
 The threaded SIMD sweeps are the noisiest cells, most of all at 32-512 robots, where a call

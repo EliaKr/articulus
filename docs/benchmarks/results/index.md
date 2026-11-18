@@ -6,12 +6,13 @@ batched backends at 4096 robots, the fastest cell in bold and `-` where a backen
 such row. Below each, the end-to-end table gives end-to-end time over compute time per
 backend (median over the robots, with the range).
 
-**Power-of-two batches.** The batch arrays store each entry as a row of `batch_size` robots,
-so at a power-of-two batch size the rows of one robot are a power-of-two stride apart, map to
-the same cache sets and evict each other. The algorithms with large outputs therefore write a
-tile of robots into a per-worker staging block and copy each entry out in one run (see
-"Allocation, memory, and batch size" in the [usage guide](../../guides/models.md)). Per-robot time
-grows with the batch even so: Talos CRBA on one SIMD thread takes 2.6 µs per robot at 1024
-robots, 3.2 µs at 2048 and 3.6 µs at 4096. The Delassus matrix and the constrained direct
-solve read whole-batch intermediates robot by robot and are up to 1.8 times slower per robot
-at 4096 robots than at 1024 (G1). CUDA is not affected.
+**Large batches.** The batch arrays are robot-major, and the algorithms with large outputs
+write each robot's outputs as one contiguous run (see "Allocation, memory, and batch size" in
+the [SIMD guide](../../guides/simd.md)), so their time per robot grows little with the batch:
+Talos CRBA on one SIMD thread takes 2.1 µs per robot at 256 and 1024 robots and 2.4 µs at
+4096, and the G1 Delassus matrix and constrained direct solves are at most 1.2 times slower per
+robot at 4096 robots than at 1024. The light kinematics queries grow more at 4096 robots, most
+likely because the batch no longer fits in the caches: G1 frame poses on one SIMD thread take
+266 ns per robot at 1024 robots and 578 ns at 4096, Talos forward kinematics on eight threads
+76 and 378 ns. On CUDA the time per robot falls from 1024 to 4096 robots in all but a
+few cells (single-precision ABA on Arm and Panda, up to 1.7 times slower).

@@ -127,14 +127,11 @@ joint's degrees of freedom, so one-DoF joints do not pay for a six-DoF worst cas
 
 Algorithms with large outputs (CRBA, the inverse mass matrix, the RNEA and ABA
 derivatives, the body, frame and COM Jacobians and their time derivatives, the
-Coriolis matrix and the dense configuration Jacobians) write a tile of up to 64
-robots into a per-worker staging block first and copy each output entry out as one
-contiguous run. Their outputs keep one row of `batch_size` robots per entry, and
-written robot by robot such rows evict each other in the cache when they are a
-multiple of 4 KiB apart (512, 1,024, 2,048, 4,096, ... robots in double precision).
-The workspace reserves that staging at construction when the batch is large enough
-for tiles: 1 MB with one worker, 256 KB per worker otherwise (4 MB with 16 workers),
-so that the workers' staging stays in their own caches.
+Coriolis matrix and the dense configuration Jacobians) compute one pack at a time
+into a per-worker staging block and copy each robot's outputs out as one contiguous
+run while the block is still in cache. The workspace reserves 256 KB of staging per
+worker at construction (one pack of a humanoid's dense derivatives fits), and grows it
+only for a model whose one pack of outputs is larger.
 
 The SIMD backend targets batches of up to about 2,000 robots: on the benchmark machine
 the time per robot for ABA, RNEA and their JVPs and VJPs stays within about 15% from 64
