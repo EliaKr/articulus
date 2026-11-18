@@ -69,7 +69,7 @@ public core API is header-only, with no mandatory dependencies.
 - **Front ends:** the C++ API, Python bindings (NumPy, CPU and CUDA batches), `articulus.torch`
   (differentiable PyTorch ops on CPU and CUDA tensors), URDF loading, and a browser viewer.
 
-**Planned:** MJCF loading, closed kinematic loops, second-order derivatives, code generation, and
+**Planned:** MJCF loading, closed kinematic loops, second-order derivatives, code generation,
 NEON (ARM, Apple Silicon included) and AVX-512 SIMD backends. Today the SIMD backend uses AVX2 on
 x86-64, and other CPUs get a portable, non-vectorized fallback.
 
