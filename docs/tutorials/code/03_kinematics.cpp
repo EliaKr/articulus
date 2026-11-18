@@ -37,14 +37,14 @@ int main()
 
     // --8<-- [start:jacobian]
     std::vector<double> J(6 * nv); // column-major: J[6 * column + row], rows (angular, linear)
-    articulus::frame_jacobian(model, workspace, q.data(), foot, J.data(),
-        articulus::ReferenceFrame::LocalWorldAligned);
+    articulus::frame_jacobian(
+        model, workspace, q.data(), foot, J.data(), articulus::ReferenceFrame::LocalWorldAligned);
     // --8<-- [end:jacobian]
 
     double error = 0.0;
-    const double expected[6] = { foot_velocity.angular.x, foot_velocity.angular.y,
-        foot_velocity.angular.z, foot_velocity.linear.x, foot_velocity.linear.y,
-        foot_velocity.linear.z };
+    const double expected[6]
+        = { foot_velocity.angular.x, foot_velocity.angular.y, foot_velocity.angular.z,
+              foot_velocity.linear.x, foot_velocity.linear.y, foot_velocity.linear.z };
     for (int row = 0; row < 6; ++row) {
         double Jv = 0.0;
         for (int column = 0; column < nv; ++column) {
@@ -63,7 +63,7 @@ int main()
 
     // --8<-- [start:workspace]
     articulus::forward_kinematics(model, workspace, q.data()); // poses, kept in the workspace
-    articulus::compute_jacobians(model, workspace);             // every joint's column, kept too
+    articulus::compute_jacobians(model, workspace); // every joint's column, kept too
     for (const char* name : { "FL_foot", "FR_foot", "RL_foot", "RR_foot" }) {
         articulus::frame_jacobian(model, workspace, model.frame_index(name), J.data(),
             articulus::ReferenceFrame::LocalWorldAligned); // only this foot's support path

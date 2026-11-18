@@ -64,9 +64,8 @@ namespace
             batch.download_contact_force_bar(values);
             out[name] = values;
         };
-        const auto device = [&](const char* name, DeviceArray<T>& array) {
-            out[name] = array.download();
-        };
+        const auto device
+            = [&](const char* name, DeviceArray<T>& array) { out[name] = array.download(); };
         const auto matrices
             = [&](const char* first, const char* second, const char* third, auto&& download) {
                   wait();
@@ -81,8 +80,7 @@ namespace
               };
         DeviceArray<T> y(static_cast<std::size_t>(nv) * size), dy(y.size),
             r(static_cast<std::size_t>(dim) * size), dr(r.size),
-            Jc(static_cast<std::size_t>(dim) * nv * size), y_bar(b.y_bar),
-            r_bar(in.r_bar);
+            Jc(static_cast<std::size_t>(dim) * nv * size), y_bar(b.y_bar), r_bar(in.r_bar);
 
         upload_state();
         cu::rnea(model, batch);

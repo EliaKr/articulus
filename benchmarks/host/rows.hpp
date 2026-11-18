@@ -200,8 +200,7 @@ namespace articulus::benchmarks
         articulus::simd::BatchView<T, Width> view(model, workspace, work);
         host_row(
             options, "SIMD", robots, "compute", algorithm,
-            [&] { output = compute(view, workspace, work); },
-            checksum);
+            [&] { output = compute(view, workspace, work); }, checksum);
 
         BatchState<T> destination(model, robots);
         articulus::simd::Batch<T, Width> batch(model, robots, options.threads);

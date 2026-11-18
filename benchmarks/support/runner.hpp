@@ -46,9 +46,9 @@ namespace articulus::benchmarks
                 }
             }
             report().configure(options);
-            const std::vector<int> counts
-                = options.robot_counts.empty() ? std::vector<int> { options.robots }
-                                               : options.robot_counts;
+            const std::vector<int> counts = options.robot_counts.empty()
+                ? std::vector<int> { options.robots }
+                : options.robot_counts;
             for (std::size_t index = 0; index < counts.size(); ++index) {
                 Options run = options;
                 run.robots = counts[index];

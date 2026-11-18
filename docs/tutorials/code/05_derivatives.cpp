@@ -28,9 +28,9 @@ int main()
 
     // --8<-- [start:rnea]
     articulus::DerivativeWorkspace<double> derivatives(model); // scratch, reused like Workspace
-    std::vector<double> dtau_dq(nv * nv), dtau_dv(nv * nv);   // row-major nv x nv
-    articulus::rnea_derivatives(
-        model, workspace, derivatives, q.data(), v.data(), a.data(), dtau_dq.data(), dtau_dv.data());
+    std::vector<double> dtau_dq(nv * nv), dtau_dv(nv * nv); // row-major nv x nv
+    articulus::rnea_derivatives(model, workspace, derivatives, q.data(), v.data(), a.data(),
+        dtau_dq.data(), dtau_dv.data());
     // --8<-- [end:rnea]
 
     // --8<-- [start:check]

@@ -26,8 +26,8 @@ namespace articulus::detail
     // Tree-layout q of one body: independent joints copy the public q, mimic joints get
     // kappa * q_source + beta.
     template <class T>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE void mimic_expand_body_position(const ModelView<T>& model,
-        int body, const T* q, T* tree_q)
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void mimic_expand_body_position(
+        const ModelView<T>& model, int body, const T* q, T* tree_q)
     {
         if (is_mimic(model, body)) {
             tree_q[model.tree_q_index[body]]
@@ -43,8 +43,8 @@ namespace articulus::detail
     // Tree-layout rate (velocity or acceleration) of one body: independent joints copy the
     // public rate, mimic joints get kappa * x_source.
     template <class T>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE void mimic_expand_body_rate(const ModelView<T>& model,
-        int body, const T* x, T* tree_x)
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void mimic_expand_body_rate(
+        const ModelView<T>& model, int body, const T* x, T* tree_x)
     {
         if (is_mimic(model, body)) {
             tree_x[model.tree_v_index[body]]
@@ -61,8 +61,8 @@ namespace articulus::detail
     // by the caller, so the i-invariant weight(i) and the row base are computed once per i, not
     // once per (i, j), matching what a hand-written triple loop would hoist).
     template <class T>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE void mimic_project_row(const std::int32_t* map,
-        const T* weight, int i, int nt, const T* dense_row, T* out, int n)
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void mimic_project_row(
+        const std::int32_t* map, const T* weight, int i, int nt, const T* dense_row, T* out, int n)
     {
         const T wi = weight[i];
         const int target_row = map[i];
@@ -157,8 +157,8 @@ namespace articulus::detail
             out[i] = T(0);
         }
         for (int i = 0; i < nt; ++i) {
-            mimic_project_row(map.data(), weight.data(), i, nt,
-                dense + static_cast<std::size_t>(i) * nt, out, n);
+            mimic_project_row(
+                map.data(), weight.data(), i, nt, dense + static_cast<std::size_t>(i) * nt, out, n);
         }
     }
 

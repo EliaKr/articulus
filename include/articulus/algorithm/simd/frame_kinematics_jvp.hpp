@@ -120,11 +120,11 @@ namespace articulus::simd
             validate_frame_kinematics(model, workspace, frames, frame_count);
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
-                frame_kinematics_jvp_pass<true>(model, workspace, q, v, a, dq, dv, da,
-                    frames, frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
+                frame_kinematics_jvp_pass<true>(model, workspace, q, v, a, dq, dv, da, frames,
+                    frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
             } else {
-                frame_kinematics_jvp_pass<false>(model, workspace, q, v, a, dq, dv, da,
-                    frames, frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
+                frame_kinematics_jvp_pass<false>(model, workspace, q, v, a, dq, dv, da, frames,
+                    frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
             }
         }
 
@@ -136,8 +136,8 @@ namespace articulus::simd
         const T* v, const T* a, const T* dq, const T* dv, const T* da, const int* frames,
         int frame_count, T* pose_tangent, T* velocity_tangent, T* acceleration_tangent)
     {
-        detail::frame_kinematics_jvp_impl(model, workspace, q, v, a,
-            dq, dv, da, frames, frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
+        detail::frame_kinematics_jvp_impl(model, workspace, q, v, a, dq, dv, da, frames,
+            frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
     }
 
     // clang-format off

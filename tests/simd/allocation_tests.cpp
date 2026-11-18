@@ -567,8 +567,8 @@ namespace articulus_test::simd_allocations
                     references.data());
             });
             check("constrained_aba_jvp direct", [&] {
-                simd::constrained_aba_jvp(model, ws, set, qd, xd, xd, xd, xd, xd, direct,
-                    o0.data(), lambda_out.data(), o1.data(), r.data(), references.data());
+                simd::constrained_aba_jvp(model, ws, set, qd, xd, xd, xd, xd, xd, direct, o0.data(),
+                    lambda_out.data(), o1.data(), r.data(), references.data());
             });
             check("impulse_dynamics_jvp", [&] {
                 simd::impulse_dynamics_jvp(model, ws, set, qd, xd, T(0.2), xd, xd, settings,

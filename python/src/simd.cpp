@@ -1951,10 +1951,9 @@ namespace articulus_py
                             lambda.data(), "lambda_guess must have the shape of lambda");
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            result = simd::constrained_aba(b.model(), b.workspace, contacts,
-                                q.data(), v.data(), tau.data(), s, a.data(), lambda.data(), r,
-                                wrenches);
-                        
+                            result
+                                = simd::constrained_aba(b.model(), b.workspace, contacts, q.data(),
+                                    v.data(), tau.data(), s, a.data(), lambda.data(), r, wrenches);
                         });
                         return nb::make_tuple(a.object, lambda.object, PyConstraintResult(result));
                     },
@@ -1985,10 +1984,9 @@ namespace articulus_py
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             result = simd::constrained_aba_jvp(b.model(), b.workspace, contacts,
-                                q.data(), v.data(), tau.data(), dq.data(), dv.data(),
-                                dtau.data(), s, a.data(), lambda.data(), da.data(),
-                                dlambda.data(), r, wrenches, wrench_tangents);
-                        
+                                q.data(), v.data(), tau.data(), dq.data(), dv.data(), dtau.data(),
+                                s, a.data(), lambda.data(), da.data(), dlambda.data(), r, wrenches,
+                                wrench_tangents);
                         });
                         return nb::make_tuple(a.object, lambda.object, da.object, dlambda.object,
                             PyConstraintResult(result));
@@ -2021,7 +2019,6 @@ namespace articulus_py
                                 q.data(), v.data(), tau.data(), a_bar.data(), pl, s, a.data(),
                                 lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(), r,
                                 wrenches);
-                        
                         });
                         return nb::make_tuple(a.object, lambda.object, q_bar.object, v_bar.object,
                             tau_bar.object, PyConstraintResult(result));
@@ -2041,9 +2038,7 @@ namespace articulus_py
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             result = simd::impulse_dynamics(b.model(), b.workspace, contacts,
-                                q.data(), v.data(), restitution, s, v_plus.data(),
-                                impulse.data());
-                        
+                                q.data(), v.data(), restitution, s, v_plus.data(), impulse.data());
                         });
                         return nb::make_tuple(
                             v_plus.object, impulse.object, PyConstraintResult(result));
@@ -2067,11 +2062,9 @@ namespace articulus_py
                             impulse.data(), "impulse_guess must have the shape of impulse");
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            result = simd::impulse_dynamics_jvp(b.model(), b.workspace,
-                                contacts, q.data(), v.data(), restitution, dq.data(), dv.data(),
-                                s, v_plus.data(), impulse.data(), dv_plus.data(),
-                                dimpulse.data());
-                        
+                            result = simd::impulse_dynamics_jvp(b.model(), b.workspace, contacts,
+                                q.data(), v.data(), restitution, dq.data(), dv.data(), s,
+                                v_plus.data(), impulse.data(), dv_plus.data(), dimpulse.data());
                         });
                         return nb::make_tuple(v_plus.object, impulse.object, dv_plus.object,
                             dimpulse.object, PyConstraintResult(result));
@@ -2096,11 +2089,9 @@ namespace articulus_py
                             impulse.data(), "impulse_guess must have the shape of impulse");
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            result
-                                = simd::impulse_dynamics_vjp(b.model(), b.workspace, contacts,
-                                    q.data(), v.data(), restitution, v_plus_bar.data(), pi, s,
-                                    v_plus.data(), impulse.data(), q_bar.data(), v_bar.data());
-                        
+                            result = simd::impulse_dynamics_vjp(b.model(), b.workspace, contacts,
+                                q.data(), v.data(), restitution, v_plus_bar.data(), pi, s,
+                                v_plus.data(), impulse.data(), q_bar.data(), v_bar.data());
                         });
                         return nb::make_tuple(v_plus.object, impulse.object, q_bar.object,
                             v_bar.object, PyConstraintResult(result));
@@ -2144,9 +2135,8 @@ namespace articulus_py
                             contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                         const auto* forces = contact ? &contact.forces : nullptr;
                         run_native(b.mutex, release_gil, [&] {
-                            simd::step(b.model(), b.workspace, q.data(), v.data(), tau.data(),
-                                dt, wrenches, forces, q_next.data(), v_next.data());
-                        
+                            simd::step(b.model(), b.workspace, q.data(), v.data(), tau.data(), dt,
+                                wrenches, forces, q_next.data(), v_next.data());
                         });
                         return nb::make_tuple(q_next.object, v_next.object);
                     },
@@ -2176,11 +2166,10 @@ namespace articulus_py
                             contacts, contact_forces, contact_force_tangents, b.robots());
                         const auto* forces = contact ? &contact.forces : nullptr;
                         run_native(b.mutex, release_gil, [&] {
-                            simd::step_jvp(b.model(), b.workspace, q.data(), v.data(),
-                                tau.data(), dq.data(), dv.data(), dtau.data(), dt, wrenches,
-                                wrench_tangents, forces, q_next.data(), v_next.data(),
-                                dq_next.data(), dv_next.data());
-                        
+                            simd::step_jvp(b.model(), b.workspace, q.data(), v.data(), tau.data(),
+                                dq.data(), dv.data(), dtau.data(), dt, wrenches, wrench_tangents,
+                                forces, q_next.data(), v_next.data(), dq_next.data(),
+                                dv_next.data());
                         });
                         return nb::make_tuple(
                             q_next.object, v_next.object, dq_next.object, dv_next.object);
@@ -2217,10 +2206,9 @@ namespace articulus_py
                         }
                         const auto* forces = contact ? &contact.forces : nullptr;
                         run_native(b.mutex, release_gil, [&] {
-                            simd::step_vjp(b.model(), b.workspace, q.data(), v.data(),
-                                tau.data(), dt, v_next.data(), pq_bar, pv_bar, wrenches, forces,
-                                q_bar.data(), v_bar.data(), tau_bar.data());
-                        
+                            simd::step_vjp(b.model(), b.workspace, q.data(), v.data(), tau.data(),
+                                dt, v_next.data(), pq_bar, pv_bar, wrenches, forces, q_bar.data(),
+                                v_bar.data(), tau_bar.data());
                         });
                         return contact ? nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object,
                                              forces_bar->object)
@@ -2254,9 +2242,8 @@ namespace articulus_py
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             result = simd::constrained_step(b.model(), b.workspace, contacts,
-                                q.data(), v.data(), tau.data(), dt, s, q_next.data(),
-                                v_next.data(), lambda.data(), r, forces, wrenches);
-                        
+                                q.data(), v.data(), tau.data(), dt, s, q_next.data(), v_next.data(),
+                                lambda.data(), r, forces, wrenches);
                         });
                         return nb::make_tuple(q_next.object, v_next.object, lambda.object,
                             PyConstraintResult(result));
@@ -2297,12 +2284,11 @@ namespace articulus_py
                         const auto* forces = given ? &given.forces : nullptr;
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            result = simd::constrained_step_jvp(b.model(), b.workspace,
-                                contacts, q.data(), v.data(), tau.data(), dq.data(), dv.data(),
-                                dtau.data(), dt, s, q_next.data(), v_next.data(), lambda.data(),
-                                dq_next.data(), dv_next.data(), dlambda.data(), r, forces,
-                                wrenches, wrench_tangents);
-                        
+                            result = simd::constrained_step_jvp(b.model(), b.workspace, contacts,
+                                q.data(), v.data(), tau.data(), dq.data(), dv.data(), dtau.data(),
+                                dt, s, q_next.data(), v_next.data(), lambda.data(), dq_next.data(),
+                                dv_next.data(), dlambda.data(), r, forces, wrenches,
+                                wrench_tangents);
                         });
                         return nb::make_tuple(q_next.object, v_next.object, lambda.object,
                             dq_next.object, dv_next.object, dlambda.object,
@@ -2353,11 +2339,10 @@ namespace articulus_py
                         const auto* forces = given ? &given.forces : nullptr;
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            result = simd::constrained_step_vjp(b.model(), b.workspace,
-                                contacts, q.data(), v.data(), tau.data(), dt, v_next.data(),
-                                pq_bar, pv_bar, pl, s, lambda.data(), q_bar.data(),
-                                v_bar.data(), tau_bar.data(), r, forces, wrenches);
-                        
+                            result = simd::constrained_step_vjp(b.model(), b.workspace, contacts,
+                                q.data(), v.data(), tau.data(), dt, v_next.data(), pq_bar, pv_bar,
+                                pl, s, lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(), r,
+                                forces, wrenches);
                         });
                         return given
                             ? nb::make_tuple(lambda.object, q_bar.object, v_bar.object,

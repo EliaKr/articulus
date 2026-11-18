@@ -115,8 +115,8 @@ namespace articulus::simd::detail
                         static_cast<const T*>(nullptr), false, output);
                 },
                 joint_model.model);
-            store_joint(q_output, model.q_index()[joint], io_batch_size, io_base, output,
-                joint_model.nq());
+            store_joint(
+                q_output, model.q_index()[joint], io_batch_size, io_base, output, joint_model.nq());
         }
 
         void neutral_joint(int joint) const
@@ -129,8 +129,8 @@ namespace articulus::simd::detail
                         model.upper_q_limits().data() + model.q_index()[joint], true, output);
                 },
                 joint_model.model);
-            store_joint(q_output, model.q_index()[joint], io_batch_size, io_base, output,
-                joint_model.nq());
+            store_joint(
+                q_output, model.q_index()[joint], io_batch_size, io_base, output, joint_model.nq());
         }
     };
 

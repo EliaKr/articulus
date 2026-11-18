@@ -372,8 +372,9 @@ namespace articulus::cuda
                 return;
             }
             articulus::detail::algorithm_core::integrate_jvp(model, robot_entry(q, robot, model.nq),
-                robot_entry(v, robot, model.nv), dt, robot_entry(dq, robot, model.nv), robot_entry(dv, robot, model.nv),
-                robot_entry(q_next, robot, model.nq), robot_entry(dq_next, robot, model.nv));
+                robot_entry(v, robot, model.nv), dt, robot_entry(dq, robot, model.nv),
+                robot_entry(dv, robot, model.nv), robot_entry(q_next, robot, model.nq),
+                robot_entry(dq_next, robot, model.nv));
         }
 
         template <class T>
@@ -398,7 +399,8 @@ namespace articulus::cuda
                 return;
             }
             articulus::detail::algorithm_core::integrate_derivatives(model,
-                robot_entry(v, robot, model.nv), dt, robot_entry(dq_next_dq, robot, model.nv * model.nv),
+                robot_entry(v, robot, model.nv), dt,
+                robot_entry(dq_next_dq, robot, model.nv * model.nv),
                 robot_entry(dq_next_dv, robot, model.nv * model.nv));
         }
 
@@ -411,8 +413,9 @@ namespace articulus::cuda
                 return;
             }
             articulus::detail::algorithm_core::difference_jvp(model,
-                robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq), robot_entry(dq_from, robot, model.nv),
-                robot_entry(dq_to, robot, model.nv), robot_entry(v, robot, model.nv), robot_entry(dv, robot, model.nv));
+                robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq),
+                robot_entry(dq_from, robot, model.nv), robot_entry(dq_to, robot, model.nv),
+                robot_entry(v, robot, model.nv), robot_entry(dv, robot, model.nv));
         }
 
         template <class T>
@@ -424,8 +427,9 @@ namespace articulus::cuda
                 return;
             }
             articulus::detail::algorithm_core::difference_vjp(model,
-                robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq), robot_entry(v_bar, robot, model.nv),
-                robot_entry(q_from_bar, robot, model.nv), robot_entry(q_to_bar, robot, model.nv));
+                robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq),
+                robot_entry(v_bar, robot, model.nv), robot_entry(q_from_bar, robot, model.nv),
+                robot_entry(q_to_bar, robot, model.nv));
         }
 
         template <class T>
@@ -438,7 +442,8 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::difference_derivatives(model,
                 robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq),
-                robot_entry(dv_dq_from, robot, model.nv * model.nv), robot_entry(dv_dq_to, robot, model.nv * model.nv));
+                robot_entry(dv_dq_from, robot, model.nv * model.nv),
+                robot_entry(dv_dq_to, robot, model.nv * model.nv));
         }
 
         template <class T>
@@ -479,7 +484,8 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::interpolate_derivatives(model,
                 robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq), alpha,
-                robot_entry(dq_dq_from, robot, model.nv * model.nv), robot_entry(dq_dq_to, robot, model.nv * model.nv),
+                robot_entry(dq_dq_from, robot, model.nv * model.nv),
+                robot_entry(dq_dq_to, robot, model.nv * model.nv),
                 robot_entry(dq_dalpha, robot, model.nv));
         }
 

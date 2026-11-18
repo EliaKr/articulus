@@ -41,8 +41,8 @@ namespace articulus::simd
             auto& storage = workspace.minv_storage();
             const int nv = model.nv();
             auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     // The residual that aba_jvp's solve would eliminate, dtau - g, is exactly x
                     // here (dq = dv = 0 makes g identically zero), so the pack's z starts as x and
                     // dtau_output/ddq_output alias it: every later write only follows reads
@@ -82,8 +82,7 @@ namespace articulus::simd
                 });
         }
 
-        template <bool Validate, class T,
-            int Width>
+        template <bool Validate, class T, int Width>
         void inverse_mass_matvec_impl(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* z)
         {
@@ -128,6 +127,5 @@ namespace articulus::simd
     {
         detail::inverse_mass_matvec_impl<true>(model, workspace, q, x, z);
     }
-
 
 } // namespace articulus::simd

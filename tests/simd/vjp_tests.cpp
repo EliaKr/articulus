@@ -68,8 +68,7 @@ namespace articulus_test::simd_vjp
                 a_bar_env[dof] = T(0.25) * T((dof * 11 + environment * 7) % 13 - 6);
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(environment) * nq + coordinate]
-                    = q_env[coordinate];
+                q[static_cast<std::size_t>(environment) * nq + coordinate] = q_env[coordinate];
             }
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
@@ -165,8 +164,7 @@ namespace articulus_test::simd_vjp
                 y_bar_env[dof] = T(0.3) * T((dof * 3 + environment * 2) % 9 - 4);
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(environment) * nq + coordinate]
-                    = q_env[coordinate];
+                q[static_cast<std::size_t>(environment) * nq + coordinate] = q_env[coordinate];
             }
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;

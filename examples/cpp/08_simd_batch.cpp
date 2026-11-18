@@ -1,7 +1,8 @@
 // Many robots at once on the CPU with packed SIMD. A batch stores N robots robot-major (robot r's q
 // at q + r * nq, each block what the single-robot call reads), and the library packs several robots
-// into one SIMD register internally so the same algorithm runs on all of them. Here: RNEA, CRBA, a frame Jacobian and an ABA round trip on N
-// random states, checked against the scalar algorithms and timed against a scalar loop.
+// into one SIMD register internally so the same algorithm runs on all of them. Here: RNEA, CRBA, a
+// frame Jacobian and an ABA round trip on N random states, checked against the scalar algorithms
+// and timed against a scalar loop.
 #include "batch_workload.hpp"
 
 #include <articulus/simd.hpp>

@@ -260,8 +260,8 @@ namespace articulus::simd
         {
             auto& jvp_storage = workspace.jvp_storage();
             const int nv = model.nv();
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_dq = block.input(dq, nv);
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
                         nullptr, packed_robot, nullptr, nullptr };
@@ -292,11 +292,9 @@ namespace articulus::simd
 #endif
         workspace.invalidate_body_state();
         if (model.num_mimic_joints() > 0) {
-            detail::center_of_mass_primal_pass<true>(
-                model, workspace, q, dq, com, com_tangent);
+            detail::center_of_mass_primal_pass<true>(model, workspace, q, dq, com, com_tangent);
         } else {
-            detail::center_of_mass_primal_pass<false>(
-                model, workspace, q, dq, com, com_tangent);
+            detail::center_of_mass_primal_pass<false>(model, workspace, q, dq, com, com_tangent);
         }
     }
 

@@ -29,13 +29,13 @@ int main()
     pendulum.add_root(); // body 0, the fixed world
     const auto link = articulus::SpatialInertia<double>::from_com(
         1.0, { 0.0, 0.0, -0.5 }, articulus::Mat3<double>::identity() * 0.01);
-    const int upper = pendulum.add_body("upper", 0,
-        articulus::JointModel<double>::revolute({ 0.0, 1.0, 0.0 }),
-        articulus::SE3<double>::identity(), link);
+    const int upper
+        = pendulum.add_body("upper", 0, articulus::JointModel<double>::revolute({ 0.0, 1.0, 0.0 }),
+            articulus::SE3<double>::identity(), link);
     auto below = articulus::SE3<double>::identity();
     below.translation.z = -1.0; // the second joint hangs 1 m lower
-    const int lower = pendulum.add_body("lower", upper,
-        articulus::JointModel<double>::revolute({ 0.0, 1.0, 0.0 }), below, link);
+    const int lower = pendulum.add_body(
+        "lower", upper, articulus::JointModel<double>::revolute({ 0.0, 1.0, 0.0 }), below, link);
     pendulum.add_frame("tip", lower, below);
     std::printf("pendulum: nq = %d, nv = %d\n", pendulum.nq(), pendulum.nv());
     // --8<-- [end:build]

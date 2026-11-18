@@ -37,8 +37,7 @@ namespace articulus::simd
             using P = Pack<T, Width>;
             const int nv = model.nv();
             const std::array<TileOutput<T>, 1> outputs {
-                { { C,
-                    static_cast<std::size_t>(nv) * nv, TileStart::overwrite } }
+                { { C, static_cast<std::size_t>(nv) * nv, TileStart::overwrite } }
             };
             for_each_block_tile<false>(model, workspace, q, outputs,
                 [&](int packed_robot, int worker, PackBlock<T, Width>& block,
@@ -69,8 +68,8 @@ namespace articulus::simd
             auto& tree = workspace.tree_state();
             mimic_expand_positions(model, workspace, q, tree.q.data());
             mimic_expand_rates(model, workspace, v, tree.v.data());
-            coriolis_matrix_plain(workspace.tree_model(),
-                workspace.tree_workspace(), tree.q.data(), tree.v.data(), tree.dense_a.data());
+            coriolis_matrix_plain(workspace.tree_model(), workspace.tree_workspace(), tree.q.data(),
+                tree.v.data(), tree.dense_a.data());
             mimic_project_matrix(model, workspace, tree.dense_a.data(), C);
         }
 
@@ -132,6 +131,5 @@ namespace articulus::simd
         detail::run_dynamics_product<detail::DynamicsProduct::coriolis_transpose_matvec>(
             model, workspace, q, arguments);
     }
-
 
 } // namespace articulus::simd

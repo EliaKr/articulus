@@ -41,9 +41,9 @@ namespace articulus_test::simd_coriolis_centroidal
         namespace simd = articulus::simd;
         const int batch = in.batch;
         const int nv = in.nv;
-        const auto &q_data = in.q, &v_data = in.v, &a_data = in.a, &x_data = in.x,
-                   &dq_data = in.dq, &dv_data = in.dv, &dx_data = in.dx, &da_data = in.da,
-                   &bar_data = in.y_bar, &f_data = in.f, &df_data = in.df, &bar6_data = in.bar6;
+        const auto &q_data = in.q, &v_data = in.v, &a_data = in.a, &x_data = in.x, &dq_data = in.dq,
+                   &dv_data = in.dv, &dx_data = in.dx, &da_data = in.da, &bar_data = in.y_bar,
+                   &f_data = in.f, &df_data = in.df, &bar6_data = in.bar6;
         const T* q = q_data.data();
         const T* v = v_data.data();
         const T* a = a_data.data();
@@ -201,8 +201,8 @@ namespace articulus_test::simd_coriolis_centroidal
             model, ws, q, v, a, slot("tv_h", 6), slot("tv_dh", 6));
         simd::centroidal_momentum_time_variation_jvp(
             model, ws, q, v, a, dq, dv, da, slot("tv_jvp_y", 6), slot("tv_jvp_dy", 6));
-        simd::centroidal_momentum_time_variation_vjp(model, ws, q, v, a, bar6,
-            slot("tv_vjp_q", nv), slot("tv_vjp_v", nv), slot("tv_vjp_a", nv), slot("tv_vjp_y", 6));
+        simd::centroidal_momentum_time_variation_vjp(model, ws, q, v, a, bar6, slot("tv_vjp_q", nv),
+            slot("tv_vjp_v", nv), slot("tv_vjp_a", nv), slot("tv_vjp_y", 6));
         simd::centroidal_map_time_variation_matvec(model, ws, q, v, x, slot("dAx", 6));
         simd::centroidal_map_time_variation_transpose_matvec(model, ws, q, v, f, slot("dAtf", nv));
         simd::centroidal_map_time_variation_matvec_jvp(
@@ -292,10 +292,10 @@ namespace articulus_test::simd_coriolis_centroidal
         std::vector<T> forces(static_cast<std::size_t>(model.num_bodies()) * 6 * batch, T(0));
         for (int robot = 0; robot < batch; ++robot) {
             for (int component = 0; component < 6; ++component) {
-                forces[(static_cast<std::size_t>(robot) * model.num_bodies() + model.num_bodies() - 1)
+                forces[(static_cast<std::size_t>(robot) * model.num_bodies() + model.num_bodies()
+                           - 1)
                         * 6
-                    + component]
-                    = T(0.1) * T(component + 1) * T(robot + 1);
+                    + component] = T(0.1) * T(component + 1) * T(robot + 1);
             }
         }
         articulus::simd::Workspace<T, Width> ws(model, batch);

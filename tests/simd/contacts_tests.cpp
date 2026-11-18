@@ -45,9 +45,9 @@ namespace articulus_test::simd_contacts
         namespace simd = articulus::simd;
         const Inputs<T>& b = in.base;
         const int batch = b.batch, nv = b.nv, dim = in.dimension;
-        const auto &q = b.q, &v = b.v, &a = b.a, &dq = b.dq, &dv = b.dv, &da = b.da,
-                   &bar = b.y_bar, &tau = in.tau, &dtau = in.dtau, &lambda = in.lambda,
-                   &dlambda = in.dlambda, &r_bar = in.r_bar;
+        const auto &q = b.q, &v = b.v, &a = b.a, &dq = b.dq, &dv = b.dv, &da = b.da, &bar = b.y_bar,
+                   &tau = in.tau, &dtau = in.dtau, &lambda = in.lambda, &dlambda = in.dlambda,
+                   &r_bar = in.r_bar;
         Results<T> out;
         const auto slot = [&](const char* name, int count) -> T* {
             auto& values = out[name];

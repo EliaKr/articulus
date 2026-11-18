@@ -31,11 +31,10 @@ namespace articulus::cuda
     /** @brief The motions in the frames' own axes (`ReferenceFrame::Local`). */
     template <class T>
     inline void frame_kinematics(const DeviceModel<T>& model, Batch<T>& batch,
-        const std::vector<int>& frames, T* pose, T* velocity, T* acceleration,
-        cudaStream_t stream)
+        const std::vector<int>& frames, T* pose, T* velocity, T* acceleration, cudaStream_t stream)
     {
-        frame_kinematics(model, batch, frames, pose, velocity, acceleration,
-            ReferenceFrame::Local, stream);
+        frame_kinematics(
+            model, batch, frames, pose, velocity, acceleration, ReferenceFrame::Local, stream);
     }
 
     extern template void frame_kinematics<float>(const DeviceModel<float>&, Batch<float>&,

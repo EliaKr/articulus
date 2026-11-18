@@ -45,8 +45,8 @@ namespace articulus::simd
             auto& jvp_storage = workspace.jvp_storage();
             const int nv = model.nv();
             auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_tau = block.input(tau, nv);
                     const T* pack_dq = block.input(dq, nv);
@@ -95,8 +95,7 @@ namespace articulus::simd
                 });
         }
 
-        template <bool Validate, class T,
-            int Width>
+        template <bool Validate, class T, int Width>
         void aba_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
             const T* external_forces, const T* external_force_tangents, T* a, T* da,
@@ -122,11 +121,11 @@ namespace articulus::simd
             workspace.invalidate_body_state();
 
             if (model.num_mimic_joints() > 0) {
-                aba_jvp_pass<true>(model, workspace, q, v, tau, dq, dv, dtau,
-                    external_forces, external_force_tangents, a, da, contacts);
+                aba_jvp_pass<true>(model, workspace, q, v, tau, dq, dv, dtau, external_forces,
+                    external_force_tangents, a, da, contacts);
             } else {
-                aba_jvp_pass<false>(model, workspace, q, v, tau, dq, dv, dtau,
-                    external_forces, external_force_tangents, a, da, contacts);
+                aba_jvp_pass<false>(model, workspace, q, v, tau, dq, dv, dtau, external_forces,
+                    external_force_tangents, a, da, contacts);
             }
         }
 
@@ -201,9 +200,8 @@ namespace articulus::simd
         const T* tau, const T* dq, const T* dv, const T* dtau, const ContactForces<T>& contacts,
         T* a, T* da)
     {
-        simd::detail::aba_jvp_impl<true>(model, workspace, q, v, tau,
-            dq, dv, dtau, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), a, da,
-            &contacts);
+        simd::detail::aba_jvp_impl<true>(model, workspace, q, v, tau, dq, dv, dtau,
+            static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), a, da, &contacts);
     }
 
     // With body-local wrenches, `external_forces[(robot * num_bodies + body) * 6 + component]`,
@@ -214,8 +212,8 @@ namespace articulus::simd
         const T* tau, const T* dq, const T* dv, const T* dtau, const T* external_forces,
         const T* external_force_tangents, const ContactForces<T>* contacts, T* a, T* da)
     {
-        simd::detail::aba_jvp_impl<true>(model, workspace, q, v, tau,
-            dq, dv, dtau, external_forces, external_force_tangents, a, da, contacts);
+        simd::detail::aba_jvp_impl<true>(model, workspace, q, v, tau, dq, dv, dtau, external_forces,
+            external_force_tangents, a, da, contacts);
     }
 
 } // namespace articulus::simd

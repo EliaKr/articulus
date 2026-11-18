@@ -968,8 +968,8 @@ namespace articulus::simd::detail
                 value, tau_output, model.v_index()[body] + column, io_batch_size, io_base);
         }
 
-        // Frame arrays of frame_kinematics, robot-major with frame_blocks blocks of `entries` values
-        // per robot: array[robot * frame_blocks * entries + index * entries + entry].
+        // Frame arrays of frame_kinematics, robot-major with frame_blocks blocks of `entries`
+        // values per robot: array[robot * frame_blocks * entries + index * entries + entry].
         int frame_blocks { 0 };
 
         std::size_t frame_array_index(int index, int entries, int entry, int robot) const
@@ -1149,8 +1149,8 @@ namespace articulus::simd::detail
         {
             SpatialForce<value_type> result = external_force_tangents == nullptr
                 ? SpatialForce<value_type> { }
-                : load_external_force<T, Width>(external_force_tangents, body,
-                      model.num_bodies(), workspace.batch_size(), packed_robot * Width);
+                : load_external_force<T, Width>(external_force_tangents, body, model.num_bodies(),
+                      workspace.batch_size(), packed_robot * Width);
             if (contact_set != nullptr) {
                 result += contact_tangent(body);
             }

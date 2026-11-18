@@ -9,9 +9,9 @@
 // (Batch::mimic_tree_batch(): every mimic joint an ordinary coordinate) and the dense result is
 // projected onto the independent coordinates, out[map(i)][map(j)] += w(i) w(j) dense[i][j]
 // (algorithm/detail/mimic_tree.hpp). One thread per environment, robot-major arrays (each robot's
-// block is the scalar single-robot case). The per-body/per-row arithmetic is the same as the scalar backend's
-// (articulus::detail::mimic_expand_body_position/_rate/mimic_project_row); this file only adds
-// the one-thread-per-environment kernel launch.
+// block is the scalar single-robot case). The per-body/per-row arithmetic is the same as the scalar
+// backend's (articulus::detail::mimic_expand_body_position/_rate/mimic_project_row); this file only
+// adds the one-thread-per-environment kernel launch.
 namespace articulus::cuda::detail
 {
 

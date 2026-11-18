@@ -17,12 +17,13 @@ namespace articulus::cuda
      * `Batch::rnea_vjp_q_bar_device`, from a device array `com_bar`, 3 entries per robot.
      */
     template <class T>
-    void center_of_mass_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* com_bar, cudaStream_t stream);
+    void center_of_mass_vjp(
+        const DeviceModel<T>& model, Batch<T>& batch, const T* com_bar, cudaStream_t stream);
 
     /** @brief Its `q` cotangent, written to `Batch::rnea_vjp_q_bar_device`. */
     template <class T>
-    void center_of_mass_jacobian_vjp(const DeviceModel<T>& model, Batch<T>& batch,
-        const T* jacobian_bar, cudaStream_t stream);
+    void center_of_mass_jacobian_vjp(
+        const DeviceModel<T>& model, Batch<T>& batch, const T* jacobian_bar, cudaStream_t stream);
 
     extern template void center_of_mass_jacobian_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);

@@ -455,7 +455,8 @@ namespace articulus::simd
                 derivative_storage_.subtree_force.resize(
                     static_cast<std::size_t>(derivative_storage_.subtree_total) * packed);
                 derivative_storage_.minv_fcrb.resize(
-                    static_cast<std::size_t>(derivative_storage_.subtree.carry_slots) * nv * packed);
+                    static_cast<std::size_t>(derivative_storage_.subtree.carry_slots) * nv
+                    * packed);
                 derivative_storage_.minv_u.resize(nv * packed);
                 derivative_storage_.minv_udinv.resize(nv * packed);
                 derivative_storage_.minv.resize(nv * nv * packed);
@@ -1640,7 +1641,8 @@ namespace articulus::simd
                 const std::size_t packed = static_cast<std::size_t>(robots[i] / Width);
                 const int lane = robots[i] % Width;
                 for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
-                    set_lane(robot_values[packed * nv + coordinate], lane, values[i * nv + coordinate]);
+                    set_lane(
+                        robot_values[packed * nv + coordinate], lane, values[i * nv + coordinate]);
                 }
             }
         }

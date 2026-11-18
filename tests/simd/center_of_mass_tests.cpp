@@ -131,11 +131,11 @@ namespace articulus_test::simd_center_of_mass
         for (int robot = 0; robot < batch; ++robot) {
             std::vector<T> q(static_cast<std::size_t>(model.nq())), bar(3), out(nv);
             for (int i = 0; i < model.nq(); ++i) {
-                q[static_cast<std::size_t>(i)] = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
+                q[static_cast<std::size_t>(i)]
+                    = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
             }
             for (int i = 0; i < 3; ++i) {
-                bar[static_cast<std::size_t>(i)]
-                    = com_bar[static_cast<std::size_t>(robot) * 3 + i];
+                bar[static_cast<std::size_t>(i)] = com_bar[static_cast<std::size_t>(robot) * 3 + i];
             }
             articulus::center_of_mass_vjp(model, scalar, q.data(), bar.data(), out.data());
             for (std::size_t i = 0; i < nv; ++i) {
@@ -166,7 +166,8 @@ namespace articulus_test::simd_center_of_mass
             std::vector<T> q(static_cast<std::size_t>(model.nq())), dq(nv), one_bar(nv * 3),
                 J(nv * 3), dJ(nv * 3), q_bar(nv);
             for (int i = 0; i < model.nq(); ++i) {
-                q[static_cast<std::size_t>(i)] = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
+                q[static_cast<std::size_t>(i)]
+                    = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
             }
             for (std::size_t i = 0; i < nv; ++i) {
                 dq[i] = in.dq[robot * nv + i];
@@ -203,8 +204,7 @@ namespace articulus_test::simd_center_of_mass
     }
 
     // The center of mass and its tangent J_com dq into flat arrays, com[robot * 3 + entry].
-    template <class T, int Width>
-    void test_center_of_mass_flat(const articulus::Model<T>& model)
+    template <class T, int Width> void test_center_of_mass_flat(const articulus::Model<T>& model)
     {
         const int batch = 2 * Width + 1;
         const Inputs<T> in(model, batch, 1);
@@ -215,7 +215,8 @@ namespace articulus_test::simd_center_of_mass
         for (int robot = 0; robot < batch; ++robot) {
             std::vector<T> q(static_cast<std::size_t>(model.nq())), dq(nv);
             for (int i = 0; i < model.nq(); ++i) {
-                q[static_cast<std::size_t>(i)] = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
+                q[static_cast<std::size_t>(i)]
+                    = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
             }
             for (std::size_t i = 0; i < nv; ++i) {
                 dq[i] = in.dq[robot * nv + i];

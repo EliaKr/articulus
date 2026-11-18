@@ -21,8 +21,8 @@ namespace articulus::simd
             const T* q, const T* v, const T* a, T* dh_dq, T* dhdot_dq, T* dhdot_dv, T* dhdot_da)
         {
             const int nv = model.nv();
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_a = block.input(a, nv);
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
@@ -65,6 +65,5 @@ namespace articulus::simd
         detail::centroidal_derivatives_run(
             model, workspace, q, v, a, dh_dq, dhdot_dq, dhdot_dv, dhdot_da);
     }
-
 
 } // namespace articulus::simd

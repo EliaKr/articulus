@@ -221,8 +221,7 @@ namespace articulus::simd
                 context.storage = &storage;
                 block.attach(context);
                 tile.attach(context);
-                detail::attach_contacts(
-                    context, contacts, contact_arrays);
+                detail::attach_contacts(context, contacts, contact_arrays);
                 articulus::detail::algorithm_core::aba_derivatives(
                     context, workspace.root_acceleration(packed_robot), tile.output(2));
                 detail::negated_sparse_products(context, tile.output(0), tile.output(1));

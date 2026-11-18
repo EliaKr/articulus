@@ -209,8 +209,8 @@ namespace articulus::cuda
 
         // The contacts' frames, which the passes store lane-wise (entry * B + env).
         template <class T>
-        __device__ void gather_frames(const T* frames, std::size_t entries, std::size_t B, int env,
-            T* values)
+        __device__ void gather_frames(
+            const T* frames, std::size_t entries, std::size_t B, int env, T* values)
         {
             for (std::size_t i = 0; i < entries; ++i) {
                 values[i] = frames[i * B + env];
@@ -218,7 +218,8 @@ namespace articulus::cuda
         }
 
         // This robot's frame-space dense solve, from the robot-major M and J, the lane-wise frames
-        // (and the robot-major derivative matrices), factored; `vectors` gets 2 n + 2 m values of scratch.
+        // (and the robot-major derivative matrices), factored; `vectors` gets 2 n + 2 m values of
+        // scratch.
         template <class T>
         __device__ dense::ConstraintDirect<T> robot_direct(const ModelView<T>& model,
             const BatchWorkspaceView<T>& workspace, const Arguments<T>& arguments, int env, int n,

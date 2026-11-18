@@ -45,9 +45,8 @@ namespace articulus::simd
             const int nq = model.nq();
             const int nv = model.nv();
             for_each_configuration_robot(workspace, [&](int robot) {
-                articulus::detail::algorithm_core::integrate_jvp(view,
-                    robot_row(q, robot, nq), robot_row(v, robot, nv), dt,
-                    robot_row(dq, robot, nv), robot_row(dv, robot, nv),
+                articulus::detail::algorithm_core::integrate_jvp(view, robot_row(q, robot, nq),
+                    robot_row(v, robot, nv), dt, robot_row(dq, robot, nv), robot_row(dv, robot, nv),
                     robot_row(q_next, robot, nq), robot_row(dq_next, robot, nv));
             });
             workspace.invalidate_body_state();
@@ -122,8 +121,7 @@ namespace articulus::simd
     void integrate_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, T dt, const T* dq, const T* dv, T* q_next, T* dq_next)
     {
-        detail::integrate_jvp_impl(
-            model, workspace, q, v, dt, dq, dv, q_next, dq_next);
+        detail::integrate_jvp_impl(model, workspace, q, v, dt, dq, dv, q_next, dq_next);
     }
 
     // clang-format off
@@ -136,8 +134,7 @@ namespace articulus::simd
     void difference_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
         const T* q_to, const T* dq_from, const T* dq_to, T* v, T* dv)
     {
-        detail::difference_jvp_impl(
-            model, workspace, q_from, q_to, dq_from, dq_to, v, dv);
+        detail::difference_jvp_impl(model, workspace, q_from, q_to, dq_from, dq_to, v, dv);
     }
 
     // clang-format off
@@ -154,6 +151,5 @@ namespace articulus::simd
         detail::interpolate_jvp_impl(
             model, workspace, q_from, q_to, alpha, dq_from, dq_to, dalpha, q, dq);
     }
-
 
 } // namespace articulus::simd

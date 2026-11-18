@@ -35,8 +35,8 @@ namespace articulus::simd
             const ContactSetView<T> contact_arrays = contact_view(contacts);
             auto& jvp_storage = workspace.jvp_storage();
             const int nv = model.nv();
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_a = block.input(a, nv);
                     const T* pack_dq = block.input(dq, nv);
@@ -90,11 +90,11 @@ namespace articulus::simd
         workspace.invalidate_body_state();
 
         if (model.num_mimic_joints() > 0) {
-            detail::rnea_jvp_pass<true>(model, workspace, q, v, a, dq, dv, da,
-                external_forces, external_force_tangents, tau, dtau, contacts);
+            detail::rnea_jvp_pass<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
+                external_force_tangents, tau, dtau, contacts);
         } else {
-            detail::rnea_jvp_pass<false>(model, workspace, q, v, a, dq, dv, da,
-                external_forces, external_force_tangents, tau, dtau, contacts);
+            detail::rnea_jvp_pass<false>(model, workspace, q, v, a, dq, dv, da, external_forces,
+                external_force_tangents, tau, dtau, contacts);
         }
     }
 
@@ -164,12 +164,11 @@ namespace articulus::simd
     // `contacts.tangents` in the same layout (or null).
     template <class T, int Width>
     void rnea_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* a, const T* dq, const T* dv, const T* da, const ContactForces<T>& contacts,
-        T* tau, T* dtau)
+        const T* a, const T* dq, const T* dv, const T* da, const ContactForces<T>& contacts, T* tau,
+        T* dtau)
     {
-        rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da,
-            static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), tau, dtau,
-            &contacts);
+        rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da, static_cast<const T*>(nullptr),
+            static_cast<const T*>(nullptr), tau, dtau, &contacts);
     }
 
     // With body-local wrenches, `external_forces[(robot * num_bodies + body) * 6 + component]`,
@@ -180,8 +179,8 @@ namespace articulus::simd
         const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
         const T* external_force_tangents, const ContactForces<T>* contacts, T* tau, T* dtau)
     {
-        rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da,
-            external_forces, external_force_tangents, tau, dtau, contacts);
+        rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
+            external_force_tangents, tau, dtau, contacts);
     }
 
 } // namespace articulus::simd

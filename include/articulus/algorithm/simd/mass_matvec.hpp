@@ -33,8 +33,8 @@ namespace articulus::simd
         {
             auto& jvp_storage = workspace.jvp_storage();
             const int nv = model.nv();
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_x = block.input(x, nv);
                     T* pack_Mx = block.output(nv);
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
@@ -49,8 +49,7 @@ namespace articulus::simd
                 });
         }
 
-        template <bool Validate, class T,
-            int Width>
+        template <bool Validate, class T, int Width>
         void mass_matvec_impl(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* Mx)
         {
@@ -96,6 +95,5 @@ namespace articulus::simd
     {
         detail::mass_matvec_impl<true>(model, workspace, q, x, Mx);
     }
-
 
 } // namespace articulus::simd

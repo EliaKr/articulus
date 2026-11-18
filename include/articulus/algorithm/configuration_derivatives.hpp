@@ -41,8 +41,7 @@ namespace articulus
         const ModelView<T>& model, const T* q, const T* v, T dt, T* dq_next_dq, T* dq_next_dv)
     {
         (void)q;
-        detail::algorithm_core::integrate_derivatives(
-            model, v, dt, dq_next_dq, dq_next_dv);
+        detail::algorithm_core::integrate_derivatives(model, v, dt, dq_next_dq, dq_next_dv);
     }
 
     // clang-format off
@@ -81,8 +80,7 @@ namespace articulus
     ARTICULUS_HD void difference_derivatives(
         const ModelView<T>& model, const T* q_from, const T* q_to, T* dv_dq_from, T* dv_dq_to)
     {
-        detail::algorithm_core::difference_derivatives(
-            model, q_from, q_to, dv_dq_from, dv_dq_to);
+        detail::algorithm_core::difference_derivatives(model, q_from, q_to, dv_dq_from, dv_dq_to);
     }
 
     // clang-format off

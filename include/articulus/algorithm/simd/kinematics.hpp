@@ -38,38 +38,41 @@ namespace articulus::simd
         {
             const int batch_size = workspace.batch_size();
             const int bodies = model.num_bodies();
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                const int base = packed_robot * Width;
-                PackBlock<T, Width> block { workspace.pack_block(worker), base, batch_size };
-                KinematicsContext<T, Width, HasMimic> context { model, workspace,
-                    block.input(q, model.nq()), packed_robot };
-                block.attach(context);
-                articulus::detail::algorithm_core::forward_kinematics(context);
-                if (output == nullptr) {
-                    return;
-                }
-                for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                    SE3<T>* robot = output + static_cast<std::size_t>(base + lane) * bodies;
-                    for (int body = 0; body < bodies; ++body) {
-                        robot[body] = unpack_pose(
-                            workspace.pose_data()[workspace.body_index(body, packed_robot)], lane);
+            workspace.parallel_for(
+                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                    const int base = packed_robot * Width;
+                    PackBlock<T, Width> block { workspace.pack_block(worker), base, batch_size };
+                    KinematicsContext<T, Width, HasMimic> context { model, workspace,
+                        block.input(q, model.nq()), packed_robot };
+                    block.attach(context);
+                    articulus::detail::algorithm_core::forward_kinematics(context);
+                    if (output == nullptr) {
+                        return;
                     }
-                }
-            });
+                    for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                        SE3<T>* robot = output + static_cast<std::size_t>(base + lane) * bodies;
+                        for (int body = 0; body < bodies; ++body) {
+                            robot[body] = unpack_pose(
+                                workspace.pose_data()[workspace.body_index(body, packed_robot)],
+                                lane);
+                        }
+                    }
+                });
         }
 
         template <bool HasMimic, class T, int Width>
         void compute_velocities_impl(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* v)
         {
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                    workspace.batch_size() };
-                detail::DynamicsContext<T, Width, HasMimic> context { model, workspace,
-                    block.input(v, model.nv()), nullptr, packed_robot };
-                block.attach(context);
-                articulus::detail::algorithm_core::forward_velocities(context);
-            });
+            workspace.parallel_for(
+                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                    PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
+                        workspace.batch_size() };
+                    detail::DynamicsContext<T, Width, HasMimic> context { model, workspace,
+                        block.input(v, model.nv()), nullptr, packed_robot };
+                    block.attach(context);
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                });
         }
 
         template <class T, int Width>
@@ -86,14 +89,15 @@ namespace articulus::simd
         void compute_accelerations_impl(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* a)
         {
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                    workspace.batch_size() };
-                detail::DynamicsContext<T, Width, HasMimic> context { model, workspace,
-                    nullptr, block.input(a, model.nv()), packed_robot };
-                block.attach(context);
-                articulus::detail::algorithm_core::forward_accelerations(context);
-            });
+            workspace.parallel_for(
+                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                    PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
+                        workspace.batch_size() };
+                    detail::DynamicsContext<T, Width, HasMimic> context { model, workspace, nullptr,
+                        block.input(a, model.nv()), packed_robot };
+                    block.attach(context);
+                    articulus::detail::algorithm_core::forward_accelerations(context);
+                });
         }
 
         template <class T, int Width>

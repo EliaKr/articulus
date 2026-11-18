@@ -39,8 +39,8 @@ namespace articulus::simd
             auto& vjp_storage = workspace.vjp_storage();
             const int nv = model.nv();
             const int bodies = model.num_bodies();
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_a = block.input(a, nv);
                     const T* pack_tau_bar = block.input(tau_bar, nv);
@@ -99,11 +99,11 @@ namespace articulus::simd
         workspace.invalidate_body_state();
 
         if (model.num_mimic_joints() > 0) {
-            detail::rnea_vjp_pass<true>(model, workspace, q, v, a, tau_bar, external_forces,
-                tau, q_bar, v_bar, a_bar, contacts);
+            detail::rnea_vjp_pass<true>(model, workspace, q, v, a, tau_bar, external_forces, tau,
+                q_bar, v_bar, a_bar, contacts);
         } else {
-            detail::rnea_vjp_pass<false>(model, workspace, q, v, a, tau_bar,
-                external_forces, tau, q_bar, v_bar, a_bar, contacts);
+            detail::rnea_vjp_pass<false>(model, workspace, q, v, a, tau_bar, external_forces, tau,
+                q_bar, v_bar, a_bar, contacts);
         }
     }
 
@@ -172,22 +172,22 @@ namespace articulus::simd
     // `contacts.cotangents` receiving @f$\bar\lambda@f$ in the same layout (or null).
     template <class T, int Width>
     void rnea_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* a, const T* tau_bar, const ContactForces<T>& contacts, T* tau, T* q_bar,
-        T* v_bar, T* a_bar)
+        const T* a, const T* tau_bar, const ContactForces<T>& contacts, T* tau, T* q_bar, T* v_bar,
+        T* a_bar)
     {
-        rnea_vjp_impl<true>(model, workspace, q, v, a, tau_bar,
-            static_cast<const T*>(nullptr), tau, q_bar, v_bar, a_bar, &contacts);
+        rnea_vjp_impl<true>(model, workspace, q, v, a, tau_bar, static_cast<const T*>(nullptr), tau,
+            q_bar, v_bar, a_bar, &contacts);
     }
 
     // With body-local wrenches, `external_forces[(robot * num_bodies + body) * 6 + component]`,
     // and contacts as above; either may be null.
     template <class T, int Width>
     void rnea_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* a, const T* tau_bar, const T* external_forces,
-        const ContactForces<T>* contacts, T* tau, T* q_bar, T* v_bar, T* a_bar)
+        const T* a, const T* tau_bar, const T* external_forces, const ContactForces<T>* contacts,
+        T* tau, T* q_bar, T* v_bar, T* a_bar)
     {
-        rnea_vjp_impl<true>(model, workspace, q, v, a, tau_bar,
-            external_forces, tau, q_bar, v_bar, a_bar, contacts);
+        rnea_vjp_impl<true>(model, workspace, q, v, a, tau_bar, external_forces, tau, q_bar, v_bar,
+            a_bar, contacts);
     }
 
 } // namespace articulus::simd

@@ -44,8 +44,8 @@ namespace articulus::simd
             const ContactSetView<T> contact_arrays = contact_view(contacts);
             const int nv = model.nv();
             auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_tau = block.input(tau, nv);
                     T* pack_a = block.output(nv);
@@ -97,11 +97,9 @@ namespace articulus::simd
         detail::validate_contacts(model, workspace, contacts);
         workspace.invalidate_body_state();
         if (model.num_mimic_joints() > 0) {
-            detail::aba_pass<true>(
-                model, workspace, q, v, tau, external_forces, a, contacts);
+            detail::aba_pass<true>(model, workspace, q, v, tau, external_forces, a, contacts);
         } else {
-            detail::aba_pass<false>(
-                model, workspace, q, v, tau, external_forces, a, contacts);
+            detail::aba_pass<false>(model, workspace, q, v, tau, external_forces, a, contacts);
         }
     }
 
@@ -194,8 +192,7 @@ namespace articulus::simd
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const ContactForces<T>& contacts, T* a)
     {
-        aba_impl<true>(
-            model, workspace, q, v, tau, static_cast<const T*>(nullptr), a, &contacts);
+        aba_impl<true>(model, workspace, q, v, tau, static_cast<const T*>(nullptr), a, &contacts);
     }
 
     // With body-local wrenches, `external_forces[(robot * num_bodies + body) * 6 + component]`,
@@ -204,8 +201,7 @@ namespace articulus::simd
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* external_forces, const ContactForces<T>* contacts, T* a)
     {
-        aba_impl<true>(
-            model, workspace, q, v, tau, external_forces, a, contacts);
+        aba_impl<true>(model, workspace, q, v, tau, external_forces, a, contacts);
     }
 
 } // namespace articulus::simd

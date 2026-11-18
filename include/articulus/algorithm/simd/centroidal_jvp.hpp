@@ -173,5 +173,4 @@ namespace articulus::simd
             model, workspace, q, dq, map, map_tangent, inertia, inertia_tangent);
     }
 
-
 } // namespace articulus::simd

@@ -427,9 +427,10 @@ namespace articulus::detail
         // Minv pass-3 scratch entry for (body, global column).
         ARTICULUS_HD SpatialForce<T>& minv_fcrb(int body, int column)
         {
-            return inverse_mass_matrix_fcrb_data
-                [static_cast<std::size_t>(inverse_mass_matrix_carry_slot_data[body]) * model.nv
-                    + column];
+            return inverse_mass_matrix_fcrb_data[static_cast<std::size_t>(
+                                                     inverse_mass_matrix_carry_slot_data[body])
+                    * model.nv
+                + column];
         }
 
         // Derivative outputs. With HasMimic they belong to the tree layout of a mimic

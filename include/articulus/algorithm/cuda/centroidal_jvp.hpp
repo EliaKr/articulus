@@ -20,7 +20,8 @@ namespace articulus::cuda
      */
     // clang-format on
     template <class T>
-    void centroidal_momentum_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* h, T* dh, cudaStream_t stream = nullptr);
+    void centroidal_momentum_jvp(
+        const DeviceModel<T>& model, Batch<T>& batch, T* h, T* dh, cudaStream_t stream = nullptr);
 
     // clang-format off
     /**
@@ -30,7 +31,8 @@ namespace articulus::cuda
      */
     // clang-format on
     template <class T>
-    void centroidal_map_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* h, T* dh, cudaStream_t stream = nullptr);
+    void centroidal_map_matvec_jvp(
+        const DeviceModel<T>& model, Batch<T>& batch, T* h, T* dh, cudaStream_t stream = nullptr);
 
     // clang-format off
     /**
@@ -51,8 +53,8 @@ namespace articulus::cuda
      */
     // clang-format on
     template <class T>
-    void centroidal_momentum_time_variation_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* dh,
-        T* ddh, cudaStream_t stream = nullptr);
+    void centroidal_momentum_time_variation_jvp(
+        const DeviceModel<T>& model, Batch<T>& batch, T* dh, T* ddh, cudaStream_t stream = nullptr);
 
     // clang-format off
     /**
@@ -62,8 +64,8 @@ namespace articulus::cuda
      */
     // clang-format on
     template <class T>
-    void centroidal_map_time_variation_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch,
-        T* h, T* dh, cudaStream_t stream = nullptr);
+    void centroidal_map_time_variation_matvec_jvp(
+        const DeviceModel<T>& model, Batch<T>& batch, T* h, T* dh, cudaStream_t stream = nullptr);
 
     // clang-format off
     /**
@@ -102,12 +104,11 @@ namespace articulus::cuda
     inline void centroidal_map_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* map,
         T* map_tangent, T* inertia, T* inertia_tangent)
     {
-        centroidal_map_jvp(
-            model, batch, map, map_tangent, inertia, inertia_tangent, nullptr);
+        centroidal_map_jvp(model, batch, map, map_tangent, inertia, inertia_tangent, nullptr);
     }
 
-    extern template void centroidal_map_jvp<float>(const DeviceModel<float>&, Batch<float>&, float*,
-        float*, float*, float*, cudaStream_t);
+    extern template void centroidal_map_jvp<float>(
+        const DeviceModel<float>&, Batch<float>&, float*, float*, float*, float*, cudaStream_t);
     extern template void centroidal_map_jvp<double>(const DeviceModel<double>&, Batch<double>&,
         double*, double*, double*, double*, cudaStream_t);
     extern template void centroidal_map_time_variation_jvp<float>(
@@ -124,8 +125,8 @@ namespace articulus::cuda
         const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
     extern template void centroidal_map_transpose_matvec_jvp<float>(
         const DeviceModel<float>&, Batch<float>&, const float*, const float*, cudaStream_t);
-    extern template void centroidal_map_transpose_matvec_jvp<double>(const DeviceModel<double>&,
-        Batch<double>&, const double*, const double*, cudaStream_t);
+    extern template void centroidal_map_transpose_matvec_jvp<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, const double*, cudaStream_t);
     extern template void centroidal_momentum_time_variation_jvp<float>(
         const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
     extern template void centroidal_momentum_time_variation_jvp<double>(
@@ -137,7 +138,6 @@ namespace articulus::cuda
     extern template void centroidal_map_time_variation_transpose_matvec_jvp<float>(
         const DeviceModel<float>&, Batch<float>&, const float*, const float*, cudaStream_t);
     extern template void centroidal_map_time_variation_transpose_matvec_jvp<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, const double*,
-        cudaStream_t);
+        const DeviceModel<double>&, Batch<double>&, const double*, const double*, cudaStream_t);
 
 } // namespace articulus::cuda

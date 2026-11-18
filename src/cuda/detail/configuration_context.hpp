@@ -61,7 +61,8 @@ namespace articulus::cuda::detail
             load_configuration(q_from, model.nq, qi, model.joint_nq[joint], from);
             load_configuration(q_to, model.nq, qi, model.joint_nq[joint], to);
             model.joint_models[joint].difference(from, to, tangent);
-            store_configuration(v_output, model.nv, model.v_index[joint], model.joint_nv[joint], tangent);
+            store_configuration(
+                v_output, model.nv, model.v_index[joint], model.joint_nv[joint], tangent);
         }
 
         __device__ T joint_distance_squared(int joint) const
@@ -84,7 +85,8 @@ namespace articulus::cuda::detail
         {
             T joint_q[7] { };
             model.joint_models[joint].neutral_configuration(joint_q);
-            store_configuration(q_output, model.nq, model.q_index[joint], model.joint_nq[joint], joint_q);
+            store_configuration(
+                q_output, model.nq, model.q_index[joint], model.joint_nq[joint], joint_q);
         }
 
         __device__ void neutral_joint(int joint) const

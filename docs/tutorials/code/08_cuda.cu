@@ -33,12 +33,12 @@ int main()
     // --8<-- [end:setup]
 
     // --8<-- [start:run]
-    batch.upload_state(state);                     // host -> device
-    articulus::cuda::rnea(device_model, batch);    // asynchronous: returns immediately
-    articulus::cuda::aba(device_model, batch);     // reads the tau rnea left on the device
-    cudaDeviceSynchronize();                       // wait before reading results
+    batch.upload_state(state); // host -> device
+    articulus::cuda::rnea(device_model, batch); // asynchronous: returns immediately
+    articulus::cuda::aba(device_model, batch); // reads the tau rnea left on the device
+    cudaDeviceSynchronize(); // wait before reading results
     articulus::BatchState<double> result(model, robots);
-    batch.download_accelerations(result);          // device -> host
+    batch.download_accelerations(result); // device -> host
     // --8<-- [end:run]
 
     double error = 0.0;

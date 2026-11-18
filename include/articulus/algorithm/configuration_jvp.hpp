@@ -104,8 +104,7 @@ namespace articulus
     ARTICULUS_HD void difference_jvp(const ModelView<T>& model, const T* q_from, const T* q_to,
         const T* dq_from, const T* dq_to, T* v, T* dv)
     {
-        detail::algorithm_core::difference_jvp(
-            model, q_from, q_to, dq_from, dq_to, v, dv);
+        detail::algorithm_core::difference_jvp(model, q_from, q_to, dq_from, dq_to, v, dv);
     }
 
     // clang-format off

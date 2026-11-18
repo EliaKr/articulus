@@ -88,7 +88,8 @@ namespace articulus
             }
         }
 
-        template <class Vector> T* robot_of(Vector& values, int env, int dimension, const char* name)
+        template <class Vector>
+        T* robot_of(Vector& values, int env, int dimension, const char* name)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (env < 0 || env >= batch_size) {

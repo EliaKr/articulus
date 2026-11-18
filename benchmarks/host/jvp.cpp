@@ -480,10 +480,8 @@ namespace articulus::benchmarks
                 [&] {
                     articulus::simd::integrate_derivatives(
                         model, workspace, q, state.v.data(), dt, batch_A.data(), batch_B.data());
-                    batched_matvec(
-                        batch_A.data(), t.dq.data(), batch_y1.data(), nv, robots);
-                    batched_matvec(
-                        batch_B.data(), t.dv.data(), batch_y2.data(), nv, robots);
+                    batched_matvec(batch_A.data(), t.dq.data(), batch_y1.data(), nv, robots);
+                    batched_matvec(batch_B.data(), t.dv.data(), batch_y2.data(), nv, robots);
                     batch_sum(nullptr);
                 },
                 { { &batch_fast, &batch_dense } });
@@ -497,10 +495,8 @@ namespace articulus::benchmarks
                 [&] {
                     articulus::simd::difference_derivatives(
                         model, workspace, q, moved.data(), batch_A.data(), batch_B.data());
-                    batched_matvec(
-                        batch_A.data(), t.dq.data(), batch_y1.data(), nv, robots);
-                    batched_matvec(
-                        batch_B.data(), t.dv.data(), batch_y2.data(), nv, robots);
+                    batched_matvec(batch_A.data(), t.dq.data(), batch_y1.data(), nv, robots);
+                    batched_matvec(batch_B.data(), t.dv.data(), batch_y2.data(), nv, robots);
                     batch_sum(nullptr);
                 },
                 { { &batch_fast, &batch_dense } });
@@ -515,10 +511,8 @@ namespace articulus::benchmarks
                 [&] {
                     articulus::simd::interpolate_derivatives(model, workspace, q, moved.data(),
                         alpha, batch_A.data(), batch_B.data(), batch_c.data());
-                    batched_matvec(
-                        batch_A.data(), t.dq.data(), batch_y1.data(), nv, robots);
-                    batched_matvec(
-                        batch_B.data(), t.dv.data(), batch_y2.data(), nv, robots);
+                    batched_matvec(batch_A.data(), t.dq.data(), batch_y1.data(), nv, robots);
+                    batched_matvec(batch_B.data(), t.dv.data(), batch_y2.data(), nv, robots);
                     batch_sum(batch_c.data());
                 },
                 { { &batch_fast, &batch_dense } });

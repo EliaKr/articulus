@@ -75,9 +75,8 @@ namespace articulus::simd
     // With contacts: `contacts.forces[robot * force_dimension + entry]`, and
     // `contacts.cotangents` receiving @f$\bar\lambda@f$ in the same layout (or null).
     template <class T, int Width>
-    void nonlinear_effects_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
-        const T* q, const T* v, const T* h_bar, const ContactForces<T>& contacts, T* h,
-        T* q_bar, T* v_bar)
+    void nonlinear_effects_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const T* h_bar, const ContactForces<T>& contacts, T* h, T* q_bar, T* v_bar)
     {
         detail::require_coordinate_arrays(model, workspace, v, h_bar, h, q_bar, v_bar);
         detail::DynamicsProductArguments<T> arguments;

@@ -72,8 +72,8 @@ namespace articulus::simd
             auto* jvp_storage = &workspace.jvp_storage();
             auto* vjp_storage = cotangents ? &workspace.vjp_storage() : nullptr;
             auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
                         nullptr, packed_robot, nullptr, nullptr };
                     context.slot = worker;
@@ -328,14 +328,15 @@ namespace articulus::simd
             int base, const Pack<T, Width>& value, bool add = false)
         {
             for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
-                T& target = batch_array[batch_index(entry, entries, static_cast<std::size_t>(base + lane))];
+                T& target = batch_array[batch_index(
+                    entry, entries, static_cast<std::size_t>(base + lane))];
                 target = add ? target + value.lane(lane) : value.lane(lane);
             }
         }
 
         template <class T>
-        void gather(const T* batch_array, std::size_t entries, std::size_t robot,
-            T* values, T scale = T(1))
+        void gather(
+            const T* batch_array, std::size_t entries, std::size_t robot, T* values, T scale = T(1))
         {
             for (std::size_t i = 0; i < entries; ++i) {
                 values[i] = batch_array != nullptr
@@ -345,8 +346,8 @@ namespace articulus::simd
         }
 
         template <class T>
-        void scatter(T* batch_array, std::size_t entries, std::size_t robot,
-            const T* values, bool add = false)
+        void scatter(T* batch_array, std::size_t entries, std::size_t robot, const T* values,
+            bool add = false)
         {
             for (std::size_t i = 0; i < entries; ++i) {
                 T& target = batch_array[batch_index(i, entries, robot)];
@@ -501,8 +502,8 @@ namespace articulus::simd
             if (settings.solver == ConstraintSolver::Direct) {
                 auto d = constraint_batch(
                     model, workspace, set, q, 2 * static_cast<std::size_t>(workspace.batch_size()));
-                return direct_run(model, workspace, set, settings, q, references, external,
-                    d, a, lambda, [&](auto& context, auto& block, int packed_robot, T* r) {
+                return direct_run(model, workspace, set, settings, q, references, external, d, a,
+                    lambda, [&](auto& context, auto& block, int packed_robot, T* r) {
                         context.v_input = block.input(v, nv);
                         context.tau_input = block.input(tau, nv);
                         T* pack_a = block.output(nv);
@@ -513,8 +514,8 @@ namespace articulus::simd
                         block.store(pack_a, a, nv);
                     });
             }
-            return constraint_run(model, workspace, set, settings, q, references, false,
-                external, [&](auto& context, auto& block, int packed_robot) {
+            return constraint_run(model, workspace, set, settings, q, references, false, external,
+                [&](auto& context, auto& block, int packed_robot) {
                     context.v_input = block.input(v, nv);
                     context.tau_input = block.input(tau, nv);
                     T* pack_a = block.output(nv);
@@ -575,9 +576,8 @@ namespace articulus::simd
         const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr,
         const T* external_forces = nullptr)
     {
-        return detail::constrained_aba(model, workspace, set, q, v,
-            tau, settings, a, lambda, references,
-            detail::ConstraintExternal<T> { external_forces });
+        return detail::constrained_aba(model, workspace, set, q, v, tau, settings, a, lambda,
+            references, detail::ConstraintExternal<T> { external_forces });
     }
 
     // clang-format off
@@ -606,9 +606,8 @@ namespace articulus::simd
         auto d = detail::constraint_batch(model, workspace, set, q);
         const std::size_t B = d.B, K = d.K;
         const int m = static_cast<int>(K);
-        detail::constraint_run(model, workspace, set, settings, q,
-            static_cast<const T*>(nullptr), false, detail::ConstraintExternal<T> { },
-            [&](auto& context, auto&, int) {
+        detail::constraint_run(model, workspace, set, settings, q, static_cast<const T*>(nullptr),
+            false, detail::ConstraintExternal<T> { }, [&](auto& context, auto&, int) {
                 articulus::detail::algorithm_core::contact_world_transforms(context);
                 detail::constraint_frame_pass(context, d);
             });
@@ -637,8 +636,8 @@ namespace articulus::simd
                 const auto* values = delassus_of(packed.dense);
                 for (std::size_t i = 0; i < K * K; ++i) {
                     detail::store_dense_robots<T, Width>(
-                        values[i] + Pack<T, Width>(i % (K + 1) == 0 ? damping : T(0)), G, i,
-                        K * K, static_cast<int>(B), base);
+                        values[i] + Pack<T, Width>(i % (K + 1) == 0 ? damping : T(0)), G, i, K * K,
+                        static_cast<int>(B), base);
                 }
                 return;
             }
@@ -653,6 +652,5 @@ namespace articulus::simd
             }
         });
     }
-
 
 } // namespace articulus::simd

@@ -48,8 +48,7 @@ namespace
         batch.upload_dv(b.dv);
         batch.upload_dtau(in.dtau);
         const ConstraintSettings<T> settings = settings_of<T>(c.baumgarte, c.solver);
-        DeviceArray<T> refs(references), a_bar(b.y_bar),
-            lambda_bar(in.r_bar);
+        DeviceArray<T> refs(references), a_bar(b.y_bar), lambda_bar(in.r_bar);
         const T* refs_data = c.baumgarte ? refs.data : nullptr;
 
         std::map<std::string, DeviceArray<T>> arrays;

@@ -224,8 +224,7 @@ namespace articulus::simd
         // algorithm_core (configuration_derivatives.hpp); null stays null.
         template <class P> P* robot_row(P* array, int robot, int dimension)
         {
-            return array != nullptr ? array + static_cast<std::size_t>(robot) * dimension
-                                    : nullptr;
+            return array != nullptr ? array + static_cast<std::size_t>(robot) * dimension : nullptr;
         }
 
         // `function(robot)` for every robot, a pack of them per job: the configuration

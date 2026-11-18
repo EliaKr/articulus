@@ -276,7 +276,8 @@ namespace articulus::cuda
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
 
     template <class T>
-    void center_of_mass_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* com_bar, cudaStream_t stream)
+    void center_of_mass_vjp(
+        const DeviceModel<T>& model, Batch<T>& batch, const T* com_bar, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -321,8 +322,8 @@ namespace articulus::cuda
     }
 
     template <class T>
-    void center_of_mass_jacobian_vjp(const DeviceModel<T>& model, Batch<T>& batch,
-        const T* jacobian_bar, cudaStream_t stream)
+    void center_of_mass_jacobian_vjp(
+        const DeviceModel<T>& model, Batch<T>& batch, const T* jacobian_bar, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);

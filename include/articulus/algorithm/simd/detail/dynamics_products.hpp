@@ -45,8 +45,8 @@ namespace articulus::simd::detail
             vjp_storage = &workspace.vjp_storage();
         }
         const int nv = model.nv();
-        for_each_block_pack<HasMimic>(model, workspace, q,
-            [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+        for_each_block_pack<HasMimic>(
+            model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                 DynamicsProductArguments<T> pack = arguments;
                 pack.v = block.input(arguments.v, nv);
                 pack.x = block.input(arguments.x, nv);
@@ -87,8 +87,7 @@ namespace articulus::simd::detail
             });
     }
 
-    template <DynamicsProduct Product, class T,
-        int Width>
+    template <DynamicsProduct Product, class T, int Width>
     void run_dynamics_product(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const DynamicsProductArguments<T>& arguments,
         const typename std::common_type<T>::type* external_forces = nullptr,

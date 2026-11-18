@@ -72,8 +72,8 @@ namespace articulus::detail::algorithm_core
 
     // (q_bar, v_bar) = the cotangents of integrate(q, v, dt)'s inputs for q_next_bar.
     template <class T>
-    ARTICULUS_HD void integrate_vjp(const ModelView<T>& model, const T* v, T dt,
-        const T* q_next_bar, T* q_bar, T* v_bar)
+    ARTICULUS_HD void integrate_vjp(
+        const ModelView<T>& model, const T* v, T dt, const T* q_next_bar, T* q_bar, T* v_bar)
     {
         for (int joint = 0; joint < model.njoints; ++joint) {
             if (model.q_index[joint] < 0) {
@@ -96,8 +96,8 @@ namespace articulus::detail::algorithm_core
 
     // v = difference(q_from, q_to) and dv = d difference [dq_from, dq_to]; v may be null.
     template <class T>
-    ARTICULUS_HD void difference_jvp(const ModelView<T>& model, const T* q_from,
-        const T* q_to, const T* dq_from, const T* dq_to, T* v, T* dv)
+    ARTICULUS_HD void difference_jvp(const ModelView<T>& model, const T* q_from, const T* q_to,
+        const T* dq_from, const T* dq_to, T* v, T* dv)
     {
         for (int joint = 0; joint < model.njoints; ++joint) {
             const int qi = model.q_index[joint];
@@ -129,8 +129,8 @@ namespace articulus::detail::algorithm_core
 
     // (q_from_bar, q_to_bar) = the cotangents of difference(q_from, q_to)'s inputs for v_bar.
     template <class T>
-    ARTICULUS_HD void difference_vjp(const ModelView<T>& model, const T* q_from,
-        const T* q_to, const T* v_bar, T* q_from_bar, T* q_to_bar)
+    ARTICULUS_HD void difference_vjp(const ModelView<T>& model, const T* q_from, const T* q_to,
+        const T* v_bar, T* q_from_bar, T* q_to_bar)
     {
         for (int joint = 0; joint < model.njoints; ++joint) {
             const int qi = model.q_index[joint];
@@ -159,8 +159,8 @@ namespace articulus::detail::algorithm_core
     // and dq = Ad_{Exp(alpha d)^-1} dq_from + alpha J_r(alpha d) dd + d dalpha (J_r(x) x = x);
     // q may be null.
     template <class T>
-    ARTICULUS_HD void interpolate_jvp(const ModelView<T>& model, const T* q_from,
-        const T* q_to, T alpha, const T* dq_from, const T* dq_to, T dalpha, T* q, T* dq)
+    ARTICULUS_HD void interpolate_jvp(const ModelView<T>& model, const T* q_from, const T* q_to,
+        T alpha, const T* dq_from, const T* dq_to, T dalpha, T* q, T* dq)
     {
         for (int joint = 0; joint < model.njoints; ++joint) {
             const int qi = model.q_index[joint];
@@ -201,8 +201,8 @@ namespace articulus::detail::algorithm_core
     // inputs for q_bar: integrate's VJP at (q_from, d, alpha), then difference's for the
     // cotangent it passes to d, and alpha_bar = <d, q_bar>.
     template <class T>
-    ARTICULUS_HD void interpolate_vjp(const ModelView<T>& model, const T* q_from,
-        const T* q_to, T alpha, const T* q_bar, T* q_from_bar, T* q_to_bar, T* alpha_bar)
+    ARTICULUS_HD void interpolate_vjp(const ModelView<T>& model, const T* q_from, const T* q_to,
+        T alpha, const T* q_bar, T* q_from_bar, T* q_to_bar, T* alpha_bar)
     {
         T alpha_cotangent { };
         for (int joint = 0; joint < model.njoints; ++joint) {
@@ -240,8 +240,7 @@ namespace articulus::detail::algorithm_core
         }
     }
 
-    template <class T>
-    ARTICULUS_HD void zero_dense(T* matrix, int rows, int columns)
+    template <class T> ARTICULUS_HD void zero_dense(T* matrix, int rows, int columns)
     {
         for (int entry = 0; entry < rows * columns; ++entry) {
             matrix[entry] = T(0);
@@ -251,8 +250,7 @@ namespace articulus::detail::algorithm_core
     // The joint's block of a block-diagonal n_v x n_v matrix, column k = `column(k, unit, out)`
     // for the k-th unit tangent of the joint.
     template <class T, class Column>
-    ARTICULUS_HD void store_dense_block(
-        T* matrix, int model_nv, int vi, int nv, Column&& column)
+    ARTICULUS_HD void store_dense_block(T* matrix, int model_nv, int vi, int nv, Column&& column)
     {
         for (int k = 0; k < nv; ++k) {
             T unit[6] { };
@@ -267,8 +265,8 @@ namespace articulus::detail::algorithm_core
 
     // d q_next / d q and d q_next / d v of integrate(q, v, dt), block-diagonal over the joints.
     template <class T>
-    ARTICULUS_HD void integrate_derivatives(const ModelView<T>& model, const T* v, T dt,
-        T* dq_next_dq, T* dq_next_dv)
+    ARTICULUS_HD void integrate_derivatives(
+        const ModelView<T>& model, const T* v, T dt, T* dq_next_dq, T* dq_next_dv)
     {
         zero_dense(dq_next_dq, model.nv, model.nv);
         zero_dense(dq_next_dv, model.nv, model.nv);
@@ -293,8 +291,8 @@ namespace articulus::detail::algorithm_core
 
     // d v / d q_from and d v / d q_to of difference(q_from, q_to), block-diagonal over the joints.
     template <class T>
-    ARTICULUS_HD void difference_derivatives(const ModelView<T>& model, const T* q_from,
-        const T* q_to, T* dv_dq_from, T* dv_dq_to)
+    ARTICULUS_HD void difference_derivatives(
+        const ModelView<T>& model, const T* q_from, const T* q_to, T* dv_dq_from, T* dv_dq_to)
     {
         zero_dense(dv_dq_from, model.nv, model.nv);
         zero_dense(dv_dq_to, model.nv, model.nv);

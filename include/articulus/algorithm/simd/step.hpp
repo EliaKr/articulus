@@ -113,8 +113,7 @@ namespace articulus::simd
                     }
                     joint.integrate(joint_q, joint_v, dt, joint_q_next);
                     for (int i = 0; i < joint.nq(); ++i) {
-                        q_next[step_index(robot, q_offset + i, nq)]
-                            = joint_q_next[i];
+                        q_next[step_index(robot, q_offset + i, nq)] = joint_q_next[i];
                     }
                 });
         }
@@ -132,16 +131,14 @@ namespace articulus::simd
                     T joint_dv[6];
                     T joint_dq_next[6];
                     for (int i = 0; i < joint.nv(); ++i) {
-                        const std::size_t entry
-                            = step_index(robot, v_offset + i, nv);
+                        const std::size_t entry = step_index(robot, v_offset + i, nv);
                         joint_v[i] = v[entry];
                         joint_dq[i] = dq != nullptr ? dq[entry] : T(0);
                         joint_dv[i] = dv[entry];
                     }
                     joint.integrate_jvp(joint_v, dt, joint_dq, joint_dv, joint_dq_next);
                     for (int i = 0; i < joint.nv(); ++i) {
-                        dq_next[step_index(robot, v_offset + i, nv)]
-                            = joint_dq_next[i];
+                        dq_next[step_index(robot, v_offset + i, nv)] = joint_dq_next[i];
                     }
                 });
         }
@@ -159,15 +156,13 @@ namespace articulus::simd
                     T joint_q_bar[6];
                     T joint_v_bar[6];
                     for (int i = 0; i < joint.nv(); ++i) {
-                        const std::size_t entry
-                            = step_index(robot, v_offset + i, nv);
+                        const std::size_t entry = step_index(robot, v_offset + i, nv);
                         joint_v[i] = v[entry];
                         joint_bar[i] = q_next_bar != nullptr ? q_next_bar[entry] : T(0);
                     }
                     joint.integrate_vjp(joint_v, dt, joint_bar, joint_q_bar, joint_v_bar);
                     for (int i = 0; i < joint.nv(); ++i) {
-                        const std::size_t entry
-                            = step_index(robot, v_offset + i, nv);
+                        const std::size_t entry = step_index(robot, v_offset + i, nv);
                         q_bar[entry] = joint_q_bar[i];
                         v_bar[entry] = joint_v_bar[i];
                     }
@@ -188,8 +183,8 @@ namespace articulus::simd
         {
             auto& storage = workspace.step_storage();
             const std::size_t count = step_size(model, workspace);
-            step_integrate_vjp(model, workspace, v_next, dt, q_next_bar,
-                storage.q_bar.data(), storage.v_bar.data());
+            step_integrate_vjp(model, workspace, v_next, dt, q_next_bar, storage.q_bar.data(),
+                storage.v_bar.data());
             if (v_next_bar != nullptr) {
                 step_add(v_next_bar, storage.v_bar.data(), count);
             }
@@ -255,8 +250,8 @@ namespace articulus::simd
             validate_step(dt);
             step_reverse_update(model, workspace, dt, v_next, q_next_bar, v_next_bar);
             auto& storage = workspace.step_storage();
-            aba_vjp_impl<true>(model, workspace, q, v, tau, storage.a_bar.data(),
-                external_forces, storage.a.data(), tau_bar, q_bar, v_bar, contacts);
+            aba_vjp_impl<true>(model, workspace, q, v, tau, storage.a_bar.data(), external_forces,
+                storage.a.data(), tau_bar, q_bar, v_bar, contacts);
             step_reverse_finish(model, workspace, q_bar, v_bar);
         }
 
@@ -284,8 +279,8 @@ namespace articulus::simd
             const T* effective = step_effective_torque(model, workspace, q, tau, applied);
             T* a = workspace.step_storage().a.data();
             const ConstraintResult<T> result
-                = simd::detail::constrained_aba(model, workspace, set, q, v, effective,
-                    settings, a, lambda, references, ConstraintExternal<T> { external_forces });
+                = simd::detail::constrained_aba(model, workspace, set, q, v, effective, settings, a,
+                    lambda, references, ConstraintExternal<T> { external_forces });
             step_axpy(v, dt, a, v_next, step_size(model, workspace));
             step_integrate(model, workspace, q, v_next, dt, q_next);
             return result;
@@ -318,10 +313,9 @@ namespace articulus::simd
             }
             T* a = storage.a.data();
             T* da = storage.da.data();
-            const ConstraintResult<T> result
-                = simd::detail::constrained_aba_jvp(model, workspace, set, q, v, effective,
-                    dq, dv, deffective, settings, a, lambda, da, dlambda, references,
-                    ConstraintExternal<T> { external_forces, external_force_tangents });
+            const ConstraintResult<T> result = simd::detail::constrained_aba_jvp(model, workspace,
+                set, q, v, effective, dq, dv, deffective, settings, a, lambda, da, dlambda,
+                references, ConstraintExternal<T> { external_forces, external_force_tangents });
             step_axpy(v, dt, a, v_next, count);
             step_axpy(dv, dt, da, dv_next, count);
             step_integrate_jvp(model, workspace, v_next, dt, dq, dv_next, dq_next);
@@ -372,9 +366,8 @@ namespace articulus::simd
     void step(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T dt, T* q_next, T* v_next)
     {
-        detail::step(model, workspace, q, v, tau, dt,
-            static_cast<const T*>(nullptr), static_cast<const ContactForces<T>*>(nullptr), q_next,
-            v_next);
+        detail::step(model, workspace, q, v, tau, dt, static_cast<const T*>(nullptr),
+            static_cast<const ContactForces<T>*>(nullptr), q_next, v_next);
     }
 
     // clang-format off
@@ -384,8 +377,8 @@ namespace articulus::simd
     void step(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T dt, const ContactForces<T>& contacts, T* q_next, T* v_next)
     {
-        detail::step(model, workspace, q, v, tau, dt,
-            static_cast<const T*>(nullptr), &contacts, q_next, v_next);
+        detail::step(model, workspace, q, v, tau, dt, static_cast<const T*>(nullptr), &contacts,
+            q_next, v_next);
     }
 
     // clang-format off
@@ -400,8 +393,7 @@ namespace articulus::simd
         const T* tau, T dt, const T* external_forces, const ContactForces<T>* contacts, T* q_next,
         T* v_next)
     {
-        detail::step(
-            model, workspace, q, v, tau, dt, external_forces, contacts, q_next, v_next);
+        detail::step(model, workspace, q, v, tau, dt, external_forces, contacts, q_next, v_next);
     }
 
     // clang-format off
@@ -415,8 +407,8 @@ namespace articulus::simd
         const T* tau, const T* dq, const T* dv, const T* dtau, T dt, T* q_next, T* v_next,
         T* dq_next, T* dv_next)
     {
-        detail::step_jvp(model, workspace, q, v, tau, dq, dv, dtau,
-            dt, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr),
+        detail::step_jvp(model, workspace, q, v, tau, dq, dv, dtau, dt,
+            static_cast<const T*>(nullptr), static_cast<const T*>(nullptr),
             static_cast<const ContactForces<T>*>(nullptr), q_next, v_next, dq_next, dv_next);
     }
 
@@ -428,8 +420,8 @@ namespace articulus::simd
         const T* tau, const T* dq, const T* dv, const T* dtau, T dt,
         const ContactForces<T>& contacts, T* q_next, T* v_next, T* dq_next, T* dv_next)
     {
-        detail::step_jvp(model, workspace, q, v, tau, dq, dv, dtau,
-            dt, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), &contacts, q_next,
+        detail::step_jvp(model, workspace, q, v, tau, dq, dv, dtau, dt,
+            static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), &contacts, q_next,
             v_next, dq_next, dv_next);
     }
 
@@ -442,9 +434,8 @@ namespace articulus::simd
         const T* external_force_tangents, const ContactForces<T>* contacts, T* q_next, T* v_next,
         T* dq_next, T* dv_next)
     {
-        detail::step_jvp(model, workspace, q, v, tau, dq, dv, dtau,
-            dt, external_forces, external_force_tangents, contacts, q_next, v_next, dq_next,
-            dv_next);
+        detail::step_jvp(model, workspace, q, v, tau, dq, dv, dtau, dt, external_forces,
+            external_force_tangents, contacts, q_next, v_next, dq_next, dv_next);
     }
 
     // clang-format off
@@ -459,9 +450,9 @@ namespace articulus::simd
         const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar, T* q_bar,
         T* v_bar, T* tau_bar)
     {
-        detail::step_vjp(model, workspace, q, v, tau, dt, v_next,
-            q_next_bar, v_next_bar, static_cast<const T*>(nullptr),
-            static_cast<const ContactForces<T>*>(nullptr), q_bar, v_bar, tau_bar);
+        detail::step_vjp(model, workspace, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
+            static_cast<const T*>(nullptr), static_cast<const ContactForces<T>*>(nullptr), q_bar,
+            v_bar, tau_bar);
     }
 
     // clang-format off
@@ -472,9 +463,8 @@ namespace articulus::simd
         const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
         const ContactForces<T>& contacts, T* q_bar, T* v_bar, T* tau_bar)
     {
-        detail::step_vjp(model, workspace, q, v, tau, dt, v_next,
-            q_next_bar, v_next_bar, static_cast<const T*>(nullptr), &contacts, q_bar, v_bar,
-            tau_bar);
+        detail::step_vjp(model, workspace, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
+            static_cast<const T*>(nullptr), &contacts, q_bar, v_bar, tau_bar);
     }
 
     // clang-format off
@@ -489,8 +479,8 @@ namespace articulus::simd
         const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
         const T* external_forces, const ContactForces<T>* contacts, T* q_bar, T* v_bar, T* tau_bar)
     {
-        detail::step_vjp(model, workspace, q, v, tau, dt, v_next,
-            q_next_bar, v_next_bar, external_forces, contacts, q_bar, v_bar, tau_bar);
+        detail::step_vjp(model, workspace, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
+            external_forces, contacts, q_bar, v_bar, tau_bar);
     }
 
     // clang-format off
@@ -514,8 +504,8 @@ namespace articulus::simd
         const T* references = nullptr, const ContactForces<T>* applied = nullptr,
         const T* external_forces = nullptr)
     {
-        return detail::constrained_step(model, workspace, set, q, v,
-            tau, dt, settings, q_next, v_next, lambda, references, applied, external_forces);
+        return detail::constrained_step(model, workspace, set, q, v, tau, dt, settings, q_next,
+            v_next, lambda, references, applied, external_forces);
     }
 
     // clang-format off
@@ -529,9 +519,9 @@ namespace articulus::simd
         const ContactForces<T>* applied = nullptr, const T* external_forces = nullptr,
         const T* external_force_tangents = nullptr)
     {
-        return detail::constrained_step_jvp(model, workspace, set, q,
-            v, tau, dq, dv, dtau, dt, settings, q_next, v_next, lambda, dq_next, dv_next, dlambda,
-            references, applied, external_forces, external_force_tangents);
+        return detail::constrained_step_jvp(model, workspace, set, q, v, tau, dq, dv, dtau, dt,
+            settings, q_next, v_next, lambda, dq_next, dv_next, dlambda, references, applied,
+            external_forces, external_force_tangents);
     }
 
     // clang-format off
@@ -550,10 +540,9 @@ namespace articulus::simd
         const T* references = nullptr, const ContactForces<T>* applied = nullptr,
         const T* external_forces = nullptr)
     {
-        return detail::constrained_step_vjp(model, workspace, set, q,
-            v, tau, dt, v_next, q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar,
-            tau_bar, references, applied, external_forces);
+        return detail::constrained_step_vjp(model, workspace, set, q, v, tau, dt, v_next,
+            q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar, tau_bar, references,
+            applied, external_forces);
     }
-
 
 } // namespace articulus::simd

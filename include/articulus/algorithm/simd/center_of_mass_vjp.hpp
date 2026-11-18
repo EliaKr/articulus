@@ -21,8 +21,8 @@ namespace articulus::simd
             const T* q, const T* com_bar, T* q_bar)
         {
             const int nv = model.nv();
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     T* pack_q_bar = block.output(nv);
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
                         nullptr, packed_robot, nullptr, nullptr };
@@ -40,8 +40,8 @@ namespace articulus::simd
             const T* q, const T* jacobian_bar, T* q_bar)
         {
             const int nv = model.nv();
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     T* pack_q_bar = block.output(nv);
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
                         nullptr, packed_robot, nullptr, nullptr };
@@ -64,11 +64,9 @@ namespace articulus::simd
 #endif
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
-                center_of_mass_jacobian_vjp_pass<true>(
-                    model, workspace, q, jacobian_bar, q_bar);
+                center_of_mass_jacobian_vjp_pass<true>(model, workspace, q, jacobian_bar, q_bar);
             } else {
-                center_of_mass_jacobian_vjp_pass<false>(
-                    model, workspace, q, jacobian_bar, q_bar);
+                center_of_mass_jacobian_vjp_pass<false>(model, workspace, q, jacobian_bar, q_bar);
             }
         }
 
@@ -98,8 +96,7 @@ namespace articulus::simd
     void center_of_mass_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* com_bar, T* q_bar)
     {
-        detail::center_of_mass_vjp_impl(
-            model, workspace, q, com_bar, q_bar);
+        detail::center_of_mass_vjp_impl(model, workspace, q, com_bar, q_bar);
     }
 
     /** @brief See `articulus::center_of_mass_jacobian_vjp`, with the same layout. */
@@ -107,9 +104,7 @@ namespace articulus::simd
     void center_of_mass_jacobian_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
         const T* q, const T* jacobian_bar, T* q_bar)
     {
-        detail::center_of_mass_jacobian_vjp_impl(
-            model, workspace, q, jacobian_bar, q_bar);
+        detail::center_of_mass_jacobian_vjp_impl(model, workspace, q, jacobian_bar, q_bar);
     }
-
 
 } // namespace articulus::simd

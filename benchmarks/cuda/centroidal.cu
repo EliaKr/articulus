@@ -119,12 +119,11 @@ namespace articulus::benchmarks
                 row("KE", [&] { cu::kinetic_energy(model, batch, h.data, false); }, h.data, 1);
                 row("KE-grad", [&] { cu::kinetic_energy(model, batch, h.data, true); }, q_bar, nv);
                 row(
-                    "Coriolis-jvp",
-                    [&] { cu::coriolis_matrix_jvp(model, batch, C.data, dC.data); }, dC.data,
-                    nv * nv);
+                    "Coriolis-jvp", [&] { cu::coriolis_matrix_jvp(model, batch, C.data, dC.data); },
+                    dC.data, nv * nv);
                 row(
-                    "Coriolis-vjp",
-                    [&] { cu::coriolis_matrix_vjp(model, batch, C_bar.data); }, q_bar, nv);
+                    "Coriolis-vjp", [&] { cu::coriolis_matrix_vjp(model, batch, C_bar.data); },
+                    q_bar, nv);
                 row("Coriolis-mv", [&] { cu::coriolis_matvec(model, batch); }, tau, nv);
                 row("Coriolis-tmv", [&] { cu::coriolis_transpose_matvec(model, batch); }, tau, nv);
                 row("Coriolis-mv-jvp", [&] { cu::coriolis_matvec_jvp(model, batch); }, tangent, nv);
@@ -135,36 +134,27 @@ namespace articulus::benchmarks
                 row(
                     "Coriolis-tmv-vjp", [&] { cu::coriolis_transpose_matvec_vjp(model, batch); },
                     q_bar, nv);
+                row("CMM", [&] { cu::centroidal_momentum(model, batch, h.data); }, h.data, 6);
                 row(
-                    "CMM", [&] { cu::centroidal_momentum(model, batch, h.data); }, h.data,
-                    6);
-                row(
-                    "CMM-jvp",
-                    [&] { cu::centroidal_momentum_jvp(model, batch, h.data, dh.data); },
+                    "CMM-jvp", [&] { cu::centroidal_momentum_jvp(model, batch, h.data, dh.data); },
                     dh.data, 6);
                 row(
-                    "CMM-vjp",
-                    [&] { cu::centroidal_momentum_vjp(model, batch, f.data, h.data); },
+                    "CMM-vjp", [&] { cu::centroidal_momentum_vjp(model, batch, f.data, h.data); },
                     q_bar, nv);
                 row(
                     "CMM-rate",
-                    [&] {
-                        cu::centroidal_momentum_time_variation(
-                            model, batch, h.data, dh.data);
-                    },
+                    [&] { cu::centroidal_momentum_time_variation(model, batch, h.data, dh.data); },
                     dh.data, 6);
                 row(
                     "CMM-rate-jvp",
                     [&] {
-                        cu::centroidal_momentum_time_variation_jvp(
-                            model, batch, h.data, dh.data);
+                        cu::centroidal_momentum_time_variation_jvp(model, batch, h.data, dh.data);
                     },
                     dh.data, 6);
                 row(
                     "CMM-rate-vjp",
                     [&] {
-                        cu::centroidal_momentum_time_variation_vjp(
-                            model, batch, f.data, h.data);
+                        cu::centroidal_momentum_time_variation_vjp(model, batch, f.data, h.data);
                     },
                     q_bar, nv);
                 row(
@@ -175,22 +165,15 @@ namespace articulus::benchmarks
                     },
                     A.data, nv * 6);
                 row(
-                    "AG-tmv",
-                    [&] { cu::centroidal_map_transpose_matvec(model, batch, f.data); }, tau,
-                    nv);
+                    "AG-tmv", [&] { cu::centroidal_map_transpose_matvec(model, batch, f.data); },
+                    tau, nv);
                 row(
                     "AG-tmv-jvp",
-                    [&] {
-                        cu::centroidal_map_transpose_matvec_jvp(
-                            model, batch, f.data, df.data);
-                    },
+                    [&] { cu::centroidal_map_transpose_matvec_jvp(model, batch, f.data, df.data); },
                     tangent, nv);
                 row(
                     "AG-tmv-vjp",
-                    [&] {
-                        cu::centroidal_map_transpose_matvec_vjp(
-                            model, batch, f.data, h.data);
-                    },
+                    [&] { cu::centroidal_map_transpose_matvec_vjp(model, batch, f.data, h.data); },
                     q_bar, nv);
                 row(
                     "dAG",
@@ -200,44 +183,36 @@ namespace articulus::benchmarks
                     },
                     dA.data, nv * 6);
                 row(
-                    "AG-vjp", [&] { cu::centroidal_map_vjp(model, batch, map_bar.data); },
-                    q_bar, nv);
+                    "AG-vjp", [&] { cu::centroidal_map_vjp(model, batch, map_bar.data); }, q_bar,
+                    nv);
                 row(
                     "dAG-jvp",
-                    [&] {
-                        cu::centroidal_map_time_variation_jvp(
-                            model, batch, dA.data, dA2.data);
-                    },
+                    [&] { cu::centroidal_map_time_variation_jvp(model, batch, dA.data, dA2.data); },
                     dA2.data, nv * 6);
                 row(
                     "dAG-vjp",
-                    [&] {
-                        cu::centroidal_map_time_variation_vjp(model, batch, map_bar.data);
-                    },
+                    [&] { cu::centroidal_map_time_variation_vjp(model, batch, map_bar.data); },
                     q_bar, nv);
                 row(
                     "dAG-mv",
-                    [&] { cu::centroidal_map_time_variation_matvec(model, batch, h.data); },
-                    h.data, 6);
+                    [&] { cu::centroidal_map_time_variation_matvec(model, batch, h.data); }, h.data,
+                    6);
                 row(
                     "dAG-tmv",
                     [&] {
-                        cu::centroidal_map_time_variation_transpose_matvec(
-                            model, batch, f.data);
+                        cu::centroidal_map_time_variation_transpose_matvec(model, batch, f.data);
                     },
                     tau, nv);
                 row(
                     "dAG-mv-jvp",
                     [&] {
-                        cu::centroidal_map_time_variation_matvec_jvp(
-                            model, batch, h.data, dh.data);
+                        cu::centroidal_map_time_variation_matvec_jvp(model, batch, h.data, dh.data);
                     },
                     dh.data, 6);
                 row(
                     "dAG-mv-vjp",
                     [&] {
-                        cu::centroidal_map_time_variation_matvec_vjp(
-                            model, batch, f.data, h.data);
+                        cu::centroidal_map_time_variation_matvec_vjp(model, batch, f.data, h.data);
                     },
                     q_bar, nv);
                 row(

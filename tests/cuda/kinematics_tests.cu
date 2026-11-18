@@ -529,7 +529,8 @@ template <class T> void test_cuda_world_reference_frame()
         articulus::frame_jacobian(
             model, host_workspace, q, tool, jacobian.data(), articulus::ReferenceFrame::World);
         for (int column = 0; column < 6 * model.nv(); ++column) {
-            expect_near(origin_frame_jacobian[static_cast<std::size_t>(env) * 6 * model.nv() + column],
+            expect_near(
+                origin_frame_jacobian[static_cast<std::size_t>(env) * 6 * model.nv() + column],
                 jacobian[column], Chain<T>::jacobian_tolerance,
                 "CUDA World frame Jacobian differs");
         }

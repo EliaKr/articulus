@@ -37,8 +37,7 @@ namespace articulus::simd
                     rhs(context, block, packed_robot, R, Rc);
                     constraint_frame_pass(context, d);
                 });
-            direct_solves(
-                workspace, settings, d, R, Rc, T(1), false, x_out, true, y_out, T(1));
+            direct_solves(workspace, settings, d, R, Rc, T(1), false, x_out, true, y_out, T(1));
         }
 
         template <class T, int Width>
@@ -56,8 +55,8 @@ namespace articulus::simd
                 auto d = constraint_batch(
                     model, workspace, set, q, 2 * B + B * static_cast<std::size_t>(nv));
                 std::fill(da, da + B * static_cast<std::size_t>(nv), T(0));
-                direct_tangent(model, workspace, set, settings, q, references, external, d,
-                    da, dlambda, [&](auto& context, auto& block, int packed_robot, T* R, T* Rc) {
+                direct_tangent(model, workspace, set, settings, q, references, external, d, da,
+                    dlambda, [&](auto& context, auto& block, int packed_robot, T* R, T* Rc) {
                         context.v_input = block.input(v, nv);
                         const T* pack_a = block.input(a, nv);
                         context.dq_input = block.input(dq, nv);
@@ -73,8 +72,8 @@ namespace articulus::simd
                     });
                 return result;
             }
-            return constraint_run(model, workspace, set, settings, q, references, false,
-                external, [&](auto& context, auto& block, int packed_robot) {
+            return constraint_run(model, workspace, set, settings, q, references, false, external,
+                [&](auto& context, auto& block, int packed_robot) {
                     context.v_input = block.input(v, nv);
                     context.tau_input = block.input(tau, nv);
                     const T* pack_dq = block.input(dq, nv);
@@ -117,8 +116,8 @@ namespace articulus::simd
                     model, workspace, set, q, v, restitution, settings, v_plus, impulse);
                 auto d = constraint_batch(model, workspace, set, q, 2 * B + count);
                 std::copy(dv, dv + count, dv_plus);
-                direct_tangent(model, workspace, set, settings, q,
-                    static_cast<const T*>(nullptr), ConstraintExternal<T> { }, d, dv_plus, dimpulse,
+                direct_tangent(model, workspace, set, settings, q, static_cast<const T*>(nullptr),
+                    ConstraintExternal<T> { }, d, dv_plus, dimpulse,
                     [&](auto& context, auto& block, int, T* R, T* Rc) {
                         const T* pack_v = block.input(v, nv);
                         const T* pack_v_plus = block.input(v_plus, nv);
@@ -191,8 +190,8 @@ namespace articulus::simd
         const T* references = nullptr, const T* external_forces = nullptr,
         const T* external_force_tangents = nullptr)
     {
-        return detail::constrained_aba_jvp(model, workspace, set, q,
-            v, tau, dq, dv, dtau, settings, a, lambda, da, dlambda, references,
+        return detail::constrained_aba_jvp(model, workspace, set, q, v, tau, dq, dv, dtau, settings,
+            a, lambda, da, dlambda, references,
             detail::ConstraintExternal<T> { external_forces, external_force_tangents });
     }
 
@@ -204,9 +203,8 @@ namespace articulus::simd
         const ContactSet<T>& set, const T* q, const T* v, T restitution, const T* dq, const T* dv,
         const ConstraintSettings<T>& settings, T* v_plus, T* impulse, T* dv_plus, T* dimpulse)
     {
-        return detail::impulse_dynamics_jvp(model, workspace, set, q,
-            v, restitution, dq, dv, settings, v_plus, impulse, dv_plus, dimpulse);
+        return detail::impulse_dynamics_jvp(model, workspace, set, q, v, restitution, dq, dv,
+            settings, v_plus, impulse, dv_plus, dimpulse);
     }
-
 
 } // namespace articulus::simd

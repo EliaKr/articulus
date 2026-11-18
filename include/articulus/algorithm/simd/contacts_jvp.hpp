@@ -63,8 +63,7 @@ namespace articulus::simd
         Workspace<T, Width>& workspace, const ContactForces<T>& contacts, const T* q, const T* dq,
         T* y, T* dy)
     {
-        detail::contact_jacobian_transpose_matvec_jvp(
-            model, workspace, contacts, q, dq, y, dy);
+        detail::contact_jacobian_transpose_matvec_jvp(model, workspace, contacts, q, dq, y, dy);
     }
 
     // clang-format off
@@ -75,9 +74,7 @@ namespace articulus::simd
         const ContactSet<T>& set, const T* q, const T* v, const T* a, const T* dq, const T* dv,
         const T* da, T* r, T* dr)
     {
-        detail::contact_acceleration_jvp(
-            model, workspace, set, q, v, a, dq, dv, da, r, dr);
+        detail::contact_acceleration_jvp(model, workspace, set, q, v, a, dq, dv, da, r, dr);
     }
-
 
 } // namespace articulus::simd

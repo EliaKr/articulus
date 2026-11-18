@@ -83,11 +83,9 @@ namespace articulus::simd
         {
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
-                target_jacobian_vjp_pass<true>(
-                    model, workspace, q, target, jacobian_bar, q_bar);
+                target_jacobian_vjp_pass<true>(model, workspace, q, target, jacobian_bar, q_bar);
             } else {
-                target_jacobian_vjp_pass<false>(
-                    model, workspace, q, target, jacobian_bar, q_bar);
+                target_jacobian_vjp_pass<false>(model, workspace, q, target, jacobian_bar, q_bar);
             }
         }
 
@@ -120,11 +118,11 @@ namespace articulus::simd
             validate_frame_kinematics(model, workspace, frames, frame_count);
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
-                frame_kinematics_vjp_pass<true>(model, workspace, q, v, a, frames,
-                    frame_count, pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);
+                frame_kinematics_vjp_pass<true>(model, workspace, q, v, a, frames, frame_count,
+                    pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);
             } else {
-                frame_kinematics_vjp_pass<false>(model, workspace, q, v, a, frames,
-                    frame_count, pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);
+                frame_kinematics_vjp_pass<false>(model, workspace, q, v, a, frames, frame_count,
+                    pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);
             }
         }
 
@@ -136,8 +134,8 @@ namespace articulus::simd
         const T* v, const T* a, const int* frames, int frame_count, const T* pose_bar,
         const T* velocity_bar, const T* acceleration_bar, T* q_bar, T* v_bar, T* a_bar)
     {
-        detail::frame_kinematics_vjp_impl(model, workspace, q, v, a,
-            frames, frame_count, pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);
+        detail::frame_kinematics_vjp_impl(model, workspace, q, v, a, frames, frame_count, pose_bar,
+            velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);
     }
 
     /** @brief See `articulus::frame_jacobian_vjp`, with the same layout. */
@@ -145,8 +143,7 @@ namespace articulus::simd
     void frame_jacobian_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         int frame, const T* jacobian_bar, T* q_bar)
     {
-        detail::frame_jacobian_vjp_impl(
-            model, workspace, q, frame, jacobian_bar, q_bar);
+        detail::frame_jacobian_vjp_impl(model, workspace, q, frame, jacobian_bar, q_bar);
     }
 
     /** @brief See `articulus::body_jacobian_vjp`, with the same layout. */
@@ -154,9 +151,7 @@ namespace articulus::simd
     void body_jacobian_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         int body, const T* jacobian_bar, T* q_bar)
     {
-        detail::body_jacobian_vjp_impl(
-            model, workspace, q, body, jacobian_bar, q_bar);
+        detail::body_jacobian_vjp_impl(model, workspace, q, body, jacobian_bar, q_bar);
     }
-
 
 } // namespace articulus::simd

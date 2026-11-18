@@ -47,8 +47,8 @@ namespace articulus::simd
             const int nv = model.nv();
             const int bodies = model.num_bodies();
             auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_tau = block.input(tau, nv);
                     const T* pack_a_bar = block.input(a_bar, nv);
@@ -134,11 +134,11 @@ namespace articulus::simd
         workspace.invalidate_body_state();
 
         if (model.num_mimic_joints() > 0) {
-            detail::aba_vjp_pass<true>(model, workspace, q, v, tau, a_bar, external_forces,
-                a, tau_bar, q_bar, v_bar, contacts);
+            detail::aba_vjp_pass<true>(model, workspace, q, v, tau, a_bar, external_forces, a,
+                tau_bar, q_bar, v_bar, contacts);
         } else {
-            detail::aba_vjp_pass<false>(model, workspace, q, v, tau, a_bar, external_forces,
-                a, tau_bar, q_bar, v_bar, contacts);
+            detail::aba_vjp_pass<false>(model, workspace, q, v, tau, a_bar, external_forces, a,
+                tau_bar, q_bar, v_bar, contacts);
         }
     }
 
@@ -207,22 +207,22 @@ namespace articulus::simd
     // `contacts.cotangents` receiving @f$\bar\lambda@f$ in the same layout (or null).
     template <class T, int Width>
     void aba_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* tau, const T* a_bar, const ContactForces<T>& contacts, T* a, T* tau_bar,
-        T* q_bar, T* v_bar)
+        const T* tau, const T* a_bar, const ContactForces<T>& contacts, T* a, T* tau_bar, T* q_bar,
+        T* v_bar)
     {
-        aba_vjp_impl<true>(model, workspace, q, v, tau, a_bar,
-            static_cast<const T*>(nullptr), a, tau_bar, q_bar, v_bar, &contacts);
+        aba_vjp_impl<true>(model, workspace, q, v, tau, a_bar, static_cast<const T*>(nullptr), a,
+            tau_bar, q_bar, v_bar, &contacts);
     }
 
     // With body-local wrenches, `external_forces[(robot * num_bodies + body) * 6 + component]`,
     // and contacts as above; either may be null.
     template <class T, int Width>
     void aba_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* tau, const T* a_bar, const T* external_forces,
-        const ContactForces<T>* contacts, T* a, T* tau_bar, T* q_bar, T* v_bar)
+        const T* tau, const T* a_bar, const T* external_forces, const ContactForces<T>* contacts,
+        T* a, T* tau_bar, T* q_bar, T* v_bar)
     {
-        aba_vjp_impl<true>(model, workspace, q, v, tau, a_bar,
-            external_forces, a, tau_bar, q_bar, v_bar, contacts);
+        aba_vjp_impl<true>(model, workspace, q, v, tau, a_bar, external_forces, a, tau_bar, q_bar,
+            v_bar, contacts);
     }
 
 } // namespace articulus::simd

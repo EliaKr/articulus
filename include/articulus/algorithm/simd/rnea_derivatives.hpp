@@ -78,8 +78,7 @@ namespace articulus::simd
                 context.storage = &storage;
                 block.attach(context);
                 tile.attach(context);
-                detail::attach_contacts(
-                    context, contacts, contact_arrays);
+                detail::attach_contacts(context, contacts, contact_arrays);
                 // The recursion only writes structurally nonzero entries; the
                 // outputs are dense.
                 const std::size_t count = static_cast<std::size_t>(model.nv()) * model.nv();

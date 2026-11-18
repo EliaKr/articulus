@@ -117,8 +117,7 @@ template <class T> struct ConfigurationBatch
             T q_to_env[15] { };
             articulus::integrate(model, q_env, v_env, T(0.025), q_to_env);
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q_to[static_cast<std::size_t>(env) * nq + coordinate]
-                    = q_to_env[coordinate];
+                q_to[static_cast<std::size_t>(env) * nq + coordinate] = q_to_env[coordinate];
             }
             T difference_env[13] { };
             articulus::difference(model, q_env, q_to_env, difference_env);
@@ -148,8 +147,7 @@ template <class T> struct ConfigurationBatch
             }
             articulus::integrate(model, q_env, v_env, T(0.025), q_env);
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                expected[static_cast<std::size_t>(env) * nq + coordinate]
-                    = q_env[coordinate];
+                expected[static_cast<std::size_t>(env) * nq + coordinate] = q_env[coordinate];
             }
         }
         d_q_from = articulus::cuda::detail::allocate<T>(q_count);

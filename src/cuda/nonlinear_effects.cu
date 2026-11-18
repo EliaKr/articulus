@@ -20,8 +20,8 @@ namespace articulus::cuda
         DynamicsProductArguments<T> arguments;
         arguments.v = batch.v_data();
         arguments.y = batch.tau_data();
-        detail::launch_dynamics_product<DynamicsProduct::nonlinear_effects>(batch, arguments,
-            detail::DynamicsProductAccess<T>::external_forces(batch), stream);
+        detail::launch_dynamics_product<DynamicsProduct::nonlinear_effects>(
+            batch, arguments, detail::DynamicsProductAccess<T>::external_forces(batch), stream);
     }
 
     template <class T>
@@ -36,8 +36,8 @@ namespace articulus::cuda
         arguments.dv = batch.dv_data();
         arguments.y = batch.tau_data();
         arguments.dy = batch.rnea_jvp_dtau_device();
-        detail::launch_dynamics_product<DynamicsProduct::nonlinear_effects_jvp>(batch, arguments,
-            detail::DynamicsProductAccess<T>::external_forces(batch), stream);
+        detail::launch_dynamics_product<DynamicsProduct::nonlinear_effects_jvp>(
+            batch, arguments, detail::DynamicsProductAccess<T>::external_forces(batch), stream);
     }
 
     template <class T>
@@ -52,8 +52,8 @@ namespace articulus::cuda
         arguments.y = batch.tau_data();
         arguments.q_bar = batch.rnea_vjp_q_bar_device();
         arguments.v_bar = batch.rnea_vjp_v_bar_device();
-        detail::launch_dynamics_product<DynamicsProduct::nonlinear_effects_vjp>(batch, arguments,
-            detail::DynamicsProductAccess<T>::external_forces(batch), stream);
+        detail::launch_dynamics_product<DynamicsProduct::nonlinear_effects_vjp>(
+            batch, arguments, detail::DynamicsProductAccess<T>::external_forces(batch), stream);
     }
 
     template void nonlinear_effects<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);

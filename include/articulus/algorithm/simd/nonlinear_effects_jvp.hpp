@@ -74,9 +74,8 @@ namespace articulus::simd
     // With contacts: `contacts.forces[robot * force_dimension + entry]`, and
     // `contacts.tangents` in the same layout (or null).
     template <class T, int Width>
-    void nonlinear_effects_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
-        const T* q, const T* v, const T* dq, const T* dv, const ContactForces<T>& contacts,
-        T* h, T* dh)
+    void nonlinear_effects_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const T* dq, const T* dv, const ContactForces<T>& contacts, T* h, T* dh)
     {
         detail::require_coordinate_arrays(model, workspace, v, dq, dv, h, dh);
         detail::DynamicsProductArguments<T> arguments;

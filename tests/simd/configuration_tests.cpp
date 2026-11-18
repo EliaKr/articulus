@@ -104,12 +104,10 @@ namespace articulus_test::simd_configuration
                 v_lane[coordinate] = T(0.01) * (T(coordinate) - T(5)) + T(0.001) * scale;
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(environment) * nq + coordinate]
-                    = q_lane[coordinate];
+                q[static_cast<std::size_t>(environment) * nq + coordinate] = q_lane[coordinate];
             }
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                v[static_cast<std::size_t>(environment) * nv + coordinate]
-                    = v_lane[coordinate];
+                v[static_cast<std::size_t>(environment) * nv + coordinate] = v_lane[coordinate];
             }
 
             std::vector<T> next_lane(static_cast<std::size_t>(nq));
@@ -122,7 +120,8 @@ namespace articulus_test::simd_configuration
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
                 expected_next[static_cast<std::size_t>(environment) * nq + coordinate]
                     = next_lane[coordinate];
-                expected_interpolation[static_cast<std::size_t>(environment) * nq + coordinate] = interpolation_lane[coordinate];
+                expected_interpolation[static_cast<std::size_t>(environment) * nq + coordinate]
+                    = interpolation_lane[coordinate];
             }
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
                 expected_difference[static_cast<std::size_t>(environment) * nv + coordinate]
@@ -155,11 +154,9 @@ namespace articulus_test::simd_configuration
             T so3_dot { };
             T se3_dot { };
             for (int coordinate = 0; coordinate < 4; ++coordinate) {
-                so3_dot
-                    += actual[static_cast<std::size_t>(environment) * nq + so3 + coordinate]
+                so3_dot += actual[static_cast<std::size_t>(environment) * nq + so3 + coordinate]
                     * expected_next[static_cast<std::size_t>(environment) * nq + so3 + coordinate];
-                se3_dot
-                    += actual[static_cast<std::size_t>(environment) * nq + se3 + coordinate]
+                se3_dot += actual[static_cast<std::size_t>(environment) * nq + se3 + coordinate]
                     * expected_next[static_cast<std::size_t>(environment) * nq + se3 + coordinate];
             }
             const T so3_sign = so3_dot < T(0) ? T(-1) : T(1);
@@ -169,8 +166,7 @@ namespace articulus_test::simd_configuration
                     ? so3_sign
                     : (coordinate >= se3 && coordinate < se3 + 4 ? se3_sign : T(1));
                 expect_near(actual[static_cast<std::size_t>(environment) * nq + coordinate],
-                    sign
-                        * expected_next[static_cast<std::size_t>(environment) * nq + coordinate],
+                    sign * expected_next[static_cast<std::size_t>(environment) * nq + coordinate],
                     T(3e-5), "SIMD configuration integrate mismatch");
             }
         }
@@ -181,12 +177,12 @@ namespace articulus_test::simd_configuration
             T so3_dot { };
             T se3_dot { };
             for (int coordinate = 0; coordinate < 4; ++coordinate) {
-                so3_dot
-                    += actual[static_cast<std::size_t>(environment) * nq + so3 + coordinate]
-                    * expected_interpolation[static_cast<std::size_t>(environment) * nq + so3 + coordinate];
-                se3_dot
-                    += actual[static_cast<std::size_t>(environment) * nq + se3 + coordinate]
-                    * expected_interpolation[static_cast<std::size_t>(environment) * nq + se3 + coordinate];
+                so3_dot += actual[static_cast<std::size_t>(environment) * nq + so3 + coordinate]
+                    * expected_interpolation[static_cast<std::size_t>(environment) * nq + so3
+                        + coordinate];
+                se3_dot += actual[static_cast<std::size_t>(environment) * nq + se3 + coordinate]
+                    * expected_interpolation[static_cast<std::size_t>(environment) * nq + se3
+                        + coordinate];
             }
             const T so3_sign = so3_dot < T(0) ? T(-1) : T(1);
             const T se3_sign = se3_dot < T(0) ? T(-1) : T(1);
@@ -196,7 +192,8 @@ namespace articulus_test::simd_configuration
                     : (coordinate >= se3 && coordinate < se3 + 4 ? se3_sign : T(1));
                 expect_near(actual[static_cast<std::size_t>(environment) * nq + coordinate],
                     sign
-                        * expected_interpolation[static_cast<std::size_t>(environment) * nq + coordinate],
+                        * expected_interpolation[static_cast<std::size_t>(environment) * nq
+                            + coordinate],
                     T(3e-5), "SIMD configuration interpolate mismatch");
             }
         }
@@ -483,13 +480,12 @@ namespace articulus_test::simd_configuration
                 first.data(), second.data());
             expect_rows(first, r.dv_dq_from, "difference_derivatives d/dq_from");
             expect_rows(second, r.dv_dq_to, "difference_derivatives d/dq_to");
-            simd::interpolate_derivatives(model, workspace, states.q_from.data(), states.q_to.data(),
-                T(cd::alpha), first.data(), second.data(), third.data());
+            simd::interpolate_derivatives(model, workspace, states.q_from.data(),
+                states.q_to.data(), T(cd::alpha), first.data(), second.data(), third.data());
             expect_rows(first, r.dq_dq_from, "interpolate_derivatives d/dq_from");
             expect_rows(second, r.dq_dq_to, "interpolate_derivatives d/dq_to");
             expect_rows(third, r.dq_dalpha, "interpolate_derivatives d/dalpha");
         }
-
     }
 
     TestCases cases()

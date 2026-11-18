@@ -66,8 +66,7 @@ namespace articulus_test::simd_derivatives
                 tau_env[dof] = T(0.3) * T((dof * 3 + environment * 2) % 9 - 4);
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(environment) * nq + coordinate]
-                    = q_env[coordinate];
+                q[static_cast<std::size_t>(environment) * nq + coordinate] = q_env[coordinate];
             }
             for (int dof = 0; dof < nv; ++dof) {
                 v[static_cast<std::size_t>(environment) * nv + dof] = v_env[dof];

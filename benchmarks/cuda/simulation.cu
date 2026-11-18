@@ -95,8 +95,8 @@ namespace articulus::benchmarks
                 for (int robot = 0; robot < options.robots; ++robot) {
                     for (std::size_t body = 0; body < bodies; ++body) {
                         const auto& force = external_forces[body];
-                        T* wrench
-                            = replicated.data() + (static_cast<std::size_t>(robot) * bodies + body) * 6;
+                        T* wrench = replicated.data()
+                            + (static_cast<std::size_t>(robot) * bodies + body) * 6;
                         wrench[0] = T(force.torque.x);
                         wrench[1] = T(force.torque.y);
                         wrench[2] = T(force.torque.z);
@@ -215,18 +215,16 @@ namespace articulus::benchmarks
                           ns_per_rollout / options.simulation_steps, checksum);
                   };
 
-            const double compute_ns = time_cuda(options,
-                [&] {
-                    reset_compute();
-                    rollout();
-                });
+            const double compute_ns = time_cuda(options, [&] {
+                reset_compute();
+                rollout();
+            });
             print_rollout("compute", compute_ns, checksum_now());
 
-            const double end_to_end_ns = time_end_to_end(options,
-                [&] {
-                    reset_end_to_end();
-                    rollout();
-                });
+            const double end_to_end_ns = time_end_to_end(options, [&] {
+                reset_end_to_end();
+                rollout();
+            });
             print_rollout("end-to-end", end_to_end_ns, checksum_now());
 
             cudaFree(initial_q_device);

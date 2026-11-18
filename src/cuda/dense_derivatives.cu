@@ -161,7 +161,8 @@ namespace articulus::cuda
 
         // C, dC (n x n) and the rates (6 x n), each optional, from the batch's q, v, dq and dv.
         template <class T>
-        void dense_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* C, T* dC, T* rate, T* drate, cudaStream_t stream)
+        void dense_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* C, T* dC, T* rate, T* drate,
+            cudaStream_t stream)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             batch.validate_model(model);
@@ -224,8 +225,8 @@ namespace articulus::cuda
         // `with_v_bar`, rnea_vjp_v_bar_device, at the batch's q and v.
         template <class T>
         void dense_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* C_bar,
-            const T* map_bar, const T* rate_bar, bool with_v_bar,
-            cudaStream_t stream, const T* inertia_bar = nullptr)
+            const T* map_bar, const T* rate_bar, bool with_v_bar, cudaStream_t stream,
+            const T* inertia_bar = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             batch.validate_model(model);
@@ -259,19 +260,18 @@ namespace articulus::cuda
             T* frames = Access::frames(tree);
             const T* lifted[3] = { nullptr, nullptr, nullptr };
             if (C_bar != nullptr) {
-                mimic_dense_lift(model.mimic_layout(), batch, 0, true, C_bar,
-                    tree.dtau_dq_device(), stream);
+                mimic_dense_lift(
+                    model.mimic_layout(), batch, 0, true, C_bar, tree.dtau_dq_device(), stream);
                 lifted[0] = tree.dtau_dq_device();
             }
             if (map_bar != nullptr) {
-                mimic_dense_lift(
-                    model.mimic_layout(), batch, 6, false, map_bar, frames, stream);
+                mimic_dense_lift(model.mimic_layout(), batch, 6, false, map_bar, frames, stream);
                 lifted[1] = frames;
             }
             if (rate_bar != nullptr) {
                 T* destination = frames + nt * 6 * robots;
-                mimic_dense_lift(model.mimic_layout(), batch, 6, false, rate_bar,
-                    destination, stream);
+                mimic_dense_lift(
+                    model.mimic_layout(), batch, 6, false, rate_bar, destination, stream);
                 lifted[2] = destination;
             }
             T* tree_q_bar = tree.rnea_vjp_q_bar_device();
@@ -283,8 +283,7 @@ namespace articulus::cuda
                 static_cast<const T*>(tree.q_data()),
                 with_v_bar ? static_cast<const T*>(tree.v_data()) : nullptr, lifted[0], lifted[1],
                 lifted[2], inertia_bar, tree_q_bar, tree_v_bar);
-            mimic_dense_project(
-                model.mimic_layout(), batch, 1, false, tree_q_bar, q_bar, stream);
+            mimic_dense_project(model.mimic_layout(), batch, 1, false, tree_q_bar, q_bar, stream);
             if (with_v_bar) {
                 mimic_dense_project(
                     model.mimic_layout(), batch, 1, false, tree_v_bar, v_bar, stream);
@@ -296,20 +295,23 @@ namespace articulus::cuda
     } // namespace
 
     template <class T>
-    void coriolis_matrix_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* C, T* dC, cudaStream_t stream)
+    void coriolis_matrix_jvp(
+        const DeviceModel<T>& model, Batch<T>& batch, T* C, T* dC, cudaStream_t stream)
     {
         dense_jvp(model, batch, C, dC, static_cast<T*>(nullptr), static_cast<T*>(nullptr), stream);
     }
 
     template <class T>
-    void coriolis_matrix_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* C_bar, cudaStream_t stream)
+    void coriolis_matrix_vjp(
+        const DeviceModel<T>& model, Batch<T>& batch, const T* C_bar, cudaStream_t stream)
     {
         dense_vjp(model, batch, C_bar, static_cast<const T*>(nullptr),
             static_cast<const T*>(nullptr), true, stream);
     }
 
     template <class T>
-    void centroidal_map_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* map_bar, cudaStream_t stream)
+    void centroidal_map_vjp(
+        const DeviceModel<T>& model, Batch<T>& batch, const T* map_bar, cudaStream_t stream)
     {
         dense_vjp(model, batch, static_cast<const T*>(nullptr), map_bar,
             static_cast<const T*>(nullptr), false, stream);
@@ -332,8 +334,8 @@ namespace articulus::cuda
     }
 
     template <class T>
-    void centroidal_map_time_variation_vjp(const DeviceModel<T>& model, Batch<T>& batch,
-        const T* map_rate_bar, cudaStream_t stream)
+    void centroidal_map_time_variation_vjp(
+        const DeviceModel<T>& model, Batch<T>& batch, const T* map_rate_bar, cudaStream_t stream)
     {
         dense_vjp(model, batch, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr),
             map_rate_bar, true, stream);
@@ -358,8 +360,8 @@ namespace articulus::cuda
         const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
     template void centroidal_map_vjp<double>(
         const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
-    template void centroidal_map_vjp<double>(const DeviceModel<double>&, Batch<double>&,
-        const double*, const double*, cudaStream_t);
+    template void centroidal_map_vjp<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, const double*, cudaStream_t);
     template void centroidal_map_time_variation_jvp<double>(
         const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
     template void centroidal_map_time_variation_vjp<double>(

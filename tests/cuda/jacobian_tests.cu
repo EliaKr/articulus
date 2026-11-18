@@ -84,10 +84,10 @@ namespace
                     for (std::size_t i = 0; i < expected.size(); ++i) {
                         const std::string label = name + (is_frame ? " frame " : " body ")
                             + std::to_string(index) + " robot " + std::to_string(robot);
-                        expect_near(
-                            packed[robot * expected.size() + i], expected[i], tolerance, label + " dJ");
-                        expect_near(rate_packed[robot * expected.size() + i], expected[i], tolerance,
-                            label + " rate-cached dJ");
+                        expect_near(packed[robot * expected.size() + i], expected[i], tolerance,
+                            label + " dJ");
+                        expect_near(rate_packed[robot * expected.size() + i], expected[i],
+                            tolerance, label + " rate-cached dJ");
                     }
                 }
             }

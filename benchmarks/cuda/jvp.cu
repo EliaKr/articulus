@@ -129,8 +129,8 @@ namespace articulus::benchmarks
                         articulus::cuda::detail::check(
                             cudaMemsetAsync(com_tangent, 0, com_entries * sizeof(T), nullptr),
                             "cudaMemsetAsync COM Jacobian tangent");
-                        articulus::cuda::center_of_mass_jacobian_jvp(device_model, batch,
-                            static_cast<T*>(nullptr), com_tangent, nullptr);
+                        articulus::cuda::center_of_mass_jacobian_jvp(
+                            device_model, batch, static_cast<T*>(nullptr), com_tangent, nullptr);
                     },
                     [&] {
                         articulus::cuda::detail::check(

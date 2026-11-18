@@ -64,8 +64,8 @@ namespace articulus::simd
             const std::array<TileOutput<T>, 1> outputs {
                 { { output, static_cast<std::size_t>(6) * model.nv(), TileStart::overwrite } }
             };
-            for_each_output_tile(
-                workspace, outputs, [&](int packed_robot, int worker, const OutputTile<T, 1>& tile) {
+            for_each_output_tile(workspace, outputs,
+                [&](int packed_robot, int worker, const OutputTile<T, 1>& tile) {
                     PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
                         workspace.batch_size() };
                     JacobianContext<T, Width, HasMimic> context { model, workspace,

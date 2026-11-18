@@ -19,7 +19,8 @@ namespace articulus::cuda
         template <class T, bool HasMimic>
         __global__ void frame_kinematics_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* a, const int* frames, int frame_count,
-            const int* support, int support_count, T* pose, T* velocity, T* acceleration, ReferenceFrame reference)
+            const int* support, int support_count, T* pose, T* velocity, T* acceleration,
+            ReferenceFrame reference)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {

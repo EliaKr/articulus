@@ -20,7 +20,8 @@ namespace articulus::cuda
      */
     // clang-format on
     template <class T>
-    void centroidal_momentum_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* h_bar, T* h, cudaStream_t stream = nullptr);
+    void centroidal_momentum_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* h_bar, T* h,
+        cudaStream_t stream = nullptr);
 
     // clang-format off
     /**
@@ -84,7 +85,8 @@ namespace articulus::cuda
      */
     // clang-format on
     template <class T>
-    void centroidal_map_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* map_bar, cudaStream_t stream = nullptr);
+    void centroidal_map_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* map_bar,
+        cudaStream_t stream = nullptr);
 
     // clang-format off
     /**
@@ -113,8 +115,8 @@ namespace articulus::cuda
         const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
     extern template void centroidal_map_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, const float*, const float*, cudaStream_t);
-    extern template void centroidal_map_vjp<double>(const DeviceModel<double>&, Batch<double>&,
-        const double*, const double*, cudaStream_t);
+    extern template void centroidal_map_vjp<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, const double*, cudaStream_t);
     extern template void centroidal_map_time_variation_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
     extern template void centroidal_map_time_variation_vjp<double>(

@@ -37,11 +37,10 @@ namespace
         const std::size_t entries = static_cast<std::size_t>(motions) * batch_size;
         DeviceArray<T> pose(static_cast<std::size_t>(count) * 12 * batch_size), velocity(entries),
             acceleration(entries), pose_tangent(entries), velocity_tangent(entries),
-            acceleration_tangent(entries), pose_bar(in.pose_bar),
-            velocity_bar(in.velocity_bar),
+            acceleration_tangent(entries), pose_bar(in.pose_bar), velocity_bar(in.velocity_bar),
             acceleration_bar(in.acceleration_bar);
-        articulus::cuda::frame_kinematics(device_model, batch, frames, pose.data, velocity.data,
-            acceleration.data, nullptr);
+        articulus::cuda::frame_kinematics(
+            device_model, batch, frames, pose.data, velocity.data, acceleration.data, nullptr);
         articulus::cuda::frame_kinematics_jvp(device_model, batch, frames, pose_tangent.data,
             velocity_tangent.data, acceleration_tangent.data, nullptr);
         articulus::cuda::frame_kinematics_vjp(device_model, batch, frames, pose_bar.data,
@@ -88,8 +87,7 @@ namespace
         // Another list of frames replaces the one on the device.
         const std::vector<int> one { model.num_frames() - 1 };
         const Inputs<T> single(model, batch_size, 1);
-        expect_results_near(
-            batch_results(device_model, batch, model, single, one, batch_size),
+        expect_results_near(batch_results(device_model, batch, model, single, one, batch_size),
             scalar_results(models, single, one, batch_size), tolerance_of<T>());
     }
 
@@ -140,10 +138,8 @@ namespace
         batch.upload_dq(in.dq);
         const std::vector<T> zeros(entries, T(0));
         DeviceArray<T> J(zeros), dJ(zeros), device_bar(bar);
-        articulus::cuda::frame_jacobian_jvp(
-            device_model, batch, frame, J.data, dJ.data, nullptr);
-        articulus::cuda::frame_jacobian_vjp(
-            device_model, batch, frame, device_bar.data, nullptr);
+        articulus::cuda::frame_jacobian_jvp(device_model, batch, frame, J.data, dJ.data, nullptr);
+        articulus::cuda::frame_jacobian_vjp(device_model, batch, frame, device_bar.data, nullptr);
         const std::vector<T> J_host = J.download(), dJ_host = dJ.download();
         std::vector<T> q_bar(expected_q_bar.size());
         articulus::cuda::detail::check(cudaMemcpy(q_bar.data(), batch.rnea_vjp_q_bar_device(),
@@ -207,9 +203,8 @@ namespace
                     expected_q_bar[robot * nv + i] = q_bar[i];
                 }
             }
-            const auto check = [&](const std::vector<T>& seed,
-                                          const std::vector<T>& want_J,
-                                          const std::vector<T>& want_dJ) {
+            const auto check = [&](const std::vector<T>& seed, const std::vector<T>& want_J,
+                                   const std::vector<T>& want_dJ) {
                 const std::vector<T> zeros(entries, T(0));
                 DeviceArray<T> J(zeros), dJ(zeros), frame_J(zeros), device_bar(seed);
                 articulus::cuda::frame_jacobian_jvp(device_model, batch, model.num_frames() - 1,

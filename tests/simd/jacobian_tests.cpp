@@ -304,8 +304,7 @@ namespace articulus_test::simd_jacobian
             const auto r = static_cast<std::size_t>(robot);
             std::vector<T> v_robot(static_cast<std::size_t>(nv));
             for (int i = 0; i < nv; ++i) {
-                v_robot[static_cast<std::size_t>(i)]
-                    = v2[static_cast<std::size_t>(robot) * nv + i];
+                v_robot[static_cast<std::size_t>(i)] = v2[static_cast<std::size_t>(robot) * nv + i];
             }
             articulus::body_jacobian_time_derivative(
                 model, scalar, state.q[r].data(), v_robot.data(), last, expected.data());

@@ -88,8 +88,8 @@ namespace articulus::simd::detail
             job(packed_robot, worker, OutputTile<T, N> { staged, Width, 0 });
             for (std::size_t i = 0; i < N; ++i) {
                 if (outputs[i].destination != nullptr) {
-                    scatter_robots<T, Width>(staged[i], static_cast<int>(outputs[i].entries),
-                        robot, lanes, outputs[i].destination);
+                    scatter_robots<T, Width>(staged[i], static_cast<int>(outputs[i].entries), robot,
+                        lanes, outputs[i].destination);
                 }
             }
         });

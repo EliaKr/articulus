@@ -141,8 +141,7 @@ namespace articulus_test::simd_parameters
         for (std::size_t r = 0; r < robots.size(); ++r) {
             std::vector<T> own(static_cast<std::size_t>(nv));
             for (int i = 0; i < nv; ++i) {
-                own[static_cast<std::size_t>(i)]
-                    = damping[static_cast<std::size_t>(r) * nv + i];
+                own[static_cast<std::size_t>(i)] = damping[static_cast<std::size_t>(r) * nv + i];
             }
             only_damping[static_cast<std::size_t>(robots[r])] = shared.with_damping(own);
         }
@@ -234,9 +233,10 @@ namespace articulus_test::simd_parameters
         for (int body = 0; body < bodies; ++body) {
             for (int i = 0; i < 2; ++i) {
                 some[static_cast<std::size_t>(i) * bodies + body]
-                    = parameters.inertias[static_cast<std::size_t>(robots[static_cast<std::size_t>(i)])
-                            * bodies
-                        + body];
+                    = parameters
+                          .inertias[static_cast<std::size_t>(robots[static_cast<std::size_t>(i)])
+                                  * bodies
+                              + body];
             }
         }
         workspace.upload_inertias(robots, some);

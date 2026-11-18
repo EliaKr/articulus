@@ -113,11 +113,11 @@ namespace articulus::simd
             validate_frame_kinematics(model, workspace, frames, frame_count);
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
-                frame_kinematics_pass<true>(model, workspace, q, v, a, frames, frame_count,
-                    pose, velocity, acceleration, reference);
+                frame_kinematics_pass<true>(model, workspace, q, v, a, frames, frame_count, pose,
+                    velocity, acceleration, reference);
             } else {
-                frame_kinematics_pass<false>(model, workspace, q, v, a, frames, frame_count,
-                    pose, velocity, acceleration, reference);
+                frame_kinematics_pass<false>(model, workspace, q, v, a, frames, frame_count, pose,
+                    velocity, acceleration, reference);
             }
         }
 
@@ -129,9 +129,8 @@ namespace articulus::simd
         const T* v, const T* a, const int* frames, int frame_count, T* pose, T* velocity,
         T* acceleration, ReferenceFrame reference = ReferenceFrame::Local)
     {
-        detail::frame_kinematics_impl(model, workspace, q, v, a,
-            frames, frame_count, pose, velocity, acceleration, reference);
+        detail::frame_kinematics_impl(model, workspace, q, v, a, frames, frame_count, pose,
+            velocity, acceleration, reference);
     }
-
 
 } // namespace articulus::simd

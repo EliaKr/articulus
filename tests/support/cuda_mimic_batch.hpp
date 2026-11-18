@@ -143,8 +143,7 @@ namespace articulus_test::cuda_mimic
                     x_env[static_cast<std::size_t>(dof)] = uniform(rng);
                     tau_bar_env[static_cast<std::size_t>(dof)] = uniform(rng);
                     a_bar_env[static_cast<std::size_t>(dof)] = uniform(rng);
-                    const std::size_t idx
-                        = static_cast<std::size_t>(environment) * nv + dof;
+                    const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
                     dq_batch[idx] = dq_env[static_cast<std::size_t>(dof)];
                     dv_batch[idx] = dv_env[static_cast<std::size_t>(dof)];
                     dtau_batch[idx] = dtau_env[static_cast<std::size_t>(dof)];

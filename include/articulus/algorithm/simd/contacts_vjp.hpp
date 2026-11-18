@@ -96,5 +96,4 @@ namespace articulus::simd
             model, workspace, set, q, v, a, r_bar, r, q_bar, v_bar, a_bar);
     }
 
-
 } // namespace articulus::simd

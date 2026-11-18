@@ -35,8 +35,8 @@ namespace articulus::simd
             const ContactForces<T>& contacts, Job&& job)
         {
             const ContactSetView<T> arrays = contact_view(&contacts);
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
                         nullptr, packed_robot, nullptr, nullptr };
                     context.slot = worker;
@@ -75,10 +75,9 @@ namespace articulus::simd
                     + static_cast<std::size_t>(set.force_dimension()) * model.nv()
                         * workspace.batch_size(),
                 T(0));
-            contact_run(
-                model, workspace, q, ContactForces<T> { &set }, [&](auto& context, auto&) {
-                    articulus::detail::algorithm_core::contact_jacobian(context, Jc);
-                });
+            contact_run(model, workspace, q, ContactForces<T> { &set }, [&](auto& context, auto&) {
+                articulus::detail::algorithm_core::contact_jacobian(context, Jc);
+            });
         }
 
         template <class T, int Width>
@@ -126,8 +125,7 @@ namespace articulus::simd
     void contact_jacobian_transpose_matvec(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactForces<T>& contacts, const T* q, T* y)
     {
-        detail::contact_jacobian_transpose_matvec(
-            model, workspace, contacts, q, y);
+        detail::contact_jacobian_transpose_matvec(model, workspace, contacts, q, y);
     }
 
     // clang-format off
@@ -137,9 +135,7 @@ namespace articulus::simd
     void contact_acceleration(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* a, T* r)
     {
-        detail::contact_acceleration(
-            model, workspace, set, q, v, a, r);
+        detail::contact_acceleration(model, workspace, set, q, v, a, r);
     }
-
 
 } // namespace articulus::simd

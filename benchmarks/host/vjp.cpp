@@ -215,7 +215,8 @@ namespace articulus::benchmarks
         // A robot's slot holds its three cotangents, q_bar first (the checksum, as on the other
         // backends), then the primal.
         template <class T>
-        void cpu_loop_rows(const Options& options, const Model<T>& model, const BatchState<T>& state)
+        void cpu_loop_rows(
+            const Options& options, const Model<T>& model, const BatchState<T>& state)
         {
             if (!report().wants_backend("CPU-loop")) {
                 return;
@@ -238,7 +239,8 @@ namespace articulus::benchmarks
                     [&] {
                         for_each_loop_robot(pool, robots, [&](int robot, int worker) {
                             const std::size_t r = static_cast<std::size_t>(robot);
-                            vjp(*workers[static_cast<std::size_t>(worker)], r, out.data() + r * slot);
+                            vjp(*workers[static_cast<std::size_t>(worker)], r,
+                                out.data() + r * slot);
                         });
                     },
                     [&] { return checksum_entries(out.data(), n); });
@@ -490,8 +492,7 @@ namespace articulus::benchmarks
                     model, batch, state.q.data(), frame, jacobian_bar.data(), batch_q_bar.data());
             };
             host_rows(options, "SIMD", robots, "Frame-J-vjp", compute_jacobian_batch,
-                compute_jacobian_batch,
-                [&] { return checksum_entries(batch_q_bar.data(), n); });
+                compute_jacobian_batch, [&] { return checksum_entries(batch_q_bar.data(), n); });
 
             const auto compute_body = [&] {
                 articulus::body_jacobian_vjp(

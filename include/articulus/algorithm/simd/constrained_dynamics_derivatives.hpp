@@ -44,8 +44,8 @@ namespace articulus::simd
             std::fill(d.R2q, d.R2q + d.B * d.K * d.N, T(0));
             std::fill(d.R2v, d.R2v + d.B * d.K * d.N, T(0));
             begin_frame_pass(d);
-            constraint_run(model, workspace, set, settings, q,
-                references, false, ConstraintExternal<T> { }, [&](auto& context, auto& block, int) {
+            constraint_run(model, workspace, set, settings, q, references, false,
+                ConstraintExternal<T> { }, [&](auto& context, auto& block, int) {
                     context.v_input = block.input(v, nv);
                     context.a_input = block.input(a, nv);
                     articulus::detail::algorithm_core::forward_velocities(context);
@@ -121,8 +121,7 @@ namespace articulus::simd
         }
 
         template <class T>
-        void scatter_rows(
-            T* output, const T* values, std::size_t count, std::size_t robot)
+        void scatter_rows(T* output, const T* values, std::size_t count, std::size_t robot)
         {
             if (output == nullptr) {
                 return;
@@ -151,9 +150,8 @@ namespace articulus::simd
         ConstraintResult<T> result { };
         if (settings.solver == ConstraintSolver::Direct) {
             const int nv = model.nv();
-            result = detail::direct_run(model, workspace, set,
-                settings, q, references, external, d, a, lambda,
-                [&](auto& context, auto& block, int packed_robot, T* r) {
+            result = detail::direct_run(model, workspace, set, settings, q, references, external, d,
+                a, lambda, [&](auto& context, auto& block, int packed_robot, T* r) {
                     context.v_input = block.input(v, nv);
                     context.tau_input = block.input(tau, nv);
                     T* pack_a = block.output(nv);

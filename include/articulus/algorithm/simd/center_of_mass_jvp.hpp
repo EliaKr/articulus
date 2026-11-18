@@ -21,8 +21,8 @@ namespace articulus::simd
             const T* q, const T* dq, T* jacobian, T* jacobian_tangent)
         {
             const int nv = model.nv();
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_dq = block.input(dq, nv);
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
                         nullptr, packed_robot, nullptr, nullptr };
@@ -71,6 +71,5 @@ namespace articulus::simd
         detail::center_of_mass_jacobian_jvp_impl(
             model, workspace, q, dq, jacobian, jacobian_tangent);
     }
-
 
 } // namespace articulus::simd

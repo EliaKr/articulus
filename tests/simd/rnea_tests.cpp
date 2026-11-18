@@ -76,16 +76,13 @@ namespace articulus_test::simd_rnea
                     external, body, batch_size, environment, external_lane[body]);
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(environment) * nq + coordinate]
-                    = q_lane[coordinate];
+                q[static_cast<std::size_t>(environment) * nq + coordinate] = q_lane[coordinate];
             }
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                v[static_cast<std::size_t>(environment) * nv + coordinate]
-                    = v_lane[coordinate];
+                v[static_cast<std::size_t>(environment) * nv + coordinate] = v_lane[coordinate];
                 accelerations[static_cast<std::size_t>(environment) * nv + coordinate]
                     = a_lane[coordinate];
-                tau[static_cast<std::size_t>(environment) * nv + coordinate]
-                    = tau_lane[coordinate];
+                tau[static_cast<std::size_t>(environment) * nv + coordinate] = tau_lane[coordinate];
             }
 
             std::vector<T> rnea_tau(static_cast<std::size_t>(nv));
@@ -100,7 +97,8 @@ namespace articulus_test::simd_rnea
             articulus::aba(model, reference_workspace, q_lane.data(), v_lane.data(),
                 tau_lane.data(), external_lane.data(), aba_accelerations.data());
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                expected_accelerations[static_cast<std::size_t>(environment) * nv + coordinate] = aba_accelerations[coordinate];
+                expected_accelerations[static_cast<std::size_t>(environment) * nv + coordinate]
+                    = aba_accelerations[coordinate];
             }
         }
 

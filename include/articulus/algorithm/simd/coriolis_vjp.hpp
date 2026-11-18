@@ -67,9 +67,8 @@ namespace articulus::simd
         const T* v, const T* C_bar, T* q_bar, T* v_bar)
     {
         detail::require_coordinate_arrays(model, workspace, v, q_bar);
-        detail::dense_vjp(model, workspace, q, v, C_bar,
-            static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), q_bar, v_bar);
+        detail::dense_vjp(model, workspace, q, v, C_bar, static_cast<const T*>(nullptr),
+            static_cast<const T*>(nullptr), q_bar, v_bar);
     }
-
 
 } // namespace articulus::simd

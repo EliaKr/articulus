@@ -228,7 +228,8 @@ namespace articulus_test::simd_batch
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
                 expected_tau[static_cast<std::size_t>(environment) * nv + coordinate]
                     = scalar_tau[coordinate];
-                expected_accelerations[static_cast<std::size_t>(environment) * nv + coordinate] = scalar_accelerations[coordinate];
+                expected_accelerations[static_cast<std::size_t>(environment) * nv + coordinate]
+                    = scalar_accelerations[coordinate];
             }
         }
 
@@ -443,7 +444,8 @@ namespace articulus_test::simd_batch
                         expected_body_velocity[body], tolerance,
                         "SIMD boundary body velocity mismatch");
                     expect_motion_near(
-                        body_accelerations[static_cast<std::size_t>(environment) * body_count + body],
+                        body_accelerations[static_cast<std::size_t>(environment) * body_count
+                            + body],
                         expected_body_acceleration[body], tolerance,
                         "SIMD boundary body acceleration mismatch");
                 }

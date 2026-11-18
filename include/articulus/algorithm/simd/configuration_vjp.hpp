@@ -43,9 +43,9 @@ namespace articulus::simd
             const ModelView<T> view = model.view();
             const int nv = model.nv();
             for_each_configuration_robot(workspace, [&](int robot) {
-                articulus::detail::algorithm_core::integrate_vjp(view,
-                    robot_row(v, robot, nv), dt, robot_row(q_next_bar, robot, nv),
-                    robot_row(q_bar, robot, nv), robot_row(v_bar, robot, nv));
+                articulus::detail::algorithm_core::integrate_vjp(view, robot_row(v, robot, nv), dt,
+                    robot_row(q_next_bar, robot, nv), robot_row(q_bar, robot, nv),
+                    robot_row(v_bar, robot, nv));
             });
         }
 
@@ -119,8 +119,7 @@ namespace articulus::simd
     void integrate_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, T dt, const T* q_next_bar, T* q_bar, T* v_bar)
     {
-        detail::integrate_vjp_impl(
-            model, workspace, q, v, dt, q_next_bar, q_bar, v_bar);
+        detail::integrate_vjp_impl(model, workspace, q, v, dt, q_next_bar, q_bar, v_bar);
     }
 
     // clang-format off
@@ -133,8 +132,7 @@ namespace articulus::simd
     void difference_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
         const T* q_to, const T* v_bar, T* q_from_bar, T* q_to_bar)
     {
-        detail::difference_vjp_impl(
-            model, workspace, q_from, q_to, v_bar, q_from_bar, q_to_bar);
+        detail::difference_vjp_impl(model, workspace, q_from, q_to, v_bar, q_from_bar, q_to_bar);
     }
 
     // clang-format off
@@ -151,6 +149,5 @@ namespace articulus::simd
         detail::interpolate_vjp_impl(
             model, workspace, q_from, q_to, alpha, q_bar, q_from_bar, q_to_bar, alpha_bar);
     }
-
 
 } // namespace articulus::simd

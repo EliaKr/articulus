@@ -257,7 +257,8 @@ namespace articulus::cuda
             // trick the scalar/SIMD backends use).
             const int nv = model.nv;
             for (int dof = 0; dof < nv; ++dof) {
-                z[static_cast<std::size_t>(env) * nv + dof] = x[static_cast<std::size_t>(env) * nv + dof];
+                z[static_cast<std::size_t>(env) * nv + dof]
+                    = x[static_cast<std::size_t>(env) * nv + dof];
             }
             context.dtau_output = z;
             context.ddq_output = z;
@@ -291,7 +292,8 @@ namespace articulus::cuda
 
             const int nv = model.nv;
             for (int dof = 0; dof < nv; ++dof) {
-                z[static_cast<std::size_t>(env) * nv + dof] = x[static_cast<std::size_t>(env) * nv + dof];
+                z[static_cast<std::size_t>(env) * nv + dof]
+                    = x[static_cast<std::size_t>(env) * nv + dof];
             }
             context.dtau_output = z;
             context.ddq_output = z;

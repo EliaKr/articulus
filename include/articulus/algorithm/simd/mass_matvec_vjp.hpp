@@ -47,8 +47,8 @@ namespace articulus::simd
             const int nv = model.nv();
             const int bodies = model.num_bodies();
             const std::size_t entries = static_cast<std::size_t>(nv) * Width;
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_x = block.input(x, nv);
                     const T* pack_y_bar = block.input(y_bar, nv);
                     const T* pack_zero = block.output(nv);
@@ -99,8 +99,7 @@ namespace articulus::simd
                 });
         }
 
-        template <bool Validate, class T,
-            int Width>
+        template <bool Validate, class T, int Width>
         void mass_matvec_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
         {
@@ -155,8 +154,7 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <bool Validate, class T,
-            int Width>
+        template <bool Validate, class T, int Width>
         void inverse_mass_matvec_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar)
         {
@@ -178,8 +176,8 @@ namespace articulus::simd
             inverse_mass_matvec_impl<false>(model, workspace, q, x, z);
             inverse_mass_matvec_impl<false>(model, workspace, q, z_bar, x_bar);
             auto& storage = workspace.vjp_storage();
-            mass_matvec_vjp_impl<false>(model, workspace, q, z, x_bar,
-                storage.mass_y.data(), q_bar, storage.mass_x_bar.data());
+            mass_matvec_vjp_impl<false>(model, workspace, q, z, x_bar, storage.mass_y.data(), q_bar,
+                storage.mass_x_bar.data());
             for (std::size_t i = 0; i < n; ++i) {
                 q_bar[i] = -q_bar[i];
             }
@@ -210,6 +208,5 @@ namespace articulus::simd
     {
         detail::inverse_mass_matvec_vjp_impl<true>(model, workspace, q, x, z_bar, z, q_bar, x_bar);
     }
-
 
 } // namespace articulus::simd

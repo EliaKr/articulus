@@ -47,8 +47,7 @@ namespace articulus::simd
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* g)
     {
         detail::require_coordinate_arrays(model, workspace, g);
-        detail::energy_product<detail::DynamicsProduct::generalized_gravity,
-            T, Width>(
+        detail::energy_product<detail::DynamicsProduct::generalized_gravity, T, Width>(
             model, workspace, q, nullptr, nullptr, nullptr, g, nullptr, nullptr, nullptr, nullptr);
     }
 
@@ -62,9 +61,8 @@ namespace articulus::simd
     void potential_energy(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         T* energy, T* q_bar = nullptr)
     {
-        detail::energy_product<detail::DynamicsProduct::potential_energy,
-            T, Width>(model, workspace, q, nullptr, nullptr, nullptr,
-            nullptr, nullptr, energy, q_bar, nullptr);
+        detail::energy_product<detail::DynamicsProduct::potential_energy, T, Width>(model,
+            workspace, q, nullptr, nullptr, nullptr, nullptr, nullptr, energy, q_bar, nullptr);
     }
 
     // clang-format off
@@ -78,10 +76,8 @@ namespace articulus::simd
         const T* v, T* energy, T* q_bar = nullptr, T* v_bar = nullptr)
     {
         detail::require_coordinate_arrays(model, workspace, v);
-        detail::energy_product<detail::DynamicsProduct::kinetic_energy,
-            T, Width>(
+        detail::energy_product<detail::DynamicsProduct::kinetic_energy, T, Width>(
             model, workspace, q, v, nullptr, nullptr, nullptr, nullptr, energy, q_bar, v_bar);
     }
-
 
 } // namespace articulus::simd

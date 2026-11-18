@@ -496,9 +496,9 @@ namespace articulus_py
         for (std::size_t index = 0; index < robots * bodies; ++index) {
             write_se3(poses[index], buffer.data() + index * 16);
         }
-        return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<4>>(buffer.data(),
-            { robots, bodies, 4, 4 }, buffer.owner,
-            { static_cast<std::int64_t>(16 * bodies), 16, 4, 1 }));
+        return nb::cast(
+            nb::ndarray<nb::numpy, T, nb::ndim<4>>(buffer.data(), { robots, bodies, 4, 4 },
+                buffer.owner, { static_cast<std::int64_t>(16 * bodies), 16, 4, 1 }));
     }
 
     // The contact arguments of a call: the set, its forces (zero when not given) and their

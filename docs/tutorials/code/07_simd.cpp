@@ -31,9 +31,9 @@ int main()
 
     // --8<-- [start:batch]
     articulus::simd::Batch<double> batch(model, robots, 0); // 0 threads: one per physical core
-    batch.upload_state(state);                              // a host copy
-    articulus::simd::rnea(model, batch);                    // tau for every robot
-    articulus::simd::aba(model, batch);                     // reads that tau, writes a
+    batch.upload_state(state); // a host copy
+    articulus::simd::rnea(model, batch); // tau for every robot
+    articulus::simd::aba(model, batch); // reads that tau, writes a
     articulus::BatchState<double> result(model, robots);
     batch.download_accelerations(result);
     // --8<-- [end:batch]

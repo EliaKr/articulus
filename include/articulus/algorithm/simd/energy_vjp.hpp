@@ -21,10 +21,8 @@ namespace articulus::simd
         const T* g_bar, T* g, T* q_bar)
     {
         detail::require_coordinate_arrays(model, workspace, g_bar, g, q_bar);
-        detail::energy_product<detail::DynamicsProduct::generalized_gravity_vjp,
-            T, Width>(
+        detail::energy_product<detail::DynamicsProduct::generalized_gravity_vjp, T, Width>(
             model, workspace, q, nullptr, nullptr, g_bar, g, nullptr, nullptr, q_bar, nullptr);
     }
-
 
 } // namespace articulus::simd

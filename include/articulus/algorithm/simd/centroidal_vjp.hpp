@@ -189,5 +189,4 @@ namespace articulus::simd
             static_cast<const T*>(nullptr), map_rate_bar, q_bar, v_bar);
     }
 
-
 } // namespace articulus::simd

@@ -66,8 +66,9 @@ namespace articulus_test::simd_crba
         for (int environment = 0; environment < batch_size; ++environment) {
             for (int row = 0; row < nv; ++row) {
                 for (int column = 0; column < nv; ++column) {
-                    const T actual = actual_M[(static_cast<std::size_t>(environment) * nv + row) * nv
-                        + column];
+                    const T actual
+                        = actual_M[(static_cast<std::size_t>(environment) * nv + row) * nv
+                            + column];
                     const T expected = expected_M[static_cast<std::size_t>(environment)]
                                                  [static_cast<std::size_t>(row) * nv + column];
                     expect_near(

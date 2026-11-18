@@ -84,7 +84,8 @@ namespace articulus_test::simd_frame_kinematics
             std::vector<T> q(static_cast<std::size_t>(model.nq())), dq(nv), one_bar(nv * 6),
                 J(nv * 6), dJ(nv * 6), q_bar(nv);
             for (int i = 0; i < model.nq(); ++i) {
-                q[static_cast<std::size_t>(i)] = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
+                q[static_cast<std::size_t>(i)]
+                    = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
             }
             for (std::size_t i = 0; i < nv; ++i) {
                 dq[i] = in.dq[robot * nv + i];

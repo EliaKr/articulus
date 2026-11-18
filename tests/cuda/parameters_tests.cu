@@ -137,8 +137,8 @@ namespace
         std::vector<articulus::Vec3<T>> some_gravity;
         for (std::size_t i = 0; i < robots.size(); ++i) {
             for (int body = 0; body < bodies; ++body) {
-                some[i * bodies + body] = parameters.inertias[
-                    static_cast<std::size_t>(robots[i]) * bodies + body];
+                some[i * bodies + body]
+                    = parameters.inertias[static_cast<std::size_t>(robots[i]) * bodies + body];
             }
             some_gravity.push_back(parameters.gravity[static_cast<std::size_t>(robots[i])]);
         }

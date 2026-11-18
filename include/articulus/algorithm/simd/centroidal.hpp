@@ -28,8 +28,8 @@ namespace articulus::simd
             const T* v, T* map, T* map_rate, T* inertia, T* inertia_rate)
         {
             const int nv = model.nv();
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
                         nullptr, packed_robot, nullptr, nullptr };
@@ -182,9 +182,8 @@ namespace articulus::simd
     template <class T, int Width>
     void centroidal_map(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* map)
     {
-        detail::centroidal_map_run(model, workspace, q,
-            static_cast<const T*>(nullptr), map, static_cast<T*>(nullptr),
-            static_cast<T*>(nullptr));
+        detail::centroidal_map_run(model, workspace, q, static_cast<const T*>(nullptr), map,
+            static_cast<T*>(nullptr), static_cast<T*>(nullptr));
     }
 
     // clang-format off
@@ -197,8 +196,8 @@ namespace articulus::simd
     void centroidal_map(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, T* map, T* inertia, T* momentum)
     {
-        detail::centroidal_map_run(model, workspace, q,
-            static_cast<const T*>(nullptr), map, static_cast<T*>(nullptr), inertia);
+        detail::centroidal_map_run(model, workspace, q, static_cast<const T*>(nullptr), map,
+            static_cast<T*>(nullptr), inertia);
         centroidal_momentum(model, workspace, q, v, momentum);
     }
 
@@ -224,8 +223,7 @@ namespace articulus::simd
     void centroidal_map_time_variation(const Model<T>& model, Workspace<T, Width>& workspace,
         const T* q, const T* v, T* map, T* map_rate, T* inertia, T* momentum)
     {
-        detail::centroidal_map_run(
-            model, workspace, q, v, map, map_rate, inertia);
+        detail::centroidal_map_run(model, workspace, q, v, map, map_rate, inertia);
         centroidal_momentum(model, workspace, q, v, momentum);
     }
 
@@ -261,8 +259,7 @@ namespace articulus::simd
     void centroidal_map_time_variation(const Model<T>& model, Workspace<T, Width>& workspace,
         const T* q, const T* v, T* map, T* map_rate, T* inertia)
     {
-        detail::centroidal_map_run(
-            model, workspace, q, v, map, map_rate, inertia);
+        detail::centroidal_map_run(model, workspace, q, v, map, map_rate, inertia);
     }
 
 } // namespace articulus::simd

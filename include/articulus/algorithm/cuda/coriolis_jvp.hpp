@@ -42,7 +42,8 @@ namespace articulus::cuda
      */
     // clang-format on
     template <class T>
-    void coriolis_matrix_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* C, T* dC, cudaStream_t stream = nullptr);
+    void coriolis_matrix_jvp(
+        const DeviceModel<T>& model, Batch<T>& batch, T* C, T* dC, cudaStream_t stream = nullptr);
 
     extern template void coriolis_matrix_jvp<float>(
         const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);

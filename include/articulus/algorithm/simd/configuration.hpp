@@ -17,11 +17,12 @@ namespace articulus::simd
         template <class T, int Width, class Run>
         void for_each_configuration_block(Workspace<T, Width>& workspace, Run&& run)
         {
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                    workspace.batch_size() };
-                run(packed_robot, block);
-            });
+            workspace.parallel_for(
+                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                    PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
+                        workspace.batch_size() };
+                    run(packed_robot, block);
+                });
         }
 
     } // namespace detail
@@ -358,6 +359,5 @@ namespace articulus::simd
     {
         is_configuration_valid(model, batch.workspace(), q, output, tolerance);
     }
-
 
 } // namespace articulus::simd

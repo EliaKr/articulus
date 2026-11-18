@@ -78,8 +78,8 @@ namespace articulus::benchmarks
                 row(
                     "Frame-J-vjp",
                     [&] {
-                        articulus::cuda::frame_jacobian_vjp(device_model, batch, targets.frame,
-                            device_jacobian_bar, nullptr);
+                        articulus::cuda::frame_jacobian_vjp(
+                            device_model, batch, targets.frame, device_jacobian_bar, nullptr);
                     },
                     [&] { return batch.rnea_vjp_q_bar_device(); });
                 row(

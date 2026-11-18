@@ -272,10 +272,12 @@ namespace articulus
 
         SpatialInertia<T>* crba_composite_inertia_data() { return crba_composite_inertia.data(); }
         SpatialForce<T>* inverse_mass_matrix_fcrb_data() { return inverse_mass_matrix_fcrb.data(); }
+
         const int* inverse_mass_matrix_carry_slot_data() const
         {
             return inverse_mass_matrix_carry_slot.data();
         }
+
         const int* ancestor_column_offset_data() const { return ancestor_column_offset.data(); }
         const int* ancestor_columns_data() const { return ancestor_columns.data(); }
 
@@ -402,8 +404,8 @@ namespace articulus
         void initialize_crba_subtree_storage(const Model<T>& model)
         {
             detail::SubtreeColumns lists = detail::build_subtree_columns(model);
-            inverse_mass_matrix_fcrb.resize(static_cast<std::size_t>(lists.carry_slots)
-                * static_cast<std::size_t>(model.nv()));
+            inverse_mass_matrix_fcrb.resize(
+                static_cast<std::size_t>(lists.carry_slots) * static_cast<std::size_t>(model.nv()));
             inverse_mass_matrix_carry_slot = std::move(lists.carry_slot);
             crba_subtree_child_offset = std::move(lists.child_offset);
             crba_subtree_column_offset = std::move(lists.offset);

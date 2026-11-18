@@ -154,7 +154,8 @@ template <class T> void test_cuda_free_floating_base()
                 = expected_a[coordinate];
         }
         for (int body = 0; body < model.num_bodies(); ++body) {
-            expected_poses[static_cast<std::size_t>(environment) * model.num_bodies() + body] = poses[body];
+            expected_poses[static_cast<std::size_t>(environment) * model.num_bodies() + body]
+                = poses[body];
         }
     }
 

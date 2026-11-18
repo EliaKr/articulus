@@ -20,8 +20,8 @@ namespace articulus::simd::detail
         workspace.invalidate_body_state();
         auto& storage = workspace.derivative_storage();
         const int nv = model.nv();
-        for_each_block_pack<false>(model, workspace, q,
-            [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+        for_each_block_pack<false>(
+            model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                 const T* pack_v = block.input(v, nv);
                 const T* pack_dq = block.input(dq, nv);
                 const T* pack_dv = block.input(dv, nv);
@@ -54,8 +54,8 @@ namespace articulus::simd::detail
 
     // The JVP of C and dA_G; a mimic model runs on its tree layout and projects.
     template <class T, int Width>
-    void dense_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
-        const T* q, const T* v, const T* dq, const T* dv, T* C, T* dC, T* rate, T* drate)
+    void dense_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* dq, const T* dv, T* C, T* dC, T* rate, T* drate)
     {
         const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
         const auto jvp = [](auto& outputs) {
@@ -71,8 +71,7 @@ namespace articulus::simd::detail
             fill_zero(dC, n * n * batch);
             fill_zero(rate, n * 6 * batch);
             fill_zero(drate, n * 6 * batch);
-            dense_pass<T, Width>(
-                model, workspace, q, v, dq, dv, nullptr, nullptr, jvp(outputs));
+            dense_pass<T, Width>(model, workspace, q, v, dq, dv, nullptr, nullptr, jvp(outputs));
             return;
         }
         auto& tree = workspace.tree_state();
@@ -91,9 +90,8 @@ namespace articulus::simd::detail
         fill_zero(outputs[1], nt * nt * batch);
         fill_zero(outputs[2], nt * 6 * batch);
         fill_zero(outputs[3], nt * 6 * batch);
-        dense_pass<T, Width>(workspace.tree_model(),
-            workspace.tree_workspace(), tree.q.data(), tree.v.data(), tree_dq, tree_dv, nullptr,
-            nullptr, jvp(outputs));
+        dense_pass<T, Width>(workspace.tree_model(), workspace.tree_workspace(), tree.q.data(),
+            tree.v.data(), tree_dq, tree_dv, nullptr, nullptr, jvp(outputs));
         if (C != nullptr) {
             mimic_project_matrix(model, workspace, outputs[0], C);
         }
@@ -111,9 +109,9 @@ namespace articulus::simd::detail
     // The VJP of C, A_G, dA_G and I_G; a mimic model lifts the cotangents onto its tree layout
     // (I_G's needs none) and projects the gradients.
     template <class T, int Width>
-    void dense_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
-        const T* q, const T* v, const T* C_bar, const T* map_bar, const T* rate_bar, T* q_bar,
-        T* v_bar, const T* inertia_bar = nullptr)
+    void dense_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* C_bar, const T* map_bar, const T* rate_bar, T* q_bar, T* v_bar,
+        const T* inertia_bar = nullptr)
     {
         const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
         const auto vjp = [inertia_bar](const T* c_bar, const T* m_bar, const T* r_bar) {
@@ -123,8 +121,8 @@ namespace articulus::simd::detail
             };
         };
         if (!workspace.has_mimic()) {
-            dense_pass<T, Width>(model, workspace, q, v, nullptr,
-                nullptr, q_bar, v_bar, vjp(C_bar, map_bar, rate_bar));
+            dense_pass<T, Width>(model, workspace, q, v, nullptr, nullptr, q_bar, v_bar,
+                vjp(C_bar, map_bar, rate_bar));
             return;
         }
         auto& tree = workspace.tree_state();
@@ -149,9 +147,9 @@ namespace articulus::simd::detail
         }
         T* tree_q_bar = q_bar != nullptr ? tree.dense_vectors.data() : nullptr;
         T* tree_v_bar = v_bar != nullptr ? tree.dense_vectors.data() + nt * batch : nullptr;
-        dense_pass<T, Width>(workspace.tree_model(),
-            workspace.tree_workspace(), tree.q.data(), v != nullptr ? tree.v.data() : nullptr,
-            nullptr, nullptr, tree_q_bar, tree_v_bar, vjp(lifted[0], lifted[1], lifted[2]));
+        dense_pass<T, Width>(workspace.tree_model(), workspace.tree_workspace(), tree.q.data(),
+            v != nullptr ? tree.v.data() : nullptr, nullptr, nullptr, tree_q_bar, tree_v_bar,
+            vjp(lifted[0], lifted[1], lifted[2]));
         if (q_bar != nullptr) {
             mimic_project_entries(model, workspace, 1, tree_q_bar, q_bar);
         }

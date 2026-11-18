@@ -159,12 +159,10 @@ namespace
         v_bar("dAx_vjp_v");
         x_bar("dAx_vjp_x");
         out["dAx_vjp_y"] = h6.download();
-        cu::centroidal_map_time_variation_transpose_matvec_jvp(
-            model, batch, f.data, df.data);
+        cu::centroidal_map_time_variation_transpose_matvec_jvp(model, batch, f.data, df.data);
         y("dAtf_jvp_y");
         dy("dAtf_jvp_dy");
-        cu::centroidal_map_time_variation_transpose_matvec_vjp(
-            model, batch, f.data, h6.data);
+        cu::centroidal_map_time_variation_transpose_matvec_vjp(model, batch, f.data, h6.data);
         y("dAtf_vjp_y");
         q_bar("dAtf_vjp_q");
         v_bar("dAtf_vjp_v");
@@ -186,8 +184,7 @@ namespace
         out["dhdot_dv"] = dhdot_dv.download();
         out["dhdot_da"] = dhdot_da.download();
 
-        DeviceArray<T> matrix_bar(in.matrix_bar), map_bar(in.map_bar),
-            rate_bar(in.rate_bar);
+        DeviceArray<T> matrix_bar(in.matrix_bar), map_bar(in.map_bar), rate_bar(in.rate_bar);
         const std::size_t square = static_cast<std::size_t>(nv) * nv * size;
         DeviceArray<T> C_jvp(square), dC_jvp(square), dA_jvp(map_size), ddA_jvp(map_size);
         cu::coriolis_matrix_jvp(model, batch, C_jvp.data, dC_jvp.data);
@@ -203,8 +200,7 @@ namespace
         q_bar("AI_vjp_q");
         DeviceArray<T> AI_A(map_size), AI_dA(map_size), AI_I(static_cast<std::size_t>(36) * size),
             AI_dI(static_cast<std::size_t>(36) * size);
-        cu::centroidal_map_jvp(
-            model, batch, AI_A.data, AI_dA.data, AI_I.data, AI_dI.data);
+        cu::centroidal_map_jvp(model, batch, AI_A.data, AI_dA.data, AI_I.data, AI_dI.data);
         out["AI_jvp_A"] = AI_A.download();
         out["AI_jvp_dA"] = AI_dA.download();
         out["AI_jvp_I"] = AI_I.download();

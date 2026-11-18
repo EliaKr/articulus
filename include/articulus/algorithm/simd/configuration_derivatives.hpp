@@ -109,7 +109,8 @@ namespace articulus::simd
             articulus::detail::algorithm_core::interpolate_derivatives(view,
                 detail::robot_row(q_from, robot, nq), detail::robot_row(q_to, robot, nq), alpha,
                 detail::robot_row(dq_dq_from, robot, nv * nv),
-                detail::robot_row(dq_dq_to, robot, nv * nv), detail::robot_row(dq_dalpha, robot, nv));
+                detail::robot_row(dq_dq_to, robot, nv * nv),
+                detail::robot_row(dq_dalpha, robot, nv));
         });
     }
 

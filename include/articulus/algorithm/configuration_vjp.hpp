@@ -87,8 +87,7 @@ namespace articulus
     ARTICULUS_HD void difference_vjp(const ModelView<T>& model, const T* q_from, const T* q_to,
         const T* v_bar, T* q_from_bar, T* q_to_bar)
     {
-        detail::algorithm_core::difference_vjp(
-            model, q_from, q_to, v_bar, q_from_bar, q_to_bar);
+        detail::algorithm_core::difference_vjp(model, q_from, q_to, v_bar, q_from_bar, q_to_bar);
     }
 
     // clang-format off

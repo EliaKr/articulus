@@ -85,8 +85,7 @@ namespace articulus_test::simd_jvp
                 = { { T(-0.1), T(0.2), T(0.05) }, { T(0.2), T(-0.3), T(0.1) } };
 
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
-                q[static_cast<std::size_t>(environment) * nq + coordinate]
-                    = q_env[coordinate];
+                q[static_cast<std::size_t>(environment) * nq + coordinate] = q_env[coordinate];
             }
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;

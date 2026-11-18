@@ -129,8 +129,7 @@ namespace
                     = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
             }
             for (int i = 0; i < 3; ++i) {
-                bar[static_cast<std::size_t>(i)]
-                    = com_bar[static_cast<std::size_t>(robot) * 3 + i];
+                bar[static_cast<std::size_t>(i)] = com_bar[static_cast<std::size_t>(robot) * 3 + i];
             }
             articulus::center_of_mass_vjp(model, scalar, q.data(), bar.data(), out.data());
             for (std::size_t i = 0; i < nv; ++i) {
@@ -197,9 +196,8 @@ namespace
         state.q = in.q;
         batch.upload_state(state);
         batch.upload_dq(in.dq);
-        const auto check = [&](const std::vector<T>& device_seed,
-                                      const std::vector<T>& want_J, const std::vector<T>& want_dJ,
-                                      const std::vector<T>& want_q_bar) {
+        const auto check = [&](const std::vector<T>& device_seed, const std::vector<T>& want_J,
+                               const std::vector<T>& want_dJ, const std::vector<T>& want_q_bar) {
             const std::vector<T> zeros(entries, T(0));
             DeviceArray<T> J(zeros), dJ(zeros), device_bar(device_seed);
             articulus::cuda::center_of_mass_jacobian_jvp(

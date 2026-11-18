@@ -38,8 +38,8 @@ namespace articulus::simd
         {
             const ContactSetView<T> contact_arrays = contact_view(contacts);
             const int nv = model.nv();
-            for_each_block_pack<HasMimic>(model, workspace, q,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_a = block.input(a, nv);
                     T* pack_tau = block.output(nv);
@@ -79,11 +79,9 @@ namespace articulus::simd
         workspace.invalidate_body_state();
 
         if (model.num_mimic_joints() > 0) {
-            detail::rnea_pass<true>(
-                model, workspace, q, v, a, external_forces, tau, contacts);
+            detail::rnea_pass<true>(model, workspace, q, v, a, external_forces, tau, contacts);
         } else {
-            detail::rnea_pass<false>(
-                model, workspace, q, v, a, external_forces, tau, contacts);
+            detail::rnea_pass<false>(model, workspace, q, v, a, external_forces, tau, contacts);
         }
     }
 
@@ -153,8 +151,7 @@ namespace articulus::simd
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const ContactForces<T>& contacts, T* tau)
     {
-        rnea_impl<true>(
-            model, workspace, q, v, a, static_cast<const T*>(nullptr), tau, &contacts);
+        rnea_impl<true>(model, workspace, q, v, a, static_cast<const T*>(nullptr), tau, &contacts);
     }
 
     // With body-local wrenches, `external_forces[(robot * num_bodies + body) * 6 + component]`,
@@ -163,8 +160,7 @@ namespace articulus::simd
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const T* external_forces, const ContactForces<T>* contacts, T* tau)
     {
-        rnea_impl<true>(
-            model, workspace, q, v, a, external_forces, tau, contacts);
+        rnea_impl<true>(model, workspace, q, v, a, external_forces, tau, contacts);
     }
 
 } // namespace articulus::simd

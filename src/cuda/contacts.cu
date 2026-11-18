@@ -157,8 +157,7 @@ namespace articulus::cuda
     } // namespace
 
     template <class T>
-    void contact_jacobian(
-        const DeviceModel<T>& model, Batch<T>& batch, T* Jc, cudaStream_t stream)
+    void contact_jacobian(const DeviceModel<T>& model, Batch<T>& batch, T* Jc, cudaStream_t stream)
     {
         zero(Jc, coordinates(batch) * batch.contact_force_dimension(), stream);
         detail::ContactArguments<T> arguments;

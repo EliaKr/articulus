@@ -21,12 +21,11 @@ namespace articulus::cuda
     inline void centroidal_dynamics_derivatives(const DeviceModel<T>& model, Batch<T>& batch,
         T* dh_dq, T* dhdot_dq, T* dhdot_dv, T* dhdot_da)
     {
-        centroidal_dynamics_derivatives(
-            model, batch, dh_dq, dhdot_dq, dhdot_dv, dhdot_da, nullptr);
+        centroidal_dynamics_derivatives(model, batch, dh_dq, dhdot_dq, dhdot_dv, dhdot_da, nullptr);
     }
 
-    extern template void centroidal_dynamics_derivatives<float>(const DeviceModel<float>&,
-        Batch<float>&, float*, float*, float*, float*, cudaStream_t);
+    extern template void centroidal_dynamics_derivatives<float>(
+        const DeviceModel<float>&, Batch<float>&, float*, float*, float*, float*, cudaStream_t);
     extern template void centroidal_dynamics_derivatives<double>(const DeviceModel<double>&,
         Batch<double>&, double*, double*, double*, double*, cudaStream_t);
 

@@ -177,7 +177,8 @@ namespace articulus
             const Workspace<T>& workspace, const std::vector<SpatialMotion<T>>& body_motion,
             ReferenceFrame reference)
         {
-            const SpatialMotion<T> local = frame.Xframe.apply_motion(body_motion[frame.parent_body]);
+            const SpatialMotion<T> local
+                = frame.Xframe.apply_motion(body_motion[frame.parent_body]);
             if (reference == ReferenceFrame::Local) {
                 return local;
             }
