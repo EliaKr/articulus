@@ -91,8 +91,8 @@ thousands of robots on the GPU.**
 
     ---
 
-    Faster than Pinocchio on one robot for RNEA and ABA, and many times the throughput with SIMD
-    threads or a GPU.
+    State-of-the-art performance or better on scalar CPU, batched CPU and GPU, benchmarked against
+    Pinocchio, GRiD, frax and Bard.
 
     [:octicons-arrow-right-24: Benchmarks](benchmarks/index.md)
 
@@ -122,13 +122,13 @@ thousands of robots on the GPU.**
 The [browser viewer](guides/viewer.md) shows one robot or a whole scene, from C++ or Python, while your
 program runs.
 
-## How fast
+## Benchmarks
 
 ![Time per batch of RNEA, ABA, the ABA derivatives and the ABA VJP on every backend](benchmarks/figures/batch-light.svg#only-light)
 ![Time per batch of RNEA, ABA, the ABA derivatives and the ABA VJP on every backend](benchmarks/figures/batch-dark.svg#only-dark)
 
-Time per batch of robots on an 8-core desktop CPU and an RTX 3080, against Pinocchio on the same number
-of threads. The [benchmark report](benchmarks/index.md) has every algorithm, robot and batch size, and
+Time per batch of robots on an 8-core desktop CPU and an RTX 3080, with Pinocchio on the same number of
+threads for reference. The [benchmark report](benchmarks/index.md) has every algorithm, robot and batch size, and
 comparisons with GRiD, frax and Bard.
 
 ## Where to start
