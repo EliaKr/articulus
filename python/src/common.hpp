@@ -318,6 +318,23 @@ namespace articulus_py
         T* data() { return storage->data(); }
     };
 
+    // A host buffer handed to NumPy like Owned, but left uninitialized: for outputs the callee
+    // overwrites whole (a device download), where zero-filling first costs about as much as a
+    // quarter of the copy.
+    template <class T> struct Uninitialized
+    {
+        T* values { };
+        nb::capsule owner;
+
+        explicit Uninitialized(std::size_t count) : values(new T[count])
+        {
+            owner = nb::capsule(
+                values, [](void* pointer) noexcept { delete[] static_cast<T*>(pointer); });
+        }
+
+        T* data() { return values; }
+    };
+
     // values[i] *= factor, a cotangent's scale applied to a gradient.
     template <class T> void scale(T* values, std::size_t count, T factor)
     {

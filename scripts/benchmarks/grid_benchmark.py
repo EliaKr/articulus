@@ -16,12 +16,14 @@ Model registration (URDF parsing, CUDA codegen, nvcc compile, caching under
 mirroring ``bard_benchmark.py``'s own ``build_model_from_urdf`` discipline. The timed region
 for each operation is exactly one call; no array conversion happens inside it.
 
-GRiD's numpy handle always returns a host array (there is no device-resident/no-download mode
-on this backend, unlike Articulus's CUDA path), so every GRiD timing here is inherently
-end-to-end. Articulus is therefore timed and printed in *both* modes -- "compute" (``download=
-False``, device-resident) and "end-to-end" (``download=True``) -- but only the end-to-end row is
-the fair comparison against GRiD; the compute row is for context, same spirit as the "C / E"
-pairs in ``docs/benchmarks/cross-library.md``.
+GRiD's numpy handle takes host arrays and always returns a host array (there is no
+device-resident/no-download mode on this backend, unlike Articulus's CUDA path), so every GRiD
+timing here is inherently end-to-end: upload, compute and download in every call. Articulus is
+therefore timed and printed in *both* modes -- "compute" (inputs uploaded once before timing,
+``download=False``) and "end-to-end" (the operation's inputs uploaded from host arrays and the
+result downloaded in every timed call, ``download=True``) -- but only the end-to-end row is the
+fair comparison against GRiD; the compute row is for context, same spirit as the "C / E" pairs
+in ``docs/benchmarks/cross-library.md``.
 
 Only use Go2 and G1 (the two robots common to Articulus's assets, GRiD's shipped config, and
 the existing Bard comparison), and only ``algorithm_list=["inverse_dynamics", "aba", "crba",
@@ -275,6 +277,19 @@ def run_articulus_cuda(
             "CRBA": lambda download: articulus.cuda.crba(batch, download=download),
             "Minv": lambda download: articulus.cuda.inverse_mass_matrix(batch, download=download),
         }
+        # The host inputs each operation reads, uploaded inside the end-to-end timing as GRiD's
+        # numpy handle uploads its own.
+        inputs = {
+            "RNEA": {"q": states.q_art, "v": states.v_art, "a": states.a_art},
+            "ABA": {"q": states.q_art, "v": states.v_art, "tau": states.tau_art},
+            "CRBA": {"q": states.q_art},
+            "Minv": {"q": states.q_art},
+        }
+
+        def end_to_end(operation: str):
+            batch.upload(**inputs[operation])
+            return operations[operation](True)
+
         for operation in OPERATIONS:
             if operation == "ABA":
                 # RNEA writes its torque result into the CUDA batch. Restore the independent
@@ -284,7 +299,8 @@ def run_articulus_cuda(
                 articulus.cuda.synchronize()
             for mode, download in (("compute", False), ("end-to-end", True)):
                 elapsed = time_operation(
-                    lambda: operations[operation](download),
+                    (lambda: end_to_end(operation)) if download
+                    else (lambda: operations[operation](False)),
                     args.warmup,
                     args.iterations,
                     articulus.cuda.synchronize,
@@ -294,7 +310,7 @@ def run_articulus_cuda(
             if operation == "ABA":
                 batch.upload(tau=states.tau_art)
                 articulus.cuda.synchronize()
-            result = operations[operation](True)
+            result = end_to_end(operation)
             check(
                 model_name,
                 "Articulus-CUDA",

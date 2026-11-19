@@ -167,13 +167,12 @@ namespace articulus_py
             PyDeviceModel& operator=(const PyDeviceModel&) = delete;
         };
 
-        // A batch of robots resident on the GPU, with a host mirror of its state for transfers.
+        // A batch of robots resident on the GPU.
         template <class T> struct PyCudaBatch
         {
             PyDeviceModel<T>& model;
             int batch_size;
             cu::Batch<T> batch;
-            articulus::BatchState<T> state;
             std::mutex mutex; // serializes concurrent use of this batch (see run_native)
             const PyModel<T>* host_handle; // nullptr for a DeviceModel's scratch batch
             std::uint64_t parameter_version { }; // counts the per-robot parameter changes
@@ -191,9 +190,14 @@ namespace articulus_py
                 model(device_model),
                 batch_size(size),
                 batch(selected(device_model), size, cu::LaunchConfig { threads_per_block }),
-                state(device_model.device.host_model(), size),
                 host_handle(host)
-            { }
+            {
+                // The device state starts at q neutral and v, a, tau zero, so that an upload of
+                // only some arrays leaves the others well defined.
+                const articulus::BatchState<T> initial(device_model.device.host_model(), size);
+                batch.upload_state(initial);
+                batch.upload_tau(initial);
+            }
 
             PyCudaBatch(const PyCudaBatch&) = delete;
             PyCudaBatch& operator=(const PyCudaBatch&) = delete;
@@ -302,8 +306,8 @@ namespace articulus_py
         }
 
         // `rows` values per robot, robot-major: (batch, rows).
-        template <class T>
-        nb::object rows_by_batch(Owned<T>& d, std::size_t rows, std::size_t batch)
+        template <class T, template <class> class Buffer>
+        nb::object rows_by_batch(Buffer<T>& d, std::size_t rows, std::size_t batch)
         {
             return nb::cast(
                 nb::ndarray<nb::numpy, T, nb::ndim<2>>(d.data(), { batch, rows }, d.owner));
@@ -914,9 +918,9 @@ namespace articulus_py
         }
 
         // Entry (r, c) of robot k at (k * cols + c) * rows + r: (batch, rows, cols) strided view.
-        template <class T>
+        template <class T, template <class> class Buffer>
         nb::object column_major_batch(
-            Owned<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
+            Buffer<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
         {
             return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { batch, rows, cols },
                 d.owner,
@@ -924,17 +928,12 @@ namespace articulus_py
         }
 
         // Entry (r, c) of robot k at (k * rows + r) * cols + c: C-contiguous (batch, rows, cols).
-        template <class T>
+        template <class T, template <class> class Buffer>
         nb::object row_major_batch(
-            Owned<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
+            Buffer<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
         {
             return nb::cast(
                 nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { batch, rows, cols }, d.owner));
-        }
-
-        template <class T> void copy_into(std::vector<T>& target, const In2<T>& source)
-        {
-            std::copy(source.data(), source.data() + target.size(), target.begin());
         }
 
         template <class T> nb::object download_poses(PyCudaBatch<T>& b, bool release)
@@ -1327,24 +1326,24 @@ namespace articulus_py
                     [](B& b, const std::optional<In2<T>>& q, const std::optional<In2<T>>& v,
                         const std::optional<In2<T>>& a, const std::optional<In2<T>>& tau,
                         bool release_gil) {
+                        require_shape(q, b.robots(), b.nq(), "q");
+                        require_shape(v, b.robots(), b.nv(), "v");
+                        require_shape(a, b.robots(), b.nv(), "a");
+                        require_shape(tau, b.robots(), b.nv(), "tau");
+                        // Only the arrays given, straight from them: an algorithm that reads only
+                        // q (CRBA, the kinematics) costs one transfer.
                         run_native(b.mutex, release_gil, [&] {
                             if (q) {
-                                copy_into(b.state.q, *q);
+                                b.batch.upload_q(q->data());
                             }
                             if (v) {
-                                copy_into(b.state.v, *v);
+                                b.batch.upload_v(v->data());
                             }
                             if (a) {
-                                copy_into(b.state.a, *a);
+                                b.batch.upload_a(a->data());
                             }
                             if (tau) {
-                                copy_into(b.state.tau, *tau);
-                            }
-                            if (q || v || a) {
-                                b.batch.upload_state(b.state);
-                            }
-                            if (tau) {
-                                b.batch.upload_tau(b.state);
+                                b.batch.upload_tau(tau->data());
                             }
                         });
                     },
@@ -1731,101 +1730,95 @@ namespace articulus_py
             // ---- result fetchers: allocate (GIL), download (native, GIL released), wrap (GIL)
             // ---- Each raises RuntimeError if its result was not computed.
             const auto fetch_tau = [](B& b, bool release) {
-                Owned<T> d(b.state.tau.size());
-                run_native(b.mutex, release, [&] {
-                    b.batch.download_tau(b.state);
-                    *d.storage = b.state.tau;
-                });
+                Uninitialized<T> d(b.nv() * b.robots());
+                run_native(b.mutex, release, [&] { b.batch.download_tau(d.data()); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_acc = [](B& b, bool release) {
-                Owned<T> d(b.state.a.size());
-                run_native(b.mutex, release, [&] {
-                    b.batch.download_accelerations(b.state);
-                    *d.storage = b.state.a;
-                });
+                Uninitialized<T> d(b.nv() * b.robots());
+                run_native(b.mutex, release, [&] { b.batch.download_accelerations(d.data()); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_mass = [](B& b, bool release) {
-                Owned<T> d(b.nv() * b.nv() * b.robots());
-                run_native(b.mutex, release, [&] { b.batch.download_mass_matrix(*d.storage); });
+                Uninitialized<T> d(b.nv() * b.nv() * b.robots());
+                run_native(b.mutex, release, [&] { b.batch.download_mass_matrix(d.data()); });
                 return row_major_batch(d, b.nv(), b.nv(), b.robots());
             };
             const auto fetch_minv = [](B& b, bool release) {
-                Owned<T> d(b.nv() * b.nv() * b.robots());
+                Uninitialized<T> d(b.nv() * b.nv() * b.robots());
                 run_native(
-                    b.mutex, release, [&] { b.batch.download_inverse_mass_matrix(*d.storage); });
+                    b.mutex, release, [&] { b.batch.download_inverse_mass_matrix(d.data()); });
                 return row_major_batch(d, b.nv(), b.nv(), b.robots());
             };
             const auto fetch_jac = [](B& b, bool release) {
-                Owned<T> d(6 * b.nv() * b.robots());
-                run_native(b.mutex, release, [&] { b.batch.download_jacobian(*d.storage); });
+                Uninitialized<T> d(6 * b.nv() * b.robots());
+                run_native(b.mutex, release, [&] { b.batch.download_jacobian(d.data()); });
                 return column_major_batch(d, 6, b.nv(), b.robots());
             };
             const auto fetch_jdot = [](B& b, bool release) {
-                Owned<T> d(6 * b.nv() * b.robots());
-                run_native(b.mutex, release,
-                    [&] { b.batch.download_jacobian_time_derivative(*d.storage); });
+                Uninitialized<T> d(6 * b.nv() * b.robots());
+                run_native(
+                    b.mutex, release, [&] { b.batch.download_jacobian_time_derivative(d.data()); });
                 return column_major_batch(d, 6, b.nv(), b.robots());
             };
             const auto fetch_com_jac = [](B& b, bool release) {
-                Owned<T> d(3 * b.nv() * b.robots());
-                run_native(b.mutex, release,
-                    [&] { b.batch.download_center_of_mass_jacobian(*d.storage); });
+                Uninitialized<T> d(3 * b.nv() * b.robots());
+                run_native(
+                    b.mutex, release, [&] { b.batch.download_center_of_mass_jacobian(d.data()); });
                 return column_major_batch(d, 3, b.nv(), b.robots());
             };
             const auto fetch_com_jdot = [](B& b, bool release) {
-                Owned<T> d(3 * b.nv() * b.robots());
+                Uninitialized<T> d(3 * b.nv() * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download_center_of_mass_jacobian_time_derivative(*d.storage); });
+                    [&] { b.batch.download_center_of_mass_jacobian_time_derivative(d.data()); });
                 return column_major_batch(d, 3, b.nv(), b.robots());
             };
             const auto fetch_com = [](B& b, bool release) {
-                Owned<T> d(3 * b.robots());
-                run_native(b.mutex, release, [&] { b.batch.download_center_of_mass(*d.storage); });
+                Uninitialized<T> d(3 * b.robots());
+                run_native(b.mutex, release, [&] { b.batch.download_center_of_mass(d.data()); });
                 return rows_by_batch(d, 3, b.robots());
             };
             const auto fetch_vcom = [](B& b, bool release) {
-                Owned<T> d(3 * b.robots());
-                run_native(b.mutex, release,
-                    [&] { b.batch.download_center_of_mass_velocity(*d.storage); });
+                Uninitialized<T> d(3 * b.robots());
+                run_native(
+                    b.mutex, release, [&] { b.batch.download_center_of_mass_velocity(d.data()); });
                 return rows_by_batch(d, 3, b.robots());
             };
             const auto fetch_acom = [](B& b, bool release) {
-                Owned<T> d(3 * b.robots());
+                Uninitialized<T> d(3 * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download_center_of_mass_acceleration(*d.storage); });
+                    [&] { b.batch.download_center_of_mass_acceleration(d.data()); });
                 return rows_by_batch(d, 3, b.robots());
             };
             const auto fetch_rnea_derivatives = [](B& b, bool release) {
-                Owned<T> dq(b.nv() * b.nv() * b.robots()), dv(b.nv() * b.nv() * b.robots());
+                Uninitialized<T> dq(b.nv() * b.nv() * b.robots()), dv(b.nv() * b.nv() * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download_rnea_derivatives(*dq.storage, *dv.storage); });
+                    [&] { b.batch.download_rnea_derivatives(dq.data(), dv.data()); });
                 return nb::make_tuple(row_major_batch(dq, b.nv(), b.nv(), b.robots()),
                     row_major_batch(dv, b.nv(), b.nv(), b.robots()));
             };
             const auto fetch_rnea_jvp_dtau = [](B& b, bool release) {
-                Owned<T> d(b.nv() * b.robots());
+                Uninitialized<T> d(b.nv() * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download(b.batch.rnea_jvp_dtau_device(), *d.storage); });
+                    [&] { b.batch.download(b.batch.rnea_jvp_dtau_device(), d.data()); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_mass_matvec_Mx = [](B& b, bool release) {
-                Owned<T> d(b.nv() * b.robots());
+                Uninitialized<T> d(b.nv() * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download(b.batch.mass_matvec_Mx_device(), *d.storage); });
+                    [&] { b.batch.download(b.batch.mass_matvec_Mx_device(), d.data()); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_aba_jvp_da = [](B& b, bool release) {
-                Owned<T> d(b.nv() * b.robots());
+                Uninitialized<T> d(b.nv() * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download(b.batch.aba_jvp_da_device(), *d.storage); });
+                    [&] { b.batch.download(b.batch.aba_jvp_da_device(), d.data()); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_inverse_mass_matvec_z = [](B& b, bool release) {
-                Owned<T> d(b.nv() * b.robots());
+                Uninitialized<T> d(b.nv() * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download(b.batch.inverse_mass_matvec_z_device(), *d.storage); });
+                    [&] { b.batch.download(b.batch.inverse_mass_matvec_z_device(), d.data()); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
 
@@ -4997,10 +4990,10 @@ namespace articulus_py
                         return nb::none();
                     }
                     sync(b, release);
-                    Owned<T> dq(b.nv() * b.nv() * b.robots()), dv(b.nv() * b.nv() * b.robots()),
-                        dtau(b.nv() * b.nv() * b.robots());
+                    Uninitialized<T> dq(b.nv() * b.nv() * b.robots()),
+                        dv(b.nv() * b.nv() * b.robots()), dtau(b.nv() * b.nv() * b.robots());
                     run_native(b.mutex, release, [&] {
-                        b.batch.download_aba_derivatives(*dq.storage, *dv.storage, *dtau.storage);
+                        b.batch.download_aba_derivatives(dq.data(), dv.data(), dtau.data());
                     });
                     return nb::make_tuple(row_major_batch(dq, b.nv(), b.nv(), b.robots()),
                         row_major_batch(dv, b.nv(), b.nv(), b.robots()),
@@ -5198,12 +5191,12 @@ namespace articulus_py
                         return nb::none();
                     }
                     sync(b, release);
-                    Owned<T> q_bar(b.nv() * b.robots()), v_bar(b.nv() * b.robots()),
+                    Uninitialized<T> q_bar(b.nv() * b.robots()), v_bar(b.nv() * b.robots()),
                         a_bar(b.nv() * b.robots());
                     run_native(b.mutex, release, [&] {
-                        b.batch.download(b.batch.rnea_vjp_q_bar_device(), *q_bar.storage);
-                        b.batch.download(b.batch.rnea_vjp_v_bar_device(), *v_bar.storage);
-                        b.batch.download(b.batch.rnea_vjp_a_bar_device(), *a_bar.storage);
+                        b.batch.download(b.batch.rnea_vjp_q_bar_device(), q_bar.data());
+                        b.batch.download(b.batch.rnea_vjp_v_bar_device(), v_bar.data());
+                        b.batch.download(b.batch.rnea_vjp_a_bar_device(), a_bar.data());
                     });
                     return nb::make_tuple(fetch_tau(b, release),
                         rows_by_batch(q_bar, b.nv(), b.robots()),
@@ -5222,12 +5215,12 @@ namespace articulus_py
                         return nb::none();
                     }
                     sync(b, release);
-                    Owned<T> tau_bar(b.nv() * b.robots()), q_bar(b.nv() * b.robots()),
+                    Uninitialized<T> tau_bar(b.nv() * b.robots()), q_bar(b.nv() * b.robots()),
                         v_bar(b.nv() * b.robots());
                     run_native(b.mutex, release, [&] {
-                        b.batch.download(b.batch.aba_vjp_tau_bar_device(), *tau_bar.storage);
-                        b.batch.download(b.batch.aba_vjp_q_bar_device(), *q_bar.storage);
-                        b.batch.download(b.batch.aba_vjp_v_bar_device(), *v_bar.storage);
+                        b.batch.download(b.batch.aba_vjp_tau_bar_device(), tau_bar.data());
+                        b.batch.download(b.batch.aba_vjp_q_bar_device(), q_bar.data());
+                        b.batch.download(b.batch.aba_vjp_v_bar_device(), v_bar.data());
                     });
                     return nb::make_tuple(fetch_acc(b, release),
                         rows_by_batch(tau_bar, b.nv(), b.robots()),
@@ -5246,10 +5239,10 @@ namespace articulus_py
                         return nb::none();
                     }
                     sync(b, release);
-                    Owned<T> q_bar(b.nv() * b.robots()), x_bar(b.nv() * b.robots());
+                    Uninitialized<T> q_bar(b.nv() * b.robots()), x_bar(b.nv() * b.robots());
                     run_native(b.mutex, release, [&] {
-                        b.batch.download(b.batch.mass_matvec_vjp_q_bar_device(), *q_bar.storage);
-                        b.batch.download(b.batch.mass_matvec_vjp_x_bar_device(), *x_bar.storage);
+                        b.batch.download(b.batch.mass_matvec_vjp_q_bar_device(), q_bar.data());
+                        b.batch.download(b.batch.mass_matvec_vjp_x_bar_device(), x_bar.data());
                     });
                     return nb::make_tuple(fetch_mass_matvec_Mx(b, release),
                         rows_by_batch(q_bar, b.nv(), b.robots()),

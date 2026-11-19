@@ -2069,13 +2069,18 @@ namespace articulus::cuda
         // tau_data()/a_data() buffers) into a flat, robot-major host vector, resizing it first.
         void download(const T* source, std::vector<T>& output) const
         {
+            output.resize(static_cast<std::size_t>(model_.nv) * batch_size_);
+            download(source, output.data());
+        }
+
+        // The same into host memory of (batch, nv).
+        void download(const T* source, T* output) const
+        {
             const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
-            output.resize(count);
             if (count == 0) {
                 return;
             }
-            detail::check(
-                cudaMemcpy(output.data(), source, count * sizeof(T), cudaMemcpyDeviceToHost),
+            detail::check(cudaMemcpy(output, source, count * sizeof(T), cudaMemcpyDeviceToHost),
                 "cudaMemcpy JVP output D2H");
         }
 
@@ -2189,6 +2194,26 @@ namespace articulus::cuda
             download_matrix(ddq_dtau, minv_, aba_derivatives_valid_, "da/dtau");
         }
 
+        // The same three into host memory of batch * nv * nv values each, which a caller can
+        // allocate without initializing it (the download overwrites all of it).
+        void download_rnea_derivatives(T* dtau_dq, T* dtau_dv) const
+        {
+            download_matrix(dtau_dq, dtau_dq_, rnea_derivatives_valid_, "dtau/dq");
+            download_matrix(dtau_dv, dtau_dv_, rnea_derivatives_valid_, "dtau/dv");
+        }
+
+        void download_inverse_mass_matrix(T* output) const
+        {
+            download_matrix(output, minv_, minv_valid_, "mass matrix inverse");
+        }
+
+        void download_aba_derivatives(T* ddq_dq, T* ddq_dv, T* ddq_dtau) const
+        {
+            download_matrix(ddq_dq, ddq_dq_, aba_derivatives_valid_, "da/dq");
+            download_matrix(ddq_dv, ddq_dv_, aba_derivatives_valid_, "da/dv");
+            download_matrix(ddq_dtau, minv_, aba_derivatives_valid_, "da/dtau");
+        }
+
         ModelView<T> model_view() const { return model_; }
 
         // Host output is robot-major: poses[environment * num_bodies + body].
@@ -2241,12 +2266,18 @@ namespace articulus::cuda
         // output[(environment * nv + column) * 6 + row].
         void download_jacobian(std::vector<T>& output) const
         {
-            const std::size_t count = static_cast<std::size_t>(6) * model_.nv * batch_size_;
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            if (output.size() != count) {
+            if (output.size() != static_cast<std::size_t>(6) * model_.nv * batch_size_) {
                 throw std::invalid_argument("Jacobian output has an incorrect size");
             }
 #endif
+            download_jacobian(output.data());
+        }
+
+        // The same into host memory of batch * 6 * nv values.
+        void download_jacobian(T* output) const
+        {
+            const std::size_t count = static_cast<std::size_t>(6) * model_.nv * batch_size_;
             if (count == 0) {
                 return;
             }
@@ -2255,8 +2286,7 @@ namespace articulus::cuda
                 throw std::logic_error("No batched Jacobian has been computed");
             }
 #endif
-            detail::check(
-                cudaMemcpy(output.data(), jacobian_, count * sizeof(T), cudaMemcpyDeviceToHost),
+            detail::check(cudaMemcpy(output, jacobian_, count * sizeof(T), cudaMemcpyDeviceToHost),
                 "cudaMemcpy Jacobian D2H");
         }
 
@@ -2299,16 +2329,59 @@ namespace articulus::cuda
                 jacobian_derivative_valid_, output, "Jacobian time derivative");
         }
 
+        // The same five into host memory of the sizes above (batch * 3 values for the vectors,
+        // batch * 3 * nv or batch * 6 * nv for the Jacobians).
+        void download_center_of_mass(T* output) const
+        {
+            download_center_of_mass_buffer(com_, 3, com_valid_, output, "center of mass");
+        }
+
+        void download_center_of_mass_velocity(T* output) const
+        {
+            download_center_of_mass_buffer(
+                com_velocity_, 3, com_velocity_valid_, output, "center-of-mass velocity");
+        }
+
+        void download_center_of_mass_acceleration(T* output) const
+        {
+            download_center_of_mass_buffer(com_acceleration_, 3, com_acceleration_valid_, output,
+                "center-of-mass acceleration");
+        }
+
+        void download_center_of_mass_jacobian(T* output) const
+        {
+            download_center_of_mass_buffer(com_jacobian_, 3 * model_.nv, com_jacobian_valid_,
+                output, "center-of-mass Jacobian");
+        }
+
+        void download_center_of_mass_jacobian_time_derivative(T* output) const
+        {
+            download_center_of_mass_buffer(com_jacobian_derivative_, 3 * model_.nv,
+                com_jacobian_derivative_valid_, output, "center-of-mass Jacobian derivative");
+        }
+
+        void download_jacobian_time_derivative(T* output) const
+        {
+            download_center_of_mass_buffer(jacobian_derivative_, 6 * model_.nv,
+                jacobian_derivative_valid_, output, "Jacobian time derivative");
+        }
+
         // Host output is robot-major, each robot's matrix row-major:
         // output[(environment * nv + row) * nv + column].
         void download_mass_matrix(std::vector<T>& output) const
         {
-            const std::size_t count = static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_;
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            if (output.size() != count) {
+            if (output.size() != static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_) {
                 throw std::invalid_argument("Mass matrix output has an incorrect size");
             }
 #endif
+            download_mass_matrix(output.data());
+        }
+
+        // The same into host memory of batch * nv * nv values.
+        void download_mass_matrix(T* output) const
+        {
+            const std::size_t count = static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_;
             if (count == 0) {
                 return;
             }
@@ -2318,18 +2391,25 @@ namespace articulus::cuda
             }
 #endif
             detail::check(
-                cudaMemcpy(output.data(), mass_matrix_, count * sizeof(T), cudaMemcpyDeviceToHost),
+                cudaMemcpy(output, mass_matrix_, count * sizeof(T), cudaMemcpyDeviceToHost),
                 "cudaMemcpy mass matrix D2H");
         }
 
         void download_matrix(
             std::vector<T>& output, const T* source, bool valid, const char* label) const
         {
-            const std::size_t count = matrix_count();
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            if (output.size() != count) {
+            if (output.size() != matrix_count()) {
                 throw std::invalid_argument(std::string(label) + " output has an incorrect size");
             }
+#endif
+            download_matrix(output.data(), source, valid, label);
+        }
+
+        void download_matrix(T* output, const T* source, bool valid, const char* label) const
+        {
+            const std::size_t count = matrix_count();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (count != 0 && !valid) {
                 throw std::logic_error(std::string("No batched ") + label + " has been computed");
             }
@@ -2340,8 +2420,7 @@ namespace articulus::cuda
             if (count == 0) {
                 return;
             }
-            detail::check(
-                cudaMemcpy(output.data(), source, count * sizeof(T), cudaMemcpyDeviceToHost),
+            detail::check(cudaMemcpy(output, source, count * sizeof(T), cudaMemcpyDeviceToHost),
                 "cudaMemcpy derivative D2H");
         }
 
@@ -2352,6 +2431,36 @@ namespace articulus::cuda
             detail::copy_to_device(v_device_, state.v.data(), state.v.size());
             detail::copy_to_device(a_device_, state.a.data(), state.a.size());
             invalidate_computed_state();
+        }
+
+        // One state array from host memory, robot-major ((batch, nq) for q, (batch, nv) for v, a
+        // and tau): an algorithm that reads only some of them uploads only those (CRBA and the
+        // kinematics only q). Uploading q, v or a invalidates the computed state, as upload_state
+        // does; tau only the accelerations, as upload_tau does.
+        void upload_q(const T* values)
+        {
+            detail::copy_to_device(q_, values, static_cast<std::size_t>(model_.nq) * batch_size_);
+            invalidate_computed_state();
+        }
+
+        void upload_v(const T* values)
+        {
+            detail::copy_to_device(
+                v_device_, values, static_cast<std::size_t>(model_.nv) * batch_size_);
+            invalidate_computed_state();
+        }
+
+        void upload_a(const T* values)
+        {
+            detail::copy_to_device(
+                a_device_, values, static_cast<std::size_t>(model_.nv) * batch_size_);
+            invalidate_computed_state();
+        }
+
+        void upload_tau(const T* values)
+        {
+            detail::copy_to_device(tau_, values, static_cast<std::size_t>(model_.nv) * batch_size_);
+            generalized_accelerations_valid_ = false;
         }
 
         void download_state(articulus::BatchState<T>& state) const
@@ -2405,6 +2514,32 @@ namespace articulus::cuda
 #endif
             detail::check(cudaMemcpy(state.a.data(), a_device_, state.a.size() * sizeof(T),
                               cudaMemcpyDeviceToHost),
+                "cudaMemcpy accelerations D2H");
+        }
+
+        // The same two downloads into host memory of (batch, nv), robot-major.
+        void download_tau(T* output) const
+        {
+            const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+            if (count == 0) {
+                return;
+            }
+            detail::check(cudaMemcpy(output, tau_, count * sizeof(T), cudaMemcpyDeviceToHost),
+                "cudaMemcpy D2H");
+        }
+
+        void download_accelerations(T* output) const
+        {
+            const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+            if (count == 0) {
+                return;
+            }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (!generalized_accelerations_valid_) {
+                throw std::logic_error("No batched generalized accelerations have been computed");
+            }
+#endif
+            detail::check(cudaMemcpy(output, a_device_, count * sizeof(T), cudaMemcpyDeviceToHost),
                 "cudaMemcpy accelerations D2H");
         }
 
@@ -3769,11 +3904,19 @@ namespace articulus::cuda
         void download_center_of_mass_buffer(const T* source, int per_environment, bool valid,
             std::vector<T>& output, const char* label) const
         {
-            const std::size_t count = static_cast<std::size_t>(per_environment) * batch_size_;
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            if (output.size() != count) {
+            if (output.size() != static_cast<std::size_t>(per_environment) * batch_size_) {
                 throw std::invalid_argument(std::string(label) + " output has an incorrect size");
             }
+#endif
+            download_center_of_mass_buffer(source, per_environment, valid, output.data(), label);
+        }
+
+        void download_center_of_mass_buffer(
+            const T* source, int per_environment, bool valid, T* output, const char* label) const
+        {
+            const std::size_t count = static_cast<std::size_t>(per_environment) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (count != 0 && !valid) {
                 throw std::logic_error(std::string("No batched ") + label + " has been computed");
             }
@@ -3784,8 +3927,7 @@ namespace articulus::cuda
             if (count == 0) {
                 return;
             }
-            detail::check(
-                cudaMemcpy(output.data(), source, count * sizeof(T), cudaMemcpyDeviceToHost),
+            detail::check(cudaMemcpy(output, source, count * sizeof(T), cudaMemcpyDeviceToHost),
                 "cudaMemcpy center of mass D2H");
         }
 

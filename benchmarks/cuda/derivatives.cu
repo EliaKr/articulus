@@ -38,7 +38,7 @@ namespace articulus::benchmarks
                     options, "Minv",
                     [&] { articulus::cuda::inverse_mass_matrix(device_model, batch); },
                     [&] {
-                        batch.upload_state(setup.state);
+                        batch.upload_q(setup.state.q.data());
                         articulus::cuda::inverse_mass_matrix(device_model, batch);
                         batch.download_inverse_mass_matrix(first);
                     },
@@ -53,8 +53,9 @@ namespace articulus::benchmarks
                     options, "ABA-deriv",
                     [&] { articulus::cuda::aba_derivatives(device_model, batch); },
                     [&] {
-                        batch.upload_state(setup.state);
-                        batch.upload_tau(setup.state);
+                        batch.upload_q(setup.state.q.data());
+                        batch.upload_v(setup.state.v.data());
+                        batch.upload_tau(setup.state.tau.data());
                         articulus::cuda::aba_derivatives(device_model, batch);
                         download_aba();
                     },

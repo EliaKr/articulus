@@ -31,7 +31,7 @@ namespace articulus::benchmarks
                     options, "FK",
                     [&] { articulus::cuda::forward_kinematics(device_model, batch); },
                     [&] {
-                        batch.upload_state(state);
+                        batch.upload_q(state.q.data());
                         articulus::cuda::forward_kinematics(device_model, batch);
                         batch.download_body_poses(body_poses);
                     },
@@ -46,7 +46,7 @@ namespace articulus::benchmarks
                     options, "FramePose",
                     [&] { articulus::cuda::update_frames(device_model, batch); },
                     [&] {
-                        batch.upload_state(state);
+                        batch.upload_q(state.q.data());
                         articulus::cuda::forward_kinematics(device_model, batch);
                         articulus::cuda::update_frames(device_model, batch);
                         batch.download_frame_poses(frame_poses);
@@ -60,7 +60,7 @@ namespace articulus::benchmarks
                     options, "FK+Frames",
                     [&] { articulus::cuda::forward_frame_kinematics(device_model, batch); },
                     [&] {
-                        batch.upload_state(state);
+                        batch.upload_q(state.q.data());
                         articulus::cuda::forward_frame_kinematics(device_model, batch);
                         batch.download_body_poses(body_poses);
                         batch.download_frame_poses(frame_poses);
@@ -75,7 +75,8 @@ namespace articulus::benchmarks
                     options, "BodyVel",
                     [&] { articulus::cuda::forward_velocities(device_model, batch); },
                     [&] {
-                        batch.upload_state(state);
+                        batch.upload_q(state.q.data());
+                        batch.upload_v(state.v.data());
                         articulus::cuda::forward_velocities(device_model, batch);
                         batch.download_body_velocities(body_motions);
                     },
@@ -90,7 +91,8 @@ namespace articulus::benchmarks
                     options, "FrameVelAll",
                     [&] { articulus::cuda::update_frame_velocities(device_model, batch); },
                     [&] {
-                        batch.upload_state(state);
+                        batch.upload_q(state.q.data());
+                        batch.upload_v(state.v.data());
                         articulus::cuda::forward_velocities(device_model, batch);
                         articulus::cuda::update_frame_velocities(device_model, batch);
                         batch.download_frame_velocities(frame_motions);
@@ -104,7 +106,8 @@ namespace articulus::benchmarks
                     options, "FrameVelTarget",
                     [&] { articulus::cuda::frame_velocity(device_model, batch, target.frame); },
                     [&] {
-                        batch.upload_state(state);
+                        batch.upload_q(state.q.data());
+                        batch.upload_v(state.v.data());
                         articulus::cuda::forward_velocities(device_model, batch);
                         articulus::cuda::frame_velocity(device_model, batch, target.frame);
                         batch.download_frame_velocity(target.frame, target_motion);

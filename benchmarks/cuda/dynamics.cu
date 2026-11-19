@@ -35,8 +35,9 @@ namespace articulus::benchmarks
                 cuda_rows<T>(
                     options, "ABA", [&] { articulus::cuda::aba(device_model, batch); },
                     [&] {
-                        batch.upload_state(setup.state);
-                        batch.upload_tau(setup.state);
+                        batch.upload_q(setup.state.q.data());
+                        batch.upload_v(setup.state.v.data());
+                        batch.upload_tau(setup.state.tau.data());
                         articulus::cuda::aba(device_model, batch);
                         batch.download_accelerations(destination);
                     },
@@ -50,7 +51,7 @@ namespace articulus::benchmarks
                 cuda_rows<T>(
                     options, "CRBA", [&] { articulus::cuda::crba(device_model, batch); },
                     [&] {
-                        batch.upload_state(setup.state);
+                        batch.upload_q(setup.state.q.data());
                         articulus::cuda::crba(device_model, batch);
                         batch.download_mass_matrix(mass_matrix);
                     },

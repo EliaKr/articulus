@@ -40,7 +40,7 @@ namespace articulus::benchmarks
                         articulus::cuda::compute_jacobians(device_model, batch);
                     },
                     [&] {
-                        batch.upload_state(state);
+                        batch.upload_q(state.q.data());
                         articulus::cuda::compute_jacobians(device_model, batch);
                         synchronize("CUDA Jacobian tree");
                     },
@@ -56,7 +56,7 @@ namespace articulus::benchmarks
                                 device_model, batch, target.body, reference);
                         },
                         [&, reference = reference] {
-                            batch.upload_state(state);
+                            batch.upload_q(state.q.data());
                             articulus::cuda::body_jacobian(
                                 device_model, batch, target.body, reference);
                             batch.download_jacobian(jacobian);
@@ -74,7 +74,7 @@ namespace articulus::benchmarks
                                 device_model, batch, target.frame, reference);
                         },
                         [&, reference = reference] {
-                            batch.upload_state(state);
+                            batch.upload_q(state.q.data());
                             articulus::cuda::frame_jacobian(
                                 device_model, batch, target.frame, reference);
                             batch.download_jacobian(jacobian);
@@ -106,7 +106,8 @@ namespace articulus::benchmarks
                         articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
                     },
                     [&] {
-                        batch.upload_state(state);
+                        batch.upload_q(state.q.data());
+                        batch.upload_v(state.v.data());
                         articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
                         synchronize("CUDA Jacobian-rate tree");
                     },
@@ -122,7 +123,8 @@ namespace articulus::benchmarks
                                 device_model, batch, target.body, reference);
                         },
                         [&, reference = reference] {
-                            batch.upload_state(state);
+                            batch.upload_q(state.q.data());
+                            batch.upload_v(state.v.data());
                             articulus::cuda::body_jacobian_time_derivative(
                                 device_model, batch, target.body, reference);
                             batch.download_jacobian_time_derivative(jacobian);
@@ -140,7 +142,8 @@ namespace articulus::benchmarks
                                 device_model, batch, target.frame, reference);
                         },
                         [&, reference = reference] {
-                            batch.upload_state(state);
+                            batch.upload_q(state.q.data());
+                            batch.upload_v(state.v.data());
                             articulus::cuda::frame_jacobian_time_derivative(
                                 device_model, batch, target.frame, reference);
                             batch.download_jacobian_time_derivative(jacobian);

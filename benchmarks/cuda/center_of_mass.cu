@@ -42,7 +42,7 @@ namespace articulus::benchmarks
                         articulus::cuda::center_of_mass(device_model, batch);
                     },
                     [&] {
-                        batch.upload_state(state);
+                        batch.upload_q(state.q.data());
                         articulus::cuda::center_of_mass(device_model, batch);
                         batch.download_center_of_mass(com);
                     },
@@ -72,7 +72,7 @@ namespace articulus::benchmarks
                         articulus::cuda::center_of_mass_jacobian(device_model, batch);
                     },
                     [&] {
-                        batch.upload_state(state);
+                        batch.upload_q(state.q.data());
                         articulus::cuda::center_of_mass_jacobian(device_model, batch);
                         batch.download_center_of_mass_jacobian(matrix);
                     },
@@ -85,7 +85,8 @@ namespace articulus::benchmarks
                             device_model, batch);
                     },
                     [&] {
-                        batch.upload_state(state);
+                        batch.upload_q(state.q.data());
+                        batch.upload_v(state.v.data());
                         articulus::cuda::center_of_mass_jacobian_time_derivative(
                             device_model, batch);
                         batch.download_center_of_mass_jacobian_time_derivative(matrix);
