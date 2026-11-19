@@ -56,6 +56,34 @@ finite-difference check moves `q` with `integrate`:
 `aba_derivatives` returns $\partial a/\partial q$, $\partial a/\partial v$ and $\partial a/\partial\tau
 = M^{-1}$, plus the acceleration itself, in one pass.
 
+## Derivatives with respect to external forces
+
+External forces enter the equation of motion linearly, through $J_B^{\mathsf T} F_B$
+([lesson 4](04-dynamics.md)). Their derivatives need no new algorithm:
+
+$$
+\frac{\partial \tau}{\partial F_B} = -J_B(q)^{\mathsf T}, \qquad
+\frac{\partial a}{\partial F_B} = M(q)^{-1} J_B(q)^{\mathsf T}
+$$
+
+- $J_B$ is the body's Jacobian in its own frame (`body_jacobian` with `LOCAL`).
+- The JVPs (`rnea_jvp`, `aba_jvp`) take a tangent of the external forces, `external_force_tangents`, and
+  return the change along it without forming any matrix.
+- `rnea_derivatives` and `aba_derivatives` hold the external forces fixed: their outputs are the
+  derivatives in `q`, `v` and `tau` at those forces.
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/05_derivatives.py:external"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/05_derivatives.cpp:external"
+    ```
+
 ## Linearizing a simulation step
 
 Model-predictive control linearizes the dynamics around a trajectory: $x_{k+1} \approx A\,x_k + B\,u_k$.
@@ -63,11 +91,19 @@ For one semi-implicit Euler step, with the state $x = (q, v)$ (the `q` part in t
 the control $u = \tau$, the chain rule over the ABA derivatives and the derivatives of `integrate` gives
 $A$ and $B$ exactly:
 
-```python
---8<-- "docs/tutorials/code/05_derivatives.py:linearize"
-```
+=== "Python"
 
-The tutorial program checks $A$ and $B$ against a finite difference of the whole step. For batches,
+    ```python
+    --8<-- "docs/tutorials/code/05_derivatives.py:linearize"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/05_derivatives.cpp:linearize"
+    ```
+
+The tutorial programs check $A$ and $B$ against a finite difference of the whole step. For batches,
 the derivatives of the step are built in ([Simulation steps](../guides/simulation.md)).
 
 ## When not to build the matrices

@@ -45,3 +45,18 @@ if torch.cuda.is_available() and arti.cuda is not None:
     a.sum().backward()
     print(a.device, tau_gpu.grad.device)                           # cuda:0 cuda:0
 # --8<-- [end:cuda]
+
+# --8<-- [start:cuda_copies]
+if torch.cuda.is_available() and arti.cuda is not None:
+    gpu = dict(dtype=torch.float64, device="cuda")     # the model's dtype: Model -> float64
+    q = q0.to(**gpu)                                   # the one host -> device copy, before the loop
+    v = torch.zeros(robots, nv, **gpu)                 # created on the device: no copy
+    tau = torch.zeros(robots, nv, **gpu)
+    a = torch.empty(robots, nv, **gpu)
+    with torch.no_grad():                              # out= is for loops that are not differentiated
+        for step in range(50):
+            at.aba(model, q, v, tau, out=a)            # reads q, v, tau in place, writes into a
+            v += dt * a
+            q += dt * v
+    print(q.device, float(q.abs().max()))              # .cpu() and float() copy to the host: once, at the end
+# --8<-- [end:cuda_copies]

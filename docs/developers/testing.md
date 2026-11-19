@@ -47,3 +47,61 @@ ctest --test-dir build --output-on-failure
 Add the optional parser/reference checks by enabling the corresponding CMake
 options and pointing them at the private dependency prefix described in the
 README.
+
+## Testing strategy
+
+Run the smallest relevant layer first:
+
+```sh
+cmake -S . -B build-dev -DCMAKE_BUILD_TYPE=Debug \
+  -DARTICULUS_ENABLE_RUNTIME_VALIDATION=ON
+cmake --build build-dev
+ctest --test-dir build-dev --output-on-failure
+```
+
+Useful test categories are:
+
+* identity and round-trip tests for math/manifold operations;
+* structural model tests for parent order, offsets, frames, and limits;
+* scalar numerical tests against hand values or a trusted reference;
+* finite-difference checks for derivatives;
+* allocation tests around the first call after workspace construction;
+* scalar/SIMD/CUDA agreement tests using the same model and state layout; and
+* optional Pinocchio comparisons, remembering that fixed-joint merging and
+  floating-base choices must match before numerical differences are meaningful.
+
+For changes to a hot loop, add or update a benchmark only after correctness
+tests pass. Benchmark changes belong with their methodology and should not be
+used as a substitute for a regression test. A new benchmark row goes in the
+family source of its algorithm on every backend it runs on
+([`benchmarks/README.md`](https://github.com/upatras-lar/articulus/blob/master/benchmarks/README.md)); give it the same algorithm
+name on every backend and a checksum of robot 0's whole output computed from the
+shared states, so `make_tables.py` can verify that the backends compute the same
+thing, and run `ctest -L benchmark` before publishing. Keep generated benchmark results
+and unrelated working-tree changes intact when working on documentation or
+algorithm code.
+
+## Error handling and validation
+
+A top-level build compiles Articulus's own targets with `-Wall -Wextra` (`ARTICULUS_ENABLE_WARNINGS`, not passed on to
+projects that include the headers). They must stay clean on GCC and Clang; CI sets `ARTICULUS_WARNINGS_AS_ERRORS=ON`.
+
+The normal build favors speed. `ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON` adds
+buffer, dimension, model/workspace pairing, enum, and finite-value checks to
+public operations. Tests enable it so invalid-input behavior remains covered.
+
+Use the taxonomy in [Errors and invalid input](../guides/errors.md):
+
+* `std::invalid_argument` for malformed values, dimensions, or buffers;
+* `std::out_of_range` for body/frame/name/index lookup failures;
+* `std::logic_error` for invalid operation order or unavailable cached state;
+* a documented dynamics failure for singular articulated inertia; and
+* `std::runtime_error` for host-reported CUDA/optional backend failures.
+
+Validation should happen at the public boundary, not inside the equation-level
+inner loop. If a condition can be validated once at model or batch construction,
+do that rather than checking it for every body and every environment.
+
+When adding a pointer-based API, specify behavior for empty dimensions. The
+project permits null pointers when the corresponding required length is zero;
+non-empty inputs must be valid when validation is enabled.

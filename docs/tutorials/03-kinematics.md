@@ -16,8 +16,9 @@ Kinematics answers where everything is and how fast it moves, given `q` and `v`.
     --8<-- "docs/tutorials/code/03_kinematics.cpp:poses"
     ```
 
-Python returns poses as 4x4 homogeneous matrices; C++ as `SE3` values (a rotation matrix and a
-translation). All are the poses of the bodies and frames in the world.
+- **Python:** poses are 4x4 homogeneous matrices `[R p; 0 1]`.
+- **C++:** poses are `SE3` values, with `.rotation` and `.translation`.
+- **Both:** these are poses in the world. The columns of `R` are the frame's axes.
 
 ## Velocities
 
@@ -45,6 +46,10 @@ move, in world coordinates".
     --8<-- "docs/tutorials/code/03_kinematics.cpp:velocity"
     ```
 
+- **Python:** a velocity is 6 numbers, `(angular, linear)`.
+- **C++:** a velocity is a `SpatialMotion`, with `.angular` and `.linear` `Vec3` parts. Accelerations
+  (`frame_acceleration`) are `SpatialMotion` values too.
+
 ## Jacobians
 
 A frame's Jacobian `J` (6 x `nv`) maps the robot's velocity to the frame's: `J v` is the frame velocity,
@@ -62,7 +67,10 @@ in the same reference frame.
     --8<-- "docs/tutorials/code/03_kinematics.cpp:jacobian"
     ```
 
-In C++ the Jacobian is column-major, `J[6 * column + row]` (each column is one coordinate's motion).
+In C++ the Jacobian is column-major, `J[6 * column + row]`: each column is one coordinate's motion.
+`tutorial::times_columns` and `tutorial::allclose` are small helpers of the tutorial programs
+([`tutorial.hpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/tutorial.hpp)),
+not part of Articulus.
 
 ## The center of mass
 

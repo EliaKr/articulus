@@ -1,76 +1,126 @@
 # Contacts
 
-The inverse-dynamics formulations (whole-body QPs, direct transcription, MPC) treat the accelerations `a` and the
-contact forces `lambda` as unknowns and enforce `M a + h - Jc^T lambda = tau` and `Jc a + dJc v = 0`. Contacts are an
-optional input of the dynamics: a `ContactSet` lists frames, each with a point force (3 values) or a wrench (6, torque
-first) in `Local`, `LocalWorldAligned` (world axes at the frame) or `World` (world axes about the world origin)
-coordinates; for a point force `World` means world axes. The forces are one array in the set's order, those the
-environment applies to the robot.
+Contact forces as an input of the dynamics: you give the forces $\lambda$, and RNEA and ABA add
+$J_c^{\mathsf T}\lambda$. To solve for the forces, see [Constrained dynamics](constrained-dynamics.md).
+[Lesson 11](../tutorials/11-contacts.md) is a gentler start.
 
-```cpp
-#include <articulus/algorithm/contacts.hpp>      // contact_jacobian, contact_jacobian_transpose_matvec, contact_acceleration
-#include <articulus/algorithm/contacts_vjp.hpp>  // their VJPs (contacts_jvp.hpp: their JVPs)
+$$
+M(q)\,a + h(q, v) - J_c(q)^{\mathsf T}\lambda = \tau
+$$
 
-const articulus::ContactSet<double> contacts(model, {
-    { left_foot, articulus::ContactKind::Point, articulus::ReferenceFrame::LocalWorldAligned },
-    { right_foot, articulus::ContactKind::Point, articulus::ReferenceFrame::LocalWorldAligned },
-    { hand, articulus::ContactKind::Wrench, articulus::ReferenceFrame::Local },
-});
-const articulus::ContactForces<double> forces { &contacts, lambda };   // contacts.force_dimension() values
+## A contact set
 
-articulus::rnea(model, workspace, q, v, a, nullptr, forces, tau);       // tau = M a + h - Jc^T lambda
-articulus::aba(model, workspace, q, v, tau, nullptr, forces, a);        // a = M^-1 (tau - h + Jc^T lambda)
-articulus::contact_jacobian(model, workspace, contacts, q, Jc);         // Jc[column * force_dimension + row]
-articulus::contact_jacobian_transpose_matvec(model, workspace, forces, q, y);   // Jc^T lambda, without Jc
-articulus::contact_acceleration(model, workspace, contacts, q, v, a, r);        // the contact residual
-```
+=== "Python"
 
-The `nullptr` is the body wrenches `external_forces`, which add to the contacts. `rnea_jvp`, `aba_jvp` and
-`nonlinear_effects_jvp` read the forces' tangent from `ContactForces::tangents`, the VJPs write `lambda_bar` to
-`ContactForces::cotangents`, and `rnea_derivatives` and `aba_derivatives` include the rotation of the forces given in
-world coordinates. The derivatives in `lambda` are `-Jc^T` and `M^-1 Jc^T`, from `contact_jacobian`. The residual is the
-classical acceleration of each point contact and the time derivative of each wrench contact's twist, in the contact's
-coordinates and without gravity. It equals `Jc a + dJc v` except for a point contact in `Local` axes, where the
-classical acceleration adds `w x (Jc v)`, which vanishes at a contact at rest.
+    ```python
+    K, R = arti.ContactKind, arti.ReferenceFrame
+    contacts = arti.ContactSet(model, [
+        ("left_foot", K.POINT),                       # LOCAL_WORLD_ALIGNED by default
+        ("right_foot", K.POINT),
+        ("hand", K.WRENCH, R.LOCAL),
+    ])
+    lam = np.zeros(contacts.force_dimension)          # 3 + 3 + 6 = 12, in the set's order
+    ```
 
-`simd::` takes one set for the batch and each robot's forces, `forces[robot * force_dimension + entry]`. On CUDA the set and the
-forces are batch state, like the external forces: `Batch::upload_contacts(contacts)`, `upload_contact_forces(...)`,
-`upload_contact_force_tangent(...)`, and `contact_force_bar_device()` for the VJPs' `lambda_bar`; `clear_contacts()`
-detaches the set. The math is in [articulus_math.pdf](../articulus_math.pdf), Section "Contacts".
+=== "C++"
 
-## Python
+    ```cpp
+    #include <articulus/algorithm/contacts.hpp>
 
-A `ContactSet` lists contacts at frames, each a point force (3 values) or a wrench (6, torque first), in `LOCAL`,
-`LOCAL_WORLD_ALIGNED` (the default) or `WORLD` coordinates. The dynamics take it with `contacts=` and the forces with
-`contact_forces=`, those the environment applies, so `rnea` returns `M a + h - Jc^T lambda`:
+    const articulus::ContactSet<double> contacts(model, {
+        { left_foot, articulus::ContactKind::Point, articulus::ReferenceFrame::LocalWorldAligned },
+        { right_foot, articulus::ContactKind::Point, articulus::ReferenceFrame::LocalWorldAligned },
+        { hand, articulus::ContactKind::Wrench, articulus::ReferenceFrame::Local },
+    });
+    const articulus::ContactForces<double> forces { &contacts, lambda }; // force_dimension() values
+    ```
 
-```python
-K, R = arti.ContactKind, arti.ReferenceFrame
-contacts = arti.ContactSet(model, [("left_foot", K.POINT), ("right_foot", K.POINT), ("hand", K.WRENCH, R.LOCAL)])
-lam = np.zeros(contacts.force_dimension)                     # the contacts' values in order (contacts.offsets)
+| Kind | Values | Coordinates |
+|---|---|---|
+| `POINT` | a 3D force at the frame's origin | `LOCAL_WORLD_ALIGNED` (world axes, the default), `LOCAL` (the frame's axes) or `WORLD` (world axes) |
+| `WRENCH` | torque, then force | `LOCAL_WORLD_ALIGNED` (world axes, about the frame's origin), `LOCAL`, or `WORLD` (world axes, about the world origin) |
 
-tau = arti.rnea(model, q, v, a, contacts=contacts, contact_forces=lam)
-a = arti.aba(model, q, v, tau, contacts=contacts, contact_forces=lam)
-tau, q_bar, v_bar, a_bar, lam_bar = arti.rnea_vjp(model, q, v, a, tau_bar, contacts=contacts, contact_forces=lam)
-Jc = arti.contact_jacobian(model, contacts, q)               # (force_dimension, nv)
-y = arti.contact_jacobian_transpose_matvec(model, contacts, q, lam)   # Jc^T lambda, without Jc
-r = arti.contact_acceleration(model, contacts, q, v, a)      # the contact residual
-```
+- **The forces** are those the environment applies to the robot, one array in the set's order
+  (`contacts.offsets` gives where each contact starts).
+- **No collision detection:** you choose which contacts are active.
 
-Every RNEA and ABA function takes them, with their derivatives and `nonlinear_effects`; the JVPs also take
-`contact_force_tangents=`, and the VJPs return `lam_bar` last when given contacts. Omitted forces are zero. The residual
-is the classical acceleration of each point contact and the time derivative of each wrench contact's twist, in their
-coordinates; it is `Jc a + dJc v` except for a point contact in `LOCAL` axes, which adds `w x (Jc v)`, zero at rest.
-`ContactSet32` goes with a `Model32`.
+## In the dynamics
 
-`arti.batch` takes the same keywords and functions, with forces of shape `(batch, force_dimension)`. On CUDA the set
-and forces are batch state, as the external forces are:
+=== "Python"
 
-```python
-b.upload_contacts(contacts)
-b.upload_contact_forces(lam_batch)                            # (batch, force_dimension)
-tau = cu.rnea(b)                                              # includes the contacts
-cu.rnea_vjp(b); lam_bar = b.download_contact_force_bar()
-r = cu.contact_acceleration(b)
-b.clear_contacts()
-```
+    ```python
+    tau = arti.rnea(model, q, v, a, contacts=contacts, contact_forces=lam)   # M a + h - Jc^T lam
+    a = arti.aba(model, q, v, tau, contacts=contacts, contact_forces=lam)
+    Jc = arti.contact_jacobian(model, contacts, q)                           # (force_dimension, nv)
+    y = arti.contact_jacobian_transpose_matvec(model, contacts, q, lam)      # Jc^T lam, without Jc
+    r = arti.contact_acceleration(model, contacts, q, v, a)                  # the contact residual
+    ```
+
+=== "C++"
+
+    ```cpp
+    const articulus::SpatialForce<double>* wrenches = nullptr; // body wrenches add to the contacts
+    articulus::rnea(model, workspace, q, v, a, wrenches, forces, tau);
+    articulus::aba(model, workspace, q, v, tau, wrenches, forces, a);
+    articulus::contact_jacobian(model, workspace, contacts, q, Jc);          // Jc[column * force_dimension + row]
+    articulus::contact_jacobian_transpose_matvec(model, workspace, forces, q, y); // Jc^T lambda, without Jc
+    articulus::contact_acceleration(model, workspace, contacts, q, v, a, r);
+    ```
+
+- **Every RNEA and ABA function** takes them: `nonlinear_effects`, the dense derivatives, the JVPs and the
+  VJPs. Omitted forces are zero.
+- **Body wrenches** (`external_forces`) can be given in the same call and add to the contacts.
+- **The contact residual** is the classical acceleration of each point contact, and the time derivative of
+  each wrench contact's twist, in the contact's coordinates, without gravity. It is $J_c a + \dot J_c v$,
+  except for a point contact in `LOCAL` axes, where it adds $\omega \times (J_c v)$, zero at a contact at rest.
+- **Single precision:** `ContactSet32` goes with a `Model32`.
+
+## Derivatives
+
+- **In $\lambda$:** $-J_c^{\mathsf T}$ for RNEA and $M^{-1}J_c^{\mathsf T}$ for ABA, from `contact_jacobian`.
+- **JVPs** read the forces' tangent: `contact_force_tangents=` (Python), `ContactForces::tangents` (C++).
+- **VJPs** return $\bar\lambda$: last in Python when given contacts, into `ContactForces::cotangents` in C++.
+
+    ```python
+    tau, q_bar, v_bar, a_bar, lam_bar = arti.rnea_vjp(model, q, v, a, tau_bar, contacts=contacts, contact_forces=lam)
+    ```
+
+- **Dense derivatives** include the rotation of forces given in world axes.
+- **The contact functions** (`contact_jacobian`, `contact_acceleration`, ...) have JVPs and VJPs in
+  `contacts_jvp.hpp` and `contacts_vjp.hpp`.
+
+## Batches
+
+=== "Python: SIMD"
+
+    ```python
+    tau = arti.batch.rnea(ws, Q, V, A, contacts=contacts, contact_forces=LAM)   # LAM (robots, force_dimension)
+    ```
+
+=== "Python: CUDA"
+
+    ```python
+    gpu.upload_contacts(contacts)            # the set is batch state
+    gpu.upload_contact_forces(LAM)           # (robots, force_dimension)
+    tau = cu.rnea(gpu)                       # includes the contacts
+    cu.rnea_vjp(gpu)
+    lam_bar = gpu.download_contact_force_bar()
+    r = cu.contact_acceleration(gpu)
+    gpu.clear_contacts()
+    ```
+
+=== "C++"
+
+    ```cpp
+    // SIMD: one set for the batch, forces[robot * force_dimension + entry]
+    articulus::simd::rnea(model, workspace, q, v, a, articulus::ContactForces<double> { &contacts, forces }, tau);
+
+    // CUDA: the set and the forces are batch state
+    batch.upload_contacts(contacts);
+    batch.upload_contact_forces(forces);
+    articulus::cuda::rnea(device_model, batch);
+    // contact_force_bar_device(): the VJPs' lambda_bar
+    batch.clear_contacts();
+    ```
+
+The math is in [articulus_math.pdf](../articulus_math.pdf), Section "Contacts".

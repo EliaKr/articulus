@@ -1,39 +1,68 @@
 # Armature, damping and friction
 
-These are off by default. A model can apply them to its joints, per velocity coordinate:
+Joint effects per velocity coordinate, off by default. With them, inverse dynamics is
 
-```cpp
-const articulus::Model<double> geared = model.with_armature(armature)   // nv values
-    .with_damping(damping)                                              // nv values
-    .with_friction(friction, 0.1);                                      // nv values, velocity scale
-```
+$$
+\tau = M(q)\,a + h(q, v) + k_a\,a + k_d\,v + k_f\,\frac{v}{\sqrt{v^2 + s^2}}
+$$
 
-Inverse dynamics is then
+| Effect | Term | Parameter |
+|---|---|---|
+| armature (rotor inertia) | $k_a\,a$, added to the mass matrix's diagonal | `armature`, `nv` values |
+| viscous damping | $k_d\,v$ | `damping`, `nv` values |
+| Coulomb friction, smoothed | $k_f\,v / \sqrt{v^2 + s^2}$ | `friction`, `nv` values, and a velocity scale $s$ |
 
-```text
-tau = M(q) a + C(q, v) + g(q) + armature a + damping v + friction v / sqrt(v^2 + scale^2)
-```
+- **Everything follows:** every dynamics algorithm, derivative, JVP and VJP, on every backend.
+- **Forward dynamics** treats damping and friction as torques that oppose the motion.
+- **Smoothed friction.** A true sign function has no useful gradient. A smaller scale $s$ is closer to
+  Coulomb friction but stiffer: the largest slope is $k_f / s$, which can make gradients large and explicit
+  integration unstable.
+- **Mimic joints:** the values belong to the independent coordinates in `q` and `v`.
 
-and every dynamics algorithm, derivative, JVP and VJP follows from it, on all backends: the mass matrix gains the
-armature on its diagonal, and forward dynamics treats the damping and friction terms as torques that oppose the motion.
-Friction is a smooth version of Coulomb friction, because a true sign function has no useful gradient. A smaller scale
-is closer to Coulomb friction but stiffer: the largest slope is `friction / scale`, which can make gradients large and
-explicit integration unstable. `with_friction` also takes one scale per coordinate.
+## On the model: every robot
 
-Values on a model are shared by all robots of a batch, with no per-robot memory. A batch can give each robot its own,
-in the layout of `q` and `v`:
+=== "Python"
 
-```cpp
-// values[robot * nv + coordinate]
-batch.upload_armature(armature);
-batch.upload_damping(damping);
-batch.upload_friction(friction, velocity_scale);
+    ```python
+    geared = (model.with_armature(armature)     # nv values each
+                   .with_damping(damping)
+                   .with_friction(friction, 0.1))   # one scale, or nv
+    from_urdf = model.with_joint_info_dynamics(0.1) # the URDF's <dynamics> tags
+    ```
 
-// A reset of some robots: values[coordinate * robots.size() + i] for robots[i]
-batch.upload_damping(robots, some_damping);
+=== "C++"
 
-batch.clear_parameter_overrides(); // back to the model's values; frees the memory
-```
+    ```cpp
+    const articulus::Model<double> geared = model.with_armature(armature) // nv values each
+                                                .with_damping(damping)
+                                                .with_friction(friction, 0.1); // one scale, or nv
+    const auto from_urdf = model.with_joint_info_dynamics(0.1); // the URDF's <dynamics> tags
+    ```
 
-A URDF `<dynamics>` tag fills in `joint_info()`, which is only descriptive until `model.with_joint_info_dynamics(scale)`
-applies it. On a model with mimic joints, the values belong to the independent coordinates in `q` and `v`.
+- **No per-robot memory:** values on a model are shared by all robots of a batch.
+- **URDF `<dynamics>` tags** fill in `joint_info()` but are not applied until `with_joint_info_dynamics`.
+
+## Per robot
+
+=== "Python"
+
+    ```python
+    ws.upload_armature(armature)                      # (robots, nv)
+    ws.upload_damping(damping)
+    ws.upload_friction(friction, velocity_scale)      # (robots, nv) each
+    ws.upload_damping(some_damping, robots=[2, 7])    # (2, nv): only these robots
+    ws.clear_parameter_overrides()                    # back to the model's values
+    ```
+
+=== "C++"
+
+    ```cpp
+    batch.upload_armature(armature);                   // armature[robot * nv + coordinate]
+    batch.upload_damping(damping);
+    batch.upload_friction(friction, velocity_scale);
+    batch.upload_damping(robots, some_damping);        // some_damping[i * nv + coordinate] for robots[i]
+    batch.clear_parameter_overrides();                 // back to the model's values; frees the memory
+    ```
+
+`batch` is a `simd::Batch`, a `simd::Workspace` or a `cuda::Batch`. See
+[Per-robot parameters](parameters.md) for the rest.

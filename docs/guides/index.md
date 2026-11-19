@@ -1,7 +1,7 @@
 # Guides
 
-Each guide covers one topic in depth, for C++ and Python. If you are new to Articulus, the
-[tutorials](../tutorials/index.md) are a faster start.
+Each guide is the reference for one topic: its functions, options and conventions, with Python and C++
+side by side. If you are new to Articulus, the [tutorials](../tutorials/index.md) are a faster start.
 
 ## Basics
 
@@ -27,7 +27,7 @@ Each guide covers one topic in depth, for C++ and Python. If you are new to Arti
 
 | Guide | |
 |---|---|
-| [Python bindings](python.md) | conventions, workspaces and threads, cached state, cost per call |
+| [Python bindings](python.md) | the modules, array conventions, copies and `out=`, threads, cached state, cost per call |
 | [PyTorch](pytorch.md) | `articulus.torch`: differentiable dynamics on CPU and CUDA tensors, CUDA graphs, `torch.compile` |
 
 ## Tools

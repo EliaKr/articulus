@@ -22,5 +22,5 @@ Two documents ship with the code and are kept in sync with it:
 </div>
 
 Their LaTeX sources are in `docs/math/` and `docs/implementation/`; they are built by the
-`articulus_docs` CMake target ([Developer guide](index.md#14-documentation-workflow)), and
+`articulus_docs` CMake target ([Developer guide](documentation.md)), and
 `scripts/check_docs.py` checks that every name the implementation guide cites still exists in the code.

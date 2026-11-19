@@ -42,32 +42,59 @@ Each language's own checks are self-contained and pass independently either way.
 
 ## Running them
 
-C++ (the viewer needs `-DARTICULUS_BUILD_VIEWER=ON`, the CUDA example `-DARTICULUS_BUILD_CUDA=ON`; the URDF loader is required):
+!!! abstract "What you need to build them"
+
+    **C++:** configure with the examples on, from the repository root.
+
+    ```sh
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+        -DARTICULUS_BUILD_EXAMPLES=ON \
+        -DARTICULUS_BUILD_VIEWER=ON \
+        -DARTICULUS_BUILD_CUDA=ON
+    cmake --build build -j
+    ```
+
+    - `ARTICULUS_BUILD_EXAMPLES=ON` builds the C++ examples. They need the URDF loader, which is built by
+      default.
+    - `ARTICULUS_BUILD_VIEWER=ON` is needed for `--viewer`. Without it, the examples run headless only.
+    - `ARTICULUS_BUILD_CUDA=ON` is needed for example 09, together with a CUDA toolkit. Without it, example
+      09 reports that CUDA is missing and exits successfully.
+    - The programs are `build/articulus_example_NN_name`.
+
+    **Python:** install the package (the wheels include the viewer), or point `PYTHONPATH` at a build tree
+    configured with `-DARTICULUS_BUILD_PYTHON=ON`.
+
+    ```sh
+    pip install articulus              # or articulus[cuda13] / articulus[cuda12] for example 09
+    pip install torch                  # examples 15-19
+    ```
+
+    - Examples 17 and 19 need a CUDA build of both Articulus and PyTorch, and a GPU.
+    - Run the Python examples from `examples/python/`.
+
+C++:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DARTICULUS_BUILD_EXAMPLES=ON -DARTICULUS_BUILD_VIEWER=ON
-cmake --build build
 ./build/articulus_example_04_inverse_kinematics
 ./build/articulus_example_08_simd_batch --robots 4096 --threads 4
 ./build/articulus_example_03_floating_base_simulation --support ground --viewer
 ./build/articulus_example_13_directional_derivatives_jvp --robot a1
 ```
 
-Python (from a wheel built with the viewer, or from a development build tree with `PYTHONPATH`):
+Python:
 
 ```sh
-pip install .
 cd examples/python
 python 05_inverse_dynamics_control.py --payload 2.0
 python 07_floating_base_control.py --viewer
-python 09_cuda_batch.py --robots 65536      # needs a wheel built with CUDA
+python 09_cuda_batch.py --robots 65536
 python 11_multi_robot_viewer.py --viewer --seconds 10
 python 14_cotangents_vjp.py
-python 15_pytorch_se3.py --steps 1000       # needs PyTorch: pip install torch
-python 16_pytorch_policy_training.py --epochs 300   # needs PyTorch: pip install torch
-python 17_pytorch_cuda_dynamics.py --robots 65536   # needs PyTorch + a CUDA build/device
-python 18_pytorch_randomized_reaching.py --device cpu   # needs PyTorch
-python 19_pytorch_cuda_graphs.py --robots 256       # needs PyTorch + a CUDA build/device
+python 15_pytorch_se3.py --steps 1000
+python 16_pytorch_policy_training.py --epochs 300
+python 17_pytorch_cuda_dynamics.py --robots 65536
+python 18_pytorch_randomized_reaching.py --device cpu
+python 19_pytorch_cuda_graphs.py --robots 256
 ```
 
 With `-DARTICULUS_BUILD_TESTS=ON` every C++ example is also a CTest test (`articulus_example_*`); the Python ones

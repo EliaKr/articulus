@@ -1,9 +1,12 @@
 // Tutorial 7: many robots on the CPU with SIMD batches. Run from the repository root.
+#include "tutorial.hpp"
+
+#include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
 #include <articulus/articulus.hpp>
 #include <articulus/simd.hpp>
 
-#include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <random>
 #include <vector>
@@ -31,30 +34,75 @@ int main()
 
     // --8<-- [start:batch]
     articulus::simd::Batch<double> batch(model, robots, 0); // 0 threads: one per physical core
-    batch.upload_state(state); // a host copy
+    batch.upload_state(state); // copies q, v and a into the batch
     articulus::simd::rnea(model, batch); // tau for every robot
     articulus::simd::aba(model, batch); // reads that tau, writes a
     articulus::BatchState<double> result(model, robots);
-    batch.download_accelerations(result);
+    batch.download_accelerations(result); // copies a out of the batch
+    tutorial::check("aba(rnea(a)) = a", tutorial::allclose(result.a, state.a));
     // --8<-- [end:batch]
 
-    double error = 0.0;
-    for (int robot = 0; robot < robots; ++robot) {
-        for (int i = 0; i < nv; ++i) {
-            error = std::fmax(error, std::fabs(result.a_of(robot)[i] - state.a_of(robot)[i]));
-        }
-    }
-    std::printf("aba(rnea(a)) = a for every robot: %d\n", error < 1e-8);
+    // --8<-- [start:resident]
+    // The batch's own arrays, written and read in place: no upload, no download.
+    double* q = batch.q_data(); // robot-major, like BatchState::q
+    articulus::random_configuration(model, rng, q + 3 * model.nq()); // a new state for robot 3
+    articulus::simd::rnea(model, batch);
+    const double* tau = batch.tau_data(); // robot 3's torques start at tau + 3 * nv
+    std::printf("robot 3: tau[6] = %.4f\n", tau[3 * nv + 6]);
+    // --8<-- [end:resident]
 
     // --8<-- [start:view]
-    // Arrays you already own: no copy at all, the workspace works on them in place.
+    // Arrays you already own: a BatchView reads and writes them in place.
     articulus::simd::Workspace<double> workspace(model, robots, 0);
+    articulus::simd::BatchView<double> view(model, workspace, state); // state.q, .v, .a, .tau
+    articulus::simd::rnea(model, view); // reads state.q, .v, .a and writes state.tau
+    // --8<-- [end:view]
+
+    // --8<-- [start:workspace]
+    // Or no batch object at all: the Workspace overloads take robot-major pointers.
+    std::vector<double> a(static_cast<std::size_t>(nv) * robots);
+    articulus::simd::aba(
+        model, workspace, state.q.data(), state.v.data(), state.tau.data(), a.data());
+    tutorial::check("same accelerations", tutorial::allclose(a, state.a));
+    // --8<-- [end:workspace]
+
+    // --8<-- [start:derivatives]
     std::vector<double> M(static_cast<std::size_t>(nv) * nv * robots); // one nv x nv per robot
     articulus::simd::crba(model, workspace, state.q.data(), M.data());
-    std::vector<double> tau(nv * robots), tau_bar(nv * robots, 1.0), q_bar(nv * robots),
-        v_bar(nv * robots), a_bar(nv * robots);
+    std::vector<double> tau_bar(nv * robots, 1.0), q_bar(nv * robots), v_bar(nv * robots),
+        a_bar(nv * robots), tau_out(nv * robots);
     articulus::simd::rnea_vjp(model, workspace, state.q.data(), state.v.data(), state.a.data(),
-        tau_bar.data(), tau.data(), q_bar.data(), v_bar.data(), a_bar.data());
-    // --8<-- [end:view]
-    return error < 1e-8 ? 0 : 1;
+        tau_bar.data(), tau_out.data(), q_bar.data(), v_bar.data(),
+        a_bar.data()); // one cotangent per robot
+
+    // robot 7's row is what the single-robot function returns
+    articulus::Workspace<double> single(model);
+    articulus::VjpWorkspace<double> vjp(model);
+    std::vector<double> tau7(nv), q_bar7(nv), v_bar7(nv), a_bar7(nv);
+    articulus::rnea_vjp(model, single, vjp, state.q_of(7), state.v_of(7), state.a_of(7),
+        tau_bar.data() + 7 * nv, tau7.data(), q_bar7.data(), v_bar7.data(), a_bar7.data());
+    tutorial::check(
+        "robot 7", tutorial::allclose(q_bar7, { q_bar.begin() + 7 * nv, q_bar.begin() + 8 * nv }));
+    // --8<-- [end:derivatives]
+
+    // --8<-- [start:timing]
+    using clock = std::chrono::steady_clock;
+    auto start = clock::now();
+    for (int repeat = 0; repeat < 100; ++repeat) {
+        articulus::simd::aba(
+            model, workspace, state.q.data(), state.v.data(), state.tau.data(), a.data());
+    }
+    const double batched = std::chrono::duration<double>(clock::now() - start).count() / 100;
+    start = clock::now();
+    for (int repeat = 0; repeat < 10; ++repeat) {
+        for (int robot = 0; robot < robots; ++robot) {
+            articulus::aba(model, single, state.q_of(robot), state.v_of(robot), state.tau_of(robot),
+                a.data() + robot * nv);
+        }
+    }
+    const double looped = std::chrono::duration<double>(clock::now() - start).count() / 10;
+    std::printf("aba: %.3f us per robot batched, %.3f us in a C++ loop\n", 1e6 * batched / robots,
+        1e6 * looped / robots);
+    // --8<-- [end:timing]
+    return tutorial::exit_code();
 }

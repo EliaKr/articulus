@@ -70,8 +70,8 @@ articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
 `rnea_derivatives`/`aba_derivatives` hold `external_forces` fixed and return no
 `dtau_dexternal`/`ddq_dexternal`, and there is no dedicated function for either: that
 derivative is not a new thing to differentiate, it is already exactly the (transposed) body
-Jacobian. By virtual work, $\partial\tau/\partial F_{\mathrm{ext},B}=J_B(q)^{\mathsf T}$ (the
-body Jacobian of `jacobian.hpp`, transposed) and
+Jacobian. By virtual work, $\partial\tau/\partial F_{\mathrm{ext},B}=-J_B(q)^{\mathsf T}$ (the
+body Jacobian of `jacobian.hpp` in the body's own frame, transposed; RNEA subtracts the external forces) and
 $\partial\dot v/\partial F_{\mathrm{ext},B}=M(q)^{-1}J_B(q)^{\mathsf T}$, so a dedicated
 function would only ever be a thin wrapper composing `jacobian`/`inverse_mass_matrix`
 calls that already exist — not a new RNEA/ABA-style recursion.

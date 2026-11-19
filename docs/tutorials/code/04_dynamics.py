@@ -25,8 +25,13 @@ print(np.allclose(Minv @ M, np.eye(model.nv)))
 
 # --8<-- [start:external]
 forces = np.zeros((model.num_bodies, 6))     # one wrench per body, (torque, force), in the body frame
-forces[model.body_index("base")] = [0, 0, 0, 0, 0, 50.0]   # 50 N along the base's z axis
+base = model.body_index("base")
+forces[base] = [0, 0, 0, 0, 0, 50.0]         # 50 N along the base's z axis
 a_pushed = arti.aba(model, q, v, tau, external_forces=forces)
+
+# M a + h = tau + J_base^T F, with the base's Jacobian in its own frame (LOCAL)
+J_base = arti.body_jacobian(model, q, base, arti.ReferenceFrame.LOCAL)
+print(np.allclose(M @ a_pushed + h, tau + J_base.T @ forces[base]))   # True
 # --8<-- [end:external]
 
 # --8<-- [start:simulate]

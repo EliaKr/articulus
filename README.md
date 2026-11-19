@@ -254,12 +254,12 @@ tests — is in [Building from source](docs/developers/building.md).
 ## Documentation
 
 The documentation site (sources in [`docs/`](docs/index.md), built with `zensical build`; see
-[Documentation workflow](docs/developers/index.md#14-documentation-workflow)) has:
+[Documentation workflow](docs/developers/documentation.md)) has:
 
 | Section | Covers |
 |---|---|
 | [Getting started](docs/getting-started/installation.md) | Installation and a five-minute [quickstart](docs/getting-started/quickstart.md) |
-| [Tutorials](docs/tutorials/index.md) | Ten short lessons, in C++ and Python: models, configurations, kinematics, dynamics, derivatives, JVPs/VJPs, SIMD, CUDA, PyTorch, the viewer |
+| [Tutorials](docs/tutorials/index.md) | Twelve short lessons, in C++ and Python: models, configurations, kinematics, dynamics, derivatives, JVPs/VJPs, SIMD, CUDA, PyTorch, the viewer, contacts, per-robot parameters |
 | [Guides](docs/guides/index.md) | Each topic in depth: backends, contacts, constrained dynamics, simulation, per-robot parameters, Python, PyTorch, the viewer, errors |
 | [Differentiation](docs/differentiation/index.md) | Dense derivatives, JVPs and VJPs: what exists, on which backend, and how to use them in ML pipelines |
 | [Concepts](docs/concepts/workspaces.md) | Workspaces, state layout, configurations and manifolds, frames, backends, mimic joints, limits |

@@ -3,6 +3,7 @@
 #include <articulus/articulus.hpp>
 
 #include <cstdio>
+#include <string>
 
 int main()
 {
@@ -14,15 +15,32 @@ int main()
     // --8<-- [end:load]
 
     // --8<-- [start:inspect]
-    std::printf("nq = %d, nv = %d, %d bodies, %d frames, %.3f kg\n", model.nq(), model.nv(),
-        model.num_bodies(), model.num_frames(), articulus::total_mass(model));
+    std::printf("configuration size nq = %d\n", model.nq()); // 7 (base) + 12 joints
+    std::printf("velocity size nv = %d\n", model.nv()); // 6 (base twist) + 12 joints
+    std::printf("mass: %.3f kg\n", articulus::total_mass(model));
+    const articulus::Vec3<double>& g = model.gravity();
+    std::printf("gravity: (%.2f, %.2f, %.2f)\n", g.x, g.y, g.z);
+
     for (int body = 0; body < model.num_bodies(); ++body) {
         std::printf("body %2d %-10s q[%d] v[%d]\n", body, model.body_name(body).c_str(),
             model.q_index()[body], model.v_index()[body]);
     }
-    const int foot = model.frame_index("FL_foot");
     // --8<-- [end:inspect]
-    (void)foot;
+
+    // --8<-- [start:frames]
+    // Fixed links are merged into their parents and kept as frames, together with one frame per
+    // visual and collision geometry ("FL_calf::collision[0]").
+    std::printf("frames:");
+    for (int frame = 0; frame < model.num_frames(); ++frame) {
+        const std::string& name = model.frame_name(frame);
+        if (name.find("::") == std::string::npos) {
+            std::printf(" %s", name.c_str());
+        }
+    }
+    std::printf("\n");
+    const int foot = model.frame_index("FL_foot");
+    // --8<-- [end:frames]
+    std::printf("FL_foot is frame %d\n", foot);
 
     // --8<-- [start:build]
     articulus::Model<double> pendulum;

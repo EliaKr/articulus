@@ -65,6 +65,8 @@ nav = [
     "tutorials/08-cuda.md",
     "tutorials/09-pytorch.md",
     "tutorials/10-viewer.md",
+    "tutorials/11-contacts.md",
+    "tutorials/12-parameters.md",
   ] },
   { "Guides" = [
     "guides/index.md",
@@ -86,8 +88,10 @@ nav = [
       "guides/python.md",
       "guides/pytorch.md",
     ] },
-    "guides/viewer.md",
-    "guides/errors.md",
+    { "Tools" = [
+      "guides/viewer.md",
+      "guides/errors.md",
+    ] },
   ] },
   { "Differentiation" = [
     "differentiation/index.md",
@@ -106,7 +110,7 @@ nav = [
     "concepts/frames.md",
     "concepts/backends.md",
     "concepts/mimic.md",
-    "concepts/limits.md",
+    "concepts/precision.md",
   ] },
   { "Examples" = [
     "examples/index.md",
@@ -167,6 +171,11 @@ nav = [
     "developers/contributing.md",
     "developers/building.md",
     "developers/testing.md",
+    "developers/architecture.md",
+    "developers/conventions.md",
+    "developers/extending.md",
+    "developers/internals.md",
+    "developers/documentation.md",
     "developers/guides.md",
   ] },
   { "API" = [

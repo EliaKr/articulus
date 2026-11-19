@@ -63,7 +63,7 @@ body  3 FL_thigh   joint revolute q[8] v[7]
 === "C++"
 
     ```cpp
-    const int foot = model.frame_index("FL_foot");
+    --8<-- "docs/tutorials/code/01_models.cpp:frames"
     ```
 
 URDF links connected by fixed joints (a foot, a camera, a sensor) do not move relative to their parent,

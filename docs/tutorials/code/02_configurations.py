@@ -12,7 +12,7 @@ print(q[7:])                     # the 12 leg joints, at the middle of their lim
 
 # --8<-- [start:random]
 q = arti.random_configuration(model, seed=0)   # within the joint limits, a unit quaternion
-assert arti.is_configuration_valid(model, q)
+print(arti.is_configuration_valid(model, q))   # True
 print(np.linalg.norm(q[:4]))                   # 1.0
 # --8<-- [end:random]
 
@@ -24,7 +24,7 @@ v[6] = 2.0                       # FL hip joint, 2 rad/s
 
 dt = 0.01
 q_next = arti.integrate(model, q, v, dt)       # q (+) v dt, on every joint's own manifold
-assert arti.is_configuration_valid(model, q_next)  # the quaternion stays a unit quaternion
+print(arti.is_configuration_valid(model, q_next))  # True: the quaternion stays a unit quaternion
 # --8<-- [end:integrate]
 
 # --8<-- [start:difference]
@@ -32,4 +32,5 @@ v_back = arti.difference(model, q, q_next) / dt    # the velocity that takes q t
 print(np.allclose(v_back, v))                      # True
 print(arti.distance(model, q, q_next))             # the norm of difference(q, q_next)
 q_half = arti.interpolate(model, q, q_next, 0.5)   # halfway along the same path
+print(arti.is_configuration_valid(model, q_half))  # True
 # --8<-- [end:difference]

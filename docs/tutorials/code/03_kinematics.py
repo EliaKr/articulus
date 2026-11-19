@@ -10,13 +10,17 @@ v = rng.standard_normal(model.nv)
 # --8<-- [start:poses]
 body_poses, frame_poses = arti.forward_frame_kinematics(model, q)   # (14, 4, 4) and (60, 4, 4)
 foot = model.frame_index("FL_foot")
-print("FL_foot is at", frame_poses[foot][:3, 3])                     # world position of the frame
+pose = frame_poses[foot]                                             # 4x4: [R p; 0 1]
+print("FL_foot is at", pose[:3, 3])                                  # world position of the frame
+print("its z axis points along", pose[:3, 2])                        # its axes are R's columns
 # --8<-- [end:poses]
 
 # --8<-- [start:frame_kinematics]
 feet = [model.frame_index(name) for name in ("FL_foot", "FR_foot", "RL_foot", "RR_foot")]
 pose, velocity, _ = arti.frame_kinematics(model, q, feet, v, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)
 print(pose.shape, velocity.shape)    # (4, 12): rotation row-major then translation; (4, 6): angular, linear
+print("FL_foot angular velocity", velocity[0, :3])   # rad/s, world axes
+print("FL_foot linear velocity", velocity[0, 3:])    # m/s of the foot's origin
 # --8<-- [end:frame_kinematics]
 
 # --8<-- [start:jacobian]

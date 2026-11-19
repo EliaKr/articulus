@@ -47,3 +47,33 @@ print(q_bar.shape)                              # (4096, 18)
 # (not shown) the GPU agrees with the scalar CPU functions
 _, q_bar0, v_bar0, a_bar0 = arti.rnea_vjp(model, Q[3], V[3], A[3], np.ones(nv))
 assert np.allclose(q_bar[3], q_bar0) and np.allclose(v_bar[3], v_bar0) and np.allclose(a_bar[3], a_bar0)
+
+# --8<-- [start:tensors]
+# CUDA tensors in, CUDA tensors out: nothing goes through the host.
+import torch
+
+f64 = dict(dtype=torch.float64, device="cuda")
+q, v, a = torch.tensor(Q, **f64), torch.tensor(V, **f64), torch.tensor(A, **f64)
+
+gpu.upload_cuda(q=q, v=v, a=a)                  # device -> device copy into the batch
+tau = cu.rnea_cuda(gpu)                         # a new (robots, nv) CUDA tensor
+print(tau.shape, tau.device)                    # torch.Size([4096, 18]) cuda:0
+# --8<-- [end:tensors]
+
+# --8<-- [start:per_call]
+# No copy at all: given the DeviceModel, a call reads its input tensors where they are and
+# writes into out=.
+acc = torch.empty(robots, nv, **f64)
+cu.aba_cuda(device, q, v, tau, out=acc)         # reads q, v, tau in place, writes acc
+print(torch.allclose(acc, a))                   # True
+# --8<-- [end:per_call]
+
+# --8<-- [start:bind]
+# Or bind tensors to a batch: it then uses them as its own arrays, inputs and outputs.
+gpu.bind(q=q, v=v, tau=tau, a=acc)
+for step in range(3):
+    tau.mul_(1.01)                              # new values, written in place
+    cu.aba_cuda(gpu)                            # reads q, v, tau; writes acc and returns it
+print(torch.allclose(acc, cu.aba_cuda(device, q, v, tau)))   # True
+gpu.unbind()                                    # back to the batch's own arrays
+# --8<-- [end:bind]

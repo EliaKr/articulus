@@ -20,9 +20,9 @@ closed form).
 ## Before a larger change
 
 For a new algorithm, joint type or backend, or a change to a public API, open an issue first to agree on the
-scope and the interface. The developer guide's sections on [adding a joint](index.md#7-adding-a-new-joint), [a
-scalar algorithm](index.md#8-adding-a-new-scalar-algorithm), [SIMD](index.md#9-adding-simd-support) and
-[CUDA](index.md#10-adding-cuda-support) support say what such a change involves on each backend.
+scope and the interface. The developer guide's sections on [adding a joint](extending.md#adding-a-new-joint), [a
+scalar algorithm](extending.md#adding-a-new-scalar-algorithm), [SIMD](extending.md#adding-simd-support) and
+[CUDA](extending.md#adding-cuda-support) support say what such a change involves on each backend.
 
 ## Making the change
 
@@ -56,12 +56,12 @@ scalar algorithm](index.md#8-adding-a-new-scalar-algorithm), [SIMD](index.md#9-a
 5. **Update the documentation in the same change.** Update the API comments, the site pages (guides,
    concepts, tutorials and their programs) and, when the mathematics or the implementation changes, the PDF
    guides (`docs/math/`, `docs/implementation/`). `scripts/check_docs.py` checks that the guides and the code
-   agree on names. See the [documentation workflow](index.md#14-documentation-workflow).
+   agree on names. See the [documentation workflow](documentation.md).
 
 ## Pull requests
 
 Keep a pull request to one change and describe what it changes and why. For an implementation change, answer
-the [review checklist](index.md#15-review-checklist-for-implementation-changes) in the description. CI builds
+the [review checklist](#review-checklist-for-implementation-changes) in the description. CI builds
 and tests the change with GCC and Clang, against Pinocchio, with CUDA and for Python, and checks the
 documentation; it has to pass before a merge.
 
@@ -75,3 +75,25 @@ and test it as above. Say in the pull request when a substantial part of it was 
 
 Articulus is released under the [BSD 3-Clause License](https://github.com/upatras-lar/articulus/blob/master/LICENSE). By
 contributing, you agree that your contribution is released under the same license.
+
+## Review checklist for implementation changes
+
+Before merging a change, answer these questions in the review description:
+
+1. Which invariant or public contract changed?
+2. Is the mathematical frame/trivialization convention explicit?
+3. Does the change preserve `nq` versus `nv` correctness?
+4. Does it preserve model/workspace ownership and cache invalidation?
+5. Does the shared core still serve scalar, SIMD, and CUDA, or is the backend
+   difference intentional and documented?
+6. Does the hot path allocate, branch on metadata, or rediscover topology?
+7. Are row/column and batch strides documented and tested?
+8. Are validation-on and validation-off builds both meaningful?
+9. Are singular, empty, zero-DoF, and null-for-empty cases covered?
+10. Were API comments, the site pages (guides, concepts, tutorials and their programs), and the developer pages updated where the
+    behavior is visible to developers?
+
+The best Articulus changes leave the next contributor with fewer assumptions
+to reconstruct: the equation is in the shared core, the storage choice is
+documented, the optimization has a reason, and the test demonstrates the
+contract.

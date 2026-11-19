@@ -29,6 +29,22 @@ da_dq, da_dv, da_dtau, acceleration = arti.aba_derivatives(model, q, v, tau)
 print(np.allclose(da_dtau, arti.inverse_mass_matrix(model, q)))   # True: da/dtau is M^-1
 # --8<-- [end:aba]
 
+# --8<-- [start:external]
+# External forces enter linearly: dtau/dF_B = -J_B^T and da/dF_B = M^-1 J_B^T (J_B in LOCAL).
+base = model.body_index("base")
+J_base = arti.body_jacobian(model, q, base, arti.ReferenceFrame.LOCAL)   # (6, nv)
+da_dF = da_dtau @ J_base.T                                             # (nv, 6)
+
+# The JVP takes a tangent of the external forces: the change of a along dF, with no matrix
+forces = np.zeros((model.num_bodies, 6))
+force_tangents = np.zeros((model.num_bodies, 6))
+force_tangents[base] = rng.standard_normal(6)                          # (torque, force)
+zero = np.zeros(nv)
+_, da = arti.aba_jvp(model, q, v, tau, zero, zero, zero,
+                     external_forces=forces, external_force_tangents=force_tangents)
+print(np.allclose(da, da_dF @ force_tangents[base]))                   # True
+# --8<-- [end:external]
+
 # --8<-- [start:linearize]
 # Linearize one semi-implicit Euler step x+ = f(x, u), with x = (q, v) and u = tau:
 #   v+ = v + dt a(q, v, tau),   q+ = integrate(q, v+, dt)
@@ -49,4 +65,4 @@ dx, du = rng.standard_normal(2 * nv), rng.standard_normal(nv)
 q0, v0 = step(q, v, tau)
 q1, v1 = step(arti.integrate(model, q, eps * dx[:nv], 1.0), v + eps * dx[nv:], tau + eps * du)
 fd = np.concatenate([arti.difference(model, q0, q1), v1 - v0]) / eps
-assert np.allclose(fd, A @ dx + B @ du, atol=1e-4), np.abs(fd - A @ dx - B @ du).max()
+print(np.allclose(fd, A @ dx + B @ du, atol=1e-4))   # True

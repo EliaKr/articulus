@@ -1,0 +1,121 @@
+# 12. Different parameters for every robot
+
+Domain randomization, system identification and robust control evaluate the same robot with different
+physical parameters. A batch can give **each robot its own** values, without building a model per robot.
+
+| Parameter | Shape per robot | Upload |
+|---|---|---|
+| inertias: mass, center of mass, rotational inertia | one per body | `upload_inertias` |
+| gravity | a 3-vector | `upload_gravity` |
+| armature (rotor inertia) | `nv` values | `upload_armature` |
+| viscous damping | `nv` values | `upload_damping` |
+| Coulomb friction, and its velocity scale | `nv` values each | `upload_friction` |
+
+Link placements, joint axes and the topology are the same for every robot.
+
+## The same values for every robot
+
+When every robot shares the values, change the model instead. Each `with_*` method returns a new model:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/12_parameters.py:shared"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/12_parameters.cpp:shared"
+    ```
+
+## Values per robot
+
+Upload the values to the batch's workspace. Every array has the robot first:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/12_parameters.py:upload"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/12_parameters.cpp:upload"
+    ```
+
+Every algorithm of the batch then uses each robot's own values: the dynamics, the center of mass, the
+derivatives, the JVPs and the VJPs. Each robot's row is what the single-robot function gives for a model
+with that robot's values:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/12_parameters.py:check"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/12_parameters.cpp:check"
+    ```
+
+## Resets
+
+Episodes end at different times. `robots=` uploads new values for some robots only, and the others keep
+theirs. `clear_parameter_overrides` returns every robot to the model's values and frees the memory:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/12_parameters.py:reset"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/12_parameters.cpp:reset"
+    ```
+
+- **Cost.** An upload computes derived values on the host, so it belongs in a reset, not in every step.
+  [The benchmarks](../benchmarks/parameters.md) have the costs.
+- **Checks.** Host uploads check their values: masses not negative, inertias symmetric, everything finite.
+
+## Derivatives
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/12_parameters.py:derivatives"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/12_parameters.cpp:derivatives"
+    ```
+
+## On the GPU and in PyTorch
+
+- **CUDA:** a `cuda::Batch` (`cu.Batch` in Python) has the same uploads. From device memory,
+  `upload_*_device` in C++ and `upload_*_cuda` in Python take the values without the host: no transfer and
+  no synchronization, but no checks either.
+- **PyTorch:** make a workspace with `at.make_workspace`, upload to it with `at.upload_gravity` and the
+  others, and pass it with `workspace=`. CUDA tensors stay on the GPU.
+
+```python
+--8<-- "docs/tutorials/code/12_parameters.py:torch"
+```
+
+## Where to go from here
+
+You have seen the whole library at a glance. From here:
+
+- [Guides](../guides/index.md): each topic, with C++ and Python side by side.
+- [Differentiation](../differentiation/index.md): every derivative, and how to use them in learning and
+  optimization.
+- [Examples](../examples/index.md): nineteen complete programs, from inverse kinematics to whole-body
+  control and policy training. [Example 18](../examples/18_pytorch_randomized_reaching.md) trains with
+  per-robot parameters.
+- [FAQ](../faq.md).

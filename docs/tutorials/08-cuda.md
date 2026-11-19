@@ -37,18 +37,6 @@ results there. Create both once, outside your loop.
 In C++, launches are asynchronous: they return immediately, and you synchronize before reading results.
 Python downloads the result of each call unless you ask it not to.
 
-## Keep the data on the GPU
-
-Copying between host and device usually costs more than the algorithms themselves. Chain calls on the
-device and download only what you need:
-
-```python
---8<-- "docs/tutorials/code/08_cuda.py:resident"
-```
-
-From PyTorch, every function also has a `*_cuda` form that takes and returns CUDA tensors and never
-touches the host ([CUDA batches](../guides/cuda.md)); [lesson 9](09-pytorch.md) hides all of this.
-
 ## Derivatives on the GPU
 
 === "Python"
@@ -62,6 +50,59 @@ touches the host ([CUDA batches](../guides/cuda.md)); [lesson 9](09-pytorch.md) 
     ```cpp
     --8<-- "docs/tutorials/code/08_cuda.cu:vjp"
     ```
+
+## Copies, and how to avoid them
+
+Copying between host and device usually costs more than the algorithms themselves. The batch has three
+ways to get data in and out, from the most copies to none:
+
+| Way | Data in | Data out | Use it for |
+|---|---|---|---|
+| **upload / download** | `upload` copies host arrays to the device | each call downloads its result, unless `download=False` | NumPy code, and getting started |
+| **`*_cuda` with `out=`** | `upload_cuda` copies CUDA tensors into the batch (device to device); given a `DeviceModel`, a call reads its input tensors in place | a new CUDA tensor, or written into `out=` | PyTorch code |
+| **`bind`** | the batch reads your arrays in place | written into your arrays | loops on the same arrays, and C++ |
+
+- **`download=False`** keeps a result on the device, for the next call or for a `download_*` method.
+- **Per-call `*_cuda(device_model, q, v, ...)`** take every input as an argument and keep no state between
+  calls. They read the tensors where they are and write into `out=` (or new tensors). They work with
+  shared parameters only, not per-robot ones.
+- **`batch.bind(q=q, ...)`** makes the batch use your tensors (Python) or device pointers (C++) as its own
+  arrays: no copy in, no copy out. `unbind` restores the batch's own arrays. In C++, call
+  `invalidate_body_state()` after writing new values into a bound input; Python does it for you.
+- **`out=`** works on every `*_cuda` call, bound or not: the call writes into your tensor instead of
+  allocating one. With `out=` everywhere, a loop allocates nothing and can be captured in a CUDA graph.
+
+**Keep results on the device.** Chain calls and download only what you need:
+
+```python
+--8<-- "docs/tutorials/code/08_cuda.py:resident"
+```
+
+**Tensors in, tensors out.** The `*_cuda` form of every function takes and returns CUDA tensors and never
+touches the host:
+
+```python
+--8<-- "docs/tutorials/code/08_cuda.py:tensors"
+```
+
+**No copy at all.** Given the `DeviceModel`, a call reads its inputs in place and writes into `out=`; a
+bound batch does the same with its arrays:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/08_cuda.py:per_call"
+
+    --8<-- "docs/tutorials/code/08_cuda.py:bind"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/08_cuda.cu:bind"
+    ```
+
+[Lesson 9](09-pytorch.md) does all of this for you inside PyTorch.
 
 ## Next
 

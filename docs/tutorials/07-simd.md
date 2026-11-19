@@ -40,6 +40,38 @@ function would read or write. In Python that is a `(robots, nq)` or `(robots, nv
 The batch workspace is created once, for a given number of robots and threads, and reused: after its
 construction no algorithm call allocates memory.
 
+## Copies, and how to avoid them
+
+A copy of a batch's state costs about as much as a cheap algorithm, so it is worth knowing when one
+happens.
+
+| | Copies | Copy-free |
+|---|---|---|
+| **Python** | an input of another dtype, or not C-contiguous, is converted first | C-contiguous inputs of the model's dtype (`float64` for `Model`, `float32` for `Model32`) are read in place |
+| **C++ `simd::Batch`** | `upload_state`, `upload_*` and `download_*` copy into and out of the batch | write the batch's own arrays (`q_data()`, `tau_data()`, ...) in place |
+| **C++ `simd::BatchView`** | none | borrows your `BatchState` or your robot-major arrays |
+| **C++ `simd::Workspace`** | none | the algorithm overloads take robot-major pointers |
+
+- The `Batch` interface has the same names as the CUDA batch (`upload_state`, `download_accelerations`), so
+  the same code can drive either backend. On the CPU, the transfers are plain memory copies.
+- In Python, every call returns a new output array.
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/07_simd.py:copies"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/07_simd.cpp:resident"
+
+    --8<-- "docs/tutorials/code/07_simd.cpp:view"
+
+    --8<-- "docs/tutorials/code/07_simd.cpp:workspace"
+    ```
+
 ## Derivatives in batches
 
 The derivatives, JVPs and VJPs have the same batch versions, with one direction or cotangent per robot:
@@ -53,10 +85,8 @@ The derivatives, JVPs and VJPs have the same batch versions, with one direction 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/07_simd.cpp:view"
+    --8<-- "docs/tutorials/code/07_simd.cpp:derivatives"
     ```
-
-In C++, the `Workspace` overloads work directly on arrays you own, with no copy.
 
 ## How much faster
 
@@ -66,13 +96,24 @@ In C++, the `Workspace` overloads work directly on arrays you own, with no copy.
     --8<-- "docs/tutorials/code/07_simd.py:timing"
     ```
 
-```text
-aba: 0.197 us per robot batched, 3.806 us in a Python loop
-```
+    ```text
+    aba: 0.185 us per robot batched, 3.868 us in a Python loop
+    ```
 
-That is on an 8-core desktop CPU. Most of the loop's time is Python's own overhead per call; against a
-C++ loop, the batch is still several times faster on one thread, and scales with the threads (see
-[Benchmarks](../benchmarks/index.md)).
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/07_simd.cpp:timing"
+    ```
+
+    ```text
+    aba: 0.162 us per robot batched, 2.577 us in a C++ loop
+    ```
+
+- Measured on an 8-core desktop CPU, with one thread per physical core.
+- Against the Python loop, most of the gap is Python's overhead per call.
+- Against the C++ loop, the gap comes from the SIMD lanes and the threads. See
+  [Benchmarks](../benchmarks/index.md) for one thread and other batch sizes.
 
 ## Next
 

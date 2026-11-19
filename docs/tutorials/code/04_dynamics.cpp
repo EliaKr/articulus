@@ -1,8 +1,10 @@
 // Tutorial 4: dynamics. Run from the repository root.
+#include "tutorial.hpp"
+
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/articulus.hpp>
 
-#include <cmath>
+#include <algorithm>
 #include <cstdio>
 #include <random>
 #include <vector>
@@ -25,32 +27,53 @@ int main()
     // --8<-- [start:rnea_aba]
     articulus::Workspace<double> workspace(model);
     std::vector<double> tau(nv), a2(nv);
-    articulus::rnea(model, workspace, q.data(), v.data(), a.data(), tau.data()); // inverse dynamics
-    articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a2.data()); // forward dynamics
+    articulus::rnea(
+        model, workspace, q.data(), v.data(), a.data(), tau.data()); // the forces that produce a
+    articulus::aba(model, workspace, q.data(), v.data(), tau.data(),
+        a2.data()); // the accelerations tau produces
+    tutorial::check("aba(rnea(a)) = a", tutorial::allclose(a2, a));
     // --8<-- [end:rnea_aba]
 
     // --8<-- [start:terms]
     std::vector<double> M(nv * nv), Minv(nv * nv), h(nv), g(nv); // matrices row-major
-    articulus::crba(model, workspace, q.data(), M.data());
-    articulus::nonlinear_effects(model, workspace, q.data(), v.data(), h.data()); // C v + g
-    articulus::generalized_gravity(model, workspace, q.data(), g.data());
-    articulus::inverse_mass_matrix(model, workspace, q.data(), Minv.data());
-    // --8<-- [end:terms]
-
-    double error = 0.0;
-    for (int row = 0; row < nv; ++row) {
-        double Ma = h[row];
-        for (int column = 0; column < nv; ++column) {
-            Ma += M[row * nv + column] * a[column];
-        }
-        error = std::fmax(error, std::fabs(Ma - tau[row]) + std::fabs(a2[row] - a[row]));
+    articulus::crba(model, workspace, q.data(), M.data()); // (nv, nv) mass matrix
+    articulus::nonlinear_effects(
+        model, workspace, q.data(), v.data(), h.data()); // C(q, v) v + g(q)
+    articulus::generalized_gravity(model, workspace, q.data(), g.data()); // g(q)
+    std::vector<double> Ma_h = tutorial::times(M, a);
+    for (int i = 0; i < nv; ++i) {
+        Ma_h[i] += h[i];
     }
-    std::printf("tau = M a + h and aba(rnea(a)) = a: %d\n", error < 1e-8);
+    tutorial::check("tau = M a + h", tutorial::allclose(Ma_h, tau));
+    articulus::inverse_mass_matrix(
+        model, workspace, q.data(), Minv.data()); // from the ABA recursion
+    std::vector<double> identity(nv * nv, 0.0);
+    for (int i = 0; i < nv; ++i) {
+        identity[i * nv + i] = 1.0;
+    }
+    tutorial::check(
+        "Minv M = I", tutorial::allclose(tutorial::matmul(Minv, M), identity, 1e-5, 1e-8));
+    // --8<-- [end:terms]
 
     // --8<-- [start:external]
     std::vector<articulus::SpatialForce<double>> forces(model.num_bodies()); // zero wrenches
-    forces[model.body_index("base")].force.z = 50.0; // 50 N along the base's z axis
-    articulus::aba(model, workspace, q.data(), v.data(), tau.data(), forces.data(), a2.data());
+    const int base = model.body_index("base");
+    forces[base].force.z = 50.0; // 50 N along the base's z axis
+    std::vector<double> a_pushed(nv), J_base(6 * nv);
+    articulus::aba(
+        model, workspace, q.data(), v.data(), tau.data(), forces.data(), a_pushed.data());
+
+    // M a + h = tau + J_base^T F, with the base's Jacobian in its own frame (LOCAL)
+    articulus::body_jacobian(
+        model, workspace, q.data(), base, J_base.data(), articulus::ReferenceFrame::Local);
+    const std::vector<double> F = { 0.0, 0.0, 0.0, 0.0, 0.0, 50.0 }; // (torque, force)
+    std::vector<double> lhs = tutorial::times(M, a_pushed);
+    std::vector<double> rhs = tutorial::times(J_base, F); // a column-major J is J^T row-major
+    for (int i = 0; i < nv; ++i) {
+        lhs[i] += h[i];
+        rhs[i] += tau[i];
+    }
+    tutorial::check("M a + h = tau + J^T F", tutorial::allclose(lhs, rhs));
     // --8<-- [end:external]
 
     // --8<-- [start:simulate]
@@ -67,5 +90,5 @@ int main()
     }
     std::printf("base height after 1 s: %.3f\n", q[6]); // about -4.9 m
     // --8<-- [end:simulate]
-    return error < 1e-8 ? 0 : 1;
+    return tutorial::exit_code();
 }

@@ -60,11 +60,39 @@ The "bar" names are the convention of reverse mode: `tau_bar` is a weight on the
     --8<-- "docs/tutorials/code/06_jvp_vjp.cpp:adjoint"
     ```
 
+$$
+\bar\tau \cdot \dot\tau = \bar q \cdot \dot q + \bar v \cdot \dot v + \bar a \cdot \dot a
+$$
+
 This identity holds to rounding, for any directions. It is how Articulus tests every VJP against its JVP.
 
 ## The gradient of a loss
 
-A loss on the accelerations of ABA, differentiated with respect to the state and the torques in one call:
+Take a loss on the accelerations of ABA, with a target acceleration $a^\star$:
+
+$$
+L(q, v, \tau) = \tfrac12 \left\lVert a(q, v, \tau) - a^\star \right\rVert^2,
+\qquad a(q, v, \tau) = \mathrm{ABA}(q, v, \tau)
+$$
+
+By the chain rule, its gradient is one VJP of ABA, seeded with $\bar a = \partial L/\partial a$:
+
+$$
+\bar a = a - a^\star, \qquad
+\frac{\partial L}{\partial q} = \Big(\frac{\partial a}{\partial q}\Big)^{\mathsf T} \bar a, \quad
+\frac{\partial L}{\partial v} = \Big(\frac{\partial a}{\partial v}\Big)^{\mathsf T} \bar a, \quad
+\frac{\partial L}{\partial \tau} = M^{-1} \bar a
+$$
+
+The programs check it with a finite difference along a random direction $(\delta q, \delta v, \delta\tau)$:
+
+$$
+\frac{L(q \oplus \epsilon\,\delta q,\ v + \epsilon\,\delta v,\ \tau + \epsilon\,\delta\tau) - L(q, v, \tau)}{\epsilon}
+\approx \frac{\partial L}{\partial q}\cdot\delta q + \frac{\partial L}{\partial v}\cdot\delta v
++ \frac{\partial L}{\partial \tau}\cdot\delta\tau
+$$
+
+where $q \oplus \epsilon\,\delta q$ is `integrate(q, dq, eps)`.
 
 === "Python"
 

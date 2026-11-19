@@ -1,0 +1,85 @@
+# Tutorial 12: different parameters for every robot of a batch. Run from the repository root.
+import numpy as np
+import articulus as arti
+import articulus.batch as batch
+
+model = arti.load_urdf("assets/urdf/go2/go2.urdf", free_floating_base=True)
+nv, nb = model.nv, model.num_bodies
+robots = 64
+rng = np.random.default_rng(0)
+Q = np.stack([arti.random_configuration(model, seed=i) for i in range(robots)])
+V = rng.standard_normal((robots, nv))
+TAU = rng.standard_normal((robots, nv))
+
+# --8<-- [start:shared]
+# The same values for every robot: a new model
+moon = model.with_gravity(np.array([0.0, 0.0, -1.62]))
+geared = model.with_armature(np.full(nv, 0.01))
+# --8<-- [end:shared]
+
+# --8<-- [start:upload]
+ws = batch.BatchWorkspace(model, batch_size=robots)
+
+# Every body's inertia, robot by robot: masses +-20%, the rest scaled with them
+mass = np.array([model.inertia(b).mass for b in range(nb)])                  # (nb,)
+com = np.array([model.inertia(b).com for b in range(nb)])                    # (nb, 3)
+inertia_com = np.array([model.inertia(b).inertia_com for b in range(nb)])    # (nb, 3, 3)
+scale = rng.uniform(0.8, 1.2, (robots, nb))
+ws.upload_inertias(mass * scale,                                             # (robots, nb)
+                   np.repeat(com[None], robots, axis=0),                      # (robots, nb, 3)
+                   inertia_com * scale[:, :, None, None])                    # (robots, nb, 3, 3)
+
+gravity = np.zeros((robots, 3))
+gravity[:, 2] = rng.uniform(-10.5, -9.0, robots)
+ws.upload_gravity(gravity)                                                   # (robots, 3)
+damping = rng.uniform(0.0, 0.1, (robots, nv))
+ws.upload_damping(damping)                                                   # (robots, nv)
+
+A = batch.aba(ws, Q, V, TAU)    # every robot with its own values
+# --8<-- [end:upload]
+
+# --8<-- [start:check]
+# Robot 3 is the single-robot ABA of a model with robot 3's values
+inertias = [arti.Inertia(mass[b] * scale[3, b], com[b], inertia_com[b] * scale[3, b]) for b in range(nb)]
+robot3 = model.with_inertias(inertias).with_gravity(gravity[3]).with_damping(damping[3])
+print(np.allclose(A[3], arti.aba(robot3, Q[3], V[3], TAU[3])))   # True
+# --8<-- [end:check]
+
+# --8<-- [start:reset]
+# Episodes end at different times: new values for some robots, the others keep theirs
+done = [2, 7, 11]
+new_gravity = np.tile([0.0, 0.0, -9.81], (len(done), 1))                   # (len(done), 3)
+ws.upload_gravity(new_gravity, robots=done)
+
+ws.clear_parameter_overrides()                # back to the model's values for every robot
+print(np.allclose(batch.aba(ws, Q, V, TAU)[3], arti.aba(model, Q[3], V[3], TAU[3])))   # True
+# --8<-- [end:reset]
+
+# --8<-- [start:derivatives]
+# The derivatives use each robot's values too
+ws.upload_gravity(gravity)
+dtau_dq, dtau_dv = batch.rnea_derivatives(ws, Q, V, TAU)
+print(np.allclose(dtau_dq[3], arti.rnea_derivatives(model.with_gravity(gravity[3]), Q[3], V[3], TAU[3])[0]))  # True
+ws.clear_parameter_overrides()
+# --8<-- [end:derivatives]
+
+# --8<-- [start:torch]
+try:
+    import torch
+    import articulus.torch as at
+except ImportError:
+    torch = None
+if torch is not None:
+    arm = arti.load_urdf("assets/urdf/panda/panda.urdf", constrain_mimic_joints=True)   # nq == nv
+    device = "cuda" if torch.cuda.is_available() and arti.cuda is not None else "cpu"
+    f64 = dict(dtype=torch.float64, device=device)
+    tws = at.make_workspace(arm, robots, device=device)            # a workspace of your own
+    at.upload_gravity(tws, torch.tensor(gravity, **f64))           # CUDA tensors stay on the GPU
+    q = torch.tensor(np.stack([arti.random_configuration(arm, seed=i) for i in range(robots)]), **f64)
+    v = torch.zeros(robots, arm.nv, **f64)
+    tau = torch.zeros(robots, arm.nv, **f64, requires_grad=True)
+    a = at.aba(arm, q, v, tau, workspace=tws)                      # differentiable, per-robot gravity
+    a.square().sum().backward()
+    a3 = arti.aba(arm.with_gravity(gravity[3]), q[3].cpu().numpy(), np.zeros(arm.nv), np.zeros(arm.nv))
+    print(np.allclose(a[3].detach().cpu().numpy(), a3))           # True
+# --8<-- [end:torch]

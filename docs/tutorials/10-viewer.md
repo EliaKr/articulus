@@ -46,20 +46,30 @@ The viewer only displays configurations: it does not simulate anything itself.
 
 ## More than one robot
 
-A scene can hold several models, each placed in the world, and simple shapes (boxes, cylinders,
-spheres) that move independently:
+A scene holds several models, each placed in the world, and simple shapes (boxes, cylinders, spheres)
+that move independently:
 
 ![Go2, the Panda arm, a box and a cylinder in one viewer scene](../assets/viewer/multi-robot.webp)
 
-See [Viewer](../guides/viewer.md) and [example 11](../examples/11_multi_robot_viewer.md).
+=== "Python"
 
-## Where to go from here
+    ```python
+    --8<-- "docs/tutorials/code/10_viewer.py:scene"
+    ```
 
-You have seen the whole library at a glance. From here:
+=== "C++"
 
-- [Guides](../guides/index.md): each topic in depth, for C++ and Python.
-- [Differentiation](../differentiation/index.md): every derivative, and how to use them in learning and
-  optimization.
-- [Examples](../examples/index.md): nineteen complete programs, from inverse kinematics to whole-body
-  control and policy training.
-- [FAQ](../faq.md).
+    ```cpp
+    --8<-- "docs/tutorials/code/10_viewer.cpp:scene"
+    ```
+
+- **Models** are numbered in the order you give them, **objects** too. An update names them by index.
+- **An update** carries any mix of model configurations, model placements (`model_pose`) and object poses.
+  The browser applies it as one change.
+- [Viewer](../guides/viewer.md) lists every shape and option, and [example 11](../examples/11_multi_robot_viewer.md)
+  is a complete program.
+
+## Next
+
+- [Lesson 11](11-contacts.md): contacts and constrained dynamics.
+- [Viewer](../guides/viewer.md): every option of the viewer.

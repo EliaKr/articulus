@@ -77,9 +77,48 @@ Values shared by all robots go on the model instead (`model.with_gravity(...)`).
 
 ## Can I change a model after loading it?
 
-A model does not change once it is in use. `with_gravity`, `with_inertia`, `with_armature`,
-`with_damping` and `with_friction` return a new model with the change; for values that differ between
-robots of a batch, upload them instead (above).
+A model never changes once it is in use. Each `with_*` method returns a **new model** with the change:
+
+| Method | Changes |
+|---|---|
+| `with_gravity(g)` | the gravity vector |
+| `with_inertia(body, inertia)`, `with_inertias(inertias)` | one body's or every body's mass, center of mass and inertia |
+| `with_armature(values)` | rotor inertia per coordinate (`nv` values) |
+| `with_damping(values)` | viscous damping per coordinate |
+| `with_friction(values, velocity_scale)` | Coulomb friction per coordinate |
+
+=== "Python"
+
+    ```python
+    heavier = model.with_gravity(np.array([0.0, 0.0, -11.0]))
+
+    base = model.body_index("base")
+    old = model.inertia(base)
+    payload = arti.Inertia(old.mass + 2.0, old.com, old.inertia_com)   # 2 kg more on the base
+    loaded = model.with_inertia(base, payload)
+
+    a = arti.aba(loaded, q, v, tau)        # the original model is unchanged
+    ```
+
+=== "C++"
+
+    ```cpp
+    const auto heavier = model.with_gravity({ 0.0, 0.0, -11.0 });
+
+    const int base = model.body_index("base");
+    auto payload = model.inertia()[base];
+    payload.mass += 2.0;                   // 2 kg more on the base
+    const auto loaded = model.with_inertia(base, payload);
+
+    articulus::Workspace<double> workspace(loaded); // a workspace belongs to one model
+    ```
+
+- **Workspaces and device models:** build new ones for the new model. In Python the default workspace
+  comes with the model.
+- **Not changeable:** the topology, the joint types, the joint placements and the frames. Build a new
+  model for those ([lesson 1](tutorials/01-models.md#build-a-model-in-code)).
+- **Different values per robot of a batch:** upload them to the batch instead
+  ([per-robot parameters](guides/parameters.md)).
 
 ## How do I load a floating-base robot, and what is in `q`?
 
@@ -131,10 +170,15 @@ them. For loops of small calls, capture them once with a CUDA graph (`at.cuda_gr
 
 ## Single or double precision?
 
-Both, on every backend. Single precision is faster, especially on consumer GPUs, and fine for most
-learning workloads; double is the default and the safe choice for optimization and badly conditioned
-problems (constrained dynamics with nearly redundant contacts, for example). In Python, `Model32`
-(`model.to_float32()`) selects single precision.
+Both, on every backend. The model decides which one runs (`model.to_float32()` in Python,
+`model.cast<float>()` in C++).
+
+- **`float`** is faster, most of all on consumer GPUs and in SIMD batches (twice the robots per register).
+  It is usually enough for learning.
+- **`double`** is the default. Prefer it for optimization, finite-difference checks, long rollouts and
+  badly conditioned problems, such as constrained dynamics with nearly redundant contacts.
+
+See [Single and double precision](concepts/precision.md).
 
 ## How do I check that my URDF loaded correctly?
 
@@ -160,10 +204,20 @@ Models are read-only and can be shared. Workspaces and batches are not: one per 
 CUDA calls release the GIL while they run, and each batch has a lock, so sharing one between threads is
 serialized rather than unsafe. SIMD batches have their own worker threads (`threads=`).
 
-## Does Articulus load MJCF, or handle closed loops?
+## What does Articulus not do (yet)?
 
-Not yet: MJCF loading, closed kinematic loops, second-order derivatives and NEON/AVX-512 SIMD backends
-are planned. See [Current limits](concepts/limits.md).
+- **No collision detection or contact search.** Contacts and constrained dynamics take a contact set that
+  you choose.
+- **Joint limits are not enforced.** They are stored, and only `is_configuration_valid` and
+  `random_configuration` use them. No algorithm enforces position, velocity or effort limits.
+- **No closed kinematic loops and no MJCF loading.** Only trees, from URDF or built in code.
+- **No user-defined joint types.**
+- **Per-robot parameters stop at the physics.** They cover inertias, gravity, armature, damping and
+  friction, but not link placements, joint axes or topology.
+- **No second-order derivatives.**
+- **AVX2 is the only SIMD instruction set.** There are no NEON or AVX-512 backends.
+
+MJCF loading, closed loops, second-order derivatives and the NEON/AVX-512 backends are planned.
 
 ## How does it compare with Pinocchio, GRiD, frax and Bard?
 

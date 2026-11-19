@@ -29,9 +29,23 @@ print(np.allclose(acc, A))                    # True
 print(np.allclose(tau[7], arti.rnea(model, Q[7], V[7], A[7])))   # row i is robot i
 # --8<-- [end:algorithms]
 
+# --8<-- [start:copies]
+# Inputs are read in place when they are C-contiguous and of the model's dtype (float64 here).
+tau = batch.rnea(ws, Q, V, A)                 # no copy of Q, V or A
+Q_f32 = Q.astype(np.float32)
+tau = batch.rnea(ws, Q_f32, V, A)             # converted to float64 first: one copy of Q
+Q_t = np.asfortranarray(Q)
+tau = batch.rnea(ws, Q_t, V, A)               # not C-contiguous: one copy too
+print(Q.flags["C_CONTIGUOUS"], Q_t.flags["C_CONTIGUOUS"])   # True False
+# Every call returns a new output array.
+# --8<-- [end:copies]
+
 # --8<-- [start:derivatives]
 dtau_dq, dtau_dv = batch.rnea_derivatives(ws, Q, V, A)        # (robots, nv, nv) each
-tau, q_bar, v_bar, a_bar = batch.rnea_vjp(ws, Q, V, A, tau)   # a cotangent per robot
+tau_bar = np.ones((robots, nv))
+tau, q_bar, v_bar, a_bar = batch.rnea_vjp(ws, Q, V, A, tau_bar)   # one cotangent per robot
+_, q_bar7, _, _ = arti.rnea_vjp(model, Q[7], V[7], A[7], tau_bar[7])
+print(np.allclose(q_bar[7], q_bar7))                          # True: row i is robot i
 # --8<-- [end:derivatives]
 
 # --8<-- [start:timing]

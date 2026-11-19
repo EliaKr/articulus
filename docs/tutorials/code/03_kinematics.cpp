@@ -1,7 +1,8 @@
 // Tutorial 3: kinematics, frames and Jacobians. Run from the repository root.
+#include "tutorial.hpp"
+
 #include <articulus/articulus.hpp>
 
-#include <cmath>
 #include <cstdio>
 #include <random>
 #include <vector>
@@ -25,49 +26,48 @@ int main()
     std::vector<articulus::SE3<double>> bodies(model.num_bodies()), frames(model.num_frames());
     articulus::forward_frame_kinematics(model, workspace, q.data(), bodies.data(), frames.data());
     const int foot = model.frame_index("FL_foot");
-    const articulus::Vec3<double> p = frames[foot].translation; // world position of the frame
+    const articulus::SE3<double>& pose = frames[foot]; // the frame's pose in the world
+    tutorial::print("FL_foot is at", pose.translation); // world position of the frame
+    const articulus::Mat3<double>& R = pose.rotation.rotation; // its axes, as columns
+    std::printf("its z axis points along (%.3f, %.3f, %.3f)\n", R(0, 2), R(1, 2), R(2, 2));
     // --8<-- [end:poses]
-    std::printf("FL_foot at (%.3f, %.3f, %.3f)\n", p.x, p.y, p.z);
 
     // --8<-- [start:velocity]
     articulus::forward_velocities(model, workspace, q.data(), v.data());
-    const articulus::SpatialMotion<double> foot_velocity = articulus::frame_velocity(
+    const articulus::SpatialMotion<double> velocity = articulus::frame_velocity(
         model, workspace, foot, articulus::ReferenceFrame::LocalWorldAligned);
+    tutorial::print("FL_foot angular velocity", velocity.angular); // rad/s, world axes
+    tutorial::print("FL_foot linear velocity", velocity.linear); // m/s of the foot's origin
     // --8<-- [end:velocity]
 
     // --8<-- [start:jacobian]
     std::vector<double> J(6 * nv); // column-major: J[6 * column + row], rows (angular, linear)
     articulus::frame_jacobian(
         model, workspace, q.data(), foot, J.data(), articulus::ReferenceFrame::LocalWorldAligned);
+    // J v is the frame's velocity: (angular, linear), the rows of J
+    tutorial::check(
+        "J v", tutorial::allclose(tutorial::times_columns(J, v), tutorial::to_vector(velocity)));
     // --8<-- [end:jacobian]
 
-    double error = 0.0;
-    const double expected[6]
-        = { foot_velocity.angular.x, foot_velocity.angular.y, foot_velocity.angular.z,
-              foot_velocity.linear.x, foot_velocity.linear.y, foot_velocity.linear.z };
-    for (int row = 0; row < 6; ++row) {
-        double Jv = 0.0;
-        for (int column = 0; column < nv; ++column) {
-            Jv += J[6 * column + row] * v[column];
-        }
-        error = std::fmax(error, std::fabs(Jv - expected[row]));
-    }
-    std::printf("J v equals the frame velocity: %d\n", error < 1e-10);
-
     // --8<-- [start:com]
-    articulus::Vec3<double> com, vcom;
+    articulus::Vec3<double> com, vcom; // world frame
     articulus::center_of_mass(model, workspace, q.data(), v.data(), &com, &vcom);
-    std::vector<double> Jcom(3 * nv);
+    std::vector<double> Jcom(3 * nv); // column-major too: Jcom[3 * column + row]
     articulus::center_of_mass_jacobian(model, workspace, q.data(), Jcom.data());
+    tutorial::check(
+        "Jcom v", tutorial::allclose(tutorial::times_columns(Jcom, v), { vcom.x, vcom.y, vcom.z }));
     // --8<-- [end:com]
 
     // --8<-- [start:workspace]
     articulus::forward_kinematics(model, workspace, q.data()); // poses, kept in the workspace
     articulus::compute_jacobians(model, workspace); // every joint's column, kept too
+    std::vector<std::vector<double>> J_feet;
     for (const char* name : { "FL_foot", "FR_foot", "RL_foot", "RR_foot" }) {
-        articulus::frame_jacobian(model, workspace, model.frame_index(name), J.data(),
+        J_feet.emplace_back(6 * nv);
+        articulus::frame_jacobian(model, workspace, model.frame_index(name), J_feet.back().data(),
             articulus::ReferenceFrame::LocalWorldAligned); // only this foot's support path
     }
+    tutorial::check("same Jacobian", tutorial::allclose(J_feet[0], J)); // at a fraction of the cost
     // --8<-- [end:workspace]
-    return error < 1e-10 ? 0 : 1;
+    return tutorial::exit_code();
 }

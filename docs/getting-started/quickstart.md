@@ -35,7 +35,7 @@ in `assets/urdf/`), after [installing](installation.md).
 
     ---
 
-    Ten short [tutorials](../tutorials/index.md), from models to PyTorch on the GPU.
+    Twelve short [tutorials](../tutorials/index.md), from models to PyTorch on the GPU, contacts and per-robot parameters.
 
 -   **Differentiate**
 

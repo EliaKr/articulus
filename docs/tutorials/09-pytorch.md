@@ -46,6 +46,45 @@ The same functions take CUDA tensors and stay on the device, on PyTorch's curren
     --8<-- "docs/tutorials/code/09_pytorch.py:cuda"
     ```
 
+### Avoiding copies
+
+On the GPU the data should cross between host and device as rarely as possible, and should not be copied
+between GPU buffers either.
+
+**Host and device.**
+
+- `articulus.torch` never moves data between the CPU and the GPU on its own. All the arguments of a call
+  must be on one device; CPU tensors run the CPU path, and mixing devices raises `ValueError`.
+- Create tensors on the device (`torch.zeros(..., device="cuda")`), or move them once, before the loop.
+- `.cpu()`, `.item()`, `float(...)` and `print` of a CUDA tensor copy to the host and wait for the GPU.
+  Keep them out of the loop.
+- Per-robot parameters from CUDA tensors (`at.upload_inertias` and the others) are uploaded without the
+  host too.
+
+**Device to device.**
+
+- `at.aba`, `at.rnea` and their JVPs and VJPs read their input tensors in place and write their outputs
+  straight into the result tensors.
+- The other ops copy their inputs into a batch cached per model and batch size, which is a device-to-device
+  copy.
+- A non-contiguous input, such as a column slice `x[:, :nv]` or a transpose, is copied with
+  `.contiguous()` first. So are two inputs that share memory.
+- Tensors must have the model's dtype: `float64` for a `Model`, `float32` for a `Model32`.
+
+**Allocations.**
+
+- Every call returns new tensors, as any PyTorch op does.
+- In a loop that is not differentiated, `out=` writes into your tensor instead. `aba` and `rnea` then
+  allocate nothing at all.
+- At small batches, the cost is launching the kernels. `at.cuda_graph` captures a loop once and
+  replays it ([PyTorch guide](../guides/pytorch.md#cuda-graphs), [example 19](../examples/19_pytorch_cuda_graphs.md)).
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/09_pytorch.py:cuda_copies"
+    ```
+
 ## Next
 
 - [Lesson 10](10-viewer.md): the viewer.

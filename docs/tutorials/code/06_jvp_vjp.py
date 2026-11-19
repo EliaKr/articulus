@@ -41,8 +41,9 @@ _, dL_dtau, dL_dq, dL_dv = arti.aba_vjp(model, q, v, tau, acceleration - a_targe
 def loss(q, v, tau):
     return 0.5 * np.sum((arti.aba(model, q, v, tau) - a_target) ** 2)
 
+# A finite difference along (eq, ev, etau) against the gradient's dot product with it
 eps = 1e-6
-dq, dv, dtau = rng.standard_normal(nv), rng.standard_normal(nv), rng.standard_normal(nv)
-fd = (loss(arti.integrate(model, q, dq, eps), v + eps * dv, tau + eps * dtau) - loss(q, v, tau)) / eps
-print(np.isclose(fd, dL_dq @ dq + dL_dv @ dv + dL_dtau @ dtau, rtol=1e-4))   # True
+eq, ev, etau = rng.standard_normal(nv), rng.standard_normal(nv), rng.standard_normal(nv)
+fd = (loss(arti.integrate(model, q, eq, eps), v + eps * ev, tau + eps * etau) - loss(q, v, tau)) / eps
+print(np.isclose(fd, dL_dq @ eq + dL_dv @ ev + dL_dtau @ etau, rtol=1e-4))   # True
 # --8<-- [end:gradient]

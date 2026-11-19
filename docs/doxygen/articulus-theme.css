@@ -51,3 +51,7 @@ html.dark-mode {
 }
 #articulus-site-links .articulus-button:hover,
 #articulus-site-links .articulus-button:focus { background: var(--odd-color); opacity: 1; }
+
+/* The title area is taller than the sidebar-only theme assumes (the brief wraps and the site
+   links add a row): without this, the nav tree starts on top of the search box. */
+html { --top-height: 170px; }

@@ -1,0 +1,156 @@
+# 11. Contacts and constrained dynamics
+
+A legged robot stands, walks and pushes through its contacts. Articulus handles contacts in two ways:
+
+| | You give | Articulus returns | Functions |
+|---|---|---|---|
+| **Given forces** | the contact forces $\lambda$ | the dynamics with $J_c^{\mathsf T}\lambda$ added | `rnea`, `aba` and their derivatives, with `contacts=` |
+| **Constrained dynamics** | the contacts that hold | the accelerations **and** the forces that keep the contacts still | `constrained_aba`, `impulse_dynamics` |
+
+Both solve the equation of motion of [lesson 4](04-dynamics.md), with the contacts' forces as external
+forces:
+
+$$
+M(q)\,a + h(q, v) = \tau + J_c(q)^{\mathsf T} \lambda
+$$
+
+- $J_c$ is the **contact Jacobian**: one row per force component. For a point contact its rows map $v$ to
+  the point's linear velocity.
+- $\lambda$ holds the forces of every contact, in the set's order, as the environment applies them to the
+  robot.
+- The constrained dynamics add a condition: the contacts do not accelerate, $J_c\,a + \dot J_c\,v = 0$.
+- There is no collision detection. You choose which contacts are active.
+
+## A contact set
+
+A `ContactSet` lists the contacts. Each one is a frame and a kind:
+
+- **`POINT`**: a 3D force at the frame's origin, like a foot on the ground.
+- **`WRENCH`**: a 6D wrench, torque first, like a flat foot or a grasp.
+
+The coordinates of each contact are `LOCAL_WORLD_ALIGNED` (world axes at the frame, the default), `LOCAL`
+or `WORLD`.
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/11_contacts.py:set"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/11_contacts.cpp:set"
+    ```
+
+## Given forces
+
+When you compute the forces yourself (a spring-damper ground model, a force sensor, a whole-body QP), pass
+them to the dynamics. They enter like the external forces of lesson 4:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/11_contacts.py:given"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/11_contacts.cpp:given"
+    ```
+
+In C++, `ContactForces` pairs the set with its forces. Body wrenches (`external_forces`) can be given in
+the same call, and add to the contacts.
+
+## Constrained dynamics
+
+When the contacts must hold, `constrained_aba` solves for the accelerations and the forces together:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/11_contacts.py:constrained"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/11_contacts.cpp:constrained"
+    ```
+
+- **The solver.** The default is a recursive solver: a few passes of ABA, linear in the number of bodies.
+  `ConstraintSettings(solver=DIRECT)` factors the system instead. `result.residual` tells whether it
+  converged.
+- **Drift.** The condition is on the accelerations, so positions drift slowly in a simulation. Baumgarte
+  gains (`Kp`, `Kd` in the settings) pull the contacts back to reference poses.
+- **Impacts.** `impulse_dynamics` gives the velocity jump when contacts close.
+- **Redundant contacts** (four flat feet, say) have unique accelerations but not unique forces. See
+  [Constrained dynamics](../guides/constrained-dynamics.md) for which forces you get.
+
+## Derivatives
+
+The constrained dynamics have JVPs, VJPs and dense derivatives, like ABA:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/11_contacts.py:derivatives"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/11_contacts.cpp:derivatives"
+    ```
+
+With given forces, the derivatives of RNEA and ABA include the forces too. The derivatives in $\lambda$
+are $-J_c^{\mathsf T}$ for RNEA and $M^{-1}J_c^{\mathsf T}$ for ABA, and the VJPs return $\bar\lambda$
+when given contacts.
+
+## Many robots: SIMD
+
+A batch takes one contact set for all its robots, and each robot's forces as a `(robots, force_dimension)`
+array:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/11_contacts.py:simd"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/11_contacts.cpp:simd"
+    ```
+
+## Many robots: CUDA
+
+On the GPU, the contact set and the given forces are batch state, like the external forces: upload them
+once, and every call uses them until `clear_contacts`:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/11_contacts.py:cuda"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/11_contacts_cuda.cu:cuda"
+    ```
+
+- `constrained_aba_cuda` takes and returns CUDA tensors (Python). In C++ it writes into your device arrays.
+- Each robot converges on its own; `download_constraint_status` gives every robot's refinements and
+  residual.
+- In PyTorch, `at.constrained_aba` and `at.rnea`/`at.aba` with contacts are differentiable
+  ([PyTorch guide](../guides/pytorch.md#constrained-dynamics)).
+
+## Next
+
+- [Lesson 12](12-parameters.md): different masses, gravity and friction for every robot.
+- [Contacts](../guides/contacts.md) and [Constrained dynamics](../guides/constrained-dynamics.md): every
+  option.
+- [Simulation steps](../guides/simulation.md): a whole constrained step, with its derivatives.
