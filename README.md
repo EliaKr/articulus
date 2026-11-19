@@ -174,21 +174,35 @@ analytical-derivative APIs and PyTorch training loops (see [Examples](docs/examp
 The numbers below are a snapshot from the reproducible methodology in
 [the benchmark report](docs/benchmarks/index.md) (which has the full tables, every model/pose combination,
 and run-to-run variability); treat them as directional, not a guarantee for your own hardware.
-Speed-up convention: `P` is Pinocchio time / Articulus scalar-CPU time, `S` is scalar-CPU /
-Articulus SIMD time, `C64`/`C32` are scalar-CPU / Articulus CUDA time in double/float. Values
-above `1.00x` mean Articulus is faster.
+Speed-up convention: `P` is Pinocchio time / Articulus scalar-CPU time, one robot on one thread
+each. The batched columns compare SIMD (on its fastest of 1, 8 and 16 threads) and CUDA in
+double/float against the **best** CPU baseline: Pinocchio or Articulus's own scalar algorithms
+looped over the same batch on their fastest of 1, 8 and 16 threads, per robot, at 4096 and at
+256 robots. Values
+above `1.00x` mean Articulus (or the batched backend) is faster; the f32 columns compare single
+precision with double-precision baselines.
 
-| Algorithm | vs Pinocchio (`P`) | SIMD vs scalar (`S`) | CUDA f64 (`C64`) | CUDA f32 (`C32`) |
-|---|---:|---:|---:|---:|
-| RNEA | 1.75x – 2.19x | 2.12x – 2.40x | 19.20x – 21.95x | 44.33x – 74.22x |
-| ABA | 1.51x – 1.74x | 2.08x – 2.16x | 17.96x – 18.94x | 24.51x – 25.36x |
-| CRBA | 0.90x – 1.21x | 1.01x – 2.03x | 9.09x – 15.98x | 14.47x – 39.79x |
+**4096 robots**
+
+| Algorithm | vs Pinocchio (`P`) | SIMD vs best Pinocchio | SIMD vs best CPU | CUDA f64 vs best Pinocchio | CUDA f64 vs best CPU | CUDA f32 vs best Pinocchio | CUDA f32 vs best CPU |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RNEA | 1.75x – 2.19x | 2.12x – 3.17x | 1.56x – 1.89x | 3.25x – 3.56x | 2.09x – 2.51x | 7.74x – 11.48x | 4.86x – 8.48x |
+| ABA | 1.51x – 1.74x | 1.97x – 2.52x | 1.47x – 1.66x | 2.44x – 2.92x | 1.85x – 1.88x | 3.33x – 3.89x | 2.48x – 2.58x |
+| CRBA | 0.90x – 1.21x | 0.77x – 1.72x | 0.62x – 1.64x | 1.84x – 2.57x | 1.59x – 2.07x | 3.56x – 5.53x | 3.02x – 5.28x |
+
+**256 robots** (SIMD only: a CUDA launch is spread over too few robots at this batch size)
+
+| Algorithm | vs Pinocchio (`P`) | SIMD vs best Pinocchio | SIMD vs best CPU |
+|---|---:|---:|---:|
+| RNEA | 1.75x – 2.19x | 1.18x – 2.51x | 1.02x – 1.57x |
+| ABA | 1.51x – 1.74x | 1.41x – 2.31x | 1.13x – 1.51x |
+| CRBA | 0.90x – 1.21x | 0.79x – 1.39x | 0.96x – 1.19x |
 
 Scalar-CPU CRBA has runtime comparable to Pinocchio, with time ratios of 0.90x–1.21x (see the
 [dynamics results](docs/benchmarks/results/dynamics.md) for profiling details). Scalar-CPU RNEA and ABA show
-1.51x–2.19x speedups relative to Pinocchio. Across these three algorithms, SIMD provides
-1.01x–2.40x speedups relative to scalar CPU, and CUDA provides 9.09x–74.22x depending on
-precision.
+1.51x–2.19x speedups relative to Pinocchio. Against Pinocchio on its fastest thread count, SIMD
+is 1.97x–3.17x faster for RNEA and ABA at 4096 robots (0.77x–1.72x for CRBA, which is behind on
+Talos) and CUDA 1.84x–11.48x depending on the algorithm and precision. At 256 robots SIMD still leads (1.18x–2.51x for RNEA and ABA).
 
 Optional cross-library comparisons are also in `scripts/benchmarks/`: against
 [Bard](https://github.com/YueWang996/bard-pytorch-dynamics) in `bard_benchmark.py`, against

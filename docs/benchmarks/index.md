@@ -25,18 +25,18 @@ Time per complete batch (log scale) for 16 to 4096 robots: Pinocchio and the sca
 one thread (robot by robot) and on 16 threads, SIMD on 1 and 16 threads, and CUDA. The
 labels give the speed-up over Pinocchio of each SIMD bar (Pinocchio on the same number of
 threads) and of each CUDA bar (Pinocchio on its fastest thread count; "<1×" where CUDA is
-slower), compute only; the hatched caps are what the end-to-end call adds to compute (copies
-on the host, transfers on the GPU). Pinocchio has no VJP: in the ABA VJP row its bars are the
+slower), compute only; the hatched caps on the CUDA bars are what the end-to-end call adds to
+compute (the host-device transfers; the host backends are compute only). Pinocchio has no VJP: in the ABA VJP row its bars are the
 ABA derivatives followed by the products with the cotangent.
 
 ![Heatmaps of the speed-up of the scalar CPU on 16 threads, SIMD on 16 threads, CUDA double and CUDA float over Pinocchio, per robot, algorithm and batch size](figures/speedup-light.svg#only-light)
 ![Heatmaps of the speed-up of the scalar CPU on 16 threads, SIMD on 16 threads, CUDA double and CUDA float over Pinocchio, per robot, algorithm and batch size](figures/speedup-dark.svg#only-dark)
 
 Speed-up over Pinocchio running the same batch on as many threads (CUDA: on its fastest
-thread count), per robot, algorithm and batch size, compute (top) and end-to-end (bottom). The
+thread count), per robot, algorithm and batch size, compute only. The
 first column is Articulus's scalar algorithms looped over the batch the same way (no SIMD).
 Pinocchio has no VJP: the VJP rows compare with its derivatives followed by the products with
-the cotangent (compute only; the products have no end-to-end timing). Blue: Articulus faster; red:
+the cotangent. Blue: Articulus faster; red:
 Pinocchio faster.
 
 ![Heatmaps of the speed-up of the matrix-free RNEA and ABA JVPs and VJPs over the dense Jacobian route, per robot](figures/products-light.svg#only-light)
@@ -95,10 +95,10 @@ see the variability summary for how much a single cell can be trusted):
   8.4-11x and 15-22x. Single precision gains the most on the kinematics and RNEA (2.3-3.4x over
   double) and the least on ABA (1.3-1.4x) and the target-frame queries (1.2x). At small batches a CUDA call is
   launch-bound and slower than the CPU (see "Batch size").
-- **End-to-end** values show the transfer floor: for small algorithms, moving the state and
-  outputs can dominate the device computation, and for the dense outputs (CRBA, the inverse,
-  the derivatives) the transfers leave CUDA behind Pinocchio on 16 threads even at 4096
-  robots (see the speed-up figure). Applications should keep data resident on the device
+- **CUDA end-to-end** values show the transfer floor: for small algorithms, moving the state
+  and outputs can dominate the device computation, and for the dense outputs (CRBA, the
+  inverse, the derivatives) the transfers cost several times the computation even at 4096
+  robots (see the batch figure's hatched caps and the families' end-to-end tables). Applications should keep data resident on the device
   when chaining several CUDA algorithms (the Python bindings' `*_cuda` forms and
   `articulus.torch` do).
 - **Matrix-free products** beat the dense route on every robot and backend, by more on the

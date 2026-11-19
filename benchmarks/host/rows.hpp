@@ -2,11 +2,17 @@
 
 // The rows every per-robot dense algorithm (RNEA, ABA, CRBA and their derivatives) gets:
 //
-//   CPU           one robot, scalar; "compute" and "end-to-end" (inputs copied in first)
-//   SIMD          every robot, batched on --threads workers (SIMD-<N>T with several);
-//                 "compute" and "end-to-end" (upload, compute, download)
+//   CPU           one robot, scalar
+//   SIMD          every robot, batched on --threads workers (SIMD-<N>T with several), on a
+//                 BatchView of the robot-major state (no copies)
 //   CPU-<N>T      with several --threads: every robot through the scalar algorithm on that many
-//                 workers, each with its own workspace; "compute" only
+//                 workers, each with its own workspace
+//
+// Every host row is "compute" only: the inputs and outputs already live in host memory, so an
+// "end-to-end" row would only time the copies of the simd::Batch API (CUDA has end-to-end rows).
+//
+// loop_row() is the CPU-<N>T / Pinocchio-<N>T timing every family uses, with whatever state its
+// workers need (kinematics, Jacobians, COM, contacts and centroidal rows call it directly).
 //
 // Every row's checksum is robot 0's whole output, so all of them report the same value.
 
@@ -20,22 +26,13 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <initializer_list>
 #include <memory>
 #include <string_view>
 #include <vector>
 
 namespace articulus::benchmarks
 {
-
-    // Which of (q, v, a, tau) an algorithm reads: copied in by the CPU end-to-end row and
-    // uploaded by the SIMD end-to-end row.
-    enum InputMask : unsigned
-    {
-        uses_q = 1,
-        uses_v = 2,
-        uses_a = 4,
-        uses_tau = 8,
-    };
 
     template <class T> struct ScalarWorker
     {
@@ -49,35 +46,19 @@ namespace articulus::benchmarks
     // `output_size` entries to `out`.
     template <class T, class Scalar>
     void scalar_rows(const Options& options, const Model<T>& model, const BatchState<T>& state,
-        std::string_view algorithm, unsigned inputs, std::size_t output_size, Scalar&& scalar)
+        std::string_view algorithm, std::size_t output_size, Scalar&& scalar)
     {
         if (!report().wants(algorithm) || !report().wants_backend("CPU")) {
             return;
         }
         ScalarWorker<T> worker(model);
-        const RobotInputs<T> input = first_robot(model, state);
-        RobotInputs<T> work = input;
+        RobotInputs<T> work = first_robot(model, state);
         std::vector<T> out(output_size);
-        const auto call = [&] {
-            scalar(
-                worker, work.q.data(), work.v.data(), work.a.data(), work.tau.data(), out.data());
-        };
-        host_rows(
-            options, "CPU", 1, algorithm, call,
+        host_row(
+            options, "CPU", 1, "compute", algorithm,
             [&] {
-                if (inputs & uses_q) {
-                    std::copy(input.q.begin(), input.q.end(), work.q.begin());
-                }
-                if (inputs & uses_v) {
-                    std::copy(input.v.begin(), input.v.end(), work.v.begin());
-                }
-                if (inputs & uses_a) {
-                    std::copy(input.a.begin(), input.a.end(), work.a.begin());
-                }
-                if (inputs & uses_tau) {
-                    std::copy(input.tau.begin(), input.tau.end(), work.tau.begin());
-                }
-                call();
+                scalar(worker, work.q.data(), work.v.data(), work.a.data(), work.tau.data(),
+                    out.data());
             },
             [&] { return checksum_all(out); });
     }
@@ -98,13 +79,54 @@ namespace articulus::benchmarks
         });
     }
 
+    // Whether the batched loop rows of `backend` ("CPU-loop" or "Pinocchio-loop") run in this
+    // process: families check it before allocating a whole batch's worth of loop state.
+    inline bool wants_loops(std::string_view backend) { return report().wants_backend(backend); }
+
+    // Whether the --filter selects any of `algorithms` (to skip building state only they use).
+    inline bool wants_any(std::initializer_list<std::string_view> algorithms)
+    {
+        return std::any_of(algorithms.begin(), algorithms.end(),
+            [](std::string_view algorithm) { return report().wants(algorithm); });
+    }
+
+    // The batched loop row of `backend` ("CPU-loop", reported as CPU-<N>T, or "Pinocchio-loop",
+    // Pinocchio-<N>T): `job(worker, robot)` for every robot of the batch on --threads workers,
+    // each owning the state `make_worker()` returns (a std::unique_ptr). The job writes robot
+    // `robot`'s result to its own slot of a batch array (or, for a query on cached state, leaves
+    // it in that robot's own cache), so nothing a worker computes is overwritten before the
+    // call returns, as with the SIMD rows. "compute" only; `checksum()` reads robot 0's result
+    // after timing.
+    template <class MakeWorker, class Job, class Checksum>
+    void loop_row(const Options& options, std::string_view backend, std::string_view algorithm,
+        MakeWorker&& make_worker, Job&& job, Checksum&& checksum)
+    {
+        if (!report().wants(algorithm) || !report().wants_backend(backend)) {
+            return;
+        }
+        const int robots = options.robots;
+        articulus::simd::detail::ThreadPool pool(report().threads());
+        std::vector<decltype(make_worker())> workers;
+        for (int worker = 0; worker < pool.thread_count(); ++worker) {
+            workers.push_back(make_worker());
+        }
+        host_row(
+            options, backend, robots, "compute", algorithm,
+            [&] {
+                for_each_loop_robot(pool, robots, [&](int robot, int worker) {
+                    job(*workers[static_cast<std::size_t>(worker)], robot);
+                });
+            },
+            checksum);
+    }
+
     // The CPU-<N>T row: `scalar` (as for scalar_rows) for every robot of the batch, each with its
     // own inputs, writing `output_size` entries to its own slot of a robot-major output.
     template <class T, class Scalar>
     void scalar_loop_rows(const Options& options, const Model<T>& model, const BatchState<T>& state,
         std::string_view algorithm, std::size_t output_size, Scalar&& scalar)
     {
-        if (!report().wants(algorithm) || !report().wants_backend("CPU-loop")) {
+        if (!report().wants(algorithm) || !wants_loops("CPU-loop")) {
             return;
         }
         const int robots = options.robots;
@@ -112,20 +134,13 @@ namespace articulus::benchmarks
         const std::size_t nv = static_cast<std::size_t>(model.nv());
         const RobotInputs<T> in = pack_robots(model, state, robots);
         std::vector<T> out(output_size * static_cast<std::size_t>(robots));
-        articulus::simd::detail::ThreadPool pool(report().threads());
-        std::vector<std::unique_ptr<ScalarWorker<T>>> workers;
-        for (int worker = 0; worker < pool.thread_count(); ++worker) {
-            workers.push_back(std::make_unique<ScalarWorker<T>>(model));
-        }
-        host_row(
-            options, "CPU-loop", robots, "compute", algorithm,
-            [&] {
-                for_each_loop_robot(pool, robots, [&](int robot, int worker) {
-                    const std::size_t r = static_cast<std::size_t>(robot);
-                    scalar(*workers[static_cast<std::size_t>(worker)], in.q.data() + r * nq,
-                        in.v.data() + r * nv, in.a.data() + r * nv, in.tau.data() + r * nv,
-                        out.data() + r * output_size);
-                });
+        loop_row(
+            options, "CPU-loop", algorithm,
+            [&] { return std::make_unique<ScalarWorker<T>>(model); },
+            [&](ScalarWorker<T>& worker, int robot) {
+                const std::size_t r = static_cast<std::size_t>(robot);
+                scalar(worker, in.q.data() + r * nq, in.v.data() + r * nv, in.a.data() + r * nv,
+                    in.tau.data() + r * nv, out.data() + r * output_size);
             },
             [&] { return checksum_entries(out.data(), output_size); });
     }
@@ -141,31 +156,23 @@ namespace articulus::benchmarks
         std::string_view algorithm, std::size_t output_size, Compute&& compute, Store&& store,
         Checksum&& checksum)
     {
-        if (!report().wants(algorithm) || !report().wants_backend("Pinocchio-loop")) {
+        if (!report().wants(algorithm) || !wants_loops("Pinocchio-loop")) {
             return;
         }
-        const int robots = options.robots;
-        std::vector<PinocchioInputs> inputs;
-        inputs.reserve(static_cast<std::size_t>(robots));
-        for (int robot = 0; robot < robots; ++robot) {
-            inputs.push_back(pinocchio_inputs(model, pin_model, state, robot));
-        }
-        std::vector<double> out(output_size * static_cast<std::size_t>(robots));
-        articulus::simd::detail::ThreadPool pool(report().threads());
-        std::vector<pinocchio::Data, Eigen::aligned_allocator<pinocchio::Data>> data(
-            static_cast<std::size_t>(pool.thread_count()), pinocchio::Data(pin_model));
-        host_row(
-            options, "Pinocchio-loop", robots, "compute", algorithm,
-            [&] {
-                for_each_loop_robot(pool, robots, [&](int robot, int worker) {
-                    pinocchio::Data& d = data[static_cast<std::size_t>(worker)];
-                    compute(d, inputs[static_cast<std::size_t>(robot)]);
-                    store(d, out.data() + static_cast<std::size_t>(robot) * output_size);
-                });
+        const std::vector<PinocchioInputs> inputs
+            = pinocchio_batch_inputs(model, pin_model, state, options.robots);
+        std::vector<double> out(output_size * static_cast<std::size_t>(options.robots));
+        loop_row(
+            options, "Pinocchio-loop", algorithm,
+            [&] { return std::make_unique<pinocchio::Data>(pin_model); },
+            [&](pinocchio::Data& d, int robot) {
+                compute(d, inputs[static_cast<std::size_t>(robot)]);
+                store(d, out.data() + static_cast<std::size_t>(robot) * output_size);
             },
             [&] {
-                compute(data[0], inputs[0]);
-                return checksum(data[0]);
+                pinocchio::Data d(pin_model);
+                compute(d, inputs[0]);
+                return checksum(d);
             });
     }
 #endif
@@ -173,13 +180,12 @@ namespace articulus::benchmarks
     // `compute(view, workspace, work)` runs the batched algorithm on the robot-major
     // state `work` (a copy of `state`, so an algorithm that writes its output into the
     // state does not change the next algorithm's inputs) and returns its robot-major
-    // output. `end_to_end(batch, destination)` runs it on a Batch whose state was just
-    // uploaded and returns the downloaded output. An output of `parts` arrays one after the
-    // other (each `output_size / parts` values per robot) checks robot 0's block of each.
-    template <class T, int Width, class Compute, class EndToEnd>
+    // output. An output of `parts` arrays one after the other (each `output_size / parts`
+    // values per robot) checks robot 0's block of each.
+    template <class T, int Width, class Compute>
     void simd_rows(const Options& options, const Model<T>& model, const BatchState<T>& state,
-        std::string_view algorithm, unsigned inputs, std::size_t output_size, Compute&& compute,
-        EndToEnd&& end_to_end, std::size_t parts = 1)
+        std::string_view algorithm, std::size_t output_size, Compute&& compute,
+        std::size_t parts = 1)
     {
         if (!report().wants(algorithm) || !report().wants_backend("SIMD")) {
             return;
@@ -201,20 +207,6 @@ namespace articulus::benchmarks
         host_row(
             options, "SIMD", robots, "compute", algorithm,
             [&] { output = compute(view, workspace, work); }, checksum);
-
-        BatchState<T> destination(model, robots);
-        articulus::simd::Batch<T, Width> batch(model, robots, options.threads);
-        apply_parameter_mode(options, model, robots, batch.workspace());
-        host_row(
-            options, "SIMD", robots, "end-to-end", algorithm,
-            [&] {
-                batch.upload_state(state);
-                if (inputs & uses_tau) {
-                    batch.upload_tau(state);
-                }
-                output = end_to_end(batch, destination);
-            },
-            checksum);
     }
 
 } // namespace articulus::benchmarks

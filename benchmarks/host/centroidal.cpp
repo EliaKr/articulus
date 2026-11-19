@@ -19,8 +19,13 @@
 //
 // Pinocchio has the NLE, Gravity, PE, KE, Coriolis, CMM, CMM-rate, AG, dAG and Centroidal-deriv
 // rows.
+//
+// With several --threads, CPU-<N>T and Pinocchio-<N>T run Centroidal-deriv over the batch
+// (rows.hpp loop_row; "compute" only), every robot's four 6 x nv outputs written to its slots of
+// batch arrays.
 
 #include "families.hpp"
+#include "rows.hpp"
 
 #include "../support/checksum.hpp"
 #include "../support/models.hpp"
@@ -49,6 +54,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <memory>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -94,8 +100,7 @@ namespace articulus::benchmarks
             JvpWorkspace<T> jvp(model);
             VjpWorkspace<T> vjp(model);
             DerivativeWorkspace<T> derivatives(model);
-            const RobotInputs<T> input = first_robot(model, state);
-            RobotInputs<T> in = input;
+            const RobotInputs<T> in = first_robot(model, state);
             const std::size_t nv = static_cast<std::size_t>(model.nv());
             const std::vector<T> dq = cotangent<T>(nv), dv = cotangent<T>(nv),
                                  bar = cotangent<T>(nv);
@@ -105,12 +110,7 @@ namespace articulus::benchmarks
             std::vector<T> dC(nv * nv);
             const std::vector<T> C_bar = cotangent<T>(nv * nv), map_bar = cotangent<T>(nv * 6);
             const auto row = [&](const char* algorithm, auto&& compute, const std::vector<T>& out) {
-                host_rows(
-                    options, "CPU", 1, algorithm, compute,
-                    [&] {
-                        in = input;
-                        compute();
-                    },
+                host_row(options, "CPU", 1, "compute", algorithm, compute,
                     [&] { return checksum_all(out); });
             };
             const T* q = in.q.data();
@@ -339,8 +339,39 @@ namespace articulus::benchmarks
         }
 
         template <class T>
+        void cpu_loop_rows(
+            const Options& options, const Model<T>& model, const BatchState<T>& state)
+        {
+            if (!wants_loops("CPU-loop") || !report().wants("Centroidal-deriv")) {
+                return;
+            }
+            const int robots = options.robots;
+            const std::size_t count = static_cast<std::size_t>(robots);
+            const std::size_t nq = static_cast<std::size_t>(model.nq());
+            const std::size_t nv = static_cast<std::size_t>(model.nv());
+            const RobotInputs<T> in = pack_robots(model, state, robots);
+            std::vector<T> A(nv * 6 * count), dA(A), dA2(A), dA3(A);
+            const auto slot = [&](std::vector<T>& values, int r) {
+                return values.data() + static_cast<std::size_t>(r) * 6 * nv;
+            };
+            loop_row(
+                options, "CPU-loop", "Centroidal-deriv",
+                [&] { return std::make_unique<Workspace<T>>(model); },
+                [&](Workspace<T>& ws, int r) {
+                    const std::size_t i = static_cast<std::size_t>(r);
+                    articulus::centroidal_dynamics_derivatives(model, ws, in.q.data() + i * nq,
+                        in.v.data() + i * nv, in.a.data() + i * nv, slot(dA, r), slot(dA2, r),
+                        slot(dA3, r), slot(A, r));
+                },
+                [&] { return checksum_entries(dA2.data(), 6 * nv); });
+        }
+
+        template <class T>
         void simd_rows(const Options& options, const Model<T>& model, const BatchState<T>& state)
         {
+            if (!report().wants_backend("SIMD")) {
+                return;
+            }
             constexpr int Width = articulus::simd::native_width_v<T>;
             namespace simd = articulus::simd;
             const int robots = options.robots;
@@ -348,8 +379,6 @@ namespace articulus::benchmarks
             const std::size_t nv = static_cast<std::size_t>(model.nv());
             simd::Workspace<T, Width> ws(model, robots, options.threads);
             apply_parameter_mode(options, model, robots, ws);
-            simd::Batch<T, Width> batch(model, robots, options.threads);
-            apply_parameter_mode(options, model, robots, batch.workspace());
             const std::vector<T> dq = cotangent<T>(nv, count), dv = cotangent<T>(nv, count),
                                  bar = cotangent<T>(nv, count), f = cotangent<T>(6, count),
                                  df = cotangent<T>(6, count);
@@ -362,12 +391,7 @@ namespace articulus::benchmarks
             const T* a = state.a.data();
             const auto row = [&](const char* algorithm, auto&& compute, const std::vector<T>& out,
                                  std::size_t entries) {
-                host_rows(
-                    options, "SIMD", robots, algorithm, compute,
-                    [&] {
-                        batch.upload_state(state);
-                        compute();
-                    },
+                host_row(options, "SIMD", robots, "compute", algorithm, compute,
                     [&, entries] { return checksum_entries(out.data(), entries); });
             };
 
@@ -636,6 +660,39 @@ namespace articulus::benchmarks
                 },
                 [&] { return checksum_matrix(dhdot_dq); });
         }
+
+        void pinocchio_loop_rows(const Options& options, const ModelSpec& spec,
+            const Model<double>& model, const BatchState<double>& state)
+        {
+            if (!wants_loops("Pinocchio-loop") || !report().wants("Centroidal-deriv")) {
+                return;
+            }
+            const pinocchio::Model pin_model
+                = make_pinocchio_model(spec, options.free_floating_base);
+            check_pinocchio_dimensions(model, pin_model, spec.name);
+            const int robots = options.robots;
+            const std::size_t count = static_cast<std::size_t>(robots);
+            const std::size_t nv = static_cast<std::size_t>(pin_model.nv);
+            const std::vector<PinocchioInputs> in
+                = pinocchio_batch_inputs(model, pin_model, state, robots);
+            std::vector<double> dh_dq(6 * nv * count), dhdot_dq(dh_dq), dhdot_dv(dh_dq),
+                dhdot_da(dh_dq);
+            using Block = Eigen::Map<Eigen::Matrix<double, 6, Eigen::Dynamic>>;
+            const auto slot = [&](std::vector<double>& values, int r) {
+                return Block(values.data() + static_cast<std::size_t>(r) * 6 * nv, 6, pin_model.nv);
+            };
+            loop_row(
+                options, "Pinocchio-loop", "Centroidal-deriv",
+                [&] { return std::make_unique<pinocchio::Data>(pin_model); },
+                [&](pinocchio::Data& d, int r) {
+                    const PinocchioInputs& x = in[static_cast<std::size_t>(r)];
+                    Block a = slot(dh_dq, r), b = slot(dhdot_dq, r), c = slot(dhdot_dv, r),
+                          e = slot(dhdot_da, r);
+                    pinocchio::computeCentroidalDynamicsDerivatives(
+                        pin_model, d, x.q, x.v, x.a, a, b, c, e);
+                },
+                [&] { return checksum_entries(dhdot_dq.data(), 6 * nv); });
+        }
 #endif
 
         template <class T>
@@ -645,11 +702,13 @@ namespace articulus::benchmarks
             const Model<T> model = model_double.template cast<T>();
             const BatchState<T> state = make_state(model, options.robots, pose);
             cpu_rows(options, model, state);
+            cpu_loop_rows(options, model, state);
             simd_rows(options, model, state);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             if constexpr (std::is_same_v<T, double>) {
                 if (want_pinocchio_rows<T>(options)) {
                     pinocchio_rows(options, spec, model, state);
+                    pinocchio_loop_rows(options, spec, model, state);
                 }
             }
 #else

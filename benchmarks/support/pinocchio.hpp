@@ -1,6 +1,6 @@
 #pragma once
 
-// Pinocchio counterparts of the benchmark models and inputs (single-robot rows only).
+// Pinocchio counterparts of the benchmark models and inputs.
 
 #include "models.hpp"
 #include "report.hpp"
@@ -227,6 +227,18 @@ namespace articulus::benchmarks
             Eigen::VectorXd(pin_model.nv), Eigen::VectorXd(pin_model.nv) };
         copy_state_to_pinocchio(
             model, pin_model, state, inputs.q, inputs.v, inputs.a, inputs.tau, robot);
+        return inputs;
+    }
+
+    // Every robot's inputs of a batch, for the Pinocchio-<N>T rows.
+    inline std::vector<PinocchioInputs> pinocchio_batch_inputs(const Model<double>& model,
+        const pinocchio::Model& pin_model, const BatchState<double>& state, int robots)
+    {
+        std::vector<PinocchioInputs> inputs;
+        inputs.reserve(static_cast<std::size_t>(robots));
+        for (int robot = 0; robot < robots; ++robot) {
+            inputs.push_back(pinocchio_inputs(model, pin_model, state, robot));
+        }
         return inputs;
     }
 

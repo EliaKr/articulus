@@ -11,9 +11,9 @@ swap them. Cells are medians over the repetitions, exactly as in make_tables.py.
 
   batch      time per complete batch (log), clustered by batch size, one panel per robot and
              algorithm; Pinocchio and the scalar CPU run the batch robot by robot on one thread,
-             and a hatched cap shows what end-to-end adds to compute
+             and a hatched cap shows what CUDA's end-to-end (transfers) adds to compute
   speedup    speed-up over Pinocchio per (robot, algorithm) and batch size, a heatmap per
-             backend, compute and end-to-end
+             backend, compute only
   products   matrix-free JVP/VJP speed-up over the dense-Jacobian route, per robot
   problems   whole problems against other libraries (their time / Articulus's), per problem,
              robot and batch size, from the problem_benchmark.py CSVs (--problems)
@@ -275,7 +275,8 @@ def bar_color(theme, implementation, threads):
 
 def figure_batch(run, theme):
     """Time per complete batch (log scale), clustered by batch size, one panel per robot and
-    algorithm; the hatched cap is what end-to-end adds to compute, and each SIMD/CUDA bar is
+    algorithm; the hatched cap is what CUDA's end-to-end adds to compute (the host backends are
+    compute only), and each SIMD/CUDA bar is
     labelled with its speed-up over Pinocchio (PINOCCHIO_BASELINE)."""
     algorithms, robots, batches = PICKS["batch_algorithms"], PICKS["robots"], PICKS["batches"]
     bars = [b for b in BATCH_BARS
@@ -348,7 +349,7 @@ def figure_batch(run, theme):
                                                 label=text))
     handles.append(matplotlib.patches.Patch(facecolor=theme["surface"], edgecolor=theme["muted"],
                                             hatch="////", linewidth=0.4,
-                                            label="end-to-end extra (copies, transfers)"))
+                                            label="CUDA end-to-end extra (transfers)"))
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.0), ncol=9,
                frameon=False, fontsize=7.5, labelcolor=theme["text"])
     fig.text(0.5, 0.008, "Log-scale time axis. Labels: speed-up over Pinocchio of the SIMD bars "
@@ -363,49 +364,39 @@ def figure_batch(run, theme):
 def figure_speedup(run, theme):
     """Speed-up over Pinocchio per (robot, algorithm) row and batch size, Pinocchio running the
     batch on as many threads as the backend (CUDA: Pinocchio's fastest thread count, see
-    PINOCCHIO_BASELINE); compute (top) and end-to-end (bottom), one column per backend."""
+    PINOCCHIO_BASELINE), compute only, one column per backend. (The host backends have no
+    end-to-end rows; CUDA's transfers are the hatched caps of the batch figure.)"""
     algorithms, robots = PICKS["speedup_algorithms"], PICKS["robots"]
     batches = PICKS["batches"]
     backends = PICKS["speedup_backends"]
     rows = [(row, label, algo, pin_algo) for label, algo, pin_algo in algorithms
             for row in robots if run.get(row, "Pinocchio", pin_algo)]
-    # The products are timed compute only: the end-to-end half keeps the rows that have it.
-    modes = [("compute", rows),
-             ("end-to-end", [r for r in rows if any(run.get(r[0], b, r[2], "end-to-end", robots=n)
-                                                    for b in backends for n in batches)])]
-    height = 0.22 * (len(modes[0][1]) + len(modes[1][1])) + 1.4
-    fig, grid = plt.subplots(2, len(backends), squeeze=False, figsize=(3.3 * len(backends) + 1.2,
-                                                                         height),
-                             gridspec_kw={"height_ratios": [len(m[1]) for m in modes]})
+    height = 0.22 * len(rows) + 1.2
+    fig, grid = plt.subplots(1, len(backends), squeeze=False,
+                             figsize=(3.3 * len(backends) + 1.2, height))
     fig.patch.set_facecolor(theme["surface"])
     fig.subplots_adjust(left=0.16, right=0.99, top=1 - 0.45 / height, bottom=0.95 / height,
-                        wspace=0.08, hspace=0.75 / (height / 2))
-    for m, (mode, mode_rows) in enumerate(modes):
-        for c, backend in enumerate(backends):
-            values = []
-            for row, _, algo, pin_algo in mode_rows:
-                line = []
-                for n in batches:
-                    pin = pinocchio_per_robot(run, row, backend, pin_algo, n)
-                    value = run.get(row, backend, algo, mode, robots=n)
-                    if value is None and backend.startswith("CPU-"):
-                        # The threaded loops already write every robot into a batch array.
-                        value = run.get(row, backend, algo, robots=n)
-                    line.append(pin / value if pin and value else None)
-                values.append(line)
-            ax = grid[m][c]
-            what = "compute" if mode == "compute" else "end-to-end (with copies / transfers)"
-            heatmap(ax, theme, [f"{row[0]} · {label}" for row, label, _, _ in mode_rows], batches,
-                    values, f"{LABELS[backend]}, {what}")
-            if c:
-                ax.set_yticklabels([])
+                        wspace=0.08)
+    for c, backend in enumerate(backends):
+        values = []
+        for row, _, algo, pin_algo in rows:
+            line = []
+            for n in batches:
+                pin = pinocchio_per_robot(run, row, backend, pin_algo, n)
+                value = run.get(row, backend, algo, robots=n)
+                line.append(pin / value if pin and value else None)
+            values.append(line)
+        ax = grid[0][c]
+        heatmap(ax, theme, [f"{row[0]} · {label}" for row, label, _, _ in rows], batches,
+                values, f"{LABELS[backend]}, compute")
+        if c:
+            ax.set_yticklabels([])
     heat_footer(fig, theme, "Pinocchio",
                 "Pinocchio runs the batch on as many threads as the CPU and SIMD columns (one robot "
                 "per call, a pool of workers); the CUDA columns against Pinocchio's fastest thread "
                 "count.\nCPU 16T: Articulus's scalar algorithms over the batch the same way (no "
-                "SIMD); they write a batch array, so compute and end-to-end are the same. VJP rows: "
-                "against Pinocchio's derivatives followed by the products with the cotangent, "
-                "compute only.")
+                "SIMD). VJP rows: against Pinocchio's derivatives followed by the products with the "
+                "cotangent.")
     return fig
 
 

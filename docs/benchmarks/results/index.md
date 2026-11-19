@@ -3,8 +3,8 @@
 Every family has the same layout: one table per robot (click a robot to open it), rows =
 the family's algorithms, columns = the backends, compute-only nanoseconds per robot, the
 batched backends at 4096 robots, the fastest cell in bold and `-` where a backend has no
-such row. Below each, the end-to-end table gives end-to-end time over compute time per
-backend (median over the robots, with the range).
+such row. Below each, the end-to-end table gives CUDA's end-to-end time over its compute
+time (median over the robots, with the range); the host backends are timed compute only.
 
 **Large batches.** The batch arrays are robot-major, and the algorithms with large outputs
 write each robot's outputs as one contiguous run (see "Allocation, memory, and batch size" in

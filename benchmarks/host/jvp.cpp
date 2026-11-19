@@ -322,7 +322,7 @@ namespace articulus::benchmarks
                     in.a.data(), one_dq.data(), one_dv.data(), one_da.data(), &frame, 1,
                     pose.data(), velocity.data(), acceleration.data());
             };
-            host_rows(options, "CPU", 1, "Frame-jvp", compute, compute,
+            host_row(options, "CPU", 1, "compute", "Frame-jvp", compute,
                 [&] { return checksum_entries(pose.data(), std::size_t { 6 }); });
 
             articulus::simd::Workspace<T, Width> batch(model, robots, options.threads);
@@ -335,7 +335,7 @@ namespace articulus::benchmarks
                     state.a.data(), dq.data(), dv.data(), da.data(), &frame, 1, batch_pose.data(),
                     batch_velocity.data(), batch_acceleration.data());
             };
-            host_rows(options, "SIMD", robots, "Frame-jvp", compute_batch, compute_batch,
+            host_row(options, "SIMD", robots, "compute", "Frame-jvp", compute_batch,
                 [&] { return checksum_entries(batch_pose.data(), std::size_t { 6 }); });
 
             std::vector<T> tangent(n * 6), batch_tangent(n * 6 * robots);
@@ -343,27 +343,26 @@ namespace articulus::benchmarks
                 articulus::frame_jacobian_jvp(model, workspace, in.q.data(), one_dq.data(), frame,
                     static_cast<T*>(nullptr), tangent.data());
             };
-            host_rows(options, "CPU", 1, "Frame-J-jvp", compute_jacobian, compute_jacobian,
+            host_row(options, "CPU", 1, "compute", "Frame-J-jvp", compute_jacobian,
                 [&] { return checksum_entries(tangent.data(), n * 6); });
             const auto compute_jacobian_batch = [&] {
                 articulus::simd::frame_jacobian_jvp(model, batch, state.q.data(), dq.data(), frame,
                     static_cast<T*>(nullptr), batch_tangent.data());
             };
-            host_rows(options, "SIMD", robots, "Frame-J-jvp", compute_jacobian_batch,
-                compute_jacobian_batch,
+            host_row(options, "SIMD", robots, "compute", "Frame-J-jvp", compute_jacobian_batch,
                 [&] { return checksum_entries(batch_tangent.data(), n * 6); });
 
             const auto compute_body = [&] {
                 articulus::body_jacobian_jvp(model, workspace, in.q.data(), one_dq.data(), body,
                     static_cast<T*>(nullptr), tangent.data());
             };
-            host_rows(options, "CPU", 1, "Body-J-jvp", compute_body, compute_body,
+            host_row(options, "CPU", 1, "compute", "Body-J-jvp", compute_body,
                 [&] { return checksum_entries(tangent.data(), n * 6); });
             const auto compute_body_batch = [&] {
                 articulus::simd::body_jacobian_jvp(model, batch, state.q.data(), dq.data(), body,
                     static_cast<T*>(nullptr), batch_tangent.data());
             };
-            host_rows(options, "SIMD", robots, "Body-J-jvp", compute_body_batch, compute_body_batch,
+            host_row(options, "SIMD", robots, "compute", "Body-J-jvp", compute_body_batch,
                 [&] { return checksum_entries(batch_tangent.data(), n * 6); });
 
             std::vector<T> com_tangent(n * 3), batch_com_tangent(n * 3 * robots);
@@ -371,13 +370,13 @@ namespace articulus::benchmarks
                 articulus::center_of_mass_jacobian_jvp(model, workspace, in.q.data(), one_dq.data(),
                     static_cast<T*>(nullptr), com_tangent.data());
             };
-            host_rows(options, "CPU", 1, "COM-J-jvp", compute_com, compute_com,
+            host_row(options, "CPU", 1, "compute", "COM-J-jvp", compute_com,
                 [&] { return checksum_entries(com_tangent.data(), n * 3); });
             const auto compute_com_batch = [&] {
                 articulus::simd::center_of_mass_jacobian_jvp(model, batch, state.q.data(),
                     dq.data(), static_cast<T*>(nullptr), batch_com_tangent.data());
             };
-            host_rows(options, "SIMD", robots, "COM-J-jvp", compute_com_batch, compute_com_batch,
+            host_row(options, "SIMD", robots, "compute", "COM-J-jvp", compute_com_batch,
                 [&] { return checksum_entries(batch_com_tangent.data(), n * 3); });
         }
 

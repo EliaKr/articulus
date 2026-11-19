@@ -31,7 +31,6 @@ namespace articulus::benchmarks
             constexpr int Width = articulus::simd::native_width_v<T>;
             using View = articulus::simd::BatchView<T, Width>;
             using SimdWorkspace = articulus::simd::Workspace<T, Width>;
-            using Batch = articulus::simd::Batch<T, Width>;
             const Model<T> model = model_double.template cast<T>();
             const BatchState<T> state = make_state(model, options.robots, pose);
             const std::size_t nv = static_cast<std::size_t>(model.nv());
@@ -40,35 +39,23 @@ namespace articulus::benchmarks
             const auto rnea_scalar
                 = [&](ScalarWorker<T>& worker, const T* q, const T* v, const T* a, const T*,
                       T* tau) { articulus::rnea(model, worker.workspace, q, v, a, tau); };
-            scalar_rows(options, model, state, "RNEA", uses_q | uses_v | uses_a, nv, rnea_scalar);
+            scalar_rows(options, model, state, "RNEA", nv, rnea_scalar);
             scalar_loop_rows(options, model, state, "RNEA", nv, rnea_scalar);
-            simd_rows<T, Width>(
-                options, model, state, "RNEA", uses_q | uses_v | uses_a, nv,
+            simd_rows<T, Width>(options, model, state, "RNEA", nv,
                 [&](View& view, SimdWorkspace&, BatchState<T>& work) {
                     articulus::simd::rnea(model, view);
                     return work.tau.data();
-                },
-                [&](Batch& batch, BatchState<T>& destination) {
-                    articulus::simd::rnea(model, batch);
-                    batch.download_tau(destination);
-                    return destination.tau.data();
                 });
 
             const auto aba_scalar
                 = [&](ScalarWorker<T>& worker, const T* q, const T* v, const T*, const T* tau,
                       T* a) { articulus::aba(model, worker.workspace, q, v, tau, a); };
-            scalar_rows(options, model, state, "ABA", uses_q | uses_v | uses_tau, nv, aba_scalar);
+            scalar_rows(options, model, state, "ABA", nv, aba_scalar);
             scalar_loop_rows(options, model, state, "ABA", nv, aba_scalar);
-            simd_rows<T, Width>(
-                options, model, state, "ABA", uses_q | uses_v | uses_tau, nv,
+            simd_rows<T, Width>(options, model, state, "ABA", nv,
                 [&](View& view, SimdWorkspace&, BatchState<T>& work) {
                     articulus::simd::aba(model, view);
                     return work.a.data();
-                },
-                [&](Batch& batch, BatchState<T>& destination) {
-                    articulus::simd::aba(model, batch);
-                    batch.download_accelerations(destination);
-                    return destination.a.data();
                 });
 
             // CRBA is position-only and its output is the dense nv x nv mass matrix.
@@ -77,16 +64,11 @@ namespace articulus::benchmarks
                 = [&](ScalarWorker<T>& worker, const T* q, const T*, const T*, const T*, T* M) {
                       articulus::crba(model, worker.workspace, q, M);
                   };
-            scalar_rows(options, model, state, "CRBA", uses_q, nv * nv, crba_scalar);
+            scalar_rows(options, model, state, "CRBA", nv * nv, crba_scalar);
             scalar_loop_rows(options, model, state, "CRBA", nv * nv, crba_scalar);
-            simd_rows<T, Width>(
-                options, model, state, "CRBA", uses_q, nv * nv,
+            simd_rows<T, Width>(options, model, state, "CRBA", nv * nv,
                 [&](View&, SimdWorkspace& workspace, BatchState<T>& work) {
                     articulus::simd::crba(model, workspace, work.q.data(), mass_matrix.data());
-                    return mass_matrix.data();
-                },
-                [&](Batch& batch, BatchState<T>&) {
-                    articulus::simd::crba(model, batch, mass_matrix.data());
                     return mass_matrix.data();
                 });
 

@@ -1,6 +1,6 @@
 // jacobian: Jacobians and their time derivatives.
 //
-//   JacobianTree          every joint's Jacobian columns (poses cached; end-to-end from q)
+//   JacobianTree          every joint's Jacobian columns (poses cached)
 //   BodyJac-L / -W        the target body's 6 x nv Jacobian (Local / LocalWorldAligned), from q
 //   FrameJac-L / -W       the same for the target frame
 //   *-L-cached            the same query with the poses already computed (no support-path FK)
@@ -13,8 +13,15 @@
 // computeJointJacobiansTimeVariation (the whole tree) plus the getter, its JacobianTree-cached
 // row reuses the poses, and its "-cached" rows are the getters alone; compare rows of the
 // same kind only.
+//
+// With several --threads, CPU-<N>T and Pinocchio-<N>T run the scalar JacobianTree and the
+// BodyJac / FrameJac rows over the batch (rows.hpp loop_row; "compute" only). The queries from
+// q give each worker its own workspace and write every robot's 6 x nv Jacobian to its slot of a
+// batch array; JacobianTree (Pinocchio: JacobianTree-cached) reuses the poses, so it keeps one
+// workspace (one pinocchio::Data) per robot with its poses computed before timing.
 
 #include "families.hpp"
+#include "rows.hpp"
 
 #include "../support/checksum.hpp"
 #include "../support/models.hpp"
@@ -27,6 +34,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -64,29 +72,20 @@ namespace articulus::benchmarks
         {
             using articulus::ReferenceFrame;
             Workspace<T> workspace(model);
-            const RobotInputs<T> input = first_robot(model, state);
-            RobotInputs<T> in = input;
+            const RobotInputs<T> in = first_robot(model, state);
             const std::size_t nv = static_cast<std::size_t>(model.nv());
             std::vector<T> jacobian(6 * nv);
-            const auto reset = [&] {
-                std::copy(input.q.begin(), input.q.end(), in.q.begin());
-                std::copy(input.v.begin(), input.v.end(), in.v.begin());
-            };
             const auto checksum = [&] { return checksum_all(jacobian); };
             const T* q = in.q.data();
             const T* v = in.v.data();
 
-            // JacobianTree's "compute" row reuses the poses (its end-to-end row starts from q).
+            // JacobianTree reuses the poses.
             articulus::forward_kinematics(model, workspace, q);
-            host_rows(
-                options, "CPU", 1, "JacobianTree",
+            host_row(
+                options, "CPU", 1, "compute", "JacobianTree",
                 [&] {
                     workspace.invalidate_jacobians();
                     articulus::compute_jacobians(model, workspace);
-                },
-                [&] {
-                    reset();
-                    articulus::compute_jacobians(model, workspace, q);
                 },
                 [&] {
                     return joint_cache_checksum(model, [&](int body, int column) {
@@ -94,13 +93,7 @@ namespace articulus::benchmarks
                     });
                 });
             const auto query_rows = [&](const char* algorithm, auto&& query) {
-                host_rows(
-                    options, "CPU", 1, algorithm, query,
-                    [&] {
-                        reset();
-                        query();
-                    },
-                    checksum);
+                host_row(options, "CPU", 1, "compute", algorithm, query, checksum);
             };
             for (const auto& [name, reference] : { std::pair { "BodyJac-L", ReferenceFrame::Local },
                      std::pair { "BodyJac-W", ReferenceFrame::LocalWorldAligned } }) {
@@ -133,13 +126,9 @@ namespace articulus::benchmarks
                 },
                 checksum);
 
-            host_rows(
-                options, "CPU", 1, "JacDotTree",
+            host_row(
+                options, "CPU", 1, "compute", "JacDotTree",
                 [&] { articulus::compute_jacobians_time_derivative(model, workspace, q, v); },
-                [&] {
-                    reset();
-                    articulus::compute_jacobians_time_derivative(model, workspace, q, v);
-                },
                 [&] {
                     return joint_cache_checksum(model, [&](int body, int column) {
                         return workspace.joint_jacobian_rate[static_cast<std::size_t>(body) * 6
@@ -180,74 +169,118 @@ namespace articulus::benchmarks
         }
 
         template <class T>
+        void cpu_loop_rows(const Options& options, const Model<T>& model,
+            const KinematicsTargets& target, const BatchState<T>& state)
+        {
+            using articulus::ReferenceFrame;
+            if (!wants_loops("CPU-loop")) {
+                return;
+            }
+            const int robots = options.robots;
+            const std::size_t count = static_cast<std::size_t>(robots);
+            const std::size_t nq = static_cast<std::size_t>(model.nq());
+            const std::size_t nv = static_cast<std::size_t>(model.nv());
+            const RobotInputs<T> in = pack_robots(model, state, robots);
+            const auto q = [&](int r) { return in.q.data() + static_cast<std::size_t>(r) * nq; };
+            std::vector<T> jacobian(6 * nv * count);
+            const auto out
+                = [&](int r) { return jacobian.data() + static_cast<std::size_t>(r) * 6 * nv; };
+            const auto checksum = [&] { return checksum_entries(jacobian.data(), 6 * nv); };
+            const auto worker = [&] { return std::make_unique<Workspace<T>>(model); };
+
+            for (const auto& [name, reference] : { std::pair { "BodyJac-L", ReferenceFrame::Local },
+                     std::pair { "BodyJac-W", ReferenceFrame::LocalWorldAligned } }) {
+                loop_row(
+                    options, "CPU-loop", name, worker,
+                    [&, reference = reference](Workspace<T>& ws, int r) {
+                        articulus::body_jacobian(model, ws, q(r), target.body, out(r), reference);
+                    },
+                    checksum);
+            }
+            for (const auto& [name, reference] :
+                { std::pair { "FrameJac-L", ReferenceFrame::Local },
+                    std::pair { "FrameJac-W", ReferenceFrame::LocalWorldAligned } }) {
+                loop_row(
+                    options, "CPU-loop", name, worker,
+                    [&, reference = reference](Workspace<T>& ws, int r) {
+                        articulus::frame_jacobian(model, ws, q(r), target.frame, out(r), reference);
+                    },
+                    checksum);
+            }
+
+            // JacobianTree reuses each robot's poses, so every robot keeps its own workspace.
+            if (!report().wants("JacobianTree")) {
+                return;
+            }
+            std::vector<std::unique_ptr<Workspace<T>>> cache;
+            cache.reserve(count);
+            for (int r = 0; r < robots; ++r) {
+                cache.push_back(std::make_unique<Workspace<T>>(model));
+                articulus::forward_kinematics(model, *cache.back(), q(r));
+            }
+            loop_row(
+                options, "CPU-loop", "JacobianTree", [] { return std::make_unique<int>(0); },
+                [&](int&, int r) {
+                    Workspace<T>& ws = *cache[static_cast<std::size_t>(r)];
+                    ws.invalidate_jacobians();
+                    articulus::compute_jacobians(model, ws);
+                },
+                [&] {
+                    return joint_cache_checksum(model, [&](int body, int column) {
+                        return cache[0]->joint_columns(body)[column];
+                    });
+                });
+        }
+
+        template <class T>
         void simd_rows(const Options& options, const Model<T>& model,
             const KinematicsTargets& target, const BatchState<T>& state)
         {
             using articulus::ReferenceFrame;
+            if (!report().wants_backend("SIMD")) {
+                return;
+            }
             constexpr int Width = articulus::simd::native_width_v<T>;
             const int robots = options.robots;
             const std::size_t nv = static_cast<std::size_t>(model.nv());
             BatchState<T> work = state;
             articulus::simd::Workspace<T, Width> workspace(model, robots, options.threads);
             articulus::simd::BatchView<T, Width> view(model, workspace, work);
-            articulus::simd::Batch<T, Width> batch(model, robots, options.threads);
             std::vector<T> jacobian(6 * nv * static_cast<std::size_t>(robots));
             const auto checksum = [&] { return checksum_entries(jacobian.data(), 6 * nv); };
             const T* q = work.q.data();
             const T* v = work.v.data();
 
             articulus::simd::forward_kinematics(model, view);
-            host_rows(
-                options, "SIMD", robots, "JacobianTree",
+            host_row(
+                options, "SIMD", robots, "compute", "JacobianTree",
                 [&] {
                     workspace.invalidate_jacobians();
                     articulus::simd::compute_jacobians(model, workspace);
-                },
-                [&] {
-                    batch.upload_state(state);
-                    articulus::simd::compute_jacobians(model, batch);
                 },
                 [&] {
                     return joint_cache_checksum(model, [&](int body, int column) {
                         return workspace.joint_jacobian(body, column, 0);
                     });
                 });
-            const auto query_rows = [&](const char* algorithm, auto&& compute, auto&& end_to_end) {
-                host_rows(
-                    options, "SIMD", robots, algorithm, compute,
-                    [&] {
-                        batch.upload_state(state);
-                        end_to_end();
-                    },
-                    checksum);
+            const auto query_rows = [&](const char* algorithm, auto&& compute) {
+                host_row(options, "SIMD", robots, "compute", algorithm, compute, checksum);
             };
             // From q, so the support-path FK is included, like the scalar and Pinocchio rows.
             for (const auto& [name, reference] : { std::pair { "BodyJac-L", ReferenceFrame::Local },
                      std::pair { "BodyJac-W", ReferenceFrame::LocalWorldAligned } }) {
-                query_rows(
-                    name,
-                    [&, reference = reference] {
-                        articulus::simd::body_jacobian(
-                            model, workspace, q, target.body, jacobian.data(), reference);
-                    },
-                    [&, reference = reference] {
-                        articulus::simd::body_jacobian(model, batch, target.body, reference);
-                        batch.download_jacobian(jacobian);
-                    });
+                query_rows(name, [&, reference = reference] {
+                    articulus::simd::body_jacobian(
+                        model, workspace, q, target.body, jacobian.data(), reference);
+                });
             }
             for (const auto& [name, reference] :
                 { std::pair { "FrameJac-L", ReferenceFrame::Local },
                     std::pair { "FrameJac-W", ReferenceFrame::LocalWorldAligned } }) {
-                query_rows(
-                    name,
-                    [&, reference = reference] {
-                        articulus::simd::frame_jacobian(
-                            model, workspace, q, target.frame, jacobian.data(), reference);
-                    },
-                    [&, reference = reference] {
-                        articulus::simd::frame_jacobian(model, batch, target.frame, reference);
-                        batch.download_jacobian(jacobian);
-                    });
+                query_rows(name, [&, reference = reference] {
+                    articulus::simd::frame_jacobian(
+                        model, workspace, q, target.frame, jacobian.data(), reference);
+                });
             }
             articulus::simd::forward_kinematics(model, view);
             host_row(
@@ -265,13 +298,9 @@ namespace articulus::benchmarks
                 },
                 checksum);
 
-            host_rows(
-                options, "SIMD", robots, "JacDotTree",
+            host_row(
+                options, "SIMD", robots, "compute", "JacDotTree",
                 [&] { articulus::simd::compute_jacobians_time_derivative(model, workspace, q, v); },
-                [&] {
-                    batch.upload_state(state);
-                    articulus::simd::compute_jacobians_time_derivative(model, batch);
-                },
                 [&] {
                     return joint_cache_checksum(model, [&](int body, int column) {
                         const auto& m
@@ -285,30 +314,18 @@ namespace articulus::benchmarks
             for (const auto& [name, reference] :
                 { std::pair { "BodyJacDot-L", ReferenceFrame::Local },
                     std::pair { "BodyJacDot-W", ReferenceFrame::LocalWorldAligned } }) {
-                query_rows(
-                    name,
-                    [&, reference = reference] {
-                        articulus::simd::body_jacobian_time_derivative(
-                            model, workspace, q, v, target.body, jacobian.data(), reference);
-                    },
-                    [&, reference = reference] {
-                        articulus::simd::body_jacobian_time_derivative(
-                            model, batch, target.body, jacobian.data(), reference);
-                    });
+                query_rows(name, [&, reference = reference] {
+                    articulus::simd::body_jacobian_time_derivative(
+                        model, workspace, q, v, target.body, jacobian.data(), reference);
+                });
             }
             for (const auto& [name, reference] :
                 { std::pair { "FrameJacDot-L", ReferenceFrame::Local },
                     std::pair { "FrameJacDot-W", ReferenceFrame::LocalWorldAligned } }) {
-                query_rows(
-                    name,
-                    [&, reference = reference] {
-                        articulus::simd::frame_jacobian_time_derivative(
-                            model, workspace, q, v, target.frame, jacobian.data(), reference);
-                    },
-                    [&, reference = reference] {
-                        articulus::simd::frame_jacobian_time_derivative(
-                            model, batch, target.frame, jacobian.data(), reference);
-                    });
+                query_rows(name, [&, reference = reference] {
+                    articulus::simd::frame_jacobian_time_derivative(
+                        model, workspace, q, v, target.frame, jacobian.data(), reference);
+                });
             }
             articulus::simd::compute_jacobians_time_derivative(model, workspace, q, v);
             host_row(
@@ -425,6 +442,82 @@ namespace articulus::benchmarks
                 },
                 checksum);
         }
+
+        // Pinocchio-<N>T: as cpu_loop_rows; the getters write straight into each robot's slot.
+        void pinocchio_loop_rows(const Options& options, const ModelSpec& spec,
+            const Model<double>& model, const KinematicsTargets& targets,
+            const BatchState<double>& state)
+        {
+            if (!wants_loops("Pinocchio-loop")) {
+                return;
+            }
+            pinocchio::Model pin_model = make_pinocchio_model(spec, options.free_floating_base);
+            check_pinocchio_dimensions(model, pin_model, spec.name);
+            const PinocchioTargets target = add_pinocchio_targets(model, pin_model, targets);
+            const int robots = options.robots;
+            const std::size_t count = static_cast<std::size_t>(robots);
+            const std::size_t nv = static_cast<std::size_t>(pin_model.nv);
+            const std::vector<PinocchioInputs> in
+                = pinocchio_batch_inputs(model, pin_model, state, robots);
+            std::vector<double> jacobian(6 * nv * count);
+            using Jacobian = Eigen::Map<Eigen::Matrix<double, 6, Eigen::Dynamic>>;
+            const auto out = [&](int r) {
+                return Jacobian(
+                    jacobian.data() + static_cast<std::size_t>(r) * 6 * nv, 6, pin_model.nv);
+            };
+            const auto checksum = [&] { return checksum_entries(jacobian.data(), 6 * nv); };
+            const auto worker = [&] { return std::make_unique<pinocchio::Data>(pin_model); };
+            const auto x
+                = [&](int r) -> const PinocchioInputs& { return in[static_cast<std::size_t>(r)]; };
+
+            loop_row(
+                options, "Pinocchio-loop", "BodyJac-L", worker,
+                [&](pinocchio::Data& d, int r) {
+                    Jacobian J = out(r);
+                    J.setZero();
+                    pinocchio::computeJointJacobian(pin_model, d, x(r).q, target.body, J);
+                },
+                checksum);
+            loop_row(
+                options, "Pinocchio-loop", "BodyJac-W", worker,
+                [&](pinocchio::Data& d, int r) {
+                    Jacobian J = out(r);
+                    J.setZero();
+                    pinocchio::computeFrameJacobian(
+                        pin_model, d, x(r).q, target.body_frame, pinocchio::LOCAL_WORLD_ALIGNED, J);
+                },
+                checksum);
+            for (const auto& [name, reference] : { std::pair { "FrameJac-L", pinocchio::LOCAL },
+                     std::pair { "FrameJac-W", pinocchio::LOCAL_WORLD_ALIGNED } }) {
+                loop_row(
+                    options, "Pinocchio-loop", name, worker,
+                    [&, reference = reference](pinocchio::Data& d, int r) {
+                        Jacobian J = out(r);
+                        J.setZero();
+                        pinocchio::computeFrameJacobian(
+                            pin_model, d, x(r).q, target.frame, reference, J);
+                    },
+                    checksum);
+            }
+
+            // Every robot's poses in its own Data, as Articulus's JacobianTree loop keeps them.
+            if (!report().wants("JacobianTree-cached")) {
+                return;
+            }
+            std::vector<pinocchio::Data, Eigen::aligned_allocator<pinocchio::Data>> cache;
+            cache.reserve(count);
+            for (int r = 0; r < robots; ++r) {
+                cache.emplace_back(pin_model);
+                pinocchio::forwardKinematics(pin_model, cache.back(), x(r).q);
+            }
+            loop_row(
+                options, "Pinocchio-loop", "JacobianTree-cached",
+                [] { return std::make_unique<int>(0); },
+                [&](int&, int r) {
+                    pinocchio::computeJointJacobians(pin_model, cache[static_cast<std::size_t>(r)]);
+                },
+                [&] { return checksum_matrix(cache[0].J); });
+        }
 #endif
 
         template <class T>
@@ -435,11 +528,13 @@ namespace articulus::benchmarks
             const Model<T> model = model_double.template cast<T>();
             const BatchState<T> state = make_state(model, options.robots, pose);
             cpu_rows(options, model, targets, state);
+            cpu_loop_rows(options, model, targets, state);
             simd_rows(options, model, targets, state);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             if constexpr (std::is_same_v<T, double>) {
                 if (want_pinocchio_rows<T>(options)) {
                     pinocchio_rows(options, spec, model, targets, state);
+                    pinocchio_loop_rows(options, spec, model, targets, state);
                 }
             }
 #else

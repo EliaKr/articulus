@@ -16,8 +16,13 @@
 //
 // There are no Pinocchio rows: Pinocchio takes contact forces as joint wrenches, which the caller
 // computes.
+//
+// With several --threads, CPU-<N>T runs Constrained-ABA and Constrained-ABA-deriv over the batch
+// (rows.hpp loop_row; "compute" only): each worker owns its workspaces, and every robot's outputs
+// go to its slots of batch arrays.
 
 #include "families.hpp"
+#include "rows.hpp"
 
 #include "../support/checksum.hpp"
 #include "../support/models.hpp"
@@ -47,6 +52,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -84,8 +90,7 @@ namespace articulus::benchmarks
             JvpWorkspace<T> jvp(model);
             VjpWorkspace<T> vjp(model);
             DerivativeWorkspace<T> derivatives(model);
-            const RobotInputs<T> input = first_robot(model, state);
-            RobotInputs<T> in = input;
+            const RobotInputs<T> in = first_robot(model, state);
             const std::size_t nv = static_cast<std::size_t>(model.nv());
             const std::size_t dim = static_cast<std::size_t>(set.force_dimension());
             const std::vector<T> dq = fill<T>(nv), bar = fill<T>(nv), lambda = fill<T>(dim),
@@ -97,12 +102,7 @@ namespace articulus::benchmarks
             const ContactForces<T> cotangents { &set, lambda.data(), nullptr, lambda_bar.data() };
             const SpatialForce<T>* none = nullptr;
             const auto row = [&](const char* algorithm, auto&& compute, const std::vector<T>& out) {
-                host_rows(
-                    options, "CPU", 1, algorithm, compute,
-                    [&] {
-                        in = input;
-                        compute();
-                    },
+                host_row(options, "CPU", 1, "compute", algorithm, compute,
                     [&] { return checksum_all(out); });
             };
             const T* q = in.q.data();
@@ -272,10 +272,68 @@ namespace articulus::benchmarks
                 Dv);
         }
 
+        // One CPU-<N>T worker's private state.
+        template <class T> struct ContactWorker
+        {
+            explicit ContactWorker(const Model<T>& model) :
+                ws(model), jvp(model), derivatives(model)
+            { }
+
+            Workspace<T> ws;
+            JvpWorkspace<T> jvp;
+            DerivativeWorkspace<T> derivatives;
+        };
+
+        template <class T>
+        void cpu_loop_rows(const Options& options, const Model<T>& model, const ContactSet<T>& set,
+            const BatchState<T>& state)
+        {
+            if (!wants_loops("CPU-loop")
+                || !wants_any({ "Constrained-ABA", "Constrained-ABA-deriv" })) {
+                return;
+            }
+            const int robots = options.robots;
+            const std::size_t count = static_cast<std::size_t>(robots);
+            const std::size_t nq = static_cast<std::size_t>(model.nq());
+            const std::size_t nv = static_cast<std::size_t>(model.nv());
+            const std::size_t dim = static_cast<std::size_t>(set.force_dimension());
+            const RobotInputs<T> in = pack_robots(model, state, robots);
+            const auto slot = [](auto& values, std::size_t per_robot, int r) {
+                return values.data() + static_cast<std::size_t>(r) * per_robot;
+            };
+            const auto q = [&](int r) { return slot(in.q, nq, r); };
+            const auto v = [&](int r) { return slot(in.v, nv, r); };
+            const auto tau = [&](int r) { return slot(in.tau, nv, r); };
+            const ConstraintSettings<T> recursive { };
+            std::vector<T> y(nv * count), lambda(dim * count), Dq(nv * nv * count), Dv(Dq),
+                Dtau(Dq), Ldq(dim * nv * count), Ldv(Ldq), Ldtau(Ldq);
+            const auto worker = [&] { return std::make_unique<ContactWorker<T>>(model); };
+
+            loop_row(
+                options, "CPU-loop", "Constrained-ABA", worker,
+                [&](ContactWorker<T>& w, int r) {
+                    articulus::constrained_aba(model, w.ws, set, q(r), v(r), tau(r), recursive,
+                        slot(y, nv, r), slot(lambda, dim, r));
+                },
+                [&] { return checksum_entries(lambda.data(), dim); });
+            loop_row(
+                options, "CPU-loop", "Constrained-ABA-deriv", worker,
+                [&](ContactWorker<T>& w, int r) {
+                    articulus::constrained_aba_derivatives(model, w.ws, w.derivatives, w.jvp, set,
+                        q(r), v(r), tau(r), recursive, slot(y, nv, r), slot(lambda, dim, r),
+                        slot(Dq, nv * nv, r), slot(Dv, nv * nv, r), slot(Dtau, nv * nv, r),
+                        slot(Ldq, dim * nv, r), slot(Ldv, dim * nv, r), slot(Ldtau, dim * nv, r));
+                },
+                [&] { return checksum_entries(Dq.data(), nv * nv); });
+        }
+
         template <class T>
         void simd_rows(const Options& options, const Model<T>& model, const ContactSet<T>& set,
             const BatchState<T>& state)
         {
+            if (!report().wants_backend("SIMD")) {
+                return;
+            }
             constexpr int Width = articulus::simd::native_width_v<T>;
             namespace simd = articulus::simd;
             const int robots = options.robots;
@@ -284,8 +342,6 @@ namespace articulus::benchmarks
             const std::size_t dim = static_cast<std::size_t>(set.force_dimension());
             simd::Workspace<T, Width> ws(model, robots, options.threads);
             apply_parameter_mode(options, model, robots, ws);
-            simd::Batch<T, Width> batch(model, robots, options.threads);
-            apply_parameter_mode(options, model, robots, batch.workspace());
             const std::vector<T> dq = fill<T>(nv, count), bar = fill<T>(nv, count),
                                  lambda = fill<T>(dim, count), dlambda = fill<T>(dim, count),
                                  r_bar = fill<T>(dim, count);
@@ -302,12 +358,7 @@ namespace articulus::benchmarks
             const T* tau = state.tau.data();
             const auto row = [&](const char* algorithm, auto&& compute, const std::vector<T>& out,
                                  std::size_t entries) {
-                host_rows(
-                    options, "SIMD", robots, algorithm, compute,
-                    [&] {
-                        batch.upload_state(state);
-                        compute();
-                    },
+                host_row(options, "SIMD", robots, "compute", algorithm, compute,
                     [&, entries] { return checksum_entries(out.data(), entries); });
             };
 
@@ -478,6 +529,7 @@ namespace articulus::benchmarks
             const ContactSet<T> set(model, contacts);
             const BatchState<T> state = make_state(model, options.robots, pose);
             cpu_rows(options, model, set, state);
+            cpu_loop_rows(options, model, set, state);
             simd_rows(options, model, set, state);
         }
 

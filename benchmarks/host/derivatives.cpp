@@ -39,7 +39,6 @@ namespace articulus::benchmarks
             constexpr int Width = articulus::simd::native_width_v<T>;
             using View = articulus::simd::BatchView<T, Width>;
             using SimdWorkspace = articulus::simd::Workspace<T, Width>;
-            using Batch = articulus::simd::Batch<T, Width>;
             const Model<T> model = model_double.template cast<T>();
             const BatchState<T> state = make_state(model, options.robots, pose);
             const std::size_t nv = static_cast<std::size_t>(model.nv());
@@ -56,18 +55,13 @@ namespace articulus::benchmarks
                 articulus::rnea_derivatives(
                     model, worker.workspace, worker.derivatives, q, v, a, out, out + nv * nv);
             };
-            scalar_rows(options, model, state, "RNEA-deriv", uses_q | uses_v | uses_a, 2 * nv * nv,
-                rnea_deriv_scalar);
+            scalar_rows(options, model, state, "RNEA-deriv", 2 * nv * nv, rnea_deriv_scalar);
             scalar_loop_rows(options, model, state, "RNEA-deriv", 2 * nv * nv, rnea_deriv_scalar);
             simd_rows<T, Width>(
-                options, model, state, "RNEA-deriv", uses_q | uses_v | uses_a, 2 * nv * nv,
+                options, model, state, "RNEA-deriv", 2 * nv * nv,
                 [&](View&, SimdWorkspace& workspace, BatchState<T>& work) {
                     articulus::simd::rnea_derivatives(model, workspace, work.q.data(),
                         work.v.data(), work.a.data(), first, second);
-                    return first;
-                },
-                [&](Batch& batch, BatchState<T>&) {
-                    articulus::simd::rnea_derivatives(model, batch, first, second);
                     return first;
                 },
                 2);
@@ -76,16 +70,11 @@ namespace articulus::benchmarks
                 = [&](ScalarWorker<T>& worker, const T* q, const T*, const T*, const T*, T* out) {
                       articulus::inverse_mass_matrix(model, worker.workspace, q, out);
                   };
-            scalar_rows(options, model, state, "Minv", uses_q, nv * nv, minv_scalar);
+            scalar_rows(options, model, state, "Minv", nv * nv, minv_scalar);
             scalar_loop_rows(options, model, state, "Minv", nv * nv, minv_scalar);
-            simd_rows<T, Width>(
-                options, model, state, "Minv", uses_q, nv * nv,
+            simd_rows<T, Width>(options, model, state, "Minv", nv * nv,
                 [&](View&, SimdWorkspace& workspace, BatchState<T>& work) {
                     articulus::simd::inverse_mass_matrix(model, workspace, work.q.data(), first);
-                    return first;
-                },
-                [&](Batch& batch, BatchState<T>&) {
-                    articulus::simd::inverse_mass_matrix(model, batch, first);
                     return first;
                 });
 
@@ -94,18 +83,13 @@ namespace articulus::benchmarks
                 articulus::aba_derivatives(model, worker.workspace, worker.derivatives, q, v, tau,
                     out, out + nv * nv, out + 2 * nv * nv);
             };
-            scalar_rows(options, model, state, "ABA-deriv", uses_q | uses_v | uses_tau, 3 * nv * nv,
-                aba_deriv_scalar);
+            scalar_rows(options, model, state, "ABA-deriv", 3 * nv * nv, aba_deriv_scalar);
             scalar_loop_rows(options, model, state, "ABA-deriv", 3 * nv * nv, aba_deriv_scalar);
             simd_rows<T, Width>(
-                options, model, state, "ABA-deriv", uses_q | uses_v | uses_tau, 3 * nv * nv,
+                options, model, state, "ABA-deriv", 3 * nv * nv,
                 [&](View&, SimdWorkspace& workspace, BatchState<T>& work) {
                     articulus::simd::aba_derivatives(model, workspace, work.q.data(), work.v.data(),
                         work.tau.data(), first, second, third);
-                    return first;
-                },
-                [&](Batch& batch, BatchState<T>&) {
-                    articulus::simd::aba_derivatives(model, batch, first, second, third);
                     return first;
                 },
                 3);

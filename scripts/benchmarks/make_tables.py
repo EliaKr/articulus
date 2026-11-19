@@ -28,8 +28,8 @@ and only what is between them is rewritten:
 Every family gets the same layout: one table per robot (rows = the family's algorithms, columns
 = CPU, Pinocchio, SIMD 1/8/16 threads, CUDA f64/f32, compute mode, at the OPERATING_POINT batch
 size for the batched backends), each robot's table in a collapsible <details> block
-(family-<family>), plus a compact end-to-end table (end-to-end time / compute time per backend,
-family-<family>-end-to-end). The CSV holds n / min / p10 / p25 / median / p75 / p90 / max for
+(family-<family>), plus a compact end-to-end table (CUDA end-to-end time / compute time,
+family-<family>-end-to-end; the host backends are compute only). The CSV holds n / min / p10 / p25 / median / p75 / p90 / max for
 every measured cell (percentiles by linear interpolation), and a variability summary is
 generated too.
 
@@ -57,9 +57,15 @@ COLUMNS = (("CPU", "CPU"), ("Pinocchio", "Pinocchio"), ("CPU-8T", "CPU 8T"),
            ("Pinocchio-16T", "Pinocchio 16T"), ("SIMD", "SIMD 1T"), ("SIMD-8T", "SIMD 8T"),
            ("SIMD-16T", "SIMD 16T"), ("CUDA-f64", "CUDA f64"), ("CUDA-f32", "CUDA f32"))
 SINGLE_ROBOT = ("CPU", "Pinocchio", "CPU-f32", "Pinocchio-f32")
-# Backends without end-to-end rows.
-COMPUTE_ONLY = ("Pinocchio", "CPU-8T", "CPU-16T", "Pinocchio-8T", "Pinocchio-16T")
+# The only backends with end-to-end rows: a host backend's inputs and outputs already live in host
+# memory, so the host rows are compute only.
+END_TO_END_BACKENDS = ("CUDA-f64", "CUDA-f32")
+# Backends without the "-cached" query rows: Pinocchio and the batched loops.
+NO_CACHED_ROWS = ("Pinocchio", "CPU-8T", "CPU-16T", "Pinocchio-8T", "Pinocchio-16T")
 OPERATING_POINT = 4096
+# The speed-up summary's second batch size: small batches, where a launch or the threads' dispatch
+# weighs more per robot, so that the summary shows both regimes.
+SMALL_OPERATING_POINT = 256
 BACKENDS = ("CPU", "Pinocchio", "CPU-8T", "CPU-16T", "Pinocchio-8T", "Pinocchio-16T", "SIMD",
             "SIMD-8T", "SIMD-16T", "CUDA-f64", "CUDA-f32", "CPU-f32", "SIMD-f32", "SIMD-8T-f32",
             "SIMD-16T-f32")
@@ -165,10 +171,11 @@ def summarize(values):
 
 
 class Cells:
-    def __init__(self, data, operating_point=OPERATING_POINT):
+    def __init__(self, data, operating_point=OPERATING_POINT, small_operating_point=SMALL_OPERATING_POINT):
         self.data = data
         self.stats = {k: summarize(v) for k, v in data.items()}
         self.operating_point = operating_point
+        self.small_operating_point = small_operating_point
         self.missing = set()
 
     def robots_for(self, backend):
@@ -258,7 +265,7 @@ def end_to_end_table(cells, family, algorithms):
     """End-to-end time / compute time, per algorithm and backend: the median over the robots
     (min - max in parentheses). None when the family has no end-to-end rows."""
     rows = SIMULATION_ROWS if family == "simulation" else ROWS
-    backends = [(b, h) for b, h in COLUMNS if b not in COMPUTE_ONLY]
+    backends = [(b, h) for b, h in COLUMNS if b in END_TO_END_BACKENDS]
     body = []
     used = set()
     for algo in algorithms:
@@ -281,8 +288,8 @@ def end_to_end_table(cells, family, algorithms):
     if not body:
         return None
     keep = [i for i, (b, _) in enumerate(backends) if b in used]
-    lines = ["End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: "
-             "median over the robots (min-max).", "",
+    lines = ["CUDA end-to-end time (inputs uploaded, outputs downloaded) / compute time: median "
+             "over the robots (min-max). The host backends are compute only.", "",
              "| Algorithm | " + " | ".join(backends[i][1] for i in keep) + " |",
              "|---|" + "---:|" * len(keep)]
     for algo, texts in body:
@@ -336,17 +343,69 @@ HEADLINE = [("RNEA", "RNEA", "RNEA"), ("ABA", "ABA", "ABA"), ("CRBA", "CRBA", "C
             ("Centroidal derivatives", "Centroidal-deriv", "Centroidal-deriv")]
 
 
+# Every thread count of a backend: a batched backend is compared against the fastest of them, per
+# robot at the operating point, so that a speed-up is never one GPU or 16 SIMD threads against a
+# single CPU thread. The 1-thread CPU and Pinocchio cells are their single-robot rows (the loop
+# over a batch on one thread costs the same per robot).
+THREAD_COUNTS = {"CPU": ("CPU", "CPU-8T", "CPU-16T"),
+                 "Pinocchio": ("Pinocchio", "Pinocchio-8T", "Pinocchio-16T"),
+                 "SIMD": ("SIMD", "SIMD-8T", "SIMD-16T")}
+
+
+def best(cells, row, backend, algo, robots=None):
+    """The fastest compute time per robot of `backend` ("CPU", "Pinocchio" or "SIMD") over its
+    thread counts, at `robots` (default: the operating point; the single-robot cells stay one
+    robot). None when the 1-thread cell is absent (the library has no such algorithm); NaN,
+    recorded as missing, when a threaded cell is: the speed-up would not be fair without it."""
+    variants = THREAD_COUNTS[backend]
+
+    def at(b):
+        return None if b in SINGLE_ROBOT else robots
+
+    if cells.get(row, variants[0], algo, robots=at(variants[0])) is None:
+        return None
+    values = [cells.v(row, b, algo, robots=at(b)) for b in variants]
+    return float("nan") if any(value != value for value in values) else min(values)
+
+
+# The batched backends of the speed-up summary, each against the best Pinocchio and the best
+# Articulus scalar CPU: (key, header); "SIMD" is SIMD on its best thread count.
+SPEEDUP_BATCHED = [("SIMD", "SIMD"), ("CUDA-f64", "CUDA f64"), ("CUDA-f32", "CUDA f32")]
+
+
+def batched_time(cells, row, backend, algo, robots=None):
+    if backend == "SIMD":
+        return best(cells, row, "SIMD", algo, robots)
+    return cells.get(row, backend, algo, robots=robots)
+
+
 def speedup_ranges(cells):
-    """Min-max of each speed-up over all model/pose rows, so prose can cite generated numbers.
-    P = Pinocchio / CPU; the others are CPU (one robot) / batched backend (per robot)."""
+    """The speed-up summary at the small and the large operating points, one table each."""
+    lines = ["Speed-up ranges over the robots, compute only, per robot. P: one robot on one thread "
+             "each (the same in both tables). The batched columns: the best Pinocchio or the best "
+             "Articulus scalar CPU, each looping over the same batch on its fastest of 1, 8 and 16 "
+             "threads, against the batched backend (SIMD on its fastest thread count).", ""]
+    # The small batch is a CPU regime: a CUDA launch is spread over too few robots there, so
+    # that table has the SIMD columns only.
+    tables = ((cells.small_operating_point, SPEEDUP_BATCHED[:1]),
+              (cells.operating_point, SPEEDUP_BATCHED))
+    for index, (robots, batched) in enumerate(tables):
+        if index:
+            lines.append("")
+        lines += [f"**{robots} robots**", ""] + speedup_table(cells, robots, batched)
+    return lines
+
+
+def speedup_table(cells, robots, batched=SPEEDUP_BATCHED):
+    """Min-max of each speed-up over all model/pose rows at `robots`, so prose can cite generated
+    numbers. P = Pinocchio / CPU, one robot on one thread each. The batched columns are the best
+    Pinocchio or the best Articulus scalar CPU (each on its fastest of 1, 8 and 16 threads) / the
+    batched backend (SIMD on its fastest thread count), per robot."""
     v = cells.get
-    batched = [("SIMD", "SIMD 1T"), ("SIMD-8T", "SIMD 8T"), ("SIMD-16T", "SIMD 16T"),
-               ("CUDA-f64", "CUDA f64"), ("CUDA-f32", "CUDA f32")]
-    lines = [f"Speed-up ranges over the robots; batched backends at {cells.operating_point} robots "
-             "against the single-robot CPU time (per robot).", "",
-             "| Operation | P: Articulus vs Pinocchio | "
-             + " | ".join(f"{h} vs CPU" for _, h in batched) + " |",
-             "|---|" + "---:|" * (1 + len(batched))]
+    lines = ["| Operation | P: Articulus vs Pinocchio | "
+             + " | ".join(f"{h} vs best Pinocchio | {h} vs best CPU" for _, h in batched)
+             + " |",
+             "|---|" + "---:|" * (1 + 2 * len(batched))]
 
     def span(values):
         values = [value for value in values if value == value]
@@ -355,7 +414,7 @@ def speedup_ranges(cells):
     for label, algo, pin_algo in HEADLINE:
         if not any(v(r, "CPU", algo) for r in ROWS):
             continue
-        columns = [[] for _ in range(1 + len(batched))]
+        columns = [[] for _ in range(1 + 2 * len(batched))]
         for r in ROWS:
             cpu = v(r, "CPU", algo)
             if cpu is None:
@@ -363,10 +422,15 @@ def speedup_ranges(cells):
             pin = v(r, "Pinocchio", pin_algo)
             if pin is not None:
                 columns[0].append(pin / cpu)
+            pin_best = best(cells, r, "Pinocchio", pin_algo, robots)
+            cpu_best = best(cells, r, "CPU", algo, robots)
             for i, (b, _) in enumerate(batched):
-                value = v(r, b, algo)
-                if value is not None:
-                    columns[1 + i].append(cpu / value)
+                value = batched_time(cells, r, b, algo, robots)
+                if value is None:
+                    continue
+                if pin_best is not None:
+                    columns[1 + 2 * i].append(pin_best / value)
+                columns[2 + 2 * i].append(cpu_best / value)
         lines.append(f"| {label} | " + " | ".join(span(c_) for c_ in columns) + " |")
     return lines
 
@@ -409,7 +473,7 @@ def cached_pairs(cells, algo, label):
     def pair(r, backend):
         return f"{fmt(v(r, backend, algo))} / {fmt(v(r, backend, algo + '-cached'))}"
 
-    backends = [(b, h) for b, h in COLUMNS if b not in COMPUTE_ONLY]
+    backends = [(b, h) for b, h in COLUMNS if b not in NO_CACHED_ROWS]
     header = [f"{h} {label} / cached" for _, h in backends]
     columns = [lambda r, b=b: pair(r, b) for b, _ in backends]
     return table(header, columns, cells)
@@ -805,39 +869,56 @@ def write_teaser(path, cells, reps):
     v = cells.v
     algos = [("RNEA", "RNEA"), ("ABA", "ABA"), ("Forward kinematics", "FK")]
     lines = [r"% Generated by scripts/benchmarks/make_tables.py; do not edit by hand.",
-             r"\begin{center}", r"\small", r"\setlength{\tabcolsep}{5pt}",
-             r"\begin{tabular}{@{}lrrrrr@{}}", r"\toprule",
-             r"Operation (ns/robot) & CPU & SIMD & CUDA f64 & CUDA f32 & Pinocchio\\",
+             r"\begin{center}", r"\small", r"\setlength{\tabcolsep}{4pt}",
+             r"\begin{tabular}{@{}lrrrrrrr@{}}", r"\toprule",
+             r" & \multicolumn{2}{c}{Pinocchio} & \multicolumn{2}{c}{Articulus CPU} & SIMD"
+             r" & \multicolumn{2}{c}{CUDA}\\",
+             r"\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-6}\cmidrule(l){7-8}",
+             r"Operation (ns/robot) & 1T & best & 1T & best & best & f64 & f32\\",
              r"\midrule"]
     facts = {}
     for label, algo in algos:
-        cpu, simd = v(row, "CPU", algo), v(row, "SIMD", algo)
-        g64, g32, pin = v(row, "CUDA-f64", algo), v(row, "CUDA-f32", algo), v(row, "Pinocchio", algo)
-        lines.append(f"{label} & {cpu:.2f} & {simd:.2f} & {g64:.2f} & {g32:.2f} & {pin:.2f}\\\\")
-        facts[algo] = (cpu / simd, cpu / g64, cpu / g32, pin / cpu)
+        pin, cpu = v(row, "Pinocchio", algo), v(row, "CPU", algo)
+        pin_best, cpu_best = best(cells, row, "Pinocchio", algo), best(cells, row, "CPU", algo)
+        simd = best(cells, row, "SIMD", algo)
+        g64, g32 = v(row, "CUDA-f64", algo), v(row, "CUDA-f32", algo)
+        lines.append(f"{label} & {pin:.2f} & {pin_best:.2f} & {cpu:.2f} & {cpu_best:.2f} & "
+                     f"{simd:.2f} & {g64:.2f} & {g32:.2f}\\\\")
+        # (vs best Pinocchio: SIMD, CUDA f64, CUDA f32), (vs best CPU: the same), P
+        facts[algo] = ((pin_best / simd, pin_best / g64, pin_best / g32),
+                       (cpu_best / simd, cpu_best / g64, cpu_best / g32), pin / cpu)
     lines += [r"\bottomrule", r"\end{tabular}", r"\end{center}", ""]
     r, a, f = facts["RNEA"], facts["ABA"], facts["FK"]
 
     def versus_pinocchio(ratio):
         return rf"${ratio:.2f}\times$ faster" if ratio >= 1 else rf"${1 / ratio:.2f}\times$ slower"
 
-    tv = [v(row, b, "FrameVelTarget") for b in ("CPU", "SIMD", "CUDA-f64")]
-    ta = [v(row, b, "FrameAccTarget") for b in ("CPU", "SIMD", "CUDA-f64")]
+    def factors(x):
+        return rf"${x[0]:.1f}\times$, ${x[1]:.1f}\times$ and ${x[2]:.1f}\times$"
+
+    tv = [v(row, "CPU", "FrameVelTarget"), best(cells, row, "SIMD", "FrameVelTarget"),
+          v(row, "CUDA-f64", "FrameVelTarget")]
+    ta = [v(row, "CPU", "FrameAccTarget"), best(cells, row, "SIMD", "FrameAccTarget"),
+          v(row, "CUDA-f64", "FrameAccTarget")]
     lines += [
-        rf"In this snapshot, the SIMD path is about ${r[0]:.2f}\times$ faster than scalar for RNEA and the",
-        rf"CUDA compute path is about ${r[1]:.1f}\times$ faster per robot in double precision and",
-        rf"${r[2]:.1f}\times$ in single precision (the f32 column uses single precision while every other",
-        rf"column uses double, so it is a different-precision comparison). For ABA the corresponding factors",
-        rf"are about ${a[0]:.2f}\times$, ${a[1]:.1f}\times$ and ${a[2]:.1f}\times$; for forward kinematics they are",
-        rf"about ${f[0]:.2f}\times$, ${f[1]:.1f}\times$ and ${f[2]:.1f}\times$. Against the scalar Pinocchio",
-        rf"reference, Articulus is about {versus_pinocchio(r[3])} for RNEA, {versus_pinocchio(a[3])} for ABA and",
-        rf"{versus_pinocchio(f[3])} for forward kinematics on this pose. A target",
-        rf"frame velocity query takes ${tv[0]:.2f}$~ns on scalar CPU, ${tv[1]:.2f}$~ns per SIMD batch robot,",
-        rf"and ${tv[2]:.2f}$~ns per CUDA (f64) robot; target acceleration takes ${ta[0]:.2f}$~ns, ${ta[1]:.2f}$~ns,",
-        rf"and ${ta[2]:.2f}$~ns, respectively. These are compute-only comparisons: end-to-end CUDA timings",
-        r"include transfers, and all measurements use the same valid pose and fixed-joint policy for the",
-        rf"rows shown. Every value is the median of up to {reps} repetitions; the batched columns are per",
-        rf"robot at {cells.operating_point} robots.",
+        r"The batched columns are compared with the best CPU baseline, not with one thread: ``best''",
+        r"is the fastest of 1, 8 and 16 threads, the scalar algorithms of Pinocchio and Articulus",
+        r"looped over the batch with one robot per call. In this snapshot, against the best Pinocchio,",
+        rf"SIMD (on its best thread count), CUDA in double precision and CUDA in single precision are",
+        rf"about {factors(r[0])} faster per robot for RNEA, {factors(a[0])} for ABA, and",
+        rf"{factors(f[0])} for forward kinematics (the f32 column uses single precision while every",
+        r"other column uses double, so it is a different-precision comparison). Against Articulus's own",
+        rf"scalar algorithms on their best thread count the factors are {factors(r[1])} for RNEA,",
+        rf"{factors(a[1])} for ABA, and {factors(f[1])} for forward kinematics. One robot on one",
+        rf"thread each, Articulus is about {versus_pinocchio(r[2])} than Pinocchio for RNEA,",
+        rf"{versus_pinocchio(a[2])} for ABA and {versus_pinocchio(f[2])} for forward kinematics on",
+        rf"this pose. A target frame velocity query takes ${tv[0]:.2f}$~ns on scalar CPU,",
+        rf"${tv[1]:.2f}$~ns per SIMD batch robot, and ${tv[2]:.2f}$~ns per CUDA (f64) robot; target",
+        rf"acceleration takes ${ta[0]:.2f}$~ns, ${ta[1]:.2f}$~ns, and ${ta[2]:.2f}$~ns, respectively.",
+        r"These are compute-only comparisons: end-to-end CUDA timings include transfers, and all",
+        r"measurements use the same valid pose and fixed-joint policy for the rows shown. Every value",
+        rf"is the median of up to {reps} repetitions; the batched and threaded columns are per robot",
+        rf"at {cells.operating_point} robots.",
         "",
         r"The ratio to Pinocchio over the benchmarked models, compute-only and on the scalar CPU path, is",
         r"below; above $1$ means Articulus is faster. The Go2 column is its neutral pose, and the last",
@@ -890,6 +971,9 @@ def main():
                              "document) and DIR/benchmarks_data.csv; the docs are not touched")
     parser.add_argument("--operating-point", type=int, default=OPERATING_POINT,
                         help=f"batch size of the batched columns (default {OPERATING_POINT})")
+    parser.add_argument("--small-operating-point", type=int, default=SMALL_OPERATING_POINT,
+                        help="second batch size of the speed-up summary "
+                             f"(default {SMALL_OPERATING_POINT})")
     parser.add_argument("--min-reps", type=int, default=5, help="refuse fewer repetitions (default 5)")
     parser.add_argument("--allow-checksum-mismatch", action="store_true",
                         help="report checksum mismatches but write the tables anyway")
@@ -936,7 +1020,7 @@ def main():
     if reps < args.min_reps:
         sys.exit(f"only {reps} repetitions found; medians and percentiles need at least {args.min_reps} "
                  f"(use --min-reps to override)")
-    cells = Cells(data, args.operating_point)
+    cells = Cells(data, args.operating_point, args.small_operating_point)
     blocks = build_tables(cells, algorithms)
     blocks["variability"] = variability(cells, reps)
     blocks["speedup-ranges"] = speedup_ranges(cells)

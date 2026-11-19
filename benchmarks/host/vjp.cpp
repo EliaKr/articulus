@@ -460,7 +460,7 @@ namespace articulus::benchmarks
                     in.a.data(), &frame, 1, one_bar.data(), one_bar.data(), one_bar.data(),
                     q_bar.data(), v_bar.data(), a_bar.data());
             };
-            host_rows(options, "CPU", 1, "Frame-vjp", compute, compute,
+            host_row(options, "CPU", 1, "compute", "Frame-vjp", compute,
                 [&] { return checksum_entries(q_bar.data(), n); });
 
             articulus::simd::Workspace<T, Width> batch(model, robots, options.threads);
@@ -472,7 +472,7 @@ namespace articulus::benchmarks
                     state.a.data(), &frame, 1, bar.data(), bar.data(), bar.data(),
                     batch_q_bar.data(), batch_v_bar.data(), batch_a_bar.data());
             };
-            host_rows(options, "SIMD", robots, "Frame-vjp", compute_batch, compute_batch,
+            host_row(options, "SIMD", robots, "compute", "Frame-vjp", compute_batch,
                 [&] { return checksum_entries(batch_q_bar.data(), n); });
 
             const std::vector<T> jacobian_bar
@@ -485,26 +485,26 @@ namespace articulus::benchmarks
                 articulus::frame_jacobian_vjp(
                     model, workspace, in.q.data(), frame, one_jacobian_bar.data(), q_bar.data());
             };
-            host_rows(options, "CPU", 1, "Frame-J-vjp", compute_jacobian, compute_jacobian,
+            host_row(options, "CPU", 1, "compute", "Frame-J-vjp", compute_jacobian,
                 [&] { return checksum_entries(q_bar.data(), n); });
             const auto compute_jacobian_batch = [&] {
                 articulus::simd::frame_jacobian_vjp(
                     model, batch, state.q.data(), frame, jacobian_bar.data(), batch_q_bar.data());
             };
-            host_rows(options, "SIMD", robots, "Frame-J-vjp", compute_jacobian_batch,
-                compute_jacobian_batch, [&] { return checksum_entries(batch_q_bar.data(), n); });
+            host_row(options, "SIMD", robots, "compute", "Frame-J-vjp", compute_jacobian_batch,
+                [&] { return checksum_entries(batch_q_bar.data(), n); });
 
             const auto compute_body = [&] {
                 articulus::body_jacobian_vjp(
                     model, workspace, in.q.data(), body, one_jacobian_bar.data(), q_bar.data());
             };
-            host_rows(options, "CPU", 1, "Body-J-vjp", compute_body, compute_body,
+            host_row(options, "CPU", 1, "compute", "Body-J-vjp", compute_body,
                 [&] { return checksum_entries(q_bar.data(), n); });
             const auto compute_body_batch = [&] {
                 articulus::simd::body_jacobian_vjp(
                     model, batch, state.q.data(), body, jacobian_bar.data(), batch_q_bar.data());
             };
-            host_rows(options, "SIMD", robots, "Body-J-vjp", compute_body_batch, compute_body_batch,
+            host_row(options, "SIMD", robots, "compute", "Body-J-vjp", compute_body_batch,
                 [&] { return checksum_entries(batch_q_bar.data(), n); });
 
             const std::vector<T> com_bar = make_direction<T>(direction_tau_bar, 3 * nv, robots);
@@ -516,13 +516,13 @@ namespace articulus::benchmarks
                 articulus::center_of_mass_jacobian_vjp(
                     model, workspace, in.q.data(), one_com_bar.data(), q_bar.data());
             };
-            host_rows(options, "CPU", 1, "COM-J-vjp", compute_com, compute_com,
+            host_row(options, "CPU", 1, "compute", "COM-J-vjp", compute_com,
                 [&] { return checksum_entries(q_bar.data(), n); });
             const auto compute_com_batch = [&] {
                 articulus::simd::center_of_mass_jacobian_vjp(
                     model, batch, state.q.data(), com_bar.data(), batch_q_bar.data());
             };
-            host_rows(options, "SIMD", robots, "COM-J-vjp", compute_com_batch, compute_com_batch,
+            host_row(options, "SIMD", robots, "compute", "COM-J-vjp", compute_com_batch,
                 [&] { return checksum_entries(batch_q_bar.data(), n); });
         }
 

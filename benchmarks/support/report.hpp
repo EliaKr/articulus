@@ -287,16 +287,6 @@ namespace articulus::benchmarks
         return ns;
     }
 
-    // A "compute" row followed by an "end-to-end" row (inputs copied or uploaded and outputs
-    // downloaded inside the timed call), both checked with `checksum`.
-    template <class Compute, class EndToEnd, class Checksum>
-    void host_rows(const Options& options, std::string_view backend, int robots,
-        std::string_view algorithm, Compute&& compute, EndToEnd&& end_to_end, Checksum&& checksum)
-    {
-        host_row(options, backend, robots, "compute", algorithm, compute, checksum);
-        host_row(options, backend, robots, "end-to-end", algorithm, end_to_end, checksum);
-    }
-
     inline double checksum_value(double x) { return x + x * x; }
 
     // Sum of (x + x^2) over the first `count` entries: robot 0's whole output of a robot-major

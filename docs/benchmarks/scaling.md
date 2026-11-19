@@ -54,14 +54,22 @@ robots within 4096.
 The speed-up convention is:
 
 ```text
-P (CPU vs Pinocchio)   = Pinocchio time / Articulus CPU time
-SIMD / CUDA vs CPU     = Articulus CPU time / Articulus batched time per robot
+P (CPU vs Pinocchio)        = Pinocchio time / Articulus CPU time        one robot, one thread each
+X vs best Pinocchio         = best Pinocchio time / X time per robot
+X vs best CPU               = best Articulus CPU time / X time per robot
 ```
 
-All values use compute-only timings, the batched backends at 4096 robots against one
-scalar robot; a value above `1.00x` means the second is faster. End-to-end speed-ups are
-intentionally not mixed into these values because transfer and copy costs are workload-
-and interface-dependent. The ranges are over the robots of the family tables.
+`X` is SIMD on its fastest thread count (1, 8 or 16), CUDA f64 or CUDA f32. "Best" is the
+fastest of 1, 8 and 16 threads of the scalar algorithm looped over the same batch, one robot
+per call (`Pinocchio`, `Pinocchio 8T`, `Pinocchio 16T`, and the same for `CPU`): a batched
+backend is never credited with a speed-up over a single CPU thread. All values use
+compute-only timings, in two tables: at 256 robots, SIMD only (a CUDA launch is spread over
+too few robots there; the sweeps above show where CUDA takes over), and at 4096 robots, the
+operating point of the family tables; a value above `1.00x` means `X` (or, for `P`, Articulus)
+is faster. The CUDA f32 columns compare single precision with double-precision baselines.
+End-to-end speed-ups are intentionally not mixed into these values because transfer and copy
+costs are workload- and interface-dependent. The ranges are over the robots of the family
+tables.
 
 <!-- bench:begin speedup-ranges -->
 Speed-up ranges over the robots; batched backends at 4096 robots against the single-robot CPU time (per robot).

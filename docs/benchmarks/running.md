@@ -63,13 +63,12 @@ Every row names a backend, the robots it ran, the algorithm and a mode:
 and the modes are
 
 * `compute`: resident workspace and state, measuring algorithm execution;
-* `end-to-end`: state copies (CPU), uploads (SIMD's state-owning `Batch`, CUDA),
-  algorithm execution, and output copies or downloads;
+* `end-to-end` (CUDA only): uploads, algorithm execution, and downloads;
 * `rollout`: one simulation step, averaged over a rollout.
 
-For SIMD, `compute` uses a non-owning `BatchView` over the benchmark state,
-whereas `end-to-end` uses the copying, state-owning `Batch` façade. CUDA
-`compute` timings use CUDA events around already-resident kernels; `end-to-end`
+The host backends are timed `compute` only: their inputs and outputs already
+live in host memory (SIMD runs on a non-owning `BatchView` over the benchmark
+state). CUDA `compute` timings use CUDA events around already-resident kernels; `end-to-end`
 timings use a host wall clock around upload, kernels and download. The values
 are nanoseconds per batch and per robot, intended for relative comparisons on
 one machine; report the CPU/GPU, compiler and build flags with any result.
@@ -86,7 +85,7 @@ every registered frame, from `FrameVelTarget`/`FrameAccTarget`, which compute
 and retrieve only the selected frame. The target rows are the correct
 comparison with Pinocchio's single-frame getters; all-frame rows measure full
 frame-cache production. Frame-only `compute` rows assume the corresponding body
-state is already in the workspace; their `end-to-end` rows include body
+state is already in the workspace; their CUDA `end-to-end` rows include body
 propagation and output retrieval. Every model gets the same fixed tool frame so
 frame rows are comparable across assets.
 

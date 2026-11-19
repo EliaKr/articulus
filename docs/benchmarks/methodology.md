@@ -77,7 +77,11 @@ scripts/benchmarks/make_figures.py --results bench-results --out docs/figures \
   `CPU 16T`, `Pinocchio 8T`, `Pinocchio 16T`): one robot per call, a pool of workers that
   each own a workspace (or a `pinocchio::Data`), a pack's worth of robots per job, and every
   robot's result copied to its own slot of a batch array, as the batched backends write
-  them. They cover the dynamics and derivatives families, compute only;
+  them. They cover the dynamics and derivatives families, the CPU VJPs, and the kinematics,
+  Jacobian, COM, constrained-dynamics (CPU only) and centroidal-derivative rows of the
+  speed-up summary, compute only. The queries on cached kinematics (frame poses, velocities
+  and accelerations, the Jacobian tree) keep one workspace (one `pinocchio::Data`) per robot,
+  filled before timing, as the batched backends keep every robot's cache;
 - Articulus SIMD with 1, 8 and 16 worker threads (`SIMD 1T`, `SIMD 8T`, `SIMD 16T`),
   pinned to one core, the 8 physical cores, and all 16 hardware threads;
 - Articulus CUDA in double and single precision (`CUDA f64`, `CUDA f32`; the model is
@@ -189,9 +193,11 @@ batch size (see "Important comparison details").
 **Units.** The benchmark output reports nanoseconds per batch and nanoseconds per robot;
 the tables use nanoseconds per robot. Compute-only timing keeps the state and the results
 where the backend holds them: it excludes the host-to-device and device-to-host transfers
-for CUDA and the batch-interface copies for SIMD. End-to-end timing includes those
-transfers and copies; each family's end-to-end table gives the ratio of the two.
-Pinocchio reports compute-only scalar CPU time.
+for CUDA. CUDA's end-to-end timing includes those transfers; each family's end-to-end table
+gives the ratio of the two. The host backends (CPU, Pinocchio, SIMD and the threaded loops)
+are timed compute only: their inputs and outputs already live in host memory, so an
+end-to-end row would only time copies (for SIMD, those of the state-owning `simd::Batch`
+API, which the zero-copy `BatchView` avoids).
 
 ## Important comparison details
 
