@@ -44,7 +44,7 @@ public core API is header-only, with no mandatory dependencies.
   every derivative from the spatial-algebra conventions up, and the
   [Implementation Guide](docs/articulus_implementation.pdf) (66 pages) maps that mathematics onto
   the shared core and the three backends, with the verification strategy and the performance
-  work. Usage guides, twenty-two examples and Doxygen API comments cover the rest (see
+  work. Usage guides, twenty-three examples and Doxygen API comments cover the rest (see
   [Documentation](#documentation)).
 - **Extensively tested**, with physics identities, finite-difference checks, backend parity
   tests, and comparisons against external references such as Pinocchio (see
@@ -166,7 +166,7 @@ through time on robots that each have their own masses, gravity, armature, dampi
 The same algorithms run batched on CPU SIMD lanes or on the GPU through the matching
 `articulus::simd`/CUDA entry points (C++) or `articulus.cuda` (Python) and a shared
 `BatchState` layout; see the [tutorials](docs/tutorials/index.md) and [guides](docs/guides/index.md).
-Twenty-two guided examples cover the basics through SIMD/CUDA batches (with and without copies), a
+Twenty-three guided examples cover the basics through SIMD/CUDA batches (with and without copies), a
 multi-robot viewer, the analytical-derivative APIs and PyTorch training loops (see [Examples](docs/examples/index.md)).
 
 ## Benchmarks
@@ -259,11 +259,11 @@ The documentation site (sources in [`docs/`](docs/index.md), built with `zensica
 | Section | Covers |
 |---|---|
 | [Getting started](docs/getting-started/installation.md) | Installation and a five-minute [quickstart](docs/getting-started/quickstart.md) |
-| [Tutorials](docs/tutorials/index.md) | Twelve short lessons, in C++ and Python: models, configurations, kinematics, dynamics, derivatives, JVPs/VJPs, SIMD, CUDA, PyTorch, the viewer, contacts, per-robot parameters |
+| [Tutorials](docs/tutorials/index.md) | Thirteen short lessons, in C++ and Python: models, configurations, kinematics, dynamics, derivatives, JVPs/VJPs, SIMD, CUDA, PyTorch, the viewer, contacts, per-robot parameters, `torch.compile` |
 | [Guides](docs/guides/index.md) | Each topic in depth: backends, contacts, constrained dynamics, simulation, per-robot parameters, Python, PyTorch, the viewer, errors |
 | [Differentiation](docs/differentiation/index.md) | Dense derivatives, JVPs and VJPs: what exists, on which backend, and how to use them in ML pipelines |
 | [Concepts](docs/concepts/workspaces.md) | Workspaces, state layout, configurations and manifolds, frames, backends, mimic joints, limits |
-| [Examples](docs/examples/index.md) | The twenty-two guided examples, one page each |
+| [Examples](docs/examples/index.md) | The twenty-three guided examples, one page each |
 | [Benchmarks](docs/benchmarks/index.md) | Methodology, results by family, scaling, per-robot parameters, cross-library comparisons |
 | [FAQ](docs/faq.md) | Common questions |
 | [Developer guide](docs/developers/index.md) | Architecture, conventions, extension workflow, [contributing](docs/developers/contributing.md), [building](docs/developers/building.md), [testing](docs/developers/testing.md) |

@@ -67,6 +67,7 @@ nav = [
     "tutorials/10-viewer.md",
     "tutorials/11-contacts.md",
     "tutorials/12-parameters.md",
+    "tutorials/13-compile.md",
   ] },
   { "Guides" = [
     "guides/index.md",
@@ -87,6 +88,7 @@ nav = [
     { "Python" = [
       "guides/python.md",
       "guides/pytorch.md",
+      "guides/torch-compile.md",
     ] },
     { "Tools" = [
       "guides/viewer.md",
@@ -145,6 +147,7 @@ nav = [
       "examples/18_pytorch_randomized_reaching.md",
       "examples/19_pytorch_cuda_graphs.md",
       "examples/22_pytorch_zero_copy.md",
+      "examples/23_pytorch_compile.md",
     ] },
   ] },
   { "Benchmarks" = [

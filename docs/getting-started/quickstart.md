@@ -35,7 +35,7 @@ in `assets/urdf/`), after [installing](installation.md).
 
     ---
 
-    Twelve short [tutorials](../tutorials/index.md), from models to PyTorch on the GPU, contacts and per-robot parameters.
+    Thirteen short [tutorials](../tutorials/index.md), from models to PyTorch on the GPU, contacts, per-robot parameters and `torch.compile`.
 
 -   **Differentiate**
 
@@ -53,6 +53,6 @@ in `assets/urdf/`), after [installing](installation.md).
 
     ---
 
-    Twenty-two [examples](../examples/index.md): control, inverse kinematics, simulation, policy training, zero-copy batches.
+    Twenty-three [examples](../examples/index.md): control, inverse kinematics, simulation, policy training, zero-copy batches.
 
 </div>

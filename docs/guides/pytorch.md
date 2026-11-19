@@ -363,29 +363,9 @@ base_T, joints_T, v_T = graphed(base, joints, v)    # replay, with any arguments
 
 ## `torch.compile`
 
-```python
-@torch.compile(fullgraph=True)
-def loss(xi, joints, v, taus):
-    base = at.SE3.exp(xi)
-    for k in range(taus.shape[0]):
-        q, v = at.step(model, at.Configuration.from_blocks(model, base, joints), v, taus[k], dt)
-        base, joints = q.blocks()
-    return at.log6(base).square().sum() + v.square().sum()
-
-loss(xi, joints, v, taus).backward()      # the backward pass is compiled too
-```
-
-- **Every op traces** with no graph break, on CPU and CUDA, and gives the eager values and gradients. Each
-  native call is a `torch.ops.articulus.*` op with a declared output shape.
-- **Reverse mode only.** Forward mode inside a compiled function raises "Attempted to wrap a dual tensor
-  input".
-- **Recompiles** for each model, contact set and workspace, and once more for a second batch size, after
-  which the batch dimension is dynamic.
-- **Inductor on CUDA needs Triton.** Without it, `backend="aot_eager"` and `backend="cudagraphs"` compile
-  the same graphs.
-- **Gain:** a 20-step BPTT rollout with `at.step` (Go2, float64), forward and backward, on one CPU thread:
-  3.95 ms eagerly and 2.08 ms compiled for one robot, 9.3 ms and 6.7 ms for 64. On CUDA the kernels
-  dominate: eager, `at.cuda_graph` and `torch.compile` are within a few percent.
+Every op of `articulus.torch` traces into `torch.compile(fn, fullgraph=True)` with no graph break, on the CPU
+and on CUDA, forward and backward, and gives the eager values and gradients. Backends, recompilation,
+debugging, limitations and timings are in [Compiling with `torch.compile`](torch-compile.md).
 
 ## Cost of `articulus.torch`
 

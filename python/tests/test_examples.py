@@ -48,6 +48,7 @@ CASES = [
     ["20_zero_copy_simd.py", "--robots", "100", "--threads", "2", "--steps", "10", "--repetitions", "1"],
     ["21_zero_copy_cuda.py", "--robots", "256", "--steps", "10", "--repetitions", "1"],
     ["22_pytorch_zero_copy.py", "--robots", "256", "--steps", "10", "--repetitions", "1"],
+    ["23_pytorch_compile.py", "--robots", "8", "--steps", "5", "--repetitions", "1"],
 ]
 
 
@@ -69,7 +70,7 @@ def test_example_passes_its_own_checks(case):
     ) or (
         case[0] in ("15_pytorch_se3.py", "16_pytorch_policy_training.py", "17_pytorch_cuda_dynamics.py",
                     "18_pytorch_randomized_reaching.py", "19_pytorch_cuda_graphs.py", "21_zero_copy_cuda.py",
-                    "22_pytorch_zero_copy.py")
+                    "22_pytorch_zero_copy.py", "23_pytorch_compile.py")
         and "PyTorch is not installed" in result.stdout
     ) or (
         case[0] in ("17_pytorch_cuda_dynamics.py", "19_pytorch_cuda_graphs.py", "21_zero_copy_cuda.py")

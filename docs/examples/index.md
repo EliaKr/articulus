@@ -1,10 +1,10 @@
 # Examples
 
 `examples/cpp` and `examples/python` hold the same sixteen programs in both languages (01-14, 20 and 21), plus
-six Python-only examples (15-19 and 22, PyTorch -- there is no C++ port, since PyTorch is a Python library).
+seven Python-only examples (15-19, 22 and 23, PyTorch -- there is no C++ port, since PyTorch is a Python library).
 Each one runs **headless by default**, prints a short table, and **checks its own results** (the exit status is
 non-zero if a check fails), so they double as integration tests. Add `--viewer` to watch a run in a browser, in
-real time (the batch examples 08, 09, 20 and 21, and the derivative examples 12-19 and 22, have nothing to show).
+real time (the batch examples 08, 09, 20 and 21, and the derivative examples 12-19, 22 and 23, have nothing to show).
 
 Each row below links to a detailed walkthrough in [examples/](index.md): what the example demonstrates and why,
 the key API calls in the order the code makes them, what the printed output and checks mean, and a variant or two
@@ -34,6 +34,7 @@ worth trying.
 | 20 | [Zero-copy SIMD batches](20_zero_copy_simd.md) | [C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/20_zero_copy_simd.cpp)<br>[Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/20_zero_copy_simd.py) | any (go2 default) | A control loop on many robots on the CPU, from copying the state through a `simd::Batch` at every step to copying nothing: the batch's own arrays, a `BatchView` over your state, the fused `simd::step` in place; in Python, column slices (copied at every call) against C-contiguous arrays (read in place). Same trajectories, timed. |
 | 21 | [Zero-copy CUDA batches](21_zero_copy_cuda.md) | [C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/21_zero_copy_cuda.cu)<br>[Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/21_zero_copy_cuda.py) | any (go2 default) | The same loop on the GPU: host round trips, device-to-device copies, the batch's own device arrays written by your kernel, your device arrays or PyTorch tensors bound with `bind`, and two bound buffers swapped every step for no copy at all. Same trajectories, timed. Needs a CUDA build and device (the Python one also PyTorch). |
 | 22 | [PyTorch: zero-copy dynamics](22_pytorch_zero_copy.md) (Python only) | [Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/22_pytorch_zero_copy.py) | panda | What `articulus.torch` copies: column slices against contiguous tensors, new results against `out=`, `float32` tensors with a `float64` model; on CUDA, PyTorch's allocator checks that contiguous inputs with `out=` allocate nothing. |
+| 23 | [PyTorch: `torch.compile`](23_pytorch_compile.md) (Python only) | [Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/23_pytorch_compile.py) | go2, a1 | Backpropagation through time of a floating-base robot with `at.aba` and `at.integrate` through an `at.Configuration`, compiled forward and backward: one graph with no break, the eager values and gradients, recompilation for a new batch size, and timings against eager mode, eager `at.step` and the CUDA backends. |
 
 The examples are line-for-line ports, and every quantity that comes from a shared C++ binding with the same
 seed (for example $q$ from `random_configuration`) agrees between the languages bit for bit, which makes those
@@ -69,7 +70,7 @@ Each language's own checks are self-contained and pass independently either way.
 
     ```sh
     pip install articulus              # or articulus[cuda13] / articulus[cuda12] for examples 09 and 21
-    pip install torch                  # examples 15-19, 21 and 22
+    pip install torch                  # examples 15-19 and 21-23
     ```
 
     - Examples 17, 19 and 21 need a CUDA build of both Articulus and PyTorch, and a GPU. Example 22 runs its
@@ -104,6 +105,7 @@ python 19_pytorch_cuda_graphs.py --robots 256
 python 20_zero_copy_simd.py --threads 0
 python 21_zero_copy_cuda.py --robots 65536
 python 22_pytorch_zero_copy.py
+python 23_pytorch_compile.py
 ```
 
 With `-DARTICULUS_BUILD_TESTS=ON` every C++ example is also a CTest test (`articulus_example_*`); the Python ones
@@ -112,7 +114,7 @@ run under `pytest python/tests/test_examples.py`.
 ## Common options
 
 `--robot NAME` (only the robots the example is written for, listed by `--help`: 01, 08, 09, 10, 20 and 21 any of
-the five, 02/04/05/06/12/14/22 panda, 03/07/13 go2 or a1, 11 go2 or a1 plus panda; anything else is rejected), `--seconds S`,
+the five, 02/04/05/06/12/14/22 panda, 03/07/13/23 go2 or a1, 11 go2 or a1 plus panda; anything else is rejected), `--seconds S`,
 `--dt S` (simulations), `--seed N` (12-14, and others that draw random directions/configurations), `--viewer`,
 `--port N` (0 picks a free port), `--wait S` (how long to wait for a browser tab before starting, 20 s), and
 example-specific ones, listed by `--help`. The C++ and Python programs accept the same names.

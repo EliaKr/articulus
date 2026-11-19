@@ -454,3 +454,32 @@ def test_native_ops_pass_opcheck(device):
         torch.library.opcheck(getattr(torch.ops.articulus, name).default, args,
                               test_utils=("test_schema", "test_faketensor",
                                           "test_aot_dispatch_dynamic"))
+
+
+@cuda
+@pytest.mark.parametrize("group", ["se3", "so3"])
+def test_identity_log_traces_no_cpu_constant(group):
+    """log6(p) and log3(p) compare against the identity: building it must not leave a CPU tensor
+    constant in a CUDA graph, which would keep the cudagraphs backend from capturing it."""
+    from torch._dynamo.backends.common import aot_autograd
+
+    constants = []
+
+    def collect(graph, _inputs):
+        for node in graph.graph.nodes:
+            if node.op == "get_attr":
+                value = getattr(graph, node.target)
+                if isinstance(value, torch.Tensor):
+                    constants.append(value.device.type)
+        return graph
+
+    torch._dynamo.reset()
+    (xi,) = leaves("cuda", 3, (4, 6 if group == "se3" else 3))
+    if group == "se3":
+        function = lambda xi: at.log6(at.SE3.exp(xi)).square().sum()  # noqa: E731
+    else:
+        function = lambda xi: at.log3(at.SO3.exp(xi)).square().sum()  # noqa: E731
+    compiled = torch.compile(function, fullgraph=True,
+                             backend=aot_autograd(fw_compiler=collect, bw_compiler=collect))
+    compiled(xi).backward()
+    assert "cpu" not in constants

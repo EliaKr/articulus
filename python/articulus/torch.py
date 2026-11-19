@@ -607,8 +607,11 @@ def log6(p: SE3, other: "SE3 | None" = None):
     (log6(p) == log6(p, identity)), the six-dimensional residual between two poses."""
     torch = _require_torch()
     if other is None:
-        identity_value = torch.zeros_like(p.value)
-        identity_value[..., 0] = 1.0
+        # The identity quaternion first. Built from p.value, not written into it with a scalar: a
+        # traced scalar write becomes a CPU tensor constant, which keeps a compiled CUDA graph
+        # from being captured as a CUDA graph.
+        identity_value = torch.cat(
+            [torch.ones_like(p.value[..., :1]), torch.zeros_like(p.value[..., 1:])], dim=-1)
         other = SE3.from_value(identity_value)
     return _manifold_apply("se3", "log", p.value, p.carrier, other.value, other.carrier)
 
@@ -681,8 +684,11 @@ def log3(p: SO3, other: "SO3 | None" = None):
     (log3(p) == log3(p, identity)), the three-dimensional residual between two rotations."""
     torch = _require_torch()
     if other is None:
-        identity_value = torch.zeros_like(p.value)
-        identity_value[..., 0] = 1.0
+        # The identity quaternion first. Built from p.value, not written into it with a scalar: a
+        # traced scalar write becomes a CPU tensor constant, which keeps a compiled CUDA graph
+        # from being captured as a CUDA graph.
+        identity_value = torch.cat(
+            [torch.ones_like(p.value[..., :1]), torch.zeros_like(p.value[..., 1:])], dim=-1)
         other = SO3.from_value(identity_value)
     return _manifold_apply("so3", "log", p.value, p.carrier, other.value, other.carrier)
 

@@ -61,7 +61,7 @@ dynamics. Three tools remove them:
   inside) once and replays it without Python, autograd or launch overhead
   ([CUDA graphs](../guides/pytorch.md#cuda-graphs)).
 - **`torch.compile`** traces every operation with `fullgraph=True`, without graph breaks, the backward
-  pass included ([torch.compile](../guides/pytorch.md#torchcompile)).
+  pass included ([torch.compile](../guides/torch-compile.md)).
 
 [Cost of `articulus.torch`](../guides/pytorch.md#cost-of-articulustorch) has the measurements.
 

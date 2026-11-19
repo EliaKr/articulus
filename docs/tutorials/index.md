@@ -1,6 +1,6 @@
 # Tutorials
 
-Twelve short lessons that take you from loading a robot to differentiating its dynamics on a GPU. Each one
+Thirteen short lessons that take you from loading a robot to differentiating its dynamics on a GPU. Each one
 is a complete program in Python and in C++ (switch with the tabs; the choice sticks across pages), uses
 the Unitree Go2 shipped in `assets/urdf/`, and checks its own results, so what you read is what runs.
 Run them from the repository root.
@@ -19,6 +19,7 @@ Run them from the repository root.
 | 10 | [The viewer](10-viewer.md) | look at one robot, or a whole scene, in your browser |
 | 11 | [Contacts and constrained dynamics](11-contacts.md) | given contact forces, solving for them, on one robot, SIMD and CUDA |
 | 12 | [Different parameters for every robot](12-parameters.md) | masses, gravity and friction per robot, for domain randomization |
+| 13 | [Compiling with `torch.compile`](13-compile.md) | compile a training loop around the dynamics, forward and backward |
 
 Before you start, [install Articulus](../getting-started/installation.md). The programs are in
 [`docs/tutorials/code/`](https://github.com/upatras-lar/articulus/tree/master/docs/tutorials/code).

@@ -28,7 +28,8 @@ side by side. If you are new to Articulus, the [tutorials](../tutorials/index.md
 | Guide | |
 |---|---|
 | [Python bindings](python.md) | the modules, array conventions, copies and `out=`, threads, cached state, cost per call |
-| [PyTorch](pytorch.md) | `articulus.torch`: differentiable dynamics on CPU and CUDA tensors, CUDA graphs, `torch.compile` |
+| [PyTorch](pytorch.md) | `articulus.torch`: differentiable dynamics on CPU and CUDA tensors, copies, CUDA graphs |
+| [Compiling with `torch.compile`](torch-compile.md) | what traces, backends, recompilation, debugging, timings |
 
 ## Tools
 

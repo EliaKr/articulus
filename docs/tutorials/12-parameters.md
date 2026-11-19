@@ -137,14 +137,7 @@ others, and pass it with `workspace=`. CUDA tensors take the device path, with n
 --8<-- "docs/tutorials/code/12_parameters.py:torch"
 ```
 
-## Where to go from here
+## Next
 
-You have seen the whole library at a glance. From here:
-
-- [Guides](../guides/index.md): each topic, with C++ and Python side by side.
-- [Differentiation](../differentiation/index.md): every derivative, and how to use them in learning and
-  optimization.
-- [Examples](../examples/index.md): twenty-two complete programs, from inverse kinematics to whole-body
-  control and policy training. [Example 18](../examples/18_pytorch_randomized_reaching.md) trains with
-  per-robot parameters.
-- [FAQ](../faq.md).
+- [Lesson 13](13-compile.md): compiling with `torch.compile`.
+- [Per-robot parameters](../guides/parameters.md) in the guides.
