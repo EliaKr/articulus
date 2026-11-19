@@ -18,108 +18,108 @@ ns per robot, compute only; CPU and Pinocchio run one robot, the batched backend
 
 <details markdown="1" open><summary>Arm / neutral</summary>
 
-| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| COM | 180 | 202 | 92.6 | 34.2 | 32.6 | 8.82 | **2.68** |
-| COM-state | 392 | 544 | 197 | 113 | 90.7 | 17.8 | **5.26** |
-| COM-Jac | 286 | 280 | 139 | 56.1 | 44.1 | 12.9 | **4.47** |
-| COM-JacDot | 502 | 1,037 | 223 | 100 | 79.1 | 20.3 | **5.96** |
-| COM-JacDot-cached | 162 | - | 97.1 | 40.8 | 21.5 | 7.81 | **3.27** |
+| Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| COM | 180 | 206 | 55.6 | 22.0 | 41.7 | 25.3 | 91.5 | 33.6 | 33.3 | 8.88 | **2.67** |
+| COM-state | 395 | 551 | - | - | - | - | 198 | 102 | 105 | 17.8 | **5.48** |
+| COM-Jac | 286 | 281 | 54.5 | 34.6 | 44.1 | 35.2 | 137 | 54.7 | 43.0 | 13.1 | **4.47** |
+| COM-JacDot | 501 | 1,024 | - | - | - | - | 223 | 98.6 | 74.7 | 20.5 | **6.79** |
+| COM-JacDot-cached | 160 | - | - | - | - | - | 89.0 | 36.4 | 20.1 | 7.78 | **3.24** |
 
 </details>
 
 <details markdown="1"><summary>A1 / neutral</summary>
 
-| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| COM | 355 | 387 | 153 | 40.9 | 37.3 | 14.2 | **4.29** |
-| COM-state | 655 | 899 | 380 | 169 | 174 | 29.5 | **10.7** |
-| COM-Jac | 530 | 528 | 235 | 63.4 | 45.2 | 21.5 | **9.90** |
-| COM-JacDot | 883 | 1,748 | 421 | 177 | 186 | 35.4 | **14.0** |
-| COM-JacDot-cached | 266 | - | 212 | 70.6 | 52.3 | 13.4 | **8.24** |
+| Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| COM | 348 | 396 | 55.4 | 38.8 | 65.5 | 43.5 | 156 | 42.6 | 38.2 | 14.3 | **4.29** |
+| COM-state | 667 | 906 | - | - | - | - | 374 | 177 | 183 | 29.6 | **10.9** |
+| COM-Jac | 517 | 538 | 75.4 | 59.2 | 76.1 | 59.3 | 234 | 64.4 | 45.3 | 21.6 | **9.95** |
+| COM-JacDot | 872 | 1,755 | - | - | - | - | 415 | 178 | 192 | 35.6 | **14.1** |
+| COM-JacDot-cached | 255 | - | - | - | - | - | 214 | 61.3 | 43.9 | 13.4 | **8.28** |
 
 </details>
 
 <details markdown="1"><summary>G1 / neutral</summary>
 
-| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| COM | 631 | 732 | 331 | 102 | 108 | 28.1 | **10.3** |
-| COM-state | 1,197 | 1,789 | 897 | 630 | 661 | 56.9 | **24.3** |
-| COM-Jac | 956 | 1,027 | 530 | 222 | 228 | 45.5 | **19.8** |
-| COM-JacDot | 1,634 | 3,456 | 934 | 592 | 618 | 70.1 | **32.5** |
-| COM-JacDot-cached | 480 | - | 536 | 224 | 217 | 28.0 | **17.4** |
+| Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| COM | 627 | 747 | 84.3 | 65.0 | 111 | 81.2 | 329 | 103 | 109 | 28.2 | **10.5** |
+| COM-state | 1,210 | 1,814 | - | - | - | - | 897 | 638 | 672 | 57.2 | **24.5** |
+| COM-Jac | 954 | 1,018 | 129 | 103 | 143 | 113 | 520 | 223 | 230 | 45.6 | **20.0** |
+| COM-JacDot | 1,617 | 3,455 | - | - | - | - | 930 | 602 | 625 | 70.2 | **32.6** |
+| COM-JacDot-cached | 480 | - | - | - | - | - | 545 | 205 | 221 | 28.1 | **17.3** |
 
 </details>
 
 <details markdown="1"><summary>Go2 / neutral</summary>
 
-| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| COM | 356 | 394 | 154 | 40.6 | 37.1 | 14.2 | **4.30** |
-| COM-state | 660 | 896 | 377 | 171 | 176 | 29.6 | **10.8** |
-| COM-Jac | 528 | 537 | 238 | 64.4 | 45.1 | 21.5 | **9.87** |
-| COM-JacDot | 878 | 1,789 | 424 | 178 | 190 | 35.4 | **14.1** |
-| COM-JacDot-cached | 262 | - | 245 | 71.0 | 51.1 | 13.4 | **8.20** |
+| Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| COM | 355 | 403 | 50.5 | 39.0 | 66.3 | 44.2 | 155 | 40.0 | 36.8 | 14.3 | **4.29** |
+| COM-state | 663 | 895 | - | - | - | - | 372 | 172 | 181 | 29.7 | **10.9** |
+| COM-Jac | 525 | 545 | 73.7 | 60.1 | 78.0 | 60.3 | 234 | 60.0 | 43.9 | 21.6 | **9.91** |
+| COM-JacDot | 885 | 1,755 | - | - | - | - | 415 | 177 | 191 | 35.6 | **14.1** |
+| COM-JacDot-cached | 254 | - | - | - | - | - | 213 | 60.5 | 44.1 | 13.4 | **8.22** |
 
 </details>
 
 <details markdown="1"><summary>Go2 / standing</summary>
 
-| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| COM | 346 | 369 | 153 | 40.4 | 37.0 | 14.2 | **4.30** |
-| COM-state | 650 | 895 | 372 | 167 | 174 | 29.5 | **10.8** |
-| COM-Jac | 524 | 513 | 237 | 64.6 | 44.7 | 21.5 | **9.88** |
-| COM-JacDot | 880 | 1,732 | 419 | 175 | 188 | 35.4 | **14.1** |
-| COM-JacDot-cached | 262 | - | 245 | 69.6 | 52.0 | 13.4 | **8.20** |
+| Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| COM | 345 | 383 | 50.0 | 37.6 | 63.4 | 42.9 | 156 | 40.4 | 36.8 | 14.3 | **4.29** |
+| COM-state | 652 | 895 | - | - | - | - | 373 | 172 | 180 | 29.6 | **10.9** |
+| COM-Jac | 511 | 523 | 74.4 | 57.9 | 75.0 | 58.9 | 234 | 60.4 | 44.0 | 21.6 | **9.91** |
+| COM-JacDot | 862 | 1,749 | - | - | - | - | 413 | 177 | 193 | 35.5 | **14.1** |
+| COM-JacDot-cached | 255 | - | - | - | - | - | 212 | 59.9 | 44.7 | 13.4 | **8.23** |
 
 </details>
 
 <details markdown="1"><summary>Go2 / crouched</summary>
 
-| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| COM | 359 | 377 | 153 | 40.7 | 37.1 | 14.2 | **4.30** |
-| COM-state | 664 | 897 | 371 | 164 | 172 | 29.5 | **10.8** |
-| COM-Jac | 534 | 519 | 236 | 62.7 | 44.4 | 21.5 | **9.88** |
-| COM-JacDot | 890 | 1,759 | 421 | 174 | 188 | 35.4 | **14.1** |
-| COM-JacDot-cached | 259 | - | 245 | 69.4 | 50.1 | 13.4 | **8.20** |
+| Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| COM | 356 | 393 | 51.6 | 39.6 | 65.4 | 43.2 | 154 | 40.0 | 37.0 | 14.3 | **4.29** |
+| COM-state | 664 | 904 | - | - | - | - | 374 | 172 | 181 | 29.6 | **10.9** |
+| COM-Jac | 523 | 533 | 74.6 | 60.4 | 76.3 | 58.9 | 234 | 60.6 | 44.2 | 21.6 | **9.91** |
+| COM-JacDot | 875 | 1,752 | - | - | - | - | 414 | 176 | 191 | 35.6 | **14.1** |
+| COM-JacDot-cached | 256 | - | - | - | - | - | 212 | 60.1 | 44.8 | 13.4 | **8.24** |
 
 </details>
 
 <details markdown="1"><summary>Panda / neutral</summary>
 
-| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| COM | 229 | 274 | 111 | 35.8 | 35.2 | 10.9 | **3.28** |
-| COM-state | 487 | 694 | 258 | 118 | 100 | 22.9 | **7.74** |
-| COM-Jac | 362 | 390 | 170 | 58.4 | 46.4 | 16.1 | **6.06** |
-| COM-JacDot | 628 | 1,330 | 289 | 110 | 87.8 | 26.9 | **9.39** |
-| COM-JacDot-cached | 203 | - | 152 | 47.1 | 28.2 | 10.3 | **5.36** |
+| Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| COM | 227 | 277 | 37.9 | 27.1 | 51.7 | 32.0 | 111 | 36.1 | 35.6 | 11.0 | **3.28** |
+| COM-state | 484 | 685 | - | - | - | - | 252 | 113 | 96.3 | 23.0 | **8.00** |
+| COM-Jac | 360 | 387 | 58.8 | 42.7 | 57.0 | 44.1 | 169 | 59.4 | 41.5 | 16.3 | **5.99** |
+| COM-JacDot | 626 | 1,310 | - | - | - | - | 283 | 104 | 79.9 | 27.0 | **9.36** |
+| COM-JacDot-cached | 202 | - | - | - | - | - | 130 | 44.4 | 24.3 | 10.2 | **5.46** |
 
 </details>
 
 <details markdown="1"><summary>Talos / neutral</summary>
 
-| Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| COM | 1,189 | 1,560 | 801 | 435 | 460 | 49.8 | **20.3** |
-| COM-state | 2,208 | 3,505 | 1,862 | 1,356 | 1,410 | 103 | **44.4** |
-| COM-Jac | 1,836 | 2,131 | 1,145 | 628 | 654 | 86.0 | **44.0** |
-| COM-JacDot | 3,126 | 6,792 | 1,928 | 1,239 | 1,299 | 131 | **65.1** |
-| COM-JacDot-cached | 910 | - | 1,183 | 535 | 543 | 56.1 | **37.1** |
+| Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| COM | 1,166 | 1,544 | 153 | 117 | 215 | 163 | 802 | 434 | 461 | 49.8 | **20.3** |
+| COM-state | 2,159 | 3,479 | - | - | - | - | 1,820 | 1,364 | 1,420 | 103 | **44.3** |
+| COM-Jac | 1,782 | 2,076 | 245 | 191 | 284 | 223 | 1,080 | 628 | 655 | 85.9 | **44.0** |
+| COM-JacDot | 3,005 | 6,679 | - | - | - | - | 1,858 | 1,241 | 1,301 | 131 | **65.2** |
+| COM-JacDot-cached | 907 | - | - | - | - | - | 1,167 | 542 | 548 | 56.0 | **37.2** |
 
 </details>
 <!-- bench:end family-center_of_mass -->
 
 <!-- bench:begin family-center_of_mass-end-to-end -->
-End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+CUDA end-to-end time (inputs uploaded, outputs downloaded) / compute time: median over the robots (min-max). The host backends are compute only.
 
-| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
-|---|---:|---:|---:|---:|---:|---:|
-| COM | 1.03x (1.02-1.06) | 1.06x (1.04-1.19) | 1.25x (1.16-1.66) | 1.30x (1.21-1.57) | 5.46x (5.06-5.89) | 9.23x (6.28-10.09) |
-| COM-state | 1.02x (1.01-1.03) | 1.05x (1.02-1.07) | 1.14x (1.10-1.18) | 1.22x (1.11-1.26) | 3.61x (3.10-4.11) | 4.97x (3.58-6.90) |
-| COM-Jac | 1.03x (1.02-1.04) | 1.05x (1.04-1.09) | 1.20x (1.09-1.42) | 1.33x (1.15-1.40) | 6.52x (5.35-6.88) | 7.55x (5.59-9.96) |
-| COM-JacDot | 1.01x (1.01-1.03) | 1.05x (1.03-1.07) | 1.15x (1.10-1.22) | 1.20x (1.11-1.27) | 4.36x (3.86-4.69) | 5.63x (4.10-7.78) |
+| Algorithm | CUDA f64 | CUDA f32 |
+|---|---:|---:|
+| COM | 5.53x (5.02-5.77) | 9.34x (6.31-10.11) |
+| COM-state | 3.63x (3.08-4.07) | 4.92x (3.59-6.78) |
+| COM-Jac | 6.55x (5.35-6.80) | 7.50x (5.59-9.92) |
+| COM-JacDot | 4.37x (3.85-4.64) | 5.59x (4.09-7.00) |
 <!-- bench:end family-center_of_mass-end-to-end -->

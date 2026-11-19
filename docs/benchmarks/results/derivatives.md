@@ -17,9 +17,9 @@ ns per robot, compute only; CPU and Pinocchio run one robot, the batched backend
 
 | Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| RNEA-deriv | 2,131 | 2,603 | 282 | 240 | 335 | 239 | 839 | 165 | 118 | 227 | **107** |
-| Minv | 920 | 870 | 135 | 104 | 117 | 88.8 | 524 | 107 | 76.1 | 91.4 | **55.1** |
-| ABA-deriv | 3,484 | 3,782 | 470 | 387 | 489 | 372 | 1,492 | 263 | 208 | 336 | **187** |
+| RNEA-deriv | 2,141 | 2,614 | 288 | 240 | 338 | 240 | 855 | 168 | 121 | 226 | **108** |
+| Minv | 906 | 865 | 128 | 105 | 116 | 87.8 | 528 | 104 | 76.5 | 91.8 | **55.3** |
+| ABA-deriv | 3,488 | 3,778 | 477 | 387 | 489 | 376 | 1,512 | 266 | 209 | 337 | **187** |
 
 </details>
 
@@ -27,9 +27,9 @@ ns per robot, compute only; CPU and Pinocchio run one robot, the batched backend
 
 | Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| RNEA-deriv | 3,379 | 4,234 | 440 | 375 | 542 | 385 | 1,445 | 240 | 198 | 322 | **151** |
-| Minv | 1,603 | 1,419 | 221 | 175 | 185 | 145 | 933 | 160 | 122 | 139 | **90.3** |
-| ABA-deriv | 5,600 | 5,779 | 738 | 615 | 757 | 567 | 2,623 | 406 | 351 | 494 | **274** |
+| RNEA-deriv | 3,391 | 4,204 | 444 | 375 | 544 | 383 | 1,426 | 238 | 194 | 324 | **151** |
+| Minv | 1,657 | 1,413 | 215 | 175 | 187 | 144 | 904 | 152 | 123 | 139 | **90.7** |
+| ABA-deriv | 5,691 | 5,760 | 747 | 615 | 752 | 564 | 2,665 | 409 | 352 | 495 | **275** |
 
 </details>
 
@@ -37,9 +37,9 @@ ns per robot, compute only; CPU and Pinocchio run one robot, the batched backend
 
 | Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| RNEA-deriv | 6,844 | 8,779 | 934 | 777 | 1,195 | 889 | 3,552 | 557 | 590 | 760 | **381** |
-| Minv | 3,948 | 3,409 | 532 | 430 | 457 | 368 | 2,393 | 353 | 325 | 392 | **258** |
-| ABA-deriv | 12,654 | 14,104 | 1,720 | 1,442 | 1,948 | 1,585 | 6,838 | 1,072 | 1,028 | 1,254 | **715** |
+| RNEA-deriv | 6,853 | 8,857 | 954 | 778 | 1,219 | 890 | 3,556 | 555 | 571 | 761 | **382** |
+| Minv | 3,919 | 3,413 | 525 | 425 | 457 | 366 | 2,375 | 353 | 329 | 393 | **258** |
+| ABA-deriv | 12,625 | 14,207 | 1,731 | 1,443 | 1,937 | 1,584 | 6,766 | 1,040 | 1,035 | 1,253 | **715** |
 
 </details>
 
@@ -47,9 +47,9 @@ ns per robot, compute only; CPU and Pinocchio run one robot, the batched backend
 
 | Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| RNEA-deriv | 3,358 | 4,211 | 439 | 375 | 544 | 385 | 1,450 | 244 | 197 | 322 | **150** |
-| Minv | 1,603 | 1,415 | 217 | 175 | 186 | 144 | 922 | 160 | 124 | 139 | **90.5** |
-| ABA-deriv | 5,598 | 5,788 | 735 | 617 | 755 | 566 | 2,616 | 407 | 351 | 495 | **274** |
+| RNEA-deriv | 3,376 | 4,221 | 444 | 374 | 545 | 385 | 1,421 | 237 | 192 | 322 | **151** |
+| Minv | 1,655 | 1,424 | 213 | 175 | 187 | 144 | 905 | 153 | 123 | 139 | **91.0** |
+| ABA-deriv | 5,704 | 5,794 | 738 | 615 | 752 | 566 | 2,628 | 411 | 351 | 496 | **273** |
 
 </details>
 
@@ -57,9 +57,9 @@ ns per robot, compute only; CPU and Pinocchio run one robot, the batched backend
 
 | Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| RNEA-deriv | 3,366 | 4,187 | 437 | 374 | 541 | 385 | 1,446 | 240 | 197 | 323 | **151** |
-| Minv | 1,588 | 1,412 | 220 | 174 | 185 | 144 | 923 | 158 | 123 | 139 | **90.5** |
-| ABA-deriv | 5,610 | 5,791 | 736 | 616 | 754 | 566 | 2,611 | 409 | 352 | 495 | **274** |
+| RNEA-deriv | 3,368 | 4,218 | 443 | 374 | 545 | 383 | 1,428 | 238 | 194 | 323 | **151** |
+| Minv | 1,621 | 1,412 | 213 | 174 | 186 | 143 | 901 | 153 | 123 | 139 | **91.0** |
+| ABA-deriv | 5,662 | 5,777 | 740 | 618 | 753 | 564 | 2,615 | 409 | 351 | 497 | **274** |
 
 </details>
 
@@ -67,9 +67,9 @@ ns per robot, compute only; CPU and Pinocchio run one robot, the batched backend
 
 | Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| RNEA-deriv | 3,334 | 4,204 | 440 | 376 | 543 | 386 | 1,453 | 245 | 199 | 322 | **151** |
-| Minv | 1,604 | 1,415 | 217 | 175 | 186 | 144 | 926 | 161 | 124 | 139 | **90.6** |
-| ABA-deriv | 5,574 | 5,796 | 737 | 618 | 757 | 565 | 2,602 | 408 | 349 | 494 | **274** |
+| RNEA-deriv | 3,375 | 4,215 | 443 | 374 | 545 | 385 | 1,424 | 238 | 194 | 323 | **151** |
+| Minv | 1,638 | 1,420 | 214 | 175 | 188 | 144 | 900 | 154 | 123 | 139 | **90.9** |
+| ABA-deriv | 5,693 | 5,782 | 741 | 613 | 755 | 567 | 2,620 | 411 | 349 | 495 | **274** |
 
 </details>
 
@@ -77,9 +77,9 @@ ns per robot, compute only; CPU and Pinocchio run one robot, the batched backend
 
 | Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| RNEA-deriv | 2,782 | 3,449 | 368 | 309 | 444 | 318 | 1,133 | 201 | 154 | 305 | **139** |
-| Minv | 1,272 | 1,165 | 174 | 140 | 151 | 117 | 706 | 125 | 96.2 | 127 | **75.4** |
-| ABA-deriv | 4,604 | 4,964 | 616 | 505 | 644 | 488 | 2,053 | 336 | 276 | 467 | **252** |
+| RNEA-deriv | 2,798 | 3,505 | 370 | 310 | 448 | 318 | 1,139 | 201 | 157 | 305 | **139** |
+| Minv | 1,258 | 1,133 | 173 | 139 | 153 | 117 | 705 | 129 | 97.1 | 128 | **75.9** |
+| ABA-deriv | 4,642 | 4,958 | 615 | 505 | 642 | 492 | 2,049 | 338 | 279 | 467 | **252** |
 
 </details>
 
@@ -87,21 +87,21 @@ ns per robot, compute only; CPU and Pinocchio run one robot, the batched backend
 
 | Algorithm | CPU | Pinocchio | CPU 8T | CPU 16T | Pinocchio 8T | Pinocchio 16T | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| RNEA-deriv | 14,156 | 18,096 | 2,076 | 1,754 | 2,728 | 1,998 | 9,386 | 1,910 | 2,049 | 1,693 | **787** |
-| Minv | 10,626 | 8,335 | 1,453 | 1,180 | 1,224 | 1,009 | 7,224 | 1,120 | 1,116 | 1,116 | **698** |
-| ABA-deriv | 31,009 | 35,641 | 4,370 | 3,876 | 5,050 | 4,219 | 19,486 | 3,316 | 4,181 | 3,711 | **2,050** |
+| RNEA-deriv | 14,079 | 18,110 | 2,086 | 1,754 | 2,719 | 1,996 | 9,360 | 1,928 | 2,070 | 1,691 | **785** |
+| Minv | 10,404 | 8,276 | 1,457 | 1,179 | 1,224 | 1,016 | 7,214 | 1,131 | 1,133 | 1,117 | **698** |
+| ABA-deriv | 30,718 | 35,425 | 4,373 | 3,861 | 5,103 | 4,161 | 19,196 | 3,348 | 4,353 | 3,715 | **2,046** |
 
 </details>
 <!-- bench:end family-derivatives -->
 
 <!-- bench:begin family-derivatives-end-to-end -->
-End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+CUDA end-to-end time (inputs uploaded, outputs downloaded) / compute time: median over the robots (min-max). The host backends are compute only.
 
-| Algorithm | CPU | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
-|---|---:|---:|---:|---:|---:|---:|
-| RNEA-deriv | 1.00x (1.00-1.00) | 1.01x (1.01-1.04) | 1.06x (1.04-1.09) | 1.07x (1.04-1.08) | 2.35x (1.78-3.93) | 2.58x (2.03-4.18) |
-| Minv | 1.00x (1.00-1.00) | 1.01x (1.00-1.02) | 1.05x (1.01-1.10) | 1.08x (1.06-1.13) | 2.77x (2.17-3.30) | 2.49x (2.19-2.86) |
-| ABA-deriv | 1.00x (1.00-1.01) | 1.01x (1.00-1.03) | 1.07x (1.05-1.11) | 1.07x (1.04-1.10) | 2.29x (1.77-2.99) | 2.28x (1.87-2.82) |
+| Algorithm | CUDA f64 | CUDA f32 |
+|---|---:|---:|
+| RNEA-deriv | 2.34x (1.79-3.94) | 2.58x (2.03-4.18) |
+| Minv | 2.77x (2.17-3.30) | 2.49x (2.18-2.86) |
+| ABA-deriv | 2.29x (1.77-2.99) | 2.28x (1.86-2.83) |
 <!-- bench:end family-derivatives-end-to-end -->
 
 Articulus time over Pinocchio time on the scalar CPU, over the robots:
@@ -109,7 +109,7 @@ Articulus time over Pinocchio time on the scalar CPU, over the robots:
 <!-- bench:begin derivatives-ranges -->
 | Algorithm | Articulus time / Pinocchio time |
 |---|---:|
-| RNEA derivatives | 0.78x - 0.82x |
-| Mass-matrix inverse | 1.06x - 1.27x |
-| ABA derivatives | 0.87x - 0.97x |
+| RNEA derivatives | 0.77x - 0.82x |
+| Mass-matrix inverse | 1.05x - 1.26x |
+| ABA derivatives | 0.87x - 0.99x |
 <!-- bench:end derivatives-ranges -->

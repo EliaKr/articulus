@@ -19,8 +19,8 @@ public core API is header-only, with no mandatory dependencies.
   algorithm templates and the same `BatchState` layout; a fix or a new algorithm lands on every
   backend at once.
 - **State-of-the-art performance or better on scalar CPU, batched CPU, and GPU.** Scalar-CPU
-  RNEA/ABA achieve roughly 1.5–2.2x speedups relative to Pinocchio on the benchmarked models;
-  SIMD and CUDA provide speedups of 2.1x–74x relative to scalar CPU,
+  RNEA/ABA achieve roughly 1.5–2.3x speedups relative to Pinocchio on the benchmarked models;
+  SIMD and CUDA provide speedups of 2.0x–73x relative to scalar CPU,
   depending on the algorithm and precision (see [Benchmarks](#benchmarks)).
 - **Mimic joints that work on every algorithm, including ABA.** Real DOF folding for mimic
   joints across kinematics, RNEA, ABA, CRBA, and their derivatives (see
@@ -186,23 +186,23 @@ precision with double-precision baselines.
 
 | Algorithm | vs Pinocchio (`P`) | SIMD vs best Pinocchio | SIMD vs best CPU | CUDA f64 vs best Pinocchio | CUDA f64 vs best CPU | CUDA f32 vs best Pinocchio | CUDA f32 vs best CPU |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| RNEA | 1.75x – 2.19x | 2.12x – 3.17x | 1.56x – 1.89x | 3.25x – 3.56x | 2.09x – 2.51x | 7.74x – 11.48x | 4.86x – 8.48x |
-| ABA | 1.51x – 1.74x | 1.97x – 2.52x | 1.47x – 1.66x | 2.44x – 2.92x | 1.85x – 1.88x | 3.33x – 3.89x | 2.48x – 2.58x |
-| CRBA | 0.90x – 1.21x | 0.77x – 1.72x | 0.62x – 1.64x | 1.84x – 2.57x | 1.59x – 2.07x | 3.56x – 5.53x | 3.02x – 5.28x |
+| RNEA | 1.83x – 2.25x | 2.19x – 3.13x | 1.56x – 1.85x | 3.25x – 3.54x | 1.97x – 2.40x | 7.71x – 11.86x | 4.65x – 8.43x |
+| ABA | 1.52x – 1.77x | 2.04x – 2.47x | 1.50x – 1.63x | 2.42x – 2.90x | 1.80x – 1.84x | 3.31x – 3.87x | 2.42x – 2.51x |
+| CRBA | 0.94x – 1.25x | 0.78x – 1.75x | 0.62x – 1.58x | 1.85x – 2.57x | 1.52x – 2.06x | 3.52x – 5.40x | 2.89x – 4.80x |
 
 **256 robots** (SIMD only: a CUDA launch is spread over too few robots at this batch size)
 
 | Algorithm | vs Pinocchio (`P`) | SIMD vs best Pinocchio | SIMD vs best CPU |
 |---|---:|---:|---:|
-| RNEA | 1.75x – 2.19x | 1.18x – 2.51x | 1.02x – 1.57x |
-| ABA | 1.51x – 1.74x | 1.41x – 2.31x | 1.13x – 1.51x |
-| CRBA | 0.90x – 1.21x | 0.79x – 1.39x | 0.96x – 1.19x |
+| RNEA | 1.83x – 2.25x | 1.31x – 2.49x | 1.08x – 1.50x |
+| ABA | 1.52x – 1.77x | 1.53x – 2.28x | 1.21x – 1.47x |
+| CRBA | 0.94x – 1.25x | 0.94x – 1.41x | 0.85x – 1.19x |
 
-Scalar-CPU CRBA has runtime comparable to Pinocchio, with time ratios of 0.90x–1.21x (see the
+Scalar-CPU CRBA has runtime comparable to Pinocchio, with time ratios of 0.94x–1.25x (see the
 [dynamics results](docs/benchmarks/results/dynamics.md) for profiling details). Scalar-CPU RNEA and ABA show
-1.51x–2.19x speedups relative to Pinocchio. Against Pinocchio on its fastest thread count, SIMD
-is 1.97x–3.17x faster for RNEA and ABA at 4096 robots (0.77x–1.72x for CRBA, which is behind on
-Talos) and CUDA 1.84x–11.48x depending on the algorithm and precision. At 256 robots SIMD still leads (1.18x–2.51x for RNEA and ABA).
+1.52x–2.25x speedups relative to Pinocchio. Against Pinocchio on its fastest thread count, SIMD
+is 2.04x–3.13x faster for RNEA and ABA at 4096 robots (0.78x–1.75x for CRBA, which is behind on
+Talos) and CUDA 1.85x–11.86x depending on the algorithm and precision. At 256 robots SIMD still leads (1.31x–2.49x for RNEA and ABA).
 
 Optional cross-library comparisons are also in `scripts/benchmarks/`: against
 [Bard](https://github.com/YueWang996/bard-pytorch-dynamics) in `bard_benchmark.py`, against
@@ -225,8 +225,8 @@ to about 10% for RNEA and ABA in single precision and more in double.
 single calls, the same math in Articulus, GRiD, frax and Bard, from 1 to 4096 robots: a PD-controlled
 rollout (with and without per-robot inertias), a trajectory-optimization iteration on forward and
 on inverse dynamics, backpropagation through time and differentiable IK. On the CPU, Articulus's
-SIMD batch has the lowest measured runtime at small batches in every problem but one configuration (a one-robot Go2
-rollout in single precision, within 2% of frax on the CPU); for one G1, a rollout of 100 steps takes 1.7 ms, BPTT 24 ms
+SIMD batch has the lowest measured runtime at small batches in every problem but the one-robot Go2
+rollouts, where it is level with frax on the CPU; for one G1, a rollout of 100 steps takes 1.8 ms, BPTT 24 ms
 against frax's 61 and differentiable IK 4.4 ms against 10.2. On the GPU, GRiD has the lowest trajectory-optimization runtimes up to about a
 thousand knots, and Articulus from 2048 on most models. Articulus, with its loops replayed as
 CUDA graphs (`at.cuda_graph`), has the lowest rollout and differentiable IK runtimes at almost
@@ -235,7 +235,7 @@ in double-precision BPTT at small batches); frax runs
 out of device memory first. Bard, which supports only the rollout and IK, is dispatch-bound on the GPU
 (about 1-1.5 s for either at every batch size). With the data already on the GPU, as in a learning
 pipeline, Articulus's trajectory-optimization iteration (`arti.cuda`'s `*_cuda` derivatives into
-`out=` tensors) is 2.7-4.6x faster than from the host at 4096 robots, and 1.8-2.1x faster than
+`out=` tensors) is 2.8-4.8x faster than from the host at 4096 robots, and 1.9-2.2x faster than
 GRiD's on G1 and on Go2 in double precision.
 
 ## Build and test

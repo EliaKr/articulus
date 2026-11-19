@@ -50,9 +50,9 @@ ns per robot per step, compute only; CPU and Pinocchio run one robot, the batche
 
 | Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| SE-Euler-fixed-gravity-comp | 2,360 | 3,765 | 1,119 | 238 | 167 | 128 | **81.6** |
-| SE-Euler-fixed-pid-sine | 2,439 | 3,959 | 1,163 | 290 | 210 | 131 | **82.3** |
-| SE-Euler-floating-gravity-comp | 3,293 | 4,659 | 1,599 | 294 | 216 | 154 | **95.6** |
+| SE-Euler-fixed-gravity-comp | 2,359 | 3,762 | 1,108 | 244 | 161 | 128 | **81.5** |
+| SE-Euler-fixed-pid-sine | 2,400 | 3,919 | 1,170 | 288 | 207 | 131 | **82.1** |
+| SE-Euler-floating-gravity-comp | 3,258 | 4,651 | 1,595 | 299 | 213 | 153 | **95.8** |
 
 </details>
 
@@ -60,9 +60,9 @@ ns per robot per step, compute only; CPU and Pinocchio run one robot, the batche
 
 | Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| SE-Euler-fixed-gravity-comp | 4,518 | 7,718 | 2,137 | 370 | 290 | 240 | **160** |
-| SE-Euler-fixed-pid-sine | 4,596 | 8,059 | 2,204 | 483 | 390 | 245 | **160** |
-| SE-Euler-floating-gravity-comp | 5,459 | 8,598 | 2,774 | 465 | 357 | 263 | **175** |
+| SE-Euler-fixed-gravity-comp | 4,333 | 7,698 | 2,134 | 365 | 292 | 240 | **160** |
+| SE-Euler-fixed-pid-sine | 4,441 | 8,057 | 2,202 | 473 | 395 | 244 | **160** |
+| SE-Euler-floating-gravity-comp | 5,365 | 8,651 | 2,768 | 456 | 364 | 263 | **175** |
 
 </details>
 
@@ -70,9 +70,9 @@ ns per robot per step, compute only; CPU and Pinocchio run one robot, the batche
 
 | Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| SE-Euler-fixed-gravity-comp | 2,391 | 3,721 | 1,121 | 237 | 168 | 128 | **81.8** |
-| SE-Euler-fixed-pid-sine | 2,446 | 3,922 | 1,160 | 281 | 211 | 131 | **82.3** |
-| SE-Euler-floating-gravity-comp | 3,320 | 4,626 | 1,590 | 297 | 214 | 154 | **95.8** |
+| SE-Euler-fixed-gravity-comp | 2,367 | 3,717 | 1,122 | 241 | 161 | 128 | **81.4** |
+| SE-Euler-fixed-pid-sine | 2,356 | 3,932 | 1,163 | 285 | 207 | 131 | **81.9** |
+| SE-Euler-floating-gravity-comp | 3,283 | 4,593 | 1,612 | 294 | 215 | 153 | **95.7** |
 
 </details>
 
@@ -80,9 +80,9 @@ ns per robot per step, compute only; CPU and Pinocchio run one robot, the batche
 
 | Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| SE-Euler-fixed-gravity-comp | 2,382 | 3,742 | 1,119 | 237 | 166 | 128 | **81.7** |
-| SE-Euler-fixed-pid-sine | 2,407 | 3,963 | 1,165 | 282 | 209 | 131 | **82.4** |
-| SE-Euler-floating-gravity-comp | 3,283 | 4,655 | 1,591 | 297 | 214 | 154 | **95.8** |
+| SE-Euler-fixed-gravity-comp | 2,340 | 3,744 | 1,122 | 246 | 161 | 128 | **81.3** |
+| SE-Euler-fixed-pid-sine | 2,361 | 3,945 | 1,165 | 289 | 208 | 131 | **81.9** |
+| SE-Euler-floating-gravity-comp | 3,252 | 4,636 | 1,605 | 295 | 215 | 153 | **95.8** |
 
 </details>
 
@@ -90,9 +90,9 @@ ns per robot per step, compute only; CPU and Pinocchio run one robot, the batche
 
 | Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| SE-Euler-fixed-gravity-comp | 2,402 | 3,758 | 1,119 | 237 | 167 | 128 | **81.8** |
-| SE-Euler-fixed-pid-sine | 2,418 | 3,979 | 1,160 | 281 | 210 | 131 | **82.3** |
-| SE-Euler-floating-gravity-comp | 3,318 | 4,671 | 1,591 | 298 | 216 | 154 | **95.8** |
+| SE-Euler-fixed-gravity-comp | 2,359 | 3,749 | 1,127 | 253 | 162 | 128 | **81.3** |
+| SE-Euler-fixed-pid-sine | 2,373 | 3,951 | 1,164 | 288 | 207 | 131 | **81.9** |
+| SE-Euler-floating-gravity-comp | 3,267 | 4,651 | 1,608 | 295 | 216 | 153 | **95.7** |
 
 </details>
 
@@ -100,9 +100,9 @@ ns per robot per step, compute only; CPU and Pinocchio run one robot, the batche
 
 | Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| SE-Euler-fixed-gravity-comp | 1,795 | 2,951 | 835 | 209 | 136 | 97.9 | **62.3** |
-| SE-Euler-fixed-pid-sine | 1,873 | 3,108 | 872 | 232 | 166 | 100 | **63.0** |
-| SE-Euler-floating-gravity-comp | 2,742 | 3,551 | 1,268 | 262 | 181 | 122 | **74.0** |
+| SE-Euler-fixed-gravity-comp | 1,796 | 2,972 | 846 | 213 | 130 | 97.6 | **62.6** |
+| SE-Euler-fixed-pid-sine | 1,819 | 3,095 | 871 | 242 | 164 | 99.8 | **63.2** |
+| SE-Euler-floating-gravity-comp | 2,683 | 3,529 | 1,263 | 262 | 175 | 122 | **74.2** |
 
 </details>
 
@@ -110,19 +110,19 @@ ns per robot per step, compute only; CPU and Pinocchio run one robot, the batche
 
 | Algorithm | CPU | Pinocchio | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| SE-Euler-fixed-gravity-comp | 8,374 | 15,062 | 4,169 | 653 | 550 | 447 | **300** |
-| SE-Euler-fixed-pid-sine | 8,727 | 15,703 | 4,342 | 854 | 739 | 456 | **301** |
-| SE-Euler-floating-gravity-comp | 9,384 | 16,201 | 5,211 | 835 | 675 | 481 | **325** |
+| SE-Euler-fixed-gravity-comp | 8,163 | 14,973 | 4,145 | 653 | 559 | 446 | **300** |
+| SE-Euler-fixed-pid-sine | 8,312 | 15,666 | 4,323 | 854 | 769 | 455 | **300** |
+| SE-Euler-floating-gravity-comp | 9,244 | 16,105 | 5,188 | 836 | 682 | 480 | **324** |
 
 </details>
 <!-- bench:end family-simulation -->
 
 <!-- bench:begin family-simulation-end-to-end -->
-End-to-end time (inputs copied in or uploaded, outputs downloaded) / compute time: median over the robots (min-max).
+CUDA end-to-end time (inputs uploaded, outputs downloaded) / compute time: median over the robots (min-max). The host backends are compute only.
 
 | Algorithm | CUDA f64 | CUDA f32 |
 |---|---:|---:|
 | SE-Euler-fixed-gravity-comp | 1.00x (1.00-1.01) | 1.00x (1.00-1.00) |
-| SE-Euler-fixed-pid-sine | 1.00x (1.00-1.00) | 1.00x (1.00-1.00) |
+| SE-Euler-fixed-pid-sine | 1.00x (1.00-1.01) | 1.00x (1.00-1.00) |
 | SE-Euler-floating-gravity-comp | 1.01x (1.00-1.01) | 1.00x (1.00-1.01) |
 <!-- bench:end family-simulation-end-to-end -->
