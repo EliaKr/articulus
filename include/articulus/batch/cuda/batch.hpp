@@ -67,6 +67,11 @@ namespace articulus::cuda
      * `tau` are also the outputs of `aba` and `rnea`. The Jacobians are `(batch, 6 * nv)` and
      * `(batch, 3 * nv)`, columns contiguous; the center of mass and its derivatives `(batch, 3)`.
      * `y_bar` is the cotangent of `mass_matvec_vjp` and `inverse_mass_matvec_vjp`, an input.
+     * `external_forces` and `external_force_tangents` are `(batch, 6 * num_bodies)`, in the layout
+     * of `upload_external_forces()`; binding one makes it present, as an upload does. The contact
+     * arrays are `(batch, force_dimension)` of the attached set (`upload_contacts`, which, like
+     * `clear_contacts`, unbinds them): the forces and their JVP tangent (inputs) and the VJPs'
+     * @f$\bar\lambda@f$ (an output).
      */
     // clang-format on
     enum class BatchArray
@@ -108,6 +113,11 @@ namespace articulus::cuda
         inverse_mass_matvec_vjp_q_bar,
         inverse_mass_matvec_vjp_x_bar,
         y_bar,
+        external_forces,
+        external_force_tangents,
+        contact_forces,
+        contact_force_tangents,
+        contact_force_bar,
     };
 
     template <class T> class DeviceModel;
@@ -121,7 +131,7 @@ namespace articulus::cuda
         template <class T> struct ConstraintAccess;
         template <class T> struct StepAccess;
         template <class T> struct ConfigurationAccess;
-    }
+    } // namespace detail
 
     template <class T> void forward_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
@@ -1156,10 +1166,15 @@ namespace articulus::cuda
             // The batch's own storage first: the lazy allocations test these pointers.
             ensure_array_storage(array);
             T*& member = array_member(array);
+            bool* present = presence_flag(array);
             if (own_arrays_[index] == nullptr) {
                 own_arrays_[index] = member;
+                own_presence_[index] = present != nullptr && *present;
             }
             member = data;
+            if (present != nullptr) {
+                *present = true;
+            }
             invalidate_body_state();
         }
 
@@ -1172,6 +1187,9 @@ namespace articulus::cuda
             }
             array_member(array) = own_arrays_[index];
             own_arrays_[index] = nullptr;
+            if (bool* present = presence_flag(array)) {
+                *present = own_presence_[index];
+            }
             invalidate_body_state();
         }
 
@@ -1224,6 +1242,13 @@ namespace articulus::cuda
             case BatchArray::center_of_mass_velocity:
             case BatchArray::center_of_mass_acceleration:
                 return 3;
+            case BatchArray::external_forces:
+            case BatchArray::external_force_tangents:
+                return static_cast<std::size_t>(6) * model_.njoints;
+            case BatchArray::contact_forces:
+            case BatchArray::contact_force_tangents:
+            case BatchArray::contact_force_bar:
+                return static_cast<std::size_t>(contact_dimension_);
             default:
                 return nv;
             }
@@ -1643,6 +1668,7 @@ namespace articulus::cuda
                 flags[contact] = view.kind[contact];
                 flags[view.count + contact] = view.reference[contact];
             }
+            unbind_contact_arrays();
             if (reallocate) {
                 free_contact_storage();
             }
@@ -1652,6 +1678,7 @@ namespace articulus::cuda
         // Detach the set: the dynamics no longer take contacts. Its arrays are kept for the next.
         void clear_contacts()
         {
+            unbind_contact_arrays();
             detach_contacts();
             generalized_accelerations_valid_ = false;
         }
@@ -2671,7 +2698,10 @@ namespace articulus::cuda
         int automatic_configuration_random_threads_ { };
         int automatic_configuration_valid_threads_ { };
         // The batch's own allocation of each bound array, by BatchArray; nullptr: not bound.
-        std::array<T*, static_cast<std::size_t>(BatchArray::y_bar) + 1> own_arrays_ { };
+        std::array<T*, static_cast<std::size_t>(BatchArray::contact_force_bar) + 1> own_arrays_ { };
+        // Whether each bound array was present (presence_flag) before its binding.
+        std::array<bool, static_cast<std::size_t>(BatchArray::contact_force_bar) + 1>
+            own_presence_ { };
         T* q_ { };
         T* v_device_ { };
         T* a_device_ { };
@@ -3772,8 +3802,41 @@ namespace articulus::cuda
                 return inverse_mass_matvec_vjp_x_bar_;
             case BatchArray::y_bar:
                 return inverse_mass_matvec_vjp_y_bar_;
+            case BatchArray::external_forces:
+                return external_forces_;
+            case BatchArray::external_force_tangents:
+                return external_force_tangent_;
+            case BatchArray::contact_forces:
+                return contact_forces_;
+            case BatchArray::contact_force_tangents:
+                return contact_force_tangent_;
+            case BatchArray::contact_force_bar:
+                return contact_force_bar_;
             }
             throw std::invalid_argument("CUDA batch: unknown array");
+        }
+
+        // The flag that makes `array` present to the algorithms (nullptr: always read).
+        bool* presence_flag(BatchArray array)
+        {
+            switch (array) {
+            case BatchArray::external_forces:
+                return &has_external_forces_;
+            case BatchArray::external_force_tangents:
+                return &has_external_force_tangent_;
+            case BatchArray::contact_force_tangents:
+                return &has_contact_force_tangent_;
+            default:
+                return nullptr;
+            }
+        }
+
+        // Unbinds the contact arrays: their size is the attached set's.
+        void unbind_contact_arrays()
+        {
+            unbind(BatchArray::contact_forces);
+            unbind(BatchArray::contact_force_tangents);
+            unbind(BatchArray::contact_force_bar);
         }
 
         // Allocates the batch's own storage of `array` (and what is allocated with it).
@@ -3850,6 +3913,19 @@ namespace articulus::cuda
             case BatchArray::inverse_mass_matvec_vjp_x_bar:
             case BatchArray::y_bar:
                 ensure_inverse_mass_matvec_vjp_scratch_storage();
+                break;
+            case BatchArray::external_forces:
+                ensure_external_force_storage();
+                break;
+            case BatchArray::external_force_tangents:
+                ensure_external_force_tangent_storage();
+                break;
+            case BatchArray::contact_forces:
+            case BatchArray::contact_force_tangents:
+            case BatchArray::contact_force_bar:
+                if (contact_count_ == 0) {
+                    throw std::logic_error("CUDA batch: no contact set attached");
+                }
                 break;
             default:
                 break;

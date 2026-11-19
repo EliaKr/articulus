@@ -379,3 +379,125 @@ def test_bound_batch_other_outputs_are_written_in_place(go2_path):
     assert got[0] is com and got[1] is com_v
     assert torch.equal(com, want[0]) and torch.equal(com_v, want[1])
     batch.unbind()
+
+
+# The calls taking external wrenches (and, for the JVPs, their tangents), with their inputs.
+WRENCH_CALLS = dict(CALLS, nonlinear_effects_cuda=(("q", "v"), 1), nonlinear_effects_jvp_cuda=(("q", "v", "dq", "dv"), 2))
+del WRENCH_CALLS["crba_cuda"], WRENCH_CALLS["inverse_mass_matrix_cuda"]
+
+
+def wrenches(model, dtype, seed):
+    rng = np.random.default_rng(seed)
+    return torch.tensor(rng.uniform(-1, 1, (ROBOTS, model.num_bodies, 6)), dtype=dtype, device="cuda")
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+@pytest.mark.parametrize("mimic", [False, True])
+@pytest.mark.parametrize("name", sorted(WRENCH_CALLS))
+def test_external_forces_given_or_bound_match_upload(name, mimic, dtype):
+    model, device, make, inputs = setup(make_tree(3, floating=True, mimic=mimic), dtype)
+    names, count = WRENCH_CALLS[name]
+    call = getattr(cu, name)
+    tangents = name.endswith("_jvp_cuda")
+    f, df = wrenches(model, dtype, 5), wrenches(model, dtype, 6)
+    plain = make()
+    upload(plain, inputs, names)
+    without = [t.clone() for t in as_tuple(call(plain))]
+    uploaded = make()
+    upload(uploaded, inputs, names)
+    uploaded.upload_external_forces_cuda(f.reshape(ROBOTS, -1), df.reshape(ROBOTS, -1) if tangents else None)
+    expected = [t.clone() for t in as_tuple(call(uploaded))]
+    assert not all(torch.equal(x, y) for x, y in zip(expected, without))
+
+    extra = {"external_forces": f, **({"external_force_tangents": df} if tangents else {})}
+    args = [inputs[n] for n in names]
+    for got, want in zip(as_tuple(call(device, *args, **extra)), expected):
+        assert torch.equal(got, want)
+    flat = {k: t.reshape(ROBOTS, -1) for k, t in extra.items()}
+    for got, want in zip(as_tuple(call(device, *args, **flat)), expected):
+        assert torch.equal(got, want)
+    # The DeviceModel's batch keeps no forces from the call before.
+    for got, want in zip(as_tuple(call(device, *args)), without):
+        assert torch.equal(got, want)
+
+    batch = make()
+    batch.bind(**{n: inputs[n] for n in names}, **flat)
+    for got, want in zip(as_tuple(call(batch)), expected):
+        assert torch.equal(got, want)
+    batch.unbind("external_forces", "external_force_tangents")
+    for got, want in zip(as_tuple(call(batch)), without):
+        assert torch.equal(got, want)
+    device.clear_scratch()
+
+
+def test_bound_external_forces_read_in_place_and_unbind_restores(go2_path):
+    model, device, make, inputs = go2_setup(go2_path)
+    q, v, a = inputs["q"], inputs["v"], inputs["a"]
+    f1, f2 = wrenches(model, torch.float64, 1), wrenches(model, torch.float64, 2)
+    reference = lambda f: cu.rnea_cuda(device, q, v, a, external_forces=f).clone()  # noqa: E731
+    batch = make()
+    batch.upload_cuda(q=q, v=v, a=a)
+    batch.upload_external_forces_cuda(f1.reshape(ROBOTS, -1))
+    bound = f2.reshape(ROBOTS, -1).clone()
+    batch.bind(external_forces=bound)
+    assert torch.equal(cu.rnea_cuda(batch), reference(f2))
+    bound.mul_(-1)  # written in place: read again
+    assert torch.equal(cu.rnea_cuda(batch), reference(-f2))
+    batch.unbind("external_forces")  # back to the uploaded forces
+    assert torch.equal(cu.rnea_cuda(batch), reference(f1))
+    batch.clear_external_forces()
+    batch.bind(external_forces=bound)
+    batch.unbind()  # back to none
+    assert torch.equal(cu.rnea_cuda(batch), cu.rnea_cuda(device, q, v, a))
+    # Wrenches overlapping another input (a): copied into the batch, still taken.
+    shared = f2.flatten().clone()
+    overlapping_a = shared[:ROBOTS * model.nv].view(ROBOTS, model.nv)
+    got = cu.rnea_cuda(device, q, v, overlapping_a, external_forces=shared.view(ROBOTS, -1))
+    want = cu.rnea_cuda(device, q, v, overlapping_a.clone(), external_forces=f2)
+    assert torch.equal(got, want)
+    plain = make()
+    plain.upload_cuda(q=q, v=v, a=a)
+    assert torch.equal(cu.rnea_cuda(device, q, v, a), cu.rnea_cuda(plain))  # none kept
+    with pytest.raises(ValueError, match="external_forces"):
+        cu.rnea_cuda(device, q, v, a, external_forces=f2[:, :-1])
+
+
+def test_bound_contact_arrays(go2_path):
+    model, device, make, inputs = go2_setup(go2_path)
+    contacts = arti.ContactSet(model, [("FL_foot", arti.ContactKind.POINT),
+                                       ("FR_foot", arti.ContactKind.WRENCH, arti.ReferenceFrame.LOCAL)])
+    rng = np.random.default_rng(4)
+    tensor = lambda *shape: torch.tensor(rng.uniform(-1, 1, shape), dtype=torch.float64, device="cuda")  # noqa: E731
+    lam, dlam = tensor(ROBOTS, 9), tensor(ROBOTS, 9)
+    state = {n: inputs[n] for n in ("q", "v", "tau")}
+
+    def run(batch):
+        batch.upload_tangents_cuda(dq=inputs["dq"], dv=inputs["dv"], dtau=inputs["dtau"])
+        batch.upload_cotangents_cuda(a_bar=inputs["a_bar"])
+        da = cu.aba_jvp_cuda(batch).clone()
+        vjp = [t.clone() for t in cu.aba_vjp_cuda(batch)]
+        return da, vjp
+
+    uploaded = make()
+    uploaded.upload_contacts(contacts)
+    uploaded.upload_cuda(**state)
+    uploaded.upload_contact_forces_cuda(lam, dlam)
+    expected_da, expected_vjp = run(uploaded)
+    expected_bar = uploaded.contact_force_bar_cuda().clone()
+
+    batch = make()
+    with pytest.raises(ValueError, match="upload_contacts first"):
+        batch.bind(contact_forces=lam)
+    batch.upload_contacts(contacts)
+    bar = torch.full_like(lam, float("nan"))
+    batch.bind(**state, contact_forces=lam, contact_force_tangents=dlam, contact_force_bar=bar)
+    da, vjp = run(batch)
+    assert torch.equal(da, expected_da)
+    for got, want in zip(vjp, expected_vjp):
+        assert torch.equal(got, want)
+    assert torch.equal(bar, expected_bar)
+    # A new set unbinds the contact arrays (their size is the set's), and only those.
+    batch.upload_contacts(contacts)
+    assert set(batch.bound) == {"q", "v", "tau"}
+    batch.clear_contacts()
+    assert set(batch.bound) == {"q", "v", "tau"}

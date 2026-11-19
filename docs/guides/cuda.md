@@ -239,8 +239,10 @@ in the batch's arrays and copy the results out, and the batch keeps them; they c
   `potential_energy_cuda(dm, q)`, `center_of_mass_cuda(dm, q, v=None, a=None)`, `frame_jacobian_cuda(dm, q, frame)`,
   `body_jacobian_cuda(dm, q, body)` and their time derivatives `(dm, q, v, frame)`, the JVPs and VJPs of all of these
   (tangents and cotangents after the primal inputs, as `mass_matvec_vjp_cuda(dm, q, x, y_bar)`), and
-  `integrate_cuda`, `difference_cuda`, `interpolate_cuda` and theirs. The call computes in a batch the `DeviceModel`
-  keeps per batch size (shared parameters, no external forces or contacts; one stream at a time);
+  `integrate_cuda`, `difference_cuda`, `interpolate_cuda` and theirs. RNEA, ABA, `nonlinear_effects_cuda`, their
+  derivatives, JVPs and VJPs also take `external_forces=`, body-local wrenches `(batch, num_bodies * 6)` or
+  `(batch, num_bodies, 6)` read where they are (and the JVPs `external_force_tangents=`). The call computes in a batch
+  the `DeviceModel` keeps per batch size (shared parameters, no contacts; one stream at a time);
   `device_model.clear_scratch()` frees them.
 - **On a bound batch.** `batch.bind(q=q, v=v, tau=tau, a=a, mass_matrix=M, ...)` makes the batch use those tensors as
   its arrays: the inputs (`q`, `v`, `a`, `tau`, `dq`, `dv`, `da`, `dtau`, `tau_bar`, `a_bar`, `y_bar`) are read where
@@ -250,6 +252,11 @@ in the batch's arrays and copy the results out, and the batch keeps them; they c
   With an input bound, each `*_cuda` call recomputes from it, so writing new values into a bound tensor in place needs
   no other step. `batch.unbind("q", ...)` (or `batch.unbind()` for all) restores the batch's own arrays,
   `batch.bound` lists the bound tensors, and uploads write into them. Bound tensors must not overlap.
+
+  `external_forces` and `external_force_tangents` (`(batch, num_bodies * 6)`) bind the same way and count as uploaded
+  while bound; unbinding restores whatever was uploaded before. With a contact set attached (`upload_contacts`),
+  `contact_forces` and `contact_force_tangents` (inputs) and `contact_force_bar` (the VJPs' `lambda_bar`) bind as
+  `(batch, force_dimension)` tensors; `upload_contacts` and `clear_contacts` unbind them, since their size is the set's.
 
   The outputs are named after the batch's arrays, and several calls share one: `tau` is the output of `rnea`,
   `nonlinear_effects`, `generalized_gravity` and the Coriolis products; `rnea_vjp_q_bar`/`_v_bar`/`_a_bar` the

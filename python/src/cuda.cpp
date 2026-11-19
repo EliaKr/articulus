@@ -285,6 +285,11 @@ namespace articulus_py
             { "inverse_mass_matvec_vjp_q_bar", cu::BatchArray::inverse_mass_matvec_vjp_q_bar },
             { "inverse_mass_matvec_vjp_x_bar", cu::BatchArray::inverse_mass_matvec_vjp_x_bar },
             { "y_bar", cu::BatchArray::y_bar },
+            { "external_forces", cu::BatchArray::external_forces },
+            { "external_force_tangents", cu::BatchArray::external_force_tangents },
+            { "contact_forces", cu::BatchArray::contact_forces },
+            { "contact_force_tangents", cu::BatchArray::contact_force_tangents },
+            { "contact_force_bar", cu::BatchArray::contact_force_bar },
         };
 
         inline const char* bindable_name(cu::BatchArray array)
@@ -296,13 +301,41 @@ namespace articulus_py
         inline bool is_input(cu::BatchArray array)
         {
             return static_cast<int>(array) <= static_cast<int>(cu::BatchArray::a_bar)
-                || array == cu::BatchArray::y_bar;
+                || array == cu::BatchArray::y_bar || array == cu::BatchArray::external_forces
+                || array == cu::BatchArray::external_force_tangents
+                || array == cu::BatchArray::contact_forces
+                || array == cu::BatchArray::contact_force_tangents;
+        }
+
+        inline bool is_contact_array(cu::BatchArray array)
+        {
+            return array == cu::BatchArray::contact_forces
+                || array == cu::BatchArray::contact_force_tangents
+                || array == cu::BatchArray::contact_force_bar;
+        }
+
+        // The external wrenches, also taken as (batch, num_bodies, 6).
+        inline bool is_wrench_array(cu::BatchArray array)
+        {
+            return array == cu::BatchArray::external_forces
+                || array == cu::BatchArray::external_force_tangents;
         }
 
         // Values per robot of `array`.
         template <class T> std::size_t array_dims(const PyCudaBatch<T>& b, cu::BatchArray array)
         {
+            require(!is_contact_array(array) || b.batch.has_contacts(), "upload_contacts first");
             return b.batch.array_dims(array);
+        }
+
+        // After the batch unbound its contact arrays (a new or no contact set).
+        template <class T> void forget_contact_bindings(PyCudaBatch<T>& b)
+        {
+            for (auto entry = b.bound.begin(); entry != b.bound.end();) {
+                entry = is_contact_array(entry->first) ? b.bound.erase(entry) : std::next(entry);
+            }
+            b.bound_inputs = std::any_of(b.bound.begin(), b.bound.end(),
+                [](const auto& entry) { return is_input(entry.first); });
         }
 
         // `rows` values per robot, robot-major: (batch, rows).
@@ -369,9 +402,10 @@ namespace articulus_py
         // An input of a call given a DeviceModel: a contiguous (batch, dims) CUDA tensor of dtype T
         // on `device_id`, read through its attributes and data_ptr(), cheaper than a DLPack import
         // (CudaIn2).
+        // With `wrench`, (batch, dims / 6, 6) is taken too.
         template <class T>
-        void check_cuda_input(
-            nb::handle given, const char* name, std::size_t batch, std::size_t dims, int device_id)
+        void check_cuda_input(nb::handle given, const char* name, std::size_t batch,
+            std::size_t dims, int device_id, bool wrench = false)
         {
             static nb::object* dtype = new nb::object(nb::module_::import_("torch").attr(
                 std::is_same_v<T, double> ? "float64" : "float32"));
@@ -384,6 +418,13 @@ namespace articulus_py
                 what + " must be " + (std::is_same_v<T, double> ? "float64" : "float32"));
             require(nb::cast<bool>(given.attr("is_contiguous")()), what + " must be contiguous");
             const nb::tuple shape = nb::tuple(given.attr("shape"));
+            if (wrench && nb::len(shape) == 3) {
+                require(nb::cast<std::size_t>(shape[0]) == batch
+                        && nb::cast<std::size_t>(shape[1]) == dims / 6
+                        && nb::cast<std::size_t>(shape[2]) == 6,
+                    what + " must have shape (batch, " + std::to_string(dims / 6) + ", 6)");
+                return;
+            }
             require(nb::len(shape) == 2 && nb::cast<std::size_t>(shape[0]) == batch
                     && nb::cast<std::size_t>(shape[1]) == dims,
                 what + " must have shape (batch, " + std::to_string(dims) + ")");
@@ -499,17 +540,21 @@ namespace articulus_py
 
             void input(cu::BatchArray array, nb::handle tensor, const char* name)
             {
-                if (!tensor.is_valid()) {
+                if (!tensor.is_valid() || tensor.is_none()) {
                     return;
                 }
                 const std::size_t robots = b_.robots();
                 const std::size_t dims = array_dims(b_, array);
-                check_cuda_input<T>(tensor, name, robots, dims, b_.model.device_id);
+                check_cuda_input<T>(
+                    tensor, name, robots, dims, b_.model.device_id, is_wrench_array(array));
                 given_inputs_ = true;
                 T* data = cuda_tensor_data<T>(tensor);
                 if (overlaps(data, robots * dims)) {
-                    copy_rows(b_.batch.array_data(array), data, static_cast<int>(dims),
-                        static_cast<int>(robots), stream_);
+                    T* own = b_.batch.array_data(array);
+                    copy_rows(own, data, static_cast<int>(dims), static_cast<int>(robots), stream_);
+                    if (is_wrench_array(array)) {
+                        bind(array, own, robots * dims); // present for this call only
+                    }
                     return;
                 }
                 bind(array, data, robots * dims);
@@ -802,12 +847,16 @@ namespace articulus_py
                         continue;
                     }
                     const std::size_t dims = array_dims(b, array);
-                    check_cuda_input<T>(
-                        tensor, bindable_name(array), b.robots(), dims, b.model.device_id);
+                    check_cuda_input<T>(tensor, bindable_name(array), b.robots(), dims,
+                        b.model.device_id, is_wrench_array(array));
                     T* data = cuda_tensor_data<T>(tensor);
                     if (overlaps(data, b.robots() * dims)) {
-                        copy_rows(b.batch.array_data(array), data, static_cast<int>(dims),
-                            static_cast<int>(b.robots()), cuda_stream);
+                        T* own = b.batch.array_data(array);
+                        copy_rows(own, data, static_cast<int>(dims), static_cast<int>(b.robots()),
+                            cuda_stream);
+                        if (is_wrench_array(array)) {
+                            b.batch.bind(array, own); // present until release()
+                        }
                         continue;
                     }
                     bind(array, nb::borrow(tensor), data, b.robots() * dims);
@@ -1046,10 +1095,14 @@ namespace articulus_py
                     "rnea_vjp_a_bar, aba_vjp_tau_bar, aba_vjp_q_bar, aba_vjp_v_bar, and a and tau "
                     "as the results of aba and rnea) are written there: rnea_cuda(batch), "
                     "crba_cuda(batch), ... then return the bound tensor (or write into out= if "
-                    "given). Each a contiguous tensor of the batch's dtype and device with batch * "
-                    "dims values, the batch first; bound tensors must not overlap. None unbinds. "
-                    "With an input bound, every *_cuda call recomputes from it (no state is cached "
-                    "between calls); uploads write into the bound tensors.")
+                    "given). external_forces and external_force_tangents ((batch, num_bodies * "
+                    "6)) count as uploaded while bound; contact_forces, contact_force_tangents "
+                    "(inputs) and contact_force_bar (the VJPs' lambda_bar) are (batch, "
+                    "force_dimension) of the attached set, and upload_contacts/clear_contacts "
+                    "unbind them. Each a contiguous tensor of the batch's dtype and device with "
+                    "batch * dims values, the batch first; bound tensors must not overlap. None "
+                    "unbinds. With an input bound, every *_cuda call recomputes from it (no state "
+                    "is cached between calls); uploads write into the bound tensors.")
                 .def(
                     "unbind",
                     [](B& b, nb::args names) {
@@ -1550,6 +1603,7 @@ namespace articulus_py
                         select_device(b.model.device_id);
                         const auto lock = b.lock_call();
                         b.batch.upload_contacts(contacts, reallocate);
+                        forget_contact_bindings(b);
                     },
                     "contacts"_a, nb::kw_only(), "reallocate"_a = false,
                     "Attach a contact set: rnea, aba, their JVPs, VJPs and derivatives, and "
@@ -1563,6 +1617,7 @@ namespace articulus_py
                         select_device(b.model.device_id);
                         const auto lock = b.lock_call();
                         b.batch.clear_contacts();
+                        forget_contact_bindings(b);
                     })
                 .def_prop_ro("has_contacts", [](B& b) { return b.batch.has_contacts(); })
                 .def(
@@ -1917,25 +1972,28 @@ namespace articulus_py
                 "backward yet).");
             m.def(
                 "rnea_cuda",
-                [](DM& model, nb::handle q, nb::handle v, nb::handle a, std::uintptr_t stream,
-                    nb::handle out) {
+                [](DM& model, nb::handle q, nb::handle v, nb::handle a, nb::handle external_forces,
+                    std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
-                            { cu::BatchArray::a, a } },
+                            { cu::BatchArray::a, a },
+                            { cu::BatchArray::external_forces, external_forces } },
                         { cu::BatchArray::tau },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::rnea(device, batch, s);
                         },
                         stream, out);
                 },
-                "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "stream"_a = 0,
+                "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(),
+                nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "The torques (batch, nv) of the given q, v and a, read in place, written into out= "
                 "or fresh tensors (no copy in or out); computed in a batch the DeviceModel keeps "
-                "per batch size (shared parameters, no external forces).");
+                "per batch size (shared parameters). external_forces, (batch, num_bodies * 6) or "
+                "(batch, num_bodies, 6) body-local wrenches, are read in place too.");
             m.def(
                 "rnea_vjp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
@@ -1956,13 +2014,14 @@ namespace articulus_py
             m.def(
                 "rnea_vjp_cuda",
                 [](DM& model, nb::handle q, nb::handle v, nb::handle a, nb::handle tau_bar,
-                    std::uintptr_t stream, nb::handle out) {
+                    nb::handle external_forces, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
-                            { cu::BatchArray::a, a }, { cu::BatchArray::tau_bar, tau_bar } },
+                            { cu::BatchArray::a, a }, { cu::BatchArray::tau_bar, tau_bar },
+                            { cu::BatchArray::external_forces, external_forces } },
                         { cu::BatchArray::tau, cu::BatchArray::rnea_vjp_q_bar,
                             cu::BatchArray::rnea_vjp_v_bar, cu::BatchArray::rnea_vjp_a_bar },
                         [](auto& device, auto& batch, cudaStream_t s) {
@@ -1970,12 +2029,14 @@ namespace articulus_py
                         },
                         stream, out);
                 },
-                "model"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "model"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(),
+                nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "(tau, q_bar, v_bar, a_bar), each (batch, nv) of the given q, v, a and tau_bar, "
                 "read in place, written into out= or fresh tensors (no copy in or out); computed "
-                "in a batch the DeviceModel keeps per batch size (shared parameters, no external "
-                "forces).");
+                "in a batch the DeviceModel keeps per batch size (shared parameters). "
+                "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
+                "wrenches, are read in place too.");
             simple(
                 "aba", [](B& b) { cu::aba(b.model.device, b.batch); }, fetch_acc,
                 "Forward dynamics (uses q, v, tau and any external forces): accelerations (batch, "
@@ -1996,25 +2057,29 @@ namespace articulus_py
                 "backward yet).");
             m.def(
                 "aba_cuda",
-                [](DM& model, nb::handle q, nb::handle v, nb::handle tau, std::uintptr_t stream,
-                    nb::handle out) {
+                [](DM& model, nb::handle q, nb::handle v, nb::handle tau,
+                    nb::handle external_forces, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
-                            { cu::BatchArray::tau, tau } },
+                            { cu::BatchArray::tau, tau },
+                            { cu::BatchArray::external_forces, external_forces } },
                         { cu::BatchArray::a },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::aba(device, batch, s);
                         },
                         stream, out);
                 },
-                "model"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "stream"_a = 0,
+                "model"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(),
+                nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "The accelerations (batch, nv) of the given q, v and tau, read in place, written "
                 "into out= or fresh tensors (no copy in or out); computed in a batch the "
-                "DeviceModel keeps per batch size (shared parameters, no external forces).");
+                "DeviceModel keeps per batch size (shared parameters). external_forces, (batch, "
+                "num_bodies * 6) or (batch, num_bodies, 6) body-local wrenches, are read in place "
+                "too.");
             m.def(
                 "rnea_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
@@ -2031,14 +2096,17 @@ namespace articulus_py
             m.def(
                 "rnea_jvp_cuda",
                 [](DM& model, nb::handle q, nb::handle v, nb::handle a, nb::handle dq,
-                    nb::handle dv, nb::handle da, std::uintptr_t stream, nb::handle out) {
+                    nb::handle dv, nb::handle da, nb::handle external_forces,
+                    nb::handle external_force_tangents, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
                             { cu::BatchArray::a, a }, { cu::BatchArray::dq, dq },
-                            { cu::BatchArray::dv, dv }, { cu::BatchArray::da, da } },
+                            { cu::BatchArray::dv, dv }, { cu::BatchArray::da, da },
+                            { cu::BatchArray::external_forces, external_forces },
+                            { cu::BatchArray::external_force_tangents, external_force_tangents } },
                         { cu::BatchArray::rnea_jvp_dtau },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::rnea_jvp(device, batch, s);
@@ -2046,11 +2114,14 @@ namespace articulus_py
                         stream, out);
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
-                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                nb::arg("external_forces").none() = nb::none(),
+                nb::arg("external_force_tangents").none() = nb::none(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
                 "The tangent of the torques (batch, nv) of the given q, v, a, dq, dv and da, read "
                 "in place, written into out= or fresh tensors (no copy in or out); computed in a "
-                "batch the DeviceModel keeps per batch size (shared parameters, no external "
-                "forces).");
+                "batch the DeviceModel keeps per batch size (shared parameters). external_forces, "
+                "(batch, num_bodies * 6) or (batch, num_bodies, 6) body-local wrenches, and their "
+                "tangents external_force_tangents, are read in place too.");
             m.def(
                 "aba_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
@@ -2069,14 +2140,17 @@ namespace articulus_py
             m.def(
                 "aba_jvp_cuda",
                 [](DM& model, nb::handle q, nb::handle v, nb::handle tau, nb::handle dq,
-                    nb::handle dv, nb::handle dtau, std::uintptr_t stream, nb::handle out) {
+                    nb::handle dv, nb::handle dtau, nb::handle external_forces,
+                    nb::handle external_force_tangents, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
                             { cu::BatchArray::tau, tau }, { cu::BatchArray::dq, dq },
-                            { cu::BatchArray::dv, dv }, { cu::BatchArray::dtau, dtau } },
+                            { cu::BatchArray::dv, dv }, { cu::BatchArray::dtau, dtau },
+                            { cu::BatchArray::external_forces, external_forces },
+                            { cu::BatchArray::external_force_tangents, external_force_tangents } },
                         { cu::BatchArray::aba_jvp_da },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::aba_jvp(device, batch, s);
@@ -2084,11 +2158,14 @@ namespace articulus_py
                         stream, out);
                 },
                 "model"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
-                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                nb::arg("external_forces").none() = nb::none(),
+                nb::arg("external_force_tangents").none() = nb::none(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
                 "The tangent of the accelerations (batch, nv) of the given q, v, tau, dq, dv and "
                 "dtau, read in place, written into out= or fresh tensors (no copy in or out); "
-                "computed in a batch the DeviceModel keeps per batch size (shared parameters, no "
-                "external forces).");
+                "computed in a batch the DeviceModel keeps per batch size (shared parameters). "
+                "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
+                "wrenches, and their tangents external_force_tangents, are read in place too.");
             // ---- contacts (the batch's set; see Batch.upload_contacts) ------------------------
             // numpy: (batch, dims) arrays, through a device scratch array.
             const auto contact_dimension = [](B& b) {
@@ -3461,18 +3538,23 @@ namespace articulus_py
                 "articulus::nonlinear_effects for every robot: RNEA at a=0.");
             m.def(
                 "nonlinear_effects_cuda",
-                [=](DM& model, nb::handle q, nb::handle v, std::uintptr_t stream, nb::handle out) {
+                [=](DM& model, nb::handle q, nb::handle v, nb::handle external_forces,
+                    std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } },
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::external_forces, external_forces } },
                         { { 0, cu::BatchArray::tau } }, out, stream);
                     return nonlinear_effects_impl(b, stream, call.out());
                 },
-                "model"_a, "q"_a, "v"_a, nb::kw_only(), "stream"_a = 0,
+                "model"_a, "q"_a, "v"_a, nb::kw_only(),
+                nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "articulus::nonlinear_effects for every robot: RNEA at a=0. "
                 "Given a DeviceModel and the tensors q, v (read in place), with no copy in or out; "
-                "computed in a batch the DeviceModel keeps per batch size.");
+                "computed in a batch the DeviceModel keeps per batch size. external_forces, "
+                "(batch, num_bodies * 6) or (batch, num_bodies, 6) body-local wrenches, are read "
+                "in place too.");
             const auto nonlinear_effects_jvp_impl
                 = [](B& b, std::uintptr_t stream, nb::handle out) {
                       const cudaStream_t cuda_stream = to_stream(stream);
@@ -3491,20 +3573,27 @@ namespace articulus_py
             m.def(
                 "nonlinear_effects_jvp_cuda",
                 [=](DM& model, nb::handle q, nb::handle v, nb::handle dq, nb::handle dv,
+                    nb::handle external_forces, nb::handle external_force_tangents,
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
-                            { cu::BatchArray::dq, dq }, { cu::BatchArray::dv, dv } },
+                            { cu::BatchArray::dq, dq }, { cu::BatchArray::dv, dv },
+                            { cu::BatchArray::external_forces, external_forces },
+                            { cu::BatchArray::external_force_tangents, external_force_tangents } },
                         { { 0, cu::BatchArray::tau }, { 1, cu::BatchArray::rnea_jvp_dtau } }, out,
                         stream);
                     return nonlinear_effects_jvp_impl(b, stream, call.out());
                 },
-                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "stream"_a = 0,
+                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(),
+                nb::arg("external_forces").none() = nb::none(),
+                nb::arg("external_force_tangents").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "h and its tangent along (delta q,delta v). "
                 "Given a DeviceModel and the tensors q, v, dq, dv (read in place), with no copy in "
-                "or out; computed in a batch the DeviceModel keeps per batch size.");
+                "or out; computed in a batch the DeviceModel keeps per batch size. "
+                "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
+                "wrenches, and their tangents external_force_tangents, are read in place too.");
             const auto nonlinear_effects_vjp_impl
                 = [](B& b, std::uintptr_t stream, nb::handle out) {
                       const cudaStream_t cuda_stream = to_stream(stream);
@@ -3523,22 +3612,26 @@ namespace articulus_py
                 "h and the cotangents of bar y in (q,v).");
             m.def(
                 "nonlinear_effects_vjp_cuda",
-                [=](DM& model, nb::handle q, nb::handle v, nb::handle y_bar, std::uintptr_t stream,
-                    nb::handle out) {
+                [=](DM& model, nb::handle q, nb::handle v, nb::handle y_bar,
+                    nb::handle external_forces, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
-                            { cu::BatchArray::tau_bar, y_bar } },
+                            { cu::BatchArray::tau_bar, y_bar },
+                            { cu::BatchArray::external_forces, external_forces } },
                         { { 0, cu::BatchArray::tau }, { 1, cu::BatchArray::rnea_vjp_q_bar },
                             { 2, cu::BatchArray::rnea_vjp_v_bar } },
                         out, stream);
                     return nonlinear_effects_vjp_impl(b, stream, call.out());
                 },
-                "model"_a, "q"_a, "v"_a, "y_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "model"_a, "q"_a, "v"_a, "y_bar"_a, nb::kw_only(),
+                nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "h and the cotangents of bar y in (q,v). "
                 "Given a DeviceModel and the tensors q, v, y_bar (read in place), with no copy in "
-                "or out; computed in a batch the DeviceModel keeps per batch size.");
+                "or out; computed in a batch the DeviceModel keeps per batch size. "
+                "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
+                "wrenches, are read in place too.");
             const auto coriolis_matvec_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
                 select_device(b.model.device_id);
@@ -4136,25 +4229,29 @@ namespace articulus_py
                 "tensor, row-major per robot.");
             m.def(
                 "rnea_derivatives_cuda",
-                [](DM& model, nb::handle q, nb::handle v, nb::handle a, std::uintptr_t stream,
-                    nb::handle out) {
+                [](DM& model, nb::handle q, nb::handle v, nb::handle a, nb::handle external_forces,
+                    std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
-                            { cu::BatchArray::a, a } },
+                            { cu::BatchArray::a, a },
+                            { cu::BatchArray::external_forces, external_forces } },
                         { cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::rnea_derivatives(device, batch, s);
                         },
                         stream, out);
                 },
-                "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "stream"_a = 0,
+                "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(),
+                nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "(dtau/dq, dtau/dv), each (batch, nv * nv) of the given q, v and a, read in place, "
                 "written into out= or fresh tensors (no copy in or out); computed in a batch the "
-                "DeviceModel keeps per batch size (shared parameters, no external forces).");
+                "DeviceModel keeps per batch size (shared parameters). external_forces, (batch, "
+                "num_bodies * 6) or (batch, num_bodies, 6) body-local wrenches, are read in place "
+                "too.");
             m.def(
                 "aba_derivatives_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
@@ -4172,14 +4269,15 @@ namespace articulus_py
                 "(batch, nv * nv) tensor, row-major per robot, a (batch, nv).");
             m.def(
                 "aba_derivatives_cuda",
-                [](DM& model, nb::handle q, nb::handle v, nb::handle tau, std::uintptr_t stream,
-                    nb::handle out) {
+                [](DM& model, nb::handle q, nb::handle v, nb::handle tau,
+                    nb::handle external_forces, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
-                            { cu::BatchArray::tau, tau } },
+                            { cu::BatchArray::tau, tau },
+                            { cu::BatchArray::external_forces, external_forces } },
                         { cu::BatchArray::ddq_dq, cu::BatchArray::ddq_dv,
                             cu::BatchArray::inverse_mass_matrix, cu::BatchArray::a },
                         [](auto& device, auto& batch, cudaStream_t s) {
@@ -4187,12 +4285,14 @@ namespace articulus_py
                         },
                         stream, out);
                 },
-                "model"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "stream"_a = 0,
+                "model"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(),
+                nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "(da/dq, da/dv, da/dtau, a), the matrices (batch, nv * nv) of the given q, v and "
                 "tau, read in place, written into out= or fresh tensors (no copy in or out); "
-                "computed in a batch the DeviceModel keeps per batch size (shared parameters, no "
-                "external forces).");
+                "computed in a batch the DeviceModel keeps per batch size (shared parameters). "
+                "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
+                "wrenches, are read in place too.");
             const auto body_jacobian_time_derivative_impl
                 = [](B& b, int body, ReferenceFrame reference, std::uintptr_t stream,
                       nb::handle out) {
@@ -4952,13 +5052,14 @@ namespace articulus_py
             m.def(
                 "aba_vjp_cuda",
                 [](DM& model, nb::handle q, nb::handle v, nb::handle tau, nb::handle a_bar,
-                    std::uintptr_t stream, nb::handle out) {
+                    nb::handle external_forces, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
-                            { cu::BatchArray::tau, tau }, { cu::BatchArray::a_bar, a_bar } },
+                            { cu::BatchArray::tau, tau }, { cu::BatchArray::a_bar, a_bar },
+                            { cu::BatchArray::external_forces, external_forces } },
                         { cu::BatchArray::a, cu::BatchArray::aba_vjp_tau_bar,
                             cu::BatchArray::aba_vjp_q_bar, cu::BatchArray::aba_vjp_v_bar },
                         [](auto& device, auto& batch, cudaStream_t s) {
@@ -4966,12 +5067,14 @@ namespace articulus_py
                         },
                         stream, out);
                 },
-                "model"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "model"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
+                nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "(a, tau_bar, q_bar, v_bar), each (batch, nv) of the given q, v, tau and a_bar, "
                 "read in place, written into out= or fresh tensors (no copy in or out); computed "
-                "in a batch the DeviceModel keeps per batch size (shared parameters, no external "
-                "forces).");
+                "in a batch the DeviceModel keeps per batch size (shared parameters). "
+                "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
+                "wrenches, are read in place too.");
             simple(
                 "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass,
                 "Mass matrices, (batch, nv, nv).");
