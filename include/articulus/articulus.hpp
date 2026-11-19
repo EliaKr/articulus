@@ -24,6 +24,7 @@
 #include <articulus/algorithm/frame_kinematics.hpp>
 #include <articulus/algorithm/jacobian.hpp>
 #include <articulus/algorithm/jacobian_time_derivative.hpp>
+#include <articulus/algorithm/joint_space_inertia.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/mimic.hpp>
 #include <articulus/algorithm/nonlinear_effects.hpp>

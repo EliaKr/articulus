@@ -839,7 +839,8 @@ function(articulus_setup_dependencies)
             _articulus_find_sleef()
             if(NOT ARTICULUS_SLEEF_TARGET
                 AND ARTICULUS_DEPENDENCY_MODE STREQUAL "AUTO"
-                AND ARTICULUS_FETCH_MISSING_DEPENDENCIES)
+                AND (ARTICULUS_FETCH_SIMD_URDF_DEPENDENCIES
+                     OR ARTICULUS_FETCH_MISSING_DEPENDENCIES))
                 _articulus_fetch_sleef()
             endif()
         endif()
@@ -859,7 +860,8 @@ function(articulus_setup_dependencies)
 
         if(NOT ARTICULUS_TINYXML2_TARGET
             AND ARTICULUS_DEPENDENCY_MODE STREQUAL "AUTO"
-            AND ARTICULUS_FETCH_MISSING_DEPENDENCIES)
+            AND (ARTICULUS_FETCH_SIMD_URDF_DEPENDENCIES
+                 OR ARTICULUS_FETCH_MISSING_DEPENDENCIES))
             _articulus_fetch_tinyxml2()
         endif()
 

@@ -37,8 +37,10 @@ option(ARTICULUS_HIDE_URDF_DEPENDENCIES
 set(ARTICULUS_DEPENDENCY_MODE "AUTO" CACHE STRING
     "Dependency provider: AUTO, SYSTEM, PREBUILT, or FETCH")
 set_property(CACHE ARTICULUS_DEPENDENCY_MODE PROPERTY STRINGS AUTO SYSTEM PREBUILT FETCH)
+option(ARTICULUS_FETCH_SIMD_URDF_DEPENDENCIES
+    "Fetch SLEEF and TinyXML2 when an AUTO build does not find them" ON)
 option(ARTICULUS_FETCH_MISSING_DEPENDENCIES
-    "Fetch dependencies missing from an AUTO build" OFF)
+    "Fetch every dependency missing from an AUTO build, also Eigen, Boost and Pinocchio" OFF)
 option(ARTICULUS_REQUIRE_STATIC_DEPENDENCIES
     "Reject shared TinyXML2, Boost, and Pinocchio targets" ON)
 set(ARTICULUS_PREBUILT_PREFIX "" CACHE PATH

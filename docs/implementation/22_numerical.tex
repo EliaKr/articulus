@@ -26,7 +26,9 @@ Math.~Section~\ref{math:sec:aba-positive-definite} is computed when the model is
 A non-positive-definite joint-space inertia is a violated precondition. Whether it occurs depends on the state, so the
 model is not rejected when built. With \code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION} off the result is unspecified
 (typically $\pm\infty$ or NaN). With it on, a failed robot's whole output is NaN and never affects another robot of a batch
-(Section~\ref{sec:guide-aba}).
+(Section~\ref{sec:guide-aba}). A model singular at every state (a joint that moves no inertia) is caught once, in any
+build, by \code{check\_joint\_space\_inertia}: one articulated-inertia pass at a fixed pseudo-random configuration with
+the pivot tests forced on. The URDF loader runs it unless \code{UrdfOptions::check\_inertia} is off.
 
 \subsection{Validation versus algorithmic assumptions}
 
@@ -35,4 +37,5 @@ checks are optional and disabled by default for the fastest path. Removing
 these checks does not remove mathematical operations required by the
 algorithm: transform application, dot products, rank-one updates, Cholesky
 pivots, and finite-size loop bounds remain. A valid model and correctly sized
-buffers are therefore part of the unchecked API contract.
+buffers are therefore part of the unchecked API contract. The Python bindings always check an \code{out=} buffer against the
+result's shape; their input sizes and indices are checked only with validation on.

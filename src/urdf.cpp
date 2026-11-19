@@ -1,9 +1,11 @@
+#include <articulus/algorithm/joint_space_inertia.hpp>
 #include <articulus/io/urdf.hpp>
 
 #include <tinyxml2.h>
 
 #include <cmath>
 #include <fstream>
+#include <locale>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
@@ -16,15 +18,25 @@ namespace articulus::urdf
 
         using tinyxml2::XMLElement;
 
+        // One number, read in the classic locale (a decimal point whatever the process locale is)
+        // and with nothing after it: "1,5" and "2kg" are rejected, not read as 1 and 2.
+        bool parse_double(const char* text, double& value)
+        {
+            std::istringstream stream(text);
+            stream.imbue(std::locale::classic());
+            std::string extra;
+            return (stream >> value) && !(stream >> extra) && std::isfinite(value);
+        }
+
         bool optional_attribute(const XMLElement* element, const char* name, double& value)
         {
             if (element == nullptr || element->Attribute(name) == nullptr) {
                 return false;
             }
-            if (element->QueryDoubleAttribute(name, &value) != tinyxml2::XML_SUCCESS
-                || !std::isfinite(value)) {
+            if (!parse_double(element->Attribute(name), value)) {
                 throw std::invalid_argument(
-                    std::string("Malformed URDF numeric attribute: ") + name);
+                    std::string("Malformed URDF numeric attribute: <") + element->Name() + " " + name
+                    + "=\"" + element->Attribute(name) + "\">");
             }
             return true;
         }
@@ -50,6 +62,7 @@ namespace articulus::urdf
                 return fallback;
             }
             std::istringstream stream(text);
+            stream.imbue(std::locale::classic());
             Vec3<double> result;
             std::string extra;
             if (!(stream >> result.x >> result.y >> result.z) || (stream >> extra)
@@ -403,8 +416,8 @@ namespace articulus::urdf
             if (const auto* mimic = joint->FirstChildElement("mimic")) {
                 if (!options.allow_mimic_joints && !options.constrain_mimic_joints) {
                     throw std::invalid_argument(
-                        "URDF mimic joints require UrdfOptions::allow_mimic_joints or "
-                        "UrdfOptions::constrain_mimic_joints");
+                        "URDF mimic joints require the allow_mimic_joints or "
+                        "constrain_mimic_joints option");
                 }
                 if (options.constrain_mimic_joints) {
                     if (!scalar_joint_type(record.type)) {
@@ -416,12 +429,8 @@ namespace articulus::urdf
                         throw std::invalid_argument("URDF mimic tag has no joint attribute");
                     }
                     record.mimic_joint = source;
-                    if (mimic->QueryDoubleAttribute("multiplier", &record.mimic_multiplier)
-                            == tinyxml2::XML_WRONG_ATTRIBUTE_TYPE
-                        || mimic->QueryDoubleAttribute("offset", &record.mimic_offset)
-                            == tinyxml2::XML_WRONG_ATTRIBUTE_TYPE) {
-                        throw std::invalid_argument("URDF mimic multiplier/offset is malformed");
-                    }
+                    optional_attribute(mimic, "multiplier", record.mimic_multiplier);
+                    optional_attribute(mimic, "offset", record.mimic_offset);
                 }
             }
             is_child[child_index] = true;
@@ -682,6 +691,9 @@ namespace articulus::urdf
                 result.add_frame(
                     unique_frame_name(frame.name, used_frame_names), root_body, frame_to_body);
             }
+        }
+        if (options.check_inertia) {
+            check_joint_space_inertia(result);
         }
         return result;
     }

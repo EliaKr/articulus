@@ -90,8 +90,8 @@ x86-64, and other CPUs get a portable, non-vectorized fallback.
 | Mimic joints, every algorithm incl. ABA | ✅ | ⚠️ not for ABA | ❌ | ✅ | ❌ |
 | URDF loading | ✅ (optional) | ✅ (optional) | ✅ | ✅ (drives the per-robot codegen) | ✅ |
 
-\* The CPU SIMD backend uses SLEEF for vectorized transcendentals, but SLEEF is fetched, built,
-and statically embedded during the Articulus build itself: there is nothing to install separately
+\* The CPU SIMD backend uses SLEEF for vectorized transcendentals, but SLEEF (when not installed)
+is fetched, built, and statically embedded during the Articulus build itself: there is nothing to install separately
 and no shared SLEEF runtime library to ship.
 
 Pinocchio, Bard, frax, and GRiD are the four libraries Articulus is continuously tested and

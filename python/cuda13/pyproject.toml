@@ -26,7 +26,7 @@ minimum-version = "build-system.requires"
 cmake.version = ">=3.24"
 cmake.build-type = "Release"
 cmake.source-dir = "../.."
-build-dir = "../../build/cuda13-{wheel_tag}"
+build-dir = "../../build-wheel/cuda13-{wheel_tag}"
 wheel.packages = []
 sdist.include = []
 
@@ -46,4 +46,4 @@ ARTICULUS_BUILD_SIMD_TESTS = "OFF"
 ARTICULUS_BUILD_URDF = "OFF"
 ARTICULUS_BUILD_VIEWER = "OFF"
 ARTICULUS_DEPENDENCY_MODE = "AUTO"
-ARTICULUS_FETCH_MISSING_DEPENDENCIES = "ON"
+ARTICULUS_FETCH_SIMD_URDF_DEPENDENCIES = "ON"

@@ -60,6 +60,11 @@ namespace articulus_py
             return static_cast<std::size_t>(m.model.nv());
         }
 
+        template <class T> std::size_t nq(const Model<T>& m)
+        {
+            return static_cast<std::size_t>(m.model.nq());
+        }
+
         // One body-local wrench (moment; force) per body, or none. The array's rows are laid out
         // exactly as SpatialForce<T> (torque then force, 6 contiguous scalars), so it is used in
         // place.
@@ -154,6 +159,7 @@ namespace articulus_py
             m.def(
                 "is_configuration_valid",
                 [](Handle& h, const In1<T>& q, std::optional<T> tolerance) {
+                    require_size(q, nq(h), "q");
                     return tolerance
                         ? articulus::is_configuration_valid(h.model, q.data(), *tolerance)
                         : articulus::is_configuration_valid(h.model, q.data());
@@ -164,6 +170,8 @@ namespace articulus_py
             m.def(
                 "integrate",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, T dt, const nb::object& out) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     auto next = vector_output<T>(out, static_cast<std::size_t>(h.model.nq()));
                     articulus::integrate(h.model, q.data(), v.data(), dt, next.data);
                     return next.object;
@@ -173,6 +181,8 @@ namespace articulus_py
             m.def(
                 "interpolate",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1, T alpha, const nb::object& out) {
+                    require_size(q0, nq(h), "q0");
+                    require_size(q1, nq(h), "q1");
                     auto result = vector_output<T>(out, static_cast<std::size_t>(h.model.nq()));
                     articulus::interpolate(h.model, q0.data(), q1.data(), alpha, result.data);
                     return result.object;
@@ -182,6 +192,8 @@ namespace articulus_py
             m.def(
                 "difference",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1, const nb::object& out) {
+                    require_size(q0, nq(h), "q0");
+                    require_size(q1, nq(h), "q1");
                     auto v = vector_output<T>(out, nv(h));
                     articulus::difference(h.model, q0.data(), q1.data(), v.data);
                     return v.object;
@@ -191,6 +203,8 @@ namespace articulus_py
             m.def(
                 "distance",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1) {
+                    require_size(q0, nq(h), "q0");
+                    require_size(q1, nq(h), "q1");
                     return articulus::distance(h.model, q0.data(), q1.data());
                 },
                 "model"_a, "q0"_a, "q1"_a, "The geodesic distance between two configurations.");
@@ -198,6 +212,10 @@ namespace articulus_py
                 "integrate_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, T dt, const In1<T>& dq,
                     const In1<T>& dv) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
                     auto next
                         = vector_output<T>(nb::none(), static_cast<std::size_t>(h.model.nq()));
                     auto dnext = vector_output<T>(nb::none(), nv(h));
@@ -211,6 +229,9 @@ namespace articulus_py
             m.def(
                 "integrate_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, T dt, const In1<T>& q_next_bar) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(q_next_bar, nv(h), "q_next_bar");
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     auto v_bar = vector_output<T>(nb::none(), nv(h));
                     articulus::integrate_vjp(
@@ -223,6 +244,8 @@ namespace articulus_py
             m.def(
                 "integrate_derivatives",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, T dt) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     auto dq = matrix_output<T>(nb::none(), nv(h), nv(h));
                     auto dv = matrix_output<T>(nb::none(), nv(h), nv(h));
                     articulus::integrate_derivatives(
@@ -236,6 +259,10 @@ namespace articulus_py
                 "difference_jvp",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1, const In1<T>& dq0,
                     const In1<T>& dq1) {
+                    require_size(q0, nq(h), "q0");
+                    require_size(q1, nq(h), "q1");
+                    require_size(dq0, nv(h), "dq0");
+                    require_size(dq1, nv(h), "dq1");
                     auto v = vector_output<T>(nb::none(), nv(h));
                     auto dv = vector_output<T>(nb::none(), nv(h));
                     articulus::difference_jvp(
@@ -248,6 +275,9 @@ namespace articulus_py
             m.def(
                 "difference_vjp",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1, const In1<T>& v_bar) {
+                    require_size(q0, nq(h), "q0");
+                    require_size(q1, nq(h), "q1");
+                    require_size(v_bar, nv(h), "v_bar");
                     auto q0_bar = vector_output<T>(nb::none(), nv(h));
                     auto q1_bar = vector_output<T>(nb::none(), nv(h));
                     articulus::difference_vjp(
@@ -260,6 +290,8 @@ namespace articulus_py
             m.def(
                 "difference_derivatives",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1) {
+                    require_size(q0, nq(h), "q0");
+                    require_size(q1, nq(h), "q1");
                     auto dq0 = matrix_output<T>(nb::none(), nv(h), nv(h));
                     auto dq1 = matrix_output<T>(nb::none(), nv(h), nv(h));
                     articulus::difference_derivatives(
@@ -273,6 +305,10 @@ namespace articulus_py
                 "interpolate_jvp",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1, T alpha, const In1<T>& dq0,
                     const In1<T>& dq1, T dalpha) {
+                    require_size(q0, nq(h), "q0");
+                    require_size(q1, nq(h), "q1");
+                    require_size(dq0, nv(h), "dq0");
+                    require_size(dq1, nv(h), "dq1");
                     auto q = vector_output<T>(nb::none(), static_cast<std::size_t>(h.model.nq()));
                     auto dq = vector_output<T>(nb::none(), nv(h));
                     articulus::interpolate_jvp(h.model, q0.data(), q1.data(), alpha, dq0.data(),
@@ -285,6 +321,9 @@ namespace articulus_py
             m.def(
                 "interpolate_vjp",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1, T alpha, const In1<T>& q_bar) {
+                    require_size(q0, nq(h), "q0");
+                    require_size(q1, nq(h), "q1");
+                    require_size(q_bar, nv(h), "q_bar");
                     auto q0_bar = vector_output<T>(nb::none(), nv(h));
                     auto q1_bar = vector_output<T>(nb::none(), nv(h));
                     T alpha_bar { };
@@ -298,6 +337,8 @@ namespace articulus_py
             m.def(
                 "interpolate_derivatives",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1, T alpha) {
+                    require_size(q0, nq(h), "q0");
+                    require_size(q1, nq(h), "q1");
                     auto dq0 = matrix_output<T>(nb::none(), nv(h), nv(h));
                     auto dq1 = matrix_output<T>(nb::none(), nv(h), nv(h));
                     auto dalpha = vector_output<T>(nb::none(), nv(h));
@@ -313,6 +354,7 @@ namespace articulus_py
             m.def(
                 "forward_kinematics",
                 [](Handle& h, const In1<T>& q, W* workspace, const nb::object& out) {
+                    require_size(q, nq(h), "q");
                     const std::size_t count = bodies(h);
                     auto output = tensor_output<T>(out, count, 4, 4);
                     auto& ws = pick_workspace(h, workspace);
@@ -327,6 +369,7 @@ namespace articulus_py
             m.def(
                 "forward_frame_kinematics",
                 [](Handle& h, const In1<T>& q, W* workspace) {
+                    require_size(q, nq(h), "q");
                     const std::size_t body_count = bodies(h);
                     const std::size_t frame_count = frames(h);
                     auto body_output = tensor_output<T>(nb::none(), body_count, 4, 4);
@@ -347,6 +390,8 @@ namespace articulus_py
                 "forward_velocities",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, ReferenceFrame reference,
                     W* workspace, const nb::object& out) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     const std::size_t count = bodies(h);
                     auto output = matrix_output<T>(out, count, 6);
                     auto& ws = pick_workspace(h, workspace);
@@ -362,6 +407,9 @@ namespace articulus_py
                 "forward_accelerations",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     ReferenceFrame reference, W* workspace, const nb::object& out) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
                     const std::size_t count = bodies(h);
                     auto output = matrix_output<T>(out, count, 6);
                     auto& ws = pick_workspace(h, workspace);
@@ -378,6 +426,8 @@ namespace articulus_py
                 "forward_frame_velocities",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, ReferenceFrame reference,
                     W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     const std::size_t body_count = bodies(h);
                     const std::size_t frame_count = frames(h);
                     auto body_output = matrix_output<T>(nb::none(), body_count, 6);
@@ -397,6 +447,9 @@ namespace articulus_py
                 "forward_frame_accelerations",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     ReferenceFrame reference, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
                     const std::size_t body_count = bodies(h);
                     const std::size_t frame_count = frames(h);
                     auto body_output = matrix_output<T>(nb::none(), body_count, 6);
@@ -419,6 +472,7 @@ namespace articulus_py
                 "body_jacobian",
                 [](Handle& h, const In1<T>& q, int body, ReferenceFrame reference, W* workspace,
                     const nb::object& out) {
+                    require_size(q, nq(h), "q");
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
                     articulus::body_jacobian(h.model, pick_workspace(h, workspace), q.data(), body,
                         jacobian.data, reference);
@@ -431,6 +485,7 @@ namespace articulus_py
                 "frame_jacobian",
                 [](Handle& h, const In1<T>& q, int frame, ReferenceFrame reference, W* workspace,
                     const nb::object& out) {
+                    require_size(q, nq(h), "q");
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
                     articulus::frame_jacobian(h.model, pick_workspace(h, workspace), q.data(),
                         frame, jacobian.data, reference);
@@ -443,6 +498,8 @@ namespace articulus_py
                 "body_jacobian_time_derivative",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, int body, ReferenceFrame reference,
                     W* workspace, const nb::object& out) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
                     articulus::body_jacobian_time_derivative(h.model, pick_workspace(h, workspace),
                         q.data(), v.data(), body, jacobian.data, reference);
@@ -455,6 +512,8 @@ namespace articulus_py
                 "frame_jacobian_time_derivative",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, int frame, ReferenceFrame reference,
                     W* workspace, const nb::object& out) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
                     articulus::frame_jacobian_time_derivative(h.model, pick_workspace(h, workspace),
                         q.data(), v.data(), frame, jacobian.data, reference);
@@ -470,6 +529,9 @@ namespace articulus_py
                 "center_of_mass",
                 [](Handle& h, const In1<T>& q, const std::optional<In1<T>>& v,
                     const std::optional<In1<T>>& a, W* workspace) -> nb::object {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
                     require(!a || v, "center_of_mass needs v when a is given");
                     articulus::Workspace<T>& ws = pick_workspace(h, workspace);
                     articulus::Vec3<T> com, vcom, acom;
@@ -499,6 +561,7 @@ namespace articulus_py
             m.def(
                 "center_of_mass_jacobian",
                 [](Handle& h, const In1<T>& q, W* workspace, const nb::object& out) {
+                    require_size(q, nq(h), "q");
                     auto jacobian = jacobian_output<T>(out, 3, nv(h));
                     articulus::center_of_mass_jacobian(
                         h.model, pick_workspace(h, workspace), q.data(), jacobian.data);
@@ -510,6 +573,8 @@ namespace articulus_py
                 "center_of_mass_jacobian_time_derivative",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace,
                     const nb::object& out) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     auto jacobian = jacobian_output<T>(out, 3, nv(h));
                     articulus::center_of_mass_jacobian_time_derivative(
                         h.model, pick_workspace(h, workspace), q.data(), v.data(), jacobian.data);
@@ -526,6 +591,7 @@ namespace articulus_py
             m.def(
                 "compute_jacobians",
                 [](Handle& h, const In1<T>& q, W* workspace) {
+                    require_size(q, nq(h), "q");
                     articulus::compute_jacobians(h.model, pick_workspace(h, workspace), q.data());
                 },
                 "model"_a, "q"_a, nb::kw_only(), "workspace"_a = none,
@@ -578,6 +644,8 @@ namespace articulus_py
             m.def(
                 "compute_jacobians_time_derivative",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     articulus::compute_jacobians_time_derivative(
                         h.model, pick_workspace(h, workspace), q.data(), v.data());
                 },
@@ -635,12 +703,22 @@ namespace articulus_py
 
             // ---- dynamics ------------------------------------------------------------------
             m.def(
+                "check_joint_space_inertia",
+                [](const Handle& h) { articulus::check_joint_space_inertia(h.model); }, "model"_a,
+                "Raise ValueError when the joint-space inertia is singular: a joint whose subtree "
+                "has no inertia about its motion, for which aba returns NaN. load_urdf runs it "
+                "(check_inertia=True); call it after building or editing a model in code.");
+            m.def(
                 "rnea",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     const std::optional<In2<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In1<T>>& contact_forces, W* workspace,
                     const nb::object& out) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
                     ExternalForces<T> external(h, external_forces);
                     auto tau = vector_output<T>(out, nv(h));
                     ContactArguments<T> contact(
@@ -663,6 +741,10 @@ namespace articulus_py
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In1<T>>& contact_forces, W* workspace,
                     const nb::object& out) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
                     ExternalForces<T> external(h, external_forces);
                     auto a = vector_output<T>(out, nv(h));
                     ContactArguments<T> contact(
@@ -681,6 +763,7 @@ namespace articulus_py
             m.def(
                 "crba",
                 [](Handle& h, const In1<T>& q, W* workspace, const nb::object& out) {
+                    require_size(q, nq(h), "q");
                     auto mass = matrix_output<T>(out, nv(h), nv(h));
                     articulus::crba(h.model, pick_workspace(h, workspace), q.data(), mass.data);
                     return mass.object;
@@ -690,6 +773,7 @@ namespace articulus_py
             m.def(
                 "inverse_mass_matrix",
                 [](Handle& h, const In1<T>& q, W* workspace, const nb::object& out) {
+                    require_size(q, nq(h), "q");
                     auto inverse = matrix_output<T>(out, nv(h), nv(h));
                     articulus::inverse_mass_matrix(
                         h.model, pick_workspace(h, workspace), q.data(), inverse.data);
@@ -703,6 +787,10 @@ namespace articulus_py
                     const std::optional<In2<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In1<T>>& contact_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
                     ExternalForces<T> external(h, external_forces);
                     auto dq = matrix_output<T>(nb::none(), nv(h), nv(h));
                     auto dv = matrix_output<T>(nb::none(), nv(h), nv(h));
@@ -725,6 +813,10 @@ namespace articulus_py
                     const std::optional<In2<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In1<T>>& contact_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
                     ExternalForces<T> external(h, external_forces);
                     auto dq = matrix_output<T>(nb::none(), nv(h), nv(h));
                     auto dv = matrix_output<T>(nb::none(), nv(h), nv(h));
@@ -754,6 +846,14 @@ namespace articulus_py
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In1<T>>& contact_forces,
                     const std::optional<In1<T>>& contact_force_tangents, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(da, nv(h), "da");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    require_shape(external_force_tangents, bodies(h), 6, "external_force_tangents");
                     ExternalForces<T> external(h, external_forces);
                     ExternalForces<T> external_tangent(h, external_force_tangents);
                     auto tau = vector_output<T>(nb::none(), nv(h));
@@ -777,6 +877,8 @@ namespace articulus_py
                 "mass_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, W* workspace,
                     const nb::object& out) {
+                    require_size(q, nq(h), "q");
+                    require_size(x, nv(h), "x");
                     auto Mx = vector_output<T>(out, nv(h));
                     articulus::mass_matvec(h.model, pick_workspace(h, workspace),
                         pick_jvp(h, workspace), q.data(), x.data(), Mx.data);
@@ -793,6 +895,14 @@ namespace articulus_py
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In1<T>>& contact_forces,
                     const std::optional<In1<T>>& contact_force_tangents, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(dtau, nv(h), "dtau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    require_shape(external_force_tangents, bodies(h), 6, "external_force_tangents");
                     ExternalForces<T> external(h, external_forces);
                     ExternalForces<T> external_tangent(h, external_force_tangents);
                     auto a = vector_output<T>(nb::none(), nv(h));
@@ -816,6 +926,8 @@ namespace articulus_py
                 "inverse_mass_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, W* workspace,
                     const nb::object& out) {
+                    require_size(q, nq(h), "q");
+                    require_size(x, nv(h), "x");
                     auto z = vector_output<T>(out, nv(h));
                     articulus::inverse_mass_matvec(h.model, pick_workspace(h, workspace),
                         pick_jvp(h, workspace), q.data(), x.data(), z.data);
@@ -828,6 +940,9 @@ namespace articulus_py
                 [](Handle& h, const In1<T>& q, const std::vector<int>& frames,
                     const std::optional<In1<T>>& v, const std::optional<In1<T>>& a, W* workspace,
                     ReferenceFrame reference) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
                     require(!a || v, "frame_kinematics needs v when a is given");
                     const std::size_t count = frames.size();
                     Owned<T> pose(count * 12), velocity(count * 6), acceleration(count * 6);
@@ -850,6 +965,12 @@ namespace articulus_py
                 [](Handle& h, const In1<T>& q, const std::vector<int>& frames, const In1<T>& dq,
                     const std::optional<In1<T>>& v, const std::optional<In1<T>>& dv,
                     const std::optional<In1<T>>& a, const std::optional<In1<T>>& da, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
+                    require_size(v, nv(h), "v");
+                    require_size(dv, nv(h), "dv");
+                    require_size(a, nv(h), "a");
+                    require_size(da, nv(h), "da");
                     require(!dv || v, "frame_kinematics_jvp needs v when dv is given");
                     require(!a || (v && dv), "frame_kinematics_jvp needs v and dv when a is given");
                     const std::size_t count = frames.size();
@@ -876,6 +997,12 @@ namespace articulus_py
                     const std::optional<In2<T>>& velocity_bar,
                     const std::optional<In2<T>>& acceleration_bar, const std::optional<In1<T>>& v,
                     const std::optional<In1<T>>& a, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_shape(pose_bar, frames.size(), 6, "pose_bar");
+                    require_shape(velocity_bar, frames.size(), 6, "velocity_bar");
+                    require_shape(acceleration_bar, frames.size(), 6, "acceleration_bar");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
                     require(!velocity_bar || v, "frame_kinematics_vjp needs v with velocity_bar");
                     require(!acceleration_bar || (v && a),
                         "frame_kinematics_vjp needs v and a with acceleration_bar");
@@ -899,6 +1026,8 @@ namespace articulus_py
             m.def(
                 "frame_jacobian_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, int frame, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
                     Owned<T> J(nv(h) * 6), dJ(nv(h) * 6);
                     articulus::frame_jacobian_jvp(h.model, pick_workspace(h, workspace), q.data(),
                         dq.data(), frame, J.data(), dJ.data());
@@ -911,6 +1040,7 @@ namespace articulus_py
                 "frame_jacobian_vjp",
                 [](Handle& h, const In1<T>& q, int frame, const In2<T>& jacobian_bar,
                     W* workspace) {
+                    require_size(q, nq(h), "q");
                     require(jacobian_bar.shape(0) == nv(h) && jacobian_bar.shape(1) == 6,
                         "jacobian_bar must have shape (nv, 6)");
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
@@ -924,6 +1054,8 @@ namespace articulus_py
             m.def(
                 "body_jacobian_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, int body, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
                     Owned<T> J(nv(h) * 6), dJ(nv(h) * 6);
                     articulus::body_jacobian_jvp(h.model, pick_workspace(h, workspace), q.data(),
                         dq.data(), body, J.data(), dJ.data());
@@ -935,6 +1067,7 @@ namespace articulus_py
             m.def(
                 "body_jacobian_vjp",
                 [](Handle& h, const In1<T>& q, int body, const In2<T>& jacobian_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
                     require(jacobian_bar.shape(0) == nv(h) && jacobian_bar.shape(1) == 6,
                         "jacobian_bar must have shape (nv, 6)");
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
@@ -951,6 +1084,9 @@ namespace articulus_py
                     const std::optional<In2<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In1<T>>& contact_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
                     ExternalForces<T> external(h, external_forces);
                     Owned<T> y_out(nv(h));
                     ContactArguments<T> contact(
@@ -971,6 +1107,11 @@ namespace articulus_py
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In1<T>>& contact_forces,
                     const std::optional<In1<T>>& contact_force_tangents, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
                     ExternalForces<T> external(h, external_forces);
                     Owned<T> y_out(nv(h));
                     Owned<T> dy_out(nv(h));
@@ -992,6 +1133,10 @@ namespace articulus_py
                     const std::optional<In2<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In1<T>>& contact_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(y_bar, nv(h), "y_bar");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
                     ExternalForces<T> external(h, external_forces);
                     Owned<T> y_out(nv(h));
                     Owned<T> q_bar_out(nv(h));
@@ -1021,6 +1166,9 @@ namespace articulus_py
             m.def(
                 "coriolis_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(x, nv(h), "x");
                     Owned<T> y_out(nv(h));
                     articulus::coriolis_matvec(h.model, pick_workspace(h, workspace), q.data(),
                         v.data(), x.data(), y_out.data());
@@ -1031,6 +1179,9 @@ namespace articulus_py
             m.def(
                 "coriolis_transpose_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(x, nv(h), "x");
                     Owned<T> y_out(nv(h));
                     articulus::coriolis_transpose_matvec(h.model, pick_workspace(h, workspace),
                         q.data(), v.data(), x.data(), y_out.data());
@@ -1042,6 +1193,12 @@ namespace articulus_py
                 "coriolis_matvec_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, const In1<T>& dq,
                     const In1<T>& dv, const In1<T>& dx, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(x, nv(h), "x");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(dx, nv(h), "dx");
                     Owned<T> y_out(nv(h));
                     Owned<T> dy_out(nv(h));
                     articulus::coriolis_matvec_jvp(h.model, pick_workspace(h, workspace),
@@ -1055,6 +1212,12 @@ namespace articulus_py
                 "coriolis_transpose_matvec_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, const In1<T>& dq,
                     const In1<T>& dv, const In1<T>& dx, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(x, nv(h), "x");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(dx, nv(h), "dx");
                     Owned<T> y_out(nv(h));
                     Owned<T> dy_out(nv(h));
                     articulus::coriolis_transpose_matvec_jvp(h.model, pick_workspace(h, workspace),
@@ -1068,6 +1231,10 @@ namespace articulus_py
                 "coriolis_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x,
                     const In1<T>& y_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(x, nv(h), "x");
+                    require_size(y_bar, nv(h), "y_bar");
                     Owned<T> y_out(nv(h));
                     Owned<T> q_bar_out(nv(h));
                     Owned<T> v_bar_out(nv(h));
@@ -1084,6 +1251,10 @@ namespace articulus_py
                 "coriolis_transpose_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x,
                     const In1<T>& y_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(x, nv(h), "x");
+                    require_size(y_bar, nv(h), "y_bar");
                     Owned<T> y_out(nv(h));
                     Owned<T> q_bar_out(nv(h));
                     Owned<T> v_bar_out(nv(h));
@@ -1101,6 +1272,8 @@ namespace articulus_py
             m.def(
                 "centroidal_momentum",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     Owned<T> h_out(6);
                     articulus::centroidal_momentum(
                         h.model, pick_workspace(h, workspace), q.data(), v.data(), h_out.data());
@@ -1111,6 +1284,8 @@ namespace articulus_py
             m.def(
                 "centroidal_map_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(x, nv(h), "x");
                     Owned<T> h_out(6);
                     articulus::centroidal_map_matvec(
                         h.model, pick_workspace(h, workspace), q.data(), x.data(), h_out.data());
@@ -1121,6 +1296,8 @@ namespace articulus_py
             m.def(
                 "centroidal_map_transpose_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& f, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(f, 6, "f");
                     Owned<T> y_out(nv(h));
                     articulus::centroidal_map_transpose_matvec(
                         h.model, pick_workspace(h, workspace), q.data(), f.data(), y_out.data());
@@ -1132,6 +1309,10 @@ namespace articulus_py
                 "centroidal_momentum_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
                     W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
                     Owned<T> h_out(6);
                     Owned<T> dh_out(6);
                     articulus::centroidal_momentum_jvp(h.model, pick_workspace(h, workspace),
@@ -1145,6 +1326,10 @@ namespace articulus_py
                 "centroidal_map_matvec_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& dq, const In1<T>& dx,
                     W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(x, nv(h), "x");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dx, nv(h), "dx");
                     Owned<T> h_out(6);
                     Owned<T> dh_out(6);
                     articulus::centroidal_map_matvec_jvp(h.model, pick_workspace(h, workspace),
@@ -1158,6 +1343,9 @@ namespace articulus_py
             m.def(
                 "centroidal_momentum_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& h_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(h_bar, 6, "h_bar");
                     Owned<T> q_bar_out(nv(h));
                     Owned<T> v_bar_out(nv(h));
                     Owned<T> h_out(6);
@@ -1173,6 +1361,9 @@ namespace articulus_py
             m.def(
                 "centroidal_map_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& h_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(x, nv(h), "x");
+                    require_size(h_bar, 6, "h_bar");
                     Owned<T> q_bar_out(nv(h));
                     Owned<T> x_bar_out(nv(h));
                     Owned<T> h_out(6);
@@ -1188,6 +1379,10 @@ namespace articulus_py
                 "centroidal_map_transpose_matvec_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, const In1<T>& f, const In1<T>& df,
                     W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
+                    require_size(f, 6, "f");
+                    require_size(df, 6, "df");
                     Owned<T> y_out(nv(h));
                     Owned<T> dy_out(nv(h));
                     articulus::centroidal_map_transpose_matvec_jvp(h.model,
@@ -1201,6 +1396,9 @@ namespace articulus_py
             m.def(
                 "centroidal_map_transpose_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& y_bar, const In1<T>& f, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(y_bar, nv(h), "y_bar");
+                    require_size(f, 6, "f");
                     Owned<T> y_out(nv(h));
                     Owned<T> q_bar_out(nv(h));
                     Owned<T> f_bar_out(6);
@@ -1216,6 +1414,9 @@ namespace articulus_py
             m.def(
                 "centroidal_momentum_time_variation",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
                     Owned<T> h_out(6);
                     Owned<T> dh_out(6);
                     articulus::centroidal_momentum_time_variation(h.model,
@@ -1230,6 +1431,12 @@ namespace articulus_py
                 "centroidal_momentum_time_variation_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, const In1<T>& dq,
                     const In1<T>& dv, const In1<T>& da, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(da, nv(h), "da");
                     Owned<T> dh_out(6);
                     Owned<T> ddh_out(6);
                     articulus::centroidal_momentum_time_variation_jvp(h.model,
@@ -1245,6 +1452,10 @@ namespace articulus_py
                 "centroidal_momentum_time_variation_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     const In1<T>& dh_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    require_size(dh_bar, 6, "dh_bar");
                     Owned<T> q_bar_out(nv(h));
                     Owned<T> v_bar_out(nv(h));
                     Owned<T> a_bar_out(nv(h));
@@ -1262,6 +1473,9 @@ namespace articulus_py
             m.def(
                 "centroidal_map_time_variation_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(x, nv(h), "x");
                     Owned<T> h_out(6);
                     articulus::centroidal_map_time_variation_matvec(h.model,
                         pick_workspace(h, workspace), pick_jvp(h, workspace), q.data(), v.data(),
@@ -1274,6 +1488,9 @@ namespace articulus_py
             m.def(
                 "centroidal_map_time_variation_transpose_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& f, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(f, 6, "f");
                     Owned<T> y_out(nv(h));
                     articulus::centroidal_map_time_variation_transpose_matvec(h.model,
                         pick_workspace(h, workspace), q.data(), v.data(), f.data(), y_out.data());
@@ -1285,6 +1502,12 @@ namespace articulus_py
                 "centroidal_map_time_variation_matvec_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, const In1<T>& dq,
                     const In1<T>& dv, const In1<T>& dx, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(x, nv(h), "x");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(dx, nv(h), "dx");
                     Owned<T> h_out(6);
                     Owned<T> dh_out(6);
                     articulus::centroidal_map_time_variation_matvec_jvp(h.model,
@@ -1300,6 +1523,10 @@ namespace articulus_py
                 "centroidal_map_time_variation_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x,
                     const In1<T>& h_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(x, nv(h), "x");
+                    require_size(h_bar, 6, "h_bar");
                     Owned<T> q_bar_out(nv(h));
                     Owned<T> v_bar_out(nv(h));
                     Owned<T> x_bar_out(nv(h));
@@ -1319,6 +1546,12 @@ namespace articulus_py
                 "centroidal_map_time_variation_transpose_matvec_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
                     const In1<T>& f, const In1<T>& df, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(f, 6, "f");
+                    require_size(df, 6, "df");
                     Owned<T> y_out(nv(h));
                     Owned<T> dy_out(nv(h));
                     articulus::centroidal_map_time_variation_transpose_matvec_jvp(h.model,
@@ -1333,6 +1566,10 @@ namespace articulus_py
                 "centroidal_map_time_variation_transpose_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& y_bar,
                     const In1<T>& f, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(y_bar, nv(h), "y_bar");
+                    require_size(f, 6, "f");
                     Owned<T> y_out(nv(h));
                     Owned<T> q_bar_out(nv(h));
                     Owned<T> v_bar_out(nv(h));
@@ -1351,6 +1588,8 @@ namespace articulus_py
             m.def(
                 "coriolis_matrix",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     Owned<T> C(nv(h) * nv(h));
                     articulus::coriolis_matrix(h.model, pick_workspace(h, workspace),
                         pick_derivatives(h, workspace), q.data(), v.data(), C.data());
@@ -1362,6 +1601,8 @@ namespace articulus_py
                 "centroidal_map",
                 [](Handle& h, const In1<T>& q, const std::optional<In1<T>>& v,
                     W* workspace) -> nb::object {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     Owned<T> map(nv(h) * 6);
                     if (!v) {
                         articulus::centroidal_map(
@@ -1380,6 +1621,8 @@ namespace articulus_py
             m.def(
                 "centroidal_map_time_variation",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     Owned<T> rate(nv(h) * 6);
                     articulus::centroidal_map_time_variation(
                         h.model, pick_workspace(h, workspace), q.data(), v.data(), rate.data());
@@ -1390,6 +1633,9 @@ namespace articulus_py
             m.def(
                 "centroidal_dynamics_derivatives",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
                     Owned<T> dh_dq(nv(h) * 6), dhdot_dq(nv(h) * 6), dhdot_dv(nv(h) * 6),
                         dhdot_da(nv(h) * 6);
                     articulus::centroidal_dynamics_derivatives(h.model,
@@ -1405,6 +1651,7 @@ namespace articulus_py
             m.def(
                 "generalized_gravity",
                 [](Handle& h, const In1<T>& q, W* workspace) {
+                    require_size(q, nq(h), "q");
                     auto g = vector_output<T>(nb::none(), nv(h));
                     articulus::generalized_gravity(
                         h.model, pick_workspace(h, workspace), q.data(), g.data);
@@ -1415,6 +1662,8 @@ namespace articulus_py
             m.def(
                 "generalized_gravity_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
                     auto g = vector_output<T>(nb::none(), nv(h));
                     auto dg = vector_output<T>(nb::none(), nv(h));
                     articulus::generalized_gravity_jvp(h.model, pick_workspace(h, workspace),
@@ -1426,6 +1675,8 @@ namespace articulus_py
             m.def(
                 "generalized_gravity_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& g_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(g_bar, nv(h), "g_bar");
                     auto g = vector_output<T>(nb::none(), nv(h));
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     articulus::generalized_gravity_vjp(h.model, pick_workspace(h, workspace),
@@ -1437,6 +1688,7 @@ namespace articulus_py
             m.def(
                 "potential_energy",
                 [](Handle& h, const In1<T>& q, W* workspace) {
+                    require_size(q, nq(h), "q");
                     return articulus::potential_energy(
                         h.model, pick_workspace(h, workspace), q.data());
                 },
@@ -1444,6 +1696,7 @@ namespace articulus_py
             m.def(
                 "potential_energy_vjp",
                 [](Handle& h, const In1<T>& q, T energy_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     const T energy = articulus::potential_energy(
                         h.model, pick_workspace(h, workspace), q.data(), q_bar.data);
@@ -1455,6 +1708,8 @@ namespace articulus_py
             m.def(
                 "kinetic_energy",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     return articulus::kinetic_energy(
                         h.model, pick_workspace(h, workspace), q.data(), v.data());
                 },
@@ -1463,6 +1718,8 @@ namespace articulus_py
             m.def(
                 "kinetic_energy_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, T energy_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     auto v_bar = vector_output<T>(nb::none(), nv(h));
                     const T energy = articulus::kinetic_energy(h.model,
@@ -1477,6 +1734,10 @@ namespace articulus_py
                 "coriolis_matrix_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
                     W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
                     Owned<T> C(nv(h) * nv(h)), dC(nv(h) * nv(h));
                     articulus::coriolis_matrix_jvp(h.model, pick_workspace(h, workspace),
                         pick_derivatives(h, workspace), q.data(), v.data(), dq.data(), dv.data(),
@@ -1490,6 +1751,8 @@ namespace articulus_py
             m.def(
                 "coriolis_matrix_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In2<T>& C_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     require(C_bar.shape(0) == nv(h) && C_bar.shape(1) == nv(h),
                         "C_bar must have shape (nv, nv)");
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
@@ -1506,6 +1769,8 @@ namespace articulus_py
                 [](Handle& h, const In1<T>& q, const std::optional<In2<T>>& map_bar,
                     const std::optional<In1<T>>& v, const std::optional<In2<T>>& inertia_bar,
                     const std::optional<In1<T>>& momentum_bar, W* workspace) -> nb::object {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     require(!map_bar || (map_bar->shape(0) == nv(h) && map_bar->shape(1) == 6),
                         "map_bar must have shape (nv, 6)");
                     require(
@@ -1545,6 +1810,10 @@ namespace articulus_py
                 "centroidal_map_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, const std::optional<In1<T>>& v,
                     const std::optional<In1<T>>& dv, W* workspace) -> nb::object {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
+                    require_size(v, nv(h), "v");
+                    require_size(dv, nv(h), "dv");
                     require(!dv || v, "centroidal_map_jvp needs v when dv is given");
                     articulus::Workspace<T>& ws = pick_workspace(h, workspace);
                     Owned<T> map(nv(h) * 6), dmap(nv(h) * 6);
@@ -1577,6 +1846,10 @@ namespace articulus_py
                 "centroidal_map_time_variation_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
                     W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
                     Owned<T> rate(nv(h) * 6), drate(nv(h) * 6);
                     articulus::centroidal_map_time_variation_jvp(h.model,
                         pick_workspace(h, workspace), pick_derivatives(h, workspace), q.data(),
@@ -1590,6 +1863,8 @@ namespace articulus_py
                 "centroidal_map_time_variation_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In2<T>& map_rate_bar,
                     W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     require(map_rate_bar.shape(0) == nv(h) && map_rate_bar.shape(1) == 6,
                         "map_rate_bar must have shape (nv, 6)");
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
@@ -1604,6 +1879,8 @@ namespace articulus_py
             m.def(
                 "center_of_mass_jacobian_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
                     Owned<T> J(nv(h) * 3), dJ(nv(h) * 3);
                     articulus::center_of_mass_jacobian_jvp(h.model, pick_workspace(h, workspace),
                         q.data(), dq.data(), J.data(), dJ.data());
@@ -1615,6 +1892,7 @@ namespace articulus_py
             m.def(
                 "center_of_mass_jacobian_vjp",
                 [](Handle& h, const In1<T>& q, const In2<T>& jacobian_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
                     require(jacobian_bar.shape(0) == nv(h) && jacobian_bar.shape(1) == 3,
                         "jacobian_bar must have shape (nv, 3)");
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
@@ -1628,6 +1906,8 @@ namespace articulus_py
             m.def(
                 "center_of_mass_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
                     articulus::Vec3<T> com, dcom;
                     articulus::center_of_mass(
                         h.model, pick_workspace(h, workspace), q.data(), dq.data(), &com, &dcom);
@@ -1643,6 +1923,8 @@ namespace articulus_py
             m.def(
                 "center_of_mass_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& com_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(com_bar, 3, "com_bar");
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     articulus::center_of_mass_vjp(h.model, pick_workspace(h, workspace), q.data(),
                         com_bar.data(), q_bar.data);
@@ -1656,6 +1938,11 @@ namespace articulus_py
                     const In1<T>& tau_bar, const std::optional<In2<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In1<T>>& contact_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    require_size(tau_bar, nv(h), "tau_bar");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
                     ExternalForces<T> external(h, external_forces);
                     auto tau = vector_output<T>(nb::none(), nv(h));
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
@@ -1689,6 +1976,11 @@ namespace articulus_py
                     const In1<T>& a_bar, const std::optional<In2<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In1<T>>& contact_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_size(a_bar, nv(h), "a_bar");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
                     ExternalForces<T> external(h, external_forces);
                     auto a = vector_output<T>(nb::none(), nv(h));
                     auto tau_bar = vector_output<T>(nb::none(), nv(h));
@@ -1721,6 +2013,7 @@ namespace articulus_py
                 "contact_jacobian",
                 [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
                     W* workspace) {
+                    require_size(q, nq(h), "q");
                     const std::size_t rows = static_cast<std::size_t>(contacts.force_dimension());
                     Owned<T> Jc(rows * nv(h));
                     articulus::contact_jacobian(
@@ -1734,6 +2027,7 @@ namespace articulus_py
                 "contact_jacobian_transpose_matvec",
                 [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
                     const In1<T>& contact_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
                     const ContactArguments<T> contact(&contacts,
                         std::optional<In1<T>>(contact_forces), std::optional<In1<T>> { });
                     Owned<T> y(nv(h));
@@ -1748,6 +2042,8 @@ namespace articulus_py
                 [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
                     const In1<T>& dq, const In1<T>& contact_forces,
                     const std::optional<In1<T>>& contact_force_tangents, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
                     const ContactArguments<T> contact(
                         &contacts, std::optional<In1<T>>(contact_forces), contact_force_tangents);
                     Owned<T> y(nv(h)), dy(nv(h));
@@ -1763,6 +2059,8 @@ namespace articulus_py
                 "contact_jacobian_transpose_matvec_vjp",
                 [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
                     const In1<T>& y_bar, const In1<T>& contact_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(y_bar, nv(h), "y_bar");
                     ContactArguments<T> contact(&contacts, std::optional<In1<T>>(contact_forces),
                         std::optional<In1<T>> { });
                     Owned<T> y(nv(h)), q_bar(nv(h)), lambda_bar(contact.count);
@@ -1780,6 +2078,9 @@ namespace articulus_py
                 "contact_acceleration",
                 [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
                     const In1<T>& v, const In1<T>& a, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
                     const std::size_t rows = static_cast<std::size_t>(contacts.force_dimension());
                     Owned<T> r(rows);
                     articulus::contact_acceleration(h.model, pick_workspace(h, workspace), contacts,
@@ -1798,6 +2099,12 @@ namespace articulus_py
                 [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
                     const In1<T>& v, const In1<T>& a, const In1<T>& dq, const In1<T>& dv,
                     const In1<T>& da, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(da, nv(h), "da");
                     const std::size_t rows = static_cast<std::size_t>(contacts.force_dimension());
                     Owned<T> r(rows), dr(rows);
                     articulus::contact_acceleration_jvp(h.model, pick_workspace(h, workspace),
@@ -1812,7 +2119,11 @@ namespace articulus_py
                 "contact_acceleration_vjp",
                 [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
                     const In1<T>& v, const In1<T>& a, const In1<T>& r_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
                     const std::size_t rows = static_cast<std::size_t>(contacts.force_dimension());
+                    require_size(r_bar, rows, "r_bar");
                     Owned<T> r(rows), q_bar(nv(h)), v_bar(nv(h)), a_bar(nv(h));
                     articulus::contact_acceleration_vjp(h.model, pick_workspace(h, workspace),
                         pick_vjp(h, workspace), contacts, q.data(), v.data(), a.data(),
@@ -1825,6 +2136,9 @@ namespace articulus_py
             m.def(
                 "mass_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& y_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(x, nv(h), "x");
+                    require_size(y_bar, nv(h), "y_bar");
                     auto y = vector_output<T>(nb::none(), nv(h));
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     auto x_bar = vector_output<T>(nb::none(), nv(h));
@@ -1839,6 +2153,9 @@ namespace articulus_py
             m.def(
                 "inverse_mass_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& z_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(x, nv(h), "x");
+                    require_size(z_bar, nv(h), "z_bar");
                     auto z = vector_output<T>(nb::none(), nv(h));
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     auto x_bar = vector_output<T>(nb::none(), nv(h));
@@ -1884,6 +2201,10 @@ namespace articulus_py
                     const std::optional<In1<T>>& references,
                     const std::optional<In1<T>>& lambda_guess,
                     const std::optional<In2<T>>& external_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
                     const ExternalForces<T> wrenches(h, external_forces);
                     auto a = vector_output<T>(nb::none(), nv(h));
                     auto lambda = vector_output<T>(nb::none(), rows_of(contacts));
@@ -1915,6 +2236,14 @@ namespace articulus_py
                     const std::optional<In1<T>>& lambda_guess,
                     const std::optional<In2<T>>& external_forces,
                     const std::optional<In2<T>>& external_force_tangents, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(dtau, nv(h), "dtau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    require_shape(external_force_tangents, bodies(h), 6, "external_force_tangents");
                     const ExternalForces<T> wrenches(h, external_forces);
                     const ExternalForces<T> wrench_tangents(h, external_force_tangents);
                     auto a = vector_output<T>(nb::none(), nv(h));
@@ -1945,6 +2274,11 @@ namespace articulus_py
                     const std::optional<In1<T>>& references,
                     const std::optional<In1<T>>& lambda_guess,
                     const std::optional<In2<T>>& external_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_size(a_bar, nv(h), "a_bar");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
                     const ExternalForces<T> wrenches(h, external_forces);
                     require(!lambda_bar || lambda_bar->size() == rows_of(contacts),
                         "lambda_bar must have force_dimension values");
@@ -1976,6 +2310,10 @@ namespace articulus_py
                     const In1<T>& v, const In1<T>& tau, const PyConstraintSettings* settings,
                     const std::optional<In1<T>>& references,
                     const std::optional<In2<T>>& external_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
                     const ExternalForces<T> wrenches(h, external_forces);
                     const std::size_t n = nv(h), rows = rows_of(contacts);
                     auto da_dq = matrix_output<T>(nb::none(), n, n);
@@ -2007,6 +2345,8 @@ namespace articulus_py
                 [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
                     const In1<T>& v, T restitution, const PyConstraintSettings* settings,
                     const std::optional<In1<T>>& impulse_guess, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     auto v_plus = vector_output<T>(nb::none(), nv(h));
                     auto impulse = vector_output<T>(nb::none(), rows_of(contacts));
                     const auto s = with_guess(contacts, settings, impulse_guess, impulse.data,
@@ -2028,6 +2368,10 @@ namespace articulus_py
                     const In1<T>& v, const In1<T>& dq, const In1<T>& dv, T restitution,
                     const PyConstraintSettings* settings,
                     const std::optional<In1<T>>& impulse_guess, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
                     auto v_plus = vector_output<T>(nb::none(), nv(h));
                     auto dv_plus = vector_output<T>(nb::none(), nv(h));
                     auto impulse = vector_output<T>(nb::none(), rows_of(contacts));
@@ -2052,6 +2396,9 @@ namespace articulus_py
                     const std::optional<In1<T>>& impulse_bar, T restitution,
                     const PyConstraintSettings* settings,
                     const std::optional<In1<T>>& impulse_guess, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(v_plus_bar, nv(h), "v_plus_bar");
                     require(!impulse_bar || impulse_bar->size() == rows_of(contacts),
                         "impulse_bar must have force_dimension values");
                     auto v_plus = vector_output<T>(nb::none(), nv(h));
@@ -2078,6 +2425,8 @@ namespace articulus_py
                 [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
                     const In1<T>& v, T restitution, const PyConstraintSettings* settings,
                     W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
                     const std::size_t n = nv(h), rows = rows_of(contacts);
                     auto dv_dq = matrix_output<T>(nb::none(), n, n);
                     auto dv_dv = matrix_output<T>(nb::none(), n, n);
@@ -2101,6 +2450,7 @@ namespace articulus_py
                 "delassus",
                 [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q, T damping,
                     W* workspace) {
+                    require_size(q, nq(h), "q");
                     const std::size_t rows = rows_of(contacts);
                     auto G = matrix_output<T>(nb::none(), rows, rows);
                     articulus::delassus(

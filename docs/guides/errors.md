@@ -97,7 +97,11 @@ that is too small to be distinguished from round-off. With validation off no
 check runs: a model whose joint-space inertia is not positive definite is the
 caller's responsibility (a documented precondition) and the result is
 unspecified, typically `inf`/`NaN`. The model itself is never rejected here, since
-this is a numerical property of a state, not a structural one.
+this is a numerical property of a state, not a structural one. A model that is
+singular at every state (a massless link on a moving joint) is caught once
+instead, whatever the build: the URDF loader calls `check_joint_space_inertia`
+(`UrdfOptions::check_inertia`, Python `check_inertia=True`), and a model built in
+code can call it directly.
 
 "Too small" is judged against the size of the body's own subtree, not against a
 fixed unit. Eliminating a child leaves round-off of about `eps` times that

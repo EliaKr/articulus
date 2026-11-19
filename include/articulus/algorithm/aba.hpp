@@ -17,7 +17,9 @@
  * robot's whole output is set to NaN and the single-robot call throws
  * `std::domain_error` (batched SIMD/CUDA calls never throw). With validation off,
  * a non-positive-definite model violates a precondition and the result is
- * unspecified (typically inf/NaN).
+ * unspecified (typically inf/NaN). A model singular at every state is caught once,
+ * in any build, by `check_joint_space_inertia` (algorithm/joint_space_inertia.hpp),
+ * which the URDF loader runs.
  *
  * @guide{math,Section "ABA: articulated-body forward dynamics"}
  */
@@ -34,6 +36,49 @@ namespace articulus
     namespace detail
     {
 
+        // The ABA context on the workspace's buffers; a mimic model's also gets the
+        // constraint-embedding scratch of algorithm/detail/core/aba_mimic.hpp.
+        template <bool HasMimic, class T>
+        DynamicsContext<T, HasMimic> aba_context(const ModelView<T>& model,
+            Workspace<T>& workspace, const T* v, const T* tau,
+            const SpatialForce<T>* external_forces, T* a)
+        {
+            DynamicsContext<T, HasMimic> context { model, v, nullptr, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
+                external_forces, nullptr, tau, a, workspace.articulated_inertia.data(),
+                workspace.articulated_U.data(), workspace.articulated_bias.data(),
+                workspace.articulated_D_factor.data(),
+                workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
+            if constexpr (HasMimic) {
+                auto& scratch = workspace.mimic_aba;
+                context.mimic_ub_data = scratch.ub.data();
+                context.mimic_ustar_data = scratch.ustar.data();
+                context.mimic_dacc_data = scratch.dacc.data();
+                context.mimic_dstar_data = scratch.dstar.data();
+                context.mimic_eacc_data = scratch.eacc.data();
+                context.mimic_estar_data = scratch.estar.data();
+                context.mimic_value_data = scratch.value.data();
+                context.mimic_tmp_data = scratch.tmp.data();
+                context.mimic_sq_offset_data = scratch.sq_offset.data();
+            }
+            return context;
+        }
+
+        // The recursion on a context: the constraint-embedding one of a mimic model, otherwise
+        // the plain elimination.
+        template <class Context>
+        void run_aba(Context& context, const ModelView<typename Context::value_type>& model)
+        {
+            using T = typename Context::value_type;
+            if constexpr (Context::has_mimic) {
+                algorithm_core::aba_clustered(
+                    context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+            } else {
+                algorithm_core::aba(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+            }
+        }
+
         // ABA for a model with mimic joints: the constraint-embedding recursion
         // of algorithm/detail/core/aba_mimic.hpp on the public state.
         // Kinematics and velocities (compute_dynamics_kinematics, compute_velocities) must be
@@ -43,27 +88,10 @@ namespace articulus
             const T* tau, const SpatialForce<T>* external_forces, T* a,
             const ContactForces<T>* contacts = nullptr)
         {
-            DynamicsContext<T, true> context { model, v, nullptr, workspace.Xup.data(),
-                workspace.v.data(), workspace.a.data(), workspace.c.data(),
-                workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
-                external_forces, nullptr, tau, a, workspace.articulated_inertia.data(),
-                workspace.articulated_U.data(), workspace.articulated_bias.data(),
-                workspace.articulated_D_factor.data(),
-                workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
-            auto& scratch = workspace.mimic_aba;
-            context.mimic_ub_data = scratch.ub.data();
-            context.mimic_ustar_data = scratch.ustar.data();
-            context.mimic_dacc_data = scratch.dacc.data();
-            context.mimic_dstar_data = scratch.dstar.data();
-            context.mimic_eacc_data = scratch.eacc.data();
-            context.mimic_estar_data = scratch.estar.data();
-            context.mimic_value_data = scratch.value.data();
-            context.mimic_tmp_data = scratch.tmp.data();
-            context.mimic_sq_offset_data = scratch.sq_offset.data();
+            auto context = aba_context<true>(model, workspace, v, tau, external_forces, a);
             AttachedContacts<T> attached;
             attach_contacts(context, workspace, contacts, attached);
-            algorithm_core::aba_clustered(
-                context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+            run_aba(context, model);
         }
 
         // Dispatch on whether the model has mimic joints, matching the `_impl<HasMimic>`
@@ -78,16 +106,10 @@ namespace articulus
             if constexpr (HasMimic) {
                 run_aba_mimic(model, workspace, v, tau, external_forces, a, contacts);
             } else {
-                DynamicsContext<T> context { model, v, nullptr, workspace.Xup.data(),
-                    workspace.v.data(), workspace.a.data(), workspace.c.data(),
-                    workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
-                    external_forces, nullptr, tau, a, workspace.articulated_inertia.data(),
-                    workspace.articulated_U.data(), workspace.articulated_bias.data(),
-                    workspace.articulated_D_factor.data(),
-                    workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
+                auto context = aba_context<false>(model, workspace, v, tau, external_forces, a);
                 AttachedContacts<T> attached;
                 attach_contacts(context, workspace, contacts, attached);
-                algorithm_core::aba(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+                run_aba(context, model);
             }
         }
 

@@ -156,7 +156,11 @@ namespace articulus_test::urdf_model
         expect_near(poses[2].translation.y, 1.25, 1e-12, "URDF FK link2 y");
         expect_near(poses[2].translation.z, 0.5, 1e-12, "URDF FK link2 z");
 
-        const auto floating_model = articulus::urdf::parse(floating_robot_xml);
+        // The floating, metadata and fixed-component fixtures have massless moving links
+        // (kinematics only).
+        articulus::urdf::UrdfOptions kinematics_only;
+        kinematics_only.check_inertia = false;
+        const auto floating_model = articulus::urdf::parse(floating_robot_xml, kinematics_only);
         expect(
             floating_model.nq() == 7 && floating_model.nv() == 6, "URDF floating joint dimensions");
         expect(floating_model.joint_models()[1].nq() == 7
@@ -177,6 +181,7 @@ namespace articulus_test::urdf_model
         synthesized_floating_options.free_floating_base = true;
         synthesized_floating_options.add_visual_frames = false;
         synthesized_floating_options.add_collision_frames = false;
+        synthesized_floating_options.check_inertia = false;
         const auto synthesized_floating_model
             = articulus::urdf::parse(robot_xml, synthesized_floating_options);
         expect(synthesized_floating_model.num_bodies() == 4 && synthesized_floating_model.nq() == 9
@@ -214,7 +219,7 @@ namespace articulus_test::urdf_model
                 && explicit_floating_with_option.nv() == 6,
             "URDF explicit floating base was duplicated");
 
-        const auto metadata_model = articulus::urdf::parse(metadata_robot_xml);
+        const auto metadata_model = articulus::urdf::parse(metadata_robot_xml, kinematics_only);
         expect(metadata_model.nq() == 13 && metadata_model.nv() == 12,
             "URDF metadata model dimensions");
         const int revolute = metadata_model.body_index("revolute_link");
@@ -293,7 +298,7 @@ namespace articulus_test::urdf_model
                 && cast_metadata_model.joint_info()[revolute].limits.has_position_limits,
             "URDF metadata cast");
 
-        const auto merged_model = articulus::urdf::parse(fixed_component_robot_xml);
+        const auto merged_model = articulus::urdf::parse(fixed_component_robot_xml, kinematics_only);
         expect(merged_model.num_bodies() == 2 && merged_model.nq() == 1 && merged_model.nv() == 1,
             "URDF fixed-joint merge dimensions");
         expect(merged_model.body_index("tip") == 1, "URDF merged tip body index");
@@ -324,6 +329,7 @@ namespace articulus_test::urdf_model
         unmerged_options.merge_fixed_joints = false;
         unmerged_options.add_visual_frames = false;
         unmerged_options.add_collision_frames = false;
+        unmerged_options.check_inertia = false;
         const auto unmerged_model
             = articulus::urdf::parse(fixed_component_robot_xml, unmerged_options);
         expect(unmerged_model.num_bodies() == 3, "URDF fixed-joint opt-out");
@@ -332,6 +338,7 @@ namespace articulus_test::urdf_model
 
         articulus::urdf::UrdfOptions inertial_frame_options;
         inertial_frame_options.add_inertial_frames = true;
+        inertial_frame_options.check_inertia = false;
         const auto inertial_frame_model
             = articulus::urdf::parse(fixed_component_robot_xml, inertial_frame_options);
         expect(inertial_frame_model.frame_index("base::inertial[0]") >= 0,

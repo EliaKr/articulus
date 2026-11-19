@@ -34,7 +34,7 @@ cuda13 = ["articulus-cuda13==0.1.0"]
 minimum-version = "build-system.requires"
 cmake.version = ">=3.24"
 cmake.build-type = "Release"
-build-dir = "build/{wheel_tag}"
+build-dir = "build-wheel/{wheel_tag}"
 wheel.packages = ["python/articulus"]
 # Only what a source build and the Python tests need: the URDFs without their meshes (the meshes are
 # 170 MB), and nothing from local build directories.
@@ -57,7 +57,7 @@ ARTICULUS_BUILD_VIEWER = "ON"   # the optional browser viewer (articulus.viz)
 # -Ccmake.define.ARTICULUS_BUILD_CUDA=ON to also build the CUDA extension into the package (source builds;
 # the published wheels carry it in the plugin wheels instead, python/cuda*/pyproject.toml).
 ARTICULUS_DEPENDENCY_MODE = "AUTO"
-ARTICULUS_FETCH_MISSING_DEPENDENCIES = "ON"
+ARTICULUS_FETCH_SIMD_URDF_DEPENDENCIES = "ON"
 
 # The CPU wheels (`articulus`): manylinux_2_28 x86-64, CPython 3.10-3.14, built and tested by
 # .github/workflows/wheels.yml (locally: `uvx cibuildwheel`). The CUDA plugins are built by

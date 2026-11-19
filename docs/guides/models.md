@@ -58,9 +58,17 @@ mass, center of mass, and rotational inertia about the COM expressed in the
 link frame.
 
 The parser validates XML structure, link names, root topology, joint references,
-supported joint types, finite numeric attributes, inertial structure, joint
-limits, dynamics values, duplicate parent/joint relationships, and non-zero axes
-for scalar-axis and planar joints. Mimic joints are rejected by default. Set
+supported joint types, numeric attributes (finite, the whole text a number, read
+in the C locale whatever the process locale, so `"1,5"` and `"2kg"` are
+rejected), inertial structure, joint limits, dynamics values, duplicate
+parent/joint relationships, and non-zero axes for scalar-axis and planar joints.
+After parsing, `UrdfOptions::check_inertia` (on by default) runs
+`check_joint_space_inertia(model)`: one ABA articulated-inertia pass at a fixed
+random configuration that throws `std::invalid_argument`, naming the body, when
+a joint moves no inertia (a massless link or subtree on a moving joint), since
+such a model makes ABA return NaN and CRBA a singular matrix. Call
+`check_joint_space_inertia` yourself after building or editing a model in code.
+Mimic joints are rejected by default. Set
 `UrdfOptions::allow_mimic_joints` to load them as ordinary independent
 coordinates (the relation is informational), or
 `UrdfOptions::constrain_mimic_joints` to enforce it (see "Mimic joints" below).

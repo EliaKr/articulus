@@ -255,6 +255,54 @@ namespace articulus_py
                 + std::to_string(expected));
     }
 
+    // Per-call size checks of the inputs. Like the library's require_* checks they are compiled in
+    // only with ARTICULUS_ENABLE_RUNTIME_VALIDATION; with it off, the caller passes the documented
+    // sizes.
+    template <class Array>
+    void require_size(const Array& array, std::size_t expected, const char* name)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        check_size(array, expected, name);
+#else
+        (void)array;
+        (void)expected;
+        (void)name;
+#endif
+    }
+
+    template <class Array>
+    void require_size(const std::optional<Array>& array, std::size_t expected, const char* name)
+    {
+        if (array) {
+            require_size(*array, expected, name);
+        }
+    }
+
+    template <class Array>
+    void require_shape(const Array& array, std::size_t rows, std::size_t cols, const char* name)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        require(array.shape(0) == rows && array.shape(1) == cols,
+            std::string(name) + " has shape (" + std::to_string(array.shape(0)) + ", "
+                + std::to_string(array.shape(1)) + "), expected (" + std::to_string(rows) + ", "
+                + std::to_string(cols) + ")");
+#else
+        (void)array;
+        (void)rows;
+        (void)cols;
+        (void)name;
+#endif
+    }
+
+    template <class Array>
+    void require_shape(
+        const std::optional<Array>& array, std::size_t rows, std::size_t cols, const char* name)
+    {
+        if (array) {
+            require_shape(*array, rows, cols, name);
+        }
+    }
+
     // Owns a heap buffer for a returned array.
     template <class T> struct Owned
     {
@@ -393,6 +441,11 @@ namespace articulus_py
                     if (view.ndim == static_cast<int>(shape.size())
                         && view.itemsize == static_cast<Py_ssize_t>(sizeof(T))
                         && buffer_format_is<T>(view.format)) {
+                        const std::vector<Py_ssize_t> extents(view.shape, view.shape + view.ndim);
+                        if (!same_shape(extents, shape)) {
+                            PyBuffer_Release(&view);
+                            throw_shape(extents, shape, name);
+                        }
                         holds_view = true;
                         data = static_cast<T*>(view.buf);
                         object = out;
@@ -411,8 +464,41 @@ namespace articulus_py
                     + " must be a writable, contiguous array of the model's dtype and layout")
                         .c_str());
             }
+            std::vector<Py_ssize_t> extents(shape.size());
+            for (std::size_t axis = 0; axis < shape.size(); ++axis) {
+                extents[axis] = static_cast<Py_ssize_t>(array.shape(axis));
+            }
+            if (!same_shape(extents, shape)) {
+                throw_shape(extents, shape, name);
+            }
             data = array.data();
             object = out;
+        }
+
+        static bool same_shape(
+            const std::vector<Py_ssize_t>& extents, const std::vector<std::size_t>& shape)
+        {
+            for (std::size_t axis = 0; axis < shape.size(); ++axis) {
+                if (extents[axis] != static_cast<Py_ssize_t>(shape[axis])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[noreturn]] static void throw_shape(const std::vector<Py_ssize_t>& extents,
+            const std::vector<std::size_t>& shape, const char* name)
+        {
+            const auto format = [](const auto& values) {
+                std::string text = "(";
+                for (std::size_t axis = 0; axis < values.size(); ++axis) {
+                    text += (axis ? ", " : "") + std::to_string(values[axis]);
+                }
+                return text + (values.size() == 1 ? ",)" : ")");
+            };
+            throw nb::value_error(
+                (std::string(name) + " has shape " + format(extents) + ", expected " + format(shape))
+                    .c_str());
         }
     };
 

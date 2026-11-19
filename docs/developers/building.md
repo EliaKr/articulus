@@ -127,8 +127,20 @@ The native setting is intentionally not applied to Debug builds.
 
 The dependency resolver defaults to `AUTO`. It searches for installed CMake
 packages and accepts only static TinyXML2, Boost, Pinocchio, and SLEEF targets
-by default. Missing optional dependencies are skipped without downloading
-anything. Use `-DARTICULUS_BUILD_URDF=OFF` to disable the URDF loader.
+by default. When SLEEF or TinyXML2 is not found, `AUTO` fetches and builds it
+privately (`ARTICULUS_FETCH_SIMD_URDF_DEPENDENCIES`, on by default), so a plain
+`cmake -S . -B build` has the SIMD transcendentals, the URDF loader and the
+viewer. Eigen, Boost and Pinocchio, needed only by the Pinocchio comparison
+tests and benchmarks, are fetched only with
+`-DARTICULUS_FETCH_MISSING_DEPENDENCIES=ON`; otherwise those targets are
+skipped.
+
+For an offline build, or one that must use only installed packages, set
+`-DARTICULUS_FETCH_SIMD_URDF_DEPENDENCIES=OFF` (a missing SLEEF falls back to
+scalar transcendentals, a missing TinyXML2 skips the URDF loader and the
+viewer, each with a configure message) or `-DARTICULUS_DEPENDENCY_MODE=SYSTEM`
+(a missing dependency is an error). Use `-DARTICULUS_BUILD_URDF=OFF` to disable
+the URDF loader.
 
 ### SLEEF (CPU SIMD transcendentals)
 

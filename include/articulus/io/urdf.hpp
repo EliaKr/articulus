@@ -45,6 +45,11 @@ namespace articulus::urdf
         // An explicit floating joint at the URDF root is preserved and does
         // not cause a second floating joint to be inserted.
         bool free_floating_base { false };
+
+        // Reject a model whose joint-space inertia is singular, such as a link without
+        // <inertial> on a moving joint, for which the dynamics algorithms return NaN (see
+        // check_joint_space_inertia). Turn it off to load such a model for kinematics only.
+        bool check_inertia { true };
     };
 
     // URDF loading is intentionally kept outside the dependency-free core. The

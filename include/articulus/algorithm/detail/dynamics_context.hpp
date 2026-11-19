@@ -540,7 +540,7 @@ namespace articulus::detail
         ARTICULUS_HD bool valid_joint_inertia(int body, T value) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            return value > model.joint_inertia_tolerance[body];
+            return checked_joint_inertia(body, value);
 #else
             (void)body;
             (void)value;
@@ -548,18 +548,32 @@ namespace articulus::detail
 #endif
         }
 
-        // The block is also judged against its own largest entry, which
-        // catches an ill-conditioned block (a pivot far below its neighbours)
-        // even when the subtree bound is loose.
         ARTICULUS_HD bool factor_joint_matrix(
             int body, const T* matrix, int dimension, T* factor) const
         {
-#if !ARTICULUS_ENABLE_RUNTIME_VALIDATION
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            return checked_factor_joint_matrix(body, matrix, dimension, factor);
+#else
             (void)body;
             return articulus::detail::cholesky_factor(
                 matrix, dimension, factor, [](T value) { return math::sqrt(value); },
                 [](T) { return true; });
-#else
+#endif
+        }
+
+        // The checks themselves, also used whatever the build by the load-time check
+        // (check_joint_space_inertia).
+        ARTICULUS_HD bool checked_joint_inertia(int body, T value) const
+        {
+            return value > model.joint_inertia_tolerance[body];
+        }
+
+        // The block is also judged against its own largest entry, which
+        // catches an ill-conditioned block (a pivot far below its neighbours)
+        // even when the subtree bound is loose.
+        ARTICULUS_HD bool checked_factor_joint_matrix(
+            int body, const T* matrix, int dimension, T* factor) const
+        {
             T scale = T(0);
             for (int row = 0; row < dimension; ++row) {
                 for (int column = 0; column < dimension; ++column) {
@@ -576,7 +590,6 @@ namespace articulus::detail
             return articulus::detail::cholesky_factor(
                 matrix, dimension, factor, [](T value) { return math::sqrt(value); },
                 [tolerance](T value) { return value > tolerance; });
-#endif
         }
 
         // Host execution only; the device branch exists so nvcc can parse the

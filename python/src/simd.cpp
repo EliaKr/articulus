@@ -53,11 +53,6 @@ namespace articulus_py
         // External forces are robot-major like q, v, a and tau:
         // external_forces[(robot * bodies + body) * 6 + component]. A C-contiguous NumPy array
         // with shape (batch, bodies, 6) is therefore passed to the kernels as it is.
-        template <class T> const T* external_forces_data(const std::optional<In3<T>>& array)
-        {
-            return array ? array->data() : nullptr;
-        }
-
         // A batch of robots evaluated together: the packed-SIMD workspace of one model.
         template <class T> struct PyBatch
         {
@@ -104,10 +99,26 @@ namespace articulus_py
         template <class T>
         const T* input(const PyBatch<T>& b, const In2<T>& array, std::size_t dim, const char* name)
         {
-            (void)b;
-            (void)dim;
-            (void)name;
+            require_shape(array, b.robots(), dim, name);
             return array.data();
+        }
+
+        // Body-local wrenches (batch, num_bodies, 6) in the batch layout, or null; the shape is
+        // checked only with runtime validation (wrench_data always checks it).
+        template <class T>
+        const T* external_forces_data(
+            const PyBatch<T>& b, const std::optional<In3<T>>& array, const char* name)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            require(!array
+                    || (array->shape(0) == b.robots() && array->shape(1) == b.bodies()
+                        && array->shape(2) == 6),
+                std::string(name) + " must have shape (batch, num_bodies, 6)");
+#else
+            (void)b;
+            (void)name;
+#endif
+            return array ? array->data() : nullptr;
         }
 
         // (batch, dim) output owning its buffer.
@@ -705,6 +716,9 @@ namespace articulus_py
                 [](B& b, const In2<T>& q, const std::vector<int>& frames,
                     const std::optional<In2<T>>& v, const std::optional<In2<T>>& a,
                     ReferenceFrame reference, bool release_gil) {
+                    require_shape(v, b.robots(), b.nv(), "v");
+                    require_shape(a, b.robots(), b.nv(), "a");
+                    require_shape(q, b.robots(), b.nq(), "q");
                     require(!a || v, "frame_kinematics needs v when a is given");
                     const std::size_t count = frames.size();
                     Owned<T> pose(count * 12 * b.robots()), velocity(count * 6 * b.robots()),
@@ -731,6 +745,12 @@ namespace articulus_py
                     const std::optional<In2<T>>& v, const std::optional<In2<T>>& dv,
                     const std::optional<In2<T>>& a, const std::optional<In2<T>>& da,
                     bool release_gil) {
+                    require_shape(v, b.robots(), b.nv(), "v");
+                    require_shape(dv, b.robots(), b.nv(), "dv");
+                    require_shape(a, b.robots(), b.nv(), "a");
+                    require_shape(q, b.robots(), b.nq(), "q");
+                    require_shape(dq, b.robots(), b.nv(), "dq");
+                    require_shape(da, b.robots(), b.nv(), "da");
                     require(!dv || v, "frame_kinematics_jvp needs v when dv is given");
                     require(!a || (v && dv), "frame_kinematics_jvp needs v and dv when a is given");
                     const std::size_t count = frames.size();
@@ -758,6 +778,9 @@ namespace articulus_py
                     const std::optional<In3<T>>& velocity_bar,
                     const std::optional<In3<T>>& acceleration_bar, const std::optional<In2<T>>& v,
                     const std::optional<In2<T>>& a, bool release_gil) {
+                    require_shape(v, b.robots(), b.nv(), "v");
+                    require_shape(a, b.robots(), b.nv(), "a");
+                    require_shape(q, b.robots(), b.nq(), "q");
                     const auto check_bar = [&](const std::optional<In3<T>>& bar, std::size_t width,
                                                const char* name) {
                         require(!bar
@@ -896,6 +919,8 @@ namespace articulus_py
             sub.def(
                 "center_of_mass_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& com_bar, bool release_gil) {
+                    require_shape(q, b.robots(), b.nq(), "q");
+                    require_shape(com_bar, b.robots(), 3, "com_bar");
                     VecOut<T> q_bar(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
                         simd::center_of_mass_vjp(
@@ -919,7 +944,7 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::nonlinear_effects(b.model(), b.workspace, pq, p_v,
-                                external_forces_data(external_forces), forces..., y_out.data());
+                                external_forces_data(b, external_forces, "external_forces"), forces..., y_out.data());
                         });
                     });
                     return y_out.object;
@@ -945,7 +970,7 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::nonlinear_effects_jvp(b.model(), b.workspace, pq, p_v, p_dq, p_dv,
-                                external_forces_data(external_forces), forces..., y_out.data(),
+                                external_forces_data(b, external_forces, "external_forces"), forces..., y_out.data(),
                                 dy_out.data());
                         });
                     });
@@ -978,7 +1003,7 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::nonlinear_effects_vjp(b.model(), b.workspace, pq, p_v, p_y_bar,
-                                external_forces_data(external_forces), forces..., y_out.data(),
+                                external_forces_data(b, external_forces, "external_forces"), forces..., y_out.data(),
                                 q_bar_out.data(), v_bar_out.data());
                         });
                     });
@@ -1531,6 +1556,8 @@ namespace articulus_py
                 [](B& b, const In2<T>& q, const std::optional<JacobianIn<T>>& map_bar,
                     const std::optional<In2<T>>& v, const std::optional<In3<T>>& inertia_bar,
                     const std::optional<In2<T>>& momentum_bar, bool release_gil) -> nb::object {
+                    require_shape(v, b.robots(), b.nv(), "v");
+                    require_shape(momentum_bar, b.robots(), 6, "momentum_bar");
                     require(!momentum_bar || v, "momentum_bar needs v");
                     require(!inertia_bar
                             || (inertia_bar->shape(0) == b.robots() && inertia_bar->shape(1) == 6
@@ -1576,6 +1603,9 @@ namespace articulus_py
                 "centroidal_map_time_variation_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
                     bool release_gil) {
+                    require_shape(v, b.robots(), b.nv(), "v");
+                    require_shape(dq, b.robots(), b.nv(), "dq");
+                    require_shape(dv, b.robots(), b.nv(), "dv");
                     const T* pq = input(b, q, b.nq(), "q");
                     MatOut<T> rate(b, 6, b.nv(), false), drate(b, 6, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
@@ -1590,6 +1620,7 @@ namespace articulus_py
                 "centroidal_map_time_variation_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const JacobianIn<T>& map_rate_bar,
                     bool release_gil) {
+                    require_shape(v, b.robots(), b.nv(), "v");
                     const T* pq = input(b, q, b.nq(), "q");
                     const JacobianColumns<T> columns(b, map_rate_bar, "map_rate_bar");
                     VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
@@ -1607,6 +1638,9 @@ namespace articulus_py
                 "coriolis_matrix_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
                     bool release_gil) {
+                    require_shape(v, b.robots(), b.nv(), "v");
+                    require_shape(dq, b.robots(), b.nv(), "dq");
+                    require_shape(dv, b.robots(), b.nv(), "dv");
                     const T* pq = input(b, q, b.nq(), "q");
                     MatOut<T> C(b, b.nv(), b.nv(), true), dC(b, b.nv(), b.nv(), true);
                     run_native(b.mutex, release_gil, [&] {
@@ -1621,6 +1655,7 @@ namespace articulus_py
             sub.def(
                 "coriolis_matrix_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In3<T>& C_bar, bool release_gil) {
+                    require_shape(v, b.robots(), b.nv(), "v");
                     require(C_bar.shape(0) == b.robots() && C_bar.shape(1) == b.nv()
                             && C_bar.shape(2) == b.nv(),
                         "C_bar must have shape (batch, nv, nv)");
@@ -1666,6 +1701,7 @@ namespace articulus_py
             sub.def(
                 "generalized_gravity_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& dq, bool release_gil) {
+                    require_shape(dq, b.robots(), b.nv(), "dq");
                     const T* pq = input(b, q, b.nq(), "q");
                     VecOut<T> g(b, b.nv()), dg(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
@@ -1679,6 +1715,7 @@ namespace articulus_py
             sub.def(
                 "generalized_gravity_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& g_bar, bool release_gil) {
+                    require_shape(g_bar, b.robots(), b.nv(), "g_bar");
                     const T* pq = input(b, q, b.nq(), "q");
                     VecOut<T> g(b, b.nv()), q_bar(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
@@ -2366,6 +2403,9 @@ namespace articulus_py
                     const In2<T>& v, const In2<T>& tau, const PyConstraintSettings* settings,
                     const std::optional<In2<T>>& references,
                     const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    require_shape(q, b.robots(), b.nq(), "q");
+                    require_shape(v, b.robots(), b.nv(), "v");
+                    require_shape(tau, b.robots(), b.nv(), "tau");
                     const auto s = constraint_settings<T>(settings);
                     const T* r = refs(b, contacts, references);
                     const T* wrenches = wrench_data(b, external_forces);
@@ -2394,6 +2434,8 @@ namespace articulus_py
                 [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
                     const In2<T>& v, T restitution, const PyConstraintSettings* settings,
                     bool release_gil) {
+                    require_shape(q, b.robots(), b.nq(), "q");
+                    require_shape(v, b.robots(), b.nv(), "v");
                     const auto s = constraint_settings<T>(settings);
                     const std::size_t n = b.nv(), rows = rows_of(contacts);
                     MatOut<T> dv_dq(b, n, n, true), dv_dv(b, n, n, true), di_dq(b, rows, n, true),
@@ -2416,6 +2458,7 @@ namespace articulus_py
                 "delassus",
                 [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q, T damping,
                     bool release_gil) {
+                    require_shape(q, b.robots(), b.nq(), "q");
                     const std::size_t rows = rows_of(contacts);
                     // Column-major per robot, which is the same array: G is symmetric.
                     MatOut<T> G(b, rows, rows, true);
@@ -2446,7 +2489,7 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::rnea(b.model(), b.workspace, pq, pv, pa,
-                                external_forces_data(external_forces), forces..., tau.data());
+                                external_forces_data(b, external_forces, "external_forces"), forces..., tau.data());
                         });
                     });
                     return tau.object;
@@ -2470,7 +2513,7 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::aba(b.model(), b.workspace, pq, pv, ptau,
-                                external_forces_data(external_forces), forces..., a.data());
+                                external_forces_data(b, external_forces, "external_forces"), forces..., a.data());
                         });
                     });
                     return a.object;
@@ -2516,7 +2559,7 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::rnea_derivatives(b.model(), b.workspace, pq, pv, pa,
-                                external_forces_data(external_forces), forces..., dq.data(),
+                                external_forces_data(b, external_forces, "external_forces"), forces..., dq.data(),
                                 dv.data());
                         });
                     });
@@ -2542,7 +2585,7 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::aba_derivatives(b.model(), b.workspace, pq, pv, ptau,
-                                external_forces_data(external_forces), forces..., dq.data(),
+                                external_forces_data(b, external_forces, "external_forces"), forces..., dq.data(),
                                 dv.data(), dtau.data(), a.data());
                         });
                     });
@@ -2574,8 +2617,8 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::rnea_jvp(b.model(), b.workspace, pq, pv, pa, pdq, pdv, pda,
-                                external_forces_data(external_forces),
-                                external_forces_data(external_force_tangents), forces...,
+                                external_forces_data(b, external_forces, "external_forces"),
+                                external_forces_data(b, external_force_tangents, "external_force_tangents"), forces...,
                                 tau.data(), dtau.data());
                         });
                     });
@@ -2619,8 +2662,8 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::aba_jvp(b.model(), b.workspace, pq, pv, ptau, pdq, pdv, pdtau,
-                                external_forces_data(external_forces),
-                                external_forces_data(external_force_tangents), forces..., a.data(),
+                                external_forces_data(b, external_forces, "external_forces"),
+                                external_forces_data(b, external_force_tangents, "external_force_tangents"), forces..., a.data(),
                                 da.data());
                         });
                     });
@@ -2667,7 +2710,7 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::rnea_vjp(b.model(), b.workspace, pq, pv, pa, ptau_bar,
-                                external_forces_data(external_forces), forces..., tau.data(),
+                                external_forces_data(b, external_forces, "external_forces"), forces..., tau.data(),
                                 q_bar.data(), v_bar.data(), a_bar.data());
                         });
                     });
@@ -2703,7 +2746,7 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::aba_vjp(b.model(), b.workspace, pq, pv, ptau, pa_bar,
-                                external_forces_data(external_forces), forces..., a.data(),
+                                external_forces_data(b, external_forces, "external_forces"), forces..., a.data(),
                                 tau_bar.data(), q_bar.data(), v_bar.data());
                         });
                     });

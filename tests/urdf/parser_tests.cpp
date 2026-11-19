@@ -2,6 +2,7 @@
 #include <articulus/articulus.hpp>
 
 #include <array>
+#include <clocale>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -192,11 +193,85 @@ namespace articulus_test::urdf_parser
             "unknown mimic source must fail");
     }
 
+    // A two-link chain whose first link has mass `mass` (as written) and whose second link,
+    // optionally without <inertial>, hangs from a revolute joint.
+    std::string chain_urdf(const std::string& mass, bool massless_tip, const std::string& axis2)
+    {
+        const std::string inertial = "<inertial><mass value=\"" + mass
+            + "\"/><inertia ixx=\"0.1\" ixy=\"0\" ixz=\"0\" iyy=\"0.1\" iyz=\"0\" "
+              "izz=\"0.1\"/></inertial>";
+        const std::string limit
+            = "<limit lower=\"-1\" upper=\"1\" effort=\"1\" velocity=\"1\"/>";
+        return "<robot name=\"t\"><link name=\"base\"/><link name=\"l1\">" + inertial
+            + "</link><link name=\"tip\">" + (massless_tip ? std::string() : inertial)
+            + "</link><joint name=\"j1\" type=\"revolute\"><parent link=\"base\"/><child "
+              "link=\"l1\"/><axis xyz=\"0 0 1\"/>"
+            + limit
+            + "</joint><joint name=\"j2\" type=\"revolute\"><parent link=\"l1\"/><child "
+              "link=\"tip\"/><origin xyz=\"0.3 0 0\"/><axis xyz=\""
+            + axis2 + "\"/>" + limit + "</joint></robot>";
+    }
+
+    void test_numeric_attributes()
+    {
+        expect_near(articulus::total_mass(articulus::urdf::parse(chain_urdf("1.5", false, "0 1 0"))),
+            3.0, 1e-15, "decimal mass");
+        expect_near(
+            articulus::total_mass(articulus::urdf::parse(chain_urdf(" 1.5e0 ", false, "0 1 0"))),
+            3.0, 1e-15, "surrounding whitespace and an exponent are accepted");
+        for (const char* text : { "1,5", "2kg", "1.5.2", "", "nan", "inf" }) {
+            expect_throws_as<std::invalid_argument>(
+                [&] { articulus::urdf::parse(chain_urdf(text, false, "0 1 0")); },
+                std::string("malformed mass '") + text + "' must fail");
+        }
+
+        // The C locale must not change how numbers are read.
+        const char* previous = std::setlocale(LC_NUMERIC, nullptr);
+        const std::string saved = previous != nullptr ? previous : "C";
+        for (const char* name : { "de_DE.UTF-8", "de_DE.utf8", "el_GR.UTF-8", "el_GR.utf8" }) {
+            if (std::setlocale(LC_NUMERIC, name) != nullptr) {
+                const double mass = articulus::total_mass(
+                    articulus::urdf::parse(chain_urdf("1.5", false, "0 1 0")));
+                std::setlocale(LC_NUMERIC, saved.c_str());
+                expect_near(mass, 3.0, 1e-15, "URDF numbers do not depend on the locale");
+                break;
+            }
+        }
+        std::setlocale(LC_NUMERIC, saved.c_str());
+    }
+
+    void test_joint_space_inertia_check()
+    {
+        expect_throws_as<std::invalid_argument>(
+            [] { articulus::urdf::parse(chain_urdf("1", true, "0 1 0")); },
+            "a massless link on a moving joint must fail");
+        articulus::urdf::UrdfOptions kinematics_only;
+        kinematics_only.check_inertia = false;
+        const auto model = articulus::urdf::parse(chain_urdf("1", true, "0 1 0"), kinematics_only);
+        expect(model.nv() == 2, "check_inertia = false loads the model");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::check_joint_space_inertia(model); },
+            "check_joint_space_inertia rejects it");
+
+        // A massless link between two joints is fine when the child's inertia reaches the first
+        // joint (a universal joint).
+        const char* universal = R"xml(
+<robot name="u">
+  <link name="base"/><link name="cross"/>
+  <link name="arm"><inertial><origin xyz="0 0 0.2"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial></link>
+  <joint name="ux" type="revolute"><parent link="base"/><child link="cross"/><axis xyz="1 0 0"/><limit lower="-1" upper="1" effort="1" velocity="1"/></joint>
+  <joint name="uy" type="revolute"><parent link="cross"/><child link="arm"/><axis xyz="0 1 0"/><limit lower="-1" upper="1" effort="1" velocity="1"/></joint>
+</robot>)xml";
+        expect(articulus::urdf::parse(universal).nv() == 2, "a universal joint loads");
+    }
+
     TestCases cases()
     {
         return {
             { "invalid_urdf_inputs", [] { test_invalid_urdf_inputs(); } },
             { "mimic_joints", [] { test_mimic_joints(); } },
+            { "numeric_attributes", [] { test_numeric_attributes(); } },
+            { "joint_space_inertia_check", [] { test_joint_space_inertia_check(); } },
         };
     }
 

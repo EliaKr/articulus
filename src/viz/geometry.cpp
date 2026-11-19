@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <fstream>
+#include <locale>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -25,15 +26,25 @@ namespace articulus::viz
         // articulus/io/urdf.hpp: geometry is deliberately outside the core
         // model).
 
+        // One number, read in the classic locale (a decimal point whatever the process locale is)
+        // and with nothing after it: "1,5" and "2kg" are rejected, not read as 1 and 2.
+        bool parse_double(const char* text, double& value)
+        {
+            std::istringstream stream(text);
+            stream.imbue(std::locale::classic());
+            std::string extra;
+            return (stream >> value) && !(stream >> extra) && std::isfinite(value);
+        }
+
         bool optional_attribute(const XMLElement* element, const char* name, double& value)
         {
             if (element == nullptr || element->Attribute(name) == nullptr) {
                 return false;
             }
-            if (element->QueryDoubleAttribute(name, &value) != tinyxml2::XML_SUCCESS
-                || !std::isfinite(value)) {
+            if (!parse_double(element->Attribute(name), value)) {
                 throw std::invalid_argument(
-                    std::string("Malformed URDF numeric attribute: ") + name);
+                    std::string("Malformed URDF numeric attribute: <") + element->Name() + " " + name
+                    + "=\"" + element->Attribute(name) + "\">");
             }
             return true;
         }
@@ -49,6 +60,7 @@ namespace articulus::viz
                 return fallback;
             }
             std::istringstream stream(text);
+            stream.imbue(std::locale::classic());
             Vec3<double> result;
             std::string extra;
             if (!(stream >> result.x >> result.y >> result.z) || (stream >> extra)
@@ -101,6 +113,7 @@ namespace articulus::viz
                 return false;
             }
             std::istringstream stream(rgba);
+            stream.imbue(std::locale::classic());
             std::array<double, 4> value { 1.0, 1.0, 1.0, 1.0 };
             if (!(stream >> value[0] >> value[1] >> value[2] >> value[3])) {
                 return false;
