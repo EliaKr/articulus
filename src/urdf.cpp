@@ -34,9 +34,8 @@ namespace articulus::urdf
                 return false;
             }
             if (!parse_double(element->Attribute(name), value)) {
-                throw std::invalid_argument(
-                    std::string("Malformed URDF numeric attribute: <") + element->Name() + " " + name
-                    + "=\"" + element->Attribute(name) + "\">");
+                throw std::invalid_argument(std::string("Malformed URDF numeric attribute: <")
+                    + element->Name() + " " + name + "=\"" + element->Attribute(name) + "\">");
             }
             return true;
         }

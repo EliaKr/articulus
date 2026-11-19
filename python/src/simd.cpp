@@ -944,7 +944,8 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::nonlinear_effects(b.model(), b.workspace, pq, p_v,
-                                external_forces_data(b, external_forces, "external_forces"), forces..., y_out.data());
+                                external_forces_data(b, external_forces, "external_forces"),
+                                forces..., y_out.data());
                         });
                     });
                     return y_out.object;
@@ -970,8 +971,8 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::nonlinear_effects_jvp(b.model(), b.workspace, pq, p_v, p_dq, p_dv,
-                                external_forces_data(b, external_forces, "external_forces"), forces..., y_out.data(),
-                                dy_out.data());
+                                external_forces_data(b, external_forces, "external_forces"),
+                                forces..., y_out.data(), dy_out.data());
                         });
                     });
                     return nb::make_tuple(y_out.object, dy_out.object);
@@ -1003,8 +1004,8 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::nonlinear_effects_vjp(b.model(), b.workspace, pq, p_v, p_y_bar,
-                                external_forces_data(b, external_forces, "external_forces"), forces..., y_out.data(),
-                                q_bar_out.data(), v_bar_out.data());
+                                external_forces_data(b, external_forces, "external_forces"),
+                                forces..., y_out.data(), q_bar_out.data(), v_bar_out.data());
                         });
                     });
                     return contact
@@ -2489,7 +2490,8 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::rnea(b.model(), b.workspace, pq, pv, pa,
-                                external_forces_data(b, external_forces, "external_forces"), forces..., tau.data());
+                                external_forces_data(b, external_forces, "external_forces"),
+                                forces..., tau.data());
                         });
                     });
                     return tau.object;
@@ -2513,7 +2515,8 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::aba(b.model(), b.workspace, pq, pv, ptau,
-                                external_forces_data(b, external_forces, "external_forces"), forces..., a.data());
+                                external_forces_data(b, external_forces, "external_forces"),
+                                forces..., a.data());
                         });
                     });
                     return a.object;
@@ -2559,8 +2562,8 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::rnea_derivatives(b.model(), b.workspace, pq, pv, pa,
-                                external_forces_data(b, external_forces, "external_forces"), forces..., dq.data(),
-                                dv.data());
+                                external_forces_data(b, external_forces, "external_forces"),
+                                forces..., dq.data(), dv.data());
                         });
                     });
                     return nb::make_tuple(dq.object, dv.object);
@@ -2585,8 +2588,8 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::aba_derivatives(b.model(), b.workspace, pq, pv, ptau,
-                                external_forces_data(b, external_forces, "external_forces"), forces..., dq.data(),
-                                dv.data(), dtau.data(), a.data());
+                                external_forces_data(b, external_forces, "external_forces"),
+                                forces..., dq.data(), dv.data(), dtau.data(), a.data());
                         });
                     });
                     return nb::make_tuple(dq.object, dv.object, dtau.object, a.object);
@@ -2618,8 +2621,9 @@ namespace articulus_py
                         contact.call([&](const auto&... forces) {
                             simd::rnea_jvp(b.model(), b.workspace, pq, pv, pa, pdq, pdv, pda,
                                 external_forces_data(b, external_forces, "external_forces"),
-                                external_forces_data(b, external_force_tangents, "external_force_tangents"), forces...,
-                                tau.data(), dtau.data());
+                                external_forces_data(
+                                    b, external_force_tangents, "external_force_tangents"),
+                                forces..., tau.data(), dtau.data());
                         });
                     });
                     return nb::make_tuple(tau.object, dtau.object);
@@ -2663,8 +2667,9 @@ namespace articulus_py
                         contact.call([&](const auto&... forces) {
                             simd::aba_jvp(b.model(), b.workspace, pq, pv, ptau, pdq, pdv, pdtau,
                                 external_forces_data(b, external_forces, "external_forces"),
-                                external_forces_data(b, external_force_tangents, "external_force_tangents"), forces..., a.data(),
-                                da.data());
+                                external_forces_data(
+                                    b, external_force_tangents, "external_force_tangents"),
+                                forces..., a.data(), da.data());
                         });
                     });
                     return nb::make_tuple(a.object, da.object);
@@ -2710,8 +2715,8 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::rnea_vjp(b.model(), b.workspace, pq, pv, pa, ptau_bar,
-                                external_forces_data(b, external_forces, "external_forces"), forces..., tau.data(),
-                                q_bar.data(), v_bar.data(), a_bar.data());
+                                external_forces_data(b, external_forces, "external_forces"),
+                                forces..., tau.data(), q_bar.data(), v_bar.data(), a_bar.data());
                         });
                     });
                     return contact
@@ -2746,8 +2751,8 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::aba_vjp(b.model(), b.workspace, pq, pv, ptau, pa_bar,
-                                external_forces_data(b, external_forces, "external_forces"), forces..., a.data(),
-                                tau_bar.data(), q_bar.data(), v_bar.data());
+                                external_forces_data(b, external_forces, "external_forces"),
+                                forces..., a.data(), tau_bar.data(), q_bar.data(), v_bar.data());
                         });
                     });
                     return contact

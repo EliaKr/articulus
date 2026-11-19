@@ -55,7 +55,8 @@ namespace articulus_py
             "path"_a, nb::kw_only(), "merge_fixed_joints"_a = true, "add_visual_frames"_a = true,
             "add_collision_frames"_a = true, "add_inertial_frames"_a = false,
             "allow_mimic_joints"_a = false, "constrain_mimic_joints"_a = false,
-            "free_floating_base"_a = false, "check_inertia"_a = true, "Load a URDF file into a float64 Model.");
+            "free_floating_base"_a = false, "check_inertia"_a = true,
+            "Load a URDF file into a float64 Model.");
         m.attr("has_urdf") = true;
 #else
         (void)model64;

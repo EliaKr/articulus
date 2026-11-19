@@ -200,8 +200,7 @@ namespace articulus_test::urdf_parser
         const std::string inertial = "<inertial><mass value=\"" + mass
             + "\"/><inertia ixx=\"0.1\" ixy=\"0\" ixz=\"0\" iyy=\"0.1\" iyz=\"0\" "
               "izz=\"0.1\"/></inertial>";
-        const std::string limit
-            = "<limit lower=\"-1\" upper=\"1\" effort=\"1\" velocity=\"1\"/>";
+        const std::string limit = "<limit lower=\"-1\" upper=\"1\" effort=\"1\" velocity=\"1\"/>";
         return "<robot name=\"t\"><link name=\"base\"/><link name=\"l1\">" + inertial
             + "</link><link name=\"tip\">" + (massless_tip ? std::string() : inertial)
             + "</link><joint name=\"j1\" type=\"revolute\"><parent link=\"base\"/><child "
@@ -214,8 +213,9 @@ namespace articulus_test::urdf_parser
 
     void test_numeric_attributes()
     {
-        expect_near(articulus::total_mass(articulus::urdf::parse(chain_urdf("1.5", false, "0 1 0"))),
-            3.0, 1e-15, "decimal mass");
+        expect_near(
+            articulus::total_mass(articulus::urdf::parse(chain_urdf("1.5", false, "0 1 0"))), 3.0,
+            1e-15, "decimal mass");
         expect_near(
             articulus::total_mass(articulus::urdf::parse(chain_urdf(" 1.5e0 ", false, "0 1 0"))),
             3.0, 1e-15, "surrounding whitespace and an exponent are accepted");

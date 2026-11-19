@@ -496,8 +496,8 @@ namespace articulus_py
                 }
                 return text + (values.size() == 1 ? ",)" : ")");
             };
-            throw nb::value_error(
-                (std::string(name) + " has shape " + format(extents) + ", expected " + format(shape))
+            throw nb::value_error((
+                std::string(name) + " has shape " + format(extents) + ", expected " + format(shape))
                     .c_str());
         }
     };

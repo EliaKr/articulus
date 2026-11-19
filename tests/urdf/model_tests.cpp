@@ -298,7 +298,8 @@ namespace articulus_test::urdf_model
                 && cast_metadata_model.joint_info()[revolute].limits.has_position_limits,
             "URDF metadata cast");
 
-        const auto merged_model = articulus::urdf::parse(fixed_component_robot_xml, kinematics_only);
+        const auto merged_model
+            = articulus::urdf::parse(fixed_component_robot_xml, kinematics_only);
         expect(merged_model.num_bodies() == 2 && merged_model.nq() == 1 && merged_model.nv() == 1,
             "URDF fixed-joint merge dimensions");
         expect(merged_model.body_index("tip") == 1, "URDF merged tip body index");

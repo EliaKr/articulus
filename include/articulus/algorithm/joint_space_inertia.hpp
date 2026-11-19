@@ -34,7 +34,8 @@ namespace articulus
 
         // The ABA context with the pivot tests on whatever the build, recording the first joint
         // whose D = S^T I^A S is not clearly positive instead of throwing.
-        template <class T, bool HasMimic> struct JointInertiaCheckContext : DynamicsContext<T, HasMimic>
+        template <class T, bool HasMimic>
+        struct JointInertiaCheckContext : DynamicsContext<T, HasMimic>
         {
             int failed_body { -1 };
 
@@ -87,10 +88,10 @@ namespace articulus
         random_configuration(view, generator, q.data());
         detail::compute_dynamics_kinematics(view, q.data(), workspace);
         detail::compute_velocities(view, workspace, zero.data());
-        const int body = view.nmimic > 0
-            ? detail::first_singular_joint<true>(view, workspace, zero.data(), zero.data(), a.data())
-            : detail::first_singular_joint<false>(
-                  view, workspace, zero.data(), zero.data(), a.data());
+        const int body = view.nmimic > 0 ? detail::first_singular_joint<true>(
+                                               view, workspace, zero.data(), zero.data(), a.data())
+                                         : detail::first_singular_joint<false>(
+                                               view, workspace, zero.data(), zero.data(), a.data());
         if (body >= 0) {
             throw std::invalid_argument("The joint-space inertia is singular: the joint of body '"
                 + model.body_name(body)
