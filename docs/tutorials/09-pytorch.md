@@ -87,6 +87,7 @@ between GPU buffers either.
 
 ## Next
 
+- [Example 22](../examples/22_pytorch_zero_copy.md): a control loop with and without copies, timed.
 - [Lesson 10](10-viewer.md): the viewer.
 - [PyTorch](../guides/pytorch.md): floating bases, frames, contacts, per-robot parameters, `torch.compile`
   and CUDA graphs.

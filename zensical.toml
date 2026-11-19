@@ -126,6 +126,8 @@ nav = [
     { "Batches" = [
       "examples/08_simd_batch.md",
       "examples/09_cuda_batch.md",
+      "examples/20_zero_copy_simd.md",
+      "examples/21_zero_copy_cuda.md",
     ] },
     { "Viewer" = [
       "examples/10_visualize_robot.md",
@@ -142,6 +144,7 @@ nav = [
       "examples/17_pytorch_cuda_dynamics.md",
       "examples/18_pytorch_randomized_reaching.md",
       "examples/19_pytorch_cuda_graphs.md",
+      "examples/22_pytorch_zero_copy.md",
     ] },
   ] },
   { "Benchmarks" = [

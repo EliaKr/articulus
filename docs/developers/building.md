@@ -91,9 +91,9 @@ cmake --build build-examples
 ./build-examples/articulus_example_01_basics
 ```
 
-Add `-DARTICULUS_BUILD_CUDA=ON` for the CUDA example and
+Add `-DARTICULUS_BUILD_CUDA=ON` for the CUDA examples and
 `-DARTICULUS_BUILD_VIEWER=ON` for the browser viewer; see
-[Examples](../examples/index.md) for what each of the fourteen guided examples shows.
+[Examples](../examples/index.md) for what each of the guided examples shows.
 
 URDFs that omit a simulator-provided floating base can opt into one with
 `free_floating_base` (the guided examples pass it for floating robots), or

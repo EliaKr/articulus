@@ -313,6 +313,8 @@ call copies.
   every kernel with no Python, autograd or launch overhead.
 - **A device-to-device copy** is one kernel launch plus the array's bandwidth: cheap at large batches,
   dominated by the launch at small ones, and captured in a CUDA graph like the rest.
+- **Measured:** [example 22](../examples/22_pytorch_zero_copy.md) checks with PyTorch's allocator that
+  contiguous inputs and `out=` allocate nothing on CUDA, and what slices cost.
 
 ## `out=`
 

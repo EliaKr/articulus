@@ -53,6 +53,6 @@ in `assets/urdf/`), after [installing](installation.md).
 
     ---
 
-    Nineteen [examples](../examples/index.md): control, inverse kinematics, simulation, policy training.
+    Twenty-two [examples](../examples/index.md): control, inverse kinematics, simulation, policy training, zero-copy batches.
 
 </div>

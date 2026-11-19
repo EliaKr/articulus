@@ -144,7 +144,7 @@ You have seen the whole library at a glance. From here:
 - [Guides](../guides/index.md): each topic, with C++ and Python side by side.
 - [Differentiation](../differentiation/index.md): every derivative, and how to use them in learning and
   optimization.
-- [Examples](../examples/index.md): nineteen complete programs, from inverse kinematics to whole-body
+- [Examples](../examples/index.md): twenty-two complete programs, from inverse kinematics to whole-body
   control and policy training. [Example 18](../examples/18_pytorch_randomized_reaching.md) trains with
   per-robot parameters.
 - [FAQ](../faq.md).

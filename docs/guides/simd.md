@@ -89,6 +89,8 @@ On the CPU every copy is a plain memory copy, but at a few hundred nanoseconds o
   CUDA batch.
 - **No allocation either way:** every buffer is sized at construction, and `download_*` fill vectors that
   must already have the right size.
+- **Measured:** [example 20](../examples/20_zero_copy_simd.md) runs one control loop all four ways and times
+  them.
 
 **Python.**
 

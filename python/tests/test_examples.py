@@ -45,6 +45,9 @@ CASES = [
     ["18_pytorch_randomized_reaching.py", "--epochs", "60", "--batch", "16"],
     ["18_pytorch_randomized_reaching.py", "--epochs", "60", "--batch", "16", "--device", "cpu"],
     ["19_pytorch_cuda_graphs.py", "--steps", "20", "--repetitions", "2"],
+    ["20_zero_copy_simd.py", "--robots", "100", "--threads", "2", "--steps", "10", "--repetitions", "1"],
+    ["21_zero_copy_cuda.py", "--robots", "256", "--steps", "10", "--repetitions", "1"],
+    ["22_pytorch_zero_copy.py", "--robots", "256", "--steps", "10", "--repetitions", "1"],
 ]
 
 
@@ -65,10 +68,11 @@ def test_example_passes_its_own_checks(case):
         case == ["09_cuda_batch.py"] and "no CUDA build or device available: skipping" in result.stdout
     ) or (
         case[0] in ("15_pytorch_se3.py", "16_pytorch_policy_training.py", "17_pytorch_cuda_dynamics.py",
-                    "18_pytorch_randomized_reaching.py", "19_pytorch_cuda_graphs.py")
+                    "18_pytorch_randomized_reaching.py", "19_pytorch_cuda_graphs.py", "21_zero_copy_cuda.py",
+                    "22_pytorch_zero_copy.py")
         and "PyTorch is not installed" in result.stdout
     ) or (
-        case[0] in ("17_pytorch_cuda_dynamics.py", "19_pytorch_cuda_graphs.py")
+        case[0] in ("17_pytorch_cuda_dynamics.py", "19_pytorch_cuda_graphs.py", "21_zero_copy_cuda.py")
         and "no CUDA build or device available" in result.stdout
     )
 

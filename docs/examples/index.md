@@ -1,10 +1,10 @@
 # Examples
 
-`examples/cpp` and `examples/python` hold the same fourteen programs in both languages, plus five Python-only
-examples (15-19, PyTorch -- there is no C++ port, since PyTorch is a Python library). Each one runs **headless
-by default**, prints a short table, and **checks its own results** (the exit status is non-zero if a check fails),
-so they double as integration tests. Add `--viewer` to watch a run in a browser, in real time (the batch examples
-08 and 09, and the derivative examples 12-19, have nothing to show).
+`examples/cpp` and `examples/python` hold the same sixteen programs in both languages (01-14, 20 and 21), plus
+six Python-only examples (15-19 and 22, PyTorch -- there is no C++ port, since PyTorch is a Python library).
+Each one runs **headless by default**, prints a short table, and **checks its own results** (the exit status is
+non-zero if a check fails), so they double as integration tests. Add `--viewer` to watch a run in a browser, in
+real time (the batch examples 08, 09, 20 and 21, and the derivative examples 12-19 and 22, have nothing to show).
 
 Each row below links to a detailed walkthrough in [examples/](index.md): what the example demonstrates and why,
 the key API calls in the order the code makes them, what the printed output and checks mean, and a variant or two
@@ -31,6 +31,9 @@ worth trying.
 | 17 | [PyTorch: CUDA dynamics](17_pytorch_cuda_dynamics.md) (Python only) | [Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/17_pytorch_cuda_dynamics.py) | panda, a floating base | `at.aba`/`at.rnea` on CUDA tensors instead of CPU ones: identical call signature, entirely device-resident (no host round trip), enqueued on PyTorch's own current CUDA stream. Part 2 covers `at.Configuration` on CUDA for a floating-base model: a CPU-built one is refused next to CUDA `v`/`tau` and moved explicitly with `Configuration.to("cuda")` (gradients reach the CPU leaves), and an all-CUDA one (every block CUDA-built, e.g. `at.SE3.exp(xi.cuda())`) is device-resident like a plain CUDA tensor. Checked against the CPU path, `torch.autograd.gradcheck`ed on CUDA tensors, and timed per robot against the CPU path at a large batch size. Needs a CUDA build and device for both articulus and PyTorch (reports and exits successfully without one, like example 09). |
 | 18 | [PyTorch: randomized reaching](18_pytorch_randomized_reaching.md) (Python only) | [Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/18_pytorch_randomized_reaching.py) | panda, go2 | Backpropagation through time on robots that each have their own masses, gravity, armature, damping and friction, with a loss on an end effector through `at.frame_placement` and `at.frame_velocity`; also resets of some robots, values shared through the model, forward mode from the analytical JVPs, and a foot pose and the center of mass through `at.Configuration`. |
 | 19 | [PyTorch: CUDA graphs](19_pytorch_cuda_graphs.md) (Python only) | [Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/19_pytorch_cuda_graphs.py) | go2 (floating) | `at.cuda_graph`: a loop of many small CUDA calls captured once as a CUDA graph and replayed without Python or dispatch cost -- a PD rollout through `at.Configuration` and SE(3) integration, a whole BPTT step with `torch.autograd.grad` inside the graph, and RNEA with a frame Jacobian and their gradient, each bit-identical to the same code run eagerly; then the rollout timed both ways. Needs a CUDA build and device for both articulus and PyTorch (reports and exits successfully without one). |
+| 20 | [Zero-copy SIMD batches](20_zero_copy_simd.md) | [C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/20_zero_copy_simd.cpp)<br>[Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/20_zero_copy_simd.py) | any (go2 default) | A control loop on many robots on the CPU, from copying the state through a `simd::Batch` at every step to copying nothing: the batch's own arrays, a `BatchView` over your state, the fused `simd::step` in place; in Python, column slices (copied at every call) against C-contiguous arrays (read in place). Same trajectories, timed. |
+| 21 | [Zero-copy CUDA batches](21_zero_copy_cuda.md) | [C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/21_zero_copy_cuda.cu)<br>[Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/21_zero_copy_cuda.py) | any (go2 default) | The same loop on the GPU: host round trips, device-to-device copies, the batch's own device arrays written by your kernel, your device arrays or PyTorch tensors bound with `bind`, and two bound buffers swapped every step for no copy at all. Same trajectories, timed. Needs a CUDA build and device (the Python one also PyTorch). |
+| 22 | [PyTorch: zero-copy dynamics](22_pytorch_zero_copy.md) (Python only) | [Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/22_pytorch_zero_copy.py) | panda | What `articulus.torch` copies: column slices against contiguous tensors, new results against `out=`, `float32` tensors with a `float64` model; on CUDA, PyTorch's allocator checks that contiguous inputs with `out=` allocate nothing. |
 
 The examples are line-for-line ports, and every quantity that comes from a shared C++ binding with the same
 seed (for example $q$ from `random_configuration`) agrees between the languages bit for bit, which makes those
@@ -57,19 +60,20 @@ Each language's own checks are self-contained and pass independently either way.
     - `ARTICULUS_BUILD_EXAMPLES=ON` builds the C++ examples. They need the URDF loader, which is built by
       default.
     - `ARTICULUS_BUILD_VIEWER=ON` is needed for `--viewer`. Without it, the examples run headless only.
-    - `ARTICULUS_BUILD_CUDA=ON` is needed for example 09, together with a CUDA toolkit. Without it, example
-      09 reports that CUDA is missing and exits successfully.
+    - `ARTICULUS_BUILD_CUDA=ON` is needed for examples 09 and 21, together with a CUDA toolkit. Without it,
+      they are not built. Without a GPU, they report it and exit successfully.
     - The programs are `build/articulus_example_NN_name`.
 
     **Python:** install the package (the wheels include the viewer), or point `PYTHONPATH` at a build tree
     configured with `-DARTICULUS_BUILD_PYTHON=ON`.
 
     ```sh
-    pip install articulus              # or articulus[cuda13] / articulus[cuda12] for example 09
-    pip install torch                  # examples 15-19
+    pip install articulus              # or articulus[cuda13] / articulus[cuda12] for examples 09 and 21
+    pip install torch                  # examples 15-19, 21 and 22
     ```
 
-    - Examples 17 and 19 need a CUDA build of both Articulus and PyTorch, and a GPU.
+    - Examples 17, 19 and 21 need a CUDA build of both Articulus and PyTorch, and a GPU. Example 22 runs its
+      CUDA part only when there is one.
     - Run the Python examples from `examples/python/`.
 
 C++:
@@ -79,6 +83,8 @@ C++:
 ./build/articulus_example_08_simd_batch --robots 4096 --threads 4
 ./build/articulus_example_03_floating_base_simulation --support ground --viewer
 ./build/articulus_example_13_directional_derivatives_jvp --robot a1
+./build/articulus_example_20_zero_copy_simd --threads 0
+./build/articulus_example_21_zero_copy_cuda --robots 256
 ```
 
 Python:
@@ -95,6 +101,9 @@ python 16_pytorch_policy_training.py --epochs 300
 python 17_pytorch_cuda_dynamics.py --robots 65536
 python 18_pytorch_randomized_reaching.py --device cpu
 python 19_pytorch_cuda_graphs.py --robots 256
+python 20_zero_copy_simd.py --threads 0
+python 21_zero_copy_cuda.py --robots 65536
+python 22_pytorch_zero_copy.py
 ```
 
 With `-DARTICULUS_BUILD_TESTS=ON` every C++ example is also a CTest test (`articulus_example_*`); the Python ones
@@ -102,8 +111,8 @@ run under `pytest python/tests/test_examples.py`.
 
 ## Common options
 
-`--robot NAME` (only the robots the example is written for, listed by `--help`: 01, 08, 09 and 10 any of the five,
-02/04/05/06/12/14 panda, 03/07/13 go2 or a1, 11 go2 or a1 plus panda; anything else is rejected), `--seconds S`,
+`--robot NAME` (only the robots the example is written for, listed by `--help`: 01, 08, 09, 10, 20 and 21 any of
+the five, 02/04/05/06/12/14/22 panda, 03/07/13 go2 or a1, 11 go2 or a1 plus panda; anything else is rejected), `--seconds S`,
 `--dt S` (simulations), `--seed N` (12-14, and others that draw random directions/configurations), `--viewer`,
 `--port N` (0 picks a free port), `--wait S` (how long to wait for a browser tab before starting, 20 s), and
 example-specific ones, listed by `--help`. The C++ and Python programs accept the same names.
