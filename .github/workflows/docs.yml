@@ -1,0 +1,75 @@
+name: Docs
+
+on:
+  push:
+    branches: [master]
+    paths: &docs-paths
+      - "docs/**"
+      # The C++ reference is generated from the public headers
+      - "include/**"
+      - "zensical.toml"
+      - "scripts/doxygen/**"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths: *docs-paths
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The versions the site is written against; Ubuntu's Doxygen (1.9) renders the reference differently.
+  DOXYGEN_VERSION: 1.18.0
+  ZENSICAL_VERSION: 0.1.2
+
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Graphviz
+        run: sudo apt-get update && sudo apt-get install -y graphviz
+
+      - name: Install Doxygen
+        run: |
+          curl -fsSL "https://github.com/doxygen/doxygen/releases/download/Release_${DOXYGEN_VERSION//./_}/doxygen-${DOXYGEN_VERSION}.linux.bin.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/doxygen-${DOXYGEN_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: Install Zensical
+        run: |
+          python3 -m venv "$RUNNER_TEMP/docvenv"
+          "$RUNNER_TEMP/docvenv/bin/pip" install "zensical==${ZENSICAL_VERSION}"
+
+      # The same steps as the articulus_docs and articulus_site CMake targets, without configuring
+      # the project (the site needs no build).
+      - name: Build the C++ reference
+        run: |
+          doxygen --version
+          doxygen docs/Doxyfile
+          python3 scripts/doxygen/build_search_index.py docs/api/xml docs/api/html
+
+      - name: Build the site
+        run: |
+          "$RUNNER_TEMP/docvenv/bin/zensical" build --clean --strict
+          mkdir -p site/reference/cpp
+          cp -r docs/api/html/. site/reference/cpp/
+
+      # Pull requests only build the site
+      - name: Deploy website
+        if: github.event_name != 'pull_request'
+        uses: frankfoerster/github-actions-rsync@master
+        with:
+          RSYNC_OPTIONS: --compress --recursive --checksum --itemize-changes --delete -e "ssh -o StrictHostKeyChecking=no"
+          RSYNC_TARGET: /var/www/lareceupatras/articulus
+          RSYNC_SOURCE: /site/
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_USERNAME: ${{ secrets.SSH_USERNAME }}
+          SSH_HOSTNAME: ${{ secrets.SSH_HOSTNAME }}
