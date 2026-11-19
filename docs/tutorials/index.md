@@ -40,5 +40,5 @@ Before you start, [install Articulus](../getting-started/installation.md). The p
 
     - Lessons 7, 11 and 12 run fastest built with `-march=native`. The SIMD backend comes with
       `articulus::articulus`.
-    - Lessons 8 and 11 have `.cu` programs that link `articulus::cuda`.
+    - Lessons 8, 11 and 12 have `.cu` programs that link `articulus::cuda`.
     - Lesson 10 links `articulus::viewer`.

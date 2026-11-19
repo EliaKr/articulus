@@ -58,9 +58,9 @@ A_given = batch.aba(ws, Q, V, TAU, contacts=contacts, contact_forces=LAM_given) 
 print(np.allclose(A[5], arti.constrained_aba(model, contacts, Q[5], V[5], TAU[5])[0]))   # True
 # --8<-- [end:simd]
 
-# --8<-- [start:cuda]
 cu = arti.cuda
 if cu is not None and cu.is_available():
+    # --8<-- [start:cuda]
     import torch
 
     f64 = dict(dtype=torch.float64, device="cuda")
@@ -74,5 +74,22 @@ if cu is not None and cu.is_available():
     gpu.upload_contact_forces(LAM_given)                    # given forces: rnea and aba include them
     gpu.upload(q=Q, v=V, tau=TAU)
     print(np.allclose(cu.aba(gpu), A_given))                # True
-    gpu.clear_contacts()
-# --8<-- [end:cuda]
+    # --8<-- [end:cuda]
+
+    # --8<-- [start:cuda_bind]
+    # No copies: bind the state and the given forces, and write the outputs into tensors of yours
+    q, v, tau = torch.tensor(Q, **f64), torch.tensor(V, **f64), torch.tensor(TAU, **f64)
+    forces = torch.tensor(LAM_given, **f64)                 # e.g. computed on the GPU by your code
+    gpu.bind(q=q, v=v, tau=tau, contact_forces=forces)      # needs the contact set uploaded first
+    a = torch.empty(robots, nv, **f64)
+    lam = torch.empty(robots, contacts.force_dimension, **f64)
+    cu.constrained_aba_cuda(gpu, out=(a, lam))              # reads q, v, tau in place
+    print(np.allclose(a.cpu().numpy(), A))                  # True
+
+    gpu.bind(a=a)                                           # aba's output, too
+    forces.mul_(2.0)                                        # new forces, written in place
+    cu.aba_cuda(gpu)                                        # reads them, writes a
+    print(np.allclose(a.cpu().numpy(), batch.aba(ws, Q, V, TAU, contacts=contacts, contact_forces=2 * LAM_given)))
+    gpu.unbind()
+    gpu.clear_contacts()                                    # also unbinds the contact arrays
+    # --8<-- [end:cuda_bind]

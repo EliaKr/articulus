@@ -59,8 +59,39 @@ int main()
     batch.upload_contact_forces(Lambda_given);
     articulus::cuda::aba(device_model, batch);
     cudaDeviceSynchronize();
-    batch.clear_contacts();
     // --8<-- [end:cuda]
+
+    // --8<-- [start:bind]
+    // No copies: bind device arrays of yours (a simulator's, say) as the state and the given forces
+    using articulus::cuda::BatchArray;
+    double *q_device, *v_device, *tau_device, *forces_device, *a_bound;
+    cudaMalloc(&q_device, sizeof(double) * model.nq() * robots);
+    cudaMalloc(&v_device, sizeof(double) * nv * robots);
+    cudaMalloc(&tau_device, sizeof(double) * nv * robots);
+    cudaMalloc(&forces_device, sizeof(double) * m * robots);
+    cudaMalloc(&a_bound, sizeof(double) * nv * robots);
+    cudaMemcpy(q_device, state.q.data(), sizeof(double) * model.nq() * robots,
+        cudaMemcpyHostToDevice); // stands in for your data
+    cudaMemcpy(v_device, state.v.data(), sizeof(double) * nv * robots, cudaMemcpyHostToDevice);
+    cudaMemcpy(tau_device, state.tau.data(), sizeof(double) * nv * robots, cudaMemcpyHostToDevice);
+    cudaMemcpy(
+        forces_device, Lambda_given.data(), sizeof(double) * m * robots, cudaMemcpyHostToDevice);
+
+    batch.bind(BatchArray::q, q_device);
+    batch.bind(BatchArray::v, v_device);
+    batch.bind(BatchArray::tau, tau_device);
+    batch.bind(BatchArray::contact_forces, forces_device); // after upload_contacts
+    batch.bind(BatchArray::a, a_bound);
+    articulus::cuda::aba(device_model, batch); // reads the bound arrays, writes a_bound
+    // the outputs of constrained_aba are your arrays already: a_device, lambda_device
+    articulus::cuda::constrained_aba(device_model, batch, settings, a_device, lambda_device);
+    // After writing new values into a bound array yourself: batch.invalidate_body_state().
+    cudaDeviceSynchronize();
+    batch.unbind_all();
+    batch.clear_contacts();
+    // --8<-- [end:bind]
+    std::vector<double> A_bound(nv * robots);
+    cudaMemcpy(A_bound.data(), a_bound, sizeof(double) * nv * robots, cudaMemcpyDeviceToHost);
 
     // robot 5's row is what the single-robot function returns
     articulus::Workspace<double> workspace(model);
@@ -69,7 +100,17 @@ int main()
         state.tau_of(5), settings, a.data(), lambda.data());
     tutorial::check("robot 5", tutorial::allclose(a, { A.begin() + 5 * nv, A.begin() + 6 * nv }));
     tutorial::check("converged", residuals[5] < 1e-8);
-    cudaFree(a_device);
-    cudaFree(lambda_device);
+
+    // robot 5 with the given forces, through the bound arrays
+    const articulus::ContactForces<double> given { &contacts, Lambda_given.data() + 5 * m };
+    const articulus::SpatialForce<double>* no_wrenches = nullptr;
+    articulus::aba(model, workspace, state.q_of(5), state.v_of(5), state.tau_of(5), no_wrenches,
+        given, a.data());
+    tutorial::check("bound arrays",
+        tutorial::allclose(a, { A_bound.begin() + 5 * nv, A_bound.begin() + 6 * nv }));
+    for (double* array :
+        { a_device, lambda_device, q_device, v_device, tau_device, forces_device, a_bound }) {
+        cudaFree(array);
+    }
     return tutorial::exit_code();
 }

@@ -148,6 +148,37 @@ once, and every call uses them until `clear_contacts`:
 - In PyTorch, `at.constrained_aba` and `at.rnea`/`at.aba` with contacts are differentiable
   ([PyTorch guide](../guides/pytorch.md#constrained-dynamics)).
 
+## Avoiding copies
+
+The contact set is small and uploaded once; the forces and the state change at every step, so that is
+where copies add up. The ways around them are those of lessons [7](07-simd.md#copies-and-how-to-avoid-them)
+and [8](08-cuda.md#copies-and-how-to-avoid-them):
+
+| | Copies | Copy-free |
+|---|---|---|
+| **SIMD, Python** | forces or state of another dtype, or not C-contiguous | C-contiguous `(robots, force_dimension)` arrays of the model's dtype are read in place |
+| **SIMD, C++** | none | `ContactForces` and the `Workspace` overloads take your robot-major pointers |
+| **CUDA** | `upload_contact_forces` (host to device), `upload_contact_forces_cuda` (device to device) | `bind(contact_forces=...)`, with the state bound too and the outputs in `out=` |
+
+- **Binding contact arrays** needs the set first: `upload_contacts`, then `bind`. `upload_contacts` and
+  `clear_contacts` unbind them, since their size is the set's.
+- **Bound forces count as uploaded:** every later call uses them, and writes into them in place are seen by
+  the next call (C++: call `invalidate_body_state()` after writing).
+- **`contact_force_bar`,** the VJPs' $\bar\lambda$, can be bound as an output too.
+- **`constrained_aba`** on CUDA writes into your arrays already: `out=` in Python, device pointers in C++.
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/11_contacts.py:cuda_bind"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/11_contacts_cuda.cu:bind"
+    ```
+
 ## Next
 
 - [Lesson 12](12-parameters.md): different masses, gravity and friction for every robot.

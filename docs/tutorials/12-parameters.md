@@ -96,13 +96,40 @@ theirs. `clear_parameter_overrides` returns every robot to the model's values an
     --8<-- "docs/tutorials/code/12_parameters.cpp:derivatives"
     ```
 
-## On the GPU and in PyTorch
+## Avoiding copies
 
-- **CUDA:** a `cuda::Batch` (`cu.Batch` in Python) has the same uploads. From device memory,
-  `upload_*_device` in C++ and `upload_*_cuda` in Python take the values without the host: no transfer and
-  no synchronization, but no checks either.
-- **PyTorch:** make a workspace with `at.make_workspace`, upload to it with `at.upload_gravity` and the
-  others, and pass it with `workspace=`. CUDA tensors stay on the GPU.
+A parameter upload is not just a copy: from the host, it checks the values and computes derived ones (the
+6x6 inertias, for example) before they reach the batch. That is fine at a reset, too slow for every step on
+the GPU. From device memory, the GPU does that work instead:
+
+| | From the host | From device memory |
+|---|---|---|
+| **Python** | `upload_gravity(array)` and the others: NumPy, checked | `upload_gravity_cuda(tensor)` and the others: CUDA tensors |
+| **C++** | `upload_gravity(values)` and the others, `std::vector` | `upload_gravity_device(pointer, robots, count, stream)` and the others |
+| **Work** | checks and derived values on the host, then a transfer | derived values on the device; no host transfer, no synchronization |
+| **Checks** | masses, symmetry, finiteness, robot indices | none: a robot outside the batch is skipped |
+
+- **Ordered on a stream,** the device uploads can be captured in a CUDA graph, so domain randomization can
+  redraw the parameters on the GPU at every reset, or at every step.
+- **Resets:** `robots` is a CUDA `int32` tensor (Python) or a device array (C++) of the robots to change.
+- **Device shapes are flat per robot:** `mass` `(robots, nb)`, `com` `(robots, nb * 3)`, `inertia_com`
+  `(robots, nb * 9)`.
+- **SIMD** has only host uploads: they write into the workspace's storage, and belong in resets.
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/12_parameters.py:cuda"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/12_parameters_cuda.cu:cuda"
+    ```
+
+**In PyTorch,** make a workspace with `at.make_workspace`, upload to it with `at.upload_gravity` and the
+others, and pass it with `workspace=`. CUDA tensors take the device path, with no host round trip:
 
 ```python
 --8<-- "docs/tutorials/code/12_parameters.py:torch"
