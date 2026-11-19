@@ -40,5 +40,14 @@ html.dark-mode {
   --primary-light-color: #c45f27;
 }
 
-#articulus-site-link { font-size: 0.85em; margin-top: 2px; }
-#articulus-site-link a { color: var(--primary-color); }
+/* The links back to the documentation site and the laboratory (header.html): the site's LAR
+   button, in the reference's link color. */
+#articulus-site-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#articulus-site-links .articulus-button {
+  padding: 2px 10px; border: 1px solid currentcolor; border-radius: 4px;
+  color: var(--primary-color); font-size: 0.75em; font-weight: 700; letter-spacing: 0.05em;
+  line-height: 1.4; white-space: nowrap; text-decoration: none; opacity: 0.75;
+  transition: opacity 0.25s, color 0.25s;
+}
+#articulus-site-links .articulus-button:hover,
+#articulus-site-links .articulus-button:focus { background: var(--odd-color); opacity: 1; }
