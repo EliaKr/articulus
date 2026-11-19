@@ -1,5 +1,7 @@
 # 7. Floating-base control
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/07_floating_base_control.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/07_floating_base_control.py){ .md-button }
+
 ## The big picture
 
 Example 05 showed inverse-dynamics control on a fixed-base arm, where only the joints are actuated.

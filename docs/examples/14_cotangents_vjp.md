@@ -1,5 +1,7 @@
 # 14. Cotangents (VJP)
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/14_cotangents_vjp.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/14_cotangents_vjp.py){ .md-button }
+
 ## The big picture
 
 Examples 12 and 13 moved *forward*: a direction on the inputs produced a direction on the

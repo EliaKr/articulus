@@ -1,5 +1,7 @@
 # 1. Basics
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/01_basics.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/01_basics.py){ .md-button }
+
 ## The big picture
 
 This example is a tour of the scalar API in the order a new user would reach for it, and its design

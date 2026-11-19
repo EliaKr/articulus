@@ -1,5 +1,7 @@
 # 10. Visualize a robot
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/10_visualize_robot.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/10_visualize_robot.py){ .md-button }
+
 ## The big picture
 
 This is the smallest useful way to sanity-check that a URDF loaded the way you expect: animate every

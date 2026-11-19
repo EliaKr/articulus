@@ -1,5 +1,7 @@
 # 5. Inverse-dynamics control
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/05_inverse_dynamics_control.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/05_inverse_dynamics_control.py){ .md-button }
+
 ## The big picture
 
 The point of this example is a direct comparison: two controllers chase the same reference on the

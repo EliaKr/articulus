@@ -1,5 +1,7 @@
 # 2. Fixed-base simulation
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/02_fixed_base_simulation.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/02_fixed_base_simulation.py){ .md-button }
+
 ## The big picture
 
 The goal is the simplest possible closed-loop simulation — release an arm under gravity with joint

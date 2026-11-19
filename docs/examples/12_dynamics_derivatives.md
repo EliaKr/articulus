@@ -1,5 +1,7 @@
 # 12. Dynamics derivatives
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/12_dynamics_derivatives.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/12_dynamics_derivatives.py){ .md-button }
+
 ## The big picture
 
 The dense analytical derivatives (`rnea_derivatives`, `aba_derivatives`, `inverse_mass_matrix`) are

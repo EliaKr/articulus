@@ -1,5 +1,7 @@
 # 6. Gravity compensation
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/06_gravity_compensation.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/06_gravity_compensation.py){ .md-button }
+
 ## The big picture
 
 $g(q) = \mathrm{RNEA}(q, 0, 0)$ is exactly the joint torque that holds a fixed-base arm still against

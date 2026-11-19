@@ -1,5 +1,7 @@
 # 13. Directional derivatives (JVP)
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/13_directional_derivatives_jvp.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/13_directional_derivatives_jvp.py){ .md-button }
+
 ## The big picture
 
 When only one directional derivative is needed — not the full `nv x nv` Jacobian or mass matrix —

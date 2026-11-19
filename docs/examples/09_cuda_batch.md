@@ -1,5 +1,7 @@
 # 9. CUDA batch
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/09_cuda_batch.cu){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/09_cuda_batch.py){ .md-button }
+
 ## The big picture
 
 Same workload and same correctness proof as example 08, now on the GPU, with one extra lesson the

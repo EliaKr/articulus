@@ -1,5 +1,7 @@
 # 8. SIMD batch
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/08_simd_batch.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/08_simd_batch.py){ .md-button }
+
 ## The big picture
 
 The point is to run the same algorithms on many robots at once by packing them into SIMD lanes,

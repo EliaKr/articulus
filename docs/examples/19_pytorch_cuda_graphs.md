@@ -1,5 +1,7 @@
 # 19. PyTorch: CUDA graphs
 
+[:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/19_pytorch_cuda_graphs.py){ .md-button }
+
 Python only: there is no C++ port, since PyTorch is a Python library. Doubly optional: it prints
 a message and exits 0 if PyTorch is not installed, and again if there is no CUDA build or device
 for either articulus or PyTorch (like example 17).

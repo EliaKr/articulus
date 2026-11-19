@@ -1,5 +1,7 @@
 # 4. Inverse kinematics
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/04_inverse_kinematics.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/04_inverse_kinematics.py){ .md-button }
+
 ## The big picture
 
 Inverse kinematics is an optimization problem on a manifold: find `q` such that a frame reaches a

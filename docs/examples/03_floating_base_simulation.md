@@ -1,5 +1,7 @@
 # 3. Floating-base simulation
 
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/03_floating_base_simulation.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/03_floating_base_simulation.py){ .md-button }
+
 ## The big picture
 
 A quadruped's six base degrees of freedom have no motor behind them, so the simulation only works if
