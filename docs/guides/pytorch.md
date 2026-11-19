@@ -277,8 +277,42 @@ a = at.aba(model, q.cuda(), v.cuda(), tau.cuda())   # the same call, on the GPU
   streams needs the usual `wait_stream` or `synchronize`.
 - **No host round trip:** `python/tests/test_device_residency.py` checks every op with the CUDA profiler.
 - **`threads_per_block=`** (default `0`, by occupancy) is the CUDA counterpart of `threads=`.
-- **Copies:** [lesson 9](../tutorials/09-pytorch.md#avoiding-copies) lists when data is copied, and how to
-  avoid it.
+- **Copies:** see the next section.
+
+## Copies
+
+`articulus.torch` never moves data between the CPU and the GPU on its own. Within a device, here is what each
+call copies.
+
+**On the CPU:**
+
+| Data | Copied? |
+|---|---|
+| contiguous inputs of the model's dtype | no: read in place, through a NumPy view of the tensor's memory |
+| non-contiguous inputs (`x[:, :nv]`, `x.T`) | yes: `.contiguous()` first |
+| inputs of the other dtype (`float32` for a `Model`) | yes: converted, and computed in the model's precision |
+| outputs | new tensors over the native result's memory: allocated, not copied again |
+| `out=` | the result is computed, then copied into `out` |
+| saved inputs read by `backward` | no: the same views |
+
+**On CUDA:**
+
+| Op | Inputs | Outputs |
+|---|---|---|
+| `aba`, `rnea` and their JVPs and VJPs, without contacts or external forces | read in place (bound to the cached batch for the call) | written in place into new tensors, or into `out=` |
+| the same with `contacts=` or `external_forces=` | copied device to device into a cached batch, forces included | new tensors |
+| every other op | copied device to device into a cached batch | new tensors, or into `out=` |
+| `constrained_aba`, `impulse_dynamics`, the steps | references and guesses are read in place; the state and the body wrenches are copied | new tensors |
+| per-robot parameter uploads (`at.upload_*`) | a device-to-device scatter into the workspace | none |
+
+- **Non-contiguous inputs and inputs that share memory** are copied first on CUDA too.
+- **Dtype:** CUDA tensors must have the model's dtype; there is no conversion.
+- **`Configuration`** assembles `q` from its blocks on every call: one concatenation, with
+  `Configuration.from_blocks` and few blocks, against one per body otherwise.
+- **`at.cuda_graph`** copies its arguments into the graph's own input tensors on every replay, then runs
+  every kernel with no Python, autograd or launch overhead.
+- **A device-to-device copy** is one kernel launch plus the array's bandwidth: cheap at large batches,
+  dominated by the launch at small ones, and captured in a CUDA graph like the rest.
 
 ## `out=`
 

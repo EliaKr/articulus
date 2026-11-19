@@ -123,4 +123,21 @@ $$
     batch.clear_contacts();
     ```
 
+### Copies
+
+| | Copied | Not copied |
+|---|---|---|
+| **Python, SIMD** | forces of another dtype, or not C-contiguous | C-contiguous `(robots, force_dimension)` arrays of the model's dtype, read in place |
+| **C++, SIMD** | nothing | `ContactForces` holds your pointer |
+| **CUDA, the set** | `upload_contacts`, once (the contacts' frames and kinds) | |
+| **CUDA, the forces** | `upload_contact_forces` (host), `upload_contact_forces_cuda` (device to device) | `bind(contact_forces=...)` (Python) or `bind(BatchArray::contact_forces, pointer)` (C++), after `upload_contacts` |
+| **CUDA, $\bar\lambda$** | `download_contact_force_bar()` copies to the host | read `contact_force_bar_device()` in place (C++), or bind `contact_force_bar` |
+
+- **Bound forces count as uploaded:** every later call uses them until they are unbound.
+- **`upload_contacts` and `clear_contacts` unbind** the contact arrays, since their size is the set's.
+- **Contact arrays are reused** when the set changes, and grow only for a larger set;
+  `upload_contacts(contacts, reallocate=True)` frees them and sizes them for this set.
+- **In PyTorch,** contact calls on CUDA copy the state and the forces into a cached batch per set
+  ([PyTorch](pytorch.md#copies)).
+
 The math is in [articulus_math.pdf](../articulus_math.pdf), Section "Contacts".

@@ -81,3 +81,24 @@ $$
   `v_data()`, to step in place.
 - **Applied forces:** a batch holds one contact set, so add $J_a^{\mathsf T} f_a$ to `tau` yourself, with
   `contact_jacobian_transpose_matvec` on a batch holding that set. Its cotangent is the step's `tau_bar`.
+
+## Copies
+
+- **Stepping in place, SIMD:** the outputs may be the inputs (`simd::step(..., q, v)` overwrites `q` and
+  `v`), and the state arrays are yours, so a rollout copies nothing.
+- **Stepping in place, CUDA, C++:** pass the batch's own `q_data()` and `v_data()` (or your bound arrays) as
+  the outputs. Nothing moves between steps; only `tau` changes.
+- **Stepping in place, CUDA, Python:** bind `q`, `v` and `tau`, and give `q` and `v` as `out=`:
+
+    ```python
+    batch.bind(q=q, v=v, tau=tau)
+    for k in range(steps):
+        cu.step_cuda(batch, dt, out=(q, v))     # q and v advance in place
+    ```
+
+    Because the outputs overlap the bound inputs, the call computes into the batch's scratch and copies the
+    result back: one device copy of `q` and `v` per step, and nothing else.
+- **Python, SIMD:** the step functions return new arrays; inputs are read in place when C-contiguous and of
+  the model's dtype.
+- **PyTorch:** `at.step` on CUDA copies the state into a cached batch on each step. For a loop of small
+  batches, capture it with `at.cuda_graph` ([PyTorch](pytorch.md#cuda-graphs)).

@@ -83,6 +83,49 @@ Copies between host and device usually cost more than the algorithms. From most 
 | `*_cuda(device_model, q, v, ...)` | read in place | a new CUDA tensor, or into `out=` |
 | `bind` | read in place | written in place |
 
+### What is copied, call by call
+
+**Outputs of a `*_cuda` call** (Python):
+
+| The call | Output without `out=` | Output with `out=` |
+|---|---|---|
+| on a batch, output not bound | computed in the batch's own array (which keeps it), then copied into a new tensor | written straight into `out=` |
+| on a batch, output bound | written into the bound tensor, which is returned | written into `out=`; the bound tensor is left as it is |
+| given a `DeviceModel` | a new tensor, written in place | written straight into `out=` |
+| contacts, constrained dynamics, steps, configuration functions | a new tensor, written in place | written straight into `out=` |
+
+- **Aliasing falls back to a copy.** An `out=` tensor that overlaps an input, or two inputs that share
+  memory (one tensor for `v` and `a`), make the call compute in the batch's own arrays and copy, rather than
+  read and write the same memory.
+- **The host functions** (`cu.rnea(batch)`, without `_cuda`) always download into a new NumPy array, unless
+  `download=False`; then `batch.download_tau()` and the others fetch it later.
+
+**Inputs, by kind of data:**
+
+| Data | Copy into the batch | No copy |
+|---|---|---|
+| state `q`, `v`, `a`, `tau` | `upload` (host), `upload_cuda` (device) | `bind`, or the per-call form given the `DeviceModel` |
+| tangents `dq`, `dv`, `da`, `dtau`, cotangents `tau_bar`, `a_bar`, `y_bar` | `upload_tangents_cuda`, `upload_cotangents_cuda` | `bind`, or per call |
+| external forces and their tangents | `upload_external_forces` (host), `upload_external_forces_cuda` (device) | `bind(external_forces=...)`, or `external_forces=` per call |
+| contact forces and their tangents | `upload_contact_forces` (host), `upload_contact_forces_cuda` (device) | `bind(contact_forces=...)`, after `upload_contacts` |
+| constrained-dynamics references and guesses | none | read in place (`references=`, `lambda_guess=` tensors) |
+| per-robot parameters | `upload_*` (host: checked, derived values on the host), `upload_*_cuda` (device: a scatter, and a conversion for inertias) | none yet |
+
+- **Device-to-device copies are cheap but not free:** each is one kernel launch, plus the bandwidth of the
+  array. At small batches the launch dominates; in a CUDA graph it is replayed with the rest.
+- **The contact set and the model** are uploaded once, not per call.
+
+**C++.** The same table holds, with device pointers:
+
+- **Copy in:** `upload_state`, `upload_tau`, `upload_q`, ... from host memory; `upload_*_device` for the
+  per-robot parameters from device memory.
+- **No copy in:** `bind(BatchArray::..., pointer)` for the state, tangents, cotangents, external forces and
+  contact forces. Or write into the batch's own arrays (`q_data()`, `v_data()`, ...) with your own kernel.
+- **No copy out:** read the results where they are, through the device accessors (`mass_matrix_device()`,
+  `rnea_vjp_q_bar_device()`, `contact_force_bar_device()`, ...), or bind your own output arrays. The
+  contacts, constrained dynamics and steps write into device arrays you pass.
+- **Copy out:** `download_*` into host vectors, which synchronizes.
+
 ### Tensors in, tensors out
 
 === "Python"

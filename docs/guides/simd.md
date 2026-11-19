@@ -60,10 +60,45 @@ robots are spread over worker threads. [Lesson 7](../tutorials/07-simd.md) is a 
 | `simd::BatchView` | borrows yours | none |
 | `simd::Workspace` | no: pointers are arguments | none |
 
+The [next section](#copies-and-how-to-avoid-them) has the details.
+
 - **`Batch` and CUDA.** `simd::Batch` has the same `upload_*`/`download_*` names as the CUDA batch, so an
   application can switch backends without changing its state handling.
 - **Lifetimes.** A `BatchView` keeps pointers: the state and the workspace must outlive it.
-- **Python inputs** of another dtype or layout (a transpose, a column slice) are converted with a copy.
+
+## Copies, and how to avoid them
+
+On the CPU every copy is a plain memory copy, but at a few hundred nanoseconds of work per robot, copying
+`q`, `v` and `a` in and `tau` out costs a noticeable fraction of the call.
+
+**C++: what copies, per object.**
+
+| Data | `simd::Batch` | `simd::BatchView` | `simd::Workspace` overloads |
+|---|---|---|---|
+| state `q`, `v`, `a`, `tau` | `upload_state`, `upload_tau` copy in; `download_*` copy out; `q_data()`, `tau_data()`, ... are the arrays themselves, to read and write in place | borrowed: your arrays | your pointers |
+| external forces | `upload_external_forces` copies (into storage sized at construction: no allocation) | borrowed: `set_external_forces(pointer)` | your pointer |
+| contact forces | your pointer, in a `ContactForces` | your pointer | your pointer |
+| large outputs (matrices, Jacobians) | your buffer | your buffer | your buffer |
+| poses and motions | `download_body_poses`, `download_frame_velocities`, ... copy out of the workspace; or the algorithms' optional output buffers | the algorithms' optional output buffers | the algorithms' optional output buffers |
+| per-robot parameters | `upload_*` copy, and compute derived values on the host | through its workspace | `upload_*` on the workspace |
+
+- **Zero copies:** a `BatchView` over your `BatchState`, or the `Workspace` overloads with your pointers.
+  Nothing is copied in or out; the algorithms read and write your arrays.
+- **`simd::Batch` without copies:** write the state straight into `q_data()`, `v_data()`, ... and read the
+  results from `tau_data()`, `a_data()`. `upload_*` and `download_*` exist so that the same code can drive a
+  CUDA batch.
+- **No allocation either way:** every buffer is sized at construction, and `download_*` fill vectors that
+  must already have the right size.
+
+**Python.**
+
+- **Inputs** are read in place when they are C-contiguous arrays of the model's dtype: the state, external
+  forces `(robots, num_bodies, 6)`, contact forces `(robots, force_dimension)`, tangents and cotangents.
+  Anything else is converted with a copy.
+- **Outputs** are always new arrays: the batch functions take no `out=`. Matrices and Jacobians are views of
+  the freshly allocated memory, with no transpose; poses are converted to 4x4 matrices.
+- **The state is not kept** between calls: each call takes its arrays as arguments, so there is nothing to
+  upload or download.
 
 ## Threads
 
@@ -101,10 +136,12 @@ robots are spread over worker threads. [Lesson 7](../tutorials/07-simd.md) is a 
 
     ```cpp
     std::vector<double> wrenches(6 * model.num_bodies() * robots); // [(robot * num_bodies + body) * 6 + k]
-    batch.upload_external_forces(wrenches);
+    batch.upload_external_forces(wrenches);       // simd::Batch: a copy
     articulus::simd::rnea(model, batch);
     batch.clear_external_forces();
-    // or on a Workspace: simd::rnea(model, workspace, q, v, a, wrenches.data(), tau)
+
+    view.set_external_forces(wrenches.data());     // simd::BatchView: borrowed, no copy
+    articulus::simd::rnea(model, workspace, q, v, a, wrenches.data(), tau); // Workspace: your pointer
     ```
 
 ## Kinematics and frames

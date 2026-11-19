@@ -94,9 +94,16 @@ start.
     batch.upload_friction_device(friction, velocity_scale, robots, count, stream);
     ```
 
-- **No host transfer and no synchronization:** the derived values are computed on the device, ordered on
-  `stream`, and the uploads can be captured in a CUDA graph.
+- **A device-to-device copy:** the values are copied from your arrays into the batch's per-robot arrays,
+  by one small kernel. Gravity, armature, damping and friction are copied row by row; the inertias are
+  converted from 13 numbers per body (mass, center, 3x3 inertia) to the 10 the kernels read.
+- **No host transfer and no synchronization:** the kernel is ordered on `stream`, and can be captured in a
+  CUDA graph.
 - **No checks:** the values are not validated, and a robot outside the batch is skipped.
+- **The first upload** of any per-robot parameter allocates the batch's arrays and fills them once with the
+  model's values, from the host.
+- **Not zero-copy:** unlike the state, parameters cannot be bound to your arrays yet. Every change goes
+  through an upload.
 
 ## In PyTorch
 

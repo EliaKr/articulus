@@ -50,19 +50,51 @@ threads, and what a call costs. The other guides show the Python API of each top
 
 ## Copies and `out=`
 
-- **Inputs:** a C-contiguous array of the model's dtype is read in place. Anything else is converted first.
-- **Outputs:** each call returns new arrays, unless you pass `out=`: the call then writes into your array and
-  returns it. It must have the exact dtype, shape and layout; a wrong one raises `ValueError`.
-- **Poses and motions** (`forward_kinematics`, `forward_velocities`, `forward_accelerations`) write straight
-  into `out=` too.
-- **In a control loop,** `out=` and a `workspace=` of your own avoid every allocation.
+Every call has an **input side** (is the array read where it is, or converted first?) and an **output side**
+(is a new array allocated, or is yours written?).
+
+| Module | Inputs | Outputs |
+|---|---|---|
+| `articulus` (one robot) | read in place when C-contiguous and of the model's dtype; otherwise converted | new arrays; `out=` on the functions listed below |
+| `articulus.batch` (SIMD) | the same | always new arrays: no `out=` |
+| `articulus.cuda`, host functions (`cu.rnea(batch)`) | `upload` copies host to device | each call downloads into a new array; `download=False` leaves it on the device |
+| `articulus.cuda`, `*_cuda` | `upload_cuda` copies device to device; a bound tensor, or a per-call input given the `DeviceModel`, is read in place | a new tensor; `out=` on every `*_cuda` function; a bound output is written in place |
+
+**Inputs.**
+
+- **Read in place:** a C-contiguous NumPy array of the model's dtype (`float64` for `Model`, `float32` for
+  `Model32`), read through the buffer protocol. This is what `np.zeros`, `np.stack` and arithmetic give you.
+- **Converted, with a copy:** another dtype, a transposed or sliced view (`Q.T`, `X[:, :nv]`), a
+  Fortran-ordered array. The conversion costs about as much as a small algorithm.
+- **Rejected:** lists and tuples (`TypeError`). Use `np.asarray` once, outside the loop.
+- **Check:** `X.flags["C_CONTIGUOUS"]` and `X.dtype`.
+
+**Outputs.**
+
+- **New arrays** are allocated on every call that has no `out=` (about 0.12 µs for a small one).
+- **`out=`** writes into your array and returns it. It must have the exact dtype, shape and layout (a
+  wrong one raises `ValueError`, in every build). In the one-robot module, `out=` is taken by `rnea`, `aba`,
+  `crba`, `inverse_mass_matrix`, `mass_matvec`, `inverse_mass_matvec`, the body and frame Jacobians and their
+  time derivatives, the center-of-mass Jacobian and its time derivative, `forward_kinematics`,
+  `forward_velocities`, `forward_accelerations`, `integrate`, `difference`, `interpolate`, `neutral`, `zero`
+  and `random_configuration`.
+- **Jacobians** come back as `(6, nv)` views of the library's column-major memory: no transpose copy.
+  Batched ones are `(robots, 6, nv)` views the same way.
+- **Poses** are converted from the library's pose structs to `(..., 4, 4)` matrices, which is a copy (and
+  why batched forward kinematics costs more per robot than the dynamics' fixed cost).
+
+**In a loop,** keep the inputs in the model's dtype and C order, pass `out=` and a `workspace=` of your own,
+and nothing is allocated or converted:
 
 ```python
 ws = arti.Workspace(model)
 tau = np.empty(model.nv)
 for step in range(steps):
-    arti.rnea(model, q, v, a, workspace=ws, out=tau)    # no allocation
+    arti.rnea(model, q, v, a, workspace=ws, out=tau)    # no allocation, no conversion
 ```
+
+For batches, the inputs are what matter: a SIMD batch call's fixed cost is about 3 µs, spread over the
+robots, and its output allocation is part of it. On CUDA, see [CUDA batches](cuda.md#copies-and-how-to-avoid-them).
 
 ## Workspaces and threads
 

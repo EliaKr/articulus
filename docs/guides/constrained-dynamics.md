@@ -147,6 +147,11 @@ $\gamma$ is zero, or the Baumgarte term below. $\lambda$ is in the contacts' coo
     ```
 
 - **Dense outputs:** `(batch, rows, nv)` on SIMD, `(batch, rows * nv)` on CUDA.
+- **No copy out on CUDA:** `constrained_aba`, `impulse_dynamics` and their derivatives write into the
+  device arrays you pass (C++) or into `out=` (Python); the references and the warm-start guesses are read in
+  place.
+- **No copy in on CUDA:** bind the state and the given forces (`bind(q=..., v=..., tau=...)`), or upload
+  them. The contact set is uploaded once ([Contacts](contacts.md#copies)).
 - **Each robot** converges on its own on CUDA.
 - **A whole step** with its derivatives is `constrained_step` ([Simulation steps](simulation.md)).
 

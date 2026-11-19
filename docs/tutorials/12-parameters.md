@@ -98,15 +98,15 @@ theirs. `clear_parameter_overrides` returns every robot to the model's values an
 
 ## Avoiding copies
 
-A parameter upload is not just a copy: from the host, it checks the values and computes derived ones (the
-6x6 inertias, for example) before they reach the batch. That is fine at a reset, too slow for every step on
-the GPU. From device memory, the GPU does that work instead:
+A parameter upload is not just a copy: from the host, it checks the values and computes derived ones before
+they reach the batch, then transfers them. That is fine at a reset, too slow for every step on the GPU. From
+device memory, one small kernel copies them into the batch instead, converting the inertias on the way:
 
 | | From the host | From device memory |
 |---|---|---|
 | **Python** | `upload_gravity(array)` and the others: NumPy, checked | `upload_gravity_cuda(tensor)` and the others: CUDA tensors |
 | **C++** | `upload_gravity(values)` and the others, `std::vector` | `upload_gravity_device(pointer, robots, count, stream)` and the others |
-| **Work** | checks and derived values on the host, then a transfer | derived values on the device; no host transfer, no synchronization |
+| **Work** | checks and derived values on the host, then a host-to-device transfer | a device-to-device copy (a conversion for the inertias); no host transfer, no synchronization |
 | **Checks** | masses, symmetry, finiteness, robot indices | none: a robot outside the batch is skipped |
 
 - **Ordered on a stream,** the device uploads can be captured in a CUDA graph, so domain randomization can
@@ -115,6 +115,8 @@ the GPU. From device memory, the GPU does that work instead:
 - **Device shapes are flat per robot:** `mass` `(robots, nb)`, `com` `(robots, nb * 3)`, `inertia_com`
   `(robots, nb * 9)`.
 - **SIMD** has only host uploads: they write into the workspace's storage, and belong in resets.
+- **Not zero-copy yet:** unlike the state, the parameters cannot be bound to your own arrays; every change
+  goes through an upload.
 
 === "Python"
 
