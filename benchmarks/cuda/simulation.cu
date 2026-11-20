@@ -241,6 +241,9 @@ namespace articulus::benchmarks
             using T = typename decltype(tag)::type;
             for (const auto& scenario : selected_scenarios(options.simulation_scenario)) {
                 for (const ModelSpec& spec : selected_models(options, true)) {
+                    if (spec.floating) {
+                        continue;
+                    }
                     auto host_model = load_model(spec, options, scenario.free_floating_base);
                     std::vector<std::string> force_frames;
                     if (uses_floating_balance(scenario)) {
@@ -250,9 +253,9 @@ namespace articulus::benchmarks
                         }
                     }
                     for (const std::string_view pose :
-                        selected_poses(options.pose, spec.name == "go2")) {
+                        simulation_poses(options.pose, robot_name(spec) == "go2")) {
                         BatchState<double> source(host_model, 1);
-                        fill_state(host_model, source, pose, false);
+                        fill_state(host_model, source, pose);
                         std::vector<double> initial_q(static_cast<std::size_t>(host_model.nq()));
                         for (int c = 0; c < host_model.nq(); ++c) {
                             initial_q[static_cast<std::size_t>(c)] = source.q_of(0)[c];

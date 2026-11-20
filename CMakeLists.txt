@@ -533,15 +533,17 @@ if(ARTICULUS_BUILD_BENCHMARKS)
                         SKIP_RETURN_CODE 77)
                 endif()
             endif()
-            # Enforced mimic joints (Pinocchio runs only the algorithms that support them).
+            # The model variants (enforced mimic joints, where Pinocchio runs only the algorithms
+            # that support them; a free-flyer base) and both poses.
             if(_urdf)
-                add_test(NAME ${target}.${_family}_mimic
-                    COMMAND ${target} --family ${_family} --model panda-mimic --precision both
-                        --robots 5 --samples 1 --sample-ms 0 --warmup-ms 0 --simulation-steps 3)
-                set_tests_properties(${target}.${_family}_mimic PROPERTIES
+                add_test(NAME ${target}.${_family}_variants
+                    COMMAND ${target} --family ${_family} --model panda-mimic,go2-floating
+                        --pose all --precision both --robots 5 --samples 1 --sample-ms 0
+                        --warmup-ms 0 --simulation-steps 3)
+                set_tests_properties(${target}.${_family}_variants PROPERTIES
                     LABELS "benchmark;benchmark_${_family}")
                 if(ARG_CUDA)
-                    set_tests_properties(${target}.${_family}_mimic PROPERTIES
+                    set_tests_properties(${target}.${_family}_variants PROPERTIES
                         SKIP_RETURN_CODE 77)
                 endif()
             endif()

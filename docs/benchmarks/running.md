@@ -30,8 +30,9 @@ cmake --build build-bench
 | `simulation` | multi-step semi-implicit Euler rollouts (URDF robots only) |
 
 Without `--family` every family runs; `--family dynamics,jvp` selects several,
-and `--filter TEXT` keeps only the algorithms whose name contains `TEXT`
-(`--filter RNEA`). `--backends cpu,simd,pinocchio` selects the host backends.
+`--filter TEXT` keeps only the algorithms whose name contains `TEXT`
+(`--filter RNEA`) and `--rows NAME,...` only those with exactly these names
+(`--rows RNEA,ABA`). `--backends cpu,simd,pinocchio` selects the host backends.
 `--help` lists every option.
 
 `--robots` takes one batch size or a list (`--robots 1,16,256,4096`): the
@@ -91,22 +92,24 @@ frame rows are comparable across assets.
 
 ### Models, states and precision
 
-`--model NAME[,NAME...]|all` selects the models: `arm`, `a1`, `g1`, `go2`, `panda`,
-`panda-mimic`, `talos`, `talos-mimic` (`chain` is an alias of `arm`). The arm is a
+`--model NAME[,NAME...]|all` selects the models: `arm`, `a1`, `g1`, `g1-floating`, `go2`,
+`go2-floating`, `panda`, `panda-mimic`, `talos`, `talos-floating`, `talos-mimic` (`chain` is
+an alias of `arm`). The arm is a
 small synthetic 7-DoF model; the others load the URDF assets in `assets/urdf/` and
 need `ARTICULUS_BUILD_URDF=ON` (the default). `panda` and `talos` load the
 mimic-less copies of the URDFs (written by `scripts/benchmarks/strip_mimic.py`) that
 every library of the cross-library comparisons loads: the mimicked joints are
 ordinary joints. The `-mimic` variants load the original URDFs with the mimic joints
 enforced; Pinocchio then runs only RNEA, CRBA and the centroidal map, the algorithms
-it supports mimic joints in.
-Go2 accepts `--pose neutral|standing|crouched|all` (`standing` is the default);
-the other models use their neutral configuration. Fixed-joint components are
+it supports mimic joints in. The `-floating` variants add an `SE(3)` root to the URDF
+(seven configuration values `w,x,y,z,tx,ty,tz` and six tangent values
+`angular[3],linear[3]`), and the Pinocchio rows then use a free-flyer; the
+simulation family skips them, since its scenarios choose their own base.
+`--pose nominal|random|all` selects the input states (see below; `nominal` is the
+default, `all` runs both); `neutral`, and Go2's `standing` and `crouched`, remain
+available by name. Fixed-joint components are
 merged by default (`--merge-fixed on`), which matches Pinocchio's URDF loader;
 `--merge-fixed off` benchmarks the original unmerged body topology.
-`--free-floating-base on` synthesizes an `SE(3)` root for URDFs that do not
-declare one (seven configuration values `w,x,y,z,tx,ty,tz` and six tangent
-values `angular[3],linear[3]`); the Pinocchio rows then use a free-flyer.
 `--parameters per-robot` runs the model's own inertias and gravity through the per-robot read path, so
 the checksums stay the same (see [Per-robot parameters](parameters.md)).
 
@@ -114,9 +117,10 @@ the checksums stay the same (see [Per-robot parameters](parameters.md)).
 the model; with `--parameters per-robot` they also go through the per-robot read path.
 Pinocchio's algorithms do not apply them, so its rows are skipped in that mode.
 
-`--state fixed` (the default) gives every robot the selected pose and
-deterministic velocities, accelerations and torques; `--state random --seed N`
-gives every robot its own random valid configuration. `--precision
+The `nominal` pose (the neutral configuration, or Go2's `standing` pose) gives every
+robot that configuration and deterministic velocities, accelerations and torques;
+`random` (with `--seed N`) gives every robot its own random valid configuration and
+random velocities, accelerations and torques. `--precision
 float|double|both` selects the scalar type; host rows of a float run carry the
 same backend names, with `float` in the section header and CSV.
 
@@ -188,7 +192,7 @@ CPU row against SIMD and Pinocchio.
 scenario, backend, robots, algorithm, mode, ns_per_batch, ns_per_robot,
 checksum`, plus `samples` with `--dump-samples on`). To reproduce the published
 report rather than a single run, use the scripts in `scripts/benchmarks/`:
-`run_benchmarks.sh` runs every family in fresh, pinned processes (the
+`run_benchmarks.sh` runs the published rows in fresh, pinned processes (the
 single-robot rows in 10 processes, the SIMD sweeps in 5, CUDA in 2, by default),
 `make_tables.py` checks the checksums across every backend and batch size and
 turns the processes into the medians and tables of
@@ -205,19 +209,19 @@ The optional benchmarks are two executables, `articulus_benchmarks` (host) and
 prints them; `--family` and `--filter` select; see
 [`benchmarks/README.md`](https://github.com/upatras-lar/articulus/blob/master/benchmarks/README.md) for the layout). They support a
 synthetic 7-DoF arm plus the A1, G1, Go2, Panda, and Talos URDFs through
-`--model` (a list of `arm`, `a1`, `g1`, `go2`, `panda`, `panda-mimic`, `talos`,
-`talos-mimic`, or `all`; `chain` remains accepted as an alias of `arm`).
+`--model` (a list of model names, or `all`; `chain` remains accepted as an alias of
+`arm`).
 Pinocchio, when enabled with
 `-DARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`, contributes only single-robot
 scalar CPU reference rows for every selected model; it is not linked into the
 CUDA executable. All URDF assets use a valid neutral configuration; Go2 also
-has valid `standing` and `crouched` poses. Select one with `--pose` or run all
-available poses with `--pose all`. Use `--merge-fixed on` for the standard
+has valid `standing` and `crouched` poses. `--pose nominal|random|all` selects the
+states. Use `--merge-fixed on` for the standard
 comparison against Pinocchio: both loaders collapse fixed joints into the
 articulated model while retaining fixed-link frames. Use `--merge-fixed off`
 only to study the unmerged Articulus topology. For floating-root benchmarks,
-add `--free-floating-base on`; the host Pinocchio row then uses a free-flyer
-too.
+select the `-floating` model variants; the host Pinocchio rows then use a
+free-flyer too.
 
 `--robots 1,16,256,4096` runs the batched rows once per batch size (the single-robot rows
 once); `--samples`, `--sample-ms` and `--warmup-ms` set the timing (5 samples of 2 ms after
@@ -348,7 +352,10 @@ scripts/benchmarks/make_figures.py --results bench-results --out docs/figures \
 `bench-results/rep<K>/<name>.csv` (the six single-robot groups, `cuda.csv` and
 `simd-<N>t.csv`) and a `meta.txt` with the git revision, CPU, GPU, compiler, the exact
 arguments, the load average before each repetition and the wall time of every phase. Its
-options set the repetitions (`--reps`, `--single-reps`, `--cuda-reps`), the cores
+options set what runs (`--profile publish`, the default: the published families, rows and
+models over 1, 16, 64, 128, 200, 512, 1024, 2000 and 4096 robots; `--profile all`: every
+family, row and model, the regression sweep), the repetitions (`--reps`, `--single-reps`,
+`--cuda-reps`), the cores
 (`--cores`, `--simd-sets`), the batch sizes (`--robots`) and the timing (`--samples`,
 `--sample-ms`, `--warmup-ms`); `--help` lists them. It refuses nothing about the machine's
 state, so check `meta.txt`: an idle machine, a fixed frequency governor and stable GPU

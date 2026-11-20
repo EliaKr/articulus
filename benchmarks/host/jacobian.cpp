@@ -349,7 +349,7 @@ namespace articulus::benchmarks
             const Model<double>& model, const KinematicsTargets& targets,
             const BatchState<double>& state)
         {
-            pinocchio::Model pin_model = make_pinocchio_model(spec, options.free_floating_base);
+            pinocchio::Model pin_model = make_pinocchio_model(spec);
             check_pinocchio_dimensions(model, pin_model, spec.name);
             const PinocchioTargets target = add_pinocchio_targets(model, pin_model, targets);
             pinocchio::Data data(pin_model);
@@ -451,7 +451,7 @@ namespace articulus::benchmarks
             if (!wants_loops("Pinocchio-loop")) {
                 return;
             }
-            pinocchio::Model pin_model = make_pinocchio_model(spec, options.free_floating_base);
+            pinocchio::Model pin_model = make_pinocchio_model(spec);
             check_pinocchio_dimensions(model, pin_model, spec.name);
             const PinocchioTargets target = add_pinocchio_targets(model, pin_model, targets);
             const int robots = options.robots;

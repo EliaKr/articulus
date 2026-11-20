@@ -20,9 +20,9 @@
 // Pinocchio has the NLE, Gravity, PE, KE, Coriolis, CMM, CMM-rate, AG, dAG and Centroidal-deriv
 // rows.
 //
-// With several --threads, CPU-<N>T and Pinocchio-<N>T run Centroidal-deriv over the batch
-// (rows.hpp loop_row; "compute" only), every robot's four 6 x nv outputs written to its slots of
-// batch arrays.
+// With several --threads, CPU-<N>T runs AG, CMM, CMM-jvp, CMM-vjp and Centroidal-deriv over the
+// batch, and Pinocchio-<N>T AG, CMM and Centroidal-deriv (rows.hpp loop_row; "compute" only),
+// every robot's outputs written to its slots of batch arrays.
 
 #include "families.hpp"
 #include "rows.hpp"
@@ -338,11 +338,24 @@ namespace articulus::benchmarks
                 dA2);
         }
 
+        template <class T> struct CentroidalWorker
+        {
+            explicit CentroidalWorker(const Model<T>& model) : ws(model), jvp(model), vjp(model) { }
+
+            Workspace<T> ws;
+            JvpWorkspace<T> jvp;
+            VjpWorkspace<T> vjp;
+        };
+
+        // CPU-<N>T rows of the centroidal map, the momentum, its products and the dense
+        // derivatives: every robot's outputs go to its slots of batch arrays. Every robot takes
+        // the CPU rows' tangents and cotangent.
         template <class T>
         void cpu_loop_rows(
             const Options& options, const Model<T>& model, const BatchState<T>& state)
         {
-            if (!wants_loops("CPU-loop") || !report().wants("Centroidal-deriv")) {
+            if (!wants_loops("CPU-loop")
+                || !wants_any({ "AG", "CMM", "CMM-jvp", "CMM-vjp", "Centroidal-deriv" })) {
                 return;
             }
             const int robots = options.robots;
@@ -350,20 +363,58 @@ namespace articulus::benchmarks
             const std::size_t nq = static_cast<std::size_t>(model.nq());
             const std::size_t nv = static_cast<std::size_t>(model.nv());
             const RobotInputs<T> in = pack_robots(model, state, robots);
+            const std::vector<T> dq = cotangent<T>(nv), dv = cotangent<T>(nv), f = cotangent<T>(6);
             std::vector<T> A(nv * 6 * count), dA(A), dA2(A), dA3(A);
-            const auto slot = [&](std::vector<T>& values, int r) {
-                return values.data() + static_cast<std::size_t>(r) * 6 * nv;
+            std::vector<T> h(6 * count), dh(6 * count), q_bar(nv * count), v_bar(nv * count);
+            const auto slot = [&](std::vector<T>& values, int r, std::size_t size) {
+                return values.data() + static_cast<std::size_t>(r) * size;
             };
-            loop_row(
-                options, "CPU-loop", "Centroidal-deriv",
-                [&] { return std::make_unique<Workspace<T>>(model); },
-                [&](Workspace<T>& ws, int r) {
-                    const std::size_t i = static_cast<std::size_t>(r);
-                    articulus::centroidal_dynamics_derivatives(model, ws, in.q.data() + i * nq,
-                        in.v.data() + i * nv, in.a.data() + i * nv, slot(dA, r), slot(dA2, r),
-                        slot(dA3, r), slot(A, r));
+            const auto loop = [&](std::string_view algorithm, auto&& job, const std::vector<T>& out,
+                                  std::size_t size) {
+                loop_row(
+                    options, "CPU-loop", algorithm,
+                    [&] { return std::make_unique<CentroidalWorker<T>>(model); },
+                    [&](CentroidalWorker<T>& w, int r) {
+                        const std::size_t i = static_cast<std::size_t>(r);
+                        job(w, r, in.q.data() + i * nq, in.v.data() + i * nv,
+                            in.a.data() + i * nv);
+                    },
+                    [&] { return checksum_entries(out.data(), size); });
+            };
+            loop(
+                "AG",
+                [&](CentroidalWorker<T>& w, int r, const T* q, const T*, const T*) {
+                    articulus::centroidal_map(model, w.ws, q, slot(A, r, 6 * nv));
                 },
-                [&] { return checksum_entries(dA2.data(), 6 * nv); });
+                A, 6 * nv);
+            loop(
+                "CMM",
+                [&](CentroidalWorker<T>& w, int r, const T* q, const T* v, const T*) {
+                    articulus::centroidal_momentum(model, w.ws, q, v, slot(h, r, 6));
+                },
+                h, 6);
+            loop(
+                "CMM-jvp",
+                [&](CentroidalWorker<T>& w, int r, const T* q, const T* v, const T*) {
+                    articulus::centroidal_momentum_jvp(model, w.ws, w.jvp, q, v, dq.data(),
+                        dv.data(), slot(h, r, 6), slot(dh, r, 6));
+                },
+                dh, 6);
+            loop(
+                "CMM-vjp",
+                [&](CentroidalWorker<T>& w, int r, const T* q, const T* v, const T*) {
+                    articulus::centroidal_momentum_vjp(model, w.ws, w.vjp, q, v, f.data(),
+                        slot(q_bar, r, nv), slot(v_bar, r, nv), slot(h, r, 6));
+                },
+                q_bar, nv);
+            loop(
+                "Centroidal-deriv",
+                [&](CentroidalWorker<T>& w, int r, const T* q, const T* v, const T* a) {
+                    articulus::centroidal_dynamics_derivatives(model, w.ws, q, v, a,
+                        slot(dA, r, 6 * nv), slot(dA2, r, 6 * nv), slot(dA3, r, 6 * nv),
+                        slot(A, r, 6 * nv));
+                },
+                dA2, 6 * nv);
         }
 
         template <class T>
@@ -607,7 +658,7 @@ namespace articulus::benchmarks
             const Model<double>& model, const BatchState<double>& state)
         {
             const pinocchio::Model pin_model
-                = make_pinocchio_model(spec, options.free_floating_base);
+                = make_pinocchio_model(spec);
             check_pinocchio_dimensions(model, pin_model, spec.name);
             pinocchio::Data data(pin_model);
             const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);
@@ -664,11 +715,12 @@ namespace articulus::benchmarks
         void pinocchio_loop_rows(const Options& options, const ModelSpec& spec,
             const Model<double>& model, const BatchState<double>& state)
         {
-            if (!wants_loops("Pinocchio-loop") || !report().wants("Centroidal-deriv")) {
+            if (!wants_loops("Pinocchio-loop")
+                || !wants_any({ "AG", "CMM", "Centroidal-deriv" })) {
                 return;
             }
             const pinocchio::Model pin_model
-                = make_pinocchio_model(spec, options.free_floating_base);
+                = make_pinocchio_model(spec);
             check_pinocchio_dimensions(model, pin_model, spec.name);
             const int robots = options.robots;
             const std::size_t count = static_cast<std::size_t>(robots);
@@ -692,6 +744,25 @@ namespace articulus::benchmarks
                         pin_model, d, x.q, x.v, x.a, a, b, c, e);
                 },
                 [&] { return checksum_entries(dhdot_dq.data(), 6 * nv); });
+            std::vector<double> ag(6 * nv * count), hg(6 * count);
+            loop_row(
+                options, "Pinocchio-loop", "AG",
+                [&] { return std::make_unique<pinocchio::Data>(pin_model); },
+                [&](pinocchio::Data& d, int r) {
+                    pinocchio::computeCentroidalMap(pin_model, d, in[static_cast<std::size_t>(r)].q);
+                    slot(ag, r) = d.Ag;
+                },
+                [&] { return checksum_entries(ag.data(), 6 * nv); });
+            loop_row(
+                options, "Pinocchio-loop", "CMM",
+                [&] { return std::make_unique<pinocchio::Data>(pin_model); },
+                [&](pinocchio::Data& d, int r) {
+                    const PinocchioInputs& x = in[static_cast<std::size_t>(r)];
+                    pinocchio::computeCentroidalMomentum(pin_model, d, x.q, x.v);
+                    Eigen::Map<Eigen::Matrix<double, 6, 1>>(hg.data() + 6 * static_cast<std::size_t>(r))
+                        = d.hg.toVector();
+                },
+                [&] { return checksum_entries(hg.data(), 6); });
         }
 #endif
 

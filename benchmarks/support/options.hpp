@@ -51,10 +51,8 @@ namespace articulus::benchmarks
         bool dump_samples { false };
         // Models to run (empty = all), in model_specs order.
         std::vector<std::string> models;
-        std::string pose { "standing" };
+        std::string pose { "nominal" };
         bool merge_fixed_joints { true };
-        // Non-simulation families only: every simulation scenario picks its own base.
-        bool free_floating_base { false };
         // Run the inertias and gravity through the per-robot read path, with the model's own
         // values so that every checksum stays the same (see apply_parameter_mode).
         bool per_robot_parameters { false };
@@ -71,18 +69,19 @@ namespace articulus::benchmarks
         Precision precision { Precision::Double };
         std::string simulation_scenario { "all" };
         int simulation_steps { 100 };
-        // Families to run (empty = all) and a substring filter on the algorithm name.
+        // Families to run (empty = all), a substring filter on the algorithm name and the exact
+        // algorithm names to run (empty = all).
         std::vector<std::string> families;
         std::string filter;
+        std::vector<std::string> rows;
         OutputFormat output { OutputFormat::Text };
         bool list { false };
     };
 
-    // Which states fill_state() generates (see state.hpp). Global, because the state
-    // generator is called from every family.
+    // The seed of the "random" pose (see state.hpp). Global, because the state generator is
+    // called from every family.
     struct StateMode
     {
-        bool random { false };
         unsigned long long seed { 1 };
     };
 
@@ -170,18 +169,22 @@ namespace articulus::benchmarks
                "  --family NAME[,NAME...]        run only these families (repeatable; default "
                "all)\n"
                "  --filter TEXT                  run only algorithms whose name contains TEXT\n"
+               "  --rows NAME[,NAME...]          run only the algorithms with these exact names\n"
                "  --output text|csv              human-readable rows or CSV for make_tables.py\n"
-               "  --model NAME[,NAME...]|all     arm, a1, g1, go2, panda, panda-mimic, talos,\n"
-               "                                 talos-mimic (-mimic: URDF mimic joints enforced)\n"
-               "  --pose neutral|standing|crouched|all   (standing/crouched apply to Go2)\n"
+               "  --model NAME[,NAME...]|all     arm, a1, g1, g1-floating, go2, go2-floating,\n"
+               "                                 panda, panda-mimic, talos, talos-floating,\n"
+               "                                 talos-mimic (-floating: free-flyer base;\n"
+               "                                 -mimic: URDF mimic joints enforced)\n"
+               "  --pose nominal|random|all      nominal: neutral (Go2: standing); random: every\n"
+               "                                 robot its own random q, v, a, tau (--seed N);\n"
+               "                                 also neutral, standing|crouched (Go2 only)\n"
                "  --robots N[,N...]              batch sizes, run in turn (CPU/Pinocchio rows "
                "once)\n"
                "  --samples N --sample-ms X --warmup-ms X   (median of N samples of ~X ms each)\n"
                "  --dump-samples on|off          (every sample in a CSV column `samples`)\n"
                "  --precision double|float|both\n"
-               "  --state fixed|random --seed N\n"
+               "  --seed N                       (the random pose)\n"
                "  --merge-fixed on|off\n"
-               "  --free-floating-base on|off    (simulation scenarios choose their own base)\n"
                "  --parameters shared|per-robot  (the model's values through the shared or "
                "per-robot read path)\n"
                "  --joint-dynamics on|off        (armature, damping and friction on the scalar "
@@ -221,6 +224,8 @@ namespace articulus::benchmarks
                 }
             } else if (argument == "--filter") {
                 options.filter = value;
+            } else if (argument == "--rows") {
+                options.rows = detail::split_list(value);
             } else if (argument == "--output") {
                 detail::require_one_of(value, { "text", "csv" }, "--output");
                 options.output
@@ -246,8 +251,9 @@ namespace articulus::benchmarks
                 options.models.clear();
                 for (std::string& name : detail::split_list(value)) {
                     detail::require_one_of(name,
-                        { "arm", "chain", "a1", "g1", "go2", "panda", "panda-mimic", "talos",
-                            "talos-mimic", "all" },
+                        { "arm", "chain", "a1", "g1", "g1-floating", "go2", "go2-floating",
+                            "panda", "panda-mimic", "talos", "talos-floating", "talos-mimic",
+                            "all" },
                         "--model");
                     if (name == "all") {
                         options.models.clear();
@@ -256,8 +262,8 @@ namespace articulus::benchmarks
                     options.models.push_back(name == "chain" ? "arm" : name);
                 }
             } else if (argument == "--pose") {
-                detail::require_one_of(
-                    value, { "neutral", "standing", "crouched", "all" }, "--pose");
+                detail::require_one_of(value,
+                    { "nominal", "random", "all", "neutral", "standing", "crouched" }, "--pose");
                 options.pose = value;
             } else if (argument == "--precision") {
                 detail::require_one_of(value, { "double", "float", "both" }, "--precision");
@@ -265,15 +271,10 @@ namespace articulus::benchmarks
                 options.precision = precision == "double" ? Precision::Double
                     : precision == "float"                ? Precision::Float
                                                           : Precision::Both;
-            } else if (argument == "--state") {
-                detail::require_one_of(value, { "fixed", "random" }, "--state");
-                state_mode().random = std::string_view(value) == "random";
             } else if (argument == "--seed") {
                 state_mode().seed = std::strtoull(value, nullptr, 10);
             } else if (argument == "--merge-fixed") {
                 options.merge_fixed_joints = detail::parse_switch(value, "--merge-fixed");
-            } else if (argument == "--free-floating-base") {
-                options.free_floating_base = detail::parse_switch(value, "--free-floating-base");
             } else if (argument == "--parameters") {
                 detail::require_one_of(value, { "shared", "per-robot" }, "--parameters");
                 options.per_robot_parameters = std::string_view(value) == "per-robot";

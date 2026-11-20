@@ -61,6 +61,7 @@ namespace articulus::benchmarks
         {
             format_ = options.output;
             filter_ = options.filter;
+            rows_ = options.rows;
             backends_ = options.backends;
             dump_samples_ = options.dump_samples;
             threads_ = options.threads == 0 ? articulus::simd::detail::physical_core_count()
@@ -87,10 +88,11 @@ namespace articulus::benchmarks
             header_printed_ = false;
         }
 
-        // Whether the --filter selects `algorithm`; families skip unselected rows untimed.
+        // Whether --filter and --rows select `algorithm`; families skip unselected rows untimed.
         bool wants(std::string_view algorithm) const
         {
-            return filter_.empty() || algorithm.find(filter_) != std::string_view::npos;
+            return (filter_.empty() || algorithm.find(filter_) != std::string_view::npos)
+                && (rows_.empty() || std::find(rows_.begin(), rows_.end(), algorithm) != rows_.end());
         }
 
         // Whether `backend` ("CPU", "SIMD", "Pinocchio...", "CUDA-...", or the batched loops
@@ -116,15 +118,15 @@ namespace articulus::benchmarks
         bool pinocchio_loads_model() const { return section_.pinocchio; }
 
         // Whether Pinocchio runs `algorithm` on the current model. With mimic joints only RNEA,
-        // CRBA and the centroidal map: its other algorithms do not support them (they assert in
-        // debug builds and compute wrong values otherwise).
+        // CRBA, the centroidal momentum (CMM) and the centroidal map (AG): its other algorithms
+        // do not support them (they assert in debug builds and compute wrong values otherwise).
         bool pinocchio_accepts(std::string_view algorithm) const
         {
             if (!pinocchio_loads_model()) {
                 return false;
             }
             return !section_.mimic || algorithm == "RNEA" || algorithm == "CRBA"
-                || algorithm == "CMM";
+                || algorithm == "CMM" || algorithm == "AG";
         }
 
         // Whether only the batched backends (SIMD, CUDA) run: the runner sets it for every
@@ -204,6 +206,7 @@ namespace articulus::benchmarks
 
         OutputFormat format_ { OutputFormat::Text };
         std::string filter_;
+        std::vector<std::string> rows_;
         std::vector<std::string> backends_;
         bool dump_samples_ { false };
         int threads_ { 1 };

@@ -23,17 +23,20 @@
 namespace articulus::benchmarks
 {
 
+    // "nominal" is the neutral configuration, or Go2's standing pose; "random" gives every robot
+    // its own random state (see fill_state); "all" is both.
     inline std::vector<std::string_view> selected_poses(std::string_view pose, bool go2)
     {
-        if (!go2) {
-            if (pose == "crouched") {
-                throw std::invalid_argument(
-                    "--pose crouched is only available for the Go2 benchmark");
-            }
-            return { "neutral" };
+        const std::string_view nominal = go2 ? "standing" : "neutral";
+        if (pose == "nominal") {
+            return { nominal };
         }
         if (pose == "all") {
-            return { "neutral", "standing", "crouched" };
+            return { nominal, "random" };
+        }
+        if (!go2 && (pose == "standing" || pose == "crouched")) {
+            throw std::invalid_argument(
+                "--pose " + std::string(pose) + " is only available for the Go2 benchmark");
         }
         return { pose };
     }
@@ -88,15 +91,22 @@ namespace articulus::benchmarks
             + static_cast<unsigned long long>(robot + 1) * 0xD1B54A32D192ED03ULL);
     }
 
-    // "fixed" (the default, used for the published numbers): every robot gets the named
-    // pose and deterministic sinusoidal v/a/tau. "random": every robot gets its own random
-    // valid q and v, a, tau uniform in [-1, 1]. `randomizable` = false keeps a caller on the
-    // fixed pose even in --state random (rollouts start from a controlled configuration).
-    template <class T>
-    void fill_state(const Model<T>& model, BatchState<T>& state, std::string_view pose = { },
-        bool randomizable = true)
+    // The poses a rollout starts from: the selected ones but "random" (rollouts start from a
+    // controlled configuration).
+    inline std::vector<std::string_view> simulation_poses(std::string_view pose, bool go2)
     {
-        if (randomizable && state_mode().random) {
+        std::vector<std::string_view> poses = selected_poses(pose, go2);
+        poses.erase(std::remove(poses.begin(), poses.end(), "random"), poses.end());
+        return poses;
+    }
+
+    // A named pose: every robot gets that configuration and deterministic sinusoidal v/a/tau.
+    // "random": every robot gets its own random valid q and v, a, tau uniform in [-1, 1] (from
+    // --seed and the robot index only).
+    template <class T>
+    void fill_state(const Model<T>& model, BatchState<T>& state, std::string_view pose = { })
+    {
+        if (pose == "random") {
             std::vector<T> q(static_cast<std::size_t>(model.nq()));
             for (int robot = 0; robot < state.batch_size; ++robot) {
                 auto generator = robot_generator(state_mode().seed, 0, robot);

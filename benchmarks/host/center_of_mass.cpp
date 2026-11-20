@@ -170,7 +170,7 @@ namespace articulus::benchmarks
                 return;
             }
             const pinocchio::Model pin_model
-                = make_pinocchio_model(spec, options.free_floating_base);
+                = make_pinocchio_model(spec);
             check_pinocchio_dimensions(model, pin_model, spec.name);
             const std::size_t nv = static_cast<std::size_t>(pin_model.nv);
             pinocchio_loop_row(
@@ -193,7 +193,7 @@ namespace articulus::benchmarks
             const Model<double>& model, const BatchState<double>& state)
         {
             const pinocchio::Model pin_model
-                = make_pinocchio_model(spec, options.free_floating_base);
+                = make_pinocchio_model(spec);
             check_pinocchio_dimensions(model, pin_model, spec.name);
             pinocchio::Data data(pin_model);
             const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);

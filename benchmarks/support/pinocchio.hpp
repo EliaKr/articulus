@@ -214,6 +214,11 @@ namespace articulus::benchmarks
 #endif
     }
 
+    inline pinocchio::Model make_pinocchio_model(const ModelSpec& spec)
+    {
+        return make_pinocchio_model(spec, spec.floating);
+    }
+
     // Robot 0's (q, v, a, tau) in Pinocchio's coordinates.
     struct PinocchioInputs
     {

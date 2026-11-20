@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Time the other rigid-body libraries (frax, Bard, GRiD) on the published benchmark set.
+
+One process times one library on one device, precision and thread count (JAX and PyTorch fix
+their precision and threading per process):
+
+    cross_library.py --library frax --device cpu --precision double --threads 8 --csv OUT.csv
+
+Every library loads the same URDFs as the C++ benchmarks (scripts/benchmarks/strip_mimic.py),
+runs the same models (panda, panda-mimic where the library has mimic joints, and go2, g1,
+talos with fixed and floating base), poses ("nominal": the neutral configuration, Go2
+standing, with deterministic v, a, tau; "random": every robot its own random state) and batch
+sizes, and writes rows in the C++ executables' CSV schema (family, model, pose, ...) so that
+make_tables.py joins them with the Articulus rows of the C++ run. Articulus itself is not timed
+here: its rows come from run_benchmarks.sh.
+
+Every row times the library's own fastest path for that quantity (see adapters/*.py and the
+capability table in docs/benchmarks/cross-library.md): a native function, or the framework's
+autodiff of one (JAX jvp/vjp/jacfwd, torch.func), or a library matrix and a matvec. Rows a
+library cannot produce are left out. "compute" keeps inputs and outputs where the library
+computes (host memory on CPU, device memory on GPU); "end-to-end" on GPU starts from host
+arrays and ends with host arrays.
+
+Before timing, every row's output is compared with Articulus's (untimed; the Python batch API
+in double precision) wherever the two conventions convert exactly: the nominal pose of every
+model for the values, and the nominal pose of the fixed-base models for the derivatives and
+products. A mismatch stops the run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from common import CSV_FIELDS, import_articulus, load_model  # noqa: E402
+
+# (URDF key in common.URDFS, floating base)
+VARIANTS = {
+    "panda": ("panda", False),
+    "panda-mimic": ("panda-mimic", False),
+    "go2": ("go2", False),
+    "go2-floating": ("go2", True),
+    "g1": ("g1", False),
+    "g1-floating": ("g1", True),
+    "talos": ("talos", False),
+    "talos-floating": ("talos", True),
+}
+ROBOTS = (1, 16, 64, 128, 200, 512, 1024, 2000, 4096)
+# The family of every row, as in the C++ benchmarks.
+FAMILIES = {
+    "RNEA": "dynamics", "ABA": "dynamics", "CRBA": "dynamics",
+    "RNEA-deriv": "derivatives", "ABA-deriv": "derivatives", "Minv": "derivatives",
+    "RNEA-jvp": "jvp", "ABA-jvp": "jvp", "M-matvec": "jvp", "Minv-matvec": "jvp",
+    "RNEA-vjp": "vjp", "ABA-vjp": "vjp", "M-matvec-vjp": "vjp", "Minv-matvec-vjp": "vjp",
+    "AG": "centroidal", "CMM": "centroidal",
+}
+TOLERANCES = {"float": (2.0e-3, 2.0e-3), "double": (1.0e-7, 1.0e-8)}
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--library", choices=("frax", "bard", "grid"), required=True)
+    parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
+    parser.add_argument("--precision", choices=("float", "double"), required=True)
+    parser.add_argument("--threads", type=int, default=1,
+                        help="CPU threads (the caller pins the process to as many cores)")
+    parser.add_argument("--frax-cpu-mode", choices=("shard", "intra"), default="shard",
+                        help="frax on several CPU threads: the batch split over that many JAX "
+                        "host devices, or one device with XLA's intra-op threads")
+    parser.add_argument("--models", nargs="+", default=list(VARIANTS), choices=list(VARIANTS))
+    parser.add_argument("--poses", nargs="+", default=["nominal", "random"],
+                        choices=("nominal", "random"))
+    parser.add_argument("--robots", nargs="+", type=int, default=list(ROBOTS))
+    parser.add_argument("--rows", nargs="+", default=list(FAMILIES), choices=list(FAMILIES))
+    parser.add_argument("--samples", type=int, default=5)
+    parser.add_argument("--sample-ms", type=float, default=2.0)
+    parser.add_argument("--warmup-ms", type=float, default=10.0)
+    parser.add_argument("--max-call-s", type=float, default=2.0,
+                        help="a row whose call takes longer is timed from one call, and its "
+                        "larger batch sizes are skipped")
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--no-check", action="store_true", help="skip the output checks")
+    parser.add_argument("--csv", help="also write the rows to this CSV file")
+    args = parser.parse_args()
+    if args.device == "cuda" and args.threads != 1:
+        parser.error("--threads applies to --device cpu only")
+    return args
+
+
+# ---- states --------------------------------------------------------------------------------
+
+
+@dataclass
+class States:
+    """Batch-first float64 inputs in Articulus's layout, and the tangents and cotangents every
+    product row uses (the same for every robot)."""
+
+    q: np.ndarray
+    v: np.ndarray
+    a: np.ndarray
+    tau: np.ndarray
+    direction: np.ndarray = field(init=False)   # dq, dv, da, dtau, x and every cotangent
+
+    def __post_init__(self):
+        nv = self.v.shape[1]
+        one = 0.1 + 0.07 * (np.arange(nv) % 11)
+        self.direction = np.ascontiguousarray(np.repeat(one[None, :], self.v.shape[0], axis=0))
+
+
+def go2_standing(articulus, model) -> np.ndarray:
+    """The C++ benchmarks' Go2 standing pose (benchmarks/support/state.hpp)."""
+    q = np.zeros(model.nq)
+    if model.nq != model.nv:            # floating base: identity orientation, base height
+        q[0] = 1.0
+        q[6] = 0.35
+    for leg in ("FL", "FR", "RL", "RR"):
+        for joint, value in (("hip", 0.0), ("thigh", 0.8), ("calf", -1.5)):
+            body = model.body_index(f"{leg}_{joint}")
+            q[model.q_index[body]] = value
+    return q
+
+
+def make_states(articulus, model, robot: str, pose: str, robots: int, seed: int) -> States:
+    """"nominal": one configuration for every robot and the C++ benchmarks' deterministic v, a,
+    tau; "random": every robot its own random valid configuration and v, a, tau in [-1, 1]."""
+    nv = model.nv
+    if pose == "nominal":
+        q0 = go2_standing(articulus, model) if robot == "go2" else np.asarray(
+            articulus.neutral(model), dtype=np.float64)
+        q = np.repeat(q0[None, :], robots, axis=0)
+        index = np.arange(robots)[:, None]
+        coordinate = np.arange(1, nv + 1)[None, :]
+        s = (index % 1024 + 1) / 1025.0
+        v = 0.2 * np.cos(coordinate * 0.4 - s)
+        a = 0.1 * np.sin(coordinate * 0.3 + s)
+        tau = 0.15 * np.cos(coordinate * 0.2 + s)
+    else:
+        q = np.stack([np.asarray(articulus.random_configuration(model, seed=seed * 100003 + r),
+                                 dtype=np.float64) for r in range(robots)])
+        rng = np.random.default_rng([seed, robots])
+        v, a, tau = (rng.uniform(-1.0, 1.0, size=(robots, nv)) for _ in range(3))
+    return States(*(np.ascontiguousarray(x, dtype=np.float64) for x in (q, v, a, tau)))
+
+
+# ---- Articulus reference ---------------------------------------------------------------------
+
+
+def articulus_reference(articulus, model, states: States, row: str) -> np.ndarray:
+    """Articulus's output of `row` that the adapters return for the checks (double precision)."""
+    b = articulus.batch
+    workspace = b.BatchWorkspace(model, states.q.shape[0], threads=1)
+    q, v, a, tau, d = states.q, states.v, states.a, states.tau, states.direction
+    if row == "RNEA":
+        return b.rnea(workspace, q, v, a)
+    if row == "ABA":
+        return b.aba(workspace, q, v, tau)
+    if row == "CRBA":
+        return b.crba(workspace, q)
+    if row == "Minv":
+        return b.inverse_mass_matrix(workspace, q)
+    if row == "AG":
+        return b.centroidal_map(workspace, q)
+    if row == "CMM":
+        return b.centroidal_momentum(workspace, q, v)
+    if row == "RNEA-deriv":
+        return b.rnea_derivatives(workspace, q, v, a)[0]           # dtau/dq
+    if row == "ABA-deriv":
+        return b.aba_derivatives(workspace, q, v, tau)[0]           # da/dq
+    if row == "RNEA-jvp":
+        return b.rnea_jvp(workspace, q, v, a, d, d, d)[1]
+    if row == "ABA-jvp":
+        return b.aba_jvp(workspace, q, v, tau, d, d, d)[1]
+    if row == "M-matvec":
+        return b.mass_matvec(workspace, q, d)
+    if row == "Minv-matvec":
+        return b.inverse_mass_matvec(workspace, q, d)
+    if row == "RNEA-vjp":
+        return b.rnea_vjp(workspace, q, v, a, d)[1]                 # q_bar
+    if row == "ABA-vjp":
+        return b.aba_vjp(workspace, q, v, tau, d)[2]                # q_bar
+    if row == "M-matvec-vjp":
+        return b.mass_matvec_vjp(workspace, q, d, d)[1]             # q_bar
+    if row == "Minv-matvec-vjp":
+        return b.inverse_mass_matvec_vjp(workspace, q, d, d)[1]     # q_bar
+    raise ValueError(row)
+
+
+# ---- timing and output ------------------------------------------------------------------------
+
+
+def time_samples(call: Callable[[], object], sync: Callable[[], None], samples: int,
+                 sample_ms: float, warmup_ms: float, max_call_s: float = float("inf")) -> float:
+    """Seconds per call: `warmup_ms` of untimed calls, then the median of `samples` samples of
+    about `sample_ms` each (the C++ benchmarks' timing). `sync` waits for the last call. The
+    first call (which compiles) is untimed; a second call longer than `max_call_s` is the
+    measurement."""
+    import time
+
+    def run(calls: int) -> float:
+        start = time.perf_counter()
+        for _ in range(calls):
+            call()
+        sync()
+        return time.perf_counter() - start
+
+    run(1)
+    first = run(1)
+    if first > max_call_s:
+        return first
+    calls = max(1, int(warmup_ms * 1e-3 / max(first, 1e-9)))
+    per_call = run(calls) / calls
+    calls = max(1, int(sample_ms * 1e-3 / max(per_call, 1e-9)))
+    return float(np.median([run(calls) / calls for _ in range(samples)]))
+
+
+class Rows:
+    """Prints a RESULT line per row and writes the C++ CSV schema."""
+
+    def __init__(self, path: str | None):
+        import csv
+
+        self.handle = open(path, "w", newline="") if path else None
+        self.writer = csv.writer(self.handle) if self.handle else None
+        if self.writer:
+            self.writer.writerow(CSV_FIELDS)
+
+    def record(self, model: str, pose: str, precision: str, backend: str, robots: int,
+               row: str, mode: str, seconds: float) -> None:
+        ns = seconds * 1e9
+        print(f"RESULT model={model} pose={pose} precision={precision} backend={backend} "
+              f"robots={robots} row={row} mode={mode} ns_per_robot={ns / robots:.1f}", flush=True)
+        if self.writer:
+            self.writer.writerow([FAMILIES[row], model, pose, precision, "", backend, robots, row,
+                                  mode, f"{ns:.10g}", f"{ns / robots:.10g}", ""])
+            self.handle.flush()
+
+
+def compare(label: str, expected: np.ndarray, actual: np.ndarray, precision: str) -> None:
+    expected = np.asarray(expected, dtype=np.float64)
+    actual = np.asarray(actual, dtype=np.float64)
+    if expected.shape != actual.shape:
+        raise RuntimeError(f"{label}: shape {actual.shape}, Articulus {expected.shape}")
+    rtol, atol = TOLERANCES[precision]
+    scale = max(1.0, float(np.max(np.abs(expected))))
+    difference = float(np.max(np.abs(expected - actual)))
+    ok = np.allclose(actual, expected, rtol=rtol, atol=atol * scale)
+    print(f"CHECK {label} max_abs_diff={difference:.3g} status={'ok' if ok else 'mismatch'}",
+          flush=True)
+    if not ok:
+        raise RuntimeError(f"{label}: differs from Articulus (max |difference| {difference:g})")
+
+
+# ---- main ------------------------------------------------------------------------------------
+
+
+def configure_threads(args) -> None:
+    """Thread settings that must precede the framework's import."""
+    threads = str(args.threads)
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+    if args.library == "frax":
+        flags = ["--xla_cpu_scheduler_type=CPU_SCHEDULER_TYPE_MEMORY_OPTIMIZED"]
+        if args.device == "cpu" and args.threads > 1 and args.frax_cpu_mode == "shard":
+            flags += ["--xla_cpu_multi_thread_eigen=false",
+                      f"--xla_force_host_platform_device_count={threads}"]
+        elif args.device == "cpu" and args.threads > 1:
+            # XLA's intra-op threads use the cores the process is pinned to.
+            flags += ["--xla_cpu_multi_thread_eigen=true"]
+        else:
+            flags += ["--xla_cpu_multi_thread_eigen=false"]
+        os.environ["XLA_FLAGS"] = " ".join(flags)
+        if args.device == "cpu":
+            os.environ["JAX_PLATFORMS"] = "cpu"
+        # TF32 matmuls on the GPU otherwise (frax recommends it).
+        os.environ.setdefault("JAX_DEFAULT_MATMUL_PRECISION", "float32")
+    os.environ["OMP_NUM_THREADS"] = threads
+    os.environ["MKL_NUM_THREADS"] = threads
+
+
+def backend_name(args) -> str:
+    library = {"frax": "frax", "bard": "Bard", "grid": "GRiD"}[args.library]
+    if args.device == "cuda":
+        return f"{library}-CUDA-{'f32' if args.precision == 'float' else 'f64'}"
+    return f"{library}-CPU" if args.threads == 1 else f"{library}-CPU-{args.threads}T"
+
+
+def main() -> None:
+    args = parse_args()
+    configure_threads(args)
+    articulus = import_articulus()
+    if args.library == "frax":
+        from adapters.frax_adapter import Adapter
+    elif args.library == "bard":
+        from adapters.bard_adapter import Adapter
+    else:
+        from adapters.grid_adapter import Adapter
+    adapter = Adapter(args)
+    rows_out = Rows(args.csv)
+    backend = backend_name(args)
+    for variant in args.models:
+        urdf, floating = VARIANTS[variant]
+        if not adapter.supports(variant):
+            print(f"SKIP {variant}: {args.library} has no mimic joints", flush=True)
+            continue
+        robot = variant.split("-")[0]
+        model = load_model(articulus, urdf, "double", floating_base=floating)
+        loaded = adapter.load(variant, urdf, floating, model, max(args.robots))
+        for pose in args.poses:
+            pose_name = ("standing" if robot == "go2" else "neutral") if pose == "nominal" \
+                else "random"
+            over_budget: set[str] = set()
+            failed: set[str] = set()
+            for robots in args.robots:
+                states = make_states(articulus, model, robot, pose, robots, args.seed)
+                for row, operation in loaded.operations(states).items():
+                    if row not in args.rows or row in over_budget or row in failed:
+                        continue
+                    label = (f"{args.library} {variant} {pose_name} {args.device} "
+                             f"{args.precision} robots={robots} {row}")
+                    checkable = pose == "nominal" and (
+                        not floating or FAMILIES[row] in ("dynamics", "centroidal")
+                        or row == "Minv")
+                    try:
+                        operation.compute()
+                        operation.sync()
+                    except Exception as error:   # the library cannot compute this row here
+                        failed.add(row)
+                        print(f"SKIP {label}: {type(error).__name__}: "
+                              f"{str(error).splitlines()[0][:160]}", flush=True)
+                        continue
+                    if not args.no_check and checkable and operation.result is not None:
+                        compare(label, articulus_reference(articulus, model, states, row),
+                                operation.result(), args.precision)
+                    seconds = time_samples(operation.compute, operation.sync, args.samples,
+                                           args.sample_ms, args.warmup_ms, args.max_call_s)
+                    rows_out.record(variant, pose_name, args.precision, backend, robots, row,
+                                    "compute", seconds)
+                    if seconds > args.max_call_s:
+                        over_budget.add(row)
+                        print(f"SKIP {label}: {seconds:.1f} s per call, larger batches skipped",
+                              flush=True)
+                    if operation.end_to_end is not None:
+                        seconds = time_samples(operation.end_to_end, operation.sync,
+                                               args.samples, args.sample_ms, args.warmup_ms,
+                                               args.max_call_s)
+                        rows_out.record(variant, pose_name, args.precision, backend, robots,
+                                        row, "end-to-end", seconds)
+                    del operation
+        del loaded
+
+
+if __name__ == "__main__":
+    main()

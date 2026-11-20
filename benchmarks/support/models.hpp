@@ -47,37 +47,43 @@ namespace articulus::benchmarks
 
     // panda and talos load the mimic-less copies (scripts/benchmarks/strip_mimic.py) that every
     // library in the comparisons loads; the -mimic variants load the originals with their mimic
-    // joints enforced.
+    // joints enforced. The -floating variants add a free-flyer base (the simulation family
+    // skips them: its scenarios choose their own base).
     struct ModelSpec
     {
         std::string_view name;
         std::string_view label;
         std::string_view urdf; // relative to the URDF asset directory; empty for the arm
         bool mimic { false };
+        bool floating { false };
         // Pinocchio 4.1 rejects Talos's mimic joints ("The parent joint of the mimic joint is
         // not in the kinematic tree").
         bool pinocchio { true };
     };
 
-    inline constexpr std::array<ModelSpec, 8> model_specs = {
+    inline constexpr std::array<ModelSpec, 11> model_specs = {
         ModelSpec { "arm", "7-DoF arm", "" },
         ModelSpec { "a1", "a1", "a1/a1.urdf" },
         ModelSpec { "g1", "g1", "g1/g1_23dof.urdf" },
+        ModelSpec { "g1-floating", "g1 (floating base)", "g1/g1_23dof.urdf", false, true },
         ModelSpec { "go2", "go2", "go2/go2.urdf" },
+        ModelSpec { "go2-floating", "go2 (floating base)", "go2/go2.urdf", false, true },
         ModelSpec { "panda", "panda", "panda/panda_no_mimic.urdf" },
         ModelSpec { "panda-mimic", "panda (mimic joints)", "panda/panda.urdf", true },
         ModelSpec { "talos", "talos", "talos/talos_no_mimic.urdf" },
-        ModelSpec { "talos-mimic", "talos (mimic joints)", "talos/talos.urdf", true, false },
+        ModelSpec { "talos-floating", "talos (floating base)", "talos/talos_no_mimic.urdf", false,
+            true },
+        ModelSpec { "talos-mimic", "talos (mimic joints)", "talos/talos.urdf", true, false, false },
     };
 
     inline bool is_urdf(const ModelSpec& spec) { return !spec.urdf.empty(); }
 
-    // The robot a model variant is built from (panda for panda-mimic), for the per-robot
-    // contacts, frames and forces.
+    // The robot a model variant is built from (panda for panda-mimic, go2 for go2-floating), for
+    // the per-robot poses, contacts, frames and forces.
     inline std::string_view robot_name(const ModelSpec& spec)
     {
         const std::string_view name = spec.name;
-        return spec.mimic ? name.substr(0, name.rfind("-mimic")) : name;
+        return name.substr(0, name.find('-'));
     }
 
     // The selected models. --model all skips the URDF assets when the build has no URDF
@@ -162,7 +168,7 @@ namespace articulus::benchmarks
 
     inline Model<double> load_model(const ModelSpec& spec, const Options& options)
     {
-        return load_model(spec, options, options.free_floating_base);
+        return load_model(spec, options, spec.floating);
     }
 
     // A model's nv values for every robot, in the layout of the uploads.
@@ -302,7 +308,7 @@ namespace articulus::benchmarks
             return model.add_frame("articulus_benchmark_" + link, model.body_index(link));
         };
         std::vector<Contact> contacts;
-        if (spec.name == "a1" || spec.name == "go2") {
+        if (robot_name(spec) == "a1" || robot_name(spec) == "go2") {
             for (const char* foot : { "FL_foot", "FR_foot", "RL_foot", "RR_foot" }) {
                 contacts.push_back(point(site(foot)));
             }
@@ -354,9 +360,6 @@ namespace articulus::benchmarks
     {
         std::string text = std::to_string(model.nv()) + " DoF, "
             + std::to_string(model.num_bodies()) + " bodies";
-        if (state_mode().random) {
-            text += "; state: random (seed " + std::to_string(state_mode().seed) + ")";
-        }
         text += "; runtime validation: ";
         text += ARTICULUS_ENABLE_RUNTIME_VALIDATION ? "on" : "off";
         return text;
@@ -376,7 +379,8 @@ namespace articulus::benchmarks
         for (const ModelSpec& spec : selected_models(options)) {
             Model<double> model = load_model(spec, options);
             const KinematicsTargets targets = add_benchmark_targets(model);
-            for (const std::string_view pose : selected_poses(options.pose, spec.name == "go2")) {
+            for (const std::string_view pose :
+                selected_poses(options.pose, robot_name(spec) == "go2")) {
                 begin_model_section(spec, model, pose);
                 function(spec, model, targets, pose);
             }

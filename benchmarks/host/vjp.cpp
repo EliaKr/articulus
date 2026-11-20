@@ -210,10 +210,10 @@ namespace articulus::benchmarks
             VjpWorkspace<T> vjp;
         };
 
-        // CPU-<N>T rows of RNEA-vjp and ABA-vjp, as the derivatives family's CPU-<N>T rows: the
-        // scalar VJP of every robot, each with its own inputs and cotangent, on --threads workers.
-        // A robot's slot holds its three cotangents, q_bar first (the checksum, as on the other
-        // backends), then the primal.
+        // CPU-<N>T rows of RNEA-vjp, ABA-vjp, M-matvec-vjp and Minv-matvec-vjp, as the derivatives
+        // family's CPU-<N>T rows: the scalar VJP of every robot, each with its own inputs and
+        // cotangent, on --threads workers. A robot's slot holds its cotangents, q_bar first (the
+        // checksum, as on the other backends), then the primal.
         template <class T>
         void cpu_loop_rows(
             const Options& options, const Model<T>& model, const BatchState<T>& state)
@@ -255,6 +255,15 @@ namespace articulus::benchmarks
                 articulus::aba_vjp(model, w.workspace, w.vjp, in.q.data() + r * nq,
                     in.v.data() + r * n, in.tau.data() + r * n, c.a_bar.data() + r * n, o + 3 * n,
                     o + 2 * n, o, o + n);
+            });
+            // The matvec VJPs' cotangents: q_bar, x_bar.
+            loop_row("M-matvec-vjp", [&](VjpWorker<T>& w, std::size_t r, T* o) {
+                articulus::mass_matvec_vjp(model, w.workspace, w.vjp, in.q.data() + r * nq,
+                    c.x_mvp.data() + r * n, c.y_bar.data() + r * n, o + 2 * n, o, o + n);
+            });
+            loop_row("Minv-matvec-vjp", [&](VjpWorker<T>& w, std::size_t r, T* o) {
+                articulus::inverse_mass_matvec_vjp(model, w.workspace, w.vjp, in.q.data() + r * nq,
+                    c.x_minv.data() + r * n, c.y_bar.data() + r * n, o + 2 * n, o, o + n);
             });
         }
 
@@ -370,7 +379,7 @@ namespace articulus::benchmarks
             const Model<double>& model, const BatchState<double>& state)
         {
             const pinocchio::Model pin_model
-                = make_pinocchio_model(spec, options.free_floating_base);
+                = make_pinocchio_model(spec);
             check_pinocchio_dimensions(model, pin_model, spec.name);
             pinocchio::Data data(pin_model);
             const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);

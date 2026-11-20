@@ -111,7 +111,7 @@ cells that is smaller than their spread is not meaningful.
 processes of `articulus_benchmarks` (the families split into balanced groups), each pinned
 to its own physical core with `taskset`, next to the CUDA sweep on a seventh core (in the
 first two repetitions only). Then the three SIMD sweeps run one after another, alone on
-the machine. All runs use `--model all --pose all --merge-fixed on`. The CPU frequency
+the machine. All runs use `--profile publish` (its models, both poses, `--merge-fixed on`). The CPU frequency
 governor was `powersave` (not fixed), which the variability summary reflects. The whole
 run took 4 hours.
 
@@ -162,19 +162,17 @@ the median range over the processes went from 8.0% to 5.1% at 4096 robots), so
 `run_benchmarks.sh` times the threaded sweeps with 5 ms samples
 (`--threaded-sample-ms`).
 
-**Input states.** By default (`--state fixed`, used for every published number) all robots
-in a batch share one named pose (`neutral`, or `standing`/`crouched` for Go2) as $q$, while
+**Input states.** Every model runs two poses (`--pose all`). In `nominal` all robots
+in a batch share one named pose (`neutral`, or `standing` for Go2) as $q$, while
 $v$, $a$ and $\tau$ are deterministic sinusoids whose phase depends on the robot index
 ($v=0.2\cos(0.4(i+1)-s)$, $a=0.1\sin(0.3(i+1)+s)$, $\tau=0.15\cos(0.2(i+1)+s)$
-with $s=(\text{robot} \bmod 1024+1)/1025$). `--state random [--seed N]` instead
+with $s=(\text{robot} \bmod 1024+1)/1025$). `random` (`--seed N`) instead
 gives every robot its own random configuration (valid on the manifolds and within joint
-limits) and `v`, `a`, `tau` uniform in `[-1, 1]`. In both modes a robot's state depends
+limits) and `v`, `a`, `tau` uniform in `[-1, 1]`. In both poses a robot's state depends
 only on its index (and the seed), never on the batch size, so robot 0 is identical across
 the single-robot CPU, Pinocchio, SIMD and CUDA rows of every process and every batch size,
-and their checksums are comparable. The multi-step simulation benchmark always starts
-from the fixed pose. Timings do not depend on the values in practice: on Talos, RNEA, ABA,
-CRBA and the three derivatives (scalar and SIMD) in `random` and `fixed` mode agree within
-run-to-run noise (a few percent). `run_benchmarks.sh` forwards `--state` and `--seed`.
+and their checksums are comparable. The multi-step simulation benchmark runs the
+`nominal` pose only. `run_benchmarks.sh` forwards `--seed`.
 
 **Checksums** are taken over the whole output of each algorithm for robot 0 (RNEA torques,
 ABA accelerations, CRBA/`Minv` matrices, the derivative matrices, the target body's or
