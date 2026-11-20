@@ -378,8 +378,7 @@ namespace articulus::benchmarks
         void pinocchio_rows(const Options& options, const ModelSpec& spec,
             const Model<double>& model, const BatchState<double>& state)
         {
-            const pinocchio::Model pin_model
-                = make_pinocchio_model(spec);
+            const pinocchio::Model pin_model = make_pinocchio_model(spec);
             check_pinocchio_dimensions(model, pin_model, spec.name);
             pinocchio::Data data(pin_model);
             const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);

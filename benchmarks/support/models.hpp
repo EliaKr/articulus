@@ -71,8 +71,8 @@ namespace articulus::benchmarks
         ModelSpec { "panda", "panda", "panda/panda_no_mimic.urdf" },
         ModelSpec { "panda-mimic", "panda (mimic joints)", "panda/panda.urdf", true },
         ModelSpec { "talos", "talos", "talos/talos_no_mimic.urdf" },
-        ModelSpec { "talos-floating", "talos (floating base)", "talos/talos_no_mimic.urdf", false,
-            true },
+        ModelSpec {
+            "talos-floating", "talos (floating base)", "talos/talos_no_mimic.urdf", false, true },
         ModelSpec { "talos-mimic", "talos (mimic joints)", "talos/talos.urdf", true, false, false },
     };
 

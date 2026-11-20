@@ -376,8 +376,7 @@ namespace articulus::benchmarks
                     [&] { return std::make_unique<CentroidalWorker<T>>(model); },
                     [&](CentroidalWorker<T>& w, int r) {
                         const std::size_t i = static_cast<std::size_t>(r);
-                        job(w, r, in.q.data() + i * nq, in.v.data() + i * nv,
-                            in.a.data() + i * nv);
+                        job(w, r, in.q.data() + i * nq, in.v.data() + i * nv, in.a.data() + i * nv);
                     },
                     [&] { return checksum_entries(out.data(), size); });
             };
@@ -657,8 +656,7 @@ namespace articulus::benchmarks
         void pinocchio_rows(const Options& options, const ModelSpec& spec,
             const Model<double>& model, const BatchState<double>& state)
         {
-            const pinocchio::Model pin_model
-                = make_pinocchio_model(spec);
+            const pinocchio::Model pin_model = make_pinocchio_model(spec);
             check_pinocchio_dimensions(model, pin_model, spec.name);
             pinocchio::Data data(pin_model);
             const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);
@@ -715,12 +713,10 @@ namespace articulus::benchmarks
         void pinocchio_loop_rows(const Options& options, const ModelSpec& spec,
             const Model<double>& model, const BatchState<double>& state)
         {
-            if (!wants_loops("Pinocchio-loop")
-                || !wants_any({ "AG", "CMM", "Centroidal-deriv" })) {
+            if (!wants_loops("Pinocchio-loop") || !wants_any({ "AG", "CMM", "Centroidal-deriv" })) {
                 return;
             }
-            const pinocchio::Model pin_model
-                = make_pinocchio_model(spec);
+            const pinocchio::Model pin_model = make_pinocchio_model(spec);
             check_pinocchio_dimensions(model, pin_model, spec.name);
             const int robots = options.robots;
             const std::size_t count = static_cast<std::size_t>(robots);
@@ -749,7 +745,8 @@ namespace articulus::benchmarks
                 options, "Pinocchio-loop", "AG",
                 [&] { return std::make_unique<pinocchio::Data>(pin_model); },
                 [&](pinocchio::Data& d, int r) {
-                    pinocchio::computeCentroidalMap(pin_model, d, in[static_cast<std::size_t>(r)].q);
+                    pinocchio::computeCentroidalMap(
+                        pin_model, d, in[static_cast<std::size_t>(r)].q);
                     slot(ag, r) = d.Ag;
                 },
                 [&] { return checksum_entries(ag.data(), 6 * nv); });
@@ -759,8 +756,8 @@ namespace articulus::benchmarks
                 [&](pinocchio::Data& d, int r) {
                     const PinocchioInputs& x = in[static_cast<std::size_t>(r)];
                     pinocchio::computeCentroidalMomentum(pin_model, d, x.q, x.v);
-                    Eigen::Map<Eigen::Matrix<double, 6, 1>>(hg.data() + 6 * static_cast<std::size_t>(r))
-                        = d.hg.toVector();
+                    Eigen::Map<Eigen::Matrix<double, 6, 1>>(
+                        hg.data() + 6 * static_cast<std::size_t>(r)) = d.hg.toVector();
                 },
                 [&] { return checksum_entries(hg.data(), 6); });
         }

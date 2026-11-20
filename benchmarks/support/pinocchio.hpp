@@ -69,7 +69,8 @@ namespace articulus::benchmarks
     {
         pinocchio::Model model;
         if (free_floating_base) {
-            pinocchio::urdf::buildModel(path, pinocchio::JointModelFreeFlyer(), model, false, mimic);
+            pinocchio::urdf::buildModel(
+                path, pinocchio::JointModelFreeFlyer(), model, false, mimic);
         } else {
             pinocchio::urdf::buildModel(path, model, false, mimic);
         }

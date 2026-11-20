@@ -92,7 +92,8 @@ namespace articulus::benchmarks
         bool wants(std::string_view algorithm) const
         {
             return (filter_.empty() || algorithm.find(filter_) != std::string_view::npos)
-                && (rows_.empty() || std::find(rows_.begin(), rows_.end(), algorithm) != rows_.end());
+                && (rows_.empty()
+                    || std::find(rows_.begin(), rows_.end(), algorithm) != rows_.end());
         }
 
         // Whether `backend` ("CPU", "SIMD", "Pinocchio...", "CUDA-...", or the batched loops

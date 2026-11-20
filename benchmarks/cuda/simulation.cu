@@ -247,7 +247,8 @@ namespace articulus::benchmarks
                     auto host_model = load_model(spec, options, scenario.free_floating_base);
                     std::vector<std::string> force_frames;
                     if (uses_floating_balance(scenario)) {
-                        for (const std::string_view link : external_force_frames(robot_name(spec))) {
+                        for (const std::string_view link :
+                            external_force_frames(robot_name(spec))) {
                             force_frames.push_back(
                                 ensure_articulus_force_frame(host_model, robot_name(spec), link));
                         }
@@ -264,8 +265,8 @@ namespace articulus::benchmarks
                         if (uses_floating_balance(scenario)) {
                             // Panda has a single contact frame: start directly at the
                             // full-wrench fallback (same heuristic as the host rows).
-                            const auto wrenches = solve_static_contact_wrenches(
-                                host_model, initial_q.data(), force_frames, robot_name(spec) == "panda");
+                            const auto wrenches = solve_static_contact_wrenches(host_model,
+                                initial_q.data(), force_frames, robot_name(spec) == "panda");
                             external_forces
                                 = combine_frame_external_forces(host_model, force_frames, wrenches);
                         }

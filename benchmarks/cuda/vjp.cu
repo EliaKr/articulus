@@ -43,27 +43,28 @@ namespace articulus::benchmarks
                 // rnea_vjp() overwrites tau and aba_vjp() a; restore the state before each.
                 // "end-to-end" uploads the state, input and cotangent seed the product reads,
                 // then downloads every cotangent.
-                const auto product_row = [&](const char* algorithm, auto&& compute, auto&& q_bar,
-                                     auto&& upload_inputs, std::initializer_list<T* (*)(articulus::cuda::Batch<T>&)>
-                                                               other_cotangents) {
-                    setup.upload();
-                    const auto checksum = [&] {
-                        batch.download(q_bar(), output);
-                        return setup.robot0(output, setup.nv);
-                    };
-                    cuda_compute_row<T>(options, algorithm, compute, checksum);
-                    cuda_end_to_end_row<T>(
-                        options, algorithm,
-                        [&] {
-                            upload_inputs();
-                            compute();
-                            batch.download(q_bar(), output);
-                            for (const auto cotangent : other_cotangents) {
-                                batch.download(cotangent(batch), cotangents);
-                            }
-                        },
-                        checksum);
-                };
+                const auto product_row
+                    = [&](const char* algorithm, auto&& compute, auto&& q_bar, auto&& upload_inputs,
+                          std::initializer_list<T* (*)(articulus::cuda::Batch<T>&)>
+                              other_cotangents) {
+                          setup.upload();
+                          const auto checksum = [&] {
+                              batch.download(q_bar(), output);
+                              return setup.robot0(output, setup.nv);
+                          };
+                          cuda_compute_row<T>(options, algorithm, compute, checksum);
+                          cuda_end_to_end_row<T>(
+                              options, algorithm,
+                              [&] {
+                                  upload_inputs();
+                                  compute();
+                                  batch.download(q_bar(), output);
+                                  for (const auto cotangent : other_cotangents) {
+                                      batch.download(cotangent(batch), cotangents);
+                                  }
+                              },
+                              checksum);
+                      };
                 const auto row = [&](const char* algorithm, auto&& compute, auto&& q_bar) {
                     setup.upload();
                     cuda_compute_row<T>(options, algorithm, compute, [&] {
@@ -102,7 +103,9 @@ namespace articulus::benchmarks
                         batch.upload_da(da);
                         batch.upload_inverse_mass_matvec_vjp_y_bar(y_bar);
                     },
-                    { [](articulus::cuda::Batch<T>& b) { return b.mass_matvec_vjp_x_bar_device(); } });
+                    { [](articulus::cuda::Batch<T>& b) {
+                        return b.mass_matvec_vjp_x_bar_device();
+                    } });
                 product_row(
                     "Minv-matvec-vjp",
                     [&] { articulus::cuda::inverse_mass_matvec_vjp(device_model, batch); },
@@ -112,7 +115,9 @@ namespace articulus::benchmarks
                         batch.upload_dtau(dtau);
                         batch.upload_inverse_mass_matvec_vjp_y_bar(y_bar);
                     },
-                    { [](articulus::cuda::Batch<T>& b) { return b.inverse_mass_matvec_vjp_x_bar_device(); } });
+                    { [](articulus::cuda::Batch<T>& b) {
+                        return b.inverse_mass_matvec_vjp_x_bar_device();
+                    } });
 
                 const std::vector<int> frames { targets.frame };
                 const std::vector<T> frame_bar

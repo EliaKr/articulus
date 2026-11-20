@@ -542,8 +542,8 @@ namespace articulus::benchmarks
             if (uses_floating_balance(scenario)) {
                 force_links = external_force_frames(robot_name(spec));
                 for (const std::string_view force_link : force_links) {
-                    force_frames.push_back(
-                        ensure_articulus_force_frame(articulus_model, robot_name(spec), force_link));
+                    force_frames.push_back(ensure_articulus_force_frame(
+                        articulus_model, robot_name(spec), force_link));
                 }
             }
             for (const std::string_view pose :
@@ -563,8 +563,8 @@ namespace articulus::benchmarks
                     // contact can never balance a full 6-DoF wrench with; start
                     // directly at the full-wrench fallback instead of a doomed
                     // first attempt (same heuristic on both solvers).
-                    articulus_wrenches = solve_static_contact_wrenches(
-                        articulus_model, initial_q.data(), force_frames, robot_name(spec) == "panda");
+                    articulus_wrenches = solve_static_contact_wrenches(articulus_model,
+                        initial_q.data(), force_frames, robot_name(spec) == "panda");
                 }
                 const auto articulus_external_forces = combine_frame_external_forces(
                     articulus_model, force_frames, articulus_wrenches);
@@ -575,9 +575,9 @@ namespace articulus::benchmarks
                 details << model_details(articulus_model) << "; semi-implicit Euler, "
                         << options.simulation_steps << " steps of " << timestep << " s; "
                         << scenario.description;
-                report().begin_section({ std::string(spec.name), std::string(spec.label),
-                    std::string(pose), { }, std::string(scenario.name), details.str(),
-                    spec.mimic, spec.pinocchio });
+                report().begin_section(
+                    { std::string(spec.name), std::string(spec.label), std::string(pose), { },
+                        std::string(scenario.name), details.str(), spec.mimic, spec.pinocchio });
                 const std::string algorithm = "SE-Euler-" + std::string(scenario.name);
                 if (!report().wants(algorithm)) {
                     continue;
@@ -600,7 +600,8 @@ namespace articulus::benchmarks
 
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
                 if constexpr (std::is_same_v<T, double>) {
-                    if (!want_pinocchio_rows<T>(options) || !report().pinocchio_accepts(algorithm)) {
+                    if (!want_pinocchio_rows<T>(options)
+                        || !report().pinocchio_accepts(algorithm)) {
                         continue;
                     }
                     const auto pinocchio_model

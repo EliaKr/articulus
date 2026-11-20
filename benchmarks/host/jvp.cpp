@@ -300,8 +300,7 @@ namespace articulus::benchmarks
         void pinocchio_rows(const Options& options, const ModelSpec& spec,
             const Model<double>& model, const BatchState<double>& state)
         {
-            const pinocchio::Model pin_model
-                = make_pinocchio_model(spec);
+            const pinocchio::Model pin_model = make_pinocchio_model(spec);
             check_pinocchio_dimensions(model, pin_model, spec.name);
             pinocchio::Data data(pin_model);
             const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);
@@ -354,9 +353,8 @@ namespace articulus::benchmarks
             // The same dense routes over a batch (Pinocchio-<N>T): every robot's dense matrices,
             // then its product into its slot. Every robot takes robot 0's tangent.
             using Out = Eigen::Map<Eigen::VectorXd>;
-            const auto product_checksum = [](const Eigen::VectorXd& product) {
-                return checksum_matrix(product);
-            };
+            const auto product_checksum
+                = [](const Eigen::VectorXd& product) { return checksum_matrix(product); };
             const std::size_t n = static_cast<std::size_t>(pin_model.nv);
             pinocchio_loop_row(
                 options, model, pin_model, state, "RNEA-deriv+CRBA+matvec", n,
@@ -370,8 +368,8 @@ namespace articulus::benchmarks
                     y.noalias() += d.M.selfadjointView<Eigen::Upper>() * da;
                 },
                 [&](const pinocchio::Data& d) {
-                    return product_checksum(d.dtau_dq * dq + d.dtau_dv * dv
-                        + d.M.selfadjointView<Eigen::Upper>() * da);
+                    return product_checksum(
+                        d.dtau_dq * dq + d.dtau_dv * dv + d.M.selfadjointView<Eigen::Upper>() * da);
                 });
             pinocchio_loop_row(
                 options, model, pin_model, state, "CRBA+matvec", n,

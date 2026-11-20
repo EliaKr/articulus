@@ -251,9 +251,8 @@ namespace articulus::benchmarks
                 options.models.clear();
                 for (std::string& name : detail::split_list(value)) {
                     detail::require_one_of(name,
-                        { "arm", "chain", "a1", "g1", "g1-floating", "go2", "go2-floating",
-                            "panda", "panda-mimic", "talos", "talos-floating", "talos-mimic",
-                            "all" },
+                        { "arm", "chain", "a1", "g1", "g1-floating", "go2", "go2-floating", "panda",
+                            "panda-mimic", "talos", "talos-floating", "talos-mimic", "all" },
                         "--model");
                     if (name == "all") {
                         options.models.clear();
