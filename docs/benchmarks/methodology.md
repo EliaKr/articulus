@@ -198,9 +198,10 @@ API, which the zero-copy `BatchView` avoids).
 ## Important comparison details
 
 Panda and Talos contain URDF mimic joints (gripper fingers, hands). The
-benchmarks accept `--mimic independent|constrain`: `independent` (the default
-used for all tables below) loads them as free coordinates; `constrain`
-enforces the mimic relation. With `constrain` on scalar CPU, ABA costs
+`panda` and `talos` models (used for all tables below) load copies of the URDFs
+without the mimic tags, so the mimicked joints are free coordinates in every
+library; `panda-mimic` and `talos-mimic` enforce the mimic relation. With the mimic
+joints enforced, scalar-CPU ABA costs
 1202 vs 1565 ns (Panda, independent vs constrained) and 5747 vs 6858 ns
 (Talos); CRBA 458/519 and 2383/2771 ns; Minv 1397/1790 and 10917/9577 ns.
 Models without mimic joints are unaffected (within noise) by the mimic support.

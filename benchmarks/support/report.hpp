@@ -44,12 +44,14 @@ namespace articulus::benchmarks
 
     struct Section
     {
-        std::string model; // arm, a1, g1, go2, panda, talos
+        std::string model; // a ModelSpec name
         std::string label; // human-readable model description for the text header
         std::string pose;
         std::string precision; // double or float
         std::string scenario; // simulation scenario, empty otherwise
         std::string details; // extra text-header line(s)
+        bool mimic { false }; // the model enforces URDF mimic joints
+        bool pinocchio { true }; // Pinocchio can load the model
     };
 
     class Report
@@ -108,6 +110,21 @@ namespace articulus::benchmarks
             }
             return backends_.empty()
                 || std::find(backends_.begin(), backends_.end(), name) != backends_.end();
+        }
+
+        // Whether Pinocchio can load the current model.
+        bool pinocchio_loads_model() const { return section_.pinocchio; }
+
+        // Whether Pinocchio runs `algorithm` on the current model. With mimic joints only RNEA,
+        // CRBA and the centroidal map: its other algorithms do not support them (they assert in
+        // debug builds and compute wrong values otherwise).
+        bool pinocchio_accepts(std::string_view algorithm) const
+        {
+            if (!pinocchio_loads_model()) {
+                return false;
+            }
+            return !section_.mimic || algorithm == "RNEA" || algorithm == "CRBA"
+                || algorithm == "CMM";
         }
 
         // Whether only the batched backends (SIMD, CUDA) run: the runner sets it for every
@@ -279,7 +296,8 @@ namespace articulus::benchmarks
     double host_row(const Options& options, std::string_view backend, int robots,
         std::string_view mode, std::string_view algorithm, Compute&& compute, Checksum&& checksum)
     {
-        if (!report().wants(algorithm) || !report().wants_backend(backend)) {
+        if (!report().wants(algorithm) || !report().wants_backend(backend)
+            || (backend.rfind("Pinocchio", 0) == 0 && !report().pinocchio_accepts(algorithm))) {
             return no_checksum;
         }
         const double ns = time_host(options, compute);

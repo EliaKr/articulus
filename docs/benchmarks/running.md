@@ -91,9 +91,15 @@ frame rows are comparable across assets.
 
 ### Models, states and precision
 
-`--model arm|a1|g1|go2|panda|talos|all` selects the models (`chain` is an alias
-of `arm`). The arm is a small synthetic 7-DoF model; the others load the
-URDF assets in `assets/urdf/` and need `ARTICULUS_BUILD_URDF=ON` (the default).
+`--model NAME[,NAME...]|all` selects the models: `arm`, `a1`, `g1`, `go2`, `panda`,
+`panda-mimic`, `talos`, `talos-mimic` (`chain` is an alias of `arm`). The arm is a
+small synthetic 7-DoF model; the others load the URDF assets in `assets/urdf/` and
+need `ARTICULUS_BUILD_URDF=ON` (the default). `panda` and `talos` load the
+mimic-less copies of the URDFs (written by `scripts/benchmarks/strip_mimic.py`) that
+every library of the cross-library comparisons loads: the mimicked joints are
+ordinary joints. The `-mimic` variants load the original URDFs with the mimic joints
+enforced; Pinocchio then runs only RNEA, CRBA and the centroidal map, the algorithms
+it supports mimic joints in.
 Go2 accepts `--pose neutral|standing|crouched|all` (`standing` is the default);
 the other models use their neutral configuration. Fixed-joint components are
 merged by default (`--merge-fixed on`), which matches Pinocchio's URDF loader;
@@ -103,9 +109,6 @@ declare one (seven configuration values `w,x,y,z,tx,ty,tz` and six tangent
 values `angular[3],linear[3]`); the Pinocchio rows then use a free-flyer.
 `--parameters per-robot` runs the model's own inertias and gravity through the per-robot read path, so
 the checksums stay the same (see [Per-robot parameters](parameters.md)).
-
-`--mimic constrain` loads URDF mimic joints as enforced constraints; Pinocchio
-has no mimic constraints, so its rows are skipped in that mode.
 
 `--joint-dynamics on` adds armature, damping and friction to every scalar joint, on
 the model; with `--parameters per-robot` they also go through the per-robot read path.
@@ -202,7 +205,8 @@ The optional benchmarks are two executables, `articulus_benchmarks` (host) and
 prints them; `--family` and `--filter` select; see
 [`benchmarks/README.md`](https://github.com/upatras-lar/articulus/blob/master/benchmarks/README.md) for the layout). They support a
 synthetic 7-DoF arm plus the A1, G1, Go2, Panda, and Talos URDFs through
-`--model arm|a1|g1|go2|panda|talos|all` (`chain` remains accepted as an alias).
+`--model` (a list of `arm`, `a1`, `g1`, `go2`, `panda`, `panda-mimic`, `talos`,
+`talos-mimic`, or `all`; `chain` remains accepted as an alias of `arm`).
 Pinocchio, when enabled with
 `-DARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`, contributes only single-robot
 scalar CPU reference rows for every selected model; it is not linked into the

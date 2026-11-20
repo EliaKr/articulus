@@ -49,14 +49,12 @@ namespace articulus::benchmarks
         double warmup_ms { 10.0 };
         // Add every sample to the CSV row (column `samples`), for studying the timing noise.
         bool dump_samples { false };
-        std::string model { "all" };
+        // Models to run (empty = all), in model_specs order.
+        std::vector<std::string> models;
         std::string pose { "standing" };
         bool merge_fixed_joints { true };
         // Non-simulation families only: every simulation scenario picks its own base.
         bool free_floating_base { false };
-        // Load URDF <mimic> joints as enforced constraints. Pinocchio has no mimic
-        // constraints, so its rows are skipped in this mode.
-        bool constrain_mimic { false };
         // Run the inertias and gravity through the per-robot read path, with the model's own
         // values so that every checksum stays the same (see apply_parameter_mode).
         bool per_robot_parameters { false };
@@ -173,7 +171,8 @@ namespace articulus::benchmarks
                "all)\n"
                "  --filter TEXT                  run only algorithms whose name contains TEXT\n"
                "  --output text|csv              human-readable rows or CSV for make_tables.py\n"
-               "  --model arm|a1|g1|go2|panda|talos|all\n"
+               "  --model NAME[,NAME...]|all     arm, a1, g1, go2, panda, panda-mimic, talos,\n"
+               "                                 talos-mimic (-mimic: URDF mimic joints enforced)\n"
                "  --pose neutral|standing|crouched|all   (standing/crouched apply to Go2)\n"
                "  --robots N[,N...]              batch sizes, run in turn (CPU/Pinocchio rows "
                "once)\n"
@@ -183,7 +182,6 @@ namespace articulus::benchmarks
                "  --state fixed|random --seed N\n"
                "  --merge-fixed on|off\n"
                "  --free-floating-base on|off    (simulation scenarios choose their own base)\n"
-               "  --mimic independent|constrain  (constrain skips the Pinocchio rows)\n"
                "  --parameters shared|per-robot  (the model's values through the shared or "
                "per-robot read path)\n"
                "  --joint-dynamics on|off        (armature, damping and friction on the scalar "
@@ -245,9 +243,18 @@ namespace articulus::benchmarks
             } else if (argument == "--dump-samples") {
                 options.dump_samples = detail::parse_switch(value, "--dump-samples");
             } else if (argument == "--model") {
-                detail::require_one_of(value,
-                    { "arm", "chain", "a1", "g1", "go2", "panda", "talos", "all" }, "--model");
-                options.model = std::string_view(value) == "chain" ? "arm" : value;
+                options.models.clear();
+                for (std::string& name : detail::split_list(value)) {
+                    detail::require_one_of(name,
+                        { "arm", "chain", "a1", "g1", "go2", "panda", "panda-mimic", "talos",
+                            "talos-mimic", "all" },
+                        "--model");
+                    if (name == "all") {
+                        options.models.clear();
+                        break;
+                    }
+                    options.models.push_back(name == "chain" ? "arm" : name);
+                }
             } else if (argument == "--pose") {
                 detail::require_one_of(
                     value, { "neutral", "standing", "crouched", "all" }, "--pose");
@@ -272,9 +279,6 @@ namespace articulus::benchmarks
                 options.per_robot_parameters = std::string_view(value) == "per-robot";
             } else if (argument == "--joint-dynamics") {
                 options.joint_dynamics = detail::parse_switch(value, "--joint-dynamics");
-            } else if (argument == "--mimic") {
-                detail::require_one_of(value, { "independent", "constrain" }, "--mimic");
-                options.constrain_mimic = std::string_view(value) == "constrain";
             } else if (argument == "--simulation-scenario") {
                 detail::require_one_of(value,
                     { "all", "fixed-gravity-comp", "fixed-pid-sine", "floating-gravity-comp" },

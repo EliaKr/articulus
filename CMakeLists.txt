@@ -533,6 +533,18 @@ if(ARTICULUS_BUILD_BENCHMARKS)
                         SKIP_RETURN_CODE 77)
                 endif()
             endif()
+            # Enforced mimic joints (Pinocchio runs only the algorithms that support them).
+            if(_urdf)
+                add_test(NAME ${target}.${_family}_mimic
+                    COMMAND ${target} --family ${_family} --model panda-mimic --precision both
+                        --robots 5 --samples 1 --sample-ms 0 --warmup-ms 0 --simulation-steps 3)
+                set_tests_properties(${target}.${_family}_mimic PROPERTIES
+                    LABELS "benchmark;benchmark_${_family}")
+                if(ARG_CUDA)
+                    set_tests_properties(${target}.${_family}_mimic PROPERTIES
+                        SKIP_RETURN_CODE 77)
+                endif()
+            endif()
             # The multi-threaded SIMD rows (SIMD-<N>T; the other host rows are skipped).
             if(NOT ARG_CUDA)
                 add_test(NAME ${target}.${_family}_threads

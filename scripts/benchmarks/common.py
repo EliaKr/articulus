@@ -19,12 +19,16 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSET_DIR = ROOT / "assets" / "urdf"
+# panda and talos are the mimic-less copies (strip_mimic.py) every library loads, so no library
+# adds or removes coordinates of its own; the -mimic variants enforce the original mimic joints.
 URDFS = {
     "a1": ASSET_DIR / "a1" / "a1.urdf",
     "g1": ASSET_DIR / "g1" / "g1_23dof.urdf",
     "go2": ASSET_DIR / "go2" / "go2.urdf",
-    "panda": ASSET_DIR / "panda" / "panda.urdf",
-    "talos": ASSET_DIR / "talos" / "talos.urdf",
+    "panda": ASSET_DIR / "panda" / "panda_no_mimic.urdf",
+    "panda-mimic": ASSET_DIR / "panda" / "panda.urdf",
+    "talos": ASSET_DIR / "talos" / "talos_no_mimic.urdf",
+    "talos-mimic": ASSET_DIR / "talos" / "talos.urdf",
     "talos_reduced": ASSET_DIR / "talos" / "talos_reduced.urdf",
 }
 CSV_FIELDS = ("family", "model", "pose", "precision", "scenario", "backend", "robots",
@@ -77,9 +81,9 @@ def precision_dtype(name: str) -> np.dtype:
 
 def load_model(articulus, name: str, precision: str, merge_fixed: bool = True,
                floating_base: bool = False):
-    # Mimic joints load as independent coordinates, like the C++ benchmarks' default.
     model = articulus.load_urdf(str(URDFS[name]), merge_fixed_joints=merge_fixed,
-                                free_floating_base=floating_base, allow_mimic_joints=True)
+                                free_floating_base=floating_base,
+                                constrain_mimic_joints=name.endswith("-mimic"))
     return model if precision == "double" else model.to_float32()
 
 

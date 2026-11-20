@@ -244,9 +244,9 @@ namespace articulus::benchmarks
                     auto host_model = load_model(spec, options, scenario.free_floating_base);
                     std::vector<std::string> force_frames;
                     if (uses_floating_balance(scenario)) {
-                        for (const std::string_view link : external_force_frames(spec.name)) {
+                        for (const std::string_view link : external_force_frames(robot_name(spec))) {
                             force_frames.push_back(
-                                ensure_articulus_force_frame(host_model, spec.name, link));
+                                ensure_articulus_force_frame(host_model, robot_name(spec), link));
                         }
                     }
                     for (const std::string_view pose :
@@ -262,7 +262,7 @@ namespace articulus::benchmarks
                             // Panda has a single contact frame: start directly at the
                             // full-wrench fallback (same heuristic as the host rows).
                             const auto wrenches = solve_static_contact_wrenches(
-                                host_model, initial_q.data(), force_frames, spec.name == "panda");
+                                host_model, initial_q.data(), force_frames, robot_name(spec) == "panda");
                             external_forces
                                 = combine_frame_external_forces(host_model, force_frames, wrenches);
                         }
@@ -271,7 +271,8 @@ namespace articulus::benchmarks
                                 << options.simulation_steps << " steps of " << simulation_timestep
                                 << " s; " << scenario.description;
                         report().begin_section({ std::string(spec.name), std::string(spec.label),
-                            std::string(pose), { }, std::string(scenario.name), details.str() });
+                            std::string(pose), { }, std::string(scenario.name), details.str(),
+                            spec.mimic, spec.pinocchio });
                         if (report().wants("SE-Euler-" + std::string(scenario.name))) {
                             run_cuda_simulation_model<T>(
                                 options, scenario, host_model, initial_q, external_forces);
