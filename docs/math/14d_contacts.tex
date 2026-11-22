@@ -26,7 +26,7 @@ residual is its classical acceleration.
 
 \subsection{Contact sets and coordinates}
 
-A contact $c$ acts at the origin of a frame $f$ fixed to body $b$, with ${}^fX_b$ the frame's placement. A
+A contact $c$ acts at the origin of a frame $f$ fixed to body $b$, with $\Ad{{}^fT_b}$ the frame's placement. A
 \emph{point} contact carries a force $f\in\R^3$, a \emph{wrench} contact a wrench $(n,f)\in\R^6$, torque first. The
 forces of a set are one vector $\lambda$, each contact's values in the set's order. They are the forces the environment
 applies to the robot. Let $E={}^fE_W$ be the rotation from world to frame axes and $r$ the frame origin in the world.
@@ -41,13 +41,13 @@ The contact's \emph{frame wrench}, in the frame's axes about its origin, is
 \end{equation}
 with $(n,f)=(0,\lambda)$ for a point contact. A point force has no moment of its own, so for it World means world axes,
 as LocalWorldAligned does. The World case is the force transform~\eqref{eq:force-transform} from the world to the
-frame. The contact's wrench on its body is ${}^fX_b\transpose\lambda_f$.
+frame. The contact's wrench on its body is $\Ad{{}^fT_b}\transpose\lambda_f$.
 
 \subsection{Dynamics with contacts}
 
 The contacts add to the external wrenches of RNEA's body force~\eqref{eq:rnea-body-force}:
 \begin{equation}
-  {}^iF_{\mathrm{ext},i}\mathrel{+}=\sum_{c:\,b(c)=i}{}^fX_b\transpose\lambda_f .
+  {}^iF_{\mathrm{ext},i}\mathrel{+}=\sum_{c:\,b(c)=i}\Ad{{}^fT_b}\transpose\lambda_f .
   \label{eq:contact-body-wrench}
 \end{equation}
 By virtual work a wrench $F$ on body $b$ contributes $J_b\transpose F$ to the generalized force
@@ -63,14 +63,14 @@ and the nonlinear effects with contacts are $h-J_c\transpose\lambda$.
 
 $J_c$ stacks one block per contact: the rows of the frame's Jacobian (Section~\ref{sec:jacobians}) in the contact's
 coordinates. For a wrench contact these are all six rows: local ($J_f$), world-aligned ($E\transpose$ on both halves)
-or world ($J_W={}^WX_fJ_f$). For a point contact they are the three linear rows: the velocity of the frame origin in
+or world ($J_W=\Ad{{}^WT_f}J_f$). For a point contact they are the three linear rows: the velocity of the frame origin in
 the frame's axes or in world axes. The coordinates of~\eqref{eq:contact-frame-wrench} are the duals of these rows,
 $\lambda\cdot J_cv=\lambda_f\cdot V_f$ with $V_f=J_fv$ the frame's local twist, so the contact wrenches do the work of
 $J_c\transpose\lambda$, as equation~\eqref{eq:contact-dynamics} says.
 
 $J_c\transpose\lambda$ needs no Jacobian. With $F_i$ the contact wrenches of body $i$ and of its subtree,
 \begin{align}
-  F_i&=\sum_{c:\,b(c)=i}{}^fX_b\transpose\lambda_f+\sum_{j:\,p(j)=i}{}^jX_i\transpose F_j ,\notag\\
+  F_i&=\sum_{c:\,b(c)=i}\Ad{{}^fT_b}\transpose\lambda_f+\sum_{j:\,\pi(j)=i}\Ad{{}^jT_i}\transpose F_j ,\notag\\
   (J_c\transpose\lambda)_k&=S_k\cdot F_{b(k)} ,
   \label{eq:contact-transpose-product}
 \end{align}
@@ -89,14 +89,14 @@ frame's axes. The residual of contact $c$ is
     E\transpose c & \text{point, world axes},\\
     A & \text{wrench, Local},\\
     (E\transpose A_{\mathrm{ang}},\ E\transpose c) & \text{wrench, LocalWorldAligned},\\
-    {}^WX_f\,A & \text{wrench, World}.
+    \Ad{{}^WT_f}\,A & \text{wrench, World}.
   \end{cases}
   \label{eq:contact-acceleration}
 \end{equation}
 Five of these are exactly $\frac{d}{dt}(J_cv)=J_ca+\dot J_cv$. The velocity of the origin in world axes is
 $E\transpose\nu$, whose derivative is $E\transpose(\dot\nu+\omega\times\nu)=E\transpose c$. The angular part is
 $E\transpose\omega$, with derivative $E\transpose\dot\omega$, and $\dot\omega=A_{\mathrm{ang}}$. The world twist is
-${}^WX_fV$, whose derivative ${}^WX_f(A+V\times V)$ is ${}^WX_fA$. The local twist's derivative is $A$. The exception
+$\Ad{{}^WT_f}V$, whose derivative $\Ad{{}^WT_f}(A+V\times V)$ is $\Ad{{}^WT_f}A$. The local twist's derivative is $A$. The exception
 is a point contact in its frame's axes: $r=c$ there is the classical acceleration, which differs from
 $\frac{d}{dt}\nu=A_{\mathrm{lin}}$ by $\omega\times\nu=\omega\times(J_cv)$. The two agree whenever the contact point is
 at rest, which is the constraint the residual expresses, and $c$ is the acceleration that point contacts are usually
@@ -107,39 +107,39 @@ written in.
 \paragraph{Tangents.} Along $\delta\lambda$ the frame wrench changes by the same map,
 equation~\eqref{eq:contact-frame-wrench} applied to $\delta\lambda$. Along $\delta q$ a Local force is fixed in its
 body, so it does not change. A force in world coordinates is fixed in the world, and its frame moves by the pose tangent
-$t_f={}^fX_bt_b$ of equation~\eqref{eq:pose-tangent}. In the frame's axes it therefore turns by
+$t_f=\Ad{{}^fT_b}t_b$ of equation~\eqref{eq:pose-tangent}. In the frame's axes it therefore turns by
 \begin{equation}
   \delta\lambda_f=-(\omega_t,0)\times^*\lambda_f\quad\text{(LocalWorldAligned)},\qquad
   \delta\lambda_f=-t_f\times^*\lambda_f\quad\text{(World)},
   \label{eq:contact-wrench-tangent}
 \end{equation}
 with $\omega_t$ the angular part of $t_f$: a world-aligned force keeps its point of application, the frame origin, so
-only the axes turn. The body wrench's tangent is ${}^fX_b\transpose\delta\lambda_f$, which RNEA-JVP takes as the tangent
+only the axes turn. The body wrench's tangent is $\Ad{{}^fT_b}\transpose\delta\lambda_f$, which RNEA-JVP takes as the tangent
 of an external wrench (equation~\eqref{eq:guide-jvp-force}); ABA-JVP follows through its chain rule. For $J_c\transpose
 \lambda$, the transport of~\eqref{eq:contact-transpose-product} changes as in~\eqref{eq:guide-jvp-identities}:
 \begin{equation}
-  \delta F_{p(i)}\mathrel{+}={}^iX_{p(i)}\transpose\bigl(\delta F_i+(S_i\delta q_i)\times^*F_i\bigr) ,\qquad
+  \delta F_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose\bigl(\delta F_i+(S_i\delta q_i)\times^*F_i\bigr) ,\qquad
   \delta(J_c\transpose\lambda)_k=S_k\cdot\delta F_{b(k)} .
 \end{equation}
 The residual's tangents carry $t_f$ through $E$ and the transform: in world axes
-$\delta(E\transpose x)=E\transpose(\delta x+\omega_t\times x)$, and $\delta({}^WX_fA)={}^WX_f(\delta A+t_f\times A)$, with
+$\delta(E\transpose x)=E\transpose(\delta x+\omega_t\times x)$, and $\delta(\Ad{{}^WT_f}A)=\Ad{{}^WT_f}(\delta A+t_f\times A)$, with
 $\delta V$ and $\delta A$ from the forward passes of RNEA-JVP.
 
 \paragraph{Cotangents.} RNEA subtracts the external wrenches, so the cotangent of body $b$'s contact wrench is
-$\bar m_b=-\bar F_b$, the force cotangent of RNEA-VJP (Section~\ref{sec:guide-vjp}). Then $\bar\lambda_f={}^fX_b\,\bar
+$\bar m_b=-\bar F_b$, the force cotangent of RNEA-VJP (Section~\ref{sec:guide-vjp}). Then $\bar\lambda_f=\Ad{{}^fT_b}\,\bar
 m_b$, and $\bar\lambda$ is the adjoint of~\eqref{eq:contact-frame-wrench}: $\bar\lambda_f$ itself (Local),
-$(E\transpose\bar n,E\transpose\bar f)$ (LocalWorldAligned), or ${}^WX_f\bar\lambda_f$ read as a motion (World),
+$(E\transpose\bar n,E\transpose\bar f)$ (LocalWorldAligned), or $\Ad{{}^WT_f}\bar\lambda_f$ read as a motion (World),
 keeping the force rows of a point contact. Without the rotation this is $\bar\lambda=-J_c\bar\tau$. The rotation adds
 a cotangent on $t_f$: by $m\cdot(t\times^*f)=-t\cdot(m\times^*f)$,
 \begin{equation}
   \bar\lambda_f\cdot\delta\lambda_f=t_f\cdot g_f ,\qquad g_f=\bar\lambda_f\times^*\lambda_f ,
   \label{eq:contact-rotation-cotangent}
 \end{equation}
-with only the torque of $g_f$ kept for LocalWorldAligned. It reaches $\bar q$ as $J_b\transpose{}^fX_b\transpose g_f$,
+with only the torque of $g_f$ kept for LocalWorldAligned. It reaches $\bar q$ as $J_b\transpose\Ad{{}^fT_b}\transpose g_f$,
 through the reduction~\eqref{eq:pose-cotangent}. ABA's $\bar\lambda$ is RNEA's negated, as its $\bar q$ and $\bar v$
 are, since $\partial a/\partial\lambda=-M^{-1}\partial\tau/\partial\lambda$. The cotangent of $J_c\transpose\lambda$
-broadcasts $\bar F_i=S_i\bar y_i+{}^iX_{p(i)}\bar F_{p(i)}$ from the root, and the transport adds
-$-S_i\cdot\bigl(({}^iX_{p(i)}\bar F_{p(i)})\times^*F_i\bigr)$ to $\bar q_i$. The residual's cotangents seed the
+broadcasts $\bar F_i=S_i\bar y_i+\Ad{T_i}\bar F_{\pi(i)}$ from the root, and the transport adds
+$-S_i\cdot\bigl((\Ad{T_i}\bar F_{\pi(i)})\times^*F_i\bigr)$ to $\bar q_i$. The residual's cotangents seed the
 cotangents of the bodies' velocities and accelerations, which RNEA-VJP's reverse passes take to $\bar q$, $\bar v$ and
 $\bar a$.
 

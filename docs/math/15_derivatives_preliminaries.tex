@@ -67,7 +67,7 @@ in \emph{world} axes at the world origin. Let $v_i,a_i$ be the spatial velocity
 and acceleration of body $i$ (with the gravity-offset root acceleration
 $a_0=(0,-g)$), $I_i$ its world spatial inertia, and
 $f_i=I_ia_i+v_i\times^*(I_iv_i)-f^{\mathrm{ext}}_i$ its Newton--Euler force. For
-a coordinate $k$: $b(k)$ is its body, $p_k=p(b(k))$ that body's parent, and
+a coordinate $k$: $b(k)$ is its body, $\pi_k=\pi(b(k))$ that body's parent, and
 $s_k$ its world motion-subspace column. Write $k\preceq j$ when $b(k)$ is an
 ancestor of or equal to $b(j)$ ($k$ is ``at or above'' $j$), and $k\succ j$ when
 $b(k)$ is a strict descendant of $b(j)$. Then
@@ -83,7 +83,7 @@ $b(k)$ is a strict descendant of $b(j)$. Then
 which is the world-frame form of the RNEA recursions
 (equations~\eqref{eq:velocity-recursion}, \eqref{eq:acceleration-recursion},
 \eqref{eq:rnea-body-force}); the second formula is the acceleration recursion with
-the bias term $c=v_i\times v_J$ unrolled, and the third says that the joint effort
+the bias term $\gamma=v_i\times v_J$ unrolled, and the third says that the joint effort
 is the subtree force projected on the joint's column (the world-frame version of
 the backward pass).
 
@@ -93,13 +93,13 @@ the backward pass).
 
 \begin{derivbox}{World-frame recursions (from the dictionary)}
 \textbf{Step 1: velocity.} From the local recursion, as in Section~\ref{sec:local-world-dictionary},
-$v_i=v_{p(i)}+s_i\dot q_i$, so $v_i=\sum_{k\in\operatorname{path}(i)}s_k\dot q_k$ (multi-DoF bodies contribute one
+$v_i=v_{\pi(i)}+s_i\dot q_i$, so $v_i=\sum_{k\in\operatorname{path}(i)}s_k\dot q_k$ (multi-DoF bodies contribute one
 term per coordinate).
 
 \textbf{Step 2: how a body-fixed motion vector changes in time.} Let $m^b$ be constant in body $b$'s frame and
-$m^W={}^{W}\!X_bm^b$. By Section~\ref{sec:fk-derivations}, $\frac{d}{dt}{}^{W}\!X_b={}^{W}\!X_b(V_b\times)$, so
+$m^W=\Ad{{}^{W}\!T_b}m^b$. By Section~\ref{sec:fk-derivations}, $\frac{d}{dt}\Ad{{}^{W}\!T_b}=\Ad{{}^{W}\!T_b}(V_b\times)$, so
 \begin{equation}
-  \dot m^W={}^{W}\!X_b(V_b\times m^b)=v_b\times m^W,
+  \dot m^W=\Ad{{}^{W}\!T_b}(V_b\times m^b)=v_b\times m^W,
 \end{equation}
 the last step by equivariance of $\times$ (dictionary, item~5). In particular the world column of a coordinate obeys
 $\dot s_k=v_{b(k)}\times s_k$.
@@ -112,8 +112,8 @@ $a_0=(0,-g)$ (Section~\ref{sec:rnea-derivation-gravity}):
 which is the second formula of the notation paragraph above.
 
 \textbf{Step 4: joint effort.} The local joint effort is $\tau_j=S_j\transpose F_j^{\mathrm{loc}}$. With
-$S_j={}^{j}\!X_Ws_j$ and the force conversion,
-$\tau_j=({}^{j}\!X_Ws_j)\cdot F_j^{\mathrm{loc}}=s_j\cdot F^W_j$, and $F^W_j=\sum_{i\in\operatorname{sub}(b(j))}f_i$
+$S_j=\Ad{{}^{j}\!T_W}s_j$ and the force conversion,
+$\tau_j=(\Ad{{}^{j}\!T_W}s_j)\cdot F_j^{\mathrm{loc}}=s_j\cdot F^W_j$, and $F^W_j=\sum_{i\in\operatorname{sub}(b(j))}f_i$
 because forces convert to the world and add there.
 \end{derivbox}
 

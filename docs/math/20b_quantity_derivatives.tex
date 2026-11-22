@@ -32,10 +32,10 @@ $h$: the velocity argument of $h$ is still variable.
 
 \paragraph{Potential energy.}
 For constant world gravity $g_W$, let
-$U(q)=-\sum_i m_i g_W\cdot p_i(q)$. Differentiate each COM position
+$U(q)=-\sum_i m_i g_W\cdot x_i(q)$. Differentiate each COM position
 using equation~\eqref{eq:com-position-differential}:
 \begin{equation}
-  \delta U=-\sum_i m_i g_W\cdot\delta p_i
+  \delta U=-\sum_i m_i g_W\cdot\delta x_i
     =g(q)\cdot\delta q,\qquad
   \bar q=\bar U\,g(q).
   \label{eq:potential-energy-products}
@@ -82,8 +82,8 @@ cotangent: each one pass. $\delta g$ is the Hessian of $V$ along $\delta q$; it 
 are flat.
 
 The products $Cx$ and $C\transpose x$ (equation~\eqref{eq:coriolis-matvec}) are RNEA-like recursions, bilinear in $(v,x)$:
-their tangents follow the rules of the RNEA-JVP, $\delta({}^iX_{p(i)}m)={}^iX_{p(i)}\delta m-\sigma_i\times({}^iX_{p(i)}m)$
-and $\delta({}^iX_{p(i)}\transpose f)={}^iX_{p(i)}\transpose(\delta f+\sigma_i\times^*f)$, and the adjoint of $Cx$ reverses its
+their tangents follow the rules of the RNEA-JVP, $\delta(\Ad{T_i}m)=\Ad{T_i}\delta m-\sigma_i\times(\Ad{T_i}m)$
+and $\delta(\Ad{T_i}\transpose f)=\Ad{T_i}\transpose(\delta f+\sigma_i\times^*f)$, and the adjoint of $Cx$ reverses its
 passes as the RNEA-VJP does. The adjoint of $C\transpose x$ needs no recursion of its own:
 $\bar y\cdot C\transpose x=x\cdot C\bar y$. The products of $A_G$ and $\dot A_G$ are the faces of the trilinear form;
 $\dot A_Gx$ differentiated in $q$ is second order, and differentiates the program that computes
@@ -101,7 +101,7 @@ $H_k=B^{c\mathsf T}s_k$ on the composites of $b(k)$, and $\dot I_i=B_i+B_i\trans
 \paragraph{Forward mode.} Along $\delta q$ every quantity attached to body $i$ turns with $w_i=J_i\delta q$:
 \begin{equation}
   \delta s_k=w_{b(k)}\times s_k ,\qquad \delta I_i=w_i\times^*I_i-I_i(w_i\times) ,\qquad
-  \delta V_i=\delta V_{p(i)}+w_i\times u_i+\textstyle\sum_{k\in i}s_k\,\delta v_k ,
+  \delta V_i=\delta V_{\pi(i)}+w_i\times u_i+\textstyle\sum_{k\in i}s_k\,\delta v_k ,
   \label{eq:dense-tangents}
 \end{equation}
 with $u_i=\sum_{k\in i}s_kv_k$ the joint's own velocity, and $\delta B_i=B(\delta V_i,I_i)+B(V_i,\delta I_i)$ since $B$ is
@@ -117,7 +117,7 @@ passes:
   at or above $i$ (a prefix sum), and likewise for $B_i$. The adjoint of $B(V,I)$ then gives $\bar V_i$ and adds to
   $\bar I_i$; with $\beta=-\bigl(\mathrm{ax}(\bar B_{11}),\,\mathrm{ax}(\bar B_{12})+\mathrm{ax}(\bar B_{21})\bigr)$, the
   term $y\times^*(IV)$ of $B$ pairs as $\bar B\cdot Y(IV)=(IV)\cdot\beta$.
-\item From the leaves again: the velocity adjoint through $V_i=V_{p(i)}+u_i$ and $\dot s_k=V_{b(k)}\times s_k$, and the
+\item From the leaves again: the velocity adjoint through $V_i=V_{\pi(i)}+u_i$ and $\dot s_k=V_{b(k)}\times s_k$, and the
   duals of the rigid rotation summed over each subtree,
   \begin{equation}
     \bar I\cdot\bigl(w\times^*I-I(w\times)\bigr)=w\cdot\rho(\bar I,I) ,\qquad \bar s\cdot(w\times s)=w\cdot(s\times^*\bar s) ,\qquad
@@ -150,8 +150,8 @@ $\delta I_iV_i+I_i\delta V_i$ over $m_{\mathrm{tot}}$.
 \paragraph{The inertia at the center.} Only the rotational block of $I_G$ depends on $q$. With $I_O$ the rotational
 block of the composite $\sum_iI_i$ at the world origin,
 \begin{equation}
-  I_{G,\mathrm{rot}}=I_O+m_{\mathrm{tot}}\bigl(cc\transpose-(c\cdot c)\mathbf 1\bigr) ,\qquad
-  \delta I_{G,\mathrm{rot}}=\delta I_O-m_{\mathrm{tot}}\bigl(2(c\cdot\delta c)\mathbf 1-\delta c\,c\transpose-c\,\delta c\transpose\bigr) ,
+  I_{G,\mathrm{rot}}=I_O+m_{\mathrm{tot}}\bigl(cc\transpose-(c\cdot c)I_3\bigr) ,\qquad
+  \delta I_{G,\mathrm{rot}}=\delta I_O-m_{\mathrm{tot}}\bigl(2(c\cdot\delta c)I_3-\delta c\,c\transpose-c\,\delta c\transpose\bigr) ,
   \label{eq:centroidal-inertia-tangent}
 \end{equation}
 where $\delta I_O$ is the rate of the composite along $\delta q$, the same nine numbers that give $\dot A_G$ at $v=\delta q$
@@ -164,7 +164,7 @@ and
   \label{eq:centroidal-inertia-cotangent}
 \end{equation}
 goes to the first moments as above. The bodies' own displacements from $c$ need no term of their own: $\sum_im_i(c_i-c)=0$,
-so the motion of $c$ drops out of $\sum_im_i\bigl(\lVert c_i-c\rVert^2\mathbf 1-(c_i-c)(c_i-c)\transpose\bigr)$, and
+so the motion of $c$ drops out of $\sum_im_i\bigl(\lVert c_i-c\rVert^2I_3-(c_i-c)(c_i-c)\transpose\bigr)$, and
 equation~\eqref{eq:centroidal-inertia-cotangent} is the gradient of the shift alone. The momentum $h_G=A_Gv$ of
 $\texttt{centroidal\_map}(q,v)$ adds its own product derivatives.
 
@@ -172,7 +172,7 @@ $\texttt{centroidal\_map}(q,v)$ adds its own product derivatives.
 
 A coordinate $q_k$ of body $b$ moves only the subtree of $b$, rigidly along $S_k$. With the subtree sums in $b$'s
 frame of the inertia $I^c$, its rate $\dot I^c$, the momentum $P$ and the gravity-free Newton--Euler force $F$, and
-$u=X_bV_p$, $a'=X_bA_p$, the totals change by $X_b\transpose$ of
+$u=\Ad{T_b}V_{\pi}$, $a'=\Ad{T_b}A_{\pi}$, the totals change by $\Ad{T_b}\transpose$ of
 \begin{align}
   \partial_{q_k}P&=S_k\times^*P+I^c\delta v , & \delta v&=-S_k\times u , \\
   \partial_{q_k}F&=S_k\times^*F+I^cc_0+\dot I^c\delta v+\delta v\times^*P , & c_0&=-S_k\times a'-\delta v\times u , \\
@@ -180,7 +180,7 @@ $u=X_bV_p$, $a'=X_bA_p$, the totals change by $X_b\transpose$ of
   \label{eq:centroidal-derivatives}
 \end{align}
 the composite form of equations~\eqref{eq:guide-df-dq} and~\eqref{eq:guide-df-dv}: the world-frame $C_c$ of RNEA's
-derivatives is $C_cx=\dot I^cx+x\times^*P$ here. Moved to the center, which moves by $\delta c=(X_b\transpose
+derivatives is $C_cx=\dot I^cx+x\times^*P$ here. Moved to the center, which moves by $\delta c=(\Ad{T_b}\transpose
 I^cS_k)_f/m_{\mathrm{tot}}$ in $q$, these are the four dense derivatives $\partial h_G/\partial q$ and $\partial\dot
 h_G/\partial(q,v,a)$, the last being $A_G$, in one forward and one backward pass. $\delta\dot c\times l$ does not enter,
 since $\dot c\times l=0$ for every $q$.
@@ -202,7 +202,7 @@ $V_i$, $Y_i$, and $a_i$ for inputs $(v,x)$. Its tangent follows four steps.
     by the same rule with $x,\delta x$ in place of $v,\delta v$.
   \item Differentiate the acceleration-like field:
     \begin{equation}
-      \delta a_i=X_i\delta a_{p(i)}-\sigma_i\times(X_i a_{p(i)})
+      \delta a_i=\Ad{T_i}\delta a_{\pi(i)}-\sigma_i\times(\Ad{T_i} a_{\pi(i)})
         +\delta V_i\times(S_ix_i)+V_i\times S_i\delta x_i.
       \label{eq:coriolis-product-acceleration-tangent}
     \end{equation}

@@ -9,7 +9,6 @@ on:
       - "include/**"
       - "zensical.toml"
       - "scripts/doxygen/**"
-      - "scripts/build_math_site.py"
       - "scripts/check_docs.py"
       - ".github/workflows/docs.yml"
   pull_request:
@@ -47,12 +46,15 @@ jobs:
       - name: Install Zensical
         run: |
           python3 -m venv "$RUNNER_TEMP/docvenv"
-          "$RUNNER_TEMP/docvenv/bin/pip" install "zensical==${ZENSICAL_VERSION}"
+          "$RUNNER_TEMP/docvenv/bin/pip" install "zensical==${ZENSICAL_VERSION}" "numpy>=1.22"
 
       # The same steps as the articulus_docs and articulus_site CMake targets, without configuring
       # the project (the site needs no build).
       - name: Check documentation sources
         run: python3 scripts/check_docs.py
+
+      - name: Check dynamics course implementations
+        run: '"$RUNNER_TEMP/docvenv/bin/python" docs/mathematics/code/check_lessons.py'
 
       - name: Build the C++ reference
         run: |

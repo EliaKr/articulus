@@ -26,14 +26,14 @@ equation~\eqref{eq:guide-jvp-velocity} (its own right side is then $0$), which r
 velocity-coupling term from equation~\eqref{eq:guide-jvp-acceleration} and~\eqref{eq:guide-jvp-force}
 as well, leaving, with $x=\delta a$,
 \begin{equation}
-  \delta\,{}^iA_i = {}^iX_{p(i)}\,\delta\,{}^{p(i)}A_{p(i)} + S_i\,x_i,
+  \delta\,{}^iA_i = \Ad{T_i}\,\delta\,{}^{\pi(i)}A_{\pi(i)} + S_i\,x_i,
   \qquad
   \delta f_i = I_i\,\delta\,{}^iA_i,
   \qquad
   y_i = S_i\transpose\delta f_i,
   \label{eq:mass-matvec}
 \end{equation}
-with $\delta f_{p(i)}\mathrel{+}=({}^iX_{p(i)})\transpose\delta f_i$ on the way back. This is CRBA's own
+with $\delta f_{\pi(i)}\mathrel{+}=(\Ad{T_i})\transpose\delta f_i$ on the way back. This is CRBA's own
 defining recursion (one unit column at a time in the usual presentation, here generalized to an
 arbitrary direction $x$). It needs only $q$ and $x$: no velocity, bias, gravity, or primal RNEA pass.
 

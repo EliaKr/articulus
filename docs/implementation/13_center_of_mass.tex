@@ -48,8 +48,8 @@ subtree_moments<WithVelocity>(c):              # returns the total mass
     mu[body] = m[body] * (t(body) + R(body) * center(body))
     if WithVelocity: dmu[body] = m[body] * R(body) * (v + w x center)   # COM-point velocity
   for body = n-1 .. 1:                           # children before parents
-    p = parent(body)
-    if p >= 1:  m[p] += m[body];  mu[p] += mu[body];  dmu[p] += dmu[body]
+    parent_index = parent(body)
+    if parent_index >= 1:  m[parent_index] += m[body];  mu[parent_index] += mu[body];  dmu[parent_index] += dmu[body]
   return total
 
 com_jacobian(c, out):                            # out is 3 x nv
@@ -71,14 +71,14 @@ compute_joint_jacobian_rates(c):               # cache; needs the joint Jacobian
     for column in joint_columns(body) (and the mimic column): rate[body][column] = cross_motion(V, s)
 
 target_jacobian_derivative(c, target, reference, out):
-  clear(out);  V_T = world_velocity(target body);  p_T = target origin
+  clear(out);  V_T = world_velocity(target body);  r_T = target origin
   for body = target; body >= 0; body = parent(body):
     V = world_velocity(body)
     for column in joint_columns(body):
       s = world_column(body, column);  sd = rate cache if valid else cross_motion(V, s)
       World:             out[k] += sd
-      LocalWorldAligned: out[k] += (sd.w, sd.v + sd.w x p_T + s.w x (V_T.v + V_T.w x p_T))
-      Local:             out[k] += X_T<-W * sd  -  cross_motion(X_T<-W * V_T, X_T<-W * s)
+      LocalWorldAligned: out[k] += (sd.w, sd.v + sd.w x r_T + s.w x (V_T.v + V_T.w x r_T))
+      Local:             out[k] += Ad(T_T<-W) * sd  -  cross_motion(Ad(T_T<-W) * V_T, Ad(T_T<-W) * s)
     if mimic(body): add the same value scaled by the multiplier to the source column
 \end{lstlisting}
 The output is cleared and every column is \emph{added}: a mimic body is visited before or after its source

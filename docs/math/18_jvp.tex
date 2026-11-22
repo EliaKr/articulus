@@ -27,14 +27,14 @@ RNEA's own recursion (equations~\eqref{eq:velocity-recursion}--\eqref{eq:acceler
 \eqref{eq:rnea-body-force}--\eqref{eq:rnea-force-accumulation}) exactly, one tangent companion per
 primal quantity. Write $\sigma_i=S_i\,\delta q_i$ for the perturbation's own generator (built from
 the same subspace columns $\delta q$ itself lives in) and $\delta(\cdot)$ for a tangent companion.
-With ${}^iV_{J_i}=S_iv_i$ and ${}^ic_i={}^iV_i\times{}^iV_{J_i}$ as in
+With ${}^iV_{J_i}=S_iv_i$ and ${}^i\gamma_i={}^iV_i\times{}^iV_{J_i}$ as in
 Section~\ref{sec:local-world-dictionary},
 \begin{align}
-  \delta\,{}^iV_i &= {}^iX_{p(i)}\,\delta\,{}^{p(i)}V_{p(i)}
+  \delta\,{}^iV_i &= \Ad{T_i}\,\delta\,{}^{\pi(i)}V_{\pi(i)}
     - \sigma_i\times\bigl({}^iV_i-{}^iV_{J_i}\bigr) + S_i\,\delta v_i,
   \label{eq:guide-jvp-velocity}\\
-  \delta\,{}^iA_i &= {}^iX_{p(i)}\,\delta\,{}^{p(i)}A_{p(i)}
-    - \sigma_i\times\bigl({}^iA_i-S_ia_i-{}^ic_i\bigr)
+  \delta\,{}^iA_i &= \Ad{T_i}\,\delta\,{}^{\pi(i)}A_{\pi(i)}
+    - \sigma_i\times\bigl({}^iA_i-S_ia_i-{}^i\gamma_i\bigr)
     + S_i\,\delta a_i + \delta\,{}^iV_i\times{}^iV_{J_i} + {}^iV_i\times S_i\,\delta v_i,
   \label{eq:guide-jvp-acceleration}\\
   \delta f_i &= I_i\,\delta\,{}^iA_i + \delta\,{}^iV_i\times^*(I_i\,{}^iV_i)
@@ -42,8 +42,8 @@ Section~\ref{sec:local-world-dictionary},
   \label{eq:guide-jvp-force}\\
   \delta\tau_i &= S_i\transpose\delta f_i,
   \qquad
-  \delta f_{p(i)}\mathrel{+}={}^iX_{p(i)}\transpose\delta f_i
-    + {}^iX_{p(i)}\transpose\bigl(\sigma_i\times^*f_i\bigr).
+  \delta f_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose\delta f_i
+    + \Ad{T_i}\transpose\bigl(\sigma_i\times^*f_i\bigr).
   \label{eq:guide-jvp-propagation}
 \end{align}
 In equation~\eqref{eq:guide-jvp-propagation}, $f_i$ and $\delta f_i$ are the forces \emph{after} the backward
@@ -56,32 +56,32 @@ base exactly as the primal $a_0=(0,-g)$ is; it is otherwise zero.
 
 Hold the body inertias, joint subspaces, and model parameters fixed. The
 joint types considered here have constant body-local subspaces $S_i$.
-Write $X_i={}^iX_{p(i)}$, $V_i={}^iV_i$, $A_i={}^iA_i$, and
+Write $\Ad{T_i}=\Ad{T_i}$, $V_i={}^iV_i$, $A_i={}^iA_i$, and
 $V_{J_i}=S_iv_i$. The two transform rules derived below are
 \begin{equation}
-  \delta(X_i m)=X_i\delta m-\sigma_i\times(X_i m),\qquad
-  \delta(X_i\transpose f)=X_i\transpose(\delta f+\sigma_i\times^*f).
+  \delta(\Ad{T_i} m)=\Ad{T_i}\delta m-\sigma_i\times(\Ad{T_i} m),\qquad
+  \delta(\Ad{T_i}\transpose f)=\Ad{T_i}\transpose(\delta f+\sigma_i\times^*f).
   \label{eq:jvp-transform-product-rule}
 \end{equation}
 Every correction is evaluated in the child's frame before force propagation.
 
 \paragraph{Step 1: velocity.}
-Differentiate $V_i=X_iV_{p(i)}+S_iv_i$. The transform rule contributes
-$X_i\delta V_{p(i)}-\sigma_i\times(X_iV_{p(i)})$, and the joint rate
-contributes $S_i\delta v_i$. Substituting $X_iV_{p(i)}=V_i-V_{J_i}$ gives
+Differentiate $V_i=\Ad{T_i}V_{\pi(i)}+S_iv_i$. The transform rule contributes
+$\Ad{T_i}\delta V_{\pi(i)}-\sigma_i\times(\Ad{T_i}V_{\pi(i)})$, and the joint rate
+contributes $S_i\delta v_i$. Substituting $\Ad{T_i}V_{\pi(i)}=V_i-V_{J_i}$ gives
 equation~\eqref{eq:guide-jvp-velocity}. This is a root-to-leaves sweep:
 the parent's primal and tangent velocity must already be available.
 
 \paragraph{Step 2: bias and acceleration.}
-The bias is bilinear, $c_i=V_i\times V_{J_i}$, hence
+The bias is bilinear, $\gamma_i=V_i\times V_{J_i}$, hence
 \begin{equation}
-  \delta c_i=\delta V_i\times V_{J_i}+V_i\times S_i\delta v_i.
+  \delta \gamma_i=\delta V_i\times V_{J_i}+V_i\times S_i\delta v_i.
   \label{eq:jvp-bias-differential}
 \end{equation}
-Differentiate $A_i=X_iA_{p(i)}+S_ia_i+c_i$ and apply the same transform
-rule to $X_iA_{p(i)}$. Replacing that term with $A_i-S_ia_i-c_i$
+Differentiate $A_i=\Ad{T_i}A_{\pi(i)}+S_ia_i+\gamma_i$ and apply the same transform
+rule to $\Ad{T_i}A_{\pi(i)}$. Replacing that term with $A_i-S_ia_i-\gamma_i$
 gives equation~\eqref{eq:guide-jvp-acceleration}. Keep both terms of
-$\delta c_i$: although $V_i$ contains the joint velocity, $V_{J_i}$ is
+$\delta \gamma_i$: although $V_i$ contains the joint velocity, $V_{J_i}$ is
 also a separate operand of the cross product.
 
 \paragraph{Step 3: the individual body's force.}
@@ -114,36 +114,36 @@ coordinates. The armature is also part of the mass operator in ABA's solve.
 \begin{derivbox}{Why the two correction terms sit on opposite sides}
 \textbf{Claim.} For a $q_i$-independent parent-frame motion $m$ and child-frame force $f$,
 \begin{equation}
-  \frac{\partial}{\partial q_i}\bigl[{}^iX_{p(i)}m\bigr]=-\sigma_i\times\bigl({}^iX_{p(i)}m\bigr),
+  \frac{\partial}{\partial q_i}\bigl[\Ad{T_i}m\bigr]=-\sigma_i\times\bigl(\Ad{T_i}m\bigr),
   \qquad
-  \frac{\partial}{\partial q_i}\bigl[({}^iX_{p(i)})\transpose f\bigr]
-    =({}^iX_{p(i)})\transpose\bigl(\sigma_i\times^*f\bigr).
+  \frac{\partial}{\partial q_i}\bigl[(\Ad{T_i})\transpose f\bigr]
+    =(\Ad{T_i})\transpose\bigl(\sigma_i\times^*f\bigr).
   \label{eq:guide-jvp-identities}
 \end{equation}
 \textbf{Motion.} This is the local (single-joint) counterpart of the Lie-derivative lemma of
 Step~1 (equation~\eqref{eq:guide-lie-derivatives}), which displaces a whole \emph{subtree} by the
-rigid motion $\Exp(\varepsilon\hat s_k)$; here only ${}^iX_{p(i)}$ itself, composed with the
+rigid motion $\Exp(\varepsilon\hat s_k)$; here only $\Ad{T_i}$ itself, composed with the
 right-trivialized perturbation $\Exp(\varepsilon\hat\sigma_i)$ of its own joint factor
 (equation~\eqref{eq:right-integration}), is varied.
 
 \textbf{Force.} Follows from the motion identity and power duality~\eqref{eq:cross-duality} alone,
 with no further assumption. For any fixed $m$, pair both sides of
-$m\cdot\bigl[({}^iX_{p(i)})\transpose f\bigr]=\bigl({}^iX_{p(i)}m\bigr)\cdot f$
+$m\cdot\bigl[(\Ad{T_i})\transpose f\bigr]=\bigl(\Ad{T_i}m\bigr)\cdot f$
 (equation~\eqref{eq:force-transform}) and differentiate:
 \begin{equation}
-  m\cdot\frac{\partial}{\partial q_i}\bigl[({}^iX_{p(i)})\transpose f\bigr]
-  = \Bigl(-\sigma_i\times\bigl({}^iX_{p(i)}m\bigr)\Bigr)\cdot f
-  \overset{\eqref{eq:cross-duality}}{=} \bigl({}^iX_{p(i)}m\bigr)\cdot\bigl(\sigma_i\times^*f\bigr)
-  = m\cdot\Bigl[({}^iX_{p(i)})\transpose\bigl(\sigma_i\times^*f\bigr)\Bigr]
+  m\cdot\frac{\partial}{\partial q_i}\bigl[(\Ad{T_i})\transpose f\bigr]
+  = \Bigl(-\sigma_i\times\bigl(\Ad{T_i}m\bigr)\Bigr)\cdot f
+  \overset{\eqref{eq:cross-duality}}{=} \bigl(\Ad{T_i}m\bigr)\cdot\bigl(\sigma_i\times^*f\bigr)
+  = m\cdot\Bigl[(\Ad{T_i})\transpose\bigl(\sigma_i\times^*f\bigr)\Bigr]
 \end{equation}
 for every $m$, hence the claim.
 
 \textbf{A sign easy to get backwards.} $\sigma_i$ and $f$ are both body-$i$-frame quantities, while
-$({}^iX_{p(i)})\transpose f$ is already in the parent's frame, so the correction must be formed as
-$({}^iX_{p(i)})\transpose\bigl(\sigma_i\times^*f\bigr)$ -- crossing in the child frame first, then
-transforming -- not $\sigma_i\times^*\bigl[({}^iX_{p(i)})\transpose f\bigr]$, which mixes a
+$(\Ad{T_i})\transpose f$ is already in the parent's frame, so the correction must be formed as
+$(\Ad{T_i})\transpose\bigl(\sigma_i\times^*f\bigr)$ -- crossing in the child frame first, then
+transforming -- not $\sigma_i\times^*\bigl[(\Ad{T_i})\transpose f\bigr]$, which mixes a
 child-frame generator with an already-parent-frame force. The two forms coincide only when
-${}^iX_{p(i)}$ has a trivial (identity) rotation, so a test limited to axis-aligned, unrotated
+$\Ad{T_i}$ has a trivial (identity) rotation, so a test limited to axis-aligned, unrotated
 placements cannot distinguish them.
 \end{derivbox}
 
@@ -170,11 +170,11 @@ correct point, with no separate term to add.
 The $M(q)^{-1}$ application reuses, rather than recomputes, the $U_i$, $D_i$ (Cholesky
 factor/$D_i^{-1}$) a completed ABA backward pass already leaves on every joint
 (Section~\ref{sec:aba}): a backward elimination of the residual $r=\delta\tau-g$ through the
-\emph{same} elimination tree, with $r_i$ in place of $\tau_i$ and no bias, velocity, or $c_i$ term
+\emph{same} elimination tree, with $r_i$ in place of $\tau_i$ and no bias, velocity, or $\gamma_i$ term
 (unlike ABA's own backward pass, $M(q)^{-1}r$ is a fixed-$q$ linear solve, not a physical
 acceleration recursion), producing a reduced per-joint $y_i=D_i^{-1}u_i$ exactly as in
-equation~\eqref{eq:aba-reduction} with $u_i=r_i-S_i\transpose p_i$; then a forward recovery
-mirroring equation~\eqref{eq:aba-forward-joint}, again without the $c_i$ term, root tangent held
+equation~\eqref{eq:aba-reduction} with $u_i=r_i-S_i\transpose b_i$; then a forward recovery
+mirroring equation~\eqref{eq:aba-forward-joint}, again without the $\gamma_i$ term, root tangent held
 at $0$ (a nonzero root-acceleration tangent, e.g.\ from a gravity-direction perturbation, belongs
 inside $g$, not inside this solve).
 
@@ -189,18 +189,18 @@ the numerical instructions of each joint factorization.
 
 \paragraph{The two mass-solve sweeps.}
 For a body with local joint block, use the primal ABA factors $U_i,D_i$
-and initialize a spatial force $p_i=0$ at each body. From leaves to root,
+and initialize a spatial force $b_i=0$ at each body. From leaves to root,
 \begin{equation}
-  u_i=r_i-S_i\transpose p_i,\qquad y_i=D_i^{-1}u_i,\qquad
-  p_{p(i)}\mathrel{+}=X_i\transpose(p_i+U_i y_i).
+  u_i=r_i-S_i\transpose b_i,\qquad y_i=D_i^{-1}u_i,\qquad
+  b_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose(b_i+U_i y_i).
   \label{eq:jvp-mass-elimination}
 \end{equation}
 For fixed joints the $U_i y_i$ term is absent. Then set the root spatial
 acceleration direction to zero and recover, from root to leaves,
 \begin{equation}
-  b_i=X_i b_{p(i)},\qquad
-  z_i=D_i^{-1}(u_i-U_i\transpose b_i),\qquad
-  b_i\mathrel{+}=S_i z_i.
+  B_i=\Ad{T_i} B_{\pi(i)},\qquad
+  z_i=D_i^{-1}(u_i-U_i\transpose B_i),\qquad
+  B_i\mathrel{+}=S_i z_i.
   \label{eq:jvp-mass-recovery}
 \end{equation}
 The generalized solution is $z=M^{-1}r$, and for this JVP $r=\delta\tau-g$.

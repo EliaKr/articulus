@@ -27,7 +27,7 @@ $\bar y=\partial L/\partial y$ to differentiate a downstream scalar loss.
 The dynamics products handle mimic joints and configured joint dynamics. Body-wrench cotangents
 are obtained through the body-velocity mapping; see
 [external forces in PyTorch](../guides/pytorch.md) and
-[the mathematical wrench rules](../mathematics/jvp.md#derivatives-with-respect-to-external-forces).
+[the advanced mathematical reference](../articulus_math.pdf).
 
 The scalar C++ calls use a reusable `VjpWorkspace`. SIMD and CUDA use their batch workspaces.
 [PyTorch](../guides/pytorch.md) uses these VJPs in its backward pass; see
@@ -35,5 +35,5 @@ The scalar C++ calls use a reusable `VjpWorkspace`. SIMD and CUDA use their batc
 
 For a complete loss-gradient example, see [Tutorial 6](../tutorials/06-jvp-vjp.md#the-gradient-of-a-loss)
 and [cotangents](../examples/14_cotangents_vjp.md).
-For the assignment-by-assignment derivation, see [Mathematics: VJPs](../mathematics/vjp.md)
+To implement the backward pass yourself, see [the VJP lesson](../mathematics/vjp.md)
 and [rollout and policy adjoints](../mathematics/simulation-and-learning.md).

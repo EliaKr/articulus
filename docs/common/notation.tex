@@ -1,0 +1,44 @@
+\subsection{Notation used in both guides}
+
+The following conventions also apply to the implementation course on the website.
+A left frame label names the destination: ${}^{B}T_A=T_{B\leftarrow A}$ maps point
+coordinates from $A$ into $B$. Write $T=(R,r)$, so $x_B=Rx_A+r$. Its six-dimensional
+motion action is
+\begin{equation}
+  \Ad{T}=\begin{bmatrix}R&0\\\skewmat{r}R&R\end{bmatrix}.
+\end{equation}
+The parent of body $i$ is $\pi(i)$, and the local recursion uses
+$T_i:={}^{i}T_{\pi(i)}$. Thus $\Ad{T_i}$ carries parent motion into child coordinates;
+$\Ad{T_i}\transpose$ carries a child wrench back to its parent. The stored placement
+pose has the opposite direction, ${}^{\pi(i)}T_i$, so the recursion uses its inverse.
+For a force carried in the \emph{same} direction as a motion, the action is instead
+$\Ad{T}^{-\mathsf T}$. These two descriptions agree because $\Ad{T^{-1}}=\Ad{T}^{-1}$.
+
+\begin{center}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Symbol & Role\\
+\midrule
+$x$, $r$ & Point coordinates; translation between frame origins\\
+$\pi(i)$ & Parent body index\\
+$q,v,a,\tau$ & Joint configuration, velocity, acceleration, force\\
+$V=(\omega,\nu)$ & Spatial motion: angular and linear components\\
+$F=(n,f)$ & Wrench: torque about the chosen origin and force\\
+$H=(\ell,\mu)$ & Spatial momentum: angular and linear momentum\\
+$c$, $I_C$ & Center of mass; rotational inertia about that center\\
+$\gamma_i$ & Kinematic acceleration bias, $V_i\times(S_iv_i)$\\
+$b_i$, $b_i^A$ & Body bias wrench; articulated bias wrench\\
+$I_i^r$, $b_i^r$ & Reduced inertia and bias after eliminating the current joint\\
+$I_d$ & Identity matrix with $d$ rows and columns\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+In particular, $I_3$ acts on a three-vector, $I_6$ on a spatial vector, and
+$I_{n_v}$ on joint velocities. The unindexed $I$ in dynamics denotes an inertia,
+not an identity. The Greek letter $\nu$ (nu) distinguishes a spatial vector's
+linear part from joint velocity $v$. A frame specifies the origin used for its
+linear velocity and torque; no additional origin subscript is needed.
+For manifold joints, $v$ is the tangent velocity and need not equal the derivative
+of the stored configuration coefficients.

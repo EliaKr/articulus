@@ -1,53 +1,45 @@
-# Derivation coverage
+# From the lessons to Articulus
 
-This is a map of the mathematical reference. The separate [API coverage table](../differentiation/coverage.md)
-records which operators are exposed on each backend. A mathematical derivative described here does not
-by itself imply an additional public API or support for differentiating an operator repeatedly.
+The website is a course in building small algorithms. The [mathematics PDF](../articulus_math.pdf)
+is the advanced mathematical reference. The [API coverage table](../differentiation/coverage.md)
+records the operations available in the actual library.
 
-Every derivative uses the [stated tangent and frame conventions](conventions.md).
-The [products chapter](derivative-products.md) explains dense derivatives, JVPs, VJPs, complexity,
-and the independent checks used to verify them.
+| Topic | What the course builds | Where to continue |
+|---|---|---|
+| Positions and rotations | Explicit planar kinematics and 3D pose composition | [Lessons 2–5](kinematics.md); PDF geometry and kinematics parts |
+| Jacobians and force mapping | Planar hand Jacobian and virtual-work pairing | [Lesson 3](jacobians.md); PDF body/frame Jacobians and their derivatives |
+| Inverse dynamics | RNEA for a tree of revolute hinges | [Lesson 6](rnea.md); PDF RNEA and dense derivative chapters |
+| Mass matrix | Unit-direction construction and CRBA | [Lesson 7](mass-matrix-products.md); PDF CRBA, inverse mass matrix, and products |
+| Forward dynamics | Dense reference solver and ABA | [Lessons 7–8](aba.md); PDF articulated-body and mimic-cluster algorithms |
+| Analytical derivatives | RNEA JVP/VJP, ABA products through a mass solve | [Lessons 9–10](jvp.md); [short API introduction](../differentiation/index.md) |
+| Simulation and learning | Hinge integration, step pullback, control-sequence gradients, feedback gains | [Lesson 11](simulation-and-learning.md); [PyTorch guide](../guides/pytorch.md) |
+| Center of mass and energies | World COM, kinetic and potential energy examples | [Lesson 12](extending.md); PDF COM, energy, and quantity-derivative chapters |
+| Constraints | One hand-height acceleration constraint and its implicit derivative equation | [Lesson 12](extending.md); PDF constrained dynamics and impulses |
+| More joint types and floating bases | The course starts with scalar hinges | PDF manifolds, configuration operations, and their products |
+| Coriolis, centroidal quantities, and mimic joints | Follow after the basic engine | PDF dedicated chapters; [library guides](../guides/index.md) |
 
-| Family | Primal derivation | Differential, JVP, and VJP | Verification in the repository |
-|---|---|---|---|
-| Lie-group primitives and pose decoders | [Manifolds](manifolds.md) | [Geometric operations](differentiating.md) | `tests/core/lie_tests.cpp`, `python/tests/test_torch_se3.py`, `python/tests/test_torch_so3_se2.py` |
-| Configuration integration, difference, interpolation | [Manifolds](manifolds.md) | [Configuration derivatives](configuration-derivatives.md) | `tests/core/configuration_tests.cpp`, `python/tests/test_configuration_derivatives.py` |
-| Body and frame poses, velocities, accelerations | [Kinematics](kinematics.md) | [Kinematic derivatives](kinematics-derivatives.md) | `tests/core/frame_kinematics_tests.cpp`, `python/tests/test_torch_kinematics.py` |
-| Body/frame Jacobians and their time derivatives | [Jacobians](jacobians.md), [time derivatives](center-of-mass.md) | [Kinematic derivatives](kinematics-derivatives.md) | `tests/core/jacobian_tests.cpp`, `tests/pinocchio/kinematics_tests.cpp` |
-| Center of mass and COM Jacobian | [Center of mass](center-of-mass.md) | [Kinematic derivatives](kinematics-derivatives.md) | `tests/core/center_of_mass_tests.cpp`, `tests/pinocchio/center_of_mass_tests.cpp` |
-| Inverse dynamics | [RNEA](rnea.md) | [Dense derivatives](rnea-derivatives.md), [JVP](jvp.md#sec:rnea-jvp), [VJP](vjp.md#sec:rnea-vjp) | `tests/core/derivatives_tests.cpp`, `tests/core/jvp_tests.cpp`, `tests/core/vjp_tests.cpp` |
-| Forward dynamics | [ABA](aba.md) | [Dense derivatives](aba-derivatives.md), [JVP](jvp.md#sec:aba-jvp), [VJP](vjp.md#sec:aba-vjp) | `tests/core/derivatives_tests.cpp`, `tests/core/jvp_tests.cpp`, `tests/core/vjp_tests.cpp` |
-| Mass matrix, inverse, and their vector products | [CRBA](crba.md), [inverse mass matrix](inverse-mass-matrix.md) | [Product derivatives](mass-matrix-products.md); dense matrix derivative APIs are not exposed | `tests/support/dynamics_product_checks.hpp`, `tests/core/vjp_tests.cpp` |
-| Armature, damping, smooth friction | [Joint dynamics](joint-dynamics.md) | [Diagonal slopes](joint-dynamics.md), [JVP](jvp.md), [VJP](vjp.md) | `tests/core/joint_dynamics_tests.cpp` |
-| Gravity, nonlinear effects, energies | [Nonlinear effects and energies](nonlinear-effects.md) | [Quantity derivatives](quantity-derivatives.md), [RNEA products](jvp.md) | `tests/core/coriolis_tests.cpp`, `tests/core/energy_tests.cpp` |
-| Coriolis matrix and products | [Nonlinear effects](nonlinear-effects.md) | [Quantity derivatives](quantity-derivatives.md) | `tests/core/coriolis_tests.cpp`, `tests/simd/coriolis_centroidal_tests.cpp` |
-| Centroidal momentum, maps, and time variation | [Centroidal dynamics](centroidal.md) | [Quantity derivatives](quantity-derivatives.md) | `tests/core/centroidal_tests.cpp`, `python/tests/test_torch_centroidal.py` |
-| Body wrenches and applied contact forces | [Contacts](contacts.md) | [Wrench signs and products](jvp.md), [contact and constraint derivatives](constrained-derivatives.md) | `tests/core/contacts_tests.cpp`, `python/tests/test_torch_external_forces.py`, `python/tests/test_torch_contacts.py` |
-| Constrained dynamics and impulses | [Constrained dynamics](constrained-dynamics.md) | [Residual differentiation, transposed solves, rank assumptions](constrained-derivatives.md) | `tests/core/constrained_dynamics_tests.cpp`, `python/tests/test_torch_constrained.py` |
-| Mimic joints | [Reduced coordinates](mimic-definition.md), [clustered ABA](mimic-aba.md) | [Reduced derivatives](mimic-derivatives.md) | `tests/core/mimic_tests.cpp`, `python/tests/test_torch_mimic.py` |
-| Simulation steps and complete learning pipelines | [Simulation and learning](simulation-and-learning.md) | [Step products, rollout adjoints, policy chain rule](simulation-and-learning.md) | `tests/simd/step_tests.cpp`, `python/tests/test_torch_step.py`; rollout examples and problem benchmarks |
+## Verify your implementation
 
-The cited files contain the checks; this table is not a record that every backend or hardware
-configuration has been executed in a particular documentation build. The SIMD and CUDA families
-provide additional backend comparisons under `tests/simd/` and `tests/cuda/`.
+Run `python3 docs/mathematics/code/check_lessons.py`. Its checks include:
 
-## Boundaries of the derivative contract
+- Numbers worked out by hand for a pendulum and the two-link arm.
+- Agreement between CRBA and the unit-direction mass-matrix construction.
+- Agreement between ABA and a dense solve, and between RNEA and ABA as inverses.
+- Analytical JVPs versus central differences, and VJPs versus both scalar finite differences and JVP pairings.
+- Both a planar chain and a nonplanar branching tree at several nonzero-speed states.
+- A complete rollout gradient and a feedback-controller parameter gradient against directional differences.
+- Energy/gravity consistency and the residuals of the constrained acceleration equations.
 
-- Robot parameters, including masses, inertias, gravity, and randomized per-robot values, are fixed
-  during the state/control derivatives. Their values affect the derivatives but do not receive gradients.
-- Direct differentiation of the dense CRBA output, the dense inverse mass matrix, and the Delassus
-  matrix is not exposed. The mass-product chapter derives the supported product route.
-- First derivatives of a Jacobian or a time-varying map are covered where implemented. General
-  second-order autodiff through the derivative operators is not supported.
-- Constraint derivatives describe the converged residual equation for the supplied constraints and
-  the stated rank conditions. Contact-set changes and collision-event times need additional analysis.
-- Time-step products hold the supplied time step fixed. Rollout adjoints also require the original
-  trajectory or its consistent recomputation.
+These checks validate the teaching implementation. The production library has its own scalar,
+SIMD, CUDA, Python, and independent-library tests described in [Testing](../developers/testing.md).
 
-## How the reference is extended
+## What is simplified
 
-The RNEA/ABA product chapters give the full assignment-by-assignment derivation. Each family should
-use the same standard: assumptions and spaces, primal recursion, local differentials, tangent sweep,
-adjoint pairing and accumulation, cost and reuse, then a worked example and independent checks.
-The kinematic and quantity-derivative chapters also collect families of related operators; follow their
-links to the primal definitions when reconstructing an individual operator.
+The teaching model has a fixed base, one local-z revolute joint per body, constant link inertias,
+and parent-before-child ordering. The code creates temporary arrays and uses explicit small matrices.
+The constraint example is specific to the unit-length planar arm. Time steps and physical parameters
+are held fixed when differentiating controls or controller gains.
+
+General joint tangent spaces, quaternion storage, parameter handling, constraint rank policies,
+and backend execution need additional design. The PDF and production implementation explain those
+choices. They can be studied once the basic recursions and their derivatives are familiar.

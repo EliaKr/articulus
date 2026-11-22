@@ -27,8 +27,8 @@ timing ratio follows from this derivation.
 Every primal pass RNEA runs (equations~\eqref{eq:velocity-recursion}--\eqref{eq:acceleration-recursion},
 \eqref{eq:rnea-body-force}--\eqref{eq:rnea-force-accumulation}) is, for the purposes of reversal,
 either a \emph{broadcast} (root~$\to$~leaves: a child reads its parent's value, e.g.\
-${}^iV_i$ reads ${}^{p(i)}V_{p(i)}$) or a \emph{reduction} (leaves~$\to$~root: a parent
-accumulates from its children, e.g.\ $f_{p(i)}\mathrel{+}={}^iX_{p(i)}\transpose f_i$). A
+${}^iV_i$ reads ${}^{\pi(i)}V_{\pi(i)}$) or a \emph{reduction} (leaves~$\to$~root: a parent
+accumulates from its children, e.g.\ $f_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose f_i$). A
 pass's reverse runs in the \emph{opposite} order of the pass it reverses, so that every body's
 own cotangent is fully accumulated -- from whichever side feeds it -- before it is read or
 propagated further: the force-propagation reduction (leaves~$\to$~root) reverses to a
@@ -41,25 +41,25 @@ $\mathrm{Force}$-typed and vice versa: $\bar{}^iV_i,\bar{}^iA_i$ are force-typed
 motion-typed. The reverse recursion, seeded by $\bar\tau$:
 \begin{align}
   \bar f_i &\mathrel{+}= S_i\,\bar\tau_i, \qquad\text{(own seed, every body)}\\
-  \bar f_i &\mathrel{+}= {}^iX_{p(i)}\,\bar f_{p(i)}, \qquad
+  \bar f_i &\mathrel{+}= \Ad{T_i}\,\bar f_{\pi(i)}, \qquad
     \bar q_i\mathrel{+}=-S_i\transpose\bigl(w_i\times^*f_i\bigr),\quad
-    w_i:={}^iX_{p(i)}\,\bar f_{p(i)},
+    w_i:=\Ad{T_i}\,\bar f_{\pi(i)},
   \label{eq:guide-vjp-force}\\
   \bar{}^iA_i &\mathrel{+}= I_i\,\bar f_i, \qquad
     \bar{}^iV_i \mathrel{+}= -\bigl(\bar f_i\times^*(I_i\,{}^iV_i)\bigr) - I_i\bigl({}^iV_i\times\bar f_i\bigr),
   \label{eq:guide-vjp-bias}\\
   \bar a_i &\mathrel{+}= S_i\transpose\bar{}^iA_i, \qquad
-    \bar{}^{p(i)}A_{p(i)} \mathrel{+}= {}^iX_{p(i)}\transpose\bar{}^iA_i, \qquad
+    \bar{}^{\pi(i)}A_{\pi(i)} \mathrel{+}= \Ad{T_i}\transpose\bar{}^iA_i, \qquad
     \bar q_i\mathrel{+}=-S_i\transpose\bigl(w'_i\times^*\bar{}^iA_i\bigr),\quad
-    w'_i:={}^iX_{p(i)}\,{}^{p(i)}A_{p(i)},
+    w'_i:=\Ad{T_i}\,{}^{\pi(i)}A_{\pi(i)},
   \label{eq:guide-vjp-acceleration}\\
   \bar{}^iV_i &\mathrel{+}= {}^iV_{J_i}\times^*\bar{}^iA_i, \qquad
     \bar v_i\mathrel{+}=-S_i\transpose\bigl({}^iV_i\times^*\bar{}^iA_i\bigr),
   \label{eq:guide-vjp-c}\\
   \bar v_i &\mathrel{+}= S_i\transpose\bar{}^iV_i, \qquad
-    \bar{}^{p(i)}V_{p(i)} \mathrel{+}= {}^iX_{p(i)}\transpose\bar{}^iV_i, \qquad
+    \bar{}^{\pi(i)}V_{\pi(i)} \mathrel{+}= \Ad{T_i}\transpose\bar{}^iV_i, \qquad
     \bar q_i\mathrel{+}=-S_i\transpose\bigl(w''_i\times^*\bar{}^iV_i\bigr),\quad
-    w''_i:={}^iX_{p(i)}\,{}^{p(i)}V_{p(i)}.
+    w''_i:=\Ad{T_i}\,{}^{\pi(i)}V_{\pi(i)}.
   \label{eq:guide-vjp-velocity}
 \end{align}
 In equation~\eqref{eq:guide-vjp-force}, $f_i$ is the primal force after the backward accumulation (the total of the
@@ -74,7 +74,7 @@ before \eqref{eq:guide-vjp-bias} reads it, which the root~$\to$~leaves order gua
 
 \subsection{Deriving the reverse rules by pairing}
 
-Initialize all internal cotangents to zero and use $X_i={}^iX_{p(i)}$.
+Initialize all internal cotangents to zero and use $\Ad{T_i}=\Ad{T_i}$.
 Throughout this derivation, $f_i$ denotes the accumulated subtree force
 when reversing a transfer, and the body-only force when reversing its
 initialization. They are different assignments in the primal computation.
@@ -83,14 +83,14 @@ initialization. They are different assignments in the primal computation.
 The torque term pairs as
 $\bar\tau_i\cdot S_i\transpose\delta f_i
 =(S_i\bar\tau_i)\cdot\delta f_i$, which seeds $\bar f_i$.
-For the transfer $f_{p(i)}\mathrel{+}=X_i\transpose f_i$, the force
-direction contributes $X_i\bar f_{p(i)}$ to $\bar f_i$. Its configuration
+For the transfer $f_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose f_i$, the force
+direction contributes $\Ad{T_i}\bar f_{\pi(i)}$ to $\bar f_i$. Its configuration
 term is
 \begin{equation}
-  \bar f_{p(i)}\cdot X_i\transpose(\sigma_i\times^*f_i)
-   =(X_i\bar f_{p(i)})\cdot(\sigma_i\times^*f_i)
+  \bar f_{\pi(i)}\cdot \Ad{T_i}\transpose(\sigma_i\times^*f_i)
+   =(\Ad{T_i}\bar f_{\pi(i)})\cdot(\sigma_i\times^*f_i)
    =-\delta q_i\cdot S_i\transpose
-      \bigl((X_i\bar f_{p(i)})\times^*f_i\bigr).
+      \bigl((\Ad{T_i}\bar f_{\pi(i)})\times^*f_i\bigr).
   \label{eq:vjp-transfer-pairing}
 \end{equation}
 The last equality is power duality and antisymmetry of the motion cross
@@ -116,11 +116,11 @@ independent, body-local supplied wrench.
 Pairing $S_i\delta a_i$ with $\bar A_i$ yields
 $\bar a_i\mathrel{+}=S_i\transpose\bar A_i$.
 The transformed parent acceleration gives
-$\bar A_{p(i)}\mathrel{+}=X_i\transpose\bar A_i$ and the configuration
+$\bar A_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose\bar A_i$ and the configuration
 correction in equation~\eqref{eq:guide-vjp-acceleration}.
-For $c_i=V_i\times V_{J_i}$, duality gives
+For $\gamma_i=V_i\times V_{J_i}$, duality gives
 \begin{equation}
- \bar A_i\cdot\delta c_i
+ \bar A_i\cdot\delta \gamma_i
   =\delta V_i\cdot(V_{J_i}\times^*\bar A_i)
     -\delta v_i\cdot S_i\transpose(V_i\times^*\bar A_i).
  \label{eq:vjp-acceleration-bias-pairing}
@@ -131,9 +131,9 @@ parent is processed, so this sweep goes from leaves to root.
 
 \paragraph{Step 4: reverse velocity.}
 After all force and acceleration paths have supplied $\bar V_i$,
-reverse $V_i=X_iV_{p(i)}+S_iv_i$. The direct joint term gives
+reverse $V_i=\Ad{T_i}V_{\pi(i)}+S_iv_i$. The direct joint term gives
 $\bar v_i\mathrel{+}=S_i\transpose\bar V_i$; the parent term gives
-$\bar V_{p(i)}\mathrel{+}=X_i\transpose\bar V_i$ and the final
+$\bar V_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose\bar V_i$ and the final
 configuration correction. The velocity sweep again goes from leaves
 to root. Running it before finishing acceleration reversal would omit
 cotangents carried through the bias acceleration.
@@ -147,9 +147,9 @@ product used by the JVP.
 
 \begin{derivbox}{Deriving the three correction terms from one identity}
 Every $\bar q_i$ correction above has the same shape: given a primal edge
-$y={}^iX_{p(i)}m$ (motion-type, as in equation~\eqref{eq:guide-jvp-identities}'s first form) or
-$y=({}^iX_{p(i)})\transpose f$ (force-type, its second form), and the output cotangent $\bar y$
-already pushed to the child's own frame as $w:={}^iX_{p(i)}m$ or $w:={}^iX_{p(i)}\bar y$
+$y=\Ad{T_i}m$ (motion-type, as in equation~\eqref{eq:guide-jvp-identities}'s first form) or
+$y=(\Ad{T_i})\transpose f$ (force-type, its second form), and the output cotangent $\bar y$
+already pushed to the child's own frame as $w:=\Ad{T_i}m$ or $w:=\Ad{T_i}\bar y$
 (motion-type either way, since $\bar y$ is force-type when $y$ is motion-type and vice versa),
 the configuration cotangent contributed by \emph{this edge alone} is
 \begin{equation}

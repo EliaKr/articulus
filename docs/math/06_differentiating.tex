@@ -35,31 +35,31 @@ so
   \label{eq:inverse-jvp-vjp}
 \end{equation}
 
-\paragraph{Point action.} For $y=gp=Rp+t$, a body perturbation $\delta\tau=\twist{\delta\omega}
-{\delta v}$ of $g$, and a perturbation $\delta p$ of the point,
+\paragraph{Point action.} For $y=gx=Rx+t$, a body perturbation $\delta\tau=\twist{\delta\omega}
+{\delta \nu}$ of $g$, and a perturbation $\delta x$ of the point,
 \begin{equation}
-  \delta y=R\bigl(\delta p+\delta v+\delta\omega\times p\bigr),
+  \delta y=R\bigl(\delta x+\delta \nu+\delta\omega\times x\bigr),
   \label{eq:act-jvp}
 \end{equation}
-since $g'p'=R\Exp(\delta\omega)(p+\delta p)+t+R\delta v\approx Rp+t+R(\delta p+\delta v+\delta
-\omega\times p)$. With $h=R\transpose\bar y$,
+since $g'x'=R\Exp(\delta\omega)(x+\delta x)+t+R\delta \nu\approx Rx+t+R(\delta x+\delta \nu+\delta
+\omega\times x)$. With $h=R\transpose\bar y$,
 \begin{equation}
-  \bar v=h,
+  \bar \nu=h,
   \qquad
-  \bar\omega=p\times h,
+  \bar\omega=x\times h,
   \qquad
-  \bar p=h,
+  \bar x=h,
   \label{eq:act-vjp}
 \end{equation}
-using $\langle h,\delta\omega\times p\rangle=\langle p\times h,\delta\omega\rangle$.
+using $\langle h,\delta\omega\times x\rangle=\langle x\times h,\delta\omega\rangle$.
 
 \paragraph{Pose residual.} Define $\log(P,Q)=\log(Q^{-1}P)$ (an overload of the one-pose $\log$
 above, taking two poses instead of one -- $\log(P)=\log(P,\mathrm{identity})$), the
 six-dimensional residual between two pose-valued outputs. Writing $E=Q^{-1}P=\Exp(r)$ and
-perturbing both poses in their own body frames, equations~\eqref{eq:compose-jvp}
+perturbing the poses by body tangents $\delta\xi_P,\delta\xi_Q$, equations~\eqref{eq:compose-jvp}
 and~\eqref{eq:inverse-jvp-vjp} applied to $E=Q^{-1}P$ give $E$'s own body perturbation,
 \begin{equation}
-  \delta e=\delta p-\operatorname{Ad}_{E^{-1}}\delta q,
+  \delta e=\delta\xi_P-\operatorname{Ad}_{E^{-1}}\delta\xi_Q,
   \qquad
   \delta r=J_r^{\log}(E)\,\delta e,
   \label{eq:log-jvp}
@@ -69,9 +69,9 @@ $\bar r$,
 \begin{equation}
   \bar e=J_r^{\log}(E)\!{}^{\mathsf T}\bar r,
   \qquad
-  \bar p=\bar e,
+  \bar\xi_P=\bar e,
   \qquad
-  \bar q=-\operatorname{Ad}_{E^{-1}}\!{}^{\mathsf T}\bar e.
+  \bar\xi_Q=-\operatorname{Ad}_{E^{-1}}\!{}^{\mathsf T}\bar e.
   \label{eq:log-vjp}
 \end{equation}
 
@@ -106,7 +106,7 @@ $P_2=I-r_2r_2\transpose$ the projectors onto the orthogonal complements of $r_1,
   \delta r_3=\delta r_1\times r_2+r_1\times\delta r_2.
   \label{eq:gram-schmidt-jvp-columns}
 \end{equation}
-The decoded pose's body tangent $\delta\tau=(\delta\omega,\delta v)$ follows from $\delta v=
+The decoded pose's body tangent $\delta\tau=(\delta\omega,\delta \nu)$ follows from $\delta \nu=
 R\transpose\delta t$ as before, and from $\delta\omega=\mathrm{vee}(R\transpose\delta R)$ with
 $R=[r_1\ r_2\ r_3]$, whose three components are the matrix entries $(R\transpose\delta
 R)_{32},(R\transpose\delta R)_{13},(R\transpose\delta R)_{21}$:
@@ -118,12 +118,12 @@ No derivative of the quaternion storage conversion is needed: equations~\eqref{e
 and~\eqref{eq:gram-schmidt-jvp} work entirely with $r_1,r_2,r_3$ and never convert $R$ to a
 quaternion.
 
-\emph{VJP.} Given a cotangent $\bar\tau=(\bar\omega,\bar v)$, reverse each step of
+\emph{VJP.} Given a cotangent $\bar\tau=(\bar\omega,\bar \nu)$, reverse each step of
 equations~\eqref{eq:gram-schmidt-jvp-columns}--\eqref{eq:gram-schmidt-jvp} in turn. The
 $\mathrm{vee}$ step (equation~\eqref{eq:gram-schmidt-jvp}) is linear in $(\delta r_1,\delta
 r_2,\delta r_3)$, so its adjoint reads the coefficients directly off the dot products:
 \begin{equation}
-  \bar t=R\bar v,
+  \bar t=R\bar \nu,
   \qquad
   \bar r_2^{\,(\omega)}=\bar\omega_1r_3,
   \qquad
@@ -157,7 +157,7 @@ Every step above is a projection, a scaling, or a cross product -- no $3\times3$
 Jacobian is ever built, matching the matrix-free discipline of the rest of this section.
 
 Every JVP/VJP pair above, including the adjoint transpose of equation~\eqref{eq:adjoint-transpose},
-must satisfy the adjoint identity $\langle\bar y,Jv\rangle=\langle J\transpose\bar y,v\rangle$.
+must satisfy the adjoint identity $\langle\bar y,Jv\rangle=\langle J\transpose\bar y,\nu\rangle$.
 
 \paragraph{$\SO(3)$ and $\SE(2)$: the same derivatives, without two fresh derivations.}
 $\SO(3)$ and $\SE(2)$ have the identical family of functions above (the right Jacobian of

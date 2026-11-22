@@ -54,12 +54,12 @@ joint's own elimination, and $U_y^\star,D_y^\star$ after it,
 that a completed cluster backward pass already leaves at every body for this $q$
 (Lemma~\ref{lem:guide-mimic-bordered}), propagate a separate right-hand side $r$ (the public residual
 $\delta\tau-g$) through the \emph{same} elimination order, carrying a spatial RHS $\rho$
-(zero-initialized, playing $p^A$'s role) and a cluster RHS $\eta$ (zero-initialized, playing $e$'s
-role) per alive variable, with every bias, velocity, or $c$ term removed (the solve is a fixed-$q$
+(zero-initialized, playing $b^A$'s role) and a cluster RHS $\eta$ (zero-initialized, playing $e$'s
+role) per alive variable, with every bias, velocity, or $\gamma$ term removed (the solve is a fixed-$q$
 linear system, not a physical recursion):
 \begin{align}
   \text{own column:}\quad
-  \eta &\mathrel{+}= \bigl(r_{\mathrm{leader}}\text{ if }b\text{ is the leader else }0\bigr) - c_b\transpose\rho,
+  \eta &\mathrel{+}= \bigl(r_{\mathrm{leader}}\text{ if }b\text{ is the leader else }0\bigr) - \widetilde S_b\transpose\rho,
   \label{eq:guide-mimic-jvp-own}\\
   \text{regular joint:}\quad
   u &= r - S\transpose\rho,
@@ -79,15 +79,15 @@ leading factor of $D^\star_{EE}$,
   \eta^\star_O\mathrel{-}=D^\star_{OE}\,z,
   \label{eq:guide-mimic-jvp-yE}
 \end{equation}
-and finally $\rho\leftarrow{}^{b}X_{p}\transpose\rho$, handed to
+and finally $\rho\leftarrow\Ad{{}^{b}T_{\pi}}\transpose\rho$, handed to
 the parent exactly as in Lemma~\ref{lem:guide-mimic-bordered}.
 \end{lemma}
 \begin{proof}
 Every geometric quantity the primal elimination (Lemma~\ref{lem:guide-mimic-bordered}) computes --
 $I^A$, $U$, $D$, $U_y$, $D_y$ before and after the regular joint's own elimination, and the leading
-factor of $D^\star_{EE}$ -- is a function of $q$ alone: $\tau$, the bias force $p^A$, and $c$ never
+factor of $D^\star_{EE}$ -- is a function of $q$ alone: $\tau$, the bias force $b^A$, and $\gamma$ never
 enter the formulas for $\bar U_y,D_y',U_y',D_y^\star$ in Lemma~\ref{lem:guide-mimic-bordered}, only
-$\bar e,u,e'$ do. Substituting $r$ for $\tau$ and $0$ for every bias/$c$ term in exactly those
+$\bar e,u,e'$ do. Substituting $r$ for $\tau$ and $0$ for every bias/$\gamma$ term in exactly those
 $\tau$-dependent formulas, and nowhere else, therefore solves the \emph{same} linear system
 $M_ry=\tau$ with $\tau$ replaced by $r$ -- which is $M_r\,\delta y=r$, the claim -- using the already
 factored geometry unchanged.
@@ -95,10 +95,10 @@ factored geometry unchanged.
 
 The forward recovery mirrors equation~\eqref{eq:guide-aba-jvp}'s non-mimic one, with the cluster's own
 open variables recovered the same way the primal forward pass of the constraint-embedding ABA
-recovers $y_E$ from the already-known $y_O$ of its ancestors, and no $c^{\mathrm{vp}}_b$ or root
+recovers $y_E$ from the already-known $y_O$ of its ancestors, and no $\gamma_b$ or root
 tangent other than what $g$ already carries:
 \begin{equation}
-  \delta A^{\mathrm{lock}}={}^{b}X_{p(b)}\,\delta A_{p(b)},
+  \delta A^{\mathrm{lock}}=\Ad{{}^{b}T_{\pi(b)}}\,\delta A_{\pi(b)},
   \qquad
   \delta y_E = \bigl(D^\star_{EE}\bigr)^{-1}\Bigl(\eta^\star_E-U^{\star\mathsf T}_E\,\delta A^{\mathrm{lock}}
     -\textstyle\sum_{o\in O}D^\star_{Eo}\,\delta y_o\Bigr),
@@ -106,7 +106,7 @@ tangent other than what $g$ already carries:
 \begin{equation}
   \delta q_b = D^{-1}\Bigl(u-U\transpose\delta A^{\mathrm{lock}}-\textstyle\sum_t W_t\,\delta y_t\Bigr),
   \qquad
-  \delta A_b = \delta A^{\mathrm{lock}}+S\,\delta q_b + \bigl[c_b\,\delta y_c\text{ if }b\text{ is a cluster body}\bigr],
+  \delta A_b = \delta A^{\mathrm{lock}}+S\,\delta q_b + \bigl[\widetilde S_b\,\delta y_c\text{ if }b\text{ is a cluster body}\bigr],
 \end{equation}
 and $\delta\ddot y$ is read off at each cluster's leader.
 

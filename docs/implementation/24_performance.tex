@@ -66,15 +66,15 @@ hot path uses the smallest equivalent operation for the actual joint model.
 \toprule
 Mathematical operation & Generic expression & Common implementation form\\
 \midrule
-Motion transform & $ {}^{C}\!X_P\,{}^{P}\!\mathcal V$ & two $3\times3$ rotations, one cross product, two vector additions\\
-Force transform & $({}^{C}\!X_P)\transpose{}^{C}\!\mathcal F$ & dual rotation plus one origin-shift cross product\\
+Motion transform & $ \Ad{{}^{C}\!T_P}\,{}^{P}\!\mathcal V$ & two $3\times3$ rotations, one cross product, two vector additions\\
+Force transform & $(\Ad{{}^{C}\!T_P})\transpose{}^{C}\!\mathcal F$ & dual rotation plus one origin-shift cross product\\
 Joint velocity & $Sv$ & sum of at most six stored six-vectors\\
 Scalar ABA solve & $(S\transpose AS)^{-1}$ & one reciprocal and one rank-one update\\
 Joint torque & $S\transpose F$ & one six-vector dot product per DoF\\
 CRBA force/torque dot products & $I^cS$, $S\transpose F$ & one three-term dot
 product per DoF, using only the nonzero half of $S$ (Math.~Section~\ref{math:sec:crba})\\
-Target Jacobian column & $ {}^{T}\!X_j\,{}^{j}\!S_j$ & transform one six-vector along the support path\\
-Frame value & $ {}^{F}\!X_B\,{}^{B}\!y$ & one fixed transform at the requested body/frame\\
+Target Jacobian column & $ \Ad{{}^{T}\!T_j}\,{}^{j}\!S_j$ & transform one six-vector along the support path\\
+Frame value & $ \Ad{{}^{F}\!T_B}\,{}^{B}\!y$ & one fixed transform at the requested body/frame\\
 \bottomrule
 \end{tabular}
 \end{center}

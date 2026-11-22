@@ -30,7 +30,7 @@ Four independent oracles, in increasing strength:
     zero in the dense API output; test with dirty output buffers ($\pm10^{30}$) so a
     missing zero-fill is caught.
   \item \textbf{Chain-rule consistency and an external reference.}
-    $\partial a/\partial\tau\cdot M=\mathbf 1$; $\partial a/\partial q$ against finite
+    $\partial a/\partial\tau\cdot M=I_{n_v}$; $\partial a/\partial q$ against finite
     differences of ABA; and parity with Pinocchio's~\cite{pinocchio} \code{computeRNEADerivatives} and
     \code{computeABADerivatives}, compared through \emph{permutation-invariant}
     whole-output checksums (a sum over every entry of each output does not depend

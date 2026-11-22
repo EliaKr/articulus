@@ -23,12 +23,12 @@ trilinear form, all one pass.
 With $J_i$ the world Jacobian of body $i$, the momentum about the world origin of a velocity $x$ and its shift to the
 center of mass $c$ are
 \begin{equation}
-  H(q,x)=\sum_iI_iJ_ix=A_W(q)x=(k,l) ,\qquad h_G=(k-c\times l,\ l) ,\qquad A_G=\begin{bmatrix}\mathbf 1&-\skewmat{c}\\0&\mathbf 1\end{bmatrix}A_W ,
+  H(q,x)=\sum_iI_iJ_ix=A_W(q)x=(k,l) ,\qquad h_G=(k-c\times l,\ l) ,\qquad A_G=\begin{bmatrix}I_3&-\skewmat{c}\\0&I_3\end{bmatrix}A_W ,
   \label{eq:centroidal-map}
 \end{equation}
 the force transform of equation~\eqref{eq:force-transform} from the origin to $c$, with world axes kept. Column $k$
 of $A_W$ is the momentum of the subtree of $b(k)$ moving rigidly along $s_k$, $I^c_{b(k)}s_k$, as in CRBA. The
-composite inertia at the center is $I_G=\operatorname{diag}(I_{G,\mathrm{rot}},\,m_{\mathrm{tot}}\mathbf 1)$, the
+composite inertia at the center is $I_G=\operatorname{diag}(I_{G,\mathrm{rot}},\,m_{\mathrm{tot}}I_3)$, the
 inertia of the welded robot about $c$.
 
 \paragraph{The time variation.} Differentiate~\eqref{eq:centroidal-map} along the motion. $\dot I_i=V_i\times^*I_i-I_i(V_i\times)$

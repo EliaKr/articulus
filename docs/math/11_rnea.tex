@@ -21,7 +21,7 @@ force transform.
 \textbf{Results to remember.}
 \begin{enumerate}[leftmargin=2em,itemsep=1pt]
   \item Body wrench: $F_i=I_iA_i+V_i\times^*I_iV_i-F_{\mathrm{ext},i}$.
-  \item Accumulate: $F_{p(i)}\mathrel{+}=({}^{i}\!X_{p(i)})\transpose F_i$; then $\tau_i=S_i\transpose F_i$.
+  \item Accumulate: $F_{\pi(i)}\mathrel{+}=(\Ad{T_i})\transpose F_i$; then $\tau_i=S_i\transpose F_i$.
   \item Gravity enters as a fictitious root acceleration $A_0=(0,-g)$.
   \item RNEA is affine in $a$ with slope $M(q)$.
 \end{enumerate}
@@ -51,49 +51,48 @@ We derive that the net wrench needed to move one rigid body is
 $IA+V\times^*IV$ (equation~\eqref{eq:newton-euler-spatial}). Work in the body
 frame, at the body origin $O$. Let the body have mass $m$, center of mass $c$,
 rotational inertia $I_C$ about the center of mass (constant in the body frame),
-angular velocity $\omega$, and origin velocity $v$ (body components).
+angular velocity $\omega$, and origin velocity $\nu$ (body components).
 
-\paragraph{Step 1: momentum.} The center of mass moves with $v_c=v+\omega\times c$,
+\paragraph{Step 1: momentum.} The center of mass moves with $\nu_c=\nu+\omega\times c$,
 so the linear momentum is
 \begin{equation}
-  p=m(v+\omega\times c)=m(v-c\times\omega).
+  \mu=m(\nu+\omega\times c)=m(\nu-c\times\omega).
 \end{equation}
 The angular momentum about $C$ is $I_C\omega$; moving the reference point from
-$C$ to $O$ adds $c\times p$:
+$C$ to $O$ adds $c\times \mu$:
 \begin{equation}
-  L=I_C\omega+c\times p .
+  \ell=I_C\omega+c\times \mu .
 \end{equation}
 Comparing with equation~\eqref{eq:physical-inertia-action} (with $\alpha\to\omega$,
-$a\to v$) shows $h=(L,p)=I\,V$: the \emph{spatial momentum} is the spatial
+$a\to \nu$) shows $H=(\ell,\mu)=I\,V$: the \emph{spatial momentum} is the spatial
 inertia applied to the spatial velocity.
 
 \paragraph{Step 2: Newton's laws in an inertial frame.} For the net force $f$ and
 the net moment $n$ about the \emph{moving} point $O$,
 \begin{equation}
-  f=\left.\frac{dp}{dt}\right|_{\mathrm{in}},\qquad
-  n=\left.\frac{dL}{dt}\right|_{\mathrm{in}}+v_O\times p .
+  f=\left.\frac{d\mu}{dt}\right|_{\mathrm{in}},\qquad
+  n=\left.\frac{d\ell}{dt}\right|_{\mathrm{in}}+\nu\times \mu .
 \end{equation}
-The extra term appears because $O$ moves: writing $L=\sum(\mathbf x_k-\mathbf x_O)\times m_k\mathbf v_k$ and
-differentiating produces $-\mathbf v_O\times\sum m_k\mathbf v_k=-\mathbf v_O\times p$, which has to be
-moved to the other side. (If $O$ is the center of mass, or is at rest, $v_O\times p=0$.)
+The extra term appears because $O$ moves: writing $\ell=\sum(\mathbf x_k-\mathbf x_O)\times m_k\boldsymbol\nu_k$ and
+differentiating produces $-\boldsymbol\nu\times\sum m_k\boldsymbol\nu_k=-\boldsymbol\nu\times \mu$, which has to be
+moved to the other side. (If $O$ is the center of mass, or is at rest, $\nu\times \mu=0$.)
 
 \paragraph{Step 3: body components.} By the lemma of Derivation~F,
 $\frac{d}{dt}|_{\mathrm{in}}$ of a vector with body components $w$ has body
-components $\dot w+\omega\times w$. Applying it to $p$ and $L$, and noting that
-$v_O$ has body components $v$:
+components $\dot w+\omega\times w$. Applying it to $\mu$ and $\ell$, with all components expressed in the body axes:
 \begin{equation}
-  f=\dot p+\omega\times p,\qquad n=\dot L+\omega\times L+v\times p .
+  f=\dot \mu+\omega\times \mu,\qquad n=\dot \ell+\omega\times \ell+\nu\times \mu .
 \end{equation}
 
 \paragraph{Step 4: identify the spatial form.} The right-hand sides split into a
 part with time derivatives and a part without:
 \begin{equation}
-  \twist{n}{f}=\twist{\dot L}{\dot p}+\twist{\omega\times L+v\times p}{\omega\times p}
-  =\dot h+V\times^*h,
+  \twist{n}{f}=\twist{\dot \ell}{\dot \mu}+\twist{\omega\times \ell+\nu\times \mu}{\omega\times \mu}
+  =\dot H+V\times^*H,
 \end{equation}
 where the second term is exactly the dual cross product of
-equation~\eqref{eq:force-cross} applied to $h=(L,p)$. Since $I$ is constant in the
-body frame, $\dot h=I\dot V=IA$. Hence
+equation~\eqref{eq:force-cross} applied to $H=(\ell,\mu)$. Since $I$ is constant in the
+body frame, $\dot H=I\dot V=IA$. Hence
 \begin{equation}
   F=IA+V\times^*(IV).
 \end{equation}
@@ -108,19 +107,19 @@ constant while the body rotates (centripetal and gyroscopic effects).
 joint applies to body $i$ (through which its parent holds it), in body-$i$
 coordinates. By Newton's third law each child $c$ of $i$ receives $f_c^J$ from
 its own joint, so body $i$ receives $-f_c^J$ from that joint, re-expressed in
-$i$'s frame by the force transform (Derivation~B), $-({}^{c}\!X_i)\transpose f_c^J$.
+$i$'s frame by the force transform (Derivation~B), $-(\Ad{{}^{c}\!T_i})\transpose f_c^J$.
 Together with external wrenches $F_{\mathrm{ext},i}$ the net wrench on body $i$ is
 \begin{equation}
-  IA+V\times^*IV=F_{\mathrm{ext},i}+f_i^J-\sum_{c\in\mathrm{children}(i)}({}^{c}\!X_i)\transpose f_c^J .
+  IA+V\times^*IV=F_{\mathrm{ext},i}+f_i^J-\sum_{c\in\mathrm{children}(i)}(\Ad{{}^{c}\!T_i})\transpose f_c^J .
 \end{equation}
 
 \paragraph{Step 2: solve for the joint wrench.}
 \begin{equation}
   f_i^J=\underbrace{I_iA_i+V_i\times^*I_iV_i-F_{\mathrm{ext},i}}_{F_i}
-        +\sum_{c}({}^{c}\!X_i)\transpose f_c^J .
+        +\sum_{c}(\Ad{{}^{c}\!T_i})\transpose f_c^J .
 \end{equation}
 Starting at the leaves ($f_c^J$ known) and moving to the root, this is exactly the
-accumulation $F_{p(i)}\mathrel{+}=({}^{i}\!X_{p(i)})\transpose F_i$ of
+accumulation $F_{\pi(i)}\mathrel{+}=(\Ad{T_i})\transpose F_i$ of
 equation~\eqref{eq:rnea-force-accumulation}, where the accumulator of body $i$
 holds $f_i^J$ once all its children have been added.
 
@@ -144,7 +143,7 @@ $F_g=(c\times mg,\;mg)$ about $O$. It appears on the right-hand side of the
 balance in the previous subsection, so it is subtracted from $F_i$. Now give the
 whole tree an extra spatial acceleration $A_0=(0,-g)$, that is, a uniform linear
 acceleration $-g$ of the base with no rotation. Every body $i$ then acquires
-$X_{i0}A_0$. Because the angular part is zero, the lever-arm term of the
+$\Ad{T_{i0}}A_0$. Because the angular part is zero, the lever-arm term of the
 transform vanishes and this is the pure linear acceleration $-g$ expressed in
 body-$i$ axes (below, $g$ denotes the gravity vector in those axes). The
 inertia acts on it as
@@ -163,19 +162,19 @@ The sign is worth remembering: the root accelerates \emph{opposite} to gravity.
 The forward pass computes local transforms and body motion quantities. For
 each body in parent-before-child order:
 \begin{align}
-  {}^{i}\!X_{p(i)}&={}^{i}\!X^J_{i'}(q_i)\,
-    {}^{i'}\!X^{\mathrm{tree}}_{p(i)},\\
-  {}^{i}\!V_i&={}^{i}\!X_{p(i)}{}^{p(i)}\!V_{p(i)}+{}^{i}\!S_i v_i,\\
-  {}^{i}\!c_i&={}^{i}\!V_i\times({}^{i}\!S_i v_i),\\
-  {}^{i}\!A_i&={}^{i}\!X_{p(i)}{}^{p(i)}\!A_{p(i)}
-    +{}^{i}\!S_i a_i+{}^{i}\!c_i.
+  \Ad{T_i}&=\Ad{{}^{i}\!T^J_{i'}(q_i)}\,
+    \Ad{{}^{i'}\!T^{\mathrm{tree}}_{\pi(i)}},\\
+  {}^{i}\!V_i&=\Ad{T_i}{}^{\pi(i)}\!V_{\pi(i)}+{}^{i}\!S_i v_i,\\
+  {}^{i}\!\gamma_i&={}^{i}\!V_i\times({}^{i}\!S_i v_i),\\
+  {}^{i}\!A_i&=\Ad{T_i}{}^{\pi(i)}\!A_{\pi(i)}
+    +{}^{i}\!S_i a_i+{}^{i}\!\gamma_i.
   \label{eq:rnea-forward}
 \end{align}
 For the fixed root, $ {}^{0}\!V_0=0$ and $ {}^{0}\!A_0=(0,-g)$. The spatial
-momentum is $ {}^{i}\!h_i={}^{i}\!I_i{}^{i}\!V_i$. The body force is
+momentum is $ {}^{i}\!H_i={}^{i}\!I_i{}^{i}\!V_i$. The body force is
 \begin{equation}
   {}^{i}\!F_i={}^{i}\!I_i{}^{i}\!A_i
-    +{}^{i}\!V_i\times^*{}^{i}\!h_i-{}^{i}\!F_{\mathrm{ext},i}.
+    +{}^{i}\!V_i\times^*{}^{i}\!H_i-{}^{i}\!F_{\mathrm{ext},i}.
   \label{eq:rnea-body-force}
 \end{equation}
 
@@ -183,7 +182,7 @@ The two terms in $F_i$ have a useful interpretation:
 
 \begin{itemize}
   \item $I_iA_i$ is the force caused by linear and angular acceleration;
-  \item $V_i\times^*h_i$ is the gyroscopic and centripetal momentum-rate term.
+  \item $V_i\times^*H_i$ is the gyroscopic and centripetal momentum-rate term.
 \end{itemize}
 
 \subsection{Backward pass}
@@ -199,8 +198,8 @@ motion subspace:
 \end{equation}
 Then the body's force is transmitted to its parent:
 \begin{equation}
-  {}^{p(i)}\!F_{p(i)}\mathrel{+}
-    =({}^{i}\!X_{p(i)})\transpose{}^{i}\!F_i.
+  {}^{\pi(i)}\!F_{\pi(i)}\mathrel{+}
+    =(\Ad{T_i})\transpose{}^{i}\!F_i.
   \label{eq:rnea-force-accumulation}
 \end{equation}
 The transpose is exactly the force transform in equation
@@ -210,22 +209,22 @@ the child force is frame independent.
 \subsection{RNEA pseudocode}
 
 \begin{lstlisting}
-compute X_i_from_parent[i] from q[i]
+compute Ad[i] from q[i]
 for i = root to last body:
-    vJ = S[i] * v[i]
-    aJ = S[i] * a[i]
-    v[i] = X_i_from_parent[i] * v[parent(i)] + vJ
-    c[i] = v[i] cross vJ
-    a[i] = X_i_from_parent[i] * a[parent(i)] + aJ + c[i]
-    h[i] = I[i] * v[i]
-    f[i] = I[i] * a[i] + v[i] cross_star h[i] - fext[i]
+    VJ = S[i] * joint_speed[i]
+    AJ = S[i] * joint_acceleration[i]
+    V[i] = Ad[i] * V[parent(i)] + VJ
+    gamma[i] = V[i] cross VJ
+    A[i] = Ad[i] * A[parent(i)] + AJ + gamma[i]
+    H[i] = I[i] * V[i]
+    F[i] = I[i] * A[i] + V[i] cross_star H[i] - fext[i]
 
 for i = last body down to root:
-    tau[i] = S[i]^T * f[i]
-    f[parent(i)] += X_i_from_parent[i]^T * f[i]
+    tau[i] = S[i]^T * F[i]
+    F[parent(i)] += Ad[i]^T * F[i]
 \end{lstlisting}
 
-Note that RNEA needs the local transforms $ {}^{i}\!X_{p(i)}$, velocities,
+Note that RNEA needs the local transforms $ \Ad{T_i}$, velocities,
 accelerations, and forces, but no world poses.
 
 \subsection{Special cases and external forces}
@@ -247,17 +246,17 @@ $g=(0,-9.81,0)$, hence $A_0=(0,0,0;\,0,9.81,0)$ (the base accelerates upward).
 
 \textbf{Case 1: $a=0$ (static holding torques).}
 \begin{align*}
-  A_1&={}^{1}\!X_0A_0=(0;\,0,9.81,0),\\
-  A_2&={}^{2}\!X_1A_1=(0;\,9.81,0,0)
+  A_1&=\Ad{{}^{1}\!T_0}A_0=(0;\,0,9.81,0),\\
+  A_2&=\Ad{{}^{2}\!T_1}A_1=(0;\,9.81,0,0)
 \end{align*}
 (the vector $(0,9.81,0)$ has coordinates $(9.81,0,0)$ in body-2 axes). Body wrenches:
 $F_2=I_2A_2$ has $f=m(a-c\times\alpha)=(9.81,0,0)$ and
 $n=I_C\alpha+c\times f=(0.5,0,0)\times(9.81,0,0)=0$, so $F_2=(0;\,9.81,0,0)$ and
 $\tau_2=S\cdot F_2=0$. Body~1: $I_1A_1$ has $f=(0,9.81,0)$ and
 $n=c\times f=(0,0,4.905)$. Accumulating,
-$({}^{2}\!X_1)\transpose F_2$ has force $E\transpose f_2=(0,9.81,0)$ and moment
+$(\Ad{{}^{2}\!T_1})\transpose F_2$ has force $E\transpose f_2=(0,9.81,0)$ and moment
 $0+r\times f=(1,0,0)\times(0,9.81,0)=(0,0,9.81)$, so
-$F_1=I_1A_1+({}^{2}\!X_1)\transpose F_2=(0,0,14.715;\,0,19.62,0)$ and
+$F_1=I_1A_1+(\Ad{{}^{2}\!T_1})\transpose F_2=(0,0,14.715;\,0,19.62,0)$ and
 \begin{equation}
   \tau=(14.715,\;0).
 \end{equation}
@@ -266,11 +265,11 @@ $0.5$ and $1$, i.e.\ $9.81(0.5+1)=14.715$; link~2's center of mass is directly a
 joint~2 at $q=(0,\pi/2)$, so its weight has no moment about joint~2. \checkmark
 
 \textbf{Case 2: $a=(1,0)$.} Now $A_1=S\cdot1+A_0=(0,0,1;\,0,9.81,0)$ and
-$A_2={}^{2}\!X_1A_1=(0,0,1;\,10.81,0,0)$. Then $F_2$ has $f=(10.81,0.5,0)$ and
+$A_2=\Ad{{}^{2}\!T_1}A_1=(0,0,1;\,10.81,0,0)$. Then $F_2$ has $f=(10.81,0.5,0)$ and
 $n=(0,0,\tfrac1{12}+0.25)=(0,0,\tfrac13)$, so $\tau_2=\tfrac13$. For body~1,
 $I_1A_1$ has $f=(0,10.31,0)$ and $n_z=\tfrac1{12}+5.155$; the transmitted
-$({}^{2}\!X_1)\transpose F_2$ has moment $n_z=\tfrac13+10.81$. Adding,
-$\tau_1=16.3817$. This equals $Ma+h=(\tfrac53,\tfrac13)+(14.715,0)$ with the mass matrix
+$(\Ad{{}^{2}\!T_1})\transpose F_2$ has moment $n_z=\tfrac13+10.81$. Adding,
+$\tau_1=16.3817$. This equals $Ma+H=(\tfrac53,\tfrac13)+(14.715,0)$ with the mass matrix
 of the CRBA example below: RNEA is affine in $a$ with slope $M$
 (equation~\eqref{eq:crba-equations-of-motion}).
 \end{workedexample}

@@ -2,9 +2,9 @@
 
 Two documents ship with the code and are kept in sync with it:
 
-The [Mathematics section](../mathematics/index.md) is the browsable web edition of the mathematical
-document. Both editions share their LaTeX chapters; [derivation coverage](../mathematics/coverage.md)
-maps the algorithms to their chapters and checks.
+The [Robot dynamics from scratch course](../mathematics/index.md) teaches readers to implement the basic algorithms
+in Python/NumPy. It is written independently of the advanced PDF; the
+[coverage map](../mathematics/coverage.md) connects the lessons to the full reference.
 
 <div class="grid cards" markdown>
 

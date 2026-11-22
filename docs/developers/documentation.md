@@ -63,39 +63,34 @@ its `.aux` file for references), and `articulus_docs_check` to run `scripts/chec
 fails if the math document names code, if the implementation guide names code or a file that no longer
 exists, or if an `@guide` citation names a heading that does not exist. Run it after renaming anything.
 
-## Publishing the Mathematics section
+## Writing the Robot dynamics from scratch course
 
-The advanced Mathematics pages are generated from the LaTeX chapters included by
-`docs/articulus_math.tex`. Edit `docs/math/*.tex`, then run:
+Robot dynamics from scratch is an independently authored implementation course in `docs/mathematics/`.
+It introduces the prerequisites as they are needed, uses a two-link arm as a running example, and
+builds small NumPy implementations. The advanced PDF remains in `docs/math/`; its LaTeX is not
+converted into web pages.
+
+Each lesson should state what the reader will build, explain new symbols and array shapes, follow the [notation reference](../mathematics/notation.md), derive
+the operations in small steps, include the actual executable code, give expected numbers, and end
+with an exercise and an expandable answer. Link to the PDF for generalizations after the simple
+case works. Use editable SVG figures to show geometry and the information exchanged in algorithm passes.
+The two LaTeX guides share their notation summary in `docs/common/notation.tex`; keep it and the course reference aligned.
+Keep the Guides and Differentiation pages short and focused on using the library.
+
+The lesson code in `docs/mathematics/code/robot.py` is independent of Articulus and requires only
+NumPy. This Python-only teaching implementation is separate from the paired C++/Python API tutorials.
+Include marked snippets from it rather than copying code into the pages. After changing a lesson:
 
 ```sh
-python3 scripts/build_math_site.py
+python3 docs/mathematics/code/check_lessons.py
 python3 scripts/check_docs.py
 zensical build --clean --strict
 ```
 
-Generation needs Pandoc with citeproc (the checked-in edition was generated with Pandoc 3.11).
-The converter expands the shared macros, resolves cross-chapter references, assigns chapter-local
-web equation numbers, and formats citations from `docs/references.bib`. LaTeX labels remain stable
-link targets; web equation numbers need not match the PDF. The Mathematical PDF remains free of API
-code names; API mappings belong in the usage pages, coverage map, and implementation guide.
-
-The generated Markdown and SVG diagrams are checked in, so a normal site build does not need
-Pandoc or TeX. `scripts/check_docs.py` verifies their source and generated-content fingerprints,
-including the generator, shared preamble, chapter order, and bibliography. `python3 scripts/build_math_site.py --check` also
-reconverts and compares the generated text; use the same Pandoc version for reproducible formatting.
-The section's `index.md` and `coverage.md` are maintained by hand.
-
-After changing a TikZ diagram, regenerate its SVG as well:
-
-```sh
-python3 scripts/build_math_site.py --render-diagrams
-```
-
-This additionally needs `pdflatex`, the existing TeX packages, and `pdftocairo`. Figures are cached by
-their TikZ source and shared-macro hash. Review equations, links, derivation boxes, tables, and figures in the site
-preview when changing the publishing script. Keep the Guides and Differentiation pages concise and
-link to Mathematics for the derivations.
+The lesson checker verifies hand-worked values, independent dynamics constructions, directional
+finite differences, tangent/adjoint pairings, and complete rollout and controller gradients. CI runs
+it before building the site. The website's prose, examples, and diagrams are maintained directly;
+there is no PDF-to-web generation step.
 
 The search box is not Doxygen's: Doxygen lists every overload and member alphabetically, so a
 query like `aba` buries the documented routine. `build_search_index.py` reads the XML and writes

@@ -19,8 +19,8 @@ cut. For quaternions, test both $q$ and $-q$ as equivalent rotations.
 
 For random motion $V$ and force $F$, verify that a transform preserves power:
 \begin{equation}
-  \bigl(({}^{C}\!X_P)\transpose{}^{C}\!F\bigr)\cdot{}^{P}\!V
-    \approx {}^{C}\!F\cdot\bigl({}^{C}\!X_P{}^{P}\!V\bigr).
+  \bigl((\Ad{{}^{C}\!T_P})\transpose{}^{C}\!F\bigr)\cdot{}^{P}\!V
+    \approx {}^{C}\!F\cdot\bigl(\Ad{{}^{C}\!T_P}{}^{P}\!V\bigr).
 \end{equation}
 Test that applying a pose to a point and applying a spatial transform to a
 motion agree with the expected origin shift. Test that physical inertia is
@@ -107,10 +107,10 @@ Each quantity is checked against an independent oracle, on random trees (fixed a
 family, mimic joints) and on a hand-checked two-link chain:
 \begin{itemize}
   \item the COM equals the mass-weighted mean of the body-frame COMs mapped by the body poses;
-  \item central differences along $q(t)=\operatorname{integrate}(q,tv)$ reproduce $\dot p_{\mathrm{com}}$,
-    $J_{\mathrm{com}}$-derived $\ddot p_{\mathrm{com}}$ (with $v\pm h\,a$), the COM Jacobian derivative and the
+  \item central differences along $q(t)=\operatorname{integrate}(q,tv)$ reproduce $\dot x_{\mathrm{com}}$,
+    $J_{\mathrm{com}}$-derived $\ddot x_{\mathrm{com}}$ (with $v\pm h\,a$), the COM Jacobian derivative and the
     body and frame Jacobian derivatives in all three conventions;
-  \item $J_{\mathrm{com}}v=\dot p_{\mathrm{com}}$ and $J_{\mathrm{com}}a+\dot J_{\mathrm{com}}v=\ddot p_{\mathrm{com}}$;
+  \item $J_{\mathrm{com}}v=\dot x_{\mathrm{com}}$ and $J_{\mathrm{com}}a+\dot J_{\mathrm{com}}v=\ddot x_{\mathrm{com}}$;
   \item for local, $Ja+\dot Jv$ equals the body or frame spatial acceleration of the acceleration recursion;
 \end{itemize}
 

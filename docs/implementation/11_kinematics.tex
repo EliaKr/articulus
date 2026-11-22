@@ -88,7 +88,7 @@ rotation catches this before a full robot test does.
 them to the requested convention.
 
 \textbf{Picture.} Each body inherits its parent's motion, moved to its own origin and axes
-by ${}^{i}\!X_{p(i)}$, and adds its joint's contribution; the acceleration adds the
+by $\Ad{T_i}$, and adds its joint's contribution; the acceleration adds the
 Coriolis-like term $c_i$ because the axes rotate.
 
 \textbf{Derived in.} Derivations A--G (Math.~Section~\ref{math:sec:fk-derivations}): the motion
@@ -135,8 +135,8 @@ for (int body = 0; body < context.body_count(); ++body) {
 Math.~equation~\eqref{math:eq:acceleration-recursion} is the time derivative of the spatial velocity
 \emph{in the moving body frame}. Its linear part is therefore not the classical
 acceleration of the body-fixed point at the frame origin: by the transport theorem the
-classical acceleration is $a_{\mathrm{lin}}+\omega\times v_{\mathrm{lin}}$, with $\omega$
-and $v_{\mathrm{lin}}$ the angular and linear parts of $V$. The library reports (and RNEA
+classical acceleration is $a_{\mathrm{lin}}+\omega\times \nu$, with $\omega$
+and $\nu$ the angular and linear parts of $V$. The library reports (and RNEA
 consumes) the spatial form; a caller who wants the classical acceleration of a frame
 origin must add the $\omega\times v$ term. The spatial/classical distinction is
 explained in~\cite{featherstone2008}.
@@ -151,23 +151,23 @@ ${}^{W}\!\mathbf{t}_T\times{}^{W}\!\boldsymbol{\omega}_T$ to the linear block.
 \label{sec:frame-kinematics-derivatives}
 
 A pose's tangent is the frame's local twist. It follows the velocity recursion with $\dot q=dq$ and no dependence on
-$q$, $t_i={}^{i}\!X_{p(i)}t_{p(i)}+S_i\,dq_i$, so its JVP is $J(q)\,dq$ without assembling $J$. The adjoint is one
+$q$, $t_i=\Ad{T_i}t_{\pi(i)}+S_i\,dq_i$, so its JVP is $J(q)\,dq$ without assembling $J$. The adjoint is one
 reduction from the frames to the root, $\bar q_i\mathrel{+}=S_i\transpose w_i$ and
-$w_{p(i)}\mathrel{+}={}^{i}\!X_{p(i)}\transpose w_i$. Velocities and accelerations reuse RNEA's JVP forward passes and
+$w_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose w_i$. Velocities and accelerations reuse RNEA's JVP forward passes and
 VJP reverse passes, seeded at the frames instead of from the force recursion, so one reverse pass serves any number of
 frames and all three quantities (\code{core/frame\_kinematics\_jvp.hpp} and \code{core/frame\_kinematics\_vjp.hpp}).
 
 
 Only the frames' support is visited, so the cost follows the depth of the frames, not the size of the tree.
 
-A frame's local Jacobian column $J_k={}^{f}\!X_{b}S_k$ is constant in its joint's own body $b$, so it depends only on the
+A frame's local Jacobian column $J_k=\Ad{{}^{f}\!T_{b}}S_k$ is constant in its joint's own body $b$, so it depends only on the
 joints strictly below $b$, through the frame's twist relative to $b$, $\xi=\sum_j J_j\,dq_j$:
 \begin{equation}
   dJ_k=-[\xi,J_k].
 \end{equation}
 One walk from the frame to the root gives the JVP, and its adjoint gathers $-(J_k\times^{*}W_k)$ going down the chain,
 with $\bar q_j$ the inner product of $J_j$ with what is gathered above it. Neither forms a second-order tensor. A body's
-Jacobian is the same walk with ${}^{f}\!X_{b}$ starting from the identity. The derivations are in Math.~Section~\ref{math:sec:kinematics-derivatives}
+Jacobian is the same walk with $\Ad{{}^{f}\!T_{b}}$ starting from the identity. The derivations are in Math.~Section~\ref{math:sec:kinematics-derivatives}
 (equations~\eqref{math:eq:pose-tangent}--\eqref{math:eq:jacobian-cotangent}).
 
 

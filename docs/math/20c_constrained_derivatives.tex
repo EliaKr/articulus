@@ -78,11 +78,11 @@ At fixed $(a,\lambda)$:
   Baumgarte term below.
 \end{itemize}
 
-\paragraph{The Baumgarte term.} Write $\gamma_c=T_cP_cg_c$ with $g_c=K_dV_f+K_pe_c$ in the frame
+\paragraph{The Baumgarte term.} Write $\gamma_c=Q_cP_cg_c$ with $g_c=K_dV_f+K_pe_c$ in the frame
 (equation~\eqref{eq:constraint-baumgarte}). Let $t_f$ be the frame's pose tangent
 (equation~\eqref{eq:pose-tangent}), $\omega_t$ its angular part and $v_t$ its linear part. Then
 \begin{equation}
-  \delta\gamma_c=T_c\bigl(P_c(K_d\,\delta V_f+K_p\,\delta e_c)+\theta_c\bigr) ,\qquad
+  \delta\gamma_c=Q_c\bigl(P_c(K_d\,\delta V_f+K_p\,\delta e_c)+\theta_c\bigr) ,\qquad
   \theta_c=\begin{cases}
     0 & \text{Local},\\
     \omega_t\times(P_cg_c) & \text{LocalWorldAligned, both parts},\\
@@ -91,7 +91,7 @@ At fixed $(a,\lambda)$:
   \label{eq:constraint-baumgarte-tangent}
 \end{equation}
 the last term being the turn of the coordinates: $\delta(E\transpose x)=E\transpose(\delta x+\omega_t\times x)$ and
-$\delta({}^WX_fx)={}^WX_f(\delta x+t_f\times x)$, as for the residual in Section~\ref{sec:contacts}. The references are
+$\delta(\Ad{{}^WT_f}x)=\Ad{{}^WT_f}(\delta x+t_f\times x)$, as for the residual in Section~\ref{sec:contacts}. The references are
 constants, so the placement error moves only with the frame:
 \begin{equation}
   \delta e_c=v_t-\omega_t\times e_c\quad\text{(point)},\qquad
@@ -100,9 +100,9 @@ constants, so the placement error moves only with the frame:
 \end{equation}
 
 \begin{derivbox}{Derivation of the placement error's tangent}
-\textbf{Point.} With $R$ the frame's rotation and $p$ its origin in the world, $e=R\transpose(p-p_{\mathrm{ref}})$. A
-pose tangent $t_f=(\omega_t,v_t)$ in the frame moves the frame as $\delta R=R[\omega_t]_\times$ and $\delta p=Rv_t$, so
-$\delta e=-[\omega_t]_\times R\transpose(p-p_{\mathrm{ref}})+R\transpose Rv_t=v_t-\omega_t\times e$.
+\textbf{Point.} With $R$ the frame's rotation and $x$ its origin in the world, $e=R\transpose(x-x_{\mathrm{ref}})$. A
+pose tangent $t_f=(\omega_t,v_t)$ in the frame moves the frame as $\delta R=R[\omega_t]_\times$ and $\delta x=Rv_t$, so
+$\delta e=-[\omega_t]_\times R\transpose(x-x_{\mathrm{ref}})+R\transpose Rv_t=v_t-\omega_t\times e$.
 
 \textbf{Wrench.} $e=\log(M_{\mathrm{ref}}^{-1}M_f)$ and $M_f$ moves on the right, $M_f\exp(t_f)$, so the logarithm moves
 by its right Jacobian's inverse, $\delta e=J_r^{-1}(e)t_f$ (Section~\ref{sec:manifolds}).
@@ -114,20 +114,20 @@ Equation~\eqref{eq:constraint-tangent} is a system of the primal's form, $Mx-J_c
 $b_1=\delta\tau-\delta R_1$ in place of $\tau-h$ and $b_2=-\delta R_2$ in place of the offsets. Both solvers solve it as
 they solve the primal.
 
-\paragraph{Recursive.} In the frames, $J_{\mathrm{loc}}x=T^{-1}b_2$, so the offsets are $o=-T^{-1}b_2$ and the
+\paragraph{Recursive.} In the frames, $J_{\mathrm{loc}}x=Q^{-1}b_2$, so the offsets are $o=-Q^{-1}b_2$ and the
 refinements~\eqref{eq:constraint-proximal} become
 \begin{equation}
   (M+kJ_{\mathrm{loc}}\transpose J_{\mathrm{loc}})\,x_j=b_1+J_{\mathrm{loc}}\transpose(y_{f,j}-k\,o) ,\qquad
   y_{f,j+1}=y_{f,j}-k\,(J_{\mathrm{loc}}x_j+o) ,
   \label{eq:constraint-k-proximal}
 \end{equation}
-from $y_{f,0}=0$, and $y=T^{-\mathsf T}y_f$. The factors of $M+kJ_{\mathrm{loc}}\transpose J_{\mathrm{loc}}$ depend on
+from $y_{f,0}=0$, and $y=Q^{-\mathsf T}y_f$. The factors of $M+kJ_{\mathrm{loc}}\transpose J_{\mathrm{loc}}$ depend on
 $(q,\mu)$ only, so the primal's are reused: a tangent costs the residuals' passes and a few matrix-free mass solves. The
 error contracts by $(I+kG)^{-1}$ as in the primal, and $\mu$ adapts the same way.
 
 \paragraph{Direct.} Eliminate $x=M^{-1}(b_1+J_{\mathrm{loc}}\transpose y_f)$ from the second equation:
 \begin{equation}
-  G\,y_f=T^{-1}b_2-W\transpose b_1 ,\qquad x=M^{-1}b_1+W\,y_f ,\qquad W=M^{-1}J_{\mathrm{loc}}\transpose ,
+  G\,y_f=Q^{-1}b_2-W\transpose b_1 ,\qquad x=M^{-1}b_1+W\,y_f ,\qquad W=M^{-1}J_{\mathrm{loc}}\transpose ,
   \label{eq:constraint-k-direct}
 \end{equation}
 with $G$ factored once for every right-hand side, as in the direct solver.
@@ -167,10 +167,10 @@ $\partial R_1\transpose w_1$ is RNEA-VJP (Section~\ref{sec:guide-vjp}) with $\ba
 contacts' rotation cotangent~\eqref{eq:contact-rotation-cotangent}; $\partial R_2\transpose w_2$ is the contact
 accelerations' VJP with $\bar r=w_2$, plus the transpose of the Baumgarte tangent.
 
-\paragraph{The Baumgarte cotangent.} Map $\bar r_c$ to the frame, $\bar g=T_c\transpose\bar r_c$ (read as a force),
+\paragraph{The Baumgarte cotangent.} Map $\bar r_c$ to the frame, $\bar g=Q_c\transpose\bar r_c$ (read as a force),
 and project it, $\bar g\to P_c\bar g$. The tangent~\eqref{eq:constraint-baumgarte-tangent} then transposes term by term:
 \begin{itemize}
-\item $K_d$: the frame velocity's cotangent gains $K_d\bar g$, carried to the body by ${}^fX_b\transpose$;
+\item $K_d$: the frame velocity's cotangent gains $K_d\bar g$, carried to the body by $\Ad{{}^fT_b}\transpose$;
 \item $K_p$, point: with $s=K_p\bar g_{\mathrm{lin}}$, $s\cdot(v_t-\omega_t\times e)=s\cdot v_t+\omega_t\cdot(s\times e)$,
   so the pose cotangent gains $(s\times e,\ s)$;
 \item $K_p$, wrench: the pose cotangent gains $J_r^{-\mathsf T}(e)\,K_p\bar g$;
@@ -203,7 +203,7 @@ For the map $\delta x\mapsto(\delta a,P\delta\lambda_f')$, the adjoint takes $(\
 $\delta x\mapsto(\delta a,\delta\lambda'_f)$ at $(\bar a,P\bar\lambda_f)$, since $P\transpose=P$. Now
 $P\bar\lambda_f\perp\ker G$, so the cotangent system is consistent, and any of its solutions gives the same $(\bar q,\bar
 v,\bar\tau)$: two solutions differ by $w\in\ker K\transpose$, which pairs to zero with every $K(\delta a,\delta\lambda)$.
-In the contacts' coordinates the projection reads $\bar\lambda\to T\,P\,T^{-1}\bar\lambda$.
+In the contacts' coordinates the projection reads $\bar\lambda\to Q\,P\,Q^{-1}\bar\lambda$.
 \end{derivbox}
 
 The recursive VJP detects the inconsistency without forming $G$: its cotangent refinements do not converge, since the
@@ -220,25 +220,29 @@ equation~\eqref{eq:constraint-k-direct} for every right-hand side gives, in the 
 \end{equation}
 Then, by equation~\eqref{eq:constraint-tangent},
 \begin{equation}
-  \frac{\partial(a,\lambda_f)}{\partial\tau}=K^{-1}\begin{bmatrix}\mathbf 1\\0\end{bmatrix}
-  =\begin{bmatrix}M^{-1}-WG^{-1}W\transpose\\-G^{-1}W\transpose\end{bmatrix} ,\qquad
-  \frac{\partial(a,\lambda_f)}{\partial x}=-K^{-1}\begin{bmatrix}\partial R_1/\partial x\\
-  T^{-1}\partial R_2/\partial x\end{bmatrix}\quad(x=q,v) ,
+\begin{aligned}
+  \frac{\partial(a,\lambda_f)}{\partial\tau}
+    &=K^{-1}\begin{bmatrix}I_{n_v}\\0\end{bmatrix}
+     =\begin{bmatrix}M^{-1}-WG^{-1}W\transpose\\-G^{-1}W\transpose\end{bmatrix},\\
+  \frac{\partial(a,\lambda_f)}{\partial x}
+    &=-K^{-1}\begin{bmatrix}\partial R_1/\partial x\\Q^{-1}\partial R_2/\partial x\end{bmatrix}
+      \quad(x=q,v).
+\end{aligned}
   \label{eq:constraint-dense}
 \end{equation}
-and $\lambda=T^{-\mathsf T}\lambda_f$ row by row. $\partial a/\partial\tau$ is the constrained inverse inertia: $M^{-1}$
+and $\lambda=Q^{-\mathsf T}\lambda_f$ row by row. $\partial a/\partial\tau$ is the constrained inverse inertia: $M^{-1}$
 minus what the contacts take away. $G$ is factored as in the direct solver, so redundant contacts have the semantics of
 the previous subsection, with $G^{-1}$ its least-norm inverse.
 
 \paragraph{Applying $K^{-1}$ through the factor.} Neither $M^{-1}$ nor $W$ is formed. For the $N$ columns of a
 right-hand side $(B_1,B_2)$, with $M=L\transpose DL$ (equation~\eqref{eq:tree-ltdl}),
 \begin{equation}
-  X_0=M^{-1}B_1 ,\qquad Y=G^{-1}(B_2-J_{\mathrm{loc}}X_0) ,\qquad X=X_0+M^{-1}J_{\mathrm{loc}}\transpose Y ,
+  \Ad{T_0}=M^{-1}B_1 ,\qquad Y=G^{-1}(B_2-J_{\mathrm{loc}}\Ad{T_0}) ,\qquad \Ad{T}=\Ad{T_0}+M^{-1}J_{\mathrm{loc}}\transpose Y ,
   \label{eq:constraint-k-columns}
 \end{equation}
 two sparse solves per column on the factor, and products with $J_{\mathrm{loc}}$, whose rows are zero off each contact's
 path. The columns are rows of contiguous memory: every step of the solves is one row operation across all $N$ columns.
-$\partial/\partial\tau$ is $B_1=\mathbf 1$, $B_2=0$.
+$\partial/\partial\tau$ is $B_1=I_{n_v}$, $B_2=0$.
 
 \paragraph{The primal.} The dense derivatives take the primal from the solver of the settings. The direct solver's
 primal is the same solve with $(B_1,B_2)=(\tau-h,-\rho)$ (equation~\eqref{eq:constraint-direct}), so it comes from the
@@ -246,34 +250,34 @@ factors the derivatives build anyway, in the same pass over the tree.
 
 \paragraph{The residuals' derivatives.} $\partial R_1/\partial(q,v)$ are the RNEA derivatives with contacts
 (Sections~\ref{sec:rnea-derivatives} and~\ref{sec:contacts}) at $(a,\lambda)$. $\partial R_2/\partial(q,v)$ takes one walk
-per contact from its body $b$ to the root. With $S_k$ the column of joint $k$ on the walk, $p$ the body before that
+per contact from its body $b$ to the root. With $S_k$ the column of joint $k$ on the walk, $x$ the body before that
 joint, and every quantity in $b$'s frame (accelerations gravity-free),
 \begin{equation}
   \begin{aligned}
-    \frac{\partial V_b}{\partial q_k}&=V_p\times S_k ,&\qquad
-    \frac{\partial A_b}{\partial q_k}&=A_p\times S_k+(V_p\times S_k)\times(V_b-V_p) ,\\
+    \frac{\partial V_b}{\partial q_k}&=V_{\pi}\times S_k ,&\qquad
+    \frac{\partial A_b}{\partial q_k}&=A_{\pi}\times S_k+(V_{\pi}\times S_k)\times(V_b-V_{\pi}) ,\\
     \frac{\partial V_b}{\partial\dot q_k}&=S_k ,&\qquad
-    \frac{\partial A_b}{\partial\dot q_k}&=V_p\times S_k+S_k\times(V_b-V_k) ,
+    \frac{\partial A_b}{\partial\dot q_k}&=V_{\pi}\times S_k+S_k\times(V_b-V_k) ,
   \end{aligned}
   \label{eq:constraint-walk}
 \end{equation}
-and the frame's pose tangent along $q_k$ is ${}^fX_bS_k$. Each column then goes through the
+and the frame's pose tangent along $q_k$ is $\Ad{{}^fT_b}S_k$. Each column then goes through the
 residual~\eqref{eq:contact-acceleration} (with $\delta c=\delta A_{\mathrm{lin}}+\delta\omega\times\nu+\omega\times
 \delta\nu$ for the classical rows) and the Baumgarte tangent~\eqref{eq:constraint-baumgarte-tangent}, as the tangents do,
-but in the contacts' frames: $\partial(T^{-1}R_2)=T^{-1}\partial R_2+(\partial T^{-1})R_2$, and $R_2=0$ at the solution,
+but in the contacts' frames: $\partial(Q^{-1}R_2)=Q^{-1}\partial R_2+(\partial Q^{-1})R_2$, and $R_2=0$ at the solution,
 so the frames' rows are those of equation~\eqref{eq:constraint-dense} without the coordinates' turn. The same walk gives
-$J_{\mathrm{loc}}$, column by column, as $P_c\,{}^fX_bS_k$.
+$J_{\mathrm{loc}}$, column by column, as $P_c\,\Ad{{}^fT_b}S_k$.
 
 \begin{derivbox}{Derivation of the walk}
 \textbf{Velocities.} $V_b$ is the sum over the joints $j$ on the path of their columns times $\dot q_j$, each moved to
-$b$. $\dot q_k$ enters once, through $S_k$. $q_k$ turns joint $k$'s child $c$ against its parent: ${}^cX_p$ changes by
-$-(S_k\delta q_k)\times{}^cX_p$, so $\delta V_c=-(S_k\times)V_p\,\delta q_k=(V_p\times S_k)\delta q_k$. Below $c$ every
+$b$. $\dot q_k$ enters once, through $S_k$. $q_k$ turns joint $k$'s child $c$ against its parent: $\Ad{{}^cT_{\pi}}$ changes by
+$-(S_k\delta q_k)\times\Ad{{}^cT_{\pi}}$, so $\delta V_c=-(S_k\times)V_{\pi}\,\delta q_k=(V_{\pi}\times S_k)\delta q_k$. Below $c$ every
 transform relative to $c$ depends on other coordinates only, so $\delta V_b$ is the same spatial vector, moved to $b$.
 
-\textbf{Accelerations.} $A_c={}^cX_pA_p+S_k\ddot q_k+V_c\times S_k\dot q_k$, and below $c$ each joint $j$ adds $S_j\ddot
-q_j+V_j\times S_j\dot q_j$. Along $q_k$ the transform gives $A_p\times S_k$ as for the velocity, and every $V_j$ on the
-path from $c$ to $b$ moves by $V_p\times S_k$, so the velocity products move by $(V_p\times S_k)\times\sum_jS_j\dot
-q_j=(V_p\times S_k)\times(V_b-V_p)$. Along $\dot q_k$, $V_c\times S_k\dot q_k$ gives $V_c\times S_k=V_p\times S_k$ (as
+\textbf{Accelerations.} $A_c=\Ad{{}^cT_{\pi}}A_{\pi}+S_k\ddot q_k+V_c\times S_k\dot q_k$, and below $c$ each joint $j$ adds $S_j\ddot
+q_j+V_j\times S_j\dot q_j$. Along $q_k$ the transform gives $A_{\pi}\times S_k$ as for the velocity, and every $V_j$ on the
+path from $c$ to $b$ moves by $V_{\pi}\times S_k$, so the velocity products move by $(V_{\pi}\times S_k)\times\sum_jS_j\dot
+q_j=(V_{\pi}\times S_k)\times(V_b-V_{\pi})$. Along $\dot q_k$, $V_c\times S_k\dot q_k$ gives $V_c\times S_k=V_{\pi}\times S_k$ (as
 $S_k\times S_k=0$), and the $V_j$ below move by $S_k$, giving $S_k\times\sum_{j\ne k}S_j\dot q_j=S_k\times(V_b-V_k)$.
 \end{derivbox}
 
@@ -291,7 +295,7 @@ The impulses (equation~\eqref{eq:constraint-impulse}) solve the same system with
 so $R_1$ is RNEA at rest without gravity, with $a=\Delta v$ and the contact forces $\Lambda$, and $R_2$ is the contact
 accelerations at rest with $a=w=\Delta v+(1+e)v$ (with $v=0$ the velocity products vanish and $r=J_cw$). At rest the
 RNEA derivatives of Section~\ref{sec:rnea-derivatives} lose every velocity term: $C_i$, $\delta v_k$ and $e_k$ vanish, so
-$c_{0,k}=-s_k\times a_{p_k}$ and equations~\eqref{eq:guide-rnea-derivative-entry}
+$c_{0,k}=-s_k\times a_{\pi_k}$ and equations~\eqref{eq:guide-rnea-derivative-entry}
 and~\eqref{eq:guide-rnea-derivative-below} reduce to
 \begin{equation}
   \frac{\partial R_{1,j}}{\partial q_k}=F^I_j\cdot c_{0,k}\quad(k\preceq j),\qquad
@@ -307,7 +311,7 @@ since $R_1$ does not depend on $v$. In $v$ the right-hand side is $-(0,(1+e)J_c)
 \begin{equation}
   \frac{\partial(\Delta v,\Lambda_f)}{\partial v}=-(1+e)\,K^{-1}\begin{bmatrix}0\\J_{\mathrm{loc}}\end{bmatrix}
   =-(1+e)\begin{bmatrix}WG^{-1}J_{\mathrm{loc}}\\G^{-1}J_{\mathrm{loc}}\end{bmatrix} ,\qquad
-  \frac{\partial v^+}{\partial v}=\mathbf 1+\frac{\partial\Delta v}{\partial v} .
+  \frac{\partial v^+}{\partial v}=I_{n_v}+\frac{\partial\Delta v}{\partial v} .
   \label{eq:impulse-dense-v}
 \end{equation}
 For a full-rank $J_c$, $J_c\,\partial v^+/\partial v=J_c-(1+e)J_c=-e\,J_c$: the contact velocities after the impact are

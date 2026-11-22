@@ -1,77 +1,76 @@
-# Mathematics
+# Robot dynamics from scratch
 
-This section derives Articulus's algorithms and their analytical derivatives, from spatial algebra
-to the tangent and adjoint recursions used in learning pipelines. It assumes familiarity with linear
-algebra and multivariable calculus; the geometry chapters establish the manifold conventions.
+How does a simulator turn a motor torque into a moving robot? How can a learning algorithm work out
+which torque would improve that motion? This course builds the answers, one small program at a time.
 
-The chapters and the [Mathematics and algorithms PDF](../articulus_math.pdf) share their LaTeX sources.
-Equation numbers on the website use a chapter-local scheme; links resolve within this web edition.
-The [derivation coverage](coverage.md) maps algorithm families to their mathematics and verification.
-API usage belongs in [Differentiation](../differentiation/index.md) and the [Guides](../guides/index.md).
+You need basic Python: variables, functions, loops, and lists. We introduce vectors, matrices,
+derivatives, and robot terminology as we use them. You do not need previous robotics or calculus.
+Work through the lessons in order; the later ones build on code you have already understood.
 
-## A reading path for differentiable robotics
+Our running robot has two one-metre links and two hinges. You will first find its hand position,
+then calculate the torques needed to move it, simulate its motion, and differentiate a short simulation.
+The same tree algorithms will also work on a robot with branches.
 
-1. Fix the [frames and tangent conventions](conventions.md), then review
-   [spatial algebra](spatial.md).
-2. Read [differentials, JVPs, and adjoints](derivative-products.md) for the linear-map viewpoint,
-   local transposition rules, and correctness checks.
-3. Follow [RNEA](rnea.md) and [ABA](aba.md) from their equations of motion to their tree recursions.
-4. Derive the [JVPs](jvp.md) and [VJPs](vjp.md), including the residual equation, the evaluation at
-   the ABA-consistent acceleration, and reuse of the articulated-body factors.
-5. Compose those products through [simulation and learning](simulation-and-learning.md): manifold
-   integration, a semi-implicit step, rollout sensitivities, backward adjoints, and a learned policy.
+![The two-link arm used throughout the course](figures/learning-arm.svg)
 
-## Foundations
+## What you will build
 
-<a id="part:foundations"></a>
-<a id="part:geometry"></a>
+| Lesson | The question | What you implement |
+|---|---|---|
+| [1. One link, one motor](first-robot.md) | What torque keeps a rod horizontal? | A single-joint dynamics equation |
+| [2. Where is the hand?](kinematics.md) | How do two angles determine a position? | Rotations and forward kinematics |
+| [3. Small changes](jacobians.md) | How does the hand respond to a small angle change? | Derivatives, a Jacobian, and force mapping |
+| [4. Motion and force in 3D](spatial.md) | How can we reuse one set of equations for every link? | Six-component vectors, transforms, and inertia |
+| [5. Store a robot](model.md) | What data does an algorithm actually need? | A tiny tree model |
+| [6. Calculate motor torques](rnea.md) | What forces produce the requested accelerations? | RNEA, with two tree walks |
+| [7. Find the mass matrix](mass-matrix-products.md) | How do the joints' accelerations affect each other? | A simple matrix construction, CRBA, and a dense solve |
+| [8. Simulate without the matrix](aba.md) | Can we solve for accelerations directly? | ABA, by eliminating one joint at a time |
+| [9. Carry a small change through the robot](jvp.md) | How does a perturbation change every output? | Analytical JVPs of RNEA and ABA |
+| [10. Send a loss backward](vjp.md) | Which inputs should change to improve an output? | Analytical VJPs of RNEA and ABA |
+| [11. Learn through a simulation](simulation-and-learning.md) | How do we improve a whole torque sequence? | A time step, rollout, and backward gradient |
+| [12. Add another feature](extending.md) | How do we add energy, a center of mass, or a constraint? | Small extensions and routes to the advanced material |
 
-[How to read and attribution](how-to-read.md), [problem formulation](problem.md),
-[conventions](conventions.md), [manifolds](manifolds.md), [spatial algebra](spatial.md),
-[geometric derivatives](differentiating.md), and
-[configuration derivatives](configuration-derivatives.md).
+Each lesson introduces a problem, builds the equations, shows executable code, and gives numbers you
+can check. Exercises have expandable answers. Try changing the code before reading the answer.
+The [notation and array shapes](notation.md) page is a reference for the symbols used throughout.
 
-## Kinematics
+## Run the examples
 
-<a id="part:kinematics"></a>
+Get a checkout of Articulus and use a Python environment with NumPy installed. The teaching code
+uses **only NumPy**; you do not need to build or install Articulus.
 
-[Robot model and running example](model.md), [forward kinematics](kinematics.md),
-[Jacobians](jacobians.md), [center of mass and Jacobian time derivatives](center-of-mass.md), and
-[kinematic JVPs and VJPs](kinematics-derivatives.md).
+```sh
+python3 docs/mathematics/code/check_lessons.py first-robot
+```
 
-## Dynamics
+As you progress, use the command shown in each lesson. To check the whole implementation:
 
-<a id="part:dynamics"></a>
+```sh
+python3 docs/mathematics/code/check_lessons.py
+```
 
-[RNEA](rnea.md), [ABA](aba.md), [CRBA](crba.md), [inverse mass matrix](inverse-mass-matrix.md),
-[armature, damping, and friction](joint-dynamics.md), [nonlinear effects and energies](nonlinear-effects.md),
-[centroidal dynamics](centroidal.md), [contacts](contacts.md), and
-[constrained dynamics and impulses](constrained-dynamics.md).
+The complete [implementation](code/robot.py) and [worked-example checks](code/check_lessons.py) are
+small downloadable files. If you are building your own `robot.py` alongside the lessons, start with:
 
-## Analytical derivatives
+```python
+import numpy as np
+from dataclasses import dataclass
+```
 
-<a id="part:derivatives"></a>
+Then add the functions as you encounter them. Code blocks in the lessons include the actual implementation, so the
+examples you read are the examples being checked.
 
-[Derivative preliminaries](derivatives-preliminaries.md), [products and adjoints](derivative-products.md),
-[dense RNEA derivatives](rnea-derivatives.md), [dense ABA derivatives](aba-derivatives.md),
-[JVPs](jvp.md), [VJPs](vjp.md), [mass products](mass-matrix-products.md),
-[kinematic derivatives](kinematics-derivatives.md), [Coriolis and centroidal derivatives](quantity-derivatives.md),
-and [constrained derivatives](constrained-derivatives.md).
+## What this course implements
 
-## Mimic joints
+We start with a fixed base and one hinge per link. All hinges rotate about their link's local
+z axis; fixed joint placements can turn those axes in space. The code handles any tree whose parents
+are listed before their children. It deliberately uses ordinary arrays, explicit loops, and small
+matrix operations that you can inspect.
 
-<a id="part:mimic"></a>
+Articulus also handles floating bases, more joint types, contacts, mimic joints, and several execution
+backends. The [coverage map](coverage.md) connects this course to those features.
+The [mathematics PDF](../articulus_math.pdf) is the advanced reference for full derivations and scope;
+the website lessons are written independently. For using the library's API, start with the
+[API tutorials](../tutorials/index.md).
 
-[Reduced coordinates](mimic-definition.md), [constraint-embedding ABA](mimic-aba.md), and
-[reduced derivatives](mimic-derivatives.md).
-
-## Simulation and learning
-
-<a id="part:learning"></a>
-
-[Time steps, rollouts, and policy derivatives](simulation-and-learning.md).
-
-## Reference
-
-[Numerical limits](numerical-limits.md), [verification identities](identities.md),
-[formula reference](formula-reference.md), and [scientific and software references](references.md).
+[Start lesson 1: one link, one motor →](first-robot.md)

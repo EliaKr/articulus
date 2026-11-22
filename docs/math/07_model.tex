@@ -24,7 +24,7 @@ Section~\ref{sec:spatial}.
   velocity (equation~\eqref{eq:joint-motion-subspace}).
   \item $S_i$ is \emph{constant in the child frame}, independent of $q_i$. This is
   what will make the acceleration recursion short.
-  \item The local transform is ${}^{i}\!X^J_{i'}(q_i)\,{}^{i'}\!X^{\mathrm{tree}}_{p(i)}$,
+  \item The local transform is $\Ad{{}^{i}\!T^J_{i'}(q_i)}\,\Ad{{}^{i'}\!T^{\mathrm{tree}}_{\pi(i)}}$,
   with the joint factor on the \emph{left}.
 \end{enumerate}
 
@@ -46,7 +46,7 @@ Each body stores:
 
 \begin{itemize}
   \item its parent index;
-  \item $ {}^{i}\!X^{\mathrm{tree}}_{p(i)}$, the fixed placement from the
+  \item $ \Ad{{}^{i}\!T^{\mathrm{tree}}_{\pi(i)}}$, the fixed placement from the
   parent body to body $i$ at zero joint configuration;
   \item link inertia;
   \item a joint model and its $n_q$, $n_v$ dimensions;
@@ -92,25 +92,25 @@ $S_iv_i$. This subsection derives the columns $S$ from the joint pose functions
 $g_i(q_i)$ of the previous subsection, so that the table of joints is not a list
 of definitions but a consequence of one rule.
 
-\paragraph{Step 0: the twist of a pose curve.} Let $g(t)=(R(t),p(t))$ be a pose
-that changes with time $t$, with rotation $R$ and translation $p$. As a
+\paragraph{Step 0: the twist of a pose curve.} Let $g(t)=(R(t),r(t))$ be a pose
+that changes with time $t$, with rotation $R$ and translation $r$. As a
 $4\times4$ matrix, $g^{-1}\dot g$ equals
 \begin{equation}
   g^{-1}\dot g
-  =\begin{bmatrix}R\transpose&-R\transpose p\\0&1\end{bmatrix}
-   \begin{bmatrix}\dot R&\dot p\\0&0\end{bmatrix}
-  =\begin{bmatrix}R\transpose\dot R&R\transpose\dot p\\0&0\end{bmatrix}.
+  =\begin{bmatrix}R\transpose&-R\transpose r\\0&1\end{bmatrix}
+   \begin{bmatrix}\dot R&\dot r\\0&0\end{bmatrix}
+  =\begin{bmatrix}R\transpose\dot R&R\transpose\dot r\\0&0\end{bmatrix}.
 \end{equation}
-Differentiating $R\transpose R=I$ gives $\dot R\transpose R+R\transpose\dot R=0$,
+Differentiating $R\transpose R=I_3$ gives $\dot R\transpose R+R\transpose\dot R=0$,
 so $R\transpose\dot R$ is skew-symmetric, hence equal to $\skewmat{\omega}$ for
 a unique vector $\omega$. The \emph{body-frame twist} of the pose curve is
 therefore
 \begin{equation}
-  V=\twist{\omega}{v},\qquad
-  \skewmat{\omega}=R\transpose\dot R,\qquad v=R\transpose\dot p .
+  V=\twist{\omega}{\nu},\qquad
+  \skewmat{\omega}=R\transpose\dot R,\qquad \nu=R\transpose\dot r .
   \label{eq:p2-body-twist}
 \end{equation}
-Physically, $\omega$ is the angular velocity of the moving frame and $v$ is the
+Physically, $\omega$ is the angular velocity of the moving frame and $\nu$ is the
 velocity of its origin, both \emph{expressed in the moving frame's own axes}:
 what an observer riding on the body would report. This is exactly the spatial
 velocity used throughout this guide. The joint velocity $V_J$ is the body-frame
@@ -120,19 +120,19 @@ twist of the joint pose curve $g_i(q_i(t))$.
 axis $\hat a$ and $K=\skewmat{\hat a}$. Because $\Exp(q\hat a)=e^{qK}$,
 $\frac{d}{dq}e^{qK}=Ke^{qK}=e^{qK}K$ ($K$ commutes with its own exponential).
 Hence $\dot R=R\,K\,\dot q$ and $R\transpose\dot R=K\dot q=\skewmat{\hat a\dot q}$,
-so $\omega=\hat a\dot q$. The translation is zero, so $v=0$:
+so $\omega=\hat a\dot q$. The translation is zero, so $\nu=0$:
 \begin{equation}
   V_J=\twist{\hat a}{0}\dot q,\qquad S_{\mathrm{rev}}=\twist{\hat a}{0}.
 \end{equation}
 The result does not contain $q$: $S$ is constant.
 
-\paragraph{Step 2: prismatic joint.} Here $g(q)=(I,q\hat a)$. Then $\dot R=0$ so
-$\omega=0$, and $v=R\transpose\dot p=\hat a\dot q$:
+\paragraph{Step 2: prismatic joint.} Here $g(q)=(I_3,q\hat a)$. Then $\dot R=0$ so
+$\omega=0$, and $\nu=R\transpose\dot r=\hat a\dot q$:
 $S_{\mathrm{pris}}=(0,\hat a)$.
 
 \paragraph{Step 3: screw joint.} Here $g(q)=(\Exp(q\hat a),hq\hat a)$ with pitch
 $h$. The angular part is as in Step~1. For the linear part,
-$v=R\transpose(h\hat a\dot q)=h\,(R\transpose\hat a)\,\dot q=h\hat a\dot q$,
+$\nu=R\transpose(h\hat a\dot q)=h\,(R\transpose\hat a)\,\dot q=h\hat a\dot q$,
 because a rotation about $\hat a$ leaves $\hat a$ unchanged ($R\hat a=\hat a$, so
 $R\transpose\hat a=\hat a$). Thus $S_{\mathrm{screw}}=(\hat a,h\hat a)$: rotating
 and translating along the same axis, coupled through the pitch.
@@ -168,39 +168,39 @@ joint factor times the fixed factor, in that order. The order is a consequence
 of how poses and motion transforms compose.
 
 \paragraph{Step 1: poses compose left to right.} Let $i'$ be the body frame at
-zero joint configuration, and let $P={}^{p}\!T_{i'}=(R_{\mathrm{tree}},t_{\mathrm{tree}})$
+zero joint configuration, and let $P={}^{\pi}\!T_{i'}=(R_{\mathrm{tree}},t_{\mathrm{tree}})$
 be the fixed placement. The moved body frame is reached by applying the joint
 pose \emph{in the coordinates of $i'$}:
 \begin{equation}
-  G:={}^{p}\!T_i=P\,g_i(q_i).
+  G:={}^{\pi}\!T_i=P\,g_i(q_i).
 \end{equation}
 
 \paragraph{Step 2: the motion transform is the adjoint of the inverse pose.} For
-a pose $T=(R,p)$ define $\operatorname{Ad}_T(\omega,v)=(R\omega,Rv+p\times R\omega)$
+a pose $T=(R,r)$ define $\operatorname{Ad}_T(\omega,\nu)=(R\omega,R\nu+r\times R\omega)$
 (equation~\eqref{eq:adjoint}). Conjugation is multiplicative,
 $(AB)\hat\xi(AB)^{-1}=A(B\hat\xi B^{-1})A^{-1}$, so
 $\operatorname{Ad}_{AB}=\operatorname{Ad}_A\operatorname{Ad}_B$. Moreover, for the
 $4\times4$ matrix of a twist,
 \begin{equation}
   G^{-1}\hat\xi G
-  =\begin{bmatrix}R\transpose\skewmat{\omega}R&R\transpose(v+\omega\times p)\\0&0\end{bmatrix}
+  =\begin{bmatrix}R\transpose\skewmat{\omega}R&R\transpose(\nu+\omega\times r)\\0&0\end{bmatrix}
   =\widehat{\operatorname{Ad}_{G^{-1}}\xi},
   \label{eq:p2-conjugation}
 \end{equation}
 where the last step uses $R\transpose\skewmat{\omega}R=\skewmat{R\transpose\omega}$.
-Re-expressing a twist from the parent frame $p$ into the child frame $i$ is this
+Re-expressing a twist from the parent frame $\pi$ into the child frame $i$ is this
 conjugation, so
 \begin{equation}
-  {}^{i}\!X_p=\operatorname{Ad}_{G^{-1}}
-  =\begin{bmatrix}R\transpose&0\\-R\transpose\skewmat{p}&R\transpose\end{bmatrix},
+  \Ad{{}^{i}\!T_{\pi}}=\operatorname{Ad}_{G^{-1}}
+  =\begin{bmatrix}R\transpose&0\\-R\transpose\skewmat{r}&R\transpose\end{bmatrix},
 \end{equation}
 which is the block matrix of equation~\eqref{eq:motion-transform} with
-${}^{i}\!R_p=R\transpose$ and ${}^{p}\!r_i=p$.
+${}^{i}\!R_{\pi}=R\transpose$ and ${}^{\pi}\!r_i=r$.
 
 \paragraph{Step 3: the factors swap.} From $G=Pg$ we get $G^{-1}=g^{-1}P^{-1}$, so
 \begin{equation}
-  {}^{i}\!X_p=\operatorname{Ad}_{g^{-1}}\operatorname{Ad}_{P^{-1}}
-  ={}^{i}\!X^J_{i'}(q_i)\;{}^{i'}\!X^{\mathrm{tree}}_p .
+  \Ad{{}^{i}\!T_{\pi}}=\operatorname{Ad}_{g^{-1}}\operatorname{Ad}_{P^{-1}}
+  =\Ad{{}^{i}\!T^J_{i'}(q_i)}\;\Ad{{}^{i'}\!T^{\mathrm{tree}}_{\pi}} .
 \end{equation}
 The adjoint of an inverse reverses the order, which is why the joint factor,
 applied last to the pose, stands first (leftmost) in the motion transform. In
@@ -211,12 +211,12 @@ factor) and then in the moved frame $i$ (joint factor).
 with $g=(R_j,t_j)$ by equation~\eqref{eq:se3-composition} gives
 $G=(R_{\mathrm{tree}}R_j,\;t_{\mathrm{tree}}+R_{\mathrm{tree}}t_j)$, hence
 \begin{equation}
-  {}^{i}\!R_p=(R_{\mathrm{tree}}R_j)\transpose=R_j\transpose\,{}^{i'}\!R^{\mathrm{tree}}_p,
+  {}^{i}\!R_{\pi}=(R_{\mathrm{tree}}R_j)\transpose=R_j\transpose\,{}^{i'}\!R^{\mathrm{tree}}_{\pi},
   \qquad
-  {}^{p}\!r_i=t_{\mathrm{tree}}+R_{\mathrm{tree}}t_j
-  ={}^{p}\!r^{\mathrm{tree}}_i+({}^{i'}\!R^{\mathrm{tree}}_p)\transpose t_j,
+  {}^{\pi}\!r_i=t_{\mathrm{tree}}+R_{\mathrm{tree}}t_j
+  ={}^{\pi}\!r^{\mathrm{tree}}_i+({}^{i'}\!R^{\mathrm{tree}}_{\pi})\transpose t_j,
 \end{equation}
-using $R_{\mathrm{tree}}=({}^{i'}\!R^{\mathrm{tree}}_p)\transpose$. These are
+using $R_{\mathrm{tree}}=({}^{i'}\!R^{\mathrm{tree}}_{\pi})\transpose$. These are
 equation~\eqref{eq:xup-compose}. They need no $\SE(3)$ product and no
 matrix-to-spatial conversion.
 
@@ -228,7 +228,7 @@ sense of function calls is needed.
 
 \begin{workedexample}{local transforms of the running example}
 Take $q=(0,\pi/2)$ (Figure~\ref{fig:running-example}). For body~1 the joint
-rotation is the identity and the placement is trivial, so ${}^{1}\!X_0=I_6$.
+rotation is the identity and the placement is trivial, so $\Ad{{}^{1}\!T_0}=I_6$.
 For body~2 the placement translation is $t_{\mathrm{tree}}=(1,0,0)$ with
 $R_{\mathrm{tree}}=I$, and the joint pose is $(R_z(\pi/2),0)$. Hence
 \begin{equation}
@@ -238,14 +238,14 @@ $R_{\mathrm{tree}}=I$, and the joint pose is $(R_z(\pi/2),0)$. Hence
 and, with $\skewmat{r}=\bigl[\begin{smallmatrix}0&0&0\\0&0&-1\\0&1&0\end{smallmatrix}\bigr]$
 and $-E\skewmat{r}=\bigl[\begin{smallmatrix}0&0&1\\0&0&0\\0&-1&0\end{smallmatrix}\bigr]$,
 \begin{equation}
-  {}^{2}\!X_1=\begin{bmatrix}E&0\\-E\skewmat{r}&E\end{bmatrix}.
+  \Ad{{}^{2}\!T_1}=\begin{bmatrix}E&0\\-E\skewmat{r}&E\end{bmatrix}.
 \end{equation}
 Apply it to the motion ``body~1 rotates about $z$ at $1\,$rad/s'',
 $V_1=(0,0,1;0,0,0)$. The angular part is $EV_{1,\omega}=(0,0,1)$; the linear part
 is $(-E\skewmat{r})\,\omega=(1,0,0)$. So body~2 rotates at the same rate and its
 origin moves with speed $1$ along its own $x$ axis. That is correct: body~2's
 $x$ axis points along the world $y$ axis, and its origin, one unit from the
-pivot, moves in the $+y$ direction. We will reuse ${}^{2}\!X_1$ in every later
+pivot, moves in the $+y$ direction. We will reuse $\Ad{{}^{2}\!T_1}$ in every later
 worked example.
 \end{workedexample}
 

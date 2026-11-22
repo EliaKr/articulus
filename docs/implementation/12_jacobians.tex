@@ -38,7 +38,7 @@ joint column, so later target queries transform only the requested support path.
 \subsection{Call dependency}
 
 The workspace-only path requires current body poses because it uses them to
-form $ {}^{T}\!X_j$. The overload receiving $q$ computes a target support path
+form $ \Ad{{}^{T}\!T_j}$. The overload receiving $q$ computes a target support path
 and does not promise a complete body-pose cache. Conceptually:
 
 \begin{lstlisting}

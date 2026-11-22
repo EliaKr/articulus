@@ -20,18 +20,18 @@ in that subtree change by
 \end{lemma}
 \begin{proof}
 The perturbation multiplies the world motion transform of the subtree by
-$\Phi_\varepsilon=\exp(\varepsilon\,s_k\times)=\mathbf 1+\varepsilon\,s_k\times+O(\varepsilon^2)$,
+$\Phi_\varepsilon=\exp(\varepsilon\,s_k\times)=I_6+\varepsilon\,s_k\times+O(\varepsilon^2)$,
 where $s_k\times$ denotes the $6\times6$ matrix of the cross product. A motion
 vector transforms with $\Phi_\varepsilon$, giving the first formula. A force
 transforms with the dual $\Phi_\varepsilon^{-\mathsf T}$, and by
 equation~\eqref{eq:cross-duality}, $-(s_k\times)\transpose=s_k\times^*$, so
-$\Phi_\varepsilon^{-\mathsf T}=\mathbf 1+\varepsilon\,s_k\times^*+O(\varepsilon^2)$.
+$\Phi_\varepsilon^{-\mathsf T}=I_6+\varepsilon\,s_k\times^*+O(\varepsilon^2)$.
 An inertia is a bilinear form and transforms with
 $\Phi_\varepsilon^{-\mathsf T}I\,\Phi_\varepsilon^{-1}$, giving the third.
 \end{proof}
 In particular the world columns of the joints below $b(k)$ satisfy
 $\partial s_j/\partial q_k=s_k\times s_j$ for $j\succeq k$ (including the same
-body), while the columns of joints above $b(k)$, and $v_{p_k}$, $a_{p_k}$, do not
+body), while the columns of joints above $b(k)$, and $v_{\pi_k}$, $a_{\pi_k}$, do not
 depend on $q_k$ at all. Two Jacobi identities are used repeatedly (both are the
 statement that $\times$ and $\times^*$ are the adjoint action of a Lie algebra):
 \begin{equation}
@@ -57,12 +57,12 @@ which is the world column $s_k$. The whole subtree is thus displaced by the \emp
 $\Exp(\varepsilon\hat s_k)$ in world axes; bodies outside the subtree do not move.
 
 \textbf{Step 3: its action on world coordinates.} A vector fixed in body $i$ has world coordinates
-${}^{W}\!X_i\,m^i$; after the displacement they are $\Phi_\varepsilon\,{}^{W}\!X_im^i$ with
-$\Phi_\varepsilon=\exp(\varepsilon\,(s_k\times))=\mathbf 1+\varepsilon\,(s_k\times)+O(\varepsilon^2)$
+$\Ad{{}^{W}\!T_i}\,m^i$; after the displacement they are $\Phi_\varepsilon\,\Ad{{}^{W}\!T_i}m^i$ with
+$\Phi_\varepsilon=\exp(\varepsilon\,(s_k\times))=I_6+\varepsilon\,(s_k\times)+O(\varepsilon^2)$
 (the adjoint action of $\Exp(\varepsilon\hat s_k)$ is the exponential of the matrix $(s_k\times)$, by the identity
 $[\hat x,\hat y]=\widehat{x\times y}$ above). Thus $\partial m/\partial q_k=s_k\times m$.
 
-\textbf{Step 4: forces and inertias.} $\Phi_\varepsilon^{-\mathsf T}=\mathbf 1-\varepsilon(s_k\times)\transpose+O(\varepsilon^2)=\mathbf 1+\varepsilon(s_k\times^*)$. A force
+\textbf{Step 4: forces and inertias.} $\Phi_\varepsilon^{-\mathsf T}=I_6-\varepsilon(s_k\times)\transpose+O(\varepsilon^2)=I_6+\varepsilon(s_k\times^*)$. A force
 follows $f'=\Phi_\varepsilon^{-\mathsf T}f$ (dictionary, item~2: forces move by the inverse transpose of the motion action). For an inertia,
 $I'=\Phi_\varepsilon^{-\mathsf T}I\,\Phi_\varepsilon^{-1}=I+\varepsilon\bigl(s_k\times^*I-I\,(s_k\times)\bigr)+O(\varepsilon^2)$.
 \end{derivbox}
@@ -71,34 +71,34 @@ $I'=\Phi_\varepsilon^{-\mathsf T}I\,\Phi_\varepsilon^{-1}=I+\varepsilon\bigl(s_k
 
 \paragraph{Velocity.} Only the columns $j$ with $b(j)$ at or below $b(k)$ (including
 the other columns of $b(k)$ itself) rotate, so for $i\in\operatorname{sub}(b(k))$, with
-$v_i-v_{p_k}=\sum_{j\in\operatorname{path}(i),\,b(j)\succeq b(k)}s_j\dot q_j$,
+$v_i-v_{\pi_k}=\sum_{j\in\operatorname{path}(i),\,b(j)\succeq b(k)}s_j\dot q_j$,
 \begin{equation}
-  \frac{\partial v_i}{\partial q_k}=\sum_{j}(s_k\times s_j)\dot q_j=s_k\times(v_i-v_{p_k}),
+  \frac{\partial v_i}{\partial q_k}=\sum_{j}(s_k\times s_j)\dot q_j=s_k\times(v_i-v_{\pi_k}),
   \qquad
   \frac{\partial v_i}{\partial\dot q_k}=s_k .
 \end{equation}
 
 \paragraph{Acceleration.}
-Split $a_i-a_{p_k}=\sum_{j}\bigl[s_j\ddot q_j+(v_{b(j)}\times s_j)\dot q_j\bigr]$ over
-the columns $j$ on the path with $b(j)$ at or below $b(k)$, and write $v_{b(j)}=v_{p_k}+\Delta_j$ with
-$\Delta_j=v_{b(j)}-v_{p_k}$ the part contributed by the joints at or below $b(k)$. Under
+Split $a_i-a_{\pi_k}=\sum_{j}\bigl[s_j\ddot q_j+(v_{b(j)}\times s_j)\dot q_j\bigr]$ over
+the columns $j$ on the path with $b(j)$ at or below $b(k)$, and write $v_{b(j)}=v_{\pi_k}+\Delta_j$ with
+$\Delta_j=v_{b(j)}-v_{\pi_k}$ the part contributed by the joints at or below $b(k)$. Under
 $q_k$: $s_j\mapsto s_k\times s_j$, $\Delta_j\mapsto s_k\times\Delta_j$, while
-$v_{p_k}$ is unchanged. Therefore
+$v_{\pi_k}$ is unchanged. Therefore
 \begin{equation}
-  \frac{\partial(a_i-a_{p_k})}{\partial q_k}
+  \frac{\partial(a_i-a_{\pi_k})}{\partial q_k}
   =\sum_j\Bigl[(s_k\times s_j)\ddot q_j
      +\bigl((s_k\times\Delta_j)\times s_j+\Delta_j\times(s_k\times s_j)
-       +v_{p_k}\times(s_k\times s_j)\bigr)\dot q_j\Bigr].
+       +v_{\pi_k}\times(s_k\times s_j)\bigr)\dot q_j\Bigr].
 \end{equation}
-The Jacobi identity for $x=s_k$, $y=\Delta_j+v_{p_k}$, $z=s_j$ gives
-$s_k\times((\Delta_j+v_{p_k})\times s_j)=(s_k\times\Delta_j)\times s_j
-+\Delta_j\times(s_k\times s_j)+(s_k\times v_{p_k})\times s_j+v_{p_k}\times(s_k\times s_j)$,
+The Jacobi identity for $x=s_k$, $y=\Delta_j+v_{\pi_k}$, $z=s_j$ gives
+$s_k\times((\Delta_j+v_{\pi_k})\times s_j)=(s_k\times\Delta_j)\times s_j
++\Delta_j\times(s_k\times s_j)+(s_k\times v_{\pi_k})\times s_j+v_{\pi_k}\times(s_k\times s_j)$,
 so the bracket equals $s_k\times(\cdot)$ of the undifferentiated bracket minus the
-$(s_k\times v_{p_k})\times s_j$ term. Summing over $j$,
+$(s_k\times v_{\pi_k})\times s_j$ term. Summing over $j$,
 \begin{equation}
   \boxed{\;
   \frac{\partial a_i}{\partial q_k}
-  =s_k\times(a_i-a_{p_k})-(s_k\times v_{p_k})\times(v_i-v_{p_k}).\;}
+  =s_k\times(a_i-a_{\pi_k})-(s_k\times v_{\pi_k})\times(v_i-v_{\pi_k}).\;}
   \label{eq:guide-da-dq}
 \end{equation}
 For the velocity derivative, $a_i$ depends on $\dot q_k$ through the explicit factor of the
@@ -107,23 +107,23 @@ $b(j)$ is at or below $b(k)$ (where $\partial v_{b(j)}/\partial\dot q_k=s_k$):
 \begin{equation}
   \frac{\partial a_i}{\partial\dot q_k}
   =v_{b(k)}\times s_k+s_k\times\!\!\sum_{j:\,b(j)\succeq b(k)}\!\!s_j\dot q_j
-  =v_{b(k)}\times s_k+s_k\times(v_i-v_{p_k})
-  =s_k\times(v_i-v_{p_k}-v_{b(k)}),
+  =v_{b(k)}\times s_k+s_k\times(v_i-v_{\pi_k})
+  =s_k\times(v_i-v_{\pi_k}-v_{b(k)}),
   \label{eq:guide-da-dv}
 \end{equation}
 using $v_{b(k)}\times s_k=-s_k\times v_{b(k)}$. (For a one-DoF body
-$s_k\times v_{b(k)}=s_k\times v_{p_k}$, but the derivation above does not need it
+$s_k\times v_{b(k)}=s_k\times v_{\pi_k}$, but the derivation above does not need it
 and is valid for multi-DoF joints.)
 
 
 \begin{derivbox}{Line-by-line derivation of the acceleration derivatives}
-Fix a coordinate $k$ with parent state $(v_{p_k},a_{p_k})$ unaffected by $q_k$. For $i\in\operatorname{sub}(b(k))$ let $J$ be the
+Fix a coordinate $k$ with parent state $(v_{\pi_k},a_{\pi_k})$ unaffected by $q_k$. For $i\in\operatorname{sub}(b(k))$ let $J$ be the
 coordinates $j$ on the path of $i$ whose body $b(j)$ is at or below $b(k)$, and write
-$y_j=v_{b(j)}=v_{p_k}+\Delta_j$ with $\Delta_j=\sum_{l\in J,\,l\preceq j}s_l\dot q_l$. Then
-$a_i-a_{p_k}=\sum_{j\in J}\bigl[s_j\ddot q_j+(y_j\times s_j)\dot q_j\bigr]$.
+$y_j=v_{b(j)}=v_{\pi_k}+\Delta_j$ with $\Delta_j=\sum_{l\in J,\,l\preceq j}s_l\dot q_l$. Then
+$a_i-a_{\pi_k}=\sum_{j\in J}\bigl[s_j\ddot q_j+(y_j\times s_j)\dot q_j\bigr]$.
 
 \textbf{Step 1: what moves.} Under $q_k$, $s_j\mapsto s_k\times s_j$ and $\Delta_j\mapsto s_k\times\Delta_j$ (all its terms move rigidly),
-while $v_{p_k}$ does not.
+while $v_{\pi_k}$ does not.
 
 \textbf{Step 2: differentiate one term.}
 \begin{equation}
@@ -131,26 +131,26 @@ while $v_{p_k}$ does not.
 \end{equation}
 
 \textbf{Step 3: apply the Jacobi identity} $s_k\times(y_j\times s_j)=(s_k\times y_j)\times s_j+y_j\times(s_k\times s_j)$ and
-$s_k\times y_j=s_k\times v_{p_k}+s_k\times\Delta_j$, solving for the last term:
-$y_j\times(s_k\times s_j)=s_k\times(y_j\times s_j)-(s_k\times v_{p_k})\times s_j-(s_k\times\Delta_j)\times s_j$.
+$s_k\times y_j=s_k\times v_{\pi_k}+s_k\times\Delta_j$, solving for the last term:
+$y_j\times(s_k\times s_j)=s_k\times(y_j\times s_j)-(s_k\times v_{\pi_k})\times s_j-(s_k\times\Delta_j)\times s_j$.
 Insert it in Step~2; the two $(s_k\times\Delta_j)\times s_j$ terms cancel:
 \begin{equation}
-  \frac{\partial}{\partial q_k}\bigl(y_j\times s_j\bigr)=s_k\times(y_j\times s_j)-(s_k\times v_{p_k})\times s_j .
+  \frac{\partial}{\partial q_k}\bigl(y_j\times s_j\bigr)=s_k\times(y_j\times s_j)-(s_k\times v_{\pi_k})\times s_j .
 \end{equation}
 
-\textbf{Step 4: sum over $j$.} Using $\partial(s_j\ddot q_j)=(s_k\times s_j)\ddot q_j$ and $\sum_js_j\dot q_j=v_i-v_{p_k}$,
+\textbf{Step 4: sum over $j$.} Using $\partial(s_j\ddot q_j)=(s_k\times s_j)\ddot q_j$ and $\sum_js_j\dot q_j=v_i-v_{\pi_k}$,
 \begin{equation}
-  \frac{\partial a_i}{\partial q_k}=s_k\times\sum_j\bigl[s_j\ddot q_j+(y_j\times s_j)\dot q_j\bigr]-(s_k\times v_{p_k})\times\sum_js_j\dot q_j
-  =s_k\times(a_i-a_{p_k})-(s_k\times v_{p_k})\times(v_i-v_{p_k}),
+  \frac{\partial a_i}{\partial q_k}=s_k\times\sum_j\bigl[s_j\ddot q_j+(y_j\times s_j)\dot q_j\bigr]-(s_k\times v_{\pi_k})\times\sum_js_j\dot q_j
+  =s_k\times(a_i-a_{\pi_k})-(s_k\times v_{\pi_k})\times(v_i-v_{\pi_k}),
 \end{equation}
 which is equation~\eqref{eq:guide-da-dq}.
 
 \textbf{Step 5: dependence on $\dot q_k$.} $\dot q_k$ enters $a_i$ in two ways: explicitly through the term $j=k$,
 $(y_k\times s_k)\dot q_k$, and through every $y_j$ with $b(j)$ at or below $b(k)$, since $\partial y_j/\partial\dot q_k=s_k$. The explicit
 term gives $v_{b(k)}\times s_k$ (the derivative of $(y_k\times s_k)\dot q_k$ at fixed $y_k$), and the implicit ones give
-$\sum_j(s_k\times s_j)\dot q_j=s_k\times(v_i-v_{p_k})$. With $v_{b(k)}\times s_k=-s_k\times v_{b(k)}$,
+$\sum_j(s_k\times s_j)\dot q_j=s_k\times(v_i-v_{\pi_k})$. With $v_{b(k)}\times s_k=-s_k\times v_{b(k)}$,
 \begin{equation}
-  \frac{\partial a_i}{\partial\dot q_k}=s_k\times\bigl(v_i-v_{p_k}-v_{b(k)}\bigr),
+  \frac{\partial a_i}{\partial\dot q_k}=s_k\times\bigl(v_i-v_{\pi_k}-v_{b(k)}\bigr),
 \end{equation}
 which is equation~\eqref{eq:guide-da-dv}.
 \end{derivbox}
@@ -161,9 +161,9 @@ For $i\in\operatorname{sub}(b(k))$, write the derivatives as the rigid Lie
 derivative plus a \emph{defect} that does not depend on $i$:
 \begin{align}
   \frac{\partial v_i}{\partial q_k}&=s_k\times v_i+\delta v_k,
-  &\delta v_k&=-\,s_k\times v_{p_k};\\
+  &\delta v_k&=-\,s_k\times v_{\pi_k};\\
   \frac{\partial a_i}{\partial q_k}&=s_k\times a_i+c_{0,k}+\delta v_k\times v_i,
-  &c_{0,k}&=-\,s_k\times a_{p_k}-\delta v_k\times v_{p_k}.
+  &c_{0,k}&=-\,s_k\times a_{\pi_k}-\delta v_k\times v_{\pi_k}.
   \label{eq:guide-defects}
 \end{align}
 (The second follows from~\eqref{eq:guide-da-dq} by substituting $\delta v_k$;
@@ -198,7 +198,7 @@ $C_i=B_i-I_i\,(v_i\times)$. Since $I_i(\delta v_k\times v_i)=-I_i(v_i\times)\del
   h_{i,k}=I_ic_{0,k}+C_i\,\delta v_k .
 \end{equation}
 The velocity derivative has no rigid part (the defects are $\partial v_i=s_k$,
-$\partial a_i=s_k\times v_i-e_k$ with $e_k=s_k\times(v_{p_k}+v_{b(k)})$, from
+$\partial a_i=s_k\times v_i-e_k$ with $e_k=s_k\times(v_{\pi_k}+v_{b(k)})$, from
 equation~\eqref{eq:guide-da-dv}), and expanding the same product rule gives
 \begin{equation}
   \frac{\partial f_i}{\partial\dot q_k}
@@ -369,7 +369,7 @@ Everything is in world axes at the world origin.
 $v_1=s_1\dot q_1=(0,0,1;\,0,0,0)$ and $v_2=v_1+s_2\dot q_2=(0,0,2;\,0,-1,0)$. With $a_0=(0;\,0,9.81,0)$ and
 $\dot s_2=v_2\times s_2=(0;\,1,0,0)$: $a_1=a_0=(0;\,0,9.81,0)$ and $a_2=a_1+\dot s_2\dot q_2=(0;\,1,9.81,0)$.
 
-\textbf{Defects per coordinate.} For $k=1$ (parent is the universe: $v_{p_1}=0$, $a_{p_1}=a_0$):
+\textbf{Defects per coordinate.} For $k=1$ (parent is the universe: $v_{\pi_1}=0$, $a_{\pi_1}=a_0$):
 $\delta v_1=-s_1\times0=0$, $c_{0,1}=-s_1\times a_0=(0;\,9.81,0,0)$, $e_1=s_1\times(0+v_1)=0$. For $k=2$ (parent body~1):
 $\delta v_2=-s_2\times v_1=(0;\,1,0,0)$, $c_{0,2}=-s_2\times a_1-\delta v_2\times v_1=(0;\,9.81,1,0)$, and
 $e_2=s_2\times(v_1+v_2)=(0;\,-2,0,0)$.

@@ -78,7 +78,7 @@ External wrenches are stored and accepted in each body's own coordinates. A
 positive applied wrench reduces the internal wrench required from the joint.
 Transforming user forces at the API boundary would be wrong because the body
 orientation is a $q$-dependent quantity and the core must transform the force
-with the same $ {}^{p(i)}\!X_i^*$ used for internal accumulation.
+with the same $ \Ad{{}^{\pi(i)}\!T_i}^{-\mathsf T}$ used for internal accumulation.
 
 \subsection{Armature, damping and friction}
 
@@ -117,16 +117,16 @@ accumulation that a chain-only test can miss.
 
 For a one-DoF joint, the body-local RNEA step can be written without any
 matrix-of-matrices notation. Given parent motion
-$( {}^{P}\!\omega,{}^{P}\!v)$, stored $ {}^{C}\!R_P,{}^{P}\!r_C$, joint axis
+$( {}^{P}\!\omega,{}^{P}\!\nu)$, stored $ {}^{C}\!R_P,{}^{P}\!r_C$, joint axis
 $S=(s_\omega,s_v)$, and scalar velocity $\dot q$:
 
 \begin{lstlisting}
 omega_C = E_C_from_P * omega_P + s_omega * qdot;
 v_C     = E_C_from_P * (v_P - cross(r_P_from_C, omega_P)) + s_v * qdot;
 V_J   = (s_omega * qdot, s_v * qdot);
-V_C   = X_C_from_P * V_P + V_J;
+V_C   = Ad * V_P + V_J;
 c     = motion_cross(V) * V_J;
-A_C   = X_C_from_P * A_P + S * a + c;
+A_C   = Ad * A_P + S * a + c;
 h     = inertia * A + force_cross(V) * (inertia * V);
 f     = h - f_external;
 tau   = dot(S, f);
@@ -135,8 +135,8 @@ tau   = dot(S, f);
 The displayed code is pseudocode, not a promise about member names. Its
 purpose is to show the operation graph: fixed-size vector operations, one
 joint scalar, one inertia application, and one force accumulation. The
-``\code{X\_C\_from\_P}'' spelling in the listing is the code-friendly form of
-$ {}^{C}\!X_P$; similarly, \code{E\_C\_from\_P} and
+``\code{Ad}'' spelling in the listing is the code-friendly form of
+$ \Ad{{}^{C}\!T_P}$; similarly, \code{E\_C\_from\_P} and
 \code{r\_P\_from\_C} correspond to $ {}^{C}\!R_P$ and
 $ {}^{P}\!r_C$. In a
 multi-DoF joint, the scalar products become small blocks over the joint's

@@ -46,7 +46,7 @@ ABA's VJP and the clustered mimic VJP negate $\bar\lambda$ after their own negat
 term in \code{contacts\_jvp.hpp}, \code{contacts\_vjp.hpp} and \code{contacts\_derivatives.hpp}. Forces in world
 coordinates read each body's transform from the world, \code{minv\_world\_transform()}, built from the joint transforms
 when a set has some (\code{contact\_world\_transforms}). The rotation of their tangent needs the bodies' pose tangents,
-one forward pass of $t_i={}^iX_{p(i)}t_{p(i)}+S_i\delta q_i$ into \code{contact\_motion()}. Its cotangent is one reduction
+one forward pass of $t_i=\Ad{T_i}t_{\pi(i)}+S_i\delta q_i$ into \code{contact\_motion()}. Its cotangent is one reduction
 from the leaves, through \code{contact\_tangent()} as scratch. Both run only when a set has forces in world
 coordinates; Local contacts cost one pass over the contacts and nothing in the derivatives.
 

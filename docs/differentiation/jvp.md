@@ -34,6 +34,6 @@ see [CPU batches](../guides/simd.md), [CUDA](../guides/cuda.md), and the
 
 For runnable examples, see [Tutorial 6](../tutorials/06-jvp-vjp.md) and
 [directional derivatives](../examples/13_directional_derivatives_jvp.md).
-For the full derivation, see [Mathematics: JVPs](../mathematics/jvp.md),
+To implement products from scratch, follow [the JVP lesson](../mathematics/jvp.md),
 [mass products](../mathematics/mass-matrix-products.md), and
 [simulation and learning](../mathematics/simulation-and-learning.md).

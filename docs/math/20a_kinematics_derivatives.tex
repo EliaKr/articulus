@@ -19,14 +19,14 @@ center of mass (Section~\ref{sec:com}), and the JVP/VJP rules of Sections~\ref{s
 With the right trivialization the tangent of a frame's pose $T_f$ along $\delta q$ is a twist in the frame's own axes,
 $T_f(q\oplus\varepsilon\delta q)=T_f\Exp(\varepsilon\,\widehat{t_f})$, and
 \begin{equation}
-  t_i={}^iX_{p(i)}t_{p(i)}+S_i\,\delta q_i ,\qquad t_f={}^fX_{b(f)}t_{b(f)}=J_f\,\delta q ,
+  t_i=\Ad{T_i}t_{\pi(i)}+S_i\,\delta q_i ,\qquad t_f=\Ad{{}^fT_{b(f)}}t_{b(f)}=J_f\,\delta q ,
   \label{eq:pose-tangent}
 \end{equation}
 the velocity recursion at $v=\delta q$, with no dependence of its own on $q$ beyond the transforms. Its adjoint, for a
 cotangent $\bar t_f$ on the frame's twist, is $J_f\transpose\bar t_f$, a reduction from the frames to the root:
 \begin{equation}
-  w_{b(f)}\mathrel{+}={}^fX_{b(f)}\transpose\bar t_f ,\qquad
-  \bar q_i\mathrel{+}=S_i\transpose w_i ,\qquad w_{p(i)}\mathrel{+}={}^iX_{p(i)}\transpose w_i .
+  w_{b(f)}\mathrel{+}=\Ad{{}^fT_{b(f)}}\transpose\bar t_f ,\qquad
+  \bar q_i\mathrel{+}=S_i\transpose w_i ,\qquad w_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose w_i .
   \label{eq:pose-cotangent}
 \end{equation}
 The velocity and acceleration of a frame are those of its body moved by a fixed transform, so their tangents and
@@ -37,7 +37,7 @@ visited.
 
 \subsection{Jacobians}
 
-In the target's own axes column $k$ is $J_k={}^fX_{b(k)}S_k$, with $S_k$ constant in its body. It changes only when a
+In the target's own axes column $k$ is $J_k=\Ad{{}^fT_{b(k)}}S_k$, with $S_k$ constant in its body. It changes only when a
 joint strictly below $b(k)$ on the target's path moves, and then by the relative motion of the target and $b(k)$:
 \begin{equation}
   \delta J_k=-\xi_k\times J_k ,\qquad \xi_k=\sum_{j:\ b(k)\prec b(j)\preceq f}J_j\,\delta q_j ,
@@ -71,7 +71,7 @@ The cotangent of the center of mass itself, $J_{\mathrm{com}}\transpose\bar c$, 
 equation~\eqref{eq:gravity-world-map} for the uniform acceleration $\bar c/m_{\mathrm{tot}}$ at the root.
 
 \begin{derivbox}{Equation~\eqref{eq:jacobian-tangent} from the transforms}
-${}^fX_{b(k)}=\prod{}^{i}X_{p(i)}$ over the bodies $i$ on the path strictly below $b(k)$, up to $f$. A joint $j$ on
+$\Ad{{}^fT_{b(k)}}=\prod\Ad{{}^{i}T_{\pi(i)}}$ over the bodies $i$ on the path strictly below $b(k)$, up to $f$. A joint $j$ on
 that path changes only its own factor, by $-\sigma_j\times$ (equation~\eqref{eq:guide-jvp-identities}) in $b(j)$'s
 axes, and the factors after it carry that change to $f$ as the twist $J_j\delta q_j$. Summing over the path and
 applying to $S_k$ gives $-\xi_k\times J_k$. A joint at or above $b(k)$ moves $b(k)$ and the target together, so it
@@ -80,10 +80,10 @@ does not change the column in the target's axes.
 
 \subsection{Why frame motion derivatives reuse the dynamics rules}
 
-For a fixed frame placement, let $X_f={}^fX_{b(f)}$. Its local velocity
-and spatial acceleration are $m_f=X_fm_{b(f)}$. Since $X_f$ is fixed,
-$\delta m_f=X_f\delta m_{b(f)}$ and
-$\bar m_{b(f)}\mathrel{+}=X_f\transpose\bar m_f$. Consequently:
+For a fixed frame placement, let $\Ad{T_f}=\Ad{{}^fT_{b(f)}}$. Its local velocity
+and spatial acceleration are $m_f=\Ad{T_f}m_{b(f)}$. Since $\Ad{T_f}$ is fixed,
+$\delta m_f=\Ad{T_f}\delta m_{b(f)}$ and
+$\bar m_{b(f)}\mathrel{+}=\Ad{T_f}\transpose\bar m_f$. Consequently:
 \begin{enumerate}
   \item propagate the body's primal velocity and acceleration;
   \item propagate their tangents using the velocity and acceleration
@@ -102,13 +102,13 @@ are components in the chosen frame; both output paths matter to a loss.
 
 The local, local-world-aligned, and world-origin conventions are different
 functions of the configuration. Rotating a local tangent alone omits the
-derivative of the rotation. Write the target pose as $T=(R,p)$, its local
+derivative of the rotation. Write the target pose as $T=(R,x)$, its local
 pose direction as $t=(\omega,\rho)$, and the local motion quantity as
 $m=(m_\omega,m_v)$ with direction $\delta m$.
 
 \paragraph{Step 1: differentiate the pose.}
 The right perturbation gives $\delta R=R\skewmat{\omega}$ and
-$\delta p=R\rho$. In particular $\rho$ is not a world translation.
+$\delta x=R\rho$. In particular $\rho$ is not a world translation.
 
 \paragraph{Step 2: rotate at the target origin.}
 Let $\mathcal R=\operatorname{diag}(R,R)$ and
@@ -167,13 +167,13 @@ With bounded joint dimension, both walks are linear in support depth.
 
 \subsection{Center-of-mass position: weighted differentiation}
 
-Let $c_i$ be a body's fixed local COM, $p_i=t_i+R_ic_i$ its world
+Let $c_i$ be a body's fixed local COM, $x_i=t_i+R_ic_i$ its world
 position, and $m_{\mathrm{tot}}=\sum_i m_i>0$. To avoid confusing a pose
 translation with the pose tangent, write the latter as
 $\eta_i=(\omega_i,\rho_i)$. Differentiate the COM definition:
 \begin{equation}
-  \delta p_i=R_i(\rho_i+\omega_i\times c_i),\qquad
-  \delta c=\frac{1}{m_{\mathrm{tot}}}\sum_i m_i\delta p_i.
+  \delta x_i=R_i(\rho_i+\omega_i\times c_i),\qquad
+  \delta c=\frac{1}{m_{\mathrm{tot}}}\sum_i m_i\delta x_i.
   \label{eq:com-position-differential}
 \end{equation}
 For a world cotangent $\bar c$, each body's world position receives
@@ -196,7 +196,7 @@ mean that $\delta m_{\mathrm{tot}}=0$; parameter derivatives would require
 additional terms and are outside this contract.
 
 \begin{workedexample}{The position and pose paths both matter}
-For a point $r$ fixed in a frame, $y=p+Rr$. The tangent is
+For a point $r$ fixed in a frame, $y=x+Rr$. The tangent is
 $\delta y=R(\rho+\omega\times r)$, and its local pose cotangent for
 world seed $\bar y$ is $(r\times R\transpose\bar y,R\transpose\bar y)$.
 At $r=0$ only the translation term remains. This is also the per-body

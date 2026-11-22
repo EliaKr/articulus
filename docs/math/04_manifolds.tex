@@ -45,12 +45,12 @@ integer multiple of $2\pi$.
 
 $\SO(3)$ is the set of matrices satisfying
 \begin{equation}
-  R\transpose R=I,\qquad \det R=1.
+  R\transpose R=I_3,\qquad \det R=1.
 \end{equation}
 For a rotation vector $\phi\in\R^3$, let $\theta=\norm{\phi}$ and
 $K=\skewmat{\phi}$. The exponential map (Rodrigues' formula~\cite{rodrigues1840,murray1994}) is
 \begin{equation}
-  \Exp(\phi)=I+A(\theta)K+B(\theta)K^2,
+  \Exp(\phi)=I_3+A(\theta)K+B(\theta)K^2,
   \label{eq:so3-exp}
 \end{equation}
 where
@@ -60,7 +60,7 @@ where
   B(\theta)=\frac{1-\cos\theta}{\theta^2}.
 \end{equation}
 The limit at $\theta=0$ is $A(0)=1$, $B(0)=1/2$. Using
-$K^2=\phi\phi\transpose-\theta^2I$ gives an entry-wise formula without a
+$K^2=\phi\phi\transpose-\theta^2I_3$ gives an entry-wise formula without a
 general matrix product.
 
 For a rotation matrix $R$, define the antisymmetric vector
@@ -153,14 +153,14 @@ The exponential map is nonlinear. A small change in a tangent vector does not
 simply add in a fixed coordinate basis. The left and right Jacobians of
 $\SO(3)$ are treated in~\cite{barfoot2017,sola2018,bloesch2016}. The left Jacobian $J_l(\phi)$ is
 \begin{equation}
-  J_l(\phi)=I+B(\theta)K+C(\theta)K^2,
+  J_l(\phi)=I_3+B(\theta)K+C(\theta)K^2,
   \qquad
   C(\theta)=\frac{\theta-\sin\theta}{\theta^3}.
   \label{eq:so3-jacobian}
 \end{equation}
 Its inverse is
 \begin{equation}
-  J_l(\phi)^{-1}=I-\frac12K+D(\theta)K^2,
+  J_l(\phi)^{-1}=I_3-\frac12K+D(\theta)K^2,
   \qquad
   D(\theta)=\frac{1}{\theta^2}
   -\frac{\sin\theta}{2\theta(1-\cos\theta)}.
@@ -201,14 +201,14 @@ stay within about $3\epsilon$ for every angle in $(0,\pi]$.
 \label{sec:so3-derivation}
 
 \paragraph{Rodrigues' formula.} With $K=\skewmat{\phi}$ and $\theta=\norm{\phi}$,
-$K^2=\phi\phi\transpose-\theta^2I$ and hence $K^3=-\theta^2K$. So the odd and even powers
+$K^2=\phi\phi\transpose-\theta^2I_3$ and hence $K^3=-\theta^2K$. So the odd and even powers
 are $K^{2m+1}=(-\theta^2)^mK$ and $K^{2m+2}=(-\theta^2)^mK^2$, and the exponential series
 regroups into two scalar series,
 \begin{equation}
   \Exp(\phi)=\sum_{n\ge0}\frac{K^n}{n!}
-  =I+\Bigl[\sum_{m\ge0}\frac{(-1)^m\theta^{2m}}{(2m+1)!}\Bigr]K
+  =I_3+\Bigl[\sum_{m\ge0}\frac{(-1)^m\theta^{2m}}{(2m+1)!}\Bigr]K
     +\Bigl[\sum_{m\ge0}\frac{(-1)^m\theta^{2m}}{(2m+2)!}\Bigr]K^2
-  =I+\frac{\sin\theta}{\theta}K+\frac{1-\cos\theta}{\theta^2}K^2,
+  =I_3+\frac{\sin\theta}{\theta}K+\frac{1-\cos\theta}{\theta^2}K^2,
 \end{equation}
 which is equation~\eqref{eq:so3-exp}.
 
@@ -232,7 +232,7 @@ $J_r$ as one applied in the \emph{body} (right) frame; the library's right trivi
 with $X=\skewmat{\phi}$, $Y=\skewmat{\delta}$. Multiplying on the right by
 $\Exp(\phi)\transpose=e^{-X}$ turns the integrand into $e^{sX}Ye^{-sX}=\skewmat{\Exp(s\phi)\delta}$,
 because $R\skewmat{\delta}R\transpose=\skewmat{R\delta}$ for every rotation $R$. Hence
-$\Exp(\phi+\delta)\Exp(\phi)\transpose\approx I+\skewmat{J_l\delta}$ with
+$\Exp(\phi+\delta)\Exp(\phi)\transpose\approx I_3+\skewmat{J_l\delta}$ with
 \begin{equation}
   J_l(\phi)=\int_0^1\Exp(s\phi)\,ds ,
 \end{equation}
@@ -247,10 +247,10 @@ two scalar coefficients:
   \qquad
   \int_0^1\frac{1-\cos s\theta}{\theta^2}\,ds=\frac{\theta-\sin\theta}{\theta^3}=C(\theta),
 \end{equation}
-so $J_l=I+BK+CK^2$ (equation~\eqref{eq:so3-jacobian}).
+so $J_l=I_3+BK+CK^2$ (equation~\eqref{eq:so3-jacobian}).
 
-\paragraph{Inverse.} Try $J_l^{-1}=I+\alpha K+\beta K^2$ and use $K^3=-\theta^2K$,
-$K^4=-\theta^2K^2$. The product $(I+BK+CK^2)(I+\alpha K+\beta K^2)=I$ requires the
+\paragraph{Inverse.} Try $J_l^{-1}=I_3+\alpha K+\beta K^2$ and use $K^3=-\theta^2K$,
+$K^4=-\theta^2K^2$. The product $(I_3+BK+CK^2)(I_3+\alpha K+\beta K^2)=I_3$ requires the
 coefficients of $K$ and $K^2$ to vanish:
 \begin{equation}
   B+\alpha-\theta^2(C\alpha+B\beta)=0,
@@ -270,7 +270,7 @@ and the second reduces to
   \frac{1-\frac\theta2\frac cs-s^2+\frac\theta2\frac cs-c^2}{\theta^2}=\frac{1-s^2-c^2}{\theta^2}=0 .
 \end{equation}
 The $-\frac12K$ term is the first-order term of the
-Baker--Campbell--Hausdorff expansion, $J_l^{-1}(\phi)=I-\tfrac12\skewmat\phi+\dots$
+Baker--Campbell--Hausdorff expansion, $J_l^{-1}(\phi)=I_3-\tfrac12\skewmat\phi+\dots$
 
 \paragraph{Series near zero.} Expanding the trigonometric functions,
 \begin{align}
@@ -281,20 +281,20 @@ Baker--Campbell--Hausdorff expansion, $J_l^{-1}(\phi)=I-\tfrac12\skewmat\phi+\do
 which extend the leading terms of equation~\eqref{eq:so3-jacobian} and give the accuracy
 budget of the small-angle branch: truncating after $\theta^4$ leaves a relative error of
 $O(\theta^6)$ (below $10^{-18}$ for $B$ at $\theta\le10^{-3}$).
-The planar analogue is the $\SE(2)$ block $J(\theta)=\int_0^1R(s\theta)\,ds=aI+bK_2$ with the
+The planar analogue is the $\SE(2)$ block $J(\theta)=\int_0^1R(s\theta)\,ds=aI_2+bK_2$ with the
 same two integrals, which is why $a=\sin\theta/\theta$ and $b=(1-\cos\theta)/\theta$.
 
 \subsection{$\SE(2)$}
 
 A planar pose consists of a planar rotation and a two-dimensional translation:
 \begin{equation}
-  g=(R(\theta),p),
+  g=(R(\theta),r),
   \qquad
-  g_1g_2=(R_1R_2,\;R_1p_2+p_1).
+  g_1g_2=(R_1R_2,\;R_1r_2+r_1).
 \end{equation}
 For a planar tangent $\xi=(\omega,\rho_x,\rho_y)$, define
 \begin{equation}
-  J(\theta)=aI+bK_2,
+  J(\theta)=aI_2+bK_2,
   \quad
   a=\frac{\sin\theta}{\theta},
   \quad
@@ -307,9 +307,9 @@ Then
   \Exp_{\SE(2)}(\omega,\rho)=
   (R(\omega),J(\omega)\rho).
 \end{equation}
-The inverse of $J$ is especially cheap because $K_2^2=-I$:
+The inverse of $J$ is especially cheap because $K_2^2=-I_2$:
 \begin{equation}
-  J^{-1}=\frac{aI-bK_2}{a^2+b^2}.
+  J^{-1}=\frac{aI_2-bK_2}{a^2+b^2}.
 \end{equation}
 Articulus uses Taylor expansions for $a$ and $b$ near zero and the half-angle
 form of $b$ elsewhere, since $1-\cos\theta$ cancels for small angles.
@@ -318,9 +318,9 @@ form of $b$ elsewhere, since $1-\cos\theta$ cancels for small angles.
 
 A rigid transformation is
 \begin{equation}
-  g=(R,p),
+  g=(R,r),
   \qquad
-  g_1g_2=(R_1R_2,\;R_1p_2+p_1).
+  g_1g_2=(R_1R_2,\;R_1r_2+r_1).
 \end{equation}
 The tangent is a six-vector with angular part $\phi$ and translational part
 $\rho$:
@@ -336,17 +336,17 @@ The exponential is
 The translation is not simply $\rho$. During a finite rotation, a body-fixed
 translation sweeps an arc; $J_l$ accounts for that coupling.
 
-For $g=(R,p)$, first compute $\phi=\log(R)$. Then
+For $g=(R,r)$, first compute $\phi=\log(R)$. Then
 \begin{equation}
-  \log_{\SE(3)}(g)=\twist{\phi}{J_l(\phi)^{-1}p}.
+  \log_{\SE(3)}(g)=\twist{\phi}{J_l(\phi)^{-1}r}.
   \label{eq:se3-log}
 \end{equation}
 Writing $\theta^2=\phi\cdot\phi$, the implementation evaluates the lower
 block without building a general matrix:
 \begin{equation}
-  J_l(\phi)^{-1}p
-  =\alpha p-\frac12(\phi\times p)
-   +\beta\,\phi(\phi\cdot p),
+  J_l(\phi)^{-1}r
+  =\alpha r-\frac12(\phi\times r)
+   +\beta\,\phi(\phi\cdot r),
   \label{eq:se3-log-expanded}
 \end{equation}
 where
@@ -374,16 +374,16 @@ Its powers are $\hat\xi^{\,n}=\bigl[\begin{smallmatrix}K^n&K^{n-1}\rho\\0&0\end{
 \end{equation}
 which is equation~\eqref{eq:se3-exp}: the translation is $J_l(\phi)\rho$, the average
 rotation of the body-fixed translation $\rho$ along the motion. Inverting it gives the
-logarithm~\eqref{eq:se3-log}: $\phi=\log R$ and $\rho=J_l(\phi)^{-1}p$.
+logarithm~\eqref{eq:se3-log}: $\phi=\log R$ and $\rho=J_l(\phi)^{-1}r$.
 
 \paragraph{The $6\times6$ Jacobians.} For any matrix Lie group, the Duhamel argument above
 gives $\Exp(\xi+\delta)\Exp(\xi)^{-1}\approx1+\widehat{J_l(\xi)\delta}$ with
 $J_l(\xi)=\int_0^1\operatorname{Ad}_{\Exp(s\xi)}\,ds$ and $J_r(\xi)=J_l(-\xi)
 =\operatorname{Ad}_{\Exp(\xi)}^{-1}J_l(\xi)$. For $\SE(3)$, with the adjoint of
-equation~\eqref{eq:adjoint} and the translation $p(s)=J_l(s\phi)\,s\rho$ of $\Exp(s\xi)$,
+equation~\eqref{eq:adjoint} and the translation $r(s)=J_l(s\phi)\,s\rho$ of $\Exp(s\xi)$,
 \begin{align}
   J_l^{\SE(3)}(\xi)&=\int_0^1\begin{bmatrix}\Exp(s\phi)&0\\[2pt]
-     \skewmat{p(s)}\Exp(s\phi)&\Exp(s\phi)\end{bmatrix}ds
+     \skewmat{r(s)}\Exp(s\phi)&\Exp(s\phi)\end{bmatrix}ds
   =\begin{bmatrix}J_l(\phi)&0\\Q(\phi,\rho)&J_l(\phi)\end{bmatrix},\\
   Q&=\int_0^1\skewmat{J_l(s\phi)\,s\rho}\,\Exp(s\phi)\,ds ,
 \end{align}
@@ -398,7 +398,7 @@ Carrying out the integral term by term with $\Phi=\skewmat\phi$ and $P=\skewmat\
 \end{multline}
 whose coefficients tend to $\frac16,\ \frac1{24},\ \frac1{120}$ as $\theta\to0$ (next terms
 $-\frac{\theta^2}{120},\ -\frac{\theta^2}{720},\ -\frac{\theta^2}{2520}$), so
-$Q\to\tfrac12P$ and $J_l^{\SE(3)}\to\bigl[\begin{smallmatrix}I&0\\\frac12P&I\end{smallmatrix}\bigr]$,
+$Q\to\tfrac12P$ and $J_l^{\SE(3)}\to\bigl[\begin{smallmatrix}I_3&0\\\frac12P&I_3\end{smallmatrix}\bigr]$,
 the first-order BCH term. Equation~\eqref{eq:se3-Q} and the block structure agree with
 numerical quadrature of the defining integral to machine precision. The same
 closed form of $Q$ appears in~\cite{barfoot2014} (see also~\cite{barfoot2017}).
@@ -418,7 +418,7 @@ vector, not the $6\times6$ matrix itself. It has the same block-triangular shape
   \label{eq:se3-right-jacobian}
 \end{equation}
 with $Q_r$ playing $Q$'s role in equation~\eqref{eq:se3-Q} at $-\xi$. A form of $Q_r$ convenient
-for a matrix-free action reuses $p=J_l(\phi)\rho$ (the Jacobian coupling already computed by
+for a matrix-free action reuses $r=J_l(\phi)\rho$ (the Jacobian coupling already computed by
 $\Exp_{\SE(3)}$, equation~\eqref{eq:se3-exp}) and one coefficient beyond $D(\theta)$ above --- its
 derivative with respect to $\theta$, divided by $\theta$:
 \begin{equation}
@@ -432,26 +432,26 @@ derivative with respect to $\theta$, divided by $\theta$:
 Then, for any vector $u$,
 \begin{equation}
   Q_r(\phi,\rho)\,u
-  =\tfrac12(p\times u)+\dot D\,(\phi\cdot p)(\phi\cdot u)\,\phi
-   -\bigl(\theta^2\dot D+2D\bigr)(\phi\cdot u)\,p+D(\phi\cdot p)\,u+D(p\cdot u)\,\phi,
+  =\tfrac12(r\times u)+\dot D\,(\phi\cdot r)(\phi\cdot u)\,\phi
+   -\bigl(\theta^2\dot D+2D\bigr)(\phi\cdot u)\,r+D(\phi\cdot r)\,u+D(r\cdot u)\,\phi,
   \label{eq:se3-right-jacobian-correction}
 \end{equation}
 so that $J_r^{\SE(3)}(\xi)(\delta\phi,\delta\rho)=\bigl(J_r(\phi)\delta\phi,\ J_r(\phi)[\delta\rho-
-Q_r(\phi,\rho)\delta\phi]\bigr)$; its transpose action swaps the roles of $\phi$ and $p$ in the
+Q_r(\phi,\rho)\delta\phi]\bigr)$; its transpose action swaps the roles of $\phi$ and $r$ in the
 last two terms of equation~\eqref{eq:se3-right-jacobian-correction} and negates the cross-product
 term. This is algebraically the same $Q_r$ as equation~\eqref{eq:se3-Q} at $-\xi$, just regrouped
 around $D,\dot D$ instead of the direct $\theta$-series, so it shares its coefficients with
 $J_l(\phi)^{-1}$ and never needs a cross-product matrix.
 
 \paragraph{The logarithm's own right Jacobian.} Differentiating $\log_{\SE(3)}$ at a pose
-$g=(R,p)$ needs $J_r^{\log}(g)$, defined by $\log(g\,\Exp(\delta))\approx\log(g)+J_r^{\log}(g)\,
+$g=(R,r)$ needs $J_r^{\log}(g)$, defined by $\log(g\,\Exp(\delta))\approx\log(g)+J_r^{\log}(g)\,
 \delta$, which equals $\bigl[J_r^{\SE(3)}(\log g)\bigr]^{-1}$ but is evaluated by its own closed
 form rather than by inverting equation~\eqref{eq:se3-right-jacobian}. With $w=\log R$ and $Q_r$
-from equation~\eqref{eq:se3-right-jacobian-correction} evaluated at $(w,p)$ --- $p$ now $g$'s own
+from equation~\eqref{eq:se3-right-jacobian-correction} evaluated at $(w,r)$ --- $r$ now $g$'s own
 translation, in place of $J_l(\phi)\rho$ ---
 \begin{equation}
   J_r^{\log}(g)(\delta\phi,\delta\rho)
-  =\Bigl(J_r(w)^{-1}\delta\phi,\ J_r(w)^{-1}\delta\rho+Q_r(w,p)\bigl[J_r(w)^{-1}\delta\phi\bigr]\Bigr),
+  =\Bigl(J_r(w)^{-1}\delta\phi,\ J_r(w)^{-1}\delta\rho+Q_r(w,r)\bigl[J_r(w)^{-1}\delta\phi\bigr]\Bigr),
   \label{eq:se3-log-jacobian}
 \end{equation}
 using $J_r(\phi)^{-1}=J_l(-\phi)^{-1}$ as in Section~\ref{sec:so3-derivation}.

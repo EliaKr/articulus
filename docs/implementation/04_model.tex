@@ -30,20 +30,20 @@ Giving each robot of a batch its own inertias or gravity does not change the
 model; those values are per-run state of the batch
 (Section~\ref{sec:per-robot-parameters}).
 
-For a body $i$ with parent $p(i)$, the fixed placement is the pose
-$ {}^{p(i)}\!T_i^{\mathrm{tree}}$ of the body frame at zero configuration, which
+For a body $i$ with parent $\pi(i)$, the fixed placement is the pose
+$ {}^{\pi(i)}\!T_i^{\mathrm{tree}}$ of the body frame at zero configuration, which
 we call $i'$. A joint configuration produces a pose $g_i(q_i)$ of the moved body
 frame $i$ relative to $i'$. In pose form the two compose in the natural order,
-${}^{p(i)}\!T_i(q_i)={}^{p(i)}\!T_i^{\mathrm{tree}}\,g_i(q_i)$. The implementation
+${}^{\pi(i)}\!T_i(q_i)={}^{\pi(i)}\!T_i^{\mathrm{tree}}\,g_i(q_i)$. The implementation
 composes the corresponding \emph{motion} transforms:
 \begin{equation}
-  {}^{i}\!X_{p(i)}(q_i)
-    ={}^{i}\!X^{J}_{i'}(q_i)\;{}^{i'}\!X_{p(i)}^{\mathrm{tree}},
+  \Ad{T_i(q_i)}
+    =\Ad{{}^{i}\!T^{J}_{i'}(q_i)}\;\Ad{{}^{i'}\!T_{\pi(i)}^{\mathrm{tree}}},
   \qquad
-  {}^{i}\!E_{p(i)}=R_i(q_i)\transpose\,{}^{i'}\!E^{\mathrm{tree}}_{p(i)},
+  {}^{i}\!E_{\pi(i)}=R_i(q_i)\transpose\,{}^{i'}\!E^{\mathrm{tree}}_{\pi(i)},
   \quad
-  {}^{p(i)}\!r_i={}^{p(i)}\!r^{\mathrm{tree}}_i
-    +\bigl({}^{i'}\!E^{\mathrm{tree}}_{p(i)}\bigr)\transpose t_i(q_i).
+  {}^{\pi(i)}\!r_i={}^{\pi(i)}\!r^{\mathrm{tree}}_i
+    +\bigl({}^{i'}\!E^{\mathrm{tree}}_{\pi(i)}\bigr)\transpose t_i(q_i).
   \label{eq:guide-xup-composition}
 \end{equation}
 Note the order: the joint factor stands on the \emph{left}. Motion transforms are
@@ -79,7 +79,7 @@ and CUDA launch geometry.
 
 \paragraph{The body frame is the joint frame.} A body's frame is, by definition, the
 frame in which its joint is described: the axis and pivot of the motion subspace
-$S_i$, the fixed placement $ {}^{i'}\!X^{\mathrm{tree}}_{p(i)}$, and the link inertia
+$S_i$, the fixed placement $ \Ad{{}^{i'}\!T^{\mathrm{tree}}_{\pi(i)}}$, and the link inertia
 $(m,c,I_C)$ are all expressed in \emph{that} frame. The rotation centre of a
 revolute joint is the \emph{origin} of the body frame, so choosing the wrong frame as
 ``the body'' does not merely misplace the inertia; it moves the rotation axis.
@@ -88,14 +88,14 @@ revolute joint is the \emph{origin} of the body frame, so choosing the wrong fra
 fixed joints form a rigid \emph{component}; its links are folded into a single body
 and the merged-away links survive as frames. The merged inertia is the sum of the
 members' inertias expressed in the body frame. For members $\ell$ with placement
-$(R_\ell,p_\ell)$ in the body frame, mass $m_\ell$, COM $c_\ell$, and rotational
+$(R_\ell,r_\ell)$ in the body frame, mass $m_\ell$, COM $c_\ell$, and rotational
 inertia $I_\ell$ about the COM (member frame),
 \begin{align}
   m&=\sum_\ell m_\ell,
-  &c&=\frac1m\sum_\ell m_\ell(R_\ell c_\ell+p_\ell),\\
+  &c&=\frac1m\sum_\ell m_\ell(R_\ell c_\ell+r_\ell),\\
   I_C&=\sum_\ell\Bigl[R_\ell I_\ell R_\ell\transpose
-     +m_\ell\bigl(\norm{d_\ell}^2\mathbf 1-d_\ell d_\ell\transpose\bigr)\Bigr],
-  &d_\ell&=R_\ell c_\ell+p_\ell-c,
+     +m_\ell\bigl(\norm{d_\ell}^2I_3-d_\ell d_\ell\transpose\bigr)\Bigr],
+  &d_\ell&=R_\ell c_\ell+r_\ell-c,
 \end{align}
 the parallel-axis theorem.
 
@@ -127,17 +127,17 @@ decoration link before the link its joint actually attaches to.
 \begin{derivbox}{Derivation: merging rigid links (mass, center of mass, inertia)}
 Let links $\ell$ be rigidly connected, with member-frame data $(m_\ell,c_\ell,I_\ell)$
 (mass, center of mass, rotational inertia \emph{about that center}, in the member frame)
-and member placement $(R_\ell,p_\ell)$ in the body frame.
+and member placement $(R_\ell,r_\ell)$ in the body frame.
 
 \textbf{Step 1: mass and center of mass.} Masses add, and the combined center of mass is
 the mass-weighted mean of the member centers written in the body frame,
-$c_\ell^{\mathrm{body}}=R_\ell c_\ell+p_\ell$:
+$c_\ell^{\mathrm{body}}=R_\ell c_\ell+r_\ell$:
 \begin{equation}
   m=\sum_\ell m_\ell,\qquad c=\frac1m\sum_\ell m_\ell\,c_\ell^{\mathrm{body}} .
 \end{equation}
 
 \textbf{Step 2: rotate each member's inertia into the body axes.} The inertia tensor is
-$I=\int\rho\,(\norm{r}^2\mathbf 1-rr\transpose)\,dV$. Under a rotation $r'=Rr$,
+$I=\int\rho\,(\norm{r}^2I_3-rr\transpose)\,dV$. Under a rotation $r'=Rr$,
 $\norm{r'}^2=\norm{r}^2$ and $r'r'^{\mathsf T}=Rrr\transpose R\transpose$, hence
 $I'=RIR\transpose$.
 
@@ -145,24 +145,24 @@ $I'=RIR\transpose$.
 $c$ to the member center, $d_\ell=c_\ell^{\mathrm{body}}-c$. The inertia of member $\ell$ about
 the combined center is
 \begin{equation}
-  \int\rho\,\bigl(\norm{r+d}^2\mathbf 1-(r+d)(r+d)\transpose\bigr)\,dV
-  =I+m_\ell\bigl(\norm{d}^2\mathbf 1-dd\transpose\bigr),
+  \int\rho\,\bigl(\norm{r+d}^2I_3-(r+d)(r+d)\transpose\bigr)\,dV
+  =I+m_\ell\bigl(\norm{d}^2I_3-dd\transpose\bigr),
 \end{equation}
 where $r$ is measured from the member's own center and the cross terms, linear in
 $\int\rho\,r\,dV$, vanish because that integral is zero about the center of mass.
 
 \textbf{Step 4: sum.}
 \begin{equation}
-  I_C=\sum_\ell\Bigl[R_\ell I_\ell R_\ell\transpose+m_\ell\bigl(\norm{d_\ell}^2\mathbf 1-d_\ell d_\ell\transpose\bigr)\Bigr],
+  I_C=\sum_\ell\Bigl[R_\ell I_\ell R_\ell\transpose+m_\ell\bigl(\norm{d_\ell}^2I_3-d_\ell d_\ell\transpose\bigr)\Bigr],
 \end{equation}
 which is the formula used by the loader.
 \end{derivbox}
 
 \begin{workedexample}{merging two point masses}
 Two unit point masses (member inertias $I_\ell=0$) at $(0,0,0)$ and $(1,0,0)$ in the
-body frame ($R_\ell=\mathbf 1$). Then $m=2$ and $c=(\tfrac12,0,0)$. The offsets are
+body frame ($R_\ell=I_3$). Then $m=2$ and $c=(\tfrac12,0,0)$. The offsets are
 $d_\ell=(\mp\tfrac12,0,0)$, and each member contributes
-$1\cdot(\tfrac14\mathbf 1-d_\ell d_\ell\transpose)=\operatorname{diag}(0,\tfrac14,\tfrac14)$, so
+$1\cdot(\tfrac14I_3-d_\ell d_\ell\transpose)=\operatorname{diag}(0,\tfrac14,\tfrac14)$, so
 \begin{equation}
   I_C=\operatorname{diag}(0,\tfrac12,\tfrac12).
 \end{equation}

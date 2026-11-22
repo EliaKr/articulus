@@ -37,12 +37,6 @@ def clean(text):
 
 def main():
     errors = []
-    published_math = subprocess.run(
-        [sys.executable, "-I", str(ROOT / "scripts/build_math_site.py"), "--check-sources"],
-        cwd=ROOT, capture_output=True, text=True,
-    )
-    if published_math.returncode:
-        errors.append("Mathematics web edition: " + (published_math.stderr or published_math.stdout).strip())
     files = tracked(*SOURCES)
     source = "\n".join((ROOT / p).read_text(errors="replace") for p in files)
     all_files = set(tracked("."))

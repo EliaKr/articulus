@@ -52,12 +52,12 @@ manifold, with $\delta q$ in the joints' own tangent coordinates (equation~\eqre
 is a statement about virtual work, not about coordinates.
 
 \paragraph{The gradients of $T$.} $\partial T/\partial v=(M+A)v$. For the gradient in $q$ at fixed $v$, unroll the
-velocity recursion~\eqref{eq:velocity-recursion}, $V_i={}^iX_{p(i)}V_{p(i)}+S_iv_i$. Only the joint's own transform
+velocity recursion~\eqref{eq:velocity-recursion}, $V_i=\Ad{T_i}V_{\pi(i)}+S_iv_i$. Only the joint's own transform
 depends on the joint's coordinates, and by equation~\eqref{eq:guide-jvp-identities}, for a column $k$ of joint $i$,
 \begin{equation}
-  \frac{\partial V_i}{\partial q_k}=-S_k\times u_i ,\qquad u_i={}^iX_{p(i)}V_{p(i)} ,
+  \frac{\partial V_i}{\partial q_k}=-S_k\times u_i ,\qquad u_i=\Ad{T_i}V_{\pi(i)} ,
 \end{equation}
-carried rigidly to the subtree. Pairing with the momenta $I_jV_j$ gathered over the subtree, $P_i=\sum_{j\in\operatorname{sub}(i)}{}^jX_i\transpose I_jV_j$,
+carried rigidly to the subtree. Pairing with the momenta $I_jV_j$ gathered over the subtree, $P_i=\sum_{j\in\operatorname{sub}(i)}\Ad{{}^jT_i}\transpose I_jV_j$,
 \begin{equation}
   \frac{\partial T}{\partial v_k}=S_k\cdot P_{b(k)}+A_kv_k ,\qquad
   \frac{\partial T}{\partial q_k}=-S_k\cdot\bigl(u_{b(k)}\times^*P_{b(k)}\bigr) ,
@@ -108,8 +108,8 @@ $Cv+g$ equals $h$ only on a model without them.
 \paragraph{Without the matrix.} $Cx$ for a vector $x$ is RNEA with two velocity fields: the bodies move with $V_i$ of
 $v$, and carry $Y_i$ of $x$,
 \begin{align}
-  Y_i&={}^iX_{p(i)}Y_{p(i)}+S_ix_i , & a_i&={}^iX_{p(i)}a_{p(i)}+V_i\times(S_ix_i) ,\notag\\
-  F_i&=I_ia_i+B(V_i,I_i)Y_i+\sum_c{}^cX_i\transpose F_c , & (Cx)_k&=S_k\cdot F_{b(k)} ,
+  Y_i&=\Ad{T_i}Y_{\pi(i)}+S_ix_i , & a_i&=\Ad{T_i}a_{\pi(i)}+V_i\times(S_ix_i) ,\notag\\
+  F_i&=I_ia_i+B(V_i,I_i)Y_i+\sum_c\Ad{{}^cT_i}\transpose F_c , & (Cx)_k&=S_k\cdot F_{b(k)} ,
   \label{eq:coriolis-matvec}
 \end{align}
 which is equation~\eqref{eq:coriolis-matrix} applied to $x$ in the bodies' frames. $C\transpose x$ collects the coefficient

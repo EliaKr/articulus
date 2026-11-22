@@ -1,6 +1,8 @@
 \section{Global conventions}
 \label{sec:conventions}
 
+\input{common/notation.tex}
+
 \subsection{Vectors, matrices, and the cross-product matrix}
 
 Vectors are columns. For $x=(x_1,x_2,x_3)\transpose$, define the skew matrix
@@ -18,7 +20,7 @@ It satisfies
   \qquad
   \skewmat{x}\transpose=-\skewmat{x},
   \qquad
-  \skewmat{x}^2=xx\transpose-\norm{x}^2 I.
+  \skewmat{x}^2=xx\transpose-\norm{x}^2 I_3.
 \end{equation}
 
 
@@ -52,16 +54,16 @@ Rigid-body transformations in general are treated in~\cite{murray1994,lynch2017}
 
 Every six-vector uses angular components first and linear components second:
 \begin{equation}
-  \mathcal{V}=\twist{\omega}{v},
+  \mathcal{V}=\twist{\omega}{\nu},
   \qquad
   \mathcal{F}=\twist{n}{f}.
   \label{eq:spatial-order}
 \end{equation}
-Here $\omega$ is angular velocity, $v$ is linear velocity of the chosen
+Here $\omega$ is angular velocity, $\nu$ is linear velocity of the chosen
 origin, $n$ is torque/moment about that origin, and $f$ is force. The same
 ordering is used for acceleration and for Jacobian rows:
 \[
-  J = \begin{bmatrix}J_\omega\\J_v\end{bmatrix},
+  J = \begin{bmatrix}J_\omega\\J_\nu\end{bmatrix},
   \quad \text{rows 0--2 angular, rows 3--5 linear.}
 \]
 This is the angular-first ordering of Featherstone's spatial
@@ -71,7 +73,7 @@ swapping the two blocks (the comparison tests do so).
 
 The scalar product between a force and a motion is power:
 \begin{equation}
-  \mathcal{F}\cdot\mathcal{V}=n\cdot\omega+f\cdot v.
+  \mathcal{F}\cdot\mathcal{V}=n\cdot\omega+f\cdot \nu.
   \label{eq:power-pairing}
 \end{equation}
 This pairing explains the transpose operations in inverse dynamics.
@@ -153,7 +155,7 @@ with angular components and then linear components.
     \node[box,fill=gray!10] (maximal) at (3.45,0.70)
       {maximal coordinates\\
        \scriptsize independent body poses\\
-       $(p_1,R_1),(p_2,R_2),(p_3,R_3)$};
+       $(r_1,R_1),(r_2,R_2),(r_3,R_3)$};
     \node[box,fill=blue!8] (generalized) at (3.45,-2.00)
       {generalized coordinates\\
        \scriptsize independent joint values\\

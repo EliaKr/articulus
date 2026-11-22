@@ -75,7 +75,7 @@ The useful mental model is a dependency graph, not a collection of booleans:
   \node[input] (q) at (0,0.05) {$q$\\configuration};
   \node[input] (va) at (0,-1.35) {$v,\ a$\\motion inputs};
 
-  \node[cache] (x) at (4.0,0.5) {local motion\\transforms\\$ {}^{i}\!X_{p(i)}$};
+  \node[cache] (x) at (4.0,0.5) {local motion\\transforms\\$ \Ad{T_i}$};
   \node[cache] (pose) at (7.45,0.5) {body poses\\$ {}^{W}\!T_i$};
   \node[cache] (motion) at (4.0,-1.35) {body motion\\$ {}^{i}\!V_i$};
   \node[cache] (accel) at (7.45,-1.35) {body acceleration\\$ {}^{i}\!A_i$};
@@ -188,7 +188,7 @@ entry per coordinate. Uploads to a batch use the stride of Section~\ref{sec:per-
 Several savings are part of the algorithm design:
 
 \begin{enumerate}[leftmargin=2em]
-  \item RNEA and ABA compute local $ {}^{i}\!X_{p(i)}$ transforms, not world
+  \item RNEA and ABA compute local $ \Ad{T_i}$ transforms, not world
   poses, because their recursions use parent-to-child actions.
   \item \code{update\_frames} computes only frames, assuming body poses are
   current.

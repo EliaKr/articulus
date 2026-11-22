@@ -45,17 +45,17 @@ Derived in Math.~Section~\ref{math:sec:constrained-dynamics}.
 
 The core is \code{detail/core/constrained\_aba.hpp}, shared by the three backends through their contexts.
 \begin{itemize}
-\item \textbf{Factorization.} \code{add\_constraint\_inertias} adds $kX_f^{\mathsf T}P_cX_f$ to each contact body's
+\item \textbf{Factorization.} \code{add\_constraint\_inertias} adds $k\Ad{T_f}^{\mathsf T}P_c\Ad{T_f}$ to each contact body's
   \code{articulated\_inertia()} inside ABA's position-only pass (\code{constraint\_factorization}); the clustered mimic
   pass takes the same hook. The factors depend on $(q,\mu)$ only.
 \item \textbf{Offsets and residual.} \code{constraint\_dynamics\_offsets} (\code{constraint\_solve\_offsets} for a
   $K$-solve, \code{impulse\_offsets} for the impulses) writes each contact's $o_c$ (velocity products and the
   Baumgarte term, \code{constraint\_baumgarte}) into \code{constraint\_offset()}; \code{constraint\_residual} is
-  $\rho_c=P_cX_fA_b+o_c$ in the frame. The coordinate maps $T_c$, $T_c^{-1}$ and $T_c^{-\mathsf T}$ are
+  $\rho_c=P_c\Ad{T_f}A_b+o_c$ in the frame. The coordinate maps $Q_c$, $Q_c^{-1}$ and $Q_c^{-\mathsf T}$ are
   \code{constraint\_motion\_to\_coordinates}, \code{constraint\_motion\_from\_coordinates} and
   \code{constraint\_force\_to\_coordinates}.
 \item \textbf{Refinements.} \code{constraint\_iterate} runs the matrix-free mass solve
-  (\code{solve\_mass\_from\_aba\_factors}, or the clustered one) with the bias $X_f^{\mathsf T}(\lambda_f-ko_c)$ and
+  (\code{solve\_mass\_from\_aba\_factors}, or the clustered one) with the bias $\Ad{T_f}^{\mathsf T}(\lambda_f-ko_c)$ and
   solves for the change since the base solve, kept in \code{constraint\_base\_data} and \code{constraint\_base\_force()}.
   On a stall it lowers $\mu$ and calls its \code{resolve} callback, which refactors and solves again at the current
   $\lambda_f$ (\code{constraint\_dynamics\_solve} for the dynamics, \code{constraint\_system\_solve} for a $K$-solve).
@@ -71,7 +71,7 @@ decide, so they cannot force refinements); a CUDA context answers for its own ro
 
 \paragraph{Warm start.} With \code{ConstraintSettings::warm\_start}, \code{constrained\_aba} and \code{impulse\_dynamics}
 start from the forces already in their output, read through the context's \code{load\_contact\_motion} and mapped into
-the frames by \code{constraint\_force\_from\_coordinates} ($T_c^{\mathsf T}$; \code{load\_constraint\_forces}), after the
+the frames by \code{constraint\_force\_from\_coordinates} ($Q_c^{\mathsf T}$; \code{load\_constraint\_forces}), after the
 offsets have zeroed \code{constraint\_force()}. Nothing else changes: the first solve already takes
 \code{constraint\_force()} in its bias. The K-solves of the JVPs and VJPs still start from zero, so their tangents stay
 least-norm. The Python bindings and \code{articulus.torch} pass a \code{lambda\_guess} (\code{impulse\_guess}) by copying
@@ -90,11 +90,11 @@ world transform (12 values per contact):
   \code{ModelView::coordinate\_parent}, each coordinate's parent coordinate, built by \code{Model::add\_body} from the
   ancestor columns and uploaded by \code{DeviceModel}; with mimic joints the view points at the chain $i-1$ instead.
 \item \textbf{$J_{\mathrm{loc}}$ and the frames} come from a pass the call makes anyway:
-  \code{constraint\_frame\_jacobian} walks each contact's path ($P_c\,{}^fX_bS_k$ through the context's
+  \code{constraint\_frame\_jacobian} walks each contact's path ($P_c\,\Ad{{}^fT_b}S_k$ through the context's
   \code{add\_contact\_jacobian\_entry}, which knows each backend's layout and folds mimic columns into their sources), and
   \code{store\_constraint\_frames} writes the transforms through the context's \code{store\_constraint\_frame}. The
   derivatives' walk \code{constraint\_residual\_derivatives} emits $J_{\mathrm{loc}}$ alongside the residual's columns.
-\item \textbf{The coordinate maps} $T_c$, $T_c^{-1}$, $T_c^{-\mathsf T}$ are applied per contact block by
+\item \textbf{The coordinate maps} $Q_c$, $Q_c^{-1}$, $Q_c^{-\mathsf T}$ are applied per contact block by
   \code{constraint\_frame\_map}, to all the columns of a row-major block at once, loading each transform once.
 \item \textbf{\code{ConstraintDenseSolve}} forms $U^{\mathsf T}=L^{-\mathsf T}J_{\mathrm{loc}}^{\mathsf T}$ and
   $G=UD^{-1}U^{\mathsf T}$ (skipping $U$'s zeros), factors $G$ by Cholesky with a singularity threshold of
@@ -133,7 +133,7 @@ $\delta R_2$, eq.~\eqref{math:eq:constraint-baumgarte-tangent}, \eqref{math:eq:c
   \code{constraint\_residual\_jvp}: gravity-free forward passes, \code{contact\_acceleration\_tangent},
   \code{add\_baumgarte\_jvp} (\code{constraint\_placement\_error\_tangent} for $\delta e$)\\
 the $K$-solve, eq.~\eqref{math:eq:constraint-k-proximal}, \eqref{math:eq:constraint-k-direct} &
-  \code{constrained\_solve} (offsets $o=-T^{-1}b_2$ from \code{constraint\_solve\_offsets}); the direct path's
+  \code{constrained\_solve} (offsets $o=-Q^{-1}b_2$ from \code{constraint\_solve\_offsets}); the direct path's
   \code{ConstraintDenseSolve::solve}\\
 $K\transpose$ by sign flips, eq.~\eqref{math:eq:constraint-k-transpose} & \code{constrained\_aba\_cotangent}:
   \code{negated\_contact\_values}, the solve, \code{negate\_contact\_values}\\
@@ -172,7 +172,7 @@ derivatives (\code{AtRest} in \code{detail/core/rnea\_derivatives.hpp}, reached 
 on every backend.
 
 \paragraph{Redundant contacts.} The scalar and SIMD recursive VJPs read the status of their cotangent solve; when it did
-not converge they build the frame maps and the dense solve and rerun with $T\,P\,T^{-1}\bar\lambda$. With a force
+not converge they build the frame maps and the dense solve and rerun with $Q\,P\,Q^{-1}\bar\lambda$. With a force
 cotangent the first attempt runs with \code{stop\_at\_stall(settings)} (\code{core/constrained\_aba.hpp}): its
 refinements stop at a plateau, a residual norm that shrinks by less than a tenth while still a hundred times above the
 tolerance, since an unprojected $\bar\lambda$ of redundant contacts has no exact solution and the attempt would otherwise
