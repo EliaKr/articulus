@@ -152,6 +152,7 @@ if(ARTICULUS_BUILD_DOCS)
             "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/xml" "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/html"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         COMMENT "Generating the Articulus Doxygen API reference and its ranked search index")
+    add_dependencies(articulus_docs articulus_docs_check)
     if(TARGET articulus_pdfs)
         add_dependencies(articulus_docs articulus_pdfs)
     endif()

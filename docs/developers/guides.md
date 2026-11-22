@@ -2,6 +2,10 @@
 
 Two documents ship with the code and are kept in sync with it:
 
+The [Mathematics section](../mathematics/index.md) is the browsable web edition of the mathematical
+document. Both editions share their LaTeX chapters; [derivation coverage](../mathematics/coverage.md)
+maps the algorithms to their chapters and checks.
+
 <div class="grid cards" markdown>
 
 -   :material-sigma: **[Mathematics and algorithms](../articulus_math.pdf)**

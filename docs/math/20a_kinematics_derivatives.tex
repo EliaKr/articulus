@@ -77,3 +77,128 @@ axes, and the factors after it carry that change to $f$ as the twist $J_j\delta 
 applying to $S_k$ gives $-\xi_k\times J_k$. A joint at or above $b(k)$ moves $b(k)$ and the target together, so it
 does not change the column in the target's axes.
 \end{derivbox}
+
+\subsection{Why frame motion derivatives reuse the dynamics rules}
+
+For a fixed frame placement, let $X_f={}^fX_{b(f)}$. Its local velocity
+and spatial acceleration are $m_f=X_fm_{b(f)}$. Since $X_f$ is fixed,
+$\delta m_f=X_f\delta m_{b(f)}$ and
+$\bar m_{b(f)}\mathrel{+}=X_f\transpose\bar m_f$. Consequently:
+\begin{enumerate}
+  \item propagate the body's primal velocity and acceleration;
+  \item propagate their tangents using the velocity and acceleration
+    assignments derived in Section~\ref{sec:rnea-jvp};
+  \item transform the requested outputs to their fixed frames;
+  \item for a pullback, move frame cotangents to their bodies, reverse
+    acceleration first, then reverse velocity;
+  \item add the pose-output cotangents through equation~\eqref{eq:pose-cotangent}.
+\end{enumerate}
+No inertial force calculation is required. Several frames may share a
+body or an ancestor, so their cotangents add before the shared state is
+reversed. Poses are geometric outputs, while velocities and accelerations
+are components in the chosen frame; both output paths matter to a loss.
+
+\subsection{Differentiating a moving reference convention}
+
+The local, local-world-aligned, and world-origin conventions are different
+functions of the configuration. Rotating a local tangent alone omits the
+derivative of the rotation. Write the target pose as $T=(R,p)$, its local
+pose direction as $t=(\omega,\rho)$, and the local motion quantity as
+$m=(m_\omega,m_v)$ with direction $\delta m$.
+
+\paragraph{Step 1: differentiate the pose.}
+The right perturbation gives $\delta R=R\skewmat{\omega}$ and
+$\delta p=R\rho$. In particular $\rho$ is not a world translation.
+
+\paragraph{Step 2: rotate at the target origin.}
+Let $\mathcal R=\operatorname{diag}(R,R)$ and
+$\Omega=\operatorname{diag}(\skewmat{\omega},\skewmat{\omega})$.
+For local-world-aligned components $y=\mathcal Rm$,
+\begin{equation}
+  \delta y=\mathcal R(\delta m+\Omega m).
+  \label{eq:kinematics-aligned-differential}
+\end{equation}
+Pairing with $\bar y$, set $b=\mathcal R\transpose\bar y$. Then
+\begin{equation}
+  \bar m\mathrel{+}=b,\qquad
+  \bar t_\omega\mathrel{+}=m_\omega\times b_\omega+m_v\times b_v,
+  \qquad \bar t_\rho\mathrel{+}=0.
+  \label{eq:kinematics-aligned-adjoint}
+\end{equation}
+The angular pose term follows from the scalar triple product. There is
+no translation term because the output still refers to the target origin.
+
+\paragraph{Step 3: also move to the world origin.}
+For world components $y=\operatorname{Ad}_T m$, the group product rule gives
+\begin{equation}
+  \delta y=\operatorname{Ad}_T(\delta m+t\times m),\qquad
+  b=\operatorname{Ad}_T\transpose\bar y,\qquad
+  \bar m\mathrel{+}=b,\quad \bar t\mathrel{+}=m\times^*b.
+  \label{eq:kinematics-world-adjoint}
+\end{equation}
+Indeed $\operatorname{Ad}_{T\Exp(\varepsilon t)}
+=\operatorname{Ad}_T(I+\varepsilon\,t\times)+O(\varepsilon^2)$,
+and $b\cdot(t\times m)=t\cdot(m\times^*b)$.
+Apply these rules to each returned velocity, acceleration, or Jacobian
+column, sum their pose cotangents, and send that sum through the pose
+pullback. For spatial acceleration these rules concern the spatial
+components; converting to classical point acceleration introduces the
+additional velocity cross terms from Section~\ref{sec:fk}.
+
+\subsection{A linear-time Jacobian product and pullback}
+
+Equation~\eqref{eq:jacobian-tangent} appears to sum over many pairs of
+columns, but a traversal can share the sums. Along the target support,
+in the target's axes, define the strict-descendant suffix
+$\xi_k=\sum_{b(j)\succ b(k)}J_j\delta q_j$.
+\begin{enumerate}
+  \item Walk from the target toward the root, carrying the suffix twist.
+  \item At a body, compute $\delta J_k=-\xi_k\times J_k$ for every column
+    of that body's joint, using the suffix before adding that joint.
+  \item Add the joint's $\sum_{j\in i}J_j\delta q_j$ to the suffix and
+    continue to the parent.
+\end{enumerate}
+For the pullback, carry instead a strict-ancestor prefix force
+$P=\sum_{b(k)\prec b(j)}J_k\times^*W_k$ while walking root to target.
+At body $j$, set $\bar q_j=-J_j\cdot P$, then add all its own column
+contributions to $P$. Processing the columns of a multi-DoF joint as a
+block prevents one column from being treated as another's ancestor.
+With bounded joint dimension, both walks are linear in support depth.
+
+\subsection{Center-of-mass position: weighted differentiation}
+
+Let $c_i$ be a body's fixed local COM, $p_i=t_i+R_ic_i$ its world
+position, and $m_{\mathrm{tot}}=\sum_i m_i>0$. To avoid confusing a pose
+translation with the pose tangent, write the latter as
+$\eta_i=(\omega_i,\rho_i)$. Differentiate the COM definition:
+\begin{equation}
+  \delta p_i=R_i(\rho_i+\omega_i\times c_i),\qquad
+  \delta c=\frac{1}{m_{\mathrm{tot}}}\sum_i m_i\delta p_i.
+  \label{eq:com-position-differential}
+\end{equation}
+For a world cotangent $\bar c$, each body's world position receives
+$m_i\bar c/m_{\mathrm{tot}}$. Rotate it into the body,
+$b_i=R_i\transpose m_i\bar c/m_{\mathrm{tot}}$, and collect
+\begin{equation}
+  \bar\eta_i=(c_i\times b_i,\ b_i).
+  \label{eq:com-position-pose-adjoint}
+\end{equation}
+Sending these wrenches through the pose pullback gives
+$\bar q=J_{\mathrm{com}}\transpose\bar c$, explaining the equivalent
+uniform-acceleration recursion without constructing $J_{\mathrm{com}}$.
+
+For the COM Jacobian tangent, first compute the subtree first-moment
+directions, then use equation~\eqref{eq:com-jacobian-tangent}. Reversing
+that assembly is precisely the prefix/suffix accumulation of
+equation~\eqref{eq:com-jacobian-cotangent}: subtree terms collect columns
+below a joint, and prefix terms collect columns above it. Fixed masses
+mean that $\delta m_{\mathrm{tot}}=0$; parameter derivatives would require
+additional terms and are outside this contract.
+
+\begin{workedexample}{The position and pose paths both matter}
+For a point $r$ fixed in a frame, $y=p+Rr$. The tangent is
+$\delta y=R(\rho+\omega\times r)$, and its local pose cotangent for
+world seed $\bar y$ is $(r\times R\transpose\bar y,R\transpose\bar y)$.
+At $r=0$ only the translation term remains. This is also the per-body
+rule in equation~\eqref{eq:com-position-pose-adjoint}, before mass weighting.
+\end{workedexample}

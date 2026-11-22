@@ -129,6 +129,7 @@ program runs.
 | New to Articulus | [Installation](getting-started/installation.md), then the [Quickstart](getting-started/quickstart.md) and the [Tutorials](tutorials/index.md) |
 | Looking for something specific | The [Guides](guides/index.md) and the [FAQ](faq.md) |
 | Differentiating through dynamics | [Differentiation](differentiation/index.md) |
+| Understanding the algorithms and their derivatives | [Mathematics](mathematics/index.md) |
 | Complete programs | [Examples](examples/index.md) |
 | The API | [C++ reference](reference/index.md) |
 | Changing Articulus | [Contributing](developers/contributing.md) and the [Developer guide](developers/index.md) |

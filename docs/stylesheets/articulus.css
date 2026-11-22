@@ -24,6 +24,26 @@
   max-width: 1500px;
 }
 
+/* TikZ diagrams use dark text; a paper-colored panel keeps both themes legible. */
+.md-typeset .math-figure {
+  background: #fff;
+  color: #2c2e32;
+  border-radius: 0.3rem;
+  padding: 0.8rem;
+  margin-inline: 0;
+}
+
+.md-typeset .math-figure img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Long derivations can scroll independently of the page on narrow screens. */
+.md-typeset div.arithmatex {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 /* The logo is dark on transparent: give it a light tile in the dark scheme. */
 [data-md-color-scheme="slate"] .md-header__button.md-logo img {
   background: #f5f5f5;

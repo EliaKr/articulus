@@ -87,3 +87,40 @@ equation~\eqref{eq:mass-matvec-vjp} evaluated at $x=z$ with output cotangent $\b
 \end{equation}
 where $\bar q^{\,M}$ is the first equation of~\eqref{eq:mass-matvec-vjp}. The cost is two solves and one VJP of
 $M(q)x$, all $O(N_b)$; the third-order tensor $\partial_qM$ is never formed.
+
+\subsection{Forward mode of the two-input products}
+
+The fact that $M(q)x$ is itself an acceleration-direction JVP of RNEA
+must be distinguished from differentiating the function $(q,x)\mapsto M(q)x$.
+When both $q$ and $x$ vary, the latter has tangent
+\begin{equation}
+  \delta y=(\delta M)x+M\delta x.
+  \label{eq:mass-product-full-jvp}
+\end{equation}
+Differentiate equation~\eqref{eq:mass-matvec-rnea} term by term. The first
+RNEA-JVP is evaluated at $(q,0,x)$ with direction $(\delta q,0,\delta x)$;
+the second at $(q,0,0)$ with direction $(\delta q,0,0)$. Their difference
+is exactly equation~\eqref{eq:mass-product-full-jvp}: the gravity tangents
+cancel, while the acceleration-input direction occurs only in the first
+term. This is a composition of existing products, not a separate claim
+about a dedicated public product-JVP entry point.
+
+For $z=M(q)^{-1}x$, differentiate the defining equation $Mz=x$:
+\begin{equation}
+  \delta z=M^{-1}\bigl(\delta x-(\delta M)z\bigr).
+  \label{eq:inverse-mass-product-full-jvp}
+\end{equation}
+Evaluate the mass-product tangent at input vector $z$, with its direction
+held at zero, to obtain $(\delta M)z$. Subtract it from $\delta x$ and
+apply the retained mass factors once more. The auxiliary evaluation holds
+$z$ fixed because the unknown $M\delta z$ has already been isolated on
+the left side. Differentiating $z$ again inside that evaluation would
+count its dependence twice.
+
+Pairing equation~\eqref{eq:mass-product-full-jvp} with $\bar y$ gives
+$\bar x=M\bar y$ and the mass-product configuration pullback.
+Pairing equation~\eqref{eq:inverse-mass-product-full-jvp} with $\bar z$
+and setting $w=M^{-1}\bar z$ gives
+$\bar x=w$ and $\bar q$ equal to the negative mass-product pullback at
+$(q,z)$ with seed $w$. These recover the earlier VJPs directly and
+provide an independent tangent/adjoint consistency check.

@@ -19,7 +19,7 @@ The documentation has three parts, all built from sources in the repository:
 
 | Part | Sources | Tool |
 |---|---|---|
-| the site: tutorials, guides, concepts, differentiation, examples, benchmarks, FAQ | `docs/**/*.md`, `zensical.toml` | [Zensical](https://zensical.org) |
+| the site: tutorials, guides, concepts, differentiation, mathematics, examples, benchmarks, FAQ | `docs/**/*.md`, `zensical.toml` | [Zensical](https://zensical.org) |
 | the C++ API reference | the public headers' comments, `docs/Doxyfile`, `docs/doxygen/` | Doxygen |
 | the mathematics and implementation guides | `docs/math/`, `docs/implementation/` | LaTeX |
 
@@ -62,6 +62,40 @@ needs `latexmk` and `biber`, and builds the math document first because the impl
 its `.aux` file for references), and `articulus_docs_check` to run `scripts/check_docs.py`. That script
 fails if the math document names code, if the implementation guide names code or a file that no longer
 exists, or if an `@guide` citation names a heading that does not exist. Run it after renaming anything.
+
+## Publishing the Mathematics section
+
+The advanced Mathematics pages are generated from the LaTeX chapters included by
+`docs/articulus_math.tex`. Edit `docs/math/*.tex`, then run:
+
+```sh
+python3 scripts/build_math_site.py
+python3 scripts/check_docs.py
+zensical build --clean --strict
+```
+
+Generation needs Pandoc with citeproc (the checked-in edition was generated with Pandoc 3.11).
+The converter expands the shared macros, resolves cross-chapter references, assigns chapter-local
+web equation numbers, and formats citations from `docs/references.bib`. LaTeX labels remain stable
+link targets; web equation numbers need not match the PDF. The Mathematical PDF remains free of API
+code names; API mappings belong in the usage pages, coverage map, and implementation guide.
+
+The generated Markdown and SVG diagrams are checked in, so a normal site build does not need
+Pandoc or TeX. `scripts/check_docs.py` verifies their source and generated-content fingerprints,
+including the generator, shared preamble, chapter order, and bibliography. `python3 scripts/build_math_site.py --check` also
+reconverts and compares the generated text; use the same Pandoc version for reproducible formatting.
+The section's `index.md` and `coverage.md` are maintained by hand.
+
+After changing a TikZ diagram, regenerate its SVG as well:
+
+```sh
+python3 scripts/build_math_site.py --render-diagrams
+```
+
+This additionally needs `pdflatex`, the existing TeX packages, and `pdftocairo`. Figures are cached by
+their TikZ source and shared-macro hash. Review equations, links, derivation boxes, tables, and figures in the site
+preview when changing the publishing script. Keep the Guides and Differentiation pages concise and
+link to Mathematics for the derivations.
 
 The search box is not Doxygen's: Doxygen lists every overload and member alphabetically, so a
 query like `aba` buries the documented routine. `build_search_index.py` reads the XML and writes
