@@ -523,8 +523,9 @@ def scheme(backend):
     return "CUDA" if backend.startswith("CUDA") else backend.split("-")[0]
 
 
-ARTICULUS_PROBLEM_BACKENDS = ("SIMD", "SIMD-8T", "SIMD-16T", "CPU", "CPU-8T", "CPU-16T",
-                              "CUDA-f32", "CUDA-f64")
+def articulus_backend(backend):
+    """Articulus's problem backends: SIMD, its scalar loops (CPU) and CUDA, any thread count."""
+    return backend.split("-")[0] in ("SIMD", "CPU", "CUDA")
 
 
 def figure_problems_best(run, theme):
@@ -539,7 +540,7 @@ def figure_problems_best(run, theme):
     def fastest(problem, model, n, ours):
         best = None
         for backend in backends:
-            if (backend in ARTICULUS_PROBLEM_BACKENDS) != ours:
+            if articulus_backend(backend) != ours:
                 continue
             for mode in ("compute", "end-to-end"):
                 t = cells.problem(model, backend, n, problem, mode)

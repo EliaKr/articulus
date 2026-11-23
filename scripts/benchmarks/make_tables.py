@@ -568,7 +568,7 @@ def headline(cells, model=SNAPSHOT_MODEL):
                     cells_.append("-")
                     continue
                 value, backend = min(found)
-                cells_.append(f"{fmt(value)} ({names[backend].split(' ', 1)[-1]})")
+                cells_.append(f"{fmt(value)} ({names[backend]})")
             rows.append((row, cells_))
         return markdown_table("Row", [name for name, _ in libraries], rows)
 
