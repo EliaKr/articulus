@@ -171,16 +171,16 @@ $\texttt{centroidal\_map}(q,v)$ adds its own product derivatives.
 \subsection{The centroidal dynamics}
 
 A coordinate $q_k$ of body $b$ moves only the subtree of $b$, rigidly along $S_k$. With the subtree sums in $b$'s
-frame of the inertia $I^c$, its rate $\dot I^c$, the momentum $P$ and the gravity-free Newton--Euler force $F$, and
-$u=\Ad{T_b}V_{\pi}$, $a'=\Ad{T_b}A_{\pi}$, the totals change by $\Ad{T_b}\transpose$ of
+frame of the inertia $I^c$, its rate $\dot I^c$, the momentum $H^C$ and the gravity-free Newton--Euler force $F$, and
+$u=\Ad{T_b}V_{\pi}$, $a'=\Ad{T_b}A_{\pi}$, the totals change by $\Ad{{}^{b}T_W}\transpose$ of
 \begin{align}
-  \partial_{q_k}P&=S_k\times^*P+I^c\delta v , & \delta v&=-S_k\times u , \\
-  \partial_{q_k}F&=S_k\times^*F+I^cc_0+\dot I^c\delta v+\delta v\times^*P , & c_0&=-S_k\times a'-\delta v\times u , \\
-  \partial_{v_k}F&=\dot I^cS_k+S_k\times^*P+I^c\bigl((u+V_b)\times S_k\bigr) , & \partial_{a_k}F&=I^cS_k ,
+  \partial_{q_k}H^C&=S_k\times^*H^C+I^c\Delta V , & \Delta V&=-S_k\times u , \\
+  \partial_{q_k}F&=S_k\times^*F+I^c\Delta A+\dot I^c\Delta V+\Delta V\times^*H^C , & \Delta A&=-S_k\times a'-\Delta V\times u , \\
+  \partial_{v_k}F&=\dot I^cS_k+S_k\times^*H^C+I^c\bigl((u+V_b)\times S_k\bigr) , & \partial_{a_k}F&=I^cS_k ,
   \label{eq:centroidal-derivatives}
 \end{align}
 the composite form of equations~\eqref{eq:guide-df-dq} and~\eqref{eq:guide-df-dv}: the world-frame $C_c$ of RNEA's
-derivatives is $C_cx=\dot I^cx+x\times^*P$ here. Moved to the center, which moves by $\delta c=(\Ad{T_b}\transpose
+derivatives is $C_cx=\dot I^cx+x\times^*H^C$ here. Moved to the center, which moves by $\delta c=(\Ad{{}^{b}T_W}\transpose
 I^cS_k)_f/m_{\mathrm{tot}}$ in $q$, these are the four dense derivatives $\partial h_G/\partial q$ and $\partial\dot
 h_G/\partial(q,v,a)$, the last being $A_G$, in one forward and one backward pass. $\delta\dot c\times l$ does not enter,
 since $\dot c\times l=0$ for every $q$.

@@ -49,8 +49,8 @@ measurable cost on the small target queries.
 \subsection{Measured cost}
 \label{sec:guide-mimic-costs}
 
-\code{docs/benchmarks/index.md} holds the measurements, taken with \code{--mimic independent|constrain}: enforcing the mimic
-relation costs little on top of the plain algorithms. Two earlier variants are the reason the embedded algorithms
+The measurements in \code{docs/benchmarks/index.md} use the \code{--mimic} modes
+\code{independent} and \code{constrain}. Enforcing the mimic relation costs little on top of the plain algorithms. Two earlier variants are the reason the embedded algorithms
 exist: ABA by unit multipliers and $M^{-1}$ as the tree inverse plus an $O(n_v^2n_{\mathrm{mimic}})$ correction were both
 several times slower. Models without mimic joints are unaffected, because their code paths do not contain the mimic
 branches.

@@ -73,7 +73,7 @@ x_{\mathrm{com}}-g)$. The universe (body $0$) is at rest and contributes no mass
 
 Derived in Math.~Section~\ref{math:sec:centroidal}.
 
-Let $H(q,x)=\sum_i\Ad{T_i}^{\mathsf T}I_iV_i(x)$ be the momentum about the world origin of the velocity field $x$, with
+Let $H(q,x)=\sum_i\Ad{{}^{i}T_W}^{\mathsf T}I_iV_i(x)$ be the momentum about the world origin of the velocity field $x$, with
 $(k,l)$ its angular and linear parts. Then $A_G(q)x=h(q,x)=(k-c\times l,\,l)$. A velocity field $w$ moves the
 center by $\dot c_w=l(q,w)/M$, so the map's time variation is a directional derivative in $q$ of the momentum
 of a fixed $x$:
@@ -87,15 +87,16 @@ A_G^{\mathsf T}f$, and in $w$ it is the adjoint in $q$ of a momentum.
 
 For a cotangent $f=(f_k,f_l)$ on $h$, the twist that pairs with $H$ is $m=(f_k,\;f_l+c\times f_k)$ at the world
 origin, and $A_G^{\mathsf T}f=A_W^{\mathsf T}m$ is that rigid twist through the subtree inertias, the same pass as the
-center-of-mass adjoint. Writing the world-frame form with $T_i$ the twist of $w$ and $V_i$ that of $x$,
+center-of-mass adjoint. Writing the world-frame form with $\Theta_i$ the twist of $w$ and $V_i$ that of $x$,
 \begin{equation}
-  \partial_qH(q,x)[w]=\sum_i\Bigl(T_i\times^{*}I_iV_i-I_i\sum_{k\preceq i}(T_i-T_{b(k)})\times s_kx_k\Bigr) ,
+  \partial_qH(q,x)[w]=\sum_i\Bigl(\Theta_i\times^{*}I_iV_i-I_i\sum_{k\preceq i}(\Theta_i-\Theta_{b(k)})\times s_kx_k\Bigr) ,
 \end{equation}
-and collecting coefficients, with $m_j=\Ad{T_j}m_{\pi}$ the rigid twist in each frame:
+For the following coefficient sums, all inertias, motion subspaces, and twists use world axes
+and the world origin, so $m_j=m$ for every body:
 \begin{align}
-  \bar x_k&=S_k\cdot\bigl(W_{b(k)}-T_{b(k)}\times^{*}P_{b(k)}\bigr) , \qquad \bar q_k=S_k\cdot G_{b(k)} , \\
+  \bar x_k&=S_k\cdot\bigl(W_{b(k)}-\Theta_{b(k)}\times^{*}P_{b(k)}\bigr) , \qquad \bar q_k=S_k\cdot G_{b(k)} , \\
   P_i&=\sum_{j\in\mathrm{sub}(i)}I_jm_j , \\
-  W_i&=\sum_{j\in\mathrm{sub}(i)}\bigl(T_j\times^{*}(I_jm_j)-I_j(T_j\times m_j)\bigr) , \\
+  W_i&=\sum_{j\in\mathrm{sub}(i)}\bigl(\Theta_j\times^{*}(I_jm_j)-I_j(\Theta_j\times m_j)\bigr) , \\
   G_i&=\sum_{j\in\mathrm{sub}(i)}\bigl(-m_j\times^{*}(I_jV_j)-V_j\times^{*}(I_jm_j)+(S_jx_j)\times^{*}P_j\bigr) .
 \end{align}
 Each is one pass from the root and one back, with no second-order tensor. The moving center adds a translation
@@ -104,6 +105,7 @@ $A_W^{\mathsf T}(0,(f_k\times l)/M)$.
 
 \subsection{The second-order products}
 
+Return to body-local quantities for the recursion.
 $\dot A_G(q,w)x$ is the root value of a four-line program,
 \begin{align}
   V_i&=u_i+S_ix_i , & u_i&=\Ad{T_i}V_{\pi} , \\
@@ -147,15 +149,14 @@ Derived in Math.~Section~\ref{math:sec:quantity-derivatives}.
 
 A coordinate $q_k$ of body $b$ moves the subtree of $b$ alone, rigidly along $S_k$. So the derivatives of the
 centroidal dynamics need, at $b$, only the subtree sums in $b$'s frame of the inertia $I^c$, its rate $\dot I^c$, the
-momentum $P$ and the gravity-free RNEA force $F$, with $u=\Ad{T_b}V_{\pi}$ and $a'=\Ad{T_b}A_{\pi}$:
+momentum $H^C$ and the gravity-free RNEA force $F$, with $u=\Ad{T_b}V_{\pi}$ and $a'=\Ad{T_b}A_{\pi}$:
 \begin{align}
-  \partial_{q_k}P&=S_k\times^{*}P+I^c\delta v , & \delta v&=-S_k\times u , \\
-  \partial_{q_k}F&=S_k\times^{*}F+I^cc_0+\dot I^c\delta v+\delta V\times^{*}P , & c_0&=-S_k\times a'-\delta V\times u , \\
-  \partial_{v_k}F&=\dot I^cS_k+S_k\times^{*}P+I^c((u+v_b)\times S_k) , & \partial_{a_k}F&=I^cS_k ,
+  \partial_{q_k}H^C&=S_k\times^{*}H^C+I^c\Delta V , & \Delta V&=-S_k\times u , \\
+  \partial_{q_k}F&=S_k\times^{*}F+I^c\Delta A+\dot I^c\Delta V+\Delta V\times^{*}H^C , & \Delta A&=-S_k\times a'-\Delta V\times u , \\
+  \partial_{v_k}F&=\dot I^cS_k+S_k\times^{*}H^C+I^c((u+V_b)\times S_k) , & \partial_{a_k}F&=I^cS_k ,
 \end{align}
-each moved to the world by $\Ad{T_b}^{\mathsf T}$ and to the center of mass, which moves by $\delta c=(\Ad{T_b^{\mathsf
-T}}I^cS_k)_{\mathrm{lin}}/M$ in $q$. These are the composite forms of the world-frame terms of
-\code{rnea\_derivatives}, whose $C^c$ is $C^cx=\dot I^cx+x\times^{*}P$ here. One forward and one backward pass,
+each moved to the world by $\Ad{{}^{b}T_W}^{\mathsf T}$ and to the center of mass, which moves by $\delta c=(\Ad{{}^{b}T_W}^{\mathsf T}I^cS_k)_{\mathrm{lin}}/M$ in $q$. These are the composite forms of the world-frame terms of
+\code{rnea\_derivatives}, whose $C^c$ is $C^cx=\dot I^cx+x\times^{*}H^C$ here. One forward and one backward pass,
 $O(N_b)$, where the column loop it replaced was $O(n_vN_b)$; the arrays are those of \code{centroidal\_map\_columns}
 and RNEA's.
 
@@ -167,7 +168,7 @@ with $F_k=I^c\dot s_k+B^cs_k$ and $H_k=B^{c\mathsf T}s_k$ on the composites of $
 \end{equation}
 for $j$ at or above $k$. A tangent $\delta q$ turns every quantity attached to body $i$ with $w_i=J_i\delta q$:
 $\delta s_k=w_{b(k)}\times s_k$, $\delta I_i=w_i\times^{*}I_i-I_i(w_i\times)$, and $\delta V_i=\delta V_{\pi}+w_i\times
-u_i+J\delta v$ with $u_i$ the joint's own velocity, from which $\delta B_i$ follows. The JVPs
+u_i+S_i\,\delta v_i$ with $u_i$ the joint's own velocity, from which $\delta B_i$ follows. The JVPs
 (\code{dense\_jvp} in \code{core/dense\_derivatives.hpp}) start from the forward pass of \code{coriolis\_matrix}
 (\code{dense\_world\_forward}, with \code{coriolis\_body\_matrix\_transposed} for $B_i$) and carry these through the assembly, with composites of
 $\delta I$ and $\delta B$ beside those of $I$ and $B$. The VJPs (\code{dense\_vjp}) reverse it in three passes: from
@@ -259,9 +260,9 @@ them count in $V$ but not in $g$. $V$ itself is $Ma_0\cdot c$ from \code{composi
 \subsection{The kinetic energy}
 
 $T=\tfrac12\sum_iV_i\cdot I_iV_i+\tfrac12\sum_kA_kv_k^2$ with the body velocities $V_i=\Ad{T_i}V_{\pi}+S_iv_i$. Reversing the
-velocity recursion with the cotangent $I_iV_i$ gives the subtree momentum $P_i$, so
+velocity recursion with the cotangent $I_iV_i$ gives the subtree momentum $H_i^C$, so
 \begin{equation}
-  \partial T/\partial v_k=S_k\cdot P_{b(k)}+A_kv_k=(Mv)_k , \qquad \partial T/\partial q_k=-S_k\cdot(u\times^{*}P_{b(k)}) ,
+  \partial T/\partial v_k=S_k\cdot H_{b(k)}^C+A_kv_k=(Mv)_k , \qquad \partial T/\partial q_k=-S_k\cdot(u\times^{*}H_{b(k)}^C) ,
   \quad u=\Ad{T_b}V_{\pi} ,
 \end{equation}
 the second through the joint's own transform (\code{add\_transport\_cotangent}). The gradient in $q$ holds the joint

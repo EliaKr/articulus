@@ -68,7 +68,7 @@ is not physically accelerating. Do not add the weight forces a second time.
 
 ## Calculate the force each link needs
 
-Momentum is spatial inertia times velocity: $P_i=\mathcal I_iV_i$. Newton's laws in these moving
+Momentum is spatial inertia times velocity: $H_i=\mathcal I_iV_i$. Newton's laws in these moving
 coordinates give the body's required wrench:
 
 $$

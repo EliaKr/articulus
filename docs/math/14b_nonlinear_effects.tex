@@ -57,10 +57,10 @@ depends on the joint's coordinates, and by equation~\eqref{eq:guide-jvp-identiti
 \begin{equation}
   \frac{\partial V_i}{\partial q_k}=-S_k\times u_i ,\qquad u_i=\Ad{T_i}V_{\pi(i)} ,
 \end{equation}
-carried rigidly to the subtree. Pairing with the momenta $I_jV_j$ gathered over the subtree, $P_i=\sum_{j\in\operatorname{sub}(i)}\Ad{{}^jT_i}\transpose I_jV_j$,
+carried rigidly to the subtree. Pairing with the momenta $I_jV_j$ gathered over the subtree, $H_i^C=\sum_{j\in\operatorname{sub}(i)}\Ad{{}^jT_i}\transpose I_jV_j$,
 \begin{equation}
-  \frac{\partial T}{\partial v_k}=S_k\cdot P_{b(k)}+A_kv_k ,\qquad
-  \frac{\partial T}{\partial q_k}=-S_k\cdot\bigl(u_{b(k)}\times^*P_{b(k)}\bigr) ,
+  \frac{\partial T}{\partial v_k}=S_k\cdot H_{b(k)}^C+A_kv_k ,\qquad
+  \frac{\partial T}{\partial q_k}=-S_k\cdot\bigl(u_{b(k)}\times^*H_{b(k)}^C\bigr) ,
   \label{eq:kinetic-gradient}
 \end{equation}
 one pass up for the velocities and one down for the momenta.

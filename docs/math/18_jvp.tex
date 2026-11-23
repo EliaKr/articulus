@@ -56,7 +56,7 @@ base exactly as the primal $a_0=(0,-g)$ is; it is otherwise zero.
 
 Hold the body inertias, joint subspaces, and model parameters fixed. The
 joint types considered here have constant body-local subspaces $S_i$.
-Write $\Ad{T_i}=\Ad{T_i}$, $V_i={}^iV_i$, $A_i={}^iA_i$, and
+Write $T_i={}^iT_{\pi(i)}$, $V_i={}^iV_i$, $A_i={}^iA_i$, and
 $V_{J_i}=S_iv_i$. The two transform rules derived below are
 \begin{equation}
   \delta(\Ad{T_i} m)=\Ad{T_i}\delta m-\sigma_i\times(\Ad{T_i} m),\qquad
@@ -85,11 +85,11 @@ $\delta \gamma_i$: although $V_i$ contains the joint velocity, $V_{J_i}$ is
 also a separate operand of the cross product.
 
 \paragraph{Step 3: the individual body's force.}
-Let $P_i=I_iV_i$. Since $I_i$ is fixed in the body frame,
-$\delta P_i=I_i\delta V_i$. Therefore
+Let $H_i=I_iV_i$. Since $I_i$ is fixed in the body frame,
+$\delta H_i=I_i\delta V_i$. Therefore
 \begin{equation}
-  \delta(V_i\times^*P_i)
-   =\delta V_i\times^*P_i+V_i\times^*(I_i\delta V_i).
+  \delta(V_i\times^*H_i)
+   =\delta V_i\times^*H_i+V_i\times^*(I_i\delta V_i).
   \label{eq:jvp-force-bilinearity}
 \end{equation}
 Add $I_i\delta A_i$ and subtract the supplied wrench direction to obtain
@@ -114,9 +114,9 @@ coordinates. The armature is also part of the mass operator in ABA's solve.
 \begin{derivbox}{Why the two correction terms sit on opposite sides}
 \textbf{Claim.} For a $q_i$-independent parent-frame motion $m$ and child-frame force $f$,
 \begin{equation}
-  \frac{\partial}{\partial q_i}\bigl[\Ad{T_i}m\bigr]=-\sigma_i\times\bigl(\Ad{T_i}m\bigr),
+  \delta\bigl[\Ad{T_i}m\bigr]=-\sigma_i\times\bigl(\Ad{T_i}m\bigr),
   \qquad
-  \frac{\partial}{\partial q_i}\bigl[(\Ad{T_i})\transpose f\bigr]
+  \delta\bigl[(\Ad{T_i})\transpose f\bigr]
     =(\Ad{T_i})\transpose\bigl(\sigma_i\times^*f\bigr).
   \label{eq:guide-jvp-identities}
 \end{equation}
@@ -131,7 +131,7 @@ with no further assumption. For any fixed $m$, pair both sides of
 $m\cdot\bigl[(\Ad{T_i})\transpose f\bigr]=\bigl(\Ad{T_i}m\bigr)\cdot f$
 (equation~\eqref{eq:force-transform}) and differentiate:
 \begin{equation}
-  m\cdot\frac{\partial}{\partial q_i}\bigl[(\Ad{T_i})\transpose f\bigr]
+  m\cdot\delta\bigl[(\Ad{T_i})\transpose f\bigr]
   = \Bigl(-\sigma_i\times\bigl(\Ad{T_i}m\bigr)\Bigr)\cdot f
   \overset{\eqref{eq:cross-duality}}{=} \bigl(\Ad{T_i}m\bigr)\cdot\bigl(\sigma_i\times^*f\bigr)
   = m\cdot\Bigl[(\Ad{T_i})\transpose\bigl(\sigma_i\times^*f\bigr)\Bigr]

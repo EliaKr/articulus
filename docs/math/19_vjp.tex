@@ -98,12 +98,12 @@ product. Reversing the accumulation broadcasts parent cotangents toward
 the leaves, so each child's seed is augmented before it is used locally.
 
 \paragraph{Step 2: reverse the individual body's force.}
-Let $P_i=I_iV_i$ and $w=\bar f_i$. Symmetry of $I_i$ gives
+Let $H_i=I_iV_i$ and $w=\bar f_i$. Symmetry of $I_i$ gives
 $w\cdot I_i\delta A_i=(I_iw)\cdot\delta A_i$.
 The two velocity-dependent force terms give
 \begin{align}
- w\cdot(\delta V_i\times^*P_i)
-    &=-\delta V_i\cdot(w\times^*P_i),\\
+ w\cdot(\delta V_i\times^*H_i)
+    &=-\delta V_i\cdot(w\times^*H_i),\\
  w\cdot\bigl(V_i\times^*(I_i\delta V_i)\bigr)
     &=-\delta V_i\cdot I_i(V_i\times w).
  \label{eq:vjp-bias-pairing}
