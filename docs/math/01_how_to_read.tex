@@ -26,30 +26,34 @@ corresponding acceleration block has the same $n_v$ entries.
 \subsection{Attribution and prior work}
 \label{sec:attribution}
 
-Articulus does not introduce new rigid-body dynamics algorithms: this document
-derives established ones in one consistent notation. The spatial-vector
+Articulus builds on established rigid-body dynamics algorithms and develops
+explicit analytical algorithms for their derivative products. This document
+derives both in one consistent notation. The spatial-vector
 formulation is Featherstone's~\cite{featherstone2008,featherstone2010a,featherstone2010b},
 building on the spatial operator algebra of~\cite{rodriguez1991,jain2011}.
 Inverse dynamics is the recursive Newton--Euler algorithm~\cite{luh1980},
 forward dynamics is the articulated-body algorithm~\cite{featherstone1983},
 and the joint-space mass matrix is the composite-rigid-body
-algorithm~\cite{walker1982}. The direct inverse mass matrix and the analytical
-derivatives follow~\cite{carpentier2018minv,carpentier2018,singh2022}. The
+algorithm~\cite{walker1982}. The direct inverse mass matrix and the dense analytical
+derivatives build on~\cite{carpentier2018minv,carpentier2018,singh2022}. Analytical
+adjoints of articulated dynamics also have prior work: Qiao et al.~\cite{qiao2021}
+derive reverse recursions for the articulated-body algorithm and its spatial
+operators. The
 manifold and Lie-group material rests on the treatments
 in~\cite{sola2018,barfoot2017,murray1994,lynch2017}.
 
-Where a result is cited, this document restates it only as far as needed to fix
-conventions (frame directions, ordering, sign of a lever arm, tangent
-convention);
-several derivations are repeated in Articulus' notation for that reason and for
-self-containedness, not as a claim of novelty. Citations appear at the point of
+Results from these foundations are restated to fix conventions (frame
+directions, ordering, sign of a lever arm, tangent convention) and to make the
+derivations self-contained. Citations identify the particular results being
+used; the derivative-product algorithms developed from them are described
+below. Citations appear at the point of
 use, and the complete list is at the end of the document in two parts: the
 scientific literature and the software and code that Articulus builds on, tests
 against, or documents itself with.
 
 Articulus is one of several libraries for these algorithms. Pinocchio~\cite{carpentier2019,pinocchio}
-is the closest in scope, a C++ implementation of the same recursions with
-analytical derivatives, and serves in this project as the independent reference
+is the closest in scope, with implementations of the foundational dynamics
+recursions and analytical derivative matrices, and serves as an independent reference
 for correctness tests and for the benchmark comparisons. Other
 reduced-coordinate rigid-body dynamics software includes
 RBDL~\cite{felis2017}, RigidBodyDynamics.jl~\cite{koolen2019}, and the
@@ -59,3 +63,36 @@ GRiD~\cite{plancher2022} and robomorphic computing~\cite{neuman2021}, and
 large-scale GPU simulators for learning include Isaac~Gym~\cite{makoviychuk2021}
 and Brax~\cite{freeman2021}. The implementation guide reports benchmark
 comparisons with Pinocchio, GRiD, Bard~\cite{bard} and frax~\cite{frax}.
+
+\subsection{The contribution of Articulus}
+\label{sec:contribution}
+
+Articulus' central algorithmic contribution is a unified family of
+\emph{matrix-free analytical derivative products}. A requested tangent or
+cotangent is propagated directly through spatial tree recursions. The
+derivations give explicit local rules, traversal orders, and intermediate
+quantities for each product, making JVPs and VJPs computational primitives
+alongside the underlying dynamics algorithms.
+
+For ordinary trees with bounded joint dimension, the RNEA and ABA products
+in Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp} require $O(N_b)$ work and
+storage for one direction or output cotangent. They avoid assembling a dense
+derivative matrix or retaining a generic differentiation trace. The ABA
+products combine the RNEA differential or adjoint with a solve using the
+articulated-body mass factorization; the same factorization also supports the
+inverse-mass products of Section~\ref{sec:mass-products}.
+
+The construction extends across configuration operations, kinematics,
+Jacobian products, center-of-mass quantities, Coriolis and centroidal
+quantities, and constrained and mimic dynamics
+(Sections~\ref{sec:configuration-derivatives}, \ref{sec:kinematics-derivatives},
+\ref{sec:quantity-derivatives}, \ref{sec:constrained-derivatives},
+and~\ref{sec:guide-mimic-jvp}). These extensions preserve the same tangent and
+cotangent conventions and reuse the relevant tree structure and
+factorizations. Their costs retain the dependence on contact count and
+mimic-cluster size derived in those sections.
+
+The innovation lies in these concrete product algorithms, their reuse of
+the dynamics structure, and their consistent treatment across the supported
+robot quantities. The companion implementation guide explains their common
+execution on scalar CPU, SIMD, and CUDA backends.

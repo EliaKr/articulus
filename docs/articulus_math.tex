@@ -40,6 +40,12 @@ CRBA), its inverse computed without a dense solve, the joints' armature, damping
 friction, the nonlinear effects, gravity, the Coriolis matrix and the energies, centroidal
 dynamics, the analytical derivatives of all of these and of the kinematics, and mimic joints.
 
+The derivative chapters develop explicit matrix-free analytical JVP and VJP
+recursions, including reuse of the articulated-body factorization for forward
+dynamics and inverse-mass products. This formulation makes directional
+sensitivities and loss pullbacks available directly across the supported
+robot quantities.
+
 The intended reader knows vectors, matrices, matrix multiplication, and basic calculus,
 but does not need prior robotics or Lie-group knowledge. The document describes no code:
 everything here would still be true if the library were rewritten in another language.

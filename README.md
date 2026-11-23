@@ -276,7 +276,11 @@ and is part of the site.
 
 ## References and acknowledgments
 
-Articulus implements established rigid-body dynamics algorithms; it does not claim new ones.
+Articulus builds on established rigid-body dynamics algorithms and develops explicit matrix-free
+analytical JVP and VJP recursions. Its algorithmic contribution is the direct computation of derivative
+products, reuse of dynamics factorizations, and consistent treatment across kinematics, dynamics,
+mass products, centroidal quantities, contacts and mimic joints. These algorithms share scalar CPU,
+SIMD and CUDA implementations.
 [Mathematics and Algorithms](docs/articulus_math.pdf) cites the sources where each result is used and
 ends with two reference lists, the scientific literature and the software and code
 (source: [docs/references.bib](docs/references.bib)). The main sources are:
@@ -293,7 +297,10 @@ ends with two reference lists, the scientific literature and the software and co
 - J. Carpentier, N. Mansard, "Analytical derivatives of rigid body dynamics algorithms", RSS 2018
   ([doi:10.15607/RSS.2018.XIV.038](https://doi.org/10.15607/RSS.2018.XIV.038)) and J. Carpentier,
   "Analytical inverse of the joint space inertia matrix", 2018
-  ([hal-01790934](https://laas.hal.science/hal-01790934)): the derivative and inverse-mass-matrix recursions.
+  ([hal-01790934](https://laas.hal.science/hal-01790934)): the dense analytical derivatives and inverse-mass-matrix recursions.
+- Y.-L. Qiao, J. Liang, V. Koltun, M. C. Lin, "Efficient differentiable simulation of articulated bodies",
+  ICML 2021 ([paper and supplement](https://proceedings.mlr.press/v139/qiao21a.html)):
+  prior analytical adjoints of articulated dynamics and spatial operators.
 - J. Solà, J. Deray, D. Atchuthan, "A micro Lie theory for state estimation in robotics", 2018
   ([arXiv:1812.01537](https://arxiv.org/abs/1812.01537)): the manifold/Lie-group conventions.
 - J. Carpentier et al., "The Pinocchio C++ library", SII 2019

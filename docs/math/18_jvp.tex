@@ -234,8 +234,9 @@ generalized force that does the same virtual work as the wrench, for every $\bol
   \frac{\partial\ddot{\boldsymbol{q}}}{\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}_B}=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{J}_B(\boldsymbol{q})\transpose,
   \label{eq:guide-jvp-external-dense}
 \end{equation}
-a composition of primitives that already exist (Section~\ref{sec:jacobians}'s
-Jacobian and Section~\ref{sec:guide-minv}'s $\boldsymbol{M}^{-1}$), not a new differentiation algorithm.
+obtained by composing the body-Jacobian transpose of Section~\ref{sec:jacobians}
+with the inverse-mass action of Section~\ref{sec:guide-minv}. The recursions
+below evaluate these wrench sensitivities directly.
 The signs differ because an assisting external wrench reduces the joint
 torque required for a prescribed acceleration but increases acceleration
 when the joint torque is held fixed.

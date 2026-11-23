@@ -69,12 +69,11 @@ articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
 
 `rnea_derivatives`/`aba_derivatives` hold `external_forces` fixed and return no
 `dtau_dexternal`/`ddq_dexternal`, and there is no dedicated function for either: that
-derivative is not a new thing to differentiate, it is already exactly the (transposed) body
-Jacobian. By virtual work, $\partial\boldsymbol{\tau}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}=-\boldsymbol{J}_B(\boldsymbol{q})^{\mathsf T}$ (the
+derivative is given directly by the (transposed) body Jacobian. By virtual work,
+$\partial\boldsymbol{\tau}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}=-\boldsymbol{J}_B(\boldsymbol{q})^{\mathsf T}$ (the
 body Jacobian of `jacobian.hpp` in the body's own frame, transposed; RNEA subtracts the external forces) and
 $\partial\dot{\boldsymbol{v}}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{J}_B(\boldsymbol{q})^{\mathsf T}$, so a dedicated
-function would only ever be a thin wrapper composing `jacobian`/`inverse_mass_matrix`
-calls that already exist — not a new RNEA/ABA-style recursion.
+function can be constructed by composing `jacobian` and `inverse_mass_matrix`.
 
 Composing those two dense primitives is also not the cheapest way to get it. `rnea_jvp`/
 `aba_jvp` already accept an `external_force_tangent` array for exactly this: a single
@@ -84,6 +83,6 @@ propagation already does) produces that column of `J_B^{\mathsf T}` for free, an
 matrix-free $\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve (reusing `aba`'s own cached $\boldsymbol{\mathcal{U}}$/$\boldsymbol{D}$-factor) turns it directly
 into the matching column of $\partial\dot{\boldsymbol{v}}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}$ — so the dense
 $n_v\times 6$ block for one body is six `rnea_jvp`/`aba_jvp` calls (one per wrench
-component, `dq = dv = dtau = 0`, a unit `external_force_tangent`), each `O(N_b)`, not a new
-recursion or a dense `Minv`. Articulus does not ship that looping wrapper; build it at the
+component, `dq = dv = dtau = 0`, a unit `external_force_tangent`), each `O(N_b)` and without
+forming a dense `Minv`. Articulus does not ship that looping wrapper; build it at the
 call site if the dense block is needed.

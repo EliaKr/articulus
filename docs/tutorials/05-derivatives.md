@@ -59,7 +59,7 @@ finite-difference check moves `q` with `integrate`:
 ## Derivatives with respect to external forces
 
 External forces enter the equation of motion linearly, through $\boldsymbol{J}_B^{\mathsf T} \boldsymbol{\mathcal{F}}_B$
-([lesson 4](04-dynamics.md)). Their derivatives need no new algorithm:
+([lesson 4](04-dynamics.md)). Their derivatives follow directly from virtual work:
 
 $$
 \frac{\partial \boldsymbol{\tau}}{\partial \boldsymbol{\mathcal{F}}_B} = -\boldsymbol{J}_B(\boldsymbol{q})^{\mathsf T}, \qquad
