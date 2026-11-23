@@ -75,6 +75,10 @@ the operations in small steps, include the actual executable code, give expected
 with an exercise and an expandable answer. Link to the PDF for generalizations after the simple
 case works. Use editable SVG figures to show geometry and the information exchanged in algorithm passes.
 The two LaTeX guides share their notation summary in `docs/common/notation.tex`; keep it and the course reference aligned.
+Use `\boldsymbol{...}` for vectors and matrices: lowercase for ordinary vectors,
+uppercase for matrices, and `\boldsymbol{\mathcal{...}}` for spatial quantities.
+Use $\boldsymbol{p}$ for linear momentum and $\boldsymbol{\ell}$ for angular momentum.
+Keep scalars, components, counts, frame labels, and literal code identifiers distinct from vectors.
 Keep the Guides and Differentiation pages short and focused on using the library.
 
 The lesson code in `docs/mathematics/code/robot.py` is independent of Articulus and requires only

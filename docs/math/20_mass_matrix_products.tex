@@ -2,125 +2,125 @@
 \label{sec:mass-products}
 
 \begin{ataglance}
-\textbf{Goal.} Apply $M(q)$ and $M(q)^{-1}$ to one vector, and differentiate those products, without ever
-assembling a dense $n_v\times n_v$ matrix or a third-order $\partial M/\partial q$ tensor.
+\textbf{Goal.} Apply $\boldsymbol{M}(\boldsymbol{q})$ and $\boldsymbol{M}(\boldsymbol{q})^{-1}$ to one vector, and differentiate those products, without ever
+assembling a dense $n_v\times n_v$ matrix or a third-order $\partial \boldsymbol{M}/\partial \boldsymbol{q}$ tensor.
 
-\textbf{Picture.} Both products are special cases of the JVPs above with $\delta q=\delta v=0$: every
-velocity-dependent term disappears, so only the part of the recursion that depends on $q$ alone remains.
+\textbf{Picture.} Both products are special cases of the JVPs above with $\delta \boldsymbol{q}=\delta \boldsymbol{v}=0$: every
+velocity-dependent term disappears, so only the part of the recursion that depends on $\boldsymbol{q}$ alone remains.
 
 \textbf{Results to remember.}
 \begin{enumerate}[leftmargin=2em,itemsep=1pt]
-  \item $y=M(q)x$ is one forward and one backward pass over the tree.
-  \item $z=M(q)^{-1}x$ is one position-only factorization and one right-hand-side solve.
-  \item The VJP of $y$ is a difference of two RNEA-VJPs; the VJP of $z$ is the VJP of $y$ at $x=z$, negated.
+  \item $\boldsymbol{y}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$ is one forward and one backward pass over the tree.
+  \item $\boldsymbol{z}=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$ is one position-only factorization and one right-hand-side solve.
+  \item The VJP of $\boldsymbol{y}$ is a difference of two RNEA-VJPs; the VJP of $\boldsymbol{z}$ is the VJP of $\boldsymbol{y}$ at $\boldsymbol{x}=\boldsymbol{z}$, negated.
 \end{enumerate}
 \end{ataglance}
 
-\subsection{The product $M(q)\,x$}
+\subsection{The product $\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$}
 
-RNEA is affine in $a$ (equation~\eqref{eq:crba-equations-of-motion}), so setting $\delta q=\delta v=0$
+RNEA is affine in $\boldsymbol{a}$ (equation~\eqref{eq:crba-equations-of-motion}), so setting $\delta \boldsymbol{q}=\delta \boldsymbol{v}=0$
 in equations~\eqref{eq:guide-jvp-velocity}--\eqref{eq:guide-jvp-propagation} must collapse to
-$M(q)\,\delta a$. It does so structurally, not just numerically: with $\sigma_i=0$ and
-$\delta v_i=0$ as inputs, $\delta\,{}^iV_i\equiv0$ at every body by induction on
+$\boldsymbol{M}(\boldsymbol{q})\,\delta \boldsymbol{a}$. It does so structurally, not just numerically: with $\boldsymbol{\mathcal{D}}_i=0$ and
+$\delta \boldsymbol{v}_i=0$ as inputs, $\delta\,{}^i\boldsymbol{\mathcal{V}}_i\equiv0$ at every body by induction on
 equation~\eqref{eq:guide-jvp-velocity} (its own right side is then $0$), which removes every
 velocity-coupling term from equation~\eqref{eq:guide-jvp-acceleration} and~\eqref{eq:guide-jvp-force}
-as well, leaving, with $x=\delta a$,
+as well, leaving, with $\boldsymbol{x}=\delta \boldsymbol{a}$,
 \begin{equation}
-  \delta\,{}^iA_i = \Ad{T_i}\,\delta\,{}^{\pi(i)}A_{\pi(i)} + S_i\,x_i,
+  \delta\,{}^i\boldsymbol{\mathcal{A}}_i = \Ad{\boldsymbol{T}_i}\,\delta\,{}^{\pi(i)}\boldsymbol{\mathcal{A}}_{\pi(i)} + \boldsymbol{\mathcal{S}}_i\,\boldsymbol{x}_i,
   \qquad
-  \delta f_i = I_i\,\delta\,{}^iA_i,
+  \delta \boldsymbol{\mathcal{F}}_i = \boldsymbol{\mathcal{I}}_i\,\delta\,{}^i\boldsymbol{\mathcal{A}}_i,
   \qquad
-  y_i = S_i\transpose\delta f_i,
+  \boldsymbol{y}_i = \boldsymbol{\mathcal{S}}_i\transpose\delta \boldsymbol{\mathcal{F}}_i,
   \label{eq:mass-matvec}
 \end{equation}
-with $\delta f_{\pi(i)}\mathrel{+}=(\Ad{T_i})\transpose\delta f_i$ on the way back. This is CRBA's own
+with $\delta \boldsymbol{f}_{\pi(i)}\mathrel{+}=(\Ad{\boldsymbol{T}_i})\transpose\delta \boldsymbol{\mathcal{F}}_i$ on the way back. This is CRBA's own
 defining recursion (one unit column at a time in the usual presentation, here generalized to an
-arbitrary direction $x$). It needs only $q$ and $x$: no velocity, bias, gravity, or primal RNEA pass.
+arbitrary direction $\boldsymbol{x}$). It needs only $\boldsymbol{q}$ and $\boldsymbol{x}$: no velocity, bias, gravity, or primal RNEA pass.
 
-\subsection{The product $M(q)^{-1}x$}
+\subsection{The product $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$}
 
-Setting $\delta q=\delta v=0$ in equation~\eqref{eq:guide-aba-jvp} makes $g$ (RNEA-JVP) identically
-zero, leaving exactly $\delta\ddot q=M(q)^{-1}\delta\tau$. Writing $x=\delta\tau$, the solve needs only
+Setting $\delta \boldsymbol{q}=\delta \boldsymbol{v}=0$ in equation~\eqref{eq:guide-aba-jvp} makes $\boldsymbol{g}$ (RNEA-JVP) identically
+zero, leaving exactly $\delta\ddot{\boldsymbol{q}}=\boldsymbol{M}(\boldsymbol{q})^{-1}\delta\boldsymbol{\tau}$. Writing $\boldsymbol{x}=\delta\boldsymbol{\tau}$, the solve needs only
 the position-only articulated-inertia factorization of Section~\ref{sec:guide-minv} (or, with mimic
 joints, its constraint-embedding counterpart of Section~\ref{sec:guide-mimic-minv}), followed by the
-matrix-free backward and forward solve of Section~\ref{sec:guide-jvp} with right-hand side $x$. It does
-not need $v$, $\tau$, a bias, or an external force, and it skips the three further world-frame passes that
-assemble the dense $M^{-1}$.
+matrix-free backward and forward solve of Section~\ref{sec:guide-jvp} with right-hand side $\boldsymbol{x}$. It does
+not need $\boldsymbol{v}$, $\boldsymbol{\tau}$, a bias, or an external force, and it skips the three further world-frame passes that
+assemble the dense $\boldsymbol{M}^{-1}$.
 
-\subsection{Reverse mode: the VJP of $M(q)\,x$}
+\subsection{Reverse mode: the VJP of $\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$}
 
-Let $y=M(q)x$ and let $\bar y$ be a cotangent on $y$. By equation~\eqref{eq:crba-equations-of-motion} at
-$v=0$, where only gravity remains in $h$ and it does not depend on $a$,
+Let $\boldsymbol{y}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$ and let $\bar{\boldsymbol{y}}$ be a cotangent on $\boldsymbol{y}$. By equation~\eqref{eq:crba-equations-of-motion} at
+$\boldsymbol{v}=0$, where only gravity remains in $\boldsymbol{h}$ and it does not depend on $\boldsymbol{a}$,
 \begin{equation}
-  M(q)x=\operatorname{RNEA}(q,0,x)-\operatorname{RNEA}(q,0,0).
+  \boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}=\operatorname{RNEA}(\boldsymbol{q},0,\boldsymbol{x})-\operatorname{RNEA}(\boldsymbol{q},0,0).
   \label{eq:mass-matvec-rnea}
 \end{equation}
 Both terms are ordinary RNEA evaluations, so the cotangents are read off two RNEA-VJPs seeded with the
-same $\bar y$:
+same $\bar{\boldsymbol{y}}$:
 \begin{equation}
-  \bar q=\bar q^{\,\mathrm{RNEA}}(q,0,x;\bar y)-\bar q^{\,\mathrm{RNEA}}(q,0,0;\bar y),
+  \bar{\boldsymbol{q}}=\bar{\boldsymbol{q}}^{\,\mathrm{RNEA}}(\boldsymbol{q},0,\boldsymbol{x};\bar{\boldsymbol{y}})-\bar{\boldsymbol{q}}^{\,\mathrm{RNEA}}(\boldsymbol{q},0,0;\bar{\boldsymbol{y}}),
   \qquad
-  \bar x=\bar a^{\,\mathrm{RNEA}}(q,0,x;\bar y).
+  \bar{\boldsymbol{x}}=\bar{\boldsymbol{a}}^{\,\mathrm{RNEA}}(\boldsymbol{q},0,\boldsymbol{x};\bar{\boldsymbol{y}}).
   \label{eq:mass-matvec-vjp}
 \end{equation}
 The second equation uses only the first evaluation because the second term of
-equation~\eqref{eq:mass-matvec-rnea} does not depend on $x$; since $\partial y/\partial x=M(q)$ is symmetric,
-it equals $M(q)\bar y$. The cost is two $O(N_b)$ passes.
+equation~\eqref{eq:mass-matvec-rnea} does not depend on $\boldsymbol{x}$; since $\partial \boldsymbol{y}/\partial \boldsymbol{x}=\boldsymbol{M}(\boldsymbol{q})$ is symmetric,
+it equals $\boldsymbol{M}(\boldsymbol{q})\bar{\boldsymbol{y}}$. The cost is two $O(N_b)$ passes.
 
-\subsection{Reverse mode: the VJP of $M(q)^{-1}x$}
+\subsection{Reverse mode: the VJP of $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$}
 
-Let $z(q,x)=M(q)^{-1}x$ and let $\bar z$ be a cotangent on $z$. Differentiating $M(q)z(q)\equiv x$ with $x$
+Let $\boldsymbol{z}(\boldsymbol{q},\boldsymbol{x})=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$ and let $\bar{\boldsymbol{z}}$ be a cotangent on $\boldsymbol{z}$. Differentiating $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{z}(\boldsymbol{q})\equiv \boldsymbol{x}$ with $\boldsymbol{x}$
 held fixed gives
 \begin{equation}
-  M(q)\,dz=-(\partial_qM\cdot dq)\,z
+  \boldsymbol{M}(\boldsymbol{q})\,d\boldsymbol{z}=-(\partial_q\boldsymbol{M}\cdot d\boldsymbol{q})\,\boldsymbol{z}
   \quad\Longrightarrow\quad
-  \bar z\cdot dz=-\bar z\cdot M(q)^{-1}(\partial_qM\cdot dq)\,z.
+  \bar{\boldsymbol{z}}\cdot d\boldsymbol{z}=-\bar{\boldsymbol{z}}\cdot \boldsymbol{M}(\boldsymbol{q})^{-1}(\partial_q\boldsymbol{M}\cdot d\boldsymbol{q})\,\boldsymbol{z}.
 \end{equation}
-With $\bar w=M(q)^{-1}\bar z$ (a second solve, using the symmetry of $M^{-1}$),
-$\bar z\cdot dz=-\bar w\cdot(\partial_qM\cdot dq)\,z$, and the right side is the $\bar q$ of
-equation~\eqref{eq:mass-matvec-vjp} evaluated at $x=z$ with output cotangent $\bar w$, negated. Hence
+With $\bar{\boldsymbol{w}}=\boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{z}}$ (a second solve, using the symmetry of $\boldsymbol{M}^{-1}$),
+$\bar{\boldsymbol{z}}\cdot d\boldsymbol{z}=-\bar{\boldsymbol{w}}\cdot(\partial_q\boldsymbol{M}\cdot d\boldsymbol{q})\,\boldsymbol{z}$, and the right side is the $\bar{\boldsymbol{q}}$ of
+equation~\eqref{eq:mass-matvec-vjp} evaluated at $\boldsymbol{x}=\boldsymbol{z}$ with output cotangent $\bar{\boldsymbol{w}}$, negated. Hence
 \begin{equation}
-  \bar x=\bar w=M(q)^{-1}\bar z,
+  \bar{\boldsymbol{x}}=\bar{\boldsymbol{w}}=\boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{z}},
   \qquad
-  \bar q=-\bar q^{\,M}(q,z;\bar w),
+  \bar{\boldsymbol{q}}=-\bar{\boldsymbol{q}}^{\,M}(\boldsymbol{q},\boldsymbol{z};\bar{\boldsymbol{w}}),
   \label{eq:inverse-mass-matvec-vjp}
 \end{equation}
-where $\bar q^{\,M}$ is the first equation of~\eqref{eq:mass-matvec-vjp}. The cost is two solves and one VJP of
-$M(q)x$, all $O(N_b)$; the third-order tensor $\partial_qM$ is never formed.
+where $\bar{\boldsymbol{q}}^{\,M}$ is the first equation of~\eqref{eq:mass-matvec-vjp}. The cost is two solves and one VJP of
+$\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$, all $O(N_b)$; the third-order tensor $\partial_q\boldsymbol{M}$ is never formed.
 
 \subsection{Forward mode of the two-input products}
 
-The fact that $M(q)x$ is itself an acceleration-direction JVP of RNEA
-must be distinguished from differentiating the function $(q,x)\mapsto M(q)x$.
-When both $q$ and $x$ vary, the latter has tangent
+The fact that $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$ is itself an acceleration-direction JVP of RNEA
+must be distinguished from differentiating the function $(\boldsymbol{q},\boldsymbol{x})\mapsto \boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$.
+When both $\boldsymbol{q}$ and $\boldsymbol{x}$ vary, the latter has tangent
 \begin{equation}
-  \delta y=(\delta M)x+M\delta x.
+  \delta \boldsymbol{y}=(\delta \boldsymbol{M})\boldsymbol{x}+\boldsymbol{M}\delta \boldsymbol{x}.
   \label{eq:mass-product-full-jvp}
 \end{equation}
 Differentiate equation~\eqref{eq:mass-matvec-rnea} term by term. The first
-RNEA-JVP is evaluated at $(q,0,x)$ with direction $(\delta q,0,\delta x)$;
-the second at $(q,0,0)$ with direction $(\delta q,0,0)$. Their difference
+RNEA-JVP is evaluated at $(\boldsymbol{q},0,\boldsymbol{x})$ with direction $(\delta \boldsymbol{q},0,\delta \boldsymbol{x})$;
+the second at $(\boldsymbol{q},0,0)$ with direction $(\delta \boldsymbol{q},0,0)$. Their difference
 is exactly equation~\eqref{eq:mass-product-full-jvp}: the gravity tangents
 cancel, while the acceleration-input direction occurs only in the first
 term. This is a composition of existing products, not a separate claim
 about a dedicated public product-JVP entry point.
 
-For $z=M(q)^{-1}x$, differentiate the defining equation $Mz=x$:
+For $\boldsymbol{z}=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$, differentiate the defining equation $\boldsymbol{M}\boldsymbol{z}=\boldsymbol{x}$:
 \begin{equation}
-  \delta z=M^{-1}\bigl(\delta x-(\delta M)z\bigr).
+  \delta \boldsymbol{z}=\boldsymbol{M}^{-1}\bigl(\delta \boldsymbol{x}-(\delta \boldsymbol{M})\boldsymbol{z}\bigr).
   \label{eq:inverse-mass-product-full-jvp}
 \end{equation}
-Evaluate the mass-product tangent at input vector $z$, with its direction
-held at zero, to obtain $(\delta M)z$. Subtract it from $\delta x$ and
+Evaluate the mass-product tangent at input vector $\boldsymbol{z}$, with its direction
+held at zero, to obtain $(\delta \boldsymbol{M})\boldsymbol{z}$. Subtract it from $\delta \boldsymbol{x}$ and
 apply the retained mass factors once more. The auxiliary evaluation holds
-$z$ fixed because the unknown $M\delta z$ has already been isolated on
-the left side. Differentiating $z$ again inside that evaluation would
+$\boldsymbol{z}$ fixed because the unknown $\boldsymbol{M}\delta \boldsymbol{z}$ has already been isolated on
+the left side. Differentiating $\boldsymbol{z}$ again inside that evaluation would
 count its dependence twice.
 
-Pairing equation~\eqref{eq:mass-product-full-jvp} with $\bar y$ gives
-$\bar x=M\bar y$ and the mass-product configuration pullback.
-Pairing equation~\eqref{eq:inverse-mass-product-full-jvp} with $\bar z$
-and setting $w=M^{-1}\bar z$ gives
-$\bar x=w$ and $\bar q$ equal to the negative mass-product pullback at
-$(q,z)$ with seed $w$. These recover the earlier VJPs directly and
+Pairing equation~\eqref{eq:mass-product-full-jvp} with $\bar{\boldsymbol{y}}$ gives
+$\bar{\boldsymbol{x}}=\boldsymbol{M}\bar{\boldsymbol{y}}$ and the mass-product configuration pullback.
+Pairing equation~\eqref{eq:inverse-mass-product-full-jvp} with $\bar{\boldsymbol{z}}$
+and setting $\boldsymbol{w}=\boldsymbol{M}^{-1}\bar{\boldsymbol{z}}$ gives
+$\bar{\boldsymbol{x}}=\boldsymbol{w}$ and $\bar{\boldsymbol{q}}$ equal to the negative mass-product pullback at
+$(\boldsymbol{q},\boldsymbol{z})$ with seed $\boldsymbol{w}$. These recover the earlier VJPs directly and
 provide an independent tangent/adjoint consistency check.

@@ -16,7 +16,7 @@ side by side. If you are new to Articulus, the [tutorials](../tutorials/index.md
 
 | Guide | |
 |---|---|
-| [Nonlinear effects, Coriolis and centroidal dynamics](centroidal.md) | $h(q,v)$, $g(q)$, the Coriolis matrix, energies, centroidal momentum and maps |
+| [Nonlinear effects, Coriolis and centroidal dynamics](centroidal.md) | $\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$, $\boldsymbol{g}(\boldsymbol{q})$, the Coriolis matrix, energies, centroidal momentum and maps |
 | [Contacts](contacts.md) | contact sets, contact forces in RNEA and ABA, the contact Jacobian and acceleration |
 | [Constrained dynamics](constrained-dynamics.md) | forward dynamics under contacts, impulses, the Delassus matrix, the solvers |
 | [Simulation steps](simulation.md) | semi-implicit Euler steps and their derivatives, on batches |

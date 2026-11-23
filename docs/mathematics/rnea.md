@@ -3,7 +3,7 @@
 **Build:** inverse dynamics for the whole robot, using two tree walks.
 
 You choose each hinge's angle, speed, and acceleration. We want the motor torques that produce that
-motion. For one link this was $\tau=Ia+mg(l/2)\cos q$. For many links, every parent must also carry
+motion. For one link this was $\boldsymbol{\tau}=\boldsymbol{\mathcal{I}}\boldsymbol{a}+m\boldsymbol{g}(l/2)\cos \boldsymbol{q}$. For many links, every parent must also carry
 its children. We will account for that by collecting forces from the leaves back to the base.
 
 This algorithm is called the **recursive Newton–Euler algorithm**, or **RNEA**. “Recursive” here
@@ -13,40 +13,40 @@ means using parent/child relations; ordinary loops are enough to implement it.
 
 ## First walk: find each link's motion
 
-Let $\pi(i)$ be link $i$'s parent and $T_i=T_{i\leftarrow\pi(i)}$. Use $\operatorname{Ad}_{T_i}$ from [lesson 5](model.md) to express the parent's motion at
+Let $\pi(i)$ be link $i$'s parent and $\boldsymbol{T}_i=\boldsymbol{T}_{i\leftarrow\pi(i)}$. Use $\operatorname{Ad}_{\boldsymbol{T}_i}$ from [lesson 5](model.md) to express the parent's motion at
 the child's origin and in the child's axes. Then add the child's own hinge motion:
 
 $$
-V_i=\operatorname{Ad}_{T_i}V_{\pi(i)}+S v_i.
+\boldsymbol{\mathcal{V}}_i=\operatorname{Ad}_{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)}+\boldsymbol{\mathcal{S}} v_i.
 $$
 
-Uppercase $V_i$ is the six-component body velocity. Lowercase $v_i$ is the one-number hinge speed.
+Uppercase $\boldsymbol{\mathcal{V}}_i$ is the six-component body velocity. Lowercase $v_i$ is the one-number hinge speed.
 A root link's parent velocity is zero.
 
 The analogous acceleration rule is
 
 $$
-A_i=\operatorname{Ad}_{T_i}A_{\pi(i)}+S a_i+\gamma_i,\qquad \gamma_i=V_i\times(S v_i).
+\boldsymbol{\mathcal{A}}_i=\operatorname{Ad}_{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}+\boldsymbol{\mathcal{S}} a_i+\boldsymbol{\mathcal{C}}_i,\qquad \boldsymbol{\mathcal{C}}_i=\boldsymbol{\mathcal{V}}_i\times(\boldsymbol{\mathcal{S}} v_i).
 $$
 
-Why the extra term $\gamma_i$? The parent's contribution is being viewed from axes that turn as the
+Why the extra term $\boldsymbol{\mathcal{C}}_i$? The parent's contribution is being viewed from axes that turn as the
 child joint moves. Differentiating a transformed velocity therefore also differentiates the
 transform. That contribution, after collecting terms, is the displayed cross product. If all speeds
-are zero, $\gamma_i$ is zero; it is the speed-dependent part of the acceleration recursion.
+are zero, $\boldsymbol{\mathcal{C}}_i$ is zero; it is the speed-dependent part of the acceleration recursion.
 
 ??? info "Derive the extra acceleration term"
 
-    Temporarily omit gravity. Write the joint motion as $V_J=S v_i$ and differentiate
-    $V_i=\operatorname{Ad}_{T_i}V_{\pi(i)}+V_J$. Differentiating the hinge rotation gives
-    $\frac{d}{dt}\operatorname{Ad}_{T_i}=-(V_J\times)\operatorname{Ad}_{T_i}$. Therefore
+    Temporarily omit gravity. Write the joint motion as $\boldsymbol{\mathcal{V}}_J=\boldsymbol{\mathcal{S}} v_i$ and differentiate
+    $\boldsymbol{\mathcal{V}}_i=\operatorname{Ad}_{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)}+\boldsymbol{\mathcal{V}}_J$. Differentiating the hinge rotation gives
+    $\frac{d}{dt}\operatorname{Ad}_{\boldsymbol{T}_i}=-(\boldsymbol{\mathcal{V}}_J\times)\operatorname{Ad}_{\boldsymbol{T}_i}$. Therefore
 
     $$
-    A_i=\operatorname{Ad}_{T_i}A_{\pi(i)}+S a_i-V_J\times(\operatorname{Ad}_{T_i}V_{\pi(i)}).
+    \boldsymbol{\mathcal{A}}_i=\operatorname{Ad}_{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}+\boldsymbol{\mathcal{S}} a_i-\boldsymbol{\mathcal{V}}_J\times(\operatorname{Ad}_{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)}).
     $$
 
     Swapping the operands of a motion cross product reverses its sign, so the last term equals
-    $(\operatorname{Ad}_{T_i}V_{\pi(i)})\times V_J$. Substitute $\operatorname{Ad}_{T_i}V_{\pi(i)}=V_i-V_J$ and use
-    $V_J\times V_J=0$. The result is $V_i\times V_J=\gamma_i$.
+    $(\operatorname{Ad}_{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)})\times \boldsymbol{\mathcal{V}}_J$. Substitute $\operatorname{Ad}_{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)}=\boldsymbol{\mathcal{V}}_i-\boldsymbol{\mathcal{V}}_J$ and use
+    $\boldsymbol{\mathcal{V}}_J\times \boldsymbol{\mathcal{V}}_J=0$. The result is $\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{V}}_J=\boldsymbol{\mathcal{C}}_i$.
     In [lesson 9](jvp.md), we will use the same rotation derivative for an arbitrary angle direction.
 
 These are **spatial** accelerations. With gravity set to zero, the ordinary acceleration of a body
@@ -59,7 +59,7 @@ A downward gravity vector is `[0, -9.81, 0]`. The equations can account for it b
 world a fictitious upward linear acceleration:
 
 $$
-A_{\mathrm{world}}=[0,0,0,-g_x,-g_y,-g_z]^{\mathsf T}.
+\boldsymbol{\mathcal{A}}_{\mathrm{world}}=[0,0,0,-\boldsymbol{g}_x,-\boldsymbol{g}_y,-\boldsymbol{g}_z]^{\mathsf T}.
 $$
 
 Transforming this through the tree gives every body its correct gravity contribution. A held robot
@@ -68,11 +68,11 @@ is not physically accelerating. Do not add the weight forces a second time.
 
 ## Calculate the force each link needs
 
-Momentum is spatial inertia times velocity: $H_i=\mathcal I_iV_i$. Newton's laws in these moving
+Momentum is spatial inertia times velocity: $\boldsymbol{\mathcal{H}}_i=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i$. Newton's laws in these moving
 coordinates give the body's required wrench:
 
 $$
-F_i^{\mathrm{body}}=\mathcal I_iA_i+V_i\times^*(\mathcal I_iV_i).
+\boldsymbol{\mathcal{F}}_i^{\mathrm{body}}=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i).
 $$
 
 The first term supplies acceleration. The second accounts for momentum viewed at a moving origin
@@ -86,11 +86,11 @@ This is still only the force for the link's own mass. Next we must add its child
 ## Second walk: collect the subtree forces
 
 Start at the last link and walk backward. By the time we reach link $i$, all its children's forces
-have been added to its body force. Call the result $F_i$.
+have been added to its body force. Call the result $\boldsymbol{\mathcal{F}}_i$.
 
-1. Extract the hinge torque: $\tau_i=S^{\mathsf T}F_i$.
+1. Extract the hinge torque: $\tau_i=\boldsymbol{\mathcal{S}}^{\mathsf T}\boldsymbol{\mathcal{F}}_i$.
 2. Transform the whole wrench to the parent's origin and add it:
-   $F_{\pi(i)}\mathrel{+}=\operatorname{Ad}_{T_i}^{\mathsf T}F_i$.
+   $\boldsymbol{\mathcal{F}}_{\pi(i)}\mathrel{+}=\operatorname{Ad}_{\boldsymbol{T}_i}^{\mathsf T}\boldsymbol{\mathcal{F}}_i$.
 
 The symbol $\mathrel{+}=$ means accumulate rather than replace. A parent with two children must
 receive both contributions. We do not transfer a root link's force into an array entry for `-1`.
@@ -115,7 +115,7 @@ accumulated subtree force will matter when we differentiate this program.
 
 ## Check against numbers you can calculate by hand
 
-At $q=(0,\pi/2)$ with zero speed and acceleration, gravity acts on link 1 half a metre from the base
+At $\boldsymbol{q}=(0,\pi/2)$ with zero speed and acceleration, gravity acts on link 1 half a metre from the base
 and on link 2 one metre horizontally from the base. The base torque is
 $9.81(1/2+1)=14.715$ N m. Link 2 is vertical, so its own hinge needs no holding torque.
 

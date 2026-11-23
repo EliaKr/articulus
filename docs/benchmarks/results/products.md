@@ -13,14 +13,14 @@ multiply the `da` direction and the `Minv` products the `dtau` one, on every bac
 frame, body and COM Jacobian products and the configuration operations (`integrate`,
 `difference`, `interpolate`) are in the same families.
 
-Articulus has no dense $\partial M/\partial q$, so the two mass-matrix reverse-mode
-baselines get $\bar q$ from central finite differences of `mass_matvec`/`inverse_mass_matvec`
+Articulus has no dense $\partial \boldsymbol{M}/\partial \boldsymbol{q}$, so the two mass-matrix reverse-mode
+baselines get $\bar{\boldsymbol{q}}$ from central finite differences of `mass_matvec`/`inverse_mass_matvec`
 over every coordinate ($2n_v$ calls); they bound what a user without the products would pay
 rather than an optimized alternative. Pinocchio has no matrix-free products: its column is
 the same dense baseline built from `computeRNEADerivatives` (which also fills `M`) or
 `computeABADerivatives` and an Eigen product. The CUDA columns time the product alone (the
 dense baselines on the device are the derivatives tables above). Every row checks the
-product's output (or $\bar q$) against every other backend.
+product's output (or $\bar{\boldsymbol{q}}$) against every other backend.
 
 <!-- bench:begin family-jvp -->
 ns per robot, compute only; CPU and Pinocchio run one robot, the batched backends 4096 robots. Fastest in bold; - = not available.

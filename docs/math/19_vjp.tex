@@ -2,9 +2,9 @@
 \label{sec:guide-vjp}
 
 \begin{ataglance}
-\textbf{Goal.} Given one cotangent $\bar\tau$ on RNEA's output (or $\bar a$ on ABA's), compute
-$(\bar q,\bar v,\bar a)$ or $(\bar\tau,\bar q,\bar v)$ directly, in $O(N_b)$, without ever
-assembling $\partial\tau/\partial q$, $\partial\tau/\partial v$, $M$, or $M^{-1}$.
+\textbf{Goal.} Given one cotangent $\bar{\boldsymbol{\tau}}$ on RNEA's output (or $\bar{\boldsymbol{a}}$ on ABA's), compute
+$(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{a}})$ or $(\bar{\boldsymbol{\tau}},\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})$ directly, in $O(N_b)$, without ever
+assembling $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$, $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$, $\boldsymbol{M}$, or $\boldsymbol{M}^{-1}$.
 
 \textbf{Picture.} The reverse-mode companion to Section~\ref{sec:guide-jvp}. Where a JVP
 carries a tangent companion forward alongside each primal quantity, a VJP carries a
@@ -27,8 +27,8 @@ timing ratio follows from this derivation.
 Every primal pass RNEA runs (equations~\eqref{eq:velocity-recursion}--\eqref{eq:acceleration-recursion},
 \eqref{eq:rnea-body-force}--\eqref{eq:rnea-force-accumulation}) is, for the purposes of reversal,
 either a \emph{broadcast} (root~$\to$~leaves: a child reads its parent's value, e.g.\
-${}^iV_i$ reads ${}^{\pi(i)}V_{\pi(i)}$) or a \emph{reduction} (leaves~$\to$~root: a parent
-accumulates from its children, e.g.\ $f_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose f_i$). A
+${}^i\boldsymbol{\mathcal{V}}_i$ reads ${}^{\pi(i)}\boldsymbol{\mathcal{V}}_{\pi(i)}$) or a \emph{reduction} (leaves~$\to$~root: a parent
+accumulates from its children, e.g.\ $\boldsymbol{\mathcal{F}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{F}}_i$). A
 pass's reverse runs in the \emph{opposite} order of the pass it reverses, so that every body's
 own cotangent is fully accumulated -- from whichever side feeds it -- before it is read or
 propagated further: the force-propagation reduction (leaves~$\to$~root) reverses to a
@@ -37,60 +37,60 @@ each reverse to a reduction (leaves~$\to$~root).
 
 Write a bar for the cotangent of the same-named primal quantity. By the motion/force duality
 of equation~\eqref{eq:cross-duality}, a $\mathrm{Motion}$ primal quantity's cotangent is
-$\mathrm{Force}$-typed and vice versa: $\bar{}^iV_i,\bar{}^iA_i$ are force-typed, $\bar f_i$ is
-motion-typed. The reverse recursion, seeded by $\bar\tau$:
+$\mathrm{Force}$-typed and vice versa: $\bar{}^i\boldsymbol{\mathcal{V}}_i,\bar{}^i\boldsymbol{\mathcal{A}}_i$ are force-typed, $\bar{\boldsymbol{\mathcal{F}}}_i$ is
+motion-typed. The reverse recursion, seeded by $\bar{\boldsymbol{\tau}}$:
 \begin{align}
-  \bar f_i &\mathrel{+}= S_i\,\bar\tau_i, \qquad\text{(own seed, every body)}\\
-  \bar f_i &\mathrel{+}= \Ad{T_i}\,\bar f_{\pi(i)}, \qquad
-    \bar q_i\mathrel{+}=-S_i\transpose\bigl(w_i\times^*f_i\bigr),\quad
-    w_i:=\Ad{T_i}\,\bar f_{\pi(i)},
+  \bar{\boldsymbol{\mathcal{F}}}_i &\mathrel{+}= \boldsymbol{\mathcal{S}}_i\,\bar{\boldsymbol{\tau}}_i, \qquad\text{(own seed, every body)}\\
+  \bar{\boldsymbol{\mathcal{F}}}_i &\mathrel{+}= \Ad{\boldsymbol{T}_i}\,\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)},\notag\\
+    \bar{\boldsymbol{q}}_i&\mathrel{+}=-\boldsymbol{\mathcal{S}}_i\transpose\bigl(\boldsymbol{\mathcal{W}}_i\times^*\boldsymbol{\mathcal{F}}_i\bigr),\notag\\
+    &\boldsymbol{\mathcal{W}}_i:=\Ad{\boldsymbol{T}_i}\,\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)},
   \label{eq:guide-vjp-force}\\
-  \bar{}^iA_i &\mathrel{+}= I_i\,\bar f_i, \qquad
-    \bar{}^iV_i \mathrel{+}= -\bigl(\bar f_i\times^*(I_i\,{}^iV_i)\bigr) - I_i\bigl({}^iV_i\times\bar f_i\bigr),
+  \bar{}^i\boldsymbol{\mathcal{A}}_i &\mathrel{+}= \boldsymbol{\mathcal{I}}_i\,\bar{\boldsymbol{\mathcal{F}}}_i,\notag\\
+    \bar{}^i\boldsymbol{\mathcal{V}}_i &\mathrel{+}= -\bigl(\bar{\boldsymbol{\mathcal{F}}}_i\times^*(\boldsymbol{\mathcal{I}}_i\,{}^i\boldsymbol{\mathcal{V}}_i)\bigr) - \boldsymbol{\mathcal{I}}_i\bigl({}^i\boldsymbol{\mathcal{V}}_i\times\bar{\boldsymbol{\mathcal{F}}}_i\bigr),
   \label{eq:guide-vjp-bias}\\
-  \bar a_i &\mathrel{+}= S_i\transpose\bar{}^iA_i, \qquad
-    \bar{}^{\pi(i)}A_{\pi(i)} \mathrel{+}= \Ad{T_i}\transpose\bar{}^iA_i, \qquad
-    \bar q_i\mathrel{+}=-S_i\transpose\bigl(w'_i\times^*\bar{}^iA_i\bigr),\quad
-    w'_i:=\Ad{T_i}\,{}^{\pi(i)}A_{\pi(i)},
+  \bar{\boldsymbol{a}}_i &\mathrel{+}= \boldsymbol{\mathcal{S}}_i\transpose\bar{}^i\boldsymbol{\mathcal{A}}_i,\notag\\
+    \bar{}^{\pi(i)}\boldsymbol{\mathcal{A}}_{\pi(i)} &\mathrel{+}= \Ad{\boldsymbol{T}_i}\transpose\bar{}^i\boldsymbol{\mathcal{A}}_i,\notag\\
+    \bar{\boldsymbol{q}}_i&\mathrel{+}=-\boldsymbol{\mathcal{S}}_i\transpose\bigl(\boldsymbol{\mathcal{W}}'_i\times^*\bar{}^i\boldsymbol{\mathcal{A}}_i\bigr),\notag\\
+    &\boldsymbol{\mathcal{W}}'_i:=\Ad{\boldsymbol{T}_i}\,{}^{\pi(i)}\boldsymbol{\mathcal{A}}_{\pi(i)},
   \label{eq:guide-vjp-acceleration}\\
-  \bar{}^iV_i &\mathrel{+}= {}^iV_{J_i}\times^*\bar{}^iA_i, \qquad
-    \bar v_i\mathrel{+}=-S_i\transpose\bigl({}^iV_i\times^*\bar{}^iA_i\bigr),
+  \bar{}^i\boldsymbol{\mathcal{V}}_i &\mathrel{+}= {}^i\boldsymbol{\mathcal{V}}_{J_i}\times^*\bar{}^i\boldsymbol{\mathcal{A}}_i,\notag\\
+    \bar{\boldsymbol{v}}_i&\mathrel{+}=-\boldsymbol{\mathcal{S}}_i\transpose\bigl({}^i\boldsymbol{\mathcal{V}}_i\times^*\bar{}^i\boldsymbol{\mathcal{A}}_i\bigr),
   \label{eq:guide-vjp-c}\\
-  \bar v_i &\mathrel{+}= S_i\transpose\bar{}^iV_i, \qquad
-    \bar{}^{\pi(i)}V_{\pi(i)} \mathrel{+}= \Ad{T_i}\transpose\bar{}^iV_i, \qquad
-    \bar q_i\mathrel{+}=-S_i\transpose\bigl(w''_i\times^*\bar{}^iV_i\bigr),\quad
-    w''_i:=\Ad{T_i}\,{}^{\pi(i)}V_{\pi(i)}.
+  \bar{\boldsymbol{v}}_i &\mathrel{+}= \boldsymbol{\mathcal{S}}_i\transpose\bar{}^i\boldsymbol{\mathcal{V}}_i,\notag\\
+    \bar{}^{\pi(i)}\boldsymbol{\mathcal{V}}_{\pi(i)} &\mathrel{+}= \Ad{\boldsymbol{T}_i}\transpose\bar{}^i\boldsymbol{\mathcal{V}}_i,\notag\\
+    \bar{\boldsymbol{q}}_i&\mathrel{+}=-\boldsymbol{\mathcal{S}}_i\transpose\bigl(\boldsymbol{\mathcal{W}}''_i\times^*\bar{}^i\boldsymbol{\mathcal{V}}_i\bigr),\notag\\
+    &\boldsymbol{\mathcal{W}}''_i:=\Ad{\boldsymbol{T}_i}\,{}^{\pi(i)}\boldsymbol{\mathcal{V}}_{\pi(i)}.
   \label{eq:guide-vjp-velocity}
 \end{align}
-In equation~\eqref{eq:guide-vjp-force}, $f_i$ is the primal force after the backward accumulation (the total of the
+In equation~\eqref{eq:guide-vjp-force}, $\boldsymbol{\mathcal{F}}_i$ is the primal force after the backward accumulation (the total of the
 subtree of body $i$), as in the JVP. Equations~\eqref{eq:guide-vjp-force}, \eqref{eq:guide-vjp-acceleration} and
 \eqref{eq:guide-vjp-velocity} run root~$\to$~leaves, leaves~$\to$~root and leaves~$\to$~root
 respectively (the reduction/broadcast argument above), with equation~\eqref{eq:guide-vjp-bias}
 local to each body (no traversal order) and equation~\eqref{eq:guide-vjp-c} folded into the
-same pass as equation~\eqref{eq:guide-vjp-acceleration} (it is seeded by the same $\bar{}^iA_i$,
-already final at that point in a leaves~$\to$~root sweep). $\bar f_i$ must be fully
+same pass as equation~\eqref{eq:guide-vjp-acceleration} (it is seeded by the same $\bar{}^i\boldsymbol{\mathcal{A}}_i$,
+already final at that point in a leaves~$\to$~root sweep). $\bar{\boldsymbol{\mathcal{F}}}_i$ must be fully
 accumulated -- own seed plus equation~\eqref{eq:guide-vjp-force}'s broadcast from the parent --
 before \eqref{eq:guide-vjp-bias} reads it, which the root~$\to$~leaves order guarantees.
 
 \subsection{Deriving the reverse rules by pairing}
 
-Initialize all internal cotangents to zero and use $\Ad{T_i}=\Ad{T_i}$.
-Throughout this derivation, $f_i$ denotes the accumulated subtree force
+Initialize all internal cotangents to zero and use $\Ad{\boldsymbol{T}_i}=\Ad{\boldsymbol{T}_i}$.
+Throughout this derivation, $\boldsymbol{\mathcal{F}}_i$ denotes the accumulated subtree force
 when reversing a transfer, and the body-only force when reversing its
 initialization. They are different assignments in the primal computation.
 
 \paragraph{Step 1: reverse joint projection and force transfer.}
 The torque term pairs as
-$\bar\tau_i\cdot S_i\transpose\delta f_i
-=(S_i\bar\tau_i)\cdot\delta f_i$, which seeds $\bar f_i$.
-For the transfer $f_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose f_i$, the force
-direction contributes $\Ad{T_i}\bar f_{\pi(i)}$ to $\bar f_i$. Its configuration
+$\bar{\boldsymbol{\tau}}_i\cdot \boldsymbol{\mathcal{S}}_i\transpose\delta \boldsymbol{\mathcal{F}}_i
+=(\boldsymbol{\mathcal{S}}_i\bar{\boldsymbol{\tau}}_i)\cdot\delta \boldsymbol{\mathcal{F}}_i$, which seeds $\bar{\boldsymbol{\mathcal{F}}}_i$.
+For the transfer $\boldsymbol{\mathcal{F}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{F}}_i$, the force
+direction contributes $\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)}$ to $\bar{\boldsymbol{\mathcal{F}}}_i$. Its configuration
 term is
 \begin{equation}
-  \bar f_{\pi(i)}\cdot \Ad{T_i}\transpose(\sigma_i\times^*f_i)
-   =(\Ad{T_i}\bar f_{\pi(i)})\cdot(\sigma_i\times^*f_i)
-   =-\delta q_i\cdot S_i\transpose
-      \bigl((\Ad{T_i}\bar f_{\pi(i)})\times^*f_i\bigr).
+  \bar{\boldsymbol{\mathcal{F}}}_{\pi(i)}\cdot \Ad{\boldsymbol{T}_i}\transpose(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}_i)
+   =(\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)})\cdot(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}_i)
+   =-\delta \boldsymbol{q}_i\cdot \boldsymbol{\mathcal{S}}_i\transpose
+      \bigl((\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)})\times^*\boldsymbol{\mathcal{F}}_i\bigr).
   \label{eq:vjp-transfer-pairing}
 \end{equation}
 The last equality is power duality and antisymmetry of the motion cross
@@ -98,31 +98,31 @@ product. Reversing the accumulation broadcasts parent cotangents toward
 the leaves, so each child's seed is augmented before it is used locally.
 
 \paragraph{Step 2: reverse the individual body's force.}
-Let $H_i=I_iV_i$ and $w=\bar f_i$. Symmetry of $I_i$ gives
-$w\cdot I_i\delta A_i=(I_iw)\cdot\delta A_i$.
+Let $\boldsymbol{\mathcal{H}}_i=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i$ and $\boldsymbol{\mathcal{W}}=\bar{\boldsymbol{\mathcal{F}}}_i$. Symmetry of $\boldsymbol{\mathcal{I}}_i$ gives
+$\boldsymbol{\mathcal{W}}\cdot \boldsymbol{\mathcal{I}}_i\delta \boldsymbol{\mathcal{A}}_i=(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{W}})\cdot\delta \boldsymbol{\mathcal{A}}_i$.
 The two velocity-dependent force terms give
 \begin{align}
- w\cdot(\delta V_i\times^*H_i)
-    &=-\delta V_i\cdot(w\times^*H_i),\\
- w\cdot\bigl(V_i\times^*(I_i\delta V_i)\bigr)
-    &=-\delta V_i\cdot I_i(V_i\times w).
+ \boldsymbol{\mathcal{W}}\cdot(\delta \boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{H}}_i)
+    &=-\delta \boldsymbol{\mathcal{V}}_i\cdot(\boldsymbol{\mathcal{W}}\times^*\boldsymbol{\mathcal{H}}_i),\\
+ \boldsymbol{\mathcal{W}}\cdot\bigl(\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\delta \boldsymbol{\mathcal{V}}_i)\bigr)
+    &=-\delta \boldsymbol{\mathcal{V}}_i\cdot \boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{W}}).
  \label{eq:vjp-bias-pairing}
 \end{align}
 Adding them produces equation~\eqref{eq:guide-vjp-bias}. The negative
-external-force term contributes $\bar f_i^{\mathrm{ext}}=-w$ for an
+external-force term contributes $\bar{\boldsymbol{\mathcal{F}}}_i^{\mathrm{ext}}=-\boldsymbol{\mathcal{W}}$ for an
 independent, body-local supplied wrench.
 
 \paragraph{Step 3: reverse acceleration and bias.}
-Pairing $S_i\delta a_i$ with $\bar A_i$ yields
-$\bar a_i\mathrel{+}=S_i\transpose\bar A_i$.
+Pairing $\boldsymbol{\mathcal{S}}_i\delta \boldsymbol{a}_i$ with $\bar{\boldsymbol{\mathcal{A}}}_i$ yields
+$\bar{\boldsymbol{a}}_i\mathrel{+}=\boldsymbol{\mathcal{S}}_i\transpose\bar{\boldsymbol{\mathcal{A}}}_i$.
 The transformed parent acceleration gives
-$\bar A_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose\bar A_i$ and the configuration
+$\bar{\boldsymbol{\mathcal{A}}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose\bar{\boldsymbol{\mathcal{A}}}_i$ and the configuration
 correction in equation~\eqref{eq:guide-vjp-acceleration}.
-For $\gamma_i=V_i\times V_{J_i}$, duality gives
+For $\boldsymbol{\mathcal{C}}_i=\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{V}}_{J_i}$, duality gives
 \begin{equation}
- \bar A_i\cdot\delta \gamma_i
-  =\delta V_i\cdot(V_{J_i}\times^*\bar A_i)
-    -\delta v_i\cdot S_i\transpose(V_i\times^*\bar A_i).
+ \bar{\boldsymbol{\mathcal{A}}}_i\cdot\delta \boldsymbol{\mathcal{C}}_i
+  =\delta \boldsymbol{\mathcal{V}}_i\cdot(\boldsymbol{\mathcal{V}}_{J_i}\times^*\bar{\boldsymbol{\mathcal{A}}}_i)
+    -\delta \boldsymbol{v}_i\cdot \boldsymbol{\mathcal{S}}_i\transpose(\boldsymbol{\mathcal{V}}_i\times^*\bar{\boldsymbol{\mathcal{A}}}_i).
  \label{eq:vjp-acceleration-bias-pairing}
 \end{equation}
 This proves both contributions in equation~\eqref{eq:guide-vjp-c}.
@@ -130,35 +130,35 @@ The children must return their acceleration cotangents before their
 parent is processed, so this sweep goes from leaves to root.
 
 \paragraph{Step 4: reverse velocity.}
-After all force and acceleration paths have supplied $\bar V_i$,
-reverse $V_i=\Ad{T_i}V_{\pi(i)}+S_iv_i$. The direct joint term gives
-$\bar v_i\mathrel{+}=S_i\transpose\bar V_i$; the parent term gives
-$\bar V_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose\bar V_i$ and the final
+After all force and acceleration paths have supplied $\bar{\boldsymbol{\mathcal{V}}}_i$,
+reverse $\boldsymbol{\mathcal{V}}_i=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$. The direct joint term gives
+$\bar{\boldsymbol{v}}_i\mathrel{+}=\boldsymbol{\mathcal{S}}_i\transpose\bar{\boldsymbol{\mathcal{V}}}_i$; the parent term gives
+$\bar{\boldsymbol{\mathcal{V}}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose\bar{\boldsymbol{\mathcal{V}}}_i$ and the final
 configuration correction. The velocity sweep again goes from leaves
 to root. Running it before finishing acceleration reversal would omit
 cotangents carried through the bias acceleration.
 
 \paragraph{Step 5: reverse joint-local terms.}
 The diagonal armature and velocity-loss terms contribute
-$\bar a\mathrel{+}=A\bar\tau$ and
-$\bar v\mathrel{+}=(D+\partial\varphi/\partial v)\transpose\bar\tau$.
+$\bar{\boldsymbol{a}}\mathrel{+}=\boldsymbol{A}\bar{\boldsymbol{\tau}}$ and
+$\bar{\boldsymbol{v}}\mathrel{+}=(\boldsymbol{D}+\partial\boldsymbol{\varphi}/\partial \boldsymbol{v})\transpose\bar{\boldsymbol{\tau}}$.
 Since they are diagonal, their transpose action is the same componentwise
 product used by the JVP.
 
 \begin{derivbox}{Deriving the three correction terms from one identity}
-Every $\bar q_i$ correction above has the same shape: given a primal edge
-$y=\Ad{T_i}m$ (motion-type, as in equation~\eqref{eq:guide-jvp-identities}'s first form) or
-$y=(\Ad{T_i})\transpose f$ (force-type, its second form), and the output cotangent $\bar y$
-already pushed to the child's own frame as $w:=\Ad{T_i}m$ or $w:=\Ad{T_i}\bar y$
-(motion-type either way, since $\bar y$ is force-type when $y$ is motion-type and vice versa),
+Every $\bar{\boldsymbol{q}}_i$ correction above has the same shape: given a primal edge
+$\boldsymbol{y}=\Ad{\boldsymbol{T}_i}m$ (motion-type, as in equation~\eqref{eq:guide-jvp-identities}'s first form) or
+$\boldsymbol{y}=(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}$ (force-type, its second form), and the output cotangent $\bar{\boldsymbol{y}}$
+already pushed to the child's own frame as $\boldsymbol{\mathcal{W}}:=\Ad{\boldsymbol{T}_i}m$ or $\boldsymbol{\mathcal{W}}:=\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{y}}$
+(motion-type either way, since $\bar{\boldsymbol{y}}$ is force-type when $\boldsymbol{y}$ is motion-type and vice versa),
 the configuration cotangent contributed by \emph{this edge alone} is
 \begin{equation}
-  \bar q_i \mathrel{+}= -S_i\transpose\bigl(w\times^*\xi\bigr),
+  \bar{\boldsymbol{q}}_i \mathrel{+}= -\boldsymbol{\mathcal{S}}_i\transpose\bigl(\boldsymbol{\mathcal{W}}\times^*\boldsymbol{\mathcal{X}}\bigr),
   \label{eq:guide-vjp-edge}
 \end{equation}
-where $\xi$ is whichever of $f_i$, $\bar{}^iA_i$, $\bar{}^iV_i$ the edge's own \emph{other}
-operand is (the force $f_i$ for equation~\eqref{eq:guide-vjp-force}'s force-type edge; the
-motion-type edge's own fixed parent value, already folded into $w$, for
+where $\boldsymbol{\mathcal{X}}$ is whichever of $\boldsymbol{\mathcal{F}}_i$, $\bar{}^i\boldsymbol{\mathcal{A}}_i$, $\bar{}^i\boldsymbol{\mathcal{V}}_i$ the edge's own \emph{other}
+operand is (the force $\boldsymbol{\mathcal{F}}_i$ for equation~\eqref{eq:guide-vjp-force}'s force-type edge; the
+motion-type edge's own fixed parent value, already folded into $\boldsymbol{\mathcal{W}}$, for
 equations~\eqref{eq:guide-vjp-acceleration} and~\eqref{eq:guide-vjp-velocity}). This is proven
 once, directly from equation~\eqref{eq:guide-jvp-identities}'s own two forms and power
 duality~\eqref{eq:cross-duality}, exactly as the JVP box above proves its own two forms from
@@ -167,15 +167,15 @@ place a sign is easy to get backwards (Section~\ref{sec:guide-jvp}'s own JVP box
 point about its two analogous terms).
 \end{derivbox}
 
-A mimic body $m$ owns no entry of $\bar\tau$ (Section~\ref{sec:guide-mimic}): its own seed is a
+A mimic body $m$ owns no entry of $\bar{\boldsymbol{\tau}}$ (Section~\ref{sec:guide-mimic}): its own seed is a
 separate pass, run once before equation~\eqref{eq:guide-vjp-force}'s main sweep, mirroring
 RNEA's own deferred mimic torque projection in reverse (``expansion'' rather than
 ``projection''),
 \begin{equation}
-  \bar f_m \mathrel{+}= S_m\,\kappa_m\,\bar\tau_{s(m)},
+  \bar{\boldsymbol{\mathcal{F}}}_m \mathrel{+}= \boldsymbol{\mathcal{S}}_m\,\kappa_m\,\bar{\boldsymbol{\tau}}_{s(m)},
   \label{eq:guide-vjp-mimic-expand}
 \end{equation}
-and every $\bar q_i,\bar v_i,\bar a_i$ contribution a mimic body $m$ would otherwise write to its
+and every $\bar{\boldsymbol{q}}_i,\bar{\boldsymbol{v}}_i,\bar{\boldsymbol{a}}_i$ contribution a mimic body $m$ would otherwise write to its
 own (nonexistent) column instead scales by $\kappa_m$ and lands on its source's column --
 the adjoint of equation~\eqref{eq:guide-mimic-def}'s own forward map, not a new rule.
 
@@ -183,46 +183,46 @@ the adjoint of equation~\eqref{eq:guide-mimic-def}'s own forward map, not a new 
 \subsection{ABA-VJP}
 \label{sec:aba-vjp}
 
-Differentiate the identity $\mathrm{RNEA}(q,v,\mathrm{ABA}(q,v,\tau))\equiv\tau$
+Differentiate the identity $\mathrm{RNEA}(\boldsymbol{q},\boldsymbol{v},\mathrm{ABA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau}))\equiv\boldsymbol{\tau}$
 (Section~\ref{sec:aba}'s own defining relation) in each of its three arguments and
-dualize, using $\partial\mathrm{RNEA}/\partial\ddot q=M(q)$ (symmetric):
+dualize, using $\partial\mathrm{RNEA}/\partial\ddot{\boldsymbol{q}}=\boldsymbol{M}(\boldsymbol{q})$ (symmetric):
 \begin{equation}
-  \frac{\partial\mathrm{ABA}}{\partial\tau}=M(q)^{-1}
-  \;\Longrightarrow\;\bar\tau=M(q)^{-1}\bar a=:z,
+  \frac{\partial\mathrm{ABA}}{\partial\boldsymbol{\tau}}=\boldsymbol{M}(\boldsymbol{q})^{-1}
+  \;\Longrightarrow\;\bar{\boldsymbol{\tau}}=\boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{a}}=:\boldsymbol{z},
   \qquad
-  M(q)\,\frac{\partial\mathrm{ABA}}{\partial q}=-\frac{\partial\tau}{\partial q}
-  \;\Longrightarrow\;\bar q=-\frac{\partial\tau}{\partial q}\transpose z,
+  \boldsymbol{M}(\boldsymbol{q})\,\frac{\partial\mathrm{ABA}}{\partial \boldsymbol{q}}=-\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{q}}
+  \;\Longrightarrow\;\bar{\boldsymbol{q}}=-\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{q}}\transpose \boldsymbol{z},
   \label{eq:guide-aba-vjp}
 \end{equation}
-and likewise $\bar v=-\partial\tau/\partial v\transpose z$. The two right-hand products are
-exactly RNEA-VJP's own $(\bar q,\bar v)$ outputs seeded with $\bar\tau=z$
-(equations~\eqref{eq:guide-vjp-force}--\eqref{eq:guide-vjp-velocity}), negated; $z$ itself is
+and likewise $\bar{\boldsymbol{v}}=-\partial\boldsymbol{\tau}/\partial \boldsymbol{v}\transpose \boldsymbol{z}$. The two right-hand products are
+exactly RNEA-VJP's own $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})$ outputs seeded with $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$
+(equations~\eqref{eq:guide-vjp-force}--\eqref{eq:guide-vjp-velocity}), negated; $\boldsymbol{z}$ itself is
 computed first by the \emph{same} matrix-free solve Section~\ref{sec:guide-jvp}'s ABA-JVP uses
-(equation~\eqref{eq:guide-aba-jvp}'s backward/forward sweep against the cached $U_i,D_i$), with
-the residual $r=\delta\tau-g$ there replaced by $\bar a$ here -- both are ``solve
-$M(q)x=\mathrm{rhs}$ against the same cached factorization,'' nothing about the solve itself
-differs between JVP and VJP. RNEA-VJP's own $\bar a$ output is a byproduct with no meaning
+(equation~\eqref{eq:guide-aba-jvp}'s backward/forward sweep against the cached $\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i$), with
+the residual $\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$ there replaced by $\bar{\boldsymbol{a}}$ here -- both are ``solve
+$\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}=\mathrm{rhs}$ against the same cached factorization,'' nothing about the solve itself
+differs between JVP and VJP. RNEA-VJP's own $\bar{\boldsymbol{a}}$ output is a byproduct with no meaning
 here (ABA has no acceleration input of its own -- that differentiation already happened via the
-$M(q)^{-1}$ solve) and is discarded. Models with mimic joints are supported the same way ABA-JVP
+$\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve) and is discarded. Models with mimic joints are supported the same way ABA-JVP
 is: the matrix-free solve reuses the constraint-embedding factorization through the same
 RHS-only pass, and RNEA-VJP's own mimic handling (equation~\eqref{eq:guide-vjp-mimic-expand})
 needs no cluster-specific variant, since it already works per body, independent of whether the
-mass solve that produced its $\bar\tau$ seed was clustered or not.
+mass solve that produced its $\bar{\boldsymbol{\tau}}$ seed was clustered or not.
 
 \paragraph{A direct adjoint proof.}
-Let $g=R_q\delta q+R_v\delta v$ be the fixed-acceleration residual
-direction used by ABA-JVP and solve $Mz=\bar a$. Then
+Let $\boldsymbol{g}=\boldsymbol{R}_q\delta \boldsymbol{q}+\boldsymbol{R}_v\delta \boldsymbol{v}$ be the fixed-acceleration residual
+direction used by ABA-JVP and solve $\boldsymbol{M}\boldsymbol{z}=\bar{\boldsymbol{a}}$. Then
 \begin{equation}
-  \bar a\cdot\delta a
-    =z\cdot(\delta\tau-g)
-    =z\cdot\delta\tau-(R_q\transpose z)\cdot\delta q
-       -(R_v\transpose z)\cdot\delta v.
+  \bar{\boldsymbol{a}}\cdot\delta \boldsymbol{a}
+    =\boldsymbol{z}\cdot(\delta\boldsymbol{\tau}-\boldsymbol{g})
+    =\boldsymbol{z}\cdot\delta\boldsymbol{\tau}-(\boldsymbol{R}_q\transpose \boldsymbol{z})\cdot\delta \boldsymbol{q}
+       -(\boldsymbol{R}_v\transpose \boldsymbol{z})\cdot\delta \boldsymbol{v}.
   \label{eq:aba-vjp-pairing}
 \end{equation}
 The coefficients of the independent input directions are precisely
-$\bar\tau=z$, $\bar q=-R_q\transpose z$, and $\bar v=-R_v\transpose z$.
-The RNEA derivative is evaluated at $a^*$ throughout. Body-local external
-wrenches receive the positive cotangent $J_Bz$, consistent with the
+$\bar{\boldsymbol{\tau}}=\boldsymbol{z}$, $\bar{\boldsymbol{q}}=-\boldsymbol{R}_q\transpose \boldsymbol{z}$, and $\bar{\boldsymbol{v}}=-\boldsymbol{R}_v\transpose \boldsymbol{z}$.
+The RNEA derivative is evaluated at $\boldsymbol{a}^*$ throughout. Body-local external
+wrenches receive the positive cotangent $\boldsymbol{J}_B\boldsymbol{z}$, consistent with the
 negative RNEA wrench derivative in Section~\ref{sec:guide-jvp}.
 
 \subsection{Preparation, reuse, and complexity}
@@ -230,8 +230,8 @@ negative RNEA wrench derivative in Section~\ref{sec:guide-jvp}.
 A complete RNEA VJP needs the primal placements, velocities, accelerations,
 and accumulated subtree forces. A complete ABA VJP additionally uses
 the articulated-body factors from its primal ABA. It reconstructs the
-RNEA subtree forces at $a^*$, applies the retained mass factorization to
-$\bar a$, and reverses RNEA at that same state. A primal ABA's articulated
+RNEA subtree forces at $\boldsymbol{a}^*$, applies the retained mass factorization to
+$\bar{\boldsymbol{a}}$, and reverses RNEA at that same state. A primal ABA's articulated
 bias force is not interchangeable with the accumulated Newton--Euler force.
 
 For ordinary trees with bounded joint dimension, preparation and each of
@@ -244,11 +244,11 @@ backward calls; recomputation is also possible and changes the timing.
 
 \begin{workedexample}{One ABA pullback for the planar arm}
 Use the state of Section~\ref{sec:aba-derivatives} and seed
-$\bar a=(0,1)$. Solving gives $z=M^{-1}\bar a=(-0.75,3.75)$.
-RNEA-VJP at $a^*$ followed by negation gives
-$\bar q=(14.715,-1.839375)$, $\bar v=0$, and $\bar\tau=z$.
-For the direction $\delta q=(0,1)$ with the other inputs fixed,
-ABA-JVP gives $\delta a=(0,-1.839375)$, so both pairings are
+$\bar{\boldsymbol{a}}=(0,1)$. Solving gives $\boldsymbol{z}=\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}=(-0.75,3.75)$.
+RNEA-VJP at $\boldsymbol{a}^*$ followed by negation gives
+$\bar{\boldsymbol{q}}=(14.715,-1.839375)$, $\bar{\boldsymbol{v}}=0$, and $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$.
+For the direction $\delta \boldsymbol{q}=(0,1)$ with the other inputs fixed,
+ABA-JVP gives $\delta \boldsymbol{a}=(0,-1.839375)$, so both pairings are
 $-1.839375$. This checks the tangent/adjoint relation for the worked
 example without choosing a finite-difference step.
 \end{workedexample}

@@ -4,119 +4,119 @@
 \subsection{Tree layout and projection}
 
 CRBA and the derivatives have no elimination to embed, so they use the projection
-$G\transpose(\cdot)G$ of the reduced dynamics~\eqref{eq:guide-mimic-reduced} directly. The plain algorithm
+$\boldsymbol{G}\transpose(\cdot)\boldsymbol{G}$ of the reduced dynamics~\eqref{eq:guide-mimic-reduced} directly. The plain algorithm
 runs on the tree layout, the ordinary model in which every mimic joint is a coordinate, with
 a tree$\to$independent coordinate map $\pi$ and weights $w_i=\kappa_i$ or $1$, and each entry is accumulated onto the
 independent coordinates,
 \begin{equation}
-  M_r[\pi(i)][\pi(j)]\mathrel{+}=w_iw_j\,\tilde M[i][j],\qquad
-  \frac{\partial\tau_r}{\partial x}[\pi(i)][\pi(j)]\mathrel{+}=w_iw_j\,\frac{\partial\tilde\tau}{\partial x}[i][j].
+  \boldsymbol{M}_r[\pi(i)][\pi(j)]\mathrel{+}=w_iw_j\,\tilde{\boldsymbol{M}}[i][j],\qquad
+  \frac{\partial\tau_r}{\partial \boldsymbol{x}}[\pi(i)][\pi(j)]\mathrel{+}=w_iw_j\,\frac{\partial\tilde{\boldsymbol{\tau}}}{\partial \boldsymbol{x}}[i][j].
 \end{equation}
-The derivative identity is the chain rule with a constant $G$:
-$\partial\tau_r/\partial y=G\transpose(\partial\tilde\tau/\partial\tilde q)G$ and
-$\partial\tau_r/\partial\dot y=G\transpose(\partial\tilde\tau/\partial\tilde v)G$, evaluated at
-$(Gy+b,G\dot y,G\ddot y)$; the dependence on $a$ is linear, with slope $\tilde M$, so $M_r$ needs no
+The derivative identity is the chain rule with a constant $\boldsymbol{G}$:
+$\partial\tau_r/\partial \boldsymbol{y}=\boldsymbol{G}\transpose(\partial\tilde{\boldsymbol{\tau}}/\partial\tilde{\boldsymbol{q}})\boldsymbol{G}$ and
+$\partial\tau_r/\partial\dot{\boldsymbol{y}}=\boldsymbol{G}\transpose(\partial\tilde{\boldsymbol{\tau}}/\partial\tilde{\boldsymbol{v}})\boldsymbol{G}$, evaluated at
+$(\boldsymbol{G}\boldsymbol{y}+b,\boldsymbol{G}\dot{\boldsymbol{y}},\boldsymbol{G}\ddot{\boldsymbol{y}})$; the dependence on $\boldsymbol{a}$ is linear, with slope $\tilde{\boldsymbol{M}}$, so $\boldsymbol{M}_r$ needs no
 separate derivative. Folding leader and follower columns \emph{before} the recursion would save about $n_t/n_v$ of the columns, but the
 derivative recursion contains products of pairs of per-coordinate columns whose order along a path matters
-($s_k\times s_l$ for $k$ an ancestor of $l$), which a merged column does not reproduce.
+($\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_l$ for $k$ an ancestor of $l$), which a merged column does not reproduce.
 
 ABA derivatives compose the reduced pieces exactly as in~\cite{carpentier2018}, applied to the reduced
-dynamics: the constraint-embedding ABA gives $a^*$, the embedded $M^{-1}$ gives $\partial a/\partial\tau$, the
-projected RNEA derivatives at $a^*$ give $\partial\tau_r/\partial x$, and
-$\partial a/\partial x=-M_r^{-1}\partial\tau_r/\partial x$. $M^{-1}$ reuses the articulated quantities the ABA leaves behind.
+dynamics: the constraint-embedding ABA gives $\boldsymbol{a}^*$, the embedded $\boldsymbol{M}^{-1}$ gives $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}$, the
+projected RNEA derivatives at $\boldsymbol{a}^*$ give $\partial\tau_r/\partial \boldsymbol{x}$, and
+$\partial \boldsymbol{a}/\partial \boldsymbol{x}=-\boldsymbol{M}_r^{-1}\partial\tau_r/\partial \boldsymbol{x}$. $\boldsymbol{M}^{-1}$ reuses the articulated quantities the ABA leaves behind.
 
 \subsection{ABA-JVP by constraint embedding}
 \label{sec:guide-mimic-jvp}
 
-Equation~\eqref{eq:guide-mimic-reduced} is $M_r\ddot y=\tau-G\transpose\tilde h$, the same affine
-relation equation~\eqref{eq:guide-aba-jvp} was built on, with $M_r=G\transpose\tilde MG$ in place of
-$M$. The JVP identity carries over unchanged,
+Equation~\eqref{eq:guide-mimic-reduced} is $\boldsymbol{M}_r\ddot{\boldsymbol{y}}=\boldsymbol{\tau}-\boldsymbol{G}\transpose\tilde{\boldsymbol{h}}$, the same affine
+relation equation~\eqref{eq:guide-aba-jvp} was built on, with $\boldsymbol{M}_r=\boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G}$ in place of
+$\boldsymbol{M}$. The JVP identity carries over unchanged,
 \begin{equation}
-  \delta\ddot y = M_r^{-1}(\delta\tau-g),
+  \delta\ddot{\boldsymbol{y}} = \boldsymbol{M}_r^{-1}(\delta\boldsymbol{\tau}-\boldsymbol{g}),
   \qquad
-  g = \mathrm{RNEA}_r\text{-}\mathrm{JVP}(q,v,y^*;\,\delta q,\delta v,\delta\ddot y=0),
+  \boldsymbol{g} = \mathrm{RNEA}_r\text{-}\mathrm{JVP}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{y}^*;\,\delta \boldsymbol{q},\delta \boldsymbol{v},\delta\ddot{\boldsymbol{y}}=0),
   \label{eq:guide-mimic-jvp}
 \end{equation}
-with $y^*$ the constraint-embedding ABA's own solved acceleration. RNEA$_r$-JVP needs no new work:
-Section~\ref{sec:guide-mimic-kinematics}'s mimic-aware $\tau_s\mathrel{+}=\kappa\,s_m\transpose f_m$
+with $\boldsymbol{y}^*$ the constraint-embedding ABA's own solved acceleration. RNEA$_r$-JVP needs no new work:
+Section~\ref{sec:guide-mimic-kinematics}'s mimic-aware $\tau_s\mathrel{+}=\kappa\,\boldsymbol{\mathcal{S}}_m\transpose \boldsymbol{f}_m$
 (equation~\eqref{eq:guide-mimic-rnea}) already folds a mimic body's tangent force onto its source's
-coordinate with the same $G\transpose$ projection RNEA$_r$ itself uses, applied to the \emph{tangent}
-force $\delta f_m$ instead of $f_m$. What changes
-is only the $M_r^{-1}$ application: $M_r$ is never assembled, but the plain matrix-free solve of
+coordinate with the same $\boldsymbol{G}\transpose$ projection RNEA$_r$ itself uses, applied to the \emph{tangent}
+force $\delta \boldsymbol{f}_m$ instead of $\boldsymbol{f}_m$. What changes
+is only the $\boldsymbol{M}_r^{-1}$ application: $\boldsymbol{M}_r$ is never assembled, but the plain matrix-free solve of
 Section~\ref{sec:guide-jvp}'s ABA-JVP does not apply to it unchanged, because the constraint-embedding
 backward pass is not a plain per-joint elimination -- it also eliminates the open cluster variables at
 their LCA (Lemma~\ref{lem:guide-mimic-bordered}). The matrix-free solve must eliminate the \emph{same}
 cluster structure.
 
 \begin{lemma}[RHS-only bordered elimination]\label{lem:guide-mimic-jvp-bordered}
-Reusing, unchanged, the $I^A,U,D$ (hence $D^{-1}$ or its Cholesky factor), $U_y$ before the regular
-joint's own elimination, and $U_y^\star,D_y^\star$ after it,
-that a completed cluster backward pass already leaves at every body for this $q$
-(Lemma~\ref{lem:guide-mimic-bordered}), propagate a separate right-hand side $r$ (the public residual
-$\delta\tau-g$) through the \emph{same} elimination order, carrying a spatial RHS $\rho$
-(zero-initialized, playing $b^A$'s role) and a cluster RHS $\eta$ (zero-initialized, playing $e$'s
-role) per alive variable, with every bias, velocity, or $\gamma$ term removed (the solve is a fixed-$q$
+Reusing, unchanged, the $\boldsymbol{\mathcal{I}}^A,\boldsymbol{\mathcal{U}},\boldsymbol{D}$ (hence $\boldsymbol{D}^{-1}$ or its Cholesky factor), $\boldsymbol{\mathcal{U}}_y$ before the regular
+joint's own elimination, and $\boldsymbol{\mathcal{U}}_y^\star,\boldsymbol{D}_y^\star$ after it,
+that a completed cluster backward pass already leaves at every body for this $\boldsymbol{q}$
+(Lemma~\ref{lem:guide-mimic-bordered}), propagate a separate right-hand side $\boldsymbol{r}$ (the public residual
+$\delta\boldsymbol{\tau}-\boldsymbol{g}$) through the \emph{same} elimination order, carrying a spatial RHS $\boldsymbol{\mathcal{R}}$
+(zero-initialized, playing $\boldsymbol{\mathcal{B}}^A$'s role) and a cluster RHS $\boldsymbol{\eta}$ (zero-initialized, playing $\boldsymbol{e}$'s
+role) per alive variable, with every bias, velocity, or $\boldsymbol{\mathcal{C}}$ term removed (the solve is a fixed-$\boldsymbol{q}$
 linear system, not a physical recursion):
 \begin{align}
   \text{own column:}\quad
-  \eta &\mathrel{+}= \bigl(r_{\mathrm{leader}}\text{ if }b\text{ is the leader else }0\bigr) - \widetilde S_b\transpose\rho,
+  \boldsymbol{\eta} &\mathrel{+}= \bigl(\boldsymbol{r}_{\mathrm{leader}}\text{ if }b\text{ is the leader else }0\bigr) - \widetilde{\boldsymbol{\mathcal{S}}}_b\transpose\boldsymbol{\mathcal{R}},
   \label{eq:guide-mimic-jvp-own}\\
   \text{regular joint:}\quad
-  u &= r - S\transpose\rho,
+  \boldsymbol{u} &= \boldsymbol{r} - \boldsymbol{\mathcal{S}}\transpose\boldsymbol{\mathcal{R}},
   \qquad
-  \eta^\star = \eta - W\transpose D^{-1}u ,
+  \boldsymbol{\eta}^\star = \boldsymbol{\eta} - \boldsymbol{W}\transpose \boldsymbol{D}^{-1}\boldsymbol{u} ,
   \label{eq:guide-mimic-jvp-joint}\\
-  \rho &\mathrel{+}= U\,D^{-1}u,
+  \boldsymbol{\mathcal{R}} &\mathrel{+}= \boldsymbol{\mathcal{U}}\,\boldsymbol{D}^{-1}\boldsymbol{u},
   \label{eq:guide-mimic-jvp-bias}
 \end{align}
-with $W=S\transpose U_y$ and the cached $U_y$ from before the regular joint's elimination; then the usual Schur elimination of the variables whose LCA is $b$ (set $E$), reusing the cached
-leading factor of $D^\star_{EE}$,
+with $\boldsymbol{W}=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}}_y$ and the cached $\boldsymbol{\mathcal{U}}_y$ from before the regular joint's elimination; then the usual Schur elimination of the variables whose LCA is $b$ (set $E$), reusing the cached
+leading factor of $\boldsymbol{D}^\star_{EE}$,
 \begin{equation}
-  z = \bigl(D^\star_{EE}\bigr)^{-1}\eta^\star_E,
+  \boldsymbol{z} = \bigl(\boldsymbol{D}^\star_{EE}\bigr)^{-1}\boldsymbol{\eta}^\star_E,
   \qquad
-  \rho\mathrel{+}=U^\star_E\,z,
+  \boldsymbol{\mathcal{R}}\mathrel{+}=\boldsymbol{\mathcal{U}}^\star_E\,\boldsymbol{z},
   \qquad
-  \eta^\star_O\mathrel{-}=D^\star_{OE}\,z,
+  \boldsymbol{\eta}^\star_O\mathrel{-}=\boldsymbol{D}^\star_{OE}\,\boldsymbol{z},
   \label{eq:guide-mimic-jvp-yE}
 \end{equation}
-and finally $\rho\leftarrow\Ad{{}^{b}T_{\pi}}\transpose\rho$, handed to
+and finally $\boldsymbol{\mathcal{R}}\leftarrow\Ad{{}^{b}\boldsymbol{T}_{\pi}}\transpose\boldsymbol{\mathcal{R}}$, handed to
 the parent exactly as in Lemma~\ref{lem:guide-mimic-bordered}.
 \end{lemma}
 \begin{proof}
 Every geometric quantity the primal elimination (Lemma~\ref{lem:guide-mimic-bordered}) computes --
-$I^A$, $U$, $D$, $U_y$, $D_y$ before and after the regular joint's own elimination, and the leading
-factor of $D^\star_{EE}$ -- is a function of $q$ alone: $\tau$, the bias force $b^A$, and $\gamma$ never
-enter the formulas for $\bar U_y,D_y',U_y',D_y^\star$ in Lemma~\ref{lem:guide-mimic-bordered}, only
-$\bar e,u,e'$ do. Substituting $r$ for $\tau$ and $0$ for every bias/$\gamma$ term in exactly those
-$\tau$-dependent formulas, and nowhere else, therefore solves the \emph{same} linear system
-$M_ry=\tau$ with $\tau$ replaced by $r$ -- which is $M_r\,\delta y=r$, the claim -- using the already
+$\boldsymbol{\mathcal{I}}^A$, $\boldsymbol{\mathcal{U}}$, $\boldsymbol{D}$, $\boldsymbol{\mathcal{U}}_y$, $\boldsymbol{D}_y$ before and after the regular joint's own elimination, and the leading
+factor of $\boldsymbol{D}^\star_{EE}$ -- is a function of $\boldsymbol{q}$ alone: $\boldsymbol{\tau}$, the bias force $\boldsymbol{\mathcal{B}}^A$, and $\boldsymbol{\mathcal{C}}$ never
+enter the formulas for $\bar{\boldsymbol{\mathcal{U}}}_y,\boldsymbol{D}_y',\boldsymbol{\mathcal{U}}_y',\boldsymbol{D}_y^\star$ in Lemma~\ref{lem:guide-mimic-bordered}, only
+$\bar{\boldsymbol{e}},\boldsymbol{u},\boldsymbol{e}'$ do. Substituting $\boldsymbol{r}$ for $\boldsymbol{\tau}$ and $0$ for every bias/$\boldsymbol{\mathcal{C}}$ term in exactly those
+$\boldsymbol{\tau}$-dependent formulas, and nowhere else, therefore solves the \emph{same} linear system
+$\boldsymbol{M}_r\boldsymbol{y}=\boldsymbol{\tau}$ with $\boldsymbol{\tau}$ replaced by $\boldsymbol{r}$ -- which is $\boldsymbol{M}_r\,\delta \boldsymbol{y}=\boldsymbol{r}$, the claim -- using the already
 factored geometry unchanged.
 \end{proof}
 
 The forward recovery mirrors equation~\eqref{eq:guide-aba-jvp}'s non-mimic one, with the cluster's own
 open variables recovered the same way the primal forward pass of the constraint-embedding ABA
-recovers $y_E$ from the already-known $y_O$ of its ancestors, and no $\gamma_b$ or root
-tangent other than what $g$ already carries:
+recovers $\boldsymbol{y}_E$ from the already-known $\boldsymbol{y}_O$ of its ancestors, and no $\boldsymbol{\mathcal{C}}_b$ or root
+tangent other than what $\boldsymbol{g}$ already carries:
 \begin{equation}
-  \delta A^{\mathrm{lock}}=\Ad{{}^{b}T_{\pi(b)}}\,\delta A_{\pi(b)},
+  \delta \boldsymbol{\mathcal{A}}^{\mathrm{lock}}=\Ad{{}^{b}\boldsymbol{T}_{\pi(b)}}\,\delta \boldsymbol{\mathcal{A}}_{\pi(b)},
   \qquad
-  \delta y_E = \bigl(D^\star_{EE}\bigr)^{-1}\Bigl(\eta^\star_E-U^{\star\mathsf T}_E\,\delta A^{\mathrm{lock}}
-    -\textstyle\sum_{o\in O}D^\star_{Eo}\,\delta y_o\Bigr),
+  \delta \boldsymbol{y}_E = \bigl(\boldsymbol{D}^\star_{EE}\bigr)^{-1}\Bigl(\boldsymbol{\eta}^\star_E-\boldsymbol{\mathcal{U}}^{\star\mathsf T}_E\,\delta \boldsymbol{\mathcal{A}}^{\mathrm{lock}}
+    -\textstyle\sum_{o\in O}\boldsymbol{D}^\star_{Eo}\,\delta \boldsymbol{y}_o\Bigr),
 \end{equation}
-\begin{equation}
-  \delta q_b = D^{-1}\Bigl(u-U\transpose\delta A^{\mathrm{lock}}-\textstyle\sum_t W_t\,\delta y_t\Bigr),
-  \qquad
-  \delta A_b = \delta A^{\mathrm{lock}}+S\,\delta q_b + \bigl[\widetilde S_b\,\delta y_c\text{ if }b\text{ is a cluster body}\bigr],
-\end{equation}
-and $\delta\ddot y$ is read off at each cluster's leader.
+\begin{equation}\begin{aligned}
+  \delta \boldsymbol{q}_b &= \boldsymbol{D}^{-1}\Bigl(\boldsymbol{u}-\boldsymbol{\mathcal{U}}\transpose\delta \boldsymbol{\mathcal{A}}^{\mathrm{lock}}-\textstyle\sum_t \boldsymbol{W}_t\,\delta \boldsymbol{y}_t\Bigr),
+  \\
+  \delta \boldsymbol{\mathcal{A}}_b &= \delta \boldsymbol{\mathcal{A}}^{\mathrm{lock}}+\boldsymbol{\mathcal{S}}\,\delta \boldsymbol{q}_b + \bigl[\widetilde{\boldsymbol{\mathcal{S}}}_b\,\delta \boldsymbol{y}_c\text{ if }b\text{ is a cluster body}\bigr],
+\end{aligned}\end{equation}
+and $\delta\ddot{\boldsymbol{y}}$ is read off at each cluster's leader.
 
 \paragraph{Why not differentiate the backward pass instead.} A native JVP would need tangent versions
-of every quantity in Lemma~\ref{lem:guide-mimic-bordered} -- $I^A$, $U$, $D$, $D^{-1}$, $U_y$, $D_y$,
+of every quantity in Lemma~\ref{lem:guide-mimic-bordered} -- $\boldsymbol{\mathcal{I}}^A$, $\boldsymbol{\mathcal{U}}$, $\boldsymbol{D}$, $\boldsymbol{D}^{-1}$, $\boldsymbol{\mathcal{U}}_y$, $\boldsymbol{D}_y$,
 the Schur complement, and the leading Cholesky factor -- mirroring
 Section~\ref{sec:guide-jvp}'s single-joint identities~\eqref{eq:guide-jvp-identities} at every
 bordered elimination step. The identity~\eqref{eq:guide-aba-jvp} (here~\eqref{eq:guide-mimic-jvp})
 moves all of that state-dependence into RNEA$_r$-JVP, which the mimic machinery already computes
-correctly; the matrix-free solve above reuses a fixed-$q$ factorization exactly as the non-mimic
+correctly; the matrix-free solve above reuses a fixed-$\boldsymbol{q}$ factorization exactly as the non-mimic
 ABA-JVP of Section~\ref{sec:guide-jvp} does, just over the cluster elimination tree instead of the
 plain one. This is the same trade the rest of this section already makes for the primal mimic ABA
 (the constraint-embedding recursion instead of one Lagrange multiplier per mimic joint).
@@ -124,10 +124,10 @@ plain one. This is the same trade the rest of this section already makes for the
 \subsection{ABA-VJP by constraint embedding}
 \label{sec:guide-mimic-aba-vjp}
 
-The identities of Section~\ref{sec:guide-vjp} hold unchanged in the independent coordinates $y$: with
-$z=M_r(q)^{-1}\bar a$ one has $\bar\tau=z$, while $\bar q$ and $\bar v$ are the RNEA$_r$-VJP outputs seeded with
-$z$, negated. Only the linear solve changes. $M_r$ is factored by the constraint-embedding recursion, so $z$ comes
-from the right-hand-side-only pass of Lemma~\ref{lem:guide-mimic-jvp-bordered}, with $r=\bar a$ in place of
-$\delta\tau-g$. RNEA$_r$-VJP needs no cluster-specific variant, because its treatment of a mimic body
-(equation~\eqref{eq:guide-vjp-mimic-expand}) works per body and does not depend on how the solve that produced $z$
+The identities of Section~\ref{sec:guide-vjp} hold unchanged in the independent coordinates $\boldsymbol{y}$: with
+$\boldsymbol{z}=\boldsymbol{M}_r(\boldsymbol{q})^{-1}\bar{\boldsymbol{a}}$ one has $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$, while $\bar{\boldsymbol{q}}$ and $\bar{\boldsymbol{v}}$ are the RNEA$_r$-VJP outputs seeded with
+$\boldsymbol{z}$, negated. Only the linear solve changes. $\boldsymbol{M}_r$ is factored by the constraint-embedding recursion, so $\boldsymbol{z}$ comes
+from the right-hand-side-only pass of Lemma~\ref{lem:guide-mimic-jvp-bordered}, with $\boldsymbol{r}=\bar{\boldsymbol{a}}$ in place of
+$\delta\boldsymbol{\tau}-\boldsymbol{g}$. RNEA$_r$-VJP needs no cluster-specific variant, because its treatment of a mimic body
+(equation~\eqref{eq:guide-vjp-mimic-expand}) works per body and does not depend on how the solve that produced $\boldsymbol{z}$
 was carried out.

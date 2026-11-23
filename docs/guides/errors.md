@@ -67,16 +67,16 @@ forward_accelerations    -> update_frame_accelerations
 
 ## ABA positive definiteness
 
-ABA eliminates each joint through its joint-space inertia $D = S^{\mathsf T} I^A S$, which must be positive.
+ABA eliminates each joint through its joint-space inertia $\boldsymbol{D} = \boldsymbol{\mathcal{S}}^{\mathsf T} \boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{S}}$, which must be positive.
 
-- **Per-call check:** with runtime validation on, a $D$ that is zero, negative, NaN, or too small to tell
+- **Per-call check:** with runtime validation on, a $\boldsymbol{D}$ that is zero, negative, NaN, or too small to tell
   from round-off is rejected. Without it, the result of a singular state is unspecified, typically `inf` or
   NaN.
 - **Models that are singular everywhere** (a massless link on a moving joint) are caught once, in every
   build: by the URDF loader (`check_inertia`), or by `check_joint_space_inertia(model)` for a model built
   in code.
 - **"Too small"** is relative to the body's subtree: $128\,\varepsilon$ times a bound on the inertia below it
-  along the joint axes (`Model::joint_inertia_tolerance()`). So a light finger ($I_{zz} = 10^{-7}$) works in
+  along the joint axes (`Model::joint_inertia_tolerance()`). So a light finger ($\boldsymbol{\mathcal{I}}_{zz} = 10^{-7}$) works in
   `float`, a heavy trunk does not raise the floor of its light branches, and a singular model is rejected
   at any scale.
 - **Multi-DoF joints** keep every Cholesky pivot above $128\,\varepsilon$ times the largest entry of their block.
@@ -85,7 +85,7 @@ ABA eliminates each joint through its joint-space inertia $D = S^{\mathsf T} I^A
 
 ### ABA failure reporting
 
-With per-call checks on, when a robot's $D$ is rejected:
+With per-call checks on, when a robot's $\boldsymbol{D}$ is rejected:
 
 - **That robot's whole output is NaN:** the accelerations of `aba`, the inverse mass matrix, every output of
   `aba_derivatives`. It is never stale or partly written.

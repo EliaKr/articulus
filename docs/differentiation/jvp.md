@@ -1,7 +1,7 @@
 # JVPs: forward mode
 
 A Jacobian-vector product gives the output change along one input direction,
-$\delta y=J\delta x$, without constructing the Jacobian. Use it for directional
+$\delta \boldsymbol{y}=\boldsymbol{J}\delta \boldsymbol{x}$, without constructing the Jacobian. Use it for directional
 sensitivities or forward propagation through a pipeline.
 
 === "Python"
@@ -20,8 +20,8 @@ sensitivities or forward propagation through a pipeline.
 |---|---|---|
 | `rnea_jvp` | `(dq, dv, da)` | `tau`, `dtau` |
 | `aba_jvp` | `(dq, dv, dtau)` | `a`, `da` |
-| `mass_matvec` | vector `x` | $M(q)x$ |
-| `inverse_mass_matvec` | vector `x` | $M(q)^{-1}x$ |
+| `mass_matvec` | vector `x` | $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$ |
+| `inverse_mass_matvec` | vector `x` | $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$ |
 
 `dq` uses the body-local tangent layout and has `nv` entries, including for quaternion joints.
 RNEA and ABA accept optional body-local external wrenches and their directions. Their products

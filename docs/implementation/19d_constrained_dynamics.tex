@@ -5,38 +5,38 @@
 
 \code{constrained\_dynamics.hpp} solves the forward dynamics under a \code{ContactSet},
 \begin{equation*}
-  Ma+h-J_c^{\mathsf T}\lambda=\tau ,\qquad \code{contact\_acceleration}(q,v,a)+\gamma=0 ,
+  \boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}-\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}=\boldsymbol{\tau} ,\qquad \code{contact\_acceleration}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})+\boldsymbol{\mathcal{C}}=0 ,
 \end{equation*}
-for $(a,\lambda)$, with $\lambda$ in the contacts' coordinates as the dynamics of Section~\ref{sec:impl-contacts} take
-it. Next to \code{constrained\_aba} are \code{impulse\_dynamics} ($v^+$ and the impulses of an impact with restitution
-$e$) and \code{delassus} ($G=J_cM^{-1}J_c^{\mathsf T}+\epsilon I$). Each has \code{\_jvp}, \code{\_vjp} and dense
+for $(\boldsymbol{a},\boldsymbol{\lambda})$, with $\boldsymbol{\lambda}$ in the contacts' coordinates as the dynamics of Section~\ref{sec:impl-contacts} take
+it. Next to \code{constrained\_aba} are \code{impulse\_dynamics} ($\boldsymbol{v}^+$ and the impulses of an impact with restitution
+$\boldsymbol{e}$) and \code{delassus} ($\boldsymbol{G}=\boldsymbol{J}_c\boldsymbol{M}^{-1}\boldsymbol{J}_c^{\mathsf T}+\epsilon \boldsymbol{I}$). Each has \code{\_jvp}, \code{\_vjp} and dense
 \code{\_derivatives} in the split headers, and the SIMD (\code{simd::}) and CUDA (\code{cuda::}, on the
 batch's attached set) versions take the same arguments, robot-major, as the other batched functions.
 
 \code{ConstraintSettings} (\code{model/contacts.hpp}) selects the solver (\code{Recursive} or \code{Direct}), the
 proximal parameter $\mu$ and its adaptation (\code{mu\_min}, \code{mu\_decrease}, \code{mu\_stall}), the tolerance and
 the refinement limit, and the Baumgarte gains \code{Kp}, \code{Kd}. The optional references are seven values per
-contact (a unit quaternion $w,x,y,z$ and a position); without them \code{Kp} is unused. Every call returns a
+contact (a unit quaternion $\boldsymbol{w},\boldsymbol{x},\boldsymbol{y},\boldsymbol{z}$ and a position); without them \code{Kp} is unused. Every call returns a
 \code{ConstraintResult} (refinements and final residual; the largest over a SIMD batch, with each pack's in the
 workspace), and CUDA keeps each robot's in the batch (\code{download\_constraint\_status}). The derivatives assume a
 converged solve.
 
 Body-local external wrenches (\code{external\_forces}, and \code{external\_force\_tangents} for the JVPs, in
-\code{aba}'s layouts) enter as in \code{aba}, as $\tau+\sum_BJ_B^{\mathsf T}f_B$: the context's \code{external\_force}
+\code{aba}'s layouts) enter as in \code{aba}, as $\boldsymbol{\tau}+\sum_B\boldsymbol{J}_B^{\mathsf T}\boldsymbol{f}_B$: the context's \code{external\_force}
 already adds the contacts' wrenches to them, so both solvers, the RNEA residual of the derivatives and
 \code{rnea\_derivatives} of the dense ones see them with no other change. Their cotangent is not an output:
-it is $J_B(q)\bar\tau$, the bodies' velocities at $v=\bar\tau$ (Math.~equation~\eqref{math:eq:guide-external-cotangent}),
+it is $\boldsymbol{J}_B(\boldsymbol{q})\bar{\boldsymbol{\tau}}$, the bodies' velocities at $\boldsymbol{v}=\bar{\boldsymbol{\tau}}$ (Math.~equation~\eqref{math:eq:guide-external-cotangent}),
 which \code{articulus.torch} computes with \code{forward\_velocities}. SIMD threads them through
 \code{ConstraintExternal} (null for impulses and the frame-only passes); CUDA reads the wrenches uploaded to the batch.
 \code{simd::step} and \code{simd::constrained\_step} take them as well (as \code{aba}'s and \code{constrained\_aba}'s), and
-\code{constrained\_step}'s given-force set is \code{applied}, added as $J_a^{\mathsf T}f_a$.
+\code{constrained\_step}'s given-force set is \code{applied}, added as $\boldsymbol{J}_a^{\mathsf T}\boldsymbol{f}_a$.
 
 \begin{caveatbox}{redundant contacts}
 Redundant contacts (a singular Delassus matrix) get the forces of least norm in the contacts' frames, the tangents of
-least norm, and VJPs that project $\bar\lambda$ onto the range of the frame-space $G$
+least norm, and VJPs that project $\bar{\boldsymbol{\lambda}}$ onto the range of the frame-space $\boldsymbol{G}$
 (Math.~Section~\ref{math:sec:constrained-dynamics}, its caution box). For World wrenches the frame norm is not the norm of
-the coordinates. The forces' error is about the tolerance over $G$'s smallest nonzero eigenvalue, single precision
-needs $\kappa(G)$ well below $10^5$, and the recursive solve's roundoff is about $\epsilon/\mu$ of its size.
+the coordinates. The forces' error is about the tolerance over $\boldsymbol{G}$'s smallest nonzero eigenvalue, single precision
+needs $\kappa(\boldsymbol{G})$ well below $10^5$, and the recursive solve's roundoff is about $\epsilon/\mu$ of its size.
 \end{caveatbox}
 
 \subsection{The recursive solver}
@@ -45,22 +45,22 @@ Derived in Math.~Section~\ref{math:sec:constrained-dynamics}.
 
 The core is \code{detail/core/constrained\_aba.hpp}, shared by the three backends through their contexts.
 \begin{itemize}
-\item \textbf{Factorization.} \code{add\_constraint\_inertias} adds $k\Ad{T_f}^{\mathsf T}P_c\Ad{T_f}$ to each contact body's
+\item \textbf{Factorization.} \code{add\_constraint\_inertias} adds $k\Ad{\boldsymbol{T}_f}^{\mathsf T}\boldsymbol{P}_c\Ad{\boldsymbol{T}_f}$ to each contact body's
   \code{articulated\_inertia()} inside ABA's position-only pass (\code{constraint\_factorization}); the clustered mimic
-  pass takes the same hook. The factors depend on $(q,\mu)$ only.
+  pass takes the same hook. The factors depend on $(\boldsymbol{q},\mu)$ only.
 \item \textbf{Offsets and residual.} \code{constraint\_dynamics\_offsets} (\code{constraint\_solve\_offsets} for a
-  $K$-solve, \code{impulse\_offsets} for the impulses) writes each contact's $o_c$ (velocity products and the
+  $\boldsymbol{K}$-solve, \code{impulse\_offsets} for the impulses) writes each contact's $\boldsymbol{o}_c$ (velocity products and the
   Baumgarte term, \code{constraint\_baumgarte}) into \code{constraint\_offset()}; \code{constraint\_residual} is
-  $\rho_c=P_c\Ad{T_f}A_b+o_c$ in the frame. The coordinate maps $Q_c$, $Q_c^{-1}$ and $Q_c^{-\mathsf T}$ are
+  $\boldsymbol{\rho}_c=\boldsymbol{P}_c\Ad{\boldsymbol{T}_f}\boldsymbol{\mathcal{A}}_b+\boldsymbol{o}_c$ in the frame. The coordinate maps $\boldsymbol{Q}_c$, $\boldsymbol{Q}_c^{-1}$ and $\boldsymbol{Q}_c^{-\mathsf T}$ are
   \code{constraint\_motion\_to\_coordinates}, \code{constraint\_motion\_from\_coordinates} and
   \code{constraint\_force\_to\_coordinates}.
 \item \textbf{Refinements.} \code{constraint\_iterate} runs the matrix-free mass solve
-  (\code{solve\_mass\_from\_aba\_factors}, or the clustered one) with the bias $\Ad{T_f}^{\mathsf T}(\lambda_f-ko_c)$ and
+  (\code{solve\_mass\_from\_aba\_factors}, or the clustered one) with the bias $\Ad{\boldsymbol{T}_f}^{\mathsf T}(\boldsymbol{\lambda}_f-k\boldsymbol{o}_c)$ and
   solves for the change since the base solve, kept in \code{constraint\_base\_data} and \code{constraint\_base\_force()}.
   On a stall it lowers $\mu$ and calls its \code{resolve} callback, which refactors and solves again at the current
-  $\lambda_f$ (\code{constraint\_dynamics\_solve} for the dynamics, \code{constraint\_system\_solve} for a $K$-solve).
-\item \textbf{The $K$-solve.} \code{constrained\_solve} solves $Mx-J_c^{\mathsf T}y=b_1$, $J_cx=b_2$ on the same
-  machinery; the impulses (\code{impulse\_dynamics}), the JVPs and the VJPs use it. The VJPs solve with $K^{\mathsf T}$
+  $\boldsymbol{\lambda}_f$ (\code{constraint\_dynamics\_solve} for the dynamics, \code{constraint\_system\_solve} for a $\boldsymbol{K}$-solve).
+\item \textbf{The $\boldsymbol{K}$-solve.} \code{constrained\_solve} solves $\boldsymbol{M}\boldsymbol{x}-\boldsymbol{J}_c^{\mathsf T}\boldsymbol{y}=\boldsymbol{\mathcal{B}}_1$, $\boldsymbol{J}_c\boldsymbol{x}=\boldsymbol{\mathcal{B}}_2$ on the same
+  machinery; the impulses (\code{impulse\_dynamics}), the JVPs and the VJPs use it. The VJPs solve with $\boldsymbol{K}^{\mathsf T}$
   by sign flips (\code{negate\_coordinate\_cotangents}).
 \end{itemize}
 The context supplies the state the core reads and writes: \code{constraint\_force()}, \code{constraint\_base\_force()},
@@ -71,7 +71,7 @@ decide, so they cannot force refinements); a CUDA context answers for its own ro
 
 \paragraph{Warm start.} With \code{ConstraintSettings::warm\_start}, \code{constrained\_aba} and \code{impulse\_dynamics}
 start from the forces already in their output, read through the context's \code{load\_contact\_motion} and mapped into
-the frames by \code{constraint\_force\_from\_coordinates} ($Q_c^{\mathsf T}$; \code{load\_constraint\_forces}), after the
+the frames by \code{constraint\_force\_from\_coordinates} ($\boldsymbol{Q}_c^{\mathsf T}$; \code{load\_constraint\_forces}), after the
 offsets have zeroed \code{constraint\_force()}. Nothing else changes: the first solve already takes
 \code{constraint\_force()} in its bias. The K-solves of the JVPs and VJPs still start from zero, so their tangents stay
 least-norm. The Python bindings and \code{articulus.torch} pass a \code{lambda\_guess} (\code{impulse\_guess}) by copying
@@ -81,43 +81,43 @@ is the forward's, without refinements.
 \subsection{The direct solver}
 
 \code{detail/constraint\_dense.hpp} is the dense solve in the contacts' frames, all \code{ARTICULUS\_HD} so the three
-backends share it. Its inputs are $M$ from \code{crba}, the frames' Jacobian $J_{\mathrm{loc}}$ and each contact frame's
+backends share it. Its inputs are $\boldsymbol{M}$ from \code{crba}, the frames' Jacobian $\boldsymbol{J}_{\mathrm{loc}}$ and each contact frame's
 world transform (12 values per contact):
 \begin{itemize}
-\item \textbf{The factor.} \code{detail/tree\_factor.hpp} factors $M=L^{\mathsf T}DL$ in place on the tree's sparsity
+\item \textbf{The factor.} \code{detail/tree\_factor.hpp} factors $\boldsymbol{M}=L^{\mathsf T}\boldsymbol{D}L$ in place on the tree's sparsity
   (\code{tree\_factor}) and solves with it (\code{tree\_solve}, \code{tree\_solve\_lt}, \code{tree\_solve\_l}) on
   row-major blocks, one coordinate per row, so each step is a row operation across all right-hand sides. The sparsity is
   \code{ModelView::coordinate\_parent}, each coordinate's parent coordinate, built by \code{Model::add\_body} from the
   ancestor columns and uploaded by \code{DeviceModel}; with mimic joints the view points at the chain $i-1$ instead.
-\item \textbf{$J_{\mathrm{loc}}$ and the frames} come from a pass the call makes anyway:
-  \code{constraint\_frame\_jacobian} walks each contact's path ($P_c\,\Ad{{}^fT_b}S_k$ through the context's
+\item \textbf{$\boldsymbol{J}_{\mathrm{loc}}$ and the frames} come from a pass the call makes anyway:
+  \code{constraint\_frame\_jacobian} walks each contact's path ($\boldsymbol{P}_c\,\Ad{{}^f\boldsymbol{T}_b}\boldsymbol{\mathcal{S}}_k$ through the context's
   \code{add\_contact\_jacobian\_entry}, which knows each backend's layout and folds mimic columns into their sources), and
   \code{store\_constraint\_frames} writes the transforms through the context's \code{store\_constraint\_frame}. The
-  derivatives' walk \code{constraint\_residual\_derivatives} emits $J_{\mathrm{loc}}$ alongside the residual's columns.
-\item \textbf{The coordinate maps} $Q_c$, $Q_c^{-1}$, $Q_c^{-\mathsf T}$ are applied per contact block by
+  derivatives' walk \code{constraint\_residual\_derivatives} emits $\boldsymbol{J}_{\mathrm{loc}}$ alongside the residual's columns.
+\item \textbf{The coordinate maps} $\boldsymbol{Q}_c$, $\boldsymbol{Q}_c^{-1}$, $\boldsymbol{Q}_c^{-\mathsf T}$ are applied per contact block by
   \code{constraint\_frame\_map}, to all the columns of a row-major block at once, loading each transform once.
-\item \textbf{\code{ConstraintDenseSolve}} forms $U^{\mathsf T}=L^{-\mathsf T}J_{\mathrm{loc}}^{\mathsf T}$ and
-  $G=UD^{-1}U^{\mathsf T}$ (skipping $U$'s zeros), factors $G$ by Cholesky with a singularity threshold of
-  $100\,m\,\epsilon$ times its largest pivot, and on a singular $G$ refines on $G+\mu I$ (with a residual-based stop, so
-  roundoff in the null space does not grow) or, for $\mu=0$, takes the pseudo-inverse $Q\,(Q^{\mathsf T}GQ)^{-1}Q^{\mathsf T}$.
-  \code{project} maps onto $G$'s range by $QQ^{\mathsf T}$. $Q$ comes from a pivoted Cholesky of $G$ (the largest
-  remaining pivot each step, down to the same threshold), its $r$ columns orthonormalized by modified Gram--Schmidt run
-  twice, in $O(m^2r)$. \code{solve} applies $K^{-1}$ to $N$ columns by Math.~equation~\eqref{math:eq:constraint-k-columns};
-  the triangular solves with $G$'s factor skip its zero blocks.
+\item \textbf{\code{ConstraintDenseSolve}} forms $\boldsymbol{\mathcal{U}}^{\mathsf T}=L^{-\mathsf T}\boldsymbol{J}_{\mathrm{loc}}^{\mathsf T}$ and
+  $\boldsymbol{G}=\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}^{\mathsf T}$ (skipping $\boldsymbol{\mathcal{U}}$'s zeros), factors $\boldsymbol{G}$ by Cholesky with a singularity threshold of
+  $100\,m\,\epsilon$ times its largest pivot, and on a singular $\boldsymbol{G}$ refines on $\boldsymbol{G}+\mu \boldsymbol{I}$ (with a residual-based stop, so
+  roundoff in the null space does not grow) or, for $\mu=0$, takes the pseudo-inverse $\boldsymbol{Q}\,(\boldsymbol{Q}^{\mathsf T}\boldsymbol{G}\boldsymbol{Q})^{-1}\boldsymbol{Q}^{\mathsf T}$.
+  \code{project} maps onto $\boldsymbol{G}$'s range by $\boldsymbol{Q}\boldsymbol{Q}^{\mathsf T}$. $\boldsymbol{Q}$ comes from a pivoted Cholesky of $\boldsymbol{G}$ (the largest
+  remaining pivot each step, down to the same threshold), its $\boldsymbol{r}$ columns orthonormalized by modified Gram--Schmidt run
+  twice, in $O(m^2\boldsymbol{r})$. \code{solve} applies $\boldsymbol{K}^{-1}$ to $N$ columns by Math.~equation~\eqref{math:eq:constraint-k-columns};
+  the triangular solves with $\boldsymbol{G}$'s factor skip its zero blocks.
 \end{itemize}
 \code{ConstraintDirect} pairs the scratch with its sizes. It is a value: the solve's state (singular, refined) lives in
 the copy that \code{prepare} ran on, so a caller that factors through \code{direct.dense} must keep using
 \code{direct.dense}.
 
-The scalar direct primal (\code{direct\_primal}) is one solve: \code{constraint\_rnea\_free} runs RNEA at $a=0$ for $h$
-and the residual $\rho$ in the frames, and \code{direct\_solve\_frames} solves $K(a,\lambda_f)=(\tau-h,-\rho)$. The SIMD and
+The scalar direct primal (\code{direct\_primal}) is one solve: \code{constraint\_rnea\_free} runs RNEA at $\boldsymbol{a}=0$ for $\boldsymbol{h}$
+and the residual $\boldsymbol{\rho}$ in the frames, and \code{direct\_solve\_frames} solves $\boldsymbol{K}(\boldsymbol{a},\boldsymbol{\lambda}_f)=(\boldsymbol{\tau}-\boldsymbol{h},-\boldsymbol{\rho})$. The SIMD and
 CUDA direct primals keep the free ABA (\code{constraint\_free\_dynamics}), vectorized or per thread, and solve
-$G\lambda_f=-\rho_{\mathrm{free}}$.
+$\boldsymbol{G}\boldsymbol{\lambda}_f=-\boldsymbol{\rho}_{\mathrm{free}}$.
 
 \subsection{Derivatives}
 
 Derived in Math.~Section~\ref{math:sec:constrained-derivatives}. Every derivative evaluates the residuals at the
-solution the primal call just returned, and solves with $K$ on that call's factors (the recursive solver's, or the
+solution the primal call just returned, and solves with $\boldsymbol{K}$ on that call's factors (the recursive solver's, or the
 dense solve's). Table~\ref{tab:constrained-derivatives-code} maps the math to the code.
 
 \begin{table}[ht]
@@ -127,34 +127,34 @@ dense solve's). Table~\ref{tab:constrained-derivatives-code} maps the math to th
 \toprule
 Math (Section~\ref{math:sec:constrained-derivatives}) & Code\\
 \midrule
-$\delta R_1$ at fixed $(a,\lambda)$ & \code{rnea} then \code{rnea\_jvp\_tangent} with \code{contact\_forces} $=\lambda$ and
+$\delta \boldsymbol{R}_1$ at fixed $(\boldsymbol{a},\boldsymbol{\lambda})$ & \code{rnea} then \code{rnea\_jvp\_tangent} with \code{contact\_forces} $=\boldsymbol{\lambda}$ and
   \code{da\_input} null (\code{constrained\_aba\_tangent\_rhs})\\
-$\delta R_2$, eq.~\eqref{math:eq:constraint-baumgarte-tangent}, \eqref{math:eq:constraint-error-tangent} &
+$\delta \boldsymbol{R}_2$, eq.~\eqref{math:eq:constraint-baumgarte-tangent}, \eqref{math:eq:constraint-error-tangent} &
   \code{constraint\_residual\_jvp}: gravity-free forward passes, \code{contact\_acceleration\_tangent},
-  \code{add\_baumgarte\_jvp} (\code{constraint\_placement\_error\_tangent} for $\delta e$)\\
-the $K$-solve, eq.~\eqref{math:eq:constraint-k-proximal}, \eqref{math:eq:constraint-k-direct} &
-  \code{constrained\_solve} (offsets $o=-Q^{-1}b_2$ from \code{constraint\_solve\_offsets}); the direct path's
+  \code{add\_baumgarte\_jvp} (\code{constraint\_placement\_error\_tangent} for $\delta \boldsymbol{e}$)\\
+the $\boldsymbol{K}$-solve, eq.~\eqref{math:eq:constraint-k-proximal}, \eqref{math:eq:constraint-k-direct} &
+  \code{constrained\_solve} (offsets $\boldsymbol{o}=-\boldsymbol{Q}^{-1}\boldsymbol{\mathcal{B}}_2$ from \code{constraint\_solve\_offsets}); the direct path's
   \code{ConstraintDenseSolve::solve}\\
-$K\transpose$ by sign flips, eq.~\eqref{math:eq:constraint-k-transpose} & \code{constrained\_aba\_cotangent}:
+$\boldsymbol{K}\transpose$ by sign flips, eq.~\eqref{math:eq:constraint-k-transpose} & \code{constrained\_aba\_cotangent}:
   \code{negated\_contact\_values}, the solve, \code{negate\_contact\_values}\\
-$\partial R_1\transpose w_1$, $\partial R_2\transpose w_2$, eq.~\eqref{math:eq:constraint-cotangent} &
-  \code{constrained\_aba\_pullback}: \code{rnea\_vjp\_reverse} with \code{tau\_bar\_input} $=w_1$, then
+$\partial \boldsymbol{R}_1\transpose \boldsymbol{w}_1$, $\partial \boldsymbol{R}_2\transpose \boldsymbol{w}_2$, eq.~\eqref{math:eq:constraint-cotangent} &
+  \code{constrained\_aba\_pullback}: \code{rnea\_vjp\_reverse} with \code{tau\_bar\_input} $=\boldsymbol{w}_1$, then
   \code{constraint\_residual\_vjp} (\code{seed\_contact\_acceleration\_cotangents}, \code{add\_baumgarte\_vjp},
   \code{finish\_contact\_acceleration\_vjp}) and \code{negate\_coordinate\_cotangents}\\
-the projection of $\bar\lambda$ & \code{direct\_project\_cotangent} (\code{ConstraintDenseSolve::project}); the
+the projection of $\bar{\boldsymbol{\lambda}}$ & \code{direct\_project\_cotangent} (\code{ConstraintDenseSolve::project}); the
   recursive VJPs call it only when their cotangent solve did not converge\\
-$K^{-1}$ and the dense derivatives, eq.~\eqref{math:eq:constraint-k-inverse}, \eqref{math:eq:constraint-dense} &
+$\boldsymbol{K}^{-1}$ and the dense derivatives, eq.~\eqref{math:eq:constraint-k-inverse}, \eqref{math:eq:constraint-dense} &
   \code{constrained\_aba\_derivatives}: \code{crba}, one run (with the direct solver, its primal by
   \code{direct\_primal}, then the residual's walk at it; otherwise \code{constraint\_dense\_matrices}), then
-  \code{rnea\_derivatives} with \code{ContactForces} at $(a,\lambda)$, \code{solve(Dq, -1, R2q, -1)} straight into the
+  \code{rnea\_derivatives} with \code{ContactForces} at $(\boldsymbol{a},\boldsymbol{\lambda})$, \code{solve(Dq, -1, R2q, -1)} straight into the
   outputs, and \code{forces\_rows\_to\_coordinates}\\
 the walk, eq.~\eqref{math:eq:constraint-walk} & \code{constraint\_residual\_derivatives} and
   \code{constraint\_residual\_column} (\code{core/constrained\_aba\_derivatives.hpp})\\
 the impulses, eq.~\eqref{math:eq:impulse-residuals}--\eqref{math:eq:impulse-cotangent} &
   \code{impulse\_dynamics\_tangent\_rhs} and \code{impulse\_dynamics\_pullback} (RNEA at rest with \code{a\_input}
-  $=\Delta v$, the contact accelerations at rest with \code{a\_input} $=w$); dense: the primal on the factors with the
-  direct solver, \code{rnea\_derivatives} on a gravity-free view, and for $v$ a solve with $B_1=0$ and the frames'
-  Jacobian scaled by $-(1+e)$\\
+  $=\Delta \boldsymbol{v}$, the contact accelerations at rest with \code{a\_input} $=\boldsymbol{w}$); dense: the primal on the factors with the
+  direct solver, \code{rnea\_derivatives} on a gravity-free view, and for $\boldsymbol{v}$ a solve with $\boldsymbol{B}_1=0$ and the frames'
+  Jacobian scaled by $-(1+\boldsymbol{e})$\\
 \bottomrule
 \end{tabular}
 \caption{The constrained dynamics' derivatives in the code.}
@@ -162,24 +162,24 @@ the impulses, eq.~\eqref{math:eq:impulse-residuals}--\eqref{math:eq:impulse-cota
 \end{table}
 
 \paragraph{Reuse.} The JVP and VJP add to the primal one RNEA pass with its tangent or reverse pass, one pass of the
-contact accelerations, and the $K$-solve's refinements, which reuse the primal's factors (the recursive solver's
-factors depend on $(q,\mu)$ only). The dense derivatives add \code{rnea\_derivatives}, \code{crba} and its factor, one
-walk per contact and the column solves; the factored $M$ and $G$ serve all three inputs $(q,v,\tau)$, and with the direct
-solver the primal too. The impulses' dense derivatives take $\partial R_1/\partial q$ from the at-rest form of the RNEA
+contact accelerations, and the $\boldsymbol{K}$-solve's refinements, which reuse the primal's factors (the recursive solver's
+factors depend on $(\boldsymbol{q},\mu)$ only). The dense derivatives add \code{rnea\_derivatives}, \code{crba} and its factor, one
+walk per contact and the column solves; the factored $\boldsymbol{M}$ and $\boldsymbol{G}$ serve all three inputs $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$, and with the direct
+solver the primal too. The impulses' dense derivatives take $\partial \boldsymbol{R}_1/\partial \boldsymbol{q}$ from the at-rest form of the RNEA
 derivatives (\code{AtRest} in \code{detail/core/rnea\_derivatives.hpp}, reached through
 \code{detail::rnea\_derivatives\_at\_rest}, \code{simd::rnea\_derivatives\_impl<false, true>} and the internal
-\code{cuda::rnea\_derivatives\_at\_rest}): no gravity, no $C_i$ matrices and no $\partial\tau/\partial v$, in one call
+\code{cuda::rnea\_derivatives\_at\_rest}): no gravity, no $\boldsymbol{C}_i$ matrices and no $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$, in one call
 on every backend.
 
 \paragraph{Redundant contacts.} The scalar and SIMD recursive VJPs read the status of their cotangent solve; when it did
-not converge they build the frame maps and the dense solve and rerun with $Q\,P\,Q^{-1}\bar\lambda$. With a force
+not converge they build the frame maps and the dense solve and rerun with $\boldsymbol{Q}\,\boldsymbol{P}\,\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$. With a force
 cotangent the first attempt runs with \code{stop\_at\_stall(settings)} (\code{core/constrained\_aba.hpp}): its
 refinements stop at a plateau, a residual norm that shrinks by less than a tenth while still a hundred times above the
-tolerance, since an unprojected $\bar\lambda$ of redundant contacts has no exact solution and the attempt would otherwise
+tolerance, since an unprojected $\bar{\boldsymbol{\lambda}}$ of redundant contacts has no exact solution and the attempt would otherwise
 lower $\mu$ to \code{mu\_min} and run to \code{max\_iterations}. Stalls near the tolerance (roundoff, in single
 precision especially) still lower $\mu$ as usual. The rerun uses the settings themselves. A SIMD pack reruns
 as a whole. CUDA does the same per robot with the device flag of the next subsection. The tangents need no special
-case: the refinements start from $y_f=0$ and return the least-norm $\delta\lambda_f$.
+case: the refinements start from $\boldsymbol{y}_f=0$ and return the least-norm $\delta\boldsymbol{\lambda}_f$.
 
 \subsection{Backends}
 
@@ -189,25 +189,25 @@ case: the refinements start from $y_f=0$ and return the least-norm $\delta\lambd
   tests cover every call and both solvers).
 \item \textbf{SIMD.} \code{simd::Workspace::reserve\_constraints} sizes per-slot forces, bases and offsets and three
   batch-sized contact-value arrays; the direct and dense paths (\code{constraint\_batch}) reserve them first.
-  \code{ConstraintBatch} holds \code{simd::crba}'s $M$, and $J_{\mathrm{loc}}$ and the frames' transforms from the
-  pass that needs them (\code{constraint\_frame\_pass}, after \code{begin\_frame\_pass} zeroes $J_{\mathrm{loc}}$: the walk
-  adds). $M$ and $J_{\mathrm{loc}}$ are robot-major; the frames are kept lane-wise (entry-major with the robots
+  \code{ConstraintBatch} holds \code{simd::crba}'s $\boldsymbol{M}$, and $\boldsymbol{J}_{\mathrm{loc}}$ and the frames' transforms from the
+  pass that needs them (\code{constraint\_frame\_pass}, after \code{begin\_frame\_pass} zeroes $\boldsymbol{J}_{\mathrm{loc}}$: the walk
+  adds). $\boldsymbol{M}$ and $\boldsymbol{J}_{\mathrm{loc}}$ are robot-major; the frames are kept lane-wise (entry-major with the robots
   inside), as the passes store them. The dense work runs on whole packs on the worker
-  threads: \code{constraint\_pack} gathers a pack's $M$, $J_{\mathrm{loc}}$ and frames (transposing loads of the
+  threads: \code{constraint\_pack} gathers a pack's $\boldsymbol{M}$, $\boldsymbol{J}_{\mathrm{loc}}$ and frames (transposing loads of the
   robot-major blocks; a short last pack repeats its last robot) into the pack scratch of
   \code{Workspace::constraint\_packs}, sized before the parallel loop (\code{reserve\_constraint\_packs}), and the dense
   solve runs with $T$ a pack (\code{simd/detail/pack\_dense.hpp} gives its lane-wise tests). A pack takes that path only
-  when every lane's $M$ and $G$ factor exactly; otherwise the solve sets \code{fallback} and the pack's robots go through
+  when every lane's $\boldsymbol{M}$ and $\boldsymbol{G}$ factor exactly; otherwise the solve sets \code{fallback} and the pack's robots go through
   the scalar solve one by one (\code{constraint\_robot}), so redundant contacts keep their least-norm semantics. The direct
   primal (\code{direct\_run}), the dense derivatives (\code{constraint\_dense\_packs}; with the direct solver on the
   primal's batch, one CRBA) and \code{simd::delassus} run this way; the direct JVPs and VJPs still solve robot by robot.
   A robot-major configuration is transposed for the dense SIMD functions.
 \item \textbf{CUDA.} \code{src/cuda/constrained\_dynamics.cu}: one thread per robot for the recursive solver, per-robot
-  dense scratch for the direct solver and the derivatives (\code{ensure\_constraint\_dense\_storage}), $M$ from
-  \code{cuda::crba}, and $J_{\mathrm{loc}}$ and the frames written by each thread for its robot (\code{frame\_pass}). The
+  dense scratch for the direct solver and the derivatives (\code{ensure\_constraint\_dense\_storage}), $\boldsymbol{M}$ from
+  \code{cuda::crba}, and $\boldsymbol{J}_{\mathrm{loc}}$ and the frames written by each thread for its robot (\code{frame\_pass}). The
   recursive VJP runs once with a device flag (the last entry of the batch's status array), which a robot whose
-  cotangent solve did not converge sets. With a $\bar\lambda$, the CRBA (\code{cuda::crba\_if}), the frames and the
-  rerun with $\bar\lambda$ projected are always launched and return at once when the flag is clear: the host never
+  cotangent solve did not converge sets. With a $\bar{\boldsymbol{\lambda}}$, the CRBA (\code{cuda::crba\_if}), the frames and the
+  rerun with $\bar{\boldsymbol{\lambda}}$ projected are always launched and return at once when the flag is clear: the host never
   reads the flag, so the VJP neither synchronizes nor breaks a CUDA graph capture. \code{cuda::delassus} is one kernel
   (\code{maps\_kernel}). The dense derivatives set the solution on the
   batch for \code{rnea\_derivatives} and restore the batch's state. The contact forces the batch holds for the inverse

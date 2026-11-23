@@ -21,7 +21,7 @@ its own workspaces. [Workspaces](concepts/workspaces.md) has the full table and 
 
 ## How do I get the gradient of a loss through the dynamics?
 
-With a VJP: pass $\partial L/\partial y$ for the output, get $\partial L/\partial x$ for every input.
+With a VJP: pass $\partial L/\partial \boldsymbol{y}$ for the output, get $\partial L/\partial \boldsymbol{x}$ for every input.
 
 === "Python"
 

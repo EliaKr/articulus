@@ -9,16 +9,16 @@ values or a wrench of six, torque first) and coordinates (\code{Local}, \code{Lo
 point force \code{World} is read as \code{LocalWorldAligned}). It is built once and reused. Its forces are one array in
 the set's order, those the environment applies, so
 \begin{equation*}
-  \code{rnea}=Ma+h-J_c^{\mathsf T}\lambda ,\qquad \code{aba}=M^{-1}(\tau-h+J_c^{\mathsf T}\lambda) .
+  \code{rnea}=\boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}-\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda} ,\qquad \code{aba}=\boldsymbol{M}^{-1}(\boldsymbol{\tau}-\boldsymbol{h}+\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}) .
 \end{equation*}
 The RNEA and ABA families take a \code{ContactForces} \{set, forces, tangents, cotangents\} after their external
-forces, and the two add. The JVPs read the tangents (null is a fixed force), and the VJPs write $\bar\lambda$ to the
+forces, and the two add. The JVPs read the tangents (null is a fixed force), and the VJPs write $\bar{\boldsymbol{\lambda}}$ to the
 cotangents (null skips it). \code{nonlinear\_effects} and its JVP and VJP take contacts as RNEA does. Next to them,
 \code{contacts.hpp} has the stacked Jacobian \code{contact\_jacobian}, the matrix-free product
 \code{contact\_jacobian\_transpose\_matvec}, and the residual \code{contact\_acceleration}, with \code{\_jvp} and
 \code{\_vjp} in \code{contacts\_jvp.hpp} and \code{contacts\_vjp.hpp}. The residual is the classical acceleration of a
 point contact and the time derivative of a wrench contact's twist, both in the contact's coordinates. For a point
-contact in \code{Local} axes this is $J_ca+\dot J_cv+\omega\times(J_cv)$, which agrees with $J_ca+\dot J_cv$ at a
+contact in \code{Local} axes this is $\boldsymbol{J}_c\boldsymbol{a}+\dot{\boldsymbol{J}}_c\boldsymbol{v}+\boldsymbol{\omega}\times(\boldsymbol{J}_c\boldsymbol{v})$, which agrees with $\boldsymbol{J}_c\boldsymbol{a}+\dot{\boldsymbol{J}}_c\boldsymbol{v}$ at a
 contact at rest (Math.~Section~\ref{math:sec:contacts}).
 
 \subsection{How contacts enter the cores}
@@ -36,17 +36,17 @@ cores as C++17) and do nothing for a context with none attached:
   hook & called from & does \\\hline
   \code{contact\_wrenches\_hook} & \code{initialize\_rnea\_forces}, \code{initialize\_aba} & the frame and body wrenches \\
   \code{contact\_tangents\_hook} & \code{initialize\_rnea\_forces\_jvp} & their tangents, rotation included \\
-  \code{contact\_cotangent\_hook} & \code{reverse\_initialize\_rnea\_forces} & keeps $-\bar F_b$ per body \\
-  \code{contact\_cotangents\_hook} & the end of \code{rnea\_vjp\_reverse} & $\bar\lambda$ and the rotation's $\bar q$ \\
+  \code{contact\_cotangent\_hook} & \code{reverse\_initialize\_rnea\_forces} & keeps $-\bar{\boldsymbol{\mathcal{F}}}_b$ per body \\
+  \code{contact\_cotangents\_hook} & the end of \code{rnea\_vjp\_reverse} & $\bar{\boldsymbol{\lambda}}$ and the rotation's $\bar{\boldsymbol{q}}$ \\
   \code{contact\_derivatives\_hook} & \code{rnea\_derivatives\_world\_passes} & the dense rotation term \\
 \end{tabular}
 \end{center}
-ABA's VJP and the clustered mimic VJP negate $\bar\lambda$ after their own negation of $\bar q$ and $\bar v$
+ABA's VJP and the clustered mimic VJP negate $\bar{\boldsymbol{\lambda}}$ after their own negation of $\bar{\boldsymbol{q}}$ and $\bar{\boldsymbol{v}}$
 (\code{negate\_contact\_cotangents}). The mapping is \code{core/contacts.hpp}, with the tangents, cotangents and the dense
 term in \code{contacts\_jvp.hpp}, \code{contacts\_vjp.hpp} and \code{contacts\_derivatives.hpp}. Forces in world
 coordinates read each body's transform from the world, \code{minv\_world\_transform()}, built from the joint transforms
 when a set has some (\code{contact\_world\_transforms}). The rotation of their tangent needs the bodies' pose tangents,
-one forward pass of $t_i=\Ad{T_i}t_{\pi(i)}+S_i\delta q_i$ into \code{contact\_motion()}. Its cotangent is one reduction
+one forward pass of $\boldsymbol{t}_i=\Ad{\boldsymbol{T}_i}t_{\pi(i)}+\boldsymbol{\mathcal{S}}_i\delta \boldsymbol{q}_i$ into \code{contact\_motion()}. Its cotangent is one reduction
 from the leaves, through \code{contact\_tangent()} as scratch. Both run only when a set has forces in world
 coordinates; Local contacts cost one pass over the contacts and nothing in the derivatives.
 
@@ -59,14 +59,14 @@ project, so there the entries add plainly.
 \subsection{The contact functions}
 
 \code{contact\_jacobian\_transpose\_matvec} is the leaves-to-root reduction of the contact wrenches,
-$y_k=S_k\cdot F_{b(k)}$ (\code{core/contact\_kinematics.hpp}). Its JVP carries the wrenches' tangents with the transport
-term $(S_i\delta q_i)\times^*F_i$, and its VJP broadcasts $\bar F$ from the root with
-\code{add\_transport\_cotangent}, then reads $\bar\lambda$ off $\bar F_b$ as the dynamics do.
-\code{contact\_jacobian} writes row $r$ as $J_c^{\mathsf T}e_r$: the body wrench of a unit force, reduced from the
+$\boldsymbol{y}_k=\boldsymbol{\mathcal{S}}_k\cdot \boldsymbol{\mathcal{F}}_{b(k)}$ (\code{core/contact\_kinematics.hpp}). Its JVP carries the wrenches' tangents with the transport
+term $(\boldsymbol{\mathcal{S}}_i\delta \boldsymbol{q}_i)\times^*\boldsymbol{\mathcal{F}}_i$, and its VJP broadcasts $\bar{\boldsymbol{\mathcal{F}}}$ from the root with
+\code{add\_transport\_cotangent}, then reads $\bar{\boldsymbol{\lambda}}$ off $\bar{\boldsymbol{\mathcal{F}}}_b$ as the dynamics do.
+\code{contact\_jacobian} writes row $\boldsymbol{r}$ as $\boldsymbol{J}_c^{\mathsf T}\boldsymbol{e}_r$: the body wrench of a unit force, reduced from the
 contact's body to the root, through the context's \code{add\_contact\_jacobian\_entry}, which places the entry in the
 backend's layout and a mimic column onto its source. It needs no frame Jacobian and no $6\times n_v$ scratch, and the
 same code serves the three backends. \code{contact\_acceleration} runs RNEA's velocity and gravity-free acceleration passes
-and reads each frame's $V$ and $A$. Its JVP adds the tangent passes and the pose tangents, and its VJP seeds the
+and reads each frame's $\boldsymbol{\mathcal{V}}$ and $\boldsymbol{\mathcal{A}}$. Its JVP adds the tangent passes and the pose tangents, and its VJP seeds the
 cotangents of the bodies' velocities and accelerations for RNEA-VJP's reverse passes.
 
 \subsection{Backends}
@@ -88,7 +88,7 @@ the world transforms. Each \code{\_pass}/\code{\_impl} takes an optional \code{C
   \item \code{Batch::upload\_contacts} attaches a set, and \code{clear\_contacts} detaches it;
   \item \code{upload\_contact\_forces} gives its forces, zero until then;
   \item \code{upload\_contact\_force\_tangent} gives the JVPs' tangents;
-  \item the VJPs write $\bar\lambda$ to \code{contact\_force\_bar\_device()}.
+  \item the VJPs write $\bar{\boldsymbol{\lambda}}$ to \code{contact\_force\_bar\_device()}.
 \end{itemize}
 The set's arrays live on the device as a \code{ContactSetView} inside the workspace view, with the per-body scratch and the world transforms, which attaching a
 set allocates. Only the kernels of the RNEA and ABA families and of \code{nonlinear\_effects} attach them to their
@@ -98,7 +98,7 @@ every call (\code{copy\_contacts\_to}, beside \code{copy\_external\_forces\_to})
 operation (\code{src/cuda/contacts.cu}).
 
 \paragraph{Python and torch.} \code{arti.ContactSet} wraps the C++ set; the dynamics take \code{contacts=} and
-\code{contact\_forces=}, and the VJPs return $\bar\lambda$ last when contacts are given. \code{articulus.torch} runs
+\code{contact\_forces=}, and the VJPs return $\bar{\boldsymbol{\lambda}}$ last when contacts are given. \code{articulus.torch} runs
 contact calls on CUDA batches of their own, one per set, so the plain dynamics' cached batches never carry a set; a
 caller's own \code{workspace=} gets the set for the call only.
 
@@ -106,11 +106,11 @@ caller's own \code{workspace=} gets the set for the call only.
 
 \begin{itemize}
   \item Primal identities on every model family: Local contacts equal the same wrenches as body external forces,
-  \code{rnea} with contacts equals $\code{rnea}-J_c^{\mathsf T}\lambda$ with $J_c$ from \code{contact\_jacobian}, and
+  \code{rnea} with contacts equals $\code{rnea}-\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}$ with $\boldsymbol{J}_c$ from \code{contact\_jacobian}, and
   ABA inverts it (\code{tests/core/contacts\_tests.cpp}).
-  \item Every JVP against central differences on the manifold, in $q$, $v$, $a$ or $\tau$ and $\lambda$; every VJP as
-  the adjoint of its JVP; the dense derivatives against the JVPs; $J_cv$ as each contact's velocity.
-  \item Pinocchio, on a random chain and on Go2's feet (\code{tests/pinocchio/contacts\_tests.cpp}): $J_c$ against
+  \item Every JVP against central differences on the manifold, in $\boldsymbol{q}$, $\boldsymbol{v}$, $\boldsymbol{a}$ or $\boldsymbol{\tau}$ and $\boldsymbol{\lambda}$; every VJP as
+  the adjoint of its JVP; the dense derivatives against the JVPs; $\boldsymbol{J}_c\boldsymbol{v}$ as each contact's velocity.
+  \item Pinocchio, on a random chain and on Go2's feet (\code{tests/pinocchio/contacts\_tests.cpp}): $\boldsymbol{J}_c$ against
   the frame Jacobians, RNEA and ABA with the same joint wrenches, the residual against the frames' classical and
   spatial accelerations, and the RNEA derivatives for Local contacts.
   \item SIMD and CUDA against the scalar backend robot by robot, through one oracle
@@ -118,6 +118,6 @@ caller's own \code{workspace=} gets the set for the call only.
   allocation checks for every contact path.
   \item Python: the same identities and adjoints, and \code{torch.autograd.gradcheck} with forward mode in every input,
   forces included, on CPU and CUDA.
-  \item Mutations of the rotation terms, the $\bar\lambda$ read-out, the SIMD robot-major indexing and the CUDA tree
+  \item Mutations of the rotation terms, the $\bar{\boldsymbol{\lambda}}$ read-out, the SIMD robot-major indexing and the CUDA tree
   copy are each caught.
 \end{itemize}

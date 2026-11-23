@@ -15,7 +15,7 @@ representation}: it must not change the physics.
 why an array is indexed the way it is.
 
 \textbf{Key rules.} Body frame $=$ joint frame; parents have smaller indices; a fixed
-joint has placement but no columns; anything independent of $q,v,a,\tau$ belongs in the
+joint has placement but no columns; anything independent of $\boldsymbol{q},\boldsymbol{v},\boldsymbol{a},\boldsymbol{\tau}$ belongs in the
 model, everything else in the workspace.
 \end{ataglance}
 
@@ -24,32 +24,32 @@ model, everything else in the workspace.
 The model is immutable algorithm metadata. It contains the rooted tree,
 joint models, fixed zero-configuration placements, body inertias, gravity,
 frame descriptors, coordinate offsets, and numerical tolerances. The model is
-the right place for values that are independent of $q$, $v$, $a$, and $\tau$.
+the right place for values that are independent of $\boldsymbol{q}$, $\boldsymbol{v}$, $\boldsymbol{a}$, and $\boldsymbol{\tau}$.
 The workspace is the right place for values that change during a call.
 Giving each robot of a batch its own inertias or gravity does not change the
 model; those values are per-run state of the batch
 (Section~\ref{sec:per-robot-parameters}).
 
 For a body $i$ with parent $\pi(i)$, the fixed placement is the pose
-$ {}^{\pi(i)}\!T_i^{\mathrm{tree}}$ of the body frame at zero configuration, which
-we call $i'$. A joint configuration produces a pose $g_i(q_i)$ of the moved body
+$ {}^{\pi(i)}\!\boldsymbol{T}_i^{\mathrm{tree}}$ of the body frame at zero configuration, which
+we call $i'$. A joint configuration produces a pose $\boldsymbol{T}_i(\boldsymbol{q}_i)$ of the moved body
 frame $i$ relative to $i'$. In pose form the two compose in the natural order,
-${}^{\pi(i)}\!T_i(q_i)={}^{\pi(i)}\!T_i^{\mathrm{tree}}\,g_i(q_i)$. The implementation
+${}^{\pi(i)}\!\boldsymbol{T}_i(\boldsymbol{q}_i)={}^{\pi(i)}\!\boldsymbol{T}_i^{\mathrm{tree}}\,\boldsymbol{T}_i(\boldsymbol{q}_i)$. The implementation
 composes the corresponding \emph{motion} transforms:
 \begin{equation}
-  \Ad{T_i(q_i)}
-    =\Ad{{}^{i}\!T^{J}_{i'}(q_i)}\;\Ad{{}^{i'}\!T_{\pi(i)}^{\mathrm{tree}}},
+  \Ad{\boldsymbol{T}_i(\boldsymbol{q}_i)}
+    =\Ad{{}^{i}\!\boldsymbol{T}^{J}_{i'}(\boldsymbol{q}_i)}\;\Ad{{}^{i'}\!\boldsymbol{T}_{\pi(i)}^{\mathrm{tree}}},
   \qquad
-  {}^{i}\!E_{\pi(i)}=R_i(q_i)\transpose\,{}^{i'}\!E^{\mathrm{tree}}_{\pi(i)},
+  {}^{i}\!\boldsymbol{E}_{\pi(i)}=\boldsymbol{R}_i(\boldsymbol{q}_i)\transpose\,{}^{i'}\!\boldsymbol{E}^{\mathrm{tree}}_{\pi(i)},
   \quad
-  {}^{\pi(i)}\!r_i={}^{\pi(i)}\!r^{\mathrm{tree}}_i
-    +\bigl({}^{i'}\!E^{\mathrm{tree}}_{\pi(i)}\bigr)\transpose t_i(q_i).
+  {}^{\pi(i)}\!\boldsymbol{r}_i={}^{\pi(i)}\!\boldsymbol{r}^{\mathrm{tree}}_i
+    +\bigl({}^{i'}\!\boldsymbol{E}^{\mathrm{tree}}_{\pi(i)}\bigr)\transpose \boldsymbol{t}_i(\boldsymbol{q}_i).
   \label{eq:guide-xup-composition}
 \end{equation}
 Note the order: the joint factor stands on the \emph{left}. Motion transforms are
 built from the \emph{inverse} poses (a motion is carried \emph{into} the frame), so
 the factors swap relative to pose composition, and the joint's own translation
-$t_i(q_i)$ (nonzero for prismatic, screw, and free joints) is expressed in the zero
+$\boldsymbol{t}_i(\boldsymbol{q}_i)$ (nonzero for prismatic, screw, and free joints) is expressed in the zero
 frame $i'$, which is why it is rotated by the tree rotation. The exact order is
 determined by the mapping direction, not by the visual order of names.
 
@@ -79,23 +79,23 @@ and CUDA launch geometry.
 
 \paragraph{The body frame is the joint frame.} A body's frame is, by definition, the
 frame in which its joint is described: the axis and pivot of the motion subspace
-$S_i$, the fixed placement $ \Ad{{}^{i'}\!T^{\mathrm{tree}}_{\pi(i)}}$, and the link inertia
-$(m,c,I_C)$ are all expressed in \emph{that} frame. The rotation centre of a
+$\boldsymbol{\mathcal{S}}_i$, the fixed placement $ \Ad{{}^{i'}\!\boldsymbol{T}^{\mathrm{tree}}_{\pi(i)}}$, and the link inertia
+$(m,\boldsymbol{c},\boldsymbol{I}_C)$ are all expressed in \emph{that} frame. The rotation centre of a
 revolute joint is the \emph{origin} of the body frame, so choosing the wrong frame as
 ``the body'' does not merely misplace the inertia; it moves the rotation axis.
 
 \paragraph{Merging.} With \code{merge\_fixed\_joints} enabled, links connected by
 fixed joints form a rigid \emph{component}; its links are folded into a single body
 and the merged-away links survive as frames. The merged inertia is the sum of the
-members' inertias expressed in the body frame. For members $\ell$ with placement
-$(R_\ell,r_\ell)$ in the body frame, mass $m_\ell$, COM $c_\ell$, and rotational
-inertia $I_\ell$ about the COM (member frame),
+members' inertias expressed in the body frame. For members $\boldsymbol{\ell}$ with placement
+$(\boldsymbol{R}_\ell,\boldsymbol{r}_\ell)$ in the body frame, mass $m_\ell$, COM $\boldsymbol{c}_\ell$, and rotational
+inertia $\boldsymbol{\mathcal{I}}_\ell$ about the COM (member frame),
 \begin{align}
   m&=\sum_\ell m_\ell,
-  &c&=\frac1m\sum_\ell m_\ell(R_\ell c_\ell+r_\ell),\\
-  I_C&=\sum_\ell\Bigl[R_\ell I_\ell R_\ell\transpose
-     +m_\ell\bigl(\norm{d_\ell}^2I_3-d_\ell d_\ell\transpose\bigr)\Bigr],
-  &d_\ell&=R_\ell c_\ell+r_\ell-c,
+  &\boldsymbol{c}&=\frac{1}{m}\sum_\ell m_\ell(\boldsymbol{R}_\ell \boldsymbol{c}_\ell+\boldsymbol{r}_\ell),\\
+  \boldsymbol{I}_C&=\sum_\ell\Bigl[\boldsymbol{R}_\ell \boldsymbol{\mathcal{I}}_\ell \boldsymbol{R}_\ell\transpose
+     +m_\ell\bigl(\norm{d_\ell}^2\boldsymbol{I}_3-d_\ell d_\ell\transpose\bigr)\Bigr],
+  &d_\ell&=\boldsymbol{R}_\ell \boldsymbol{c}_\ell+\boldsymbol{r}_\ell-\boldsymbol{c},
 \end{align}
 the parallel-axis theorem.
 
@@ -125,49 +125,49 @@ decoration link before the link its joint actually attaches to.
 
 
 \begin{derivbox}{Derivation: merging rigid links (mass, center of mass, inertia)}
-Let links $\ell$ be rigidly connected, with member-frame data $(m_\ell,c_\ell,I_\ell)$
+Let links $\boldsymbol{\ell}$ be rigidly connected, with member-frame data $(m_\ell,\boldsymbol{c}_\ell,\boldsymbol{\mathcal{I}}_\ell)$
 (mass, center of mass, rotational inertia \emph{about that center}, in the member frame)
-and member placement $(R_\ell,r_\ell)$ in the body frame.
+and member placement $(\boldsymbol{R}_\ell,\boldsymbol{r}_\ell)$ in the body frame.
 
 \textbf{Step 1: mass and center of mass.} Masses add, and the combined center of mass is
 the mass-weighted mean of the member centers written in the body frame,
-$c_\ell^{\mathrm{body}}=R_\ell c_\ell+r_\ell$:
+$\boldsymbol{c}_\ell^{\mathrm{body}}=\boldsymbol{R}_\ell \boldsymbol{c}_\ell+\boldsymbol{r}_\ell$:
 \begin{equation}
-  m=\sum_\ell m_\ell,\qquad c=\frac1m\sum_\ell m_\ell\,c_\ell^{\mathrm{body}} .
+  m=\sum_\ell m_\ell,\qquad \boldsymbol{c}=\frac{1}{m}\sum_\ell m_\ell\,\boldsymbol{c}_\ell^{\mathrm{body}} .
 \end{equation}
 
 \textbf{Step 2: rotate each member's inertia into the body axes.} The inertia tensor is
-$I=\int\rho\,(\norm{r}^2I_3-rr\transpose)\,dV$. Under a rotation $r'=Rr$,
-$\norm{r'}^2=\norm{r}^2$ and $r'r'^{\mathsf T}=Rrr\transpose R\transpose$, hence
-$I'=RIR\transpose$.
+$\boldsymbol{\mathcal{I}}=\int\boldsymbol{\rho}\,(\norm{\boldsymbol{r}}^2\boldsymbol{I}_3-\boldsymbol{r}\boldsymbol{r}\transpose)\,d\boldsymbol{\mathcal{V}}$. Under a rotation $\boldsymbol{r}'=\boldsymbol{R}\boldsymbol{r}$,
+$\norm{\boldsymbol{r}'}^2=\norm{\boldsymbol{r}}^2$ and $\boldsymbol{r}'\boldsymbol{r}'^{\mathsf T}=\boldsymbol{R}\boldsymbol{r}\boldsymbol{r}\transpose \boldsymbol{R}\transpose$, hence
+$\boldsymbol{\mathcal{I}}'=\boldsymbol{R}\boldsymbol{\mathcal{I}}\boldsymbol{R}\transpose$.
 
 \textbf{Step 3: the parallel-axis theorem.} Let $d$ be the offset from the combined center
-$c$ to the member center, $d_\ell=c_\ell^{\mathrm{body}}-c$. The inertia of member $\ell$ about
+$\boldsymbol{c}$ to the member center, $d_\ell=\boldsymbol{c}_\ell^{\mathrm{body}}-\boldsymbol{c}$. The inertia of member $\boldsymbol{\ell}$ about
 the combined center is
 \begin{equation}
-  \int\rho\,\bigl(\norm{r+d}^2I_3-(r+d)(r+d)\transpose\bigr)\,dV
-  =I+m_\ell\bigl(\norm{d}^2I_3-dd\transpose\bigr),
+  \int\boldsymbol{\rho}\,\bigl(\norm{\boldsymbol{r}+d}^2\boldsymbol{I}_3-(\boldsymbol{r}+d)(\boldsymbol{r}+d)\transpose\bigr)\,d\boldsymbol{\mathcal{V}}
+  =\boldsymbol{\mathcal{I}}+m_\ell\bigl(\norm{d}^2\boldsymbol{I}_3-dd\transpose\bigr),
 \end{equation}
-where $r$ is measured from the member's own center and the cross terms, linear in
-$\int\rho\,r\,dV$, vanish because that integral is zero about the center of mass.
+where $\boldsymbol{r}$ is measured from the member's own center and the cross terms, linear in
+$\int\boldsymbol{\rho}\,\boldsymbol{r}\,d\boldsymbol{\mathcal{V}}$, vanish because that integral is zero about the center of mass.
 
 \textbf{Step 4: sum.}
 \begin{equation}
-  I_C=\sum_\ell\Bigl[R_\ell I_\ell R_\ell\transpose+m_\ell\bigl(\norm{d_\ell}^2I_3-d_\ell d_\ell\transpose\bigr)\Bigr],
+  \boldsymbol{I}_C=\sum_\ell\Bigl[\boldsymbol{R}_\ell \boldsymbol{\mathcal{I}}_\ell \boldsymbol{R}_\ell\transpose+m_\ell\bigl(\norm{d_\ell}^2\boldsymbol{I}_3-d_\ell d_\ell\transpose\bigr)\Bigr],
 \end{equation}
 which is the formula used by the loader.
 \end{derivbox}
 
 \begin{workedexample}{merging two point masses}
-Two unit point masses (member inertias $I_\ell=0$) at $(0,0,0)$ and $(1,0,0)$ in the
-body frame ($R_\ell=I_3$). Then $m=2$ and $c=(\tfrac12,0,0)$. The offsets are
-$d_\ell=(\mp\tfrac12,0,0)$, and each member contributes
-$1\cdot(\tfrac14I_3-d_\ell d_\ell\transpose)=\operatorname{diag}(0,\tfrac14,\tfrac14)$, so
+Two unit point masses (member inertias $\boldsymbol{\mathcal{I}}_\ell=0$) at $(0,0,0)$ and $(1,0,0)$ in the
+body frame ($\boldsymbol{R}_\ell=\boldsymbol{I}_3$). Then $m=2$ and $\boldsymbol{c}=(\tfrac{1}{2},0,0)$. The offsets are
+$d_\ell=(\mp\tfrac{1}{2},0,0)$, and each member contributes
+$1\cdot(\tfrac{1}{4}\boldsymbol{I}_3-d_\ell d_\ell\transpose)=\operatorname{diag}(0,\tfrac{1}{4},\tfrac{1}{4})$, so
 \begin{equation}
-  I_C=\operatorname{diag}(0,\tfrac12,\tfrac12).
+  \boldsymbol{I}_C=\operatorname{diag}(0,\tfrac{1}{2},\tfrac{1}{2}).
 \end{equation}
-Direct check: two unit masses on the $x$ axis at distance $\tfrac12$ from their center
-have $I_{yy}=I_{zz}=\sum m\,x^2=\tfrac12$ and $I_{xx}=0$. \checkmark
+Direct check: two unit masses on the $\boldsymbol{x}$ axis at distance $\tfrac{1}{2}$ from their center
+have $\boldsymbol{\mathcal{I}}_{yy}=\boldsymbol{\mathcal{I}}_{zz}=\sum m\,\boldsymbol{x}^2=\tfrac{1}{2}$ and $\boldsymbol{\mathcal{I}}_{xx}=0$. \checkmark
 The invariance test of Section~\ref{sec:impl-verification} (merged versus unmerged RNEA at a nonzero
 configuration) exercises exactly these formulas.
 \end{workedexample}
@@ -178,7 +178,7 @@ Two lists are especially important. For body $i$, the ancestor-column list
 contains the generalized coordinates on the root-to-$i$ path. The subtree
 column list contains all columns belonging to the subtree rooted at $i$.
 They are represented by offset arrays, so the range for body $i$ is a half-open
-interval $[o_i,o_{i+1})$ into one flat integer array. The ancestor lists are model
+interval $[\boldsymbol{o}_i,\boldsymbol{o}_{i+1})$ into one flat integer array. The ancestor lists are model
 data (built incrementally as bodies are added: a body's list is its parent's list
 followed by its own columns); the subtree lists, which also record where each child's
 block starts inside its parent's list, are built once per workspace (scalar and SIMD)
@@ -198,15 +198,15 @@ joint has a linear component and zero angular component; a fixed joint has no
 columns. The model records a \code{SubspaceKind} so a generic dot or inertia
 application can select a smaller exact formula:
 \begin{align}
-  S=\twist{s_\omega}{0}
+  \boldsymbol{\mathcal{S}}=\twist{\boldsymbol{\mathcal{S}}_\omega}{0}
   &\quad\Longrightarrow\quad
-  S\cdot F=s_\omega\cdot n,\\
-  S=\twist{0}{s_v}
+  \boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{S}}_\omega\cdot \boldsymbol{n},\\
+  \boldsymbol{\mathcal{S}}=\twist{0}{\boldsymbol{\mathcal{S}}_v}
   &\quad\Longrightarrow\quad
-  S\cdot F=s_v\cdot f,\\
-  S=\twist{s_\omega}{s_v}
+  \boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{S}}_v\cdot \boldsymbol{f},\\
+  \boldsymbol{\mathcal{S}}=\twist{\boldsymbol{\mathcal{S}}_\omega}{\boldsymbol{\mathcal{S}}_v}
   &\quad\Longrightarrow\quad
-  S\cdot F=s_\omega\cdot n+s_v\cdot f.
+  \boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{S}}_\omega\cdot \boldsymbol{n}+\boldsymbol{\mathcal{S}}_v\cdot \boldsymbol{f}.
 \end{align}
 This is an exact specialization. The generic six-term expression is the
 reference identity, while the typed expression is the hot path selected by

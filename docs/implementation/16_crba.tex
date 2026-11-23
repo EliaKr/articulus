@@ -3,9 +3,9 @@
 
 \subsection{Storage}
 
-The scalar path stores $(m,h,I_o)$ in the same per-body slot as the physical
-inertia, reusing the workspace's composite-inertia array, and writes $M$
-row-major. There is no per-column force buffer: $F_l$ is a local value consumed
+The scalar path stores $(m,\boldsymbol{h},\boldsymbol{I}_o)$ in the same per-body slot as the physical
+inertia, reusing the workspace's composite-inertia array, and writes $\boldsymbol{M}$
+row-major. There is no per-column force buffer: $\boldsymbol{\mathcal{F}}_l$ is a local value consumed
 immediately. Only the ancestor list is model data.
 
 \subsection{Where the world-frame form is (not) used}
@@ -37,10 +37,10 @@ equal cost, and a formulation must be chosen per backend by measurement.
 
 The indispensable checks are
 \begin{align}
-  M&\approx M\transpose,\\
-  x\transpose Mx&>0\quad\text{for nonzero test vectors }x,\\
-  \operatorname{rnea}(q,0,a)-\operatorname{rnea}(q,0,0)&\approx Ma,\\
-  M_{kl}&=0\quad\text{exactly, when }b(k),b(l)\text{ are not on a common path.}
+  \boldsymbol{M}&\approx \boldsymbol{M}\transpose,\\
+  \boldsymbol{x}\transpose \boldsymbol{M}\boldsymbol{x}&>0\quad\text{for nonzero test vectors }\boldsymbol{x},\\
+  \operatorname{rnea}(\boldsymbol{q},0,\boldsymbol{a})-\operatorname{rnea}(\boldsymbol{q},0,0)&\approx \boldsymbol{M}\boldsymbol{a},\\
+  \boldsymbol{M}_{kl}&=0\quad\text{exactly, when }b(k),b(l)\text{ are not on a common path.}
 \end{align}
 The third identity tests the mass matrix against the actual force recursion
 without a second implementation of inertia placement; the fourth checks the

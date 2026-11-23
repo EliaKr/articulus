@@ -69,8 +69,8 @@ The context is intentionally more primitive than the public API. It supplies
 indexed values and storage; it does not decide whether a launch is a CUDA
 kernel, a packed SIMD job, or a scalar loop. That keeps equations such as
 $$
-{}^{i}\!A_i = {}^{i}\!X_{p(i)}\,{}^{p(i)}\!A_{p(i)}
-  + S_i(dq_i/dt) + c_i.
+{}^{i}\!\boldsymbol{\mathcal{A}}_i = {}^{i}\!\boldsymbol{X}_{p(i)}\,{}^{p(i)}\!\boldsymbol{\mathcal{A}}_{p(i)}
+  + \boldsymbol{\mathcal{S}}_i(d\boldsymbol{q}_i/dt) + \boldsymbol{c}_i.
 $$
 in one place.
 
@@ -82,7 +82,7 @@ are responsible for copying state, selecting work, checking launch choices,
 and marking caches valid.
 
 In implementation-facing names, `Xup[i]` is simply the workspace slot for the
-mathematical local transform ${}^{i}\!X_{p(i)}$; it is not a separate frame
+mathematical local transform ${}^{i}\!\boldsymbol{X}_{p(i)}$; it is not a separate frame
 convention.
 
 ## Host API versus optional dependencies
@@ -177,7 +177,7 @@ the specialization cannot silently change the model.
 
 ### Use a small joint solve rather than a general dense solve
 
-**Naive approach:** assemble $M(q)$ and call a general-purpose matrix solver
+**Naive approach:** assemble $\boldsymbol{M}(\boldsymbol{q})$ and call a general-purpose matrix solver
 for ABA every step.
 
 **Articulus choice:** articulated-body elimination keeps the solve local to
@@ -196,8 +196,8 @@ sees is robot-major: environment `e`'s block is the single-robot array, at `e`
 times its size,
 
 $$
-\mathrm{state}[e\,n+c],
-\qquad 0\le c<n,\quad 0\le e<B,
+\mathrm{state}[\boldsymbol{e}\,n+\boldsymbol{c}],
+\qquad 0\le \boldsymbol{c}<n,\quad 0\le \boldsymbol{e}<\boldsymbol{B},
 $$
 
 the `(batch, dims)` layout of NumPy and framework tensors. The internal
@@ -225,7 +225,7 @@ primitive" carve-out above:
   the scalar/SIMD and CUDA recursions use different mathematical formulations
   of the same result, chosen per backend because the faster one measured
   differently on each.
-* `negated_sparse_products` (the $\frac{da}{dx} = -M^{-1}\frac{d\tau}{dx}$ sparse chain-rule
+* `negated_sparse_products` (the $\frac{d\boldsymbol{a}}{d\boldsymbol{x}} = -\boldsymbol{M}^{-1}\frac{d\boldsymbol{\tau}}{d\boldsymbol{x}}$ sparse chain-rule
   step of `aba_derivatives`/`simd::aba_derivatives`/`cuda::aba_derivatives`,
   in `algorithm/aba_derivatives.hpp`, `algorithm/simd/aba_derivatives.hpp`,
   and `src/cuda/derivatives.cu`): the loop nest and the ancestor/subtree

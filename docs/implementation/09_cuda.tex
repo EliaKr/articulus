@@ -13,7 +13,7 @@ workspace scratch use environment-fastest storage, so neighboring threads access
 neighboring environments for the same body, coordinate, or joint column; the
 caller's arrays are robot-major, each thread reading and writing its own block.
 The robot model is uploaded once to device memory; each batch owns device
-storage for $q$, $v$, $a$, $\tau$, transforms, motions, forces, and ABA
+storage for $\boldsymbol{q}$, $\boldsymbol{v}$, $\boldsymbol{a}$, $\boldsymbol{\tau}$, transforms, motions, forces, and ABA
 scratch. The public state and external-force arrays use the layouts of
 Section~\ref{sec:batched-layouts}.
 

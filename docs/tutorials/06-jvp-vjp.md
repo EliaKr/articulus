@@ -4,10 +4,10 @@ Most uses of a derivative multiply it with a vector. Articulus computes those pr
 or two passes over the robot, without ever forming the matrix:
 
 - a **JVP** (Jacobian-vector product, forward mode) gives how the output changes along one input
-  direction: $\dot y = J\,\dot x$;
+  direction: $\dot{\boldsymbol{y}} = \boldsymbol{J}\,\dot{\boldsymbol{x}}$;
 - a **VJP** (vector-Jacobian product, reverse mode) gives how one weighting of the outputs changes with
-  every input at once: $\bar x = J^{\mathsf T}\bar y$. This is backpropagation: with $\bar y = \partial
-  L/\partial y$ it returns $\partial L/\partial x$, the gradient of a loss.
+  every input at once: $\bar{\boldsymbol{x}} = \boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}}$. This is backpropagation: with $\bar{\boldsymbol{y}} = \partial
+  L/\partial \boldsymbol{y}$ it returns $\partial L/\partial \boldsymbol{x}$, the gradient of a loss.
 
 Both cost about two to three times the algorithm itself, instead of about `nv` times for the matrix (see
 [Benchmarks](../benchmarks/results/products.md)).
@@ -61,38 +61,38 @@ The "bar" names are the convention of reverse mode: `tau_bar` is a weight on the
     ```
 
 $$
-\bar\tau \cdot \dot\tau = \bar q \cdot \dot q + \bar v \cdot \dot v + \bar a \cdot \dot a
+\bar{\boldsymbol{\tau}} \cdot \dot{\boldsymbol{\tau}} = \bar{\boldsymbol{q}} \cdot \dot{\boldsymbol{q}} + \bar{\boldsymbol{v}} \cdot \dot{\boldsymbol{v}} + \bar{\boldsymbol{a}} \cdot \dot{\boldsymbol{a}}
 $$
 
 This identity holds to rounding, for any directions. It is how Articulus tests every VJP against its JVP.
 
 ## The gradient of a loss
 
-Take a loss on the accelerations of ABA, with a target acceleration $a^\star$:
+Take a loss on the accelerations of ABA, with a target acceleration $\boldsymbol{a}^\star$:
 
 $$
-L(q, v, \tau) = \tfrac12 \left\lVert a(q, v, \tau) - a^\star \right\rVert^2,
-\qquad a(q, v, \tau) = \mathrm{ABA}(q, v, \tau)
+L(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau}) = \tfrac{1}{2} \left\lVert \boldsymbol{a}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau}) - \boldsymbol{a}^\star \right\rVert^2,
+\qquad \boldsymbol{a}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau}) = \mathrm{ABA}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau})
 $$
 
-By the chain rule, its gradient is one VJP of ABA, seeded with $\bar a = \partial L/\partial a$:
+By the chain rule, its gradient is one VJP of ABA, seeded with $\bar{\boldsymbol{a}} = \partial L/\partial \boldsymbol{a}$:
 
 $$
-\bar a = a - a^\star, \qquad
-\frac{\partial L}{\partial q} = \Big(\frac{\partial a}{\partial q}\Big)^{\mathsf T} \bar a, \quad
-\frac{\partial L}{\partial v} = \Big(\frac{\partial a}{\partial v}\Big)^{\mathsf T} \bar a, \quad
-\frac{\partial L}{\partial \tau} = M^{-1} \bar a
+\bar{\boldsymbol{a}} = \boldsymbol{a} - \boldsymbol{a}^\star, \qquad
+\frac{\partial L}{\partial \boldsymbol{q}} = \Big(\frac{\partial \boldsymbol{a}}{\partial \boldsymbol{q}}\Big)^{\mathsf T} \bar{\boldsymbol{a}}, \quad
+\frac{\partial L}{\partial \boldsymbol{v}} = \Big(\frac{\partial \boldsymbol{a}}{\partial \boldsymbol{v}}\Big)^{\mathsf T} \bar{\boldsymbol{a}}, \quad
+\frac{\partial L}{\partial \boldsymbol{\tau}} = \boldsymbol{M}^{-1} \bar{\boldsymbol{a}}
 $$
 
-The programs check it with a finite difference along a random direction $(\delta q, \delta v, \delta\tau)$:
+The programs check it with a finite difference along a random direction $(\delta \boldsymbol{q}, \delta \boldsymbol{v}, \delta\boldsymbol{\tau})$:
 
 $$
-\frac{L(q \oplus \epsilon\,\delta q,\ v + \epsilon\,\delta v,\ \tau + \epsilon\,\delta\tau) - L(q, v, \tau)}{\epsilon}
-\approx \frac{\partial L}{\partial q}\cdot\delta q + \frac{\partial L}{\partial v}\cdot\delta v
-+ \frac{\partial L}{\partial \tau}\cdot\delta\tau
+\frac{L(\boldsymbol{q} \oplus \epsilon\,\delta \boldsymbol{q},\ \boldsymbol{v} + \epsilon\,\delta \boldsymbol{v},\ \boldsymbol{\tau} + \epsilon\,\delta\boldsymbol{\tau}) - L(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau})}{\epsilon}
+\approx \frac{\partial L}{\partial \boldsymbol{q}}\cdot\delta \boldsymbol{q} + \frac{\partial L}{\partial \boldsymbol{v}}\cdot\delta \boldsymbol{v}
++ \frac{\partial L}{\partial \boldsymbol{\tau}}\cdot\delta\boldsymbol{\tau}
 $$
 
-where $q \oplus \epsilon\,\delta q$ is `integrate(q, dq, eps)`.
+where $\boldsymbol{q} \oplus \epsilon\,\delta \boldsymbol{q}$ is `integrate(q, dq, eps)`.
 
 === "Python"
 

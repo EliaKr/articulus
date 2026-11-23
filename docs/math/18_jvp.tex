@@ -2,9 +2,9 @@
 \label{sec:guide-jvp}
 
 \begin{ataglance}
-\textbf{Goal.} Given one tangent direction $(\delta q,\delta v,\delta a)$ (RNEA) or
-$(\delta q,\delta v,\delta\tau)$ (ABA), compute $\delta\tau$ or $\delta\ddot q$ directly, in
-$O(N_b)$, without ever assembling $\partial\tau/\partial q$, $\partial\tau/\partial v$, or $M^{-1}$.
+\textbf{Goal.} Given one tangent direction $(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{a})$ (RNEA) or
+$(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta\boldsymbol{\tau})$ (ABA), compute $\delta\boldsymbol{\tau}$ or $\delta\ddot{\boldsymbol{q}}$ directly, in
+$O(N_b)$, without ever assembling $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$, $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$, or $\boldsymbol{M}^{-1}$.
 
 \textbf{Picture.} Section~\ref{sec:rnea-derivatives} differentiates one coordinate $k$ at a time and assembles the
 results into a matrix, in world axes, to get every column cheaply at once. A Jacobian-vector
@@ -25,244 +25,244 @@ Mimic-cluster solve costs retain their dependence on cluster size.
 Unlike the dense derivative's world-frame sweep, the JVP stays in each body's own local frame and mirrors
 RNEA's own recursion (equations~\eqref{eq:velocity-recursion}--\eqref{eq:acceleration-recursion},
 \eqref{eq:rnea-body-force}--\eqref{eq:rnea-force-accumulation}) exactly, one tangent companion per
-primal quantity. Write $\sigma_i=S_i\,\delta q_i$ for the perturbation's own generator (built from
-the same subspace columns $\delta q$ itself lives in) and $\delta(\cdot)$ for a tangent companion.
-With ${}^iV_{J_i}=S_iv_i$ and ${}^i\gamma_i={}^iV_i\times{}^iV_{J_i}$ as in
+primal quantity. Write $\boldsymbol{\mathcal{D}}_i=\boldsymbol{\mathcal{S}}_i\,\delta \boldsymbol{q}_i$ for the perturbation's own generator (built from
+the same subspace columns $\delta \boldsymbol{q}$ itself lives in) and $\delta(\cdot)$ for a tangent companion.
+With ${}^i\boldsymbol{\mathcal{V}}_{J_i}=\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$ and ${}^i\boldsymbol{\mathcal{C}}_i={}^i\boldsymbol{\mathcal{V}}_i\times{}^i\boldsymbol{\mathcal{V}}_{J_i}$ as in
 Section~\ref{sec:local-world-dictionary},
 \begin{align}
-  \delta\,{}^iV_i &= \Ad{T_i}\,\delta\,{}^{\pi(i)}V_{\pi(i)}
-    - \sigma_i\times\bigl({}^iV_i-{}^iV_{J_i}\bigr) + S_i\,\delta v_i,
+  \delta\,{}^i\boldsymbol{\mathcal{V}}_i &= \Ad{\boldsymbol{T}_i}\,\delta\,{}^{\pi(i)}\boldsymbol{\mathcal{V}}_{\pi(i)}
+    - \boldsymbol{\mathcal{D}}_i\times\bigl({}^i\boldsymbol{\mathcal{V}}_i-{}^i\boldsymbol{\mathcal{V}}_{J_i}\bigr) + \boldsymbol{\mathcal{S}}_i\,\delta \boldsymbol{v}_i,
   \label{eq:guide-jvp-velocity}\\
-  \delta\,{}^iA_i &= \Ad{T_i}\,\delta\,{}^{\pi(i)}A_{\pi(i)}
-    - \sigma_i\times\bigl({}^iA_i-S_ia_i-{}^i\gamma_i\bigr)
-    + S_i\,\delta a_i + \delta\,{}^iV_i\times{}^iV_{J_i} + {}^iV_i\times S_i\,\delta v_i,
+  \delta\,{}^i\boldsymbol{\mathcal{A}}_i &= \Ad{\boldsymbol{T}_i}\,\delta\,{}^{\pi(i)}\boldsymbol{\mathcal{A}}_{\pi(i)}
+    - \boldsymbol{\mathcal{D}}_i\times\bigl({}^i\boldsymbol{\mathcal{A}}_i-\boldsymbol{\mathcal{S}}_i\boldsymbol{a}_i-{}^i\boldsymbol{\mathcal{C}}_i\bigr)
+    + \boldsymbol{\mathcal{S}}_i\,\delta \boldsymbol{a}_i + \delta\,{}^i\boldsymbol{\mathcal{V}}_i\times{}^i\boldsymbol{\mathcal{V}}_{J_i} + {}^i\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{S}}_i\,\delta \boldsymbol{v}_i,
   \label{eq:guide-jvp-acceleration}\\
-  \delta f_i &= I_i\,\delta\,{}^iA_i + \delta\,{}^iV_i\times^*(I_i\,{}^iV_i)
-    + {}^iV_i\times^*(I_i\,\delta\,{}^iV_i) - \delta f_i^{\mathrm{ext}},
+  \delta \boldsymbol{\mathcal{F}}_i &= \boldsymbol{\mathcal{I}}_i\,\delta\,{}^i\boldsymbol{\mathcal{A}}_i + \delta\,{}^i\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\,{}^i\boldsymbol{\mathcal{V}}_i)
+    + {}^i\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\,\delta\,{}^i\boldsymbol{\mathcal{V}}_i) - \delta \boldsymbol{\mathcal{F}}_i^{\mathrm{ext}},
   \label{eq:guide-jvp-force}\\
-  \delta\tau_i &= S_i\transpose\delta f_i,
+  \delta\boldsymbol{\tau}_i &= \boldsymbol{\mathcal{S}}_i\transpose\delta \boldsymbol{\mathcal{F}}_i,
   \qquad
-  \delta f_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose\delta f_i
-    + \Ad{T_i}\transpose\bigl(\sigma_i\times^*f_i\bigr).
+  \delta \boldsymbol{\mathcal{F}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose\delta \boldsymbol{\mathcal{F}}_i
+    + \Ad{\boldsymbol{T}_i}\transpose\bigl(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}_i\bigr).
   \label{eq:guide-jvp-propagation}
 \end{align}
-In equation~\eqref{eq:guide-jvp-propagation}, $f_i$ and $\delta f_i$ are the forces \emph{after} the backward
+In equation~\eqref{eq:guide-jvp-propagation}, $\boldsymbol{\mathcal{F}}_i$ and $\delta \boldsymbol{\mathcal{F}}_i$ are the forces \emph{after} the backward
 accumulation, i.e.\ the totals of the subtree of body $i$ as in equation~\eqref{eq:rnea-force-accumulation}, and not
-the single-body force that $f_i$ denotes in Section~\ref{sec:guide-derivatives}. A root-direction tangent
-$\delta\,{}^0A_0$ (e.g.\ a gravity-direction perturbation) is added at the
-base exactly as the primal $a_0=(0,-g)$ is; it is otherwise zero.
+the single-body force that $\boldsymbol{\mathcal{F}}_i$ denotes in Section~\ref{sec:guide-derivatives}. A root-direction tangent
+$\delta\,{}^0\boldsymbol{\mathcal{A}}_0$ (e.g.\ a gravity-direction perturbation) is added at the
+base exactly as the primal $\boldsymbol{\mathcal{A}}_0=(0,-\boldsymbol{g})$ is; it is otherwise zero.
 
 \subsection{Deriving the RNEA tangent, assignment by assignment}
 
 Hold the body inertias, joint subspaces, and model parameters fixed. The
-joint types considered here have constant body-local subspaces $S_i$.
-Write $T_i={}^iT_{\pi(i)}$, $V_i={}^iV_i$, $A_i={}^iA_i$, and
-$V_{J_i}=S_iv_i$. The two transform rules derived below are
+joint types considered here have constant body-local subspaces $\boldsymbol{\mathcal{S}}_i$.
+Write $\boldsymbol{T}_i={}^i\boldsymbol{T}_{\pi(i)}$, $\boldsymbol{\mathcal{V}}_i={}^i\boldsymbol{\mathcal{V}}_i$, $\boldsymbol{\mathcal{A}}_i={}^i\boldsymbol{\mathcal{A}}_i$, and
+$\boldsymbol{\mathcal{V}}_{J_i}=\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$. The two transform rules derived below are
 \begin{equation}
-  \delta(\Ad{T_i} m)=\Ad{T_i}\delta m-\sigma_i\times(\Ad{T_i} m),\qquad
-  \delta(\Ad{T_i}\transpose f)=\Ad{T_i}\transpose(\delta f+\sigma_i\times^*f).
+  \delta(\Ad{\boldsymbol{T}_i} m)=\Ad{\boldsymbol{T}_i}\delta m-\boldsymbol{\mathcal{D}}_i\times(\Ad{\boldsymbol{T}_i} m),\qquad
+  \delta(\Ad{\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{F}})=\Ad{\boldsymbol{T}_i}\transpose(\delta \boldsymbol{\mathcal{F}}+\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}).
   \label{eq:jvp-transform-product-rule}
 \end{equation}
 Every correction is evaluated in the child's frame before force propagation.
 
 \paragraph{Step 1: velocity.}
-Differentiate $V_i=\Ad{T_i}V_{\pi(i)}+S_iv_i$. The transform rule contributes
-$\Ad{T_i}\delta V_{\pi(i)}-\sigma_i\times(\Ad{T_i}V_{\pi(i)})$, and the joint rate
-contributes $S_i\delta v_i$. Substituting $\Ad{T_i}V_{\pi(i)}=V_i-V_{J_i}$ gives
+Differentiate $\boldsymbol{\mathcal{V}}_i=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$. The transform rule contributes
+$\Ad{\boldsymbol{T}_i}\delta \boldsymbol{\mathcal{V}}_{\pi(i)}-\boldsymbol{\mathcal{D}}_i\times(\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)})$, and the joint rate
+contributes $\boldsymbol{\mathcal{S}}_i\delta \boldsymbol{v}_i$. Substituting $\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)}=\boldsymbol{\mathcal{V}}_i-\boldsymbol{\mathcal{V}}_{J_i}$ gives
 equation~\eqref{eq:guide-jvp-velocity}. This is a root-to-leaves sweep:
 the parent's primal and tangent velocity must already be available.
 
 \paragraph{Step 2: bias and acceleration.}
-The bias is bilinear, $\gamma_i=V_i\times V_{J_i}$, hence
+The bias is bilinear, $\boldsymbol{\mathcal{C}}_i=\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{V}}_{J_i}$, hence
 \begin{equation}
-  \delta \gamma_i=\delta V_i\times V_{J_i}+V_i\times S_i\delta v_i.
+  \delta \boldsymbol{\mathcal{C}}_i=\delta \boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{V}}_{J_i}+\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{S}}_i\delta \boldsymbol{v}_i.
   \label{eq:jvp-bias-differential}
 \end{equation}
-Differentiate $A_i=\Ad{T_i}A_{\pi(i)}+S_ia_i+\gamma_i$ and apply the same transform
-rule to $\Ad{T_i}A_{\pi(i)}$. Replacing that term with $A_i-S_ia_i-\gamma_i$
+Differentiate $\boldsymbol{\mathcal{A}}_i=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}+\boldsymbol{\mathcal{S}}_i\boldsymbol{a}_i+\boldsymbol{\mathcal{C}}_i$ and apply the same transform
+rule to $\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}$. Replacing that term with $\boldsymbol{\mathcal{A}}_i-\boldsymbol{\mathcal{S}}_i\boldsymbol{a}_i-\boldsymbol{\mathcal{C}}_i$
 gives equation~\eqref{eq:guide-jvp-acceleration}. Keep both terms of
-$\delta \gamma_i$: although $V_i$ contains the joint velocity, $V_{J_i}$ is
+$\delta \boldsymbol{\mathcal{C}}_i$: although $\boldsymbol{\mathcal{V}}_i$ contains the joint velocity, $\boldsymbol{\mathcal{V}}_{J_i}$ is
 also a separate operand of the cross product.
 
 \paragraph{Step 3: the individual body's force.}
-Let $H_i=I_iV_i$. Since $I_i$ is fixed in the body frame,
-$\delta H_i=I_i\delta V_i$. Therefore
+Let $\boldsymbol{\mathcal{H}}_i=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i$. Since $\boldsymbol{\mathcal{I}}_i$ is fixed in the body frame,
+$\delta \boldsymbol{\mathcal{H}}_i=\boldsymbol{\mathcal{I}}_i\delta \boldsymbol{\mathcal{V}}_i$. Therefore
 \begin{equation}
-  \delta(V_i\times^*H_i)
-   =\delta V_i\times^*H_i+V_i\times^*(I_i\delta V_i).
+  \delta(\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{H}}_i)
+   =\delta \boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{H}}_i+\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\delta \boldsymbol{\mathcal{V}}_i).
   \label{eq:jvp-force-bilinearity}
 \end{equation}
-Add $I_i\delta A_i$ and subtract the supplied wrench direction to obtain
+Add $\boldsymbol{\mathcal{I}}_i\delta \boldsymbol{\mathcal{A}}_i$ and subtract the supplied wrench direction to obtain
 equation~\eqref{eq:guide-jvp-force}. At this point the force and its
 tangent are \emph{body-only} values.
 
 \paragraph{Step 4: subtree forces and joint projection.}
-In a leaves-to-root sweep, first finish the child contributions to $f_i$
-and $\delta f_i$. The projection $\tau_i=S_i\transpose f_i$ gives
-$\delta\tau_i=S_i\transpose\delta f_i$. Applying the second rule of
+In a leaves-to-root sweep, first finish the child contributions to $\boldsymbol{\mathcal{F}}_i$
+and $\delta \boldsymbol{\mathcal{F}}_i$. The projection $\boldsymbol{\tau}_i=\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{F}}_i$ gives
+$\delta\boldsymbol{\tau}_i=\boldsymbol{\mathcal{S}}_i\transpose\delta \boldsymbol{\mathcal{F}}_i$. Applying the second rule of
 equation~\eqref{eq:jvp-transform-product-rule} to the transfer to the
 parent gives the last equation of the recursion. Its correction uses
 the \emph{total subtree force}, not the body's force from Step~3.
 
 \paragraph{Step 5: joint-local terms.}
-With armature $A$, damping $D$, and smooth friction $\varphi(v)$ from
+With armature $\boldsymbol{A}$, damping $\boldsymbol{D}$, and smooth friction $\boldsymbol{\varphi}(\boldsymbol{v})$ from
 Section~\ref{sec:joint-dynamics}, the final generalized torque adds
-$Aa+Dv+\varphi(v)$. Its tangent adds
-$A\delta a+(D+\partial\varphi/\partial v)\delta v$ on the independent
+$\boldsymbol{A}\boldsymbol{a}+\boldsymbol{D}\boldsymbol{v}+\boldsymbol{\varphi}(\boldsymbol{v})$. Its tangent adds
+$\boldsymbol{A}\delta \boldsymbol{a}+(\boldsymbol{D}+\partial\boldsymbol{\varphi}/\partial \boldsymbol{v})\delta \boldsymbol{v}$ on the independent
 coordinates. The armature is also part of the mass operator in ABA's solve.
 
 \begin{derivbox}{Why the two correction terms sit on opposite sides}
-\textbf{Claim.} For a $q_i$-independent parent-frame motion $m$ and child-frame force $f$,
+\textbf{Claim.} For a $\boldsymbol{q}_i$-independent parent-frame motion $m$ and child-frame force $\boldsymbol{\mathcal{F}}$,
 \begin{equation}
-  \delta\bigl[\Ad{T_i}m\bigr]=-\sigma_i\times\bigl(\Ad{T_i}m\bigr),
+  \delta\bigl[\Ad{\boldsymbol{T}_i}m\bigr]=-\boldsymbol{\mathcal{D}}_i\times\bigl(\Ad{\boldsymbol{T}_i}m\bigr),
   \qquad
-  \delta\bigl[(\Ad{T_i})\transpose f\bigr]
-    =(\Ad{T_i})\transpose\bigl(\sigma_i\times^*f\bigr).
+  \delta\bigl[(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}\bigr]
+    =(\Ad{\boldsymbol{T}_i})\transpose\bigl(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}\bigr).
   \label{eq:guide-jvp-identities}
 \end{equation}
 \textbf{Motion.} This is the local (single-joint) counterpart of the Lie-derivative lemma of
 Step~1 (equation~\eqref{eq:guide-lie-derivatives}), which displaces a whole \emph{subtree} by the
-rigid motion $\Exp(\varepsilon\hat s_k)$; here only $\Ad{T_i}$ itself, composed with the
-right-trivialized perturbation $\Exp(\varepsilon\hat\sigma_i)$ of its own joint factor
+rigid motion $\Exp(\varepsilon\hat{\boldsymbol{\mathcal{S}}}_k)$; here only $\Ad{\boldsymbol{T}_i}$ itself, composed with the
+right-trivialized perturbation $\Exp(\varepsilon\hat{\boldsymbol{\mathcal{D}}}_i)$ of its own joint factor
 (equation~\eqref{eq:right-integration}), is varied.
 
 \textbf{Force.} Follows from the motion identity and power duality~\eqref{eq:cross-duality} alone,
 with no further assumption. For any fixed $m$, pair both sides of
-$m\cdot\bigl[(\Ad{T_i})\transpose f\bigr]=\bigl(\Ad{T_i}m\bigr)\cdot f$
+$m\cdot\bigl[(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}\bigr]=\bigl(\Ad{\boldsymbol{T}_i}m\bigr)\cdot \boldsymbol{\mathcal{F}}$
 (equation~\eqref{eq:force-transform}) and differentiate:
 \begin{equation}
-  m\cdot\delta\bigl[(\Ad{T_i})\transpose f\bigr]
-  = \Bigl(-\sigma_i\times\bigl(\Ad{T_i}m\bigr)\Bigr)\cdot f
-  \overset{\eqref{eq:cross-duality}}{=} \bigl(\Ad{T_i}m\bigr)\cdot\bigl(\sigma_i\times^*f\bigr)
-  = m\cdot\Bigl[(\Ad{T_i})\transpose\bigl(\sigma_i\times^*f\bigr)\Bigr]
+  m\cdot\delta\bigl[(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}\bigr]
+  = \Bigl(-\boldsymbol{\mathcal{D}}_i\times\bigl(\Ad{\boldsymbol{T}_i}m\bigr)\Bigr)\cdot \boldsymbol{\mathcal{F}}
+  \overset{\eqref{eq:cross-duality}}{=} \bigl(\Ad{\boldsymbol{T}_i}m\bigr)\cdot\bigl(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}\bigr)
+  = m\cdot\Bigl[(\Ad{\boldsymbol{T}_i})\transpose\bigl(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}\bigr)\Bigr]
 \end{equation}
 for every $m$, hence the claim.
 
-\textbf{A sign easy to get backwards.} $\sigma_i$ and $f$ are both body-$i$-frame quantities, while
-$(\Ad{T_i})\transpose f$ is already in the parent's frame, so the correction must be formed as
-$(\Ad{T_i})\transpose\bigl(\sigma_i\times^*f\bigr)$ -- crossing in the child frame first, then
-transforming -- not $\sigma_i\times^*\bigl[(\Ad{T_i})\transpose f\bigr]$, which mixes a
+\textbf{A sign easy to get backwards.} $\boldsymbol{\mathcal{D}}_i$ and $\boldsymbol{\mathcal{F}}$ are both body-$i$-frame quantities, while
+$(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}$ is already in the parent's frame, so the correction must be formed as
+$(\Ad{\boldsymbol{T}_i})\transpose\bigl(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}\bigr)$ -- crossing in the child frame first, then
+transforming -- not $\boldsymbol{\mathcal{D}}_i\times^*\bigl[(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}\bigr]$, which mixes a
 child-frame generator with an already-parent-frame force. The two forms coincide only when
-$\Ad{T_i}$ has a trivial (identity) rotation, so a test limited to axis-aligned, unrotated
+$\Ad{\boldsymbol{T}_i}$ has a trivial (identity) rotation, so a test limited to axis-aligned, unrotated
 placements cannot distinguish them.
 \end{derivbox}
 
 
-\subsection{ABA-JVP: a matrix-free $M(q)^{-1}$ application}
+\subsection{ABA-JVP: a matrix-free $\boldsymbol{M}(\boldsymbol{q})^{-1}$ application}
 \label{sec:aba-jvp}
 
 Equation~\eqref{eq:guide-aba-chain} is a statement about dense matrices; contracting it with a
-direction $(\delta q,\delta v,\delta\tau)$ gives, with $a^*$ the ABA-consistent acceleration,
+direction $(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta\boldsymbol{\tau})$ gives, with $\boldsymbol{a}^*$ the ABA-consistent acceleration,
 \begin{equation}
-  \delta\ddot q = M(q)^{-1}\bigl(\delta\tau-g\bigr),
+  \delta\ddot{\boldsymbol{q}} = \boldsymbol{M}(\boldsymbol{q})^{-1}\bigl(\delta\boldsymbol{\tau}-\boldsymbol{g}\bigr),
   \qquad
-  g := \mathrm{RNEA\text{-}JVP}(q,v,a^*;\,\delta q,\delta v,\delta a=0).
+  \boldsymbol{g} := \mathrm{RNEA\text{-}JVP}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*;\,\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{a}=0).
   \label{eq:guide-aba-jvp}
 \end{equation}
-The right side's $g$ is RNEA-JVP (equations~\eqref{eq:guide-jvp-velocity}--\eqref{eq:guide-jvp-propagation})
-evaluated \emph{at the true $a^*$}, not at $a=0$, with its own acceleration tangent held at zero.
-This single evaluation already equals $\partial\tau/\partial q\,\delta q+\partial\tau/\partial v\,\delta v$
-at $a=a^*$ (equation~\eqref{eq:guide-aba-chain}'s right side), including the $\partial M/\partial q\,a^*$
-term that term structurally contains: RNEA's affinity in $a$ (equation~\eqref{eq:crba-equations-of-motion})
-means differentiating it with $a$ \emph{held fixed at $a^*$} already linearizes $M(q)a^*$ about the
+The right side's $\boldsymbol{g}$ is RNEA-JVP (equations~\eqref{eq:guide-jvp-velocity}--\eqref{eq:guide-jvp-propagation})
+evaluated \emph{at the true $\boldsymbol{a}^*$}, not at $\boldsymbol{a}=0$, with its own acceleration tangent held at zero.
+This single evaluation already equals $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}\,\delta \boldsymbol{q}+\partial\boldsymbol{\tau}/\partial \boldsymbol{v}\,\delta \boldsymbol{v}$
+at $\boldsymbol{a}=\boldsymbol{a}^*$ (equation~\eqref{eq:guide-aba-chain}'s right side), including the $\partial \boldsymbol{M}/\partial \boldsymbol{q}\,\boldsymbol{a}^*$
+term that term structurally contains: RNEA's affinity in $\boldsymbol{a}$ (equation~\eqref{eq:crba-equations-of-motion})
+means differentiating it with $\boldsymbol{a}$ \emph{held fixed at $\boldsymbol{a}^*$} already linearizes $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}^*$ about the
 correct point, with no separate term to add.
 
-The $M(q)^{-1}$ application reuses, rather than recomputes, the $U_i$, $D_i$ (Cholesky
-factor/$D_i^{-1}$) a completed ABA backward pass already leaves on every joint
-(Section~\ref{sec:aba}): a backward elimination of the residual $r=\delta\tau-g$ through the
-\emph{same} elimination tree, with $r_i$ in place of $\tau_i$ and no bias, velocity, or $\gamma_i$ term
-(unlike ABA's own backward pass, $M(q)^{-1}r$ is a fixed-$q$ linear solve, not a physical
-acceleration recursion), producing a reduced per-joint $y_i=D_i^{-1}u_i$ exactly as in
-equation~\eqref{eq:aba-reduction} with $u_i=r_i-S_i\transpose b_i$; then a forward recovery
-mirroring equation~\eqref{eq:aba-forward-joint}, again without the $\gamma_i$ term, root tangent held
+The $\boldsymbol{M}(\boldsymbol{q})^{-1}$ application reuses, rather than recomputes, the $\boldsymbol{\mathcal{U}}_i$, $\boldsymbol{D}_i$ (Cholesky
+factor/$\boldsymbol{D}_i^{-1}$) a completed ABA backward pass already leaves on every joint
+(Section~\ref{sec:aba}): a backward elimination of the residual $\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$ through the
+\emph{same} elimination tree, with $\boldsymbol{r}_i$ in place of $\boldsymbol{\tau}_i$ and no bias, velocity, or $\boldsymbol{\mathcal{C}}_i$ term
+(unlike ABA's own backward pass, $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{r}$ is a fixed-$\boldsymbol{q}$ linear solve, not a physical
+acceleration recursion), producing a reduced per-joint $\boldsymbol{y}_i=\boldsymbol{D}_i^{-1}\boldsymbol{u}_i$ exactly as in
+equation~\eqref{eq:aba-reduction} with $\boldsymbol{u}_i=\boldsymbol{r}_i-\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{B}}_i$; then a forward recovery
+mirroring equation~\eqref{eq:aba-forward-joint}, again without the $\boldsymbol{\mathcal{C}}_i$ term, root tangent held
 at $0$ (a nonzero root-acceleration tangent, e.g.\ from a gravity-direction perturbation, belongs
-inside $g$, not inside this solve).
+inside $\boldsymbol{g}$, not inside this solve).
 
 \paragraph{Deriving the residual equation.}
-Let $R(q,v,a,\tau)=\operatorname{RNEA}(q,v,a)-\tau$.
-At the primal solution $R(q,v,a^*,\tau)=0$. Its total differential is
-$R_q\delta q+R_v\delta v+M\delta a-\delta\tau=0$.
-The first two terms are exactly $g$ in
+Let $\boldsymbol{R}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a},\boldsymbol{\tau})=\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})-\boldsymbol{\tau}$.
+At the primal solution $\boldsymbol{R}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*,\boldsymbol{\tau})=0$. Its total differential is
+$\boldsymbol{R}_q\delta \boldsymbol{q}+\boldsymbol{R}_v\delta \boldsymbol{v}+\boldsymbol{M}\delta \boldsymbol{a}-\delta\boldsymbol{\tau}=0$.
+The first two terms are exactly $\boldsymbol{g}$ in
 equation~\eqref{eq:guide-aba-jvp}. Thus the tangent is determined by
-the linear equation $M\delta a=\delta\tau-g$, not by differentiating
+the linear equation $\boldsymbol{M}\delta \boldsymbol{a}=\delta\boldsymbol{\tau}-\boldsymbol{g}$, not by differentiating
 the numerical instructions of each joint factorization.
 
 \paragraph{The two mass-solve sweeps.}
-For a body with local joint block, use the primal ABA factors $U_i,D_i$
-and initialize a spatial force $b_i=0$ at each body. From leaves to root,
+For a body with local joint block, use the primal ABA factors $\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i$
+and initialize a spatial force $\boldsymbol{\mathcal{B}}_i=0$ at each body. From leaves to root,
 \begin{equation}
-  u_i=r_i-S_i\transpose b_i,\qquad y_i=D_i^{-1}u_i,\qquad
-  b_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose(b_i+U_i y_i).
+  \boldsymbol{u}_i=\boldsymbol{r}_i-\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{B}}_i,\qquad \boldsymbol{y}_i=\boldsymbol{D}_i^{-1}\boldsymbol{u}_i,\qquad
+  \boldsymbol{\mathcal{B}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose(\boldsymbol{\mathcal{B}}_i+\boldsymbol{\mathcal{U}}_i \boldsymbol{y}_i).
   \label{eq:jvp-mass-elimination}
 \end{equation}
-For fixed joints the $U_i y_i$ term is absent. Then set the root spatial
+For fixed joints the $\boldsymbol{\mathcal{U}}_i \boldsymbol{y}_i$ term is absent. Then set the root spatial
 acceleration direction to zero and recover, from root to leaves,
 \begin{equation}
-  B_i=\Ad{T_i} B_{\pi(i)},\qquad
-  z_i=D_i^{-1}(u_i-U_i\transpose B_i),\qquad
-  B_i\mathrel{+}=S_i z_i.
+  \boldsymbol{B}_i=\Ad{\boldsymbol{T}_i} \boldsymbol{B}_{\pi(i)},\qquad
+  \boldsymbol{z}_i=\boldsymbol{D}_i^{-1}(\boldsymbol{u}_i-\boldsymbol{\mathcal{U}}_i\transpose \boldsymbol{B}_i),\qquad
+  \boldsymbol{B}_i\mathrel{+}=\boldsymbol{\mathcal{S}}_i \boldsymbol{z}_i.
   \label{eq:jvp-mass-recovery}
 \end{equation}
-The generalized solution is $z=M^{-1}r$, and for this JVP $r=\delta\tau-g$.
-There is no velocity bias in either sweep. $D_i^{-1}$ denotes a scalar
+The generalized solution is $\boldsymbol{z}=\boldsymbol{M}^{-1}\boldsymbol{r}$, and for this JVP $\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$.
+There is no velocity bias in either sweep. $\boldsymbol{D}_i^{-1}$ denotes a scalar
 division or a solve against the retained small factor, rather than a
 requirement to construct a matrix inverse. Mimic models use the analogous
 clustered right-hand-side solve of Section~\ref{sec:mimic-aba}.
 
 \begin{workedexample}{One ABA direction for the planar arm}
 At the state in Section~\ref{sec:aba-derivatives}, take
-$\delta q=(0,1)$, $\delta v=\delta\tau=0$. RNEA-JVP at $a^*$ gives
-$g=(0.613125,0.613125)$. With the stated $M^{-1}$,
-$\delta a=-M^{-1}g=(0,-1.839375)$, the second column of the dense
-forward-dynamics derivative. Using RNEA at $a=0$ would omit
-$(\delta M)a^*$ and give a different result.
+$\delta \boldsymbol{q}=(0,1)$, $\delta \boldsymbol{v}=\delta\boldsymbol{\tau}=0$. RNEA-JVP at $\boldsymbol{a}^*$ gives
+$\boldsymbol{g}=(0.613125,0.613125)$. With the stated $\boldsymbol{M}^{-1}$,
+$\delta \boldsymbol{a}=-\boldsymbol{M}^{-1}\boldsymbol{g}=(0,-1.839375)$, the second column of the dense
+forward-dynamics derivative. Using RNEA at $\boldsymbol{a}=0$ would omit
+$(\delta \boldsymbol{M})\boldsymbol{a}^*$ and give a different result.
 \end{workedexample}
 
 
 \subsection{Derivatives with respect to external forces}
 
 The analytical derivatives above hold external forces fixed, so they do not contain
-$\partial\tau/\partial f^{\mathrm{ext}}$ or $\partial\ddot q/\partial f^{\mathrm{ext}}$. That is not a missing recursion: by virtual
+$\partial\boldsymbol{\tau}/\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}$ or $\partial\ddot{\boldsymbol{q}}/\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}$. That is not a missing recursion: by virtual
 work, the derivative is exactly the (transposed) body Jacobian of
-Section~\ref{sec:jacobians}. A single external wrench $f^{\mathrm{ext}}_B$ at body $B$
-contributes $J_B(q)\transpose f^{\mathrm{ext}}_B$ to the \emph{applied} generalized force -- the dual
-statement of equation~\eqref{eq:jacobian-definition} (${}^BV_B=J_B(q)v$): the
-generalized force that does the same virtual work as the wrench, for every $v$. Hence
+Section~\ref{sec:jacobians}. A single external wrench $\boldsymbol{\mathcal{F}}^{\mathrm{ext}}_B$ at body $B$
+contributes $\boldsymbol{J}_B(\boldsymbol{q})\transpose \boldsymbol{\mathcal{F}}^{\mathrm{ext}}_B$ to the \emph{applied} generalized force -- the dual
+statement of equation~\eqref{eq:jacobian-definition} (${}^B\boldsymbol{\mathcal{V}}_B=\boldsymbol{J}_B(\boldsymbol{q})\boldsymbol{v}$): the
+generalized force that does the same virtual work as the wrench, for every $\boldsymbol{v}$. Hence
 \begin{equation}
-  \frac{\partial\operatorname{RNEA}}{\partial f^{\mathrm{ext}}_B}=-J_B(q)\transpose,
+  \frac{\partial\operatorname{RNEA}}{\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}_B}=-\boldsymbol{J}_B(\boldsymbol{q})\transpose,
   \qquad
-  \frac{\partial\ddot q}{\partial f^{\mathrm{ext}}_B}=M(q)^{-1}J_B(q)\transpose,
+  \frac{\partial\ddot{\boldsymbol{q}}}{\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}_B}=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{J}_B(\boldsymbol{q})\transpose,
   \label{eq:guide-jvp-external-dense}
 \end{equation}
 a composition of primitives that already exist (Section~\ref{sec:jacobians}'s
-Jacobian and Section~\ref{sec:guide-minv}'s $M^{-1}$), not a new differentiation algorithm.
+Jacobian and Section~\ref{sec:guide-minv}'s $\boldsymbol{M}^{-1}$), not a new differentiation algorithm.
 The signs differ because an assisting external wrench reduces the joint
 torque required for a prescribed acceleration but increases acceleration
 when the joint torque is held fixed.
 
 \paragraph{The cheaper route: one JVP call per wrench component.} Materializing
-equation~\eqref{eq:guide-jvp-external-dense} densely -- assembling $J_B$ and a dense
-$M(q)^{-1}$ and multiplying -- costs more than necessary when only a few directions are
-wanted. The RNEA and ABA JVPs already carry a $\delta f^{\mathrm{ext}}$
-tangent (equation~\eqref{eq:guide-jvp-force}'s $\delta f_i^{\mathrm{ext}}$ term). Backward-propagating one unit wrench component at body $B$ through the tree is
-the \emph{same} transfer RNEA's own force propagation already performs (the $f^{\mathrm{ext}}_i$
-term of $f_i=I_ia_i+v_i\times^*(I_iv_i)-f^{\mathrm{ext}}_i$, carried backward), so it produces
-one column of $-J_B(q)\transpose$ in $O(N_b)$ with no Jacobian ever assembled; the negative
-of that tangent enters the ABA-JVP's residual and its matrix-free $M(q)^{-1}$ solve (reusing ABA's own
-$U$/$D$-factor, as above), producing the matching column of
-$\partial\ddot q/\partial f^{\mathrm{ext}}_B$. The dense $n_v\times6$ block for one body is
-therefore six such calls ($\delta q=\delta v=\delta\tau=0$, a unit $\delta f^{\mathrm{ext}}$
-component each), each $O(N_b)$ -- cheaper than ever forming $J_B$ or $M(q)^{-1}$.
+equation~\eqref{eq:guide-jvp-external-dense} densely -- assembling $\boldsymbol{J}_B$ and a dense
+$\boldsymbol{M}(\boldsymbol{q})^{-1}$ and multiplying -- costs more than necessary when only a few directions are
+wanted. The RNEA and ABA JVPs already carry a $\delta \boldsymbol{\mathcal{F}}^{\mathrm{ext}}$
+tangent (equation~\eqref{eq:guide-jvp-force}'s $\delta \boldsymbol{\mathcal{F}}_i^{\mathrm{ext}}$ term). Backward-propagating one unit wrench component at body $B$ through the tree is
+the \emph{same} transfer RNEA's own force propagation already performs (the $\boldsymbol{\mathcal{F}}^{\mathrm{ext}}_i$
+term of $\boldsymbol{\mathcal{F}}_i=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)-\boldsymbol{\mathcal{F}}^{\mathrm{ext}}_i$, carried backward), so it produces
+one column of $-\boldsymbol{J}_B(\boldsymbol{q})\transpose$ in $O(N_b)$ with no Jacobian ever assembled; the negative
+of that tangent enters the ABA-JVP's residual and its matrix-free $\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve (reusing ABA's own
+$\boldsymbol{\mathcal{U}}$/$\boldsymbol{D}$-factor, as above), producing the matching column of
+$\partial\ddot{\boldsymbol{q}}/\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}_B$. The dense $n_v\times6$ block for one body is
+therefore six such calls ($\delta \boldsymbol{q}=\delta \boldsymbol{v}=\delta\boldsymbol{\tau}=0$, a unit $\delta \boldsymbol{\mathcal{F}}^{\mathrm{ext}}$
+component each), each $O(N_b)$ -- cheaper than ever forming $\boldsymbol{J}_B$ or $\boldsymbol{M}(\boldsymbol{q})^{-1}$.
 
 \paragraph{Reverse mode: every wrench at once.} The cotangent goes the other way round
-equation~\eqref{eq:guide-jvp-external-dense}. With $\bar\tau$ the cotangent the VJP already returns
-for the torque (ABA-VJP's $M^{-\mathsf T}\bar a$, or RNEA's own $\bar\tau$ with a minus sign, since
-RNEA subtracts $J_B\transpose f^{\mathrm{ext}}_B$), every body's wrench cotangent is
+equation~\eqref{eq:guide-jvp-external-dense}. With $\bar{\boldsymbol{\tau}}$ the cotangent the VJP already returns
+for the torque (ABA-VJP's $\boldsymbol{M}^{-\mathsf T}\bar{\boldsymbol{a}}$, or RNEA's own $\bar{\boldsymbol{\tau}}$ with a minus sign, since
+RNEA subtracts $\boldsymbol{J}_B\transpose \boldsymbol{\mathcal{F}}^{\mathrm{ext}}_B$), every body's wrench cotangent is
 \begin{equation}
-  \bar f^{\mathrm{ext}}_B=J_B(q)\,\bar\tau={}^BV_B\big|_{v=\bar\tau} ,
+  \bar{\boldsymbol{\mathcal{F}}}^{\mathrm{ext}}_B=\boldsymbol{J}_B(\boldsymbol{q})\,\bar{\boldsymbol{\tau}}={}^B\boldsymbol{\mathcal{V}}_B\big|_{v=\bar\tau} ,
   \label{eq:guide-external-cotangent}
 \end{equation}
-the bodies' own velocities at the velocity $\bar\tau$: one forward velocity pass for all of them,
-$O(N_b)$, with no Jacobian assembled. The same holds wherever the wrenches enter as $\tau+\sum_BJ_B\transpose
-f^{\mathrm{ext}}_B$: the constrained dynamics (Section~\ref{sec:constrained-derivatives}, whose
-$\bar\tau=w_1$) and the semi-implicit step, whose $\bar\tau$ is the dynamics' own.
+the bodies' own velocities at the velocity $\bar{\boldsymbol{\tau}}$: one forward velocity pass for all of them,
+$O(N_b)$, with no Jacobian assembled. The same holds wherever the wrenches enter as $\boldsymbol{\tau}+\sum_B\boldsymbol{J}_B\transpose
+\boldsymbol{\mathcal{F}}^{\mathrm{ext}}_B$: the constrained dynamics (Section~\ref{sec:constrained-derivatives}, whose
+$\bar{\boldsymbol{\tau}}=\boldsymbol{\mathcal{W}}_1$) and the semi-implicit step, whose $\bar{\boldsymbol{\tau}}$ is the dynamics' own.

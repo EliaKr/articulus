@@ -2,7 +2,7 @@
 \label{sec:guide-jacobian}
 
 \begin{ataglance}
-\textbf{Goal.} Assemble $J$ for a body or frame target in the requested convention,
+\textbf{Goal.} Assemble $\boldsymbol{J}$ for a body or frame target in the requested convention,
 touching only the support path.
 
 \textbf{Picture.} Walk from the target to the root; every joint on the way contributes its
@@ -14,7 +14,7 @@ queries cheaper because the joint part of the transport is already done.
 
 \textbf{Key rules.} Clear all $6n_v$ output entries (callers reuse buffers); a frame Jacobian
 uses the \emph{frame} origin; the \code{World} column is the cached world column itself;
-$Jv$ and the velocity output must use the same convention.
+$\boldsymbol{J}\boldsymbol{v}$ and the velocity output must use the same convention.
 \end{ataglance}
 
 \subsection{Definition}
@@ -38,7 +38,7 @@ joint column, so later target queries transform only the requested support path.
 \subsection{Call dependency}
 
 The workspace-only path requires current body poses because it uses them to
-form $ \Ad{{}^{T}\!T_j}$. The overload receiving $q$ computes a target support path
+form $ \Ad{{}^{T}\!\boldsymbol{T}_j}$. The overload receiving $\boldsymbol{q}$ computes a target support path
 and does not promise a complete body-pose cache. Conceptually:
 
 \begin{lstlisting}
@@ -66,7 +66,7 @@ and the same target origin; \code{World} output uses world axes and the world or
 so its columns are the cached world joint columns themselves (Math.~Section~\ref{math:sec:jacobians}).
 For \code{LocalWorldAligned} the absence of a world-origin shift is intentional
 and matches the velocity API; \code{World} output is the world-origin column
-and matches the \code{World} velocity. A test that compares $Jv$ with a
+and matches the \code{World} velocity. A test that compares $\boldsymbol{J}\boldsymbol{v}$ with a
 body velocity must use the same origin and axes on both sides.
 
 \subsection{Jacobian hot paths}

@@ -2,129 +2,129 @@
 \label{sec:crba}
 
 \begin{ataglance}
-\textbf{Goal.} Given only $q$, compute the joint-space mass matrix $M(q)$, the
-matrix with $\tau=M(q)a+h(q,v,\dots)$.
+\textbf{Goal.} Given only $\boldsymbol{q}$, compute the joint-space mass matrix $\boldsymbol{M}(\boldsymbol{q})$, the
+matrix with $\boldsymbol{\tau}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v},\dots)$.
 
-\textbf{Picture.} $M_{jk}$ is ``the generalized force needed at joint $j$ to give
+\textbf{Picture.} $\boldsymbol{M}_{jk}$ is ``the generalized force needed at joint $j$ to give
 joint $k$ a unit acceleration, with all velocities and gravity switched off''.
-Equivalently, $T=\tfrac12v\transpose Mv$ is the kinetic energy. Because a joint
-can only influence bodies below it, $M_{jk}\ne0$ only when one of the two joints is an
+Equivalently, $T=\tfrac{1}{2}\boldsymbol{v}\transpose \boldsymbol{M}\boldsymbol{v}$ is the kinetic energy. Because a joint
+can only influence bodies below it, $\boldsymbol{M}_{jk}\ne0$ only when one of the two joints is an
 ancestor of the other: the matrix inherits the sparsity of the tree. To fill it in,
 imagine \emph{welding} every joint below body $k$ (so the subtree becomes one rigid
-body of inertia $I^c_k$, the \emph{composite} inertia), pushing that rigid subtree
-along $S_k$ with unit acceleration, and reading off the wrench it needs; that wrench
+body of inertia $\boldsymbol{\mathcal{I}}^c_k$, the \emph{composite} inertia), pushing that rigid subtree
+along $\boldsymbol{\mathcal{S}}_k$ with unit acceleration, and reading off the wrench it needs; that wrench
 is then carried up toward the root, and each ancestor joint reads its component.
 
 \textbf{You need.} The spatial inertia, the force transform, and the unrolled
-velocity $V_i=\sum_j\Ad{{}^{i}\!T_j}S_jv_j$ of Section~\ref{sec:jacobian-derivation}.
+velocity $\boldsymbol{\mathcal{V}}_i=\sum_j\Ad{{}^{i}\!\boldsymbol{T}_j}\boldsymbol{\mathcal{S}}_jv_j$ of Section~\ref{sec:jacobian-derivation}.
 
 \textbf{Results to remember.}
 \begin{enumerate}[leftmargin=2em,itemsep=1pt]
-  \item Composite inertia: $I^c_i=I_i+\sum_c(\Ad{{}^{c}\!T_i})\transpose I^c_c\Ad{{}^{c}\!T_i}$ (nothing is subtracted, unlike ABA).
-  \item Diagonal: $M_{ii}=S_i\transpose I^c_iS_i$.
-  \item Off-diagonal: carry $F=I^c_iS_i$ up the ancestors with the force transform and dot with each ancestor's $S$.
-  \item Cost $O(N_b\cdot\bar d)$; $M$ is symmetric positive definite.
+  \item Composite inertia: $\boldsymbol{\mathcal{I}}^c_i=\boldsymbol{\mathcal{I}}_i+\sum_c(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{I}}^c_c\Ad{{}^{c}\!\boldsymbol{T}_i}$ (nothing is subtracted, unlike ABA).
+  \item Diagonal: $\boldsymbol{M}_{ii}=\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{I}}^c_i\boldsymbol{\mathcal{S}}_i$.
+  \item Off-diagonal: carry $\boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{I}}^c_i\boldsymbol{\mathcal{S}}_i$ up the ancestors with the force transform and dot with each ancestor's $\boldsymbol{\mathcal{S}}$.
+  \item Cost $O(N_b\cdot\bar{d})$; $\boldsymbol{M}$ is symmetric positive definite.
 \end{enumerate}
 
 \textbf{Typical mistakes.} Using the articulated inertia (the ABA quantity) instead
-of the composite inertia; transporting $F$ with the motion transform; filling only one
-triangle and forgetting the mirror; expecting $M$ to depend on $v$ or gravity.
+of the composite inertia; transporting $\boldsymbol{\mathcal{F}}$ with the motion transform; filling only one
+triangle and forgetting the mirror; expecting $\boldsymbol{M}$ to depend on $\boldsymbol{v}$ or gravity.
 \end{ataglance}
 
 \subsection{Problem statement}
 
 The rigid-body equations of motion are affine in generalized acceleration:
 \begin{equation}
-  \tau=M(q)a+h(q,v,g,f_{\mathrm{ext}}),
+  \boldsymbol{\tau}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{g},\boldsymbol{\mathcal{F}}_{\mathrm{ext}}),
   \label{eq:crba-equations-of-motion}
 \end{equation}
-where $M(q)$ is the symmetric positive-definite $n_v\times n_v$ joint-space
-mass matrix and $h$ collects gravity, Coriolis, and centrifugal terms. ABA
-(Section~\ref{sec:aba}) solves for $a$ without forming $M$. \emph{CRBA}, the
-\emph{composite rigid-body algorithm}~\cite{walker1982}, instead computes $M(q)$ itself, given
-only $q$:
+where $\boldsymbol{M}(\boldsymbol{q})$ is the symmetric positive-definite $n_v\times n_v$ joint-space
+mass matrix and $\boldsymbol{h}$ collects gravity, Coriolis, and centrifugal terms. ABA
+(Section~\ref{sec:aba}) solves for $\boldsymbol{a}$ without forming $\boldsymbol{M}$. \emph{CRBA}, the
+\emph{composite rigid-body algorithm}~\cite{walker1982}, instead computes $\boldsymbol{M}(\boldsymbol{q})$ itself, given
+only $\boldsymbol{q}$:
 \begin{equation}
-  M(q)=\operatorname{CRBA}(q).
+  \boldsymbol{M}(\boldsymbol{q})=\operatorname{CRBA}(\boldsymbol{q}).
 \end{equation}
-$M$ does not depend on $v$, $a$, $\tau$, or external forces: it is a purely
+$\boldsymbol{M}$ does not depend on $\boldsymbol{v}$, $\boldsymbol{a}$, $\boldsymbol{\tau}$, or external forces: it is a purely
 kinematic-and-inertial quantity. A useful identity for testing CRBA
 independently of any new reference implementation is obtained by differencing
-RNEA at fixed $(q,v)$: since RNEA is exactly
+RNEA at fixed $(\boldsymbol{q},\boldsymbol{v})$: since RNEA is exactly
 equation~\eqref{eq:crba-equations-of-motion},
 \begin{equation}
-  M(q)e_j=\operatorname{RNEA}(q,v,e_j)-\operatorname{RNEA}(q,v,0)
+  \boldsymbol{M}(\boldsymbol{q})\boldsymbol{e}_j=\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{e}_j)-\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},0)
   \label{eq:crba-rnea-oracle}
 \end{equation}
-for any $v$ and any tangent basis vector $e_j$, with no discretization error:
-$h(q,v,\ldots)$ does not depend on $a$, so it cancels exactly.
+for any $\boldsymbol{v}$ and any tangent basis vector $\boldsymbol{e}_j$, with no discretization error:
+$\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v},\ldots)$ does not depend on $\boldsymbol{a}$, so it cancels exactly.
 
 \subsection{Derivation: from kinetic energy to the composite-inertia algorithm}
 \label{sec:crba-derivation-p2}
 
-\paragraph{Step 1: kinetic energy and $M$.} The kinetic energy of the robot is the
-sum over bodies, $T=\tfrac12\sum_iV_i\transpose I_iV_i$ (each body's spatial inertia
+\paragraph{Step 1: kinetic energy and $\boldsymbol{M}$.} The kinetic energy of the robot is the
+sum over bodies, $T=\tfrac{1}{2}\sum_i\boldsymbol{\mathcal{V}}_i\transpose \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i$ (each body's spatial inertia
 acting on its own spatial velocity). By definition of the mass matrix,
-$T=\tfrac12v\transpose M(q)v$, so $M$ is the Hessian of $T$ with respect to $v$.
+$T=\tfrac{1}{2}\boldsymbol{v}\transpose \boldsymbol{M}(\boldsymbol{q})\boldsymbol{v}$, so $\boldsymbol{M}$ is the Hessian of $T$ with respect to $\boldsymbol{v}$.
 
-\paragraph{Step 2: express every $V_i$ through $v$.} From the unrolled recursion
-(equation~\eqref{eq:p2-jac-unroll}), with $\Ad{{}^{i}\!T_j}$ the transform from body $j$ to
+\paragraph{Step 2: express every $\boldsymbol{\mathcal{V}}_i$ through $\boldsymbol{v}$.} From the unrolled recursion
+(equation~\eqref{eq:p2-jac-unroll}), with $\Ad{{}^{i}\!\boldsymbol{T}_j}$ the transform from body $j$ to
 body $i$ along the tree and the sum over ancestors $j\preceq i$ (including $i$):
 \begin{equation}
-  V_i=\sum_{j\preceq i}\Ad{{}^{i}\!T_j}S_jv_j .
+  \boldsymbol{\mathcal{V}}_i=\sum_{j\preceq i}\Ad{{}^{i}\!\boldsymbol{T}_j}\boldsymbol{\mathcal{S}}_jv_j .
 \end{equation}
 
 \paragraph{Step 3: substitute.}
 \begin{equation}
-  T=\frac12\sum_i\sum_{j\preceq i}\sum_{k\preceq i}
-    v_j\transpose S_j\transpose(\Ad{{}^{i}\!T_j})\transpose I_i\,\Ad{{}^{i}\!T_k}S_kv_k .
+  T=\frac{1}{2}\sum_i\sum_{j\preceq i}\sum_{k\preceq i}
+    v_j\transpose \boldsymbol{\mathcal{S}}_j\transpose(\Ad{{}^{i}\!\boldsymbol{T}_j})\transpose \boldsymbol{\mathcal{I}}_i\,\Ad{{}^{i}\!\boldsymbol{T}_k}\boldsymbol{\mathcal{S}}_kv_k .
 \end{equation}
 Reading off the coefficient of $v_j\transpose(\cdot)v_k$ gives
 \begin{equation}
-  M_{jk}=\sum_{i\succeq j,\;i\succeq k}S_j\transpose(\Ad{{}^{i}\!T_j})\transpose I_i\,\Ad{{}^{i}\!T_k}S_k,
+  \boldsymbol{M}_{jk}=\sum_{i\succeq j,\;i\succeq k}\boldsymbol{\mathcal{S}}_j\transpose(\Ad{{}^{i}\!\boldsymbol{T}_j})\transpose \boldsymbol{\mathcal{I}}_i\,\Ad{{}^{i}\!\boldsymbol{T}_k}\boldsymbol{\mathcal{S}}_k,
 \end{equation}
 where $i$ ranges over the bodies that have \emph{both} $j$ and $k$ as ancestors. If
 neither of $j$, $k$ is an ancestor of the other, no body has both as ancestors, the
-sum is empty, and $M_{jk}=0$: the sparsity of $M$.
+sum is empty, and $\boldsymbol{M}_{jk}=0$: the sparsity of $\boldsymbol{M}$.
 
 \paragraph{Step 4: the case $j\preceq k$ (joint $j$ is an ancestor of, or equal to, $k$).}
 Then every body $i$ that has $k$ as an ancestor also has $j$, so $i$ ranges over the
-subtree of $k$. Transform through $k$: $\Ad{{}^{i}\!T_j}=\Ad{{}^{i}\!T_k}\,\Ad{{}^{k}\!T_j}$, hence
-$(\Ad{{}^{i}\!T_j})\transpose=(\Ad{{}^{k}\!T_j})\transpose(\Ad{{}^{i}\!T_k})\transpose$ and
+subtree of $k$. Transform through $k$: $\Ad{{}^{i}\!\boldsymbol{T}_j}=\Ad{{}^{i}\!\boldsymbol{T}_k}\,\Ad{{}^{k}\!\boldsymbol{T}_j}$, hence
+$(\Ad{{}^{i}\!\boldsymbol{T}_j})\transpose=(\Ad{{}^{k}\!\boldsymbol{T}_j})\transpose(\Ad{{}^{i}\!\boldsymbol{T}_k})\transpose$ and
 \begin{equation}
-  M_{jk}=S_j\transpose(\Ad{{}^{k}\!T_j})\transpose
-  \underbrace{\Bigl[\sum_{i\in\mathrm{subtree}(k)}(\Ad{{}^{i}\!T_k})\transpose I_i\,\Ad{{}^{i}\!T_k}\Bigr]}_{I^c_k}S_k .
+  \boldsymbol{M}_{jk}=\boldsymbol{\mathcal{S}}_j\transpose(\Ad{{}^{k}\!\boldsymbol{T}_j})\transpose
+  \underbrace{\Bigl[\sum_{i\in\mathrm{subtree}(k)}(\Ad{{}^{i}\!\boldsymbol{T}_k})\transpose \boldsymbol{\mathcal{I}}_i\,\Ad{{}^{i}\!\boldsymbol{T}_k}\Bigr]}_{I^c_k}\boldsymbol{\mathcal{S}}_k .
 \end{equation}
-The bracket is the \emph{composite inertia} $I^c_k$: the inertia of the whole
+The bracket is the \emph{composite inertia} $\boldsymbol{\mathcal{I}}^c_k$: the inertia of the whole
 subtree of $k$, seen as one rigid body and expressed about the origin of body $k$. Thus
 \begin{equation}
-  M_{jk}=S_j\transpose(\Ad{{}^{k}\!T_j})\transpose F_k,\qquad F_k:=I^c_kS_k .
+  \boldsymbol{M}_{jk}=\boldsymbol{\mathcal{S}}_j\transpose(\Ad{{}^{k}\!\boldsymbol{T}_j})\transpose \boldsymbol{\mathcal{F}}_k,\qquad \boldsymbol{\mathcal{F}}_k:=\boldsymbol{\mathcal{I}}^c_k\boldsymbol{\mathcal{S}}_k .
 \end{equation}
 
 \paragraph{Step 5: the composite inertia recursion.} Split the subtree sum into
-$i=k$ and the subtrees of the children $c$ of $k$, and use
-$\Ad{{}^{i}\!T_k}=\Ad{{}^{i}\!T_c}\,\Ad{{}^{c}\!T_k}$:
+$i=k$ and the subtrees of the children $\boldsymbol{c}$ of $k$, and use
+$\Ad{{}^{i}\!\boldsymbol{T}_k}=\Ad{{}^{i}\!\boldsymbol{T}_c}\,\Ad{{}^{c}\!\boldsymbol{T}_k}$:
 \begin{equation}
-  I^c_k=I_k+\sum_{c}(\Ad{{}^{c}\!T_k})\transpose\Bigl[\sum_{i\in\mathrm{subtree}(c)}(\Ad{{}^{i}\!T_c})\transpose I_i\Ad{{}^{i}\!T_c}\Bigr]\Ad{{}^{c}\!T_k}
-  =I_k+\sum_c(\Ad{{}^{c}\!T_k})\transpose I^c_c\,\Ad{{}^{c}\!T_k} ,
+  \boldsymbol{\mathcal{I}}^c_k=\boldsymbol{\mathcal{I}}_k+\sum_{c}(\Ad{{}^{c}\!\boldsymbol{T}_k})\transpose\Bigl[\sum_{i\in\mathrm{subtree}(c)}(\Ad{{}^{i}\!\boldsymbol{T}_c})\transpose \boldsymbol{\mathcal{I}}_i\Ad{{}^{i}\!\boldsymbol{T}_c}\Bigr]\Ad{{}^{c}\!\boldsymbol{T}_k}
+  =\boldsymbol{\mathcal{I}}_k+\sum_c(\Ad{{}^{c}\!\boldsymbol{T}_k})\transpose \boldsymbol{\mathcal{I}}^c_c\,\Ad{{}^{c}\!\boldsymbol{T}_k} ,
 \end{equation}
 equation~\eqref{eq:crba-composite}. It is the \emph{same} congruence as in ABA but
-without the $-UD^{-1}U\transpose$ correction, because here the joints below are held
+without the $-\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose$ correction, because here the joints below are held
 rigid instead of being free.
 
 \paragraph{Step 6: the ancestor chain.} For an ancestor $j$ of $k$ the transform
-$\Ad{{}^{k}\!T_j}$ is a product of local transforms along the path from $j$ down to $k$.
+$\Ad{{}^{k}\!\boldsymbol{T}_j}$ is a product of local transforms along the path from $j$ down to $k$.
 Its transpose is therefore the product of the individual force transforms in the
-\emph{opposite} order: starting with $F_k$ one applies $(\Ad{{}^{k}\!T_{\pi(k)}})\transpose$, then
+\emph{opposite} order: starting with $\boldsymbol{\mathcal{F}}_k$ one applies $(\Ad{{}^{k}\!\boldsymbol{T}_{\pi(k)}})\transpose$, then
 the next one up, and so on. After each application the wrench is expressed in the frame
-of the next ancestor $j$, and $M_{jk}=S_j\transpose F$ reads off its component
+of the next ancestor $j$, and $\boldsymbol{M}_{jk}=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}$ reads off its component
 along the joint axis of $j$; that is the loop of equation~\eqref{eq:crba-ancestor-transform}.
-The interpretation is physical: $F_k$ is the wrench that the whole rigid subtree
-of $k$ demands for a unit acceleration along $S_k$, and each ancestor joint feels
+The interpretation is physical: $\boldsymbol{\mathcal{F}}_k$ is the wrench that the whole rigid subtree
+of $k$ demands for a unit acceleration along $\boldsymbol{\mathcal{S}}_k$, and each ancestor joint feels
 that wrench, transmitted up the chain exactly as in RNEA's backward pass.
 
-\paragraph{Step 7: symmetry and positivity.} Since $T>0$ for $v\ne0$ when all
-inertias are positive, $M$ is positive definite. The formula for $M_{jk}$ with
-$j\preceq k$ and the one for $M_{kj}$ obtained by exchanging the roles are transposes
+\paragraph{Step 7: symmetry and positivity.} Since $T>0$ for $\boldsymbol{v}\ne0$ when all
+inertias are positive, $\boldsymbol{M}$ is positive definite. The formula for $\boldsymbol{M}_{jk}$ with
+$j\preceq k$ and the one for $\boldsymbol{M}_{kj}$ obtained by exchanging the roles are transposes
 of each other, so it is enough to compute one and mirror it.
 
 \subsection{Composite inertia accumulation}
@@ -132,46 +132,46 @@ of each other, so it is enough to compute one and mirror it.
 Define the composite inertia of body $i$ as the inertia of the entire subtree
 rooted at $i$, expressed about body $i$'s own origin:
 \begin{equation}
-  {}^{i}\!I_i^c={}^{i}\!I_i+\sum_{j\in\mathrm{children}(i)}
-    (\Ad{{}^{j}\!T_i})\transpose{}^{j}\!I_j^c\Ad{{}^{j}\!T_i}.
+  {}^{i}\!\boldsymbol{\mathcal{I}}_i^c={}^{i}\!\boldsymbol{\mathcal{I}}_i+\sum_{j\in\mathrm{children}(i)}
+    (\Ad{{}^{j}\!\boldsymbol{T}_i})\transpose{}^{j}\!\boldsymbol{\mathcal{I}}_j^c\Ad{{}^{j}\!\boldsymbol{T}_i}.
   \label{eq:crba-composite}
 \end{equation}
 This is the same congruence transform and the same leaves-to-root
 accumulation ABA uses for its articulated inertia
 (equation~\eqref{eq:aba-parent-fold}), with one difference: CRBA never
-eliminates a joint, so nothing is subtracted from $I_i^c$ before it is folded
+eliminates a joint, so nothing is subtracted from $\boldsymbol{\mathcal{I}}_i^c$ before it is folded
 into its parent. The same simplification of the $6\times6$ congruence applies
 (Section~\ref{sec:aba}, ``Articulated-inertia transform simplification'').
 
 \subsection{Filling the mass matrix}
 
-For a joint with motion subspace $S_i$ ($d_i$ columns), define
+For a joint with motion subspace $\boldsymbol{\mathcal{S}}_i$ ($d_i$ columns), define
 \begin{equation}
-  {}^{i}\!F_i={}^{i}\!I_i^c{}^{i}\!S_i.
+  {}^{i}\!\boldsymbol{\mathcal{F}}_i={}^{i}\!\boldsymbol{\mathcal{I}}_i^c{}^{i}\!\boldsymbol{\mathcal{S}}_i.
   \label{eq:crba-force}
 \end{equation}
-The diagonal block of $M$ is
+The diagonal block of $\boldsymbol{M}$ is
 \begin{equation}
-  M_{ii}={}^{i}\!S_i\transpose{}^{i}\!F_i.
+  \boldsymbol{M}_{ii}={}^{i}\!\boldsymbol{\mathcal{S}}_i\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i.
   \label{eq:crba-diagonal}
 \end{equation}
-For every ancestor of $i$, carry $F_i$ one joint at a time toward the root
+For every ancestor of $i$, carry $\boldsymbol{\mathcal{F}}_i$ one joint at a time toward the root
 using the same force transform as RNEA's backward pass
 (equation~\eqref{eq:rnea-force-accumulation}),
 \begin{equation}
-  {}^{\pi(k)}\!F_i\leftarrow(\Ad{{}^{k}\!T_{\pi(k)}})\transpose{}^{k}\!F_i,
+  {}^{\pi(k)}\!\boldsymbol{\mathcal{F}}_i\leftarrow(\Ad{{}^{k}\!\boldsymbol{T}_{\pi(k)}})\transpose{}^{k}\!\boldsymbol{\mathcal{F}}_i,
   \qquad k=i,\,\pi(i),\,\pi(\pi(i)),\,\ldots,
   \label{eq:crba-ancestor-transform}
 \end{equation}
 and, immediately after each transform, write the resulting off-diagonal block
 and its symmetric mirror:
 \begin{equation}
-  M_{ji}={}^{j}\!S_j\transpose{}^{j}\!F_i=M_{ij}\transpose,
+  \boldsymbol{M}_{ji}={}^{j}\!\boldsymbol{\mathcal{S}}_j\transpose{}^{j}\!\boldsymbol{\mathcal{F}}_i=\boldsymbol{M}_{ij}\transpose,
   \qquad j=\pi(k).
   \label{eq:crba-offdiagonal}
 \end{equation}
 Every $(i,j)$ pair with $j$ an ancestor of $i$ is filled this way; every other
-entry of $M$ is zero. This branch-induced sparsity of $M$ is analyzed
+entry of $\boldsymbol{M}$ is zero. This branch-induced sparsity of $\boldsymbol{M}$ is analyzed
 in~\cite{featherstone2004,featherstone2005}.
 
 \subsection{CRBA pseudocode}
@@ -205,14 +205,14 @@ composite-inertia pass is likewise $O(N_b)$, but the mass-matrix fill is not:
 for every body $i$, equation~\eqref{eq:crba-ancestor-transform} walks all the
 way to the root, so the leading cost is
 \begin{equation}
-  O\Bigl(\sum_i \operatorname{depth}(i)\Bigr)=O(N_b\cdot\bar d),
+  O\Bigl(\sum_i \operatorname{depth}(i)\Bigr)=O(N_b\cdot\bar{d}),
   \label{eq:crba-complexity}
 \end{equation}
-where $\bar d$ is the tree's average depth; for a serial chain this is
+where $\bar{d}$ is the tree's average depth; for a serial chain this is
 $O(N_b^2)$. This is a property of the algorithm, not of a particular
-implementation: the same $O(N_b\cdot\bar d)$ shape holds for any correct CRBA.
+implementation: the same $O(N_b\cdot\bar{d})$ shape holds for any correct CRBA.
 Its practical consequence is that any cost in the spatial-force transform is paid
-$\bar d$ times more often here than in RNEA or ABA.
+$\bar{d}$ times more often here than in RNEA or ABA.
 
 \subsection{Motion-subspace sparsity}
 
@@ -220,38 +220,38 @@ Every joint's motion-subspace column is, by construction, purely angular or
 purely linear, never both, for every joint type in this library except the
 screw joint's coupled column (Section~\ref{sec:model}) --- true regardless of
 the axis direction, unlike the coordinate-axis-aligned special case used for
-joint composition (Section~\ref{sec:manifolds}). Both $F_i=I_i^cS_i$ and every
+joint composition (Section~\ref{sec:manifolds}). Both $\boldsymbol{\mathcal{F}}_i=\boldsymbol{\mathcal{I}}_i^c\boldsymbol{\mathcal{S}}_i$ and every
 dot product in equations~\eqref{eq:crba-diagonal}--\eqref{eq:crba-offdiagonal}
 therefore only need half of their generic six-term expressions. The
 implementation classifies each column once, at model-build time, and skips
 the half that is already known to be zero rather than multiplying it out at
-every one of the $O(N_b\cdot\bar d)$ fill steps.
+every one of the $O(N_b\cdot\bar{d})$ fill steps.
 
 
 \begin{workedexample}{the mass matrix of the planar arm}
-Configuration $q=(0,\pi/2)$. Only the $z$ components matter, so we track them.
+Configuration $\boldsymbol{q}=(0,\pi/2)$. Only the $\boldsymbol{z}$ components matter, so we track them.
 
-\textbf{Composite inertias.} $I^c_2=I_2$ (leaf) and
-$I^c_1=I_1+(\Ad{{}^{2}\!T_1})\transpose I_2\,\Ad{{}^{2}\!T_1}$.
+\textbf{Composite inertias.} $\boldsymbol{I}^c_2=\boldsymbol{I}_2$ (leaf) and
+$\boldsymbol{\mathcal{I}}^c_1=\boldsymbol{\mathcal{I}}_1+(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose \boldsymbol{I}_2\,\Ad{{}^{2}\!\boldsymbol{T}_1}$.
 
-\textbf{Diagonal blocks.} $M_{22}=S\transpose I_2S=I_C+mc_x^2=\tfrac1{12}+\tfrac14=\tfrac13$.
-For $M_{11}$ use the parallel-axis theorem on the welded arm: link~1 about its
-joint contributes $\tfrac13$; link~2 (center of mass at $(1,\tfrac12)$, distance$^2$ $=\tfrac54$ from
-the pivot) contributes $\tfrac1{12}+\tfrac54=\tfrac43$. So $M_{11}=\tfrac53$.
+\textbf{Diagonal blocks.} $\boldsymbol{M}_{22}=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{I}_2\boldsymbol{\mathcal{S}}=\boldsymbol{I}_C+m\boldsymbol{c}_x^2=\tfrac{1}{12}+\tfrac{1}{4}=\tfrac{1}{3}$.
+For $\boldsymbol{M}_{11}$ use the parallel-axis theorem on the welded arm: link~1 about its
+joint contributes $\tfrac{1}{3}$; link~2 (center of mass at $(1,\tfrac{1}{2})$, distance$^2$ $=\tfrac{5}{4}$ from
+the pivot) contributes $\tfrac{1}{12}+\tfrac{5}{4}=\tfrac{4}{3}$. So $\boldsymbol{M}_{11}=\tfrac{5}{3}$.
 
-\textbf{Off-diagonal block.} $F_2=I_2S=(0,0,\tfrac13;\,0,\tfrac12,0)$. Carry it to
-the frame of body~1 with $(\Ad{{}^{2}\!T_1})\transpose$: force
-$E\transpose(0,\tfrac12,0)=(-\tfrac12,0,0)$ and moment $\tfrac13\hat z+r\times f
-=\tfrac13\hat z+(1,0,0)\times(-\tfrac12,0,0)=\tfrac13\hat z$. Reading off the
-$z$ component with $S_1$: $M_{12}=M_{21}=\tfrac13$. Hence
+\textbf{Off-diagonal block.} $\boldsymbol{\mathcal{F}}_2=\boldsymbol{I}_2\boldsymbol{\mathcal{S}}=(0,0,\tfrac{1}{3};\,0,\tfrac{1}{2},0)$. Carry it to
+the frame of body~1 with $(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose$: force
+$\boldsymbol{E}\transpose(0,\tfrac{1}{2},0)=(-\tfrac{1}{2},0,0)$ and moment $\tfrac{1}{3}\hat{\boldsymbol{z}}+\boldsymbol{r}\times \boldsymbol{f}
+=\tfrac{1}{3}\hat{\boldsymbol{z}}+(1,0,0)\times(-\tfrac{1}{2},0,0)=\tfrac{1}{3}\hat{\boldsymbol{z}}$. Reading off the
+$\boldsymbol{z}$ component with $\boldsymbol{\mathcal{S}}_1$: $\boldsymbol{M}_{12}=\boldsymbol{M}_{21}=\tfrac{1}{3}$. Hence
 \begin{equation}
-  M=\begin{bmatrix}5/3&1/3\\1/3&1/3\end{bmatrix},
+  \boldsymbol{M}=\begin{bmatrix}5/3&1/3\\1/3&1/3\end{bmatrix},
 \end{equation}
 which agrees with the closed form for a planar two-link arm,
-$M_{11}=I_1+I_2+m_1c_1^2+m_2(\ell_1^2+c_2^2+2\ell_1c_2\cos q_2)$,
-$M_{12}=I_2+m_2(c_2^2+\ell_1c_2\cos q_2)$, $M_{22}=I_2+m_2c_2^2$ with $\cos q_2=0$.
-The RNEA check of the earlier example ($\tau_1=16.3817=\tfrac53\cdot1+14.715$)
-confirms $M_{11}$ and $M_{21}$ independently.
+$\boldsymbol{M}_{11}=\boldsymbol{\mathcal{I}}_1+\boldsymbol{I}_2+m_1\boldsymbol{c}_1^2+m_2(\boldsymbol{\ell}_1^2+\boldsymbol{c}_2^2+2\boldsymbol{\ell}_1\boldsymbol{c}_2\cos q_2)$,
+$\boldsymbol{M}_{12}=\boldsymbol{I}_2+m_2(\boldsymbol{c}_2^2+\boldsymbol{\ell}_1\boldsymbol{c}_2\cos q_2)$, $\boldsymbol{M}_{22}=\boldsymbol{I}_2+m_2\boldsymbol{c}_2^2$ with $\cos q_2=0$.
+The RNEA check of the earlier example ($\tau_1=16.3817=\tfrac{5}{3}\cdot1+14.715$)
+confirms $\boldsymbol{M}_{11}$ and $\boldsymbol{M}_{21}$ independently.
 \end{workedexample}
 
 
@@ -270,12 +270,12 @@ derivation can move freely between them.
 \toprule
 Quantity & Local (body $i$) & World\\
 \midrule
-motion vector & $m^i$ & $m^W=(\Ad{{}^{i}\!T_W})^{-1}m^i$\\
-force vector & $f^i$ & $f^W=(\Ad{{}^{i}\!T_W})\transpose f^i$\\
-spatial inertia & $I^i$ & $I^W=(\Ad{{}^{i}\!T_W})\transpose I^i\,\Ad{{}^{i}\!T_W}$\\
-joint column of coordinate $k$ & $S_k$ (constant) & $s_k=(\Ad{{}^{b(k)}\!T_W})^{-1}S_k$\\
-spatial velocity & $V_i$ & $v_i=(\Ad{{}^{i}\!T_W})^{-1}V_i$\\
-spatial acceleration & $A_i$ & $a_i=(\Ad{{}^{i}\!T_W})^{-1}A_i$\\
+motion vector & $\boldsymbol{\mathcal{M}}^i$ & $\boldsymbol{\mathcal{M}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{M}}^i$\\
+force vector & $\boldsymbol{\mathcal{F}}^i$ & $\boldsymbol{\mathcal{F}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{F}}^i$\\
+spatial inertia & $\boldsymbol{\mathcal{I}}^i$ & $\boldsymbol{\mathcal{I}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{I}}^i\,\Ad{{}^{i}\!\boldsymbol{T}_W}$\\
+joint column of coordinate $k$ & $\boldsymbol{\mathcal{S}}_k$ (constant) & $\boldsymbol{\mathcal{S}}_k^W=(\Ad{{}^{b(k)}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{S}}_k$\\
+spatial velocity & $\boldsymbol{\mathcal{V}}_i$ & $\boldsymbol{\mathcal{V}}_i^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{V}}_i$\\
+spatial acceleration & $\boldsymbol{\mathcal{A}}_i$ & $\boldsymbol{\mathcal{A}}_i^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{A}}_i$\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -284,42 +284,42 @@ spatial acceleration & $A_i$ & $a_i=(\Ad{{}^{i}\!T_W})^{-1}A_i$\\
 \begin{enumerate}[leftmargin=2em]
   \item \emph{Motions.} A motion transform is a change of coordinates for a physical
   motion, so going from body coordinates to world coordinates inverts
-  $\Ad{{}^{i}\!T_W}$.
-  \item \emph{Forces.} Power $f\cdot m$ does not depend on the coordinates
-  (Section~\ref{sec:rnea}). Writing the local power with $m^i=\Ad{{}^{i}\!T_W}m^W$:
-  $f^i\cdot m^i=f^i\cdot(\Ad{{}^{i}\!T_W}m^W)=\bigl((\Ad{{}^{i}\!T_W})\transpose f^i\bigr)\cdot m^W$, hence
-  $f^W=(\Ad{{}^{i}\!T_W})\transpose f^i$.
-  \item \emph{Inertia.} An inertia maps a motion to a force, $f=Im$. In world
-  coordinates $f^W=(\Ad{{}^{i}\!T_W})\transpose I^i\,\Ad{{}^{i}\!T_W}m^W$, which defines $I^W$.
+  $\Ad{{}^{i}\!\boldsymbol{T}_W}$.
+  \item \emph{Forces.} Power $\boldsymbol{f}\cdot m$ does not depend on the coordinates
+  (Section~\ref{sec:rnea}). Writing the local power with $m^i=\Ad{{}^{i}\!\boldsymbol{T}_W}m^W$:
+  $\boldsymbol{f}^i\cdot m^i=\boldsymbol{f}^i\cdot(\Ad{{}^{i}\!\boldsymbol{T}_W}m^W)=\bigl((\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{f}^i\bigr)\cdot m^W$, hence
+  $\boldsymbol{f}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{f}^i$.
+  \item \emph{Inertia.} An inertia maps a motion to a force, $\boldsymbol{f}=\boldsymbol{\mathcal{I}}m$. In world
+  coordinates $\boldsymbol{f}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{I}}^i\,\Ad{{}^{i}\!\boldsymbol{T}_W}m^W$, which defines $\boldsymbol{\mathcal{I}}^W$.
   \item \emph{Acceleration.} By Section~\ref{sec:fk-derivations} the world-frame derivative of
-  the world-frame spatial velocity is $(\Ad{{}^{i}\!T_W})^{-1}A_i$: the body-frame spatial
+  the world-frame spatial velocity is $(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{A}}_i$: the body-frame spatial
   acceleration converts like a motion vector.
   \item \emph{Cross products are equivariant.} A motion transform is the adjoint
   action of a rigid motion, and the adjoint action preserves the Lie bracket, so
-  $\Ad{T}(x\times y)=(\Ad{T}x)\times(\Ad{T}y)$; transposing this identity with
-  $\times^*=-(\times)\transpose$ gives $(\Ad{T}x)\times^*(\Ad{T}^{-\mathsf T}f)=\Ad{T}^{-\mathsf T}(x\times^*f)$.
+  $\Ad{\boldsymbol{T}}(\boldsymbol{x}\times \boldsymbol{y})=(\Ad{\boldsymbol{T}}\boldsymbol{x})\times(\Ad{\boldsymbol{T}}\boldsymbol{y})$; transposing this identity with
+  $\times^*=-(\times)\transpose$ gives $(\Ad{\boldsymbol{T}}\boldsymbol{x})\times^*(\Ad{\boldsymbol{T}}^{-\mathsf T}\boldsymbol{f})=\Ad{\boldsymbol{T}}^{-\mathsf T}(\boldsymbol{x}\times^*\boldsymbol{f})$.
 \end{enumerate}
 
 \paragraph{Consequence: the recursions keep their form and lose their transforms.}
-Convert the velocity recursion $V_i=\Ad{{}^{i}\!T_{\pi}}V_{\pi}+S_iv_i$ to the world:
+Convert the velocity recursion $\boldsymbol{\mathcal{V}}_i=\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$ to the world:
 \begin{equation}
-  v_i=\Ad{{}^{W}\!T_i}V_i=\Ad{{}^{W}\!T_i}\,\Ad{{}^{i}\!T_{\pi}}V_{\pi}+\Ad{{}^{W}\!T_i}S_iv_i
-  =\Ad{{}^{W}\!T_{\pi}}V_{\pi}+s_i\dot q_i=v_{\pi}+s_i\dot q_i,
+  \boldsymbol{\mathcal{V}}_i^W=\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_i=\Ad{{}^{W}\!\boldsymbol{T}_i}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}+\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i
+  =\Ad{{}^{W}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i\dot{\boldsymbol{q}}_i=\boldsymbol{\mathcal{V}}_{\pi}^W+\boldsymbol{\mathcal{S}}_i\dot{\boldsymbol{q}}_i,
 \end{equation}
-because $\Ad{{}^{W}\!T_i}\,\Ad{{}^{i}\!T_{\pi}}=\Ad{{}^{W}\!T_{\pi}}$. The force accumulation
-$F_{\pi}\mathrel{+}=(\Ad{{}^{i}\!T_{\pi}})\transpose F_i$ becomes $F^W_{\pi}\mathrel{+}=F^W_i$:
-$(\Ad{{}^{\pi}\!T_W})\transpose(\Ad{{}^{i}\!T_{\pi}})\transpose=(\Ad{{}^{i}\!T_{\pi}}\,\Ad{{}^{\pi}\!T_W})\transpose=(\Ad{{}^{i}\!T_W})\transpose$.
+because $\Ad{{}^{W}\!\boldsymbol{T}_i}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}=\Ad{{}^{W}\!\boldsymbol{T}_{\pi}}$. The force accumulation
+$\boldsymbol{\mathcal{F}}_{\pi}\mathrel{+}=(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}})\transpose \boldsymbol{\mathcal{F}}_i$ becomes $\boldsymbol{\mathcal{F}}^W_{\pi}\mathrel{+}=\boldsymbol{\mathcal{F}}^W_i$:
+$(\Ad{{}^{\pi}\!\boldsymbol{T}_W})\transpose(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}})\transpose=(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\,\Ad{{}^{\pi}\!\boldsymbol{T}_W})\transpose=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose$.
 So in world axes velocities add, forces add, and inertias add, with no
 transform in between; the price is one conversion per body and per coordinate
 (the ``preparation'' step of each algorithm below).
 
 \paragraph{The world column is a familiar object.} The world column of joint $j$ is
 the joint's spatial motion transported to the world origin and expressed in
-world axes. For a revolute joint about the world axis $\hat a$ through the point
-$\mathbf o_j$ this is $s_j=(\hat a,\;\mathbf o_j\times\hat a)$, i.e.\ exactly the
+world axes. For a revolute joint about the world axis $\hat{\boldsymbol{a}}$ through the point
+$\boldsymbol{o}_j$ this is $\boldsymbol{\mathcal{S}}_j=(\hat{\boldsymbol{a}},\;\boldsymbol{o}_j\times\hat{\boldsymbol{a}})$, i.e.\ exactly the
 world Jacobian column of Section~\ref{sec:jacobian-world-derivation}. For the running example at
-$q=(0,\pi/2)$: $s_1=(0,0,1;\,0,0,0)$ and
-$s_2=(0,0,1;\,(1,0,0)\times(0,0,1))=(0,0,1;\,0,-1,0)$.
+$\boldsymbol{q}=(0,\pi/2)$: $\boldsymbol{\mathcal{S}}_1=(0,0,1;\,0,0,0)$ and
+$\boldsymbol{\mathcal{S}}_2=(0,0,1;\,(1,0,0)\times(0,0,1))=(0,0,1;\,0,-1,0)$.
 
 
 \subsection{The world-frame form}
@@ -327,45 +327,45 @@ $s_2=(0,0,1;\,(1,0,0)\times(0,0,1))=(0,0,1;\,0,-1,0)$.
 \subsection{Derivation from the kinetic energy}
 
 Work in the world frame: every spatial vector below is expressed in world axes
-at the world origin, and $I_i$ denotes the $6\times6$ spatial inertia of body
-$i$ in those coordinates. Let $s_k$ be the world-frame motion-subspace column of
+at the world origin, and $\boldsymbol{\mathcal{I}}_i$ denotes the $6\times6$ spatial inertia of body
+$i$ in those coordinates. Let $\boldsymbol{\mathcal{S}}_k$ be the world-frame motion-subspace column of
 coordinate $k$ ($k$ belongs to body $b(k)$; a body with $d_i$ coordinates owns
 $d_i$ columns), so that
 \begin{equation}
-  v_i=\sum_{k\in\operatorname{path}(i)}s_k\dot q_k,
+  \boldsymbol{v}_i=\sum_{k\in\operatorname{path}(i)}\boldsymbol{\mathcal{S}}_k\dot{q}_k,
   \qquad
   \operatorname{path}(i)=\{k:\ b(k)\ \text{is an ancestor of, or equal to, } i\}.
   \label{eq:guide-world-velocity}
 \end{equation}
 The kinetic energy is
 \begin{equation}
-  T=\tfrac12\sum_i v_i\transpose I_iv_i
-   =\tfrac12\sum_{k,l}\dot q_k\dot q_l
-     \sum_{\substack{i:\ k,l\in\operatorname{path}(i)}}s_k\transpose I_is_l,
+  T=\tfrac{1}{2}\sum_i \boldsymbol{v}_i\transpose \boldsymbol{\mathcal{I}}_i\boldsymbol{v}_i
+   =\tfrac{1}{2}\sum_{k,l}\dot{q}_k\dot{q}_l
+     \sum_{\substack{i:\ k,l\in\operatorname{path}(i)}}\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{S}}_l,
 \end{equation}
-and $M_{kl}=\partial^2T/\partial\dot q_k\partial\dot q_l$. The bodies $i$ with
+and $\boldsymbol{M}_{kl}=\partial^2T/\partial\dot{q}_k\partial\dot{q}_l$. The bodies $i$ with
 both $k,l\in\operatorname{path}(i)$ are exactly $\operatorname{sub}(b(k))\cap
 \operatorname{sub}(b(l))$. In a tree two subtrees are either disjoint or nested,
 so this set is empty unless $b(k)$ and $b(l)$ lie on a common root path
 (ancestor--descendant, or the same body), and then equals the subtree of the
 deeper one. Defining the \emph{composite inertia}
-$I^c_i=\sum_{i'\in\operatorname{sub}(i)}I_{i'}$,
+$\boldsymbol{\mathcal{I}}^c_i=\sum_{i'\in\operatorname{sub}(i)}\boldsymbol{\mathcal{I}}_{i'}$,
 \begin{equation}
-  M_{kl}=\begin{cases}
-    s_k\transpose\,I^c_{b(l)}\,s_l,& b(k)\ \text{an ancestor of or equal to}\ b(l),\\
-    s_l\transpose\,I^c_{b(k)}\,s_k,& b(l)\ \text{an ancestor of}\ b(k),\\
+  \boldsymbol{M}_{kl}=\begin{cases}
+    \boldsymbol{\mathcal{S}}_k\transpose\,\boldsymbol{\mathcal{I}}^c_{b(l)}\,\boldsymbol{\mathcal{S}}_l,& b(k)\ \text{an ancestor of or equal to}\ b(l),\\
+    \boldsymbol{\mathcal{S}}_l\transpose\,\boldsymbol{\mathcal{I}}^c_{b(k)}\,\boldsymbol{\mathcal{S}}_k,& b(l)\ \text{an ancestor of}\ b(k),\\
     0,&\text{otherwise.}
   \end{cases}
   \label{eq:guide-world-crba-derived}
 \end{equation}
 Two facts are worth noting. First, the composite inertia that appears is always
 that of the \emph{deeper} (descendant) body, applied to the descendant's own
-column: $I^c_{b(l)}s_l$ is computed once per coordinate and dotted against every
+column: $\boldsymbol{\mathcal{I}}^c_{b(l)}\boldsymbol{\mathcal{S}}_l$ is computed once per coordinate and dotted against every
 ancestor column. Second, this is the same result as the local-frame algorithm
 of equations~\eqref{eq:crba-composite}--\eqref{eq:crba-offdiagonal}: carrying
-a force $F$ from body $l$ to an ancestor with the dual transforms
-$\Ad{{}^{\pi}\!T_c}^{-\mathsf T}=(\Ad{{}^{c}\!T_{\pi}})\transpose$ and contracting with the ancestor's
-local $S_k$ equals contracting the world-frame force with $s_k$, because the
+a force $\boldsymbol{\mathcal{F}}$ from body $l$ to an ancestor with the dual transforms
+$\Ad{{}^{\pi}\!\boldsymbol{T}_c}^{-\mathsf T}=(\Ad{{}^{c}\!\boldsymbol{T}_{\pi}})\transpose$ and contracting with the ancestor's
+local $\boldsymbol{\mathcal{S}}_k$ equals contracting the world-frame force with $\boldsymbol{\mathcal{S}}_k$, because the
 contraction is power, which is frame independent
 (equation~\eqref{eq:force-transform}).
 
@@ -379,36 +379,36 @@ Section~\ref{sec:local-world-dictionary}, so that no result has to be taken on f
 
 \begin{derivbox}{Steps}
 \textbf{Step 1: the composite inertia becomes a plain sum.} The local composite inertia is
-${}^{k}\!I^c_k=\sum_{i\in\operatorname{sub}(k)}(\Ad{{}^{i}\!T_k})\transpose I_i\,\Ad{{}^{i}\!T_k}$
+${}^{k}\!\boldsymbol{\mathcal{I}}^c_k=\sum_{i\in\operatorname{sub}(k)}(\Ad{{}^{i}\!\boldsymbol{T}_k})\transpose \boldsymbol{\mathcal{I}}_i\,\Ad{{}^{i}\!\boldsymbol{T}_k}$
 (Step~4 of Section~\ref{sec:crba-derivation-p2}). Convert it with the dictionary and use
-$\Ad{{}^{i}\!T_k}\,\Ad{{}^{k}\!T_W}=\Ad{{}^{i}\!T_W}$:
+$\Ad{{}^{i}\!\boldsymbol{T}_k}\,\Ad{{}^{k}\!\boldsymbol{T}_W}=\Ad{{}^{i}\!\boldsymbol{T}_W}$:
 \begin{equation}
-  I^{c,W}_k=(\Ad{{}^{k}\!T_W})\transpose\,{}^{k}\!I^c_k\,\Ad{{}^{k}\!T_W}
-  =\sum_{i\in\operatorname{sub}(k)}(\Ad{{}^{i}\!T_k}\,\Ad{{}^{k}\!T_W})\transpose I_i\,(\Ad{{}^{i}\!T_k}\,\Ad{{}^{k}\!T_W})
-  =\sum_{i\in\operatorname{sub}(k)}I^W_i .
+  \boldsymbol{\mathcal{I}}^{c,W}_k=(\Ad{{}^{k}\!\boldsymbol{T}_W})\transpose\,{}^{k}\!\boldsymbol{\mathcal{I}}^c_k\,\Ad{{}^{k}\!\boldsymbol{T}_W}
+  =\sum_{i\in\operatorname{sub}(k)}(\Ad{{}^{i}\!\boldsymbol{T}_k}\,\Ad{{}^{k}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{I}}_i\,(\Ad{{}^{i}\!\boldsymbol{T}_k}\,\Ad{{}^{k}\!\boldsymbol{T}_W})
+  =\sum_{i\in\operatorname{sub}(k)}\boldsymbol{\mathcal{I}}^W_i .
 \end{equation}
 No transform is left: in world axes the composite inertia is the sum of the members' world inertias.
 
-\textbf{Step 2: the composite force.} With $F_k={}^{k}\!I^c_kS_k$ the local composite force,
+\textbf{Step 2: the composite force.} With $\boldsymbol{\mathcal{F}}_k={}^{k}\!\boldsymbol{\mathcal{I}}^c_k\boldsymbol{\mathcal{S}}_k$ the local composite force,
 \begin{equation}
-  F_k^W=(\Ad{{}^{k}\!T_W})\transpose F_k=(\Ad{{}^{k}\!T_W})\transpose\,{}^{k}\!I^c_k\,\Ad{{}^{k}\!T_W}
-   \bigl(\Ad{{}^{k}\!T_W}\bigr)^{-1}S_k=I^{c,W}_k\,s_k .
+  \boldsymbol{\mathcal{F}}_k^W=(\Ad{{}^{k}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{F}}_k=(\Ad{{}^{k}\!\boldsymbol{T}_W})\transpose\,{}^{k}\!\boldsymbol{\mathcal{I}}^c_k\,\Ad{{}^{k}\!\boldsymbol{T}_W}
+   \bigl(\Ad{{}^{k}\!\boldsymbol{T}_W}\bigr)^{-1}\boldsymbol{\mathcal{S}}_k=\boldsymbol{\mathcal{I}}^{c,W}_k\,\boldsymbol{\mathcal{S}}_k .
 \end{equation}
 
 \textbf{Step 3: the matrix entry.} For $j\preceq k$ the local entry is
-$M_{jk}=S_j\transpose(\Ad{{}^{k}\!T_j})\transpose F_k=(\Ad{{}^{k}\!T_j}S_j)\cdot F_k$: the column of joint $j$ carried into
-body $k$'s frame, dotted with $F_k$. That carried column is
-$\Ad{{}^{k}\!T_j}S_j=\Ad{{}^{k}\!T_W}\,(\Ad{{}^{j}\!T_W})^{-1}S_j=\Ad{{}^{k}\!T_W}\,s_j$. By power invariance
+$\boldsymbol{M}_{jk}=\boldsymbol{\mathcal{S}}_j\transpose(\Ad{{}^{k}\!\boldsymbol{T}_j})\transpose \boldsymbol{\mathcal{F}}_k=(\Ad{{}^{k}\!\boldsymbol{T}_j}\boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{\mathcal{F}}_k$: the column of joint $j$ carried into
+body $k$'s frame, dotted with $\boldsymbol{\mathcal{F}}_k$. That carried column is
+$\Ad{{}^{k}\!\boldsymbol{T}_j}\boldsymbol{\mathcal{S}}_j=\Ad{{}^{k}\!\boldsymbol{T}_W}\,(\Ad{{}^{j}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{S}}_j=\Ad{{}^{k}\!\boldsymbol{T}_W}\,\boldsymbol{\mathcal{S}}_j$. By power invariance
 (Step~2 of the dictionary),
 \begin{equation}
-  M_{jk}=(\Ad{{}^{k}\!T_W}s_j)\cdot F_k=s_j\cdot F_k^W=s_j\transpose I^{c,W}_ks_k .
+  \boldsymbol{M}_{jk}=(\Ad{{}^{k}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{\mathcal{F}}_k=\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{F}}_k^W=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{I}}^{c,W}_k\boldsymbol{\mathcal{S}}_k .
 \end{equation}
 This is equation~\eqref{eq:guide-world-crba-derived}.
 
-\textbf{Step 4: which pairs are nonzero.} $M_{jk}\ne0$ requires a body that has \emph{both}
+\textbf{Step 4: which pairs are nonzero.} $\boldsymbol{M}_{jk}\ne0$ requires a body that has \emph{both}
 coordinates as ancestors-or-self, and the body sets $\operatorname{sub}(b(j))$ and $\operatorname{sub}(b(k))$ are
 either nested or disjoint in a tree (two subtrees sharing a body share the deeper root). If they are disjoint, the sum
-is empty and $M_{jk}=0$ exactly; if nested, the shared set is the subtree of the deeper body, so the
+is empty and $\boldsymbol{M}_{jk}=0$ exactly; if nested, the shared set is the subtree of the deeper body, so the
 composite inertia that appears is that of the \emph{deeper} body applied to the deeper body's own column.
 \end{derivbox}
 
@@ -416,61 +416,61 @@ composite inertia that appears is that of the \emph{deeper} body applied to the 
 
 The world-frame form pays off because a rigid body's inertia, referred to the
 world \emph{origin}, is additive over bodies with no transformation at all. For
-a body with mass $m$, center of mass $c_W$ (world coordinates), and rotational
-inertia $I_C^W=R\,I_C\,R\transpose$ about its center (rotated into world axes)
+a body with mass $m$, center of mass $\boldsymbol{c}_W$ (world coordinates), and rotational
+inertia $\boldsymbol{I}_C^W=\boldsymbol{R}\,\boldsymbol{I}_C\,\boldsymbol{R}\transpose$ about its center (rotated into world axes)
 define
 \begin{equation}
-  h=m\,c_W,
+  \boldsymbol{h}=m\,\boldsymbol{c}_W,
   \qquad
-  I_o=I_C^W+m\bigl(\norm{c_W}^2I_3-c_Wc_W\transpose\bigr)
-     =I_C^W-m\skewmat{c_W}^2 .
+  \boldsymbol{I}_o=\boldsymbol{I}_C^W+m\bigl(\norm{\boldsymbol{c}_W}^2\boldsymbol{I}_3-\boldsymbol{c}_W\boldsymbol{c}_W\transpose\bigr)
+     =\boldsymbol{I}_C^W-m\skewmat{\boldsymbol{c}_W}^2 .
   \label{eq:guide-origin-inertia}
 \end{equation}
-The triple $(m,h,I_o)$ is a complete description, and the composite inertia
+The triple $(m,\boldsymbol{h},\boldsymbol{I}_o)$ is a complete description, and the composite inertia
 of a subtree is the \emph{sum} of its members' triples: $m$ adds ($1$ number),
-$h$ adds ($3$), and $I_o$ adds ($9$ entries) --- $13$ additions per body
+$\boldsymbol{h}$ adds ($3$), and $\boldsymbol{I}_o$ adds ($9$ entries) --- $13$ additions per body
 instead of a $6\times6$ congruence transform. Its action on a world motion
-$V=(\omega,\nu)$ is
+$\boldsymbol{\mathcal{V}}=(\boldsymbol{\omega},\boldsymbol{\nu})$ is
 \begin{equation}
-  I^c V=\twist{I_o\,\omega+h\times \nu}{m\,\nu-h\times\omega}.
+  \boldsymbol{\mathcal{I}}^c \boldsymbol{\mathcal{V}}=\twist{\boldsymbol{I}_o\,\boldsymbol{\omega}+\boldsymbol{h}\times \boldsymbol{\nu}}{m\,\boldsymbol{\nu}-\boldsymbol{h}\times\boldsymbol{\omega}}.
   \label{eq:guide-rigid-inertia}
 \end{equation}
 This is the momentum of the composite: the linear momentum of a body whose
-center moves with velocity $\nu+\omega\times c$ is $m(\nu-c\times\omega)=m \nu-h\times
-\omega$, and its angular momentum about the origin is $I_C\omega+c\times
-\mu=I_o\omega+h\times \nu$ (the cross term of $\mu$ with $\omega$ is absorbed in
-$I_o$). Equivalently it is the dense matrix
-$\bigl[\begin{smallmatrix}I_o&\skewmat{h}\\-\skewmat{h}&mI_3\end{smallmatrix}\bigr]$,
+center moves with velocity $\boldsymbol{\nu}+\boldsymbol{\omega}\times \boldsymbol{c}$ is $m(\boldsymbol{\nu}-\boldsymbol{c}\times\boldsymbol{\omega})=m \boldsymbol{\nu}-\boldsymbol{h}\times
+\boldsymbol{\omega}$, and its angular momentum about the origin is $\boldsymbol{I}_C\boldsymbol{\omega}+\boldsymbol{c}\times
+\boldsymbol{p}=\boldsymbol{I}_o\boldsymbol{\omega}+\boldsymbol{h}\times \boldsymbol{\nu}$ (the cross term of $\boldsymbol{p}$ with $\boldsymbol{\omega}$ is absorbed in
+$\boldsymbol{I}_o$). Equivalently it is the dense matrix
+$\bigl[\begin{smallmatrix}\boldsymbol{I}_o&\skewmat{\boldsymbol{h}}\\-\skewmat{\boldsymbol{h}}&m\boldsymbol{I}_3\end{smallmatrix}\bigr]$,
 which is exactly the spatial-inertia matrix of
-equation~\eqref{eq:spatial-inertia-matrix} with $m c$ replaced by $h$.
+equation~\eqref{eq:spatial-inertia-matrix} with $m \boldsymbol{c}$ replaced by $\boldsymbol{h}$.
 
 
-\begin{derivbox}{Derivation: the origin-referenced inertia $(m,h,I_o)$ and its action}
-Consider a body with mass $m$, center of mass at world position $c$, and rotational inertia
-$I_C^W$ about the center of mass in world axes. Let $(\omega,\nu)$ be a spatial motion at the world origin: $\omega$ the angular
-velocity and $\nu$ the velocity of the body-fixed point currently at the world origin.
+\begin{derivbox}{Derivation: the origin-referenced inertia $(m,\boldsymbol{h},\boldsymbol{I}_o)$ and its action}
+Consider a body with mass $m$, center of mass at world position $\boldsymbol{c}$, and rotational inertia
+$\boldsymbol{I}_C^W$ about the center of mass in world axes. Let $(\boldsymbol{\omega},\boldsymbol{\nu})$ be a spatial motion at the world origin: $\boldsymbol{\omega}$ the angular
+velocity and $\boldsymbol{\nu}$ the velocity of the body-fixed point currently at the world origin.
 
 \textbf{Step 1: velocity of the center of mass.} By the lever-arm rule,
-$\nu_c=\nu+\omega\times c$.
+$\boldsymbol{\nu}_c=\boldsymbol{\nu}+\boldsymbol{\omega}\times \boldsymbol{c}$.
 
-\textbf{Step 2: linear momentum.} $\mu=m\nu_c=m\nu+m\,\omega\times c=m\nu-h\times\omega$ with $h=mc$.
+\textbf{Step 2: linear momentum.} $\boldsymbol{p}=m\boldsymbol{\nu}_c=m\boldsymbol{\nu}+m\,\boldsymbol{\omega}\times \boldsymbol{c}=m\boldsymbol{\nu}-\boldsymbol{h}\times\boldsymbol{\omega}$ with $\boldsymbol{h}=m\boldsymbol{c}$.
 
 \textbf{Step 3: angular momentum about the origin.} It is the angular momentum about the
 center plus the moment of the linear momentum:
 \begin{equation}
-  L=I_C^W\omega+c\times \mu
-  =I_C^W\omega+c\times(m\nu)+m\,c\times(\omega\times c)
-  =I_C^W\omega+h\times \nu+m\bigl(\norm{c}^2I_3-cc\transpose\bigr)\omega ,
+  \boldsymbol{\ell}=\boldsymbol{I}_C^W\boldsymbol{\omega}+\boldsymbol{c}\times \boldsymbol{p}
+  =\boldsymbol{I}_C^W\boldsymbol{\omega}+\boldsymbol{c}\times(m\boldsymbol{\nu})+m\,\boldsymbol{c}\times(\boldsymbol{\omega}\times \boldsymbol{c})
+  =\boldsymbol{I}_C^W\boldsymbol{\omega}+\boldsymbol{h}\times \boldsymbol{\nu}+m\bigl(\norm{\boldsymbol{c}}^2\boldsymbol{I}_3-\boldsymbol{c}\boldsymbol{c}\transpose\bigr)\boldsymbol{\omega} ,
 \end{equation}
-where $c\times(\omega\times c)=\norm{c}^2\omega-c\,(c\cdot\omega)$ was used. Grouping,
+where $\boldsymbol{c}\times(\boldsymbol{\omega}\times \boldsymbol{c})=\norm{\boldsymbol{c}}^2\boldsymbol{\omega}-\boldsymbol{c}\,(\boldsymbol{c}\cdot\boldsymbol{\omega})$ was used. Grouping,
 \begin{equation}
-  L=I_o\omega+h\times \nu,\qquad I_o=I_C^W+m\bigl(\norm{c}^2I_3-cc\transpose\bigr)=I_C^W-m\skewmat{c}^2,
+  \boldsymbol{\ell}=\boldsymbol{I}_o\boldsymbol{\omega}+\boldsymbol{h}\times \boldsymbol{\nu},\qquad \boldsymbol{I}_o=\boldsymbol{I}_C^W+m\bigl(\norm{\boldsymbol{c}}^2\boldsymbol{I}_3-\boldsymbol{c}\boldsymbol{c}\transpose\bigr)=\boldsymbol{I}_C^W-m\skewmat{\boldsymbol{c}}^2,
 \end{equation}
-because $\skewmat{c}^2=cc\transpose-\norm{c}^2I_3$. With Step 2 this is equation~\eqref{eq:guide-rigid-inertia}.
+because $\skewmat{\boldsymbol{c}}^2=\boldsymbol{c}\boldsymbol{c}\transpose-\norm{\boldsymbol{c}}^2\boldsymbol{I}_3$. With Step 2 this is equation~\eqref{eq:guide-rigid-inertia}.
 
-\textbf{Step 4: additivity.} $(m,h,I_o)$ are the zeroth, first, and second moments of the mass distribution about the
+\textbf{Step 4: additivity.} $(m,\boldsymbol{h},\boldsymbol{I}_o)$ are the zeroth, first, and second moments of the mass distribution about the
 \emph{same} point (the world origin) in the \emph{same} axes, so they add over bodies. The action of the sum
-on any $(\omega,\nu)$ is the sum of the actions, which is why the composite inertia of a subtree is the sum of the
+on any $(\boldsymbol{\omega},\boldsymbol{\nu})$ is the sum of the actions, which is why the composite inertia of a subtree is the sum of the
 triples: $1+3+9$ additions.
 \end{derivbox}
 
@@ -478,16 +478,16 @@ triples: $1+3+9$ additions.
 
 \begin{enumerate}[leftmargin=2em]
   \item \textbf{World frame.} Compose the world$\to$body motion transforms,
-    $\Ad{{}^{i}\!T_W}=\Ad{T_i}\,\Ad{{}^{\pi(i)}\!T_W}$, and map each joint column
-    to the world, $s_k=(\Ad{{}^{b(k)}\!T_W})^{-1}\,{}^{b(k)}\!S_k$.
+    $\Ad{{}^{i}\!\boldsymbol{T}_W}=\Ad{\boldsymbol{T}_i}\,\Ad{{}^{\pi(i)}\!\boldsymbol{T}_W}$, and map each joint column
+    to the world, $\boldsymbol{\mathcal{S}}_k=(\Ad{{}^{b(k)}\!\boldsymbol{T}_W})^{-1}\,{}^{b(k)}\!\boldsymbol{\mathcal{S}}_k$.
   \item \textbf{World inertia.} Convert each body inertia to its world-origin
-    triple $(m,h,I_o)$ by equation~\eqref{eq:guide-origin-inertia}.
+    triple $(m,\boldsymbol{h},\boldsymbol{I}_o)$ by equation~\eqref{eq:guide-origin-inertia}.
   \item \textbf{Leaves to root.} For $i=N_b-1,\dots,0$: body $i$'s composite is
     already final at this point (every descendant has a larger index and was
     processed earlier), so add its triple into its parent's, and for each of
     its own coordinates $l$ compute the composite force
-    $F_l=I^c_{i}s_l$ (equation~\eqref{eq:guide-rigid-inertia}, about $30$
-    multiply-adds) and write $M_{kl}=s_k\cdot F_l$ and its mirror for every
+    $\boldsymbol{\mathcal{F}}_l=\boldsymbol{\mathcal{I}}^c_{i}\boldsymbol{\mathcal{S}}_l$ (equation~\eqref{eq:guide-rigid-inertia}, about $30$
+    multiply-adds) and write $\boldsymbol{M}_{kl}=\boldsymbol{\mathcal{S}}_k\cdot \boldsymbol{\mathcal{F}}_l$ and its mirror for every
     ancestor-or-self column $k$ in the precomputed ancestor list.
 \end{enumerate}
 The decreasing loop is what makes one pass enough: a body's composite is complete
@@ -499,35 +499,35 @@ The cost is $O(N_b)$ for steps~1--2 and the additions, plus
   \quad\text{six-term dot products}
   \label{eq:guide-crba-cost}
 \end{equation}
-for the entries, i.e.\ $O(N_b\bar d)$ with $\bar d$ the average number of
+for the entries, i.e.\ $O(N_b\bar{d})$ with $\bar{d}$ the average number of
 ancestor coordinates, but with no per-pair frame transform. A subspace-kind
 specialization (Section~\ref{sec:model}) turns each dot product into a
 three-term one only in the local-frame path; in the world frame both blocks of
-$s_k$ are generally nonzero (a revolute axis rotated into world axes is still
+$\boldsymbol{\mathcal{S}}_k$ are generally nonzero (a revolute axis rotated into world axes is still
 purely angular, but the \emph{linear} block of a world column carries the
 lever arm), so the world path always uses the full six terms.
 
 \begin{workedexample}{the world-frame mass matrix of the planar arm}
-Configuration $q=(0,\pi/2)$. The world center of mass of link~1 is $c_1=(\tfrac12,0,0)$ and of
-link~2 is $c_2=(1,\tfrac12,0)$; both have mass $1$ and $I_C^W=\operatorname{diag}(0,0,\tfrac1{12})$ (rotation about $z$
-does not change a $zz$-only inertia).
+Configuration $\boldsymbol{q}=(0,\pi/2)$. The world center of mass of link~1 is $\boldsymbol{c}_1=(\tfrac{1}{2},0,0)$ and of
+link~2 is $\boldsymbol{c}_2=(1,\tfrac{1}{2},0)$; both have mass $1$ and $\boldsymbol{I}_C^W=\operatorname{diag}(0,0,\tfrac{1}{12})$ (rotation about $\boldsymbol{z}$
+does not change a $\boldsymbol{z}\boldsymbol{z}$-only inertia).
 
-\textbf{World inertias.} $h_1=(\tfrac12,0,0)$, $h_2=(1,\tfrac12,0)$, and the $zz$ entries
-$I_{o,1,zz}=\tfrac1{12}+\tfrac14=\tfrac13$, $I_{o,2,zz}=\tfrac1{12}+\tfrac54=\tfrac43$ (from
-$m\norm{c}^2$ minus $m c_z^2=0$).
+\textbf{World inertias.} $\boldsymbol{h}_1=(\tfrac{1}{2},0,0)$, $\boldsymbol{h}_2=(1,\tfrac{1}{2},0)$, and the $\boldsymbol{z}\boldsymbol{z}$ entries
+$\boldsymbol{\mathcal{I}}_{o,1,zz}=\tfrac{1}{12}+\tfrac{1}{4}=\tfrac{1}{3}$, $\boldsymbol{\mathcal{I}}_{o,2,zz}=\tfrac{1}{12}+\tfrac{5}{4}=\tfrac{4}{3}$ (from
+$m\norm{\boldsymbol{c}}^2$ minus $m \boldsymbol{c}_z^2=0$).
 
-\textbf{Composites.} Subtree of body~2: just itself. Subtree of body~1: $m=2$, $h=(\tfrac32,\tfrac12,0)$, $I_{o,zz}=\tfrac53$.
+\textbf{Composites.} Subtree of body~2: just itself. Subtree of body~1: $m=2$, $\boldsymbol{h}=(\tfrac{3}{2},\tfrac{1}{2},0)$, $\boldsymbol{\mathcal{I}}_{o,zz}=\tfrac{5}{3}$.
 
-\textbf{World columns.} $s_1=(0,0,1;\,0,0,0)$ and $s_2=(0,0,1;\,0,-1,0)$ (Section~\ref{sec:local-world-dictionary}).
+\textbf{World columns.} $\boldsymbol{\mathcal{S}}_1=(0,0,1;\,0,0,0)$ and $\boldsymbol{\mathcal{S}}_2=(0,0,1;\,0,-1,0)$ (Section~\ref{sec:local-world-dictionary}).
 
-\textbf{Diagonal.} $I^c_1s_1=(I_o\hat z,\;-h\times\hat z)=\bigl(0,0,\tfrac53;\,-\tfrac12,\tfrac32,0\bigr)$ with $-h\times\hat z=-(\tfrac12,-\tfrac32,0)$, so $M_{11}=s_1\cdot(I^c_1s_1)=\tfrac53$.
-For body~2: $I^c_2s_2$ has angular part $I_o\hat z+h_2\times \nu=(0,0,\tfrac43)+(1,\tfrac12,0)\times(0,-1,0)=(0,0,\tfrac43-1)=(0,0,\tfrac13)$ and linear part
-$m\nu-h_2\times\hat z=(0,-1,0)-(\tfrac12,-1,0)=(-\tfrac12,0,0)$, so $F_2^W=(0,0,\tfrac13;\,-\tfrac12,0,0)$ and $M_{22}=s_2\cdot F_2^W=\tfrac13+0=\tfrac13$.
+\textbf{Diagonal.} $\boldsymbol{\mathcal{I}}^c_1\boldsymbol{\mathcal{S}}_1=(\boldsymbol{I}_o\hat{\boldsymbol{z}},\;-\boldsymbol{h}\times\hat{\boldsymbol{z}})=\bigl(0,0,\tfrac{5}{3};\,-\tfrac{1}{2},\tfrac{3}{2},0\bigr)$ with $-\boldsymbol{h}\times\hat{\boldsymbol{z}}=-(\tfrac{1}{2},-\tfrac{3}{2},0)$, so $\boldsymbol{M}_{11}=\boldsymbol{\mathcal{S}}_1\cdot(\boldsymbol{\mathcal{I}}^c_1\boldsymbol{\mathcal{S}}_1)=\tfrac{5}{3}$.
+For body~2: $\boldsymbol{I}^c_2\boldsymbol{\mathcal{S}}_2$ has angular part $\boldsymbol{I}_o\hat{\boldsymbol{z}}+\boldsymbol{h}_2\times \boldsymbol{\nu}=(0,0,\tfrac{4}{3})+(1,\tfrac{1}{2},0)\times(0,-1,0)=(0,0,\tfrac{4}{3}-1)=(0,0,\tfrac{1}{3})$ and linear part
+$m\boldsymbol{\nu}-\boldsymbol{h}_2\times\hat{\boldsymbol{z}}=(0,-1,0)-(\tfrac{1}{2},-1,0)=(-\tfrac{1}{2},0,0)$, so $\boldsymbol{\mathcal{F}}_2^W=(0,0,\tfrac{1}{3};\,-\tfrac{1}{2},0,0)$ and $\boldsymbol{M}_{22}=\boldsymbol{\mathcal{S}}_2\cdot \boldsymbol{\mathcal{F}}_2^W=\tfrac{1}{3}+0=\tfrac{1}{3}$.
 
-\textbf{Off-diagonal.} $M_{12}=s_1\cdot F_2^W=\tfrac13$.
+\textbf{Off-diagonal.} $\boldsymbol{M}_{12}=\boldsymbol{\mathcal{S}}_1\cdot \boldsymbol{\mathcal{F}}_2^W=\tfrac{1}{3}$.
 
-Thus $M=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$, identical to the local-frame result of
-the local-frame example above, with no transform applied to any force. The composite force $F^W_2=(0,0,\tfrac13;-\tfrac12,0,0)$ is also
-the local $F_2=(0,0,\tfrac13;\,0,\tfrac12,0)$ carried to the world by $(\Ad{{}^{2}\!T_W})\transpose$, as
+Thus $\boldsymbol{M}=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$, identical to the local-frame result of
+the local-frame example above, with no transform applied to any force. The composite force $\boldsymbol{\mathcal{F}}^W_2=(0,0,\tfrac{1}{3};-\tfrac{1}{2},0,0)$ is also
+the local $\boldsymbol{\mathcal{F}}_2=(0,0,\tfrac{1}{3};\,0,\tfrac{1}{2},0)$ carried to the world by $(\Ad{{}^{2}\!\boldsymbol{T}_W})\transpose$, as
 Step~2 predicts.
 \end{workedexample}

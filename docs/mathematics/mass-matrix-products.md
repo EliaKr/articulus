@@ -12,27 +12,27 @@ Keep the angles and speeds fixed. Doubling every acceleration doubles the *addit
 torque. Gravity and speed-dependent effects do not change. This gives
 
 $$
-\tau=M(q)a+h(q,v).
+\boldsymbol{\tau}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}).
 $$
 
-$M$ is the **mass matrix**. For our two joints it has two rows and two columns. Entry $M_{ij}$
+$\boldsymbol{M}$ is the **mass matrix**. For our two joints it has two rows and two columns. Entry $\boldsymbol{M}_{ij}$
 tells us the additional torque at joint $i$ for one unit of acceleration at joint $j$.
-The vector $h$ collects the torque needed at zero joint acceleration.
+The vector $\boldsymbol{h}$ collects the torque needed at zero joint acceleration.
 
 Ask RNEA for that zero-acceleration torque:
 
 $$
-h(q,v)=\operatorname{RNEA}(q,v,0).
+\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})=\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},0).
 $$
 
 Now set speed to zero and accelerate only joint 1 by one rad/s². Subtract the zero-acceleration
-result. The remainder is column 1 of $M$. Repeat with joint 2 to get column 2:
+result. The remainder is column 1 of $\boldsymbol{M}$. Repeat with joint 2 to get column 2:
 
 $$
-M_{:,j}=\operatorname{RNEA}(q,0,e_j)-\operatorname{RNEA}(q,0,0).
+\boldsymbol{M}_{:,j}=\operatorname{RNEA}(\boldsymbol{q},0,\boldsymbol{e}_j)-\operatorname{RNEA}(\boldsymbol{q},0,0).
 $$
 
-$e_j$ is a vector with a 1 at position $j$ and zeros elsewhere. These are **unit directions**.
+$\boldsymbol{e}_j$ is a vector with a 1 at position $j$ and zeros elsewhere. These are **unit directions**.
 This subtraction is exact algebra, not a small-step approximation: inverse dynamics is linear in
 acceleration once its bias is removed.
 
@@ -49,16 +49,16 @@ require us to calculate `np.linalg.inv(M)`.
 At our running pose,
 
 $$
-M=\begin{bmatrix}5/3&1/3\\1/3&1/3\end{bmatrix},\qquad h=[14.715,0]^{\mathsf T}.
+\boldsymbol{M}=\begin{bmatrix}5/3&1/3\\1/3&1/3\end{bmatrix},\qquad \boldsymbol{h}=[14.715,0]^{\mathsf T}.
 $$
 
-For acceleration $[1,2]$, the product $Ma$ is $[7/3,1]$. Add the holding torques to recover
+For acceleration $[1,2]$, the product $\boldsymbol{M}\boldsymbol{a}$ is $[7/3,1]$. Add the holding torques to recover
 RNEA's result $[17.04833333,1]$.
 
-To release the arm, set both motor torques to zero and solve $Ma=-h$:
+To release the arm, set both motor torques to zero and solve $\boldsymbol{M}\boldsymbol{a}=-\boldsymbol{h}$:
 
 $$
-a=[-11.03625,11.03625]^{\mathsf T}.
+\boldsymbol{a}=[-11.03625,11.03625]^{\mathsf T}.
 $$
 
 The second acceleration is relative to link 1. A positive value here does not mean that link 2
@@ -66,29 +66,29 @@ has that acceleration relative to the world independently of link 1.
 
 ## A second construction: collect inertias instead of rerunning RNEA
 
-The **composite rigid-body algorithm**, or **CRBA**, constructs the same $M$ more directly.
+The **composite rigid-body algorithm**, or **CRBA**, constructs the same $\boldsymbol{M}$ more directly.
 Imagine locking the relative joints of a subtree at their current angles. The subtree now behaves
 like one body when moved through its root. Its combined spatial inertia is
 
 $$
-\mathcal I_i^C=\mathcal I_i+\sum_{j\ \mathrm{child\ of}\ i}\operatorname{Ad}_{T_j}^{\mathsf T}\mathcal I_j^C \operatorname{Ad}_{T_j}.
+\boldsymbol{\mathcal{I}}_i^C=\boldsymbol{\mathcal{I}}_i+\sum_{j\ \mathrm{child\ of}\ i}\operatorname{Ad}_{\boldsymbol{T}_j}^{\mathsf T}\boldsymbol{\mathcal{I}}_j^C \operatorname{Ad}_{\boldsymbol{T}_j}.
 $$
 
-Why those transforms? A parent motion $V$ gives the locked child motion $\operatorname{Ad}_{T_j}V$. Its kinetic energy
-is $\tfrac12(\operatorname{Ad}_{T_j}V)^{\mathsf T}\mathcal I_j^C(\operatorname{Ad}_{T_j}V)$, so the inertia seen from the parent is
-$\operatorname{Ad}_{T_j}^{\mathsf T}\mathcal I_j^C \operatorname{Ad}_{T_j}$. Child contributions add.
+Why those transforms? A parent motion $\boldsymbol{\mathcal{V}}$ gives the locked child motion $\operatorname{Ad}_{\boldsymbol{T}_j}\boldsymbol{\mathcal{V}}$. Its kinetic energy
+is $\tfrac{1}{2}(\operatorname{Ad}_{\boldsymbol{T}_j}\boldsymbol{\mathcal{V}})^{\mathsf T}\boldsymbol{\mathcal{I}}_j^C(\operatorname{Ad}_{\boldsymbol{T}_j}\boldsymbol{\mathcal{V}})$, so the inertia seen from the parent is
+$\operatorname{Ad}_{\boldsymbol{T}_j}^{\mathsf T}\boldsymbol{\mathcal{I}}_j^C \operatorname{Ad}_{\boldsymbol{T}_j}$. Child contributions add.
 
 Process children before parents. At link $i$:
 
 1. Its composite inertia already includes every descendant.
-2. A unit hinge acceleration produces subtree wrench $F^{\mathrm{unit}}=\mathcal I_i^C S$.
-3. Project it onto the hinge to obtain $M_{ii}=S^{\mathsf T}F^{\mathrm{unit}}$.
+2. A unit hinge acceleration produces subtree wrench $\boldsymbol{\mathcal{F}}^{\mathrm{unit}}=\boldsymbol{\mathcal{I}}_i^C \boldsymbol{\mathcal{S}}$.
+3. Project it onto the hinge to obtain $\boldsymbol{M}_{ii}=\boldsymbol{\mathcal{S}}^{\mathsf T}\boldsymbol{\mathcal{F}}^{\mathrm{unit}}$.
 4. Carry that force up the ancestor chain. Each projection gives the corresponding off-diagonal entry.
 5. Add this link's composite inertia to its parent.
 
 The mass matrix is symmetric: the coupling between joints $i$ and $j$ is the same in both directions.
-This also follows from kinetic energy $K=\tfrac12v^{\mathsf T}Mv$, a sum of symmetric inertia
-contributions. We therefore fill both $M_{ij}$ and $M_{ji}$ together.
+This also follows from kinetic energy $\boldsymbol{K}=\tfrac{1}{2}\boldsymbol{v}^{\mathsf T}\boldsymbol{M}\boldsymbol{v}$, a sum of symmetric inertia
+contributions. We therefore fill both $\boldsymbol{M}_{ij}$ and $\boldsymbol{M}_{ji}$ together.
 
 ```python
 --8<-- "docs/mathematics/code/robot.py:crba"
@@ -116,7 +116,7 @@ The unit-direction version uses one RNEA call per joint, plus the bias call. CRB
 repeated motion calculation, but still creates a dense matrix. In the next lesson, we will solve
 for acceleration without creating that matrix at all.
 
-For multiplying by $M$ without storing it, use RNEA at zero speed and zero gravity with acceleration
-set to the input vector. For $M^{-1}$ times a vector, [lesson 9](jvp.md) will reuse ABA as a solve.
+For multiplying by $\boldsymbol{M}$ without storing it, use RNEA at zero speed and zero gravity with acceleration
+set to the input vector. For $\boldsymbol{M}^{-1}$ times a vector, [lesson 9](jvp.md) will reuse ABA as a solve.
 
 [Next: eliminate joints and implement ABA →](aba.md)

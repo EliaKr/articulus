@@ -25,19 +25,19 @@ const auto a_ref = [&](double t, int i) {
 };
 ```
 
-The plant obeys $M(q)\dot v + h(q,v) = \tau$ (acceleration here is $\dot v$, the derivative of the
+The plant obeys $\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) = \boldsymbol{\tau}$ (acceleration here is $\dot{\boldsymbol{v}}$, the derivative of the
 generalized velocity `v`, which is what `a_ref`/`a_cmd` are in the code below — not literally
-$\ddot q$, since `q` alone doesn't admit a well-defined second time derivative on every joint type).
-If `rnea`'s model of $M$ and $h$ is exact and the commanded torque is exactly
-$\tau = \mathrm{RNEA}(q,v,a_{\mathrm{cmd}}) = M(q)a_{\mathrm{cmd}} + h(q,v)$, substituting back into
-the plant equation and cancelling $M(q)$ (invertible) gives $\dot v = a_{\mathrm{cmd}}$ *exactly*,
+$\ddot{\boldsymbol{q}}$, since `q` alone doesn't admit a well-defined second time derivative on every joint type).
+If `rnea`'s model of $\boldsymbol{M}$ and $\boldsymbol{h}$ is exact and the commanded torque is exactly
+$\boldsymbol{\tau} = \mathrm{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}_{\mathrm{cmd}}) = \boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}_{\mathrm{cmd}} + \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$, substituting back into
+the plant equation and cancelling $\boldsymbol{M}(\boldsymbol{q})$ (invertible) gives $\dot{\boldsymbol{v}} = \boldsymbol{a}_{\mathrm{cmd}}$ *exactly*,
 regardless of pose — the nonlinear, coupled dynamics disappear completely from the closed loop.
-Choosing $a_{\mathrm{cmd}} = a_{\mathrm{ref}} + k_p e + k_d \dot e$ (code: `a_cmd = a_ref + kp*e +
-kd*ed`) then turns $\dot v = a_{\mathrm{cmd}}$ into a linear, decoupled error equation
-$\ddot e + k_d\dot e + k_p e = 0$ per joint — critically damped (no overshoot, fastest non-oscillating
+Choosing $\boldsymbol{a}_{\mathrm{cmd}} = \boldsymbol{a}_{\mathrm{ref}} + k_p \boldsymbol{e} + k_d \dot{\boldsymbol{e}}$ (code: `a_cmd = a_ref + kp*e +
+kd*ed`) then turns $\dot{\boldsymbol{v}} = \boldsymbol{a}_{\mathrm{cmd}}$ into a linear, decoupled error equation
+$\ddot{\boldsymbol{e}} + k_d\dot{\boldsymbol{e}} + k_p \boldsymbol{e} = 0$ per joint — critically damped (no overshoot, fastest non-oscillating
 return to zero error) exactly when $k_d = 2\sqrt{k_p}$, which is why the code below derives `kd` from
 `kp` that way rather than taking it as an independent parameter. So the law has two steps: an
-ordinary PD computes the desired acceleration $a_{\mathrm{cmd}}$, then RNEA turns "this is the
+ordinary PD computes the desired acceleration $\boldsymbol{a}_{\mathrm{cmd}}$, then RNEA turns "this is the
 acceleration I want" into "this is the torque that produces it, given the actual current dynamics":
 
 ```cpp

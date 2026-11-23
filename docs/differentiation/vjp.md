@@ -1,8 +1,8 @@
 # VJPs: reverse mode
 
 A vector-Jacobian product pulls an output cotangent back to every input,
-$\bar x=J^{\mathsf T}\bar y$, without constructing the Jacobian. Seed it with
-$\bar y=\partial L/\partial y$ to differentiate a downstream scalar loss.
+$\bar{\boldsymbol{x}}=\boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}}$, without constructing the Jacobian. Seed it with
+$\bar{\boldsymbol{y}}=\partial L/\partial \boldsymbol{y}$ to differentiate a downstream scalar loss.
 
 === "Python"
 
@@ -20,8 +20,8 @@ $\bar y=\partial L/\partial y$ to differentiate a downstream scalar loss.
 |---|---|---|
 | `rnea_vjp` | `tau_bar` | `tau`, `q_bar`, `v_bar`, `a_bar` |
 | `aba_vjp` | `a_bar` | `a`, `tau_bar`, `q_bar`, `v_bar` |
-| `mass_matvec_vjp` | cotangent on $M(q)x$ | value, `q_bar`, `x_bar` |
-| `inverse_mass_matvec_vjp` | cotangent on $M(q)^{-1}x$ | value, `q_bar`, `x_bar` |
+| `mass_matvec_vjp` | cotangent on $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$ | value, `q_bar`, `x_bar` |
+| `inverse_mass_matvec_vjp` | cotangent on $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$ | value, `q_bar`, `x_bar` |
 
 `q_bar` has `nv` entries in the body-local tangent coordinates, even when `nq != nv`.
 The dynamics products handle mimic joints and configured joint dynamics. Body-wrench cotangents

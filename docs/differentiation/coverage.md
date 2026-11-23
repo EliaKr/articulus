@@ -16,8 +16,8 @@ the JVP.
 | **Dynamics** | | | | | |
 | `rnea` (inverse dynamics) | ✓ | ✓ | ✓ | ✓ | the derivative in `a` is the mass matrix |
 | `aba` (forward dynamics) | ✓ | ✓ | ✓ | ✓ | the derivative in `tau` is `inverse_mass_matrix` |
-| `mass_matvec` ($M(q)\,x$) | | — | ✓ | ✓ | itself the JVP of `rnea` in `a`; dense: `crba` |
-| `inverse_mass_matvec` ($M(q)^{-1}x$) | | — | ✓ | ✓ | dense: `inverse_mass_matrix` |
+| `mass_matvec` ($\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$) | | — | ✓ | ✓ | itself the JVP of `rnea` in `a`; dense: `crba` |
+| `inverse_mass_matvec` ($\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$) | | — | ✓ | ✓ | dense: `inverse_mass_matrix` |
 | `nonlinear_effects`, `generalized_gravity` | | ✓ | ✓ | ✓ | dense: `rnea_derivatives` at `a = 0` |
 | `potential_energy`, `kinetic_energy` | | | ✓ | ✓ | the gradients are optional outputs of the functions themselves |
 | `coriolis_matrix` | | ✓ | ✓ | ✓ | |
@@ -28,8 +28,8 @@ the JVP.
 | products with the map, its transpose and its time variation | | ✓ | ✓ | ✓ | |
 | **Contacts** | | | | | |
 | `rnea`, `aba` with contact forces | ✓ | ✓ | ✓ | ✓ | the forces' tangents and cotangents go through `ContactForces` |
-| `contact_jacobian_transpose_matvec` ($J_c^{\mathsf T}\lambda$) | | ✓ | ✓ | ✓ | dense: `contact_jacobian` |
-| `contact_acceleration` ($J_c\,a + \dot J_c\,v$) | | ✓ | ✓ | ✓ | |
+| `contact_jacobian_transpose_matvec` ($\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}$) | | ✓ | ✓ | ✓ | dense: `contact_jacobian` |
+| `contact_acceleration` ($\boldsymbol{J}_c\,\boldsymbol{a} + \dot{\boldsymbol{J}}_c\,\boldsymbol{v}$) | | ✓ | ✓ | ✓ | |
 | **Constrained dynamics** | | | | | |
 | `constrained_aba` | ✓ | ✓ | ✓ | ✓ | implicit-function derivatives of the converged solution |
 | `impulse_dynamics` | ✓ | ✓ | ✓ | ✓ | |

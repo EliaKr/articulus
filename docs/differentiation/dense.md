@@ -24,18 +24,18 @@ std::vector<double> Minv(nv * nv);
 articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
 ```
 
-* `rnea_derivatives` returns $\partial\tau/\partial q$ and $\partial\tau/\partial v$ at
-  the given $(q,v,a)$. ($\partial\tau/\partial a$ is the mass matrix $M(q)$ from `crba`.)
-* `inverse_mass_matrix` returns $M(q)^{-1}$ directly from the articulated-body
+* `rnea_derivatives` returns $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ and $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$ at
+  the given $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$. ($\partial\boldsymbol{\tau}/\partial \boldsymbol{a}$ is the mass matrix $\boldsymbol{M}(\boldsymbol{q})$ from `crba`.)
+* `inverse_mass_matrix` returns $\boldsymbol{M}(\boldsymbol{q})^{-1}$ directly from the articulated-body
   quantities (Featherstone's efficient recursion); it never factorizes or
   solves against a dense `M`.
-* `aba_derivatives` returns $\partial a/\partial q$, $\partial a/\partial v$ and
-  $\partial a/\partial\tau=M^{-1}$ for the acceleration `aba` would produce, in one fused traversal;
+* `aba_derivatives` returns $\partial \boldsymbol{a}/\partial \boldsymbol{q}$, $\partial \boldsymbol{a}/\partial \boldsymbol{v}$ and
+  $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}=\boldsymbol{M}^{-1}$ for the acceleration `aba` would produce, in one fused traversal;
   pass an optional trailing `double* a` to also receive that acceleration.
 * All matrices are dense, row-major, $n_v\times n_v$. The derivative with respect to
-  $q$ is taken along the same local tangent directions $v$ lives in (every
+  $\boldsymbol{q}$ is taken along the same local tangent directions $\boldsymbol{v}$ lives in (every
   joint's motion subspace is configuration-independent and manifold joints use
-  the body-local perturbation $q\,\exp(\delta q)$), so it is $n_v\times n_v$ even for
+  the body-local perturbation $\boldsymbol{q}\,\exp(\delta \boldsymbol{q})$), so it is $n_v\times n_v$ even for
   joints with $n_q\ne n_v$. Both `rnea_derivatives` and `aba_derivatives` accept
   the same optional body-frame `external_forces` array as `rnea`/`aba`; the
   forces are treated as constant in their body frames.
@@ -70,9 +70,9 @@ articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
 `rnea_derivatives`/`aba_derivatives` hold `external_forces` fixed and return no
 `dtau_dexternal`/`ddq_dexternal`, and there is no dedicated function for either: that
 derivative is not a new thing to differentiate, it is already exactly the (transposed) body
-Jacobian. By virtual work, $\partial\tau/\partial F_{\mathrm{ext},B}=-J_B(q)^{\mathsf T}$ (the
+Jacobian. By virtual work, $\partial\boldsymbol{\tau}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}=-\boldsymbol{J}_B(\boldsymbol{q})^{\mathsf T}$ (the
 body Jacobian of `jacobian.hpp` in the body's own frame, transposed; RNEA subtracts the external forces) and
-$\partial\dot v/\partial F_{\mathrm{ext},B}=M(q)^{-1}J_B(q)^{\mathsf T}$, so a dedicated
+$\partial\dot{\boldsymbol{v}}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{J}_B(\boldsymbol{q})^{\mathsf T}$, so a dedicated
 function would only ever be a thin wrapper composing `jacobian`/`inverse_mass_matrix`
 calls that already exist — not a new RNEA/ABA-style recursion.
 
@@ -81,8 +81,8 @@ Composing those two dense primitives is also not the cheapest way to get it. `rn
 directional derivative in `O(N_b)`, with no `J_B` or `Minv` ever formed. Backward-propagating
 one unit wrench component at body `B` through the tree (the same transfer `rnea`'s own force
 propagation already does) produces that column of `J_B^{\mathsf T}` for free, and `aba_jvp`'s
-matrix-free $M(q)^{-1}$ solve (reusing `aba`'s own cached $U$/$D$-factor) turns it directly
-into the matching column of $\partial\dot v/\partial F_{\mathrm{ext},B}$ — so the dense
+matrix-free $\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve (reusing `aba`'s own cached $\boldsymbol{\mathcal{U}}$/$\boldsymbol{D}$-factor) turns it directly
+into the matching column of $\partial\dot{\boldsymbol{v}}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}$ — so the dense
 $n_v\times 6$ block for one body is six `rnea_jvp`/`aba_jvp` calls (one per wrench
 component, `dq = dv = dtau = 0`, a unit `external_force_tangent`), each `O(N_b)`, not a new
 recursion or a dense `Minv`. Articulus does not ship that looping wrapper; build it at the

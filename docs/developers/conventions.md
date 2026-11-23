@@ -24,7 +24,7 @@ tangent layout, and generalized force/torque uses the same $n_v$ ordering.
 
 The built-in layouts are:
 
-| Joint | $q$ | $v$ / $a$ | $(n_q, n_v)$ |
+| Joint | $\boldsymbol{q}$ | $\boldsymbol{v}$ / $\boldsymbol{a}$ | $(n_q, n_v)$ |
 | --- | --- | --- | --- |
 | fixed | — | — | `(0, 0)` |
 | revolute / hinge | unwrapped angle | angular rate | `(1, 1)` |
@@ -39,7 +39,7 @@ The built-in layouts are:
 
 $n_q \ne n_v$ is intentional. A quaternion is a four-scalar representation
 of a three-dimensional tangent, not four independent coordinates. New code
-must use the model's offsets rather than assuming $q$ and $v$ have matching
+must use the model's offsets rather than assuming $\boldsymbol{q}$ and $\boldsymbol{v}$ have matching
 indices.
 
 ### Frames are not bodies
@@ -62,8 +62,8 @@ silently changing RNEA or ABA.
 
 ### Mimic joints
 
-A mimic joint follows a source joint, $q_m=\kappa q_s+\beta$,
-$v_m=\kappa v_s$, $a_m=\kappa a_s$. Mimic bodies stay in the body list and in
+A mimic joint follows a source joint, $\boldsymbol{q}_m=\kappa \boldsymbol{q}_s+\beta$,
+$\boldsymbol{v}_m=\kappa \boldsymbol{v}_s$, $\boldsymbol{a}_m=\kappa \boldsymbol{a}_s$. Mimic bodies stay in the body list and in
 kinematics, but own no public `q`/`v`/`tau` coordinates: `nq()`, `nv()`, and
 every public state array exclude them. They are added with
 `Model::add_mimic_body` (source must be a scalar joint with a smaller body
@@ -89,11 +89,11 @@ Rules for algorithm authors:
   CRBA is the one exception, running the plain algorithm on the tree layout
   regardless of `nmimic` (see [Mimic joints](../concepts/mimic.md)).
 - **Reduced dynamics.** Kinematics, RNEA and Jacobians evaluate the mimic body
-  at implied $(q,v,a)$ and project torque with $\tau_s \mathrel{+}= \kappa s_m^\top f_m$. ABA and $M^{-1}$
+  at implied $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$ and project torque with $\boldsymbol{\tau}_s \mathrel{+}= \kappa \boldsymbol{\mathcal{S}}_m^\top \boldsymbol{f}_m$. ABA and $\boldsymbol{M}^{-1}$
   use constraint embedding (cluster =
   source + followers, open variable carried to the LCA). CRBA and the
   derivatives run on the independent-joint *tree* model
-  (`Model::independent_copy`, `tree_coordinate_map`) and project with $G$.
+  (`Model::independent_copy`, `tree_coordinate_map`) and project with $\boldsymbol{G}$.
 - **Extending.** A new algorithm needs a mimic story: fuse it into the
   recursion, or run on the tree model and project. Add a parity test against
   `independent_copy` (see `tests/core/mimic_tests.cpp`), and a `mimic<...>` case
@@ -107,32 +107,32 @@ Guide (developer guide, "Mimic joints") and [Mimic joints](../concepts/mimic.md)
 
 ### Poses and frames
 
-`SE3` stores the pose ${}^{P}\!T_C$ mapping a point from child frame $C$ to
+`SE3` stores the pose ${}^{P}\!\boldsymbol{T}_C$ mapping a point from child frame $C$ to
 parent frame $P$:
 
 $$
-{}^{P}\!\mathbf{x} = {}^{P}\!R_C\,{}^{C}\!\mathbf{x}
-  + {}^{P}\!\mathbf{t}_C.
+{}^{P}\!\boldsymbol{x} = {}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{x}
+  + {}^{P}\!t_C.
 $$
 
-Here $P$ and $C$ are explicit parent and child frame labels. A vector
+Here $\boldsymbol{P}$ and $\boldsymbol{C}$ are explicit parent and child frame labels. A vector
 superscript identifies the frame in which it is expressed. Thus
-${}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$ maps
+${}^{C}\!\boldsymbol{\omega}={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega}$ maps
 parent-expressed angular velocity components into child components.
 
 Body poses in the workspace use the world/universe as the parent of body zero.
 `SpatialTransform` stores the corresponding motion transform
-${}^{C}\!X_P$, with ${}^{C}\!R_P=({}^{P}\!R_C)^T$ and
-${}^{P}\!r_C={}^{P}\!t_C$. It maps a parent-expressed spatial
+${}^{C}\!\boldsymbol{X}_P$, with ${}^{C}\!\boldsymbol{R}_P=({}^{P}\!\boldsymbol{R}_C)^T$ and
+${}^{P}\!\boldsymbol{r}_C={}^{P}\!\boldsymbol{t}_C$. It maps a parent-expressed spatial
 motion to child coordinates:
 
 $$
 {}^{C}\!\boldsymbol{\omega}
-  = {}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}, \qquad
-{}^{C}\!\mathbf{v}
-  = {}^{C}\!R_P
-    \left({}^{P}\!\mathbf{v}
-      - {}^{P}\!r_C\times{}^{P}\!\boldsymbol{\omega}\right).
+  = {}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega}, \qquad
+{}^{C}\!\boldsymbol{v}
+  = {}^{C}\!\boldsymbol{R}_P
+    \left({}^{P}\!\boldsymbol{v}
+      - {}^{P}\!\boldsymbol{r}_C\times{}^{P}\!\boldsymbol{\omega}\right).
 $$
 
 The inverse operation and the dual force mapping are implemented alongside the
@@ -143,8 +143,8 @@ terms.
 All spatial vectors are angular-first:
 
 $$
-\mathcal{V}=\begin{bmatrix}\omega \\\\ v\end{bmatrix}, \qquad
-\mathcal{F}=\begin{bmatrix}n \\\\ f\end{bmatrix}.
+\boldsymbol{\mathcal{V}}=\begin{bmatrix}\boldsymbol{\omega} \\\\ \boldsymbol{v}\end{bmatrix}, \qquad
+\boldsymbol{\mathcal{F}}=\begin{bmatrix}\boldsymbol{n} \\\\ \boldsymbol{f}\end{bmatrix}.
 $$
 
 The same ordering is used by twists and Jacobian rows. A body or frame
@@ -155,19 +155,19 @@ row-major.
 `ReferenceFrame::Local` means axes and components are expressed in the target
 body/frame coordinates. `ReferenceFrame::LocalWorldAligned` rotates the components to
 world axes while keeping the value at the target origin. `ReferenceFrame::World` also moves
-the value to the world origin: with target pose $(R,p)$ the linear part becomes
-$Rv + p\times R\omega$, the velocity (or acceleration) of the target-fixed point currently at
+the value to the world origin: with target pose $(\boldsymbol{R},\boldsymbol{p})$ the linear part becomes
+$\boldsymbol{R}\boldsymbol{v} + \boldsymbol{p}\times \boldsymbol{R}\boldsymbol{\omega}$, the velocity (or acceleration) of the target-fixed point currently at
 the world origin. For Jacobians, `World` columns are the world-origin joint columns.
 
 ### Manifolds and trivialization
 
 Group composition is ordinary left-to-right composition. The difference from
-$q_{from}$ to $q_{to}$ is:
+$\boldsymbol{q}_{from}$ to $\boldsymbol{q}_{to}$ is:
 
 $$
-\Delta = q_{from}^{-1}q_{to},
+\Delta = \boldsymbol{q}_{from}^{-1}\boldsymbol{q}_{to},
 \qquad
-v = \log(\Delta).
+\boldsymbol{v} = \log(\Delta).
 $$
 
 and the logarithm of $\Delta$ is returned in the joint tangent layout.
@@ -175,43 +175,43 @@ and the logarithm of $\Delta$ is returned in the joint tangent layout.
 Integration uses a right/body-local increment for group-valued joints:
 
 $$
-q_{next} = q\,\exp(v\,dt).
+\boldsymbol{q}_{next} = \boldsymbol{q}\,\exp(\boldsymbol{v}\,dt).
 $$
 
-This convention is not interchangeable with $\exp(v\,dt)q$; it determines the
+This convention is not interchangeable with $\exp(\boldsymbol{v}\,dt)\boldsymbol{q}$; it determines the
 coordinate frame of derivatives and the meaning of an angular tangent. New
 manifold code must preserve this convention in scalar, SIMD, and CUDA paths.
 
 Revolute joints are unwrapped Euclidean scalars. Continuous rotation and SO(2)
 coordinates are principal angles in $[-\pi, \pi]$. SO(3) and SE(3) use unit
-quaternions in $\left[w, x, y, z\right]$ order. Quaternion sign is not a physical state:
-$q$ and $-q$ represent the same rotation, but integration preserves the local
+quaternions in $\left[\boldsymbol{w}, \boldsymbol{x}, \boldsymbol{y}, \boldsymbol{z}\right]$ order. Quaternion sign is not a physical state:
+$\boldsymbol{q}$ and $-\boldsymbol{q}$ represent the same rotation, but integration preserves the local
 representative so a trajectory does not flip signs merely because it crossed a
 conversion boundary.
 
 For SE(2) and SE(3), translation is coupled to rotation by the group Jacobian.
-Do not integrate the translation as an ordinary $p \mathrel{+}= v_{linear}dt$ unless the
+Do not integrate the translation as an ordinary $\boldsymbol{p} \mathrel{+}= \boldsymbol{v}_{linear}dt$ unless the
 joint is explicitly Euclidean. The half-angle formulas and Taylor branches in
 the manifold implementation avoid cancellation in $1-\cos(\theta)$ near the
 identity and are required for float, SIMD, and CUDA agreement.
 
 ### Kinematics recursion
 
-For body $i$, let $p(i)$ denote its parent body. The motion transform
-${}^{i}\!X_{p(i)}$ maps parent-body motion components into child-body
+For body $i$, let $\boldsymbol{p}(i)$ denote its parent body. The motion transform
+${}^{i}\!\boldsymbol{X}_{p(i)}$ maps parent-body motion components into child-body
 components. The fixed placement and the joint motion compose as follows, where $i'$ is the
 body frame at zero joint configuration:
 
 $$
-{}^{i}\!X_{p(i)}
-  = {}^{i}\!X^{J}_{i'}(q_i)\,{}^{i'}\!X_{p(i)}^{tree},
+{}^{i}\!\boldsymbol{X}_{p(i)}
+  = {}^{i}\!\boldsymbol{X}^{J}_{i'}(\boldsymbol{q}_i)\,{}^{i'}\!\boldsymbol{X}_{p(i)}^{tree},
 $$
 $$
-{}^{i}\!V_i={}^{i}\!X_{p(i)}\,{}^{p(i)}\!V_{p(i)}
-  +S_i\,\dot q_i,
+{}^{i}\!\boldsymbol{\mathcal{V}}_i={}^{i}\!\boldsymbol{X}_{p(i)}\,{}^{p(i)}\!\boldsymbol{\mathcal{V}}_{p(i)}
+  +\boldsymbol{\mathcal{S}}_i\,\dot{\boldsymbol{q}}_i,
 \qquad
-{}^{i}\!A_i={}^{i}\!X_{p(i)}\,{}^{p(i)}\!A_{p(i)}
-  +S_i\,\ddot q_i+{}^{i}\!c_i.
+{}^{i}\!\boldsymbol{\mathcal{A}}_i={}^{i}\!\boldsymbol{X}_{p(i)}\,{}^{p(i)}\!\boldsymbol{\mathcal{A}}_{p(i)}
+  +\boldsymbol{\mathcal{S}}_i\,\ddot{\boldsymbol{q}}_i+{}^{i}\!\boldsymbol{c}_i.
 $$
 
 The root acceleration is chosen so that gravity appears as the usual inertial
@@ -222,22 +222,22 @@ RNEA/ABA tests and should not be changed locally in only one algorithm.
 RNEA then computes, in a forward and reverse sweep:
 
 $$
-{}^{i}\!F_i={}^{i}\!I_i\,{}^{i}\!A_i
-  +{}^{i}\!V_i\times^*({}^{i}\!I_i\,{}^{i}\!V_i)
-  -{}^{i}\!F_i^{ext},
+{}^{i}\!\boldsymbol{\mathcal{F}}_i={}^{i}\!\boldsymbol{\mathcal{I}}_i\,{}^{i}\!\boldsymbol{\mathcal{A}}_i
+  +{}^{i}\!\boldsymbol{\mathcal{V}}_i\times^*({}^{i}\!\boldsymbol{\mathcal{I}}_i\,{}^{i}\!\boldsymbol{\mathcal{V}}_i)
+  -{}^{i}\!\boldsymbol{\mathcal{F}}_i^{ext},
 \qquad
-\tau_i=S_i^T{}^{i}\!F_i,
+\boldsymbol{\tau}_i=\boldsymbol{\mathcal{S}}_i^T{}^{i}\!\boldsymbol{\mathcal{F}}_i,
 \qquad
-{}^{p(i)}\!F_{p(i)}\mathrel{+}
-  =({}^{i}\!X_{p(i)})^T{}^{i}\!F_i.
+{}^{p(i)}\!\boldsymbol{\mathcal{F}}_{p(i)}\mathrel{+}
+  =({}^{i}\!\boldsymbol{X}_{p(i)})^T{}^{i}\!\boldsymbol{\mathcal{F}}_i.
 $$
 
 ABA computes the inverse relation without forming a dense mass matrix. It
-reduces each body's articulated inertia, forms the joint-space block $D$, and
+reduces each body's articulated inertia, forms the joint-space block $\boldsymbol{D}$, and
 propagates the acceleration solution forward. One-DoF joints use a scalar
 inverse; multi-DoF joints use a small Cholesky factor (at most 6 by 6).
 
-CRBA computes $M(q)$ by composite inertias and subtree column propagation. It
+CRBA computes $\boldsymbol{M}(\boldsymbol{q})$ by composite inertias and subtree column propagation. It
 is dense in its output, but the recursion exploits the tree: a body contributes
 only to its own subtree and ancestors. The inverse mass matrix is not obtained
 by factoring the dense CRBA result; its dedicated Featherstone recursion is
@@ -247,21 +247,21 @@ faster and preserves the articulated-body structure.
 
 RNEA derivatives are closed-form analytical derivatives, not finite differences
 or automatic differentiation. The derivative with respect to configuration is
-taken along the same local tangent directions used by $v$. Consequently the
+taken along the same local tangent directions used by $\boldsymbol{v}$. Consequently the
 outputs are $n_v\times n_v$, even for quaternion or SE(3) joints with
 $n_q\ne n_v$.
 
 ABA derivatives use the identity:
 
 $$
-\frac{\partial a}{\partial \tau}=M^{-1},\qquad
-\frac{\partial a}{\partial q}=-M^{-1}\frac{\partial\tau}{\partial q},
+\frac{\partial \boldsymbol{a}}{\partial \boldsymbol{\tau}}=\boldsymbol{M}^{-1},\qquad
+\frac{\partial \boldsymbol{a}}{\partial \boldsymbol{q}}=-\boldsymbol{M}^{-1}\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{q}},
 \qquad
-\frac{\partial a}{\partial v}=-M^{-1}\frac{\partial\tau}{\partial v}.
+\frac{\partial \boldsymbol{a}}{\partial \boldsymbol{v}}=-\boldsymbol{M}^{-1}\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{v}}.
 $$
 
 but evaluate the RNEA derivatives at the acceleration produced by the given
-$\left[q, v, \tau\right]$. The implementation fuses the primal ABA, derivative quantities,
+$\left[\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau}\right]$. The implementation fuses the primal ABA, derivative quantities,
 and inverse-mass work so callers requesting the primal acceleration do not pay
 for a second independent traversal.
 
@@ -272,11 +272,11 @@ The universe (body $0$) is fixed and contributes no mass. For body $i$, the
 world position of its link COM is
 
 $$
-p_i = {}^{W}\!t_i + {}^{W}\!R_i c_i,
+\boldsymbol{p}_i = {}^{W}\!\boldsymbol{t}_i + {}^{W}\!\boldsymbol{R}_i \boldsymbol{c}_i,
 \qquad
-M = \sum_{i \ge 1} m_i,
+\boldsymbol{M} = \sum_{i \ge 1} m_i,
 \qquad
-p_{\mathrm{com}} = \frac{1}{M}\sum_{i \ge 1} m_i p_i.
+\boldsymbol{p}_{\mathrm{com}} = \frac{1}{\boldsymbol{M}}\sum_{i \ge 1} m_i \boldsymbol{p}_i.
 $$
 
 The state pass in `core/center_of_mass.hpp` computes the corresponding velocity
@@ -287,18 +287,18 @@ not use the spatial acceleration directly and does not add a gravity offset.
 For a joint column of body $j$, let
 
 $$
-s_k = (\omega_k, v_{0,k}),
+\boldsymbol{\mathcal{S}}_k = (\boldsymbol{\omega}_k, \boldsymbol{v}_{0,k}),
 \qquad
 m_j = \sum_{i \in \mathrm{sub}(j)}m_i,
 \qquad
-\mu_j = \sum_{i \in \mathrm{sub}(j)}m_i p_i.
+\mu_j = \sum_{i \in \mathrm{sub}(j)}m_i \boldsymbol{p}_i.
 $$
 
 Because that column moves every point in the subtree,
 
 $$
-J_{\mathrm{com},k}
-  = \frac{m_j v_{0,k} + \omega_k \times \mu_j}{M}.
+\boldsymbol{J}_{\mathrm{com},k}
+  = \frac{m_j \boldsymbol{v}_{0,k} + \boldsymbol{\omega}_k \times \mu_j}{\boldsymbol{M}}.
 $$
 
 The implementation obtains $m_j$ and $\mu_j$ in one reverse body pass, then
@@ -308,60 +308,60 @@ multiplied by the mimic multiplier and accumulated into the source column.
 For the time derivative, a world-origin joint column moves according to
 
 $$
-\dot{s}_k = V_j \times s_k,
+\dot{\boldsymbol{\mathcal{S}}}_k = \boldsymbol{\mathcal{V}}_j \times \boldsymbol{\mathcal{S}}_k,
 \qquad
-\dot{\mu}_j = \sum_{i \in \mathrm{sub}(j)}m_i\dot p_i,
+\dot{\mu}_j = \sum_{i \in \mathrm{sub}(j)}m_i\dot{\boldsymbol{p}}_i,
 $$
 
 so the assembled COM-Jacobian derivative is
 
 $$
-\dot J_{\mathrm{com},k}
- = \frac{m_j\dot v_{0,k} + \dot\omega_k \times \mu_j
-    + \omega_k \times \dot\mu_j}{M}.
+\dot{\boldsymbol{J}}_{\mathrm{com},k}
+ = \frac{m_j\dot{\boldsymbol{v}}_{0,k} + \dot{\boldsymbol{\omega}}_k \times \mu_j
+    + \boldsymbol{\omega}_k \times \dot{\mu}_j}{\boldsymbol{M}}.
 $$
 
-`subtree_moment_rate` stores $\dot\mu_j$; `world_column_rate` either reads
-the cached rate or evaluates $V_j \times s_k$. Thus the code implements
+`subtree_moment_rate` stores $\dot{\mu}_j$; `world_column_rate` either reads
+the cached rate or evaluates $\boldsymbol{\mathcal{V}}_j \times \boldsymbol{\mathcal{S}}_k$. Thus the code implements
 
 $$
-\ddot p_{\mathrm{com}}
- = J_{\mathrm{com}}a + \dot J_{\mathrm{com}}v.
+\ddot{\boldsymbol{p}}_{\mathrm{com}}
+ = \boldsymbol{J}_{\mathrm{com}}\boldsymbol{a} + \dot{\boldsymbol{J}}_{\mathrm{com}}\boldsymbol{v}.
 $$
 
 For body and frame Jacobians, `core/jacobian_time_derivative.hpp` uses the
 same world column rate and then differentiates the selected reference
-convention. With target origin $p_T$ and target world-origin velocity
-$V_T=(\omega_T,v_T)$:
+convention. With target origin $\boldsymbol{p}_T$ and target world-origin velocity
+$\boldsymbol{\mathcal{V}}_T=(\boldsymbol{\omega}_T,\boldsymbol{v}_T)$:
 
 $$
 \begin{aligned}
-\text{World:}\quad &\dot J_k = \dot s_k,\\\\
+\text{World:}\quad &\dot{\boldsymbol{J}}_k = \dot{\boldsymbol{\mathcal{S}}}_k,\\\\
 \text{LocalWorldAligned:}\quad
- &J_k = (\omega_k, v_{0,k}+\omega_k\times p_T),\\\\
- &\dot J_k = (\dot\omega_k,
-      \dot v_{0,k}+\dot\omega_k\times p_T
-      +\omega_k\times\dot p_T),\\\\
- &\dot p_T = v_T+\omega_T\times p_T,\\\\
+ &\boldsymbol{J}_k = (\boldsymbol{\omega}_k, \boldsymbol{v}_{0,k}+\boldsymbol{\omega}_k\times \boldsymbol{p}_T),\\\\
+ &\dot{\boldsymbol{J}}_k = (\dot{\boldsymbol{\omega}}_k,
+      \dot{\boldsymbol{v}}_{0,k}+\dot{\boldsymbol{\omega}}_k\times \boldsymbol{p}_T
+      +\boldsymbol{\omega}_k\times\dot{\boldsymbol{p}}_T),\\\\
+ &\dot{\boldsymbol{p}}_T = \boldsymbol{v}_T+\boldsymbol{\omega}_T\times \boldsymbol{p}_T,\\\\
 \text{Local:}\quad
- &J_k^T = {}^{T}\!X_Ws_k,\\\\
- &\dot J_k^T = {}^{T}\!X_W\dot s_k
-      - {}^{T}\!V_T\times J_k^T
-    = ({}^{T}\!V_j-{}^{T}\!V_T)\times J_k^T.
+ &\boldsymbol{J}_k^T = {}^{T}\!\boldsymbol{X}_W\boldsymbol{\mathcal{S}}_k,\\\\
+ &\dot{\boldsymbol{J}}_k^T = {}^{T}\!\boldsymbol{X}_W\dot{\boldsymbol{\mathcal{S}}}_k
+      - {}^{T}\!\boldsymbol{\mathcal{V}}_T\times \boldsymbol{J}_k^T
+    = ({}^{T}\!\boldsymbol{\mathcal{V}}_j-{}^{T}\!\boldsymbol{\mathcal{V}}_T)\times \boldsymbol{J}_k^T.
 \end{aligned}
 $$
 
-Here ${}^{T}\!V_T$ is the target velocity *at the target origin and expressed
+Here ${}^{T}\!\boldsymbol{\mathcal{V}}_T$ is the target velocity *at the target origin and expressed
 in target axes*. In the implementation it is `target_velocity_local`, obtained
 by applying the world-to-target spatial transform to the target body's
 world-origin velocity; it is not merely a rotation of the linear component.
-All three conventions satisfy $d(Jv)/dt = Ja+\dot Jv$.
+All three conventions satisfy $d(\boldsymbol{J}\boldsymbol{v})/dt = \boldsymbol{J}\boldsymbol{a}+\dot{\boldsymbol{J}}\boldsymbol{v}$.
 
 The derivations are in Mathematics and Algorithms, Section "Center of mass and
 Jacobian time derivatives". The workspace overloads require valid poses for
 the COM Jacobian and valid poses plus velocities for every derivative; a
 valid joint-Jacobian cache is reused, and
-`compute_jacobians_time_derivative` additionally caches $\dot s_k$.
+`compute_jacobians_time_derivative` additionally caches $\dot{\boldsymbol{\mathcal{S}}}_k$.
 
 ### Python bindings
 

@@ -2,32 +2,32 @@
 \label{sec:guide-aba}
 
 \begin{ataglance}
-\textbf{Goal.} Forward dynamics in $O(N_b)$ without forming $M$.
+\textbf{Goal.} Forward dynamics in $O(N_b)$ without forming $\boldsymbol{M}$.
 
-\textbf{Picture.} Every body summarizes its subtree as an affine law $f=I^Aa+b^A$; a joint is
+\textbf{Picture.} Every body summarizes its subtree as an affine law $\boldsymbol{f}=\boldsymbol{\mathcal{I}}^A\boldsymbol{a}+\boldsymbol{\mathcal{B}}^A$; a joint is
 eliminated by solving for its own acceleration, which leaves a smaller (reduced) law for the parent.
 
 \textbf{Derived in.} Math.~Section~\ref{math:sec:aba-derivation}, with a worked example. This
 chapter adds the code path, the failure policy, and one further result, the
 positive-semidefiniteness of the reduced inertia.
 
-\textbf{Key rules.} Keep $U$, $D$ (and its factor) and $u$ from the backward pass for the forward
-pass and for the derivative algorithms; test $D$ before dividing; a fixed joint folds its
+\textbf{Key rules.} Keep $\boldsymbol{\mathcal{U}}$, $\boldsymbol{D}$ (and its factor) and $\boldsymbol{u}$ from the backward pass for the forward
+pass and for the derivative algorithms; test $\boldsymbol{D}$ before dividing; a fixed joint folds its
 quantities to the parent unchanged.
 \end{ataglance}
 
 
 \subsection{Scalar, multi-DoF, and fixed-joint paths}
 
-For $d=1$, $D$ is a scalar. The implementation computes one reciprocal and a
-rank-one reduction. For $d>1$, $D$ is a small joint-space matrix, at most the
+For $d=1$, $\boldsymbol{D}$ is a scalar. The implementation computes one reciprocal and a
+rank-one reduction. For $d>1$, $\boldsymbol{D}$ is a small joint-space matrix, at most the
 dimension supported by the joint model, and the implementation factors it with
 Cholesky. A fixed joint has $d=0$ and simply folds its articulated quantities
 to the parent. These are three semantic cases, not three algorithms:
 \begin{equation}
-  D^{-1}u=\begin{cases}
-    u/D,&d=1,\\
-    \operatorname{chol\_solve}(D,u),&d>1,\\
+  \boldsymbol{D}^{-1}\boldsymbol{u}=\begin{cases}
+    \boldsymbol{u}/\boldsymbol{D},&d=1,\\
+    \operatorname{chol\_solve}(\boldsymbol{D},\boldsymbol{u}),&d>1,\\
     0,&d=0\text{ (no joint solve)}.
   \end{cases}
 \end{equation}
@@ -58,7 +58,7 @@ for (int body = 0; body < context.body_count(); ++body) {
 \end{lstlisting}
 
 The forward pass must use the factors saved by the backward pass. Refactoring
-$D$ during the forward pass is mathematically harmless but defeats one of the
+$\boldsymbol{D}$ during the forward pass is mathematically harmless but defeats one of the
 main benefits of ABA. The fused derivative algorithm depends on this same
 fact: it consumes articulated inertias and factors already produced by ABA.
 
@@ -67,7 +67,7 @@ fact: it consumes articulated inertias and factors already produced by ABA.
 
 The joint-space inertia must be positive definite for a physically valid
 articulated body. With per-call validation enabled
-(\code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION}) a nonfinite or nonpositive scalar $D$ and a
+(\code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION}) a nonfinite or nonpositive scalar $\boldsymbol{D}$ and a
 failed Cholesky factorization are explicit failures; the check is a per-joint comparison
 on every call, so it is compiled out by default like every other per-call check (with it
 off, the result for a non-positive-definite model is unspecified). When enabled the policy

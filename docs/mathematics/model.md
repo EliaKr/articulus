@@ -37,18 +37,18 @@ and a reversed loop visits children first. We will use these two orders repeated
 | Joint acceleration | One number | Yes |
 
 The joint placement describes the child frame when its angle is zero. The current pose from child
-to parent is a rotation $R_{\mathrm{fixed}}R_z(q_i)$ and translation $r_{\mathrm{fixed}}$.
+to parent is a rotation $\boldsymbol{R}_{\mathrm{fixed}}\boldsymbol{R}_z(q_i)$ and translation $\boldsymbol{r}_{\mathrm{fixed}}$.
 We rotate about the child's hinge after applying the fixed placement.
 
 The body's own rotation direction is the six-vector
 
 $$
-S=[0,0,1,0,0,0]^{\mathsf T}.
+\boldsymbol{\mathcal{S}}=[0,0,1,0,0,0]^{\mathsf T}.
 $$
 
 It is called a **motion subspace**: `S * speed[i]` turns a one-number hinge speed into the body's
 allowed six-component joint motion. The dot product `S @ force` extracts the wrench's z torque.
-A joint that slides instead of rotating would need a different $S$ and a different joint transform.
+A joint that slides instead of rotating would need a different $\boldsymbol{\mathcal{S}}$ and a different joint transform.
 
 ## Create the two-link model
 
@@ -62,7 +62,7 @@ centers are `[0.5, 0, 0]`. The second hinge is one metre along its parent's x ax
 translation is therefore `[1, 0, 0]`; its rotation at zero angle is the identity.
 
 The function `transforms` inverts each child-to-parent pose and returns the adjoint matrices
-$\operatorname{Ad}_{T_i}$ from [lesson 4](spatial.md), with $T_i=T_{i\leftarrow\pi(i)}$.
+$\operatorname{Ad}_{\boldsymbol{T}_i}$ from [lesson 4](spatial.md), with $\boldsymbol{T}_i=\boldsymbol{T}_{i\leftarrow\pi(i)}$.
 We write $\pi(i)$ for the parent index, so a position and a parent never share a symbol. `zip` takes one rotation, translation, and angle at a time.
 
 ## Keep joint values separate from body vectors

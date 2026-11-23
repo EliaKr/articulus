@@ -163,10 +163,10 @@ the median range over the processes went from 8.0% to 5.1% at 4096 robots), so
 (`--threaded-sample-ms`).
 
 **Input states.** By default (`--state fixed`, used for every published number) all robots
-in a batch share one named pose (`neutral`, or `standing`/`crouched` for Go2) as $q$, while
-$v$, $a$ and $\tau$ are deterministic sinusoids whose phase depends on the robot index
-($v=0.2\cos(0.4(i+1)-s)$, $a=0.1\sin(0.3(i+1)+s)$, $\tau=0.15\cos(0.2(i+1)+s)$
-with $s=(\text{robot} \bmod 1024+1)/1025$). `--state random [--seed N]` instead
+in a batch share one named pose (`neutral`, or `standing`/`crouched` for Go2) as $\boldsymbol{q}$, while
+$\boldsymbol{v}$, $\boldsymbol{a}$ and $\boldsymbol{\tau}$ are deterministic sinusoids whose phase depends on the robot index
+($\boldsymbol{v}=0.2\cos(0.4(i+1)-\boldsymbol{\mathcal{S}})$, $\boldsymbol{a}=0.1\sin(0.3(i+1)+\boldsymbol{\mathcal{S}})$, $\boldsymbol{\tau}=0.15\cos(0.2(i+1)+\boldsymbol{\mathcal{S}})$
+with $\boldsymbol{\mathcal{S}}=(\text{robot} \bmod 1024+1)/1025$). `--state random [--seed N]` instead
 gives every robot its own random configuration (valid on the manifolds and within joint
 limits) and `v`, `a`, `tau` uniform in `[-1, 1]`. In both modes a robot's state depends
 only on its index (and the seed), never on the batch size, so robot 0 is identical across
@@ -179,7 +179,7 @@ run-to-run noise (a few percent). `run_benchmarks.sh` forwards `--state` and `--
 **Checksums** are taken over the whole output of each algorithm for robot 0 (RNEA torques,
 ABA accelerations, CRBA/`Minv` matrices, the derivative matrices, the target body's or
 frame's pose, motion or Jacobian, the joint-column trees, the products), as the sum of
-$x+x^2$ over every entry, computed once after timing. A plain sum over all entries does
+$\boldsymbol{x}+\boldsymbol{x}^2$ over every entry, computed once after timing. A plain sum over all entries does
 not depend on how the DoFs or spatial components are ordered (Talos's joints are numbered
 differently in the two libraries, and Pinocchio stores motions linear-first), so Articulus
 CPU, SIMD, CUDA and Pinocchio checksums agree to about 13 digits in double precision on

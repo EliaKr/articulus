@@ -22,12 +22,12 @@ Full Jacobian cache & $O(N_b)$ & no frame work unless requested\\
 One target-frame velocity & $O(1)$ after body cache & all other frames\\
 RNEA & $O(N_b)$ & world poses and Jacobians\\
 ABA & $O(N_b)$ plus small joint blocks & full mass matrix and dense inverse\\
-CRBA & $O(N_b\cdot\bar d)$, $\bar d$ = average depth
+CRBA & $O(N_b\cdot\bar{d})$, $\bar{d}$ = average depth
 (Math.~Section~\ref{math:sec:crba-complexity}) & velocities, accelerations, forces\\
 Inverse mass matrix & $O(N_bn_v)$ (the size of its own output) & dense solve, CRBA\\
-$\partial\tau/\partial(q,v)$ & $O(N_b)$ plus one dot product per structural nonzero
+$\partial\boldsymbol{\tau}/\partial(\boldsymbol{q},\boldsymbol{v})$ & $O(N_b)$ plus one dot product per structural nonzero
 (Math.~Section~\ref{math:sec:guide-derivatives}) & finite differences, per-pair force derivatives\\
-$\partial a/\partial(q,v)$ & the two rows above plus a sparse chain rule & a second ABA
+$\partial \boldsymbol{a}/\partial(\boldsymbol{q},\boldsymbol{v})$ & the two rows above plus a sparse chain rule & a second ABA
 backward pass\\
 Batch of $B$ robots & $B$ times scalar work & cross-robot dependencies\\
 \bottomrule
@@ -66,15 +66,15 @@ hot path uses the smallest equivalent operation for the actual joint model.
 \toprule
 Mathematical operation & Generic expression & Common implementation form\\
 \midrule
-Motion transform & $ \Ad{{}^{C}\!T_P}\,{}^{P}\!\mathcal V$ & two $3\times3$ rotations, one cross product, two vector additions\\
-Force transform & $(\Ad{{}^{C}\!T_P})\transpose{}^{C}\!\mathcal F$ & dual rotation plus one origin-shift cross product\\
-Joint velocity & $Sv$ & sum of at most six stored six-vectors\\
-Scalar ABA solve & $(S\transpose AS)^{-1}$ & one reciprocal and one rank-one update\\
-Joint torque & $S\transpose F$ & one six-vector dot product per DoF\\
-CRBA force/torque dot products & $I^cS$, $S\transpose F$ & one three-term dot
-product per DoF, using only the nonzero half of $S$ (Math.~Section~\ref{math:sec:crba})\\
-Target Jacobian column & $ \Ad{{}^{T}\!T_j}\,{}^{j}\!S_j$ & transform one six-vector along the support path\\
-Frame value & $ \Ad{{}^{F}\!T_B}\,{}^{B}\!y$ & one fixed transform at the requested body/frame\\
+Motion transform & $ \Ad{{}^{C}\!\boldsymbol{T}_P}\,{}^{P}\!\boldsymbol{\mathcal{V}}$ & two $3\times3$ rotations, one cross product, two vector additions\\
+Force transform & $(\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{F}}$ & dual rotation plus one origin-shift cross product\\
+Joint velocity & $\boldsymbol{\mathcal{S}}\boldsymbol{v}$ & sum of at most six stored six-vectors\\
+Scalar ABA solve & $(\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{A}}\boldsymbol{\mathcal{S}})^{-1}$ & one reciprocal and one rank-one update\\
+Joint torque & $\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{F}}$ & one six-vector dot product per DoF\\
+CRBA force/torque dot products & $\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}$, $\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{F}}$ & one three-term dot
+product per DoF, using only the nonzero half of $\boldsymbol{\mathcal{S}}$ (Math.~Section~\ref{math:sec:crba})\\
+Target Jacobian column & $ \Ad{{}^{T}\!\boldsymbol{T}_j}\,{}^{j}\!\boldsymbol{\mathcal{S}}_j$ & transform one six-vector along the support path\\
+Frame value & $ \Ad{{}^{F}\!\boldsymbol{T}_B}\,{}^{B}\!\boldsymbol{y}$ & one fixed transform at the requested body/frame\\
 \bottomrule
 \end{tabular}
 \end{center}

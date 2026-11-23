@@ -10,8 +10,8 @@ every backend: one robot on the CPU, SIMD batches and CUDA batches. They come in
 
     ---
 
-    The whole Jacobian, `nv` x `nv` for the dynamics: $\partial\tau/\partial q$, $\partial a/\partial
-    v$, ... For linearizations (MPC, LQR, DDP) and small models.
+    The whole Jacobian, `nv` x `nv` for the dynamics: $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$, $\partial \boldsymbol{a}/\partial
+    \boldsymbol{v}$, ... For linearizations (MPC, LQR, DDP) and small models.
 
     [Dense derivatives](dense.md)
 
@@ -19,7 +19,7 @@ every backend: one robot on the CPU, SIMD batches and CUDA batches. They come in
 
     ---
 
-    The change of the outputs along one input direction, $J\,\dot x$, without forming $J$. For
+    The change of the outputs along one input direction, $\boldsymbol{J}\,\dot{\boldsymbol{x}}$, without forming $\boldsymbol{J}$. For
     sensitivities, Newton-Krylov solvers, directional checks.
 
     [JVPs](jvp.md)
@@ -28,8 +28,8 @@ every backend: one robot on the CPU, SIMD batches and CUDA batches. They come in
 
     ---
 
-    The gradient of a weighted output with respect to every input, $J^{\mathsf T}\bar y$, without forming
-    $J$. For gradients of losses, backpropagation through time, learning.
+    The gradient of a weighted output with respect to every input, $\boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}}$, without forming
+    $\boldsymbol{J}$. For gradients of losses, backpropagation through time, learning.
 
     [VJPs](vjp.md)
 
@@ -57,7 +57,7 @@ Jacobian ([ML pipelines](ml.md)).
 | backpropagation through a simulated rollout | VJP of each step (`step_vjp`, or `articulus.torch`) |
 | sensitivity of the outputs to one parameter or direction | JVP |
 | Gauss-Newton or a linearization for MPC / iLQR / DDP | dense derivatives (or `nv` JVPs on a GPU batch) |
-| matrix-vector products with $M$ or $M^{-1}$ | `mass_matvec`, `inverse_mass_matvec` (no matrix) |
+| matrix-vector products with $\boldsymbol{M}$ or $\boldsymbol{M}^{-1}$ | `mass_matvec`, `inverse_mass_matvec` (no matrix) |
 
 ## Conventions shared by every derivative
 
@@ -68,8 +68,7 @@ Jacobian ([ML pipelines](ml.md)).
   to: `dq`, `q_bar` like `v`; a matrix cotangent like the matrix.
 - **The value comes free.** A JVP returns the value and its tangent; a VJP returns the value and the
   cotangents of every input, so a forward and backward pass is one call.
-- **Exact adjoints.** Every VJP is the exact transpose of its JVP: $\bar y\cdot\dot y = \bar x\cdot\dot
-  x$ holds to rounding, and the tests check it for every function.
+- **Exact adjoints.** Every VJP is the exact transpose of its JVP: $\bar{\boldsymbol{y}}\cdot\dot{\boldsymbol{y}} = \bar{\boldsymbol{x}}\cdot\dot{\boldsymbol{x}}$ holds to rounding, and the tests check it for every function.
 
 ## In this section
 

@@ -1,11 +1,11 @@
 # Contacts
 
-Contact forces as an input of the dynamics: you give the forces $\lambda$, and RNEA and ABA add
-$J_c^{\mathsf T}\lambda$. To solve for the forces, see [Constrained dynamics](constrained-dynamics.md).
+Contact forces as an input of the dynamics: you give the forces $\boldsymbol{\lambda}$, and RNEA and ABA add
+$\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}$. To solve for the forces, see [Constrained dynamics](constrained-dynamics.md).
 [Lesson 11](../tutorials/11-contacts.md) is a gentler start.
 
 $$
-M(q)\,a + h(q, v) - J_c(q)^{\mathsf T}\lambda = \tau
+\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{a} + \boldsymbol{h}(\boldsymbol{q}, \boldsymbol{v}) - \boldsymbol{J}_c(\boldsymbol{q})^{\mathsf T}\boldsymbol{\lambda} = \boldsymbol{\tau}
 $$
 
 ## A contact set
@@ -71,15 +71,15 @@ $$
   VJPs. Omitted forces are zero.
 - **Body wrenches** (`external_forces`) can be given in the same call and add to the contacts.
 - **The contact residual** is the classical acceleration of each point contact, and the time derivative of
-  each wrench contact's twist, in the contact's coordinates, without gravity. It is $J_c a + \dot J_c v$,
-  except for a point contact in `LOCAL` axes, where it adds $\omega \times (J_c v)$, zero at a contact at rest.
+  each wrench contact's twist, in the contact's coordinates, without gravity. It is $\boldsymbol{J}_c \boldsymbol{a} + \dot{\boldsymbol{J}}_c \boldsymbol{v}$,
+  except for a point contact in `LOCAL` axes, where it adds $\boldsymbol{\omega} \times (\boldsymbol{J}_c \boldsymbol{v})$, zero at a contact at rest.
 - **Single precision:** `ContactSet32` goes with a `Model32`.
 
 ## Derivatives
 
-- **In $\lambda$:** $-J_c^{\mathsf T}$ for RNEA and $M^{-1}J_c^{\mathsf T}$ for ABA, from `contact_jacobian`.
+- **In $\boldsymbol{\lambda}$:** $-\boldsymbol{J}_c^{\mathsf T}$ for RNEA and $\boldsymbol{M}^{-1}\boldsymbol{J}_c^{\mathsf T}$ for ABA, from `contact_jacobian`.
 - **JVPs** read the forces' tangent: `contact_force_tangents=` (Python), `ContactForces::tangents` (C++).
-- **VJPs** return $\bar\lambda$: last in Python when given contacts, into `ContactForces::cotangents` in C++.
+- **VJPs** return $\bar{\boldsymbol{\lambda}}$: last in Python when given contacts, into `ContactForces::cotangents` in C++.
 
     ```python
     tau, q_bar, v_bar, a_bar, lam_bar = arti.rnea_vjp(model, q, v, a, tau_bar, contacts=contacts, contact_forces=lam)
@@ -131,7 +131,7 @@ $$
 | **C++, SIMD** | nothing | `ContactForces` holds your pointer |
 | **CUDA, the set** | `upload_contacts`, once (the contacts' frames and kinds) | |
 | **CUDA, the forces** | `upload_contact_forces` (host), `upload_contact_forces_cuda` (device to device) | `bind(contact_forces=...)` (Python) or `bind(BatchArray::contact_forces, pointer)` (C++), after `upload_contacts` |
-| **CUDA, $\bar\lambda$** | `download_contact_force_bar()` copies to the host | read `contact_force_bar_device()` in place (C++), or bind `contact_force_bar` |
+| **CUDA, $\bar{\boldsymbol{\lambda}}$** | `download_contact_force_bar()` copies to the host | read `contact_force_bar_device()` in place (C++), or bind `contact_force_bar` |
 
 - **Bound forces count as uploaded:** every later call uses them until they are unbound.
 - **`upload_contacts` and `clear_contacts` unbind** the contact arrays, since their size is the set's.

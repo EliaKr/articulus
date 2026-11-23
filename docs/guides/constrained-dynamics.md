@@ -4,10 +4,10 @@ The forward dynamics under contacts: the accelerations **and** the contact force
 not accelerate. [Lesson 11](../tutorials/11-contacts.md) is a gentler start.
 
 $$
-M a + h - J_c^{\mathsf T}\lambda = \tau, \qquad \mathrm{contact\_acceleration}(q, v, a) + \gamma = 0
+\boldsymbol{M} \boldsymbol{a} + \boldsymbol{h} - \boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda} = \boldsymbol{\tau}, \qquad \mathrm{contact\_acceleration}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}) + \boldsymbol{\mathcal{C}} = 0
 $$
 
-$\gamma$ is zero, or the Baumgarte term below. $\lambda$ is in the contacts' coordinates, as in
+$\boldsymbol{\mathcal{C}}$ is zero, or the Baumgarte term below. $\boldsymbol{\lambda}$ is in the contacts' coordinates, as in
 [Contacts](contacts.md).
 
 ## Solving
@@ -50,7 +50,7 @@ $\gamma$ is zero, or the Baumgarte term below. $\lambda$ is in the contacts' coo
 |---|---|
 | `constrained_aba` | the accelerations and the contact forces |
 | `impulse_dynamics` | the velocity after an impact and the contact impulses, with a restitution coefficient |
-| `delassus` | the Delassus matrix $J_c M^{-1} J_c^{\mathsf T}$, plus `damping` on its diagonal |
+| `delassus` | the Delassus matrix $\boldsymbol{J}_c \boldsymbol{M}^{-1} \boldsymbol{J}_c^{\mathsf T}$, plus `damping` on its diagonal |
 
 ## Settings
 
@@ -61,7 +61,7 @@ $\gamma$ is zero, or the Baumgarte term below. $\lambda$ is in the contacts' coo
 | `mu_min` | `1e-9` / `1e-5` | the smallest `mu` the adaptive schedule goes to |
 | `tolerance` | `1e-10` / `1e-5` | convergence threshold on the residual |
 | `max_iterations` | 50 | the most refinements |
-| `Kp`, `Kd` | 0 | Baumgarte gains: $r + K_d J_c v + K_p e = 0$, pulling the contacts to `references` |
+| `Kp`, `Kd` | 0 | Baumgarte gains: $\boldsymbol{r} + \boldsymbol{K}_d \boldsymbol{J}_c \boldsymbol{v} + \boldsymbol{K}_p \boldsymbol{e} = 0$, pulling the contacts to `references` |
 | `warm_start` | off (C++) | start from the forces in `lambda`; Python passes `lambda_guess=` instead |
 
 - **`references`:** 7 values per contact, a unit quaternion `(w, x, y, z)` and a position, like a
@@ -105,7 +105,7 @@ $\gamma$ is zero, or the Baumgarte term below. $\lambda$ is in the contacts' coo
 - **The implicit function theorem:** the derivatives are those of the converged solution, the same for
   `impulse_dynamics`.
 - **Body wrenches** (`external_forces`) are accepted everywhere. Their cotangent is not returned: it is
-  $J_i(q)\,\bar\tau$ per body, the bodies' local velocities at $v = \bar\tau$ (`forward_velocities`).
+  $\boldsymbol{J}_i(\boldsymbol{q})\,\bar{\boldsymbol{\tau}}$ per body, the bodies' local velocities at $\boldsymbol{v} = \bar{\boldsymbol{\tau}}$ (`forward_velocities`).
 
 !!! tip "Pick `Direct` for the dense `_derivatives`"
 
@@ -161,14 +161,14 @@ When the contacts are redundant (four foot wrenches on flat ground, or a wrench 
 frame), the Delassus matrix is singular: the accelerations are unique, the forces are not.
 
 - **Forces:** both solvers return the forces of **least norm in the contacts' frames**. For point contacts
-  and `LOCAL` or `LOCAL_WORLD_ALIGNED` wrenches, that is also the least-norm $\lambda$; for `WORLD`
+  and `LOCAL` or `LOCAL_WORLD_ALIGNED` wrenches, that is also the least-norm $\boldsymbol{\lambda}$; for `WORLD`
   wrenches it is not.
 - **Warm start:** the recursive solver keeps the guess's part along the redundancy, so with a warm start the
   forces are those **nearest the guess**.
-- **Tangents:** $\dot\lambda$ is the least-norm solution of the linearized system. It omits the change
-  along the redundancy, which is nonzero when the redundancy turns with `q`. $J_c^{\mathsf T}\lambda$ and the
+- **Tangents:** $\dot{\boldsymbol{\lambda}}$ is the least-norm solution of the linearized system. It omits the change
+  along the redundancy, which is nonzero when the redundancy turns with `q`. $\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}$ and the
   accelerations' derivatives are exact.
-- **Cotangents:** the VJPs **project $\bar\lambda$** onto what can change the least-norm forces. They stay
+- **Cotangents:** the VJPs **project $\bar{\boldsymbol{\lambda}}$** onto what can change the least-norm forces. They stay
   the exact adjoints of the JVPs.
 - **Accuracy:** the forces' error is about `tolerance` over the Delassus matrix's smallest nonzero
   eigenvalue. `float` resolves condition numbers well below `1e5` only, and does not converge at a

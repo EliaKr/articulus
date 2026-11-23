@@ -1,7 +1,11 @@
 // MathJax configuration for pymdownx.arithmatex (generic mode). The macros are those of
 // docs/doxygen/formula_macros.tex, so formulas read the same in the guides and the C++ reference.
 window.MathJax = {
+  loader: {
+    load: ["[tex]/boldsymbol"],
+  },
   tex: {
+    packages: { "[+]": ["boldsymbol"] },
     inlineMath: [["\\(", "\\)"]],
     displayMath: [["\\[", "\\]"]],
     processEscapes: true,

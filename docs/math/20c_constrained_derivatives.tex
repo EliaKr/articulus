@@ -3,329 +3,325 @@
 
 \begin{ataglance}
 \textbf{Goal.} The tangents, cotangents and dense derivatives of the constrained dynamics of
-Section~\ref{sec:constrained-dynamics}: of $(a,\lambda)$ in $(q,v,\tau)$, and of the impulses $(v^+,\Lambda)$ in $(q,v)$.
+Section~\ref{sec:constrained-dynamics}: of $(\boldsymbol{a},\boldsymbol{\lambda})$ in $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$, and of the impulses $(\boldsymbol{v}^+,\Lambda)$ in $(\boldsymbol{q},\boldsymbol{v})$.
 
 \textbf{Picture.} The solution is defined by two residuals, the inverse dynamics with contacts and the contact
 accelerations, which vanish at it. Perturb the inputs and the residuals move; the solution must move so that they stay
-zero. That correction is one solve with the Jacobian $K$ of the residuals in $(a,\lambda)$, the same saddle-point system
+zero. That correction is one solve with the Jacobian $\boldsymbol{K}$ of the residuals in $(\boldsymbol{a},\boldsymbol{\lambda})$, the same saddle-point system
 the primal solves, so the solvers of Section~\ref{sec:constrained-dynamics} solve it on their own factors. The penalty
 $\mu$ of the recursive solver never enters: the derivatives are those of the exact solution.
 
 \textbf{You need.} Sections~\ref{sec:constrained-dynamics} and~\ref{sec:contacts}, the derivatives of ABA
 (Section~\ref{sec:aba-derivatives}), and the JVP and VJP rules (Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp}).
 
-\textbf{Remember.} Tangent: $K(\delta a,\delta\lambda)=(\delta\tau,0)-\delta R$. Cotangent: solve $K(w_1,-w_2)=(\bar
-a,-\bar\lambda)$, then $\bar\tau=w_1$ and $(\bar q,\bar v)=-(\partial R_1\transpose w_1+\partial R_2\transpose w_2)$.
-Dense: the closed-form $K^{-1}$ applied to the dense residual derivatives. Redundant contacts project $\bar\lambda$ onto
-the range of $G$.
+\textbf{Remember.} Tangent: $\boldsymbol{K}(\delta \boldsymbol{a},\delta\boldsymbol{\lambda})=(\delta\boldsymbol{\tau},0)-\delta \boldsymbol{R}$. Cotangent: solve $\boldsymbol{K}(\boldsymbol{w}_1,-\boldsymbol{w}_2)=(\bar{\boldsymbol{a}},-\bar{\boldsymbol{\lambda}})$, then $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ and $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})=-(\partial \boldsymbol{R}_1\transpose \boldsymbol{w}_1+\partial \boldsymbol{R}_2\transpose \boldsymbol{w}_2)$.
+Dense: the closed-form $\boldsymbol{K}^{-1}$ applied to the dense residual derivatives. Redundant contacts project $\bar{\boldsymbol{\lambda}}$ onto
+the range of $\boldsymbol{G}$.
 \end{ataglance}
 
 \subsection{The implicit function theorem}
 
-The solution $(a,\lambda)$ of the constrained dynamics is the zero of
+The solution $(\boldsymbol{a},\boldsymbol{\lambda})$ of the constrained dynamics is the zero of
 \begin{equation}
-  R_1(q,v,\tau;a,\lambda)=\operatorname{RNEA}(q,v,a;\lambda)-\tau ,\qquad
-  R_2(q,v;a)=r(q,v,a)+\gamma(q,v) ,
+  \boldsymbol{R}_1(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau};\boldsymbol{a},\boldsymbol{\lambda})=\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a};\boldsymbol{\lambda})-\boldsymbol{\tau} ,\qquad
+  \boldsymbol{R}_2(\boldsymbol{q},\boldsymbol{v};\boldsymbol{a})=\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})+\boldsymbol{\mathcal{C}}(\boldsymbol{q},\boldsymbol{v}) ,
   \label{eq:constraint-residuals}
 \end{equation}
-with $\operatorname{RNEA}(q,v,a;\lambda)=Ma+h-J_c\transpose\lambda$ the inverse dynamics with contacts and
-$r=J_ca+\dot J_cv$ (up to the classical term of a point, equation~\eqref{eq:contact-acceleration}) the contact
-accelerations, both of Section~\ref{sec:contacts}. Both residuals are affine in $(a,\lambda)$, with the Jacobian
+with $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a};\boldsymbol{\lambda})=\boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}-\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$ the inverse dynamics with contacts and
+$\boldsymbol{r}=\boldsymbol{J}_c\boldsymbol{a}+\dot{\boldsymbol{J}}_c\boldsymbol{v}$ (up to the classical term of a point, equation~\eqref{eq:contact-acceleration}) the contact
+accelerations, both of Section~\ref{sec:contacts}. Both residuals are affine in $(\boldsymbol{a},\boldsymbol{\lambda})$, with the Jacobian
 \begin{equation}
-  K=\frac{\partial(R_1,R_2)}{\partial(a,\lambda)}=\begin{bmatrix}M&-J_c\transpose\\J_c&0\end{bmatrix} .
+  \boldsymbol{K}=\frac{\partial(\boldsymbol{R}_1,\boldsymbol{R}_2)}{\partial(\boldsymbol{a},\boldsymbol{\lambda})}=\begin{bmatrix}\boldsymbol{M}&-\boldsymbol{J}_c\transpose\\\boldsymbol{J}_c&0\end{bmatrix} .
   \label{eq:constraint-k}
 \end{equation}
 
 \begin{derivbox}{Derivation of the tangent equation}
-\textbf{Step 1.} For every input $x=(q,v,\tau)$ the solution satisfies $R(x;a(x),\lambda(x))=0$. Differentiate along
-a tangent $\delta x$:
+\textbf{Step 1.} For every input $\boldsymbol{x}=(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ the solution satisfies $\boldsymbol{R}(\boldsymbol{x};\boldsymbol{a}(\boldsymbol{x}),\boldsymbol{\lambda}(\boldsymbol{x}))=0$. Differentiate along
+a tangent $\delta \boldsymbol{x}$:
 \begin{equation*}
-  \delta R+K\begin{bmatrix}\delta a\\\delta\lambda\end{bmatrix}=0 ,
+  \delta \boldsymbol{R}+\boldsymbol{K}\begin{bmatrix}\delta \boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}=0 ,
 \end{equation*}
-with $\delta R$ the tangent of the residuals at \emph{fixed} $(a,\lambda)$.
+with $\delta \boldsymbol{R}$ the tangent of the residuals at \emph{fixed} $(\boldsymbol{a},\boldsymbol{\lambda})$.
 
-\textbf{Step 2.} $\tau$ enters only $R_1$, as $-\tau$, so $\delta R=(\delta R_1-\delta\tau,\delta R_2)$ with $\delta
-R_1$, $\delta R_2$ now the tangents along $(\delta q,\delta v)$ alone:
+\textbf{Step 2.} $\boldsymbol{\tau}$ enters only $\boldsymbol{R}_1$, as $-\boldsymbol{\tau}$, so $\delta \boldsymbol{R}=(\delta \boldsymbol{R}_1-\delta\boldsymbol{\tau},\delta \boldsymbol{R}_2)$ with $\delta
+\boldsymbol{R}_1$, $\delta \boldsymbol{R}_2$ now the tangents along $(\delta \boldsymbol{q},\delta \boldsymbol{v})$ alone:
 \begin{equation}
-  K\begin{bmatrix}\delta a\\\delta\lambda\end{bmatrix}=\begin{bmatrix}\delta\tau-\delta R_1\\-\delta R_2\end{bmatrix} .
+  \boldsymbol{K}\begin{bmatrix}\delta \boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}=\begin{bmatrix}\delta\boldsymbol{\tau}-\delta \boldsymbol{R}_1\\-\delta \boldsymbol{R}_2\end{bmatrix} .
   \label{eq:constraint-tangent}
 \end{equation}
 
-\textbf{Step 3: $K$ is invertible when $G$ is.} Let $K(x,y)=0$: $Mx=J_c\transpose y$ and $J_cx=0$. Then
-$x=M^{-1}J_c\transpose y$ and $Gy=0$ with $G=J_cM^{-1}J_c\transpose$, and $y\transpose Gy=\|J_c\transpose
-y\|^2_{M^{-1}}=0$ gives $J_c\transpose y=0$, hence $x=0$. So
+\textbf{Step 3: $\boldsymbol{K}$ is invertible when $\boldsymbol{G}$ is.} Let $\boldsymbol{K}(\boldsymbol{x},\boldsymbol{y})=0$: $\boldsymbol{M}\boldsymbol{x}=\boldsymbol{J}_c\transpose \boldsymbol{y}$ and $\boldsymbol{J}_c\boldsymbol{x}=0$. Then
+$\boldsymbol{x}=\boldsymbol{M}^{-1}\boldsymbol{J}_c\transpose \boldsymbol{y}$ and $\boldsymbol{G}\boldsymbol{y}=0$ with $\boldsymbol{G}=\boldsymbol{J}_c\boldsymbol{M}^{-1}\boldsymbol{J}_c\transpose$, and $\boldsymbol{y}\transpose \boldsymbol{G}\boldsymbol{y}=\|\boldsymbol{J}_c\transpose
+\boldsymbol{y}\|^2_{M^{-1}}=0$ gives $\boldsymbol{J}_c\transpose \boldsymbol{y}=0$, hence $\boldsymbol{x}=0$. So
 \begin{equation}
-  \ker K=\{(0,y):J_c\transpose y=0\}=\{0\}\times\ker G ,
+  \ker \boldsymbol{K}=\{(0,\boldsymbol{y}):\boldsymbol{J}_c\transpose \boldsymbol{y}=0\}=\{0\}\times\ker \boldsymbol{G} ,
   \label{eq:constraint-k-kernel}
 \end{equation}
-which is trivial exactly when $J_c$ has full row rank. The accelerations' part of the solution, $\delta a$, is unique
+which is trivial exactly when $\boldsymbol{J}_c$ has full row rank. The accelerations' part of the solution, $\delta \boldsymbol{a}$, is unique
 either way.
 \end{derivbox}
 
-\paragraph{The evaluation point.} As for ABA (equation~\eqref{eq:guide-aba-chain}), $\delta R_1$ and $\delta R_2$ depend
-on $(a,\lambda)$ ($R_1$ through the body accelerations and the contact wrenches, $R_2$ through $J_ca$), so they are
+\paragraph{The evaluation point.} As for ABA (equation~\eqref{eq:guide-aba-chain}), $\delta \boldsymbol{R}_1$ and $\delta \boldsymbol{R}_2$ depend
+on $(\boldsymbol{a},\boldsymbol{\lambda})$ ($\boldsymbol{R}_1$ through the body accelerations and the contact wrenches, $\boldsymbol{R}_2$ through $\boldsymbol{J}_c\boldsymbol{a}$), so they are
 evaluated at the solution itself. The derivatives are those of the converged solution: a solve stopped by the
 refinement limit returns the derivatives at its last iterate, and its result's residual says so.
 
 \subsection{The residuals' tangents}
 
-At fixed $(a,\lambda)$:
+At fixed $(\boldsymbol{a},\boldsymbol{\lambda})$:
 \begin{itemize}
-\item $\delta R_1$ is RNEA-JVP (Section~\ref{sec:guide-jvp}) with $\delta a=0$, the contact wrenches $\lambda$ and
-  $\delta\lambda=0$. A force in world coordinates still turns with its frame, equation~\eqref{eq:contact-wrench-tangent}.
-\item $\delta R_2$ is the contact accelerations' tangent of Section~\ref{sec:contacts}, from the bodies' $\delta V$ and
-  $\delta A$ of the same forward passes (with $\delta a=0$ and the accelerations gravity-free), plus the tangent of the
+\item $\delta \boldsymbol{R}_1$ is RNEA-JVP (Section~\ref{sec:guide-jvp}) with $\delta \boldsymbol{a}=0$, the contact wrenches $\boldsymbol{\lambda}$ and
+  $\delta\boldsymbol{\lambda}=0$. A force in world coordinates still turns with its frame, equation~\eqref{eq:contact-wrench-tangent}.
+\item $\delta \boldsymbol{R}_2$ is the contact accelerations' tangent of Section~\ref{sec:contacts}, from the bodies' $\delta \boldsymbol{\mathcal{V}}$ and
+  $\delta \boldsymbol{\mathcal{A}}$ of the same forward passes (with $\delta \boldsymbol{a}=0$ and the accelerations gravity-free), plus the tangent of the
   Baumgarte term below.
 \end{itemize}
 
-\paragraph{The Baumgarte term.} Write $\gamma_c=Q_cP_cg_c$ with $g_c=K_dV_f+K_pe_c$ in the frame
+\paragraph{The Baumgarte term.} Write $\boldsymbol{\mathcal{C}}_c=\boldsymbol{Q}_c\boldsymbol{P}_c\boldsymbol{g}_c$ with $\boldsymbol{g}_c=\boldsymbol{K}_d\boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\boldsymbol{e}_c$ in the frame
 (equation~\eqref{eq:constraint-baumgarte}). Let $t_f$ be the frame's pose tangent
-(equation~\eqref{eq:pose-tangent}), $\omega_t$ its angular part and $v_t$ its linear part. Then
+(equation~\eqref{eq:pose-tangent}), $\boldsymbol{\omega}_t$ its angular part and $\boldsymbol{v}_t$ its linear part. Then
 \begin{equation}
-  \delta\gamma_c=Q_c\bigl(P_c(K_d\,\delta V_f+K_p\,\delta e_c)+\theta_c\bigr) ,\qquad
+  \delta\boldsymbol{\mathcal{C}}_c=\boldsymbol{Q}_c\bigl(\boldsymbol{P}_c(\boldsymbol{K}_d\,\delta \boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\,\delta \boldsymbol{e}_c)+\theta_c\bigr) ,\qquad
   \theta_c=\begin{cases}
     0 & \text{Local},\\
-    \omega_t\times(P_cg_c) & \text{LocalWorldAligned, both parts},\\
-    t_f\times(P_cg_c) & \text{World},
+    \boldsymbol{\omega}_t\times(\boldsymbol{P}_c\boldsymbol{g}_c) & \text{LocalWorldAligned, both parts},\\
+    t_f\times(\boldsymbol{P}_c\boldsymbol{g}_c) & \text{World},
   \end{cases}
   \label{eq:constraint-baumgarte-tangent}
 \end{equation}
-the last term being the turn of the coordinates: $\delta(E\transpose x)=E\transpose(\delta x+\omega_t\times x)$ and
-$\delta(\Ad{{}^WT_f}x)=\Ad{{}^WT_f}(\delta x+t_f\times x)$, as for the residual in Section~\ref{sec:contacts}. The references are
+the last term being the turn of the coordinates: $\delta(\boldsymbol{E}\transpose \boldsymbol{x})=\boldsymbol{E}\transpose(\delta \boldsymbol{x}+\boldsymbol{\omega}_t\times \boldsymbol{x})$ and
+$\delta(\Ad{{}^W\boldsymbol{T}_f}\boldsymbol{x})=\Ad{{}^W\boldsymbol{T}_f}(\delta \boldsymbol{x}+t_f\times \boldsymbol{x})$, as for the residual in Section~\ref{sec:contacts}. The references are
 constants, so the placement error moves only with the frame:
 \begin{equation}
-  \delta e_c=v_t-\omega_t\times e_c\quad\text{(point)},\qquad
-  \delta e_c=J_r^{-1}(e_c)\,t_f\quad\text{(wrench)} .
+  \delta \boldsymbol{e}_c=\boldsymbol{v}_t-\boldsymbol{\omega}_t\times \boldsymbol{e}_c\quad\text{(point)},\qquad
+  \delta \boldsymbol{e}_c=\boldsymbol{J}_r^{-1}(\boldsymbol{e}_c)\,t_f\quad\text{(wrench)} .
   \label{eq:constraint-error-tangent}
 \end{equation}
 
 \begin{derivbox}{Derivation of the placement error's tangent}
-\textbf{Point.} With $R$ the frame's rotation and $x$ its origin in the world, $e=R\transpose(x-x_{\mathrm{ref}})$. A
-pose tangent $t_f=(\omega_t,v_t)$ in the frame moves the frame as $\delta R=R[\omega_t]_\times$ and $\delta x=Rv_t$, so
-$\delta e=-[\omega_t]_\times R\transpose(x-x_{\mathrm{ref}})+R\transpose Rv_t=v_t-\omega_t\times e$.
+\textbf{Point.} With $\boldsymbol{R}$ the frame's rotation and $\boldsymbol{x}$ its origin in the world, $\boldsymbol{e}=\boldsymbol{R}\transpose(\boldsymbol{x}-\boldsymbol{x}_{\mathrm{ref}})$. A
+pose tangent $t_f=(\boldsymbol{\omega}_t,\boldsymbol{v}_t)$ in the frame moves the frame as $\delta \boldsymbol{R}=\boldsymbol{R}[\boldsymbol{\omega}_t]_\times$ and $\delta \boldsymbol{x}=\boldsymbol{R}\boldsymbol{v}_t$, so
+$\delta \boldsymbol{e}=-[\boldsymbol{\omega}_t]_\times \boldsymbol{R}\transpose(\boldsymbol{x}-\boldsymbol{x}_{\mathrm{ref}})+\boldsymbol{R}\transpose \boldsymbol{R}\boldsymbol{v}_t=\boldsymbol{v}_t-\boldsymbol{\omega}_t\times \boldsymbol{e}$.
 
-\textbf{Wrench.} $e=\log(M_{\mathrm{ref}}^{-1}M_f)$ and $M_f$ moves on the right, $M_f\exp(t_f)$, so the logarithm moves
-by its right Jacobian's inverse, $\delta e=J_r^{-1}(e)t_f$ (Section~\ref{sec:manifolds}).
+\textbf{Wrench.} $\boldsymbol{e}=\log(\boldsymbol{M}_{\mathrm{ref}}^{-1}\boldsymbol{M}_f)$ and $\boldsymbol{M}_f$ moves on the right, $\boldsymbol{M}_f\exp(t_f)$, so the logarithm moves
+by its right Jacobian's inverse, $\delta \boldsymbol{e}=\boldsymbol{J}_r^{-1}(\boldsymbol{e})t_f$ (Section~\ref{sec:manifolds}).
 \end{derivbox}
 
-\subsection{Solving with $K$}
+\subsection{Solving with $\boldsymbol{K}$}
 
-Equation~\eqref{eq:constraint-tangent} is a system of the primal's form, $Mx-J_c\transpose y=b_1$, $J_cx=b_2$, with
-$b_1=\delta\tau-\delta R_1$ in place of $\tau-h$ and $b_2=-\delta R_2$ in place of the offsets. Both solvers solve it as
+Equation~\eqref{eq:constraint-tangent} is a system of the primal's form, $\boldsymbol{M}\boldsymbol{x}-\boldsymbol{J}_c\transpose \boldsymbol{y}=\boldsymbol{\mathcal{B}}_1$, $\boldsymbol{J}_c\boldsymbol{x}=\boldsymbol{\mathcal{B}}_2$, with
+$\boldsymbol{\mathcal{B}}_1=\delta\boldsymbol{\tau}-\delta \boldsymbol{R}_1$ in place of $\boldsymbol{\tau}-\boldsymbol{h}$ and $\boldsymbol{\mathcal{B}}_2=-\delta \boldsymbol{R}_2$ in place of the offsets. Both solvers solve it as
 they solve the primal.
 
-\paragraph{Recursive.} In the frames, $J_{\mathrm{loc}}x=Q^{-1}b_2$, so the offsets are $o=-Q^{-1}b_2$ and the
+\paragraph{Recursive.} In the frames, $\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{x}=\boldsymbol{Q}^{-1}\boldsymbol{\mathcal{B}}_2$, so the offsets are $\boldsymbol{o}=-\boldsymbol{Q}^{-1}\boldsymbol{\mathcal{B}}_2$ and the
 refinements~\eqref{eq:constraint-proximal} become
 \begin{equation}
-  (M+kJ_{\mathrm{loc}}\transpose J_{\mathrm{loc}})\,x_j=b_1+J_{\mathrm{loc}}\transpose(y_{f,j}-k\,o) ,\qquad
-  y_{f,j+1}=y_{f,j}-k\,(J_{\mathrm{loc}}x_j+o) ,
+  (\boldsymbol{M}+k\boldsymbol{J}_{\mathrm{loc}}\transpose \boldsymbol{J}_{\mathrm{loc}})\,\boldsymbol{x}_j=\boldsymbol{\mathcal{B}}_1+\boldsymbol{J}_{\mathrm{loc}}\transpose(\boldsymbol{y}_{f,j}-k\,\boldsymbol{o}) ,\qquad
+  \boldsymbol{y}_{f,j+1}=\boldsymbol{y}_{f,j}-k\,(\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{x}_j+\boldsymbol{o}) ,
   \label{eq:constraint-k-proximal}
 \end{equation}
-from $y_{f,0}=0$, and $y=Q^{-\mathsf T}y_f$. The factors of $M+kJ_{\mathrm{loc}}\transpose J_{\mathrm{loc}}$ depend on
-$(q,\mu)$ only, so the primal's are reused: a tangent costs the residuals' passes and a few matrix-free mass solves. The
-error contracts by $(I+kG)^{-1}$ as in the primal, and $\mu$ adapts the same way.
+from $\boldsymbol{y}_{f,0}=0$, and $\boldsymbol{y}=\boldsymbol{Q}^{-\mathsf T}\boldsymbol{y}_f$. The factors of $\boldsymbol{M}+k\boldsymbol{J}_{\mathrm{loc}}\transpose \boldsymbol{J}_{\mathrm{loc}}$ depend on
+$(\boldsymbol{q},\mu)$ only, so the primal's are reused: a tangent costs the residuals' passes and a few matrix-free mass solves. The
+error contracts by $(\boldsymbol{I}+k\boldsymbol{G})^{-1}$ as in the primal, and $\mu$ adapts the same way.
 
-\paragraph{Direct.} Eliminate $x=M^{-1}(b_1+J_{\mathrm{loc}}\transpose y_f)$ from the second equation:
+\paragraph{Direct.} Eliminate $\boldsymbol{x}=\boldsymbol{M}^{-1}(\boldsymbol{\mathcal{B}}_1+\boldsymbol{J}_{\mathrm{loc}}\transpose \boldsymbol{y}_f)$ from the second equation:
 \begin{equation}
-  G\,y_f=Q^{-1}b_2-W\transpose b_1 ,\qquad x=M^{-1}b_1+W\,y_f ,\qquad W=M^{-1}J_{\mathrm{loc}}\transpose ,
+  \boldsymbol{G}\,\boldsymbol{y}_f=\boldsymbol{Q}^{-1}\boldsymbol{\mathcal{B}}_2-\boldsymbol{\mathcal{W}}\transpose \boldsymbol{\mathcal{B}}_1 ,\qquad \boldsymbol{x}=\boldsymbol{M}^{-1}\boldsymbol{\mathcal{B}}_1+\boldsymbol{\mathcal{W}}\,\boldsymbol{y}_f ,\qquad \boldsymbol{\mathcal{W}}=\boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose ,
   \label{eq:constraint-k-direct}
 \end{equation}
-with $G$ factored once for every right-hand side, as in the direct solver.
+with $\boldsymbol{G}$ factored once for every right-hand side, as in the direct solver.
 
 \subsection{Cotangents}
 
-Let $\bar a$ and $\bar\lambda$ be the cotangents of the outputs. Take $w$ with $K\transpose w=(\bar a,\bar\lambda)$.
+Let $\bar{\boldsymbol{a}}$ and $\bar{\boldsymbol{\lambda}}$ be the cotangents of the outputs. Take $\boldsymbol{w}$ with $\boldsymbol{K}\transpose \boldsymbol{w}=(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})$.
 
 \begin{derivbox}{Derivation of the cotangents}
 \textbf{Step 1.} By equation~\eqref{eq:constraint-tangent},
 \begin{equation*}
-  \bar a\cdot\delta a+\bar\lambda\cdot\delta\lambda=w\cdot K\begin{bmatrix}\delta a\\\delta\lambda\end{bmatrix}
-  =w_1\cdot\delta\tau-w_1\cdot\delta R_1-w_2\cdot\delta R_2 .
+  \bar{\boldsymbol{a}}\cdot\delta \boldsymbol{a}+\bar{\boldsymbol{\lambda}}\cdot\delta\boldsymbol{\lambda}=\boldsymbol{w}\cdot \boldsymbol{K}\begin{bmatrix}\delta \boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}
+  =\boldsymbol{w}_1\cdot\delta\boldsymbol{\tau}-\boldsymbol{w}_1\cdot\delta \boldsymbol{R}_1-\boldsymbol{w}_2\cdot\delta \boldsymbol{R}_2 .
 \end{equation*}
 
-\textbf{Step 2.} Read off the cotangents: $\bar\tau=w_1$ and
+\textbf{Step 2.} Read off the cotangents: $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ and
 \begin{equation}
-  (\bar q,\bar v)=-\Bigl(\frac{\partial R_1}{\partial(q,v)}\transpose w_1+\frac{\partial R_2}{\partial(q,v)}\transpose
-  w_2\Bigr) .
+  (\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})=-\Bigl(\frac{\partial \boldsymbol{R}_1}{\partial(\boldsymbol{q},\boldsymbol{v})}\transpose \boldsymbol{w}_1+\frac{\partial \boldsymbol{R}_2}{\partial(\boldsymbol{q},\boldsymbol{v})}\transpose
+  \boldsymbol{w}_2\Bigr) .
   \label{eq:constraint-cotangent}
 \end{equation}
 
-\textbf{Step 3: $K\transpose$ is $K$ with signs flipped.}
-$K\transpose=\left[\begin{smallmatrix}M&J_c\transpose\\-J_c&0\end{smallmatrix}\right]$, so $K\transpose(w_1,w_2)=(Mw_1+
-J_c\transpose w_2,-J_cw_1)$, while $K(w_1,-w_2)=(Mw_1+J_c\transpose w_2,J_cw_1)$. Hence
+\textbf{Step 3: $\boldsymbol{K}\transpose$ is $\boldsymbol{K}$ with signs flipped.}
+$\boldsymbol{K}\transpose=\left[\begin{smallmatrix}\boldsymbol{M}&\boldsymbol{J}_c\transpose\\-\boldsymbol{J}_c&0\end{smallmatrix}\right]$, so $\boldsymbol{K}\transpose(\boldsymbol{w}_1,\boldsymbol{w}_2)=(\boldsymbol{M}\boldsymbol{w}_1+
+\boldsymbol{J}_c\transpose \boldsymbol{w}_2,-\boldsymbol{J}_c\boldsymbol{w}_1)$, while $\boldsymbol{K}(\boldsymbol{w}_1,-\boldsymbol{w}_2)=(\boldsymbol{M}\boldsymbol{w}_1+\boldsymbol{J}_c\transpose \boldsymbol{w}_2,\boldsymbol{J}_c\boldsymbol{w}_1)$. Hence
 \begin{equation}
-  K\transpose\begin{bmatrix}w_1\\w_2\end{bmatrix}=\begin{bmatrix}\bar a\\\bar\lambda\end{bmatrix}
+  \boldsymbol{K}\transpose\begin{bmatrix}\boldsymbol{w}_1\\\boldsymbol{w}_2\end{bmatrix}=\begin{bmatrix}\bar{\boldsymbol{a}}\\\bar{\boldsymbol{\lambda}}\end{bmatrix}
   \iff
-  K\begin{bmatrix}w_1\\-w_2\end{bmatrix}=\begin{bmatrix}\bar a\\-\bar\lambda\end{bmatrix} ,
+  \boldsymbol{K}\begin{bmatrix}\boldsymbol{w}_1\\-\boldsymbol{w}_2\end{bmatrix}=\begin{bmatrix}\bar{\boldsymbol{a}}\\-\bar{\boldsymbol{\lambda}}\end{bmatrix} ,
   \label{eq:constraint-k-transpose}
 \end{equation}
-the tangent's solve with $b_1=\bar a$ and $b_2=-\bar\lambda$, on the same factors.
+the tangent's solve with $\boldsymbol{\mathcal{B}}_1=\bar{\boldsymbol{a}}$ and $\boldsymbol{\mathcal{B}}_2=-\bar{\boldsymbol{\lambda}}$, on the same factors.
 \end{derivbox}
 
 The two products of equation~\eqref{eq:constraint-cotangent} are reverse passes that exist already:
-$\partial R_1\transpose w_1$ is RNEA-VJP (Section~\ref{sec:guide-vjp}) with $\bar\tau=w_1$ at $(a,\lambda)$, including the
-contacts' rotation cotangent~\eqref{eq:contact-rotation-cotangent}; $\partial R_2\transpose w_2$ is the contact
-accelerations' VJP with $\bar r=w_2$, plus the transpose of the Baumgarte tangent.
+$\partial \boldsymbol{R}_1\transpose \boldsymbol{w}_1$ is RNEA-VJP (Section~\ref{sec:guide-vjp}) with $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ at $(\boldsymbol{a},\boldsymbol{\lambda})$, including the
+contacts' rotation cotangent~\eqref{eq:contact-rotation-cotangent}; $\partial \boldsymbol{R}_2\transpose \boldsymbol{w}_2$ is the contact
+accelerations' VJP with $\bar{\boldsymbol{r}}=\boldsymbol{w}_2$, plus the transpose of the Baumgarte tangent.
 
-\paragraph{The Baumgarte cotangent.} Map $\bar r_c$ to the frame, $\bar g=Q_c\transpose\bar r_c$ (read as a force),
-and project it, $\bar g\to P_c\bar g$. The tangent~\eqref{eq:constraint-baumgarte-tangent} then transposes term by term:
+\paragraph{The Baumgarte cotangent.} Map $\bar{\boldsymbol{r}}_c$ to the frame, $\bar{\boldsymbol{g}}=\boldsymbol{Q}_c\transpose\bar{\boldsymbol{r}}_c$ (read as a force),
+and project it, $\bar{\boldsymbol{g}}\to \boldsymbol{P}_c\bar{\boldsymbol{g}}$. The tangent~\eqref{eq:constraint-baumgarte-tangent} then transposes term by term:
 \begin{itemize}
-\item $K_d$: the frame velocity's cotangent gains $K_d\bar g$, carried to the body by $\Ad{{}^fT_b}\transpose$;
-\item $K_p$, point: with $s=K_p\bar g_{\mathrm{lin}}$, $s\cdot(v_t-\omega_t\times e)=s\cdot v_t+\omega_t\cdot(s\times e)$,
-  so the pose cotangent gains $(s\times e,\ s)$;
-\item $K_p$, wrench: the pose cotangent gains $J_r^{-\mathsf T}(e)\,K_p\bar g$;
-\item the turn: by $m\cdot(t\times x)=t\cdot(x\times^*m)$, the pose cotangent gains $(P_cg_c)\times^*\bar g$ for World and
-  its torque $\gamma_{\mathrm{ang}}\times\bar g_{\mathrm{ang}}+\gamma_{\mathrm{lin}}\times\bar g_{\mathrm{lin}}$ for
-  LocalWorldAligned, with $\gamma=P_cg_c$.
+\item $\boldsymbol{K}_d$: the frame velocity's cotangent gains $\boldsymbol{K}_d\bar{\boldsymbol{g}}$, carried to the body by $\Ad{{}^f\boldsymbol{T}_b}\transpose$;
+\item $\boldsymbol{K}_p$, point: with $s=\boldsymbol{K}_p\bar{\boldsymbol{g}}_{\mathrm{lin}}$, $s\cdot(\boldsymbol{v}_t-\boldsymbol{\omega}_t\times \boldsymbol{e})=s\cdot \boldsymbol{v}_t+\boldsymbol{\omega}_t\cdot(s\times \boldsymbol{e})$,
+  so the pose cotangent gains $(s\times \boldsymbol{e},\ s)$;
+\item $\boldsymbol{K}_p$, wrench: the pose cotangent gains $\boldsymbol{J}_r^{-\mathsf T}(\boldsymbol{e})\,\boldsymbol{K}_p\bar{\boldsymbol{g}}$;
+\item the turn: by $m\cdot(t\times \boldsymbol{x})=t\cdot(\boldsymbol{x}\times^*m)$, the pose cotangent gains $(\boldsymbol{P}_c\boldsymbol{g}_c)\times^*\bar{\boldsymbol{g}}$ for World and
+  its torque $\boldsymbol{\mathcal{C}}_{\mathrm{ang}}\times\bar{\boldsymbol{g}}_{\mathrm{ang}}+\boldsymbol{\mathcal{C}}_{\mathrm{lin}}\times\bar{\boldsymbol{g}}_{\mathrm{lin}}$ for
+  LocalWorldAligned, with $\boldsymbol{\mathcal{C}}=\boldsymbol{P}_c\boldsymbol{g}_c$.
 \end{itemize}
-The pose cotangents reach $\bar q$ through the reduction~\eqref{eq:pose-cotangent}, with the contact accelerations'
+The pose cotangents reach $\bar{\boldsymbol{q}}$ through the reduction~\eqref{eq:pose-cotangent}, with the contact accelerations'
 own.
 
 \subsection{Redundant contacts}
 
-When $J_c$ loses rank, $\ker K=\{0\}\times\ker G$ (equation~\eqref{eq:constraint-k-kernel}), and both solves change
+When $\boldsymbol{J}_c$ loses rank, $\ker \boldsymbol{K}=\{0\}\times\ker \boldsymbol{G}$ (equation~\eqref{eq:constraint-k-kernel}), and both solves change
 meaning.
 \begin{itemize}
 \item \textbf{Tangents.} When the primal stays solvable for nearby inputs, as with structurally redundant contacts,
-  the residuals stay zero along every $\delta x$, so the right-hand side of equation~\eqref{eq:constraint-tangent} is in
-  the range of $K$ and the system has solutions, differing by $\ker G$ in $\delta\lambda$. The proximal refinements start from $y_{f,0}=0$ and leave $\ker G$ untouched
+  the residuals stay zero along every $\delta \boldsymbol{x}$, so the right-hand side of equation~\eqref{eq:constraint-tangent} is in
+  the range of $\boldsymbol{K}$ and the system has solutions, differing by $\ker \boldsymbol{G}$ in $\delta\boldsymbol{\lambda}$. The proximal refinements start from $\boldsymbol{y}_{f,0}=0$ and leave $\ker \boldsymbol{G}$ untouched
   (the derivation of their convergence), and the direct solve takes the least-norm solution, so both return the
-  $\delta\lambda$ of least norm in the frames. It omits the change of the least-norm forces along $\ker G$ when that
-  kernel turns with $q$ (the caution box of Section~\ref{sec:constrained-dynamics}).
-\item \textbf{Cotangents.} $K\transpose w=(\bar a,\bar\lambda)$ has a solution only for a right-hand side orthogonal to
-  $\ker K$, that is for $\bar\lambda\perp\ker G$ (in the frames). An arbitrary $\bar\lambda$ is not.
+  $\delta\boldsymbol{\lambda}$ of least norm in the frames. It omits the change of the least-norm forces along $\ker \boldsymbol{G}$ when that
+  kernel turns with $\boldsymbol{q}$ (the caution box of Section~\ref{sec:constrained-dynamics}).
+\item \textbf{Cotangents.} $\boldsymbol{K}\transpose \boldsymbol{w}=(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})$ has a solution only for a right-hand side orthogonal to
+  $\ker \boldsymbol{K}$, that is for $\bar{\boldsymbol{\lambda}}\perp\ker \boldsymbol{G}$ (in the frames). An arbitrary $\bar{\boldsymbol{\lambda}}$ is not.
 \end{itemize}
 
 \begin{derivbox}{Why the projection is the adjoint}
-With $P$ the orthogonal projection onto $\operatorname{range}G=(\ker G)^\perp$ in the frames, the least-norm tangent is
-$\delta\lambda_f=P\,\delta\lambda_f'$ for any solution $\delta\lambda_f'$ of equation~\eqref{eq:constraint-tangent}.
-For the map $\delta x\mapsto(\delta a,P\delta\lambda_f')$, the adjoint takes $(\bar a,\bar\lambda_f)$ to the adjoint of
-$\delta x\mapsto(\delta a,\delta\lambda'_f)$ at $(\bar a,P\bar\lambda_f)$, since $P\transpose=P$. Now
-$P\bar\lambda_f\perp\ker G$, so the cotangent system is consistent, and any of its solutions gives the same $(\bar q,\bar
-v,\bar\tau)$: two solutions differ by $w\in\ker K\transpose$, which pairs to zero with every $K(\delta a,\delta\lambda)$.
-In the contacts' coordinates the projection reads $\bar\lambda\to Q\,P\,Q^{-1}\bar\lambda$.
+With $\boldsymbol{P}$ the orthogonal projection onto $\operatorname{range}\boldsymbol{G}=(\ker \boldsymbol{G})^\perp$ in the frames, the least-norm tangent is
+$\delta\boldsymbol{\lambda}_f=\boldsymbol{P}\,\delta\boldsymbol{\lambda}_f'$ for any solution $\delta\boldsymbol{\lambda}_f'$ of equation~\eqref{eq:constraint-tangent}.
+For the map $\delta \boldsymbol{x}\mapsto(\delta \boldsymbol{a},\boldsymbol{P}\delta\boldsymbol{\lambda}_f')$, the adjoint takes $(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}}_f)$ to the adjoint of
+$\delta \boldsymbol{x}\mapsto(\delta \boldsymbol{a},\delta\boldsymbol{\lambda}'_f)$ at $(\bar{\boldsymbol{a}},\boldsymbol{P}\bar{\boldsymbol{\lambda}}_f)$, since $\boldsymbol{P}\transpose=\boldsymbol{P}$. Now
+$\boldsymbol{P}\bar{\boldsymbol{\lambda}}_f\perp\ker \boldsymbol{G}$, so the cotangent system is consistent, and any of its solutions gives the same $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}})$: two solutions differ by $\boldsymbol{w}\in\ker \boldsymbol{K}\transpose$, which pairs to zero with every $\boldsymbol{K}(\delta \boldsymbol{a},\delta\boldsymbol{\lambda})$.
+In the contacts' coordinates the projection reads $\bar{\boldsymbol{\lambda}}\to \boldsymbol{Q}\,\boldsymbol{P}\,\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$.
 \end{derivbox}
 
-The recursive VJP detects the inconsistency without forming $G$: its cotangent refinements do not converge, since the
-part of $\bar\lambda_f$ in $\ker G$ is never matched. It then builds $G$ in the frames and redoes the solve with the
-projected $\bar\lambda$. The direct VJP always projects; for a full-rank $J_c$ the projection is the identity.
+The recursive VJP detects the inconsistency without forming $\boldsymbol{G}$: its cotangent refinements do not converge, since the
+part of $\bar{\boldsymbol{\lambda}}_f$ in $\ker \boldsymbol{G}$ is never matched. It then builds $\boldsymbol{G}$ in the frames and redoes the solve with the
+projected $\bar{\boldsymbol{\lambda}}$. The direct VJP always projects; for a full-rank $\boldsymbol{J}_c$ the projection is the identity.
 
 \subsection{Dense derivatives}
 
-\paragraph{The inverse.} With $W=M^{-1}J_{\mathrm{loc}}\transpose$ and $G=J_{\mathrm{loc}}W$, the elimination of
+\paragraph{The inverse.} With $\boldsymbol{\mathcal{W}}=\boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose$ and $\boldsymbol{G}=\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{\mathcal{W}}$, the elimination of
 equation~\eqref{eq:constraint-k-direct} for every right-hand side gives, in the frames,
 \begin{equation}
-  K^{-1}=\begin{bmatrix}M^{-1}-WG^{-1}W\transpose&WG^{-1}\\-G^{-1}W\transpose&G^{-1}\end{bmatrix} .
+  \boldsymbol{K}^{-1}=\begin{bmatrix}\boldsymbol{M}^{-1}-\boldsymbol{\mathcal{W}}\boldsymbol{G}^{-1}\boldsymbol{\mathcal{W}}\transpose&\boldsymbol{\mathcal{W}}\boldsymbol{G}^{-1}\\-\boldsymbol{G}^{-1}\boldsymbol{\mathcal{W}}\transpose&\boldsymbol{G}^{-1}\end{bmatrix} .
   \label{eq:constraint-k-inverse}
 \end{equation}
 Then, by equation~\eqref{eq:constraint-tangent},
 \begin{equation}
 \begin{aligned}
-  \frac{\partial(a,\lambda_f)}{\partial\tau}
-    &=K^{-1}\begin{bmatrix}I_{n_v}\\0\end{bmatrix}
-     =\begin{bmatrix}M^{-1}-WG^{-1}W\transpose\\-G^{-1}W\transpose\end{bmatrix},\\
-  \frac{\partial(a,\lambda_f)}{\partial x}
-    &=-K^{-1}\begin{bmatrix}\partial R_1/\partial x\\Q^{-1}\partial R_2/\partial x\end{bmatrix}
-      \quad(x=q,v).
+  \frac{\partial(\boldsymbol{a},\boldsymbol{\lambda}_f)}{\partial\boldsymbol{\tau}}
+    &=\boldsymbol{K}^{-1}\begin{bmatrix}\boldsymbol{I}_{n_v}\\0\end{bmatrix}
+     =\begin{bmatrix}\boldsymbol{M}^{-1}-\boldsymbol{\mathcal{W}}\boldsymbol{G}^{-1}\boldsymbol{\mathcal{W}}\transpose\\-\boldsymbol{G}^{-1}\boldsymbol{\mathcal{W}}\transpose\end{bmatrix},\\
+  \frac{\partial(\boldsymbol{a},\boldsymbol{\lambda}_f)}{\partial \boldsymbol{x}}
+    &=-\boldsymbol{K}^{-1}\begin{bmatrix}\partial \boldsymbol{R}_1/\partial \boldsymbol{x}\\\boldsymbol{Q}^{-1}\partial \boldsymbol{R}_2/\partial \boldsymbol{x}\end{bmatrix}
+      \quad(\boldsymbol{x}=\boldsymbol{q},\boldsymbol{v}).
 \end{aligned}
   \label{eq:constraint-dense}
 \end{equation}
-and $\lambda=Q^{-\mathsf T}\lambda_f$ row by row. $\partial a/\partial\tau$ is the constrained inverse inertia: $M^{-1}$
-minus what the contacts take away. $G$ is factored as in the direct solver, so redundant contacts have the semantics of
-the previous subsection, with $G^{-1}$ its least-norm inverse.
+and $\boldsymbol{\lambda}=\boldsymbol{Q}^{-\mathsf T}\boldsymbol{\lambda}_f$ row by row. $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}$ is the constrained inverse inertia: $\boldsymbol{M}^{-1}$
+minus what the contacts take away. $\boldsymbol{G}$ is factored as in the direct solver, so redundant contacts have the semantics of
+the previous subsection, with $\boldsymbol{G}^{-1}$ its least-norm inverse.
 
-\paragraph{Applying $K^{-1}$ through the factor.} Neither $M^{-1}$ nor $W$ is formed. For the $N$ columns of a
-right-hand side $(B_1,B_2)$, with $M=L\transpose DL$ (equation~\eqref{eq:tree-ltdl}),
+\paragraph{Applying $\boldsymbol{K}^{-1}$ through the factor.} Neither $\boldsymbol{M}^{-1}$ nor $\boldsymbol{\mathcal{W}}$ is formed. For the $N$ columns of a
+right-hand side $(\boldsymbol{B}_1,\boldsymbol{B}_2)$, with $\boldsymbol{M}=L\transpose \boldsymbol{D}L$ (equation~\eqref{eq:tree-ltdl}),
 \begin{equation}
-  \Ad{T_0}=M^{-1}B_1 ,\qquad Y=G^{-1}(B_2-J_{\mathrm{loc}}\Ad{T_0}) ,\qquad \Ad{T}=\Ad{T_0}+M^{-1}J_{\mathrm{loc}}\transpose Y ,
+  \Ad{\boldsymbol{T}_0}=\boldsymbol{M}^{-1}\boldsymbol{B}_1 ,\qquad Y=\boldsymbol{G}^{-1}(\boldsymbol{B}_2-\boldsymbol{J}_{\mathrm{loc}}\Ad{\boldsymbol{T}_0}) ,\qquad \Ad{\boldsymbol{T}}=\Ad{\boldsymbol{T}_0}+\boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose Y ,
   \label{eq:constraint-k-columns}
 \end{equation}
-two sparse solves per column on the factor, and products with $J_{\mathrm{loc}}$, whose rows are zero off each contact's
+two sparse solves per column on the factor, and products with $\boldsymbol{J}_{\mathrm{loc}}$, whose rows are zero off each contact's
 path. The columns are rows of contiguous memory: every step of the solves is one row operation across all $N$ columns.
-$\partial/\partial\tau$ is $B_1=I_{n_v}$, $B_2=0$.
+$\partial/\partial\boldsymbol{\tau}$ is $\boldsymbol{B}_1=\boldsymbol{I}_{n_v}$, $\boldsymbol{B}_2=0$.
 
 \paragraph{The primal.} The dense derivatives take the primal from the solver of the settings. The direct solver's
-primal is the same solve with $(B_1,B_2)=(\tau-h,-\rho)$ (equation~\eqref{eq:constraint-direct}), so it comes from the
+primal is the same solve with $(\boldsymbol{B}_1,\boldsymbol{B}_2)=(\boldsymbol{\tau}-\boldsymbol{h},-\boldsymbol{\rho})$ (equation~\eqref{eq:constraint-direct}), so it comes from the
 factors the derivatives build anyway, in the same pass over the tree.
 
-\paragraph{The residuals' derivatives.} $\partial R_1/\partial(q,v)$ are the RNEA derivatives with contacts
-(Sections~\ref{sec:rnea-derivatives} and~\ref{sec:contacts}) at $(a,\lambda)$. $\partial R_2/\partial(q,v)$ takes one walk
-per contact from its body $b$ to the root. With $S_k$ the column of joint $k$ on the walk, $x$ the body before that
+\paragraph{The residuals' derivatives.} $\partial \boldsymbol{R}_1/\partial(\boldsymbol{q},\boldsymbol{v})$ are the RNEA derivatives with contacts
+(Sections~\ref{sec:rnea-derivatives} and~\ref{sec:contacts}) at $(\boldsymbol{a},\boldsymbol{\lambda})$. $\partial \boldsymbol{R}_2/\partial(\boldsymbol{q},\boldsymbol{v})$ takes one walk
+per contact from its body $b$ to the root. With $\boldsymbol{\mathcal{S}}_k$ the column of joint $k$ on the walk, $\boldsymbol{x}$ the body before that
 joint, and every quantity in $b$'s frame (accelerations gravity-free),
 \begin{equation}
   \begin{aligned}
-    \frac{\partial V_b}{\partial q_k}&=V_{\pi}\times S_k ,&\qquad
-    \frac{\partial A_b}{\partial q_k}&=A_{\pi}\times S_k+(V_{\pi}\times S_k)\times(V_b-V_{\pi}) ,\\
-    \frac{\partial V_b}{\partial\dot q_k}&=S_k ,&\qquad
-    \frac{\partial A_b}{\partial\dot q_k}&=V_{\pi}\times S_k+S_k\times(V_b-V_k) ,
+    \frac{\partial \boldsymbol{\mathcal{V}}_b}{\partial q_k}&=\boldsymbol{\mathcal{V}}_{\pi}\times \boldsymbol{\mathcal{S}}_k ,&\qquad
+    \frac{\partial \boldsymbol{\mathcal{A}}_b}{\partial q_k}&=\boldsymbol{\mathcal{A}}_{\pi}\times \boldsymbol{\mathcal{S}}_k+(\boldsymbol{\mathcal{V}}_{\pi}\times \boldsymbol{\mathcal{S}}_k)\times(\boldsymbol{\mathcal{V}}_b-\boldsymbol{\mathcal{V}}_{\pi}) ,\\
+    \frac{\partial \boldsymbol{\mathcal{V}}_b}{\partial\dot{q}_k}&=\boldsymbol{\mathcal{S}}_k ,&\qquad
+    \frac{\partial \boldsymbol{\mathcal{A}}_b}{\partial\dot{q}_k}&=\boldsymbol{\mathcal{V}}_{\pi}\times \boldsymbol{\mathcal{S}}_k+\boldsymbol{\mathcal{S}}_k\times(\boldsymbol{\mathcal{V}}_b-\boldsymbol{\mathcal{V}}_k) ,
   \end{aligned}
   \label{eq:constraint-walk}
 \end{equation}
-and the frame's pose tangent along $q_k$ is $\Ad{{}^fT_b}S_k$. Each column then goes through the
-residual~\eqref{eq:contact-acceleration} (with $\delta c=\delta A_{\mathrm{lin}}+\delta\omega\times\nu+\omega\times
-\delta\nu$ for the classical rows) and the Baumgarte tangent~\eqref{eq:constraint-baumgarte-tangent}, as the tangents do,
-but in the contacts' frames: $\partial(Q^{-1}R_2)=Q^{-1}\partial R_2+(\partial Q^{-1})R_2$, and $R_2=0$ at the solution,
+and the frame's pose tangent along $q_k$ is $\Ad{{}^f\boldsymbol{T}_b}\boldsymbol{\mathcal{S}}_k$. Each column then goes through the
+residual~\eqref{eq:contact-acceleration} (with $\delta \boldsymbol{c}=\delta \boldsymbol{a}_{\mathrm{lin}}+\delta\boldsymbol{\omega}\times\boldsymbol{\nu}+\boldsymbol{\omega}\times
+\delta\boldsymbol{\nu}$ for the classical rows) and the Baumgarte tangent~\eqref{eq:constraint-baumgarte-tangent}, as the tangents do,
+but in the contacts' frames: $\partial(\boldsymbol{Q}^{-1}\boldsymbol{R}_2)=\boldsymbol{Q}^{-1}\partial \boldsymbol{R}_2+(\partial \boldsymbol{Q}^{-1})\boldsymbol{R}_2$, and $\boldsymbol{R}_2=0$ at the solution,
 so the frames' rows are those of equation~\eqref{eq:constraint-dense} without the coordinates' turn. The same walk gives
-$J_{\mathrm{loc}}$, column by column, as $P_c\,\Ad{{}^fT_b}S_k$.
+$\boldsymbol{J}_{\mathrm{loc}}$, column by column, as $\boldsymbol{P}_c\,\Ad{{}^f\boldsymbol{T}_b}\boldsymbol{\mathcal{S}}_k$.
 
 \begin{derivbox}{Derivation of the walk}
-\textbf{Velocities.} $V_b$ is the sum over the joints $j$ on the path of their columns times $\dot q_j$, each moved to
-$b$. $\dot q_k$ enters once, through $S_k$. $q_k$ turns joint $k$'s child $c$ against its parent: $\Ad{{}^cT_{\pi}}$ changes by
-$-(S_k\delta q_k)\times\Ad{{}^cT_{\pi}}$, so $\delta V_c=-(S_k\times)V_{\pi}\,\delta q_k=(V_{\pi}\times S_k)\delta q_k$. Below $c$ every
-transform relative to $c$ depends on other coordinates only, so $\delta V_b$ is the same spatial vector, moved to $b$.
+\textbf{Velocities.} $\boldsymbol{\mathcal{V}}_b$ is the sum over the joints $j$ on the path of their columns times $\dot{q}_j$, each moved to
+$b$. $\dot{q}_k$ enters once, through $\boldsymbol{\mathcal{S}}_k$. $q_k$ turns joint $k$'s child $c$ against its parent: $\Ad{{}^c\boldsymbol{T}_{\pi}}$ changes by
+$-(\boldsymbol{\mathcal{S}}_k\delta q_k)\times\Ad{{}^c\boldsymbol{T}_{\pi}}$, so $\delta \boldsymbol{\mathcal{V}}_c=-(\boldsymbol{\mathcal{S}}_k\times)\boldsymbol{\mathcal{V}}_{\pi}\,\delta q_k=(\boldsymbol{\mathcal{V}}_{\pi}\times \boldsymbol{\mathcal{S}}_k)\delta q_k$. Below $\boldsymbol{c}$ every
+transform relative to $\boldsymbol{c}$ depends on other coordinates only, so $\delta \boldsymbol{\mathcal{V}}_b$ is the same spatial vector, moved to $b$.
 
-\textbf{Accelerations.} $A_c=\Ad{{}^cT_{\pi}}A_{\pi}+S_k\ddot q_k+V_c\times S_k\dot q_k$, and below $c$ each joint $j$ adds $S_j\ddot
-q_j+V_j\times S_j\dot q_j$. Along $q_k$ the transform gives $A_{\pi}\times S_k$ as for the velocity, and every $V_j$ on the
-path from $c$ to $b$ moves by $V_{\pi}\times S_k$, so the velocity products move by $(V_{\pi}\times S_k)\times\sum_jS_j\dot
-q_j=(V_{\pi}\times S_k)\times(V_b-V_{\pi})$. Along $\dot q_k$, $V_c\times S_k\dot q_k$ gives $V_c\times S_k=V_{\pi}\times S_k$ (as
-$S_k\times S_k=0$), and the $V_j$ below move by $S_k$, giving $S_k\times\sum_{j\ne k}S_j\dot q_j=S_k\times(V_b-V_k)$.
+\textbf{Accelerations.} $\boldsymbol{\mathcal{A}}_c=\Ad{{}^c\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{A}}_{\pi}+\boldsymbol{\mathcal{S}}_k\ddot{q}_k+\boldsymbol{\mathcal{V}}_c\times \boldsymbol{\mathcal{S}}_k\dot{q}_k$, and below $\boldsymbol{c}$ each joint $j$ adds $\boldsymbol{\mathcal{S}}_j\ddot{q}_j+\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}}_j\dot{q}_j$. Along $q_k$ the transform gives $\boldsymbol{\mathcal{A}}_{\pi}\times \boldsymbol{\mathcal{S}}_k$ as for the velocity, and every $\boldsymbol{\mathcal{V}}_j$ on the
+path from $\boldsymbol{c}$ to $b$ moves by $\boldsymbol{\mathcal{V}}_{\pi}\times \boldsymbol{\mathcal{S}}_k$, so the velocity products move by $(\boldsymbol{\mathcal{V}}_{\pi}\times \boldsymbol{\mathcal{S}}_k)\times\sum_j\boldsymbol{\mathcal{S}}_j\dot{q}_j=(\boldsymbol{\mathcal{V}}_{\pi}\times \boldsymbol{\mathcal{S}}_k)\times(\boldsymbol{\mathcal{V}}_b-\boldsymbol{\mathcal{V}}_{\pi})$. Along $\dot{q}_k$, $\boldsymbol{\mathcal{V}}_c\times \boldsymbol{\mathcal{S}}_k\dot{q}_k$ gives $\boldsymbol{\mathcal{V}}_c\times \boldsymbol{\mathcal{S}}_k=\boldsymbol{\mathcal{V}}_{\pi}\times \boldsymbol{\mathcal{S}}_k$ (as
+$\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_k=0$), and the $\boldsymbol{\mathcal{V}}_j$ below move by $\boldsymbol{\mathcal{S}}_k$, giving $\boldsymbol{\mathcal{S}}_k\times\sum_{j\ne k}\boldsymbol{\mathcal{S}}_j\dot{q}_j=\boldsymbol{\mathcal{S}}_k\times(\boldsymbol{\mathcal{V}}_b-\boldsymbol{\mathcal{V}}_k)$.
 \end{derivbox}
 
 The cost beyond the primal is the RNEA derivatives, CRBA and its factorization, one walk per contact ($O(n_vm)$ columns
-of six), and per column two sparse solves and the products with $J_{\mathrm{loc}}$ and $G^{-1}$, $O(n_v\sum_kd_k+n_vm^2)$
-for the $n_v$ columns of each input, against $O(n_v^3)$ with a dense $M^{-1}$.
+of six), and per column two sparse solves and the products with $\boldsymbol{J}_{\mathrm{loc}}$ and $\boldsymbol{G}^{-1}$, $O(n_v\sum_kd_k+n_vm^2)$
+for the $n_v$ columns of each input, against $O(n_v^3)$ with a dense $\boldsymbol{M}^{-1}$.
 
 \subsection{Impulses}
 
 The impulses (equation~\eqref{eq:constraint-impulse}) solve the same system with
 \begin{equation}
-  R_1=M\Delta v-J_c\transpose\Lambda ,\qquad R_2=J_c\bigl(\Delta v+(1+e)\,v\bigr) ,
+  \boldsymbol{R}_1=\boldsymbol{M}\Delta \boldsymbol{v}-\boldsymbol{J}_c\transpose\Lambda ,\qquad \boldsymbol{R}_2=\boldsymbol{J}_c\bigl(\Delta \boldsymbol{v}+(1+\boldsymbol{e})\,\boldsymbol{v}\bigr) ,
   \label{eq:impulse-residuals}
 \end{equation}
-so $R_1$ is RNEA at rest without gravity, with $a=\Delta v$ and the contact forces $\Lambda$, and $R_2$ is the contact
-accelerations at rest with $a=w=\Delta v+(1+e)v$ (with $v=0$ the velocity products vanish and $r=J_cw$). At rest the
-RNEA derivatives of Section~\ref{sec:rnea-derivatives} lose every velocity term: $C_i$, $\delta v_k$ and $e_k$ vanish, so
-$c_{0,k}=-s_k\times a_{\pi_k}$ and equations~\eqref{eq:guide-rnea-derivative-entry}
+so $\boldsymbol{R}_1$ is RNEA at rest without gravity, with $\boldsymbol{a}=\Delta \boldsymbol{v}$ and the contact forces $\Lambda$, and $\boldsymbol{R}_2$ is the contact
+accelerations at rest with $\boldsymbol{a}=\boldsymbol{w}=\Delta \boldsymbol{v}+(1+\boldsymbol{e})\boldsymbol{v}$ (with $\boldsymbol{v}=0$ the velocity products vanish and $\boldsymbol{r}=\boldsymbol{J}_c\boldsymbol{w}$). At rest the
+RNEA derivatives of Section~\ref{sec:rnea-derivatives} lose every velocity term: $\boldsymbol{C}_i$, $\delta v_k$ and $\boldsymbol{e}_k$ vanish, so
+$\boldsymbol{c}_{0,k}=-s_k\times \boldsymbol{a}_{\pi_k}$ and equations~\eqref{eq:guide-rnea-derivative-entry}
 and~\eqref{eq:guide-rnea-derivative-below} reduce to
 \begin{equation}
-  \frac{\partial R_{1,j}}{\partial q_k}=F^I_j\cdot c_{0,k}\quad(k\preceq j),\qquad
-  \frac{\partial R_{1,j}}{\partial q_k}=s_j\cdot\bigl(I^c_{b(k)}c_{0,k}+s_k\times^*F_{b(k)}\bigr)\quad(\text{$k$ below $j$}),
+  \frac{\partial \boldsymbol{R}_{1,j}}{\partial q_k}=\boldsymbol{\mathcal{F}}^I_j\cdot \boldsymbol{c}_{0,k}\quad(k\preceq j),\qquad
+  \frac{\partial \boldsymbol{R}_{1,j}}{\partial q_k}=s_j\cdot\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{c}_{0,k}+s_k\times^*\boldsymbol{\mathcal{F}}_{b(k)}\bigr)\quad(\text{$k$ below $j$}),
 \end{equation}
-plus the turning of the contact forces given in world axes (Section~\ref{sec:contacts}); neither $C_i$ nor
-$\partial R_1/\partial v$, which is zero, is formed. The
-tangent~\eqref{eq:constraint-tangent} holds with $\delta\tau=0$ and
+plus the turning of the contact forces given in world axes (Section~\ref{sec:contacts}); neither $\boldsymbol{C}_i$ nor
+$\partial \boldsymbol{R}_1/\partial \boldsymbol{v}$, which is zero, is formed. The
+tangent~\eqref{eq:constraint-tangent} holds with $\delta\boldsymbol{\tau}=0$ and
 \begin{equation}
-  \delta R_2=\delta J_c\,w+(1+e)\,J_c\,\delta v ,\qquad \delta v^+=\delta v+\delta(\Delta v) ,
+  \delta \boldsymbol{R}_2=\delta \boldsymbol{J}_c\,\boldsymbol{w}+(1+\boldsymbol{e})\,\boldsymbol{J}_c\,\delta \boldsymbol{v} ,\qquad \delta \boldsymbol{v}^+=\delta \boldsymbol{v}+\delta(\Delta \boldsymbol{v}) ,
 \end{equation}
-since $R_1$ does not depend on $v$. In $v$ the right-hand side is $-(0,(1+e)J_c)$, so
+since $\boldsymbol{R}_1$ does not depend on $\boldsymbol{v}$. In $\boldsymbol{v}$ the right-hand side is $-(0,(1+\boldsymbol{e})\boldsymbol{J}_c)$, so
 \begin{equation}
-  \frac{\partial(\Delta v,\Lambda_f)}{\partial v}=-(1+e)\,K^{-1}\begin{bmatrix}0\\J_{\mathrm{loc}}\end{bmatrix}
-  =-(1+e)\begin{bmatrix}WG^{-1}J_{\mathrm{loc}}\\G^{-1}J_{\mathrm{loc}}\end{bmatrix} ,\qquad
-  \frac{\partial v^+}{\partial v}=I_{n_v}+\frac{\partial\Delta v}{\partial v} .
+  \frac{\partial(\Delta \boldsymbol{v},\Lambda_f)}{\partial \boldsymbol{v}}=-(1+\boldsymbol{e})\,\boldsymbol{K}^{-1}\begin{bmatrix}0\\\boldsymbol{J}_{\mathrm{loc}}\end{bmatrix}
+  =-(1+\boldsymbol{e})\begin{bmatrix}\boldsymbol{\mathcal{W}}\boldsymbol{G}^{-1}\boldsymbol{J}_{\mathrm{loc}}\\\boldsymbol{G}^{-1}\boldsymbol{J}_{\mathrm{loc}}\end{bmatrix} ,\qquad
+  \frac{\partial \boldsymbol{v}^+}{\partial \boldsymbol{v}}=\boldsymbol{I}_{n_v}+\frac{\partial\Delta \boldsymbol{v}}{\partial \boldsymbol{v}} .
   \label{eq:impulse-dense-v}
 \end{equation}
-For a full-rank $J_c$, $J_c\,\partial v^+/\partial v=J_c-(1+e)J_c=-e\,J_c$: the contact velocities after the impact are
-$-e$ times those before, for every $v$, as they must be.
+For a full-rank $\boldsymbol{J}_c$, $\boldsymbol{J}_c\,\partial \boldsymbol{v}^+/\partial \boldsymbol{v}=\boldsymbol{J}_c-(1+\boldsymbol{e})\boldsymbol{J}_c=-\boldsymbol{e}\,\boldsymbol{J}_c$: the contact velocities after the impact are
+$-\boldsymbol{e}$ times those before, for every $\boldsymbol{v}$, as they must be.
 
-For the cotangents, $\bar v^+$ is the cotangent of $\Delta v$ and also reaches $v$ directly. With $(w_1,w_2)$ the
-solution of equation~\eqref{eq:constraint-k-transpose} for $(\bar v^+,\bar\Lambda)$, Step~1 of the cotangents' derivation
+For the cotangents, $\bar{\boldsymbol{v}}^+$ is the cotangent of $\Delta \boldsymbol{v}$ and also reaches $\boldsymbol{v}$ directly. With $(\boldsymbol{w}_1,\boldsymbol{w}_2)$ the
+solution of equation~\eqref{eq:constraint-k-transpose} for $(\bar{\boldsymbol{v}}^+,\bar{\Lambda})$, Step~1 of the cotangents' derivation
 gives
 \begin{equation}
-  \bar q=-\Bigl(\frac{\partial R_1}{\partial q}\transpose w_1+\frac{\partial R_2}{\partial q}\transpose w_2\Bigr) ,\qquad
-  \bar v=\bar v^+-(1+e)\,J_c\transpose w_2 ,
+  \bar{\boldsymbol{q}}=-\Bigl(\frac{\partial \boldsymbol{R}_1}{\partial \boldsymbol{q}}\transpose \boldsymbol{w}_1+\frac{\partial \boldsymbol{R}_2}{\partial \boldsymbol{q}}\transpose \boldsymbol{w}_2\Bigr) ,\qquad
+  \bar{\boldsymbol{v}}=\bar{\boldsymbol{v}}^+-(1+\boldsymbol{e})\,\boldsymbol{J}_c\transpose \boldsymbol{w}_2 ,
   \label{eq:impulse-cotangent}
 \end{equation}
-the first through RNEA-VJP at rest and the contact accelerations' VJP at $a=w$, the second one $J_c\transpose$ product.
+the first through RNEA-VJP at rest and the contact accelerations' VJP at $\boldsymbol{a}=\boldsymbol{w}$, the second one $\boldsymbol{J}_c\transpose$ product.
 
 \subsection{Accuracy}
 

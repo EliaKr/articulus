@@ -10,7 +10,7 @@ the dense joint-space mass matrix. Pinocchio's CRBA is called with its default (
 convention, which computes the same output; its `WORLD` convention also computes the
 centroidal momentum matrix. The scalar CPU CRBA is a world-frame algorithm: composite
 inertias are summed in origin-referenced form, and every entry is one 6-term dot product
-$\langle S_{W,i}, I^c_{W,j}S_{W,j}\rangle$ of world-frame quantities. The SIMD CRBA uses
+$\langle \boldsymbol{\mathcal{S}}_{W,i}, \boldsymbol{\mathcal{I}}^c_{W,j}\boldsymbol{\mathcal{S}}_{W,j}\rangle$ of world-frame quantities. The SIMD CRBA uses
 the same formulation; the CUDA CRBA keeps the local-frame ancestor walk, since the
 world-frame version needs per-thread world transforms in global memory and was measured
 slower there.

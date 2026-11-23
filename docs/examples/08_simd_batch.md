@@ -55,8 +55,8 @@ for (const int sample : { 0, robots / 2, robots - 1 }) {
 }
 ```
 
-Then the same $\mathrm{ABA}(q,v,\mathrm{RNEA}(q,v,a)) = a$ identity from example 01 — both sides of
-$\dot v = M(q)^{-1}(\tau-h(q,v))$ and $\tau = M(q)a+h(q,v)$ composing back to `a` — is run
+Then the same $\mathrm{ABA}(\boldsymbol{q},\boldsymbol{v},\mathrm{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})) = \boldsymbol{a}$ identity from example 01 — both sides of
+$\dot{\boldsymbol{v}} = \boldsymbol{M}(\boldsymbol{q})^{-1}(\boldsymbol{\tau}-\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}))$ and $\boldsymbol{\tau} = \boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$ composing back to `a` — is run
 batch-wide: `simd::aba` reads the batch's resident `q`, `v`, and the `tau` that `simd::rnea` just
 wrote there, and must reproduce the original `a` for *every* robot, not just the three samples. The
 identity itself has nothing to do with SIMD; what's actually being tested here is that packing

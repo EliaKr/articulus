@@ -14,7 +14,7 @@ restriction: in the ordinary articulated-robot case, every body has exactly
 one parent and there are no cycles. That makes the graph a rooted tree. The
 artificial universe body is the root. A directed edge from parent body $P$ to
 child body $C$ represents the joint and fixed placement that determine how
-$C$ can move relative to $P$.
+$\boldsymbol{C}$ can move relative to $P$.
 
 It is useful to keep three objects separate:
 
@@ -37,7 +37,7 @@ tree algorithm visits every branch. This is the structural reason that some
 queries can be cheaper than a full-tree update.
 
 Fixed joints are still edges in the input topology but contribute no motion
-subspace and no entries to $q$, $v$, or $a$. Articulus can either retain those
+subspace and no entries to $\boldsymbol{q}$, $\boldsymbol{v}$, or $\boldsymbol{a}$. Articulus can either retain those
 components as bodies or merge them into a neighboring body. When they are
 merged, the original link locations remain available as fixed frames. The
 tree invariant is preserved in either representation. Closed kinematic loops
@@ -59,17 +59,17 @@ Articulus uses three different kinds of generalized vectors:
 \toprule
 Quantity & Meaning & Typical question answered\\
 \midrule
-$q$ & configuration: joint positions and manifold values & Where is every link?\\
-$v$ & tangent/velocity: instantaneous motion in the configuration tangent space & How fast is every link moving?\\
-$a$ & acceleration: rate of change of the tangent/velocity & How is the motion changing?\\
+$\boldsymbol{q}$ & configuration: joint positions and manifold values & Where is every link?\\
+$\boldsymbol{v}$ & tangent/velocity: instantaneous motion in the configuration tangent space & How fast is every link moving?\\
+$\boldsymbol{a}$ & acceleration: rate of change of the tangent/velocity & How is the motion changing?\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-The generalized force or effort is written $\tau$. For an ordinary scalar
-joint, the familiar picture is $q$ as an angle or distance, $v=\dot q$,
-$a=\ddot q$, and $\tau$ as a torque or force. For a rotation represented by
-a quaternion, $q$ has four stored coefficients but $v$ and $a$ still have
+The generalized force or effort is written $\boldsymbol{\tau}$. For an ordinary scalar
+joint, the familiar picture is $\boldsymbol{q}$ as an angle or distance, $\boldsymbol{v}=\dot{\boldsymbol{q}}$,
+$\boldsymbol{a}=\ddot{\boldsymbol{q}}$, and $\boldsymbol{\tau}$ as a torque or force. For a rotation represented by
+a quaternion, $\boldsymbol{q}$ has four stored coefficients but $\boldsymbol{v}$ and $\boldsymbol{a}$ still have
 three angular components. This is why configuration and tangent vectors are
 kept conceptually separate throughout the document.
 
@@ -78,7 +78,7 @@ kept conceptually separate throughout the document.
 There are two useful conceptual ways to describe a robot configuration.
 
 In \emph{maximal coordinates}, every body is assigned its own pose in an
-ambient space. For a planar rigid body this might be $(x,y,\theta)$; for a
+ambient space. For a planar rigid body this might be $(\boldsymbol{x},\boldsymbol{y},\theta)$; for a
 spatial body it might be position plus a rotation matrix or quaternion. These
 values are easy to visualize, but neighboring bodies are initially
 independent. Joint constraints must then enforce coincident joint points,
@@ -91,7 +91,7 @@ coordinates. For a fixed-base two-link planar arm, maximal coordinates could
 store two planar poses, six scalar values in total, while generalized
 coordinates store only
 \begin{equation}
-  q=\mat{q_1\\q_2}.
+  \boldsymbol{q}=\mat{q_1\\q_2}.
 \end{equation}
 The joint placement functions and the tree recursion reconstruct the body
 poses. The joint constraints are satisfied by construction rather than
@@ -101,8 +101,8 @@ formulation with constraint forces is described in, for example,~\cite{baraff199
 
 Generalized coordinates are not always ordinary Euclidean vectors. A joint
 configuration may be an angle, a unit quaternion, or an element of $\SE(3)$.
-Articulus therefore uses a product of joint manifolds for $q$ and the
-corresponding tangent spaces for $v$ and $a$. The distinction between stored
+Articulus therefore uses a product of joint manifolds for $\boldsymbol{q}$ and the
+corresponding tangent spaces for $\boldsymbol{v}$ and $\boldsymbol{a}$. The distinction between stored
 configuration values and tangent dimensions is visible in a free-floating
 base: its configuration uses seven values (quaternion plus translation),
 while its velocity and acceleration use six (angular plus linear).
@@ -113,7 +113,7 @@ while its velocity and acceleration use six (angular plus linear).
 Representation & Strength & Role in Articulus\\
 \midrule
 Maximal & direct body poses; convenient for general constraints and contact formulations & derived body/frame values, not the primary state\\
-Generalized & minimal independent joint state; efficient tree algorithms & primary $q$, $v$, $a$, and $\tau$ representation\\
+Generalized & minimal independent joint state; efficient tree algorithms & primary $\boldsymbol{q}$, $\boldsymbol{v}$, $\boldsymbol{a}$, and $\boldsymbol{\tau}$ representation\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -132,14 +132,14 @@ before their derivations so that later sections can focus on the mathematics.
 \toprule
 Computation & Given & Returns / interpretation\\
 \midrule
-Forward kinematics (FK) & $q$ & poses of bodies and registered frames; where things are\\
-Velocity/acceleration kinematics & $q,v,a$ & body or frame spatial motion\\
-Geometric Jacobian & $q$ and a target body/frame & maps joint velocity to target spatial velocity\\
-Inverse dynamics & $q,v,a$ & $\tau$ required to produce the motion\\
-Forward dynamics & $q,v,\tau$ & $a$ produced by the applied effort\\
-Joint-space mass matrix & $q$ & $M(q)$ such that $\tau=M(q)a+h(q,v,\ldots)$\\
-Inverse mass matrix & $q$ & $M(q)^{-1}$, without a dense solve\\
-Analytical derivatives & $q,v,a$ (or $\tau$) & $\partial\tau/\partial q,\ \partial\tau/\partial v$ (or $\partial a/\partial q,\ \partial a/\partial v$)\\
+Forward kinematics (FK) & $\boldsymbol{q}$ & poses of bodies and registered frames; where things are\\
+Velocity/acceleration kinematics & $\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}$ & body or frame spatial motion\\
+Geometric Jacobian & $\boldsymbol{q}$ and a target body/frame & maps joint velocity to target spatial velocity\\
+Inverse dynamics & $\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}$ & $\boldsymbol{\tau}$ required to produce the motion\\
+Forward dynamics & $\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau}$ & $\boldsymbol{a}$ produced by the applied effort\\
+Joint-space mass matrix & $\boldsymbol{q}$ & $\boldsymbol{M}(\boldsymbol{q})$ such that $\boldsymbol{\tau}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v},\ldots)$\\
+Inverse mass matrix & $\boldsymbol{q}$ & $\boldsymbol{M}(\boldsymbol{q})^{-1}$, without a dense solve\\
+Analytical derivatives & $\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}$ (or $\boldsymbol{\tau}$) & $\partial\boldsymbol{\tau}/\partial \boldsymbol{q},\ \partial\boldsymbol{\tau}/\partial \boldsymbol{v}$ (or $\partial \boldsymbol{a}/\partial \boldsymbol{q},\ \partial \boldsymbol{a}/\partial \boldsymbol{v}$)\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -152,14 +152,14 @@ state.
 \subsection{What RNEA, ABA, and CRBA mean}
 
 \emph{RNEA} is short for the \emph{recursive Newton--Euler algorithm}~\cite{luh1980,featherstone2008}. It is
-an inverse-dynamics algorithm. Given $q$, $v$, and $a$, it first walks from
+an inverse-dynamics algorithm. Given $\boldsymbol{q}$, $\boldsymbol{v}$, and $\boldsymbol{a}$, it first walks from
 the root toward the leaves to compute each body's motion and acceleration.
 It then walks from the leaves back toward the root, accumulating the forces
 and moments that each child transmits to its parent. Projecting the resulting
-body wrench onto each joint's motion directions produces $\tau$.
+body wrench onto each joint's motion directions produces $\boldsymbol{\tau}$.
 
 \emph{ABA} is short for the \emph{articulated-body algorithm}~\cite{featherstone1983,featherstone2008}. It is a
-forward-dynamics algorithm. Given $q$, $v$, and $\tau$, it computes $a$ by
+forward-dynamics algorithm. Given $\boldsymbol{q}$, $\boldsymbol{v}$, and $\boldsymbol{\tau}$, it computes $\boldsymbol{a}$ by
 eliminating the unknown joint accelerations through the tree. It combines
 each body's inertia with the inertias of its descendants, removes the
 motion allowed by a joint, and then makes a forward pass to recover the
@@ -167,12 +167,12 @@ accelerations. ABA does not explicitly construct or invert the full joint
 mass matrix.
 
 \emph{CRBA} is short for the \emph{composite rigid-body algorithm}~\cite{walker1982,featherstone2008}. Unlike
-RNEA and ABA it takes only $q$: it computes the joint-space mass matrix
-$M(q)$ itself, rather than using it implicitly the way ABA does. It combines
+RNEA and ABA it takes only $\boldsymbol{q}$: it computes the joint-space mass matrix
+$\boldsymbol{M}(\boldsymbol{q})$ itself, rather than using it implicitly the way ABA does. It combines
 each body's inertia with its descendants' into a composite inertia (a leaves-to-root
 pass with no elimination), then, for every body, carries that composite
 inertia's action on the joint's own motion directions up to the root one
-joint at a time, writing one row/column pair of $M$ at every step.
+joint at a time, writing one row/column pair of $\boldsymbol{M}$ at every step.
 
 The word \emph{recursive} refers to the tree structure, not to a recursive
 function call requirement. The recursive formulation makes the cost of inverse
@@ -200,7 +200,7 @@ questions.
 The document proceeds from the least specialized ideas to the tree algorithms:
 
 \begin{enumerate}[leftmargin=2em]
-  \item establish vectors, frames, and the $q/v/a$ conventions;
+  \item establish vectors, frames, and the $\boldsymbol{q}/\boldsymbol{v}/\boldsymbol{a}$ conventions;
   \item define rotations and rigid poses as mathematical manifolds;
   \item introduce spatial motion, force, and inertia representations;
   \item derive FK and Jacobians from the joint tree;

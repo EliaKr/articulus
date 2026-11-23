@@ -7,18 +7,17 @@ formalism used here is Featherstone's~\cite{featherstone2008,featherstone2010a,f
 
 \subsection{Motion vectors and their cross product}
 
-Write a spatial motion as $V=(\omega,\nu)$. The Lie bracket is
+Write a spatial motion as $\boldsymbol{\mathcal{V}}=(\boldsymbol{\omega},\boldsymbol{\nu})$. The Lie bracket is
 \begin{equation}
-  V\times W=\twist{\omega_V\times\omega_W}
-  {\omega_V\times \nu_W+\nu_V\times\omega_W}.
+  \boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}}=\twist{\boldsymbol{\omega}_V\times\boldsymbol{\omega}_W}{\boldsymbol{\omega}_V\times \boldsymbol{\nu}_W+\boldsymbol{\nu}_V\times\boldsymbol{\omega}_W}.
   \label{eq:motion-cross}
 \end{equation}
 It is the velocity-level version of the fact that angular velocity rotates a
 linear velocity and also changes the point at which it is measured.
 
-For a fixed point offset $r$, the velocity of that point is
+For a fixed point offset $\boldsymbol{r}$, the velocity of that point is
 \begin{equation}
-  \nu_{\mathrm{point}}=\nu+\omega\times r=\nu-r\times\omega.
+  \boldsymbol{\nu}_{\mathrm{point}}=\boldsymbol{\nu}+\boldsymbol{\omega}\times \boldsymbol{r}=\boldsymbol{\nu}-\boldsymbol{r}\times\boldsymbol{\omega}.
   \label{eq:point-velocity}
 \end{equation}
 This identity is the source of the translation term in every spatial motion
@@ -26,71 +25,71 @@ transform and Jacobian origin shift.
 
 \subsection{Force vectors and dual cross product}
 
-Write a spatial force as $F=(n,f)$. Its dual cross product is
+Write a spatial force as $\boldsymbol{\mathcal{F}}=(\boldsymbol{n},\boldsymbol{f})$. Its dual cross product is
 \begin{equation}
-  V\times^*F=\twist{\omega\times n+\nu\times f}{\omega\times f}.
+  \boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}=\twist{\boldsymbol{\omega}\times \boldsymbol{n}+\boldsymbol{\nu}\times \boldsymbol{f}}{\boldsymbol{\omega}\times \boldsymbol{f}}.
   \label{eq:force-cross}
 \end{equation}
 It is defined by the power identity
 \begin{equation}
-  (V\times W)\cdot F=-\,W\cdot(V\times^*F),
+  (\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}})\cdot \boldsymbol{\mathcal{F}}=-\,\boldsymbol{\mathcal{W}}\cdot(\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}),
   \qquad\text{i.e.}\qquad
-  V\times^*=-(V\times)\transpose
+  \boldsymbol{\mathcal{V}}\times^*=-(\boldsymbol{\mathcal{V}}\times)\transpose
   \label{eq:cross-duality}
 \end{equation}
-(the minus sign is easy to lose: $V\times^*$ is the \emph{negative} transpose
-of the matrix of $V\times$). To verify it, expand
-$(V\times W)\cdot F=(\omega_V\times\omega_W)\cdot n+(\omega_V\times \nu_W)\cdot f
-+(\nu_V\times\omega_W)\cdot f$ and use $(a\times b)\cdot c=b\cdot(c\times a)$ to
-collect the coefficient of $\omega_W$, namely $n\times\omega_V+f\times \nu_V
-=-(\omega_V\times n+\nu_V\times f)$, and of $\nu_W$, namely $f\times\omega_V
-=-(\omega_V\times f)$; these are the two blocks of $-V\times^*F$.
+(the minus sign is easy to lose: $\boldsymbol{\mathcal{V}}\times^*$ is the \emph{negative} transpose
+of the matrix of $\boldsymbol{\mathcal{V}}\times$). To verify it, expand
+$(\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}})\cdot \boldsymbol{\mathcal{F}}=(\boldsymbol{\omega}_V\times\boldsymbol{\omega}_W)\cdot \boldsymbol{n}+(\boldsymbol{\omega}_V\times \boldsymbol{\nu}_W)\cdot \boldsymbol{f}
++(\boldsymbol{\nu}_V\times\boldsymbol{\omega}_W)\cdot \boldsymbol{f}$ and use $(\boldsymbol{a}\times b)\cdot \boldsymbol{c}=b\cdot(\boldsymbol{c}\times \boldsymbol{a})$ to
+collect the coefficient of $\boldsymbol{\omega}_W$, namely $\boldsymbol{n}\times\boldsymbol{\omega}_V+\boldsymbol{f}\times \boldsymbol{\nu}_V
+=-(\boldsymbol{\omega}_V\times \boldsymbol{n}+\boldsymbol{\nu}_V\times \boldsymbol{f})$, and of $\boldsymbol{\nu}_W$, namely $\boldsymbol{f}\times\boldsymbol{\omega}_V
+=-(\boldsymbol{\omega}_V\times \boldsymbol{f})$; these are the two blocks of $-\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}$.
 The distinction between $\times$ and $\times^*$ matters in RNEA and ABA:
-accelerations use $V\times W$, while momentum-rate bias forces use
-$V\times^*F$. Equation~\eqref{eq:cross-duality} is also what makes the
+accelerations use $\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}}$, while momentum-rate bias forces use
+$\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}$. Equation~\eqref{eq:cross-duality} is also what makes the
 analytical derivatives collapse (Section~\ref{sec:guide-derivatives}).
 
 \subsection{Spatial transforms}
 
 Let a pose from child coordinates to parent coordinates be
-$ {}^{P}\!T_C=({}^{P}\!R_C,{}^{P}\!t_C)$, with
-$ {}^{P}\!t_C$ the child origin expressed in the parent frame. Define
+$ {}^{P}\!\boldsymbol{T}_C=({}^{P}\!\boldsymbol{R}_C,{}^{P}\!\boldsymbol{t}_C)$, with
+$ {}^{P}\!\boldsymbol{t}_C$ the child origin expressed in the parent frame. Define
 \begin{equation}
-  {}^{C}\!R_P={}^{P}\!R_C\transpose,
-  \qquad {}^{P}\!r_C={}^{P}\!t_C.
+  {}^{C}\!\boldsymbol{R}_P={}^{P}\!\boldsymbol{R}_C\transpose,
+  \qquad {}^{P}\!\boldsymbol{r}_C={}^{P}\!\boldsymbol{t}_C.
 \end{equation}
-The inverse pose is ${}^{C}T_P=({}^{C}R_P,-{}^{C}R_P\,{}^{P}r_C)$. Its adjoint is parameterized by $({}^{C}\!R_P,{}^{P}\!r_C)$
+The inverse pose is ${}^{C}\boldsymbol{T}_P=({}^{C}\boldsymbol{R}_P,-{}^{C}\boldsymbol{R}_P\,{}^{P}\boldsymbol{r}_C)$. Its adjoint is parameterized by $({}^{C}\!\boldsymbol{R}_P,{}^{P}\!\boldsymbol{r}_C)$
 and maps parent motion to child
 motion:
 \begin{equation}
   \begin{split}
   {}^{C}\!\boldsymbol{\omega}
-    &={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega},\\
+    &={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega},\\
   {}^{C}\!\boldsymbol{\nu}
-    &={}^{C}\!R_P
-      ({}^{P}\!\boldsymbol{\nu}-{}^{P}\!r_C\times{}^{P}\!\boldsymbol{\omega}).
+    &={}^{C}\!\boldsymbol{R}_P
+      ({}^{P}\!\boldsymbol{\nu}-{}^{P}\!\boldsymbol{r}_C\times{}^{P}\!\boldsymbol{\omega}).
   \end{split}
   \label{eq:motion-transform}
 \end{equation}
 In block matrix form,
 \begin{equation}
-  \Ad{{}^{C}\!T_P}
-    =\begin{bmatrix}{}^{C}\!R_P&0\\
-      -{}^{C}\!R_P\skewmat{{}^{P}\!r_C}&{}^{C}\!R_P
+  \Ad{{}^{C}\!\boldsymbol{T}_P}
+    =\begin{bmatrix}{}^{C}\!\boldsymbol{R}_P&0\\
+      -{}^{C}\!\boldsymbol{R}_P\skewmat{{}^{P}\!\boldsymbol{r}_C}&{}^{C}\!\boldsymbol{R}_P
      \end{bmatrix},
-  \qquad {}^{C}\!V=\Ad{{}^{C}\!T_P}\,{}^{P}\!V.
+  \qquad {}^{C}\!\boldsymbol{\mathcal{V}}=\Ad{{}^{C}\!\boldsymbol{T}_P}\,{}^{P}\!\boldsymbol{\mathcal{V}}.
 \end{equation}
 
 The force mapping is the transpose under the power pairing:
 \begin{equation}
-  {}^{P}\!F=(\Ad{{}^{C}\!T_P})\transpose{}^{C}\!F,
+  {}^{P}\!\boldsymbol{\mathcal{F}}=(\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{F}},
 \end{equation}
 or explicitly,
 \begin{equation}
   \begin{split}
-  {}^{P}\!\mathbf{f}&=({}^{C}\!R_P)\transpose{}^{C}\!\mathbf{f},\\
-  {}^{P}\!\mathbf{n}&=({}^{C}\!R_P)\transpose{}^{C}\!\mathbf{n}
-    +{}^{P}\!r_C\times{}^{P}\!\mathbf{f}.
+  {}^{P}\!\boldsymbol{f}&=({}^{C}\!\boldsymbol{R}_P)\transpose{}^{C}\!\boldsymbol{f},\\
+  {}^{P}\!\boldsymbol{n}&=({}^{C}\!\boldsymbol{R}_P)\transpose{}^{C}\!\boldsymbol{n}
+    +{}^{P}\!\boldsymbol{r}_C\times{}^{P}\!\boldsymbol{f}.
   \end{split}
   \label{eq:force-transform}
 \end{equation}
@@ -98,62 +97,62 @@ Dynamics needs these two actions, not merely point-pose composition.
 
 Let $i'$ denote the body frame at zero joint configuration (the frame reached
 from the parent by the fixed placement alone). If
-$ \Ad{{}^{i'}\!T^{\mathrm{tree}}_{\pi(i)}}$ is the fixed parent-to-$i'$ motion
-transform and $ \Ad{{}^{i}\!T^J_{i'}(q_i)}$ is the joint's motion transform from the
+$ \Ad{{}^{i'}\!\boldsymbol{T}^{\mathrm{tree}}_{\pi(i)}}$ is the fixed parent-to-$i'$ motion
+transform and $ \Ad{{}^{i}\!\boldsymbol{T}^J_{i'}(\boldsymbol{q}_i)}$ is the joint's motion transform from the
 zero frame $i'$ to the moved body frame $i$, the local transform is
 \begin{equation}
-  \Ad{T_i}
-    =\Ad{{}^{i}\!T^J_{i'}(q_i)}\;\Ad{{}^{i'}\!T^{\mathrm{tree}}_{\pi(i)}}.
+  \Ad{\boldsymbol{T}_i}
+    =\Ad{{}^{i}\!\boldsymbol{T}^J_{i'}(\boldsymbol{q}_i)}\;\Ad{{}^{i'}\!\boldsymbol{T}^{\mathrm{tree}}_{\pi(i)}}.
   \label{eq:xup-order}
 \end{equation}
 The joint factor stands on the \emph{left}: motion is first carried into the
 zero frame and only then moved by the joint. (In pose form the order is the
-natural one, ${}^{\pi}\!T_i={}^{\pi}\!T_i^{\mathrm{tree}}\,g_i(q_i)$; the motion
+natural one, ${}^{\pi}\!\boldsymbol{T}_i={}^{\pi}\!\boldsymbol{T}_i^{\mathrm{tree}}\,\boldsymbol{T}_i(\boldsymbol{q}_i)$; the motion
 transform is built from the inverse poses, so the factors swap.)
 The motion transform can also be constructed directly:
 \begin{equation}
-  {}^{i}\!R_{\pi(i)}
-    =R_i(q_i)\transpose{}^{i'}\!R^{\mathrm{tree}}_{\pi(i)},
+  {}^{i}\!\boldsymbol{R}_{\pi(i)}
+    =\boldsymbol{R}_i(\boldsymbol{q}_i)\transpose{}^{i'}\!\boldsymbol{R}^{\mathrm{tree}}_{\pi(i)},
   \qquad
-  {}^{\pi(i)}\!r_i
-    ={}^{\pi(i)}\!r^{\mathrm{tree}}_i
-      +\bigl({}^{i'}\!R^{\mathrm{tree}}_{\pi(i)}\bigr)\transpose{}^{i'}\!t^J_i(q_i),
+  {}^{\pi(i)}\!\boldsymbol{r}_i
+    ={}^{\pi(i)}\!\boldsymbol{r}^{\mathrm{tree}}_i
+      +\bigl({}^{i'}\!\boldsymbol{R}^{\mathrm{tree}}_{\pi(i)}\bigr)\transpose{}^{i'}\!\boldsymbol{t}^J_i(\boldsymbol{q}_i),
   \label{eq:xup-compose}
 \end{equation}
-where $R_i(q_i)$ and ${}^{i'}\!t^J_i(q_i)$ are the rotation and translation of the
-joint pose $g_i(q_i)$ (the translation is expressed in the zero frame $i'$).
-This avoids converting $\Ad{{}^{i'}\!T^{\mathrm{tree}}_{\pi(i)}}$ to an $\SE(3)$ value and then
+where $\boldsymbol{R}_i(\boldsymbol{q}_i)$ and ${}^{i'}\!\boldsymbol{t}^J_i(\boldsymbol{q}_i)$ are the rotation and translation of the
+joint pose $\boldsymbol{T}_i(\boldsymbol{q}_i)$ (the translation is expressed in the zero frame $i'$).
+This avoids converting $\Ad{{}^{i'}\!\boldsymbol{T}^{\mathrm{tree}}_{\pi(i)}}$ to an $\SE(3)$ value and then
 converting the product back to a spatial transform.
 
 \subsection{Spatial inertia}
 
-For a body with mass $m$, center of mass $c$, and rotational inertia
-$I_C$ about the center of mass, expressed in the body frame, the spatial
-inertia about the body origin acts on acceleration $A=(\alpha,a)$ as
+For a body with mass $m$, center of mass $\boldsymbol{c}$, and rotational inertia
+$\boldsymbol{I}_C$ about the center of mass, expressed in the body frame, the spatial
+inertia about the body origin acts on acceleration $\boldsymbol{\mathcal{A}}=(\boldsymbol{\alpha},\boldsymbol{a})$ as
 \begin{equation}
-  I A=\twist{I_C\alpha+c\times f}{f},
+  \boldsymbol{\mathcal{I}} \boldsymbol{\mathcal{A}}=\twist{\boldsymbol{I}_C\boldsymbol{\alpha}+\boldsymbol{c}\times \boldsymbol{f}}{\boldsymbol{f}},
   \qquad
-  f=m(a-c\times\alpha).
+  \boldsymbol{f}=m(\boldsymbol{a}-\boldsymbol{c}\times\boldsymbol{\alpha}).
   \label{eq:physical-inertia-action}
 \end{equation}
 The corresponding dense $6\times6$ matrix is
 \begin{equation}
-  I_O^{\mathrm{sp}}=
+  \boldsymbol{\mathcal{I}}_O=
   \begin{bmatrix}
-    I_O&m\skewmat{c}\\
-    -m\skewmat{c}&mI_3
+    \boldsymbol{I}_O&m\skewmat{\boldsymbol{c}}\\
+    -m\skewmat{\boldsymbol{c}}&m\boldsymbol{I}_3
   \end{bmatrix},
   \qquad
-  I_O=I_C-m\skewmat{c}^2.
+  \boldsymbol{I}_O=\boldsymbol{I}_C-m\skewmat{\boldsymbol{c}}^2.
   \label{eq:spatial-inertia-matrix}
 \end{equation}
-The physical representation $(m,c,I_C)$ is compact and is used for each
+The physical representation $(m,\boldsymbol{c},\boldsymbol{I}_C)$ is compact and is used for each
 link's ordinary inertia. ABA produces a more general articulated inertia, which needs
 a dense symmetric $6\times6$ representation.
 
-The momentum is $H=IV$. The net body force required by the spatial Newton--Euler equation~\cite{featherstone2008} is
+The momentum is $\boldsymbol{\mathcal{H}}=\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}}$. The net body force required by the spatial Newton--Euler equation~\cite{featherstone2008} is
 \begin{equation}
-  F=IA+V\times^*H.
+  \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{A}}+\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{H}}.
   \label{eq:newton-euler-spatial}
 \end{equation}
 Articulus evaluates the two terms with specialized six-component operations;
@@ -161,22 +160,22 @@ it does not create a generic linear-algebra object for every multiplication.
 
 \subsection{Adjoint action of a rigid pose}
 
-For $g=(R,r)$ and a twist expressed in the source frame,
+For $\boldsymbol{T}=(\boldsymbol{R},\boldsymbol{r})$ and a twist expressed in the source frame,
 \begin{equation}
-  \operatorname{Ad}_g\twist{\omega}{\nu}
-  =\twist{R\omega}{R\nu+r\times R\omega}.
+  \operatorname{Ad}_{\boldsymbol{T}}\twist{\boldsymbol{\omega}}{\boldsymbol{\nu}}
+  =\twist{\boldsymbol{R}\boldsymbol{\omega}}{\boldsymbol{R}\boldsymbol{\nu}+\boldsymbol{r}\times \boldsymbol{R}\boldsymbol{\omega}}.
   \label{eq:adjoint}
 \end{equation}
 This is the adjoint of $\SE(3)$~\cite{murray1994,lynch2017}, useful conceptually for understanding frame changes. The actual
-hot-path transform is written in the $({}^{C}\!R_P,{}^{P}\!r_C)$ convention of
+hot-path transform is written in the $({}^{C}\!\boldsymbol{R}_P,{}^{P}\!\boldsymbol{r}_C)$ convention of
 equations~\eqref{eq:motion-transform}--\eqref{eq:force-transform}, because
 that convention matches the parent-to-child recursion.
 
-Its transpose, needed below, follows the same block bookkeeping: writing $\bar y=
-\twist{\bar\omega}{\bar \nu}$ for a cotangent on the output,
+Its transpose, needed below, follows the same block bookkeeping: writing $\bar{\boldsymbol{y}}=
+\twist{\bar{\boldsymbol{\omega}}}{\bar{\boldsymbol{\nu}}}$ for a cotangent on the output,
 \begin{equation}
-  \operatorname{Ad}_g\!{}^{\mathsf T}\bar y
-  =\twist{R\transpose(\bar\omega-r\times\bar \nu)}{R\transpose\bar \nu}.
+  \operatorname{Ad}_{\boldsymbol{T}}\!{}^{\mathsf T}\bar{\boldsymbol{y}}
+  =\twist{\boldsymbol{R}\transpose(\bar{\boldsymbol{\omega}}-\boldsymbol{r}\times\bar{\boldsymbol{\nu}})}{\boldsymbol{R}\transpose\bar{\boldsymbol{\nu}}}.
   \label{eq:adjoint-transpose}
 \end{equation}
 
@@ -192,21 +191,21 @@ Its transpose, needed below, follows the same block bookkeeping: writing $\bar y
       every node/.style={font=\small}]
     \coordinate (P) at (0,0);
     \coordinate (C) at (4.6,0.5);
-    \draw[axis,red] (P) -- ++(1.0,0) node[below] {$x_P$};
-    \draw[axis,green!55!black] (P) -- ++(0,1.0) node[left] {$y_P$};
-    \draw[axis,red] (C) -- ++(0.9,0.2) node[right] {$x_C$};
-    \draw[axis,green!55!black] (C) -- ++(-0.2,0.9) node[above] {$y_C$};
+    \draw[axis,red] (P) -- ++(1.0,0) node[below] {$\boldsymbol{x}_P$};
+    \draw[axis,green!55!black] (P) -- ++(0,1.0) node[left] {$\boldsymbol{y}_P$};
+    \draw[axis,red] (C) -- ++(0.9,0.2) node[right] {$\boldsymbol{x}_C$};
+    \draw[axis,green!55!black] (C) -- ++(-0.2,0.9) node[above] {$\boldsymbol{y}_C$};
     \fill (P) circle (2pt) node[below left=2pt] {$O_P$};
     \fill (C) circle (2pt) node[below right=2pt] {$O_C$};
     \draw[->,dashed,gray!70!black] (P) -- (C)
-      node[midway,above=3pt] {$ {}^{P}\!r_C$};
-    \draw[motion] (P) -- ++(0.85,0.65) node[right] {$\nu_P$};
+      node[midway,above=3pt] {$ {}^{P}\!\boldsymbol{r}_C$};
+    \draw[motion] (P) -- ++(0.85,0.65) node[right] {$\boldsymbol{\nu}_P$};
     \draw[motion] (0.0,2.0) arc (180:40:0.42)
-      node[right] {$\omega_P$};
+      node[right] {$\boldsymbol{\omega}_P$};
     \node[align=center] at (2.3,-1.0)
-      {$ {}^{C}\!\omega={}^{C}\!R_P\,{}^{P}\!\omega,\quad
-       {}^{C}\!\nu={}^{C}\!R_P
-       \bigl({}^{P}\!\nu-{}^{P}\!r_C\times{}^{P}\!\omega\bigr)$};
+      {$ {}^{C}\!\boldsymbol{\omega}={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega},\quad
+       {}^{C}\!\boldsymbol{\nu}={}^{C}\!\boldsymbol{R}_P
+       \bigl({}^{P}\!\boldsymbol{\nu}-{}^{P}\!\boldsymbol{r}_C\times{}^{P}\!\boldsymbol{\omega}\bigr)$};
   \end{tikzpicture}
   \caption{A spatial transform rotates the angular component and both rotates
   and shifts the linear component. The shift is the cross product with the

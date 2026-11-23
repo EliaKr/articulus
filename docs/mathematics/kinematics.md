@@ -16,13 +16,13 @@ A line of length $l$ at angle $q$ has horizontal component $l\cos q$ and vertica
 $l\sin q$. Thus the elbow is at
 
 $$
-x_E=\begin{bmatrix}l_1\cos q_1\\l_1\sin q_1\end{bmatrix}.
+\boldsymbol{x}_E=\begin{bmatrix}l_1\cos q_1\\l_1\sin q_1\end{bmatrix}.
 $$
 
 The second link's angle in the world is $q_1+q_2$. Start at the elbow and add the second link:
 
 $$
-x_{\mathrm{tip}}=\begin{bmatrix}
+\boldsymbol{x}_{\mathrm{tip}}=\begin{bmatrix}
 l_1\cos q_1+l_2\cos(q_1+q_2)\\
 l_1\sin q_1+l_2\sin(q_1+q_2)
 \end{bmatrix}.
@@ -34,8 +34,8 @@ The subscript “tip” names the hand. Every term is a length, so the result is
 --8<-- "docs/mathematics/code/robot.py:planar_fk"
 ```
 
-With $q=(0,\pi/2)$, the first rod points right and the second points up. Before running anything,
-you should expect $x_{\mathrm{tip}}=[1,1]$.
+With $\boldsymbol{q}=(0,\pi/2)$, the first rod points right and the second points up. Before running anything,
+you should expect $\boldsymbol{x}_{\mathrm{tip}}=[1,1]$.
 
 ```sh
 python3 docs/mathematics/code/check_lessons.py kinematics
@@ -51,10 +51,10 @@ A **matrix** is a rectangular array of numbers. Multiplying the following two-by
 vector rotates the vector counterclockwise through $q$:
 
 $$
-R(q)=\begin{bmatrix}\cos q&-\sin q\\\sin q&\cos q\end{bmatrix}.
+\boldsymbol{R}(q)=\begin{bmatrix}\cos q&-\sin q\\\sin q&\cos q\end{bmatrix}.
 $$
 
-For example, $R(\pi/2)[1,0]^{\mathsf T}=[0,1]^{\mathsf T}$. The superscript $\mathsf T$ means
+For example, $\boldsymbol{R}(\pi/2)[1,0]^{\mathsf T}=[0,1]^{\mathsf T}$. The superscript $\mathsf{T}$ means
 **transpose**: turn a row into a column, or swap a matrix's rows and columns. We write vectors as
 columns in equations; a one-dimensional NumPy array works for the products used here.
 
@@ -67,7 +67,7 @@ The second rod can describe its own tip as $[l_2,0]$, regardless of how the arm 
 its **local coordinates**. To express the same point in the world, rotate it and add the origin:
 
 $$
-x_{\mathrm{world}}=x_E+R(q_1+q_2)x_{\mathrm{local}}.
+\boldsymbol{x}_{\mathrm{world}}=\boldsymbol{x}_E+\boldsymbol{R}(q_1+q_2)\boldsymbol{x}_{\mathrm{local}}.
 $$
 
 A coordinate frame is just an origin and a choice of axes. Its **pose** is the position and rotation

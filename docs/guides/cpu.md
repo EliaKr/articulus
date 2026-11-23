@@ -110,7 +110,7 @@ and the outputs, in that order. [Lessons 3 and 4](../tutorials/03-kinematics.md)
 
 - **Layout:** 6 x `nv`, rows `(angular, linear)`. C++ stores it column-major; Python returns a `(6, nv)`
   array.
-- **`J v`** is the body's or frame's velocity, and $J a + \dot J v$ its acceleration, in the same reference.
+- **`J v`** is the body's or frame's velocity, and $\boldsymbol{J} \boldsymbol{a} + \dot{\boldsymbol{J}} \boldsymbol{v}$ its acceleration, in the same reference.
 - **With `q`**, a call computes only the target's path to the root. **Without `q`**, it reads the poses
   already in the workspace.
 - **`compute_jacobians`** caches every joint's column once. Each later Jacobian then costs only its own
@@ -173,11 +173,11 @@ and the outputs, in that order. [Lessons 3 and 4](../tutorials/03-kinematics.md)
 
 | Function | Computes | Reads |
 |---|---|---|
-| `rnea` | $\tau = M a + h - \sum_B J_B^{\mathsf T} F_B$ | `q`, `v`, `a`, external forces |
-| `aba` | $a = M^{-1}(\tau - h + \sum_B J_B^{\mathsf T} F_B)$ | `q`, `v`, `tau`, external forces |
-| `crba` | $M(q)$, row-major | `q` only |
-| `inverse_mass_matrix` | $M(q)^{-1}$, from the articulated-body recursion | `q` only |
-| `nonlinear_effects`, `generalized_gravity` | $h(q, v)$, $g(q)$ | `q` (and `v`) |
+| `rnea` | $\boldsymbol{\tau} = \boldsymbol{M} \boldsymbol{a} + \boldsymbol{h} - \sum_B \boldsymbol{J}_B^{\mathsf T} \boldsymbol{\mathcal{F}}_B$ | `q`, `v`, `a`, external forces |
+| `aba` | $\boldsymbol{a} = \boldsymbol{M}^{-1}(\boldsymbol{\tau} - \boldsymbol{h} + \sum_B \boldsymbol{J}_B^{\mathsf T} \boldsymbol{\mathcal{F}}_B)$ | `q`, `v`, `tau`, external forces |
+| `crba` | $\boldsymbol{M}(\boldsymbol{q})$, row-major | `q` only |
+| `inverse_mass_matrix` | $\boldsymbol{M}(\boldsymbol{q})^{-1}$, from the articulated-body recursion | `q` only |
+| `nonlinear_effects`, `generalized_gravity` | $\boldsymbol{h}(\boldsymbol{q}, \boldsymbol{v})$, $\boldsymbol{g}(\boldsymbol{q})$ | `q` (and `v`) |
 
 - **External forces:** one `(torque, force)` wrench per body, the root included, in the body's frame.
 - **Cost:** RNEA and ABA visit each body once. CRBA also walks every body's ancestors, so its cost grows
@@ -219,7 +219,7 @@ and the outputs, in that order. [Lessons 3 and 4](../tutorials/03-kinematics.md)
 - **`neutral`** uses the middle of two-sided limits, zero (or the nearest limit) otherwise, and the
   identity for manifold joints. `zero` ignores the limits.
 - **`random_configuration`** samples within the limits. Unbounded coordinates use `[-1, 1]` by default.
-- **`interpolate`** extrapolates for $\alpha$ outside $[0, 1]$.
+- **`interpolate`** extrapolates for $\boldsymbol{\alpha}$ outside $[0, 1]$.
 - [Configurations and manifolds](../concepts/configurations.md) has each joint's layout, and the
   derivatives of these functions.
 

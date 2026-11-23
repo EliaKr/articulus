@@ -186,7 +186,7 @@ q, v, lam = at.constrained_step(model, contacts, q, v, tau, dt, settings=setting
                                 applied=pushes, applied_forces=w)   # tau + J_a^T w
 ```
 
-- **One node per step:** $v' = v + \Delta t\, a$, then $q' = \mathrm{integrate}(q, v', \Delta t)$, in place
+- **One node per step:** $\boldsymbol{v}' = \boldsymbol{v} + \Delta t\, \boldsymbol{a}$, then $\boldsymbol{q}' = \mathrm{integrate}(\boldsymbol{q}, \boldsymbol{v}', \Delta t)$, in place
   of the `aba`, `SE3.integrate` and update nodes.
 - **Differentiable** in both modes, through the given, applied and external forces too. `dt` is a constant.
 - **CUDA graphs:** a loop of steps captures in `at.cuda_graph`, backward included.
@@ -220,7 +220,7 @@ Jcom = at.center_of_mass_jacobian(model, q)                     # (batch, 3, nv)
 - **One frame index** instead of a list drops the frame axis. Several frames share one pass: ask for them
   together.
 - **Motions** are angular first, in the frame's axes unless `reference` says otherwise. The linear part of
-  `frame_acceleration` is the spatial one: the classical acceleration adds $\omega \times v$.
+  `frame_acceleration` is the spatial one: the classical acceleration adds $\boldsymbol{\omega} \times \boldsymbol{v}$.
 - **`frame_placement`** returns plain tensors, the simplest choice for a position or orientation loss.
 - **Gradients never form a Jacobian** and visit only the frames' ancestors. `frame_jacobian`'s own
   derivative uses a closed form, with no second-order tensor.

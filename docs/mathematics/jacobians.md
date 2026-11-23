@@ -27,10 +27,10 @@ not a formula for a large motion.
 
 With several inputs, differentiating with respect to one input holds the others fixed; this is
 called a **partial derivative**. The hand has two coordinates and we have two joint angles. Differentiate each coordinate with
-respect to each angle. The resulting two-by-two matrix is the **Jacobian**, $J$:
+respect to each angle. The resulting two-by-two matrix is the **Jacobian**, $\boldsymbol{J}$:
 
 $$
-J=\begin{bmatrix}
+\boldsymbol{J}=\begin{bmatrix}
 -l_1\sin q_1-l_2\sin(q_1+q_2)&-l_2\sin(q_1+q_2)\\
 l_1\cos q_1+l_2\cos(q_1+q_2)&l_2\cos(q_1+q_2)
 \end{bmatrix}.
@@ -40,24 +40,24 @@ Each entry measures metres of hand displacement per radian of joint motion. Colu
 contributions gives
 
 $$
-\delta x_{\mathrm{tip}}\approx J\delta q.
+\delta \boldsymbol{x}_{\mathrm{tip}}\approx \boldsymbol{J}\delta \boldsymbol{q}.
 $$
 
-The same map converts joint speeds to hand velocity: $\dot x_{\mathrm{tip}}=Jv$. Here a dot means a time
-rate of change, and $v=[v_1,v_2]$ contains the two angular speeds.
+The same map converts joint speeds to hand velocity: $\dot{\boldsymbol{x}}_{\mathrm{tip}}=\boldsymbol{J}\boldsymbol{v}$. Here a dot means a time
+rate of change, and $\boldsymbol{v}=[v_1,v_2]$ contains the two angular speeds.
 
 ```python
 --8<-- "docs/mathematics/code/robot.py:planar_jacobian"
 ```
 
-At our usual pose, $q=(0,\pi/2)$:
+At our usual pose, $\boldsymbol{q}=(0,\pi/2)$:
 
 $$
-J=\begin{bmatrix}-1&-1\\1&0\end{bmatrix}.
+\boldsymbol{J}=\begin{bmatrix}-1&-1\\1&0\end{bmatrix}.
 $$
 
 Moving joint 1 moves the hand left and up; moving joint 2 moves it left. For direction
-$\delta q=[0.2,-0.1]$, $J\delta q=[-0.1,0.2]$.
+$\delta \boldsymbol{q}=[0.2,-0.1]$, $\boldsymbol{J}\delta \boldsymbol{q}=[-0.1,0.2]$.
 
 ## Check a derivative without trusting its formula
 
@@ -75,18 +75,18 @@ of nearly equal floating-point numbers.
 
 ## A transpose sends a force back to the motors
 
-A hand force $f$ does work $f^{\mathsf T}\delta x_{\mathrm{tip}}$ over a small hand displacement.
-The motor torques do work $\tau^{\mathsf T}\delta q$. If they describe the same applied load,
-substitute $\delta x_{\mathrm{tip}}=J\delta q$:
+A hand force $\boldsymbol{f}$ does work $\boldsymbol{f}^{\mathsf T}\delta \boldsymbol{x}_{\mathrm{tip}}$ over a small hand displacement.
+The motor torques do work $\boldsymbol{\tau}^{\mathsf T}\delta \boldsymbol{q}$. If they describe the same applied load,
+substitute $\delta \boldsymbol{x}_{\mathrm{tip}}=\boldsymbol{J}\delta \boldsymbol{q}$:
 
 $$
-f^{\mathsf T}J\delta q=(J^{\mathsf T}f)^{\mathsf T}\delta q,
-\qquad \tau_{\mathrm{applied}}=J^{\mathsf T}f.
+\boldsymbol{f}^{\mathsf T}\boldsymbol{J}\delta \boldsymbol{q}=(\boldsymbol{J}^{\mathsf T}\boldsymbol{f})^{\mathsf T}\delta \boldsymbol{q},
+\qquad \boldsymbol{\tau}_{\mathrm{applied}}=\boldsymbol{J}^{\mathsf T}\boldsymbol{f}.
 $$
 
 This is why a Jacobian transpose appears in robot control. The equality must hold for every small
-joint displacement. At our example pose, a downward one-newton force $f=[0,-1]$ gives
-$J^{\mathsf T}f=[-1,0]$ N m. To **hold against** that external force, the motors supply the opposite
+joint displacement. At our example pose, a downward one-newton force $\boldsymbol{f}=[0,-1]$ gives
+$\boldsymbol{J}^{\mathsf T}\boldsymbol{f}=[-1,0]$ N m. To **hold against** that external force, the motors supply the opposite
 additional torques, $[1,0]$.
 
 ```sh
@@ -95,7 +95,7 @@ python3 docs/mathematics/code/check_lessons.py jacobians
 
 ## Try it
 
-Use $f=[1,0]$. What are the applied joint torques? Verify that `f @ (J @ direction)` equals
+Use $\boldsymbol{f}=[1,0]$. What are the applied joint torques? Verify that `f @ (J @ direction)` equals
 `(J.T @ f) @ direction` for a direction of your choice.
 
 ??? success "Check your answer"

@@ -1,25 +1,25 @@
 \section{Derivatives of ABA}
 \label{sec:aba-derivatives}
 
-Forward dynamics defines $a(q,v,\tau)$ implicitly by $\operatorname{RNEA}(q,v,a)=\tau$.
-Differentiate this identity (the implicit function theorem; $M$ is invertible):
+Forward dynamics defines $\boldsymbol{a}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ implicitly by $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})=\boldsymbol{\tau}$.
+Differentiate this identity (the implicit function theorem; $\boldsymbol{M}$ is invertible):
 \begin{equation}
-  \frac{\partial\operatorname{RNEA}}{\partial q}+M\frac{\partial a}{\partial q}=0,
+  \frac{\partial\operatorname{RNEA}}{\partial \boldsymbol{q}}+\boldsymbol{M}\frac{\partial \boldsymbol{a}}{\partial \boldsymbol{q}}=0,
   \quad
-  \frac{\partial\operatorname{RNEA}}{\partial v}+M\frac{\partial a}{\partial v}=0,
+  \frac{\partial\operatorname{RNEA}}{\partial \boldsymbol{v}}+\boldsymbol{M}\frac{\partial \boldsymbol{a}}{\partial \boldsymbol{v}}=0,
   \quad
-  M\frac{\partial a}{\partial\tau}=I_{n_v},
+  \boldsymbol{M}\frac{\partial \boldsymbol{a}}{\partial\boldsymbol{\tau}}=\boldsymbol{I}_{n_v},
 \end{equation}
 so
 \begin{equation}
-  \frac{\partial a}{\partial\tau}=M^{-1},\qquad
-  \frac{\partial a}{\partial q}=-M^{-1}\,\frac{\partial\tau}{\partial q}\Big|_{a=a^*},\qquad
-  \frac{\partial a}{\partial v}=-M^{-1}\,\frac{\partial\tau}{\partial v}\Big|_{a=a^*}.
+  \frac{\partial \boldsymbol{a}}{\partial\boldsymbol{\tau}}=\boldsymbol{M}^{-1},\qquad
+  \frac{\partial \boldsymbol{a}}{\partial \boldsymbol{q}}=-\boldsymbol{M}^{-1}\,\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{q}}\Big|_{a=a^*},\qquad
+  \frac{\partial \boldsymbol{a}}{\partial \boldsymbol{v}}=-\boldsymbol{M}^{-1}\,\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{v}}\Big|_{a=a^*}.
   \label{eq:guide-aba-chain}
 \end{equation}
-The evaluation point matters: $\partial\tau/\partial q$ depends on $a$
-(through $c_{0,k}$), so it must be evaluated at the \emph{ABA-consistent}
-acceleration $a^*$ for the given $(q,v,\tau)$, not at an arbitrary $a$. That is
+The evaluation point matters: $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ depends on $\boldsymbol{a}$
+(through $\boldsymbol{c}_{0,k}$), so it must be evaluated at the \emph{ABA-consistent}
+acceleration $\boldsymbol{a}^*$ for the given $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$, not at an arbitrary $\boldsymbol{a}$. That is
 why the fused algorithm runs ABA first and \emph{keeps} the body velocities and
 accelerations it produces.
 
@@ -30,60 +30,60 @@ fused algorithm therefore runs
 
 \begin{enumerate}[leftmargin=2em]
   \item velocity propagation and ABA initialization;
-  \item the ABA backward pass, \emph{keeping} $I^A,U,D$ and the factor;
-  \item the ABA forward pass, keeping $v_i,a_i$ (this is $a^*$);
+  \item the ABA backward pass, \emph{keeping} $\boldsymbol{\mathcal{I}}^A,\boldsymbol{\mathcal{U}},\boldsymbol{D}$ and the factor;
+  \item the ABA forward pass, keeping $\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{A}}_i$ (this is $\boldsymbol{a}^*$);
   \item RNEA force initialization and the world-frame derivative sweeps above (no
     second velocity/acceleration recursion);
-  \item the Minv passes, \emph{consuming} the kept $U,D$ (no second backward pass);
+  \item the Minv passes, \emph{consuming} the kept $\boldsymbol{\mathcal{U}},\boldsymbol{D}$ (no second backward pass);
   \item the chain rule~\eqref{eq:guide-aba-chain}.
 \end{enumerate}
 Fusion changes only \emph{which quantities are recomputed}, never their values; every
 reused quantity has an identical definition in the separate algorithms.
 
 \paragraph{The chain-rule product.}
-$-M^{-1}\,\partial\tau/\partial x$ is a dense-looking $n_v^3$ product, but both factors
-are structured: column $c$ of $\partial\tau/\partial x$ is nonzero only on the rows of
-the ancestor and subtree coordinates of the body owning $c$ (a quarter of the rows for
+$-\boldsymbol{M}^{-1}\,\partial\boldsymbol{\tau}/\partial \boldsymbol{x}$ is a dense-looking $n_v^3$ product, but both factors
+are structured: column $\boldsymbol{c}$ of $\partial\boldsymbol{\tau}/\partial \boldsymbol{x}$ is nonzero only on the rows of
+the ancestor and subtree coordinates of the body owning $\boldsymbol{c}$ (a quarter of the rows for
 fixed-base quadrupeds and humanoids, nearly all of them for a serial chain), and
-$M^{-1}$ is symmetric, so its column $k$ is its (contiguous)
-row $k$. Output column $c$ is therefore
+$\boldsymbol{M}^{-1}$ is symmetric, so its column $k$ is its (contiguous)
+row $k$. Output column $\boldsymbol{c}$ is therefore
 \begin{equation}
-  \Bigl(\frac{\partial a}{\partial x}\Bigr)_{:,c}
+  \Bigl(\frac{\partial \boldsymbol{a}}{\partial \boldsymbol{x}}\Bigr)_{:,c}
   =-\sum_{k\in\operatorname{anc}(c)\cup\operatorname{sub}(c)}
-     \Bigl(\frac{\partial\tau}{\partial x}\Bigr)_{k,c}\,(M^{-1})_{k,:},
+     \Bigl(\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{x}}\Bigr)_{k,c}\,(\boldsymbol{M}^{-1})_{k,:},
 \end{equation}
-a sum of a few scaled contiguous rows. Both outputs ($x=q,v$) share the loads of the
-rows of $M^{-1}$. A structure-blind
+a sum of a few scaled contiguous rows. Both outputs ($\boldsymbol{x}=\boldsymbol{q},\boldsymbol{v}$) share the loads of the
+rows of $\boldsymbol{M}^{-1}$. A structure-blind
 matrix product does about $4\times$ more arithmetic on fixed-base humanoids; on a serial
 chain there is almost nothing to skip.
 
 
 \begin{derivbox}{Derivation of the chain rule (implicit function theorem)}
-\textbf{Step 1.} Forward dynamics is defined implicitly: for every $(q,v,\tau)$ the acceleration $a^*(q,v,\tau)$ satisfies
-$\operatorname{RNEA}(q,v,a^*)=\tau$.
+\textbf{Step 1.} Forward dynamics is defined implicitly: for every $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ the acceleration $\boldsymbol{a}^*(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ satisfies
+$\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*)=\boldsymbol{\tau}$.
 
-\textbf{Step 2: differentiate with respect to $q$.} By the chain rule the total derivative is
-$\frac{\partial\operatorname{RNEA}}{\partial q}\big|_{a=a^*}+\frac{\partial\operatorname{RNEA}}{\partial a}\frac{\partial a^*}{\partial q}=0$, and
-$\partial\operatorname{RNEA}/\partial a=M$ since RNEA is affine in $a$. The same holds for $v$.
+\textbf{Step 2: differentiate with respect to $\boldsymbol{q}$.} By the chain rule the total derivative is
+$\frac{\partial\operatorname{RNEA}}{\partial \boldsymbol{q}}\big|_{a=a^*}+\frac{\partial\operatorname{RNEA}}{\partial \boldsymbol{a}}\frac{\partial \boldsymbol{a}^*}{\partial \boldsymbol{q}}=0$, and
+$\partial\operatorname{RNEA}/\partial \boldsymbol{a}=\boldsymbol{M}$ since RNEA is affine in $\boldsymbol{a}$. The same holds for $\boldsymbol{v}$.
 
-\textbf{Step 3: with respect to $\tau$.} The right side is $\tau$, so $M\,\partial a^*/\partial\tau=I_{n_v}$.
+\textbf{Step 3: with respect to $\boldsymbol{\tau}$.} The right side is $\boldsymbol{\tau}$, so $\boldsymbol{M}\,\partial \boldsymbol{a}^*/\partial\boldsymbol{\tau}=\boldsymbol{I}_{n_v}$.
 
-\textbf{Step 4: solve.} $M$ is positive definite, hence invertible, which gives equation~\eqref{eq:guide-aba-chain}. The partial
-derivative $\partial\operatorname{RNEA}/\partial q$ in Step~2 is evaluated at $a=a^*$: it depends on $a$ through $c_{0,k}$.
+\textbf{Step 4: solve.} $\boldsymbol{M}$ is positive definite, hence invertible, which gives equation~\eqref{eq:guide-aba-chain}. The partial
+derivative $\partial\operatorname{RNEA}/\partial \boldsymbol{q}$ in Step~2 is evaluated at $\boldsymbol{a}=\boldsymbol{a}^*$: it depends on $\boldsymbol{a}$ through $\boldsymbol{c}_{0,k}$.
 \end{derivbox}
 
 \begin{workedexample}{ABA derivatives of the planar arm}
-Release the arm from rest: $q=(0,\pi/2)$, $v=0$, $\tau=0$. ABA gives $a^*=(-11.036,\;11.036)$. Evaluating the RNEA
-derivatives at $a^*$ (not at $a=0$) gives $\partial\tau/\partial v=0$ and
+Release the arm from rest: $\boldsymbol{q}=(0,\pi/2)$, $\boldsymbol{v}=0$, $\boldsymbol{\tau}=0$. ABA gives $\boldsymbol{a}^*=(-11.036,\;11.036)$. Evaluating the RNEA
+derivatives at $\boldsymbol{a}^*$ (not at $\boldsymbol{a}=0$) gives $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}=0$ and
 \begin{equation}
-  \frac{\partial\tau}{\partial q}\Big|_{a^*}=\begin{bmatrix}-4.905&0.6131\\-4.905&0.6131\end{bmatrix}.
+  \frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{q}}\Big|_{a^*}=\begin{bmatrix}-4.905&0.6131\\-4.905&0.6131\end{bmatrix}.
 \end{equation}
-The second column differs from the previous example because $c_{0,2}$ contains the acceleration. With
-$M^{-1}=\bigl[\begin{smallmatrix}0.75&-0.75\\-0.75&3.75\end{smallmatrix}\bigr]$,
+The second column differs from the previous example because $\boldsymbol{c}_{0,2}$ contains the acceleration. With
+$\boldsymbol{M}^{-1}=\bigl[\begin{smallmatrix}0.75&-0.75\\-0.75&3.75\end{smallmatrix}\bigr]$,
 \begin{equation}
-  \frac{\partial a}{\partial q}=-M^{-1}\frac{\partial\tau}{\partial q}\Big|_{a^*}=\begin{bmatrix}0&0\\14.715&-1.8394\end{bmatrix},
-  \qquad\frac{\partial a}{\partial v}=0 .
+  \frac{\partial \boldsymbol{a}}{\partial \boldsymbol{q}}=-\boldsymbol{M}^{-1}\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{q}}\Big|_{a^*}=\begin{bmatrix}0&0\\14.715&-1.8394\end{bmatrix},
+  \qquad\frac{\partial \boldsymbol{a}}{\partial \boldsymbol{v}}=0 .
 \end{equation}
-Central differences of ABA on $q$ give $\bigl[\begin{smallmatrix}0&0\\14.715&-1.8394\end{smallmatrix}\bigr]$. \checkmark
-(The first row vanishes because the two rows of $\partial\tau/\partial q$ are equal and the first row of $M^{-1}$ is $(0.75,-0.75)$.)
+Central differences of ABA on $\boldsymbol{q}$ give $\bigl[\begin{smallmatrix}0&0\\14.715&-1.8394\end{smallmatrix}\bigr]$. \checkmark
+(The first row vanishes because the two rows of $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ are equal and the first row of $\boldsymbol{M}^{-1}$ is $(0.75,-0.75)$.)
 \end{workedexample}

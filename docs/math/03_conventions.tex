@@ -5,9 +5,9 @@
 
 \subsection{Vectors, matrices, and the cross-product matrix}
 
-Vectors are columns. For $x=(x_1,x_2,x_3)\transpose$, define the skew matrix
+Vectors are columns. For $\boldsymbol{x}=(x_1,x_2,x_3)\transpose$, define the skew matrix
 \begin{equation}
-  \skewmat{x} =
+  \skewmat{\boldsymbol{x}} =
   \begin{bmatrix}
     0 & -x_3 & x_2\\
     x_3 & 0 & -x_1\\
@@ -16,37 +16,37 @@ Vectors are columns. For $x=(x_1,x_2,x_3)\transpose$, define the skew matrix
 \end{equation}
 It satisfies
 \begin{equation}
-  \skewmat{x}y = x\times y,
+  \skewmat{\boldsymbol{x}}\boldsymbol{y} = \boldsymbol{x}\times \boldsymbol{y},
   \qquad
-  \skewmat{x}\transpose=-\skewmat{x},
+  \skewmat{\boldsymbol{x}}\transpose=-\skewmat{\boldsymbol{x}},
   \qquad
-  \skewmat{x}^2=xx\transpose-\norm{x}^2 I_3.
+  \skewmat{\boldsymbol{x}}^2=\boldsymbol{x}\boldsymbol{x}\transpose-\norm{\boldsymbol{x}}^2 \boldsymbol{I}_3.
 \end{equation}
 
 
 \subsection{Coordinate frames and pose direction}
 
 An Articulus $\SE(3)$ pose is named by its mapping direction. The pose
-$ {}^{P}\!T_C$ maps coordinates of a point in child frame $C$ into parent
+$ {}^{P}\!\boldsymbol{T}_C$ maps coordinates of a point in child frame $C$ into parent
 frame $P$:
 \begin{equation}
-  {}^{P}\!\mathbf{x}={}^{P}\!R_C\,{}^{C}\!\mathbf{x}
-    +{}^{P}\!\mathbf{t}_C.
+  {}^{P}\!\boldsymbol{x}={}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{x}
+    +{}^{P}\!t_C.
   \label{eq:pose-action}
 \end{equation}
 The rotation therefore maps child axes into parent axes, and the translation
 is the child origin expressed in parent coordinates. A rotation mapping parent
 components into child components is written
-$ {}^{C}\!R_P$, so
-$ {}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$.
+$ {}^{C}\!\boldsymbol{R}_P$, so
+$ {}^{C}\!\boldsymbol{\omega}={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega}$.
 Composition is ordinary function composition:
 \begin{equation}
-  (R_1,t_1)(R_2,t_2)
-  = (R_1R_2,\;R_1t_2+t_1).
+  (\boldsymbol{R}_1,t_1)(\boldsymbol{R}_2,t_2)
+  = (\boldsymbol{R}_1\boldsymbol{R}_2,\;\boldsymbol{R}_1t_2+t_1).
   \label{eq:se3-composition}
 \end{equation}
 
-If $ {}^{W}\!T_B$ is a body pose, its translation is the body origin in world
+If $ {}^{W}\!\boldsymbol{T}_B$ is a body pose, its translation is the body origin in world
 coordinates.
 Rigid-body transformations in general are treated in~\cite{murray1994,lynch2017}.
 
@@ -54,16 +54,16 @@ Rigid-body transformations in general are treated in~\cite{murray1994,lynch2017}
 
 Every six-vector uses angular components first and linear components second:
 \begin{equation}
-  \mathcal{V}=\twist{\omega}{\nu},
+  \boldsymbol{\mathcal{V}}=\twist{\boldsymbol{\omega}}{\boldsymbol{\nu}},
   \qquad
-  \mathcal{F}=\twist{n}{f}.
+  \boldsymbol{\mathcal{F}}=\twist{\boldsymbol{n}}{\boldsymbol{f}}.
   \label{eq:spatial-order}
 \end{equation}
-Here $\omega$ is angular velocity, $\nu$ is linear velocity of the chosen
-origin, $n$ is torque/moment about that origin, and $f$ is force. The same
+Here $\boldsymbol{\omega}$ is angular velocity, $\boldsymbol{\nu}$ is linear velocity of the chosen
+origin, $\boldsymbol{n}$ is torque/moment about that origin, and $\boldsymbol{f}$ is force. The same
 ordering is used for acceleration and for Jacobian rows:
 \[
-  J = \begin{bmatrix}J_\omega\\J_\nu\end{bmatrix},
+  \boldsymbol{J} = \begin{bmatrix}\boldsymbol{J}_\omega\\\boldsymbol{J}_\nu\end{bmatrix},
   \quad \text{rows 0--2 angular, rows 3--5 linear.}
 \]
 This is the angular-first ordering of Featherstone's spatial
@@ -73,7 +73,7 @@ swapping the two blocks (the comparison tests do so).
 
 The scalar product between a force and a motion is power:
 \begin{equation}
-  \mathcal{F}\cdot\mathcal{V}=n\cdot\omega+f\cdot \nu.
+  \boldsymbol{\mathcal{F}}\cdot\boldsymbol{\mathcal{V}}=\boldsymbol{n}\cdot\boldsymbol{\omega}+\boldsymbol{f}\cdot \boldsymbol{\nu}.
   \label{eq:power-pairing}
 \end{equation}
 This pairing explains the transpose operations in inverse dynamics.
@@ -91,24 +91,24 @@ The relevant joint layouts are:
 \begin{center}
 \begin{tabular}{@{}llll@{}}
 \toprule
-Joint & $q$ block & $v$ and $a$ block & $(n_q,n_v)$\\
+Joint & $\boldsymbol{q}$ block & $\boldsymbol{v}$ and $\boldsymbol{a}$ block & $(n_q,n_v)$\\
 \midrule
 Fixed & empty & empty & $(0,0)$\\
 Revolute / hinge & scalar angle & angular scalar & $(1,1)$\\
 Continuous rotation & principal angle & angular scalar & $(1,1)$\\
 Prismatic / translation & scalar distance & linear scalar & $(1,1)$\\
-Translation $\R^3$ & $(x,y,z)$ & $(v_x,v_y,v_z)$ & $(3,3)$\\
+Translation $\R^3$ & $(\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$ & $(\boldsymbol{v}_x,\boldsymbol{v}_y,\boldsymbol{v}_z)$ & $(3,3)$\\
 Screw & scalar angle & scalar rate & $(1,1)$\\
 Cylindrical & (angle, distance) & (angular, linear) & $(2,2)$\\
 $\SO(2)$ & principal angle & scalar angular rate & $(1,1)$\\
-$\SO(3)$ & $(w,x,y,z)$ & angular 3-vector & $(4,3)$\\
-$\SE(2)$ & $(\text{angle},x,y)$ & (angular, linear $x$, linear $y$) & $(3,3)$\\
-$\SE(3)$ & $(w,x,y,z,t_x,t_y,t_z)$ & (angular 3-vector, linear 3-vector) & $(7,6)$\\
+$\SO(3)$ & $(\boldsymbol{w},\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$ & angular 3-vector & $(4,3)$\\
+$\SE(2)$ & $(\text{angle},\boldsymbol{x},\boldsymbol{y})$ & (angular, linear $\boldsymbol{x}$, linear $\boldsymbol{y}$) & $(3,3)$\\
+$\SE(3)$ & $(\boldsymbol{w},\boldsymbol{x},\boldsymbol{y},\boldsymbol{z},t_x,t_y,t_z)$ & (angular 3-vector, linear 3-vector) & $(7,6)$\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-The quaternion layout is scalar-first, $(w,x,y,z)$. A free-floating base is
+The quaternion layout is scalar-first, $(\boldsymbol{w},\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$. A free-floating base is
 therefore the first physical body's seven configuration values, followed by
 the joint configuration values. Its tangent, velocity, and acceleration start
 with angular components and then linear components.
@@ -155,11 +155,11 @@ with angular components and then linear components.
     \node[box,fill=gray!10] (maximal) at (3.45,0.70)
       {maximal coordinates\\
        \scriptsize independent body poses\\
-       $(r_1,R_1),(r_2,R_2),(r_3,R_3)$};
+       $(\boldsymbol{r}_1,\boldsymbol{R}_1),(\boldsymbol{r}_2,\boldsymbol{R}_2),(\boldsymbol{r}_3,\boldsymbol{R}_3)$};
     \node[box,fill=blue!8] (generalized) at (3.45,-2.00)
       {generalized coordinates\\
        \scriptsize independent joint values\\
-       $q=(q_{\mathrm{base}},q_1,q_2,\ldots)$\\
+       $\boldsymbol{q}=(\boldsymbol{q}_{\mathrm{base}},q_1,q_2,\ldots)$\\
        \scriptsize constraints by construction};
     \draw[map] (generalized.north) --
       node[right=5pt,align=center,fill=white,draw=blue!50!black,
@@ -186,20 +186,20 @@ with angular components and then linear components.
       every node/.style={font=\small}]
     \coordinate (P) at (0,0);
     \coordinate (C) at (4.1,1.25);
-    \draw[axis,red] (P) -- ++(1.1,0) node[below] {$x_P$};
-    \draw[axis,green!55!black] (P) -- ++(0,1.1) node[left] {$y_P$};
-    \draw[axis,red] (C) -- ++(0.95,0.45) node[right] {$x_C$};
-    \draw[axis,green!55!black] (C) -- ++(-0.35,0.95) node[above] {$y_C$};
+    \draw[axis,red] (P) -- ++(1.1,0) node[below] {$\boldsymbol{x}_P$};
+    \draw[axis,green!55!black] (P) -- ++(0,1.1) node[left] {$\boldsymbol{y}_P$};
+    \draw[axis,red] (C) -- ++(0.95,0.45) node[right] {$\boldsymbol{x}_C$};
+    \draw[axis,green!55!black] (C) -- ++(-0.35,0.95) node[above] {$\boldsymbol{y}_C$};
     \fill (P) circle (2pt) node[below left=2pt] {$O_P$};
     \fill (C) circle (2pt) node[below right=2pt] {$O_C$};
     \draw[translation] (P) -- (C);
     \draw[pose] (C) to[bend left=18]
       node[midway,above=8pt]
-        {$ {}^{P}\!T_C=({}^{P}\!R_C,{}^{P}\!t_C)$} (P);
+        {$ {}^{P}\!\boldsymbol{T}_C=({}^{P}\!\boldsymbol{R}_C,{}^{P}\!\boldsymbol{t}_C)$} (P);
     \node[gray!70!black,align=center] at (2.5,-0.38)
-      {$ {}^{P}\!t_C$ (in $P$)};
+      {$ {}^{P}\!\boldsymbol{t}_C$ (in $P$)};
     \node[align=center] at (2,-1.0)
-      {$ {}^{P}\!\mathbf{x}={}^{P}\!R_C\,{}^{C}\!\mathbf{x}+{}^{P}\!t_C$\\
+      {$ {}^{P}\!\boldsymbol{x}={}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{x}+{}^{P}\!\boldsymbol{t}_C$\\
        child coordinates $\longrightarrow$ parent coordinates};
   \end{tikzpicture}
   \caption{Articulus pose direction. The translation is the child origin

@@ -15,7 +15,7 @@ Math.~Section~\ref{math:sec:xup-derivation} (why the local transform is built th
 
 \textbf{Key rules.} Dynamics needs local transforms, not world poses; a frame update
 needs current body poses; a target query must not silently populate the all-frame cache;
-${}^{P}\!\mathbf t_C$ is the child origin in parent coordinates.
+${}^{P}\!t_C$ is the child origin in parent coordinates.
 \end{ataglance}
 
 \subsection{Pose recursion}
@@ -54,7 +54,7 @@ forward_kinematics(model, workspace, q)
 The actual core uses the transform representation for the dynamics-only pass
 and the pose representation for a pose request. This is a deliberate split:
 pose composition stores a rotation and origin useful to users, while dynamics
-composition stores $ {}^{C}\!R_P$ and a displacement useful to spatial motion
+composition stores $ {}^{C}\!\boldsymbol{R}_P$ and a displacement useful to spatial motion
 and force actions.
 
 The target frame operation is one fixed composition
@@ -75,8 +75,8 @@ The hot path is one increasing body loop. The important simplifications are:
     never depends on host recursion.
 \end{itemize}
 
-The common bug here is a reversed translation. In $ {}^{P}\!T_C$, the vector
-$ {}^{P}\!\mathbf{t}_C$ is the child origin expressed in $P$. It is not the
+The common bug here is a reversed translation. In $ {}^{P}\!\boldsymbol{T}_C$, the vector
+$ {}^{P}\!t_C$ is the child origin expressed in $P$. It is not the
 parent origin expressed in $C$. A test with a pure translation and identity
 rotation catches this before a full robot test does.
 
@@ -88,16 +88,16 @@ rotation catches this before a full robot test does.
 them to the requested convention.
 
 \textbf{Picture.} Each body inherits its parent's motion, moved to its own origin and axes
-by $\Ad{T_i}$, and adds its joint's contribution; the acceleration adds the
-Coriolis-like term $c_i$ because the axes rotate.
+by $\Ad{\boldsymbol{T}_i}$, and adds its joint's contribution; the acceleration adds the
+Coriolis-like term $\boldsymbol{c}_i$ because the axes rotate.
 
 \textbf{Derived in.} Derivations A--G (Math.~Section~\ref{math:sec:fk-derivations}): the motion
 transform, the force transform by power invariance, the velocity recursion from poses, the
 derivative of a motion transform, the acceleration recursion, and frames.
 
-\textbf{Key rules.} Compute $c_i$ from the \emph{complete} body velocity, not the parent's;
+\textbf{Key rules.} Compute $\boldsymbol{c}_i$ from the \emph{complete} body velocity, not the parent's;
 the output of \code{forward\_accelerations} is a spatial acceleration, not a classical one; a
-conversion to \code{World} adds $\mathbf t\times\omega$ to the linear part, and applies to
+conversion to \code{World} adds $t\times\boldsymbol{\omega}$ to the linear part, and applies to
 accelerations exactly as to velocities.
 \end{ataglance}
 
@@ -110,8 +110,8 @@ is a better test oracle than comparing individual signs: a wrong cross-product s
 
 The recursions are Math.~equations~\eqref{math:eq:velocity-recursion}--\eqref{math:eq:acceleration-recursion}.
 The code translation preserves the equation order: compose the parent motion,
-add the joint motion, compute $c$, and only then compute the acceleration.
-Computing $c$ from the parent velocity instead of the complete body velocity
+add the joint motion, compute $\boldsymbol{c}$, and only then compute the acceleration.
+Computing $\boldsymbol{c}$ from the parent velocity instead of the complete body velocity
 is a common but subtle error for multi-DoF or offset joints.
 
 \begin{lstlisting}
@@ -131,43 +131,43 @@ for (int body = 0; body < context.body_count(); ++body) {
 }
 \end{lstlisting}
 
-\paragraph{Spatial versus classical acceleration.} The vector $A$ produced by
+\paragraph{Spatial versus classical acceleration.} The vector $\boldsymbol{\mathcal{A}}$ produced by
 Math.~equation~\eqref{math:eq:acceleration-recursion} is the time derivative of the spatial velocity
 \emph{in the moving body frame}. Its linear part is therefore not the classical
 acceleration of the body-fixed point at the frame origin: by the transport theorem the
-classical acceleration is $a_{\mathrm{lin}}+\omega\times \nu$, with $\omega$
-and $\nu$ the angular and linear parts of $V$. The library reports (and RNEA
+classical acceleration is $\boldsymbol{a}_{\mathrm{lin}}+\boldsymbol{\omega}\times \boldsymbol{\nu}$, with $\boldsymbol{\omega}$
+and $\boldsymbol{\nu}$ the angular and linear parts of $\boldsymbol{\mathcal{V}}$. The library reports (and RNEA
 consumes) the spatial form; a caller who wants the classical acceleration of a frame
-origin must add the $\omega\times v$ term. The spatial/classical distinction is
+origin must add the $\boldsymbol{\omega}\times \boldsymbol{v}$ term. The spatial/classical distinction is
 explained in~\cite{featherstone2008}.
 
 For a \code{LocalWorldAligned} request, Articulus rotates the angular and linear
 blocks to world axes but retains the target origin. A \code{World} request also
 translates the motion to the world origin, which adds the lever-arm term
-${}^{W}\!\mathbf{t}_T\times{}^{W}\!\boldsymbol{\omega}_T$ to the linear block.
+${}^{W}\!t_T\times{}^{W}\!\boldsymbol{\omega}_T$ to the linear block.
 
 
 \subsubsection{Tangents and cotangents of frames}
 \label{sec:frame-kinematics-derivatives}
 
-A pose's tangent is the frame's local twist. It follows the velocity recursion with $\dot q=dq$ and no dependence on
-$q$, $t_i=\Ad{T_i}t_{\pi(i)}+S_i\,dq_i$, so its JVP is $J(q)\,dq$ without assembling $J$. The adjoint is one
-reduction from the frames to the root, $\bar q_i\mathrel{+}=S_i\transpose w_i$ and
-$w_{\pi(i)}\mathrel{+}=\Ad{T_i}\transpose w_i$. Velocities and accelerations reuse RNEA's JVP forward passes and
+A pose's tangent is the frame's local twist. It follows the velocity recursion with $\dot{\boldsymbol{q}}=d\boldsymbol{q}$ and no dependence on
+$\boldsymbol{q}$, $\boldsymbol{t}_i=\Ad{\boldsymbol{T}_i}t_{\pi(i)}+\boldsymbol{\mathcal{S}}_i\,d\boldsymbol{q}_i$, so its JVP is $\boldsymbol{J}(\boldsymbol{q})\,d\boldsymbol{q}$ without assembling $\boldsymbol{J}$. The adjoint is one
+reduction from the frames to the root, $\bar{\boldsymbol{q}}_i\mathrel{+}=\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{w}_i$ and
+$\boldsymbol{w}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose \boldsymbol{w}_i$. Velocities and accelerations reuse RNEA's JVP forward passes and
 VJP reverse passes, seeded at the frames instead of from the force recursion, so one reverse pass serves any number of
 frames and all three quantities (\code{core/frame\_kinematics\_jvp.hpp} and \code{core/frame\_kinematics\_vjp.hpp}).
 
 
 Only the frames' support is visited, so the cost follows the depth of the frames, not the size of the tree.
 
-A frame's local Jacobian column $J_k=\Ad{{}^{f}\!T_{b}}S_k$ is constant in its joint's own body $b$, so it depends only on the
-joints strictly below $b$, through the frame's twist relative to $b$, $\xi=\sum_j J_j\,dq_j$:
+A frame's local Jacobian column $\boldsymbol{J}_k=\Ad{{}^{f}\!\boldsymbol{T}_{b}}\boldsymbol{\mathcal{S}}_k$ is constant in its joint's own body $b$, so it depends only on the
+joints strictly below $b$, through the frame's twist relative to $b$, $\boldsymbol{\mathcal{X}}=\sum_j \boldsymbol{J}_j\,dq_j$:
 \begin{equation}
-  dJ_k=-[\xi,J_k].
+  d\boldsymbol{J}_k=-[\boldsymbol{\mathcal{X}},\boldsymbol{J}_k].
 \end{equation}
-One walk from the frame to the root gives the JVP, and its adjoint gathers $-(J_k\times^{*}W_k)$ going down the chain,
-with $\bar q_j$ the inner product of $J_j$ with what is gathered above it. Neither forms a second-order tensor. A body's
-Jacobian is the same walk with $\Ad{{}^{f}\!T_{b}}$ starting from the identity. The derivations are in Math.~Section~\ref{math:sec:kinematics-derivatives}
+One walk from the frame to the root gives the JVP, and its adjoint gathers $-(\boldsymbol{J}_k\times^{*}\boldsymbol{\mathcal{W}}_k)$ going down the chain,
+with $\bar{q}_j$ the inner product of $\boldsymbol{J}_j$ with what is gathered above it. Neither forms a second-order tensor. A body's
+Jacobian is the same walk with $\Ad{{}^{f}\!\boldsymbol{T}_{b}}$ starting from the identity. The derivations are in Math.~Section~\ref{math:sec:kinematics-derivatives}
 (equations~\eqref{math:eq:pose-tangent}--\eqref{math:eq:jacobian-cotangent}).
 
 

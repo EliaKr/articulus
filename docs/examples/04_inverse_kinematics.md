@@ -46,15 +46,15 @@ const auto entry = [&](int row, int column) { return J[6 * column + first_row + 
 > iteration already made, rather than recomputing them; the overload that does take `q` would redo
 > that work.
 
-Linearizing the pose error around the current `q`, a step $\delta q$ changes it by
-$e(q+\delta q)\approx e(q) - J(q)\,\delta q$ — so driving the error to zero in one Newton step means
-solving $J\,\delta q = e$ for $\delta q$. With more joints than error rows (`nv > rows` on most
+Linearizing the pose error around the current `q`, a step $\delta \boldsymbol{q}$ changes it by
+$\boldsymbol{e}(\boldsymbol{q}+\delta \boldsymbol{q})\approx \boldsymbol{e}(\boldsymbol{q}) - \boldsymbol{J}(\boldsymbol{q})\,\delta \boldsymbol{q}$ — so driving the error to zero in one Newton step means
+solving $\boldsymbol{J}\,\delta \boldsymbol{q} = \boldsymbol{e}$ for $\delta \boldsymbol{q}$. With more joints than error rows (`nv > rows` on most
 robots), this is underdetermined; among all solutions, the minimum-norm one is
-$\delta q = J^\mathsf{T}(JJ^\mathsf{T})^{-1}e$ (the Moore-Penrose pseudoinverse for a wide $J$), and
-adding $\lambda^2 I$ before inverting is the Levenberg-Marquardt damping that keeps the solve
-well-posed as $J$ loses rank near a singularity, at the cost of no longer hitting the target in
-exactly one step. The code solves the `rows × rows` system $(JJ^\mathsf{T}+\lambda^2I)y=e$ for $y$
-first, then recovers $\delta q = J^\mathsf{T}y$ — cheaper than forming or inverting anything
+$\delta \boldsymbol{q} = \boldsymbol{J}^\mathsf{\boldsymbol{T}}(\boldsymbol{J}\boldsymbol{J}^\mathsf{\boldsymbol{T}})^{-1}\boldsymbol{e}$ (the Moore-Penrose pseudoinverse for a wide $\boldsymbol{J}$), and
+adding $\boldsymbol{\lambda}^2 \boldsymbol{\mathcal{I}}$ before inverting is the Levenberg-Marquardt damping that keeps the solve
+well-posed as $\boldsymbol{J}$ loses rank near a singularity, at the cost of no longer hitting the target in
+exactly one step. The code solves the `rows × rows` system $(\boldsymbol{J}\boldsymbol{J}^\mathsf{\boldsymbol{T}}+\boldsymbol{\lambda}^2\boldsymbol{\mathcal{I}})\boldsymbol{y}=\boldsymbol{e}$ for $\boldsymbol{y}$
+first, then recovers $\delta \boldsymbol{q} = \boldsymbol{J}^\mathsf{\boldsymbol{T}}\boldsymbol{y}$ — cheaper than forming or inverting anything
 `nv × nv`, and well-posed near a singularity by the same damping argument:
 
 ```cpp

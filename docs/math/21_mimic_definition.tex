@@ -7,11 +7,11 @@ parallelograms) in every algorithm, while the state contains only the \emph{inde
 
 \textbf{Picture.} A mimic joint is an ordinary scalar joint whose coordinate is slaved,
 $q_m=\kappa q_s+\beta$. Kinematics, RNEA and Jacobians fold it into its source on the fly. ABA and
-$M^{-1}$ keep the source's acceleration as an \emph{open variable} that travels up the tree until the
+$\boldsymbol{M}^{-1}$ keep the source's acceleration as an \emph{open variable} that travels up the tree until the
 lowest common ancestor of the coupled bodies. CRBA and the derivatives run the plain algorithm on the
-model in which every mimic joint is a coordinate and project the result, $G\transpose(\cdot)G$.
+model in which every mimic joint is a coordinate and project the result, $\boldsymbol{G}\transpose(\cdot)\boldsymbol{G}$.
 
-\textbf{Key rules.} A mimic body owns no entry of $q,v,a,\tau$; its source is an independent scalar
+\textbf{Key rules.} A mimic body owns no entry of $\boldsymbol{q},\boldsymbol{v},\boldsymbol{a},\boldsymbol{\tau}$; its source is an independent scalar
 joint with a smaller body index; a chain of mimics is resolved when the model is built.
 \end{ataglance}
 
@@ -19,14 +19,14 @@ joint with a smaller body index; a chain of mimics is resolved when the model is
 
 A mimic joint $m$ follows a source joint $s$ through
 \begin{equation}
-  q_m=\kappa\,q_s+\beta,\qquad \dot q_m=\kappa\,\dot q_s,\qquad \ddot q_m=\kappa\,\ddot q_s .
+  q_m=\kappa\,q_s+\beta,\qquad \dot{q}_m=\kappa\,\dot{q}_s,\qquad \ddot{q}_m=\kappa\,\ddot{q}_s .
   \label{eq:guide-mimic-def}
 \end{equation}
 Because the relation is linear in $q_s$, differentiating it twice creates no velocity-product term and the
 offset $\beta$ only enters the position. The conventions are:
 \begin{itemize}[leftmargin=*,itemsep=1pt]
-  \item $n_q$, $n_v$ and the layout of $q,v,a,\tau$ exclude mimic joints. The state the caller owns is the
-  independent (``active'') coordinates $y$.
+  \item $n_q$, $n_v$ and the layout of $\boldsymbol{q},\boldsymbol{v},\boldsymbol{a},\boldsymbol{\tau}$ exclude mimic joints. The state the caller owns is the
+  independent (``active'') coordinates $\boldsymbol{y}$.
   \item The joint must be scalar (revolute, continuous or prismatic) and so must its resolved source. If the
   source is itself a mimic, the chain is resolved at construction:
   $q_m=\kappa_1(\kappa_2q_r+\beta_2)+\beta_1$, so the source is always independent.
@@ -37,51 +37,51 @@ offset $\beta$ only enters the position. The conventions are:
 
 \subsection{The reduced dynamics}
 
-Let $\tilde q\in\R^{n_t}$ be the coordinates of the \emph{tree layout}, the same model with every mimic joint
-promoted to a coordinate ($n_t=n_v+n_{\mathrm{mimic}}$ for one-DoF mimics). With $y\in\R^{n_v}$ the independent
+Let $\tilde{\boldsymbol{q}}\in\R^{n_t}$ be the coordinates of the \emph{tree layout}, the same model with every mimic joint
+promoted to a coordinate ($n_t=n_v+n_{\mathrm{mimic}}$ for one-DoF mimics). With $\boldsymbol{y}\in\R^{n_v}$ the independent
 coordinates,
 \begin{equation}
-  \tilde q=Gy+b,\qquad \tilde v=G\dot y,\qquad \tilde a=G\ddot y,
+  \tilde{\boldsymbol{q}}=\boldsymbol{G}\boldsymbol{y}+b,\qquad \tilde{\boldsymbol{v}}=\boldsymbol{G}\dot{\boldsymbol{y}},\qquad \tilde{\boldsymbol{a}}=\boldsymbol{G}\ddot{\boldsymbol{y}},
   \label{eq:guide-mimic-G}
 \end{equation}
-where $G\in\R^{n_t\times n_v}$ has an identity entry for every independent coordinate and $\kappa_i$ in the row
+where $\boldsymbol{G}\in\R^{n_t\times n_v}$ has an identity entry for every independent coordinate and $\kappa_i$ in the row
 of mimic $i$ and the column of its source, and $b$ collects the offsets $\beta_i$. The constraint forces
-that keep $\tilde a=G\ddot y$ do no virtual work, $G\transpose\tau_c=0$ (Jourdain's principle, used for
+that keep $\tilde{\boldsymbol{a}}=\boldsymbol{G}\ddot{\boldsymbol{y}}$ do no virtual work, $\boldsymbol{G}\transpose\boldsymbol{\tau}_c=0$ (Jourdain's principle, used for
 exactly this purpose in~\cite{kumar2017}), so the equations of motion in the independent coordinates are
 \begin{equation}
-  M_r\ddot y=\tau-G\transpose\tilde h,\qquad
-  M_r=G\transpose\tilde M G,\qquad \tilde h=\operatorname{RNEA}_{\mathrm{tree}}(\tilde q,\tilde v,0),
+  \boldsymbol{M}_r\ddot{\boldsymbol{y}}=\boldsymbol{\tau}-\boldsymbol{G}\transpose\tilde{\boldsymbol{h}},\qquad
+  \boldsymbol{M}_r=\boldsymbol{G}\transpose\tilde{\boldsymbol{M}} \boldsymbol{G},\qquad \tilde{\boldsymbol{h}}=\operatorname{RNEA}_{\mathrm{tree}}(\tilde{\boldsymbol{q}},\tilde{\boldsymbol{v}},0),
   \label{eq:guide-mimic-reduced}
 \end{equation}
-with $\tau$ the public generalized force (equivalently a tree force that is zero on the mimic coordinates).
+with $\boldsymbol{\tau}$ the public generalized force (equivalently a tree force that is zero on the mimic coordinates).
 Every algorithm below computes one of these quantities:
 \begin{align}
-  \operatorname{RNEA}_r(q,v,a)&=G\transpose\operatorname{RNEA}_{\mathrm{tree}}(Gy+b,\,Gv,\,Ga),\\
-  \operatorname{ABA}_r&=M_r^{-1}(\tau-G\transpose\tilde h),\qquad
-  \operatorname{CRBA}_r=G\transpose\tilde MG,\qquad
-  \operatorname{Minv}_r=(G\transpose\tilde MG)^{-1},
+  \operatorname{RNEA}_r(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})&=\boldsymbol{G}\transpose\operatorname{RNEA}_{\mathrm{tree}}(\boldsymbol{G}\boldsymbol{y}+b,\,\boldsymbol{G}\boldsymbol{v},\,\boldsymbol{G}\boldsymbol{a}),\\
+  \operatorname{ABA}_r&=\boldsymbol{M}_r^{-1}(\boldsymbol{\tau}-\boldsymbol{G}\transpose\tilde{\boldsymbol{h}}),\qquad
+  \operatorname{CRBA}_r=\boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G},\qquad
+  \operatorname{Minv}_r=(\boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G})^{-1},
 \end{align}
-without ever forming $G$ (it has one $\kappa$ per mimic row).
+without ever forming $\boldsymbol{G}$ (it has one $\kappa$ per mimic row).
 
 \subsection{Kinematics, velocities, RNEA and Jacobians}
 \label{sec:guide-mimic-kinematics}
 
 Each of these folds the mimic body into the ordinary recursion:
 \begin{itemize}[leftmargin=*,itemsep=1pt]
-  \item \emph{Transforms.} The body's placement is composed at $q_m=\kappa q_s+\beta$ computed from the public $q$.
-  \item \emph{Velocities and accelerations.} The joint contribution of the body is $s_m\,\kappa v_s$
-  (respectively $s_m\,\kappa a_s$); the velocity-product term $c_m=V_m\times(s_m\kappa v_s)$ uses the full body
+  \item \emph{Transforms.} The body's placement is composed at $q_m=\kappa q_s+\beta$ computed from the public $\boldsymbol{q}$.
+  \item \emph{Velocities and accelerations.} The joint contribution of the body is $\boldsymbol{\mathcal{S}}_m\,\kappa v_s$
+  (respectively $\boldsymbol{\mathcal{S}}_m\,\kappa a_s$); the velocity-product term $\boldsymbol{c}_m=\boldsymbol{\mathcal{V}}_m\times(\boldsymbol{\mathcal{S}}_m\kappa v_s)$ uses the full body
   velocity as usual.
-  \item \emph{RNEA.} The backward pass stores $\tau_j=s_j\transpose f_j$ for independent joints. A mimic body carries
-  no entry of $\tau$; its reflected force is added to the source,
+  \item \emph{RNEA.} The backward pass stores $\tau_j=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}_j$ for independent joints. A mimic body carries
+  no entry of $\boldsymbol{\tau}$; its reflected force is added to the source,
   \begin{equation}
-    \tau_s\mathrel{+}=\kappa\,s_m\transpose f_m ,
+    \tau_s\mathrel{+}=\kappa\,\boldsymbol{\mathcal{S}}_m\transpose \boldsymbol{f}_m ,
     \label{eq:guide-mimic-rnea}
   \end{equation}
-  which is $G\transpose\tilde\tau$ evaluated in place. Because the mimic body is visited \emph{before} its
+  which is $\boldsymbol{G}\transpose\tilde{\boldsymbol{\tau}}$ evaluated in place. Because the mimic body is visited \emph{before} its
   source, whose own torque is stored by assignment, the additions are a short loop over the mimic bodies after
   the backward pass.
-  \item \emph{Jacobians.} $J=\tilde JG$: the world column of the mimic joint, scaled by $\kappa$, is added to the
+  \item \emph{Jacobians.} $\boldsymbol{J}=\tilde{\boldsymbol{J}}\boldsymbol{G}$: the world column of the mimic joint, scaled by $\kappa$, is added to the
   source's column. As with RNEA this is a second walk of the support path, after the ordinary columns are
   written.
 \end{itemize}

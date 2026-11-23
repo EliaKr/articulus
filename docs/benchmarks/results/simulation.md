@@ -6,9 +6,9 @@ hide:
 # Multi-step simulation
 
 This family reports the average cost per simulation step of a 100-step rollout: each step
-runs a control law that produces $\tau$ (RNEA-based, scenario-dependent, see below),
-forward dynamics with ABA, updates velocity with $v_{\mathrm{next}}=v+dt\,a$, and
-integrates the configuration with $v_{\mathrm{next}}$, at `dt=0.001 s`. The initial state
+runs a control law that produces $\boldsymbol{\tau}$ (RNEA-based, scenario-dependent, see below),
+forward dynamics with ABA, updates velocity with $\boldsymbol{v}_{\mathrm{next}}=\boldsymbol{v}+dt\,\boldsymbol{a}$, and
+integrates the configuration with $\boldsymbol{v}_{\mathrm{next}}$, at `dt=0.001 s`. The initial state
 is reset before each timed rollout; reset time is excluded. The rollout stands in for the
 compute mode in the tables. CUDA has no raw-pointer RNEA entry point the way the
 scalar/SIMD backends do, so its zero-velocity gravity-compensation call zeroes the batch's
@@ -20,7 +20,7 @@ The three scenarios are:
 
 - `fixed-gravity-comp`: zero-velocity RNEA gravity compensation followed by ABA;
 - `fixed-pid-sine`: a 0.5 Hz, 0.01 rad joint-space sinusoid with conservative PID
-  correction ($K_p=5$, $K_d=1$, clamped to $\pm2$) and gravity feedforward. The amplitude
+  correction ($\boldsymbol{K}_p=5$, $\boldsymbol{K}_d=1$, clamped to $\pm2$) and gravity feedforward. The amplitude
   is deliberately tiny: it keeps every backend inside a checksum-matching regime. The same
   uniform gains are applied to every model regardless of size; for G1 this sits close
   enough to a marginally-damped regime that independent implementations' rounding

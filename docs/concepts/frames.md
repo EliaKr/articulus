@@ -42,29 +42,29 @@ defining their own copies.
 ## Frames and transforms
 
 An `SE3` value is a pose that maps a point from a child frame into its parent
-frame. We write this pose as ${}^{P}\!T_C$, with the superscript naming the
+frame. We write this pose as ${}^{P}\!\boldsymbol{T}_C$, with the superscript naming the
 target/expression frame and the subscript naming the source frame:
 
 $$
-{}^{P}\!\mathbf{x}
-  ={}^{P}\!R_C\,{}^{C}\!\mathbf{x}+{}^{P}\!\mathbf{t}_C.
+{}^{P}\!\boldsymbol{x}
+  ={}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{x}+{}^{P}\!t_C.
 $$
 
-Here $P$ and $C$ denote parent and child frames. The superscript on a vector
+Here $\boldsymbol{P}$ and $\boldsymbol{C}$ denote parent and child frames. The superscript on a vector
 identifies its expression frame. Thus a rotation mapping parent-expressed
 components into child-expressed components is written
-${}^{C}\!R_P$, as in
-${}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$.
+${}^{C}\!\boldsymbol{R}_P$, as in
+${}^{C}\!\boldsymbol{\omega}={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega}$.
 
 The same convention is used for body poses in `Workspace::pose` and registered
 frame poses in `Workspace::frame_pose`. Body zero is the fixed root.
 
 `SpatialTransform<T>` is the Featherstone-style motion transform associated with
-that pose. For ${}^{P}\!T_C=({}^{P}\!R_C,{}^{P}\!t_C)$, it stores:
+that pose. For ${}^{P}\!\boldsymbol{T}_C=({}^{P}\!\boldsymbol{R}_C,{}^{P}\!\boldsymbol{t}_C)$, it stores:
 
 $$
-{}^{C}\!R_P=({}^{P}\!R_C)^{T},
-\qquad {}^{P}\!r_C={}^{P}\!t_C.
+{}^{C}\!\boldsymbol{R}_P=({}^{P}\!\boldsymbol{R}_C)^{T},
+\qquad {}^{P}\!\boldsymbol{r}_C={}^{P}\!\boldsymbol{t}_C.
 $$
 
 `apply_motion` maps a spatial motion represented in parent coordinates into the
@@ -72,11 +72,11 @@ child coordinates:
 
 $$
 {}^{C}\!\boldsymbol{\omega}
-  ={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega},
+  ={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega},
 \qquad
-{}^{C}\!\mathbf{v}
-  ={}^{C}\!R_P
-\left({}^{P}\!\mathbf{v}-{}^{P}\!r_C\times
+{}^{C}\!\boldsymbol{v}
+  ={}^{C}\!\boldsymbol{R}_P
+\left({}^{P}\!\boldsymbol{v}-{}^{P}\!\boldsymbol{r}_C\times
 {}^{P}\!\boldsymbol{\omega}\right).
 $$
 
@@ -86,8 +86,8 @@ the user-facing pose type: dynamics propagation needs the motion and force
 actions, not only point-pose composition.
 
 `FrameModelView` stores a fixed frame attached to a body. Its `Xframe` is
-${}^{F}\!X_B$, mapping spatial quantities from body coordinates into frame
-coordinates; its associated pose is ${}^{B}\!T_F$. Adding frames does not add
+${}^{F}\!\boldsymbol{X}_B$, mapping spatial quantities from body coordinates into frame
+coordinates; its associated pose is ${}^{B}\!\boldsymbol{T}_F$. Adding frames does not add
 configuration or tangent coordinates.
 
 Spatial vectors use angular-first ordering everywhere:
@@ -113,20 +113,20 @@ when using or extending them are:
   welded to it is excluded, as in Pinocchio; an unmerged fixed-joint body hanging from the
   universe is an ordinary body and is counted.
 - The COM Jacobian is $3\times n_v$ (`J[3 * k + r]`). With subtree mass $m_j$ and moment
-  $\mu_j=\sum_i m_i p_i$ and world-origin joint column $s_k=(\omega_k,v_{0,k})$, column
-  $k$ is $(m_jv_{0,k}+\omega_k\times\mu_j)/M$, gathered in one backward pass.
-- A world-origin column moves as $\dot{s}_k=V_j\times s_k$, with $V_j$ the world-origin velocity of the
+  $\boldsymbol{h}_j=\sum_i m_i \boldsymbol{p}_i$ and world-origin joint column $\boldsymbol{\mathcal{S}}_k=(\boldsymbol{\omega}_k,\boldsymbol{v}_{0,k})$, column
+  $k$ is $(m_j\boldsymbol{v}_{0,k}+\boldsymbol{\omega}_k\times\boldsymbol{h}_j)/M$, gathered in one backward pass.
+- A world-origin column moves as $\dot{\boldsymbol{\mathcal{S}}}_k=\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}}_k$, with $\boldsymbol{\mathcal{V}}_j$ the world-origin velocity of the
   joint's body. The body/frame derivative uses `dJ = ds/dt` for `World`, the product rule with
   the target-origin velocity for `LocalWorldAligned`, and
-  $\dot J_k^T=({}^{T}\!V_j-{}^{T}\!V_T)\times J_k^T$ for `Local`. In every
-  convention $J a+\dot Jv=d(Jv)/dt$ for $\dot q=v$.
+  $\dot{\boldsymbol{J}}_k^T=({}^{T}\!\boldsymbol{\mathcal{V}}_j-{}^{T}\!\boldsymbol{\mathcal{V}}_T)\times \boldsymbol{J}_k^T$ for `Local`. In every
+  convention $\boldsymbol{J} \boldsymbol{a}+\dot{\boldsymbol{J}}\boldsymbol{v}=d(\boldsymbol{J}\boldsymbol{v})/dt$ for $\dot{\boldsymbol{q}}=\boldsymbol{v}$.
 - Mimic joints: a mimic body's column, scaled by its multiplier, is added to its source's, so the
   results have the public `nv` columns.
-- The overloads taking $(q,v)$ compute the poses and velocities. The overloads without them read
+- The overloads taking $(\boldsymbol{q},\boldsymbol{v})$ compute the poses and velocities. The overloads without them read
   the workspace and require valid poses (COM Jacobian) or valid poses and velocities (every
   derivative), and a valid joint-Jacobian cache is reused.
 - `compute_jacobians_time_derivative` is the counterpart of `compute_jacobians`: it caches the
-  world column $s_k$ and its rate $\dot{s}_k=V_j\times s_k$ for every joint (`Workspace::joint_jacobian_rate`,
+  world column $\boldsymbol{\mathcal{S}}_k$ and its rate $\dot{\boldsymbol{\mathcal{S}}}_k=\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}}_k$ for every joint (`Workspace::joint_jacobian_rate`,
   the SIMD workspace's and the CUDA batch's equivalents), building the Jacobian cache first. The
   derivative queries that read the workspace, and the COM Jacobian derivative, use it when valid and
   otherwise compute the cross product per column; both caches are dropped together by any new poses,

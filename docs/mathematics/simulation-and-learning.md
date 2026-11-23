@@ -11,9 +11,9 @@ this small step makes a trajectory. Reversing its steps gives a learning algorit
 Choose a fixed time step $\Delta t$, such as 0.01 seconds. Compute
 
 $$
-a=\operatorname{ABA}(q,v,\tau),\qquad
-v_{\mathrm{next}}=v+\Delta t\,a,\qquad
-q_{\mathrm{next}}=q+\Delta t\,v_{\mathrm{next}}.
+\boldsymbol{a}=\operatorname{ABA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau}),\qquad
+\boldsymbol{v}_{\mathrm{next}}=\boldsymbol{v}+\Delta t\,\boldsymbol{a},\qquad
+\boldsymbol{q}_{\mathrm{next}}=\boldsymbol{q}+\Delta t\,\boldsymbol{v}_{\mathrm{next}}.
 $$
 
 This is **semi-implicit Euler**: update speed first, then use that new speed to move. Our joint
@@ -33,9 +33,9 @@ Suppose later calculations supply `next_q_bar` and `next_speed_bar`.
 1. `next_q = q + dt * next_speed` sends `next_q_bar` directly to `q`, and
    `dt * next_q_bar` to `next_speed`.
 2. `next_speed` also has its own output cotangent. Add the two paths:
-   $b=\bar v_{\mathrm{next}}+\Delta t\,\bar q_{\mathrm{next}}$.
-3. `next_speed = speed + dt * acceleration` sends $b$ directly to `speed` and $\Delta t\,b$ to acceleration.
-4. Seed `aba_vjp` with $\Delta t\,b$. Add its returned angle and speed cotangents to the direct contributions.
+   $\boldsymbol{b}=\bar{\boldsymbol{v}}_{\mathrm{next}}+\Delta t\,\bar{\boldsymbol{q}}_{\mathrm{next}}$.
+3. `next_speed = speed + dt * acceleration` sends $\boldsymbol{b}$ directly to `speed` and $\Delta t\,\boldsymbol{b}$ to acceleration.
+4. Seed `aba_vjp` with $\Delta t\,\boldsymbol{b}$. Add its returned angle and speed cotangents to the direct contributions.
 
 The additions are essential. Keeping only the route through acceleration would discard the fact
 that the next position contains the current position, and the next speed contains the current speed.
@@ -62,14 +62,14 @@ For a sequence of $N$ control torques, store each step's inputs, then advance th
 penalize motion away from the initial pose, residual speed, and large controls:
 
 $$
-L=\frac12\|q_N-q_0\|^2+0.05\|v_N\|^2+0.0005\sum_{t=0}^{N-1}\|\tau_t\|^2.
+L=\frac{1}{2}\|\boldsymbol{q}_N-\boldsymbol{q}_0\|^2+0.05\|\boldsymbol{v}_N\|^2+0.0005\sum_{t=0}^{N-1}\|\boldsymbol{\tau}_t\|^2.
 $$
 
-The squared norm $\|x\|^2$ means “square each entry and add them.” Here $q_0$ is a fixed target as
+The squared norm $\|\boldsymbol{x}\|^2$ means “square each entry and add them.” Here $\boldsymbol{q}_0$ is a fixed target as
 well as the fixed starting angle. We are differentiating the controls, not the starting state.
 
-The final angle seed is $q_N-q_0$, the final speed seed is $0.1v_N$, and the direct control-penalty
-gradient is $0.001\tau_t$. These follow by differentiating each squared term.
+The final angle seed is $\boldsymbol{q}_N-\boldsymbol{q}_0$, the final speed seed is $0.1\boldsymbol{v}_N$, and the direct control-penalty
+gradient is $0.001\boldsymbol{\tau}_t$. These follow by differentiating each squared term.
 
 ## Walk backward through time
 
@@ -98,15 +98,15 @@ Rollout loss: 0.41007408; after one gradient step: 0.39712747
 Feedback policy: gain pullback agrees with a directional finite difference
 ```
 
-The first example starts at $q=(0,\pi/2)$, with zero speed, and uses 20 zero-torque steps. It then
+The first example starts at $\boldsymbol{q}=(0,\pi/2)$, with zero speed, and uses 20 zero-torque steps. It then
 tries `new_controls = controls - 10 * gradient`. Recomputing the loss confirms improvement.
 The learning rate 10 is a choice for this example, not part of the derivative algorithm.
 
 Check the entire gradient with one perturbation of the entire torque sequence:
 
 $$
-\sum_t\bar\tau_t^{\mathsf T}d\tau_t\approx
-\frac{L(\tau+\varepsilon d\tau)-L(\tau-\varepsilon d\tau)}{2\varepsilon}.
+\sum_t\bar{\boldsymbol{\tau}}_t^{\mathsf T}d\boldsymbol{\tau}_t\approx
+\frac{L(\boldsymbol{\tau}+\varepsilon d\boldsymbol{\tau})-L(\boldsymbol{\tau}-\varepsilon d\boldsymbol{\tau})}{2\varepsilon}.
 $$
 
 This checks the chain of many time steps, rather than only the local ABA derivative.
@@ -116,22 +116,22 @@ This checks the chain of many time steps, rather than only the local ABA derivat
 Instead of choosing each torque independently, let a controller compute it from the current state:
 
 $$
-\tau_t=k_p(q_*-q_t)-k_d v_t.
+\boldsymbol{\tau}_t=k_p(\boldsymbol{q}_*-\boldsymbol{q}_t)-k_d \boldsymbol{v}_t.
 $$
 
-The first term pulls angles toward the target $q_*$. The second opposes speed. The two numbers
+The first term pulls angles toward the target $\boldsymbol{q}_*$. The second opposes speed. The two numbers
 $k_p$ and $k_d$ are the controller's parameters; learning means changing them to reduce the final loss.
 
-After each step VJP returns $\bar\tau_t$, reverse the controller too:
+After each step VJP returns $\bar{\boldsymbol{\tau}}_t$, reverse the controller too:
 
 $$
-\bar k_p\mathrel{+}=\bar\tau_t^{\mathsf T}(q_*-q_t),\qquad
-\bar k_d\mathrel{+}=-\bar\tau_t^{\mathsf T}v_t,
+\bar{k}_p\mathrel{+}=\bar{\boldsymbol{\tau}}_t^{\mathsf T}(\boldsymbol{q}_*-\boldsymbol{q}_t),\qquad
+\bar{k}_d\mathrel{+}=-\bar{\boldsymbol{\tau}}_t^{\mathsf T}\boldsymbol{v}_t,
 $$
 
 $$
-\bar q_t\mathrel{+}=-k_p\bar\tau_t,\qquad
-\bar v_t\mathrel{+}=-k_d\bar\tau_t.
+\bar{\boldsymbol{q}}_t\mathrel{+}=-k_p\bar{\boldsymbol{\tau}}_t,\qquad
+\bar{\boldsymbol{v}}_t\mathrel{+}=-k_d\bar{\boldsymbol{\tau}}_t.
 $$
 
 The last two terms account for **feedback**: changing a state also changes the torque the controller
