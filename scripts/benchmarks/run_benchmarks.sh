@@ -26,6 +26,10 @@
 #      and centroidal rows, so that every batched speed-up has a threaded CPU baseline.
 #      The threaded sets use longer samples (--threaded-sample-ms): their spread between processes
 #      is several times that of one thread, and 5 ms samples reduce it where 2 ms do not.
+#   3. With --python, alone too: scripts/benchmarks/python_overhead.py pinned to the first --cores
+#      core (CPU double; CUDA float and double with a GPU), the same rows from the Python
+#      bindings and articulus.torch at 1, 16, 128 and 1024 robots, so that their overhead over
+#      the C++ rows comes from the same run (OUT/rep<K>/overhead.csv).
 # Phase 1 without CUDA takes well under a minute, so the single-robot rows get more processes:
 # the repetitions after --reps, up to --single-reps, run only them.
 # Each process writes OUT/rep<K>/<name>.csv; scripts/benchmarks/make_tables.py turns the
@@ -51,6 +55,8 @@ threaded_sample_ms=5
 warmup_ms=10
 sim_steps=100
 state_args=()
+python=""
+python_path=""
 
 usage() {
     sed -n '2,/^set /{/^#/p}' "$0" | sed 's/^# \{0,1\}//'
@@ -66,6 +72,7 @@ usage() {
     echo "         [--threaded-sample-ms X (default $threaded_sample_ms; the SIMD sets with more than one thread)]"
     echo "         [--warmup-ms X (default $warmup_ms)] [--sim-steps N (default $sim_steps)]"
     echo "         [--seed N (the random pose)]"
+    echo "         [--python PATH [--python-path DIR (default BUILD/python)]: the overhead rows]"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -85,6 +92,8 @@ while [[ $# -gt 0 ]]; do
         --warmup-ms) warmup_ms="$2"; shift 2 ;;
         --sim-steps) sim_steps="$2"; shift 2 ;;
         --seed) state_args+=(--seed "$2"); shift 2 ;;
+        --python) python="$2"; shift 2 ;;
+        --python-path) python_path="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -213,5 +222,14 @@ for rep in $(seq 1 "$total_reps"); do
             echo "rep $rep loops ${threads}t: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
         fi
     done
+    if [[ -n "$python" ]]; then
+        echo "[$(date +%T)] repetition $rep/$reps: Python overhead"
+        start=$(stamp)
+        PYTHONPATH="${python_path:-$build_dir/python}${PYTHONPATH:+:$PYTHONPATH}" \
+            pin "${cores[0]}" "$python" -W ignore "$(dirname "$0")/python_overhead.py" \
+            --csv "$dir/overhead.csv" > "$dir/overhead.log" 2>&1 \
+            || echo "rep $rep overhead: FAILED (see $dir/overhead.log)" | tee -a "$out_dir/meta.txt"
+        echo "rep $rep overhead: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+    fi
 done
 echo "[$(date +%T)] done: $out_dir"

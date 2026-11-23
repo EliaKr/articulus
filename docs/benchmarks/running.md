@@ -347,16 +347,30 @@ a system PyTorch.
 
 ### Python overhead
 
-`scripts/benchmarks/python_overhead.py` times RNEA and ABA through the Python
-bindings (one robot, and a SIMD batch), through `articulus.torch` (forward, and
-forward plus the analytic backward pass) and through the Python CUDA batch, and,
-given `--build-dir`, runs the C++ executables for the same model, batch size and
-precision to print the matching C++ compute time and the difference:
+`scripts/benchmarks/python_overhead.py` times every published C++ row of the six algorithms
+(values, dense derivatives, JVPs, VJPs) from Python, on the C++ nominal states and at 1, 16,
+128 and 1024 robots: through the scalar bindings (one robot, backend `Python-CPU`, compared
+with the C++ `CPU` row), `articulus.batch` on one thread (`Python-SIMD`, against `SIMD`),
+`articulus.cuda` on a `Batch` bound to resident CUDA tensors (`Python-CUDA-f32/f64`, against
+the CUDA `compute` rows), and `articulus.torch` on CPU and CUDA tensors (`torch-CPU`,
+`torch-CUDA-f32/f64`): the value rows under `no_grad`, the VJP rows as the forward call plus
+`torch.autograd.grad` with the C++ rows' cotangents (against the C++ `-vjp` rows, which also
+compute the value), and the JVP rows on forward-mode dual tensors (`torch.autograd.forward_ad`;
+against the `-jvp` rows). `articulus.torch` has no dense derivatives, so those rows are the
+bindings' only. Every row is timed like the C++ rows (warmup, then the median of 5 samples of
+2 ms), the GPU kept busy for 0.2 s before each CUDA row. `run_benchmarks.sh --python PATH`
+runs it in every repetition, after the C++ rows and alone on the machine, pinned to the first
+core, writing `rep<K>/overhead.csv`; by hand:
 
 ```sh
-PYTHONPATH=build/python python3 scripts/benchmarks/python_overhead.py \
-  --build-dir build --models go2 g1 --robots 32 --precision both --cpu 3
+PYTHONPATH=build/python taskset -c 1 python3 scripts/benchmarks/python_overhead.py \
+  --csv overhead.csv --cpp-csv bench-results/
 ```
+
+The rows are in the C++ CSV schema (family `overhead`, the C++ row name as algorithm), and
+`--cpp-csv` reads the C++ rows of the same machine to print the overhead per call (Python
+minus C++). On CUDA, the Python dispatch overlaps the kernels, so the bindings' overhead is
+within the noise of the GPU's own time at these batch sizes.
 
 ## Reproducing the reported comparison
 
