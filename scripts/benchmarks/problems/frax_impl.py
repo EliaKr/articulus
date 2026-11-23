@@ -2,10 +2,16 @@
 
 The same math as torch_impl, written once per robot and compiled with jax.jit(jax.vmap(...)):
 rollouts are lax.scan loops, BPTT runs its gradient steps inside the program, and Jacobians
-come from jax.jacfwd, frax's own route to derivatives. frax's state is kept in body variables,
-q = [p, qw qx qy qz, joints] and v = [v, omega, joints] (the layout of Bard and GRiD), and
-converted to frax's own (world linear velocity, classical base acceleration) at every dynamics
-call, inside the compiled program.
+come from jax.jacrev (faster than jacfwd for these sizes, cross_library.py's adapter). A
+floating base's state is kept in body variables, q = [p, qw qx qy qz, joints] and v = [v,
+omega, joints] (the layout of Bard and GRiD), and converted to frax's own (world linear
+velocity, classical base acceleration) at every dynamics call, inside the compiled program; a
+fixed base's q and v are the joints, in Articulus's order (frax is given it).
+
+With several CPU threads the batch is split over that many JAX host devices (padded to a
+multiple of them; XLA_FLAGS set by the driver), as cross_library.py's shard mode. On the GPU a
+cell is timed in two modes: compute (arguments resident) and end-to-end (host arrays in, host
+arrays out).
 """
 
 from __future__ import annotations
@@ -51,7 +57,9 @@ def _se3_exp_increment(omega, v):
     return quat, v + c1 * w_x_v + c2 * jnp.cross(omega, w_x_v)
 
 
-def integrate(q, v, dt):
+def integrate(q, v, dt, floating=True):
+    if not floating:
+        return q + dt * v
     quat = q[3:7]
     dquat, dp = _se3_exp_increment(dt * v[3:6], dt * v[0:3])
     new_quat = _quat_mul(quat, dquat)
@@ -78,32 +86,70 @@ def _rotation_exp(theta):
 class Frax:
     name = "frax"
 
-    def __init__(self, articulus, model_name, robots, precision, device, ik=False):
+    def __init__(self, articulus, problem, model_name, robots, precision, device, shards=1):
         import frax
         jax.config.update("jax_enable_x64", precision == "double")
         self.dtype = np.float32 if precision == "float" else np.float64
-        self.robots = robots
+        self.robots, self.shards = robots, shards
         try:
-            self.device = jax.devices("gpu" if device == "cuda" else "cpu")[0]
+            self.devices = jax.devices("gpu" if device == "cuda" else "cpu")
         except RuntimeError as error:
             raise RuntimeError(f"JAX has no {device} device") from error
-        info = spec.model_info(articulus, model_name)
+        if len(self.devices) < shards:
+            raise RuntimeError(f"JAX has {len(self.devices)} {device} devices, expected {shards}")
+        self.floating = spec.floating_base(problem, model_name)
+        info = spec.model_info(articulus, model_name, self.floating)
+        self.info = info
         self.robot = frax.Robot(str(spec.URDFS[model_name]), joint_ordering=list(info.joint_names),
-                                floating_base="quaternion")
+                                floating_base="quaternion" if self.floating else None)
         self.nv = self.robot.nv
-        if ik:
-            # The IK bodies are the children of these joints, at the joints' origins.
-            model = spec.load_articulus(articulus, model_name)
-            self.frame_joints = jnp.array([
-                self.robot.joint_name_to_index[model.joint_name(model.body_names.index(body))]
-                for body in spec.IK_BODIES])
+        if problem == "ik":
+            # frax's joint frames are the frames of the bodies they carry: a site is its body's
+            # joint transform times the site's placement.
+            model = spec.load_articulus(articulus, model_name, self.floating)
+            joints, placements = [], []
+            for site in spec.IK_SITES[model_name]:
+                body, placement = spec.site_placement(model_name, site)
+                joints.append(self.robot.joint_name_to_index[
+                    model.joint_name(model.body_names.index(body))])
+                placements.append(placement)
+            self.frame_joints = jnp.array(joints)
+            self.frame_placements = np.stack(placements)
+
+    def integrate(self, q, v, dt):
+        return integrate(q, v, dt, self.floating)
+
+    def joints(self, x, tangent=False):
+        offset = (6 if tangent else 7) if self.floating else 0
+        return x[offset:]
+
+    def with_joints(self, joints):
+        """A tangent vector (torques) zero on the base."""
+        if not self.floating:
+            return joints
+        return jnp.concatenate([jnp.zeros(6, joints.dtype), joints])
 
     def put(self, x):
-        return jax.device_put(np.ascontiguousarray(x, dtype=self.dtype), self.device)
+        """A host array (robots first) on the device(s), padded and sharded over the CPU
+        devices if any."""
+        x = np.ascontiguousarray(x, dtype=self.dtype)
+        if self.shards == 1:
+            return jax.device_put(x, self.devices[0])
+        padded = -(-self.robots // self.shards) * self.shards
+        if padded != x.shape[0]:
+            x = np.concatenate([x, np.repeat(x[-1:], padded - x.shape[0], axis=0)])
+        mesh = jax.sharding.Mesh(np.array(self.devices[:self.shards]), ("batch",))
+        partition = jax.sharding.PartitionSpec("batch", *([None] * (x.ndim - 1)))
+        return jax.device_put(x, jax.sharding.NamedSharding(mesh, partition))
 
-    # --- dynamics in body variables
+    def host(self, x):
+        return np.asarray(x)[:self.robots]
+
+    # --- dynamics (a floating base in body variables)
     def forward_dynamics(self, q, v, tau, robot=None):
         robot = robot or self.robot
+        if not self.floating:
+            return robot.forward_dynamics(q, v, tau, None)
         rot = _rotation(q[3:7])
         vf = jnp.concatenate([rot @ v[0:3], v[3:6], v[6:]])
         tf = jnp.concatenate([rot @ tau[0:3], tau[3:6], tau[6:]])
@@ -112,15 +158,20 @@ class Frax:
         return jnp.concatenate([linear, af[3:6], af[6:]])
 
     def inverse_dynamics(self, q, v, a):
+        gravity = jnp.array(GRAVITY, dtype=q.dtype)
+        if not self.floating:
+            return self.robot.rnea(q, v, a, gravity, None)
         rot = _rotation(q[3:7])
         vf = jnp.concatenate([rot @ v[0:3], v[3:6], v[6:]])
         af = jnp.concatenate([rot @ (a[0:3] + jnp.cross(v[3:6], v[0:3])), a[3:6], a[6:]])
-        tf = self.robot.rnea(q, vf, af, jnp.array(GRAVITY), None)
+        tf = self.robot.rnea(q, vf, af, gravity, None)
         return jnp.concatenate([rot.T @ tf[0:3], tf[3:6], tf[6:]])
 
     def mass_matrix(self, q):
+        if not self.floating:
+            return self.robot.crba(q)
         rot = _rotation(q[3:7])
-        t = jnp.eye(self.nv).at[0:3, 0:3].set(rot)
+        t = jnp.eye(self.nv, dtype=q.dtype).at[0:3, 0:3].set(rot)
         return t.T @ self.robot.crba(q) @ t
 
     def with_scale(self, scale):
@@ -133,10 +184,12 @@ class Frax:
 
     def frames(self, q):
         """Rotations (F, 3, 3), positions (F, 3) and world-aligned Jacobians (F, 6, nv), rows
-        [linear; angular], columns the body-variable tangent."""
+        [linear; angular], columns the (body-variable) tangent."""
+        placements = jnp.asarray(self.frame_placements, dtype=q.dtype)
+
         def pose(delta):
-            transforms = self.robot.joint_to_world_transforms(integrate(q, delta, 1.0))
-            return transforms[self.frame_joints]
+            transforms = self.robot.joint_to_world_transforms(self.integrate(q, delta, 1.0))
+            return transforms[self.frame_joints] @ placements
         zero = jnp.zeros(self.nv, dtype=q.dtype)
         transforms, tangent = jax.linearize(pose, zero)
         derivative = jax.vmap(tangent, out_axes=-1)(jnp.eye(self.nv, dtype=q.dtype))
@@ -149,22 +202,45 @@ class Frax:
                                    omega[:, 1, 0] - omega[:, 0, 1]], axis=1)
         return rot, pos, jnp.concatenate([linear, angular], axis=1)
 
+    # canonical <-> frax body variables (untimed)
+    def q_in(self, q):
+        return spec.q_to_pwxyz(q, self.floating)
 
-def _block(x):
-    jax.block_until_ready(x)
-    return x
+    def q_out(self, q):
+        return spec.q_from_pwxyz(np.asarray(q, dtype=np.float64), self.floating)
+
+    def v_in(self, v):
+        return spec.swap_base(v, self.floating)
+
+    def v_out(self, v):
+        return spec.swap_base(np.asarray(v, dtype=np.float64), self.floating)
 
 
 class _Cell:
-    mode = "end-to-end"
+    """`fn` (jit(vmap)) of the host arguments `host`; run(mode) times it on resident arguments
+    (compute) or from the host arrays to host outputs (end-to-end)."""
 
-    def __init__(self, lib):
-        self.lib = lib
+    mode = "compute"
+
+    def __init__(self, lib, fn, host):
+        self.lib, self.fn, self.host_args = lib, jax.jit(jax.vmap(fn)), host
+        self.args = [lib.put(x) for x in host]
+
+    def run(self, mode="compute"):
+        if mode == "end-to-end":
+            result = self.fn(*[self.lib.put(x) for x in self.host_args])
+            return jax.tree_util.tree_map(self.lib.host, result)
+        result = self.fn(*self.args)
+        jax.block_until_ready(result)
+        return result
+
+    def numpy(self, result):
+        return [np.asarray(self.lib.host(x), dtype=np.float64)
+                for x in jax.tree_util.tree_leaves(result)]
 
 
 class Simulation(_Cell):
     def __init__(self, lib, inputs, info):
-        super().__init__(lib)
         kp, kd = jnp.asarray(info.kp, lib.dtype), jnp.asarray(info.kd, lib.dtype)
         scaled = inputs.scale is not None
 
@@ -173,44 +249,36 @@ class Simulation(_Cell):
 
             def step(carry, _):
                 q, v = carry
-                joints = kp * (target - q[7:]) - kd * v[6:]
-                tau = jnp.concatenate([jnp.zeros(6, q.dtype), joints])
+                tau = lib.with_joints(kp * (target - lib.joints(q)) - kd * lib.joints(v, True))
                 v = v + spec.DT * lib.forward_dynamics(q, v, tau, robot)
-                return (integrate(q, v, spec.DT), v), None
+                return (lib.integrate(q, v, spec.DT), v), None
             (q, v), _ = jax.lax.scan(step, (q, v), None, length=spec.SIM_STEPS)
             return q, v
 
-        self.fn = jax.jit(jax.vmap(rollout))
-        self.args = (lib.put(spec.q_to_pwxyz(inputs.q)), lib.put(spec.swap_base(inputs.v)),
-                     lib.put(inputs.q_target), lib.put(self._frax_scale(inputs)))
-
-    def _frax_scale(self, inputs):
-        scale = np.ones((self.lib.robots, self.lib.nv))
-        if inputs.scale is not None:
-            # frax's links: five massless virtual base links, the base, then the joints' links
-            # in Articulus's order; Articulus's bodies: the base, then the joints' bodies.
-            scale[:, 5:] = inputs.scale
-        return scale
-
-    def run(self):
-        return _block(self.fn(*self.args))
+        scale = np.ones((lib.robots, lib.nv))
+        if scaled:
+            # frax's links: (with a floating base, five massless virtual base links, then) the
+            # moving bodies in Articulus's order.
+            scale[:, lib.nv - inputs.scale.shape[1]:] = inputs.scale
+        super().__init__(lib, rollout, (lib.q_in(inputs.q), lib.v_in(inputs.v),
+                                        inputs.q_target, scale))
 
     def outputs(self, result):
-        q, v = (np.asarray(x, dtype=np.float64) for x in result)
-        return {"q": spec.q_from_pwxyz(q), "v": spec.swap_base(v)}
+        q, v = self.numpy(result)
+        return {"q": self.lib.q_out(q), "v": self.lib.v_out(v)}
 
 
 class Bptt(_Cell):
     def __init__(self, lib, inputs, info):
-        super().__init__(lib)
+        control_scale = jnp.asarray(spec.BPTT_CONTROL_SCALE * info.inertia, lib.dtype)
 
         def loss(u, q, v, target):
             def step(carry, u_k):
                 q, v, total = carry
-                tau = jnp.concatenate([jnp.zeros(6, q.dtype), u_k])
+                tau = lib.with_joints(control_scale * u_k)
                 v = v + spec.DT * lib.forward_dynamics(q, v, tau)
-                q = integrate(q, v, spec.DT)
-                return (q, v, total + jnp.sum((q[7:] - target) ** 2)), None
+                q = lib.integrate(q, v, spec.DT)
+                return (q, v, total + jnp.sum((lib.joints(q) - target) ** 2)), None
             (_, _, total), _ = jax.lax.scan(step, (q, v, jnp.zeros((), q.dtype)), u)
             return total / spec.BPTT_STEPS + spec.BPTT_EFFORT_WEIGHT * jnp.sum(u * u)
 
@@ -222,25 +290,17 @@ class Bptt(_Cell):
             u, losses = jax.lax.scan(iteration, u0, None, length=spec.BPTT_ITERATIONS)
             return losses, u
 
-        self.fn = jax.jit(jax.vmap(solve))
-        self.args = (lib.put(spec.q_to_pwxyz(inputs.q)), lib.put(spec.swap_base(inputs.v)),
-                     lib.put(inputs.q_target))
-
-    def run(self):
-        return _block(self.fn(*self.args))
+        super().__init__(lib, solve, (lib.q_in(inputs.q), lib.v_in(inputs.v), inputs.q_target))
 
     def outputs(self, result):
-        losses, u = (np.asarray(x, dtype=np.float64) for x in result)
-        # Per robot losses here; the torch implementations report the sum over robots.
+        losses, u = self.numpy(result)
+        # Per robot losses here; the other implementations report the sum over robots.
         return {"loss": losses.sum(axis=0), "u": u}
 
 
 class InverseKinematics(_Cell):
-    backward = True
-
     def __init__(self, lib, inputs, info):
-        super().__init__(lib)
-        rows = 6 * len(spec.IK_BODIES)
+        rows = 6 * len(lib.frame_joints)
         damping = spec.IK_DAMPING * jnp.eye(rows, dtype=lib.dtype)
 
         def solve(q, target_p, target_r):
@@ -251,7 +311,7 @@ class InverseKinematics(_Cell):
                 error = jnp.concatenate([e_lin, e_ang], axis=-1).reshape(-1)
                 jac = jac.reshape(rows, -1)
                 step = jnp.linalg.solve(jac @ jac.T + damping, error)
-                return integrate(q, jac.T @ step, 1.0), None
+                return lib.integrate(q, jac.T @ step, 1.0), None
             q, _ = jax.lax.scan(iteration, q, None, length=spec.IK_ITERATIONS)
             return q
 
@@ -259,77 +319,55 @@ class InverseKinematics(_Cell):
             def loss(target_p, theta):
                 rotations = jax.vmap(_rotation_exp)(theta) @ target_r
                 q_k = solve(q, target_p, rotations)
-                return jnp.sum((q_k[7:] - goal) ** 2), q_k
+                return jnp.sum((lib.joints(q_k) - goal) ** 2), q_k
             (_, q_k), grads = jax.value_and_grad(loss, argnums=(0, 1), has_aux=True)(
                 target_p, jnp.zeros_like(target_p))
             return q_k, grads[0], grads[1]
 
-        self.fn = jax.jit(jax.vmap(solve_and_grad if self.backward else solve))
-        self.args = (lib.put(spec.q_to_pwxyz(inputs.q)), lib.put(inputs.target_p),
-                     lib.put(inputs.target_r))
-        if self.backward:
-            self.args += (lib.put(inputs.q_goal[:, 7:]),)
-
-    def run(self):
-        return _block(self.fn(*self.args))
+        super().__init__(lib, solve_and_grad, (lib.q_in(inputs.q), inputs.target_p,
+                                               inputs.target_r, inputs.q_goal[:, info.jq:]))
 
     def outputs(self, result):
-        if not self.backward:
-            return {"q": spec.q_from_pwxyz(np.asarray(result, dtype=np.float64))}
-        q, grad_p, grad_theta = (np.asarray(x, dtype=np.float64) for x in result)
-        return {"q": spec.q_from_pwxyz(q), "grad_p": grad_p, "grad_theta": grad_theta}
+        q, grad_p, grad_theta = self.numpy(result)
+        return {"q": self.lib.q_out(q), "grad_p": grad_p, "grad_theta": grad_theta}
 
 
 class Trajopt(_Cell):
-    """Dynamics and dense derivatives at every knot, by jax.jacfwd, with the configuration
-    perturbed in the tangent space; from host inputs to host outputs, or with `resident` from
-    device arrays to device arrays."""
+    """Dynamics and dense derivatives at every knot, by jax.jacrev, with the configuration
+    perturbed in the tangent space."""
 
-    def __init__(self, problem, model_name, robots, precision, device, inputs, resident=False):
-        import articulus
-        super().__init__(Frax(articulus, model_name, robots, precision, device))
-        lib = self.lib
+    def __init__(self, lib, problem, inputs):
         if problem == "trajopt_fd":
             def evaluate(q, v, x):
-                f = lambda d, v, x: lib.forward_dynamics(integrate(q, d, 1.0), v, x)
-                value = f(jnp.zeros_like(v), v, x)
-                dq, dv, dx = jax.jacfwd(f, argnums=(0, 1, 2))(jnp.zeros_like(v), v, x)
-                return value, dq, dv, dx
+                f = lambda d, v, x: lib.forward_dynamics(lib.integrate(q, d, 1.0), v, x)
+                zero = jnp.zeros_like(v)
+                dq, dv, dx = jax.jacrev(f, argnums=(0, 1, 2))(zero, v, x)
+                return f(zero, v, x), dq, dv, dx
         else:
             def evaluate(q, v, x):
-                f = lambda d, v: lib.inverse_dynamics(integrate(q, d, 1.0), v, x)
-                value = f(jnp.zeros_like(v), v)
-                dq, dv = jax.jacfwd(f, argnums=(0, 1))(jnp.zeros_like(v), v)
-                return value, dq, dv, lib.mass_matrix(q)
-        self.fn = jax.jit(jax.vmap(evaluate))
-        self.host = (np.ascontiguousarray(spec.q_to_pwxyz(inputs.q), dtype=lib.dtype),
-                     np.ascontiguousarray(spec.swap_base(inputs.v), dtype=lib.dtype),
-                     np.ascontiguousarray(spec.swap_base(
-                         inputs.tau if problem == "trajopt_fd" else inputs.a), dtype=lib.dtype))
-        self.resident = resident
-        if resident:
-            self.mode = "device-resident"
-            self.device_args = [jax.device_put(x, lib.device) for x in self.host]
-
-    def run(self):
-        if self.resident:
-            return jax.block_until_ready(self.fn(*self.device_args))
-        args = [jax.device_put(x, self.lib.device) for x in self.host]
-        return tuple(np.asarray(x) for x in self.fn(*args))
+                f = lambda d, v: lib.inverse_dynamics(lib.integrate(q, d, 1.0), v, x)
+                zero = jnp.zeros_like(v)
+                dq, dv = jax.jacrev(f, argnums=(0, 1))(zero, v)
+                return f(zero, v), dq, dv, lib.mass_matrix(q)
+        other = inputs.tau if problem == "trajopt_fd" else inputs.a
+        super().__init__(lib, evaluate, (lib.q_in(inputs.q), lib.v_in(inputs.v),
+                                         lib.v_in(other)))
 
     def outputs(self, result):
-        x, dq, dv, dx = (np.asarray(t, dtype=np.float64) for t in result)
-        swap = spec.swap_tangent_matrix
-        return {"x": spec.swap_base(x), "dq": swap(dq), "dv": swap(dv), "dx": swap(dx)}
+        x, dq, dv, dx = self.numpy(result)
+        swap = lambda m: spec.swap_tangent_matrix(m, floating=self.lib.floating)
+        return {"x": self.lib.v_out(x), "dq": swap(dq), "dv": swap(dv), "dx": swap(dx)}
 
 
-class LibraryFactory:
-    """torch_impl.LIBRARIES-compatible entry point: LIBRARIES["frax"](model, robots, ...)."""
-
-    def __call__(self, model_name, robots, precision, device, ik=False):
-        import articulus
-        return Frax(articulus, model_name, robots, precision, device, ik)
-
-
-LIBRARIES = {"frax": LibraryFactory()}
 PROBLEMS = {"sim": Simulation, "sim_dr": Simulation, "bptt": Bptt, "ik": InverseKinematics}
+
+
+def make(problem, model_name, robots, precision, device, threads, inputs, info):
+    import articulus
+    lib = Frax(articulus, problem, model_name, robots, precision, device,
+               shards=threads if device == "cpu" else 1)
+    if problem in ("trajopt_fd", "trajopt_id"):
+        return Trajopt(lib, problem, inputs)
+    if problem == "sim_contacts":
+        raise NotImplementedError("frax has no contact dynamics")
+    return PROBLEMS[problem](lib, inputs, info)

@@ -1,25 +1,32 @@
 #!/usr/bin/env python3
-"""Whole-problem benchmarks: Articulus, GRiD, frax and Bard solving the same problems.
+"""Whole-problem benchmarks: Articulus, Pinocchio, frax, Bard and GRiD solving the same problems.
 
-Six problems (see problems/spec.py for every constant), each at 1-4096 robots on G1 and Go2
-with a floating base (IK on G1 only):
+Seven problems (problems/spec.py has every constant) on Panda, Go2, G1 and Talos, at the spec's
+batch sizes (1-4096 robots):
 
-    sim         forward simulation: PD control, semi-implicit Euler, 100 steps of 1 ms
-    sim_dr      the same with per-robot inertias (domain randomization)
-    trajopt_fd  one trajectory-optimization iteration on forward dynamics: a, da/dq, da/dv,
-                da/dtau at every knot, from host inputs to host outputs
-    trajopt_id  the same on inverse dynamics: tau, dtau/dq, dtau/dv, dtau/da (= M)
-    bptt        backpropagation through time: 10 gradient steps on an open-loop torque
-                sequence over a 50-step rollout, timed as one solve
-    ik          differentiable IK on G1's hands and feet: 20 unrolled damped-least-squares
-                iterations, then the gradient of a loss on the result w.r.t. the targets
+    sim           fixed-base simulation: PD control, semi-implicit Euler, 200 steps of 1 ms
+    sim_contacts  the same on a floating base standing on its feet (constrained dynamics with
+                  a Baumgarte velocity term; Go2, G1, Talos)
+    sim_dr        the fixed-base simulation with per-robot inertias (domain randomization)
+    trajopt_fd    one trajectory-optimization iteration on forward dynamics: a, da/dq, da/dv,
+                  da/dtau at every knot (batch = knots)
+    trajopt_id    the same on inverse dynamics: tau, dtau/dq, dtau/dv, dtau/da (= M)
+    bptt          backpropagation through time on a fixed base: 10 gradient steps on an
+                  open-loop control sequence over a 50-step rollout, timed as one solve
+    ik            differentiable IK: 20 unrolled damped-least-squares iterations to the robot's
+                  end-effector targets, then the gradient of a loss on the result w.r.t. them
 
-Every library runs the same math (integrator, controller, solver, loss) on its own fastest
-path, in its own process: one run of this script times one library. Each cell's outputs are
-saved next to the CSV, and ``--check DIR`` compares every library's outputs with Articulus's.
+One process times one (library, device, precision, threads[, scheme]) for every problem, model
+and batch size, each library on its own fastest path. Backends: Articulus SIMD / SIMD-<N>T
+(articulus.batch) and CPU / CPU-<N>T (the scalar algorithms looped over the robots,
+--scheme loop), CUDA-f32 / CUDA-f64; Pinocchio / Pinocchio-<N>T; frax-CPU[-<N>T], frax-CUDA-*,
+Bard-*, GRiD-CUDA-*. CPU rows are mode "compute"; CUDA rows "compute" (inputs resident, results
+left on the device) and "end-to-end" (host inputs to host outputs). The outputs of the batch
+sizes in --save-robots are saved next to the CSV, and ``--check DIR`` compares every backend's
+with Articulus's (double).
 
-    PYTHONPATH=build-prebuilt-pinocchio/python python3 scripts/benchmarks/problem_benchmark.py \\
-        --library frax --precision float --device both --out results/
+    PYTHONPATH=build/python python3 scripts/benchmarks/problem_benchmark.py \\
+        --library articulus --device cpu --threads 8 --out results/
     python3 scripts/benchmarks/problem_benchmark.py --check results/
 """
 
@@ -27,163 +34,136 @@ from __future__ import annotations
 
 import argparse
 import csv
-import glob
+import gc
 import os
 import sys
-import time
 from pathlib import Path
 
-LIBRARIES = ("articulus", "grid", "frax", "bard")
+LIBRARIES = ("articulus", "pinocchio", "frax", "bard", "grid")
+CSV_FIELDS = ("family", "model", "pose", "precision", "scenario", "backend", "robots",
+              "algorithm", "mode", "ns_per_batch", "ns_per_robot", "checksum")
 
 
 def parse_args():
+    from problems import spec
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--library", choices=LIBRARIES)
-    parser.add_argument("--problems", nargs="+", default=None)
-    parser.add_argument("--models", nargs="+", default=None)
-    parser.add_argument("--robots", nargs="+", type=int, default=None)
-    parser.add_argument("--precision", choices=("float", "double"), default="float")
-    parser.add_argument("--device", choices=("cpu", "cuda", "both"), default="both")
-    parser.add_argument("--min-time", type=float, default=2.0,
-                        help="time each cell for at least this many seconds (after one warmup)")
-    parser.add_argument("--max-iterations", type=int, default=20)
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--precision", choices=("float", "double"), default="double")
+    parser.add_argument("--threads", type=int, default=1,
+                        help="CPU threads (the caller pins the process to as many cores)")
+    parser.add_argument("--scheme", choices=("simd", "loop"), default="simd",
+                        help="Articulus on the CPU: packed SIMD (articulus.batch) or the scalar "
+                        "algorithms looped over the robots (the benchmarks' _articulus_loops)")
+    parser.add_argument("--problems", nargs="+", default=list(spec.PROBLEMS),
+                        choices=spec.PROBLEMS)
+    parser.add_argument("--models", nargs="+", default=list(spec.MODELS), choices=spec.MODELS)
+    parser.add_argument("--robots", nargs="+", type=int, default=list(spec.ROBOTS))
+    parser.add_argument("--samples", type=int, default=5)
+    parser.add_argument("--sample-ms", type=float, default=100.0)
+    parser.add_argument("--warmup-ms", type=float, default=200.0)
+    parser.add_argument("--max-call-s", type=float, default=5.0,
+                        help="a cell whose call takes longer is timed from one call, and its "
+                        "larger batch sizes are skipped")
+    parser.add_argument("--save-robots", nargs="*", type=int, default=[1, 16, 200],
+                        help="batch sizes whose outputs are saved for --check")
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--trajopt-io", choices=("host", "device"), default="host",
-                        help="trajopt_fd/trajopt_id on CUDA: from host inputs to host outputs, or "
-                             "on inputs already on the device with the results left there "
-                             "(mode device-resident)")
-    parser.add_argument("--cuda-graphs", choices=("on", "off"), default="on",
-                        help="torch libraries on CUDA: replay each cell as a CUDA graph (frax "
-                             "compiles its whole cell anyway); the CSV's mode column says which")
-    parser.add_argument("--articulus-cpu", choices=("native", "torch"), default="native",
-                        help="Articulus's CPU bptt and ik: on articulus.batch with hand-written "
-                             "backward passes, or on articulus.torch with autograd (the row "
-                             "'Articulus torch-CPU')")
-    parser.add_argument("--out", help="directory for the CSV rows and the outputs")
-    parser.add_argument("--check", metavar="DIR", help="compare the outputs saved in DIR")
-    return parser.parse_args()
+    parser.add_argument("--out", help="directory for the CSV and the outputs")
+    parser.add_argument("--check", metavar="DIR", help="compare the outputs saved under DIR")
+    args = parser.parse_args()
+    if args.check:
+        return args
+    if not args.library or not args.out:
+        parser.error("--library and --out are required (or --check DIR)")
+    if args.device == "cuda" and args.threads != 1:
+        parser.error("--threads applies to --device cpu only")
+    if args.scheme == "loop" and (args.library != "articulus" or args.device != "cpu"):
+        parser.error("--scheme loop is Articulus on the CPU")
+    return args
 
 
-def configure_environment(library: str) -> None:
-    """Single-threaded CPU backends, set before the frameworks are imported."""
-    os.environ.setdefault("OMP_NUM_THREADS", "1")
+def configure_environment(args) -> None:
+    """Thread and framework settings that must precede the frameworks' import."""
+    threads = str(args.threads)
+    os.environ["OMP_NUM_THREADS"] = threads
+    os.environ["MKL_NUM_THREADS"] = threads
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-    if library == "frax":
-        os.environ.setdefault("XLA_FLAGS", "--xla_cpu_multi_thread_eigen=false "
-                              "--xla_cpu_scheduler_type=CPU_SCHEDULER_TYPE_MEMORY_OPTIMIZED")
+    if args.library == "frax":
+        flags = ["--xla_cpu_multi_thread_eigen=false",
+                 "--xla_cpu_scheduler_type=CPU_SCHEDULER_TYPE_MEMORY_OPTIMIZED"]
+        if args.device == "cpu":
+            os.environ["JAX_PLATFORMS"] = "cpu"
+            if args.threads > 1:
+                flags.append(f"--xla_force_host_platform_device_count={threads}")
+        os.environ["XLA_FLAGS"] = " ".join(flags)
         os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
         # Without preallocation the allocator grows its pool piece by piece under a cap of 75%
-        # of the card, and a large scratch buffer then finds no room under the cap (G1
-        # trajopt_fd at 4096 robots: 3.9 GiB, out of memory with 0.05 GiB in use); the torch
+        # of the card, and a large scratch buffer then finds no room under the cap; the torch
         # libraries may use the whole card.
         os.environ.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", "0.95")
         # frax's own advice on GPU: the default matmul precision is TF32 there.
         os.environ.setdefault("JAX_DEFAULT_MATMUL_PRECISION", "float32")
-    if library == "grid":
-        os.environ.setdefault("GRID_RBD_QUIET", "1")
-        # GRiD reads ATen's C++ standard from torch's API include directory only; a system
-        # torch keeps ATen elsewhere, so the detection falls back to C++17 and the build fails.
-        os.environ.setdefault("GRID_RBD_CXX_STD", "c++20")
-        # And a system glog must be told how it is consumed, or torch's headers do not build.
-        os.environ.setdefault("NVCC_APPEND_FLAGS", "-DGLOG_USE_GLOG_EXPORT")
 
 
-def time_cell(run, min_time: float, max_iterations: int) -> tuple[float, int, object]:
-    """Seconds per run (mean), after one untimed warmup run (compiles, caches)."""
-    result = run()
-    iterations, start = 0, time.perf_counter()
-    while True:
-        result = run()
-        iterations += 1
-        elapsed = time.perf_counter() - start
-        if elapsed >= min_time or iterations >= max_iterations:
-            return elapsed / iterations, iterations, result
+def backend_name(args) -> str:
+    if args.library == "articulus":
+        if args.device == "cuda":
+            return f"CUDA-{'f32' if args.precision == 'float' else 'f64'}"
+        name = "SIMD" if args.scheme == "simd" else "CPU"
+        return name if args.threads == 1 else f"{name}-{args.threads}T"
+    if args.library == "pinocchio":
+        return "Pinocchio" if args.threads == 1 else f"Pinocchio-{args.threads}T"
+    library = {"frax": "frax", "bard": "Bard", "grid": "GRiD"}[args.library]
+    if args.device == "cuda":
+        return f"{library}-CUDA-{'f32' if args.precision == 'float' else 'f64'}"
+    return f"{library}-CPU" if args.threads == 1 else f"{library}-CPU-{args.threads}T"
 
 
-def main():
-    args = parse_args()
-    if args.check:
-        from problems.check import check_directory
-        sys.exit(check_directory(args.check))
-    if not args.library or not args.out:
-        sys.exit("--library and --out are required (or --check DIR)")
-    configure_environment(args.library)
+def unsupported(args, problem: str) -> str | None:
+    """Why the library cannot run `problem` here, or None."""
+    library, device = args.library, args.device
+    if library == "grid" and device == "cpu":
+        return "GRiD runs on CUDA only"
+    if library == "pinocchio":
+        if device == "cuda":
+            return "Pinocchio runs on the CPU only"
+        if problem in ("bptt", "ik"):
+            return "Pinocchio's Python API has no autodiff (D7)"
+        if args.threads > 1 and problem != "sim":
+            return ("Pinocchio's bindings hold the GIL and its parallel API is forward dynamics "
+                    "with one model per thread: threads only for sim")
+    if problem == "sim_contacts" and library in ("frax", "bard", "grid"):
+        return f"{library} has no contact dynamics"
+    if problem == "sim_dr" and library in ("bard", "grid"):
+        return "one inertia table per model, shared by every robot of a batch"
+    if problem == "bptt" and library == "bard":
+        return "Bard's reverse mode fails on its in-place updates"
+    return None
+
+
+def time_samples(call, samples: int, sample_ms: float, warmup_ms: float,
+                 max_call_s: float) -> float:
+    """Seconds per call (cross_library.py's timing): the first call (which compiles) untimed,
+    `warmup_ms` of untimed calls, then the median of `samples` samples of about `sample_ms`
+    each; a second call longer than `max_call_s` is the measurement."""
+    import time
 
     import numpy as np
-    import articulus
-    from problems import spec
 
-    if args.library == "frax":
-        from problems import frax_impl as impl
-    else:
-        from problems import torch_impl as impl
-        import torch
-        torch.set_num_threads(1)
-        # GRiD's torch ops and Bard's TorchScript copy between the host and the device inside
-        # every call, which no CUDA graph can capture, and a failed capture can leave the
-        # context unusable.
-        impl.Problem.graphs = args.cuda_graphs == "on" and args.library not in ("grid", "bard")
-    from problems import native_impl
+    def run(calls: int) -> float:
+        start = time.perf_counter()
+        for _ in range(calls):
+            call()
+        return time.perf_counter() - start
 
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    csv_path = out / f"{args.library}-{args.precision}.csv"
-    new_file = not csv_path.exists()
-    handle = open(csv_path, "a", newline="")
-    writer = csv.writer(handle)
-    if new_file:
-        writer.writerow(["family", "model", "pose", "precision", "scenario", "backend", "robots",
-                         "algorithm", "mode", "ns_per_batch", "ns_per_robot", "checksum"])
-    devices = ("cpu", "cuda") if args.device == "both" else (args.device,)
-    problems = args.problems or spec.PROBLEMS
-    for problem in problems:
-        for model_name in args.models or spec.problem_models(problem):
-            if model_name not in spec.problem_models(problem):
-                continue
-            info = spec.model_info(articulus, model_name)
-            for device in devices:
-                for robots in args.robots or spec.ROBOTS:
-                    inputs = spec.make_inputs(articulus, problem, model_name, robots, args.seed)
-                    try:
-                        cell = make_cell(args.library, impl, native_impl, problem, model_name,
-                                         robots, args.precision, device, inputs, info,
-                                         args.trajopt_io == "device", args.articulus_cpu)
-                    except NotSupported as reason:
-                        print(f"SKIP {args.library} {problem} {model_name} {device}: {reason}",
-                              flush=True)
-                        break
-                    try:
-                        seconds, iterations, result = time_cell(cell.run, args.min_time,
-                                                                args.max_iterations)
-                    except Exception as error:
-                        if not out_of_memory(error):
-                            raise
-                        # Larger batches would not fit either; the row says where it stopped.
-                        print(f"OOM {args.library} {problem} {model_name} {device} "
-                              f"precision={args.precision} robots={robots}", flush=True)
-                        writer.writerow(["problems", model_name, "random", args.precision, problem,
-                                         f"{cell.lib.name}-{device.upper()}", robots, problem,
-                                         "oom", "", "", ""])
-                        handle.flush()
-                        del cell
-                        break
-                    backend = f"{cell.lib.name}-{device.upper()}"
-                    writer.writerow(["problems", model_name, "random", args.precision, problem,
-                                     backend, robots, problem, cell_mode(cell),
-                                     f"{seconds * 1e9:.10g}", f"{seconds * 1e9 / robots:.10g}", ""])
-                    handle.flush()
-                    suffix = "-resident" if cell_mode(cell) == "device-resident" else ""
-                    np.savez(out / f"{problem}-{model_name}-{args.precision}-{robots}-{backend}"
-                             f"{suffix}.npz", **cell.outputs(result))
-                    print(f"RESULT problem={problem} model={model_name} backend={backend} "
-                          f"precision={args.precision} robots={robots} iterations={iterations} "
-                          f"ms={seconds * 1e3:.4f} us_per_robot={seconds * 1e6 / robots:.4f}",
-                          flush=True)
-                    del cell
-
-
-class NotSupported(Exception):
-    pass
+    run(1)
+    first = run(1)
+    if first > max_call_s:
+        return first
+    calls = max(1, int(warmup_ms * 1e-3 / max(first, 1e-9)))
+    per_call = run(calls) / calls
+    calls = max(1, int(sample_ms * 1e-3 / max(per_call, 1e-9)))
+    return float(np.median([run(calls) / calls for _ in range(samples)]))
 
 
 def out_of_memory(error: Exception) -> bool:
@@ -193,33 +173,149 @@ def out_of_memory(error: Exception) -> bool:
                                          "allocation failure"))
 
 
-def cell_mode(cell) -> str:
-    return getattr(cell, "mode", "end-to-end")
+def release_device_memory(args) -> None:
+    """Frees what a model's cells held on the device before the next model's."""
+    gc.collect()
+    if args.library == "grid":
+        from problems import torch_impl
+        torch_impl.release_grid_handles()
+        gc.collect()
+    if args.device == "cuda" and args.library in ("articulus", "bard", "grid"):
+        import torch
+        torch.cuda.empty_cache()
 
 
-def make_cell(library, impl, native_impl, problem, model_name, robots, precision, device,
-              inputs, info, resident=False, articulus_cpu="native"):
-    if library == "bard" and problem in ("trajopt_fd", "trajopt_id", "bptt"):
-        raise NotSupported("Bard's autograd does not differentiate ABA or RNEA with respect to q")
-    if problem in ("trajopt_fd", "trajopt_id"):
-        return native_impl.make_trajopt(library, problem, model_name, robots, precision, device,
-                                        inputs, NotSupported, resident)
-    if library == "grid" and device == "cpu":
-        raise NotSupported("GRiD runs on CUDA only")
-    if problem == "sim_dr" and library in ("grid", "bard"):
-        raise NotSupported("one inertia table per model, shared by every robot of a batch")
-    if library == "articulus" and problem == "sim" and device == "cpu":
-        return native_impl.ArticulusSimdSimulation(model_name, robots, precision, inputs, info)
-    if library == "articulus" and problem == "sim_dr" and device == "cpu":
-        return native_impl.ArticulusSimdSimulation(model_name, robots, precision, inputs, info)
-    if library == "articulus" and device == "cpu" and articulus_cpu == "native":
-        native = {"bptt": native_impl.ArticulusSimdBptt,
-                  "ik": native_impl.ArticulusSimdInverseKinematics}[problem]
-        return native(model_name, robots, precision, inputs, info)
-    lib = impl.LIBRARIES[library](model_name, robots, precision, device, ik=problem == "ik")
+def make_cells(args, problem, model_name, robots, inputs, info):
+    """{mode: (cell, call)}: the timed callables of one problem instance."""
+    from problems import native_impl, spec
+    library, device, precision, threads = args.library, args.device, args.precision, args.threads
+    floating = spec.floating_base(problem, model_name)
+    trajopt = problem in ("trajopt_fd", "trajopt_id")
+    if library == "pinocchio":
+        from problems import pinocchio_impl
+        cell = pinocchio_impl.make(problem, model_name, robots, threads, inputs, info)
+        return {"compute": (cell, cell.run)}
     if library == "articulus" and device == "cpu":
-        lib.name = "Articulus torch"
-    return impl.PROBLEMS[problem](lib, inputs, info)
+        if trajopt:
+            cell = native_impl.make_trajopt(library, problem, model_name, robots, precision,
+                                            device, threads, args.scheme, inputs, False)
+        else:
+            cell = native_impl.SIMD_PROBLEMS[problem](problem, model_name, robots, precision,
+                                                      threads, args.scheme, inputs, info)
+        return {"compute": (cell, cell.run)}
+    if trajopt and library != "frax":
+        cells = {}
+        modes = ("compute",) if device == "cpu" else ("compute", "end-to-end")
+        for mode in modes:
+            cell = native_impl.make_trajopt(library, problem, model_name, robots, precision,
+                                            device, threads, args.scheme, inputs,
+                                            mode == "compute" and device == "cuda")
+            cells[mode] = (cell, cell.run)
+        return cells
+    if library == "frax":
+        from problems import frax_impl
+        cell = frax_impl.make(problem, model_name, robots, precision, device, threads, inputs,
+                              info)
+    else:
+        from problems import torch_impl
+        lib = torch_impl.make_library(library, model_name, robots, precision, device, floating,
+                                      info, problem)
+        cell = torch_impl.PROBLEMS[problem](lib, inputs, info)
+    modes = ("compute",) if device == "cpu" else ("compute", "end-to-end")
+    return {mode: (cell, lambda mode=mode: cell.run(mode)) for mode in modes}
+
+
+def main():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    args = parse_args()
+    if args.check:
+        from problems.check import check_directory
+        sys.exit(check_directory(args.check))
+    configure_environment(args)
+
+    import numpy as np
+    import articulus
+    from problems import spec
+
+    if args.library in ("articulus", "bard", "grid"):
+        import torch
+        torch.set_num_threads(args.threads)
+        from problems import torch_impl
+        # GRiD's torch ops and Bard's TorchScript copy between the host and the device inside
+        # every call, which no CUDA graph can capture, and a failed capture can leave the
+        # context unusable.
+        torch_impl.Problem.graphs = args.library == "articulus"
+
+    backend = backend_name(args)
+    out = Path(args.out)
+    (out / "outputs").mkdir(parents=True, exist_ok=True)
+    name = f"{args.library}-{args.device}-{args.precision}-{args.threads}t"
+    if args.scheme == "loop":
+        name += "-loop"
+    handle = open(out / f"{name}.csv", "w", newline="")
+    writer = csv.writer(handle)
+    writer.writerow(CSV_FIELDS)
+
+    def record(problem, model_name, robots, mode, seconds):
+        ns = "" if seconds is None else f"{seconds * 1e9:.10g}"
+        per = "" if seconds is None else f"{seconds * 1e9 / robots:.10g}"
+        writer.writerow(["problems", model_name, "random", args.precision, problem, backend,
+                         robots, problem, mode, ns, per, ""])
+        handle.flush()
+
+    for problem in args.problems:
+        reason = unsupported(args, problem)
+        if reason:
+            print(f"SKIP {backend} {problem}: {reason}", flush=True)
+            continue
+        for model_name in args.models:
+            if model_name not in spec.problem_models(problem):
+                continue
+            info = spec.model_info(articulus, model_name, spec.floating_base(problem, model_name))
+            for robots in args.robots:
+                inputs = spec.make_inputs(articulus, problem, model_name, robots, args.seed)
+                label = f"{backend} {problem} {model_name} {args.precision} robots={robots}"
+                try:
+                    cells = make_cells(args, problem, model_name, robots, inputs, info)
+                except (NotImplementedError, RuntimeError) as error:
+                    if out_of_memory(error):
+                        print(f"OOM {label}", flush=True)
+                        record(problem, model_name, robots, "oom", None)
+                    else:
+                        print(f"SKIP {label}: {type(error).__name__}: "
+                              f"{str(error).splitlines()[0][:200]}", flush=True)
+                    break
+                stop = False
+                for mode, (cell, call) in cells.items():
+                    try:
+                        seconds = time_samples(call, args.samples, args.sample_ms,
+                                               args.warmup_ms, args.max_call_s)
+                    except Exception as error:   # the library cannot run this cell
+                        if out_of_memory(error):
+                            print(f"OOM {label} {mode}", flush=True)
+                            record(problem, model_name, robots, "oom", None)
+                        else:
+                            print(f"SKIP {label} {mode}: {type(error).__name__}: "
+                                  f"{str(error).splitlines()[0][:200]}", flush=True)
+                        stop = True
+                        break
+                    record(problem, model_name, robots, mode, seconds)
+                    print(f"RESULT problem={problem} model={model_name} backend={backend} "
+                          f"precision={args.precision} robots={robots} mode={mode} "
+                          f"ms={seconds * 1e3:.4f} us_per_robot={seconds * 1e6 / robots:.4f}",
+                          flush=True)
+                    if mode == "compute" and robots in args.save_robots:
+                        np.savez(out / "outputs" / f"{problem}-{model_name}-{args.precision}-"
+                                 f"{robots}-{backend}.npz", **cell.outputs(call()))
+                    if seconds > args.max_call_s:
+                        print(f"BUDGET {label}: {seconds:.1f} s per call, larger batches "
+                              "skipped", flush=True)
+                        stop = True
+                del cells, cell, call
+                gc.collect()
+                if stop:
+                    break
+            release_device_memory(args)
 
 
 if __name__ == "__main__":

@@ -286,40 +286,64 @@ coordinates, with a tolerance scaled by the output's largest entry: G1's acceler
 
 ### Problem benchmark script
 
-`scripts/benchmarks/problem_benchmark.py` times the whole problems of "Whole problems" above,
-one library per process (each needs its own environment: frax and JAX, GRiD's `grid-rbd`,
-Bard):
+`scripts/benchmarks/problem_benchmark.py` times the whole problems (sim, sim_contacts, sim_dr,
+trajopt_fd, trajopt_id, bptt, ik; `scripts/benchmarks/problems/spec.py` holds every constant)
+on Panda, Go2, G1 and Talos, one library, device, precision and thread count per process.
+`scripts/benchmarks/run_problems.sh` runs the published set, each process pinned like the
+matching C++ set, and checks the outputs:
 
 ```sh
-for library in articulus grid frax; do
-  for precision in float double; do
-    PYTHONPATH=build-prebuilt-pinocchio/python python3 scripts/benchmarks/problem_benchmark.py \
-      --library $library --precision $precision --device both --out problem-results
-  done
-done
-for precision in float double; do    # the "Articulus torch CPU" rows
-  PYTHONPATH=build-prebuilt-pinocchio/python python3 scripts/benchmarks/problem_benchmark.py \
-    --library articulus --articulus-cpu torch --device cpu --problems bptt ik \
-    --precision $precision --out problem-results
-done
-python3 scripts/benchmarks/problem_benchmark.py --check problem-results
-scripts/benchmarks/make_tables.py --compare problem-results --doc docs/benchmarks/*.md docs/benchmarks/results/*.md
+scripts/benchmarks/run_problems.sh --python VENV/bin/python \
+  --articulus build-prebuilt-pinocchio/python --out problem-results
 ```
 
-Every cell appends a row to `<library>-<precision>.csv` and saves its outputs next to it;
-`--check` compares every library's outputs with Articulus's. `--problems`, `--models` and
-`--robots` restrict a run, `--trajopt-io device` times the trajopt problems on CUDA with their
-inputs and outputs on the device (mode `device-resident`), `--cuda-graphs off` times the torch
-libraries' CUDA cells eagerly (the CSV's `mode` column says which, and the tables show both), and
-`--articulus-cpu torch` runs Articulus's CPU `bptt` and `ik` on `articulus.torch` instead of the
-native loops (the backend `Articulus torch-CPU`). A cell that runs out of device
-memory ends that model and device's batch sweep with a mode `oom` row. Before importing its
-framework the script sets one CPU thread for every library, and for frax its single-threaded
-`XLA_FLAGS`, no preallocation, a 95% memory cap and float32 matmuls on the GPU (JAX's default
-there is TF32); for GRiD it sets `GRID_RBD_CXX_STD=c++20` and
+or one process at a time:
+
+```sh
+PYTHONPATH=build-prebuilt-pinocchio/python taskset -c 0-7 python3 \
+  scripts/benchmarks/problem_benchmark.py --library articulus --device cpu --threads 8 \
+  --scheme loop --out problem-results
+python3 scripts/benchmarks/problem_benchmark.py --check problem-results
+```
+
+`--library` is `articulus`, `pinocchio` (the `pin` wheel), `frax`, `bard` or `grid`;
+`--device cpu|cuda`, `--precision float|double` (CPU runs are double), `--threads N` (CPU) and,
+for Articulus on the CPU, `--scheme simd` (`articulus.batch`, backends `SIMD`, `SIMD-<N>T`) or
+`--scheme loop` (the scalar algorithms looped over the robots on N threads, backends `CPU`,
+`CPU-<N>T`, as the C++ loop rows). The loops come from `_articulus_loops`, a module of the
+benchmarks only (`benchmarks/python/loops.cpp`, built next to the package with
+`ARTICULUS_BUILD_BENCHMARKS=ON` and never installed). Pinocchio's bindings hold the GIL, and
+its parallel API is forward dynamics only, so its threaded rows are the sim problem's (with
+`abaInParallel`); its other problems loop over the robots on one thread, and it has no bptt or
+ik (no autodiff in its Python API). CUDA cells are timed twice: `compute` (inputs resident on
+the device, results left there) and `end-to-end` (host inputs to host outputs); CPU cells are
+`compute`. Each cell is timed like `cross_library.py`'s rows: the first call (which compiles)
+untimed, then the median of `--samples` samples of about `--sample-ms`; a call slower than
+`--max-call-s` is timed once and ends that model's batch sweep, and so does a cell that runs
+out of device memory (a mode `oom` row). A problem a library cannot run prints a `SKIP` line
+with the reason.
+
+Articulus's CPU problems are Python around the library's batch calls: the library computes the
+dynamics, kinematics, Jacobians and their VJPs, and NumPy does the rest, batched over the
+robots on one thread. For the simulations and BPTT that rest is a few vector operations per
+step. For IK it is the damped least-squares linear algebra (the world-aligned Jacobians,
+`J J^T`, two solves and the backward pass through them), which takes about 90% of the time
+(G1, 512 robots: 350 ms, of which the Articulus calls take 30-40 ms). So the IK's
+`SIMD-<N>T` and `CPU-<N>T` rows are no faster than one thread: they time NumPy. Written in C++
+next to the library calls, for example one robot per thread as in the loop scheme, that
+algebra would scale with the threads like the rest; that is not difficult with Articulus's
+C++ API, but the published rows keep NumPy, since every other library's glue is its own
+framework's too.
+
+Every process writes `<library>-<device>-<precision>-<threads>t[-loop].csv` in the C++ CSV
+schema (family `problems`, the problem as scenario and algorithm), and the outputs of the
+batch sizes in `--save-robots` to `outputs/`; `--check DIR` compares every backend's outputs
+with Articulus's double ones. Before importing its framework the script sets the thread count
+for every library, and for frax its `XLA_FLAGS` (with several CPU threads the batch is split
+over that many JAX host devices), no preallocation, a 95% memory cap and float32 matmuls on the
+GPU (JAX's default there is TF32); for GRiD, `GRID_RBD_CXX_STD=c++20` and
 `NVCC_APPEND_FLAGS=-DGLOG_USE_GLOG_EXPORT`, without which GRiD's per-robot build fails against
-a system PyTorch. Every cell loads its own model; `articulus.torch` releases the cached
-workspaces of a model once nothing else holds it, so a library's whole run fits in one process.
+a system PyTorch.
 
 ### Python overhead
 
