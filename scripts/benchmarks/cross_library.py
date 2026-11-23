@@ -15,7 +15,7 @@ make_tables.py joins them with the Articulus rows of the C++ run. Articulus itse
 here: its rows come from run_benchmarks.sh.
 
 Every row times the library's own fastest path for that quantity (see adapters/*.py and the
-capability table in docs/benchmarks/cross-library.md): a native function, or the framework's
+capability table in docs/benchmarks/methodology.md): a native function, or the framework's
 autodiff of one (JAX jvp/vjp/jacfwd, torch.func), or a library matrix and a matvec. Rows a
 library cannot produce are left out. "compute" keeps inputs and outputs where the library
 computes (host memory on CPU, device memory on GPU); "end-to-end" on GPU starts from host

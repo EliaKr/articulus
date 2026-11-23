@@ -222,6 +222,6 @@ MJCF loading, closed loops, second-order derivatives and the NEON/AVX-512 backen
 ## How does it compare with Pinocchio, GRiD, frax and Bard?
 
 The [benchmark report](benchmarks/index.md) measures every algorithm against Pinocchio on one robot and
-on threads, and whole problems against GRiD, frax and Bard on batches
-([cross-library comparisons](benchmarks/cross-library.md)). The
+on threads, and against GRiD, frax and Bard on batches, algorithm by algorithm and on whole problems
+([individual algorithms](benchmarks/algorithms.md) and [whole problems](benchmarks/problems.md)). The
 [README](https://github.com/upatras-lar/articulus#feature-comparison) compares their features.

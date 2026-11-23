@@ -10,7 +10,7 @@ or two passes over the robot, without ever forming the matrix:
   L/\partial y$ it returns $\partial L/\partial x$, the gradient of a loss.
 
 Both cost about two to three times the algorithm itself, instead of about `nv` times for the matrix (see
-[Benchmarks](../benchmarks/results/products.md)).
+[Benchmarks](../benchmarks/index.md#at-a-glance)).
 
 ## JVP: one direction
 
