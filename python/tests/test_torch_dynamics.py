@@ -199,17 +199,24 @@ def mimic_chain_model():
     return model
 
 
-@pytest.mark.parametrize("threads", [1, 3])
+needs_cuda = pytest.mark.skipif(
+    arti.cuda is None or not arti.cuda.is_available() or not torch.cuda.is_available(),
+    reason="no CUDA build or device available (for articulus, or for PyTorch)")
+
+
+@pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda:0", marks=needs_cuda)])
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
 @pytest.mark.parametrize("kind", ["fixed", "floating", "mimic"])
-def test_aba_backward_reuses_the_forward_factorization(kind, dtype, threads, monkeypatch):
-    # On the CPU the backward of aba starts from the factorization its forward kept (no second
-    # ABA): its gradients are those of the path that runs ABA again, also after another call
-    # reused the workspace in between.
+def test_aba_backward_reuses_the_forward_factorization(kind, dtype, device, monkeypatch):
+    # The backward of aba starts from the factorization its forward kept (no second ABA): its
+    # gradients are those of the path that runs ABA again, also after another call reused the
+    # workspace in between. cpuN: the CPU on N threads.
     model = {"fixed": fixed_base_model, "floating": floating_base_model,
              "mimic": mimic_chain_model}[kind]()
     if dtype == torch.float32:
         model = model.to_float32()
+    options = {"threads": int(device[3:])} if device.startswith("cpu") else {}
+    device = "cpu" if device.startswith("cpu") else device
     n = 9
     joints = model.nv - 6 if kind == "floating" else model.nv
 
@@ -218,20 +225,24 @@ def test_aba_backward_reuses_the_forward_factorization(kind, dtype, threads, mon
         inputs = [leaf((n, 6), 1)] if kind == "floating" else []
         inputs += [leaf((n, 1), 2 + i) for i in range(joints)]
         v, tau = leaf((n, model.nv), 20), leaf((n, model.nv), 21)
-        inputs = [x.detach().to(dtype).requires_grad_() for x in inputs + [v, tau]]
+        inputs = [x.detach().to(dtype=dtype, device=device).requires_grad_()
+                  for x in inputs + [v, tau]]
         *q_parts, v, tau = inputs
         if kind == "floating":
             q = build_config(model, q_parts[0], q_parts[1:])
         else:
             q = torch.cat(q_parts, dim=1)
-        a = at.aba(model, q, v, tau, threads=threads)
-        at.aba(model, q, v.detach() + 1, tau.detach() * 2, threads=threads)  # same workspace
-        (a * leaf((n, model.nv), 22).detach().to(dtype)).sum().backward()
+        a = at.aba(model, q, v, tau, **options)
+        at.aba(model, q, v.detach() + 1, tau.detach() * 2, **options)  # same workspace
+        bar = leaf((n, model.nv), 22).detach().to(dtype=dtype, device=device)
+        (a * bar).sum().backward()
         return [a.detach()] + [x.grad for x in inputs]
 
     calls = []
-    native = at._batch._aba_vjp_from_factors
-    monkeypatch.setattr(at._batch, "_aba_vjp_from_factors",
+    module, name = ((at._cuda, "_aba_vjp_from_factors_cuda") if device != "cpu"
+                    else (at._batch, "_aba_vjp_from_factors"))
+    native = getattr(module, name)
+    monkeypatch.setattr(module, name,
                         lambda *args, **kwargs: calls.append(1) or native(*args, **kwargs))
     expected = gradients(False)
     assert not calls
@@ -239,7 +250,7 @@ def test_aba_backward_reuses_the_forward_factorization(kind, dtype, threads, mon
     assert calls
     tolerance = 1e-4 if dtype == torch.float32 else 1e-10
     for value, reference in zip(actual, expected):
-        np.testing.assert_allclose(value.numpy(), reference.numpy(), atol=tolerance,
+        np.testing.assert_allclose(value.cpu().numpy(), reference.cpu().numpy(), atol=tolerance,
                                    rtol=tolerance)
 
 

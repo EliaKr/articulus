@@ -6,10 +6,12 @@
 // and why that is enough, is explained there.
 //
 // The kept array is one device buffer the caller owns, AbaFactorLayout::entries() entries of the
-// precision: U (body * 6 + column) and the mimic clusters' Ub and Ustar (two per open slot), as
-// spatial forces, then D (body * 36 + row * 6 + column), Dinv (body) and the clusters' Dstar, then
-// the batch's a (robot-major, robot * nv + coordinate). The per-body arrays are coordinate-major
-// like the workspace's (entry * batch + robot); the clusters' are robot-major like theirs.
+// precision: U (one per velocity coordinate, v_index + column) and the mimic clusters' Ub and
+// Ustar (two per open slot), as spatial forces, then D (six per velocity coordinate, its row of
+// the joint's factor: (v_index + row) * 6 + column), Dinv (body) and the clusters' Dstar, then the
+// batch's a (robot-major, robot * nv + coordinate). The per-coordinate and per-body arrays are
+// coordinate-major like the workspace's (entry * batch + robot); the clusters' are robot-major like
+// theirs. Every entry is written by the forward.
 
 #include <articulus/batch/cuda/batch.hpp>
 #include <articulus/config.hpp>
@@ -30,14 +32,14 @@ namespace articulus::cuda::detail
         // Spatial forces (U, then Ub and Ustar) and the scalars after them.
         ARTICULUS_HD std::size_t forces() const
         {
-            return (6 * static_cast<std::size_t>(bodies) + 2 * static_cast<std::size_t>(k))
+            return (static_cast<std::size_t>(nv) + 2 * static_cast<std::size_t>(k))
                 * static_cast<std::size_t>(batch);
         }
 
         ARTICULUS_HD std::size_t scalars() const
         {
-            return (37 * static_cast<std::size_t>(bodies) + static_cast<std::size_t>(k2)
-                       + static_cast<std::size_t>(nv))
+            return (7 * static_cast<std::size_t>(nv) + static_cast<std::size_t>(bodies)
+                       + static_cast<std::size_t>(k2))
                 * static_cast<std::size_t>(batch);
         }
 
@@ -50,17 +52,18 @@ namespace articulus::cuda::detail
 
         ARTICULUS_HD SpatialForce<T>* mimic_forces(T* kept) const
         {
-            return U(kept) + 6 * static_cast<std::size_t>(bodies) * batch;
+            return U(kept) + static_cast<std::size_t>(nv) * batch;
         }
 
         ARTICULUS_HD T* D_factor(T* kept) const
         {
-            return reinterpret_cast<T*>(mimic_forces(kept) + 2 * static_cast<std::size_t>(k) * batch);
+            return reinterpret_cast<T*>(
+                mimic_forces(kept) + 2 * static_cast<std::size_t>(k) * batch);
         }
 
         ARTICULUS_HD T* D_inverse_scalar(T* kept) const
         {
-            return D_factor(kept) + 36 * static_cast<std::size_t>(bodies) * batch;
+            return D_factor(kept) + 6 * static_cast<std::size_t>(nv) * batch;
         }
 
         ARTICULUS_HD T* mimic_dstar(T* kept) const
@@ -80,15 +83,15 @@ namespace articulus::cuda::detail
     // aba(), also writing its factorization and a into `kept` (aba_factor_layout(batch).entries()
     // entries on the batch's device); the accelerations also go to the batch's a, as aba()'s.
     template <class T>
-    void aba_keep_factors(const DeviceModel<T>& model, Batch<T>& batch, T* kept,
-        cudaStream_t stream);
+    void aba_keep_factors(
+        const DeviceModel<T>& model, Batch<T>& batch, T* kept, cudaStream_t stream);
 
     // aba_vjp()'s tau_bar, q_bar and v_bar (the batch's aba_vjp_* outputs) from what
     // aba_keep_factors() left in `kept` for the same q, v, tau and external forces, with the
     // batch's uploaded a_bar.
     template <class T>
-    void aba_vjp_from_factors(const DeviceModel<T>& model, Batch<T>& batch, const T* kept,
-        cudaStream_t stream);
+    void aba_vjp_from_factors(
+        const DeviceModel<T>& model, Batch<T>& batch, const T* kept, cudaStream_t stream);
 
     extern template AbaFactorLayout<float> aba_factor_layout<float>(Batch<float>&);
     extern template AbaFactorLayout<double> aba_factor_layout<double>(Batch<double>&);

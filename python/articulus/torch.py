@@ -1569,8 +1569,8 @@ def _aba_vjp(q, v, tau, a_bar, model, spec):
     return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(tau_bar, v)
 
 
-# Whether the backward of aba on the CPU starts from the factorization its forward kept (False:
-# it runs ABA again, the memory-light path).
+# Whether the backward of aba starts from the factorization its forward kept (False: it runs ABA
+# again, the memory-light path).
 _KEEP_ABA_FACTORS = True
 
 
@@ -1605,6 +1605,50 @@ def _aba_vjp_kept(q, v, tau, kept, a_bar, model, spec):
         _call_workspace(model, spec, v), _host_array(q), _host_array(v), _host_array(tau),
         _host(kept), _host_array(a_bar))
     return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(tau_bar, v)
+
+
+def _aba_keep_cuda_shape(q, v, tau, model, spec):
+    """`aba_keep_cuda`'s outputs; the kept array grows linearly with the batch, which may be
+    symbolic here."""
+    torch = _require_torch()
+    per_robot = _cuda._aba_kept_entries_cuda(_OBJECTS[model], 1)
+    return (v.new_empty(v.shape), v.new_empty((per_robot * v.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("aba_keep_cuda(Tensor q, Tensor v, Tensor tau, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _aba_keep_cuda_shape)
+def _aba_keep_cuda(q, v, tau, model, spec):
+    """`aba` on CUDA, also returning what `aba_vjp_kept_cuda` needs: its factorization of M(q)
+    and a on the device, and the workspace's parameter version on the host (no synchronization to
+    read it back; an output of this op, so that it is the forward's: see `_aba_keep`)."""
+    batch = _call_workspace(model, spec, v)
+    kept = v.new_empty((_cuda._aba_kept_entries_cuda(_OBJECTS[model], v.shape[0]),))
+
+    def keep(batch, stream, out=None):
+        return _cuda._aba_keep_factors_cuda(batch, kept.data_ptr(), kept.numel(), stream=stream,
+                                            out=out)
+
+    a = _bound_call(keep, batch, _stream(v), {"q": q, "v": v, "tau": tau}, {"a": _empty(v)[0]})
+    return a, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("aba_vjp_kept_cuda(Tensor q, Tensor v, Tensor tau, Tensor kept, Tensor version, "
+         "Tensor a_bar, int model, int spec) -> (Tensor, Tensor, Tensor)", _shaped(_NV, _NV, _NV))
+def _aba_vjp_kept_cuda(q, v, tau, kept, version, a_bar, model, spec):
+    """`aba_vjp` on CUDA from what `aba_keep_cuda` returned for the same inputs (no second ABA)."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(a_bar, version, model, spec)
+
+    def vjp(batch, stream, out=None):
+        return _cuda._aba_vjp_from_factors_cuda(batch, kept.data_ptr(), kept.numel(),
+                                                stream=stream, out=out)
+
+    tau_bar, q_bar, v_bar = _bound_call(
+        vjp, _call_workspace(model, spec, v), _stream(v),
+        {"q": q, "v": v, "tau": tau, "a_bar": a_bar},
+        dict(zip(("aba_vjp_tau_bar", "aba_vjp_q_bar", "aba_vjp_v_bar"), _empty(v, 3))))
+    return q_bar, v_bar, tau_bar
 
 
 @_native("aba_jvp(Tensor q, Tensor v, Tensor tau, Tensor dq, Tensor dv, Tensor dtau, int model, "
@@ -1751,10 +1795,13 @@ def _make_dynamics_impl(kind: str, names: tuple) -> type:
                 _check_state(torch, value, name, nv, q_value)
             _bind(ctx, model, spec)
             ctx.save_for_forward(q_value, *values)
-            # On the CPU, ABA keeps its factorization for the backward, which then does not run
-            # ABA again (see _aba_keep).
-            ctx.kept = (_KEEP_ABA_FACTORS and kind == "aba" and not q_value.is_cuda
-                        and any(ctx.needs_input_grad))
+            # ABA keeps its factorization for the backward, which then does not run ABA again
+            # (see _aba_keep and _aba_keep_cuda).
+            ctx.kept = _KEEP_ABA_FACTORS and kind == "aba" and any(ctx.needs_input_grad)
+            if ctx.kept and q_value.is_cuda:
+                result, kept, version = _call("aba_keep_cuda", q_value, *values, *ctx.native)
+                ctx.save_for_backward(q_value, *values, kept, version)
+                return result
             if ctx.kept:
                 result, kept = _call("aba_keep", q_value, *values, *ctx.native)
                 ctx.save_for_backward(q_value, *values, kept)
@@ -1764,7 +1811,8 @@ def _make_dynamics_impl(kind: str, names: tuple) -> type:
 
         @staticmethod
         def backward(ctx, grad):
-            native = f"{kind}_vjp_kept" if ctx.kept else f"{kind}_vjp"
+            native = f"{kind}_vjp" if not ctx.kept else (
+                "aba_vjp_kept_cuda" if grad.is_cuda else "aba_vjp_kept")
             bars = _call(native, *ctx.saved_tensors, grad, *ctx.native)
             return (None, *bars, None, None)
 

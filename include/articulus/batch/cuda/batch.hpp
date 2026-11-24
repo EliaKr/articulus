@@ -131,7 +131,10 @@ namespace articulus::cuda
         template <class T> struct ConstraintAccess;
         template <class T> struct StepAccess;
         template <class T> struct ConfigurationAccess;
-        template <class T> struct AbaFactorAccess;
+        template <class T>
+        void aba_keep_factors(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
+        template <class T>
+        void aba_vjp_from_factors(const DeviceModel<T>&, Batch<T>&, const T*, cudaStream_t);
     } // namespace detail
 
     template <class T> void forward_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -852,6 +855,8 @@ namespace articulus::cuda
             block_scratch_aba_robots_ = -1;
             block_scratch_aba_jvp_robots_ = -1;
             block_scratch_aba_vjp_robots_ = -1;
+            block_scratch_aba_factor_robots_[0] = -1;
+            block_scratch_aba_factor_robots_[1] = -1;
             automatic_forward_kinematics_threads_ = 0;
             automatic_update_frames_threads_ = 0;
             automatic_jacobian_threads_ = 0;
@@ -2691,8 +2696,10 @@ namespace articulus::cuda
         int automatic_configuration_integrate_threads_ { };
         // The step kernels (src/cuda/step.cu): update, its tangent and cotangent, and the finish.
         int automatic_step_threads_[4] { };
-        // The kept-factor ABA and its VJP (algorithm/cuda/detail/aba_factors.hpp).
+        // The kept-factor ABA and its VJP (algorithm/cuda/detail/aba_factors.hpp), and their
+        // block-scratch robots per block (as block_scratch_aba_robots_).
         int automatic_aba_factor_threads_[2] { };
+        int block_scratch_aba_factor_robots_[2] { -1, -1 };
         // The configuration derivative kernels (src/cuda/configuration_derivatives.cu): the JVP,
         // VJP and dense Jacobians of integrate, difference and interpolate.
         int automatic_configuration_derivative_threads_[9] { };
@@ -4202,7 +4209,11 @@ namespace articulus::cuda
         template <class U> friend struct detail::ConstraintAccess;
         template <class U> friend struct detail::StepAccess;
         template <class U> friend struct detail::ConfigurationAccess;
-        template <class U> friend struct detail::AbaFactorAccess;
+        template <class U>
+        friend void detail::aba_keep_factors(const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
+        template <class U>
+        friend void detail::aba_vjp_from_factors(
+            const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
         template <class U>
         friend void coriolis_matrix(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>

@@ -455,8 +455,9 @@ def test_native_ops_pass_opcheck(device):
     """Every native op the representative calls reach agrees with its registered shape function,
     schema and dispatch (torch.library.opcheck), on the arguments it was called with."""
     calls = recorded_natives(device)
-    cpu_only = {"aba_keep", "aba_vjp_kept"}
-    assert set(calls) == set(at._NATIVES) - (cpu_only if device != "cpu" else set())
+    other_device = ({"aba_keep_cuda", "aba_vjp_kept_cuda"} if device == "cpu"
+                    else {"aba_keep", "aba_vjp_kept"})
+    assert set(calls) == set(at._NATIVES) - other_device
     for name, args in sorted(calls.items()):
         args = tuple(arg.detach().clone() if isinstance(arg, torch.Tensor) else arg for arg in args)
         if name == "checked_parameters":   # eager mode passes the version as an int

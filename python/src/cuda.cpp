@@ -2,6 +2,8 @@
 
 #include <articulus/cuda.hpp>
 
+#include <articulus/algorithm/cuda/detail/aba_factors.hpp>
+
 #include <cuda_runtime_api.h>
 
 #include <map>
@@ -5075,6 +5077,60 @@ namespace articulus_py
                 "in a batch the DeviceModel keeps per batch size (shared parameters). "
                 "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
                 "wrenches, are read in place too.");
+            // Private (articulus.torch): aba also writing its factorization and a into a
+            // caller-owned device array (algorithm/cuda/detail/aba_factors.hpp; its entries from
+            // _aba_kept_entries_cuda), and aba_vjp from it, both on a batch's bound arrays.
+            m.def(
+                "_aba_kept_entries_cuda",
+                [](const PyModel<T>& model, std::size_t robots) {
+                    const articulus::ModelView<T> view = model.model.view();
+                    int k = 0, k2 = 0;
+                    if (view.nmimic > 0) {
+                        k = view.alive_offset[view.njoints];
+                        for (int body = 0; body < view.njoints; ++body) {
+                            const int slots = view.alive_offset[body + 1] - view.alive_offset[body];
+                            k2 += slots * slots;
+                        }
+                    }
+                    return cu::detail::AbaFactorLayout<T> { static_cast<int>(robots), view.njoints,
+                        k, k2, view.nv }
+                        .entries();
+                },
+                "model"_a, "robots"_a);
+            m.def(
+                "_aba_keep_factors_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { }, { cu::BatchArray::a },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::aba_factor_layout(batch).entries() == entries,
+                                "kept factors: wrong size for this batch");
+                            cu::detail::aba_keep_factors(
+                                device, batch, reinterpret_cast<T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_aba_vjp_from_factors_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { },
+                        { cu::BatchArray::aba_vjp_tau_bar, cu::BatchArray::aba_vjp_q_bar,
+                            cu::BatchArray::aba_vjp_v_bar },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::aba_factor_layout(batch).entries() == entries,
+                                "kept factors: wrong size for this batch");
+                            cu::detail::aba_vjp_from_factors(
+                                device, batch, reinterpret_cast<const T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             simple(
                 "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass,
                 "Mass matrices, (batch, nv, nv).");

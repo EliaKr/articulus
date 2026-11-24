@@ -377,6 +377,7 @@ if(ARTICULUS_BUILD_CUDA)
     set(_articulus_cuda_sources
         src/cuda/batch.cu
         src/cuda/aba.cu
+        src/cuda/aba_factors.cu
         src/cuda/center_of_mass.cu
         src/cuda/centroidal.cu
         src/cuda/configuration.cu
