@@ -93,6 +93,20 @@ namespace articulus::cuda::detail
     void aba_vjp_from_factors(
         const DeviceModel<T>& model, Batch<T>& batch, const T* kept, cudaStream_t stream);
 
+    // inverse_mass_matvec(), also writing its factorization and z (in a's place) into `kept`
+    // (aba_factor_layout(batch).entries() entries); z also goes to the batch's
+    // inverse_mass_matvec_z, as inverse_mass_matvec()'s.
+    template <class T>
+    void inverse_mass_matvec_keep_factors(
+        const DeviceModel<T>& model, Batch<T>& batch, T* kept, cudaStream_t stream);
+
+    // inverse_mass_matvec_vjp()'s q_bar and x_bar (the batch's inverse_mass_matvec_vjp_*
+    // outputs) from what inverse_mass_matvec_keep_factors() left in `kept` for the same q, with
+    // the batch's uploaded cotangent (y_bar): no factorization.
+    template <class T>
+    void inverse_mass_matvec_vjp_from_factors(
+        const DeviceModel<T>& model, Batch<T>& batch, const T* kept, cudaStream_t stream);
+
     extern template AbaFactorLayout<float> aba_factor_layout<float>(Batch<float>&);
     extern template AbaFactorLayout<double> aba_factor_layout<double>(Batch<double>&);
     extern template void aba_keep_factors<float>(
@@ -102,6 +116,15 @@ namespace articulus::cuda::detail
     extern template void aba_vjp_from_factors<float>(
         const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
     extern template void aba_vjp_from_factors<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
+
+    extern template void inverse_mass_matvec_keep_factors<float>(
+        const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
+    extern template void inverse_mass_matvec_keep_factors<double>(
+        const DeviceModel<double>&, Batch<double>&, double*, cudaStream_t);
+    extern template void inverse_mass_matvec_vjp_from_factors<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
+    extern template void inverse_mass_matvec_vjp_from_factors<double>(
         const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
 
 } // namespace articulus::cuda::detail

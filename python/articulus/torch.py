@@ -1577,6 +1577,9 @@ _KEPT_NATIVES = {
     ("aba", False): ("aba_keep", "aba_vjp_kept"),
     ("aba", True): ("aba_keep_cuda", "aba_vjp_kept_cuda"),
     ("rnea", True): ("rnea_keep_cuda", "rnea_vjp_kept_cuda"),
+    ("inverse_mass_matvec", False): ("inverse_mass_matvec_keep", "inverse_mass_matvec_vjp_kept"),
+    ("inverse_mass_matvec", True): ("inverse_mass_matvec_keep_cuda",
+                                    "inverse_mass_matvec_vjp_kept_cuda"),
 }
 
 
@@ -1788,6 +1791,73 @@ def _inverse_mass_matvec(q, x, model, spec):
         return _cuda.inverse_mass_matvec_cuda(batch, stream=stream, out=_take_out())
     return _from_host(_batch.inverse_mass_matvec(batch, _host_array(q),
                                                               _host_array(x)), x)
+
+
+def _inverse_mass_matvec_keep_shape(q, x, model, spec):
+    """`inverse_mass_matvec_keep`'s outputs; its kept array as `aba_keep`'s, with z for a."""
+    model, spec = _OBJECTS[model], _OBJECTS[spec]
+    per_group, width = _batch._aba_factors_layout(spec if not isinstance(spec, int) else model)
+    batch, nv = x.shape
+    entries = per_group * ((batch + width - 1) // width) + batch * nv + 8 // x.element_size()
+    return x.new_empty(x.shape), x.new_empty((entries,))
+
+
+@_native("inverse_mass_matvec_keep(Tensor q, Tensor x, int model, int spec) -> (Tensor, Tensor)",
+         _inverse_mass_matvec_keep_shape)
+def _inverse_mass_matvec_keep(q, x, model, spec):
+    """`inverse_mass_matvec` on the CPU, also returning what `inverse_mass_matvec_vjp_kept` needs:
+    its factorization of M(q), z, and the workspace's parameter version (see `_aba_keep`)."""
+    z, kept = _batch._inverse_mass_matvec_keep_factors(_call_workspace(model, spec, x),
+                                                       _host_array(q), _host_array(x))
+    return _from_host(z, x), _require_torch().from_numpy(kept)
+
+
+@_native("inverse_mass_matvec_vjp_kept(Tensor q, Tensor x, Tensor kept, Tensor z_bar, int model, "
+         "int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _inverse_mass_matvec_vjp_kept(q, x, kept, z_bar, model, spec):
+    """`inverse_mass_matvec_vjp` on the CPU from what `inverse_mass_matvec_keep` returned for the
+    same inputs: no factorization (the plain one runs two)."""
+    q_bar, x_bar = _batch._inverse_mass_matvec_vjp_from_factors(
+        _call_workspace(model, spec, x), _host_array(q), _host(kept), _host_array(z_bar))
+    return _from_host(q_bar, x), _from_host(x_bar, x)
+
+
+def _inverse_mass_matvec_keep_cuda_shape(q, x, model, spec):
+    """`inverse_mass_matvec_keep_cuda`'s outputs; the kept array as `aba_keep_cuda`'s."""
+    torch = _require_torch()
+    per_robot = _cuda._aba_kept_entries_cuda(_OBJECTS[model], 1)
+    return (x.new_empty(x.shape), x.new_empty((per_robot * x.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("inverse_mass_matvec_keep_cuda(Tensor q, Tensor x, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _inverse_mass_matvec_keep_cuda_shape)
+def _inverse_mass_matvec_keep_cuda(q, x, model, spec):
+    """`inverse_mass_matvec` on CUDA, also returning what `inverse_mass_matvec_vjp_kept_cuda`
+    needs: its factorization and z on the device, and the workspace's parameter version on the
+    host (see `_aba_keep_cuda`)."""
+    batch = _call_workspace(model, spec, x)
+    stream = _stream(x)
+    kept = x.new_empty((_cuda._aba_kept_entries_cuda(_OBJECTS[model], x.shape[0]),))
+    _upload_state(batch, stream, q, tangents={"dtau": x})
+    z = _cuda._inverse_mass_matvec_keep_factors_cuda(batch, kept.data_ptr(), kept.numel(),
+                                                     stream=stream)
+    return z, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("inverse_mass_matvec_vjp_kept_cuda(Tensor q, Tensor x, Tensor kept, Tensor version, "
+         "Tensor z_bar, int model, int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _inverse_mass_matvec_vjp_kept_cuda(q, x, kept, version, z_bar, model, spec):
+    """`inverse_mass_matvec_vjp` on CUDA from what `inverse_mass_matvec_keep_cuda` returned for the
+    same inputs: no factorization."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(z_bar, version, model, spec)
+    batch = _call_workspace(model, spec, x)
+    stream = _stream(x)
+    _upload_state(batch, stream, q, cotangents={"y_bar": z_bar})
+    q_bar, x_bar = _cuda._inverse_mass_matvec_vjp_from_factors_cuda(
+        batch, kept.data_ptr(), kept.numel(), stream=stream)
+    return q_bar, x_bar
 
 
 @_native("inverse_mass_matvec_vjp(Tensor q, Tensor x, Tensor y_bar, int model, int spec) "

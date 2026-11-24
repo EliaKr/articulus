@@ -19,6 +19,7 @@
 #include <articulus/algorithm/simd/coriolis_jvp.hpp>
 #include <articulus/algorithm/simd/coriolis_vjp.hpp>
 #include <articulus/algorithm/simd/detail/aba_factors.hpp>
+#include <articulus/algorithm/simd/detail/inverse_mass_matvec_factors.hpp>
 #include <articulus/algorithm/simd/detail/rnea_state.hpp>
 #include <articulus/algorithm/simd/detail/step_factors.hpp>
 #include <articulus/algorithm/simd/energy_jvp.hpp>
@@ -2990,6 +2991,67 @@ namespace articulus_py
                     return nb::make_tuple(tau_bar.object, q_bar.object, v_bar.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "factors"_a, "a_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            // Private (articulus.torch): inverse_mass_matvec also returning its factorization,
+            // z and the parameter version in one array (as _aba_keep_factors, with z for a), and
+            // inverse_mass_matvec_vjp from it.
+            sub.def(
+                "_inverse_mass_matvec_keep_factors",
+                [](B& b, const In2<T>& q, const In2<T>& x, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* px = input(b, x, b.nv(), "x");
+                    VecOut<T> z(b, b.nv());
+                    std::size_t packs { };
+                    {
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        packs = Factors<T>::packs(b.model(), b.workspace);
+                    }
+                    const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                    // The capsule is a Python object: made before the GIL is released.
+                    auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                    run_native(b.mutex, release_gil, [&] {
+                        Factors<T> factors(b.model(), b.workspace,
+                            reinterpret_cast<typename Factors<T>::pack_type*>(kept->values));
+                        simd::detail::inverse_mass_matvec_keep_factors(
+                            b.model(), b.workspace, factors, pq, px, z.data());
+                        T* tail = kept->values + packs * B::width;
+                        std::copy_n(z.data(), b.robots() * b.nv(), tail);
+                        const std::uint64_t version = b.parameter_version;
+                        std::memcpy(tail + b.robots() * b.nv(), &version, sizeof(version));
+                    });
+                    return nb::make_tuple(z.object,
+                        nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                            kept->values, { entries }, kept->owner)));
+                },
+                "workspace"_a, "q"_a, "x"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_inverse_mass_matvec_vjp_from_factors",
+                [](B& b, const In2<T>& q, const FactorStorage<T>& kept, const In2<T>& z_bar,
+                    bool release_gil) {
+                    using pack_type = typename Factors<T>::pack_type;
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pz_bar = input(b, z_bar, b.nv(), "z_bar");
+                    require(reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
+                        "factors: not aligned");
+                    VecOut<T> q_bar(b, b.nv()), x_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        const std::size_t packs = Factors<T>::packs(b.model(), b.workspace);
+                        require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
+                            "factors: wrong size for this workspace");
+                        const T* z = kept.data() + packs * B::width;
+                        if (stored_version(z + b.robots() * b.nv()) != b.parameter_version) {
+                            throw std::runtime_error(
+                                "the workspace's per-robot parameters changed between forward "
+                                "and backward; run backward before uploading new ones");
+                        }
+                        Factors<T> factors(b.model(), b.workspace,
+                            reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                        simd::detail::inverse_mass_matvec_vjp_from_factors(b.model(), b.workspace,
+                            factors, pq, z, pz_bar, q_bar.data(), x_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, x_bar.object);
+                },
+                "workspace"_a, "q"_a, "factors"_a, "z_bar"_a, nb::kw_only(),
                 "release_gil"_a = true);
             // Private (articulus.torch): rnea also returning its kept state and the parameter
             // version in one array (the state's packs, then the version, as for aba above), and

@@ -456,9 +456,11 @@ def test_native_ops_pass_opcheck(device):
     schema and dispatch (torch.library.opcheck), on the arguments it was called with."""
     calls = recorded_natives(device)
     other_device = ({"aba_keep_cuda", "aba_vjp_kept_cuda", "rnea_keep_cuda", "rnea_vjp_kept_cuda",
-                     "step_keep_cuda", "step_vjp_kept_cuda"}
+                     "step_keep_cuda", "step_vjp_kept_cuda", "inverse_mass_matvec_keep_cuda",
+                     "inverse_mass_matvec_vjp_kept_cuda"}
                     if device == "cpu" else {"aba_keep", "aba_vjp_kept", "step_keep",
-                                             "step_vjp_kept"})
+                                             "step_vjp_kept", "inverse_mass_matvec_keep",
+                                             "inverse_mass_matvec_vjp_kept"})
     assert set(calls) == set(at._NATIVES) - other_device
     for name, args in sorted(calls.items()):
         args = tuple(arg.detach().clone() if isinstance(arg, torch.Tensor) else arg for arg in args)

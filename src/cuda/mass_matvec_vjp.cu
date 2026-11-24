@@ -6,6 +6,7 @@
 #include <articulus/algorithm/detail/core/rnea_vjp.hpp>
 
 #include "detail/dynamics_context.hpp"
+#include "detail/kept_factors_context.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 
@@ -292,6 +293,107 @@ namespace articulus::cuda
             }
         }
 
+        // inverse_mass_matvec_kernel's work with the factorization written into `kept`
+        // (algorithm/cuda/detail/aba_factors.hpp), z too (in a's place).
+        template <class T, bool HasMimic>
+        __global__ void inverse_mass_matvec_keep_factors_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::AbaFactorLayout<T> layout, T* kept, const T* q,
+            const T* x, T* z)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::KeptFactorsContext<T, HasMimic, false> context { { model, workspace, nullptr,
+                nullptr, env, nullptr, nullptr, nullptr, nullptr } };
+            context.layout = layout;
+            context.kept = kept;
+            articulus::detail::algorithm_core::initialize_aba_position_only(context);
+            // Every kept entry is written: the position-only initialization does not reset the
+            // joints the way initialize_aba does.
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.reset_aba_joint(body);
+            }
+            bool ok;
+            if constexpr (HasMimic) {
+                articulus::detail::algorithm_core::initialize_mimic_clusters(context);
+                ok = articulus::detail::algorithm_core::backward_aba_clustered<false>(context);
+            } else {
+                ok = articulus::detail::algorithm_core::backward_aba_position_only<
+                    std::is_same_v<T, double>>(context);
+            }
+            const int nv = model.nv;
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
+                z[idx] = x[idx];
+            }
+            context.dtau_output = z;
+            context.ddq_output = z;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.tangent_force(body) = SpatialForce<T> { };
+            }
+            if constexpr (HasMimic) {
+                articulus::detail::algorithm_core::solve_mass_clustered_from_aba_factors(context);
+            } else {
+                articulus::detail::algorithm_core::solve_mass_from_aba_factors(context);
+            }
+            if (!ok) {
+                context.poison(z);
+            }
+            T* kept_z = layout.a(kept) + static_cast<std::size_t>(env) * nv;
+            for (int dof = 0; dof < nv; ++dof) {
+                kept_z[dof] = z[static_cast<std::size_t>(env) * nv + dof];
+            }
+        }
+
+        // inverse_mass_matvec_vjp_kernel from what inverse_mass_matvec_keep_factors_kernel left
+        // in `kept`: no factorization, and z the forward's own.
+        template <class T, bool HasMimic>
+        __global__ void inverse_mass_matvec_vjp_from_factors_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::AbaFactorLayout<T> layout, const T* kept,
+            const T* q, const T* zero_v, const T* z_bar, T* q_bar, T* x_bar, T* q_bar0, T* tau0,
+            T* discard)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            // Only the factor accessors' setters write through it, and this kernel calls none.
+            T* factors = const_cast<T*>(kept);
+            const T* z = layout.a(factors);
+            detail::KeptFactorsContext<T, HasMimic, false> context { { model, workspace, nullptr,
+                nullptr, env, nullptr, nullptr, nullptr, nullptr } };
+            context.layout = layout;
+            context.kept = factors;
+            const int nv = model.nv;
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
+                x_bar[idx] = z_bar[idx];
+            }
+            context.dtau_output = x_bar;
+            context.ddq_output = x_bar;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.tangent_force(body) = SpatialForce<T> { };
+            }
+            if constexpr (HasMimic) {
+                articulus::detail::algorithm_core::solve_mass_clustered_from_aba_factors(context);
+            } else {
+                articulus::detail::algorithm_core::solve_mass_from_aba_factors(context);
+            }
+            mass_matvec_vjp_device(context, model, zero_v, z, x_bar, tau0, q_bar, discard, tau0,
+                q_bar0, discard, env, workspace.batch_size);
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
+                q_bar[idx] = -q_bar[idx];
+            }
+        }
+
     } // namespace
 
     template <class T>
@@ -354,5 +456,76 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void inverse_mass_matvec_vjp<double>(
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+
+    namespace detail
+    {
+
+        template <class T>
+        void inverse_mass_matvec_keep_factors(
+            const DeviceModel<T>& model, Batch<T>& batch, T* kept, cudaStream_t stream)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            batch.validate_model(model);
+#else
+            (void)model;
+#endif
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            batch.ensure_jvp_scratch_storage();
+            const bool mimic = batch.model_view().nmimic > 0;
+            if (mimic) {
+                batch.ensure_mimic_cluster_storage();
+            }
+            const auto kernel = mimic ? inverse_mass_matvec_keep_factors_kernel<T, true>
+                                      : inverse_mass_matvec_keep_factors_kernel<T, false>;
+            launch_kernel(batch, kernel, batch.automatic_inverse_mass_factor_threads_[0], stream,
+                "kept-factor inverse-mass-matvec kernel launch", batch.model_view(),
+                batch.workspace_view(), aba_factor_layout(batch), kept, batch.q_data(),
+                batch.dtau_data(), batch.inverse_mass_matvec_z_device());
+        }
+
+        template <class T>
+        void inverse_mass_matvec_vjp_from_factors(
+            const DeviceModel<T>& model, Batch<T>& batch, const T* kept, cudaStream_t stream)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            batch.validate_model(model);
+#else
+            (void)model;
+#endif
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            batch.ensure_vjp_scratch_storage();
+            batch.ensure_jvp_scratch_storage();
+            batch.ensure_inverse_mass_matvec_vjp_scratch_storage();
+            const bool mimic = batch.model_view().nmimic > 0;
+            if (mimic) {
+                batch.ensure_mimic_cluster_storage();
+            }
+            const auto kernel = mimic ? inverse_mass_matvec_vjp_from_factors_kernel<T, true>
+                                      : inverse_mass_matvec_vjp_from_factors_kernel<T, false>;
+            launch_kernel(batch, kernel, batch.automatic_inverse_mass_factor_threads_[1], stream,
+                "kept-factor inverse-mass-matvec-VJP kernel launch", batch.model_view(),
+                batch.workspace_view(), aba_factor_layout(batch), kept, batch.q_data(),
+                batch.inverse_mass_matvec_vjp_zero_v_device(),
+                batch.inverse_mass_matvec_vjp_y_bar_data(),
+                batch.inverse_mass_matvec_vjp_q_bar_device(),
+                batch.inverse_mass_matvec_vjp_x_bar_device(),
+                batch.inverse_mass_matvec_vjp_q_bar0_device(),
+                batch.inverse_mass_matvec_vjp_tau0_device(), batch.vjp_discard_device());
+        }
+
+        template void inverse_mass_matvec_keep_factors<float>(
+            const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
+        template void inverse_mass_matvec_keep_factors<double>(
+            const DeviceModel<double>&, Batch<double>&, double*, cudaStream_t);
+        template void inverse_mass_matvec_vjp_from_factors<float>(
+            const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
+        template void inverse_mass_matvec_vjp_from_factors<double>(
+            const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
+
+    } // namespace detail
 
 } // namespace articulus::cuda

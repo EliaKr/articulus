@@ -5180,6 +5180,43 @@ namespace articulus_py
                 },
                 "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none());
+            // Private (articulus.torch): inverse_mass_matvec writing its factorization and z into a
+            // caller-owned device array (as _aba_keep_factors_cuda), and inverse_mass_matvec_vjp
+            // from it, both on a batch's uploaded arrays.
+            m.def(
+                "_inverse_mass_matvec_keep_factors_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { }, { cu::BatchArray::inverse_mass_matvec_z },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::aba_factor_layout(batch).entries() == entries,
+                                "kept factors: wrong size for this batch");
+                            cu::detail::inverse_mass_matvec_keep_factors(
+                                device, batch, reinterpret_cast<T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_inverse_mass_matvec_vjp_from_factors_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { },
+                        { cu::BatchArray::inverse_mass_matvec_vjp_q_bar,
+                            cu::BatchArray::inverse_mass_matvec_vjp_x_bar },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::aba_factor_layout(batch).entries() == entries,
+                                "kept factors: wrong size for this batch");
+                            cu::detail::inverse_mass_matvec_vjp_from_factors(
+                                device, batch, reinterpret_cast<const T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             // Private (articulus.torch): rnea writing its per-body state into a caller-owned
             // device array (algorithm/cuda/detail/rnea_state.hpp; its entries from
             // _rnea_kept_entries_cuda), and rnea_vjp from it, both on a batch's bound arrays.

@@ -3,6 +3,7 @@
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
 #include <articulus/algorithm/simd/detail/aba_factors.hpp>
+#include <articulus/algorithm/simd/detail/inverse_mass_matvec_factors.hpp>
 #include <articulus/algorithm/simd/detail/rnea_state.hpp>
 #include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
@@ -357,6 +358,48 @@ namespace articulus_test::simd_vjp
         test_rnea_vjp_from_state<T, Width>(simd_mimic::make_model<T>(true), threads);
     }
 
+    // The kept-factorization pair (simd/detail/inverse_mass_matvec_factors.hpp) must give
+    // simd::inverse_mass_matvec_vjp()'s z and cotangents, as test_aba_vjp_from_factors does.
+    template <class T, int Width>
+    void test_inverse_mass_matvec_vjp_from_factors(const articulus::Model<T>& model, int threads)
+    {
+        const int batch_size = 3 * Width + 1;
+        const int nv = model.nv();
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        const simd_mimic::Inputs<T> other = simd_mimic::make_inputs(model, batch_size + 1);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        const std::size_t size = static_cast<std::size_t>(nv) * batch_size;
+        std::vector<T> z_reference(size), q_bar_reference(size), x_bar_reference(size);
+        articulus::simd::inverse_mass_matvec_vjp(model, workspace, in.q.data(), in.x.data(),
+            in.a_bar.data(), z_reference.data(), q_bar_reference.data(), x_bar_reference.data());
+
+        using Factors = articulus::simd::detail::AbaFactors<T, Width>;
+        std::vector<articulus::simd::Pack<T, Width>> storage(Factors::packs(model, workspace));
+        Factors factors(model, workspace, storage.data());
+        std::vector<T> z(size), q_bar(size), x_bar(size), z_other(size);
+        articulus::simd::detail::inverse_mass_matvec_keep_factors(
+            model, workspace, factors, in.q.data(), in.x.data(), z.data());
+        articulus::simd::inverse_mass_matvec(
+            model, workspace, other.q.data(), other.x.data(), z_other.data());
+        articulus::simd::detail::inverse_mass_matvec_vjp_from_factors(model, workspace, factors,
+            in.q.data(), z.data(), in.a_bar.data(), q_bar.data(), x_bar.data());
+        const T tolerance = std::is_same_v<T, float> ? T(1e-3) : T(1e-10);
+        for (std::size_t i = 0; i < size; ++i) {
+            expect_near(z[i], z_reference[i], tolerance, "SIMD kept-factor Minv x z");
+            expect_near(q_bar[i], q_bar_reference[i], tolerance, "SIMD kept-factor Minv x q_bar");
+            expect_near(x_bar[i], x_bar_reference[i], tolerance, "SIMD kept-factor Minv x x_bar");
+        }
+    }
+
+    template <class T, int Width> void test_inverse_mass_matvec_vjp_from_factors_models(int threads)
+    {
+        test_inverse_mass_matvec_vjp_from_factors<T, Width>(models::branching_tree<T>(), threads);
+        test_inverse_mass_matvec_vjp_from_factors<T, Width>(
+            simd_mimic::make_model<T>(false), threads);
+        test_inverse_mass_matvec_vjp_from_factors<T, Width>(
+            simd_mimic::make_model<T>(true), threads);
+    }
+
     TestCases cases()
     {
         return {
@@ -422,6 +465,18 @@ namespace articulus_test::simd_vjp
                 } },
             { "rnea_vjp_from_state<double, 1>(2)",
                 [] { test_rnea_vjp_from_state_models<double, 1>(2); } },
+            { "inverse_mass_matvec_vjp_from_factors<float, native>(2)",
+                [] {
+                    test_inverse_mass_matvec_vjp_from_factors_models<float,
+                        articulus::simd::native_width_v<float>>(2);
+                } },
+            { "inverse_mass_matvec_vjp_from_factors<double, native>(2)",
+                [] {
+                    test_inverse_mass_matvec_vjp_from_factors_models<double,
+                        articulus::simd::native_width_v<double>>(2);
+                } },
+            { "inverse_mass_matvec_vjp_from_factors<double, 1>(1)",
+                [] { test_inverse_mass_matvec_vjp_from_factors_models<double, 1>(1); } },
         };
     }
 

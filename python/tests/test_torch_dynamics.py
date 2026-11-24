@@ -207,7 +207,7 @@ needs_cuda = pytest.mark.skipif(
 @pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda:0", marks=needs_cuda)])
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
 @pytest.mark.parametrize("kind", ["fixed", "floating", "mimic"])
-@pytest.mark.parametrize("op", ["aba", "rnea"])
+@pytest.mark.parametrize("op", ["aba", "rnea", "inverse_mass_matvec"])
 def test_backward_reuses_the_forward_state(op, kind, dtype, device, monkeypatch):
     # The backwards of aba and rnea start from what their forwards kept (no second ABA or RNEA):
     # their gradients are those of the path that runs the op again, also after another call
@@ -233,8 +233,10 @@ def test_backward_reuses_the_forward_state(op, kind, dtype, device, monkeypatch)
             q = build_config(model, q_parts[0], q_parts[1:])
         else:
             q = torch.cat(q_parts, dim=1)
-        a = getattr(at, op)(model, q, v, tau, **options)
-        getattr(at, op)(model, q, v.detach() + 1, tau.detach() * 2, **options)  # same workspace
+        call = (lambda q, v, tau: at.inverse_mass_matvec(model, q, v, **options)
+                if op == "inverse_mass_matvec" else getattr(at, op)(model, q, v, tau, **options))
+        a = call(q, v, tau)
+        call(q, v.detach() + 1, tau.detach() * 2)  # same workspace
         bar = leaf((n, model.nv), 22).detach().to(dtype=dtype, device=device)
         (a * bar).sum().backward()
         return [a.detach()] + [x.grad for x in inputs]
@@ -242,7 +244,10 @@ def test_backward_reuses_the_forward_state(op, kind, dtype, device, monkeypatch)
     # rnea keeps nothing on the CPU: there its kept state costs more than it saves.
     kept = {("aba", False): (at._batch, "_aba_vjp_from_factors"),
             ("aba", True): (at._cuda, "_aba_vjp_from_factors_cuda"),
-            ("rnea", True): (at._cuda, "_rnea_vjp_from_state_cuda")}.get((op, device != "cpu"))
+            ("rnea", True): (at._cuda, "_rnea_vjp_from_state_cuda"),
+            ("inverse_mass_matvec", False): (at._batch, "_inverse_mass_matvec_vjp_from_factors"),
+            ("inverse_mass_matvec", True): (at._cuda, "_inverse_mass_matvec_vjp_from_factors_cuda"),
+            }.get((op, device != "cpu"))
     if kept is None:
         pytest.skip(f"{op} keeps no state on {device}")
     calls = []
@@ -256,8 +261,10 @@ def test_backward_reuses_the_forward_state(op, kind, dtype, device, monkeypatch)
     assert calls
     tolerance = 1e-4 if dtype == torch.float32 else 1e-10
     for value, reference in zip(actual, expected):
-        np.testing.assert_allclose(value.cpu().numpy(), reference.cpu().numpy(), atol=tolerance,
-                                   rtol=tolerance)
+        assert (value is None) == (reference is None)
+        if value is not None:
+            np.testing.assert_allclose(value.cpu().numpy(), reference.cpu().numpy(),
+                                       atol=tolerance, rtol=tolerance)
 
 
 @pytest.mark.parametrize("seed", [1, 2])

@@ -632,6 +632,87 @@ template <class T> void test_cuda_step_from_factors_models()
     test_cuda_step_from_factors<T>(articulus_test::cuda_mimic::make_mimic_model<T>(true));
 }
 
+// The kept-factorization pair for inverse_mass_matvec (algorithm/cuda/detail/aba_factors.hpp)
+// must give cuda::inverse_mass_matvec_vjp()'s z and cotangents, with the batch's state and
+// workspace overwritten by another solve between the two halves.
+template <class T>
+void test_cuda_inverse_mass_matvec_vjp_from_factors(const articulus::Model<T>& model)
+{
+    constexpr int batch_size = 37;
+    const int nv = model.nv();
+    std::mt19937_64 rng(19);
+    std::uniform_real_distribution<T> uniform(T(-0.6), T(0.6));
+    const auto make_state = [&] {
+        articulus::BatchState<T> state(model, batch_size);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            articulus::random_configuration(model, rng, state.q_of(environment));
+        }
+        return state;
+    };
+    const articulus::BatchState<T> state = make_state();
+    const articulus::BatchState<T> other = make_state();
+    std::vector<T> x(static_cast<std::size_t>(nv) * batch_size), z_bar(x.size()), x_other(x.size());
+    for (auto* values : { &x, &z_bar, &x_other }) {
+        for (T& value : *values) {
+            value = uniform(rng);
+        }
+    }
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    const auto upload = [&](const articulus::BatchState<T>& values, const std::vector<T>& rhs) {
+        batch.upload_state(values);
+        batch.upload_dtau(rhs);
+        batch.upload_inverse_mass_matvec_vjp_y_bar(z_bar);
+    };
+    const auto sync = [] {
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "kept-factor Minv synchronization");
+    };
+
+    upload(state, x);
+    articulus::cuda::inverse_mass_matvec_vjp(device_model, batch);
+    sync();
+    std::vector<T> z_reference, q_bar_reference, x_bar_reference;
+    batch.download(batch.inverse_mass_matvec_z_device(), z_reference);
+    batch.download(batch.inverse_mass_matvec_vjp_q_bar_device(), q_bar_reference);
+    batch.download(batch.inverse_mass_matvec_vjp_x_bar_device(), x_bar_reference);
+
+    const auto layout = articulus::cuda::detail::aba_factor_layout(batch);
+    T* kept = nullptr;
+    articulus::cuda::detail::check(
+        cudaMalloc(&kept, layout.entries() * sizeof(T)), "cudaMalloc kept factors");
+    articulus::cuda::detail::inverse_mass_matvec_keep_factors(device_model, batch, kept, nullptr);
+    sync();
+    std::vector<T> z;
+    batch.download(batch.inverse_mass_matvec_z_device(), z);
+    upload(other, x_other);
+    articulus::cuda::inverse_mass_matvec(device_model, batch);
+    upload(state, x);
+    articulus::cuda::detail::inverse_mass_matvec_vjp_from_factors(
+        device_model, batch, kept, nullptr);
+    sync();
+    std::vector<T> q_bar, x_bar;
+    batch.download(batch.inverse_mass_matvec_vjp_q_bar_device(), q_bar);
+    batch.download(batch.inverse_mass_matvec_vjp_x_bar_device(), x_bar);
+    cudaFree(kept);
+
+    const T tolerance = std::is_same_v<T, float> ? T(1e-3) : T(1e-10);
+    for (std::size_t i = 0; i < z_reference.size(); ++i) {
+        expect_near(z[i], z_reference[i], tolerance, "CUDA kept-factor Minv x z");
+        expect_near(q_bar[i], q_bar_reference[i], tolerance, "CUDA kept-factor Minv x q_bar");
+        expect_near(x_bar[i], x_bar_reference[i], tolerance, "CUDA kept-factor Minv x x_bar");
+    }
+}
+
+template <class T> void test_cuda_inverse_mass_matvec_vjp_from_factors_models()
+{
+    test_cuda_inverse_mass_matvec_vjp_from_factors<T>(articulus_test::models::branching_tree<T>());
+    test_cuda_inverse_mass_matvec_vjp_from_factors<T>(
+        articulus_test::cuda_mimic::make_mimic_model<T>(false));
+    test_cuda_inverse_mass_matvec_vjp_from_factors<T>(
+        articulus_test::cuda_mimic::make_mimic_model<T>(true));
+}
+
 articulus_test::TestCases cuda_vjp_cases()
 {
     return {
@@ -651,5 +732,9 @@ articulus_test::TestCases cuda_vjp_cases()
         { "rnea_vjp_from_state<double>", [] { test_cuda_rnea_vjp_from_state_models<double>(); } },
         { "step_from_factors<float>", [] { test_cuda_step_from_factors_models<float>(); } },
         { "step_from_factors<double>", [] { test_cuda_step_from_factors_models<double>(); } },
+        { "inverse_mass_matvec_vjp_from_factors<float>",
+            [] { test_cuda_inverse_mass_matvec_vjp_from_factors_models<float>(); } },
+        { "inverse_mass_matvec_vjp_from_factors<double>",
+            [] { test_cuda_inverse_mass_matvec_vjp_from_factors_models<double>(); } },
     };
 }
