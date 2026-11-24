@@ -3,6 +3,7 @@
 #include <articulus/algorithm/cuda/aba_vjp.hpp>
 #include <articulus/algorithm/cuda/constrained_dynamics_jvp.hpp>
 #include <articulus/algorithm/cuda/constrained_dynamics_vjp.hpp>
+#include <articulus/algorithm/cuda/detail/step_factors.hpp>
 #include <articulus/algorithm/cuda/step.hpp>
 
 #include "detail/launch.hpp"
@@ -316,6 +317,53 @@ namespace articulus::cuda
             batch.a_data(), lambda, dynamics_q_bar, dynamics_v_bar, tau_bar, references, stream);
         finish(batch, dynamics_q_bar, dynamics_v_bar, q_bar, v_bar, stream);
     }
+
+    namespace detail
+    {
+
+        template <class T>
+        void step_keep_factors(const DeviceModel<T>& model, Batch<T>& batch, T dt, T* q_next,
+            T* v_next, T* kept, cudaStream_t stream)
+        {
+            validate_step(model, batch, dt);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            aba_keep_factors(model, batch, kept, stream);
+            update(model, batch, dt, q_next, v_next, stream);
+        }
+
+        template <class T>
+        void step_vjp_from_factors(const DeviceModel<T>& model, Batch<T>& batch, T dt,
+            const T* v_next, const T* q_next_bar, const T* v_next_bar, T* q_bar, T* v_bar,
+            T* tau_bar, const T* kept, cudaStream_t stream)
+        {
+            validate_step(model, batch, dt);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            update_vjp(model, batch, dt, v_next, q_next_bar, v_next_bar, q_bar, v_bar, stream);
+            aba_vjp_from_factors(model, batch, kept, stream);
+            check(cudaMemcpyAsync(tau_bar, batch.aba_vjp_tau_bar_device(),
+                      sizeof(T) * static_cast<std::size_t>(batch.nv()) * batch.batch_size(),
+                      cudaMemcpyDeviceToDevice, stream),
+                "kept-factor step tau_bar copy");
+            finish(batch, batch.aba_vjp_q_bar_device(), batch.aba_vjp_v_bar_device(), q_bar, v_bar,
+                stream);
+        }
+
+        template void step_keep_factors<float>(
+            const DeviceModel<float>&, Batch<float>&, float, float*, float*, float*, cudaStream_t);
+        template void step_keep_factors<double>(const DeviceModel<double>&, Batch<double>&, double,
+            double*, double*, double*, cudaStream_t);
+        template void step_vjp_from_factors<float>(const DeviceModel<float>&, Batch<float>&, float,
+            const float*, const float*, const float*, float*, float*, float*, const float*,
+            cudaStream_t);
+        template void step_vjp_from_factors<double>(const DeviceModel<double>&, Batch<double>&,
+            double, const double*, const double*, const double*, double*, double*, double*,
+            const double*, cudaStream_t);
+
+    } // namespace detail
 
 #define ARTICULUS_CUDA_STEP_INSTANTIATE(T)                                                         \
     template void step<T>(const DeviceModel<T>&, Batch<T>&, T, T*, T*, cudaStream_t);              \

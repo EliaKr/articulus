@@ -3294,6 +3294,97 @@ def _step_vjp(q, v, tau, forces, wrenches, v_next, q_next_bar, v_next_bar, conta
     return (*(_from_host(array, v) for array in result[:3]), _optional(forces_bar, v))
 
 
+def _step_keep_shape(q, v, tau, forces, wrenches, contacts, dt, model, spec):
+    """`step_keep`'s outputs; its kept array as `aba_keep`'s."""
+    model, spec = _OBJECTS[model], _OBJECTS[spec]
+    per_group, width = _batch._aba_factors_layout(spec if not isinstance(spec, int) else model)
+    batch, nv = v.shape
+    entries = per_group * ((batch + width - 1) // width) + batch * nv + 8 // v.element_size()
+    return q.new_empty(q.shape), v.new_empty(v.shape), v.new_empty((entries,))
+
+
+@_native("step_keep(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, int contacts, "
+         "float dt, int model, int spec) -> (Tensor, Tensor, Tensor)", _step_keep_shape)
+def _step_keep(q, v, tau, forces, wrenches, contacts, dt, model, spec):
+    """`step` on the CPU, also returning what `step_vjp_kept` needs: the factorization of its ABA,
+    a, and the workspace's parameter version (read in this op: see `_aba_keep`)."""
+    batch, _ = _contact_call_batch(model, contacts, spec, v)
+    q_next, v_next, kept = _batch._step_keep_factors(
+        batch, _host_array(q), _host_array(v), _host_array(tau), dt,
+        external_forces=_native_wrenches(wrenches), contacts=_OBJECTS[contacts],
+        contact_forces=_as_array(forces))
+    return _from_host(q_next, v), _from_host(v_next, v), _require_torch().from_numpy(kept)
+
+
+@_native("step_vjp_kept(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, "
+         "Tensor kept, Tensor v_next, Tensor? q_next_bar, Tensor? v_next_bar, int contacts, "
+         "float dt, int model, int spec) -> (Tensor, Tensor, Tensor, Tensor)",
+         lambda q, v, tau, forces, wrenches, kept, v_next, q_next_bar, v_next_bar, contacts, *rest: (
+             *(v.new_empty(v.shape) for _ in range(3)),
+             v.new_empty(v.shape[0], _force_dimension(contacts))))
+def _step_vjp_kept(q, v, tau, forces, wrenches, kept, v_next, q_next_bar, v_next_bar, contacts, dt,
+                   model, spec):
+    """`step_vjp` on the CPU from what `step_keep` returned for the same inputs (no second ABA)."""
+    batch, _ = _contact_call_batch(model, contacts, spec, v)
+    result = _batch._step_vjp_from_factors(
+        batch, _host_array(q), _host_array(v), _host_array(tau), _host(kept), dt,
+        _host_array(v_next), q_next_bar=_optional_host(q_next_bar),
+        v_next_bar=_optional_host(v_next_bar), external_forces=_native_wrenches(wrenches),
+        contacts=_OBJECTS[contacts], contact_forces=_as_array(forces))
+    forces_bar = _from_host(result[3], v) if _OBJECTS[contacts] is not None else None
+    return (*(_from_host(array, v) for array in result[:3]), _optional(forces_bar, v))
+
+
+def _step_keep_cuda_shape(q, v, tau, forces, wrenches, contacts, dt, model, spec):
+    """`step_keep_cuda`'s outputs; its kept array as `aba_keep_cuda`'s."""
+    torch = _require_torch()
+    per_robot = _cuda._aba_kept_entries_cuda(_OBJECTS[model], 1)
+    return (q.new_empty(q.shape), v.new_empty(v.shape), v.new_empty((per_robot * v.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("step_keep_cuda(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, "
+         "int contacts, float dt, int model, int spec) -> (Tensor, Tensor, Tensor, Tensor)",
+         _step_keep_cuda_shape)
+def _step_keep_cuda(q, v, tau, forces, wrenches, contacts, dt, model, spec):
+    """`step` on CUDA, also returning what `step_vjp_kept_cuda` needs: its ABA's factorization and
+    a on the device, and the workspace's parameter version on the host (see `_aba_keep_cuda`)."""
+    batch, attached = _contact_call_batch(model, contacts, spec, v)
+    stream = _stream(v)
+    kept = v.new_empty((_cuda._aba_kept_entries_cuda(_OBJECTS[model], v.shape[0]),))
+    _upload_contact_state(batch, stream, q, v, tau, forces, wrenches, True, contacts)
+    q_next, v_next = _cuda._step_keep_factors_cuda(batch, dt, kept.data_ptr(), kept.numel(),
+                                                   stream=stream)
+    version = _require_torch().tensor(batch.parameter_version)
+    _release_contact_state(batch, attached, stream, wrenches)
+    return q_next, v_next, kept, version
+
+
+@_native("step_vjp_kept_cuda(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, "
+         "Tensor kept, Tensor version, Tensor v_next, Tensor? q_next_bar, Tensor? v_next_bar, "
+         "int contacts, float dt, int model, int spec) -> (Tensor, Tensor, Tensor, Tensor)",
+         lambda q, v, tau, forces, wrenches, kept, version, v_next, q_next_bar, v_next_bar,
+         contacts, *rest: (*(v.new_empty(v.shape) for _ in range(3)),
+                           v.new_empty(v.shape[0], _force_dimension(contacts))))
+def _step_vjp_kept_cuda(q, v, tau, forces, wrenches, kept, version, v_next, q_next_bar,
+                        v_next_bar, contacts, dt, model, spec):
+    """`step_vjp` on CUDA from what `step_keep_cuda` returned for the same inputs (no second
+    ABA)."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(v, version, model, spec)
+    batch, attached = _contact_call_batch(model, contacts, spec, v)
+    stream = _stream(v)
+    _upload_contact_state(batch, stream, q, v, tau, forces, wrenches, True, contacts)
+    q_bar, v_bar, tau_bar = _cuda._step_vjp_from_factors_cuda(
+        batch, dt, v_next, q_next_bar=None if q_next_bar is None else q_next_bar.contiguous(),
+        v_next_bar=None if v_next_bar is None else v_next_bar.contiguous(), kept=kept.data_ptr(),
+        entries=kept.numel(), stream=stream)
+    forces_bar = (batch.contact_force_bar_cuda(stream=stream) if _OBJECTS[contacts] is not None
+                  else None)
+    _release_contact_state(batch, attached, stream, wrenches)
+    return q_bar, v_bar, tau_bar, _optional(forces_bar, v)
+
+
 @_native("step_jvp(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, Tensor dq, "
          "Tensor dv, Tensor dtau, Tensor? dforces, Tensor? dwrenches, int contacts, float dt, "
          "int model, int spec) -> (Tensor, Tensor)",
@@ -3773,21 +3864,36 @@ class _StepImpl:
     def forward(ctx, q_value, q_carrier, v, tau, forces, wrenches, model, contacts, dt, spec):
         _bind(ctx, model, spec)
         ctx.contacts, ctx.dt = _handle(contacts), dt
-        q_next, v_next = _call("step", q_value, v, tau, forces, wrenches, ctx.contacts, dt,
-                               *ctx.native)
+        # The step keeps its ABA's factorization for the backward (see _step_keep and
+        # _step_keep_cuda).
+        ctx.kept = ((("step_keep_cuda", "step_vjp_kept_cuda") if q_value.is_cuda
+                     else ("step_keep", "step_vjp_kept"))
+                    if _KEEP_FORWARD_STATE and any(ctx.needs_input_grad) else None)
+        if ctx.kept:
+            q_next, v_next, *kept = _call(ctx.kept[0], q_value, v, tau, forces, wrenches,
+                                          ctx.contacts, dt, *ctx.native)
+            ctx.save_for_backward(q_value, v, tau, forces, wrenches, *kept)
+        else:
+            q_next, v_next = _call("step", q_value, v, tau, forces, wrenches, ctx.contacts, dt,
+                                   *ctx.native)
+            ctx.save_for_backward(q_value, v, tau, forces, wrenches)
         # Detached: an output kept on ctx would close a cycle through its grad_fn.
         ctx.v_next = v_next.detach()
-        ctx.save_for_backward(q_value, v, tau, forces, wrenches)
         ctx.save_for_forward(q_value, v, tau, forces, wrenches)
         ctx.mark_non_differentiable(q_next)
         return q_next, _step_carrier(_require_torch(), model, q_next), v_next
 
     @staticmethod
     def backward(ctx, _grad_value, grad_carrier, grad_v):
-        q_value, v, tau, forces, wrenches = ctx.saved_tensors
-        q_bar, v_bar, tau_bar, forces_bar = _call(
-            "step_vjp", q_value, v, tau, forces, wrenches, ctx.v_next, grad_carrier, grad_v,
-            ctx.contacts, ctx.dt, *ctx.native)
+        q_value, v, tau, forces, wrenches, *kept = ctx.saved_tensors
+        if ctx.kept:
+            q_bar, v_bar, tau_bar, forces_bar = _call(
+                ctx.kept[1], q_value, v, tau, forces, wrenches, *kept, ctx.v_next, grad_carrier,
+                grad_v, ctx.contacts, ctx.dt, *ctx.native)
+        else:
+            q_bar, v_bar, tau_bar, forces_bar = _call(
+                "step_vjp", q_value, v, tau, forces, wrenches, ctx.v_next, grad_carrier, grad_v,
+                ctx.contacts, ctx.dt, *ctx.native)
         wrench_bar = None
         if wrenches is not None and ctx.needs_input_grad[5]:
             wrench_bar = _wrench_cotangent(ctx, q_value, tau_bar, 1.0)
@@ -3797,7 +3903,7 @@ class _StepImpl:
     @staticmethod
     def jvp(ctx, _q_value, dq, dv, dtau, dforces, dwrenches, *_):
         torch = _require_torch()
-        q_value, v, tau, forces, wrenches = ctx.saved_tensors
+        q_value, v, tau, forces, wrenches = ctx.saved_tensors[:5]
         dq_next, dv_next = _call(
             "step_jvp", q_value, v, tau, forces, wrenches, _tangent(torch, dq, v),
             _tangent(torch, dv, v), _tangent(torch, dtau, tau),

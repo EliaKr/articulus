@@ -4,6 +4,7 @@
 
 #include <articulus/algorithm/cuda/detail/aba_factors.hpp>
 #include <articulus/algorithm/cuda/detail/rnea_state.hpp>
+#include <articulus/algorithm/cuda/detail/step_factors.hpp>
 
 #include <cuda_runtime_api.h>
 
@@ -2588,6 +2589,53 @@ namespace articulus_py
                 "(q_bar, v_bar, tau_bar) for the CUDA (batch, nv) cotangents of q_next (tangent "
                 "layout) and v_next; v_next is step_cuda's own output, the state the uploaded one. "
                 "The contact forces' cotangent is then contact_force_bar_cuda().");
+            // Private (articulus.torch): step_cuda also writing its ABA's factorization and a into
+            // a caller-owned device array (as _aba_keep_factors_cuda), and step_vjp_cuda from it.
+            m.def(
+                "_step_keep_factors_cuda",
+                [=](B& b, T dt, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(cu::detail::aba_factor_layout(b.batch).entries() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    T* q_next = direct.output(0, 0, b.nq());
+                    T* v_next = direct.output(1, 1, b.nv());
+                    cu::detail::step_keep_factors(b.model.device, b.batch, dt, q_next, v_next,
+                        reinterpret_cast<T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1));
+                },
+                "batch"_a, "dt"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_step_vjp_from_factors_cuda",
+                [=](B& b, T dt, const CudaIn2<T>& v_next,
+                    const std::optional<CudaIn2<T>>& q_next_bar,
+                    const std::optional<CudaIn2<T>>& v_next_bar, std::uintptr_t kept,
+                    std::size_t entries, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(cu::detail::aba_factor_layout(b.batch).entries() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    const T* next = direct.input(0, v_next, b.nv());
+                    const T* pq = direct.optional_input(1, q_next_bar, b.nv());
+                    const T* pv = direct.optional_input(2, v_next_bar, b.nv());
+                    T* q_bar = direct.output(0, 3, b.nv());
+                    T* v_bar = direct.output(1, 4, b.nv());
+                    T* tau_bar = direct.output(2, 5, b.nv());
+                    cu::detail::step_vjp_from_factors(b.model.device, b.batch, dt, next, pq, pv,
+                        q_bar, v_bar, tau_bar, reinterpret_cast<const T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2));
+                },
+                "batch"_a, "dt"_a, "v_next"_a, nb::kw_only(), "q_next_bar"_a = none,
+                "v_next_bar"_a = none, "kept"_a, "entries"_a, "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             // ---- configuration: integrate, difference, interpolate and their derivatives ----
             // CUDA (batch, nq) configurations and (batch, nv) tangents, transposed on the device
             // through the scratch slots; tangents of a configuration in the tangent layout of v.

@@ -4,6 +4,7 @@
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/cuda/detail/aba_factors.hpp>
 #include <articulus/algorithm/cuda/detail/rnea_state.hpp>
+#include <articulus/algorithm/cuda/detail/step_factors.hpp>
 #include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 
@@ -505,6 +506,132 @@ template <class T> void test_cuda_rnea_vjp_from_state_models()
     test_cuda_rnea_vjp_from_state<T>(articulus_test::cuda_mimic::make_mimic_model<T>(true));
 }
 
+// The kept-factorization pair (algorithm/cuda/detail/step_factors.hpp) must give cuda::step()'s
+// q_next and v_next and cuda::step_vjp()'s cotangents, with the batch's state and workspace
+// overwritten by another step between the two halves, with external forces.
+template <class T> void test_cuda_step_from_factors(const articulus::Model<T>& model)
+{
+    constexpr int batch_size = 37;
+    const int nq = model.nq();
+    const int nv = model.nv();
+    const int bodies = model.num_bodies();
+    const T dt = T(0.01);
+    std::mt19937_64 rng(17);
+    std::uniform_real_distribution<T> uniform(T(-0.6), T(0.6));
+    const auto make_state = [&] {
+        articulus::BatchState<T> state(model, batch_size);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            articulus::random_configuration(model, rng, state.q_of(environment));
+            for (int dof = 0; dof < nv; ++dof) {
+                state.v_of(environment)[dof] = uniform(rng);
+                state.tau_of(environment)[dof] = uniform(rng);
+            }
+        }
+        return state;
+    };
+    const articulus::BatchState<T> state = make_state();
+    const articulus::BatchState<T> other = make_state();
+    std::vector<T> external(static_cast<std::size_t>(6) * bodies * batch_size);
+    for (T& value : external) {
+        value = uniform(rng);
+    }
+    const std::size_t nq_size = static_cast<std::size_t>(nq) * batch_size;
+    const std::size_t nv_size = static_cast<std::size_t>(nv) * batch_size;
+    std::vector<T> q_next_bar(nv_size), v_next_bar(nv_size);
+    for (auto* values : { &q_next_bar, &v_next_bar }) {
+        for (T& value : *values) {
+            value = uniform(rng);
+        }
+    }
+
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    const auto upload = [&](const articulus::BatchState<T>& values) {
+        batch.upload_state(values);
+        batch.upload_tau(values);
+        batch.upload_external_forces(external);
+    };
+    const auto sync = [] {
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "kept-factor step synchronization");
+    };
+    T* device = nullptr;
+    const std::size_t outputs = nq_size + 6 * nv_size;
+    const std::size_t kept_entries = articulus::cuda::detail::aba_factor_layout(batch).entries();
+    articulus::cuda::detail::check(
+        cudaMalloc(&device, (outputs + kept_entries) * sizeof(T)), "cudaMalloc step outputs");
+    T* q_next = device;
+    T* v_next = q_next + nq_size;
+    T* q_next_bar_device = v_next + nv_size;
+    T* v_next_bar_device = q_next_bar_device + nv_size;
+    T* q_bar = v_next_bar_device + nv_size;
+    T* v_bar = q_bar + nv_size;
+    T* tau_bar = v_bar + nv_size;
+    T* kept = tau_bar + nv_size;
+    articulus::cuda::detail::check(cudaMemcpy(q_next_bar_device, q_next_bar.data(),
+                                       nv_size * sizeof(T), cudaMemcpyHostToDevice),
+        "q_next_bar upload");
+    articulus::cuda::detail::check(cudaMemcpy(v_next_bar_device, v_next_bar.data(),
+                                       nv_size * sizeof(T), cudaMemcpyHostToDevice),
+        "v_next_bar upload");
+    const auto download = [&](const T* source, std::size_t count) {
+        std::vector<T> values(count);
+        articulus::cuda::detail::check(
+            cudaMemcpy(values.data(), source, count * sizeof(T), cudaMemcpyDeviceToHost),
+            "step download");
+        return values;
+    };
+
+    upload(state);
+    articulus::cuda::step(device_model, batch, dt, q_next, v_next);
+    const std::vector<T> q_next_reference = download(q_next, nq_size);
+    const std::vector<T> v_next_reference = download(v_next, nv_size);
+    articulus::cuda::step_vjp(device_model, batch, dt, v_next, q_next_bar_device, v_next_bar_device,
+        q_bar, v_bar, tau_bar);
+    const std::vector<T> q_bar_reference = download(q_bar, nv_size);
+    const std::vector<T> v_bar_reference = download(v_bar, nv_size);
+    const std::vector<T> tau_bar_reference = download(tau_bar, nv_size);
+
+    upload(state);
+    articulus::cuda::detail::step_keep_factors(
+        device_model, batch, dt, q_next, v_next, kept, nullptr);
+    sync();
+    const std::vector<T> kept_q_next = download(q_next, nq_size);
+    const std::vector<T> kept_v_next = download(v_next, nv_size);
+    T* other_next = nullptr;
+    articulus::cuda::detail::check(
+        cudaMalloc(&other_next, (nq_size + nv_size) * sizeof(T)), "cudaMalloc other step");
+    upload(other);
+    articulus::cuda::step(device_model, batch, dt, other_next, other_next + nq_size);
+    upload(state);
+    articulus::cuda::detail::step_vjp_from_factors(device_model, batch, dt, v_next,
+        q_next_bar_device, v_next_bar_device, q_bar, v_bar, tau_bar, kept, nullptr);
+    sync();
+    const std::vector<T> kept_q_bar = download(q_bar, nv_size);
+    const std::vector<T> kept_v_bar = download(v_bar, nv_size);
+    const std::vector<T> kept_tau_bar = download(tau_bar, nv_size);
+    cudaFree(other_next);
+    cudaFree(device);
+
+    const T tolerance = std::is_same_v<T, float> ? T(1e-3) : T(1e-10);
+    for (std::size_t i = 0; i < nq_size; ++i) {
+        expect_near(kept_q_next[i], q_next_reference[i], tolerance, "CUDA kept-factor q_next");
+    }
+    for (std::size_t i = 0; i < nv_size; ++i) {
+        expect_near(kept_v_next[i], v_next_reference[i], tolerance, "CUDA kept-factor v_next");
+        expect_near(kept_q_bar[i], q_bar_reference[i], tolerance, "CUDA kept-factor step q_bar");
+        expect_near(kept_v_bar[i], v_bar_reference[i], tolerance, "CUDA kept-factor step v_bar");
+        expect_near(
+            kept_tau_bar[i], tau_bar_reference[i], tolerance, "CUDA kept-factor step tau_bar");
+    }
+}
+
+template <class T> void test_cuda_step_from_factors_models()
+{
+    test_cuda_step_from_factors<T>(articulus_test::models::branching_tree<T>());
+    test_cuda_step_from_factors<T>(articulus_test::cuda_mimic::make_mimic_model<T>(true));
+}
+
 articulus_test::TestCases cuda_vjp_cases()
 {
     return {
@@ -522,5 +649,7 @@ articulus_test::TestCases cuda_vjp_cases()
         { "aba_vjp_from_factors<double>", [] { test_cuda_aba_vjp_from_factors_models<double>(); } },
         { "rnea_vjp_from_state<float>", [] { test_cuda_rnea_vjp_from_state_models<float>(); } },
         { "rnea_vjp_from_state<double>", [] { test_cuda_rnea_vjp_from_state_models<double>(); } },
+        { "step_from_factors<float>", [] { test_cuda_step_from_factors_models<float>(); } },
+        { "step_from_factors<double>", [] { test_cuda_step_from_factors_models<double>(); } },
     };
 }
