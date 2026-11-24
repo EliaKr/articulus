@@ -12,12 +12,10 @@
  * given a cotangent on the output, the cotangents on both `q` and `x`.
  *
  * @math
- * `mass_matvec_vjp`: @f$M(q)x=\mathrm{RNEA}(q,0,x)-\mathrm{RNEA}(q,0,0)@f$ (RNEA is affine
- * in its acceleration argument, and at @f$v=0@f$ there is no velocity-product bias), so
- * @f$\bar q@f$ is exactly the difference of `rnea_vjp`'s own @f$\bar q@f$ output for those
- * two calls (both seeded with the same @f$\bar y@f$), and @f$\bar x@f$ is exactly the
- * first call's own @f$\bar a@f$ output (RNEA's @f$a@f$-derivative is @f$M(q)@f$ at either
- * point, since it does not depend on @f$a@f$ at all).
+ * `mass_matvec_vjp`: @f$M(q)x=\mathrm{RNEA}_0(q,0,x)@f$, RNEA without gravity (at @f$v=0@f$
+ * there is no velocity-product bias, the joints' damping and friction vanish, and their armature
+ * adds @f$Ax@f$, which is part of @f$M@f$), so @f$\bar q@f$ and @f$\bar x@f$ are exactly
+ * `rnea_vjp`'s own @f$\bar q@f$ and @f$\bar a@f$ for that one call, seeded with @f$\bar y@f$.
  *
  * `inverse_mass_matvec_vjp`: from @f$M(q)z(q)\equiv x@f$ (x held fixed), differentiating gives
  * @f$M(q)\,dz=-(dM/dq\cdot dq)\,z@f$, so @f$dz=-M(q)^{-1}(dM/dq\cdot dq)z@f$; pairing with
@@ -57,9 +55,9 @@ namespace articulus
      * @param q_bar Output cotangent on `q` (same tangent layout as `v`), length `nv`.
      * @param x_bar Output cotangent on `x`, length `nv`.
      *
-     * @impl Two `rnea_vjp` calls at @f$(q,v=0,a=x)@f$ and @f$(q,v=0,a=0)@f$, both seeded
-     * with `y_bar`; see the file-level @math note for the identity. @f$O(N_b)@f$, no
-     * `crba`/dense `M` ever assembled.
+     * @impl One `rnea_vjp` pass at @f$(q,v=0,a=x)@f$ without gravity, seeded with `y_bar`;
+     * see the file-level @math note for the identity. @f$O(N_b)@f$, no `crba`/dense `M` ever
+     * assembled.
      *
      * @see mass_matvec, inverse_mass_matvec_vjp, rnea_vjp
      * @guide{math,Section "Mass-matrix products"}
@@ -69,16 +67,19 @@ namespace articulus
     void mass_matvec_vjp(const Model<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
         const T* q, const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
     {
-        const std::size_t nv = static_cast<std::size_t>(model.nv());
-        const T* zero = vjp.mass_zero.data();
-        rnea_vjp(model, workspace, vjp, q, zero, x, y_bar, vjp.mass_tau.data(), q_bar,
-            vjp.mass_v_bar.data(), x_bar);
-        rnea_vjp(model, workspace, vjp, q, zero, zero, y_bar, vjp.mass_tau_at_zero.data(),
-            vjp.mass_q_bar_at_zero.data(), vjp.mass_v_bar.data(), vjp.mass_a_bar_at_zero.data());
-        for (std::size_t i = 0; i < nv; ++i) {
-            y[i] = vjp.mass_tau[i] - vjp.mass_tau_at_zero[i];
-            q_bar[i] -= vjp.mass_q_bar_at_zero[i];
-        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
+        detail::require_buffer(x, static_cast<std::size_t>(model.nv()), "x input");
+        detail::require_buffer(y_bar, static_cast<std::size_t>(model.nv()), "y_bar input");
+        detail::require_buffer(y, static_cast<std::size_t>(model.nv()), "y output");
+        detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv()), "q_bar output");
+        detail::require_buffer(x_bar, static_cast<std::size_t>(model.nv()), "x_bar output");
+#endif
+        detail::rnea_vjp_unchecked(model.view(), workspace, vjp, q, vjp.mass_zero.data(), x, y_bar,
+            static_cast<const SpatialForce<T>*>(nullptr), y, q_bar, vjp.mass_v_bar.data(), x_bar,
+            static_cast<const ContactForces<T>*>(nullptr), false);
     }
 
     // clang-format off

@@ -17,37 +17,24 @@ namespace articulus::cuda
     namespace
     {
 
-        template <class T>
-        __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model, int env)
-        {
-            const Vec3<T> gravity = model.gravity_of(env);
-            return SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } };
-        }
-
-        // mass_matvec_vjp(): two rnea_vjp passes (at a = x and a = 0, both v = 0, both
-        // seeded with the same y_bar), combined per the identity in
-        // articulus/algorithm/mass_matvec_vjp.hpp (M(q)x = RNEA(q,0,x) - RNEA(q,0,0), so
-        // q_bar is the difference of the two calls' own q_bar and x_bar is exactly
-        // the first call's own a_bar). zero_v is a persistent zero buffer: this
-        // function has no v of its own, but rnea()'s primal pass still dereferences
-        // a real v pointer.
-        template <class T>
-        __device__ void mass_matvec_vjp_device(detail::DynamicsContext<T, false>& context,
+        // mass_matvec_vjp(): one rnea_vjp at (q, v = 0, a = x) with no gravity, seeded with
+        // y_bar: see articulus/algorithm/mass_matvec_vjp.hpp. zero_v is a persistent zero
+        // buffer: this function has no v of its own, but rnea()'s primal pass still
+        // dereferences a real v pointer.
+        template <class T, bool HasMimic>
+        __device__ void mass_matvec_vjp_device(detail::DynamicsContext<T, HasMimic>& context,
             const ModelView<T>& model, const T* zero_v, const T* x, const T* y_bar, T* y, T* q_bar,
-            T* x_bar, T* tau0, T* q_bar0, T* discard, int env, int batch_size)
+            T* x_bar, T* discard, int env)
         {
             const int nv = model.nv;
-            // rnea_vjp_reverse() accumulates onto q_bar_output/v_bar_output/
-            // a_bar_output with += and requires the caller to zero them first (see
-            // detail/core/rnea_vjp.hpp); discard need not be zeroed between the two
-            // calls below since it is never read.
+            // rnea_vjp_reverse() accumulates onto q_bar_output/v_bar_output/a_bar_output with +=
+            // and requires the caller to zero them first (see detail/core/rnea_vjp.hpp).
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 q_bar[idx] = T(0);
                 x_bar[idx] = T(0);
                 discard[idx] = T(0);
             }
-
             context.v_input = zero_v;
             context.a_input = x;
             context.tau_bar_input = y_bar;
@@ -60,87 +47,13 @@ namespace articulus::cuda
                 context.acceleration_cotangent(body) = SpatialForce<T> { };
                 context.force_cotangent(body) = SpatialMotion<T> { };
             }
-            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
-
-            for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
-                q_bar0[idx] = T(0);
-                discard[idx] = T(0);
-            }
-            context.a_input = zero_v;
-            context.tau_output = tau0;
-            context.q_bar_output = q_bar0;
-            context.v_bar_output = discard;
-            context.a_bar_output = discard;
-            for (int body = 0; body < context.body_count(); ++body) {
-                context.velocity_cotangent(body) = SpatialForce<T> { };
-                context.acceleration_cotangent(body) = SpatialForce<T> { };
-                context.force_cotangent(body) = SpatialMotion<T> { };
-            }
-            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
-
-            for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
-                y[idx] -= tau0[idx];
-                q_bar[idx] -= q_bar0[idx];
-            }
-        }
-
-        template <class T>
-        __device__ void mass_matvec_vjp_device(detail::DynamicsContext<T, true>& context,
-            const ModelView<T>& model, const T* zero_v, const T* x, const T* y_bar, T* y, T* q_bar,
-            T* x_bar, T* tau0, T* q_bar0, T* discard, int env, int batch_size)
-        {
-            const int nv = model.nv;
-            for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
-                q_bar[idx] = T(0);
-                x_bar[idx] = T(0);
-                discard[idx] = T(0);
-            }
-
-            context.v_input = zero_v;
-            context.a_input = x;
-            context.tau_bar_input = y_bar;
-            context.tau_output = y;
-            context.q_bar_output = q_bar;
-            context.v_bar_output = discard;
-            context.a_bar_output = x_bar;
-            for (int body = 0; body < context.body_count(); ++body) {
-                context.velocity_cotangent(body) = SpatialForce<T> { };
-                context.acceleration_cotangent(body) = SpatialForce<T> { };
-                context.force_cotangent(body) = SpatialMotion<T> { };
-            }
-            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
-
-            for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
-                q_bar0[idx] = T(0);
-                discard[idx] = T(0);
-            }
-            context.a_input = zero_v;
-            context.tau_output = tau0;
-            context.q_bar_output = q_bar0;
-            context.v_bar_output = discard;
-            context.a_bar_output = discard;
-            for (int body = 0; body < context.body_count(); ++body) {
-                context.velocity_cotangent(body) = SpatialForce<T> { };
-                context.acceleration_cotangent(body) = SpatialForce<T> { };
-                context.force_cotangent(body) = SpatialMotion<T> { };
-            }
-            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
-
-            for (int dof = 0; dof < nv; ++dof) {
-                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
-                y[idx] -= tau0[idx];
-                q_bar[idx] -= q_bar0[idx];
-            }
+            articulus::detail::algorithm_core::rnea_vjp(context, SpatialMotion<T> { });
         }
 
         template <class T>
         __global__ void mass_matvec_vjp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* zero_v, const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar,
-            T* tau0, T* q_bar0, T* discard)
+            T* discard)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -152,14 +65,13 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T, false> context { model, workspace, zero_v, x, env, nullptr,
                 nullptr };
-            mass_matvec_vjp_device(context, model, zero_v, x, y_bar, y, q_bar, x_bar, tau0, q_bar0,
-                discard, env, workspace.batch_size);
+            mass_matvec_vjp_device(context, model, zero_v, x, y_bar, y, q_bar, x_bar, discard, env);
         }
 
         template <class T>
         __global__ void mass_matvec_vjp_mimic_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* zero_v, const T* x,
-            const T* y_bar, T* y, T* q_bar, T* x_bar, T* tau0, T* q_bar0, T* discard)
+            const T* y_bar, T* y, T* q_bar, T* x_bar, T* discard)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -171,8 +83,7 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T, true> context { model, workspace, zero_v, x, env, nullptr,
                 nullptr };
-            mass_matvec_vjp_device(context, model, zero_v, x, y_bar, y, q_bar, x_bar, tau0, q_bar0,
-                discard, env, workspace.batch_size);
+            mass_matvec_vjp_device(context, model, zero_v, x, y_bar, y, q_bar, x_bar, discard, env);
         }
 
         // inverse_mass_matvec_vjp(): z = M(q)^-1 . x and w_bar = M(q)^-1 . z_bar (both via
@@ -183,7 +94,7 @@ namespace articulus::cuda
         template <class T>
         __global__ void inverse_mass_matvec_vjp_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* zero_v, const T* x,
-            const T* z_bar, T* z, T* q_bar, T* x_bar, T* q_bar0, T* tau0, T* discard)
+            const T* z_bar, T* z, T* q_bar, T* x_bar, T* tau0, T* discard)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -224,8 +135,8 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::solve_mass_from_aba_factors(context);
 
-            mass_matvec_vjp_device(context, model, zero_v, z, x_bar, tau0, q_bar, discard, tau0,
-                q_bar0, discard, env, workspace.batch_size);
+            mass_matvec_vjp_device(
+                context, model, zero_v, z, x_bar, tau0, q_bar, discard, discard, env);
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 q_bar[idx] = -q_bar[idx];
@@ -240,7 +151,7 @@ namespace articulus::cuda
         template <class T>
         __global__ void inverse_mass_matvec_vjp_mimic_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* zero_v, const T* x,
-            const T* z_bar, T* z, T* q_bar, T* x_bar, T* q_bar0, T* tau0, T* discard)
+            const T* z_bar, T* z, T* q_bar, T* x_bar, T* tau0, T* discard)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -280,8 +191,8 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::solve_mass_clustered_from_aba_factors(context);
 
-            mass_matvec_vjp_device(context, model, zero_v, z, x_bar, tau0, q_bar, discard, tau0,
-                q_bar0, discard, env, workspace.batch_size);
+            mass_matvec_vjp_device(
+                context, model, zero_v, z, x_bar, tau0, q_bar, discard, discard, env);
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 q_bar[idx] = -q_bar[idx];
@@ -354,8 +265,7 @@ namespace articulus::cuda
         template <class T, bool HasMimic>
         __global__ void inverse_mass_matvec_vjp_from_factors_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, detail::AbaFactorLayout<T> layout, const T* kept,
-            const T* q, const T* zero_v, const T* z_bar, T* q_bar, T* x_bar, T* q_bar0, T* tau0,
-            T* discard)
+            const T* q, const T* zero_v, const T* z_bar, T* q_bar, T* x_bar, T* tau0, T* discard)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -386,8 +296,8 @@ namespace articulus::cuda
             } else {
                 articulus::detail::algorithm_core::solve_mass_from_aba_factors(context);
             }
-            mass_matvec_vjp_device(context, model, zero_v, z, x_bar, tau0, q_bar, discard, tau0,
-                q_bar0, discard, env, workspace.batch_size);
+            mass_matvec_vjp_device(
+                context, model, zero_v, z, x_bar, tau0, q_bar, discard, discard, env);
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 q_bar[idx] = -q_bar[idx];
@@ -416,8 +326,7 @@ namespace articulus::cuda
             batch.q_data(), batch.inverse_mass_matvec_vjp_zero_v_device(), batch.da_data(),
             batch.inverse_mass_matvec_vjp_y_bar_data(), batch.mass_matvec_Mx_device(),
             batch.mass_matvec_vjp_q_bar_device(), batch.mass_matvec_vjp_x_bar_device(),
-            batch.inverse_mass_matvec_vjp_tau0_device(),
-            batch.inverse_mass_matvec_vjp_q_bar0_device(), batch.vjp_discard_device());
+            batch.vjp_discard_device());
     }
 
     template <class T>
@@ -446,7 +355,6 @@ namespace articulus::cuda
             batch.dtau_data(), batch.inverse_mass_matvec_vjp_y_bar_data(),
             batch.inverse_mass_matvec_z_device(), batch.inverse_mass_matvec_vjp_q_bar_device(),
             batch.inverse_mass_matvec_vjp_x_bar_device(),
-            batch.inverse_mass_matvec_vjp_q_bar0_device(),
             batch.inverse_mass_matvec_vjp_tau0_device(), batch.vjp_discard_device());
     }
 
@@ -513,7 +421,6 @@ namespace articulus::cuda
                 batch.inverse_mass_matvec_vjp_y_bar_data(),
                 batch.inverse_mass_matvec_vjp_q_bar_device(),
                 batch.inverse_mass_matvec_vjp_x_bar_device(),
-                batch.inverse_mass_matvec_vjp_q_bar0_device(),
                 batch.inverse_mass_matvec_vjp_tau0_device(), batch.vjp_discard_device());
         }
 

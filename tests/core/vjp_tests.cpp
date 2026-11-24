@@ -312,6 +312,17 @@ namespace articulus_test::scalar_vjp
 
         check(make_scalar_chain());
         check(make_jvp_test_model());
+        // M x is one RNEA without gravity at v = 0: the armature enters M, and the damping and
+        // friction must not.
+        const articulus::Model<T> chain = make_scalar_chain();
+        const auto n = static_cast<std::size_t>(chain.nv());
+        std::vector<T> armature(n), damping(n), friction(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            armature[i] = T(0.1) + T(0.05) * static_cast<T>(i);
+            damping[i] = T(0.3);
+            friction[i] = T(0.2);
+        }
+        check(chain.with_armature(armature).with_damping(damping).with_friction(friction, T(0.01)));
     }
 
     // The kept-factorization pair (detail/aba_factors.hpp) must give aba()'s a and aba_vjp()'s

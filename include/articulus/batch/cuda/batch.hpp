@@ -814,7 +814,6 @@ namespace articulus::cuda
             cudaFree(mass_matvec_vjp_x_bar_);
             cudaFree(inverse_mass_matvec_vjp_q_bar_);
             cudaFree(inverse_mass_matvec_vjp_x_bar_);
-            cudaFree(inverse_mass_matvec_vjp_q_bar0_);
             cudaFree(inverse_mass_matvec_vjp_tau0_);
         }
 
@@ -2055,7 +2054,6 @@ namespace articulus::cuda
             mass_matvec_vjp_x_bar_ = detail::allocate<T>(count);
             inverse_mass_matvec_vjp_q_bar_ = detail::allocate<T>(count);
             inverse_mass_matvec_vjp_x_bar_ = detail::allocate<T>(count);
-            inverse_mass_matvec_vjp_q_bar0_ = detail::allocate<T>(count);
             inverse_mass_matvec_vjp_tau0_ = detail::allocate<T>(count);
         }
 
@@ -2103,12 +2101,6 @@ namespace articulus::cuda
         {
             ensure_inverse_mass_matvec_vjp_scratch_storage();
             return inverse_mass_matvec_vjp_x_bar_;
-        }
-
-        T* inverse_mass_matvec_vjp_q_bar0_device()
-        {
-            ensure_inverse_mass_matvec_vjp_scratch_storage();
-            return inverse_mass_matvec_vjp_q_bar0_;
         }
 
         T* inverse_mass_matvec_vjp_tau0_device()
@@ -2909,16 +2901,14 @@ namespace articulus::cuda
         // internal rnea() primal pass still dereferences a real v pointer.
         // inverse_mass_matvec_vjp_y_bar_ is shared by both entry points (same role: a cotangent on
         // the respective function's own nv output).
-        // inverse_mass_matvec_vjp_q_bar0_/inverse_mass_matvec_vjp_tau0_ are the second internal
-        // rnea_vjp pass's own q_bar/tau outputs (see articulus::mass_matvec_vjp's own derivation),
-        // combined into the first pass's buffers by the host wrapper.
+        // inverse_mass_matvec_vjp_tau0_ takes the M z that inverse_mass_matvec_vjp's internal
+        // mass_matvec_vjp computes and discards.
         T* inverse_mass_matvec_vjp_zero_v_ { };
         T* inverse_mass_matvec_vjp_y_bar_ { };
         T* mass_matvec_vjp_q_bar_ { };
         T* mass_matvec_vjp_x_bar_ { };
         T* inverse_mass_matvec_vjp_q_bar_ { };
         T* inverse_mass_matvec_vjp_x_bar_ { };
-        T* inverse_mass_matvec_vjp_q_bar0_ { };
         T* inverse_mass_matvec_vjp_tau0_ { };
         int automatic_mass_matvec_vjp_threads_ { };
         int automatic_inverse_mass_matvec_vjp_threads_ { };
