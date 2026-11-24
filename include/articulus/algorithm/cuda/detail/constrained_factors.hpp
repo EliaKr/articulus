@@ -1,0 +1,55 @@
+#pragma once
+
+// CUDA counterpart of simd/detail/constrained_factors.hpp: constrained_aba() with the recursive
+// solver keeping each robot's factors of M + k J^T J of its last solve and their mu, and a
+// constrained_aba_vjp that starts from them instead of solving the dynamics again (internal:
+// articulus.torch calls the first in its forward and the second in its backward).
+//
+// The kept array is AbaFactorLayout's (algorithm/cuda/detail/aba_factors.hpp: the factors, then
+// the batch's a), then each robot's mu: AbaFactorLayout::entries() + batch entries on the
+// batch's device. The backward copies the factors into the batch's scratch (the cotangent may lower
+// mu and refactor there), so the kept array stays as the forward left it.
+
+#include <articulus/algorithm/cuda/detail/aba_factors.hpp>
+#include <articulus/model/contacts.hpp>
+
+#include <cstddef>
+
+namespace articulus::cuda::detail
+{
+
+    // Each robot's mu, after a.
+    template <class T>
+    ARTICULUS_HD T* constrained_kept_mu(const AbaFactorLayout<T>& layout, T* kept)
+    {
+        return layout.a(kept) + static_cast<std::size_t>(layout.nv) * layout.batch;
+    }
+
+    // constrained_aba() with the recursive solver, also writing its factors, mu and a into
+    // `kept` (with the batch's uploaded q, v, tau, external forces and attached contacts).
+    template <class T>
+    void constrained_aba_keep_factors(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references, T* kept,
+        cudaStream_t stream);
+
+    // constrained_aba_vjp()'s q_bar, v_bar and tau_bar from what constrained_aba_keep_factors()
+    // left in `kept` for the same inputs, and its lambda.
+    template <class T>
+    void constrained_aba_vjp_from_factors(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, const T* a_bar, const T* lambda_bar, const T* lambda,
+        T* q_bar, T* v_bar, T* tau_bar, const T* references, const T* kept, cudaStream_t stream);
+
+    extern template void constrained_aba_keep_factors<float>(const DeviceModel<float>&,
+        Batch<float>&, const ConstraintSettings<float>&, float*, float*, const float*, float*,
+        cudaStream_t);
+    extern template void constrained_aba_keep_factors<double>(const DeviceModel<double>&,
+        Batch<double>&, const ConstraintSettings<double>&, double*, double*, const double*, double*,
+        cudaStream_t);
+    extern template void constrained_aba_vjp_from_factors<float>(const DeviceModel<float>&,
+        Batch<float>&, const ConstraintSettings<float>&, const float*, const float*, const float*,
+        float*, float*, float*, const float*, const float*, cudaStream_t);
+    extern template void constrained_aba_vjp_from_factors<double>(const DeviceModel<double>&,
+        Batch<double>&, const ConstraintSettings<double>&, const double*, const double*,
+        const double*, double*, double*, double*, const double*, const double*, cudaStream_t);
+
+} // namespace articulus::cuda::detail

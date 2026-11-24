@@ -5,6 +5,7 @@
 #include <articulus/algorithm/cuda/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/cuda/contacts.hpp>
 #include <articulus/algorithm/cuda/crba.hpp>
+#include <articulus/algorithm/cuda/detail/constrained_factors.hpp>
 #include <articulus/algorithm/cuda/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/cuda/rnea_derivatives.hpp>
 
@@ -84,7 +85,16 @@ namespace articulus::cuda
             dense_derivatives,
             delassus_matrix,
             maps_only,
+            // The recursive dynamics keeping their factors, and the VJP from them.
+            dynamics_keep,
+            dynamics_vjp_kept,
         };
+
+        // A recursive kernel's occupancy cache: the kept-factor kinds after the direct ones.
+        constexpr int recursive_slot(Operation kind)
+        {
+            return kind >= dynamics_keep ? 16 + (kind - dynamics_keep) : kind;
+        }
 
         // Every array a kernel may need; the coordinate and contact ones are batch-layout.
         template <class T> struct Arguments
@@ -127,6 +137,9 @@ namespace articulus::cuda
             bool project { };
             int* unconverged { };
             const int* only_if { };
+            // The kept factors, mu and a (algorithm/cuda/detail/constrained_factors.hpp).
+            T* kept { };
+            detail::AbaFactorLayout<T> layout { };
         };
 
         template <class T> __device__ SpatialMotion<T> root_of(const ModelView<T>& model, int env)
@@ -292,6 +305,79 @@ namespace articulus::cuda
             }
         }
 
+        // The factors and mu of robot `env` between the context's scratch and the kept array
+        // (algorithm/cuda/detail/constrained_factors.hpp): into it (Store) or out of it. A D row's
+        // columns past the joint's dimension are kept as zeros.
+        template <bool Store, class T, class Context>
+        __device__ void copy_constrained_factors(
+            Context& context, const detail::AbaFactorLayout<T>& layout, T* kept, int env)
+        {
+            const auto& model = context.model;
+            const auto entry = [&](std::size_t index) {
+                return index * static_cast<std::size_t>(layout.batch) + env;
+            };
+            SpatialForce<T>* U = layout.U(kept);
+            T* D = layout.D_factor(kept);
+            T* D_inverse = layout.D_inverse_scalar(kept);
+            for (int body = 0; body < context.body_count(); ++body) {
+                const int dimension = context.joint_dimension(body);
+                const auto first = static_cast<std::size_t>(model.v_index[body]);
+                for (int row = 0; row < dimension; ++row) {
+                    if constexpr (Store) {
+                        U[entry(first + row)] = context.articulated_U(body, row);
+                    } else {
+                        context.set_articulated_U(body, row, U[entry(first + row)]);
+                    }
+                    for (int column = 0; column < 6; ++column) {
+                        T& value = D[entry((first + row) * 6 + column)];
+                        if constexpr (Store) {
+                            value = column < dimension
+                                ? context.articulated_D_factor(body, row, column)
+                                : T(0);
+                        } else if (column < dimension) {
+                            context.set_articulated_D_factor(body, row, column, value);
+                        }
+                    }
+                }
+                T& inverse = D_inverse[entry(static_cast<std::size_t>(body))];
+                if constexpr (Store) {
+                    inverse = context.articulated_D_inverse_scalar(body);
+                } else {
+                    context.set_articulated_D_inverse_scalar(body, inverse);
+                }
+            }
+            if constexpr (Context::has_mimic) {
+                SpatialForce<T>* forces
+                    = layout.mimic_forces(kept) + static_cast<std::size_t>(env) * 2 * layout.k;
+                T* dstar = layout.mimic_dstar(kept) + static_cast<std::size_t>(env) * layout.k2;
+                SpatialForce<T>* ub = context.mimic_ub();
+                SpatialForce<T>* ustar = context.mimic_ustar();
+                T* scratch_dstar = context.mimic_dstar();
+                for (int i = 0; i < layout.k; ++i) {
+                    if constexpr (Store) {
+                        forces[i] = ub[i];
+                        forces[layout.k + i] = ustar[i];
+                    } else {
+                        ub[i] = forces[i];
+                        ustar[i] = forces[layout.k + i];
+                    }
+                }
+                for (int i = 0; i < layout.k2; ++i) {
+                    if constexpr (Store) {
+                        dstar[i] = scratch_dstar[i];
+                    } else {
+                        scratch_dstar[i] = dstar[i];
+                    }
+                }
+            }
+            T* mu = detail::constrained_kept_mu(layout, kept);
+            if constexpr (Store) {
+                mu[env] = context.constraint_mu;
+            } else {
+                context.constraint_mu = mu[env];
+            }
+        }
+
         // The recursive solver: the dynamics or the impulses, and their tangents or cotangents.
         template <class T, bool HasMimic, Operation Kind>
         __global__ void recursive_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
@@ -306,21 +392,36 @@ namespace articulus::cuda
             const int m = workspace.contact_set.force_dimension;
             const auto& settings = arguments.settings;
             const auto root = root_of(model, env);
-            if constexpr (Kind == dynamics || Kind == dynamics_jvp || Kind == dynamics_vjp) {
+            if constexpr (Kind == dynamics || Kind == dynamics_jvp || Kind == dynamics_vjp
+                || Kind == dynamics_keep || Kind == dynamics_vjp_kept) {
                 auto context = constraint_context<T, HasMimic>(model, workspace, q, env, v,
                     arguments.tau, arguments.a, arguments.references, &arguments);
                 core::forward_velocities(context);
-                const auto status
-                    = core::constrained_aba(context, root, settings, arguments.a, arguments.lambda);
-                record(workspace, env, status.iterations, status.residual_squared);
-                if constexpr (Kind == dynamics_jvp) {
+                if constexpr (Kind == dynamics_vjp_kept) {
+                    // The forward's factors and mu (and its a, in arguments.a) instead of
+                    // solving the dynamics again.
+                    core::contact_world_transforms(context);
+                    (void)0;
+                } else {
+                    const auto status = core::constrained_aba(
+                        context, root, settings, arguments.a, arguments.lambda);
+                    record(workspace, env, status.iterations, status.residual_squared);
+                }
+                if constexpr (Kind == dynamics_keep) {
+                    copy_constrained_factors<true>(context, arguments.layout, arguments.kept, env);
+                    T* kept_a = arguments.layout.a(arguments.kept);
+                    for (int i = 0; i < nv; ++i) {
+                        const std::size_t index = static_cast<std::size_t>(env) * nv + i;
+                        kept_a[index] = arguments.a[index];
+                    }
+                } else if constexpr (Kind == dynamics_jvp) {
                     context.dq_input = arguments.dq;
                     context.dv_input = arguments.dv;
                     core::constrained_aba_tangent(context, root, settings, arguments.a,
                         arguments.lambda, arguments.dtau, vector_of(workspace, nv, 0),
                         vector_of(workspace, nv, 1), values_of(workspace, m, 0),
                         values_of(workspace, m, 1), arguments.da, arguments.dlambda);
-                } else if constexpr (Kind == dynamics_vjp) {
+                } else if constexpr (Kind == dynamics_vjp || Kind == dynamics_vjp_kept) {
                     const T* cotangent = arguments.lambda_bar;
                     if (arguments.project && cotangent != nullptr) {
                         core::contact_world_transforms(context);
@@ -764,9 +865,9 @@ namespace articulus::cuda
             const bool mimic = batch.model_view().nmimic > 0;
             const auto kernel
                 = mimic ? recursive_kernel<T, true, Kind> : recursive_kernel<T, false, Kind>;
-            detail::launch_kernel(batch, kernel, detail::ConstraintAccess<T>::threads(batch, Kind),
-                stream, name, batch.model_view(), batch.workspace_view(), batch.q_data(), v,
-                arguments);
+            detail::launch_kernel(batch, kernel,
+                detail::ConstraintAccess<T>::threads(batch, recursive_slot(Kind)), stream, name,
+                batch.model_view(), batch.workspace_view(), batch.q_data(), v, arguments);
         }
 
         template <Operation Kind, class T>
@@ -911,6 +1012,83 @@ namespace articulus::cuda
         }
         detail::ConstraintAccess<T>::invalidate(batch);
     }
+
+    namespace detail
+    {
+
+        template <class T>
+        void constrained_aba_keep_factors(const DeviceModel<T>& model, Batch<T>& batch,
+            const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references, T* kept,
+            cudaStream_t stream)
+        {
+            require(model, batch, "CUDA constrained_aba (kept factors)");
+            validate(settings);
+            if (settings.solver != ConstraintSolver::Recursive) {
+                throw std::invalid_argument("kept factors need the recursive solver");
+            }
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            ConstraintAccess<T>::prepare(batch, false);
+            Arguments<T> arguments;
+            arguments.settings = settings;
+            arguments.tau = batch.tau_data();
+            arguments.a = a;
+            arguments.lambda = lambda;
+            arguments.references = references;
+            arguments.external_forces = ConstraintAccess<T>::external_forces(batch);
+            arguments.kept = kept;
+            arguments.layout = aba_factor_layout(batch);
+            launch_recursive<dynamics_keep>(model, batch, batch.v_data(), arguments, stream,
+                "CUDA constrained_aba (kept factors)");
+            ConstraintAccess<T>::invalidate(batch);
+        }
+
+        template <class T>
+        void constrained_aba_vjp_from_factors(const DeviceModel<T>& model, Batch<T>& batch,
+            const ConstraintSettings<T>& settings, const T* a_bar, const T* lambda_bar,
+            const T* lambda, T* q_bar, T* v_bar, T* tau_bar, const T* references, const T* kept,
+            cudaStream_t stream)
+        {
+            require(model, batch, "CUDA constrained_aba_vjp (kept factors)");
+            validate(settings);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            ConstraintAccess<T>::prepare(batch, true);
+            Arguments<T> arguments;
+            arguments.settings = settings;
+            arguments.tau = batch.tau_data();
+            arguments.a_bar = a_bar;
+            arguments.lambda_bar = lambda_bar;
+            // Only the factor loads read through kept, and only the forward writes a and lambda.
+            arguments.kept = const_cast<T*>(kept);
+            arguments.layout = aba_factor_layout(batch);
+            arguments.a = arguments.layout.a(arguments.kept);
+            arguments.lambda = const_cast<T*>(lambda);
+            arguments.q_bar = q_bar;
+            arguments.v_bar = v_bar;
+            arguments.tau_bar = tau_bar;
+            arguments.references = references;
+            arguments.external_forces = ConstraintAccess<T>::external_forces(batch);
+            recursive_vjp<dynamics_vjp_kept>(
+                model, batch, arguments, stream, "CUDA constrained_aba_vjp (kept factors)");
+            ConstraintAccess<T>::invalidate(batch);
+        }
+
+        template void constrained_aba_keep_factors<float>(const DeviceModel<float>&, Batch<float>&,
+            const ConstraintSettings<float>&, float*, float*, const float*, float*, cudaStream_t);
+        template void constrained_aba_keep_factors<double>(const DeviceModel<double>&,
+            Batch<double>&, const ConstraintSettings<double>&, double*, double*, const double*,
+            double*, cudaStream_t);
+        template void constrained_aba_vjp_from_factors<float>(const DeviceModel<float>&,
+            Batch<float>&, const ConstraintSettings<float>&, const float*, const float*,
+            const float*, float*, float*, float*, const float*, const float*, cudaStream_t);
+        template void constrained_aba_vjp_from_factors<double>(const DeviceModel<double>&,
+            Batch<double>&, const ConstraintSettings<double>&, const double*, const double*,
+            const double*, double*, double*, double*, const double*, const double*, cudaStream_t);
+
+    } // namespace detail
 
     template <class T>
     void impulse_dynamics(const DeviceModel<T>& model, Batch<T>& batch, T restitution,

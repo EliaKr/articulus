@@ -458,7 +458,8 @@ def test_native_ops_pass_opcheck(device):
     other_device = ({"aba_keep_cuda", "aba_vjp_kept_cuda", "rnea_keep_cuda", "rnea_vjp_kept_cuda",
                      "step_keep_cuda", "step_vjp_kept_cuda", "inverse_mass_matvec_keep_cuda",
                      "inverse_mass_matvec_vjp_kept_cuda", "centroidal_momentum_keep_cuda",
-                     "centroidal_momentum_vjp_kept_cuda"}
+                     "centroidal_momentum_vjp_kept_cuda", "constrained_dynamics_keep_cuda",
+                     "constrained_dynamics_vjp_kept_cuda"}
                     if device == "cpu" else {"aba_keep", "aba_vjp_kept", "step_keep",
                                              "step_vjp_kept", "inverse_mass_matvec_keep",
                                              "inverse_mass_matvec_vjp_kept",
