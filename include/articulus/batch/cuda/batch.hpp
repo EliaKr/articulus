@@ -131,6 +131,7 @@ namespace articulus::cuda
         template <class T> struct ConstraintAccess;
         template <class T> struct StepAccess;
         template <class T> struct ConfigurationAccess;
+        template <class T> struct AbaFactorAccess;
     } // namespace detail
 
     template <class T> void forward_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -926,6 +927,9 @@ namespace articulus::cuda
             automatic_mass_matvec_vjp_threads_ = 0;
             automatic_inverse_mass_matvec_vjp_threads_ = 0;
             automatic_configuration_integrate_threads_ = 0;
+            for (int& threads : automatic_aba_factor_threads_) {
+                threads = 0;
+            }
             for (int& threads : automatic_step_threads_) {
                 threads = 0;
             }
@@ -2687,6 +2691,8 @@ namespace articulus::cuda
         int automatic_configuration_integrate_threads_ { };
         // The step kernels (src/cuda/step.cu): update, its tangent and cotangent, and the finish.
         int automatic_step_threads_[4] { };
+        // The kept-factor ABA and its VJP (algorithm/cuda/detail/aba_factors.hpp).
+        int automatic_aba_factor_threads_[2] { };
         // The configuration derivative kernels (src/cuda/configuration_derivatives.cu): the JVP,
         // VJP and dense Jacobians of integrate, difference and interpolate.
         int automatic_configuration_derivative_threads_[9] { };
@@ -4196,6 +4202,7 @@ namespace articulus::cuda
         template <class U> friend struct detail::ConstraintAccess;
         template <class U> friend struct detail::StepAccess;
         template <class U> friend struct detail::ConfigurationAccess;
+        template <class U> friend struct detail::AbaFactorAccess;
         template <class U>
         friend void coriolis_matrix(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>

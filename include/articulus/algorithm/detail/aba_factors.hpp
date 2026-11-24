@@ -86,8 +86,8 @@ namespace articulus::detail
         AbaFactors<T>& factors, const T* q, const T* v, const T* tau,
         const SpatialForce<T>* external_forces, T* a, const ContactForces<T>* contacts)
     {
-        auto context = aba_factors_context<HasMimic>(
-            model, workspace, factors, q, v, static_cast<const T*>(nullptr), tau, external_forces, a);
+        auto context = aba_factors_context<HasMimic>(model, workspace, factors, q, v,
+            static_cast<const T*>(nullptr), tau, external_forces, a);
         AttachedContacts<T> attached;
         attach_contacts(context, workspace, contacts, attached);
         if constexpr (!HasMimic) {
@@ -180,8 +180,8 @@ namespace articulus::detail
     {
         try {
             if (model.nmimic > 0) {
-                aba_vjp_from_factors_pass<true>(model, workspace, vjp, factors, q, v, tau, a,
-                    a_bar, external_forces, tau_bar, q_bar, v_bar, contacts);
+                aba_vjp_from_factors_pass<true>(model, workspace, vjp, factors, q, v, tau, a, a_bar,
+                    external_forces, tau_bar, q_bar, v_bar, contacts);
             } else {
                 aba_vjp_from_factors_pass<false>(model, workspace, vjp, factors, q, v, tau, a,
                     a_bar, external_forces, tau_bar, q_bar, v_bar, contacts);

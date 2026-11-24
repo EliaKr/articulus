@@ -13,11 +13,11 @@
 #include <articulus/algorithm/simd/aba_vjp.hpp>
 #include <articulus/algorithm/simd/contacts_jvp.hpp>
 #include <articulus/algorithm/simd/contacts_vjp.hpp>
+#include <articulus/algorithm/simd/detail/aba_factors.hpp>
 #include <articulus/algorithm/simd/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/simd/nonlinear_effects_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
-#include <articulus/algorithm/simd/detail/aba_factors.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
 #include <articulus/articulus.hpp>
 #include <articulus/simd.hpp>

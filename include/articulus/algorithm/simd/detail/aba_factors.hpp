@@ -88,7 +88,8 @@ namespace articulus::simd::detail
 
         SpatialForce<value_type>& articulated_U(int body, int column)
         {
-            return factors->U[this->workspace.articulated_U_index(body, column, this->packed_robot)];
+            return factors
+                ->U[this->workspace.articulated_U_index(body, column, this->packed_robot)];
         }
 
         void set_articulated_U(int body, int column, const SpatialForce<value_type>& value)
@@ -222,8 +223,8 @@ namespace articulus::simd::detail
                 T* pack_v_bar = block.output(nv);
                 // See aba_vjp_pass: read and updated, so it must not alias tau_bar.
                 T* pack_discard = block.output(nv);
-                KeptFactorsContext<T, Width, HasMimic> context { { model, workspace, pack_v,
-                    pack_a, packed_robot, external_forces, nullptr, pack_tau, nullptr } };
+                KeptFactorsContext<T, Width, HasMimic> context { { model, workspace, pack_v, pack_a,
+                    packed_robot, external_forces, nullptr, pack_tau, nullptr } };
                 context.factors = &factors;
                 context.slot = worker;
                 block.attach(context);

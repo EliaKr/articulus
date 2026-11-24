@@ -357,9 +357,9 @@ namespace articulus_test::scalar_vjp
                 q.data(), v.data(), tau.data(), external, a.data());
             articulus::aba(
                 model, workspace, q_other.data(), v_other.data(), tau.data(), a_other.data());
-            articulus::detail::aba_vjp_from_factors_unchecked(model.view(), workspace, vjp,
-                factors, q.data(), v.data(), tau.data(), a.data(), a_bar.data(), external,
-                tau_bar.data(), q_bar.data(), v_bar.data());
+            articulus::detail::aba_vjp_from_factors_unchecked(model.view(), workspace, vjp, factors,
+                q.data(), v.data(), tau.data(), a.data(), a_bar.data(), external, tau_bar.data(),
+                q_bar.data(), v_bar.data());
             for (std::size_t i = 0; i < n; ++i) {
                 expect_near(a[i], a_reference[i], T(1e-12), "kept-factor aba a");
                 expect_near(tau_bar[i], tau_bar_reference[i], T(1e-10), "kept-factor tau_bar");

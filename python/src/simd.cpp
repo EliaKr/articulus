@@ -11,7 +11,6 @@
 #include <articulus/algorithm/simd/configuration_derivatives.hpp>
 #include <articulus/algorithm/simd/configuration_jvp.hpp>
 #include <articulus/algorithm/simd/configuration_vjp.hpp>
-#include <articulus/algorithm/simd/detail/aba_factors.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics_derivatives.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics_jvp.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
@@ -19,6 +18,7 @@
 #include <articulus/algorithm/simd/contacts_vjp.hpp>
 #include <articulus/algorithm/simd/coriolis_jvp.hpp>
 #include <articulus/algorithm/simd/coriolis_vjp.hpp>
+#include <articulus/algorithm/simd/detail/aba_factors.hpp>
 #include <articulus/algorithm/simd/energy_jvp.hpp>
 #include <articulus/algorithm/simd/energy_vjp.hpp>
 #include <articulus/algorithm/simd/frame_kinematics_jvp.hpp>
@@ -40,8 +40,8 @@
 #include <cstring>
 #include <memory>
 #include <new>
-#include <stdexcept>
 #include <random>
+#include <stdexcept>
 #include <type_traits>
 
 // Batch algorithms over the library's native layout: the batch is the FIRST axis of every array,
@@ -138,7 +138,8 @@ namespace articulus_py
 
         template <class T> constexpr std::size_t version_entries = 8 / sizeof(T);
 
-        template <class T> std::size_t kept_entries(std::size_t packs, std::size_t robots, std::size_t nv)
+        template <class T>
+        std::size_t kept_entries(std::size_t packs, std::size_t robots, std::size_t nv)
         {
             return packs * PyBatch<T>::width + robots * nv + version_entries<T>;
         }
@@ -146,17 +147,15 @@ namespace articulus_py
         // An uninitialized, pack-aligned buffer of `count` entries owned by a capsule.
         template <class T> struct KeptBuffer
         {
-            static constexpr std::align_val_t alignment {
-                alignof(typename Factors<T>::pack_type) };
+            static constexpr std::align_val_t alignment { alignof(typename Factors<T>::pack_type) };
             T* values { };
             nb::capsule owner;
 
             explicit KeptBuffer(std::size_t count) :
                 values(static_cast<T*>(::operator new[](count * sizeof(T), alignment)))
             {
-                owner = nb::capsule(values, [](void* pointer) noexcept {
-                    ::operator delete[](pointer, alignment);
-                });
+                owner = nb::capsule(values,
+                    [](void* pointer) noexcept { ::operator delete[](pointer, alignment); });
             }
         };
 
@@ -2818,10 +2817,9 @@ namespace articulus_py
                 "_aba_factors_layout",
                 [](B& b) {
                     std::lock_guard<std::mutex> lock(b.mutex);
-                    const std::size_t groups = static_cast<std::size_t>(
-                        std::max(b.workspace.packed_batch_size(), 1));
-                    const std::size_t packs
-                        = Factors<T>::packs(b.model(), b.workspace) / groups;
+                    const std::size_t groups
+                        = static_cast<std::size_t>(std::max(b.workspace.packed_batch_size(), 1));
+                    const std::size_t packs = Factors<T>::packs(b.model(), b.workspace) / groups;
                     return nb::make_tuple(packs * B::width, B::width);
                 },
                 "workspace"_a);
@@ -2887,8 +2885,8 @@ namespace articulus_py
                         }
                         Factors<T> factors(b.model(), b.workspace,
                             reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
-                        simd::detail::aba_vjp_from_factors(b.model(), b.workspace, factors, pq,
-                            pv, ptau, a, pa_bar, static_cast<const T*>(nullptr), tau_bar.data(),
+                        simd::detail::aba_vjp_from_factors(b.model(), b.workspace, factors, pq, pv,
+                            ptau, a, pa_bar, static_cast<const T*>(nullptr), tau_bar.data(),
                             q_bar.data(), v_bar.data());
                     });
                     return nb::make_tuple(tau_bar.object, q_bar.object, v_bar.object);

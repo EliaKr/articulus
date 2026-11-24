@@ -283,14 +283,13 @@ namespace articulus_test::simd_vjp
                 q_bar_reference.data(), v_bar_reference.data());
 
             using Factors = articulus::simd::detail::AbaFactors<T, Width>;
-            std::vector<articulus::simd::Pack<T, Width>> storage(
-                Factors::packs(model, workspace));
+            std::vector<articulus::simd::Pack<T, Width>> storage(Factors::packs(model, workspace));
             Factors factors(model, workspace, storage.data());
             std::vector<T> a(size), tau_bar(size), q_bar(size), v_bar(size), a_other(size);
             articulus::simd::detail::aba_keep_factors(model, workspace, factors, in.q.data(),
                 in.v.data(), in.tau.data(), external, a.data());
-            articulus::simd::aba(model, workspace, other.q.data(), other.v.data(),
-                other.tau.data(), static_cast<const T*>(nullptr), a_other.data());
+            articulus::simd::aba(model, workspace, other.q.data(), other.v.data(), other.tau.data(),
+                static_cast<const T*>(nullptr), a_other.data());
             articulus::simd::detail::aba_vjp_from_factors(model, workspace, factors, in.q.data(),
                 in.v.data(), in.tau.data(), a.data(), in.a_bar.data(), external, tau_bar.data(),
                 q_bar.data(), v_bar.data());
@@ -345,8 +344,8 @@ namespace articulus_test::simd_vjp
                 [] { test_mimic_vjp<double, articulus::simd::native_width_v<double>>(2, true); } },
             { "aba_vjp_from_factors<float, native>(2)",
                 [] {
-                    test_aba_vjp_from_factors_models<float,
-                        articulus::simd::native_width_v<float>>(2);
+                    test_aba_vjp_from_factors_models<float, articulus::simd::native_width_v<float>>(
+                        2);
                 } },
             { "aba_vjp_from_factors<double, native>(1)",
                 [] {
