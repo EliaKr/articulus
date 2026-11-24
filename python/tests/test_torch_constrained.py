@@ -261,3 +261,47 @@ def test_step_backward_reuses_the_forward_factors(kind, device, monkeypatch):
     assert calls
     for value, reference in zip(actual, expected):
         np.testing.assert_allclose(value.cpu().numpy(), reference.cpu().numpy(), atol=1e-8, rtol=1e-8)
+
+
+@pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda", marks=cuda)])
+@pytest.mark.parametrize("kind", ["chain", "legged"])
+def test_impulse_backward_reuses_the_forward_factors(kind, device, monkeypatch):
+    # impulse_dynamics keeps its factors as constrained_aba does: its gradients are those of the
+    # path that solves again, for both outputs' cotangents, the workspace reused in between.
+    options = {"threads": int(device[3:])} if device.startswith("cpu") else {}
+    device = "cpu" if device.startswith("cpu") else device
+    model, contacts = chain() if kind == "chain" else legged()
+    n = 5
+    if kind == "chain":
+        q0, _, _ = inputs(model, n, "cpu", seed=11)
+        parts0 = [q0.detach()]
+    else:
+        parts0 = [leaf((n, 6), 1).detach()] + [(0.3 * leaf((n, 1), 2 + i)).detach() for i in range(6)]
+    parts0 = [x.to(device) for x in parts0]
+    v0 = leaf((n, model.nv), 50).detach().to(device)
+    v_bar = leaf((n, model.nv), 51).detach().to(device)
+    impulse_bar = leaf((n, contacts.force_dimension), 52).detach().to(device)
+
+    def gradients(keep):
+        monkeypatch.setattr(at, "_KEEP_FORWARD_STATE", keep)
+        parts = [x.clone().requires_grad_() for x in parts0]
+        v = v0.clone().requires_grad_()
+        q = parts[0] if kind == "chain" else build_config(model, parts[0], parts[1:])
+        call = lambda q, v: at.impulse_dynamics(model, contacts, q, v, restitution=0.4,  # noqa: E731
+                                                 **options)
+        v_plus, impulse = call(q, v)
+        call(q, v.detach() + 1)  # same workspace
+        ((v_plus * v_bar).sum() + (impulse * impulse_bar).sum()).backward()
+        return [v_plus.detach(), impulse.detach(), v.grad] + [x.grad for x in parts]
+
+    calls = []
+    module, name = ((at._cuda, "_impulse_dynamics_vjp_from_factors_cuda") if device == "cuda"
+                    else (at._batch, "_impulse_dynamics_vjp_from_factors"))
+    native = getattr(module, name)
+    monkeypatch.setattr(module, name, lambda *args, **kwargs: calls.append(1) or native(*args, **kwargs))
+    expected = gradients(False)
+    assert not calls
+    actual = gradients(True)
+    assert calls
+    for value, reference in zip(actual, expected):
+        np.testing.assert_allclose(value.cpu().numpy(), reference.cpu().numpy(), atol=1e-8, rtol=1e-8)

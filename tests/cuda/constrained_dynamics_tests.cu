@@ -400,6 +400,60 @@ namespace
         batch.clear_contacts();
     }
 
+    // The kept-factor impulse pair against impulse_dynamics_vjp, the batch overwritten in
+    // between.
+    template <class T>
+    void check_kept_impulses(const articulus::Model<T>& model, cu::Batch<T>& batch,
+        const cu::DeviceModel<T>& device, const Case& c, const ConstraintSettings<T>& settings,
+        T tolerance, const std::string& label)
+    {
+        const articulus::ContactSet<T> set(model, c.contacts);
+        const int size = batch.batch_size(), nv = model.nv(), dim = set.force_dimension();
+        const ContactInputs<T> in(model, size, dim, 97);
+        const ContactInputs<T> other(model, size, dim, 98);
+        const auto upload = [&](const ContactInputs<T>& values) {
+            articulus::BatchState<T> state(model, size);
+            state.q = values.base.q;
+            state.v = values.base.v;
+            batch.upload_state(state);
+        };
+        batch.upload_contacts(set);
+        const T e = T(0.3);
+        const std::size_t n = static_cast<std::size_t>(nv) * size;
+        const std::size_t m = static_cast<std::size_t>(dim) * size;
+        DeviceArray<T> v_plus_bar(in.dtau), impulse_bar(in.r_bar);
+        DeviceArray<T> v_plus(n), impulse(m), q_bar(n), v_bar(n);
+        upload(in);
+        cu::impulse_dynamics_vjp(device, batch, e, settings, v_plus_bar.data, impulse_bar.data,
+            v_plus.data, impulse.data, q_bar.data, v_bar.data);
+
+        DeviceArray<T> kept(cu::detail::aba_factor_layout(batch).entries() + size);
+        DeviceArray<T> v_plus_kept(n), impulse_kept(m), v_other(n), i_other(m), q_bar_kept(n),
+            v_bar_kept(n);
+        cu::detail::impulse_dynamics_keep_factors(
+            device, batch, e, settings, v_plus_kept.data, impulse_kept.data, kept.data, nullptr);
+        upload(other);
+        cu::impulse_dynamics(device, batch, e, settings, v_other.data, i_other.data);
+        upload(in);
+        cu::detail::impulse_dynamics_vjp_from_factors(device, batch, e, settings, v_plus_bar.data,
+            impulse_bar.data, impulse_kept.data, q_bar_kept.data, v_bar_kept.data, kept.data,
+            nullptr);
+        const auto close
+            = [&](const DeviceArray<T>& actual, const DeviceArray<T>& expected, const char* name) {
+                  const std::vector<T> x = actual.download(), y = expected.download();
+                  for (std::size_t i = 0; i < x.size(); ++i) {
+                      const T scale = T(1) + std::abs(y[i]);
+                      expect_near(x[i], y[i], tolerance * scale,
+                          label + " CUDA kept impulses " + name + "[" + std::to_string(i) + "]");
+                  }
+              };
+        close(v_plus_kept, v_plus, "v_plus");
+        close(impulse_kept, impulse, "impulse");
+        close(q_bar_kept, q_bar, "q_bar");
+        close(v_bar_kept, v_bar, "v_bar");
+        batch.clear_contacts();
+    }
+
     template <class T>
     void test_kept_factors(const articulus::Model<T>& base, int floating, int size)
     {
@@ -420,6 +474,9 @@ namespace
         check_kept_step(model, batch, device, plain, settings_of<T>(false), fixed, "fixed mu");
         check_kept_step(
             model, batch, device, plain, ConstraintSettings<T> { }, adaptive, "adaptive mu");
+        check_kept_impulses(model, batch, device, plain, settings_of<T>(false), fixed, "fixed mu");
+        check_kept_impulses(
+            model, batch, device, plain, ConstraintSettings<T> { }, adaptive, "adaptive mu");
     }
 
     template <class T> void test_kept_factors_redundant(const articulus::Model<T>& base, int size)
@@ -432,6 +489,8 @@ namespace
                            { middle, ContactKind::Point, ReferenceFrame::LocalWorldAligned } },
             false };
         check_kept_factors(model, batch, device, c, settings_of<T>(false),
+            sizeof(T) == 8 ? T(1e-8) : T(5e-3), "redundant");
+        check_kept_impulses(model, batch, device, c, settings_of<T>(false),
             sizeof(T) == 8 ? T(1e-8) : T(5e-3), "redundant");
     }
 

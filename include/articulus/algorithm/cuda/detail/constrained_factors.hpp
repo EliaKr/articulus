@@ -54,6 +54,32 @@ namespace articulus::cuda::detail
         const T* v_next_bar, const T* lambda_bar, const T* lambda, T* q_bar, T* v_bar, T* tau_bar,
         const T* references, const T* kept, cudaStream_t stream);
 
+    // impulse_dynamics() with the recursive solver, also keeping its factors, mu and the velocity
+    // jump (in a's place) in `kept`.
+    template <class T>
+    void impulse_dynamics_keep_factors(const DeviceModel<T>& model, Batch<T>& batch, T restitution,
+        const ConstraintSettings<T>& settings, T* v_plus, T* impulse, T* kept, cudaStream_t stream);
+
+    // impulse_dynamics_vjp()'s q_bar and v_bar from what impulse_dynamics_keep_factors() left in
+    // `kept` for the same inputs, and its impulses.
+    template <class T>
+    void impulse_dynamics_vjp_from_factors(const DeviceModel<T>& model, Batch<T>& batch,
+        T restitution, const ConstraintSettings<T>& settings, const T* v_plus_bar,
+        const T* impulse_bar, const T* impulse, T* q_bar, T* v_bar, const T* kept,
+        cudaStream_t stream);
+
+    extern template void impulse_dynamics_keep_factors<float>(const DeviceModel<float>&,
+        Batch<float>&, float, const ConstraintSettings<float>&, float*, float*, float*,
+        cudaStream_t);
+    extern template void impulse_dynamics_keep_factors<double>(const DeviceModel<double>&,
+        Batch<double>&, double, const ConstraintSettings<double>&, double*, double*, double*,
+        cudaStream_t);
+    extern template void impulse_dynamics_vjp_from_factors<float>(const DeviceModel<float>&,
+        Batch<float>&, float, const ConstraintSettings<float>&, const float*, const float*,
+        const float*, float*, float*, const float*, cudaStream_t);
+    extern template void impulse_dynamics_vjp_from_factors<double>(const DeviceModel<double>&,
+        Batch<double>&, double, const ConstraintSettings<double>&, const double*, const double*,
+        const double*, double*, double*, const double*, cudaStream_t);
     extern template void constrained_aba_keep_factors<float>(const DeviceModel<float>&,
         Batch<float>&, const ConstraintSettings<float>&, float*, float*, const float*, float*,
         cudaStream_t);

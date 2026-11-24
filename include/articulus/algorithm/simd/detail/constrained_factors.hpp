@@ -226,4 +226,105 @@ namespace articulus::simd::detail
         step_reverse_finish(model, workspace, q_bar, v_bar);
     }
 
+    // impulse_dynamics() with the recursive solver, also writing each group's factors and mu into
+    // `kept` and the velocity jump (v_plus - v, before v is added) into `jump`.
+    template <class T, int Width>
+    ConstraintResult<T> impulse_dynamics_keep_factors(const Model<T>& model,
+        Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
+        T restitution, const ConstraintSettings<T>& settings, ConstrainedFactors<T, Width>& kept,
+        T* v_plus, T* impulse, T* jump)
+    {
+        const int nv = model.nv();
+        return constraint_run(model, workspace, set, settings, q, static_cast<const T*>(nullptr),
+            false, ConstraintExternal<T> { }, [&](auto& context, auto& block, int packed_robot) {
+                const T* pack_v = block.input(v, nv);
+                context.v_input = pack_v;
+                T* pack_jump = block.output(nv);
+                articulus::detail::algorithm_core::forward_velocities(context);
+                record_constraint_status(workspace, packed_robot,
+                    articulus::detail::algorithm_core::impulse_dynamics(
+                        context, settings, Pack<T, Width>(restitution), pack_jump, impulse));
+                copy_constrained_factors<true>(context, kept);
+                context.poison(pack_jump);
+                block.store(pack_jump, jump, nv);
+                block_axpy<T, Width>(pack_jump, pack_v, T(1), pack_jump, nv);
+                context.poison(pack_jump);
+                block.store(pack_jump, v_plus, nv);
+            });
+    }
+
+    // impulse_dynamics_vjp()'s q_bar and v_bar (the recursive solver) from what
+    // impulse_dynamics_keep_factors() left in `kept` for the same q, v, restitution and settings,
+    // its jump and impulses.
+    template <class T, int Width>
+    void impulse_dynamics_vjp_from_factors(const Model<T>& model, Workspace<T, Width>& workspace,
+        const ContactSet<T>& set, const T* q, const T* v, const T* jump, const T* impulse,
+        T restitution, const T* v_plus_bar, const T* impulse_bar,
+        const ConstraintSettings<T>& settings, ConstrainedFactors<T, Width>& kept, T* q_bar,
+        T* v_bar)
+    {
+        const int nv = model.nv(), m = set.force_dimension();
+        const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
+        const auto run = [&](const T* cotangent_of_impulse) {
+            constraint_run(model, workspace, set, settings, q, static_cast<const T*>(nullptr), true,
+                ConstraintExternal<T> { }, [&](auto& context, auto& block, int packed_robot) {
+                    const T* pack_v = block.input(v, nv);
+                    const T* pack_jump = block.input(jump, nv);
+                    const T* pack_v_plus_bar = block.input(v_plus_bar, nv);
+                    T* pack_q_bar = block.output(nv);
+                    T* pack_v_bar = block.output(nv);
+                    T* through = block.output(nv);
+                    T* w = block.output(nv);
+                    T* zero = block.output(nv);
+                    T* w1 = block.output(nv);
+                    T* scratch_tau = block.output(nv);
+                    T* scratch_a_bar = block.output(nv);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+                    // The lanes the forward poisoned (a NaN) stay poisoned here.
+                    const T infinity = std::numeric_limits<T>::infinity();
+                    for (int dof = 0; dof < nv; ++dof) {
+                        const Pack<T, Width> value
+                            = load_coordinate<T, Width>(pack_jump, dof, context.io_batch_size, 0);
+                        context.aba_failed
+                            = context.aba_failed || !((value < infinity) || (value > -infinity));
+                    }
+#endif
+                    context.v_input = pack_v;
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                    articulus::detail::algorithm_core::contact_world_transforms(context);
+                    copy_constrained_factors<false>(context, kept);
+                    block_axpy<T, Width>(w, pack_jump, T(1) + restitution, pack_v, nv);
+                    context.v_input = zero;
+                    context.dv_input = zero;
+                    context.q_bar_output = pack_q_bar;
+                    context.v_bar_output = pack_v_bar;
+                    context.a_bar_output = through;
+                    // As in impulse_dynamics_vjp: the first attempt stops at its first stall.
+                    const auto solve = [&](const auto& with) {
+                        return articulus::detail::algorithm_core::impulse_dynamics_cotangent(
+                            context, with, pack_jump, impulse, w, pack_v_plus_bar,
+                            cotangent_of_impulse, w1, scratch_tau, scratch_a_bar,
+                            workspace.constraint_values(0, m), workspace.constraint_values(1, m));
+                    };
+                    record_cotangent_status(workspace, packed_robot,
+                        cotangent_of_impulse != nullptr && cotangent_of_impulse == impulse_bar
+                            ? solve(articulus::detail::algorithm_core::stop_at_stall(settings))
+                            : solve(settings));
+                    block_axpy<T, Width>(
+                        pack_v_bar, pack_v_plus_bar, T(1) + restitution, through, nv);
+                    for (T* output : { pack_q_bar, pack_v_bar }) {
+                        context.poison(output);
+                    }
+                    block.store(pack_q_bar, q_bar, nv);
+                    block.store(pack_v_bar, v_bar, nv);
+                });
+        };
+        run(impulse_bar);
+        if (impulse_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
+            auto d = constraint_batch(model, workspace, set, q, B * static_cast<std::size_t>(m));
+            project_cotangents(model, workspace, set, settings, q, d, impulse_bar, d.extra);
+            run(d.extra);
+        }
+    }
+
 } // namespace articulus::simd::detail

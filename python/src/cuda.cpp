@@ -2587,6 +2587,63 @@ namespace articulus_py
                 "batch"_a, "kept"_a, "entries"_a, "lambda"_a, "a_bar"_a, nb::kw_only(),
                 "lambda_bar"_a = none, "settings"_a = none, "references"_a = none, "stream"_a = 0,
                 nb::arg("out").none() = nb::none());
+            // Private (articulus.torch): impulse_dynamics_cuda with the recursive solver also
+            // keeping its factors, the velocity jump (in a's place) and mu (as
+            // _constrained_aba_keep_factors_cuda), and impulse_dynamics_vjp_cuda from it.
+            m.def(
+                "_impulse_dynamics_keep_factors_cuda",
+                [=](B& b, std::uintptr_t kept, std::size_t entries, T restitution,
+                    const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& impulse_guess, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(
+                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    auto s = constraint_settings<T>(settings);
+                    T* v_plus = direct.output(0, 1, n);
+                    T* impulse = direct.guessed(1, 2, s, impulse_guess, rows);
+                    cu::detail::impulse_dynamics_keep_factors(b.model.device, b.batch, restitution,
+                        s, v_plus, impulse, reinterpret_cast<T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1));
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "restitution"_a = T(0),
+                "settings"_a = none, "impulse_guess"_a = none, "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_impulse_dynamics_vjp_from_factors_cuda",
+                [=](B& b, std::uintptr_t kept, std::size_t entries, const CudaIn2<T>& impulse,
+                    const CudaIn2<T>& v_plus_bar, const std::optional<CudaIn2<T>>& impulse_bar,
+                    T restitution, const PyConstraintSettings* settings, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(
+                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    const T* vbar = direct.input(1, v_plus_bar, n);
+                    const T* ibar = impulse_bar ? direct.input(2, *impulse_bar, rows) : nullptr;
+                    const T* imp = direct.input(3, impulse, rows);
+                    auto s = constraint_settings<T>(settings);
+                    T* q_bar = direct.output(0, 5, n);
+                    T* v_bar = direct.output(1, 6, n);
+                    cu::detail::impulse_dynamics_vjp_from_factors(b.model.device, b.batch,
+                        restitution, s, vbar, ibar, imp, q_bar, v_bar,
+                        reinterpret_cast<const T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1));
+                },
+                "batch"_a, "kept"_a, "entries"_a, "impulse"_a, "v_plus_bar"_a, nb::kw_only(),
+                "impulse_bar"_a = none, "restitution"_a = T(0), "settings"_a = none, "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             // ---- semi-implicit Euler steps (cu::step, cu::constrained_step) ------------------
             m.def(
                 "step_cuda",

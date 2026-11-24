@@ -2285,6 +2285,87 @@ namespace articulus_py
                     "impulse_bar"_a = none, "restitution"_a = T(0), "settings"_a = none,
                     "impulse_guess"_a = none, "release_gil"_a = true,
                     (std::string(shapes) + " (v_plus, impulse, q_bar, v_bar, result).").c_str());
+                // Private (articulus.torch): impulse_dynamics with the recursive solver also
+                // returning its kept factors and mu, the velocity jump (in a's place) and the
+                // parameter version in one array, and impulse_dynamics_vjp from it.
+                sub.def(
+                    "_impulse_dynamics_keep_factors",
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, T restitution, const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& impulse_guess, bool release_gil) {
+                        using Kept = simd::detail::ConstrainedFactors<T, B::width>;
+                        Out v_plus(b, b.nv()), impulse(b, rows_of(contacts));
+                        const auto s = with_guess(b, contacts, settings, impulse_guess,
+                            impulse.data(), "impulse_guess must have the shape of impulse");
+                        require(s.solver == articulus::ConstraintSolver::Recursive,
+                            "kept factors need the recursive solver");
+                        std::size_t packs { };
+                        {
+                            std::lock_guard<std::mutex> lock(b.mutex);
+                            packs = Kept::packs(b.model(), b.workspace);
+                        }
+                        const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                        // The capsule is a Python object: made before the GIL is released.
+                        auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            Kept factors(b.model(), b.workspace,
+                                reinterpret_cast<typename Kept::pack_type*>(kept->values));
+                            T* tail = kept->values + packs * B::width;
+                            result = simd::detail::impulse_dynamics_keep_factors(b.model(),
+                                b.workspace, contacts, q.data(), v.data(), restitution, s, factors,
+                                v_plus.data(), impulse.data(), tail);
+                            const std::uint64_t version = b.parameter_version;
+                            std::memcpy(tail + b.robots() * b.nv(), &version, sizeof(version));
+                        });
+                        return nb::make_tuple(v_plus.object, impulse.object,
+                            nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                                kept->values, { entries }, kept->owner)),
+                            PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, nb::kw_only(),
+                    "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
+                    "release_gil"_a = true);
+                sub.def(
+                    "_impulse_dynamics_vjp_from_factors",
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const FactorStorage<T>& kept, const In2<T>& impulse,
+                        const In2<T>& v_plus_bar, const std::optional<In2<T>>& impulse_bar,
+                        T restitution, const PyConstraintSettings* settings, bool release_gil) {
+                        using Kept = simd::detail::ConstrainedFactors<T, B::width>;
+                        using pack_type = typename Kept::pack_type;
+                        const T* pi = bar_of(b, contacts, impulse_bar,
+                            "impulse_bar must hold force_dimension values per robot");
+                        require(impulse.size()
+                                == static_cast<std::size_t>(contacts.force_dimension())
+                                    * b.robots(),
+                            "impulse must hold force_dimension values per robot");
+                        require(
+                            reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
+                            "factors: not aligned");
+                        const auto s = constraint_settings<T>(settings);
+                        Out q_bar(b, b.nv()), v_bar(b, b.nv());
+                        run_native(b.mutex, release_gil, [&] {
+                            const std::size_t packs = Kept::packs(b.model(), b.workspace);
+                            require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
+                                "factors: wrong size for this workspace");
+                            const T* jump = kept.data() + packs * B::width;
+                            if (stored_version(jump + b.robots() * b.nv()) != b.parameter_version) {
+                                throw std::runtime_error(
+                                    "the workspace's per-robot parameters changed between forward "
+                                    "and backward; run backward before uploading new ones");
+                            }
+                            Kept factors(b.model(), b.workspace,
+                                reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                            simd::detail::impulse_dynamics_vjp_from_factors(b.model(), b.workspace,
+                                contacts, q.data(), v.data(), jump, impulse.data(), restitution,
+                                v_plus_bar.data(), pi, s, factors, q_bar.data(), v_bar.data());
+                        });
+                        return nb::make_tuple(q_bar.object, v_bar.object);
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "factors"_a, "impulse"_a,
+                    "v_plus_bar"_a, nb::kw_only(), "impulse_bar"_a = none, "restitution"_a = T(0),
+                    "settings"_a = none, "release_gil"_a = true);
             };
             bind_layout("Coordinate arrays (batch, n), contact arrays (batch, force_dimension), "
                         "references (batch, 7 * contacts):");

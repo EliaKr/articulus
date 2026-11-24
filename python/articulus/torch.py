@@ -3372,6 +3372,85 @@ def _constrained_dynamics_vjp_kept_cuda(q, v, x, wrenches, references, kept, ver
     return q_bar, v_bar, x_bar
 
 
+def _impulse_dynamics_keep_shape(q, v, guess, contacts, settings, restitution, model, spec):
+    """`impulse_dynamics_keep`'s outputs (the kept array as `constrained_dynamics_keep`'s, the
+    velocity jump in a's place)."""
+    _, _, kept = _constrained_dynamics_keep_shape(q, v, v, None, None, guess, contacts, settings,
+                                                  model, spec)
+    return v.new_empty(v.shape), v.new_empty(v.shape[0], _force_dimension(contacts)), kept
+
+
+@_native("impulse_dynamics_keep(Tensor q, Tensor v, Tensor? guess, int contacts, int settings, "
+         "float restitution, int model, int spec) -> (Tensor, Tensor, Tensor)",
+         _impulse_dynamics_keep_shape)
+def _impulse_dynamics_keep(q, v, guess, contacts, settings, restitution, model, spec):
+    """`impulse_dynamics` on the CPU with the recursive solver, also returning what
+    `impulse_dynamics_vjp_kept` needs (as `constrained_dynamics_keep`)."""
+    batch, _ = _contact_call_batch(model, contacts, spec, v)
+    v_plus, impulse, kept, _ = _batch._impulse_dynamics_keep_factors(
+        batch, _OBJECTS[contacts], _host_array(q), _host_array(v), restitution=restitution,
+        settings=_OBJECTS[settings], impulse_guess=_as_array(guess))
+    return _from_host(v_plus, v), _from_host(impulse, v), _require_torch().from_numpy(kept)
+
+
+@_native("impulse_dynamics_vjp_kept(Tensor q, Tensor v, Tensor kept, Tensor forces, "
+         "Tensor y_bar, Tensor? lambda_bar, int contacts, int settings, float restitution, "
+         "int model, int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _impulse_dynamics_vjp_kept(q, v, kept, forces, y_bar, lambda_bar, contacts, settings,
+                               restitution, model, spec):
+    """`impulse_dynamics_vjp` on the CPU from what `impulse_dynamics_keep` returned."""
+    batch, _ = _contact_call_batch(model, contacts, spec, v)
+    q_bar, v_bar = _batch._impulse_dynamics_vjp_from_factors(
+        batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host(kept),
+        _host_array(forces), _host_array(y_bar.contiguous()),
+        impulse_bar=_optional_host(lambda_bar), restitution=restitution,
+        settings=_OBJECTS[settings])
+    return _from_host(q_bar, v), _from_host(v_bar, v)
+
+
+def _impulse_dynamics_keep_cuda_shape(q, v, guess, contacts, settings, restitution, model, spec):
+    _, _, kept, version = _constrained_dynamics_keep_cuda_shape(
+        q, v, v, None, None, guess, contacts, settings, model, spec)
+    return (v.new_empty(v.shape), v.new_empty(v.shape[0], _force_dimension(contacts)), kept,
+            version)
+
+
+@_native("impulse_dynamics_keep_cuda(Tensor q, Tensor v, Tensor? guess, int contacts, "
+         "int settings, float restitution, int model, int spec) -> (Tensor, Tensor, Tensor, Tensor)",
+         _impulse_dynamics_keep_cuda_shape)
+def _impulse_dynamics_keep_cuda(q, v, guess, contacts, settings, restitution, model, spec):
+    """`impulse_dynamics` on CUDA with the recursive solver, also returning its kept factors,
+    mu and velocity jump on the device, and the parameter version on the host."""
+    batch, attached = _contact_call_batch(model, contacts, spec, v)
+    stream = _stream(v)
+    kept = v.new_empty((_cuda._aba_kept_entries_cuda(_OBJECTS[model], v.shape[0]) + v.shape[0],))
+    _upload_constrained_state(batch, stream, q, v, None, None, False)
+    v_plus, impulse = _cuda._impulse_dynamics_keep_factors_cuda(
+        batch, kept.data_ptr(), kept.numel(), restitution=restitution,
+        settings=_OBJECTS[settings], impulse_guess=guess, stream=stream)
+    _release_contact_state(batch, attached, stream, None)
+    return v_plus, impulse, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("impulse_dynamics_vjp_kept_cuda(Tensor q, Tensor v, Tensor kept, Tensor version, "
+         "Tensor forces, Tensor y_bar, Tensor? lambda_bar, int contacts, int settings, "
+         "float restitution, int model, int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _impulse_dynamics_vjp_kept_cuda(q, v, kept, version, forces, y_bar, lambda_bar, contacts,
+                                    settings, restitution, model, spec):
+    """`impulse_dynamics_vjp` on CUDA from what `impulse_dynamics_keep_cuda` returned."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(y_bar, version, model, spec)
+    batch, attached = _contact_call_batch(model, contacts, spec, v)
+    stream = _stream(v)
+    _upload_constrained_state(batch, stream, q, v, None, None, False)
+    q_bar, v_bar = _cuda._impulse_dynamics_vjp_from_factors_cuda(
+        batch, kept.data_ptr(), kept.numel(), forces.contiguous(), y_bar.contiguous(),
+        impulse_bar=None if lambda_bar is None else lambda_bar.contiguous(),
+        restitution=restitution, settings=_OBJECTS[settings], stream=stream)
+    _release_contact_state(batch, attached, stream, None)
+    return q_bar, v_bar
+
+
 @_native("constrained_dynamics_jvp(Tensor q, Tensor v, Tensor x, Tensor? wrenches, "
          "Tensor? references, Tensor forces, Tensor dq, Tensor dv, Tensor dx, Tensor? dwrenches, "
          "int contacts, int settings, float restitution, bool first, int model, int spec) "
@@ -4035,14 +4114,18 @@ class _ConstrainedDynamicsImpl:
         ctx.contacts, ctx.settings = _handle(contacts), _handle(settings)
         ctx.restitution, ctx.first, ctx.references = restitution, first, references
         ctx.save_for_forward(q_value, v, x, wrenches)
-        # constrained_aba's recursive solver keeps its factors for the backward, which then
-        # does not solve the dynamics again (see _KEPT_NATIVES).
-        ctx.kept = (first and _KEEP_FORWARD_STATE and any(ctx.needs_input_grad)
-                    and _recursive(settings))
+        # The recursive solver keeps its factors for the backward (constrained_aba's and the
+        # impulses'), which then does not solve the dynamics again (see _KEPT_NATIVES).
+        ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad) and _recursive(settings)
         if ctx.kept:
             suffix = "_cuda" if q_value.is_cuda else ""
-            y, lam, *kept = _call("constrained_dynamics_keep" + suffix, q_value, v, x, wrenches,
-                                  references, guess, ctx.contacts, ctx.settings, *ctx.native)
+            if first:
+                y, lam, *kept = _call("constrained_dynamics_keep" + suffix, q_value, v, x,
+                                      wrenches, references, guess, ctx.contacts, ctx.settings,
+                                      *ctx.native)
+            else:
+                y, lam, *kept = _call("impulse_dynamics_keep" + suffix, q_value, v, guess,
+                                      ctx.contacts, ctx.settings, restitution, *ctx.native)
             ctx.save_for_backward(q_value, v, x, wrenches, *kept)
         else:
             ctx.save_for_backward(q_value, v, x, wrenches)
@@ -4055,7 +4138,14 @@ class _ConstrainedDynamicsImpl:
     @staticmethod
     def backward(ctx, grad_y, grad_lambda):
         torch = _require_torch()
-        if ctx.kept:
+        if ctx.kept and not ctx.first:
+            q_value, v, x, wrenches, *kept = ctx.saved_tensors
+            name = "impulse_dynamics_vjp_kept" + ("_cuda" if q_value.is_cuda else "")
+            q_bar, v_bar = _call(name, q_value, v, *kept, ctx.forces, _tangent(torch, grad_y, v),
+                                 grad_lambda, ctx.contacts, ctx.settings, ctx.restitution,
+                                 *ctx.native)
+            x_bar = None
+        elif ctx.kept:
             q_value, v, x, wrenches, *kept = ctx.saved_tensors
             y_bar = _tangent(torch, grad_y, v)
             if q_value.is_cuda:

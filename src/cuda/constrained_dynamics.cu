@@ -85,9 +85,11 @@ namespace articulus::cuda
             dense_derivatives,
             delassus_matrix,
             maps_only,
-            // The recursive dynamics keeping their factors, and the VJP from them.
+            // The recursive dynamics and impulses keeping their factors, and the VJPs from them.
             dynamics_keep,
             dynamics_vjp_kept,
+            impulses_keep,
+            impulses_vjp_kept,
         };
 
         // A recursive kernel's occupancy cache: the kept-factor kinds after the direct ones.
@@ -456,14 +458,28 @@ namespace articulus::cuda
                         arguments, cotangent, cotangent_status.residual_squared, context);
                 }
             } else {
-                // arguments.a holds the velocity change until the end.
+                // arguments.a holds the velocity change until the end (the kept VJP: the
+                // forward's, in the kept array).
                 auto context = constraint_context<T, HasMimic>(
                     model, workspace, q, env, v, nullptr, nullptr, nullptr);
                 core::forward_velocities(context);
                 T* jump = arguments.a;
-                const auto status = core::impulse_dynamics(
-                    context, settings, arguments.restitution, jump, arguments.lambda);
-                record(workspace, env, status.iterations, status.residual_squared);
+                if constexpr (Kind == impulses_vjp_kept) {
+                    core::contact_world_transforms(context);
+                    copy_constrained_factors<false>(context, arguments.layout, arguments.kept, env);
+                } else {
+                    const auto status = core::impulse_dynamics(
+                        context, settings, arguments.restitution, jump, arguments.lambda);
+                    record(workspace, env, status.iterations, status.residual_squared);
+                }
+                if constexpr (Kind == impulses_keep) {
+                    copy_constrained_factors<true>(context, arguments.layout, arguments.kept, env);
+                    T* kept_jump = arguments.layout.a(arguments.kept);
+                    for (int i = 0; i < nv; ++i) {
+                        const std::size_t index = static_cast<std::size_t>(env) * nv + i;
+                        kept_jump[index] = jump[index];
+                    }
+                }
                 T* w = vector_of(workspace, nv, 2);
                 T* zero = vector_of(workspace, nv, 3);
                 const T scale = T(1) + arguments.restitution;
@@ -489,7 +505,7 @@ namespace articulus::cuda
                         context.coordinate(arguments.da, i)
                             += context.coordinate(const_cast<T*>(arguments.dv), i);
                     }
-                } else if constexpr (Kind == impulses_vjp) {
+                } else if constexpr (Kind == impulses_vjp || Kind == impulses_vjp_kept) {
                     const T* cotangent = arguments.lambda_bar;
                     if (arguments.project && cotangent != nullptr) {
                         core::contact_world_transforms(context);
@@ -529,8 +545,10 @@ namespace articulus::cuda
                             + scale * context.coordinate(through, i);
                     }
                 }
-                for (int i = 0; i < nv; ++i) {
-                    context.coordinate(jump, i) += context.coordinate(const_cast<T*>(v), i);
+                if constexpr (Kind != impulses_vjp_kept) {
+                    for (int i = 0; i < nv; ++i) {
+                        context.coordinate(jump, i) += context.coordinate(const_cast<T*>(v), i);
+                    }
                 }
             }
         }
@@ -1076,6 +1094,72 @@ namespace articulus::cuda
             ConstraintAccess<T>::invalidate(batch);
         }
 
+        template <class T>
+        void impulse_dynamics_keep_factors(const DeviceModel<T>& model, Batch<T>& batch,
+            T restitution, const ConstraintSettings<T>& settings, T* v_plus, T* impulse, T* kept,
+            cudaStream_t stream)
+        {
+            require(model, batch, "CUDA impulse_dynamics (kept factors)");
+            validate(settings);
+            if (settings.solver != ConstraintSolver::Recursive) {
+                throw std::invalid_argument("kept factors need the recursive solver");
+            }
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            ConstraintAccess<T>::prepare(batch, false);
+            Arguments<T> arguments;
+            arguments.settings = settings;
+            arguments.restitution = restitution;
+            arguments.a = v_plus;
+            arguments.lambda = impulse;
+            arguments.kept = kept;
+            arguments.layout = aba_factor_layout(batch);
+            launch_recursive<impulses_keep>(model, batch, batch.v_data(), arguments, stream,
+                "CUDA impulse_dynamics (kept factors)");
+            ConstraintAccess<T>::invalidate(batch);
+        }
+
+        template <class T>
+        void impulse_dynamics_vjp_from_factors(const DeviceModel<T>& model, Batch<T>& batch,
+            T restitution, const ConstraintSettings<T>& settings, const T* v_plus_bar,
+            const T* impulse_bar, const T* impulse, T* q_bar, T* v_bar, const T* kept,
+            cudaStream_t stream)
+        {
+            require(model, batch, "CUDA impulse_dynamics_vjp (kept factors)");
+            validate(settings);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            ConstraintAccess<T>::prepare(batch, true);
+            Arguments<T> arguments;
+            arguments.settings = settings;
+            arguments.restitution = restitution;
+            arguments.a_bar = v_plus_bar;
+            arguments.lambda_bar = impulse_bar;
+            // The kept array is only read: the jump and the factors.
+            arguments.kept = const_cast<T*>(kept);
+            arguments.layout = aba_factor_layout(batch);
+            arguments.a = arguments.layout.a(arguments.kept);
+            arguments.lambda = const_cast<T*>(impulse);
+            arguments.q_bar = q_bar;
+            arguments.v_bar = v_bar;
+            recursive_vjp<impulses_vjp_kept>(
+                model, batch, arguments, stream, "CUDA impulse_dynamics_vjp (kept factors)");
+            ConstraintAccess<T>::invalidate(batch);
+        }
+
+        template void impulse_dynamics_keep_factors<float>(const DeviceModel<float>&, Batch<float>&,
+            float, const ConstraintSettings<float>&, float*, float*, float*, cudaStream_t);
+        template void impulse_dynamics_keep_factors<double>(const DeviceModel<double>&,
+            Batch<double>&, double, const ConstraintSettings<double>&, double*, double*, double*,
+            cudaStream_t);
+        template void impulse_dynamics_vjp_from_factors<float>(const DeviceModel<float>&,
+            Batch<float>&, float, const ConstraintSettings<float>&, const float*, const float*,
+            const float*, float*, float*, const float*, cudaStream_t);
+        template void impulse_dynamics_vjp_from_factors<double>(const DeviceModel<double>&,
+            Batch<double>&, double, const ConstraintSettings<double>&, const double*, const double*,
+            const double*, double*, double*, const double*, cudaStream_t);
         template void constrained_aba_keep_factors<float>(const DeviceModel<float>&, Batch<float>&,
             const ConstraintSettings<float>&, float*, float*, const float*, float*, cudaStream_t);
         template void constrained_aba_keep_factors<double>(const DeviceModel<double>&,
