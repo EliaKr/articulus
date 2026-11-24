@@ -3,6 +3,7 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/detail/aba_factors.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec_vjp.hpp>
@@ -310,11 +311,76 @@ namespace articulus_test::scalar_vjp
         check(make_jvp_test_model());
     }
 
+    // The kept-factorization pair (detail/aba_factors.hpp) must give aba()'s a and aba_vjp()'s
+    // cotangents, with the workspace overwritten by another ABA call between the two halves (so
+    // the backward reads only what the forward kept), with and without external forces, on the
+    // plain and mimic paths.
+    void test_aba_vjp_from_factors()
+    {
+        using T = double;
+        Random random(0x51f0c2a7ULL);
+
+        const auto check = [&](const articulus::Model<T>& model, bool with_forces) {
+            const int nv = model.nv();
+            const int nq = model.nq();
+            const auto n = static_cast<std::size_t>(nv);
+            std::vector<T> q(static_cast<std::size_t>(nq)), q_other(static_cast<std::size_t>(nq));
+            articulus::random_configuration(model, random.generator, q.data());
+            articulus::random_configuration(model, random.generator, q_other.data());
+            std::vector<T> v(n), tau(n), a_bar(n), v_other(n);
+            for (auto* values : { &v, &tau, &a_bar, &v_other }) {
+                for (auto& value : *values) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+            }
+            std::vector<articulus::SpatialForce<T>> forces(
+                static_cast<std::size_t>(model.num_bodies()));
+            for (auto& force : forces) {
+                force.torque = { random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0),
+                    random.uniform(-1.0, 1.0) };
+                force.force = { random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0),
+                    random.uniform(-1.0, 1.0) };
+            }
+            const articulus::SpatialForce<T>* external = with_forces ? forces.data() : nullptr;
+
+            articulus::Workspace<T> workspace(model);
+            articulus::VjpWorkspace<T> vjp(model);
+            std::vector<T> a_reference(n), tau_bar_reference(n), q_bar_reference(n),
+                v_bar_reference(n);
+            articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar.data(),
+                external, a_reference.data(), tau_bar_reference.data(), q_bar_reference.data(),
+                v_bar_reference.data());
+
+            articulus::detail::AbaFactors<T> factors(workspace);
+            std::vector<T> a(n), tau_bar(n), q_bar(n), v_bar(n), a_other(n);
+            articulus::detail::aba_keep_factors_unchecked(model.view(), workspace, factors,
+                q.data(), v.data(), tau.data(), external, a.data());
+            articulus::aba(
+                model, workspace, q_other.data(), v_other.data(), tau.data(), a_other.data());
+            articulus::detail::aba_vjp_from_factors_unchecked(model.view(), workspace, vjp,
+                factors, q.data(), v.data(), tau.data(), a.data(), a_bar.data(), external,
+                tau_bar.data(), q_bar.data(), v_bar.data());
+            for (std::size_t i = 0; i < n; ++i) {
+                expect_near(a[i], a_reference[i], T(1e-12), "kept-factor aba a");
+                expect_near(tau_bar[i], tau_bar_reference[i], T(1e-10), "kept-factor tau_bar");
+                expect_near(q_bar[i], q_bar_reference[i], T(1e-10), "kept-factor q_bar");
+                expect_near(v_bar[i], v_bar_reference[i], T(1e-10), "kept-factor v_bar");
+            }
+        };
+
+        for (const bool with_forces : { false, true }) {
+            check(make_scalar_chain(), with_forces);
+            check(make_jvp_test_model_no_mimic(), with_forces);
+            check(make_jvp_test_model(), with_forces);
+        }
+    }
+
     TestCases cases()
     {
         return {
             { "rnea_vjp", [] { test_rnea_vjp(); } },
             { "aba_vjp", [] { test_aba_vjp(); } },
+            { "aba_vjp_from_factors", [] { test_aba_vjp_from_factors(); } },
             { "inverse_mass_matvec_vjp", [] { test_inverse_mass_matvec_vjp(); } },
         };
     }

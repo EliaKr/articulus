@@ -3,6 +3,7 @@
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/contacts_jvp.hpp>
 #include <articulus/algorithm/contacts_vjp.hpp>
+#include <articulus/algorithm/detail/aba_factors.hpp>
 #include <articulus/algorithm/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/nonlinear_effects_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
@@ -263,6 +264,24 @@ namespace articulus_test::scalar_contacts
         expect_near(
             dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(tau_bar, f.dtau) + dot(lambda_bar, f.dlambda),
             dot(f.bar, da), tight, "aba VJP is the adjoint");
+        {
+            // The kept-factorization pair (detail/aba_factors.hpp) gives the same cotangents.
+            articulus::detail::AbaFactors<double> factors(ws);
+            Vector kept_a(f.n), kept_tau_bar(f.n), kept_q_bar(f.n), kept_v_bar(f.n),
+                kept_lambda_bar(f.m);
+            const ContactForces<double> kept_cotangents { &f.set, f.lambda.data(), nullptr,
+                kept_lambda_bar.data() };
+            articulus::detail::aba_keep_factors_unchecked(f.model.view(), ws, factors, f.q.data(),
+                f.v.data(), f.tau.data(), none, kept_a.data(), &kept_cotangents);
+            articulus::detail::aba_vjp_from_factors_unchecked(f.model.view(), ws, vjp, factors,
+                f.q.data(), f.v.data(), f.tau.data(), kept_a.data(), f.bar.data(), none,
+                kept_tau_bar.data(), kept_q_bar.data(), kept_v_bar.data(), &kept_cotangents);
+            expect_vectors_near(kept_a, a, tight, "kept-factor aba a");
+            expect_vectors_near(kept_tau_bar, tau_bar, tight, "kept-factor tau_bar");
+            expect_vectors_near(kept_q_bar, q_bar, tight, "kept-factor q_bar");
+            expect_vectors_near(kept_v_bar, v_bar, tight, "kept-factor v_bar");
+            expect_vectors_near(kept_lambda_bar, lambda_bar, tight, "kept-factor lambda_bar");
+        }
         Vector Aq(f.n * f.n), Av(f.n * f.n), Atau(f.n * f.n), da_lambda(f.n);
         articulus::aba_derivatives(f.model, ws, derivatives, f.q.data(), f.v.data(), f.tau.data(),
             none, f.forces(f.lambda), Aq.data(), Av.data(), Atau.data());
