@@ -37,6 +37,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <memory>
+#include <new>
+#include <stdexcept>
 #include <random>
 #include <type_traits>
 
@@ -124,23 +128,43 @@ namespace articulus_py
             return array ? array->data() : nullptr;
         }
 
-        // The kept ABA factors of a batch (simd/detail/aba_factors.hpp) and their storage, a
-        // 1-D array the caller owns.
+        // The kept ABA factors of a batch (simd/detail/aba_factors.hpp), in one 1-D array of the
+        // precision: the factors (aligned for their packs), then the batch's a (batch x nv),
+        // then the workspace's parameter version (an int64 in the last 8 bytes).
         template <class T>
         using Factors = articulus::simd::detail::AbaFactors<T, PyBatch<T>::width>;
         template <class T>
-        using FactorStorage = nb::ndarray<T, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+        using FactorStorage = nb::ndarray<const T, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 
-        template <class T>
-        typename Factors<T>::pack_type* factor_packs(
-            PyBatch<T>& b, const FactorStorage<T>& storage)
+        template <class T> constexpr std::size_t version_entries = 8 / sizeof(T);
+
+        template <class T> std::size_t kept_entries(std::size_t packs, std::size_t robots, std::size_t nv)
         {
-            using pack_type = typename Factors<T>::pack_type;
-            require(storage.shape(0) == Factors<T>::packs(b.model(), b.workspace) * PyBatch<T>::width,
-                "factors: wrong size for this workspace");
-            require(reinterpret_cast<std::uintptr_t>(storage.data()) % alignof(pack_type) == 0,
-                "factors: not aligned");
-            return reinterpret_cast<pack_type*>(storage.data());
+            return packs * PyBatch<T>::width + robots * nv + version_entries<T>;
+        }
+
+        // An uninitialized, pack-aligned buffer of `count` entries owned by a capsule.
+        template <class T> struct KeptBuffer
+        {
+            static constexpr std::align_val_t alignment {
+                alignof(typename Factors<T>::pack_type) };
+            T* values { };
+            nb::capsule owner;
+
+            explicit KeptBuffer(std::size_t count) :
+                values(static_cast<T*>(::operator new[](count * sizeof(T), alignment)))
+            {
+                owner = nb::capsule(values, [](void* pointer) noexcept {
+                    ::operator delete[](pointer, alignment);
+                });
+            }
+        };
+
+        template <class T> std::uint64_t stored_version(const T* tail)
+        {
+            std::uint64_t version;
+            std::memcpy(&version, tail, sizeof(version));
+            return version;
         }
 
         // (batch, dim) output owning its buffer.
@@ -2787,9 +2811,9 @@ namespace articulus_py
                 "release_gil"_a = true,
                 "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar), each (batch, "
                 "nv).");
-            // Private (articulus.torch): aba keeping its factorization in a caller-owned
-            // 1-D array (the precision's dtype; _aba_factors_layout gives its entries per group
-            // of `width` robots, and `width`), and aba_vjp from it.
+            // Private (articulus.torch): aba also returning its factorization, a and the
+            // parameter version in one array (see KeptBuffer; _aba_factors_layout gives the
+            // factors' entries per group of `width` robots, and `width`), and aba_vjp from it.
             sub.def(
                 "_aba_factors_layout",
                 [](B& b) {
@@ -2811,41 +2835,66 @@ namespace articulus_py
                 "model"_a);
             sub.def(
                 "_aba_keep_factors",
-                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau,
-                    const FactorStorage<T>& storage, bool release_gil) {
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
                     VecOut<T> a(b, b.nv());
+                    std::size_t packs { };
+                    {
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        packs = Factors<T>::packs(b.model(), b.workspace);
+                    }
+                    const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                    // The capsule is a Python object: made before the GIL is released.
+                    auto kept = std::make_unique<KeptBuffer<T>>(entries);
                     run_native(b.mutex, release_gil, [&] {
-                        Factors<T> factors(b.model(), b.workspace, factor_packs(b, storage));
+                        Factors<T> factors(b.model(), b.workspace,
+                            reinterpret_cast<typename Factors<T>::pack_type*>(kept->values));
                         simd::detail::aba_keep_factors(b.model(), b.workspace, factors, pq, pv,
                             ptau, static_cast<const T*>(nullptr), a.data());
+                        T* tail = kept->values + packs * B::width;
+                        std::copy_n(a.data(), b.robots() * b.nv(), tail);
+                        const std::uint64_t version = b.parameter_version;
+                        std::memcpy(tail + b.robots() * b.nv(), &version, sizeof(version));
                     });
-                    return a.object;
+                    return nb::make_tuple(a.object,
+                        nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                            kept->values, { entries }, kept->owner)));
                 },
-                "workspace"_a, "q"_a, "v"_a, "tau"_a, "factors"_a, nb::kw_only(),
-                "release_gil"_a = true);
+                "workspace"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "release_gil"_a = true);
             sub.def(
                 "_aba_vjp_from_factors",
-                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& a,
-                    const FactorStorage<T>& storage, const In2<T>& a_bar, bool release_gil) {
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau,
+                    const FactorStorage<T>& kept, const In2<T>& a_bar, bool release_gil) {
+                    using pack_type = typename Factors<T>::pack_type;
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
-                    const T* pa = input(b, a, b.nv(), "a");
                     const T* pa_bar = input(b, a_bar, b.nv(), "a_bar");
+                    require(reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
+                        "factors: not aligned");
                     VecOut<T> tau_bar(b, b.nv()), q_bar(b, b.nv()), v_bar(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        Factors<T> factors(b.model(), b.workspace, factor_packs(b, storage));
+                        const std::size_t packs = Factors<T>::packs(b.model(), b.workspace);
+                        require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
+                            "factors: wrong size for this workspace");
+                        const T* a = kept.data() + packs * B::width;
+                        if (stored_version(a + b.robots() * b.nv()) != b.parameter_version) {
+                            throw std::runtime_error(
+                                "the workspace's per-robot parameters changed between forward "
+                                "and backward; run backward before uploading new ones");
+                        }
+                        Factors<T> factors(b.model(), b.workspace,
+                            reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
                         simd::detail::aba_vjp_from_factors(b.model(), b.workspace, factors, pq,
-                            pv, ptau, pa, pa_bar, static_cast<const T*>(nullptr),
-                            tau_bar.data(), q_bar.data(), v_bar.data());
+                            pv, ptau, a, pa_bar, static_cast<const T*>(nullptr), tau_bar.data(),
+                            q_bar.data(), v_bar.data());
                     });
                     return nb::make_tuple(tau_bar.object, q_bar.object, v_bar.object);
                 },
-                "workspace"_a, "q"_a, "v"_a, "tau"_a, "a"_a, "factors"_a, "a_bar"_a,
-                nb::kw_only(), "release_gil"_a = true);
+                "workspace"_a, "q"_a, "v"_a, "tau"_a, "factors"_a, "a_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
             sub.def(
                 "mass_matvec_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& y_bar, bool release_gil) {
