@@ -20,7 +20,8 @@ namespace articulus::simd
     namespace detail
     {
 
-        // The direct solves of a tangent: `rhs(context, block, packed_robot, R, Rc)` writes the
+        // The direct solves of a tangent on the batch `d` of the forward's direct solve (which
+        // holds M, J_c and the frames): `rhs(context, block, packed_robot, R, Rc)` writes the
         // right-hand side's coordinates into R (batch layout) and its contact rows into Rc; then
         // each robot's x and y go to x_out and y_out.
         template <class T, int Width, class Rhs>
@@ -31,11 +32,9 @@ namespace articulus::simd
         {
             T* R = d.extra + 2 * d.B;
             T* Rc = workspace.constraint_values(1, set.force_dimension());
-            begin_frame_pass(d);
             constraint_run(model, workspace, set, settings, q, references, false, external,
                 [&](auto& context, auto& block, int packed_robot) {
                     rhs(context, block, packed_robot, R, Rc);
-                    constraint_frame_pass(context, d);
                 });
             direct_solves(workspace, settings, d, R, Rc, T(1), false, x_out, true, y_out, T(1));
         }
@@ -50,10 +49,10 @@ namespace articulus::simd
             const int nv = model.nv(), m = set.force_dimension();
             if (settings.solver == ConstraintSolver::Direct) {
                 const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
-                const ConstraintResult<T> result = constrained_aba(
-                    model, workspace, set, q, v, tau, settings, a, lambda, references, external);
                 auto d = constraint_batch(
                     model, workspace, set, q, 2 * B + B * static_cast<std::size_t>(nv));
+                const ConstraintResult<T> result = direct_constrained_aba(
+                    model, workspace, set, q, v, tau, settings, a, lambda, references, external, d);
                 std::fill(da, da + B * static_cast<std::size_t>(nv), T(0));
                 direct_tangent(model, workspace, set, settings, q, references, external, d, da,
                     dlambda, [&](auto& context, auto& block, int packed_robot, T* R, T* Rc) {
@@ -112,9 +111,9 @@ namespace articulus::simd
             if (settings.solver == ConstraintSolver::Direct) {
                 const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
                 const std::size_t count = B * static_cast<std::size_t>(nv);
-                const ConstraintResult<T> result = detail::impulse_dynamics(
-                    model, workspace, set, q, v, restitution, settings, v_plus, impulse);
                 auto d = constraint_batch(model, workspace, set, q, 2 * B + count);
+                const ConstraintResult<T> result = direct_impulse_dynamics(
+                    model, workspace, set, q, v, restitution, settings, v_plus, impulse, d);
                 std::copy(dv, dv + count, dv_plus);
                 direct_tangent(model, workspace, set, settings, q, static_cast<const T*>(nullptr),
                     ConstraintExternal<T> { }, d, dv_plus, dimpulse,

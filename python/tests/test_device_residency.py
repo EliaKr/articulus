@@ -426,7 +426,10 @@ def test_every_batch_binding_is_checked():
         pytest.skip("no CUDA build")
     model, contacts, frames = _model()
     checked = {name.split(" ")[0] for name in _batch_calls(model, contacts, frames)}
-    bindings = {name for name in dir(cu) if name.endswith("_cuda") and not name.startswith(("se3_", "so3_", "se2_"))}
+    # The private bindings (a leading underscore) are articulus.torch's kept-state pairs, checked by
+    # its own tests.
+    bindings = {name for name in dir(cu) if name.endswith("_cuda")
+                and not name.startswith(("se3_", "so3_", "se2_", "_"))}
     bindings |= {name for name in dir(cu.Batch) if name.endswith("_cuda")}
     # The state uploads run before every call (_upload); every other one is checked by name.
     state = {"upload_cuda", "upload_tangents_cuda", "upload_cotangents_cuda", "upload_contact_forces_cuda",
