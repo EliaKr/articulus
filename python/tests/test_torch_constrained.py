@@ -207,3 +207,57 @@ def test_kept_backward_refuses_changed_parameters(device):
     at.upload_gravity(workspace, torch.zeros(n, 3, dtype=torch.float64, device=device))
     with pytest.raises(RuntimeError, match="parameters changed"):
         a.sum().backward()
+
+
+@pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda", marks=cuda)])
+@pytest.mark.parametrize("kind", ["chain", "legged"])
+def test_step_backward_reuses_the_forward_factors(kind, device, monkeypatch):
+    # constrained_step keeps its dynamics' factors as constrained_aba does: its gradients are
+    # those of the path that solves again, with applied forces (on the contact set itself),
+    # external forces and the cotangents of q_next, v_next and lambda.
+    options = {"threads": int(device[3:])} if device.startswith("cpu") else {}
+    device = "cpu" if device.startswith("cpu") else device
+    model, contacts = chain() if kind == "chain" else legged()
+    n = 5
+    if kind == "chain":
+        q0, _, _ = inputs(model, n, "cpu", seed=9)
+        parts0 = [q0.detach()]
+    else:
+        parts0 = [leaf((n, 6), 1).detach()] + [(0.3 * leaf((n, 1), 2 + i)).detach() for i in range(6)]
+    s = arti.ConstraintSettings(Kd=2.0)
+    parts0 = [x.to(device) for x in parts0]
+    v0, tau0 = leaf((n, model.nv), 40).detach().to(device), leaf((n, model.nv), 41).detach().to(device)
+    wrenches = leaf((n, model.num_bodies, 6), 42).detach().to(device)
+    forces0 = leaf((n, contacts.force_dimension), 43).detach().to(device)
+    v_bar = leaf((n, model.nv), 44).detach().to(device)
+    lambda_bar = leaf((n, contacts.force_dimension), 45).detach().to(device)
+
+    def gradients(keep):
+        monkeypatch.setattr(at, "_KEEP_FORWARD_STATE", keep)
+        parts = [x.clone().requires_grad_() for x in parts0]
+        v, tau, f, w = (x.clone().requires_grad_() for x in (v0, tau0, forces0, wrenches))
+        q = parts[0] if kind == "chain" else build_config(model, parts[0], parts[1:])
+        call = lambda q, v, tau, f, w: at.constrained_step(  # noqa: E731
+            model, contacts, q, v, tau, 0.01, settings=s, external_forces=w, applied=contacts,
+            applied_forces=f, **options)
+        q_next, v_next, lam = call(q, v, tau, f, w)
+        call(q, v.detach() + 1, tau.detach() * 2, f.detach(), None)  # same workspace
+        joints = q_next if kind == "chain" else q_next.blocks()[1]
+        loss = (joints * joints).sum() + (v_next * v_bar).sum() + (lam * lambda_bar).sum()
+        loss.backward()
+        return [joints.detach(), v_next.detach(), lam.detach(), v.grad, tau.grad, f.grad,
+                w.grad] + [x.grad for x in parts]
+
+    calls = []
+    module, name = ((at._cuda, "_constrained_step_vjp_from_factors_cuda") if device == "cuda"
+                    else (at._batch, "_constrained_step_vjp_from_factors"))
+    native = getattr(module, name, None)
+    if native is None:
+        pytest.skip(f"{name} is not in this build")
+    monkeypatch.setattr(module, name, lambda *args, **kwargs: calls.append(1) or native(*args, **kwargs))
+    expected = gradients(False)
+    assert not calls
+    actual = gradients(True)
+    assert calls
+    for value, reference in zip(actual, expected):
+        np.testing.assert_allclose(value.cpu().numpy(), reference.cpu().numpy(), atol=1e-8, rtol=1e-8)

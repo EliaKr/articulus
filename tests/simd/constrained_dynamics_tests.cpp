@@ -394,6 +394,75 @@ namespace articulus_test::simd_constrained
         close(tau_bar_kept, tau_bar, "tau_bar");
     }
 
+    // The kept-factor step pair (constrained_step_keep_factors / constrained_step_vjp_from_factors)
+    // against constrained_step_vjp, with applied forces (on the contact set itself), body-local
+    // wrenches and every cotangent, the workspace reused in between.
+    template <class T, int Width>
+    void check_kept_step(const articulus::Model<T>& model, articulus::simd::Workspace<T, Width>& ws,
+        const Case& c, const ConstraintSettings<T>& settings, T tolerance, const std::string& label)
+    {
+        namespace simd = articulus::simd;
+        const int batch = ws.batch_size(), nv = model.nv(), nq = model.nq();
+        const articulus::ContactSet<T> set(model, c.contacts);
+        const int dim = set.force_dimension();
+        const ContactInputs<T> in(model, batch, dim, 93);
+        const ContactInputs<T> other(model, batch, dim, 94);
+        const auto &q = in.base.q, &v = in.base.v, &tau = in.tau;
+        const std::size_t n = static_cast<std::size_t>(nv) * batch;
+        const std::size_t m = static_cast<std::size_t>(dim) * batch;
+        std::vector<T> wrenches(static_cast<std::size_t>(model.num_bodies()) * 6 * batch);
+        for (std::size_t i = 0; i < wrenches.size(); ++i) {
+            wrenches[i] = T(0.1) * static_cast<T>(static_cast<int>(i % 7) - 3);
+        }
+        const T dt = T(0.01);
+        const auto &q_next_bar = in.base.dq, &v_next_bar = in.base.dv, &lambda_bar = in.r_bar;
+        std::vector<T> f_bar(m), f_bar_kept(m);
+        articulus::ContactForces<T> applied { &set, in.lambda.data(), nullptr, f_bar.data() };
+        std::vector<T> q_next(static_cast<std::size_t>(nq) * batch), v_next(n), lambda(m);
+        simd::constrained_step(model, ws, set, q.data(), v.data(), tau.data(), dt, settings,
+            q_next.data(), v_next.data(), lambda.data(), static_cast<const T*>(nullptr), &applied,
+            wrenches.data());
+        std::vector<T> lambda_out(m), q_bar(n), v_bar(n), tau_bar(n);
+        simd::constrained_step_vjp(model, ws, set, q.data(), v.data(), tau.data(), dt,
+            v_next.data(), q_next_bar.data(), v_next_bar.data(), lambda_bar.data(), settings,
+            lambda_out.data(), q_bar.data(), v_bar.data(), tau_bar.data(),
+            static_cast<const T*>(nullptr), &applied, wrenches.data());
+
+        using Kept = simd::detail::ConstrainedFactors<T, Width>;
+        std::vector<simd::Pack<T, Width>> storage(Kept::packs(model, ws));
+        Kept kept(model, ws, storage.data());
+        std::vector<T> q_next_kept(q_next.size()), v_next_kept(n), lambda_kept(m), a_kept(n);
+        simd::detail::constrained_step_keep_factors(model, ws, set, q.data(), v.data(), tau.data(),
+            dt, settings, kept, q_next_kept.data(), v_next_kept.data(), lambda_kept.data(),
+            static_cast<const T*>(nullptr), &applied, wrenches.data());
+        std::copy_n(ws.step_storage().a.data(), n, a_kept.data());
+        std::vector<T> a_other(n), lambda_other(m);
+        simd::constrained_aba(model, ws, set, other.base.q.data(), other.base.v.data(),
+            other.tau.data(), settings, a_other.data(), lambda_other.data());
+        std::vector<T> q_bar_kept(n), v_bar_kept(n), tau_bar_kept(n);
+        applied.cotangents = f_bar_kept.data();
+        simd::detail::constrained_step_vjp_from_factors(model, ws, set, q.data(), v.data(),
+            a_kept.data(), lambda_kept.data(), dt, v_next_kept.data(), q_next_bar.data(),
+            v_next_bar.data(), lambda_bar.data(), settings, kept, q_bar_kept.data(),
+            v_bar_kept.data(), tau_bar_kept.data(), static_cast<const T*>(nullptr), &applied,
+            wrenches.data());
+        const auto close
+            = [&](const std::vector<T>& actual, const std::vector<T>& expected, const char* name) {
+                  for (std::size_t i = 0; i < actual.size(); ++i) {
+                      const T scale = T(1) + (expected[i] < T(0) ? -expected[i] : expected[i]);
+                      expect_near(actual[i], expected[i], tolerance * scale,
+                          label + " kept step " + name + "[" + std::to_string(i) + "]");
+                  }
+              };
+        close(q_next_kept, q_next, "q_next");
+        close(v_next_kept, v_next, "v_next");
+        close(lambda_kept, lambda, "lambda");
+        close(q_bar_kept, q_bar, "q_bar");
+        close(v_bar_kept, v_bar, "v_bar");
+        close(tau_bar_kept, tau_bar, "tau_bar");
+        close(f_bar_kept, f_bar, "applied forces' cotangent");
+    }
+
     template <class T, int Width>
     void test_kept_factors(const articulus::Model<T>& base, int floating)
     {
@@ -409,6 +478,8 @@ namespace articulus_test::simd_constrained
         check_kept_factors(model, ws, plain, settings_of<T>(false), fixed, "fixed mu");
         check_kept_factors(model, ws, baumgarte, settings_of<T>(true), fixed, "Baumgarte");
         check_kept_factors(model, ws, plain, ConstraintSettings<T> { }, adaptive, "adaptive mu");
+        check_kept_step(model, ws, plain, settings_of<T>(false), fixed, "fixed mu");
+        check_kept_step(model, ws, plain, ConstraintSettings<T> { }, adaptive, "adaptive mu");
     }
 
     template <class T, int Width> void test_kept_factors_redundant(const articulus::Model<T>& base)

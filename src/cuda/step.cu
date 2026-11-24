@@ -3,6 +3,7 @@
 #include <articulus/algorithm/cuda/aba_vjp.hpp>
 #include <articulus/algorithm/cuda/constrained_dynamics_jvp.hpp>
 #include <articulus/algorithm/cuda/constrained_dynamics_vjp.hpp>
+#include <articulus/algorithm/cuda/detail/constrained_factors.hpp>
 #include <articulus/algorithm/cuda/detail/step_factors.hpp>
 #include <articulus/algorithm/cuda/step.hpp>
 
@@ -361,6 +362,59 @@ namespace articulus::cuda
             cudaStream_t);
         template void step_vjp_from_factors<double>(const DeviceModel<double>&, Batch<double>&,
             double, const double*, const double*, const double*, double*, double*, double*,
+            const double*, cudaStream_t);
+
+    } // namespace detail
+
+    namespace detail
+    {
+
+        template <class T>
+        void constrained_step_keep_factors(const DeviceModel<T>& model, Batch<T>& batch,
+            const ConstraintSettings<T>& settings, T dt, T* q_next, T* v_next, T* lambda,
+            const T* references, T* kept, cudaStream_t stream)
+        {
+            validate_step(model, batch, dt);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            constrained_aba_keep_factors(
+                model, batch, settings, batch.a_data(), lambda, references, kept, stream);
+            update(model, batch, dt, q_next, v_next, stream);
+        }
+
+        template <class T>
+        void constrained_step_vjp_from_factors(const DeviceModel<T>& model, Batch<T>& batch,
+            const ConstraintSettings<T>& settings, T dt, const T* v_next, const T* q_next_bar,
+            const T* v_next_bar, const T* lambda_bar, const T* lambda, T* q_bar, T* v_bar,
+            T* tau_bar, const T* references, const T* kept, cudaStream_t stream)
+        {
+            validate_step(model, batch, dt);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            update_vjp(model, batch, dt, v_next, q_next_bar, v_next_bar, q_bar, v_bar, stream);
+            T* dynamics_q_bar = batch.aba_vjp_q_bar_device();
+            T* dynamics_v_bar = batch.aba_vjp_v_bar_device();
+            constrained_aba_vjp_from_factors(model, batch, settings, batch.vjp_a_bar_data(),
+                lambda_bar, lambda, dynamics_q_bar, dynamics_v_bar, tau_bar, references, kept,
+                stream);
+            finish(batch, dynamics_q_bar, dynamics_v_bar, q_bar, v_bar, stream);
+        }
+
+        template void constrained_step_keep_factors<float>(const DeviceModel<float>&, Batch<float>&,
+            const ConstraintSettings<float>&, float, float*, float*, float*, const float*, float*,
+            cudaStream_t);
+        template void constrained_step_keep_factors<double>(const DeviceModel<double>&,
+            Batch<double>&, const ConstraintSettings<double>&, double, double*, double*, double*,
+            const double*, double*, cudaStream_t);
+        template void constrained_step_vjp_from_factors<float>(const DeviceModel<float>&,
+            Batch<float>&, const ConstraintSettings<float>&, float, const float*, const float*,
+            const float*, const float*, const float*, float*, float*, float*, const float*,
+            const float*, cudaStream_t);
+        template void constrained_step_vjp_from_factors<double>(const DeviceModel<double>&,
+            Batch<double>&, const ConstraintSettings<double>&, double, const double*, const double*,
+            const double*, const double*, const double*, double*, double*, double*, const double*,
             const double*, cudaStream_t);
 
     } // namespace detail

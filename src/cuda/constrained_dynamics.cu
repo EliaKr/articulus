@@ -401,7 +401,7 @@ namespace articulus::cuda
                     // The forward's factors and mu (and its a, in arguments.a) instead of
                     // solving the dynamics again.
                     core::contact_world_transforms(context);
-                    (void)0;
+                    copy_constrained_factors<false>(context, arguments.layout, arguments.kept, env);
                 } else {
                     const auto status = core::constrained_aba(
                         context, root, settings, arguments.a, arguments.lambda);

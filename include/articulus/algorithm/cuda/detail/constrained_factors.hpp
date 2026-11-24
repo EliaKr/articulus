@@ -39,6 +39,21 @@ namespace articulus::cuda::detail
         const ConstraintSettings<T>& settings, const T* a_bar, const T* lambda_bar, const T* lambda,
         T* q_bar, T* v_bar, T* tau_bar, const T* references, const T* kept, cudaStream_t stream);
 
+    // constrained_step() with the recursive solver, also keeping its dynamics' factors, mu and a
+    // in `kept` (with the batch's uploaded q, v, effective tau, external forces and contacts).
+    template <class T>
+    void constrained_step_keep_factors(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, T dt, T* q_next, T* v_next, T* lambda,
+        const T* references, T* kept, cudaStream_t stream);
+
+    // constrained_step_vjp()'s q_bar, v_bar and tau_bar from what constrained_step_keep_factors()
+    // left in `kept` for the same inputs, its v_next and lambda.
+    template <class T>
+    void constrained_step_vjp_from_factors(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, T dt, const T* v_next, const T* q_next_bar,
+        const T* v_next_bar, const T* lambda_bar, const T* lambda, T* q_bar, T* v_bar, T* tau_bar,
+        const T* references, const T* kept, cudaStream_t stream);
+
     extern template void constrained_aba_keep_factors<float>(const DeviceModel<float>&,
         Batch<float>&, const ConstraintSettings<float>&, float*, float*, const float*, float*,
         cudaStream_t);
@@ -51,5 +66,20 @@ namespace articulus::cuda::detail
     extern template void constrained_aba_vjp_from_factors<double>(const DeviceModel<double>&,
         Batch<double>&, const ConstraintSettings<double>&, const double*, const double*,
         const double*, double*, double*, double*, const double*, const double*, cudaStream_t);
+
+    extern template void constrained_step_keep_factors<float>(const DeviceModel<float>&,
+        Batch<float>&, const ConstraintSettings<float>&, float, float*, float*, float*,
+        const float*, float*, cudaStream_t);
+    extern template void constrained_step_keep_factors<double>(const DeviceModel<double>&,
+        Batch<double>&, const ConstraintSettings<double>&, double, double*, double*, double*,
+        const double*, double*, cudaStream_t);
+    extern template void constrained_step_vjp_from_factors<float>(const DeviceModel<float>&,
+        Batch<float>&, const ConstraintSettings<float>&, float, const float*, const float*,
+        const float*, const float*, const float*, float*, float*, float*, const float*,
+        const float*, cudaStream_t);
+    extern template void constrained_step_vjp_from_factors<double>(const DeviceModel<double>&,
+        Batch<double>&, const ConstraintSettings<double>&, double, const double*, const double*,
+        const double*, const double*, const double*, double*, double*, double*, const double*,
+        const double*, cudaStream_t);
 
 } // namespace articulus::cuda::detail

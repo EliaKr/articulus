@@ -13,6 +13,7 @@
 
 #include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/simd/detail/aba_factors.hpp>
+#include <articulus/algorithm/simd/step.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -177,6 +178,52 @@ namespace articulus::simd::detail
             project_cotangents(model, workspace, set, settings, q, d, lambda_bar, d.extra);
             run(d.extra);
         }
+    }
+
+    // constrained_step() with the recursive solver, also writing its dynamics' factors and mu
+    // into `kept`; its a is in the workspace's step storage, which the caller copies out.
+    template <class T, int Width>
+    ConstraintResult<T> constrained_step_keep_factors(const Model<T>& model,
+        Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
+        const T* tau, T dt, const ConstraintSettings<T>& settings,
+        ConstrainedFactors<T, Width>& kept, T* q_next, T* v_next, T* lambda, const T* references,
+        const ContactForces<T>* applied, const T* external_forces)
+    {
+        validate_step(dt);
+        const T* effective = step_effective_torque(model, workspace, q, tau, applied);
+        T* a = workspace.step_storage().a.data();
+        const ConstraintResult<T> result
+            = constrained_aba_keep_factors(model, workspace, set, q, v, effective, settings, kept,
+                a, lambda, references, ConstraintExternal<T> { external_forces });
+        step_axpy(v, dt, a, v_next, step_size(model, workspace));
+        step_integrate(model, workspace, q, v_next, dt, q_next);
+        return result;
+    }
+
+    // constrained_step_vjp()'s cotangents from what constrained_step_keep_factors() left in
+    // `kept` for the same inputs, its dynamics' a, lambda and v_next.
+    template <class T, int Width>
+    void constrained_step_vjp_from_factors(const Model<T>& model, Workspace<T, Width>& workspace,
+        const ContactSet<T>& set, const T* q, const T* v, const T* a, const T* lambda, T dt,
+        const T* v_next, const T* q_next_bar, const T* v_next_bar, const T* lambda_bar,
+        const ConstraintSettings<T>& settings, ConstrainedFactors<T, Width>& kept, T* q_bar,
+        T* v_bar, T* tau_bar, const T* references, const ContactForces<T>* applied,
+        const T* external_forces)
+    {
+        validate_step(dt);
+        step_reverse_update(model, workspace, dt, v_next, q_next_bar, v_next_bar);
+        auto& storage = workspace.step_storage();
+        constrained_aba_vjp_from_factors(model, workspace, set, q, v, a, lambda,
+            storage.a_bar.data(), lambda_bar, settings, kept, q_bar, v_bar, tau_bar, references,
+            ConstraintExternal<T> { external_forces });
+        if (applied != nullptr) {
+            // tau_bar is the cotangent of tau + J_a^T f_a as well: its q_bar and f_bar.
+            T* applied_q_bar = storage.da.data();
+            detail::contact_jacobian_transpose_matvec_vjp(
+                model, workspace, *applied, q, tau_bar, storage.dtau.data(), applied_q_bar);
+            step_add(applied_q_bar, q_bar, step_size(model, workspace));
+        }
+        step_reverse_finish(model, workspace, q_bar, v_bar);
     }
 
 } // namespace articulus::simd::detail

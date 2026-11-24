@@ -333,6 +333,73 @@ namespace
         batch.clear_contacts();
     }
 
+    // The kept-factor step pair against constrained_step and constrained_step_vjp, every
+    // cotangent, the batch overwritten in between.
+    template <class T>
+    void check_kept_step(const articulus::Model<T>& model, cu::Batch<T>& batch,
+        const cu::DeviceModel<T>& device, const Case& c, const ConstraintSettings<T>& settings,
+        T tolerance, const std::string& label)
+    {
+        const articulus::ContactSet<T> set(model, c.contacts);
+        const int size = batch.batch_size(), nv = model.nv(), nq = model.nq();
+        const int dim = set.force_dimension();
+        const ContactInputs<T> in(model, size, dim, 95);
+        const ContactInputs<T> other(model, size, dim, 96);
+        const auto upload = [&](const ContactInputs<T>& values) {
+            articulus::BatchState<T> state(model, size);
+            state.q = values.base.q;
+            state.v = values.base.v;
+            state.tau = values.tau;
+            batch.upload_state(state);
+            batch.upload_tau(state);
+        };
+        batch.upload_contacts(set);
+        const T dt = T(0.01);
+        const std::size_t n = static_cast<std::size_t>(nv) * size;
+        const std::size_t m = static_cast<std::size_t>(dim) * size;
+        DeviceArray<T> q_next_bar(in.base.dq), v_next_bar(in.base.dv), lambda_bar(in.r_bar);
+        DeviceArray<T> q_next(static_cast<std::size_t>(nq) * size), v_next(n), lambda(m);
+        DeviceArray<T> lambda_out(m), q_bar(n), v_bar(n), tau_bar(n);
+        upload(in);
+        cu::constrained_step(device, batch, settings, dt, q_next.data, v_next.data, lambda.data,
+            static_cast<const T*>(nullptr));
+        upload(in);
+        cu::constrained_step_vjp(device, batch, settings, dt, v_next.data, q_next_bar.data,
+            v_next_bar.data, lambda_bar.data, lambda_out.data, q_bar.data, v_bar.data, tau_bar.data,
+            static_cast<const T*>(nullptr));
+
+        DeviceArray<T> kept(cu::detail::aba_factor_layout(batch).entries() + size);
+        DeviceArray<T> q_next_kept(static_cast<std::size_t>(nq) * size), v_next_kept(n),
+            lambda_kept(m), a_other(n), lambda_other(m), q_bar_kept(n), v_bar_kept(n),
+            tau_bar_kept(n);
+        upload(in);
+        cu::detail::constrained_step_keep_factors(device, batch, settings, dt, q_next_kept.data,
+            v_next_kept.data, lambda_kept.data, static_cast<const T*>(nullptr), kept.data, nullptr);
+        upload(other);
+        cu::constrained_aba(device, batch, settings, a_other.data, lambda_other.data,
+            static_cast<const T*>(nullptr));
+        upload(in);
+        cu::detail::constrained_step_vjp_from_factors(device, batch, settings, dt, v_next_kept.data,
+            q_next_bar.data, v_next_bar.data, lambda_bar.data, lambda_kept.data, q_bar_kept.data,
+            v_bar_kept.data, tau_bar_kept.data, static_cast<const T*>(nullptr), kept.data, nullptr);
+        const auto close
+            = [&](const DeviceArray<T>& actual, const DeviceArray<T>& expected, const char* name) {
+                  const std::vector<T> x = actual.download(), y = expected.download();
+                  for (std::size_t i = 0; i < x.size(); ++i) {
+                      const T scale = T(1) + std::abs(y[i]);
+                      expect_near(x[i], y[i], tolerance * scale,
+                          label + " CUDA kept step " + name + "[" + std::to_string(i) + "]");
+                  }
+              };
+        close(q_next_kept, q_next, "q_next");
+        close(v_next_kept, v_next, "v_next");
+        close(lambda_kept, lambda, "lambda");
+        close(q_bar_kept, q_bar, "q_bar");
+        close(v_bar_kept, v_bar, "v_bar");
+        close(tau_bar_kept, tau_bar, "tau_bar");
+        batch.clear_contacts();
+    }
+
     template <class T>
     void test_kept_factors(const articulus::Model<T>& base, int floating, int size)
     {
@@ -349,6 +416,9 @@ namespace
         check_kept_factors(
             model, batch, device, baumgarte, settings_of<T>(true), fixed, "Baumgarte");
         check_kept_factors(
+            model, batch, device, plain, ConstraintSettings<T> { }, adaptive, "adaptive mu");
+        check_kept_step(model, batch, device, plain, settings_of<T>(false), fixed, "fixed mu");
+        check_kept_step(
             model, batch, device, plain, ConstraintSettings<T> { }, adaptive, "adaptive mu");
     }
 

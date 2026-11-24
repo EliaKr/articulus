@@ -3193,6 +3193,74 @@ namespace articulus_py
                 "(lambda, q_bar, v_bar, tau_bar) for the CUDA cotangents of q_next (tangent "
                 "layout), v_next and lambda; tau_bar is also the cotangent of any external J_e^T "
                 "f_e added to tau.");
+            // Private (articulus.torch): constrained_step_cuda with the recursive solver also
+            // keeping its dynamics' factors, a and mu in a caller-owned device array (as
+            // _constrained_aba_keep_factors_cuda), and constrained_step_vjp_cuda from it.
+            m.def(
+                "_constrained_step_keep_factors_cuda",
+                [=](B& b, std::uintptr_t kept, std::size_t entries, T dt,
+                    const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references,
+                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(
+                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    const T* refs = direct.references(0, references);
+                    auto s = constraint_settings<T>(settings);
+                    T* q_next = direct.output(0, 1, b.nq());
+                    T* v_next = direct.output(1, 2, b.nv());
+                    T* lambda = direct.guessed(2, 3, s, lambda_guess, rows);
+                    cu::detail::constrained_step_keep_factors(b.model.device, b.batch, s, dt,
+                        q_next, v_next, lambda, refs, reinterpret_cast<T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2));
+                },
+                "batch"_a, "kept"_a, "entries"_a, "dt"_a, nb::kw_only(), "settings"_a = none,
+                "references"_a = none, "lambda_guess"_a = none, "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_constrained_step_vjp_from_factors_cuda",
+                [=](B& b, std::uintptr_t kept, std::size_t entries, T dt, const CudaIn2<T>& v_next,
+                    const CudaIn2<T>& lambda, const std::optional<CudaIn2<T>>& q_next_bar,
+                    const std::optional<CudaIn2<T>>& v_next_bar,
+                    const std::optional<CudaIn2<T>>& lambda_bar,
+                    const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(
+                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    const T* refs = direct.references(0, references);
+                    const T* next = direct.input(1, v_next, b.nv());
+                    const T* pq = direct.optional_input(2, q_next_bar, b.nv());
+                    const T* pv = direct.optional_input(3, v_next_bar, b.nv());
+                    const T* pl = direct.optional_input(4, lambda_bar, rows);
+                    const T* lam = direct.input(5, lambda, rows);
+                    auto s = constraint_settings<T>(settings);
+                    T* q_bar = direct.output(0, 6, b.nv());
+                    T* v_bar = direct.output(1, 7, b.nv());
+                    T* tau_bar = direct.output(2, 8, b.nv());
+                    cu::detail::constrained_step_vjp_from_factors(b.model.device, b.batch, s, dt,
+                        next, pq, pv, pl, lam, q_bar, v_bar, tau_bar, refs,
+                        reinterpret_cast<const T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2));
+                },
+                "batch"_a, "kept"_a, "entries"_a, "dt"_a, "v_next"_a, "lambda"_a, nb::kw_only(),
+                "q_next_bar"_a = none, "v_next_bar"_a = none, "lambda_bar"_a = none,
+                "settings"_a = none, "references"_a = none, "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             m.def(
                 "constrained_aba_derivatives_cuda",
                 [=](B& b, const PyConstraintSettings* settings,
