@@ -143,3 +143,61 @@ def test_warm_start(device, solver):
         **check)
     with pytest.raises(ValueError, match="lambda_guess"):
         at.constrained_aba(model, contacts, q, v, tau, lambda_guess=guess[:, :-1])
+
+
+@pytest.mark.parametrize("threads", [1, 3])
+@pytest.mark.parametrize("kind", ["chain", "legged"])
+def test_backward_reuses_the_forward_factors(kind, threads, monkeypatch):
+    # On the CPU, constrained_aba's recursive solver keeps its factors for the backward, which
+    # then does not solve the dynamics again: its gradients are those of the path that does, also
+    # after another call reused the workspace in between, with Baumgarte terms (references on the
+    # chain), external forces and a force cotangent.
+    model, contacts = chain() if kind == "chain" else legged()
+    n = 5
+    if kind == "chain":
+        q0, _, _ = inputs(model, n, "cpu", seed=7)
+        parts0 = [q0.detach()]
+        refs = stacked_references(model, contacts, q0)
+        s = arti.ConstraintSettings(Kp=4.0, Kd=2.0)
+    else:
+        parts0 = [leaf((n, 6), 1).detach()] + [(0.3 * leaf((n, 1), 2 + i)).detach() for i in range(6)]
+        refs = None
+        s = arti.ConstraintSettings(Kd=2.0)
+    v0, tau0 = leaf((n, model.nv), 20).detach(), leaf((n, model.nv), 21).detach()
+    wrenches = leaf((n, model.num_bodies, 6), 30).detach()
+    a_bar, lambda_bar = leaf((n, model.nv), 31).detach(), leaf((n, contacts.force_dimension), 32).detach()
+
+    def gradients(keep):
+        monkeypatch.setattr(at, "_KEEP_FORWARD_STATE", keep)
+        parts = [x.clone().requires_grad_() for x in parts0]
+        v, tau, forces = (x.clone().requires_grad_() for x in (v0, tau0, wrenches))
+        q = parts[0] if kind == "chain" else build_config(model, parts[0], parts[1:])
+        call = lambda q, v, tau, f: at.constrained_aba(  # noqa: E731
+            model, contacts, q, v, tau, settings=s, references=refs, external_forces=f,
+            threads=threads)
+        a, lam = call(q, v, tau, forces)
+        call(q, v.detach() + 1, tau.detach() * 2, None)  # same workspace
+        ((a * a_bar).sum() + (lam * lambda_bar).sum()).backward()
+        return [a.detach(), lam.detach(), v.grad, tau.grad, forces.grad] + [x.grad for x in parts]
+
+    calls = []
+    native = at._batch._constrained_aba_vjp_from_factors
+    monkeypatch.setattr(at._batch, "_constrained_aba_vjp_from_factors",
+                        lambda *args, **kwargs: calls.append(1) or native(*args, **kwargs))
+    expected = gradients(False)
+    assert not calls
+    actual = gradients(True)
+    assert calls
+    for value, reference in zip(actual, expected):
+        np.testing.assert_allclose(value.numpy(), reference.numpy(), atol=1e-8, rtol=1e-8)
+
+
+def test_kept_backward_refuses_changed_parameters():
+    model, contacts = chain()
+    n = 3
+    workspace = at.make_workspace(model, n)
+    q, v, tau = inputs(model, n, "cpu", seed=8)
+    a, _ = at.constrained_aba(model, contacts, q, v, tau, workspace=workspace)
+    at.upload_gravity(workspace, torch.zeros(n, 3, dtype=torch.float64))
+    with pytest.raises(RuntimeError, match="parameters changed"):
+        a.sum().backward()

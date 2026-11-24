@@ -84,7 +84,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from . import ReferenceFrame
+from . import ConstraintSolver, ReferenceFrame
 from . import batch as _batch
 from . import cuda as _cuda
 from . import manifold as _manifold
@@ -3275,6 +3275,53 @@ def _constrained_dynamics_vjp(q, v, x, wrenches, references, forces, y_bar, lamb
     return _from_host(q_bar, v), _from_host(v_bar, v), _optional(x_bar, v)
 
 
+def _constrained_dynamics_keep_shape(q, v, x, wrenches, references, guess, contacts, settings,
+                                     model, spec):
+    """`constrained_dynamics_keep`'s outputs. The kept array holds the factors and each group's mu
+    (a whole number of groups of the SIMD width, from the model's layout: the batch may be
+    symbolic here), the batch's a, and the parameter version (8 bytes)."""
+    model_object, spec_object = _OBJECTS[model], _OBJECTS[spec]
+    per_group, width = _batch._aba_factors_layout(
+        spec_object if not isinstance(spec_object, int) else model_object)
+    batch, nv = v.shape
+    entries = ((per_group + width) * ((batch + width - 1) // width) + batch * nv
+               + 8 // v.element_size())
+    return (v.new_empty(v.shape), v.new_empty(v.shape[0], _force_dimension(contacts)),
+            v.new_empty((entries,)))
+
+
+@_native("constrained_dynamics_keep(Tensor q, Tensor v, Tensor x, Tensor? wrenches, "
+         "Tensor? references, Tensor? guess, int contacts, int settings, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _constrained_dynamics_keep_shape)
+def _constrained_dynamics_keep(q, v, x, wrenches, references, guess, contacts, settings, model,
+                               spec):
+    """`constrained_aba` on the CPU with the recursive solver, also returning what
+    `constrained_dynamics_vjp_kept` needs: its factors of M + k J^T J and their mu, a, and the
+    parameter version (as `_aba_keep`)."""
+    batch, _ = _contact_call_batch(model, contacts, spec, v)
+    y, lam, kept, _ = _batch._constrained_aba_keep_factors(
+        batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host_array(x),
+        settings=_OBJECTS[settings], references=_as_array(references),
+        lambda_guess=_as_array(guess), external_forces=_native_wrenches(wrenches))
+    return _from_host(y, v), _from_host(lam, v), _require_torch().from_numpy(kept)
+
+
+@_native("constrained_dynamics_vjp_kept(Tensor q, Tensor v, Tensor? wrenches, Tensor? references, "
+         "Tensor kept, Tensor forces, Tensor y_bar, Tensor? lambda_bar, int contacts, "
+         "int settings, int model, int spec) -> (Tensor, Tensor, Tensor)", _shaped(_NV, _NV, _NV))
+def _constrained_dynamics_vjp_kept(q, v, wrenches, references, kept, forces, y_bar, lambda_bar,
+                                   contacts, settings, model, spec):
+    """`constrained_dynamics_vjp` for constrained_aba on the CPU from what
+    `constrained_dynamics_keep` returned for the same inputs (no second solve of the dynamics)."""
+    batch, _ = _contact_call_batch(model, contacts, spec, v)
+    q_bar, v_bar, x_bar = _batch._constrained_aba_vjp_from_factors(
+        batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host(kept),
+        _host_array(forces), _host_array(y_bar.contiguous()),
+        lambda_bar=_optional_host(lambda_bar), settings=_OBJECTS[settings],
+        references=_as_array(references), external_forces=_native_wrenches(wrenches))
+    return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(x_bar, v)
+
+
 @_native("constrained_dynamics_jvp(Tensor q, Tensor v, Tensor x, Tensor? wrenches, "
          "Tensor? references, Tensor forces, Tensor dq, Tensor dv, Tensor dx, Tensor? dwrenches, "
          "int contacts, int settings, float restitution, bool first, int model, int spec) "
@@ -3807,6 +3854,12 @@ def _constraint_references(torch, contacts: Any, references: Any, like: Any) -> 
     return references.detach().to(dtype=like.dtype, device=like.device).contiguous()
 
 
+def _recursive(settings) -> bool:
+    """Whether a call's constraint settings (None: the defaults) use the recursive solver."""
+    settings = _OBJECTS[settings] if isinstance(settings, int) else settings
+    return settings is None or settings.solver == ConstraintSolver.RECURSIVE
+
+
 @_tracks_parameters
 class _ConstrainedDynamicsImpl:
     """constrained_aba (first) or impulse_dynamics; wrenches are constrained_aba's body-local
@@ -3818,10 +3871,19 @@ class _ConstrainedDynamicsImpl:
         _bind(ctx, model, spec)
         ctx.contacts, ctx.settings = _handle(contacts), _handle(settings)
         ctx.restitution, ctx.first, ctx.references = restitution, first, references
-        ctx.save_for_backward(q_value, v, x, wrenches)
         ctx.save_for_forward(q_value, v, x, wrenches)
-        y, lam = _call("constrained_dynamics", q_value, v, x, wrenches, references, guess,
-                       ctx.contacts, ctx.settings, restitution, first, *ctx.native)
+        # On the CPU, constrained_aba's recursive solver keeps its factors for the backward,
+        # which then does not solve the dynamics again (see _KEPT_NATIVES).
+        ctx.kept = (first and not q_value.is_cuda and _KEEP_FORWARD_STATE
+                    and any(ctx.needs_input_grad) and _recursive(settings))
+        if ctx.kept:
+            y, lam, kept = _call("constrained_dynamics_keep", q_value, v, x, wrenches, references,
+                                 guess, ctx.contacts, ctx.settings, *ctx.native)
+            ctx.save_for_backward(q_value, v, x, wrenches, kept)
+        else:
+            ctx.save_for_backward(q_value, v, x, wrenches)
+            y, lam = _call("constrained_dynamics", q_value, v, x, wrenches, references, guess,
+                           ctx.contacts, ctx.settings, restitution, first, *ctx.native)
         # The derivatives start from these forces: the same solution, without refinements.
         ctx.forces = lam.detach()
         return y, lam
@@ -3829,11 +3891,18 @@ class _ConstrainedDynamicsImpl:
     @staticmethod
     def backward(ctx, grad_y, grad_lambda):
         torch = _require_torch()
-        q_value, v, x, wrenches = ctx.saved_tensors
-        q_bar, v_bar, x_bar = _call("constrained_dynamics_vjp", q_value, v, x, wrenches,
-                                    ctx.references, ctx.forces, _tangent(torch, grad_y, v),
-                                    grad_lambda, ctx.contacts, ctx.settings, ctx.restitution,
-                                    ctx.first, *ctx.native)
+        if ctx.kept:
+            q_value, v, x, wrenches, kept = ctx.saved_tensors
+            q_bar, v_bar, x_bar = _call("constrained_dynamics_vjp_kept", q_value, v, wrenches,
+                                        ctx.references, kept, ctx.forces,
+                                        _tangent(torch, grad_y, v), grad_lambda, ctx.contacts,
+                                        ctx.settings, *ctx.native)
+        else:
+            q_value, v, x, wrenches = ctx.saved_tensors
+            q_bar, v_bar, x_bar = _call("constrained_dynamics_vjp", q_value, v, x, wrenches,
+                                        ctx.references, ctx.forces, _tangent(torch, grad_y, v),
+                                        grad_lambda, ctx.contacts, ctx.settings, ctx.restitution,
+                                        ctx.first, *ctx.native)
         wrench_bar = None
         if ctx.first and wrenches is not None and ctx.needs_input_grad[4]:
             wrench_bar = _wrench_cotangent(ctx, q_value, x_bar, 1.0)

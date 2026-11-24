@@ -1,0 +1,182 @@
+#pragma once
+
+// constrained_aba() (the recursive solver) keeping, for every robot group, the factors of
+// M + k J^T J of its last solve and their mu, and a constrained_aba_vjp that starts from them
+// instead of solving the dynamics again (internal: articulus.torch calls the first in its forward
+// and the second in its backward). The cotangent solves K^T on exactly these factors
+// (constraint_solve_from_offsets) and runs the pullback itself; the backward only rebuilds the
+// velocities and the contacts' transforms.
+//
+// The cotangent may lower mu and refactor, which writes the factors: so the backward copies the
+// kept factors into the worker's scratch rather than reading them in place, and the kept array
+// stays as the forward left it (a second backward reads the same).
+
+#include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
+#include <articulus/algorithm/simd/detail/aba_factors.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <limits>
+
+namespace articulus::simd::detail
+{
+
+    // ABA's factors (AbaFactors) of every robot group, then each group's mu (lane 0 of a pack),
+    // in storage the caller owns: packs(model, workspace) packs, aligned for Pack<T, Width>.
+    template <class T, int Width> struct ConstrainedFactors
+    {
+        using pack_type = Pack<T, Width>;
+
+        AbaFactors<T, Width> factors;
+        pack_type* mu { nullptr };
+
+        // Not thread-safe (as AbaFactors).
+        ConstrainedFactors(
+            const Model<T>& model, Workspace<T, Width>& workspace, pack_type* storage) :
+            factors(model, workspace, storage),
+            mu(storage + AbaFactors<T, Width>::packs(model, workspace))
+        { }
+
+        static std::size_t packs(const Model<T>& model, Workspace<T, Width>& workspace)
+        {
+            return AbaFactors<T, Width>::packs(model, workspace)
+                + static_cast<std::size_t>(workspace.packed_batch_size());
+        }
+    };
+
+    // The factors and mu of `context`'s group between its worker's scratch and `kept`: into kept
+    // (Store) or out of it.
+    template <bool Store, class Context, class T, int Width>
+    void copy_constrained_factors(Context& context, ConstrainedFactors<T, Width>& kept)
+    {
+        auto& workspace = context.workspace;
+        auto& factors = kept.factors;
+        const auto group = static_cast<std::size_t>(context.packed_robot);
+        const auto slot = static_cast<std::size_t>(context.scratch());
+        const auto copy = [&](auto* scratch, auto* own, std::size_t count) {
+            if constexpr (Store) {
+                std::copy_n(scratch + slot * count, count, own + group * count);
+            } else {
+                std::copy_n(own + group * count, count, scratch + slot * count);
+            }
+        };
+        copy(workspace.articulated_U_data(), factors.U, factors.U_count);
+        copy(workspace.articulated_D_factor_data(), factors.D_factor, factors.D_count);
+        copy(workspace.articulated_D_inverse_scalar_data(), factors.D_inverse_scalar,
+            factors.bodies);
+        if constexpr (Context::has_mimic) {
+            auto& clusters = *context.mimic_storage;
+            const auto cluster = [&](auto* scratch, auto* own, std::size_t count) {
+                // The clusters' scratch is per worker slot, as mimic_ub() takes it.
+                const auto worker = static_cast<std::size_t>(context.slot);
+                if constexpr (Store) {
+                    std::copy_n(scratch + worker * count, count, own + group * count);
+                } else {
+                    std::copy_n(own + group * count, count, scratch + worker * count);
+                }
+            };
+            cluster(clusters.ub.data(), factors.mimic_ub, factors.K);
+            cluster(clusters.ustar.data(), factors.mimic_ustar, factors.K);
+            cluster(clusters.dstar.data(), factors.mimic_dstar, factors.K2);
+        }
+        if constexpr (Store) {
+            kept.mu[group] = Pack<T, Width>(context.constraint_mu);
+        } else {
+            context.constraint_mu = kept.mu[group].lane(0);
+        }
+    }
+
+    // constrained_aba() with the recursive solver, also writing each group's factors and mu into
+    // `kept` (built for `workspace`).
+    template <class T, int Width>
+    ConstraintResult<T> constrained_aba_keep_factors(const Model<T>& model,
+        Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
+        const T* tau, const ConstraintSettings<T>& settings, ConstrainedFactors<T, Width>& kept,
+        T* a, T* lambda, const T* references, const ConstraintExternal<T>& external = { })
+    {
+        const int nv = model.nv();
+        return constraint_run(model, workspace, set, settings, q, references, false, external,
+            [&](auto& context, auto& block, int packed_robot) {
+                context.v_input = block.input(v, nv);
+                context.tau_input = block.input(tau, nv);
+                T* pack_a = block.output(nv);
+                context.acceleration_output = pack_a;
+                articulus::detail::algorithm_core::forward_velocities(context);
+                record_constraint_status(workspace, packed_robot,
+                    articulus::detail::algorithm_core::constrained_aba(context,
+                        workspace.root_acceleration(packed_robot), settings, pack_a, lambda));
+                copy_constrained_factors<true>(context, kept);
+                context.poison(pack_a);
+                block.store(pack_a, a, nv);
+            });
+    }
+
+    // constrained_aba_vjp()'s cotangents (the recursive solver) from what
+    // constrained_aba_keep_factors() left in `kept` for the same q, v, tau, settings, references
+    // and external forces, and its outputs a and lambda.
+    template <class T, int Width>
+    void constrained_aba_vjp_from_factors(const Model<T>& model, Workspace<T, Width>& workspace,
+        const ContactSet<T>& set, const T* q, const T* v, const T* a, const T* lambda,
+        const T* a_bar, const T* lambda_bar, const ConstraintSettings<T>& settings,
+        ConstrainedFactors<T, Width>& kept, T* q_bar, T* v_bar, T* tau_bar, const T* references,
+        const ConstraintExternal<T>& external = { })
+    {
+        const int nv = model.nv(), m = set.force_dimension();
+        const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
+        const auto run = [&](const T* cotangent_of_lambda) {
+            constraint_run(model, workspace, set, settings, q, references, true, external,
+                [&](auto& context, auto& block, int packed_robot) {
+                    context.v_input = block.input(v, nv);
+                    const T* pack_a = block.input(a, nv);
+                    const T* pack_a_bar = block.input(a_bar, nv);
+                    T* pack_q_bar = block.output(nv);
+                    T* pack_v_bar = block.output(nv);
+                    T* pack_tau_bar = block.output(nv);
+                    T* scratch_tau = block.output(nv);
+                    T* scratch_a_bar = block.output(nv);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+                    // The lanes the forward poisoned (a NaN) stay poisoned here.
+                    const T infinity = std::numeric_limits<T>::infinity();
+                    for (int dof = 0; dof < nv; ++dof) {
+                        const Pack<T, Width> value
+                            = load_coordinate<T, Width>(pack_a, dof, context.io_batch_size, 0);
+                        context.aba_failed
+                            = context.aba_failed || !((value < infinity) || (value > -infinity));
+                    }
+#endif
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                    articulus::detail::algorithm_core::contact_world_transforms(context);
+                    copy_constrained_factors<false>(context, kept);
+                    context.q_bar_output = pack_q_bar;
+                    context.v_bar_output = pack_v_bar;
+                    context.a_bar_output = scratch_a_bar;
+                    const auto root = workspace.root_acceleration(packed_robot);
+                    // As in constrained_aba_vjp: the first attempt with a force cotangent stops
+                    // at its first stall, and the projected rerun takes over.
+                    const auto solve = [&](const auto& with) {
+                        return articulus::detail::algorithm_core::constrained_aba_cotangent(context,
+                            root, with, pack_a, lambda, pack_a_bar, cotangent_of_lambda,
+                            scratch_tau, workspace.constraint_values(0, m),
+                            workspace.constraint_values(1, m), pack_tau_bar);
+                    };
+                    record_cotangent_status(workspace, packed_robot,
+                        cotangent_of_lambda != nullptr && cotangent_of_lambda == lambda_bar
+                            ? solve(articulus::detail::algorithm_core::stop_at_stall(settings))
+                            : solve(settings));
+                    for (T* output : { pack_q_bar, pack_v_bar, pack_tau_bar }) {
+                        context.poison(output);
+                    }
+                    block.store(pack_q_bar, q_bar, nv);
+                    block.store(pack_v_bar, v_bar, nv);
+                    block.store(pack_tau_bar, tau_bar, nv);
+                });
+        };
+        run(lambda_bar);
+        if (lambda_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
+            auto d = constraint_batch(model, workspace, set, q, B * static_cast<std::size_t>(m));
+            project_cotangents(model, workspace, set, settings, q, d, lambda_bar, d.extra);
+            run(d.extra);
+        }
+    }
+
+} // namespace articulus::simd::detail

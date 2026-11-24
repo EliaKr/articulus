@@ -463,7 +463,9 @@ def test_native_ops_pass_opcheck(device):
                                              "step_vjp_kept", "inverse_mass_matvec_keep",
                                              "inverse_mass_matvec_vjp_kept",
                                              "centroidal_momentum_keep",
-                                             "centroidal_momentum_vjp_kept"})
+                                             "centroidal_momentum_vjp_kept",
+                                             "constrained_dynamics_keep",
+                                             "constrained_dynamics_vjp_kept"})
     assert set(calls) == set(at._NATIVES) - other_device
     for name, args in sorted(calls.items()):
         args = tuple(arg.detach().clone() if isinstance(arg, torch.Tensor) else arg for arg in args)
