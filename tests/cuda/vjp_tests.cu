@@ -3,6 +3,7 @@
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/cuda/detail/aba_factors.hpp>
+#include <articulus/algorithm/cuda/detail/centroidal_center.hpp>
 #include <articulus/algorithm/cuda/detail/rnea_state.hpp>
 #include <articulus/algorithm/cuda/detail/step_factors.hpp>
 #include <articulus/algorithm/mass_matvec_vjp.hpp>
@@ -713,6 +714,97 @@ template <class T> void test_cuda_inverse_mass_matvec_vjp_from_factors_models()
         articulus_test::cuda_mimic::make_mimic_model<T>(true));
 }
 
+// The kept-center pair (algorithm/cuda/detail/centroidal_center.hpp) must give
+// cuda::centroidal_momentum_vjp()'s h and cotangents, with the batch's state and workspace
+// overwritten by another momentum between the two halves.
+template <class T>
+void test_cuda_centroidal_momentum_vjp_from_center(const articulus::Model<T>& model)
+{
+    constexpr int batch_size = 37;
+    std::mt19937_64 rng(23);
+    std::uniform_real_distribution<T> uniform(T(-0.6), T(0.6));
+    const auto make_state = [&] {
+        articulus::BatchState<T> state(model, batch_size);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            articulus::random_configuration(model, rng, state.q_of(environment));
+            for (int i = 0; i < model.nv(); ++i) {
+                state.v_of(environment)[i] = uniform(rng);
+            }
+        }
+        return state;
+    };
+    const articulus::BatchState<T> state = make_state();
+    const articulus::BatchState<T> other = make_state();
+    const std::size_t wrenches = static_cast<std::size_t>(6) * batch_size;
+    std::vector<T> h_bar(wrenches);
+    for (T& value : h_bar) {
+        value = uniform(rng);
+    }
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    const auto sync = [] {
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "kept-center CMM synchronization");
+    };
+    T* device = nullptr; // h_bar, h, center
+    articulus::cuda::detail::check(
+        cudaMalloc(&device, 3 * wrenches * sizeof(T)), "cudaMalloc kept center");
+    T* const device_h_bar = device;
+    T* const device_h = device + wrenches;
+    T* const center = device + 2 * wrenches;
+    articulus::cuda::detail::check(
+        cudaMemcpy(device_h_bar, h_bar.data(), wrenches * sizeof(T), cudaMemcpyHostToDevice),
+        "cudaMemcpy h_bar");
+    const auto download = [&](const T* source) {
+        std::vector<T> values(wrenches);
+        articulus::cuda::detail::check(
+            cudaMemcpy(values.data(), source, wrenches * sizeof(T), cudaMemcpyDeviceToHost),
+            "cudaMemcpy h");
+        return values;
+    };
+
+    batch.upload_state(state);
+    articulus::cuda::centroidal_momentum_vjp(device_model, batch, device_h_bar, device_h, nullptr);
+    sync();
+    const std::vector<T> h_reference = download(device_h);
+    std::vector<T> q_bar_reference, v_bar_reference;
+    batch.download(batch.rnea_vjp_q_bar_device(), q_bar_reference);
+    batch.download(batch.rnea_vjp_v_bar_device(), v_bar_reference);
+
+    articulus::cuda::detail::centroidal_momentum_keep_center(
+        device_model, batch, device_h, center, nullptr);
+    sync();
+    const std::vector<T> h = download(device_h);
+    batch.upload_state(other);
+    articulus::cuda::centroidal_momentum(device_model, batch, device_h, nullptr);
+    batch.upload_state(state);
+    articulus::cuda::detail::centroidal_momentum_vjp_from_center(
+        device_model, batch, center, device_h_bar, nullptr);
+    sync();
+    std::vector<T> q_bar, v_bar;
+    batch.download(batch.rnea_vjp_q_bar_device(), q_bar);
+    batch.download(batch.rnea_vjp_v_bar_device(), v_bar);
+    cudaFree(device);
+
+    const T tolerance = std::is_same_v<T, float> ? T(1e-3) : T(1e-10);
+    for (std::size_t i = 0; i < wrenches; ++i) {
+        expect_near(h[i], h_reference[i], tolerance, "CUDA kept-center CMM h");
+    }
+    for (std::size_t i = 0; i < q_bar_reference.size(); ++i) {
+        expect_near(q_bar[i], q_bar_reference[i], tolerance, "CUDA kept-center CMM q_bar");
+        expect_near(v_bar[i], v_bar_reference[i], tolerance, "CUDA kept-center CMM v_bar");
+    }
+}
+
+template <class T> void test_cuda_centroidal_momentum_vjp_from_center_models()
+{
+    test_cuda_centroidal_momentum_vjp_from_center<T>(articulus_test::models::branching_tree<T>());
+    test_cuda_centroidal_momentum_vjp_from_center<T>(
+        articulus_test::cuda_mimic::make_mimic_model<T>(false));
+    test_cuda_centroidal_momentum_vjp_from_center<T>(
+        articulus_test::cuda_mimic::make_mimic_model<T>(true));
+}
+
 articulus_test::TestCases cuda_vjp_cases()
 {
     return {
@@ -736,5 +828,9 @@ articulus_test::TestCases cuda_vjp_cases()
             [] { test_cuda_inverse_mass_matvec_vjp_from_factors_models<float>(); } },
         { "inverse_mass_matvec_vjp_from_factors<double>",
             [] { test_cuda_inverse_mass_matvec_vjp_from_factors_models<double>(); } },
+        { "centroidal_momentum_vjp_from_center<float>",
+            [] { test_cuda_centroidal_momentum_vjp_from_center_models<float>(); } },
+        { "centroidal_momentum_vjp_from_center<double>",
+            [] { test_cuda_centroidal_momentum_vjp_from_center_models<double>(); } },
     };
 }

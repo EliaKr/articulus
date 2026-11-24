@@ -19,6 +19,7 @@
 #include <articulus/algorithm/simd/coriolis_jvp.hpp>
 #include <articulus/algorithm/simd/coriolis_vjp.hpp>
 #include <articulus/algorithm/simd/detail/aba_factors.hpp>
+#include <articulus/algorithm/simd/detail/centroidal_center.hpp>
 #include <articulus/algorithm/simd/detail/inverse_mass_matvec_factors.hpp>
 #include <articulus/algorithm/simd/detail/rnea_state.hpp>
 #include <articulus/algorithm/simd/detail/step_factors.hpp>
@@ -3052,6 +3053,52 @@ namespace articulus_py
                     return nb::make_tuple(q_bar.object, x_bar.object);
                 },
                 "workspace"_a, "q"_a, "factors"_a, "z_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            // Private (articulus.torch): centroidal_momentum also returning the center of mass
+            // and its velocity (6 values per robot) and the parameter version in one array, and
+            // centroidal_momentum_vjp from it.
+            sub.def(
+                "_centroidal_momentum_keep_center",
+                [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    VecOut<T> h(b, 6);
+                    const std::size_t entries = b.robots() * 6 + version_entries<T>;
+                    // The capsule is a Python object: made before the GIL is released.
+                    auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::detail::centroidal_momentum_keep_center(
+                            b.model(), b.workspace, pq, pv, h.data(), kept->values);
+                        const std::uint64_t version = b.parameter_version;
+                        std::memcpy(kept->values + b.robots() * 6, &version, sizeof(version));
+                    });
+                    return nb::make_tuple(h.object,
+                        nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                            kept->values, { entries }, kept->owner)));
+                },
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_centroidal_momentum_vjp_from_center",
+                [](B& b, const In2<T>& q, const In2<T>& v, const FactorStorage<T>& kept,
+                    const In2<T>& h_bar, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* ph_bar = input(b, h_bar, 6, "h_bar");
+                    require(kept.shape(0) == b.robots() * 6 + version_entries<T>,
+                        "center: wrong size for this workspace");
+                    VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        if (stored_version(kept.data() + b.robots() * 6) != b.parameter_version) {
+                            throw std::runtime_error(
+                                "the workspace's per-robot parameters changed between forward "
+                                "and backward; run backward before uploading new ones");
+                        }
+                        simd::detail::centroidal_momentum_vjp_from_center(b.model(), b.workspace,
+                            pq, pv, kept.data(), ph_bar, q_bar.data(), v_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "center"_a, "h_bar"_a, nb::kw_only(),
                 "release_gil"_a = true);
             // Private (articulus.torch): rnea also returning its kept state and the parameter
             // version in one array (the state's packs, then the version, as for aba above), and

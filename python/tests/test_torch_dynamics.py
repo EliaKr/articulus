@@ -207,9 +207,9 @@ needs_cuda = pytest.mark.skipif(
 @pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda:0", marks=needs_cuda)])
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
 @pytest.mark.parametrize("kind", ["fixed", "floating", "mimic"])
-@pytest.mark.parametrize("op", ["aba", "rnea", "inverse_mass_matvec"])
+@pytest.mark.parametrize("op", ["aba", "rnea", "inverse_mass_matvec", "centroidal_momentum"])
 def test_backward_reuses_the_forward_state(op, kind, dtype, device, monkeypatch):
-    # The backwards of aba and rnea start from what their forwards kept (no second ABA or RNEA):
+    # The backwards of these ops start from what their forwards kept (no second forward):
     # their gradients are those of the path that runs the op again, also after another call
     # reused the workspace in between. cpuN: the CPU on N threads.
     model = {"fixed": fixed_base_model, "floating": floating_base_model,
@@ -233,11 +233,13 @@ def test_backward_reuses_the_forward_state(op, kind, dtype, device, monkeypatch)
             q = build_config(model, q_parts[0], q_parts[1:])
         else:
             q = torch.cat(q_parts, dim=1)
-        call = (lambda q, v, tau: at.inverse_mass_matvec(model, q, v, **options)
-                if op == "inverse_mass_matvec" else getattr(at, op)(model, q, v, tau, **options))
+        if op in ("inverse_mass_matvec", "centroidal_momentum"):
+            call = lambda q, v, tau: getattr(at, op)(model, q, v, **options)  # noqa: E731
+        else:
+            call = lambda q, v, tau: getattr(at, op)(model, q, v, tau, **options)  # noqa: E731
         a = call(q, v, tau)
         call(q, v.detach() + 1, tau.detach() * 2)  # same workspace
-        bar = leaf((n, model.nv), 22).detach().to(dtype=dtype, device=device)
+        bar = leaf(tuple(a.shape), 22).detach().to(dtype=dtype, device=device)
         (a * bar).sum().backward()
         return [a.detach()] + [x.grad for x in inputs]
 
@@ -247,6 +249,8 @@ def test_backward_reuses_the_forward_state(op, kind, dtype, device, monkeypatch)
             ("rnea", True): (at._cuda, "_rnea_vjp_from_state_cuda"),
             ("inverse_mass_matvec", False): (at._batch, "_inverse_mass_matvec_vjp_from_factors"),
             ("inverse_mass_matvec", True): (at._cuda, "_inverse_mass_matvec_vjp_from_factors_cuda"),
+            ("centroidal_momentum", False): (at._batch, "_centroidal_momentum_vjp_from_center"),
+            ("centroidal_momentum", True): (at._cuda, "_centroidal_momentum_vjp_from_center_cuda"),
             }.get((op, device != "cpu"))
     if kept is None:
         pytest.skip(f"{op} keeps no state on {device}")

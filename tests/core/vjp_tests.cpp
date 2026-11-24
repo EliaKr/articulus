@@ -4,6 +4,7 @@
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/detail/aba_factors.hpp>
+#include <articulus/algorithm/detail/centroidal_center.hpp>
 #include <articulus/algorithm/detail/inverse_mass_matvec_factors.hpp>
 #include <articulus/algorithm/detail/rnea_state.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
@@ -488,6 +489,52 @@ namespace articulus_test::scalar_vjp
         check(make_jvp_test_model());
     }
 
+    // The kept-center pair (detail/centroidal_center.hpp) must give centroidal_momentum_vjp()'s h
+    // and cotangents, with the workspace overwritten by another momentum between the two halves.
+    void test_centroidal_momentum_vjp_from_center()
+    {
+        using T = double;
+        Random random(0x6c3e18d5ULL);
+
+        const auto check = [&](const articulus::Model<T>& model) {
+            const auto n = static_cast<std::size_t>(model.nv());
+            const auto nq = static_cast<std::size_t>(model.nq());
+            std::vector<T> q(nq), q_other(nq);
+            articulus::random_configuration(model, random.generator, q.data());
+            articulus::random_configuration(model, random.generator, q_other.data());
+            std::vector<T> v(n), h_bar(6);
+            for (auto* values : { &v, &h_bar }) {
+                for (auto& value : *values) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+            }
+            articulus::Workspace<T> workspace(model);
+            articulus::VjpWorkspace<T> vjp(model);
+            std::vector<T> h_reference(6), q_bar_reference(n), v_bar_reference(n);
+            articulus::centroidal_momentum_vjp(model, workspace, vjp, q.data(), v.data(),
+                h_bar.data(), q_bar_reference.data(), v_bar_reference.data(), h_reference.data());
+
+            std::vector<T> h(6), center(6), h_other(6), q_bar(n), v_bar(n);
+            articulus::detail::centroidal_momentum_keep_center(
+                model.view(), workspace, q.data(), v.data(), h.data(), center.data());
+            articulus::centroidal_momentum(
+                model, workspace, q_other.data(), v.data(), h_other.data());
+            articulus::detail::centroidal_momentum_vjp_from_center(model.view(), workspace,
+                q.data(), v.data(), center.data(), h_bar.data(), q_bar.data(), v_bar.data());
+            for (std::size_t i = 0; i < 6; ++i) {
+                expect_near(h[i], h_reference[i], T(1e-12), "kept-center CMM h");
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                expect_near(q_bar[i], q_bar_reference[i], T(1e-10), "kept-center CMM q_bar");
+                expect_near(v_bar[i], v_bar_reference[i], T(1e-10), "kept-center CMM v_bar");
+            }
+        };
+
+        check(make_scalar_chain());
+        check(make_jvp_test_model_no_mimic());
+        check(make_jvp_test_model());
+    }
+
     TestCases cases()
     {
         return {
@@ -498,6 +545,8 @@ namespace articulus_test::scalar_vjp
             { "inverse_mass_matvec_vjp", [] { test_inverse_mass_matvec_vjp(); } },
             { "inverse_mass_matvec_vjp_from_factors",
                 [] { test_inverse_mass_matvec_vjp_from_factors(); } },
+            { "centroidal_momentum_vjp_from_center",
+                [] { test_centroidal_momentum_vjp_from_center(); } },
         };
     }
 

@@ -1580,6 +1580,9 @@ _KEPT_NATIVES = {
     ("inverse_mass_matvec", False): ("inverse_mass_matvec_keep", "inverse_mass_matvec_vjp_kept"),
     ("inverse_mass_matvec", True): ("inverse_mass_matvec_keep_cuda",
                                     "inverse_mass_matvec_vjp_kept_cuda"),
+    ("centroidal_momentum", False): ("centroidal_momentum_keep", "centroidal_momentum_vjp_kept"),
+    ("centroidal_momentum", True): ("centroidal_momentum_keep_cuda",
+                                    "centroidal_momentum_vjp_kept_cuda"),
 }
 
 
@@ -4461,6 +4464,67 @@ for _name in _PRODUCT_ARGUMENTS:
 del _name
 
 
+def _centroidal_momentum_keep_shape(q, v, model, spec):
+    """`centroidal_momentum_keep`'s outputs: h, and the kept array of 6 entries per robot and the
+    parameter version (8 bytes)."""
+    return v.new_empty((v.shape[0], 6)), v.new_empty((v.shape[0] * 6 + 8 // v.element_size(),))
+
+
+@_native("centroidal_momentum_keep(Tensor q, Tensor v, int model, int spec) -> (Tensor, Tensor)",
+         _centroidal_momentum_keep_shape)
+def _centroidal_momentum_keep(q, v, model, spec):
+    """`centroidal_momentum` on the CPU, also returning what `centroidal_momentum_vjp_kept` needs:
+    the center of mass and its velocity, and the parameter version (as `_aba_keep`)."""
+    h, kept = _batch._centroidal_momentum_keep_center(_call_workspace(model, spec, v),
+                                                      _host_array(q), _host_array(v))
+    return _from_host(h, v), _require_torch().from_numpy(kept)
+
+
+@_native("centroidal_momentum_vjp_kept(Tensor q, Tensor v, Tensor kept, Tensor h_bar, int model, "
+         "int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _centroidal_momentum_vjp_kept(q, v, kept, h_bar, model, spec):
+    """`centroidal_momentum_vjp` on the CPU from what `centroidal_momentum_keep` returned for the
+    same inputs (no composite center or momentum sweeps)."""
+    q_bar, v_bar = _batch._centroidal_momentum_vjp_from_center(
+        _call_workspace(model, spec, v), _host_array(q), _host_array(v), _host(kept),
+        _host_array(h_bar))
+    return _from_host(q_bar, v), _from_host(v_bar, v)
+
+
+def _centroidal_momentum_keep_cuda_shape(q, v, model, spec):
+    torch = _require_torch()
+    return (v.new_empty((v.shape[0], 6)), v.new_empty((v.shape[0] * 6,)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("centroidal_momentum_keep_cuda(Tensor q, Tensor v, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _centroidal_momentum_keep_cuda_shape)
+def _centroidal_momentum_keep_cuda(q, v, model, spec):
+    """`centroidal_momentum` on CUDA, also returning the center of mass and its velocity on the
+    device, and the parameter version on the host (as `_aba_keep_cuda`)."""
+    batch = _call_workspace(model, spec, v)
+    stream = _stream(v)
+    kept = v.new_empty((v.shape[0] * 6,))
+    _upload_state(batch, stream, q, v=v)
+    h = _cuda._centroidal_momentum_keep_center_cuda(batch, kept.data_ptr(), kept.numel(),
+                                                    stream=stream)
+    return h, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("centroidal_momentum_vjp_kept_cuda(Tensor q, Tensor v, Tensor kept, Tensor version, "
+         "Tensor h_bar, int model, int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _centroidal_momentum_vjp_kept_cuda(q, v, kept, version, h_bar, model, spec):
+    """`centroidal_momentum_vjp` on CUDA from what `centroidal_momentum_keep_cuda` returned for the
+    same inputs."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(h_bar, version, model, spec)
+    batch = _call_workspace(model, spec, v)
+    stream = _stream(v)
+    _upload_state(batch, stream, q, v=v)
+    return _cuda._centroidal_momentum_vjp_from_center_cuda(
+        batch, kept.data_ptr(), kept.numel(), h_bar.contiguous(), stream=stream)
+
+
 # ---- dense derivatives and the centroidal map ---------------------------------------------------
 @_native("coriolis_matrix(Tensor q, Tensor v, int model, int spec) -> Tensor",
          _model_shaped(2, _rows("nv", "nv")))
@@ -4717,12 +4781,23 @@ def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cota
             values, (model, spec) = rest[:len(names)], rest[len(names):]
             ctx.nv = _model_layout(model).nv
             _bind(ctx, model, spec)
-            ctx.save_for_backward(q_value, *values)
             ctx.save_for_forward(q_value, *values)
+            # As for the dynamics ops: where the product has one, its forward keeps what its
+            # backward needs (see _KEPT_NATIVES).
+            ctx.kept = (_KEPT_NATIVES.get((name, q_value.is_cuda))
+                        if _KEEP_FORWARD_STATE and any(ctx.needs_input_grad) else None)
+            if ctx.kept:
+                result, *kept = _call(ctx.kept[0], q_value, *values, *ctx.native)
+                ctx.save_for_backward(q_value, *values, *kept)
+                return result
+            ctx.save_for_backward(q_value, *values)
             return primal(_Runner(ctx, q_value), **dict(zip(names, values)))
 
         @staticmethod
         def backward(ctx, *grads):
+            if ctx.kept:
+                bars = _call(ctx.kept[1], *ctx.saved_tensors, grads[0].detach(), *ctx.native)
+                return (None, *bars, None, None)
             q_value, *saved = ctx.saved_tensors
             grad = grads[0].detach() if len(grads) == 1 else tuple(g.detach() for g in grads)
             bars = cotangent(_Runner(ctx, q_value), grad, **dict(zip(names, saved)))

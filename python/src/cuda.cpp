@@ -3,6 +3,7 @@
 #include <articulus/cuda.hpp>
 
 #include <articulus/algorithm/cuda/detail/aba_factors.hpp>
+#include <articulus/algorithm/cuda/detail/centroidal_center.hpp>
 #include <articulus/algorithm/cuda/detail/rnea_state.hpp>
 #include <articulus/algorithm/cuda/detail/step_factors.hpp>
 
@@ -3976,6 +3977,43 @@ namespace articulus_py
                 nb::arg("out").none() = nb::none(),
                 "h=A_Gv and the cotangents of bar h (6 values): bar q, and bar "
                 "v=A_G^{T}bar h.");
+            // Private (articulus.torch): centroidal_momentum_cuda also writing the center of mass
+            // and its velocity into a caller-owned device array (batch x 6), and
+            // centroidal_momentum_vjp_cuda's q_bar and v_bar from it.
+            m.def(
+                "_centroidal_momentum_keep_center_cuda",
+                [](B& b, std::uintptr_t center, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    require(entries == b.robots() * 6, "kept center: wrong size for this batch");
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    nb::object h_out = outputs.tensor(0, 6);
+                    cu::detail::centroidal_momentum_keep_center(b.model.device, b.batch,
+                        cuda_tensor_data<T>(h_out), reinterpret_cast<T*>(center), cuda_stream);
+                    return h_out;
+                },
+                "batch"_a, "center"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_centroidal_momentum_vjp_from_center_cuda",
+                [](B& b, std::uintptr_t center, std::size_t entries, const CudaIn2<T>& h_bar,
+                    std::uintptr_t stream, nb::handle out) {
+                    require(entries == b.robots() * 6, "kept center: wrong size for this batch");
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    CallArrays<T> arrays(b, outputs, cuda_stream);
+                    arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
+                    arrays.output(1, cu::BatchArray::rnea_vjp_v_bar);
+                    cu::detail::centroidal_momentum_vjp_from_center(b.model.device, b.batch,
+                        reinterpret_cast<const T*>(center), h_bar.data(), cuda_stream);
+                    return nb::make_tuple(arrays.result(0), arrays.result(1));
+                },
+                "batch"_a, "center"_a, "entries"_a, "h_bar"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             m.def(
                 "centroidal_map_matvec_vjp_cuda",
                 [](B& b, const CudaIn2<T>& h_bar, std::uintptr_t stream, nb::handle out) {

@@ -3,6 +3,7 @@
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
 #include <articulus/algorithm/simd/detail/aba_factors.hpp>
+#include <articulus/algorithm/simd/detail/centroidal_center.hpp>
 #include <articulus/algorithm/simd/detail/inverse_mass_matvec_factors.hpp>
 #include <articulus/algorithm/simd/detail/rnea_state.hpp>
 #include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
@@ -400,6 +401,52 @@ namespace articulus_test::simd_vjp
             simd_mimic::make_model<T>(true), threads);
     }
 
+    // The kept-center pair (simd/detail/centroidal_center.hpp) must give
+    // simd::centroidal_momentum_vjp()'s h and cotangents, the workspace reused in between.
+    template <class T, int Width>
+    void test_centroidal_momentum_vjp_from_center(const articulus::Model<T>& model, int threads)
+    {
+        const int batch_size = 3 * Width + 1;
+        const int nv = model.nv();
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        const simd_mimic::Inputs<T> other = simd_mimic::make_inputs(model, batch_size + 1);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        const std::size_t size = static_cast<std::size_t>(nv) * batch_size;
+        const std::size_t wrenches = static_cast<std::size_t>(6) * batch_size;
+        std::vector<T> h_bar(wrenches);
+        for (std::size_t i = 0; i < wrenches; ++i) {
+            h_bar[i] = in.a_bar[i % size] + T(0.1) * static_cast<T>(i % 7);
+        }
+        std::vector<T> h_reference(wrenches), q_bar_reference(size), v_bar_reference(size);
+        articulus::simd::centroidal_momentum_vjp(model, workspace, in.q.data(), in.v.data(),
+            h_bar.data(), q_bar_reference.data(), v_bar_reference.data(), h_reference.data());
+
+        std::vector<T> h(wrenches), center(wrenches), h_other(wrenches), q_bar(size), v_bar(size);
+        articulus::simd::detail::centroidal_momentum_keep_center(
+            model, workspace, in.q.data(), in.v.data(), h.data(), center.data());
+        articulus::simd::centroidal_momentum(
+            model, workspace, other.q.data(), other.v.data(), h_other.data());
+        articulus::simd::detail::centroidal_momentum_vjp_from_center(model, workspace, in.q.data(),
+            in.v.data(), center.data(), h_bar.data(), q_bar.data(), v_bar.data());
+        const T tolerance = std::is_same_v<T, float> ? T(1e-3) : T(1e-10);
+        for (std::size_t i = 0; i < wrenches; ++i) {
+            expect_near(h[i], h_reference[i], tolerance, "SIMD kept-center CMM h");
+        }
+        for (std::size_t i = 0; i < size; ++i) {
+            expect_near(q_bar[i], q_bar_reference[i], tolerance, "SIMD kept-center CMM q_bar");
+            expect_near(v_bar[i], v_bar_reference[i], tolerance, "SIMD kept-center CMM v_bar");
+        }
+    }
+
+    template <class T, int Width> void test_centroidal_momentum_vjp_from_center_models(int threads)
+    {
+        test_centroidal_momentum_vjp_from_center<T, Width>(models::branching_tree<T>(), threads);
+        test_centroidal_momentum_vjp_from_center<T, Width>(
+            simd_mimic::make_model<T>(false), threads);
+        test_centroidal_momentum_vjp_from_center<T, Width>(
+            simd_mimic::make_model<T>(true), threads);
+    }
+
     TestCases cases()
     {
         return {
@@ -477,6 +524,18 @@ namespace articulus_test::simd_vjp
                 } },
             { "inverse_mass_matvec_vjp_from_factors<double, 1>(1)",
                 [] { test_inverse_mass_matvec_vjp_from_factors_models<double, 1>(1); } },
+            { "centroidal_momentum_vjp_from_center<float, native>(2)",
+                [] {
+                    test_centroidal_momentum_vjp_from_center_models<float,
+                        articulus::simd::native_width_v<float>>(2);
+                } },
+            { "centroidal_momentum_vjp_from_center<double, native>(1)",
+                [] {
+                    test_centroidal_momentum_vjp_from_center_models<double,
+                        articulus::simd::native_width_v<double>>(1);
+                } },
+            { "centroidal_momentum_vjp_from_center<double, 1>(2)",
+                [] { test_centroidal_momentum_vjp_from_center_models<double, 1>(2); } },
         };
     }
 

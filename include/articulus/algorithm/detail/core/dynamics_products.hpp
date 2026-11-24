@@ -33,6 +33,8 @@ namespace articulus::detail::algorithm_core
         centroidal_momentum,
         centroidal_momentum_jvp,
         centroidal_momentum_vjp,
+        centroidal_momentum_keep_center,
+        centroidal_momentum_vjp_from_center,
         centroidal_map_transpose_matvec,
         centroidal_map_transpose_matvec_jvp,
         centroidal_momentum_time_variation,
@@ -90,6 +92,10 @@ namespace articulus::detail::algorithm_core
         Scalar* x_bar { nullptr };
         Scalar* h { nullptr };
         Scalar* dh { nullptr };
+        // (c, l / M), a 6-vector like h: written by centroidal_momentum_keep_center (into
+        // center_output) and read by centroidal_momentum_vjp_from_center (from center).
+        const Scalar* center { nullptr };
+        Scalar* center_output { nullptr };
     };
 
     template <DynamicsProduct Product, class Context>
@@ -144,6 +150,12 @@ namespace articulus::detail::algorithm_core
         } else if constexpr (Product == DynamicsProduct::centroidal_momentum_vjp) {
             algorithm_core::centroidal_momentum_vjp(
                 context, arguments.x, arguments.f, arguments.h, arguments.q_bar, arguments.x_bar);
+        } else if constexpr (Product == DynamicsProduct::centroidal_momentum_keep_center) {
+            algorithm_core::centroidal_momentum_keep_center(
+                context, arguments.x, arguments.h, arguments.center_output);
+        } else if constexpr (Product == DynamicsProduct::centroidal_momentum_vjp_from_center) {
+            algorithm_core::centroidal_momentum_vjp_from_center(context, arguments.x,
+                arguments.center, arguments.f, arguments.q_bar, arguments.x_bar);
         } else if constexpr (Product == DynamicsProduct::centroidal_map_transpose_matvec) {
             algorithm_core::centroidal_map_transpose_matvec(context, arguments.f, arguments.y);
         } else if constexpr (Product == DynamicsProduct::centroidal_map_transpose_matvec_jvp) {

@@ -894,6 +894,8 @@ namespace articulus::cuda
             automatic_centroidal_momentum_threads_ = 0;
             automatic_centroidal_momentum_jvp_threads_ = 0;
             automatic_centroidal_momentum_vjp_threads_ = 0;
+            automatic_centroidal_momentum_keep_center_threads_ = 0;
+            automatic_centroidal_momentum_vjp_from_center_threads_ = 0;
             automatic_centroidal_map_transpose_matvec_threads_ = 0;
             automatic_centroidal_map_transpose_matvec_jvp_threads_ = 0;
             automatic_centroidal_momentum_time_variation_threads_ = 0;
@@ -2674,6 +2676,8 @@ namespace articulus::cuda
         int automatic_centroidal_momentum_threads_ { };
         int automatic_centroidal_momentum_jvp_threads_ { };
         int automatic_centroidal_momentum_vjp_threads_ { };
+        int automatic_centroidal_momentum_keep_center_threads_ { };
+        int automatic_centroidal_momentum_vjp_from_center_threads_ { };
         int automatic_centroidal_map_transpose_matvec_threads_ { };
         int automatic_centroidal_map_transpose_matvec_jvp_threads_ { };
         int automatic_centroidal_momentum_time_variation_threads_ { };
