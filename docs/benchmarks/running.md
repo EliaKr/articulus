@@ -254,7 +254,9 @@ PYTHONPATH=build-prebuilt-pinocchio/python taskset -c 0-7 python3 \
 
 Each library's code lives in `scripts/benchmarks/adapters/`. Every row's output is checked
 against Articulus's before it is timed (the nominal pose; values on every model, derivatives
-and products on the fixed-base ones), and a mismatch stops the run. The timing is the C++
+and products on the fixed-base ones). A mismatch stops the run in double; in float it is
+logged as `status=mismatch`, the row is still timed and the job's line in `meta.txt` counts
+them. The timing is the C++
 rows': the first call (which compiles) untimed, then the median of `--samples` samples of
 `--sample-ms`; a row slower than `--max-call-s` per call is timed once and its larger
 batches skipped. The rows are written in the C++ CSV schema (backends `frax-CPU`,

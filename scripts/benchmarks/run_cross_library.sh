@@ -74,7 +74,9 @@ run() {  # run NAME CPULIST ARGS...
     if PYTHONPATH="$articulus${PYTHONPATH:+:$PYTHONPATH}" taskset -c "$cpus" \
         "$python" -W ignore "$script" "$@" "${extra[@]}" --csv "$dir/$name.csv" \
         > "$dir/$name.log" 2>&1; then
-        echo "rep $rep $name: $(( $(date +%s) - start )) s" >> "$out_dir/meta.txt"
+        local mismatches=$(grep -c "status=mismatch" "$dir/$name.log") note=""
+        [[ "$mismatches" != 0 ]] && note=" ($mismatches float check mismatches, see $dir/$name.log)"
+        echo "rep $rep $name: $(( $(date +%s) - start )) s$note" >> "$out_dir/meta.txt"
     else
         echo "rep $rep $name: FAILED after $(( $(date +%s) - start )) s (see $dir/$name.log)" \
             | tee -a "$out_dir/meta.txt"
