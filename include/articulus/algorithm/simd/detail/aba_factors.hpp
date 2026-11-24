@@ -13,13 +13,13 @@
 
 #include <cstddef>
 #include <limits>
-#include <vector>
 
 namespace articulus::simd::detail
 {
 
     // ABA's factorization of M(q) for every robot group of a batch, in the Workspace's layout
-    // (articulated_U_index / articulated_D_index / body_index of the group).
+    // (articulated_U_index / articulated_D_index / body_index of the group), in storage the
+    // caller owns: packs(model, workspace) packs, aligned for Pack<T, Width>.
     template <class T, int Width> struct AbaFactors
     {
         using pack_type = Pack<T, Width>;
@@ -29,30 +29,51 @@ namespace articulus::simd::detail
         std::size_t bodies { };
         std::size_t K { };
         std::size_t K2 { };
-        std::vector<SpatialForce<pack_type>> U;
-        std::vector<pack_type> D_factor;
-        std::vector<pack_type> D_inverse_scalar;
-        std::vector<SpatialForce<pack_type>> mimic_ub;
-        std::vector<SpatialForce<pack_type>> mimic_ustar;
-        std::vector<pack_type> mimic_dstar;
+        SpatialForce<pack_type>* U { nullptr };
+        pack_type* D_factor { nullptr };
+        pack_type* D_inverse_scalar { nullptr };
+        SpatialForce<pack_type>* mimic_ub { nullptr };
+        SpatialForce<pack_type>* mimic_ustar { nullptr };
+        pack_type* mimic_dstar { nullptr };
 
         // Not thread-safe (a mimic model sets up the workspace's cluster scratch).
+        AbaFactors(const Model<T>& model, Workspace<T, Width>& workspace, pack_type* storage) :
+            AbaFactors(model, workspace)
+        {
+            const auto groups = static_cast<std::size_t>(workspace.packed_batch_size());
+            pack_type* next = storage;
+            const auto take = [&](std::size_t count) {
+                pack_type* begin = next;
+                next += count;
+                return begin;
+            };
+            U = reinterpret_cast<SpatialForce<pack_type>*>(take(groups * U_count * 6));
+            D_factor = take(groups * D_count);
+            D_inverse_scalar = take(groups * bodies);
+            mimic_ub = reinterpret_cast<SpatialForce<pack_type>*>(take(groups * K * 6));
+            mimic_ustar = reinterpret_cast<SpatialForce<pack_type>*>(take(groups * K * 6));
+            mimic_dstar = take(groups * K2);
+        }
+
+        // The packs of storage the factors of `workspace`'s batch take.
+        static std::size_t packs(const Model<T>& model, Workspace<T, Width>& workspace)
+        {
+            const AbaFactors sizes(model, workspace);
+            return static_cast<std::size_t>(workspace.packed_batch_size())
+                * (6 * sizes.U_count + sizes.D_count + sizes.bodies + 12 * sizes.K + sizes.K2);
+        }
+
+    private:
         AbaFactors(const Model<T>& model, Workspace<T, Width>& workspace) :
             U_count(workspace.articulated_U_count()),
             D_count(workspace.articulated_D_count()),
             bodies(static_cast<std::size_t>(model.num_bodies()))
         {
-            const auto groups = static_cast<std::size_t>(workspace.packed_batch_size());
-            U.resize(groups * U_count);
-            D_factor.resize(groups * D_count);
-            D_inverse_scalar.resize(groups * bodies);
+            static_assert(sizeof(SpatialForce<pack_type>) == 6 * sizeof(pack_type));
             if (model.num_mimic_joints() > 0) {
                 const auto& clusters = workspace.mimic_storage();
                 K = clusters.K;
                 K2 = clusters.K2;
-                mimic_ub.resize(groups * K);
-                mimic_ustar.resize(groups * K);
-                mimic_dstar.resize(groups * K2);
             }
         }
     };
@@ -113,17 +134,17 @@ namespace articulus::simd::detail
 
         SpatialForce<value_type>* mimic_ub() const
         {
-            return factors->mimic_ub.data() + this->packed_robot * factors->K;
+            return factors->mimic_ub + this->packed_robot * factors->K;
         }
 
         SpatialForce<value_type>* mimic_ustar() const
         {
-            return factors->mimic_ustar.data() + this->packed_robot * factors->K;
+            return factors->mimic_ustar + this->packed_robot * factors->K;
         }
 
         value_type* mimic_dstar() const
         {
-            return factors->mimic_dstar.data() + this->packed_robot * factors->K2;
+            return factors->mimic_dstar + this->packed_robot * factors->K2;
         }
     };
 

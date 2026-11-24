@@ -282,7 +282,10 @@ namespace articulus_test::simd_vjp
                 in.a_bar.data(), external, a_reference.data(), tau_bar_reference.data(),
                 q_bar_reference.data(), v_bar_reference.data());
 
-            articulus::simd::detail::AbaFactors<T, Width> factors(model, workspace);
+            using Factors = articulus::simd::detail::AbaFactors<T, Width>;
+            std::vector<articulus::simd::Pack<T, Width>> storage(
+                Factors::packs(model, workspace));
+            Factors factors(model, workspace, storage.data());
             std::vector<T> a(size), tau_bar(size), q_bar(size), v_bar(size), a_other(size);
             articulus::simd::detail::aba_keep_factors(model, workspace, factors, in.q.data(),
                 in.v.data(), in.tau.data(), external, a.data());

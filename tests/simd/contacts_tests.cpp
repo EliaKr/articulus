@@ -169,7 +169,9 @@ namespace articulus_test::simd_contacts
         };
         const articulus::ContactForces<T> cotangents { &set, in.lambda.data(), nullptr,
             slot("aba_vjp_l", dim) };
-        detail::AbaFactors<T, Width> factors(model, ws);
+        std::vector<articulus::simd::Pack<T, Width>> storage(
+            detail::AbaFactors<T, Width>::packs(model, ws));
+        detail::AbaFactors<T, Width> factors(model, ws, storage.data());
         T* a = slot("aba_vjp_y", nv);
         detail::aba_keep_factors(model, ws, factors, b.q.data(), b.v.data(), in.tau.data(),
             static_cast<const T*>(nullptr), a, &cotangents);

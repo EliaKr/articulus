@@ -189,6 +189,60 @@ def test_non_contiguous_tensors(threads):
     np.testing.assert_array_equal(plain.detach().numpy(), strided.detach().numpy())
 
 
+def mimic_chain_model():
+    model = fixed_base_model(2)
+    inertia = arti.Inertia(0.5, np.array([0.03, 0, 0]), np.eye(3) * 0.01)
+    placement = np.eye(4)
+    placement[:3, 3] = [0.0, 0.1, 0.1]
+    model.add_mimic_body("follower", model.num_bodies - 1, arti.Joint.revolute(np.array([0.0, 1.0, 0.0])),
+                         placement, 1, 0.5, 0.1, inertia)
+    return model
+
+
+@pytest.mark.parametrize("threads", [1, 3])
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+@pytest.mark.parametrize("kind", ["fixed", "floating", "mimic"])
+def test_aba_backward_reuses_the_forward_factorization(kind, dtype, threads, monkeypatch):
+    # On the CPU the backward of aba starts from the factorization its forward kept (no second
+    # ABA): its gradients are those of the path that runs ABA again, also after another call
+    # reused the workspace in between.
+    model = {"fixed": fixed_base_model, "floating": floating_base_model,
+             "mimic": mimic_chain_model}[kind]()
+    if dtype == torch.float32:
+        model = model.to_float32()
+    n = 9
+    joints = model.nv - 6 if kind == "floating" else model.nv
+
+    def gradients(keep):
+        monkeypatch.setattr(at, "_KEEP_ABA_FACTORS", keep)
+        inputs = [leaf((n, 6), 1)] if kind == "floating" else []
+        inputs += [leaf((n, 1), 2 + i) for i in range(joints)]
+        v, tau = leaf((n, model.nv), 20), leaf((n, model.nv), 21)
+        inputs = [x.detach().to(dtype).requires_grad_() for x in inputs + [v, tau]]
+        *q_parts, v, tau = inputs
+        if kind == "floating":
+            q = build_config(model, q_parts[0], q_parts[1:])
+        else:
+            q = torch.cat(q_parts, dim=1)
+        a = at.aba(model, q, v, tau, threads=threads)
+        at.aba(model, q, v.detach() + 1, tau.detach() * 2, threads=threads)  # same workspace
+        (a * leaf((n, model.nv), 22).detach().to(dtype)).sum().backward()
+        return [a.detach()] + [x.grad for x in inputs]
+
+    calls = []
+    native = at._batch._aba_vjp_from_factors
+    monkeypatch.setattr(at._batch, "_aba_vjp_from_factors",
+                        lambda *args, **kwargs: calls.append(1) or native(*args, **kwargs))
+    expected = gradients(False)
+    assert not calls
+    actual = gradients(True)
+    assert calls
+    tolerance = 1e-4 if dtype == torch.float32 else 1e-10
+    for value, reference in zip(actual, expected):
+        np.testing.assert_allclose(value.numpy(), reference.numpy(), atol=tolerance,
+                                   rtol=tolerance)
+
+
 @pytest.mark.parametrize("seed", [1, 2])
 def test_gradcheck_aba_floating_base(seed):
     model = floating_base_model(2)

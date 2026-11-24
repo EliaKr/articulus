@@ -1463,7 +1463,8 @@ def _tracks_parameters(impl):
 
     def tracked_forward(ctx, *args):
         result = forward(ctx, *args)
-        if isinstance(ctx.objects[1], int):
+        # A kept-factor forward keeps the version with its factors, and its backward checks it.
+        if isinstance(ctx.objects[1], int) or getattr(ctx, "kept", False):
             ctx.parameter_version = None
             return result
         like = result[0] if isinstance(result, tuple) else result
@@ -1565,6 +1566,64 @@ def _aba_vjp(q, v, tau, a_bar, model, spec):
         return q_bar, v_bar, tau_bar
     _, tau_bar, q_bar, v_bar = _batch.aba_vjp(
         batch, _host_array(q), _host_array(v), _host_array(tau), _host_array(a_bar))
+    return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(tau_bar, v)
+
+
+# Whether the backward of aba on the CPU starts from the factorization its forward kept (False:
+# it runs ABA again, the memory-light path).
+_KEEP_ABA_FACTORS = True
+
+
+def _aba_factors_size(workspace: Any, batch_size: Any) -> Any:
+    """The entries of `aba_keep`'s factors for `batch_size` robots (an int, or symbolic while
+    tracing), from the model or any workspace of it: a whole number of groups of the SIMD width."""
+    per_group, width = _batch._aba_factors_layout(workspace)
+    return per_group * ((batch_size + width - 1) // width)
+
+
+def _aba_factors_entries(layout: Any, batch_size: Any, element_size: int) -> Any:
+    """`_aba_factors_size`, and room for the parameter version after it (one int64)."""
+    return _aba_factors_size(layout, batch_size) + 8 // element_size
+
+
+def _aba_keep_shape(q, v, tau, model, spec):
+    # The batch may be symbolic here, so the layout comes from the model (or the caller's own
+    # workspace).
+    model, spec = _OBJECTS[model], _OBJECTS[spec]
+    layout = spec if not isinstance(spec, int) else model
+    return v.new_empty(v.shape), v.new_empty((_aba_factors_entries(layout, v.shape[0], v.element_size()),))
+
+
+@_native("aba_keep(Tensor q, Tensor v, Tensor tau, int model, int spec) -> (Tensor, Tensor)",
+         _aba_keep_shape)
+def _aba_keep(q, v, tau, model, spec):
+    """`aba` on the CPU, also returning its factorization of M(q) for `aba_vjp_kept`. A caller's
+    own workspace's parameter version goes in the factors' last 8 bytes: read in this op, it is
+    the forward's (a version op of its own would be free to move to the backward under
+    torch.compile, as nothing in the forward uses it; see `_tracks_parameters`)."""
+    batch = _call_workspace(model, spec, v)
+    factors = v.new_empty((_aba_factors_entries(batch, v.shape[0], v.element_size()),))
+    storage = factors.numpy()
+    tail = 8 // storage.itemsize
+    a = _batch._aba_keep_factors(batch, _host_array(q), _host_array(v), _host_array(tau),
+                                 storage[:-tail])
+    if not isinstance(_OBJECTS[spec], int):
+        storage[-tail:].view(np.int64)[0] = batch.parameter_version
+    return _from_host(a, v), factors
+
+
+@_native("aba_vjp_kept(Tensor q, Tensor v, Tensor tau, Tensor a, Tensor factors, Tensor a_bar, "
+         "int model, int spec) -> (Tensor, Tensor, Tensor)", _shaped(_NV, _NV, _NV))
+def _aba_vjp_kept(q, v, tau, a, factors, a_bar, model, spec):
+    """`aba_vjp` on the CPU from what `aba_keep` returned for the same inputs (no second ABA)."""
+    batch = _call_workspace(model, spec, v)
+    storage = factors.detach().numpy()
+    tail = 8 // storage.itemsize
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(a_bar, storage[-tail:].view(np.int64)[0], model, spec)
+    tau_bar, q_bar, v_bar = _batch._aba_vjp_from_factors(
+        batch, _host_array(q), _host_array(v), _host_array(tau), _host_array(a), storage[:-tail],
+        _host_array(a_bar))
     return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(tau_bar, v)
 
 
@@ -1711,13 +1770,22 @@ def _make_dynamics_impl(kind: str, names: tuple) -> type:
             for value, name in zip(values, names):
                 _check_state(torch, value, name, nv, q_value)
             _bind(ctx, model, spec)
-            ctx.save_for_backward(q_value, *values)
             ctx.save_for_forward(q_value, *values)
+            # On the CPU, ABA keeps its factorization for the backward, which then does not run
+            # ABA again (see _aba_keep).
+            ctx.kept = (_KEEP_ABA_FACTORS and kind == "aba" and not q_value.is_cuda
+                        and any(ctx.needs_input_grad))
+            if ctx.kept:
+                result, factors = _call("aba_keep", q_value, *values, *ctx.native)
+                ctx.save_for_backward(q_value, *values, result, factors)
+                return result
+            ctx.save_for_backward(q_value, *values)
             return _call(kind, q_value, *values, *ctx.native)
 
         @staticmethod
         def backward(ctx, grad):
-            bars = _call(f"{kind}_vjp", *ctx.saved_tensors, grad, *ctx.native)
+            native = f"{kind}_vjp_kept" if ctx.kept else f"{kind}_vjp"
+            bars = _call(native, *ctx.saved_tensors, grad, *ctx.native)
             return (None, *bars, None, None)
 
     Impl.jvp = _dynamics_jvp(kind)
