@@ -3,6 +3,7 @@
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/cuda/detail/aba_factors.hpp>
+#include <articulus/algorithm/cuda/detail/rnea_state.hpp>
 #include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 
@@ -417,6 +418,93 @@ template <class T> void test_cuda_aba_vjp_from_factors_models()
     }
 }
 
+// The kept-state pair (algorithm/cuda/detail/rnea_state.hpp) must give cuda::rnea_vjp()'s tau and
+// cotangents, as test_cuda_aba_vjp_from_factors does for ABA.
+template <class T> void test_cuda_rnea_vjp_from_state(const articulus::Model<T>& model)
+{
+    constexpr int batch_size = 37;
+    const int nv = model.nv();
+    const int bodies = model.num_bodies();
+    std::mt19937_64 rng(13);
+    std::uniform_real_distribution<T> uniform(T(-0.6), T(0.6));
+    const auto make_state = [&] {
+        articulus::BatchState<T> state(model, batch_size);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            articulus::random_configuration(model, rng, state.q_of(environment));
+            for (int dof = 0; dof < nv; ++dof) {
+                state.v_of(environment)[dof] = uniform(rng);
+                state.a_of(environment)[dof] = uniform(rng);
+            }
+        }
+        return state;
+    };
+    const articulus::BatchState<T> state = make_state();
+    const articulus::BatchState<T> other = make_state();
+    std::vector<T> tau_bar(static_cast<std::size_t>(nv) * batch_size);
+    for (T& value : tau_bar) {
+        value = uniform(rng);
+    }
+    std::vector<T> external(static_cast<std::size_t>(6) * bodies * batch_size);
+    for (T& value : external) {
+        value = uniform(rng);
+    }
+
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    const auto upload = [&](const articulus::BatchState<T>& values) {
+        batch.upload_state(values);
+        batch.upload_external_forces(external);
+        batch.upload_tau_bar(tau_bar);
+    };
+    const auto sync = [] {
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "kept-state synchronization");
+    };
+
+    upload(state);
+    articulus::cuda::rnea_vjp(device_model, batch);
+    sync();
+    std::vector<T> tau_reference, q_bar_reference, v_bar_reference, a_bar_reference;
+    batch.download(batch.tau_data(), tau_reference);
+    batch.download(batch.rnea_vjp_q_bar_device(), q_bar_reference);
+    batch.download(batch.rnea_vjp_v_bar_device(), v_bar_reference);
+    batch.download(batch.rnea_vjp_a_bar_device(), a_bar_reference);
+
+    const auto layout = articulus::cuda::detail::rnea_state_layout(batch);
+    T* kept = nullptr;
+    articulus::cuda::detail::check(
+        cudaMalloc(&kept, layout.entries() * sizeof(T)), "cudaMalloc kept state");
+    articulus::cuda::detail::rnea_keep_state(device_model, batch, kept, nullptr);
+    sync();
+    std::vector<T> tau;
+    batch.download(batch.tau_data(), tau);
+    upload(other);
+    articulus::cuda::rnea(device_model, batch);
+    upload(state);
+    articulus::cuda::detail::rnea_vjp_from_state(device_model, batch, kept, nullptr);
+    sync();
+    std::vector<T> q_bar, v_bar, a_bar;
+    batch.download(batch.rnea_vjp_q_bar_device(), q_bar);
+    batch.download(batch.rnea_vjp_v_bar_device(), v_bar);
+    batch.download(batch.rnea_vjp_a_bar_device(), a_bar);
+    cudaFree(kept);
+
+    const T tolerance = std::is_same_v<T, float> ? T(1e-4) : T(1e-12);
+    for (std::size_t i = 0; i < tau_reference.size(); ++i) {
+        expect_near(tau[i], tau_reference[i], tolerance, "CUDA kept-state rnea tau");
+        expect_near(q_bar[i], q_bar_reference[i], tolerance, "CUDA kept-state q_bar");
+        expect_near(v_bar[i], v_bar_reference[i], tolerance, "CUDA kept-state v_bar");
+        expect_near(a_bar[i], a_bar_reference[i], tolerance, "CUDA kept-state a_bar");
+    }
+}
+
+template <class T> void test_cuda_rnea_vjp_from_state_models()
+{
+    test_cuda_rnea_vjp_from_state<T>(articulus_test::models::branching_tree<T>());
+    test_cuda_rnea_vjp_from_state<T>(articulus_test::cuda_mimic::make_mimic_model<T>(false));
+    test_cuda_rnea_vjp_from_state<T>(articulus_test::cuda_mimic::make_mimic_model<T>(true));
+}
+
 articulus_test::TestCases cuda_vjp_cases()
 {
     return {
@@ -432,5 +520,7 @@ articulus_test::TestCases cuda_vjp_cases()
         { "mimic<double>(floating)", [] { test_cuda_mimic_vjp<double>(true); } },
         { "aba_vjp_from_factors<float>", [] { test_cuda_aba_vjp_from_factors_models<float>(); } },
         { "aba_vjp_from_factors<double>", [] { test_cuda_aba_vjp_from_factors_models<double>(); } },
+        { "rnea_vjp_from_state<float>", [] { test_cuda_rnea_vjp_from_state_models<float>(); } },
+        { "rnea_vjp_from_state<double>", [] { test_cuda_rnea_vjp_from_state_models<double>(); } },
     };
 }

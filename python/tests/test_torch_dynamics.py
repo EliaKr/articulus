@@ -207,10 +207,11 @@ needs_cuda = pytest.mark.skipif(
 @pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda:0", marks=needs_cuda)])
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
 @pytest.mark.parametrize("kind", ["fixed", "floating", "mimic"])
-def test_aba_backward_reuses_the_forward_factorization(kind, dtype, device, monkeypatch):
-    # The backward of aba starts from the factorization its forward kept (no second ABA): its
-    # gradients are those of the path that runs ABA again, also after another call reused the
-    # workspace in between. cpuN: the CPU on N threads.
+@pytest.mark.parametrize("op", ["aba", "rnea"])
+def test_backward_reuses_the_forward_state(op, kind, dtype, device, monkeypatch):
+    # The backwards of aba and rnea start from what their forwards kept (no second ABA or RNEA):
+    # their gradients are those of the path that runs the op again, also after another call
+    # reused the workspace in between. cpuN: the CPU on N threads.
     model = {"fixed": fixed_base_model, "floating": floating_base_model,
              "mimic": mimic_chain_model}[kind]()
     if dtype == torch.float32:
@@ -221,7 +222,7 @@ def test_aba_backward_reuses_the_forward_factorization(kind, dtype, device, monk
     joints = model.nv - 6 if kind == "floating" else model.nv
 
     def gradients(keep):
-        monkeypatch.setattr(at, "_KEEP_ABA_FACTORS", keep)
+        monkeypatch.setattr(at, "_KEEP_FORWARD_STATE", keep)
         inputs = [leaf((n, 6), 1)] if kind == "floating" else []
         inputs += [leaf((n, 1), 2 + i) for i in range(joints)]
         v, tau = leaf((n, model.nv), 20), leaf((n, model.nv), 21)
@@ -232,15 +233,20 @@ def test_aba_backward_reuses_the_forward_factorization(kind, dtype, device, monk
             q = build_config(model, q_parts[0], q_parts[1:])
         else:
             q = torch.cat(q_parts, dim=1)
-        a = at.aba(model, q, v, tau, **options)
-        at.aba(model, q, v.detach() + 1, tau.detach() * 2, **options)  # same workspace
+        a = getattr(at, op)(model, q, v, tau, **options)
+        getattr(at, op)(model, q, v.detach() + 1, tau.detach() * 2, **options)  # same workspace
         bar = leaf((n, model.nv), 22).detach().to(dtype=dtype, device=device)
         (a * bar).sum().backward()
         return [a.detach()] + [x.grad for x in inputs]
 
+    # rnea keeps nothing on the CPU: there its kept state costs more than it saves.
+    kept = {("aba", False): (at._batch, "_aba_vjp_from_factors"),
+            ("aba", True): (at._cuda, "_aba_vjp_from_factors_cuda"),
+            ("rnea", True): (at._cuda, "_rnea_vjp_from_state_cuda")}.get((op, device != "cpu"))
+    if kept is None:
+        pytest.skip(f"{op} keeps no state on {device}")
     calls = []
-    module, name = ((at._cuda, "_aba_vjp_from_factors_cuda") if device != "cpu"
-                    else (at._batch, "_aba_vjp_from_factors"))
+    module, name = kept
     native = getattr(module, name)
     monkeypatch.setattr(module, name,
                         lambda *args, **kwargs: calls.append(1) or native(*args, **kwargs))

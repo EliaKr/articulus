@@ -4,6 +4,7 @@
 #include <articulus/algorithm/contacts_jvp.hpp>
 #include <articulus/algorithm/contacts_vjp.hpp>
 #include <articulus/algorithm/detail/aba_factors.hpp>
+#include <articulus/algorithm/detail/rnea_state.hpp>
 #include <articulus/algorithm/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/nonlinear_effects_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
@@ -217,6 +218,24 @@ namespace articulus_test::scalar_contacts
         expect_near(
             dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(a_bar, f.da) + dot(lambda_bar, f.dlambda),
             dot(f.bar, dy), tight, "rnea VJP is the adjoint");
+        {
+            // The kept-state pair (detail/rnea_state.hpp) gives the same cotangents.
+            articulus::detail::RneaState<double> state(ws);
+            Vector kept_tau(f.n), kept_q_bar(f.n), kept_v_bar(f.n), kept_a_bar(f.n),
+                kept_lambda_bar(f.m);
+            const ContactForces<double> kept_cotangents { &f.set, f.lambda.data(), nullptr,
+                kept_lambda_bar.data() };
+            articulus::detail::rnea_keep_state_unchecked(f.model.view(), ws, state, f.q.data(),
+                f.v.data(), f.a.data(), none, kept_tau.data(), &kept_cotangents);
+            articulus::detail::rnea_vjp_from_state_unchecked(f.model.view(), ws, vjp, state,
+                f.v.data(), f.a.data(), f.bar.data(), none, kept_q_bar.data(), kept_v_bar.data(),
+                kept_a_bar.data(), &kept_cotangents);
+            expect_vectors_near(kept_tau, y, tight, "kept-state rnea tau");
+            expect_vectors_near(kept_q_bar, q_bar, tight, "kept-state q_bar");
+            expect_vectors_near(kept_v_bar, v_bar, tight, "kept-state v_bar");
+            expect_vectors_near(kept_a_bar, a_bar, tight, "kept-state a_bar");
+            expect_vectors_near(kept_lambda_bar, lambda_bar, tight, "kept-state lambda_bar");
+        }
 
         // The dense derivatives, with the lambda part from a tangent along dlambda alone.
         Vector Dq(f.n * f.n), Dv(f.n * f.n), M(f.n * f.n), zero(f.n, 0.0), dy_lambda(f.n);

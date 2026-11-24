@@ -378,6 +378,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/batch.cu
         src/cuda/aba.cu
         src/cuda/aba_factors.cu
+        src/cuda/rnea_state.cu
         src/cuda/center_of_mass.cu
         src/cuda/centroidal.cu
         src/cuda/configuration.cu

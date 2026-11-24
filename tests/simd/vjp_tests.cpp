@@ -3,6 +3,7 @@
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
 #include <articulus/algorithm/simd/detail/aba_factors.hpp>
+#include <articulus/algorithm/simd/detail/rnea_state.hpp>
 #include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
 #include <articulus/simd.hpp>
@@ -311,6 +312,51 @@ namespace articulus_test::simd_vjp
         test_aba_vjp_from_factors<T, Width>(simd_mimic::make_model<T>(true), threads);
     }
 
+    // The kept-state pair (simd/detail/rnea_state.hpp) must give simd::rnea_vjp()'s tau and
+    // cotangents, as test_aba_vjp_from_factors does for ABA.
+    template <class T, int Width>
+    void test_rnea_vjp_from_state(const articulus::Model<T>& model, int threads)
+    {
+        const int batch_size = 3 * Width + 1;
+        const int nv = model.nv();
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        const simd_mimic::Inputs<T> other = simd_mimic::make_inputs(model, batch_size + 1);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        const std::size_t size = static_cast<std::size_t>(nv) * batch_size;
+        for (const T* external : { static_cast<const T*>(nullptr), in.external.data() }) {
+            std::vector<T> tau_reference(size), q_bar_reference(size), v_bar_reference(size),
+                a_bar_reference(size);
+            articulus::simd::rnea_vjp(model, workspace, in.q.data(), in.v.data(), in.a.data(),
+                in.tau_bar.data(), external, tau_reference.data(), q_bar_reference.data(),
+                v_bar_reference.data(), a_bar_reference.data());
+
+            using State = articulus::simd::detail::RneaState<T, Width>;
+            std::vector<articulus::simd::Pack<T, Width>> storage(State::packs(model, workspace));
+            State state(model, workspace, storage.data());
+            std::vector<T> tau(size), q_bar(size), v_bar(size), a_bar(size), tau_other(size);
+            articulus::simd::detail::rnea_keep_state(model, workspace, state, in.q.data(),
+                in.v.data(), in.a.data(), external, tau.data());
+            articulus::simd::rnea(model, workspace, other.q.data(), other.v.data(), other.a.data(),
+                static_cast<const T*>(nullptr), tau_other.data());
+            articulus::simd::detail::rnea_vjp_from_state(model, workspace, state, in.v.data(),
+                in.a.data(), in.tau_bar.data(), external, q_bar.data(), v_bar.data(), a_bar.data());
+            const T tolerance = std::is_same_v<T, float> ? T(1e-4) : T(1e-12);
+            for (std::size_t i = 0; i < size; ++i) {
+                expect_near(tau[i], tau_reference[i], tolerance, "SIMD kept-state rnea tau");
+                expect_near(q_bar[i], q_bar_reference[i], tolerance, "SIMD kept-state q_bar");
+                expect_near(v_bar[i], v_bar_reference[i], tolerance, "SIMD kept-state v_bar");
+                expect_near(a_bar[i], a_bar_reference[i], tolerance, "SIMD kept-state a_bar");
+            }
+        }
+    }
+
+    template <class T, int Width> void test_rnea_vjp_from_state_models(int threads)
+    {
+        test_rnea_vjp_from_state<T, Width>(models::branching_tree<T>(), threads);
+        test_rnea_vjp_from_state<T, Width>(simd_mimic::make_model<T>(false), threads);
+        test_rnea_vjp_from_state<T, Width>(simd_mimic::make_model<T>(true), threads);
+    }
+
     TestCases cases()
     {
         return {
@@ -359,6 +405,23 @@ namespace articulus_test::simd_vjp
                 } },
             { "aba_vjp_from_factors<double, 1>(2)",
                 [] { test_aba_vjp_from_factors_models<double, 1>(2); } },
+            { "rnea_vjp_from_state<float, native>(2)",
+                [] {
+                    test_rnea_vjp_from_state_models<float, articulus::simd::native_width_v<float>>(
+                        2);
+                } },
+            { "rnea_vjp_from_state<double, native>(1)",
+                [] {
+                    test_rnea_vjp_from_state_models<double,
+                        articulus::simd::native_width_v<double>>(1);
+                } },
+            { "rnea_vjp_from_state<double, native>(2)",
+                [] {
+                    test_rnea_vjp_from_state_models<double,
+                        articulus::simd::native_width_v<double>>(2);
+                } },
+            { "rnea_vjp_from_state<double, 1>(2)",
+                [] { test_rnea_vjp_from_state_models<double, 1>(2); } },
         };
     }
 

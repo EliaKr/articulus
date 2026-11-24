@@ -19,6 +19,7 @@
 #include <articulus/algorithm/simd/coriolis_jvp.hpp>
 #include <articulus/algorithm/simd/coriolis_vjp.hpp>
 #include <articulus/algorithm/simd/detail/aba_factors.hpp>
+#include <articulus/algorithm/simd/detail/rnea_state.hpp>
 #include <articulus/algorithm/simd/energy_jvp.hpp>
 #include <articulus/algorithm/simd/energy_vjp.hpp>
 #include <articulus/algorithm/simd/frame_kinematics_jvp.hpp>
@@ -137,6 +138,10 @@ namespace articulus_py
         using FactorStorage = nb::ndarray<const T, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 
         template <class T> constexpr std::size_t version_entries = 8 / sizeof(T);
+
+        // RNEA's kept state of a batch (simd/detail/rnea_state.hpp), then the parameter version.
+        template <class T>
+        using RneaState = articulus::simd::detail::RneaState<T, PyBatch<T>::width>;
 
         template <class T>
         std::size_t kept_entries(std::size_t packs, std::size_t robots, std::size_t nv)
@@ -2892,6 +2897,71 @@ namespace articulus_py
                     return nb::make_tuple(tau_bar.object, q_bar.object, v_bar.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "factors"_a, "a_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            // Private (articulus.torch): rnea also returning its kept state and the parameter
+            // version in one array (the state's packs, then the version, as for aba above), and
+            // rnea_vjp from it.
+            sub.def(
+                "_rnea_state_layout",
+                [](PyModel<T>& model) {
+                    articulus::simd::Workspace<T, B::width> workspace(model.model, 1, 1);
+                    return nb::make_tuple(
+                        RneaState<T>::packs(model.model, workspace) * B::width, B::width);
+                },
+                "model"_a);
+            sub.def(
+                "_rnea_keep_state",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pa = input(b, a, b.nv(), "a");
+                    VecOut<T> tau(b, b.nv());
+                    const std::size_t packs = RneaState<T>::packs(b.model(), b.workspace);
+                    const std::size_t entries = packs * B::width + version_entries<T>;
+                    // The capsule is a Python object: made before the GIL is released.
+                    auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                    run_native(b.mutex, release_gil, [&] {
+                        RneaState<T> state(b.model(), b.workspace,
+                            reinterpret_cast<typename RneaState<T>::pack_type*>(kept->values));
+                        simd::detail::rnea_keep_state(b.model(), b.workspace, state, pq, pv, pa,
+                            static_cast<const T*>(nullptr), tau.data());
+                        const std::uint64_t version = b.parameter_version;
+                        std::memcpy(kept->values + packs * B::width, &version, sizeof(version));
+                    });
+                    return nb::make_tuple(tau.object,
+                        nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                            kept->values, { entries }, kept->owner)));
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_rnea_vjp_from_state",
+                [](B& b, const In2<T>& v, const In2<T>& a, const FactorStorage<T>& kept,
+                    const In2<T>& tau_bar, bool release_gil) {
+                    using pack_type = typename RneaState<T>::pack_type;
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pa = input(b, a, b.nv(), "a");
+                    const T* ptau_bar = input(b, tau_bar, b.nv(), "tau_bar");
+                    require(reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
+                        "state: not aligned");
+                    const std::size_t packs = RneaState<T>::packs(b.model(), b.workspace);
+                    require(kept.shape(0) == packs * B::width + version_entries<T>,
+                        "state: wrong size for this workspace");
+                    if (stored_version(kept.data() + packs * B::width) != b.parameter_version) {
+                        throw std::runtime_error(
+                            "the workspace's per-robot parameters changed between forward and "
+                            "backward; run backward before uploading new ones");
+                    }
+                    VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv()), a_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        const RneaState<T> state(b.model(), b.workspace,
+                            reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                        simd::detail::rnea_vjp_from_state(b.model(), b.workspace, state, pv, pa,
+                            ptau_bar, static_cast<const T*>(nullptr), q_bar.data(), v_bar.data(),
+                            a_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object, a_bar.object);
+                },
+                "workspace"_a, "v"_a, "a"_a, "state"_a, "tau_bar"_a, nb::kw_only(),
                 "release_gil"_a = true);
             sub.def(
                 "mass_matvec_vjp",

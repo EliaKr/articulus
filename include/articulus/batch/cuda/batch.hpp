@@ -135,6 +135,9 @@ namespace articulus::cuda
         void aba_keep_factors(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
         template <class T>
         void aba_vjp_from_factors(const DeviceModel<T>&, Batch<T>&, const T*, cudaStream_t);
+        template <class T> void rnea_keep_state(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
+        template <class T>
+        void rnea_vjp_from_state(const DeviceModel<T>&, Batch<T>&, const T*, cudaStream_t);
     } // namespace detail
 
     template <class T> void forward_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -933,6 +936,9 @@ namespace articulus::cuda
             automatic_inverse_mass_matvec_vjp_threads_ = 0;
             automatic_configuration_integrate_threads_ = 0;
             for (int& threads : automatic_aba_factor_threads_) {
+                threads = 0;
+            }
+            for (int& threads : automatic_rnea_state_threads_) {
                 threads = 0;
             }
             for (int& threads : automatic_step_threads_) {
@@ -2700,6 +2706,8 @@ namespace articulus::cuda
         // block-scratch robots per block (as block_scratch_aba_robots_).
         int automatic_aba_factor_threads_[2] { };
         int block_scratch_aba_factor_robots_[2] { -1, -1 };
+        // The kept-state RNEA and its VJP (algorithm/cuda/detail/rnea_state.hpp).
+        int automatic_rnea_state_threads_[2] { };
         // The configuration derivative kernels (src/cuda/configuration_derivatives.cu): the JVP,
         // VJP and dense Jacobians of integrate, difference and interpolate.
         int automatic_configuration_derivative_threads_[9] { };
@@ -4213,6 +4221,11 @@ namespace articulus::cuda
         friend void detail::aba_keep_factors(const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
         template <class U>
         friend void detail::aba_vjp_from_factors(
+            const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
+        template <class U>
+        friend void detail::rnea_keep_state(const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
+        template <class U>
+        friend void detail::rnea_vjp_from_state(
             const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
         template <class U>
         friend void coriolis_matrix(const DeviceModel<U>&, Batch<U>&, cudaStream_t);

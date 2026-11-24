@@ -14,6 +14,7 @@
 #include <articulus/algorithm/simd/contacts_jvp.hpp>
 #include <articulus/algorithm/simd/contacts_vjp.hpp>
 #include <articulus/algorithm/simd/detail/aba_factors.hpp>
+#include <articulus/algorithm/simd/detail/rnea_state.hpp>
 #include <articulus/algorithm/simd/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/simd/nonlinear_effects_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
@@ -152,7 +153,8 @@ namespace articulus_test::simd_contacts
         return out;
     }
 
-    // aba_vjp's results through the kept-factorization pair (simd/detail/aba_factors.hpp).
+    // aba_vjp's results through the kept-factorization pair (simd/detail/aba_factors.hpp), and
+    // rnea_vjp's through the kept-state pair.
     template <class T, int Width>
     Results<T> kept_factor_results(const articulus::Model<T>& model,
         articulus::simd::Workspace<T, Width>& ws, const articulus::ContactSet<T>& set,
@@ -178,6 +180,18 @@ namespace articulus_test::simd_contacts
         detail::aba_vjp_from_factors(model, ws, factors, b.q.data(), b.v.data(), in.tau.data(), a,
             b.y_bar.data(), static_cast<const T*>(nullptr), slot("aba_vjp_tau", nv),
             slot("aba_vjp_q", nv), slot("aba_vjp_v", nv), &cotangents);
+
+        // rnea_vjp's, through the kept-state pair (simd/detail/rnea_state.hpp).
+        const articulus::ContactForces<T> rnea_cotangents { &set, in.lambda.data(), nullptr,
+            slot("rnea_vjp_l", dim) };
+        std::vector<articulus::simd::Pack<T, Width>> rnea_storage(
+            detail::RneaState<T, Width>::packs(model, ws));
+        detail::RneaState<T, Width> state(model, ws, rnea_storage.data());
+        detail::rnea_keep_state(model, ws, state, b.q.data(), b.v.data(), b.a.data(),
+            static_cast<const T*>(nullptr), slot("rnea_vjp_y", nv), &rnea_cotangents);
+        detail::rnea_vjp_from_state(model, ws, state, b.v.data(), b.a.data(), b.y_bar.data(),
+            static_cast<const T*>(nullptr), slot("rnea_vjp_q", nv), slot("rnea_vjp_v", nv),
+            slot("rnea_vjp_a", nv), &rnea_cotangents);
         return out;
     }
 

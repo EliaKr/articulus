@@ -3,6 +3,7 @@
 #include <articulus/cuda.hpp>
 
 #include <articulus/algorithm/cuda/detail/aba_factors.hpp>
+#include <articulus/algorithm/cuda/detail/rnea_state.hpp>
 
 #include <cuda_runtime_api.h>
 
@@ -5125,6 +5126,51 @@ namespace articulus_py
                             require(cu::detail::aba_factor_layout(batch).entries() == entries,
                                 "kept factors: wrong size for this batch");
                             cu::detail::aba_vjp_from_factors(
+                                device, batch, reinterpret_cast<const T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            // Private (articulus.torch): rnea writing its per-body state into a caller-owned
+            // device array (algorithm/cuda/detail/rnea_state.hpp; its entries from
+            // _rnea_kept_entries_cuda), and rnea_vjp from it, both on a batch's bound arrays.
+            m.def(
+                "_rnea_kept_entries_cuda",
+                [](const PyModel<T>& model, std::size_t robots) {
+                    return cu::detail::RneaStateLayout<T> { static_cast<int>(robots),
+                        model.model.num_bodies() }
+                        .entries();
+                },
+                "model"_a, "robots"_a);
+            m.def(
+                "_rnea_keep_state_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { }, { cu::BatchArray::tau },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::rnea_state_layout(batch).entries() == entries,
+                                "kept state: wrong size for this batch");
+                            cu::detail::rnea_keep_state(
+                                device, batch, reinterpret_cast<T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_rnea_vjp_from_state_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { },
+                        { cu::BatchArray::rnea_vjp_q_bar, cu::BatchArray::rnea_vjp_v_bar,
+                            cu::BatchArray::rnea_vjp_a_bar },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::rnea_state_layout(batch).entries() == entries,
+                                "kept state: wrong size for this batch");
+                            cu::detail::rnea_vjp_from_state(
                                 device, batch, reinterpret_cast<const T*>(kept), s);
                         },
                         stream, out);
