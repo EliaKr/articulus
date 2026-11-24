@@ -763,6 +763,10 @@ namespace articulus::simd
                 + row * joint_nv_[static_cast<std::size_t>(body)] + column;
         }
 
+        // Entries of U (and u) and of D per robot group, the strides of the two indices above.
+        std::size_t articulated_U_count() const { return joint_dof_offset_.back(); }
+        std::size_t articulated_D_count() const { return joint_matrix_offset_.back(); }
+
         packed_transform_type* Xup_data() { return Xup_.data(); }
         const packed_transform_type* Xup_data() const { return Xup_.data(); }
         packed_pose_type* pose_data() { return pose_.data(); }

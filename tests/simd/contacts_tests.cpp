@@ -17,6 +17,7 @@
 #include <articulus/algorithm/simd/nonlinear_effects_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
+#include <articulus/algorithm/simd/detail/aba_factors.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
 #include <articulus/articulus.hpp>
 #include <articulus/simd.hpp>
@@ -151,6 +152,33 @@ namespace articulus_test::simd_contacts
         return out;
     }
 
+    // aba_vjp's results through the kept-factorization pair (simd/detail/aba_factors.hpp).
+    template <class T, int Width>
+    Results<T> kept_factor_results(const articulus::Model<T>& model,
+        articulus::simd::Workspace<T, Width>& ws, const articulus::ContactSet<T>& set,
+        const ContactInputs<T>& in)
+    {
+        namespace detail = articulus::simd::detail;
+        const Inputs<T>& b = in.base;
+        const int batch = b.batch, nv = b.nv, dim = in.dimension;
+        Results<T> out;
+        const auto slot = [&](const char* name, int count) -> T* {
+            auto& values = out[name];
+            values.assign(static_cast<std::size_t>(count) * batch, T(0));
+            return values.data();
+        };
+        const articulus::ContactForces<T> cotangents { &set, in.lambda.data(), nullptr,
+            slot("aba_vjp_l", dim) };
+        detail::AbaFactors<T, Width> factors(model, ws);
+        T* a = slot("aba_vjp_y", nv);
+        detail::aba_keep_factors(model, ws, factors, b.q.data(), b.v.data(), in.tau.data(),
+            static_cast<const T*>(nullptr), a, &cotangents);
+        detail::aba_vjp_from_factors(model, ws, factors, b.q.data(), b.v.data(), in.tau.data(), a,
+            b.y_bar.data(), static_cast<const T*>(nullptr), slot("aba_vjp_tau", nv),
+            slot("aba_vjp_q", nv), slot("aba_vjp_v", nv), &cotangents);
+        return out;
+    }
+
     template <class T, int Width>
     void compare(const articulus::Model<T>& model, articulus::simd::Workspace<T, Width>& ws,
         const std::vector<articulus::Model<T>>& models, const std::string& label)
@@ -163,6 +191,8 @@ namespace articulus_test::simd_contacts
         expect_results_match(expected, batch_results(model, ws, set, in), label);
         expect_results_match(
             expected, contacts_only_results(model, ws, set, in), label + " contacts only");
+        expect_results_match(
+            expected, kept_factor_results(model, ws, set, in), label + " kept factors");
     }
 
     // A batch that is not a multiple of the width, the same parameters for every robot.
