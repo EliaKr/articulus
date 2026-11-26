@@ -149,18 +149,8 @@ namespace articulus::simd
             model, workspace, set, q, 2 * static_cast<std::size_t>(workspace.batch_size()));
         ConstraintResult<T> result { };
         if (settings.solver == ConstraintSolver::Direct) {
-            const int nv = model.nv();
-            result = detail::direct_run(model, workspace, set, settings, q, references, external, d,
-                a, lambda, [&](auto& context, auto& block, int packed_robot, T* r) {
-                    context.v_input = block.input(v, nv);
-                    context.tau_input = block.input(tau, nv);
-                    T* pack_a = block.output(nv);
-                    context.acceleration_output = pack_a;
-                    articulus::detail::algorithm_core::forward_velocities(context);
-                    articulus::detail::algorithm_core::constraint_free_dynamics(
-                        context, workspace.root_acceleration(packed_robot), settings, r);
-                    block.store(pack_a, a, nv);
-                });
+            result = detail::direct_constrained_aba(
+                model, workspace, set, q, v, tau, settings, a, lambda, references, external, d);
         } else {
             result = constrained_aba(
                 model, workspace, set, q, v, tau, settings, a, lambda, references, external_forces);

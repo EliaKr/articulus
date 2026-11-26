@@ -47,7 +47,7 @@ Rules for the site:
   `=== "C++"`); the reader's choice carries across pages.
 * **Links are relative paths to `.md` files** (`../guides/cuda.md#python`), so `zensical build` reports a broken
   one. Files outside `docs/` are linked on GitHub.
-* **The benchmark tables are generated**: `make_tables.py --doc docs/benchmarks/*.md docs/benchmarks/results/*.md`
+* **The benchmark tables are generated**: `make_tables.py --doc docs/benchmarks/*.md`
   rewrites the blocks between `bench:begin`/`bench:end` markers, wherever they are, and `make_figures.py --out
   docs/benchmarks/figures` draws the figures.
 * **Current numbers only.** The pages state what is true now; history belongs in the changelog.

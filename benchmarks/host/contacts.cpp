@@ -17,7 +17,7 @@
 // There are no Pinocchio rows: Pinocchio takes contact forces as joint wrenches, which the caller
 // computes.
 //
-// With several --threads, CPU-<N>T runs Constrained-ABA and Constrained-ABA-deriv over the batch
+// With several --threads, CPU-<N>T runs Constrained-ABA, -jvp, -vjp and -deriv over the batch
 // (rows.hpp loop_row; "compute" only): each worker owns its workspaces, and every robot's outputs
 // go to its slots of batch arrays.
 
@@ -276,11 +276,12 @@ namespace articulus::benchmarks
         template <class T> struct ContactWorker
         {
             explicit ContactWorker(const Model<T>& model) :
-                ws(model), jvp(model), derivatives(model)
+                ws(model), jvp(model), vjp(model), derivatives(model)
             { }
 
             Workspace<T> ws;
             JvpWorkspace<T> jvp;
+            VjpWorkspace<T> vjp;
             DerivativeWorkspace<T> derivatives;
         };
 
@@ -289,7 +290,8 @@ namespace articulus::benchmarks
             const BatchState<T>& state)
         {
             if (!wants_loops("CPU-loop")
-                || !wants_any({ "Constrained-ABA", "Constrained-ABA-deriv" })) {
+                || !wants_any({ "Constrained-ABA", "Constrained-ABA-jvp", "Constrained-ABA-vjp",
+                    "Constrained-ABA-deriv" })) {
                 return;
             }
             const int robots = options.robots;
@@ -307,6 +309,10 @@ namespace articulus::benchmarks
             const ConstraintSettings<T> recursive { };
             std::vector<T> y(nv * count), lambda(dim * count), Dq(nv * nv * count), Dv(Dq),
                 Dtau(Dq), Ldq(dim * nv * count), Ldv(Ldq), Ldtau(Ldq);
+            // The CPU rows' tangent and cotangents, for every robot.
+            const std::vector<T> dq = fill<T>(nv), bar = fill<T>(nv), r_bar = fill<T>(dim);
+            std::vector<T> dy(nv * count), dlambda(dim * count), q_bar(nv * count), v_bar(q_bar),
+                tau_bar(q_bar);
             const auto worker = [&] { return std::make_unique<ContactWorker<T>>(model); };
 
             loop_row(
@@ -316,6 +322,22 @@ namespace articulus::benchmarks
                         slot(y, nv, r), slot(lambda, dim, r));
                 },
                 [&] { return checksum_entries(lambda.data(), dim); });
+            loop_row(
+                options, "CPU-loop", "Constrained-ABA-jvp", worker,
+                [&](ContactWorker<T>& w, int r) {
+                    articulus::constrained_aba_jvp(model, w.ws, w.jvp, set, q(r), v(r), tau(r),
+                        dq.data(), dq.data(), dq.data(), recursive, slot(y, nv, r),
+                        slot(lambda, dim, r), slot(dy, nv, r), slot(dlambda, dim, r));
+                },
+                [&] { return checksum_entries(dy.data(), nv); });
+            loop_row(
+                options, "CPU-loop", "Constrained-ABA-vjp", worker,
+                [&](ContactWorker<T>& w, int r) {
+                    articulus::constrained_aba_vjp(model, w.ws, w.vjp, set, q(r), v(r), tau(r),
+                        bar.data(), r_bar.data(), recursive, slot(y, nv, r), slot(lambda, dim, r),
+                        slot(q_bar, nv, r), slot(v_bar, nv, r), slot(tau_bar, nv, r));
+                },
+                [&] { return checksum_entries(q_bar.data(), nv); });
             loop_row(
                 options, "CPU-loop", "Constrained-ABA-deriv", worker,
                 [&](ContactWorker<T>& w, int r) {

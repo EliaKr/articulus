@@ -2,6 +2,10 @@
 #include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
+#include <articulus/algorithm/simd/detail/aba_factors.hpp>
+#include <articulus/algorithm/simd/detail/centroidal_center.hpp>
+#include <articulus/algorithm/simd/detail/inverse_mass_matvec_factors.hpp>
+#include <articulus/algorithm/simd/detail/rnea_state.hpp>
 #include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
 #include <articulus/simd.hpp>
@@ -261,6 +265,188 @@ namespace articulus_test::simd_vjp
         simd_mimic::expect_batched_near(aba_vjp_v_bar, expected[7], "SIMD mimic aba_vjp v_bar");
     }
 
+    // The kept-factorization pair (simd/detail/aba_factors.hpp) must give simd::aba_vjp()'s a and
+    // cotangents on several groups per worker (so a worker's scratch is reused between groups),
+    // with the workspace overwritten by another ABA call between the two halves, with and
+    // without external forces, on the plain and mimic paths.
+    template <class T, int Width>
+    void test_aba_vjp_from_factors(const articulus::Model<T>& model, int threads)
+    {
+        const int batch_size = 3 * Width + 1;
+        const int nv = model.nv();
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        const simd_mimic::Inputs<T> other = simd_mimic::make_inputs(model, batch_size + 1);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        const std::size_t size = static_cast<std::size_t>(nv) * batch_size;
+        for (const T* external : { static_cast<const T*>(nullptr), in.external.data() }) {
+            std::vector<T> a_reference(size), tau_bar_reference(size), q_bar_reference(size),
+                v_bar_reference(size);
+            articulus::simd::aba_vjp(model, workspace, in.q.data(), in.v.data(), in.tau.data(),
+                in.a_bar.data(), external, a_reference.data(), tau_bar_reference.data(),
+                q_bar_reference.data(), v_bar_reference.data());
+
+            using Factors = articulus::simd::detail::AbaFactors<T, Width>;
+            std::vector<articulus::simd::Pack<T, Width>> storage(Factors::packs(model, workspace));
+            Factors factors(model, workspace, storage.data());
+            std::vector<T> a(size), tau_bar(size), q_bar(size), v_bar(size), a_other(size);
+            articulus::simd::detail::aba_keep_factors(model, workspace, factors, in.q.data(),
+                in.v.data(), in.tau.data(), external, a.data());
+            articulus::simd::aba(model, workspace, other.q.data(), other.v.data(), other.tau.data(),
+                static_cast<const T*>(nullptr), a_other.data());
+            articulus::simd::detail::aba_vjp_from_factors(model, workspace, factors, in.q.data(),
+                in.v.data(), in.tau.data(), a.data(), in.a_bar.data(), external, tau_bar.data(),
+                q_bar.data(), v_bar.data());
+            const T tolerance = std::is_same_v<T, float> ? T(1e-3) : T(1e-10);
+            for (std::size_t i = 0; i < size; ++i) {
+                expect_near(a[i], a_reference[i], tolerance, "SIMD kept-factor aba a");
+                expect_near(
+                    tau_bar[i], tau_bar_reference[i], tolerance, "SIMD kept-factor tau_bar");
+                expect_near(q_bar[i], q_bar_reference[i], tolerance, "SIMD kept-factor q_bar");
+                expect_near(v_bar[i], v_bar_reference[i], tolerance, "SIMD kept-factor v_bar");
+            }
+        }
+    }
+
+    template <class T, int Width> void test_aba_vjp_from_factors_models(int threads)
+    {
+        test_aba_vjp_from_factors<T, Width>(models::branching_tree<T>(), threads);
+        test_aba_vjp_from_factors<T, Width>(simd_mimic::make_model<T>(false), threads);
+        test_aba_vjp_from_factors<T, Width>(simd_mimic::make_model<T>(true), threads);
+    }
+
+    // The kept-state pair (simd/detail/rnea_state.hpp) must give simd::rnea_vjp()'s tau and
+    // cotangents, as test_aba_vjp_from_factors does for ABA.
+    template <class T, int Width>
+    void test_rnea_vjp_from_state(const articulus::Model<T>& model, int threads)
+    {
+        const int batch_size = 3 * Width + 1;
+        const int nv = model.nv();
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        const simd_mimic::Inputs<T> other = simd_mimic::make_inputs(model, batch_size + 1);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        const std::size_t size = static_cast<std::size_t>(nv) * batch_size;
+        for (const T* external : { static_cast<const T*>(nullptr), in.external.data() }) {
+            std::vector<T> tau_reference(size), q_bar_reference(size), v_bar_reference(size),
+                a_bar_reference(size);
+            articulus::simd::rnea_vjp(model, workspace, in.q.data(), in.v.data(), in.a.data(),
+                in.tau_bar.data(), external, tau_reference.data(), q_bar_reference.data(),
+                v_bar_reference.data(), a_bar_reference.data());
+
+            using State = articulus::simd::detail::RneaState<T, Width>;
+            std::vector<articulus::simd::Pack<T, Width>> storage(State::packs(model, workspace));
+            State state(model, workspace, storage.data());
+            std::vector<T> tau(size), q_bar(size), v_bar(size), a_bar(size), tau_other(size);
+            articulus::simd::detail::rnea_keep_state(model, workspace, state, in.q.data(),
+                in.v.data(), in.a.data(), external, tau.data());
+            articulus::simd::rnea(model, workspace, other.q.data(), other.v.data(), other.a.data(),
+                static_cast<const T*>(nullptr), tau_other.data());
+            articulus::simd::detail::rnea_vjp_from_state(model, workspace, state, in.v.data(),
+                in.a.data(), in.tau_bar.data(), external, q_bar.data(), v_bar.data(), a_bar.data());
+            const T tolerance = std::is_same_v<T, float> ? T(1e-4) : T(1e-12);
+            for (std::size_t i = 0; i < size; ++i) {
+                expect_near(tau[i], tau_reference[i], tolerance, "SIMD kept-state rnea tau");
+                expect_near(q_bar[i], q_bar_reference[i], tolerance, "SIMD kept-state q_bar");
+                expect_near(v_bar[i], v_bar_reference[i], tolerance, "SIMD kept-state v_bar");
+                expect_near(a_bar[i], a_bar_reference[i], tolerance, "SIMD kept-state a_bar");
+            }
+        }
+    }
+
+    template <class T, int Width> void test_rnea_vjp_from_state_models(int threads)
+    {
+        test_rnea_vjp_from_state<T, Width>(models::branching_tree<T>(), threads);
+        test_rnea_vjp_from_state<T, Width>(simd_mimic::make_model<T>(false), threads);
+        test_rnea_vjp_from_state<T, Width>(simd_mimic::make_model<T>(true), threads);
+    }
+
+    // The kept-factorization pair (simd/detail/inverse_mass_matvec_factors.hpp) must give
+    // simd::inverse_mass_matvec_vjp()'s z and cotangents, as test_aba_vjp_from_factors does.
+    template <class T, int Width>
+    void test_inverse_mass_matvec_vjp_from_factors(const articulus::Model<T>& model, int threads)
+    {
+        const int batch_size = 3 * Width + 1;
+        const int nv = model.nv();
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        const simd_mimic::Inputs<T> other = simd_mimic::make_inputs(model, batch_size + 1);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        const std::size_t size = static_cast<std::size_t>(nv) * batch_size;
+        std::vector<T> z_reference(size), q_bar_reference(size), x_bar_reference(size);
+        articulus::simd::inverse_mass_matvec_vjp(model, workspace, in.q.data(), in.x.data(),
+            in.a_bar.data(), z_reference.data(), q_bar_reference.data(), x_bar_reference.data());
+
+        using Factors = articulus::simd::detail::AbaFactors<T, Width>;
+        std::vector<articulus::simd::Pack<T, Width>> storage(Factors::packs(model, workspace));
+        Factors factors(model, workspace, storage.data());
+        std::vector<T> z(size), q_bar(size), x_bar(size), z_other(size);
+        articulus::simd::detail::inverse_mass_matvec_keep_factors(
+            model, workspace, factors, in.q.data(), in.x.data(), z.data());
+        articulus::simd::inverse_mass_matvec(
+            model, workspace, other.q.data(), other.x.data(), z_other.data());
+        articulus::simd::detail::inverse_mass_matvec_vjp_from_factors(model, workspace, factors,
+            in.q.data(), z.data(), in.a_bar.data(), q_bar.data(), x_bar.data());
+        const T tolerance = std::is_same_v<T, float> ? T(1e-3) : T(1e-10);
+        for (std::size_t i = 0; i < size; ++i) {
+            expect_near(z[i], z_reference[i], tolerance, "SIMD kept-factor Minv x z");
+            expect_near(q_bar[i], q_bar_reference[i], tolerance, "SIMD kept-factor Minv x q_bar");
+            expect_near(x_bar[i], x_bar_reference[i], tolerance, "SIMD kept-factor Minv x x_bar");
+        }
+    }
+
+    template <class T, int Width> void test_inverse_mass_matvec_vjp_from_factors_models(int threads)
+    {
+        test_inverse_mass_matvec_vjp_from_factors<T, Width>(models::branching_tree<T>(), threads);
+        test_inverse_mass_matvec_vjp_from_factors<T, Width>(
+            simd_mimic::make_model<T>(false), threads);
+        test_inverse_mass_matvec_vjp_from_factors<T, Width>(
+            simd_mimic::make_model<T>(true), threads);
+    }
+
+    // The kept-center pair (simd/detail/centroidal_center.hpp) must give
+    // simd::centroidal_momentum_vjp()'s h and cotangents, the workspace reused in between.
+    template <class T, int Width>
+    void test_centroidal_momentum_vjp_from_center(const articulus::Model<T>& model, int threads)
+    {
+        const int batch_size = 3 * Width + 1;
+        const int nv = model.nv();
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        const simd_mimic::Inputs<T> other = simd_mimic::make_inputs(model, batch_size + 1);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        const std::size_t size = static_cast<std::size_t>(nv) * batch_size;
+        const std::size_t wrenches = static_cast<std::size_t>(6) * batch_size;
+        std::vector<T> h_bar(wrenches);
+        for (std::size_t i = 0; i < wrenches; ++i) {
+            h_bar[i] = in.a_bar[i % size] + T(0.1) * static_cast<T>(i % 7);
+        }
+        std::vector<T> h_reference(wrenches), q_bar_reference(size), v_bar_reference(size);
+        articulus::simd::centroidal_momentum_vjp(model, workspace, in.q.data(), in.v.data(),
+            h_bar.data(), q_bar_reference.data(), v_bar_reference.data(), h_reference.data());
+
+        std::vector<T> h(wrenches), center(wrenches), h_other(wrenches), q_bar(size), v_bar(size);
+        articulus::simd::detail::centroidal_momentum_keep_center(
+            model, workspace, in.q.data(), in.v.data(), h.data(), center.data());
+        articulus::simd::centroidal_momentum(
+            model, workspace, other.q.data(), other.v.data(), h_other.data());
+        articulus::simd::detail::centroidal_momentum_vjp_from_center(model, workspace, in.q.data(),
+            in.v.data(), center.data(), h_bar.data(), q_bar.data(), v_bar.data());
+        const T tolerance = std::is_same_v<T, float> ? T(1e-3) : T(1e-10);
+        for (std::size_t i = 0; i < wrenches; ++i) {
+            expect_near(h[i], h_reference[i], tolerance, "SIMD kept-center CMM h");
+        }
+        for (std::size_t i = 0; i < size; ++i) {
+            expect_near(q_bar[i], q_bar_reference[i], tolerance, "SIMD kept-center CMM q_bar");
+            expect_near(v_bar[i], v_bar_reference[i], tolerance, "SIMD kept-center CMM v_bar");
+        }
+    }
+
+    template <class T, int Width> void test_centroidal_momentum_vjp_from_center_models(int threads)
+    {
+        test_centroidal_momentum_vjp_from_center<T, Width>(models::branching_tree<T>(), threads);
+        test_centroidal_momentum_vjp_from_center<T, Width>(
+            simd_mimic::make_model<T>(false), threads);
+        test_centroidal_momentum_vjp_from_center<T, Width>(
+            simd_mimic::make_model<T>(true), threads);
+    }
+
     TestCases cases()
     {
         return {
@@ -292,6 +478,64 @@ namespace articulus_test::simd_vjp
                 [] { test_mimic_vjp<float, articulus::simd::native_width_v<float>>(1, true); } },
             { "mimic<double, native>(2, true)",
                 [] { test_mimic_vjp<double, articulus::simd::native_width_v<double>>(2, true); } },
+            { "aba_vjp_from_factors<float, native>(2)",
+                [] {
+                    test_aba_vjp_from_factors_models<float, articulus::simd::native_width_v<float>>(
+                        2);
+                } },
+            { "aba_vjp_from_factors<double, native>(1)",
+                [] {
+                    test_aba_vjp_from_factors_models<double,
+                        articulus::simd::native_width_v<double>>(1);
+                } },
+            { "aba_vjp_from_factors<double, native>(2)",
+                [] {
+                    test_aba_vjp_from_factors_models<double,
+                        articulus::simd::native_width_v<double>>(2);
+                } },
+            { "aba_vjp_from_factors<double, 1>(2)",
+                [] { test_aba_vjp_from_factors_models<double, 1>(2); } },
+            { "rnea_vjp_from_state<float, native>(2)",
+                [] {
+                    test_rnea_vjp_from_state_models<float, articulus::simd::native_width_v<float>>(
+                        2);
+                } },
+            { "rnea_vjp_from_state<double, native>(1)",
+                [] {
+                    test_rnea_vjp_from_state_models<double,
+                        articulus::simd::native_width_v<double>>(1);
+                } },
+            { "rnea_vjp_from_state<double, native>(2)",
+                [] {
+                    test_rnea_vjp_from_state_models<double,
+                        articulus::simd::native_width_v<double>>(2);
+                } },
+            { "rnea_vjp_from_state<double, 1>(2)",
+                [] { test_rnea_vjp_from_state_models<double, 1>(2); } },
+            { "inverse_mass_matvec_vjp_from_factors<float, native>(2)",
+                [] {
+                    test_inverse_mass_matvec_vjp_from_factors_models<float,
+                        articulus::simd::native_width_v<float>>(2);
+                } },
+            { "inverse_mass_matvec_vjp_from_factors<double, native>(2)",
+                [] {
+                    test_inverse_mass_matvec_vjp_from_factors_models<double,
+                        articulus::simd::native_width_v<double>>(2);
+                } },
+            { "inverse_mass_matvec_vjp_from_factors<double, 1>(1)",
+                [] { test_inverse_mass_matvec_vjp_from_factors_models<double, 1>(1); } },
+            { "centroidal_momentum_vjp_from_center<float, native>(2)",
+                [] {
+                    test_centroidal_momentum_vjp_from_center_models<float,
+                        articulus::simd::native_width_v<float>>(2);
+                } },
+            { "centroidal_momentum_vjp_from_center<double, native>(1)",
+                [] {
+                    test_centroidal_momentum_vjp_from_center_models<double,
+                        articulus::simd::native_width_v<double>>(1);
+                } },
+            { "centroidal_momentum_vjp_from_center<double, 1>(2)",
+                [] { test_centroidal_momentum_vjp_from_center_models<double, 1>(2); } },
         };
     }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/contacts.hpp>
+#include <articulus/algorithm/detail/core/crba.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/config.hpp>
@@ -37,23 +38,24 @@ namespace articulus::detail::algorithm_core
     }
 
     // A multi-DOF joint's inertia part of backward_aba: its U columns and D factor (stored, and
-    // returned in `factor`), and reduced_inertia -= U D^-1 U^T. N as in
+    // returned in `factor`), and, unless `reduce` is false, reduced_inertia -= U D^-1 U^T. N as in
     // detail::with_joint_dimension: the joint's dimension when N > 0, read at run time when N == 0.
     template <int N, class Context>
     ARTICULUS_HD ARTICULUS_FORCEINLINE bool reduce_joint_inertia(Context& context, int body,
         SpatialMatrix6<typename Context::value_type>& reduced_inertia,
-        typename Context::value_type* factor)
+        typename Context::value_type* factor, bool reduce = true)
     {
         using value_type = typename Context::value_type;
         const int dimension = N > 0 ? N : context.joint_dimension(body);
         value_type joint_inertia[36] { };
+        // Typed products: a free-flyer's or a spherical joint's columns are angular or linear only.
         for (int column = 0; column < dimension; ++column) {
-            const auto subspace = context.joint_subspace(body, column);
-            const auto U = context.articulated_inertia(body).mul(subspace);
+            const auto U = inertia_mul_typed(context.subspace_kind(body, column),
+                context.articulated_inertia(body), context.joint_subspace(body, column));
             context.set_articulated_U(body, column, U);
             for (int row = 0; row < dimension; ++row) {
-                joint_inertia[row * 6 + column]
-                    = motion_force_dot(context.joint_subspace(body, row), U);
+                joint_inertia[row * 6 + column] = motion_force_dot_typed(
+                    context.subspace_kind(body, row), context.joint_subspace(body, row), U);
             }
         }
         for (int column = 0; column < dimension; ++column) {
@@ -68,6 +70,9 @@ namespace articulus::detail::algorithm_core
             for (int column = 0; column < dimension; ++column) {
                 context.set_articulated_D_factor(body, row, column, factor[row * 6 + column]);
             }
+        }
+        if (!reduce) {
+            return true;
         }
 
         // One column of D^-1 U^T at a time: 6 live values, not the whole 6 x 6 block.

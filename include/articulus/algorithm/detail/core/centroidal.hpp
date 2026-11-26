@@ -402,6 +402,79 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // A_G and I_G without rates, from composites in world axes at the world origin: mass m, first
+    // moment h and inertia I_O about the origin, held in `mass`, `center` and `inertia_com` of
+    // crba_composite_inertia(). A subtree's composite is then the plain sum of its bodies', its
+    // world wrench for a world column s = (w, u) is (I_O w + h x u, m u - h x w), and the root's
+    // gives the center c = h / M; every column is shifted to it at the end.
+    template <class Context>
+    ARTICULUS_HD void centroidal_map_world(Context& context,
+        typename Context::scalar_type* map_output, typename Context::scalar_type* inertia_output)
+    {
+        using value_type = typename Context::value_type;
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            context.minv_world_transform(body) = parent < 0
+                ? context.xup(body)
+                : SpatialTransform<value_type>::compose(
+                      context.xup(body), context.minv_world_transform(parent));
+            SpatialInertia<value_type> world { };
+            if (body >= 1) {
+                const auto inertia
+                    = context.inertia(body).transform_to_parent(context.minv_world_transform(body));
+                world = { inertia.mass, inertia.center * inertia.mass, inertia.inertia_origin() };
+            }
+            context.set_crba_composite_inertia(body, world);
+        }
+        for (int body = context.body_count() - 1; body >= 1; --body) {
+            auto& parent = context.crba_composite_inertia(context.parent(body));
+            const auto& composite = context.crba_composite_inertia(body);
+            parent.mass = parent.mass + composite.mass;
+            parent.center += composite.center;
+            parent.inertia_com += composite.inertia_com;
+        }
+        const auto& total = context.crba_composite_inertia(0);
+        const value_type mass = total.mass;
+        const Vec3<value_type> c
+            = total.center * (value_type(typename Context::scalar_type(1)) / mass);
+        if (map_output != nullptr) {
+            set_frame_array_size(context, context.velocity_dimension());
+            for (int body = 1; body < context.body_count(); ++body) {
+                const auto& composite = context.crba_composite_inertia(body);
+                const auto& world = context.minv_world_transform(body);
+                const value_type weight = context.jacobian_weight(body);
+                const int dimension = context.vjp_dimension(body);
+                for (int column = 0; column < dimension; ++column) {
+                    const auto s
+                        = world.apply_motion_to_parent(context.joint_subspace(body, column));
+                    const Vec3<value_type> force
+                        = s.linear * composite.mass - composite.center.cross(s.angular);
+                    const Vec3<value_type> torque = composite.inertia_com * s.angular
+                        + composite.center.cross(s.linear) - c.cross(force);
+                    context.add_frame_motion(map_output, context.jacobian_coordinate(body, column),
+                        SpatialMotion<value_type> { torque, force } * weight);
+                }
+            }
+        }
+        if (inertia_output != nullptr) {
+            set_frame_array_size(context, 6);
+            const value_type squared = mass * c.dot(c);
+            for (int row = 0; row < 6; ++row) {
+                SpatialMotion<value_type> entries { };
+                if (row < 3) {
+                    for (int column = 0; column < 3; ++column) {
+                        entries.angular[column] = total.inertia_com(row, column)
+                            + mass * c[row] * c[column]
+                            - (row == column ? squared : value_type { });
+                    }
+                } else {
+                    entries.linear[row - 3] = mass;
+                }
+                context.store_frame_motion(inertia_output, row, entries);
+            }
+        }
+    }
+
     // A_G, and with `rate_output` dA_G(q, v), one column per coordinate as
     // array[column * 6 + component], from the local composite Ic_b and its rate dIc_b:
     //
@@ -414,7 +487,8 @@ namespace articulus::detail::algorithm_core
     //   I_c = I_O + M c c^T - M |c|^2 1,   dI_c = dI_O - M (2 (c . dc) 1 - dc c^T - c dc^T).
     //
     // The composite is in articulated_inertia(), its rate in crba_composite_inertia(), and
-    // minv_world_transform() is the world-to-body transform. Outputs must start at zero.
+    // minv_world_transform() is the world-to-body transform. Outputs must start at zero. Without
+    // either rate this is centroidal_map_world.
     template <class Context>
     ARTICULUS_HD void centroidal_map_columns(Context& context,
         const typename Context::scalar_type* v, typename Context::scalar_type* map_output,
@@ -422,7 +496,10 @@ namespace articulus::detail::algorithm_core
         typename Context::scalar_type* inertia_rate_output = nullptr)
     {
         using value_type = typename Context::value_type;
-        const bool rates = rate_output != nullptr || inertia_rate_output != nullptr;
+        if (rate_output == nullptr && inertia_rate_output == nullptr) {
+            centroidal_map_world(context, map_output, inertia_output);
+            return;
+        }
         const auto center = composite_center(context, v);
         for (int body = 0; body < context.body_count(); ++body) {
             const int parent = context.parent(body);
@@ -436,11 +513,9 @@ namespace articulus::detail::algorithm_core
                       context.xup(body), context.minv_world_transform(parent));
             context.set_articulated_inertia(
                 body, body >= 1 ? context.inertia_matrix(body) : SpatialMatrix6<value_type> { });
-            if (rates) {
-                context.set_crba_composite_inertia(body,
-                    body >= 1 ? inertia_rate_of_body(context.inertia(body), context.velocity(body))
-                              : SpatialInertia<value_type> { });
-            }
+            context.set_crba_composite_inertia(body,
+                body >= 1 ? inertia_rate_of_body(context.inertia(body), context.velocity(body))
+                          : SpatialInertia<value_type> { });
         }
         set_frame_array_size(context, context.velocity_dimension());
         for (int body = context.body_count() - 1; body >= 1; --body) {
@@ -470,10 +545,8 @@ namespace articulus::detail::algorithm_core
             const int parent = context.parent(body);
             const auto& X = context.xup(body);
             context.articulated_inertia(parent) += composite.transform_symmetric_to_parent(X);
-            if (rates) {
-                add_inertia_rate_to_parent(context.crba_composite_inertia(parent),
-                    context.crba_composite_inertia(body), X);
-            }
+            add_inertia_rate_to_parent(
+                context.crba_composite_inertia(parent), context.crba_composite_inertia(body), X);
         }
         if (inertia_rate_output != nullptr) {
             set_frame_array_size(context, 6);

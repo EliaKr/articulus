@@ -1,220 +1,439 @@
 #!/usr/bin/env python3
 """Measure what the Python bindings and the PyTorch layer add on top of the C++ calls.
 
-For each model and algorithm (RNEA, ABA) it times, from Python:
+For every published C++ row of the six algorithms (RNEA, ABA, CRBA, Minv, constrained ABA, the
+centroidal map and momentum), their dense derivatives, JVPs and VJPs, it times the same call
+from Python, on the C++ benchmarks' nominal states (cross_library.py's make_states) and at
+the C++ batch sizes 1, 16, 128 and 1024:
 
-    scalar        articulus.rnea(model, q, v, a, workspace=..., out=...) on one robot
-    batch         articulus.batch.rnea(workspace, q, v, a) on --robots robots (SIMD)
-    torch         articulus.torch.rnea(model, q, v, a) forward on CPU tensors
-    torch+grad    the same forward plus .sum().backward() (the analytic VJP)
-    cuda          articulus.cuda.rnea(batch, download=False), when a device is available
+    Python-CPU       the scalar bindings (articulus.rnea(model, q, v, a, workspace=...)), one
+                     robot; compared with the C++ "CPU" row
+    Python-SIMD      articulus.batch on one thread; the C++ "SIMD" row
+    Python-CUDA-f*   articulus.cuda on a Batch bound to resident CUDA tensors (no copies; the
+                     results in fresh tensors); the C++ CUDA "compute" row
+    torch-CPU        articulus.torch on CPU tensors, one thread; the C++ "SIMD" row
+    torch-CUDA-f*    articulus.torch on CUDA tensors, resident; the C++ CUDA "compute" row
 
-and, given --build-dir, runs articulus_benchmarks / articulus_cuda_benchmarks for the same
-model, batch size and precision and prints the C++ time of the matching row (CPU, SIMD,
-CUDA "compute") next to it. The difference is the cost of crossing the binding (argument
-conversion, output allocation, dispatch) and, for torch, of autograd bookkeeping. The
-Python inputs are random states, not the C++ benchmarks' fixed ones; timings do not
-depend on the values.
+PyTorch's rows are the value rows (under no_grad), the VJP rows as the forward call plus
+torch.autograd.grad with the C++ rows' cotangents (compared with the C++ "-vjp" row, which
+also computes the value), and the JVP rows as the forward call on forward-mode dual tensors
+(torch.autograd.forward_ad; compared with the "-jvp" row). articulus.torch has no dense
+derivatives, so those rows are the bindings'. Every row is timed like the C++ rows: warmup,
+then the median of --samples samples of about --sample-ms. CPU rows run on the core the
+process is pinned to; the GPU is kept busy for 0.2 s before each CUDA row (an idle GPU's
+clocks need that long to come up). Rows are written in the C++ CSV schema (family "overhead",
+the Python backend, the C++ row name as algorithm); with --cpp-csv, the matching C++ rows of
+the same machine are read and the overhead (Python minus C++, per call) is printed.
 
-Both sides run in the same --rounds, one after the other, and each keeps its fastest round, so a
-slow spell does not land on one side. An idle GPU drops to its lowest clocks and needs about 0.2 s
-of work to come back, which a short warmup does not cover and which costs over 10% of a row, so
-the GPU is kept busy right before each CUDA measurement. --cpu pins everything to one core.
-
-    PYTHONPATH=build/python python3 scripts/benchmarks/python_overhead.py \\
-        --build-dir build --models go2 g1 --robots 32 --cpu 3
+    PYTHONPATH=build/python taskset -c 1 python3 scripts/benchmarks/python_overhead.py \\
+        --csv overhead.csv --cpp-csv cpp-results/
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
 import csv
-import io
+import glob
 import os
-import subprocess
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
 
-from common import (Results, add_common_arguments, check_options, import_articulus, load_model,
-                    precision_dtype, random_states, requested_precisions, time_operation)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-MODELS = ("a1", "g1", "go2", "panda", "talos")
-ALGORITHMS = ("RNEA", "ABA")
-GPU_WARM_SECONDS = 0.5
+from common import CSV_FIELDS, import_articulus, load_model  # noqa: E402
+from cross_library import VARIANTS, make_states, time_samples  # noqa: E402
+
+ROBOTS = (1, 16, 128, 1024)
+GPU_WARM_SECONDS = 0.2
+# The Python backend -> the C++ backend it is compared with (CUDA: the precision's).
+CPP_BACKEND = {"Python-CPU": "CPU", "Python-SIMD": "SIMD", "torch-CPU": "SIMD"}
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    add_common_arguments(parser, MODELS, [32], 200, 2000, precision="double")
-    parser.add_argument("--build-dir", help="directory holding the C++ benchmark executables")
-    parser.add_argument("--threads", type=int, default=1, help="SIMD worker threads")
-    parser.add_argument("--no-torch", action="store_true", help="skip the PyTorch rows")
-    parser.add_argument("--rounds", type=int, default=3,
-                        help="rounds of C++ and Python; each side keeps its fastest")
-    parser.add_argument("--cpu", type=int,
-                        help="pin this script and the C++ executables to this core (--threads 1)")
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--models", nargs="+", default=list(VARIANTS), choices=list(VARIANTS))
+    parser.add_argument("--robots", nargs="+", type=int, default=list(ROBOTS))
+    parser.add_argument("--surfaces", nargs="+", default=["bindings", "torch"],
+                        choices=("bindings", "torch"))
+    parser.add_argument("--devices", nargs="+", default=["cpu", "cuda"], choices=("cpu", "cuda"))
+    parser.add_argument("--cuda-precisions", nargs="+", default=["float", "double"],
+                        choices=("float", "double"))
+    parser.add_argument("--samples", type=int, default=5)
+    parser.add_argument("--sample-ms", type=float, default=2.0)
+    parser.add_argument("--warmup-ms", type=float, default=10.0)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--csv", help="write the rows to this CSV file")
+    parser.add_argument("--cpp-csv", nargs="*", default=[],
+                        help="C++ result CSVs (files or directories) of the same machine, for "
+                        "the overhead summary")
     return parser.parse_args()
 
 
-def cpp_rows(build_dir: str | None, executable: str, model: str, robots: int, precision: str,
-             args) -> dict[tuple[str, str], float]:
-    """{(backend, algorithm): ns per robot} of the "compute" rows of one C++ run."""
-    path = Path(build_dir or "") / executable
-    if build_dir is None or not path.exists():
-        return {}
-    command = [str(path), "--family", "dynamics", "--model", model, "--pose", "neutral",
-               "--robots", str(robots), "--precision", precision, "--output", "csv"]
-    if executable == "articulus_benchmarks":
-        command += ["--threads", str(args.threads)]
-    output = subprocess.run(command, capture_output=True, text=True, check=True).stdout
-    return {(row["backend"], row["algorithm"]): float(row["ns_per_robot"])
-            for row in csv.DictReader(io.StringIO(output)) if row["mode"] == "compute"}
+# ---- contacts --------------------------------------------------------------------------------
 
 
-def warm_gpu(operation, synchronize) -> None:
-    """Keeps the GPU busy long enough to bring it up from its idle clocks."""
-    end = time.perf_counter() + GPU_WARM_SECONDS
-    while time.perf_counter() < end:
-        operation()
-        synchronize()
+def benchmark_contacts(articulus, model, robot: str):
+    """The C++ benchmarks' contacts (support/models.hpp add_benchmark_contacts), frames added to
+    `model`: Go2's feet as points, the humanoids' soles as 6D contacts, Panda's flange as a point."""
+    names = list(model.frame_names)
+
+    def site(link):
+        return names.index(link) if link in names else model.add_frame(
+            f"articulus_benchmark_{link}", model.body_index(link))
+
+    point, wrench = articulus.ContactKind.POINT, articulus.ContactKind.WRENCH
+    if robot == "go2":
+        return [(site(f"{leg}_foot"), point) for leg in ("FL", "FR", "RL", "RR")]
+    if robot == "g1":
+        placement = np.eye(4)
+        placement[:3, 3] = (0.035, 0.0, -0.03)
+        return [(model.add_frame(f"{side}_sole_link", model.body_index(f"{side}_ankle_roll_link"),
+                                 placement), wrench) for side in ("left", "right")]
+    if robot == "talos":
+        return [(site(frame), wrench) for frame in ("left_sole_link", "right_sole_link")]
+    return [(site("panda_ee"), point)]
 
 
-def report(results: Results, summary: list, model, name: str, precision: str, robots: int,
-           backend: str, algorithm: str, us: float, cpp: dict, cpp_key) -> None:
-    """Records the Python row and, when available, the C++ row it is compared with (as
-    backend "C++/<python call>", so the CSV holds both sides of every comparison)."""
-    results.record(name, backend, "compute", precision, robots, model.nq, model.nv, algorithm, us)
-    if cpp_key and cpp_key in cpp:
-        results.record(name, f"C++/{backend}", "compute", precision, robots, model.nq, model.nv,
-                       algorithm, cpp[cpp_key] * robots / 1e3)
-    python_ns = us * 1e3 / robots
-    summary.append((name, precision, algorithm, backend, robots, python_ns,
-                    cpp.get(cpp_key) if cpp_key else None))
+# ---- the calls of every surface ----------------------------------------------------------------
 
 
-def main() -> None:
+class Inputs:
+    """The C++ rows' inputs of one batch, float64 rows: states, tangents (the same direction
+    for every tangent and cotangent, as cross_library.py's), and the contact set."""
+
+    def __init__(self, articulus, model, contacts, states, dtype):
+        cast = lambda x: np.ascontiguousarray(x, dtype=dtype)
+        self.q, self.v, self.a, self.tau = (cast(x) for x in (states.q, states.v, states.a,
+                                                             states.tau))
+        self.d = cast(states.direction)
+        self.contacts = contacts
+        self.h_bar = cast(np.resize(states.direction[0], (states.q.shape[0], 6)))
+        self.lambda_bar = cast(np.resize(states.direction[0],
+                                         (states.q.shape[0], contacts.force_dimension)))
+
+
+def scalar_calls(articulus, model, x: Inputs):
+    A = articulus
+    ws = (A.Workspace if x.q.dtype == np.float64 else A.Workspace32)(model)
+    q, v, a, tau, d, cs = x.q[0], x.v[0], x.a[0], x.tau[0], x.d[0], x.contacts
+    kw = {"workspace": ws}
+    return {
+        "RNEA": lambda: A.rnea(model, q, v, a, **kw),
+        "ABA": lambda: A.aba(model, q, v, tau, **kw),
+        "CRBA": lambda: A.crba(model, q, **kw),
+        "Minv": lambda: A.inverse_mass_matrix(model, q, **kw),
+        "RNEA-deriv": lambda: A.rnea_derivatives(model, q, v, a, **kw),
+        "ABA-deriv": lambda: A.aba_derivatives(model, q, v, tau, **kw),
+        "RNEA-jvp": lambda: A.rnea_jvp(model, q, v, a, d, d, d, **kw),
+        "ABA-jvp": lambda: A.aba_jvp(model, q, v, tau, d, d, d, **kw),
+        "M-matvec": lambda: A.mass_matvec(model, q, d, **kw),
+        "Minv-matvec": lambda: A.inverse_mass_matvec(model, q, d, **kw),
+        "RNEA-vjp": lambda: A.rnea_vjp(model, q, v, a, d, **kw),
+        "ABA-vjp": lambda: A.aba_vjp(model, q, v, tau, d, **kw),
+        "M-matvec-vjp": lambda: A.mass_matvec_vjp(model, q, d, d, **kw),
+        "Minv-matvec-vjp": lambda: A.inverse_mass_matvec_vjp(model, q, d, d, **kw),
+        "Constrained-ABA": lambda: A.constrained_aba(model, cs, q, v, tau, **kw),
+        "Constrained-ABA-jvp": lambda: A.constrained_aba_jvp(model, cs, q, v, tau, d, d, d,
+                                                             **kw),
+        "Constrained-ABA-vjp": lambda: A.constrained_aba_vjp(model, cs, q, v, tau, d,
+                                                             lambda_bar=x.lambda_bar[0], **kw),
+        "Constrained-ABA-deriv": lambda: A.constrained_aba_derivatives(model, cs, q, v, tau,
+                                                                       **kw),
+        "AG": lambda: A.centroidal_map(model, q, **kw),
+        "CMM": lambda: A.centroidal_momentum(model, q, v, **kw),
+        "CMM-jvp": lambda: A.centroidal_momentum_jvp(model, q, v, d, d, **kw),
+        "CMM-vjp": lambda: A.centroidal_momentum_vjp(model, q, v, x.h_bar[0], **kw),
+        "Centroidal-deriv": lambda: A.centroidal_dynamics_derivatives(model, q, v, a, **kw),
+    }
+
+
+def batch_calls(articulus, model, x: Inputs):
+    B = articulus.batch
+    ws = (B.BatchWorkspace if x.q.dtype == np.float64 else B.BatchWorkspace32)(
+        model, x.q.shape[0], threads=1)
+    q, v, a, tau, d, cs = x.q, x.v, x.a, x.tau, x.d, x.contacts
+    return {
+        "RNEA": lambda: B.rnea(ws, q, v, a),
+        "ABA": lambda: B.aba(ws, q, v, tau),
+        "CRBA": lambda: B.crba(ws, q),
+        "Minv": lambda: B.inverse_mass_matrix(ws, q),
+        "RNEA-deriv": lambda: B.rnea_derivatives(ws, q, v, a),
+        "ABA-deriv": lambda: B.aba_derivatives(ws, q, v, tau),
+        "RNEA-jvp": lambda: B.rnea_jvp(ws, q, v, a, d, d, d),
+        "ABA-jvp": lambda: B.aba_jvp(ws, q, v, tau, d, d, d),
+        "M-matvec": lambda: B.mass_matvec(ws, q, d),
+        "Minv-matvec": lambda: B.inverse_mass_matvec(ws, q, d),
+        "RNEA-vjp": lambda: B.rnea_vjp(ws, q, v, a, d),
+        "ABA-vjp": lambda: B.aba_vjp(ws, q, v, tau, d),
+        "M-matvec-vjp": lambda: B.mass_matvec_vjp(ws, q, d, d),
+        "Minv-matvec-vjp": lambda: B.inverse_mass_matvec_vjp(ws, q, d, d),
+        "Constrained-ABA": lambda: B.constrained_aba(ws, cs, q, v, tau),
+        "Constrained-ABA-jvp": lambda: B.constrained_aba_jvp(ws, cs, q, v, tau, d, d, d),
+        "Constrained-ABA-vjp": lambda: B.constrained_aba_vjp(ws, cs, q, v, tau, d,
+                                                             lambda_bar=x.lambda_bar),
+        "Constrained-ABA-deriv": lambda: B.constrained_aba_derivatives(ws, cs, q, v, tau),
+        "AG": lambda: B.centroidal_map(ws, q),
+        "CMM": lambda: B.centroidal_momentum(ws, q, v),
+        "CMM-jvp": lambda: B.centroidal_momentum_jvp(ws, q, v, d, d),
+        "CMM-vjp": lambda: B.centroidal_momentum_vjp(ws, q, v, x.h_bar),
+        "Centroidal-deriv": lambda: B.centroidal_dynamics_derivatives(ws, q, v, a),
+    }
+
+
+def cuda_calls(articulus, torch, model, x: Inputs):
+    """articulus.cuda on two Batches bound to resident CUDA tensors (one with the contact set
+    attached, which the other rows must not see), every tangent and cotangent the direction."""
+    C = articulus.cuda
+    double = x.q.dtype == np.float64
+    device_model = (C.DeviceModel if double else C.DeviceModel32)(model)
+    tensor = lambda a: torch.tensor(a, device="cuda")
+    q, v, a, tau, d = (tensor(y) for y in (x.q, x.v, x.a, x.tau, x.d))
+    robots = x.q.shape[0]
+    plain = (C.Batch if double else C.Batch32)(device_model, model, robots)
+    # Bound arrays may not overlap: every tangent and cotangent its own copy of the direction.
+    directions = {name: d.clone() for name in ("dq", "dv", "da", "dtau", "tau_bar", "a_bar")}
+    plain.bind(q=q, v=v, a=a, tau=tau, **directions)
+    plain.upload_cotangents_cuda(y_bar=d)
+    contact = (C.Batch if double else C.Batch32)(device_model, model, robots)
+    contact.upload_contacts(x.contacts)
+    contact_directions = {name: d.clone() for name in ("dq", "dv", "dtau")}
+    contact.bind(q=q, v=v, a=a, tau=tau, **contact_directions)
+    h_bar, lambda_bar = tensor(x.h_bar), tensor(x.lambda_bar)
+    # alive as long as the calls
+    keep = (device_model, q, v, a, tau, d, directions, contact_directions)
+    calls = {
+        "RNEA": lambda: C.rnea_cuda(plain),
+        "ABA": lambda: C.aba_cuda(plain),
+        "CRBA": lambda: C.crba_cuda(plain),
+        "Minv": lambda: C.inverse_mass_matrix_cuda(plain),
+        "RNEA-deriv": lambda: C.rnea_derivatives_cuda(plain),
+        "ABA-deriv": lambda: C.aba_derivatives_cuda(plain),
+        "RNEA-jvp": lambda: C.rnea_jvp_cuda(plain),
+        "ABA-jvp": lambda: C.aba_jvp_cuda(plain),
+        "M-matvec": lambda: C.mass_matvec_cuda(plain),
+        "Minv-matvec": lambda: C.inverse_mass_matvec_cuda(plain),
+        "RNEA-vjp": lambda: C.rnea_vjp_cuda(plain),
+        "ABA-vjp": lambda: C.aba_vjp_cuda(plain),
+        "M-matvec-vjp": lambda: C.mass_matvec_vjp_cuda(plain),
+        "Minv-matvec-vjp": lambda: C.inverse_mass_matvec_vjp_cuda(plain),
+        "Constrained-ABA": lambda: C.constrained_aba_cuda(contact),
+        "Constrained-ABA-jvp": lambda: C.constrained_aba_jvp_cuda(contact),
+        "Constrained-ABA-vjp": lambda: C.constrained_aba_vjp_cuda(contact, d,
+                                                                  lambda_bar=lambda_bar),
+        "Constrained-ABA-deriv": lambda: C.constrained_aba_derivatives_cuda(contact),
+        "AG": lambda: C.centroidal_map_cuda(plain),
+        "CMM": lambda: C.centroidal_momentum_cuda(plain),
+        "CMM-jvp": lambda: C.centroidal_momentum_jvp_cuda(plain),
+        "CMM-vjp": lambda: C.centroidal_momentum_vjp_cuda(plain, h_bar),
+        "Centroidal-deriv": lambda: C.centroidal_dynamics_derivatives_cuda(plain),
+    }
+    calls["_keep"] = keep
+    return calls
+
+
+def torch_calls(articulus, torch, model, x: Inputs, device: str, floating: bool):
+    """articulus.torch: value rows under no_grad, VJP rows as the forward call and
+    torch.autograd.grad with the cotangents, JVP rows on forward-mode dual inputs. The
+    configuration is built once (a floating base as an SE3 block); its joints carry the
+    configuration's tangent and cotangent."""
+    import articulus.torch as at
+    import torch.autograd.forward_ad as fwad
+
+    tensor = lambda a: torch.tensor(a, device=device)
+    q, v, a, tau, d = (tensor(y) for y in (x.q, x.v, x.a, x.tau, x.d))
+    h_bar, lambda_bar = tensor(x.h_bar), tensor(x.lambda_bar)
+    cs = x.contacts
+    threads = {"threads": 1} if device == "cpu" else {}
+    jv = 6 if floating else 0
+
+    def configuration(joints):
+        if not floating:
+            return joints
+        return at.Configuration.from_blocks(model, at.SE3.from_value(q[:, :7].contiguous()),
+                                            joints)
+
+    joints0 = q[:, 7:].contiguous() if floating else q
+
+    def value(f):
+        def call():
+            with torch.no_grad():
+                return f(configuration(joints0))
+        return call
+
+    def vjp(f, *extra, bars):
+        """f(config, *extra) -> output(s); the cotangent of every input but the SE3 base."""
+        def call():
+            joints = joints0.detach().requires_grad_(True)
+            inputs = [e.detach().requires_grad_(True) for e in extra]
+            out = f(configuration(joints), *inputs)
+            outs = out if isinstance(out, tuple) else (out,)
+            return torch.autograd.grad(outs, [joints, *inputs], bars)
+        return call
+
+    def jvp(f, *extra):
+        """f(config, *extra) on duals with the direction as every tangent."""
+        def call():
+            with fwad.dual_level():
+                joints = fwad.make_dual(joints0, d[:, jv:].contiguous() if floating else d)
+                duals = [fwad.make_dual(e, d) for e in extra]
+                out = f(configuration(joints), *duals)
+                outs = out if isinstance(out, tuple) else (out,)
+                return tuple(fwad.unpack_dual(o).tangent for o in outs)
+        return call
+
+    m = model
+    return {
+        "RNEA": value(lambda c: at.rnea(m, c, v, a, **threads)),
+        "ABA": value(lambda c: at.aba(m, c, v, tau, **threads)),
+        "M-matvec": value(lambda c: at.mass_matvec(m, c, d, **threads)),
+        "Minv-matvec": value(lambda c: at.inverse_mass_matvec(m, c, d, **threads)),
+        "Constrained-ABA": value(lambda c: at.constrained_aba(m, cs, c, v, tau, **threads)),
+        "AG": value(lambda c: at.centroidal_map(m, c, **threads)),
+        "CMM": value(lambda c: at.centroidal_momentum(m, c, v, **threads)),
+        "RNEA-jvp": jvp(lambda c, v_, a_: at.rnea(m, c, v_, a_, **threads), v, a),
+        "ABA-jvp": jvp(lambda c, v_, t_: at.aba(m, c, v_, t_, **threads), v, tau),
+        "Constrained-ABA-jvp": jvp(
+            lambda c, v_, t_: at.constrained_aba(m, cs, c, v_, t_, **threads), v, tau),
+        "CMM-jvp": jvp(lambda c, v_: at.centroidal_momentum(m, c, v_, **threads), v),
+        "RNEA-vjp": vjp(lambda c, v_, a_: at.rnea(m, c, v_, a_, **threads), v, a, bars=(d,)),
+        "ABA-vjp": vjp(lambda c, v_, t_: at.aba(m, c, v_, t_, **threads), v, tau, bars=(d,)),
+        "M-matvec-vjp": vjp(lambda c, x_: at.mass_matvec(m, c, x_, **threads), d, bars=(d,)),
+        "Minv-matvec-vjp": vjp(lambda c, x_: at.inverse_mass_matvec(m, c, x_, **threads), d,
+                               bars=(d,)),
+        "Constrained-ABA-vjp": vjp(
+            lambda c, v_, t_: at.constrained_aba(m, cs, c, v_, t_, **threads), v, tau,
+            bars=(d, lambda_bar)),
+        "CMM-vjp": vjp(lambda c, v_: at.centroidal_momentum(m, c, v_, **threads), v,
+                       bars=(h_bar,)),
+    }
+
+
+# ---- main ------------------------------------------------------------------------------------
+
+
+def cpp_rows(paths) -> dict:
+    """{(model, pose, precision, backend, robots, algorithm): median ns per batch} of the
+    "compute" rows of the given C++ CSVs (several reps: the median)."""
+    files = []
+    for path in paths:
+        files += sorted(glob.glob(os.path.join(path, "**", "*.csv"), recursive=True)) \
+            if os.path.isdir(path) else [path]
+    samples = collections.defaultdict(list)
+    for name in files:
+        with open(name, newline="") as handle:
+            for row in csv.DictReader(handle):
+                if row.get("mode") != "compute" or not row.get("ns_per_batch"):
+                    continue
+                key = (row["model"], row["pose"], row["precision"], row["backend"],
+                       int(row["robots"]), row["algorithm"])
+                samples[key].append(float(row["ns_per_batch"]))
+    return {key: float(np.median(values)) for key, values in samples.items()}
+
+
+def main():
     args = parse_args()
-    check_options(args, "threads")
-    if args.rounds <= 0:
-        raise SystemExit("--rounds must be positive")
-    if args.cpu is not None:
-        if args.threads != 1:
-            raise SystemExit("--cpu needs --threads 1")
-        os.sched_setaffinity(0, {args.cpu})
     articulus = import_articulus()
     torch = None
-    if not args.no_torch:
-        try:
-            import torch
+    if "torch" in args.surfaces or "cuda" in args.devices:
+        import torch
+        torch.set_num_threads(1)
+    have_cuda = (torch is not None and torch.cuda.is_available()
+                 and articulus.cuda is not None and articulus.cuda.is_available())
+    handle = open(args.csv, "w", newline="") if args.csv else None
+    writer = csv.writer(handle) if handle else None
+    if writer:
+        writer.writerow(CSV_FIELDS)
+    measured = []
 
-            import articulus.torch  # noqa: F401  (the torch layer is a submodule)
-        except ImportError:
-            print("INFO PyTorch is not installed; skipping the torch rows")
-    have_cuda = articulus.cuda is not None and articulus.cuda.is_available()
-    results = Results("python_overhead", args.csv)
-    summary = []
+    def record(variant, pose, precision, backend, robots, row, seconds):
+        ns = seconds * 1e9
+        measured.append((variant, pose, precision, backend, robots, row, ns))
+        print(f"RESULT model={variant} precision={precision} backend={backend} robots={robots} "
+              f"row={row} ns_per_call={ns:.1f}", flush=True)
+        if writer:
+            writer.writerow(["overhead", variant, pose, precision, "", backend, robots, row,
+                             "compute", f"{ns:.10g}", f"{ns / robots:.10g}", ""])
+            handle.flush()
 
-    for name in args.models:
-        for precision in requested_precisions(args.precision):
-            dtype = precision_dtype(precision)
-            model = load_model(articulus, name, precision)
+    def run(variant, pose, precision, backend, robots, calls, sync=None):
+        for row, call in calls.items():
+            if row.startswith("_"):
+                continue
+            try:
+                call()
+                if sync:
+                    sync()
+                    end = time.perf_counter() + GPU_WARM_SECONDS
+                    while time.perf_counter() < end:
+                        call()
+                    sync()
+            except Exception as error:   # not available for this model (mimic joints, ...)
+                print(f"SKIP {variant} {precision} {backend} robots={robots} {row}: "
+                      f"{type(error).__name__}: {str(error).splitlines()[0][:160]}", flush=True)
+                continue
+            seconds = time_samples(call, sync or (lambda: None), args.samples, args.sample_ms,
+                                   args.warmup_ms)
+            record(variant, pose, precision, backend, robots, row, seconds)
+
+    sync = torch.cuda.synchronize if have_cuda else None
+    for variant in args.models:
+        urdf, floating = VARIANTS[variant]
+        robot = variant.split("-")[0]
+        pose = "standing" if robot == "go2" else "neutral"
+        precisions = []
+        if "cpu" in args.devices:
+            precisions.append(("cpu", "double"))
+        if "cuda" in args.devices and have_cuda:
+            precisions += [("cuda", p) for p in args.cuda_precisions]
+        for device, precision in precisions:
+            double_model = load_model(articulus, urdf, "double", floating_base=floating)
+            contacts = benchmark_contacts(articulus, double_model, robot)
+            model = double_model if precision == "double" else double_model.to_float32()
+            contact_set = (articulus.ContactSet if precision == "double"
+                           else articulus.ContactSet32)(model, contacts)
+            dtype = np.float64 if precision == "double" else np.float32
+            tag = "f64" if precision == "double" else "f32"
             for robots in args.robots:
-                q, v, a, tau = (x.astype(dtype) for x in
-                                random_states(articulus, model, robots, args.seed))
-                q_rows, v_rows, a_rows, tau_rows = (np.ascontiguousarray(x) for x in (q, v, a, tau))
-                workspace = (articulus.Workspace if precision == "double"
-                             else articulus.Workspace32)(model)
-                batch_workspace = (articulus.batch.BatchWorkspace if precision == "double"
-                                   else articulus.batch.BatchWorkspace32)(
-                    model, robots, threads=args.threads)
-                out = np.empty(model.nv, dtype=dtype)
-                cuda_backend = "CUDA-f64" if precision == "double" else "CUDA-f32"
-                scalar = {
-                    "RNEA": lambda: articulus.rnea(model, q[0], v[0], a[0], workspace=workspace,
-                                                   out=out),
-                    "ABA": lambda: articulus.aba(model, q[0], v[0], tau[0], workspace=workspace,
-                                                 out=out),
-                }
-                batched = {
-                    "RNEA": lambda: articulus.batch.rnea(batch_workspace, q_rows, v_rows, a_rows),
-                    "ABA": lambda: articulus.batch.aba(batch_workspace, q_rows, v_rows, tau_rows),
-                }
-                if have_cuda:
-                    device_model = (articulus.cuda.DeviceModel if precision == "double"
-                                    else articulus.cuda.DeviceModel32)(model)
-                    batch = (articulus.cuda.Batch if precision == "double"
-                             else articulus.cuda.Batch32)(device_model, model, robots)
-                    batch.upload(q=q_rows, v=v_rows, a=a_rows, tau=tau_rows)
-                    articulus.cuda.synchronize()
-                    cuda_calls = {"RNEA": articulus.cuda.rnea, "ABA": articulus.cuda.aba}
-                if torch is not None:
-                    torch_dtype = torch.float32 if precision == "float" else torch.float64
-                    tq, tv, ta, ttau = (torch.from_numpy(np.ascontiguousarray(x)).to(torch_dtype)
-                                        for x in (q, v, a, tau))
-                    tv.requires_grad_(True)
-                    torch_calls = {"RNEA": lambda: articulus.torch.rnea(model, tq, tv, ta,
-                                                                        threads=args.threads),
-                                   "ABA": lambda: articulus.torch.aba(model, tq, tv, ttau,
-                                                                      threads=args.threads)}
+                states = make_states(articulus, double_model, robot, "nominal", robots, args.seed)
+                x = Inputs(articulus, model, contact_set, states, dtype)
+                if device == "cpu":
+                    if "bindings" in args.surfaces:
+                        if robots == 1:
+                            run(variant, pose, precision, "Python-CPU", 1,
+                                scalar_calls(articulus, model, x))
+                        run(variant, pose, precision, "Python-SIMD", robots,
+                            batch_calls(articulus, model, x))
+                    if "torch" in args.surfaces:
+                        run(variant, pose, precision, "torch-CPU", robots,
+                            torch_calls(articulus, torch, model, x, "cpu", floating))
+                else:
+                    if "bindings" in args.surfaces:
+                        run(variant, pose, precision, f"Python-CUDA-{tag}", robots,
+                            cuda_calls(articulus, torch, model, x), sync)
+                    if "torch" in args.surfaces:
+                        run(variant, pose, precision, f"torch-CUDA-{tag}", robots,
+                            torch_calls(articulus, torch, model, x, "cuda", floating), sync)
+    if handle:
+        handle.close()
 
-                cpp = {}
-                python = {}
-
-                def keep_fastest(best: dict, rows: dict) -> None:
-                    for key, value in rows.items():
-                        best[key] = min(value, best.get(key, value))
-
-                for _ in range(args.rounds):
-                    keep_fastest(cpp, cpp_rows(args.build_dir, "articulus_benchmarks", name,
-                                               robots, precision, args))
-                    if have_cuda:
-                        warm_gpu(lambda: articulus.cuda.rnea(batch, download=False),
-                                 articulus.cuda.synchronize)
-                        keep_fastest(cpp, cpp_rows(args.build_dir, "articulus_cuda_benchmarks",
-                                                   name, robots, precision, args))
-                    rows = {}
-                    for algorithm in ALGORITHMS:
-                        rows["python-scalar", algorithm] = time_operation(
-                            scalar[algorithm], args.warmup, args.iterations)
-                        rows["python-batch", algorithm] = time_operation(
-                            batched[algorithm], args.warmup, args.iterations)
-                    if torch is not None:
-                        for algorithm in ALGORITHMS:
-                            call = torch_calls[algorithm]
-                            with torch.no_grad():
-                                rows["python-torch", algorithm] = time_operation(
-                                    call, args.warmup, args.iterations)
-                            rows["python-torch+grad", algorithm] = time_operation(
-                                lambda: call().sum().backward(), args.warmup, args.iterations)
-                    if have_cuda:
-                        for algorithm in ALGORITHMS:
-                            call = cuda_calls[algorithm]
-                            launch = lambda: call(batch, download=False)  # noqa: E731
-                            warm_gpu(launch, articulus.cuda.synchronize)
-                            rows["python-cuda", algorithm] = time_operation(
-                                launch, args.warmup, args.iterations, articulus.cuda.synchronize)
-                    keep_fastest(python, rows)
-
-                cpp_keys = {"python-scalar": "CPU", "python-batch": "SIMD", "python-torch": "SIMD",
-                            "python-torch+grad": None, "python-cuda": cuda_backend}
-                for (backend, algorithm), us in python.items():
-                    cpp_backend = cpp_keys[backend]
-                    report(results, summary, model, name, precision,
-                           1 if backend == "python-scalar" else robots, backend, algorithm, us,
-                           cpp, (cpp_backend, algorithm) if cpp_backend else None)
-
+    cpp = cpp_rows(args.cpp_csv) if args.cpp_csv else {}
+    if not cpp:
+        return
     print()
-    print("| Model | Precision | Algorithm | Python call | Robots | Python ns/robot "
-          "| C++ ns/robot | Overhead ns/robot |")
-    print("|---|---|---|---|---:|---:|---:|---:|")
-    for name, precision, algorithm, backend, robots, python_ns, cpp_ns in summary:
-        cpp_text = "" if cpp_ns is None else f"{cpp_ns:.2f}"
-        overhead = "" if cpp_ns is None else f"{python_ns - cpp_ns:.2f}"
-        print(f"| {name} | {precision} | {algorithm} | {backend} | {robots} | {python_ns:.2f} "
-              f"| {cpp_text} | {overhead} |")
+    print("| Model | Precision | Python backend | Robots | Row | Python ns/call | C++ ns/call "
+          "| Overhead ns/call |")
+    print("|---|---|---|---:|---|---:|---:|---:|")
+    for variant, pose, precision, backend, robots, row, ns in measured:
+        cpp_backend = CPP_BACKEND.get(backend) or "CUDA-" + backend.rsplit("-", 1)[1]
+        reference = cpp.get((variant, pose, precision, cpp_backend, robots, row))
+        if reference is None:
+            continue
+        print(f"| {variant} | {precision} | {backend} | {robots} | {row} | {ns:.0f} "
+              f"| {reference:.0f} | {ns - reference:.0f} |")
 
 
 if __name__ == "__main__":

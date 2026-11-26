@@ -432,6 +432,15 @@ def recorded_natives(device):
                   + [wrench_leaf(model, device, 24, batch=3)])
         outputs = every_op(model, contacts, applied, *inputs)
         sum((output * (k + 1)).sum() for k, output in enumerate(outputs)).backward()
+        # On the CPU the backward of aba starts from its forward's factorization; the backward
+        # that runs ABA again (aba_vjp) is the one without it.
+        keep = at._KEEP_FORWARD_STATE
+        at._KEEP_FORWARD_STATE = False
+        try:
+            outputs = every_op(model, contacts, applied, *inputs)
+            sum((output * (k + 1)).sum() for k, output in enumerate(outputs)).backward()
+        finally:
+            at._KEEP_FORWARD_STATE = keep
         with fwad.dual_level():
             duals = [fwad.make_dual(x.detach(), torch.ones_like(x)) for x in inputs]
             for output in every_op(model, contacts, applied, *duals):
@@ -446,7 +455,25 @@ def test_native_ops_pass_opcheck(device):
     """Every native op the representative calls reach agrees with its registered shape function,
     schema and dispatch (torch.library.opcheck), on the arguments it was called with."""
     calls = recorded_natives(device)
-    assert set(calls) == set(at._NATIVES)
+    other_device = ({"aba_keep_cuda", "aba_vjp_kept_cuda", "rnea_keep_cuda", "rnea_vjp_kept_cuda",
+                     "step_keep_cuda", "step_vjp_kept_cuda", "inverse_mass_matvec_keep_cuda",
+                     "inverse_mass_matvec_vjp_kept_cuda", "centroidal_momentum_keep_cuda",
+                     "centroidal_momentum_vjp_kept_cuda", "constrained_dynamics_keep_cuda",
+                     "constrained_dynamics_vjp_kept_cuda", "constrained_step_keep_cuda",
+                     "constrained_step_vjp_kept_cuda", "impulse_dynamics_keep_cuda",
+                     "impulse_dynamics_vjp_kept_cuda"}
+                    if device == "cpu" else {"aba_keep", "aba_vjp_kept", "step_keep",
+                                             "step_vjp_kept", "inverse_mass_matvec_keep",
+                                             "inverse_mass_matvec_vjp_kept",
+                                             "centroidal_momentum_keep",
+                                             "centroidal_momentum_vjp_kept",
+                                             "constrained_dynamics_keep",
+                                             "constrained_dynamics_vjp_kept",
+                                             "constrained_step_keep",
+                                             "constrained_step_vjp_kept",
+                                             "impulse_dynamics_keep",
+                                             "impulse_dynamics_vjp_kept"})
+    assert set(calls) == set(at._NATIVES) - other_device
     for name, args in sorted(calls.items()):
         args = tuple(arg.detach().clone() if isinstance(arg, torch.Tensor) else arg for arg in args)
         if name == "checked_parameters":   # eager mode passes the version as an int

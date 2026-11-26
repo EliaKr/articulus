@@ -126,7 +126,8 @@ namespace articulus::cuda
             }
         }
 
-        template <class T>
+        // Staged: Minv in coordinate-major staging (detail/staged_matrices.hpp), transposed after.
+        template <class T, bool Staged>
         __global__ void inverse_mass_matrix_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, T* Minv)
         {
@@ -138,15 +139,15 @@ namespace articulus::cuda
             detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T, false> context { model, workspace, nullptr, nullptr, env,
-                nullptr, nullptr, nullptr, nullptr };
+            detail::DynamicsContext<T, false, false, false, Staged> context { model, workspace,
+                nullptr, nullptr, env, nullptr, nullptr, nullptr, nullptr };
             if (!articulus::detail::algorithm_core::inverse_mass_matrix(context, Minv)) {
                 context.poison_matrix(Minv);
             }
         }
 
         // Constraint-embedding Minv (algorithm/detail/core/inverse_mass_matrix_mimic.hpp).
-        template <class T>
+        template <class T, bool Staged>
         __global__ void inverse_mass_matrix_mimic_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, T* Minv)
         {
@@ -158,8 +159,8 @@ namespace articulus::cuda
             detail::KinematicsContext<T, true> kinematics_context { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T, true> context { model, workspace, nullptr, nullptr, env,
-                nullptr, nullptr, nullptr, nullptr };
+            detail::DynamicsContext<T, true, false, false, Staged> context { model, workspace,
+                nullptr, nullptr, env, nullptr, nullptr, nullptr, nullptr };
             if (!articulus::detail::algorithm_core::inverse_mass_matrix_clustered(context, Minv)) {
                 context.poison_matrix(Minv);
             }
@@ -322,11 +323,21 @@ namespace articulus::cuda
         if (mimic) {
             batch.ensure_mimic_cluster_storage();
         }
-        const auto kernel
-            = mimic ? inverse_mass_matrix_mimic_kernel<T> : inverse_mass_matrix_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_inverse_mass_matrix_threads_, stream,
-            "Minv kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
-            batch.minv_);
+        if (detail::stage_matrices(batch)) {
+            T* stage = batch.ensure_matrix_stage();
+            const auto kernel = mimic ? inverse_mass_matrix_mimic_kernel<T, true>
+                                      : inverse_mass_matrix_kernel<T, true>;
+            detail::launch_kernel(batch, kernel, batch.automatic_inverse_mass_matrix_threads_,
+                stream, "Minv kernel launch", batch.model_view(), batch.workspace_view(),
+                batch.q_data(), stage);
+            detail::stage_to_robot_major(batch, batch.minv_, stage, stream);
+        } else {
+            const auto kernel = mimic ? inverse_mass_matrix_mimic_kernel<T, false>
+                                      : inverse_mass_matrix_kernel<T, false>;
+            detail::launch_kernel(batch, kernel, batch.automatic_inverse_mass_matrix_threads_,
+                stream, "Minv kernel launch", batch.model_view(), batch.workspace_view(),
+                batch.q_data(), batch.minv_);
+        }
         const bool keep_rnea = batch.rnea_derivatives_valid_;
         const bool keep_aba = batch.aba_derivatives_valid_;
         batch.invalidate_computed_state();

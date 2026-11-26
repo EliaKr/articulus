@@ -19,13 +19,7 @@ from collections import defaultdict
 
 READ_FAMILIES = "dynamics,derivatives,jvp,vjp,center_of_mass,simulation"
 CONTROL_FAMILIES = "kinematics,jacobian"
-CONFIGURATIONS = [
-    ("arm", []),
-    ("go2", []),
-    ("g1", []),
-    ("talos", []),
-    ("talos", ["--mimic", "constrain"]),
-]
+MODELS = ("arm", "go2", "g1", "talos", "talos-mimic")
 
 
 def run(binary, arguments):
@@ -34,9 +28,8 @@ def run(binary, arguments):
     return list(csv.DictReader(io.StringIO(completed.stdout)))
 
 
-def key(row, mimic):
-    return (row["family"], row["model"] + ("+mimic" if mimic else ""), row["pose"], row["precision"],
-            row["scenario"], row["backend"], row["robots"], row["algorithm"], row["mode"])
+def key(row):
+    return (row["family"], row["model"], row["pose"], row["precision"], row["scenario"], row["backend"], row["robots"], row["algorithm"], row["mode"])
 
 
 def collect(args, executable, common, keep):
@@ -44,8 +37,7 @@ def collect(args, executable, common, keep):
     times = {name: defaultdict(list) for name in ("baseline", "shared", "per-robot")}
     checksums = {name: {} for name in times}
     for round_index in range(args.rounds):
-        for model, extra in CONFIGURATIONS:
-            mimic = bool(extra)
+        for model in MODELS:
             for variant in times:
                 directory = args.baseline if variant == "baseline" else args.build
                 parameters = ["--parameters", variant] if variant != "baseline" else []
@@ -53,11 +45,11 @@ def collect(args, executable, common, keep):
                 if variant != "per-robot":
                     families += "," + CONTROL_FAMILIES
                 rows = run(directory / executable,
-                           ["--model", model, "--family", families, *common, *extra, *parameters])
+                           ["--model", model, "--family", families, *common, *parameters])
                 for row in rows:
                     if keep(row):
-                        times[variant][key(row, mimic)].append(float(row["ns_per_robot"]))
-                        checksums[variant][key(row, mimic)] = row["checksum"]
+                        times[variant][key(row)].append(float(row["ns_per_robot"]))
+                        checksums[variant][key(row)] = row["checksum"]
         print(f"{executable}: round {round_index + 1}/{args.rounds} done", file=sys.stderr, flush=True)
     return times, checksums
 

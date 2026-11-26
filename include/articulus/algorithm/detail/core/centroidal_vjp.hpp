@@ -24,6 +24,38 @@ namespace articulus::detail::algorithm_core
             context, translation_twist(f.torque.cross(wrench.force) * inverse), q_bar);
     }
 
+    // centroidal_momentum(), also storing (c, l / M), the center of mass and its velocity along
+    // x, in `center` (one 6-vector in the frame arrays' layout): all that
+    // centroidal_momentum_vjp_from_center needs of the forward.
+    template <class Context>
+    ARTICULUS_HD void centroidal_momentum_keep_center(Context& context,
+        const typename Context::scalar_type* x, typename Context::scalar_type* h,
+        typename Context::scalar_type* center)
+    {
+        using value_type = typename Context::value_type;
+        const auto composite = composite_center(context, nullptr);
+        const auto wrench = world_momentum(context, x);
+        store_wrench(context, h, wrench_at_center(wrench, composite.com));
+        const value_type inverse = value_type(typename Context::scalar_type(1)) / composite.mass;
+        store_wrench(
+            context, center, SpatialForce<value_type> { composite.com, wrench.force * inverse });
+    }
+
+    // centroidal_momentum_vjp's q_bar and x_bar from what centroidal_momentum_keep_center stored
+    // for the same q and x: no composite center and no momentum sweeps.
+    template <class Context>
+    ARTICULUS_HD void centroidal_momentum_vjp_from_center(Context& context,
+        const typename Context::scalar_type* x, const typename Context::scalar_type* center,
+        const typename Context::scalar_type* f_input, typename Context::scalar_type* q_bar,
+        typename Context::scalar_type* x_bar)
+    {
+        using value_type = typename Context::value_type;
+        const SpatialForce<value_type> kept = context.load_frame_force(center, 0);
+        const SpatialForce<value_type> f = context.load_frame_force(f_input, 0);
+        add_world_momentum_cotangent(context, x, twist_at_origin(f, kept.torque), q_bar, x_bar);
+        add_world_map_transpose(context, translation_twist(f.torque.cross(kept.force)), q_bar);
+    }
+
     // y = dA_G(q, w) x and the gradients of f . y onto q_bar, w_bar and x_bar: the program at the
     // top of this file reversed. velocity() = V_i, c() = E_i, force() = F_i,
     // articulated_bias() = K_i, acceleration() = Kbar_i, force_cotangent() = Fbar_i,

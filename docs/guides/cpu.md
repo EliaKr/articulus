@@ -181,7 +181,7 @@ and the outputs, in that order. [Lessons 3 and 4](../tutorials/03-kinematics.md)
 
 - **External forces:** one `(torque, force)` wrench per body, the root included, in the body's frame.
 - **Cost:** RNEA and ABA visit each body once. CRBA also walks every body's ancestors, so its cost grows
-  with the tree's depth ([benchmarks](../benchmarks/results/dynamics.md)).
+  with the tree's depth ([benchmarks](../benchmarks/algorithms.md#crba)).
 - **ABA** needs every joint to move some inertia. Otherwise it throws with runtime validation on, and returns
   NaN without it ([Errors](errors.md)).
 - **More:** the Coriolis matrix, energies and centroidal quantities are in

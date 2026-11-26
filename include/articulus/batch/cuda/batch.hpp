@@ -33,6 +33,23 @@ namespace articulus::cuda
 
     // clang-format off
     /**
+     * @brief How CRBA and the inverse mass matrix write their per-robot `nv x nv` outputs.
+     *
+     * `staged`: coordinate-major into the batch's staging array, then transposed into the
+     * robot-major output (coalesced on both sides, one extra pass over the matrices). `direct`:
+     * straight into the output (one thread per robot, uncoalesced). `automatic` stages from a warp
+     * of robots on; the crossover depends on the GPU and the robot, so either can be forced.
+     */
+    // clang-format on
+    enum class MatrixStaging
+    {
+        automatic,
+        staged,
+        direct,
+    };
+
+    // clang-format off
+    /**
      * @brief CUDA block-size policy for batched articulated kernels.
      *
      * Use `automatic_config()` or zero for occupancy-based selection, or set a
@@ -53,6 +70,8 @@ namespace articulus::cuda
         // one robot per thread, while the whole batch fits on the device at once (threads_per_block
         // does not apply to those launches). False always uses the workspace kernels.
         bool block_scratch { true };
+        // CRBA's and the inverse mass matrix's output path (see MatrixStaging).
+        MatrixStaging matrix_staging { MatrixStaging::automatic };
 
         static constexpr LaunchConfig automatic_config() { return { automatic }; }
     };
@@ -131,6 +150,18 @@ namespace articulus::cuda
         template <class T> struct ConstraintAccess;
         template <class T> struct StepAccess;
         template <class T> struct ConfigurationAccess;
+        template <class T>
+        void aba_keep_factors(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
+        template <class T>
+        void aba_vjp_from_factors(const DeviceModel<T>&, Batch<T>&, const T*, cudaStream_t);
+        template <class T>
+        void inverse_mass_matvec_keep_factors(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
+        template <class T>
+        void inverse_mass_matvec_vjp_from_factors(
+            const DeviceModel<T>&, Batch<T>&, const T*, cudaStream_t);
+        template <class T> void rnea_keep_state(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
+        template <class T>
+        void rnea_vjp_from_state(const DeviceModel<T>&, Batch<T>&, const T*, cudaStream_t);
     } // namespace detail
 
     template <class T> void forward_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -802,7 +833,6 @@ namespace articulus::cuda
             cudaFree(mass_matvec_vjp_x_bar_);
             cudaFree(inverse_mass_matvec_vjp_q_bar_);
             cudaFree(inverse_mass_matvec_vjp_x_bar_);
-            cudaFree(inverse_mass_matvec_vjp_q_bar0_);
             cudaFree(inverse_mass_matvec_vjp_tau0_);
         }
 
@@ -851,6 +881,8 @@ namespace articulus::cuda
             block_scratch_aba_robots_ = -1;
             block_scratch_aba_jvp_robots_ = -1;
             block_scratch_aba_vjp_robots_ = -1;
+            block_scratch_aba_factor_robots_[0] = -1;
+            block_scratch_aba_factor_robots_[1] = -1;
             automatic_forward_kinematics_threads_ = 0;
             automatic_update_frames_threads_ = 0;
             automatic_jacobian_threads_ = 0;
@@ -880,6 +912,8 @@ namespace articulus::cuda
             automatic_centroidal_momentum_threads_ = 0;
             automatic_centroidal_momentum_jvp_threads_ = 0;
             automatic_centroidal_momentum_vjp_threads_ = 0;
+            automatic_centroidal_momentum_keep_center_threads_ = 0;
+            automatic_centroidal_momentum_vjp_from_center_threads_ = 0;
             automatic_centroidal_map_transpose_matvec_threads_ = 0;
             automatic_centroidal_map_transpose_matvec_jvp_threads_ = 0;
             automatic_centroidal_momentum_time_variation_threads_ = 0;
@@ -926,6 +960,15 @@ namespace articulus::cuda
             automatic_mass_matvec_vjp_threads_ = 0;
             automatic_inverse_mass_matvec_vjp_threads_ = 0;
             automatic_configuration_integrate_threads_ = 0;
+            for (int& threads : automatic_aba_factor_threads_) {
+                threads = 0;
+            }
+            for (int& threads : automatic_rnea_state_threads_) {
+                threads = 0;
+            }
+            for (int& threads : automatic_inverse_mass_factor_threads_) {
+                threads = 0;
+            }
             for (int& threads : automatic_step_threads_) {
                 threads = 0;
             }
@@ -2030,7 +2073,6 @@ namespace articulus::cuda
             mass_matvec_vjp_x_bar_ = detail::allocate<T>(count);
             inverse_mass_matvec_vjp_q_bar_ = detail::allocate<T>(count);
             inverse_mass_matvec_vjp_x_bar_ = detail::allocate<T>(count);
-            inverse_mass_matvec_vjp_q_bar0_ = detail::allocate<T>(count);
             inverse_mass_matvec_vjp_tau0_ = detail::allocate<T>(count);
         }
 
@@ -2078,12 +2120,6 @@ namespace articulus::cuda
         {
             ensure_inverse_mass_matvec_vjp_scratch_storage();
             return inverse_mass_matvec_vjp_x_bar_;
-        }
-
-        T* inverse_mass_matvec_vjp_q_bar0_device()
-        {
-            ensure_inverse_mass_matvec_vjp_scratch_storage();
-            return inverse_mass_matvec_vjp_q_bar0_;
         }
 
         T* inverse_mass_matvec_vjp_tau0_device()
@@ -2651,6 +2687,8 @@ namespace articulus::cuda
         int automatic_centroidal_momentum_threads_ { };
         int automatic_centroidal_momentum_jvp_threads_ { };
         int automatic_centroidal_momentum_vjp_threads_ { };
+        int automatic_centroidal_momentum_keep_center_threads_ { };
+        int automatic_centroidal_momentum_vjp_from_center_threads_ { };
         int automatic_centroidal_map_transpose_matvec_threads_ { };
         int automatic_centroidal_map_transpose_matvec_jvp_threads_ { };
         int automatic_centroidal_momentum_time_variation_threads_ { };
@@ -2687,6 +2725,14 @@ namespace articulus::cuda
         int automatic_configuration_integrate_threads_ { };
         // The step kernels (src/cuda/step.cu): update, its tangent and cotangent, and the finish.
         int automatic_step_threads_[4] { };
+        // The kept-factor ABA and its VJP (algorithm/cuda/detail/aba_factors.hpp), and their
+        // block-scratch robots per block (as block_scratch_aba_robots_).
+        int automatic_aba_factor_threads_[2] { };
+        int block_scratch_aba_factor_robots_[2] { -1, -1 };
+        // The kept-state RNEA and its VJP (algorithm/cuda/detail/rnea_state.hpp).
+        int automatic_rnea_state_threads_[2] { };
+        // The kept-factor inverse_mass_matvec and its VJP (algorithm/cuda/detail/aba_factors.hpp).
+        int automatic_inverse_mass_factor_threads_[2] { };
         // The configuration derivative kernels (src/cuda/configuration_derivatives.cu): the JVP,
         // VJP and dense Jacobians of integrate, difference and interpolate.
         int automatic_configuration_derivative_threads_[9] { };
@@ -2844,7 +2890,7 @@ namespace articulus::cuda
         // (ensure_constraint_matrices_storage), and the kernels' thread counts.
         T* constraint_matrices_ { };
         std::size_t constraint_matrices_size_ { };
-        int automatic_constraint_threads_[16] { };
+        int automatic_constraint_threads_[20] { };
         // JVP outputs (each allocated independently on first use, nv x batch).
         T* rnea_jvp_dtau_ { };
         T* mass_matvec_Mx_ { };
@@ -2874,16 +2920,14 @@ namespace articulus::cuda
         // internal rnea() primal pass still dereferences a real v pointer.
         // inverse_mass_matvec_vjp_y_bar_ is shared by both entry points (same role: a cotangent on
         // the respective function's own nv output).
-        // inverse_mass_matvec_vjp_q_bar0_/inverse_mass_matvec_vjp_tau0_ are the second internal
-        // rnea_vjp pass's own q_bar/tau outputs (see articulus::mass_matvec_vjp's own derivation),
-        // combined into the first pass's buffers by the host wrapper.
+        // inverse_mass_matvec_vjp_tau0_ takes the M z that inverse_mass_matvec_vjp's internal
+        // mass_matvec_vjp computes and discards.
         T* inverse_mass_matvec_vjp_zero_v_ { };
         T* inverse_mass_matvec_vjp_y_bar_ { };
         T* mass_matvec_vjp_q_bar_ { };
         T* mass_matvec_vjp_x_bar_ { };
         T* inverse_mass_matvec_vjp_q_bar_ { };
         T* inverse_mass_matvec_vjp_x_bar_ { };
-        T* inverse_mass_matvec_vjp_q_bar0_ { };
         T* inverse_mass_matvec_vjp_tau0_ { };
         int automatic_mass_matvec_vjp_threads_ { };
         int automatic_inverse_mass_matvec_vjp_threads_ { };
@@ -4196,6 +4240,22 @@ namespace articulus::cuda
         template <class U> friend struct detail::ConstraintAccess;
         template <class U> friend struct detail::StepAccess;
         template <class U> friend struct detail::ConfigurationAccess;
+        template <class U>
+        friend void detail::aba_keep_factors(const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
+        template <class U>
+        friend void detail::aba_vjp_from_factors(
+            const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
+        template <class U>
+        friend void detail::inverse_mass_matvec_keep_factors(
+            const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
+        template <class U>
+        friend void detail::inverse_mass_matvec_vjp_from_factors(
+            const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
+        template <class U>
+        friend void detail::rnea_keep_state(const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
+        template <class U>
+        friend void detail::rnea_vjp_from_state(
+            const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
         template <class U>
         friend void coriolis_matrix(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>

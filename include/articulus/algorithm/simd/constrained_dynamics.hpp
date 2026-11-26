@@ -416,14 +416,26 @@ namespace articulus::simd
             });
         }
 
+        // A cotangent solved on the factors of a direct_run: each robot's K (w1, y) = (b1,
+        // -lambda_bar), with lambda_bar projected for redundant contacts; w1 into `w1` and w2 = -y
+        // into `w2` (b1 and lambda_bar null are zero).
+        template <class T> struct DirectCotangent
+        {
+            const T* b1 { };
+            const T* lambda_bar { };
+            T* w1 { };
+            T* w2 { };
+        };
+
         // The direct solve of every robot: the free dynamics (or the impulses' free residual)
         // with the maps in a pass, then each robot's x and y of K (x, y) = (0, -r); x is added
         // to `jump`'s robot. Per-robot iterations and residuals go to `status` (2 per robot).
+        // With a `cotangent`, it is solved on the same factors.
         template <class T, int Width, class Free>
         ConstraintResult<T> direct_run(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
             const T* references, const ConstraintExternal<T>& external, ConstraintBatch<T>& d,
-            T* jump, T* forces, Free&& free)
+            T* jump, T* forces, Free&& free, const DirectCotangent<T>* cotangent = nullptr)
         {
             const std::size_t B = d.B, N = d.N, K = d.K;
             T* r = workspace.constraint_values(2, set.force_dimension());
@@ -450,6 +462,19 @@ namespace articulus::simd
                 status[2 * robot + 1] = articulus::detail::direct_residual(direct, x, b2);
                 scatter(jump, N, robot, x, true);
                 scatter(forces, K, robot, y);
+                if (cotangent != nullptr) {
+                    // b1 in x: direct_solve reads it before writing x.
+                    gather(cotangent->b1, N, robot, x);
+                    gather(cotangent->lambda_bar, K, robot, b2, T(-1));
+                    if (articulus::detail::direct_singular(direct)) {
+                        articulus::detail::direct_project_cotangent(direct, b2, b2);
+                    }
+                    articulus::detail::direct_solve(
+                        direct, cotangent->b1 != nullptr ? x : nullptr, b2, x, y);
+                    articulus::detail::negate_values(y, static_cast<int>(K));
+                    scatter(cotangent->w1, N, robot, x);
+                    scatter(cotangent->w2, K, robot, y);
+                }
             };
             Pack<T, Width>* packs = reserve_constraint_packs(d, workspace);
             workspace.parallel_for(workspace.packed_batch_size(), [&](int pack, int worker) {
@@ -483,6 +508,23 @@ namespace articulus::simd
                     status[2 * (base + lane)] = T(iterations);
                     status[2 * (base + lane) + 1] = residual.lane(lane);
                 }
+                if (cotangent != nullptr) {
+                    // A pack solves only with exact factors: no projection.
+                    for (std::size_t i = 0; i < N; ++i) {
+                        x[i] = gather_pack<T, Width>(cotangent->b1, i, N, B, base);
+                    }
+                    for (std::size_t c = 0; c < K; ++c) {
+                        b2[c] = gather_pack<T, Width>(cotangent->lambda_bar, c, K, B, base, T(-1));
+                    }
+                    articulus::detail::direct_solve(
+                        direct, cotangent->b1 != nullptr ? x : nullptr, b2, x, y);
+                    for (std::size_t i = 0; i < N; ++i) {
+                        scatter_pack(cotangent->w1, i, N, B, base, x[i]);
+                    }
+                    for (std::size_t c = 0; c < K; ++c) {
+                        scatter_pack(cotangent->w2, c, K, B, base, -y[c]);
+                    }
+                }
             });
             ConstraintResult<T> result { };
             for (std::size_t robot = 0; robot < B; ++robot) {
@@ -490,6 +532,32 @@ namespace articulus::simd
                 result.residual = std::max(result.residual, status[2 * robot + 1]);
             }
             return result;
+        }
+
+        // The direct constrained_aba on the batch `d` (from constraint_batch, at least 2 B extra
+        // entries), which then holds M, J_c and the frames for a tangent or cotangent; with a
+        // `cotangent`, also that (on the same factors).
+        template <class T, int Width>
+        ConstraintResult<T> direct_constrained_aba(const Model<T>& model,
+            Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
+            const T* tau, const ConstraintSettings<T>& settings, T* a, T* lambda,
+            const T* references, const ConstraintExternal<T>& external, ConstraintBatch<T>& d,
+            const DirectCotangent<T>* cotangent = nullptr)
+        {
+            const int nv = model.nv();
+            return direct_run(
+                model, workspace, set, settings, q, references, external, d, a, lambda,
+                [&](auto& context, auto& block, int packed_robot, T* r) {
+                    context.v_input = block.input(v, nv);
+                    context.tau_input = block.input(tau, nv);
+                    T* pack_a = block.output(nv);
+                    context.acceleration_output = pack_a;
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                    articulus::detail::algorithm_core::constraint_free_dynamics(
+                        context, workspace.root_acceleration(packed_robot), settings, r);
+                    block.store(pack_a, a, nv);
+                },
+                cotangent);
         }
 
         template <class T, int Width>
@@ -502,17 +570,8 @@ namespace articulus::simd
             if (settings.solver == ConstraintSolver::Direct) {
                 auto d = constraint_batch(
                     model, workspace, set, q, 2 * static_cast<std::size_t>(workspace.batch_size()));
-                return direct_run(model, workspace, set, settings, q, references, external, d, a,
-                    lambda, [&](auto& context, auto& block, int packed_robot, T* r) {
-                        context.v_input = block.input(v, nv);
-                        context.tau_input = block.input(tau, nv);
-                        T* pack_a = block.output(nv);
-                        context.acceleration_output = pack_a;
-                        articulus::detail::algorithm_core::forward_velocities(context);
-                        articulus::detail::algorithm_core::constraint_free_dynamics(
-                            context, workspace.root_acceleration(packed_robot), settings, r);
-                        block.store(pack_a, a, nv);
-                    });
+                return direct_constrained_aba(
+                    model, workspace, set, q, v, tau, settings, a, lambda, references, external, d);
             }
             return constraint_run(model, workspace, set, settings, q, references, false, external,
                 [&](auto& context, auto& block, int packed_robot) {
@@ -529,6 +588,28 @@ namespace articulus::simd
                 });
         }
 
+        // The direct impulse_dynamics on the batch `d`, as direct_constrained_aba.
+        template <class T, int Width>
+        ConstraintResult<T> direct_impulse_dynamics(const Model<T>& model,
+            Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
+            T restitution, const ConstraintSettings<T>& settings, T* v_plus, T* impulse,
+            ConstraintBatch<T>& d, const DirectCotangent<T>* cotangent = nullptr)
+        {
+            const int nv = model.nv();
+            const std::size_t count = static_cast<std::size_t>(workspace.batch_size()) * nv;
+            std::copy(v, v + count, v_plus);
+            return direct_run(
+                model, workspace, set, settings, q, static_cast<const T*>(nullptr),
+                ConstraintExternal<T> { }, d, v_plus, impulse,
+                [&](auto& context, auto& block, int, T* r) {
+                    context.v_input = block.input(v, nv);
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                    articulus::detail::algorithm_core::impulse_free_residual(
+                        context, Pack<T, Width>(restitution), r);
+                },
+                cotangent);
+        }
+
         template <class T, int Width>
         ConstraintResult<T> impulse_dynamics(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const T* q, const T* v, T restitution,
@@ -538,16 +619,8 @@ namespace articulus::simd
             if (settings.solver == ConstraintSolver::Direct) {
                 auto d = constraint_batch(
                     model, workspace, set, q, 2 * static_cast<std::size_t>(workspace.batch_size()));
-                const std::size_t count = static_cast<std::size_t>(workspace.batch_size()) * nv;
-                std::copy(v, v + count, v_plus);
-                return direct_run(model, workspace, set, settings, q,
-                    static_cast<const T*>(nullptr), ConstraintExternal<T> { }, d, v_plus, impulse,
-                    [&](auto& context, auto& block, int, T* r) {
-                        context.v_input = block.input(v, nv);
-                        articulus::detail::algorithm_core::forward_velocities(context);
-                        articulus::detail::algorithm_core::impulse_free_residual(
-                            context, Pack<T, Width>(restitution), r);
-                    });
+                return direct_impulse_dynamics(
+                    model, workspace, set, q, v, restitution, settings, v_plus, impulse, d);
             }
             return constraint_run(model, workspace, set, settings, q,
                 static_cast<const T*>(nullptr), false, ConstraintExternal<T> { },

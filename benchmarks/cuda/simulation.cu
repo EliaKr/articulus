@@ -241,18 +241,22 @@ namespace articulus::benchmarks
             using T = typename decltype(tag)::type;
             for (const auto& scenario : selected_scenarios(options.simulation_scenario)) {
                 for (const ModelSpec& spec : selected_models(options, true)) {
+                    if (spec.floating) {
+                        continue;
+                    }
                     auto host_model = load_model(spec, options, scenario.free_floating_base);
                     std::vector<std::string> force_frames;
                     if (uses_floating_balance(scenario)) {
-                        for (const std::string_view link : external_force_frames(spec.name)) {
+                        for (const std::string_view link :
+                            external_force_frames(robot_name(spec))) {
                             force_frames.push_back(
-                                ensure_articulus_force_frame(host_model, spec.name, link));
+                                ensure_articulus_force_frame(host_model, robot_name(spec), link));
                         }
                     }
                     for (const std::string_view pose :
-                        selected_poses(options.pose, spec.name == "go2")) {
+                        simulation_poses(options.pose, robot_name(spec) == "go2")) {
                         BatchState<double> source(host_model, 1);
-                        fill_state(host_model, source, pose, false);
+                        fill_state(host_model, source, pose);
                         std::vector<double> initial_q(static_cast<std::size_t>(host_model.nq()));
                         for (int c = 0; c < host_model.nq(); ++c) {
                             initial_q[static_cast<std::size_t>(c)] = source.q_of(0)[c];
@@ -261,8 +265,8 @@ namespace articulus::benchmarks
                         if (uses_floating_balance(scenario)) {
                             // Panda has a single contact frame: start directly at the
                             // full-wrench fallback (same heuristic as the host rows).
-                            const auto wrenches = solve_static_contact_wrenches(
-                                host_model, initial_q.data(), force_frames, spec.name == "panda");
+                            const auto wrenches = solve_static_contact_wrenches(host_model,
+                                initial_q.data(), force_frames, robot_name(spec) == "panda");
                             external_forces
                                 = combine_frame_external_forces(host_model, force_frames, wrenches);
                         }
@@ -271,7 +275,8 @@ namespace articulus::benchmarks
                                 << options.simulation_steps << " steps of " << simulation_timestep
                                 << " s; " << scenario.description;
                         report().begin_section({ std::string(spec.name), std::string(spec.label),
-                            std::string(pose), { }, std::string(scenario.name), details.str() });
+                            std::string(pose), { }, std::string(scenario.name), details.str(),
+                            spec.mimic, spec.pinocchio });
                         if (report().wants("SE-Euler-" + std::string(scenario.name))) {
                             run_cuda_simulation_model<T>(
                                 options, scenario, host_model, initial_q, external_forces);

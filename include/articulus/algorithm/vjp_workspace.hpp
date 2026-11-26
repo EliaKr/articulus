@@ -57,14 +57,10 @@ namespace articulus
         std::vector<SpatialForce<T>> mass_solve_force;
         std::vector<SpatialMotion<T>> mass_solve_acceleration;
         // mass_matvec_vjp() and inverse_mass_matvec_vjp() only, nv each: the zero velocity and
-        // acceleration of their RNEA evaluations (stays zero), the outputs of the two rnea_vjp()
-        // calls that are combined or discarded, and the outputs of the nested mass_matvec_vjp().
+        // acceleration of their RNEA evaluation (stays zero), the v_bar it discards, and the
+        // outputs of the nested mass_matvec_vjp().
         std::vector<T> mass_zero;
-        std::vector<T> mass_tau;
-        std::vector<T> mass_tau_at_zero;
-        std::vector<T> mass_q_bar_at_zero;
         std::vector<T> mass_v_bar;
-        std::vector<T> mass_a_bar_at_zero;
         std::vector<T> mass_y;
         std::vector<T> mass_x_bar;
 
@@ -77,11 +73,7 @@ namespace articulus
             mass_solve_force(static_cast<std::size_t>(njoints)),
             mass_solve_acceleration(static_cast<std::size_t>(njoints)),
             mass_zero(static_cast<std::size_t>(model.nv()), T(0)),
-            mass_tau(static_cast<std::size_t>(model.nv())),
-            mass_tau_at_zero(static_cast<std::size_t>(model.nv())),
-            mass_q_bar_at_zero(static_cast<std::size_t>(model.nv())),
             mass_v_bar(static_cast<std::size_t>(model.nv())),
-            mass_a_bar_at_zero(static_cast<std::size_t>(model.nv())),
             mass_y(static_cast<std::size_t>(model.nv())),
             mass_x_bar(static_cast<std::size_t>(model.nv())),
             model_(&model)

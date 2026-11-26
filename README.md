@@ -199,20 +199,18 @@ precision with double-precision baselines.
 | CRBA | 0.94x – 1.25x | 0.94x – 1.41x | 0.85x – 1.19x |
 
 Scalar-CPU CRBA has runtime comparable to Pinocchio, with time ratios of 0.94x–1.25x (see the
-[dynamics results](docs/benchmarks/results/dynamics.md) for profiling details). Scalar-CPU RNEA and ABA show
+[algorithm tables](docs/benchmarks/algorithms.md#crba) for profiling details). Scalar-CPU RNEA and ABA show
 1.52x–2.25x speedups relative to Pinocchio. Against Pinocchio on its fastest thread count, SIMD
 is 2.04x–3.13x faster for RNEA and ABA at 4096 robots (0.78x–1.75x for CRBA, which is behind on
 Talos) and CUDA 1.85x–11.86x depending on the algorithm and precision. At 256 robots SIMD still leads (1.31x–2.49x for RNEA and ABA).
 
-Optional cross-library comparisons are also in `scripts/benchmarks/`: against
-[Bard](https://github.com/YueWang996/bard-pytorch-dynamics) in `bard_benchmark.py`, against
-[frax](https://github.com/StanfordASL/frax) (RNEA, forward dynamics, CRBA and their VJPs, JAX
-autodiff against the analytical VJPs) in `frax_benchmark.py`, and against
-[GRiD](https://github.com/A2R-Lab/GRiD) (RNEA/ABA/CRBA/Minv, fed Articulus's own Go2/G1 URDFs so
-both libraries load byte-identical models) in `grid_benchmark.py`; see
-[Running the benchmarks](docs/benchmarks/running.md) for the exact
-invocations and [Cross-library comparisons](docs/benchmarks/cross-library.md) for the
-results. Articulus has lower measured runtimes than Bard except for three configurations
+Cross-library comparisons are in `scripts/benchmarks/`: `cross_library.py` times
+[frax](https://github.com/StanfordASL/frax), [Bard](https://github.com/YueWang996/bard-pytorch-dynamics)
+and [GRiD](https://github.com/A2R-Lab/GRiD) on the same algorithms and models, and
+`problem_benchmark.py` times whole problems on them and on Pinocchio; see
+[Running the benchmarks](docs/benchmarks/running.md) for the exact invocations and
+[Individual algorithms](docs/benchmarks/algorithms.md) and
+[Whole problems](docs/benchmarks/problems.md) for the results. Articulus has lower measured runtimes than Bard except for three configurations
 (the G1 double-precision Jacobian on the CPU from 1024 robots). Relative to frax, Articulus has
 lower runtimes in every measured CPU configuration (3.1–15x speedups on dynamics, up to 54x on
 VJPs at 4096 robots) and all but two GPU configurations (G1 in double precision at one robot);

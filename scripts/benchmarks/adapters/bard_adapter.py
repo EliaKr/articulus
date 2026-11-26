@@ -1,0 +1,201 @@
+"""Bard (https://github.com/YueWang996/bard-pytorch-dynamics), PyTorch on the CPU or the GPU.
+
+Bard computes from kinematics cached by ``update_kinematics(q, v)``; every timed call includes
+it, since Articulus's algorithms compute their kinematics from (q, v) too. The derivatives and
+products go through forward-mode autodiff (``torch.func.jvp``): reverse mode fails on Bard's
+in-place updates ("modified by an inplace operation"), and a JVP needs a fresh Bard data object
+per call (it fails on a captured one), which the timed call includes. A dense derivative is one
+batched JVP per input coordinate (a column of every robot's Jacobian). M x is Bard's CRBA times
+x. Bard has no M^-1, so no Minv rows, and no VJPs. The kinematics are compiled
+(``enable_compilation``). Without Triton installed (its kernels fail under torch.func.jvp, and
+were no faster for these rows), torch.compile runs on the CPU only.
+
+Bard's floating base: q = [p, quaternion wxyz, joints], v and tau = [linear; angular, joints];
+its joints follow its own order (matched to Articulus's by name).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from . import Operation
+from common import URDFS
+
+
+class Adapter:
+    def __init__(self, args):
+        import torch
+        import bard
+
+        self.torch, self.bard, self.args = torch, bard, args
+        if args.device == "cpu":
+            torch.set_num_threads(args.threads)
+            torch.set_num_interop_threads(1)
+        self.dtype = torch.float64 if args.precision == "double" else torch.float32
+        self.device = torch.device(args.device)
+
+    def supports(self, variant: str) -> bool:
+        return not variant.endswith("-mimic")
+
+    def load(self, variant, urdf, floating, model, max_robots):
+        bard = self.bard
+        robot = bard.build_model_from_urdf(str(URDFS[urdf]), floating_base=floating).to(
+            dtype=self.dtype, device=self.device)
+        # torch.compile of Bard's kinematics (its dynamics stay eager): G1, RNEA with
+        # update_kinematics, 16 robots, 25% faster on one CPU thread. It needs Triton on the GPU.
+        robot.enable_compilation(self.device.type == "cpu")
+        if robot.nq != model.nq or robot.nv != model.nv:
+            raise RuntimeError(f"{variant}: Bard dimensions ({robot.nq}, {robot.nv}) differ from "
+                               f"Articulus ({model.nq}, {model.nv})")
+        return Loaded(self, robot, floating, model, max_robots)
+
+
+class Loaded:
+    def __init__(self, adapter: Adapter, robot, floating: bool, model, max_robots: int):
+        self.adapter, self.robot, self.floating = adapter, robot, floating
+        self.data = adapter.bard.create_data(robot, max_batch_size=max_robots)
+        # perm[i] = the Articulus coordinate of Bard's tangent coordinate i.
+        base = 6 if floating else 0
+        articulus_index = {model.joint_name(body): model.v_index[body]
+                           for body in range(1, model.num_bodies) if model.v_index[body] >= base}
+        self.perm = np.array(list(range(base))
+                             + [articulus_index[name] for name in robot.get_joint_names()])
+
+    # ---- layouts ----
+
+    def to_bard(self, states):
+        """Bard's layout of every input letter (q, v, a, t(au), d(irection), Q (q tangent))."""
+        perm = self.perm
+        q, v, a, tau, d = states.q, states.v, states.a, states.tau, states.direction
+        joints_q = q[:, (perm[6:] + 1) if self.floating else perm]
+        if self.floating:
+            q = np.concatenate([q[:, 4:7], q[:, 0:4], joints_q], axis=1)
+            order = np.r_[3:6, 0:3, perm[6:]]
+        else:
+            q, order = joints_q, perm
+        v, a, tau, d = v[:, order], a[:, order], tau[:, order], d[:, order]
+        # The q tangent: the joints' entries of d, and d's base entries for the 7 base values.
+        dq = np.concatenate([np.resize(d[:, :6], (d.shape[0], 7)), d[:, 6:]], axis=1) \
+            if self.floating else d
+        return {"q": q, "v": v, "a": a, "t": tau, "d": d, "Q": dq}
+
+    def to_articulus(self, x: np.ndarray, matrix: bool) -> np.ndarray:
+        """Bard's tangent order -> Articulus's along the last axis (and the one before)."""
+        inverse = np.argsort(self.perm)
+        x = x[..., inverse]
+        return x[..., inverse, :] if matrix else x
+
+    def tensor(self, x):
+        torch = self.adapter.torch
+        return torch.as_tensor(np.ascontiguousarray(x), dtype=self.adapter.dtype,
+                               device=self.adapter.device)
+
+    # ---- rows ----
+
+    def operations(self, states):
+        torch, bard, robot = self.adapter.torch, self.adapter.bard, self.robot
+        robots = states.q.shape[0]
+        host = self.to_bard(states)
+        device = {key: self.tensor(value) for key, value in host.items()}
+        cuda = self.adapter.args.device == "cuda"
+
+        def sync():
+            if cuda:
+                torch.cuda.synchronize()
+
+        data = self.data
+
+        def rnea(q, v, a, data=None):
+            data = data if data is not None else bard.create_data(robot, max_batch_size=robots)
+            bard.update_kinematics(robot, data, q, v)
+            return bard.rnea(robot, data, a)
+
+        def aba(q, v, tau, data=None):
+            data = data if data is not None else bard.create_data(robot, max_batch_size=robots)
+            bard.update_kinematics(robot, data, q, v)
+            return bard.aba(robot, data, tau)
+
+        def crba(q):
+            bard.update_kinematics(robot, data, q, None)
+            return bard.crba(robot, data)
+
+        def jvp(f, primals, tangents):
+            return torch.func.jvp(f, primals, tangents)
+
+        def dense(f, primals):
+            """Every robot's Jacobian of f with respect to each primal, one JVP per column."""
+            blocks = []
+            for index, primal in enumerate(primals):
+                columns = []
+                for k in range(primal.shape[1]):
+                    tangents = [torch.zeros_like(p) for p in primals]
+                    tangents[index][:, k] = 1
+                    columns.append(jvp(f, tuple(primals), tuple(tangents))[1])
+                blocks.append(torch.stack(columns, dim=-1))
+            return blocks
+
+        q, v, a, tau, d, dq = (device[k] for k in "qvatdQ")
+        functions = {
+            "RNEA": lambda: rnea(q, v, a, data),
+            "ABA": lambda: aba(q, v, tau, data),
+            "CRBA": lambda: crba(q),
+            "RNEA-deriv": lambda: dense(lambda q_, v_: rnea(q_, v_, a), (q, v)),
+            "ABA-deriv": lambda: dense(aba, (q, v, tau)),
+            "RNEA-jvp": lambda: jvp(rnea, (q, v, a), (dq, d, d)),
+            "ABA-jvp": lambda: jvp(aba, (q, v, tau), (dq, d, d)),
+            "M-matvec": lambda: torch.bmm(crba(q), d.unsqueeze(-1)).squeeze(-1),
+        }
+        letters = {"RNEA": "qva", "ABA": "qvt", "CRBA": "q", "RNEA-deriv": "qva",
+                   "ABA-deriv": "qvt", "RNEA-jvp": "qvaQd", "ABA-jvp": "qvtQd", "M-matvec": "qd"}
+
+        operations = {}
+        for row, function in functions.items():
+            def compute(function=function, row=row):
+                with torch.inference_mode(mode=not row.endswith(("-deriv", "-jvp"))):
+                    return function()
+
+            def end_to_end(row=row):
+                placed = {k: self.tensor(host[k]) for k in letters[row]}
+                with torch.inference_mode(mode=not row.endswith(("-deriv", "-jvp"))):
+                    out = self.call_with(row, placed, rnea, aba, crba, jvp, dense)
+                return [o.cpu().numpy() for o in (out if isinstance(out, (list, tuple)) else [out])]
+
+            operations[row] = Operation(compute, sync, end_to_end if cuda else None,
+                                        lambda row=row, compute=compute: self.checked(row, compute()))
+        return operations
+
+    def call_with(self, row, x, rnea, aba, crba, jvp, dense):
+        torch = self.adapter.torch
+        if row == "RNEA":
+            return rnea(x["q"], x["v"], x["a"], self.data)
+        if row == "ABA":
+            return aba(x["q"], x["v"], x["t"], self.data)
+        if row == "CRBA":
+            return crba(x["q"])
+        if row == "RNEA-deriv":
+            return dense(lambda q_, v_: rnea(q_, v_, x["a"]), (x["q"], x["v"]))
+        if row == "ABA-deriv":
+            return dense(aba, (x["q"], x["v"], x["t"]))
+        if row == "RNEA-jvp":
+            return jvp(rnea, (x["q"], x["v"], x["a"]), (x["Q"], x["d"], x["d"]))
+        if row == "ABA-jvp":
+            return jvp(aba, (x["q"], x["v"], x["t"]), (x["Q"], x["d"], x["d"]))
+        return torch.bmm(crba(x["q"]), x["d"].unsqueeze(-1)).squeeze(-1)
+
+    def checked(self, row: str, output) -> np.ndarray:
+        """The output Articulus's reference returns for `row`, in Articulus's layout."""
+        if row.endswith("-deriv"):
+            output = output[0]
+        elif row.endswith("-jvp"):
+            output = output[1]
+        result = output.detach().cpu().numpy().astype(np.float64)
+        if self.floating:     # checked at the nominal pose: values only
+            swap = lambda x: np.concatenate([x[..., 3:6], x[..., 0:3], x[..., 6:]], axis=-1)
+            if row == "CRBA":
+                result = swap(np.swapaxes(swap(result), -1, -2))
+            else:
+                result = swap(result)
+            inverse = np.argsort(np.r_[0:6, self.perm[6:]])
+            result = result[..., inverse]
+            return result[..., inverse, :] if row == "CRBA" else result
+        return self.to_articulus(result, row in ("CRBA", "RNEA-deriv", "ABA-deriv"))

@@ -2,6 +2,12 @@
 
 #include <articulus/cuda.hpp>
 
+#include <articulus/algorithm/cuda/detail/aba_factors.hpp>
+#include <articulus/algorithm/cuda/detail/centroidal_center.hpp>
+#include <articulus/algorithm/cuda/detail/constrained_factors.hpp>
+#include <articulus/algorithm/cuda/detail/rnea_state.hpp>
+#include <articulus/algorithm/cuda/detail/step_factors.hpp>
+
 #include <cuda_runtime_api.h>
 
 #include <map>
@@ -2518,6 +2524,126 @@ namespace articulus_py
                 nb::arg("out").none() = nb::none(),
                 "(a, lambda, q_bar, v_bar, tau_bar) for the CUDA (batch, nv) cotangent a_bar and "
                 "(batch, force_dimension) lambda_bar.");
+            // Private (articulus.torch): constrained_aba_cuda with the recursive solver also
+            // writing its factors, a and mu into a caller-owned device array
+            // (algorithm/cuda/detail/constrained_factors.hpp; _aba_kept_entries_cuda + robots
+            // entries), and constrained_aba_vjp_cuda's cotangents from it.
+            m.def(
+                "_constrained_aba_keep_factors_cuda",
+                [=](B& b, std::uintptr_t kept, std::size_t entries,
+                    const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references,
+                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(
+                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    const T* refs = direct.references(0, references);
+                    auto s = constraint_settings<T>(settings);
+                    T* a = direct.output(0, 1, n);
+                    T* lambda = direct.guessed(1, 2, s, lambda_guess, rows);
+                    cu::detail::constrained_aba_keep_factors(b.model.device, b.batch, s, a, lambda,
+                        refs, reinterpret_cast<T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1));
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "settings"_a = none,
+                "references"_a = none, "lambda_guess"_a = none, "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_constrained_aba_vjp_from_factors_cuda",
+                [=](B& b, std::uintptr_t kept, std::size_t entries, const CudaIn2<T>& lambda,
+                    const CudaIn2<T>& a_bar, const std::optional<CudaIn2<T>>& lambda_bar,
+                    const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(
+                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    const T* refs = direct.references(0, references);
+                    const T* abar = direct.input(1, a_bar, n);
+                    const T* lbar = lambda_bar ? direct.input(2, *lambda_bar, rows) : nullptr;
+                    const T* lam = direct.input(3, lambda, rows);
+                    auto s = constraint_settings<T>(settings);
+                    T* q_bar = direct.output(0, 5, n);
+                    T* v_bar = direct.output(1, 6, n);
+                    T* tau_bar = direct.output(2, 7, n);
+                    cu::detail::constrained_aba_vjp_from_factors(b.model.device, b.batch, s, abar,
+                        lbar, lam, q_bar, v_bar, tau_bar, refs, reinterpret_cast<const T*>(kept),
+                        cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2));
+                },
+                "batch"_a, "kept"_a, "entries"_a, "lambda"_a, "a_bar"_a, nb::kw_only(),
+                "lambda_bar"_a = none, "settings"_a = none, "references"_a = none, "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            // Private (articulus.torch): impulse_dynamics_cuda with the recursive solver also
+            // keeping its factors, the velocity jump (in a's place) and mu (as
+            // _constrained_aba_keep_factors_cuda), and impulse_dynamics_vjp_cuda from it.
+            m.def(
+                "_impulse_dynamics_keep_factors_cuda",
+                [=](B& b, std::uintptr_t kept, std::size_t entries, T restitution,
+                    const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& impulse_guess, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(
+                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    auto s = constraint_settings<T>(settings);
+                    T* v_plus = direct.output(0, 1, n);
+                    T* impulse = direct.guessed(1, 2, s, impulse_guess, rows);
+                    cu::detail::impulse_dynamics_keep_factors(b.model.device, b.batch, restitution,
+                        s, v_plus, impulse, reinterpret_cast<T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1));
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "restitution"_a = T(0),
+                "settings"_a = none, "impulse_guess"_a = none, "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_impulse_dynamics_vjp_from_factors_cuda",
+                [=](B& b, std::uintptr_t kept, std::size_t entries, const CudaIn2<T>& impulse,
+                    const CudaIn2<T>& v_plus_bar, const std::optional<CudaIn2<T>>& impulse_bar,
+                    T restitution, const PyConstraintSettings* settings, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(
+                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    const T* vbar = direct.input(1, v_plus_bar, n);
+                    const T* ibar = impulse_bar ? direct.input(2, *impulse_bar, rows) : nullptr;
+                    const T* imp = direct.input(3, impulse, rows);
+                    auto s = constraint_settings<T>(settings);
+                    T* q_bar = direct.output(0, 5, n);
+                    T* v_bar = direct.output(1, 6, n);
+                    cu::detail::impulse_dynamics_vjp_from_factors(b.model.device, b.batch,
+                        restitution, s, vbar, ibar, imp, q_bar, v_bar,
+                        reinterpret_cast<const T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1));
+                },
+                "batch"_a, "kept"_a, "entries"_a, "impulse"_a, "v_plus_bar"_a, nb::kw_only(),
+                "impulse_bar"_a = none, "restitution"_a = T(0), "settings"_a = none, "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             // ---- semi-implicit Euler steps (cu::step, cu::constrained_step) ------------------
             m.def(
                 "step_cuda",
@@ -2585,6 +2711,53 @@ namespace articulus_py
                 "(q_bar, v_bar, tau_bar) for the CUDA (batch, nv) cotangents of q_next (tangent "
                 "layout) and v_next; v_next is step_cuda's own output, the state the uploaded one. "
                 "The contact forces' cotangent is then contact_force_bar_cuda().");
+            // Private (articulus.torch): step_cuda also writing its ABA's factorization and a into
+            // a caller-owned device array (as _aba_keep_factors_cuda), and step_vjp_cuda from it.
+            m.def(
+                "_step_keep_factors_cuda",
+                [=](B& b, T dt, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(cu::detail::aba_factor_layout(b.batch).entries() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    T* q_next = direct.output(0, 0, b.nq());
+                    T* v_next = direct.output(1, 1, b.nv());
+                    cu::detail::step_keep_factors(b.model.device, b.batch, dt, q_next, v_next,
+                        reinterpret_cast<T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1));
+                },
+                "batch"_a, "dt"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_step_vjp_from_factors_cuda",
+                [=](B& b, T dt, const CudaIn2<T>& v_next,
+                    const std::optional<CudaIn2<T>>& q_next_bar,
+                    const std::optional<CudaIn2<T>>& v_next_bar, std::uintptr_t kept,
+                    std::size_t entries, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(cu::detail::aba_factor_layout(b.batch).entries() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    const T* next = direct.input(0, v_next, b.nv());
+                    const T* pq = direct.optional_input(1, q_next_bar, b.nv());
+                    const T* pv = direct.optional_input(2, v_next_bar, b.nv());
+                    T* q_bar = direct.output(0, 3, b.nv());
+                    T* v_bar = direct.output(1, 4, b.nv());
+                    T* tau_bar = direct.output(2, 5, b.nv());
+                    cu::detail::step_vjp_from_factors(b.model.device, b.batch, dt, next, pq, pv,
+                        q_bar, v_bar, tau_bar, reinterpret_cast<const T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2));
+                },
+                "batch"_a, "dt"_a, "v_next"_a, nb::kw_only(), "q_next_bar"_a = none,
+                "v_next_bar"_a = none, "kept"_a, "entries"_a, "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             // ---- configuration: integrate, difference, interpolate and their derivatives ----
             // CUDA (batch, nq) configurations and (batch, nv) tangents, transposed on the device
             // through the scratch slots; tangents of a configuration in the tangent layout of v.
@@ -3077,6 +3250,74 @@ namespace articulus_py
                 "(lambda, q_bar, v_bar, tau_bar) for the CUDA cotangents of q_next (tangent "
                 "layout), v_next and lambda; tau_bar is also the cotangent of any external J_e^T "
                 "f_e added to tau.");
+            // Private (articulus.torch): constrained_step_cuda with the recursive solver also
+            // keeping its dynamics' factors, a and mu in a caller-owned device array (as
+            // _constrained_aba_keep_factors_cuda), and constrained_step_vjp_cuda from it.
+            m.def(
+                "_constrained_step_keep_factors_cuda",
+                [=](B& b, std::uintptr_t kept, std::size_t entries, T dt,
+                    const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references,
+                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(
+                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    const T* refs = direct.references(0, references);
+                    auto s = constraint_settings<T>(settings);
+                    T* q_next = direct.output(0, 1, b.nq());
+                    T* v_next = direct.output(1, 2, b.nv());
+                    T* lambda = direct.guessed(2, 3, s, lambda_guess, rows);
+                    cu::detail::constrained_step_keep_factors(b.model.device, b.batch, s, dt,
+                        q_next, v_next, lambda, refs, reinterpret_cast<T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2));
+                },
+                "batch"_a, "kept"_a, "entries"_a, "dt"_a, nb::kw_only(), "settings"_a = none,
+                "references"_a = none, "lambda_guess"_a = none, "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_constrained_step_vjp_from_factors_cuda",
+                [=](B& b, std::uintptr_t kept, std::size_t entries, T dt, const CudaIn2<T>& v_next,
+                    const CudaIn2<T>& lambda, const std::optional<CudaIn2<T>>& q_next_bar,
+                    const std::optional<CudaIn2<T>>& v_next_bar,
+                    const std::optional<CudaIn2<T>>& lambda_bar,
+                    const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    require(
+                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                        "kept factors: wrong size for this batch");
+                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    const T* refs = direct.references(0, references);
+                    const T* next = direct.input(1, v_next, b.nv());
+                    const T* pq = direct.optional_input(2, q_next_bar, b.nv());
+                    const T* pv = direct.optional_input(3, v_next_bar, b.nv());
+                    const T* pl = direct.optional_input(4, lambda_bar, rows);
+                    const T* lam = direct.input(5, lambda, rows);
+                    auto s = constraint_settings<T>(settings);
+                    T* q_bar = direct.output(0, 6, b.nv());
+                    T* v_bar = direct.output(1, 7, b.nv());
+                    T* tau_bar = direct.output(2, 8, b.nv());
+                    cu::detail::constrained_step_vjp_from_factors(b.model.device, b.batch, s, dt,
+                        next, pq, pv, pl, lam, q_bar, v_bar, tau_bar, refs,
+                        reinterpret_cast<const T*>(kept), cuda_stream);
+                    return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2));
+                },
+                "batch"_a, "kept"_a, "entries"_a, "dt"_a, "v_next"_a, "lambda"_a, nb::kw_only(),
+                "q_next_bar"_a = none, "v_next_bar"_a = none, "lambda_bar"_a = none,
+                "settings"_a = none, "references"_a = none, "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             m.def(
                 "constrained_aba_derivatives_cuda",
                 [=](B& b, const PyConstraintSettings* settings,
@@ -3925,6 +4166,43 @@ namespace articulus_py
                 nb::arg("out").none() = nb::none(),
                 "h=A_Gv and the cotangents of bar h (6 values): bar q, and bar "
                 "v=A_G^{T}bar h.");
+            // Private (articulus.torch): centroidal_momentum_cuda also writing the center of mass
+            // and its velocity into a caller-owned device array (batch x 6), and
+            // centroidal_momentum_vjp_cuda's q_bar and v_bar from it.
+            m.def(
+                "_centroidal_momentum_keep_center_cuda",
+                [](B& b, std::uintptr_t center, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    require(entries == b.robots() * 6, "kept center: wrong size for this batch");
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    nb::object h_out = outputs.tensor(0, 6);
+                    cu::detail::centroidal_momentum_keep_center(b.model.device, b.batch,
+                        cuda_tensor_data<T>(h_out), reinterpret_cast<T*>(center), cuda_stream);
+                    return h_out;
+                },
+                "batch"_a, "center"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_centroidal_momentum_vjp_from_center_cuda",
+                [](B& b, std::uintptr_t center, std::size_t entries, const CudaIn2<T>& h_bar,
+                    std::uintptr_t stream, nb::handle out) {
+                    require(entries == b.robots() * 6, "kept center: wrong size for this batch");
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    CallArrays<T> arrays(b, outputs, cuda_stream);
+                    arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
+                    arrays.output(1, cu::BatchArray::rnea_vjp_v_bar);
+                    cu::detail::centroidal_momentum_vjp_from_center(b.model.device, b.batch,
+                        reinterpret_cast<const T*>(center), h_bar.data(), cuda_stream);
+                    return nb::make_tuple(arrays.result(0), arrays.result(1));
+                },
+                "batch"_a, "center"_a, "entries"_a, "h_bar"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             m.def(
                 "centroidal_map_matvec_vjp_cuda",
                 [](B& b, const CudaIn2<T>& h_bar, std::uintptr_t stream, nb::handle out) {
@@ -5075,6 +5353,142 @@ namespace articulus_py
                 "in a batch the DeviceModel keeps per batch size (shared parameters). "
                 "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
                 "wrenches, are read in place too.");
+            // Private (articulus.torch): aba also writing its factorization and a into a
+            // caller-owned device array (algorithm/cuda/detail/aba_factors.hpp; its entries from
+            // _aba_kept_entries_cuda), and aba_vjp from it, both on a batch's bound arrays.
+            m.def(
+                "_aba_kept_entries_cuda",
+                [](const PyModel<T>& model, std::size_t robots) {
+                    const articulus::ModelView<T> view = model.model.view();
+                    int k = 0, k2 = 0;
+                    if (view.nmimic > 0) {
+                        k = view.alive_offset[view.njoints];
+                        for (int body = 0; body < view.njoints; ++body) {
+                            const int slots = view.alive_offset[body + 1] - view.alive_offset[body];
+                            k2 += slots * slots;
+                        }
+                    }
+                    return cu::detail::AbaFactorLayout<T> { static_cast<int>(robots), view.njoints,
+                        k, k2, view.nv }
+                        .entries();
+                },
+                "model"_a, "robots"_a);
+            m.def(
+                "_aba_keep_factors_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { }, { cu::BatchArray::a },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::aba_factor_layout(batch).entries() == entries,
+                                "kept factors: wrong size for this batch");
+                            cu::detail::aba_keep_factors(
+                                device, batch, reinterpret_cast<T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_aba_vjp_from_factors_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { },
+                        { cu::BatchArray::aba_vjp_tau_bar, cu::BatchArray::aba_vjp_q_bar,
+                            cu::BatchArray::aba_vjp_v_bar },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::aba_factor_layout(batch).entries() == entries,
+                                "kept factors: wrong size for this batch");
+                            cu::detail::aba_vjp_from_factors(
+                                device, batch, reinterpret_cast<const T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            // Private (articulus.torch): inverse_mass_matvec writing its factorization and z into a
+            // caller-owned device array (as _aba_keep_factors_cuda), and inverse_mass_matvec_vjp
+            // from it, both on a batch's uploaded arrays.
+            m.def(
+                "_inverse_mass_matvec_keep_factors_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { }, { cu::BatchArray::inverse_mass_matvec_z },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::aba_factor_layout(batch).entries() == entries,
+                                "kept factors: wrong size for this batch");
+                            cu::detail::inverse_mass_matvec_keep_factors(
+                                device, batch, reinterpret_cast<T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_inverse_mass_matvec_vjp_from_factors_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { },
+                        { cu::BatchArray::inverse_mass_matvec_vjp_q_bar,
+                            cu::BatchArray::inverse_mass_matvec_vjp_x_bar },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::aba_factor_layout(batch).entries() == entries,
+                                "kept factors: wrong size for this batch");
+                            cu::detail::inverse_mass_matvec_vjp_from_factors(
+                                device, batch, reinterpret_cast<const T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            // Private (articulus.torch): rnea writing its per-body state into a caller-owned
+            // device array (algorithm/cuda/detail/rnea_state.hpp; its entries from
+            // _rnea_kept_entries_cuda), and rnea_vjp from it, both on a batch's bound arrays.
+            m.def(
+                "_rnea_kept_entries_cuda",
+                [](const PyModel<T>& model, std::size_t robots) {
+                    return cu::detail::RneaStateLayout<T> { static_cast<int>(robots),
+                        model.model.num_bodies() }
+                        .entries();
+                },
+                "model"_a, "robots"_a);
+            m.def(
+                "_rnea_keep_state_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { }, { cu::BatchArray::tau },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::rnea_state_layout(batch).entries() == entries,
+                                "kept state: wrong size for this batch");
+                            cu::detail::rnea_keep_state(
+                                device, batch, reinterpret_cast<T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_rnea_vjp_from_state_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { },
+                        { cu::BatchArray::rnea_vjp_q_bar, cu::BatchArray::rnea_vjp_v_bar,
+                            cu::BatchArray::rnea_vjp_a_bar },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::rnea_state_layout(batch).entries() == entries,
+                                "kept state: wrong size for this batch");
+                            cu::detail::rnea_vjp_from_state(
+                                device, batch, reinterpret_cast<const T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             simple(
                 "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass,
                 "Mass matrices, (batch, nv, nv).");

@@ -83,6 +83,16 @@ if(TARGET articulus_viewer)
         "${PROJECT_SOURCE_DIR}/src/viz/frontend/logo.png" DESTINATION articulus)
 endif()
 
+# The benchmarks' private module (`_articulus_loops`, benchmarks/python/loops.cpp): the CPU-<N>T scalar
+# loops for the Python problem benchmarks, next to the package in the build tree and never installed.
+if(ARTICULUS_BUILD_BENCHMARKS)
+    nanobind_add_module(_articulus_loops NB_STATIC NOMINSIZE
+        "${PROJECT_SOURCE_DIR}/benchmarks/python/loops.cpp")
+    target_link_libraries(_articulus_loops PRIVATE articulus)
+    set_target_properties(_articulus_loops PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
+
 # Type stubs (`_core.pyi`, and `batch`'s) for IDEs and type checkers.
 option(ARTICULUS_PYTHON_STUBS "Generate type stubs for the Python module" ON)
 if(ARTICULUS_PYTHON_STUBS)

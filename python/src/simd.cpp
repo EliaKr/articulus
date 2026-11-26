@@ -18,6 +18,12 @@
 #include <articulus/algorithm/simd/contacts_vjp.hpp>
 #include <articulus/algorithm/simd/coriolis_jvp.hpp>
 #include <articulus/algorithm/simd/coriolis_vjp.hpp>
+#include <articulus/algorithm/simd/detail/aba_factors.hpp>
+#include <articulus/algorithm/simd/detail/centroidal_center.hpp>
+#include <articulus/algorithm/simd/detail/constrained_factors.hpp>
+#include <articulus/algorithm/simd/detail/inverse_mass_matvec_factors.hpp>
+#include <articulus/algorithm/simd/detail/rnea_state.hpp>
+#include <articulus/algorithm/simd/detail/step_factors.hpp>
 #include <articulus/algorithm/simd/energy_jvp.hpp>
 #include <articulus/algorithm/simd/energy_vjp.hpp>
 #include <articulus/algorithm/simd/frame_kinematics_jvp.hpp>
@@ -34,7 +40,13 @@
 #include <articulus/algorithm/simd/step.hpp>
 #include <articulus/simd.hpp>
 
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <new>
 #include <random>
+#include <stdexcept>
 #include <type_traits>
 
 // Batch algorithms over the library's native layout: the batch is the FIRST axis of every array,
@@ -119,6 +131,48 @@ namespace articulus_py
             (void)name;
 #endif
             return array ? array->data() : nullptr;
+        }
+
+        // The kept ABA factors of a batch (simd/detail/aba_factors.hpp), in one 1-D array of the
+        // precision: the factors (aligned for their packs), then the batch's a (batch x nv),
+        // then the workspace's parameter version (an int64 in the last 8 bytes).
+        template <class T>
+        using Factors = articulus::simd::detail::AbaFactors<T, PyBatch<T>::width>;
+        template <class T>
+        using FactorStorage = nb::ndarray<const T, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+
+        template <class T> constexpr std::size_t version_entries = 8 / sizeof(T);
+
+        // RNEA's kept state of a batch (simd/detail/rnea_state.hpp), then the parameter version.
+        template <class T>
+        using RneaState = articulus::simd::detail::RneaState<T, PyBatch<T>::width>;
+
+        template <class T>
+        std::size_t kept_entries(std::size_t packs, std::size_t robots, std::size_t nv)
+        {
+            return packs * PyBatch<T>::width + robots * nv + version_entries<T>;
+        }
+
+        // An uninitialized, pack-aligned buffer of `count` entries owned by a capsule.
+        template <class T> struct KeptBuffer
+        {
+            static constexpr std::align_val_t alignment { alignof(typename Factors<T>::pack_type) };
+            T* values { };
+            nb::capsule owner;
+
+            explicit KeptBuffer(std::size_t count) :
+                values(static_cast<T*>(::operator new[](count * sizeof(T), alignment)))
+            {
+                owner = nb::capsule(values,
+                    [](void* pointer) noexcept { ::operator delete[](pointer, alignment); });
+            }
+        };
+
+        template <class T> std::uint64_t stored_version(const T* tail)
+        {
+            std::uint64_t version;
+            std::memcpy(&version, tail, sizeof(version));
+            return version;
         }
 
         // (batch, dim) output owning its buffer.
@@ -2065,6 +2119,99 @@ namespace articulus_py
                     "lambda_bar"_a = none, "settings"_a = none, "references"_a = none,
                     "lambda_guess"_a = none, "external_forces"_a = none, "release_gil"_a = true,
                     (std::string(shapes) + " (a, lambda, q_bar, v_bar, tau_bar, result).").c_str());
+                // Private (articulus.torch): constrained_aba with the recursive solver also
+                // returning its kept factors and mu, a, and the parameter version in one array (as
+                // _aba_keep_factors), and constrained_aba_vjp from it.
+                sub.def(
+                    "_constrained_aba_keep_factors",
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const In2<T>& tau, const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& references,
+                        const std::optional<In2<T>>& lambda_guess,
+                        const std::optional<In3<T>>& external_forces, bool release_gil) {
+                        using Kept = simd::detail::ConstrainedFactors<T, B::width>;
+                        const T* wrenches = wrench_data(b, external_forces);
+                        const T* r = refs(b, contacts, references);
+                        Out a(b, b.nv()), lambda(b, rows_of(contacts));
+                        const auto s = with_guess(b, contacts, settings, lambda_guess,
+                            lambda.data(), "lambda_guess must have the shape of lambda");
+                        require(s.solver == articulus::ConstraintSolver::Recursive,
+                            "kept factors need the recursive solver");
+                        std::size_t packs { };
+                        {
+                            std::lock_guard<std::mutex> lock(b.mutex);
+                            packs = Kept::packs(b.model(), b.workspace);
+                        }
+                        const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                        // The capsule is a Python object: made before the GIL is released.
+                        auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            Kept factors(b.model(), b.workspace,
+                                reinterpret_cast<typename Kept::pack_type*>(kept->values));
+                            result = simd::detail::constrained_aba_keep_factors(b.model(),
+                                b.workspace, contacts, q.data(), v.data(), tau.data(), s, factors,
+                                a.data(), lambda.data(), r,
+                                simd::detail::ConstraintExternal<T> { wrenches });
+                            T* tail = kept->values + packs * B::width;
+                            std::copy_n(a.data(), b.robots() * b.nv(), tail);
+                            const std::uint64_t version = b.parameter_version;
+                            std::memcpy(tail + b.robots() * b.nv(), &version, sizeof(version));
+                        });
+                        return nb::make_tuple(a.object, lambda.object,
+                            nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                                kept->values, { entries }, kept->owner)),
+                            PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(),
+                    "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
+                    "external_forces"_a = none, "release_gil"_a = true);
+                sub.def(
+                    "_constrained_aba_vjp_from_factors",
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const FactorStorage<T>& kept, const In2<T>& lambda,
+                        const In2<T>& a_bar, const std::optional<In2<T>>& lambda_bar,
+                        const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& references,
+                        const std::optional<In3<T>>& external_forces, bool release_gil) {
+                        using Kept = simd::detail::ConstrainedFactors<T, B::width>;
+                        using pack_type = typename Kept::pack_type;
+                        const T* wrenches = wrench_data(b, external_forces);
+                        const T* r = refs(b, contacts, references);
+                        const T* pl = bar_of(b, contacts, lambda_bar,
+                            "lambda_bar must hold force_dimension values per robot");
+                        require(lambda.size()
+                                == static_cast<std::size_t>(contacts.force_dimension())
+                                    * b.robots(),
+                            "lambda must hold force_dimension values per robot");
+                        const T* plambda = lambda.data();
+                        const auto s = constraint_settings<T>(settings);
+                        require(
+                            reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
+                            "factors: not aligned");
+                        Out q_bar(b, b.nv()), v_bar(b, b.nv()), tau_bar(b, b.nv());
+                        run_native(b.mutex, release_gil, [&] {
+                            const std::size_t packs = Kept::packs(b.model(), b.workspace);
+                            require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
+                                "factors: wrong size for this workspace");
+                            const T* a = kept.data() + packs * B::width;
+                            if (stored_version(a + b.robots() * b.nv()) != b.parameter_version) {
+                                throw std::runtime_error(
+                                    "the workspace's per-robot parameters changed between forward "
+                                    "and backward; run backward before uploading new ones");
+                            }
+                            Kept factors(b.model(), b.workspace,
+                                reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                            simd::detail::constrained_aba_vjp_from_factors(b.model(), b.workspace,
+                                contacts, q.data(), v.data(), a, plambda, a_bar.data(), pl, s,
+                                factors, q_bar.data(), v_bar.data(), tau_bar.data(), r,
+                                simd::detail::ConstraintExternal<T> { wrenches });
+                        });
+                        return nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object);
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "factors"_a, "lambda"_a, "a_bar"_a,
+                    nb::kw_only(), "lambda_bar"_a = none, "settings"_a = none,
+                    "references"_a = none, "external_forces"_a = none, "release_gil"_a = true);
                 sub.def(
                     name("impulse_dynamics").c_str(),
                     [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
@@ -2138,6 +2285,87 @@ namespace articulus_py
                     "impulse_bar"_a = none, "restitution"_a = T(0), "settings"_a = none,
                     "impulse_guess"_a = none, "release_gil"_a = true,
                     (std::string(shapes) + " (v_plus, impulse, q_bar, v_bar, result).").c_str());
+                // Private (articulus.torch): impulse_dynamics with the recursive solver also
+                // returning its kept factors and mu, the velocity jump (in a's place) and the
+                // parameter version in one array, and impulse_dynamics_vjp from it.
+                sub.def(
+                    "_impulse_dynamics_keep_factors",
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, T restitution, const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& impulse_guess, bool release_gil) {
+                        using Kept = simd::detail::ConstrainedFactors<T, B::width>;
+                        Out v_plus(b, b.nv()), impulse(b, rows_of(contacts));
+                        const auto s = with_guess(b, contacts, settings, impulse_guess,
+                            impulse.data(), "impulse_guess must have the shape of impulse");
+                        require(s.solver == articulus::ConstraintSolver::Recursive,
+                            "kept factors need the recursive solver");
+                        std::size_t packs { };
+                        {
+                            std::lock_guard<std::mutex> lock(b.mutex);
+                            packs = Kept::packs(b.model(), b.workspace);
+                        }
+                        const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                        // The capsule is a Python object: made before the GIL is released.
+                        auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            Kept factors(b.model(), b.workspace,
+                                reinterpret_cast<typename Kept::pack_type*>(kept->values));
+                            T* tail = kept->values + packs * B::width;
+                            result = simd::detail::impulse_dynamics_keep_factors(b.model(),
+                                b.workspace, contacts, q.data(), v.data(), restitution, s, factors,
+                                v_plus.data(), impulse.data(), tail);
+                            const std::uint64_t version = b.parameter_version;
+                            std::memcpy(tail + b.robots() * b.nv(), &version, sizeof(version));
+                        });
+                        return nb::make_tuple(v_plus.object, impulse.object,
+                            nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                                kept->values, { entries }, kept->owner)),
+                            PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, nb::kw_only(),
+                    "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
+                    "release_gil"_a = true);
+                sub.def(
+                    "_impulse_dynamics_vjp_from_factors",
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const FactorStorage<T>& kept, const In2<T>& impulse,
+                        const In2<T>& v_plus_bar, const std::optional<In2<T>>& impulse_bar,
+                        T restitution, const PyConstraintSettings* settings, bool release_gil) {
+                        using Kept = simd::detail::ConstrainedFactors<T, B::width>;
+                        using pack_type = typename Kept::pack_type;
+                        const T* pi = bar_of(b, contacts, impulse_bar,
+                            "impulse_bar must hold force_dimension values per robot");
+                        require(impulse.size()
+                                == static_cast<std::size_t>(contacts.force_dimension())
+                                    * b.robots(),
+                            "impulse must hold force_dimension values per robot");
+                        require(
+                            reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
+                            "factors: not aligned");
+                        const auto s = constraint_settings<T>(settings);
+                        Out q_bar(b, b.nv()), v_bar(b, b.nv());
+                        run_native(b.mutex, release_gil, [&] {
+                            const std::size_t packs = Kept::packs(b.model(), b.workspace);
+                            require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
+                                "factors: wrong size for this workspace");
+                            const T* jump = kept.data() + packs * B::width;
+                            if (stored_version(jump + b.robots() * b.nv()) != b.parameter_version) {
+                                throw std::runtime_error(
+                                    "the workspace's per-robot parameters changed between forward "
+                                    "and backward; run backward before uploading new ones");
+                            }
+                            Kept factors(b.model(), b.workspace,
+                                reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                            simd::detail::impulse_dynamics_vjp_from_factors(b.model(), b.workspace,
+                                contacts, q.data(), v.data(), jump, impulse.data(), restitution,
+                                v_plus_bar.data(), pi, s, factors, q_bar.data(), v_bar.data());
+                        });
+                        return nb::make_tuple(q_bar.object, v_bar.object);
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "factors"_a, "impulse"_a,
+                    "v_plus_bar"_a, nb::kw_only(), "impulse_bar"_a = none, "restitution"_a = T(0),
+                    "settings"_a = none, "release_gil"_a = true);
             };
             bind_layout("Coordinate arrays (batch, n), contact arrays (batch, force_dimension), "
                         "references (batch, 7 * contacts):");
@@ -2259,6 +2487,98 @@ namespace articulus_py
                         + " (q_bar, v_bar, tau_bar[, contact_forces_bar]); v_next is step's own "
                           "output, q_next_bar and q_bar in the tangent layout of v.")
                         .c_str());
+                // Private (articulus.torch): step also returning ABA's kept factorization, a
+                // and the parameter version in one array (as _aba_keep_factors), and step_vjp
+                // from it.
+                sub.def(
+                    "_step_keep_factors",
+                    [=](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, T dt,
+                        const std::optional<In3<T>>& external_forces,
+                        const articulus::ContactSet<T>* contacts,
+                        const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                        const T* wrenches = wrenches_of(b, external_forces, "external_forces");
+                        Out q_next(b, b.nq()), v_next(b, b.nv());
+                        ContactArguments<T> contact(
+                            contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
+                        const auto* forces = contact ? &contact.forces : nullptr;
+                        std::size_t packs { };
+                        {
+                            std::lock_guard<std::mutex> lock(b.mutex);
+                            packs = Factors<T>::packs(b.model(), b.workspace);
+                        }
+                        const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                        // The capsule is a Python object: made before the GIL is released.
+                        auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                        run_native(b.mutex, release_gil, [&] {
+                            Factors<T> factors(b.model(), b.workspace,
+                                reinterpret_cast<typename Factors<T>::pack_type*>(kept->values));
+                            T* a = kept->values + packs * B::width;
+                            simd::detail::step_keep_factors(b.model(), b.workspace, factors,
+                                q.data(), v.data(), tau.data(), dt, wrenches, forces, q_next.data(),
+                                v_next.data(), a);
+                            const std::uint64_t version = b.parameter_version;
+                            std::memcpy(a + b.robots() * b.nv(), &version, sizeof(version));
+                        });
+                        return nb::make_tuple(q_next.object, v_next.object,
+                            nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                                kept->values, { entries }, kept->owner)));
+                    },
+                    "workspace"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(),
+                    "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
+                    "release_gil"_a = true);
+                sub.def(
+                    "_step_vjp_from_factors",
+                    [=](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau,
+                        const FactorStorage<T>& kept, T dt, const In2<T>& v_next,
+                        const std::optional<In2<T>>& q_next_bar,
+                        const std::optional<In2<T>>& v_next_bar,
+                        const std::optional<In3<T>>& external_forces,
+                        const articulus::ContactSet<T>* contacts,
+                        const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                        using pack_type = typename Factors<T>::pack_type;
+                        const T* wrenches = wrenches_of(b, external_forces, "external_forces");
+                        const T* pq_bar
+                            = tangent_of(b, q_next_bar, "q_next_bar must hold nv values per robot");
+                        const T* pv_bar
+                            = tangent_of(b, v_next_bar, "v_next_bar must hold nv values per robot");
+                        require(
+                            reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
+                            "factors: not aligned");
+                        Out q_bar(b, b.nv()), v_bar(b, b.nv()), tau_bar(b, b.nv());
+                        ContactArguments<T> contact(
+                            contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
+                        std::optional<Out> forces_bar;
+                        if (contact) {
+                            forces_bar.emplace(
+                                b, static_cast<std::size_t>(contact.set->force_dimension()));
+                            contact.forces.cotangents = forces_bar->data();
+                        }
+                        const auto* forces = contact ? &contact.forces : nullptr;
+                        run_native(b.mutex, release_gil, [&] {
+                            const std::size_t packs = Factors<T>::packs(b.model(), b.workspace);
+                            require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
+                                "factors: wrong size for this workspace");
+                            const T* a = kept.data() + packs * B::width;
+                            if (stored_version(a + b.robots() * b.nv()) != b.parameter_version) {
+                                throw std::runtime_error(
+                                    "the workspace's per-robot parameters changed between forward "
+                                    "and backward; run backward before uploading new ones");
+                            }
+                            Factors<T> factors(b.model(), b.workspace,
+                                reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                            simd::detail::step_vjp_from_factors(b.model(), b.workspace, factors,
+                                q.data(), v.data(), tau.data(), a, dt, v_next.data(), pq_bar,
+                                pv_bar, wrenches, forces, q_bar.data(), v_bar.data(),
+                                tau_bar.data());
+                        });
+                        return contact ? nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object,
+                                             forces_bar->object)
+                                       : nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object);
+                    },
+                    "workspace"_a, "q"_a, "v"_a, "tau"_a, "factors"_a, "dt"_a, "v_next"_a,
+                    nb::kw_only(), "q_next_bar"_a = none, "v_next_bar"_a = none,
+                    "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
+                    "release_gil"_a = true);
                 sub.def(
                     name("constrained_step").c_str(),
                     [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
@@ -2396,6 +2716,127 @@ namespace articulus_py
                     (std::string(shapes)
                         + " (lambda, q_bar, v_bar, tau_bar[, applied_forces_bar], result).")
                         .c_str());
+                // Private (articulus.torch): constrained_step with the recursive solver also
+                // returning its dynamics' kept factors and mu, a, and the parameter version in one
+                // array (as _constrained_aba_keep_factors), and constrained_step_vjp from it.
+                sub.def(
+                    "_constrained_step_keep_factors",
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const In2<T>& tau, T dt,
+                        const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& references,
+                        const std::optional<In2<T>>& lambda_guess,
+                        const std::optional<In3<T>>& external_forces,
+                        const articulus::ContactSet<T>* applied,
+                        const std::optional<In2<T>>& applied_forces, bool release_gil) {
+                        using Kept = simd::detail::ConstrainedFactors<T, B::width>;
+                        const T* wrenches = wrenches_of(b, external_forces, "external_forces");
+                        const T* r = refs(b, contacts, references);
+                        Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, rows_of(contacts));
+                        const auto s = with_guess(b, contacts, settings, lambda_guess,
+                            lambda.data(), "lambda_guess must have the shape of lambda");
+                        require(s.solver == articulus::ConstraintSolver::Recursive,
+                            "kept factors need the recursive solver");
+                        ContactArguments<T> given(
+                            applied, applied_forces, std::optional<In2<T>> { }, b.robots());
+                        const auto* forces = given ? &given.forces : nullptr;
+                        std::size_t packs { };
+                        {
+                            std::lock_guard<std::mutex> lock(b.mutex);
+                            packs = Kept::packs(b.model(), b.workspace);
+                        }
+                        const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                        // The capsule is a Python object: made before the GIL is released.
+                        auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            Kept factors(b.model(), b.workspace,
+                                reinterpret_cast<typename Kept::pack_type*>(kept->values));
+                            result = simd::detail::constrained_step_keep_factors(b.model(),
+                                b.workspace, contacts, q.data(), v.data(), tau.data(), dt, s,
+                                factors, q_next.data(), v_next.data(), lambda.data(), r, forces,
+                                wrenches);
+                            T* tail = kept->values + packs * B::width;
+                            std::copy_n(
+                                b.workspace.step_storage().a.data(), b.robots() * b.nv(), tail);
+                            const std::uint64_t version = b.parameter_version;
+                            std::memcpy(tail + b.robots() * b.nv(), &version, sizeof(version));
+                        });
+                        return nb::make_tuple(q_next.object, v_next.object, lambda.object,
+                            nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                                kept->values, { entries }, kept->owner)),
+                            PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(),
+                    "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
+                    "external_forces"_a = none, "applied"_a = none, "applied_forces"_a = none,
+                    "release_gil"_a = true);
+                sub.def(
+                    "_constrained_step_vjp_from_factors",
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const FactorStorage<T>& kept, const In2<T>& lambda, T dt,
+                        const In2<T>& v_next, const std::optional<In2<T>>& q_next_bar,
+                        const std::optional<In2<T>>& v_next_bar,
+                        const std::optional<In2<T>>& lambda_bar,
+                        const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& references,
+                        const std::optional<In3<T>>& external_forces,
+                        const articulus::ContactSet<T>* applied,
+                        const std::optional<In2<T>>& applied_forces, bool release_gil) {
+                        using Kept = simd::detail::ConstrainedFactors<T, B::width>;
+                        using pack_type = typename Kept::pack_type;
+                        const T* wrenches = wrenches_of(b, external_forces, "external_forces");
+                        const T* r = refs(b, contacts, references);
+                        const T* pq_bar
+                            = tangent_of(b, q_next_bar, "q_next_bar must hold nv values per robot");
+                        const T* pv_bar
+                            = tangent_of(b, v_next_bar, "v_next_bar must hold nv values per robot");
+                        const T* pl = bar_of(b, contacts, lambda_bar,
+                            "lambda_bar must hold force_dimension values per robot");
+                        require(lambda.size()
+                                == static_cast<std::size_t>(contacts.force_dimension())
+                                    * b.robots(),
+                            "lambda must hold force_dimension values per robot");
+                        require(
+                            reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
+                            "factors: not aligned");
+                        const auto s = constraint_settings<T>(settings);
+                        Out q_bar(b, b.nv()), v_bar(b, b.nv()), tau_bar(b, b.nv());
+                        ContactArguments<T> given(
+                            applied, applied_forces, std::optional<In2<T>> { }, b.robots());
+                        std::optional<Out> forces_bar;
+                        if (given) {
+                            forces_bar.emplace(
+                                b, static_cast<std::size_t>(given.set->force_dimension()));
+                            given.forces.cotangents = forces_bar->data();
+                        }
+                        const auto* forces = given ? &given.forces : nullptr;
+                        run_native(b.mutex, release_gil, [&] {
+                            const std::size_t packs = Kept::packs(b.model(), b.workspace);
+                            require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
+                                "factors: wrong size for this workspace");
+                            const T* a = kept.data() + packs * B::width;
+                            if (stored_version(a + b.robots() * b.nv()) != b.parameter_version) {
+                                throw std::runtime_error(
+                                    "the workspace's per-robot parameters changed between forward "
+                                    "and backward; run backward before uploading new ones");
+                            }
+                            Kept factors(b.model(), b.workspace,
+                                reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                            simd::detail::constrained_step_vjp_from_factors(b.model(), b.workspace,
+                                contacts, q.data(), v.data(), a, lambda.data(), dt, v_next.data(),
+                                pq_bar, pv_bar, pl, s, factors, q_bar.data(), v_bar.data(),
+                                tau_bar.data(), r, forces, wrenches);
+                        });
+                        return given ? nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object,
+                                           forces_bar->object)
+                                     : nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object);
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "factors"_a, "lambda"_a, "dt"_a,
+                    "v_next"_a, nb::kw_only(), "q_next_bar"_a = none, "v_next_bar"_a = none,
+                    "lambda_bar"_a = none, "settings"_a = none, "references"_a = none,
+                    "external_forces"_a = none, "applied"_a = none, "applied_forces"_a = none,
+                    "release_gil"_a = true);
             };
             bind_steps("Coordinate arrays (batch, n), contact arrays (batch, force_dimension):");
             sub.def(
@@ -2765,6 +3206,261 @@ namespace articulus_py
                 "release_gil"_a = true,
                 "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar), each (batch, "
                 "nv).");
+            // Private (articulus.torch): aba also returning its factorization, a and the
+            // parameter version in one array (see KeptBuffer; _aba_factors_layout gives the
+            // factors' entries per group of `width` robots, and `width`), and aba_vjp from it.
+            sub.def(
+                "_aba_factors_layout",
+                [](B& b) {
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const std::size_t groups
+                        = static_cast<std::size_t>(std::max(b.workspace.packed_batch_size(), 1));
+                    const std::size_t packs = Factors<T>::packs(b.model(), b.workspace) / groups;
+                    return nb::make_tuple(packs * B::width, B::width);
+                },
+                "workspace"_a);
+            sub.def(
+                "_aba_factors_layout",
+                [](PyModel<T>& model) {
+                    articulus::simd::Workspace<T, B::width> workspace(model.model, 1, 1);
+                    const std::size_t packs = Factors<T>::packs(model.model, workspace);
+                    return nb::make_tuple(packs * B::width, B::width);
+                },
+                "model"_a);
+            sub.def(
+                "_aba_keep_factors",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* ptau = input(b, tau, b.nv(), "tau");
+                    VecOut<T> a(b, b.nv());
+                    std::size_t packs { };
+                    {
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        packs = Factors<T>::packs(b.model(), b.workspace);
+                    }
+                    const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                    // The capsule is a Python object: made before the GIL is released.
+                    auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                    run_native(b.mutex, release_gil, [&] {
+                        Factors<T> factors(b.model(), b.workspace,
+                            reinterpret_cast<typename Factors<T>::pack_type*>(kept->values));
+                        simd::detail::aba_keep_factors(b.model(), b.workspace, factors, pq, pv,
+                            ptau, static_cast<const T*>(nullptr), a.data());
+                        T* tail = kept->values + packs * B::width;
+                        std::copy_n(a.data(), b.robots() * b.nv(), tail);
+                        const std::uint64_t version = b.parameter_version;
+                        std::memcpy(tail + b.robots() * b.nv(), &version, sizeof(version));
+                    });
+                    return nb::make_tuple(a.object,
+                        nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                            kept->values, { entries }, kept->owner)));
+                },
+                "workspace"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_aba_vjp_from_factors",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau,
+                    const FactorStorage<T>& kept, const In2<T>& a_bar, bool release_gil) {
+                    using pack_type = typename Factors<T>::pack_type;
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* ptau = input(b, tau, b.nv(), "tau");
+                    const T* pa_bar = input(b, a_bar, b.nv(), "a_bar");
+                    require(reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
+                        "factors: not aligned");
+                    VecOut<T> tau_bar(b, b.nv()), q_bar(b, b.nv()), v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        const std::size_t packs = Factors<T>::packs(b.model(), b.workspace);
+                        require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
+                            "factors: wrong size for this workspace");
+                        const T* a = kept.data() + packs * B::width;
+                        if (stored_version(a + b.robots() * b.nv()) != b.parameter_version) {
+                            throw std::runtime_error(
+                                "the workspace's per-robot parameters changed between forward "
+                                "and backward; run backward before uploading new ones");
+                        }
+                        Factors<T> factors(b.model(), b.workspace,
+                            reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                        simd::detail::aba_vjp_from_factors(b.model(), b.workspace, factors, pq, pv,
+                            ptau, a, pa_bar, static_cast<const T*>(nullptr), tau_bar.data(),
+                            q_bar.data(), v_bar.data());
+                    });
+                    return nb::make_tuple(tau_bar.object, q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "tau"_a, "factors"_a, "a_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            // Private (articulus.torch): inverse_mass_matvec also returning its factorization,
+            // z and the parameter version in one array (as _aba_keep_factors, with z for a), and
+            // inverse_mass_matvec_vjp from it.
+            sub.def(
+                "_inverse_mass_matvec_keep_factors",
+                [](B& b, const In2<T>& q, const In2<T>& x, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* px = input(b, x, b.nv(), "x");
+                    VecOut<T> z(b, b.nv());
+                    std::size_t packs { };
+                    {
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        packs = Factors<T>::packs(b.model(), b.workspace);
+                    }
+                    const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                    // The capsule is a Python object: made before the GIL is released.
+                    auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                    run_native(b.mutex, release_gil, [&] {
+                        Factors<T> factors(b.model(), b.workspace,
+                            reinterpret_cast<typename Factors<T>::pack_type*>(kept->values));
+                        simd::detail::inverse_mass_matvec_keep_factors(
+                            b.model(), b.workspace, factors, pq, px, z.data());
+                        T* tail = kept->values + packs * B::width;
+                        std::copy_n(z.data(), b.robots() * b.nv(), tail);
+                        const std::uint64_t version = b.parameter_version;
+                        std::memcpy(tail + b.robots() * b.nv(), &version, sizeof(version));
+                    });
+                    return nb::make_tuple(z.object,
+                        nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                            kept->values, { entries }, kept->owner)));
+                },
+                "workspace"_a, "q"_a, "x"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_inverse_mass_matvec_vjp_from_factors",
+                [](B& b, const In2<T>& q, const FactorStorage<T>& kept, const In2<T>& z_bar,
+                    bool release_gil) {
+                    using pack_type = typename Factors<T>::pack_type;
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pz_bar = input(b, z_bar, b.nv(), "z_bar");
+                    require(reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
+                        "factors: not aligned");
+                    VecOut<T> q_bar(b, b.nv()), x_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        const std::size_t packs = Factors<T>::packs(b.model(), b.workspace);
+                        require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
+                            "factors: wrong size for this workspace");
+                        const T* z = kept.data() + packs * B::width;
+                        if (stored_version(z + b.robots() * b.nv()) != b.parameter_version) {
+                            throw std::runtime_error(
+                                "the workspace's per-robot parameters changed between forward "
+                                "and backward; run backward before uploading new ones");
+                        }
+                        Factors<T> factors(b.model(), b.workspace,
+                            reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                        simd::detail::inverse_mass_matvec_vjp_from_factors(b.model(), b.workspace,
+                            factors, pq, z, pz_bar, q_bar.data(), x_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, x_bar.object);
+                },
+                "workspace"_a, "q"_a, "factors"_a, "z_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            // Private (articulus.torch): centroidal_momentum also returning the center of mass
+            // and its velocity (6 values per robot) and the parameter version in one array, and
+            // centroidal_momentum_vjp from it.
+            sub.def(
+                "_centroidal_momentum_keep_center",
+                [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    VecOut<T> h(b, 6);
+                    const std::size_t entries = b.robots() * 6 + version_entries<T>;
+                    // The capsule is a Python object: made before the GIL is released.
+                    auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::detail::centroidal_momentum_keep_center(
+                            b.model(), b.workspace, pq, pv, h.data(), kept->values);
+                        const std::uint64_t version = b.parameter_version;
+                        std::memcpy(kept->values + b.robots() * 6, &version, sizeof(version));
+                    });
+                    return nb::make_tuple(h.object,
+                        nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                            kept->values, { entries }, kept->owner)));
+                },
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_centroidal_momentum_vjp_from_center",
+                [](B& b, const In2<T>& q, const In2<T>& v, const FactorStorage<T>& kept,
+                    const In2<T>& h_bar, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* ph_bar = input(b, h_bar, 6, "h_bar");
+                    require(kept.shape(0) == b.robots() * 6 + version_entries<T>,
+                        "center: wrong size for this workspace");
+                    VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        if (stored_version(kept.data() + b.robots() * 6) != b.parameter_version) {
+                            throw std::runtime_error(
+                                "the workspace's per-robot parameters changed between forward "
+                                "and backward; run backward before uploading new ones");
+                        }
+                        simd::detail::centroidal_momentum_vjp_from_center(b.model(), b.workspace,
+                            pq, pv, kept.data(), ph_bar, q_bar.data(), v_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "center"_a, "h_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            // Private (articulus.torch): rnea also returning its kept state and the parameter
+            // version in one array (the state's packs, then the version, as for aba above), and
+            // rnea_vjp from it.
+            sub.def(
+                "_rnea_state_layout",
+                [](PyModel<T>& model) {
+                    articulus::simd::Workspace<T, B::width> workspace(model.model, 1, 1);
+                    return nb::make_tuple(
+                        RneaState<T>::packs(model.model, workspace) * B::width, B::width);
+                },
+                "model"_a);
+            sub.def(
+                "_rnea_keep_state",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pa = input(b, a, b.nv(), "a");
+                    VecOut<T> tau(b, b.nv());
+                    const std::size_t packs = RneaState<T>::packs(b.model(), b.workspace);
+                    const std::size_t entries = packs * B::width + version_entries<T>;
+                    // The capsule is a Python object: made before the GIL is released.
+                    auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                    run_native(b.mutex, release_gil, [&] {
+                        RneaState<T> state(b.model(), b.workspace,
+                            reinterpret_cast<typename RneaState<T>::pack_type*>(kept->values));
+                        simd::detail::rnea_keep_state(b.model(), b.workspace, state, pq, pv, pa,
+                            static_cast<const T*>(nullptr), tau.data());
+                        const std::uint64_t version = b.parameter_version;
+                        std::memcpy(kept->values + packs * B::width, &version, sizeof(version));
+                    });
+                    return nb::make_tuple(tau.object,
+                        nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                            kept->values, { entries }, kept->owner)));
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_rnea_vjp_from_state",
+                [](B& b, const In2<T>& v, const In2<T>& a, const FactorStorage<T>& kept,
+                    const In2<T>& tau_bar, bool release_gil) {
+                    using pack_type = typename RneaState<T>::pack_type;
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pa = input(b, a, b.nv(), "a");
+                    const T* ptau_bar = input(b, tau_bar, b.nv(), "tau_bar");
+                    require(reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
+                        "state: not aligned");
+                    const std::size_t packs = RneaState<T>::packs(b.model(), b.workspace);
+                    require(kept.shape(0) == packs * B::width + version_entries<T>,
+                        "state: wrong size for this workspace");
+                    if (stored_version(kept.data() + packs * B::width) != b.parameter_version) {
+                        throw std::runtime_error(
+                            "the workspace's per-robot parameters changed between forward and "
+                            "backward; run backward before uploading new ones");
+                    }
+                    VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv()), a_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        const RneaState<T> state(b.model(), b.workspace,
+                            reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                        simd::detail::rnea_vjp_from_state(b.model(), b.workspace, state, pv, pa,
+                            ptau_bar, static_cast<const T*>(nullptr), q_bar.data(), v_bar.data(),
+                            a_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object, a_bar.object);
+                },
+                "workspace"_a, "v"_a, "a"_a, "state"_a, "tau_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
             sub.def(
                 "mass_matvec_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& y_bar, bool release_gil) {

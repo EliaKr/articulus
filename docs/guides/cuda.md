@@ -303,6 +303,10 @@ batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config()); // b
   `Batch(..., threads_per_block=0)`, the default.
 - **Small batches.** ABA and its JVP and VJP keep each robot's per-body scratch in shared memory
   (`LaunchConfig::block_scratch`); `{ 256, false }` turns it off.
+- **Mass matrices.** CRBA and the inverse mass matrix write each robot's `nv x nv` matrix through a
+  coordinate-major stage and a transpose from 32 robots on, which coalesces the writes
+  (`LaunchConfig::matrix_staging`, `MatrixStaging::automatic`). Where the stage pays off depends on
+  the GPU and the robot: `MatrixStaging::staged` or `MatrixStaging::direct` forces one path.
 
 ## Parameters and joint effects
 

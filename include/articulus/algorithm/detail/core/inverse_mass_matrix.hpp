@@ -41,7 +41,17 @@ namespace articulus::detail::algorithm_core
 
         for (int body = context.body_count() - 1; body >= 0; --body) {
             const int dimension = context.joint_dimension(body);
+            // Reduced in place on the host; on CUDA in registers, then stored.
+#if defined(__CUDA_ARCH__)
             auto reduced_inertia = context.articulated_inertia(body);
+#else
+            auto& reduced_inertia = context.articulated_inertia(body);
+#endif
+            // Only the parent reads a body's reduced inertia, and nothing the universe's (body
+            // 0): a body on it (a floating base's root, a fixed base's first joint) skips the
+            // reduction and the transform.
+            const int parent = context.parent(body);
+            const bool reduce = parent > 0;
 
             if (dimension == 1) {
                 const auto subspace = context.joint_subspace(body, 0);
@@ -56,7 +66,9 @@ namespace articulus::detail::algorithm_core
                 }
                 const value_type inverse = value_type(1) / joint_inertia_scalar;
                 context.set_articulated_D_inverse_scalar(body, inverse);
-                reduced_inertia.subtract_rank_one(U, inverse);
+                if (reduce) {
+                    reduced_inertia.subtract_rank_one(U, inverse);
+                }
             } else if (dimension > 1) {
                 bool reduced;
 #if defined(__CUDA_ARCH__)
@@ -64,13 +76,14 @@ namespace articulus::detail::algorithm_core
                     reduced = detail::with_joint_dimension(dimension, [&](auto fixed) {
                         value_type factor[36] { };
                         return reduce_joint_inertia<decltype(fixed)::value>(
-                            context, body, reduced_inertia, factor);
+                            context, body, reduced_inertia, factor, reduce);
                     });
                 } else
 #endif
                 {
                     value_type factor[36] { };
-                    reduced = reduce_joint_inertia<0>(context, body, reduced_inertia, factor);
+                    reduced
+                        = reduce_joint_inertia<0>(context, body, reduced_inertia, factor, reduce);
                 }
                 if (!reduced) {
                     return false;
@@ -80,10 +93,10 @@ namespace articulus::detail::algorithm_core
             // rigid inertia (set by initialize_aba_position_only above);
             // there is no joint to eliminate, so nothing to reduce.
 
-            context.set_articulated_inertia(body, reduced_inertia);
-
-            const int parent = context.parent(body);
-            if (parent >= 0) {
+            if (reduce) {
+#if defined(__CUDA_ARCH__)
+                context.set_articulated_inertia(body, reduced_inertia);
+#endif
                 context.articulated_inertia(parent)
                     += reduced_inertia.transform_symmetric_to_parent(context.xup(body));
             }
@@ -92,10 +105,8 @@ namespace articulus::detail::algorithm_core
     }
 
     // D^-1 (dim x dim), explicit. The 1-DoF case already has it as a scalar;
-    // the multi-DoF case solves it column-by-column against the Cholesky
-    // factor backward_aba() left behind - a handful of <=6x6 triangular
-    // solves, the same size class ABA's own forward pass already does for
-    // the acceleration solve, not a new dense operation.
+    // the multi-DoF case inverts the Cholesky factor backward_aba() left
+    // behind (detail::cholesky_inverse: L^-1, then L^-T L^-1).
     // N as in reduce_joint_inertia (aba.hpp): the dimension when N > 0, `dimension` otherwise.
     template <int N = 0, class Context>
     ARTICULUS_HD ARTICULUS_FORCEINLINE void joint_space_inverse(
@@ -109,19 +120,11 @@ namespace articulus::detail::algorithm_core
         }
         T factor[36] { };
         for (int row = 0; row < dimension; ++row) {
-            for (int column = 0; column < dimension; ++column) {
+            for (int column = 0; column <= row; ++column) {
                 factor[row * 6 + column] = context.articulated_D_factor(body, row, column);
             }
         }
-        for (int column = 0; column < dimension; ++column) {
-            T rhs[6] { };
-            T solution[6] { };
-            rhs[column] = T(1);
-            detail::cholesky_solve(factor, dimension, rhs, solution);
-            for (int row = 0; row < dimension; ++row) {
-                Dinv[row][column] = solution[row];
-            }
-        }
+        detail::cholesky_inverse<N>(factor, dimension, Dinv);
     }
 
     // Featherstone RBDA (2nd ed.) Table 6.5: the joint-space inertia matrix's
@@ -162,7 +165,9 @@ namespace articulus::detail::algorithm_core
     // U_w Dinv, each per own velocity coordinate.
     // With everything in the world frame neither pass needs a per-(body,
     // column) frame transform - only dot products and adds.
-    template <class Context> ARTICULUS_HD void minv_prepare_world(Context& context)
+    // Also writes each body's D^-1 as its diagonal block of Minv, which pass 2 reads back.
+    template <class Context>
+    ARTICULUS_HD void minv_prepare_world(Context& context, typename Context::scalar_type* Minv)
     {
         using T = typename Context::value_type;
         for (int body = 0; body < context.body_count(); ++body) {
@@ -174,13 +179,23 @@ namespace articulus::detail::algorithm_core
                 constexpr int N = decltype(fixed)::value;
                 const int dimension = N > 0 ? N : joint_dimension;
                 const int vi = context.velocity_index(body);
+                T Dinv[6][6] { };
+                joint_space_inverse<N>(context, body, dimension, Dinv);
+                for (int row = 0; row < dimension; ++row) {
+                    for (int column = 0; column < dimension; ++column) {
+                        context.minv_entry(Minv, vi + row, vi + column) = Dinv[row][column];
+                    }
+                }
+                // U_w and U_w Dinv serve the parent (pass 2) and the descendants' ancestor
+                // correction (pass 3), both only below a real joint: not on the universe.
+                if (context.parent(body) <= 0) {
+                    return;
+                }
                 const auto& world = context.minv_world_transform(body);
                 for (int row = 0; row < dimension; ++row) {
                     context.minv_world_u(vi + row)
                         = world.apply_force_to_parent(context.articulated_U(body, row));
                 }
-                T Dinv[6][6] { };
-                joint_space_inverse<N>(context, body, dimension, Dinv);
                 for (int row = 0; row < dimension; ++row) {
                     SpatialForce<T> udinv { };
                     for (int column = 0; column < dimension; ++column) {
@@ -209,28 +224,24 @@ namespace articulus::detail::algorithm_core
                 detail::with_joint_dimension(joint_dimension, [&](auto fixed) {
                     constexpr int N = decltype(fixed)::value;
                     const int dimension = N > 0 ? N : joint_dimension;
-                    T Dinv[6][6] { };
-                    joint_space_inverse<N>(context, body, dimension, Dinv);
-
-                    for (int row = 0; row < dimension; ++row) {
-                        for (int column = 0; column < dimension; ++column) {
-                            context.minv_entry(Minv, vi + row, vi + column) = Dinv[row][column];
-                        }
-                    }
-
-                    // S_w * Dinv: sdinv[row] = sum_c S_w,c * Dinv[c][row].
+                    // S_w * Dinv: sdinv[row] = sum_c S_w,c * Dinv[c][row], Dinv being the
+                    // diagonal block minv_prepare_world wrote.
                     SpatialMotion<T> sdinv[6] { };
                     for (int row = 0; row < dimension; ++row) {
                         for (int column = 0; column < dimension; ++column) {
-                            sdinv[row] += context.world_subspace(vi + column) * Dinv[column][row];
+                            sdinv[row] += context.world_subspace(vi + column)
+                                * context.minv_entry(Minv, vi + column, vi + row);
                         }
                     }
+                    // Only the parent reads the forces: on the universe (body 0) they are
+                    // not needed.
+                    const bool propagate = context.parent(body) > 0;
 
                     // Own columns occupy the first `dimension` local slots of the
                     // body's subtree range: F_c = U_w Dinv[:, c] (plain assignment).
                     const int column_begin = context.crba_subtree_column_begin(body);
                     const int column_end = context.crba_subtree_column_end(body);
-                    for (int column = 0; column < dimension; ++column) {
+                    for (int column = 0; propagate && column < dimension; ++column) {
                         context.crba_subtree_force(body, column)
                             = context.minv_world_udinv(vi + column);
                     }
@@ -248,9 +259,13 @@ namespace articulus::detail::algorithm_core
                         for (int row = 0; row < dimension; ++row) {
                             const T value = -motion_force_dot(sdinv[row], fcrb_from_children);
                             context.minv_entry(Minv, vi + row, global_column) = value;
-                            add_scaled_force(update, context.minv_world_u(vi + row), value);
+                            if (propagate) {
+                                add_scaled_force(update, context.minv_world_u(vi + row), value);
+                            }
                         }
-                        context.crba_subtree_force(body, local) += update;
+                        if (propagate) {
+                            context.crba_subtree_force(body, local) += update;
+                        }
                     }
                 });
             }
@@ -258,7 +273,7 @@ namespace articulus::detail::algorithm_core
             // World-frame propagation: body's whole subtree block lands
             // contiguously inside the parent's, no transform needed.
             const int parent = context.parent(body);
-            if (parent >= 0) {
+            if (parent > 0) {
                 const int count = context.crba_subtree_column_end(body)
                     - context.crba_subtree_column_begin(body);
                 const int target_offset = context.crba_subtree_child_offset(body);
@@ -309,24 +324,28 @@ namespace articulus::detail::algorithm_core
 
             // F is a MOTION-type combination (world S * Minv row), stored in
             // the same {3,3}-layout SpatialForce scratch as everything else.
-            for (int global_column = vi; global_column < nv; ++global_column) {
-                SpatialForce<T> carried { };
-                if (has_ancestor) {
-                    carried = context.minv_fcrb(parent, global_column);
-                    const SpatialMotion<T> parent_motion { carried.torque, carried.force };
-                    for (int row = 0; row < dimension; ++row) {
-                        context.minv_entry(Minv, vi + row, global_column)
-                            -= motion_force_dot(parent_motion, context.minv_world_udinv(vi + row));
+            detail::with_joint_dimension(dimension, [&](auto fixed) {
+                constexpr int N = decltype(fixed)::value;
+                const int rows = N > 0 ? N : dimension;
+                for (int global_column = vi; global_column < nv; ++global_column) {
+                    SpatialForce<T> carried { };
+                    if (has_ancestor) {
+                        carried = context.minv_fcrb(parent, global_column);
+                        const SpatialMotion<T> parent_motion { carried.torque, carried.force };
+                        for (int row = 0; row < rows; ++row) {
+                            context.minv_entry(Minv, vi + row, global_column) -= motion_force_dot(
+                                parent_motion, context.minv_world_udinv(vi + row));
+                        }
                     }
+                    SpatialMotion<T> value { carried.torque, carried.force };
+                    for (int row = 0; row < rows; ++row) {
+                        value += context.world_subspace(vi + row)
+                            * context.minv_entry(Minv, vi + row, global_column);
+                    }
+                    context.minv_fcrb(body, global_column)
+                        = SpatialForce<T> { value.angular, value.linear };
                 }
-                SpatialMotion<T> value { carried.torque, carried.force };
-                for (int row = 0; row < dimension; ++row) {
-                    value += context.world_subspace(vi + row)
-                        * context.minv_entry(Minv, vi + row, global_column);
-                }
-                context.minv_fcrb(body, global_column)
-                    = SpatialForce<T> { value.angular, value.linear };
-            }
+            });
         }
     }
 
@@ -339,7 +358,7 @@ namespace articulus::detail::algorithm_core
         if (!world_frame_ready) {
             compute_world_frame(context);
         }
-        minv_prepare_world(context);
+        minv_prepare_world(context, Minv);
         minv_pass2(context, Minv);
         minv_pass3(context, Minv);
         const int nv = context.velocity_dimension();

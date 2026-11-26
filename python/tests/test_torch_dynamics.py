@@ -189,6 +189,88 @@ def test_non_contiguous_tensors(threads):
     np.testing.assert_array_equal(plain.detach().numpy(), strided.detach().numpy())
 
 
+def mimic_chain_model():
+    model = fixed_base_model(2)
+    inertia = arti.Inertia(0.5, np.array([0.03, 0, 0]), np.eye(3) * 0.01)
+    placement = np.eye(4)
+    placement[:3, 3] = [0.0, 0.1, 0.1]
+    model.add_mimic_body("follower", model.num_bodies - 1, arti.Joint.revolute(np.array([0.0, 1.0, 0.0])),
+                         placement, 1, 0.5, 0.1, inertia)
+    return model
+
+
+needs_cuda = pytest.mark.skipif(
+    arti.cuda is None or not arti.cuda.is_available() or not torch.cuda.is_available(),
+    reason="no CUDA build or device available (for articulus, or for PyTorch)")
+
+
+@pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda:0", marks=needs_cuda)])
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+@pytest.mark.parametrize("kind", ["fixed", "floating", "mimic"])
+@pytest.mark.parametrize("op", ["aba", "rnea", "inverse_mass_matvec", "centroidal_momentum"])
+def test_backward_reuses_the_forward_state(op, kind, dtype, device, monkeypatch):
+    # The backwards of these ops start from what their forwards kept (no second forward):
+    # their gradients are those of the path that runs the op again, also after another call
+    # reused the workspace in between. cpuN: the CPU on N threads.
+    model = {"fixed": fixed_base_model, "floating": floating_base_model,
+             "mimic": mimic_chain_model}[kind]()
+    if dtype == torch.float32:
+        model = model.to_float32()
+    options = {"threads": int(device[3:])} if device.startswith("cpu") else {}
+    device = "cpu" if device.startswith("cpu") else device
+    n = 9
+    joints = model.nv - 6 if kind == "floating" else model.nv
+
+    def gradients(keep):
+        monkeypatch.setattr(at, "_KEEP_FORWARD_STATE", keep)
+        inputs = [leaf((n, 6), 1)] if kind == "floating" else []
+        inputs += [leaf((n, 1), 2 + i) for i in range(joints)]
+        v, tau = leaf((n, model.nv), 20), leaf((n, model.nv), 21)
+        inputs = [x.detach().to(dtype=dtype, device=device).requires_grad_()
+                  for x in inputs + [v, tau]]
+        *q_parts, v, tau = inputs
+        if kind == "floating":
+            q = build_config(model, q_parts[0], q_parts[1:])
+        else:
+            q = torch.cat(q_parts, dim=1)
+        if op in ("inverse_mass_matvec", "centroidal_momentum"):
+            call = lambda q, v, tau: getattr(at, op)(model, q, v, **options)  # noqa: E731
+        else:
+            call = lambda q, v, tau: getattr(at, op)(model, q, v, tau, **options)  # noqa: E731
+        a = call(q, v, tau)
+        call(q, v.detach() + 1, tau.detach() * 2)  # same workspace
+        bar = leaf(tuple(a.shape), 22).detach().to(dtype=dtype, device=device)
+        (a * bar).sum().backward()
+        return [a.detach()] + [x.grad for x in inputs]
+
+    # rnea keeps nothing on the CPU: there its kept state costs more than it saves.
+    kept = {("aba", False): (at._batch, "_aba_vjp_from_factors"),
+            ("aba", True): (at._cuda, "_aba_vjp_from_factors_cuda"),
+            ("rnea", True): (at._cuda, "_rnea_vjp_from_state_cuda"),
+            ("inverse_mass_matvec", False): (at._batch, "_inverse_mass_matvec_vjp_from_factors"),
+            ("inverse_mass_matvec", True): (at._cuda, "_inverse_mass_matvec_vjp_from_factors_cuda"),
+            ("centroidal_momentum", False): (at._batch, "_centroidal_momentum_vjp_from_center"),
+            ("centroidal_momentum", True): (at._cuda, "_centroidal_momentum_vjp_from_center_cuda"),
+            }.get((op, device != "cpu"))
+    if kept is None:
+        pytest.skip(f"{op} keeps no state on {device}")
+    calls = []
+    module, name = kept
+    native = getattr(module, name)
+    monkeypatch.setattr(module, name,
+                        lambda *args, **kwargs: calls.append(1) or native(*args, **kwargs))
+    expected = gradients(False)
+    assert not calls
+    actual = gradients(True)
+    assert calls
+    tolerance = 1e-4 if dtype == torch.float32 else 1e-10
+    for value, reference in zip(actual, expected):
+        assert (value is None) == (reference is None)
+        if value is not None:
+            np.testing.assert_allclose(value.cpu().numpy(), reference.cpu().numpy(),
+                                       atol=tolerance, rtol=tolerance)
+
+
 @pytest.mark.parametrize("seed", [1, 2])
 def test_gradcheck_aba_floating_base(seed):
     model = floating_base_model(2)

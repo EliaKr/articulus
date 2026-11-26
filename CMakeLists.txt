@@ -378,6 +378,8 @@ if(ARTICULUS_BUILD_CUDA)
     set(_articulus_cuda_sources
         src/cuda/batch.cu
         src/cuda/aba.cu
+        src/cuda/aba_factors.cu
+        src/cuda/rnea_state.cu
         src/cuda/center_of_mass.cu
         src/cuda/centroidal.cu
         src/cuda/configuration.cu
@@ -531,6 +533,20 @@ if(ARTICULUS_BUILD_BENCHMARKS)
                     LABELS "benchmark;benchmark_${_family}")
                 if(ARG_CUDA)
                     set_tests_properties(${target}.${_family}_joint_dynamics PROPERTIES
+                        SKIP_RETURN_CODE 77)
+                endif()
+            endif()
+            # The model variants (enforced mimic joints, where Pinocchio runs only the algorithms
+            # that support them; a free-flyer base) and both poses.
+            if(_urdf)
+                add_test(NAME ${target}.${_family}_variants
+                    COMMAND ${target} --family ${_family} --model panda-mimic,go2-floating
+                        --pose all --precision both --robots 5 --samples 1 --sample-ms 0
+                        --warmup-ms 0 --simulation-steps 3)
+                set_tests_properties(${target}.${_family}_variants PROPERTIES
+                    LABELS "benchmark;benchmark_${_family}")
+                if(ARG_CUDA)
+                    set_tests_properties(${target}.${_family}_variants PROPERTIES
                         SKIP_RETURN_CODE 77)
                 endif()
             endif()

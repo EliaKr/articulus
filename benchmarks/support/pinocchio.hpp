@@ -65,13 +65,14 @@ namespace articulus::benchmarks
     }
 
     inline pinocchio::Model make_pinocchio_urdf_model(
-        const std::string& path, bool free_floating_base = false)
+        const std::string& path, bool free_floating_base = false, bool mimic = false)
     {
         pinocchio::Model model;
         if (free_floating_base) {
-            pinocchio::urdf::buildModel(path, pinocchio::JointModelFreeFlyer(), model);
+            pinocchio::urdf::buildModel(
+                path, pinocchio::JointModelFreeFlyer(), model, false, mimic);
         } else {
-            pinocchio::urdf::buildModel(path, model);
+            pinocchio::urdf::buildModel(path, model, false, mimic);
         }
         model.gravity.linear() = Eigen::Vector3d(0.0, 0.0, -9.81);
         return model;
@@ -207,11 +208,16 @@ namespace articulus::benchmarks
             return make_pinocchio_arm_model();
         }
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-        return make_pinocchio_urdf_model(urdf_path(spec), free_floating_base);
+        return make_pinocchio_urdf_model(urdf_path(spec), free_floating_base, spec.mimic);
 #else
         (void)free_floating_base;
         throw std::runtime_error("URDF benchmarks are unavailable");
 #endif
+    }
+
+    inline pinocchio::Model make_pinocchio_model(const ModelSpec& spec)
+    {
+        return make_pinocchio_model(spec, spec.floating);
     }
 
     // Robot 0's (q, v, a, tau) in Pinocchio's coordinates.
@@ -317,8 +323,8 @@ namespace articulus::benchmarks
             if (!report().wants_backend("Pinocchio") && !report().wants_backend("Pinocchio-loop")) {
                 return false;
             }
-            if (options.constrain_mimic) {
-                report().note("Pinocchio rows skipped: Pinocchio has no mimic constraints");
+            if (!report().pinocchio_loads_model()) {
+                report().note("Pinocchio rows skipped: Pinocchio cannot load this model");
                 return false;
             }
             if (options.joint_dynamics) {

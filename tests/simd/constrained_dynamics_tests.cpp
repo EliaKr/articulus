@@ -3,6 +3,7 @@
 #include <articulus/algorithm/simd/constrained_dynamics_derivatives.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics_jvp.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
+#include <articulus/algorithm/simd/detail/constrained_factors.hpp>
 #include <articulus/articulus.hpp>
 #include <articulus/simd.hpp>
 
@@ -340,6 +341,225 @@ namespace articulus_test::simd_constrained
         }
     }
 
+    // The kept-factor pair (simd/detail/constrained_factors.hpp) must give constrained_aba()'s a
+    // and lambda and constrained_aba_vjp()'s cotangents, with the workspace overwritten by another
+    // solve between the two halves. With a fixed mu both run the same refinements; with the
+    // default (adaptive) settings the kept factors may be at a lower mu than the reference's
+    // backward starts from, and both converge to the same cotangents.
+    template <class T, int Width>
+    void check_kept_factors(const articulus::Model<T>& model,
+        articulus::simd::Workspace<T, Width>& ws, const Case& c,
+        const ConstraintSettings<T>& settings, T tolerance, const std::string& label)
+    {
+        namespace simd = articulus::simd;
+        const int batch = ws.batch_size(), nv = model.nv();
+        const articulus::ContactSet<T> set(model, c.contacts);
+        const int dim = set.force_dimension();
+        const ContactInputs<T> in(model, batch, dim, 91);
+        const ContactInputs<T> other(model, batch, dim, 92);
+        const auto &q = in.base.q, &v = in.base.v, &tau = in.tau;
+        const auto &a_bar = in.dtau, &lambda_bar = in.r_bar;
+        const std::size_t n = static_cast<std::size_t>(nv) * batch;
+        const std::size_t m = static_cast<std::size_t>(dim) * batch;
+        std::vector<T> a(n), lambda(m), q_bar(n), v_bar(n), tau_bar(n);
+        simd::constrained_aba_vjp(model, ws, set, q.data(), v.data(), tau.data(), a_bar.data(),
+            lambda_bar.data(), settings, a.data(), lambda.data(), q_bar.data(), v_bar.data(),
+            tau_bar.data());
+
+        using Kept = simd::detail::ConstrainedFactors<T, Width>;
+        std::vector<simd::Pack<T, Width>> storage(Kept::packs(model, ws));
+        Kept kept(model, ws, storage.data());
+        std::vector<T> a_kept(n), lambda_kept(m), a_other(n), lambda_other(m);
+        std::vector<T> q_bar_kept(n), v_bar_kept(n), tau_bar_kept(n);
+        simd::detail::constrained_aba_keep_factors(model, ws, set, q.data(), v.data(), tau.data(),
+            settings, kept, a_kept.data(), lambda_kept.data(), static_cast<const T*>(nullptr));
+        simd::constrained_aba(model, ws, set, other.base.q.data(), other.base.v.data(),
+            other.tau.data(), settings, a_other.data(), lambda_other.data());
+        simd::detail::constrained_aba_vjp_from_factors(model, ws, set, q.data(), v.data(),
+            a_kept.data(), lambda_kept.data(), a_bar.data(), lambda_bar.data(), settings, kept,
+            q_bar_kept.data(), v_bar_kept.data(), tau_bar_kept.data(),
+            static_cast<const T*>(nullptr));
+        const auto close
+            = [&](const std::vector<T>& actual, const std::vector<T>& expected, const char* name) {
+                  for (std::size_t i = 0; i < actual.size(); ++i) {
+                      const T scale = T(1) + (expected[i] < T(0) ? -expected[i] : expected[i]);
+                      expect_near(actual[i], expected[i], tolerance * scale,
+                          label + " kept " + name + "[" + std::to_string(i) + "]");
+                  }
+              };
+        close(a_kept, a, "a");
+        close(lambda_kept, lambda, "lambda");
+        close(q_bar_kept, q_bar, "q_bar");
+        close(v_bar_kept, v_bar, "v_bar");
+        close(tau_bar_kept, tau_bar, "tau_bar");
+    }
+
+    // The kept-factor step pair (constrained_step_keep_factors / constrained_step_vjp_from_factors)
+    // against constrained_step_vjp, with applied forces (on the contact set itself), body-local
+    // wrenches and every cotangent, the workspace reused in between.
+    template <class T, int Width>
+    void check_kept_step(const articulus::Model<T>& model, articulus::simd::Workspace<T, Width>& ws,
+        const Case& c, const ConstraintSettings<T>& settings, T tolerance, const std::string& label)
+    {
+        namespace simd = articulus::simd;
+        const int batch = ws.batch_size(), nv = model.nv(), nq = model.nq();
+        const articulus::ContactSet<T> set(model, c.contacts);
+        const int dim = set.force_dimension();
+        const ContactInputs<T> in(model, batch, dim, 93);
+        const ContactInputs<T> other(model, batch, dim, 94);
+        const auto &q = in.base.q, &v = in.base.v, &tau = in.tau;
+        const std::size_t n = static_cast<std::size_t>(nv) * batch;
+        const std::size_t m = static_cast<std::size_t>(dim) * batch;
+        std::vector<T> wrenches(static_cast<std::size_t>(model.num_bodies()) * 6 * batch);
+        for (std::size_t i = 0; i < wrenches.size(); ++i) {
+            wrenches[i] = T(0.1) * static_cast<T>(static_cast<int>(i % 7) - 3);
+        }
+        const T dt = T(0.01);
+        const auto &q_next_bar = in.base.dq, &v_next_bar = in.base.dv, &lambda_bar = in.r_bar;
+        std::vector<T> f_bar(m), f_bar_kept(m);
+        articulus::ContactForces<T> applied { &set, in.lambda.data(), nullptr, f_bar.data() };
+        std::vector<T> q_next(static_cast<std::size_t>(nq) * batch), v_next(n), lambda(m);
+        simd::constrained_step(model, ws, set, q.data(), v.data(), tau.data(), dt, settings,
+            q_next.data(), v_next.data(), lambda.data(), static_cast<const T*>(nullptr), &applied,
+            wrenches.data());
+        std::vector<T> lambda_out(m), q_bar(n), v_bar(n), tau_bar(n);
+        simd::constrained_step_vjp(model, ws, set, q.data(), v.data(), tau.data(), dt,
+            v_next.data(), q_next_bar.data(), v_next_bar.data(), lambda_bar.data(), settings,
+            lambda_out.data(), q_bar.data(), v_bar.data(), tau_bar.data(),
+            static_cast<const T*>(nullptr), &applied, wrenches.data());
+
+        using Kept = simd::detail::ConstrainedFactors<T, Width>;
+        std::vector<simd::Pack<T, Width>> storage(Kept::packs(model, ws));
+        Kept kept(model, ws, storage.data());
+        std::vector<T> q_next_kept(q_next.size()), v_next_kept(n), lambda_kept(m), a_kept(n);
+        simd::detail::constrained_step_keep_factors(model, ws, set, q.data(), v.data(), tau.data(),
+            dt, settings, kept, q_next_kept.data(), v_next_kept.data(), lambda_kept.data(),
+            static_cast<const T*>(nullptr), &applied, wrenches.data());
+        std::copy_n(ws.step_storage().a.data(), n, a_kept.data());
+        std::vector<T> a_other(n), lambda_other(m);
+        simd::constrained_aba(model, ws, set, other.base.q.data(), other.base.v.data(),
+            other.tau.data(), settings, a_other.data(), lambda_other.data());
+        std::vector<T> q_bar_kept(n), v_bar_kept(n), tau_bar_kept(n);
+        applied.cotangents = f_bar_kept.data();
+        simd::detail::constrained_step_vjp_from_factors(model, ws, set, q.data(), v.data(),
+            a_kept.data(), lambda_kept.data(), dt, v_next_kept.data(), q_next_bar.data(),
+            v_next_bar.data(), lambda_bar.data(), settings, kept, q_bar_kept.data(),
+            v_bar_kept.data(), tau_bar_kept.data(), static_cast<const T*>(nullptr), &applied,
+            wrenches.data());
+        const auto close
+            = [&](const std::vector<T>& actual, const std::vector<T>& expected, const char* name) {
+                  for (std::size_t i = 0; i < actual.size(); ++i) {
+                      const T scale = T(1) + (expected[i] < T(0) ? -expected[i] : expected[i]);
+                      expect_near(actual[i], expected[i], tolerance * scale,
+                          label + " kept step " + name + "[" + std::to_string(i) + "]");
+                  }
+              };
+        close(q_next_kept, q_next, "q_next");
+        close(v_next_kept, v_next, "v_next");
+        close(lambda_kept, lambda, "lambda");
+        close(q_bar_kept, q_bar, "q_bar");
+        close(v_bar_kept, v_bar, "v_bar");
+        close(tau_bar_kept, tau_bar, "tau_bar");
+        close(f_bar_kept, f_bar, "applied forces' cotangent");
+    }
+
+    // The kept-factor impulse pair against impulse_dynamics_vjp, the workspace reused in between.
+    template <class T, int Width>
+    void check_kept_impulses(const articulus::Model<T>& model,
+        articulus::simd::Workspace<T, Width>& ws, const Case& c,
+        const ConstraintSettings<T>& settings, T tolerance, const std::string& label)
+    {
+        namespace simd = articulus::simd;
+        const int batch = ws.batch_size(), nv = model.nv();
+        const articulus::ContactSet<T> set(model, c.contacts);
+        const int dim = set.force_dimension();
+        const ContactInputs<T> in(model, batch, dim, 97);
+        const ContactInputs<T> other(model, batch, dim, 98);
+        const auto &q = in.base.q, &v = in.base.v;
+        const auto &v_plus_bar = in.dtau, &impulse_bar = in.r_bar;
+        const T e = T(0.3);
+        const std::size_t n = static_cast<std::size_t>(nv) * batch;
+        const std::size_t m = static_cast<std::size_t>(dim) * batch;
+        std::vector<T> v_plus(n), impulse(m), q_bar(n), v_bar(n);
+        simd::impulse_dynamics_vjp(model, ws, set, q.data(), v.data(), e, v_plus_bar.data(),
+            impulse_bar.data(), settings, v_plus.data(), impulse.data(), q_bar.data(),
+            v_bar.data());
+
+        using Kept = simd::detail::ConstrainedFactors<T, Width>;
+        std::vector<simd::Pack<T, Width>> storage(Kept::packs(model, ws));
+        Kept kept(model, ws, storage.data());
+        std::vector<T> v_plus_kept(n), impulse_kept(m), jump(n), v_other(n), i_other(m);
+        std::vector<T> q_bar_kept(n), v_bar_kept(n);
+        simd::detail::impulse_dynamics_keep_factors(model, ws, set, q.data(), v.data(), e, settings,
+            kept, v_plus_kept.data(), impulse_kept.data(), jump.data());
+        simd::impulse_dynamics(model, ws, set, other.base.q.data(), other.base.v.data(), e,
+            settings, v_other.data(), i_other.data());
+        simd::detail::impulse_dynamics_vjp_from_factors(model, ws, set, q.data(), v.data(),
+            jump.data(), impulse_kept.data(), e, v_plus_bar.data(), impulse_bar.data(), settings,
+            kept, q_bar_kept.data(), v_bar_kept.data());
+        const auto close
+            = [&](const std::vector<T>& actual, const std::vector<T>& expected, const char* name) {
+                  for (std::size_t i = 0; i < actual.size(); ++i) {
+                      const T scale = T(1) + (expected[i] < T(0) ? -expected[i] : expected[i]);
+                      expect_near(actual[i], expected[i], tolerance * scale,
+                          label + " kept impulses " + name + "[" + std::to_string(i) + "]");
+                  }
+              };
+        close(v_plus_kept, v_plus, "v_plus");
+        close(impulse_kept, impulse, "impulse");
+        close(q_bar_kept, q_bar, "q_bar");
+        close(v_bar_kept, v_bar, "v_bar");
+    }
+
+    template <class T, int Width>
+    void test_kept_factors(const articulus::Model<T>& base, int floating)
+    {
+        const articulus::Model<T> model = with_contact_frames(base);
+        const int batch = 2 * Width + 1;
+        articulus::simd::Workspace<T, Width> ws(model, batch, 2);
+        const T fixed = sizeof(T) == 8 ? T(1e-9) : T(2e-3);
+        const T adaptive = sizeof(T) == 8 ? T(1e-6) : T(2e-2);
+        const Case plain = case_of(
+            model, floating, ReferenceFrame::LocalWorldAligned, ReferenceFrame::World, false);
+        const Case baumgarte = case_of(
+            model, floating, ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned, true);
+        check_kept_factors(model, ws, plain, settings_of<T>(false), fixed, "fixed mu");
+        check_kept_factors(model, ws, baumgarte, settings_of<T>(true), fixed, "Baumgarte");
+        check_kept_factors(model, ws, plain, ConstraintSettings<T> { }, adaptive, "adaptive mu");
+        check_kept_step(model, ws, plain, settings_of<T>(false), fixed, "fixed mu");
+        check_kept_step(model, ws, plain, ConstraintSettings<T> { }, adaptive, "adaptive mu");
+        check_kept_impulses(model, ws, plain, settings_of<T>(false), fixed, "fixed mu");
+        check_kept_impulses(model, ws, plain, ConstraintSettings<T> { }, adaptive, "adaptive mu");
+    }
+
+    template <class T, int Width> void test_kept_factors_redundant(const articulus::Model<T>& base)
+    {
+        const articulus::Model<T> model = with_contact_frames(base);
+        const int batch = 2 * Width + 1;
+        articulus::simd::Workspace<T, Width> ws(model, batch);
+        const int middle = model.frame_index("contact_middle");
+        const Case c { { { middle, ContactKind::Wrench, ReferenceFrame::LocalWorldAligned },
+                           { middle, ContactKind::Point, ReferenceFrame::LocalWorldAligned } },
+            false };
+        check_kept_factors(
+            model, ws, c, settings_of<T>(false), sizeof(T) == 8 ? T(1e-8) : T(5e-3), "redundant");
+        check_kept_impulses(
+            model, ws, c, settings_of<T>(false), sizeof(T) == 8 ? T(1e-8) : T(5e-3), "redundant");
+    }
+
+    template <class T, int Width> void test_kept_factors_per_robot(const articulus::Model<T>& base)
+    {
+        const articulus::Model<T> model = with_contact_frames(base);
+        const int batch = 2 * Width + 1;
+        const auto parameters = per_robot::make_parameters(model, batch);
+        articulus::simd::Workspace<T, Width> ws(model, batch);
+        ws.upload_inertias(parameters.inertias);
+        ws.upload_gravity(parameters.gravity);
+        check_kept_factors(model, ws,
+            case_of(model, 0, ReferenceFrame::World, ReferenceFrame::Local, true),
+            settings_of<T>(true), sizeof(T) == 8 ? T(1e-9) : T(2e-3), "per-robot");
+    }
+
     template <class T, int Width> void add_cases(TestCases& cases, const std::string& suffix)
     {
         cases.push_back({ "warm_start" + suffix, [] {
@@ -377,6 +597,30 @@ namespace articulus_test::simd_constrained
                          } });
         cases.push_back({ "per_robot" + suffix, [] {
                              test_per_robot<T, Width>(
+                                 models::branching_tree<double>().template cast<T>());
+                         } });
+        cases.push_back({ "kept_factors_branching" + suffix, [] {
+                             test_kept_factors<T, Width>(
+                                 models::branching_tree<double>().template cast<T>(), 0);
+                         } });
+        cases.push_back({ "kept_factors_floating" + suffix, [] {
+                             test_kept_factors<T, Width>(
+                                 models::floating_hinge<double>().template cast<T>(), 1);
+                         } });
+        cases.push_back({ "kept_factors_mimic" + suffix, [] {
+                             test_kept_factors<T, Width>(
+                                 simd_mimic::make_model<double>().template cast<T>(), 0);
+                         } });
+        cases.push_back({ "kept_factors_mimic_floating" + suffix, [] {
+                             test_kept_factors<T, Width>(
+                                 simd_mimic::make_model<double>(true).template cast<T>(), 2);
+                         } });
+        cases.push_back({ "kept_factors_redundant" + suffix, [] {
+                             test_kept_factors_redundant<T, Width>(
+                                 models::floating_hinge<double>().template cast<T>());
+                         } });
+        cases.push_back({ "kept_factors_per_robot" + suffix, [] {
+                             test_kept_factors_per_robot<T, Width>(
                                  models::branching_tree<double>().template cast<T>());
                          } });
     }

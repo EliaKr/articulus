@@ -491,6 +491,23 @@ def test_torch_backward_refuses_changed_parameters(device):
     assert q.grad is not None
 
 
+@pytest.mark.parametrize("device", DEVICES)
+def test_torch_centroidal_momentum_backward_refuses_changed_parameters(device):
+    # The momentum's backward starts from its forward's kept center, which records the version.
+    count = 3
+    model = fixed_base_model()
+    workspace = at.make_workspace(model, count, device=device)
+    q, v, _ = tensors(model, count, device)
+    h = at.centroidal_momentum(model, q, v, workspace=workspace)
+    _, _, _, gravity = as_tensors(*parameters(model, count))
+    at.upload_gravity(workspace, gravity)
+    with pytest.raises(RuntimeError, match="parameters changed"):
+        h.sum().backward()
+    h = at.centroidal_momentum(model, q, v, workspace=workspace)
+    h.sum().backward()
+    assert q.grad is not None and v.grad is not None
+
+
 def test_torch_configuration_with_workspace():
     count = 2
     model = arti.Model()

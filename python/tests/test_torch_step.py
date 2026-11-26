@@ -101,6 +101,46 @@ def test_step_matches_composition(device, with_forces):
 
 
 @pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("with_forces", [False, True])
+def test_step_backward_reuses_the_forward_factorization(device, with_forces, monkeypatch):
+    # The backward of step starts from the factorization its forward's ABA kept (no second
+    # ABA): its gradients are those of the path that runs ABA again, also after another step
+    # reused the workspace in between.
+    kept = {"cpu": (at._batch, "_step_vjp_from_factors"),
+            "cuda": (at._cuda, "_step_vjp_from_factors_cuda")}[device]
+    model, _ = legged()
+    contacts = given_forces(model) if with_forces else None
+
+    def gradients(keep):
+        monkeypatch.setattr(at, "_KEEP_FORWARD_STATE", keep)
+        xi, joints, v, tau = floating_state(model, 5, device, seed=4)
+        forces = (leaf((5, contacts.force_dimension), 9).to(device).detach().requires_grad_()
+                  if with_forces else None)
+        leaves = (xi, joints, v, tau) + ((forces,) if with_forces else ())
+        q = at.Configuration.from_blocks(model, at.SE3.exp(xi), joints)
+        outputs = readout(*at.step(model, q, v, tau, DT, contacts=contacts, contact_forces=forces))
+        at.step(model, at.Configuration.from_blocks(model, at.SE3.exp(xi.detach() + 0.5),
+                                                    joints.detach() + 0.5),
+                v.detach(), tau.detach() * 2, DT, contacts=contacts,
+                contact_forces=None if forces is None else forces.detach())  # same workspace
+        loss = sum((out * leaf(tuple(out.shape), 40 + k).to(device)).sum()
+                   for k, out in enumerate(outputs))
+        return list(outputs) + list(torch.autograd.grad(loss, leaves))
+
+    calls = []
+    module, name = kept
+    native = getattr(module, name)
+    monkeypatch.setattr(module, name,
+                        lambda *args, **kwargs: calls.append(1) or native(*args, **kwargs))
+    expected = gradients(False)
+    assert not calls
+    actual = gradients(True)
+    assert calls
+    for value, reference in zip(actual, expected):
+        torch.testing.assert_close(value, reference, atol=1e-11, rtol=1e-9)
+
+
+@pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("solver", [S.DIRECT, S.RECURSIVE])
 @pytest.mark.parametrize("with_external", [False, True])
 def test_constrained_step_matches_composition(device, solver, with_external):

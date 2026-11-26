@@ -35,10 +35,8 @@ namespace articulus::simd
     namespace detail
     {
 
-        // Runs rnea_vjp (primal rnea() + its own reverse pass) twice in the same worker job, at
-        // (q, v=0, a=x) seeded with y_bar into (y, q_bar, discard, x_bar), then at (q, v=0, a=0)
-        // seeded with the same y_bar into (tau0, q_bar0, discard, discard), and combines
-        // y -= tau0 and q_bar -= q_bar0; see articulus::mass_matvec_vjp for the identity.
+        // One rnea_vjp (primal rnea() + its own reverse pass) at (q, v = 0, a = x) with no gravity,
+        // seeded with y_bar into (y, q_bar, discard, x_bar): see articulus::mass_matvec_vjp.
         template <bool HasMimic, class T, int Width>
         void mass_matvec_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
@@ -46,7 +44,6 @@ namespace articulus::simd
             auto& vjp_storage = workspace.vjp_storage();
             const int nv = model.nv();
             const int bodies = model.num_bodies();
-            const std::size_t entries = static_cast<std::size_t>(nv) * Width;
             for_each_block_pack<HasMimic>(
                 model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_x = block.input(x, nv);
@@ -55,8 +52,6 @@ namespace articulus::simd
                     T* pack_y = block.output(nv);
                     T* pack_q_bar = block.output(nv);
                     T* pack_x_bar = block.output(nv);
-                    T* pack_tau0 = block.output(nv);
-                    T* pack_q_bar0 = block.output(nv);
                     T* pack_discard = block.output(nv);
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_zero,
                         pack_x, packed_robot, nullptr, nullptr };
@@ -74,25 +69,7 @@ namespace articulus::simd
                         context.force_cotangent(body) = SpatialMotion<Pack<T, Width>> { };
                     }
                     articulus::detail::algorithm_core::rnea_vjp(
-                        context, workspace.root_acceleration(packed_robot));
-
-                    context.a_input = pack_zero;
-                    context.tau_output = pack_tau0;
-                    context.q_bar_output = pack_q_bar0;
-                    context.v_bar_output = pack_discard;
-                    context.a_bar_output = pack_discard;
-                    for (int body = 0; body < bodies; ++body) {
-                        context.velocity_cotangent(body) = SpatialForce<Pack<T, Width>> { };
-                        context.acceleration_cotangent(body) = SpatialForce<Pack<T, Width>> { };
-                        context.force_cotangent(body) = SpatialMotion<Pack<T, Width>> { };
-                    }
-                    articulus::detail::algorithm_core::rnea_vjp(
-                        context, workspace.root_acceleration(packed_robot));
-
-                    for (std::size_t entry = 0; entry < entries; ++entry) {
-                        pack_y[entry] -= pack_tau0[entry];
-                        pack_q_bar[entry] -= pack_q_bar0[entry];
-                    }
+                        context, SpatialMotion<Pack<T, Width>> { });
                     block.store(pack_y, y, nv);
                     block.store(pack_q_bar, q_bar, nv);
                     block.store(pack_x_bar, x_bar, nv);
