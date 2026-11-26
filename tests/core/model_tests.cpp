@@ -624,7 +624,9 @@ namespace articulus_test::scalar_model
             "add_body with an asymmetric inertia");
         for (const auto& joint : { JointModel<T>::revolute({ T(0), T(0), T(0) }),
                  JointModel<T>::prismatic({ T(0), T(0), T(0) }),
-                 JointModel<T>::continuous({ T(0), T(0), T(0) }) }) {
+                 JointModel<T>::continuous_rotation({ T(0), T(0), T(0) }),
+                 JointModel<T>::screw({ T(0), T(0), T(0) }, T(0.1)),
+                 JointModel<T>::cylindrical({ T(0), T(0), T(0) }) }) {
             expect_throws_as<std::invalid_argument>(
                 [&] { model.add_body("zero_axis", 0, joint, SE3<T>::identity(), unit); },
                 "a joint with a zero axis");
