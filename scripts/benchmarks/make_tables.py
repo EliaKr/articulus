@@ -635,6 +635,7 @@ def write_teaser(path, cells, reps):
               r"1T columns one robot. Every value is the median of the repetitions"
               rf" (up to {max(reps.values())}).", ""]
     lines += pinocchio_table(cells)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w") as handle:
         handle.write("\n".join(lines) + "\n")
     write_macros(os.path.join(os.path.dirname(path), "benchmark_figures.tex"), cells)

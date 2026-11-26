@@ -31,6 +31,7 @@ row is still timed, since float32 can fall outside the tolerance on ill-conditio
 from __future__ import annotations
 
 import argparse
+import gc
 import os
 import sys
 from dataclasses import dataclass, field
@@ -244,6 +245,13 @@ class Rows:
             self.handle.flush()
 
 
+def out_of_memory(error: Exception) -> bool:
+    """A device allocation failure, from JAX (XLA) or PyTorch."""
+    text = f"{type(error).__name__}: {error}"
+    return any(mark in text for mark in ("RESOURCE_EXHAUSTED", "OutOfMemoryError", "out of memory",
+                                         "allocation failure"))
+
+
 def compare(label: str, expected: np.ndarray, actual: np.ndarray, precision: str) -> None:
     expected = np.asarray(expected, dtype=np.float64)
     actual = np.asarray(actual, dtype=np.float64)
@@ -337,25 +345,35 @@ def main() -> None:
                         print(f"SKIP {label}: {type(error).__name__}: "
                               f"{str(error).splitlines()[0][:160]}", flush=True)
                         continue
-                    if not args.no_check and checkable and operation.result is not None:
-                        compare(label, articulus_reference(articulus, model, states, row),
-                                operation.result(), args.precision)
-                    seconds = time_samples(operation.compute, operation.sync, args.samples,
-                                           args.sample_ms, args.warmup_ms, args.max_call_s)
-                    rows_out.record(variant, pose_name, args.precision, backend, robots, row,
-                                    "compute", seconds)
-                    if seconds > args.max_call_s:
-                        over_budget.add(row)
-                        print(f"SKIP {label}: {seconds:.1f} s per call, larger batches skipped",
+                    try:
+                        if not args.no_check and checkable and operation.result is not None:
+                            compare(label, articulus_reference(articulus, model, states, row),
+                                    operation.result(), args.precision)
+                        seconds = time_samples(operation.compute, operation.sync, args.samples,
+                                               args.sample_ms, args.warmup_ms, args.max_call_s)
+                        rows_out.record(variant, pose_name, args.precision, backend, robots, row,
+                                        "compute", seconds)
+                        if seconds > args.max_call_s:
+                            over_budget.add(row)
+                            print(f"SKIP {label}: {seconds:.1f} s per call, larger batches "
+                                  "skipped", flush=True)
+                        if operation.end_to_end is not None:
+                            seconds = time_samples(operation.end_to_end, operation.sync,
+                                                   args.samples, args.sample_ms, args.warmup_ms,
+                                                   args.max_call_s)
+                            rows_out.record(variant, pose_name, args.precision, backend, robots,
+                                            row, "end-to-end", seconds)
+                    except Exception as error:
+                        if not out_of_memory(error):
+                            raise
+                        failed.add(row)
+                        print(f"SKIP {label}: out of memory: {str(error).splitlines()[0][:160]}",
                               flush=True)
-                    if operation.end_to_end is not None:
-                        seconds = time_samples(operation.end_to_end, operation.sync,
-                                               args.samples, args.sample_ms, args.warmup_ms,
-                                               args.max_call_s)
-                        rows_out.record(variant, pose_name, args.precision, backend, robots,
-                                        row, "end-to-end", seconds)
                     del operation
         del loaded
+        gc.collect()
+        if hasattr(adapter, "release"):
+            adapter.release()
 
 
 if __name__ == "__main__":

@@ -48,6 +48,11 @@ class Adapter:
     def supports(self, variant: str) -> bool:
         return True
 
+    def release(self) -> None:
+        """Returns the device memory the previous model's tensors and CUDA graphs left in
+        PyTorch's cache: GRiD's own workspaces are allocated outside it."""
+        self.torch.cuda.empty_cache()
+
     def load(self, variant, urdf, floating, model, max_robots):
         common = dict(urdf_path=str(URDFS[urdf]), floating_base=floating, dtype=self.dtype_name,
                       max_batch_size=max_robots, algorithm_list=ALGORITHMS,
@@ -205,7 +210,7 @@ class Loaded:
     def checked(self, row: str, output) -> np.ndarray:
         if row.endswith("-vjp"):
             output = output[1]                    # q_bar
-        if row == "Minv":
-            torch = self.adapter.torch
-            output = torch.triu(output) + torch.triu(output, 1).transpose(-1, -2)
-        return self.to_articulus(row, output.detach().cpu().numpy())
+        output = output.detach().cpu().numpy()
+        if row == "Minv":                         # on the host: the device can be full here
+            output = np.triu(output) + np.triu(output, 1).swapaxes(-1, -2)
+        return self.to_articulus(row, output)

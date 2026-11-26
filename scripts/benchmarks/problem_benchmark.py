@@ -173,6 +173,48 @@ def out_of_memory(error: Exception) -> bool:
                                          "allocation failure"))
 
 
+def _proc_kib(path: str, key: str) -> int | None:
+    try:
+        with open(path) as handle:
+            for line in handle:
+                if line.startswith(key + ":"):
+                    return int(line.split()[1])
+    except OSError:
+        pass
+    return None
+
+
+def reset_peak_memory() -> int | None:
+    """Resets this process's peak resident set (Linux) and returns the current one, in KiB."""
+    try:
+        with open("/proc/self/clear_refs", "w") as handle:
+            handle.write("5")
+    except OSError:
+        return None
+    return _proc_kib("/proc/self/status", "VmRSS")
+
+
+def host_memory_fits(base_kib: int | None, robots: int, next_robots: int,
+                     previous: tuple[int, int] | None) -> tuple[bool, tuple[int, int] | None]:
+    """Whether the next batch size fits in host memory and swap, and this batch's (robots,
+    growth of the peak resident set over `base_kib`, taken before its cells) for the next
+    call. The growth is extrapolated from its slope over the `previous` batch size: the first
+    one also holds one-time costs (compilation, code generation), so alone it decides nothing.
+    Swap counts because the peak is a transient (compilation) one."""
+    peak = _proc_kib("/proc/self/status", "VmHWM")
+    now = _proc_kib("/proc/self/status", "VmRSS")
+    available = _proc_kib("/proc/meminfo", "MemAvailable")
+    swap = _proc_kib("/proc/meminfo", "SwapFree")
+    if None in (base_kib, peak, now, available, swap):
+        return True, None
+    growth = peak - base_kib
+    if previous is None:
+        return True, (robots, growth)
+    slope = max(growth - previous[1], 0) / (robots - previous[0])
+    needed = base_kib + growth + slope * (next_robots - robots)
+    return needed < now + 0.8 * (available + swap), (robots, growth)
+
+
 def release_device_memory(args) -> None:
     """Frees what a model's cells held on the device before the next model's."""
     gc.collect()
@@ -272,7 +314,9 @@ def main():
             if model_name not in spec.problem_models(problem):
                 continue
             info = spec.model_info(articulus, model_name, spec.floating_base(problem, model_name))
-            for robots in args.robots:
+            previous = None
+            for index, robots in enumerate(args.robots):
+                base_kib = reset_peak_memory()
                 inputs = spec.make_inputs(articulus, problem, model_name, robots, args.seed)
                 label = f"{backend} {problem} {model_name} {args.precision} robots={robots}"
                 try:
@@ -311,6 +355,14 @@ def main():
                         print(f"BUDGET {label}: {seconds:.1f} s per call, larger batches "
                               "skipped", flush=True)
                         stop = True
+                fits = True
+                if not stop and index + 1 < len(args.robots):
+                    fits, previous = host_memory_fits(base_kib, robots, args.robots[index + 1],
+                                                      previous)
+                if not fits:
+                    print(f"BUDGET {label}: robots={args.robots[index + 1]} would not fit in "
+                          "host memory, larger batches skipped", flush=True)
+                    stop = True
                 del cells, cell, call
                 gc.collect()
                 if stop:
