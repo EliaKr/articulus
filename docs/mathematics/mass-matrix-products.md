@@ -87,7 +87,7 @@ Process children before parents. At link $i$:
 5. Add this link's composite inertia to its parent.
 
 The mass matrix is symmetric: the coupling between joints $i$ and $j$ is the same in both directions.
-This also follows from kinetic energy $\boldsymbol{K}=\tfrac{1}{2}\boldsymbol{v}^{\mathsf T}\boldsymbol{M}\boldsymbol{v}$, a sum of symmetric inertia
+This also follows from kinetic energy $T=\tfrac{1}{2}\boldsymbol{v}^{\mathsf T}\boldsymbol{M}\boldsymbol{v}$, a sum of symmetric inertia
 contributions. We therefore fill both $\boldsymbol{M}_{ij}$ and $\boldsymbol{M}_{ji}$ together.
 
 ```python
@@ -118,5 +118,8 @@ for acceleration without creating that matrix at all.
 
 For multiplying by $\boldsymbol{M}$ without storing it, use RNEA at zero speed and zero gravity with acceleration
 set to the input vector. For $\boldsymbol{M}^{-1}$ times a vector, [lesson 9](jvp.md) will reuse ABA as a solve.
+
+!!! tip "In Articulus"
+    Use `articulus.crba(model, q)` for the dense mass matrix, `articulus.inverse_mass_matrix(model, q)` for $\boldsymbol{M}(\boldsymbol{q})^{-1}$ without a dense solve, and `articulus.mass_matvec` / `articulus.inverse_mass_matvec` for matrix-free products. See [Tutorial 4: Dynamics](../tutorials/04-dynamics.md).
 
 [Next: eliminate joints and implement ABA →](aba.md)

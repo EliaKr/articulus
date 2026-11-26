@@ -21,13 +21,13 @@ Equal masses give $\boldsymbol{c}=[0.75,0.25,0]$. The mass, local center, and li
 
 ## Calculate kinetic energy
 
-For one translating mass, kinetic energy is $m\boldsymbol{v}^2/2$. A robot's mass matrix generalizes that rule:
+For one translating mass, kinetic energy is $mv^2/2$. A robot's mass matrix generalizes that rule:
 
 $$
-\boldsymbol{K}=\frac{1}{2}\boldsymbol{v}^{\mathsf T}\boldsymbol{M}(\boldsymbol{q})\boldsymbol{v}.
+T=\frac{1}{2}\boldsymbol{v}^{\mathsf T}\boldsymbol{M}(\boldsymbol{q})\boldsymbol{v}.
 $$
 
-For $\boldsymbol{v}=[1,0]$ at the running pose, $\boldsymbol{K}=(1/2)(5/3)=5/6$ joules. This is energy, not torque.
+For $\boldsymbol{v}=[1,0]$ at the running pose, $T=(1/2)(5/3)=5/6$ joules. This is energy, not torque.
 
 ```python
 --8<-- "docs/mathematics/code/robot.py:com_energy"
@@ -36,18 +36,18 @@ For $\boldsymbol{v}=[1,0]$ at the running pose, $\boldsymbol{K}=(1/2)(5/3)=5/6$ 
 The helper `world_poses` composes parent and child poses just as lesson 2 described. The mass and
 local-center lists are explicit inputs here; a larger model could store them alongside the inertias.
 
-Potential energy in constant gravity is $\boldsymbol{E}_{\mathrm{pot}}=-m_{\mathrm{total}}\boldsymbol{g}^{\mathsf T}\boldsymbol{c}$. It is $4.905$ joules
+Potential energy in constant gravity is $V=-m_{\mathrm{total}}\boldsymbol{g}^{\mathsf T}\boldsymbol{c}$. It is $4.905$ joules
 for the same pose. Its angle derivative gives the holding torques. Try checking that relationship
 with a central difference and RNEA at rest.
 
 ## Keep the hand at a fixed height
 
 Imagine a support that can push or pull the hand vertically. It supplies an unknown vertical force
-$\boldsymbol{\lambda}$. From lesson 3, its applied joint torque is $\boldsymbol{J}_y^{\mathsf T}\boldsymbol{\lambda}$, where $\boldsymbol{J}_y$ is the
+$\lambda$. From lesson 3, its applied joint torque is $\boldsymbol{J}_y^{\mathsf T}\lambda$, where $\boldsymbol{J}_y$ is the
 y row of the hand Jacobian. The equations of motion become
 
 $$
-\boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}=\boldsymbol{\tau}+\boldsymbol{J}_y^{\mathsf T}\boldsymbol{\lambda}.
+\boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}=\boldsymbol{\tau}+\boldsymbol{J}_y^{\mathsf T}\lambda.
 $$
 
 A fixed hand height also requires zero vertical velocity: $\boldsymbol{J}_y\boldsymbol{v}=0$. Differentiating that condition
@@ -65,7 +65,7 @@ We now have three unknowns: two joint accelerations and one support force. Stack
 
 $$
 \begin{bmatrix}\boldsymbol{M}&-\boldsymbol{J}_y^{\mathsf T}\\\boldsymbol{J}_y&0\end{bmatrix}
-\begin{bmatrix}\boldsymbol{a}\\\boldsymbol{\lambda}\end{bmatrix}
+\begin{bmatrix}\boldsymbol{a}\\\lambda\end{bmatrix}
 =\begin{bmatrix}\boldsymbol{\tau}-\boldsymbol{h}\\-\dot{\boldsymbol{J}}_y\boldsymbol{v}\end{bmatrix}.
 $$
 
@@ -77,7 +77,7 @@ means that the height-acceleration equation has no force variable directly.
 ```
 
 At rest in our running pose, zero motor torque now gives $\boldsymbol{a}=[0,0]$ and upward support force
-$\boldsymbol{\lambda}=14.715$ N. Compare this with the freely falling acceleration from lesson 8.
+$\lambda=14.715$ N. Compare this with the freely falling acceleration from lesson 8.
 
 This is an **instantaneous bilateral constraint**: it can push or pull. Start with a velocity
 satisfying $\boldsymbol{J}_y\boldsymbol{v}=0$. Maintaining a chosen height over a finite-step simulation also requires dealing
@@ -101,7 +101,7 @@ What happens at the straight-up pose $\boldsymbol{q}=(\pi/2,0)$? Inspect $\bolds
 
 ## Differentiate a constraint using the same solve idea
 
-For any system $\boldsymbol{K}(\boldsymbol{x})\boldsymbol{z}(\boldsymbol{x})=b(\boldsymbol{x})$, differentiate both sides:
+For any system $\boldsymbol{K}(\boldsymbol{x})\boldsymbol{z}(\boldsymbol{x})=\boldsymbol{b}(\boldsymbol{x})$, differentiate both sides:
 
 $$
 \boldsymbol{K}\delta \boldsymbol{z}=\delta \boldsymbol{b}-(\delta \boldsymbol{K})\boldsymbol{z}.
@@ -122,5 +122,8 @@ quantities, external forces, constrained dynamics, impulses, and mimic joints.
 A useful implementation exercise is to add one feature to this small code and verify it with a
 second method. For example, compare an energy derivative with the gravity torques, a mass-product
 JVP with a difference of RNEA JVPs, or a constrained solution with the residual of its stacked equations.
+
+!!! tip "In Articulus"
+    Center of mass (`center_of_mass`), energies (`kinetic_energy`, `potential_energy`), and constrained forward dynamics (`constrained_aba`, `impulse_dynamics`, `delassus`) all include analytical JVPs, VJPs, and dense derivatives on every backend. See [Constrained dynamics](../guides/constrained-dynamics.md) and [Centroidal dynamics](../guides/centroidal.md).
 
 [Return to the course →](index.md)

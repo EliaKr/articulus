@@ -44,7 +44,7 @@ For every body or frame:
 Finite differences provide an independent check for pose and Jacobian tests:
 \begin{equation}
   \boldsymbol{J}_{:,k}\approx
-  \frac{\operatorname{difference}(\boldsymbol{q},\operatorname{integrate}(\boldsymbol{q},\boldsymbol{I}_k,h))}{h}.
+  \frac{\operatorname{difference}(\boldsymbol{q},\operatorname{integrate}(\boldsymbol{q},\boldsymbol{e}_k,h))}{h}.
 \end{equation}
 The manifold difference must be used; subtracting quaternion coefficients is
 not a valid general rotation derivative.
@@ -79,7 +79,7 @@ only $\boldsymbol{v}$ is changed.
 
 These operations follow~\cite{carpentier2018minv,carpentier2018,singh2022}. The oracles for them are listed with their derivations in
 Section~\ref{sec:guide-minv} and Part~\ref{part:derivatives}. In brief:
-$\boldsymbol{M}\boldsymbol{M}^{-1}\approx \boldsymbol{\mathcal{I}}$ on branched models with fixed links mid-chain; central finite
+$\boldsymbol{M}\boldsymbol{M}^{-1}\approx \boldsymbol{I}_{n_v}$ on branched models with fixed links mid-chain; central finite
 differences on the manifold (step $\approx\epsilon^{1/3}$); the exact homogeneity
 identity $(\partial\boldsymbol{\tau}/\partial \boldsymbol{v})\,\boldsymbol{v}=2(\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})-\operatorname{RNEA}(\boldsymbol{q},0,\boldsymbol{a}))$;
 and exact zeros outside the structural pattern.
@@ -92,10 +92,10 @@ clusters, followers in sibling branches and a leader that is not an ancestor of 
 constrained and with independent joints, and compared at random states and with external forces:
 \begin{itemize}
   \item kinematics, velocities, accelerations and Jacobians equal those of the independent model at
-    $\boldsymbol{q}=\boldsymbol{G}\boldsymbol{y}+b$, $\boldsymbol{v}=\boldsymbol{G}\boldsymbol{v}_r$, $\boldsymbol{a}=\boldsymbol{G}\boldsymbol{a}_r$;
+    $\boldsymbol{q}=\boldsymbol{G}\boldsymbol{y}+\boldsymbol{b}$, $\boldsymbol{v}=\boldsymbol{G}\boldsymbol{v}_r$, $\boldsymbol{a}=\boldsymbol{G}\boldsymbol{a}_r$;
   \item $\operatorname{RNEA}=\boldsymbol{G}\transpose\operatorname{RNEA}_{\mathrm{full}}$ and
     $\boldsymbol{M}=\boldsymbol{G}\transpose \boldsymbol{M}_{\mathrm{full}}\boldsymbol{G}$ (CRBA);
-  \item ABA inverts RNEA, equals $\boldsymbol{M}^{-1}(\boldsymbol{\tau}-h)$, and $\boldsymbol{M}^{-1}$ inverts $\boldsymbol{G}\transpose \boldsymbol{M}_{\mathrm{full}}\boldsymbol{G}$;
+  \item ABA inverts RNEA, equals $\boldsymbol{M}^{-1}(\boldsymbol{\tau}-\boldsymbol{h})$, and $\boldsymbol{M}^{-1}$ inverts $\boldsymbol{G}\transpose \boldsymbol{M}_{\mathrm{full}}\boldsymbol{G}$;
   \item all derivatives match central finite differences on the manifold, and $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}=\boldsymbol{M}^{-1}$;
   \item the mimic accessors return $\kappa \boldsymbol{q}_s+\beta$, $\kappa \boldsymbol{v}_s$, $\kappa \boldsymbol{a}_s$ including chains.
 \end{itemize}
@@ -117,14 +117,14 @@ family, mimic joints) and on a hand-checked two-link chain:
 \subsection{Joint dynamics, Coriolis, energy and centroidal quantities}
 
 \begin{itemize}
-  \item $\operatorname{RNEA}(\boldsymbol{q},0,0)=\boldsymbol{T}(\boldsymbol{q})=\nabla \boldsymbol{\mathcal{V}}$ along central differences on the manifold, and
-    $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},0)=\boldsymbol{C}\boldsymbol{v}+\boldsymbol{T}$ on a model without damping or friction;
+  \item $\operatorname{RNEA}(\boldsymbol{q},0,0)=\boldsymbol{g}(\boldsymbol{q})=\nabla V$ along central differences on the manifold, and
+    $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},0)=\boldsymbol{C}\boldsymbol{v}+\boldsymbol{g}$ on a model without damping or friction;
   \item $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ skew-symmetric, with $\dot{\boldsymbol{M}}$ from differences along the motion;
-  \item $\boldsymbol{T}=\tfrac{1}{2}\boldsymbol{v}\transpose(\boldsymbol{M}+\boldsymbol{\mathcal{A}})\boldsymbol{v}$, $\partial \boldsymbol{T}/\partial \boldsymbol{v}=(\boldsymbol{M}+\boldsymbol{\mathcal{A}})\boldsymbol{v}$, and $\partial \boldsymbol{T}/\partial \boldsymbol{q}$ against differences at fixed
+  \item $T=\tfrac{1}{2}\boldsymbol{v}\transpose(\boldsymbol{M}+\boldsymbol{A})\boldsymbol{v}$, $\partial T/\partial \boldsymbol{v}=(\boldsymbol{M}+\boldsymbol{A})\boldsymbol{v}$, and $\partial T/\partial \boldsymbol{q}$ against differences at fixed
     joint velocities;
   \item $\boldsymbol{\mathcal{A}}_G\boldsymbol{v}=\boldsymbol{\mathcal{H}}_G$, $\dot{\boldsymbol{\mathcal{H}}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{a}+\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v}$, and the linear part of $\dot{\boldsymbol{\mathcal{H}}}_G$ equal to $m_{\mathrm{tot}}\ddot{\boldsymbol{c}}$;
   \item every dense derivative of $\boldsymbol{C}$, $\boldsymbol{\mathcal{A}}_G$ and $\dot{\boldsymbol{\mathcal{A}}}_G$ equal, column by column, to the derivative of the
-    product at $\boldsymbol{x}=\boldsymbol{I}_k$, and every VJP the adjoint of its JVP;
+    product at $\boldsymbol{x}=\boldsymbol{e}_k$, and every VJP the adjoint of its JVP;
   \item the pieces on their own: the Lie derivatives against differences of a body turned by $\Exp(\varepsilon \boldsymbol{w})$,
     $\boldsymbol{\rho}$ as their adjoint, $\boldsymbol{B}+\boldsymbol{B}\transpose=\dot{\boldsymbol{\mathcal{I}}}$ and $\boldsymbol{B}\boldsymbol{\mathcal{V}}=\boldsymbol{\mathcal{V}}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$.
 \end{itemize}

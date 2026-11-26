@@ -2,7 +2,7 @@
   <title id="title">A two-link arm</title>
   <desc id="description">A one-metre first link points right from the fixed base. A one-metre second link points up from the elbow. The hand is at world coordinates one, one.</desc>
   <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6" fill="none" stroke="#52616b"/></marker></defs>
-  <rect width="640" height="380" rx="12" fill="#fafaf8"/>
+  <rect x="0.5" y="0.5" width="639" height="379" rx="12" fill="#fafaf8" stroke="#d5dbde" stroke-width="1"/>
   <g font-family="sans-serif" font-size="17" fill="#2c2e32">
     <path d="M80 300H565M100 325V35" stroke="#aeb6bb" fill="none" marker-end="url(#arrow)"/>
     <text x="570" y="308">x</text><text x="86" y="28">y</text>

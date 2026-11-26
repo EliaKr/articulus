@@ -368,9 +368,9 @@ $\hat{\boldsymbol{\mathcal{X}}}=\bigl[\begin{smallmatrix}\boldsymbol{K}&\boldsym
 Its powers are $\hat{\boldsymbol{\mathcal{X}}}^{\,n}=\bigl[\begin{smallmatrix}\boldsymbol{K}^n&\boldsymbol{K}^{n-1}\boldsymbol{\rho}\\0&0\end{smallmatrix}\bigr]$
 ($n\ge1$), so
 \begin{equation}
-  e^{\hat\xi}=\begin{bmatrix}\sum_{n\ge0}\boldsymbol{K}^n/n!&\Bigl(\sum_{m\ge0}\boldsymbol{K}^m/(m+1)!\Bigr)\boldsymbol{\rho}\\0&1\end{bmatrix},
+  e^{\hat{\boldsymbol{\mathcal{X}}}}=\begin{bmatrix}\sum_{n\ge0}\boldsymbol{K}^n/n!&\Bigl(\sum_{m\ge0}\boldsymbol{K}^m/(m+1)!\Bigr)\boldsymbol{\rho}\\0&1\end{bmatrix},
   \qquad
-  \sum_{m\ge0}\frac{\boldsymbol{K}^m}{(m+1)!}=\int_0^1e^{sK}\,ds=\boldsymbol{J}_l(\boldsymbol{\phi}),
+  \sum_{m\ge0}\frac{\boldsymbol{K}^m}{(m+1)!}=\int_0^1e^{s\boldsymbol{K}}\,ds=\boldsymbol{J}_l(\boldsymbol{\phi}),
 \end{equation}
 which is equation~\eqref{eq:se3-exp}: the translation is $\boldsymbol{J}_l(\boldsymbol{\phi})\boldsymbol{\rho}$, the average
 rotation of the body-fixed translation $\boldsymbol{\rho}$ along the motion. Inverting it gives the
@@ -378,7 +378,7 @@ logarithm~\eqref{eq:se3-log}: $\boldsymbol{\phi}=\log \boldsymbol{R}$ and $\bold
 
 \paragraph{The $6\times6$ Jacobians.} For any matrix Lie group, the Duhamel argument above
 gives $\Exp(\boldsymbol{\mathcal{X}}+\delta)\Exp(\boldsymbol{\mathcal{X}})^{-1}\approx1+\widehat{\boldsymbol{J}_l(\boldsymbol{\mathcal{X}})\delta}$ with
-$\boldsymbol{J}_l(\boldsymbol{\mathcal{X}})=\int_0^1\operatorname{Ad}_{\Exp(\boldsymbol{\mathcal{S}}\boldsymbol{\mathcal{X}})}\,ds$ and $\boldsymbol{J}_r(\boldsymbol{\mathcal{X}})=\boldsymbol{J}_l(-\boldsymbol{\mathcal{X}})
+$\boldsymbol{J}_l(\boldsymbol{\mathcal{X}})=\int_0^1\operatorname{Ad}_{\Exp(s\boldsymbol{\mathcal{X}})}\,ds$ and $\boldsymbol{J}_r(\boldsymbol{\mathcal{X}})=\boldsymbol{J}_l(-\boldsymbol{\mathcal{X}})
 =\operatorname{Ad}_{\Exp(\boldsymbol{\mathcal{X}})}^{-1}\boldsymbol{J}_l(\boldsymbol{\mathcal{X}})$. For $\SE(3)$, with the adjoint of
 equation~\eqref{eq:adjoint} and the translation $\boldsymbol{r}(s)=\boldsymbol{J}_l(s\boldsymbol{\phi})\,s\boldsymbol{\rho}$ of $\Exp(s\boldsymbol{\mathcal{X}})$,
 \begin{align}

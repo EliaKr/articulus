@@ -1,5 +1,43 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" role="img" aria-labelledby="title description">
-<title id="title">Hand perturbation and tangent prediction</title><desc id="description">The baseline vertical second rod rotates slightly left. A magnified panel separates the straight tangent prediction from the actual curved hand path. The error begins at second order in the angle step.</desc>
-<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" fill="context-stroke"/></marker></defs>
-<rect width="960" height="420" rx="12" fill="#fafaf8"/>
-<g font-family="DejaVu Sans, sans-serif"><text x="30" y="35" font-size="25" fill="#29353d" text-anchor="start" font-weight="bold">A derivative follows the tangent to the hand path</text><path d="M80 335L295 335" fill="none" stroke="#ac4b1f" stroke-width="8"/><path d="M295 335L295 120" fill="none" stroke="#246c8a" stroke-width="8"/><path d="M295 335L252.28609387906184 124.28568576413306" fill="none" stroke="#28734f" stroke-width="5" stroke-dasharray="7 5"/><circle cx="80" cy="335" r="6" fill="#29353d"/><circle cx="295" cy="335" r="6" fill="#29353d"/><circle cx="295" cy="120" r="6" fill="#246c8a"/><circle cx="252.28609387906184" cy="124.28568576413306" r="6" fill="#28734f"/><path d="M295 120L252.0 120" fill="none" stroke="#77469a" stroke-width="3" marker-end="url(#arrow)"/><text x="37" y="390" font-size="18" fill="#29353d" text-anchor="start" font-weight="normal">Base fixed; elbow turns farther</text><text x="318" y="125" font-size="18" fill="#246c8a" text-anchor="start" font-weight="normal">original hand</text><text x="115" y="85" font-size="20" fill="#29353d" text-anchor="start" font-weight="normal">d𝒒 = [0, 1]</text><text x="312" y="297" font-size="22" fill="#28734f" text-anchor="start" font-weight="normal">ε</text><path d="M500 75L500 395" fill="none" stroke="#d5dbde" stroke-width="1"/><text x="540" y="85" font-size="21" fill="#29353d" text-anchor="start" font-weight="normal">Zoom near the hand</text><polyline points="875.00,170.00 872.25,170.00 869.50,170.01 866.75,170.03 864.00,170.05 861.25,170.09 858.50,170.12 855.75,170.17 853.00,170.22 850.25,170.28 847.50,170.34 844.75,170.42 842.00,170.49 839.26,170.58 836.51,170.67 833.76,170.77 831.01,170.88 828.26,170.99 825.52,171.11 822.77,171.24 820.02,171.37 817.28,171.52 814.53,171.66 811.78,171.82 809.04,171.98 806.29,172.15 803.55,172.32 800.81,172.50 798.06,172.69 795.32,172.89 792.58,173.09 789.84,173.30 787.09,173.52 784.35,173.74 781.61,173.97 778.87,174.21 776.13,174.45 773.40,174.70 770.66,174.96 767.92,175.22 765.18,175.50 762.45,175.77 759.71,176.06 756.98,176.35 754.24,176.65 751.51,176.95 748.78,177.27 746.05,177.58 743.32,177.91 740.59,178.24 737.86,178.58 735.13,178.93 732.40,179.28 729.68,179.64 726.95,180.01 724.23,180.38 721.50,180.76 718.78,181.15 716.06,181.54 713.34,181.94 710.62,182.35 707.90,182.77 705.18,183.19 702.47,183.62 699.75,184.05 697.04,184.49 694.32,184.94 691.61,185.39 688.90,185.86 686.19,186.33 683.48,186.80 680.77,187.28 678.07,187.77 675.36,188.27 672.66,188.77 669.96,189.28 667.26,189.80 664.56,190.32 661.86,190.85 659.16,191.38 656.46,191.93 653.77,192.48 651.08,193.03 648.38,193.60 645.69,194.17 643.01,194.74 640.32,195.33 637.63,195.92 634.95,196.51 632.26,197.12 629.58,197.73 626.90,198.34 624.22,198.97 621.55,199.60 618.87,200.23 616.20,200.88 613.53,201.53 610.86,202.19 608.19,202.85 605.52,203.52 602.86,204.20" fill="none" stroke="#28734f" stroke-width="3"/><path d="M875 170L600.0 170" fill="none" stroke="#77469a" stroke-width="2" stroke-dasharray="7 5"/><circle cx="875" cy="170" r="6" fill="#246c8a"/><circle cx="656.4637361254327" cy="191.92676437463422" r="6" fill="#28734f"/><circle cx="655.0" cy="170" r="6" fill="#77469a"/><path d="M655.0 170L656.4637361254327 191.92676437463422" fill="none" stroke="#687680" stroke-width="2"/><text x="695" y="143" font-size="18" fill="#77469a" text-anchor="start" font-weight="normal">tangent prediction</text><text x="565" y="235" font-size="18" fill="#28734f" text-anchor="start" font-weight="normal">actual curved path</text><text x="540" y="292" font-size="20" fill="#29353d" text-anchor="start" font-weight="normal">δ𝒙_tip = [−1, 0] per radian</text><text x="540" y="332" font-size="19" fill="#77469a" text-anchor="start" font-weight="normal">Linear prediction: ε δ𝒙_tip</text><text x="540" y="367" font-size="18" fill="#28734f" text-anchor="start" font-weight="normal">Curvature error starts at order ε²</text></g></svg>
+  <title id="title">Hand perturbation and tangent prediction</title>
+  <desc id="description">The baseline vertical second rod rotates slightly left. A magnified panel separates the straight tangent prediction from the actual curved hand path. The error begins at second order in the angle step.</desc>
+  <defs>
+    <style>
+      .vec { font-weight: 700; font-style: italic; }
+      .sub { font-size: 72%; }
+    </style>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M0 0L8 4L0 8Z" fill="context-stroke"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="959" height="419" rx="12" fill="#fafaf8" stroke="#d5dbde" stroke-width="1"/>
+  <g font-family="DejaVu Sans, sans-serif">
+    <text x="30" y="35" font-size="25" fill="#29353d" font-weight="bold">A derivative follows the tangent to the hand path</text>
+    <path d="M80 335L295 335" fill="none" stroke="#ac4b1f" stroke-width="8"/>
+    <path d="M295 335L295 120" fill="none" stroke="#246c8a" stroke-width="8"/>
+    <path d="M295 335L252.286 124.286" fill="none" stroke="#28734f" stroke-width="5" stroke-dasharray="7 5"/>
+    <circle cx="80" cy="335" r="6" fill="#29353d"/>
+    <circle cx="295" cy="335" r="6" fill="#29353d"/>
+    <circle cx="295" cy="120" r="6" fill="#246c8a"/>
+    <circle cx="252.286" cy="124.286" r="6" fill="#28734f"/>
+    <path d="M295 120L252 120" fill="none" stroke="#77469a" stroke-width="3" marker-end="url(#arrow)"/>
+    <text x="37" y="390" font-size="18" fill="#29353d">Base fixed; elbow turns farther</text>
+    <text x="318" y="125" font-size="18" fill="#246c8a">original hand</text>
+    <text x="115" y="85" font-size="20" fill="#29353d"><tspan font-style="italic">d</tspan><tspan class="vec">q</tspan> = [0, 1]</text>
+    <text x="312" y="297" font-size="22" fill="#28734f">&#x3B5;</text>
+
+    <path d="M500 75L500 395" fill="none" stroke="#d5dbde" stroke-width="1"/>
+    <text x="540" y="85" font-size="21" fill="#29353d">Zoom near the hand</text>
+    <polyline points="875.00,170.00 872.25,170.00 869.50,170.01 866.75,170.03 864.00,170.05 861.25,170.09 858.50,170.12 855.75,170.17 853.00,170.22 850.25,170.28 847.50,170.34 844.75,170.42 842.00,170.49 839.26,170.58 836.51,170.67 833.76,170.77 831.01,170.88 828.26,170.99 825.52,171.11 822.77,171.24 820.02,171.37 817.28,171.52 814.53,171.66 811.78,171.82 809.04,171.98 806.29,172.15 803.55,172.32 800.81,172.50 798.06,172.69 795.32,172.89 792.58,173.09 789.84,173.30 787.09,173.52 784.35,173.74 781.61,173.97 778.87,174.21 776.13,174.45 773.40,174.70 770.66,174.96 767.92,175.22 765.18,175.50 762.45,175.77 759.71,176.06 756.98,176.35 754.24,176.65 751.51,176.95 748.78,177.27 746.05,177.58 743.32,177.91 740.59,178.24 737.86,178.58 735.13,178.93 732.40,179.28 729.68,179.64 726.95,180.01 724.23,180.38 721.50,180.76 718.78,181.15 716.06,181.54 713.34,181.94 710.62,182.35 707.90,182.77 705.18,183.19 702.47,183.62 699.75,184.05 697.04,184.49 694.32,184.94 691.61,185.39 688.90,185.86 686.19,186.33 683.48,186.80 680.77,187.28 678.07,187.77 675.36,188.27 672.66,188.77 669.96,189.28 667.26,189.80 664.56,190.32 661.86,190.85 659.16,191.38 656.46,191.93 653.77,192.48 651.08,193.03 648.38,193.60 645.69,194.17 643.01,194.74 640.32,195.33 637.63,195.92 634.95,196.51 632.26,197.12 629.58,197.73 626.90,198.34 624.22,198.97 621.55,199.60 618.87,200.23 616.20,200.88 613.53,201.53 610.86,202.19 608.19,202.85 605.52,203.52 602.86,204.20" fill="none" stroke="#28734f" stroke-width="3"/>
+    <path d="M875 170L600 170" fill="none" stroke="#77469a" stroke-width="2" stroke-dasharray="7 5"/>
+    <circle cx="875" cy="170" r="6" fill="#246c8a"/>
+    <circle cx="656.464" cy="191.927" r="6" fill="#28734f"/>
+    <circle cx="655" cy="170" r="6" fill="#77469a"/>
+    <path d="M655 170L656.464 191.927" fill="none" stroke="#687680" stroke-width="2"/>
+    <text x="695" y="143" font-size="18" fill="#77469a">tangent prediction</text>
+    <text x="565" y="235" font-size="18" fill="#28734f">actual curved path</text>
+    <text x="540" y="292" font-size="20" fill="#29353d">&#x3B4;<tspan class="vec">x</tspan><tspan class="sub" dy="5">tip</tspan><tspan dy="-5"> = [&#x2212;1, 0] per radian</tspan></text>
+    <text x="540" y="332" font-size="19" fill="#77469a">Linear prediction: &#x3B5; &#x3B4;<tspan class="vec">x</tspan><tspan class="sub" dy="5">tip</tspan></text>
+    <text x="540" y="367" font-size="18" fill="#28734f">Curvature error starts at order &#x3B5;&#xB2;</text>
+  </g>
+</svg>

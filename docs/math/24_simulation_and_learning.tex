@@ -72,17 +72,17 @@ direction. Each state direction has $2n_v$ entries, even when $n_q>n_v$.
 Start with output cotangents $(\bar{\boldsymbol{q}}^+,\bar{\boldsymbol{v}}^+)$. Reverse integration first:
 \begin{equation}
   \bar{\boldsymbol{q}}_{\mathrm{int}}=\boldsymbol{G}_q\transpose\bar{\boldsymbol{q}}^+,\qquad
-  b=\bar{\boldsymbol{v}}^++\boldsymbol{G}_v\transpose\bar{\boldsymbol{q}}^+.
+  \boldsymbol{b}=\bar{\boldsymbol{v}}^++\boldsymbol{G}_v\transpose\bar{\boldsymbol{q}}^+.
   \label{eq:learning-step-integration-vjp}
 \end{equation}
-The sum in $b$ collects the direct velocity-output path and the path through
-the configuration output. Reverse the velocity update: it contributes $b$
-to the input velocity and $\Delta t\,b$ to the dynamics output. One dynamics VJP
-seeded with $\bar{\boldsymbol{a}}=\Delta t\,b$ then yields
+The sum in $\boldsymbol{b}$ collects the direct velocity-output path and the path through
+the configuration output. Reverse the velocity update: it contributes $\boldsymbol{b}$
+to the input velocity and $\Delta t\,\boldsymbol{b}$ to the dynamics output. One dynamics VJP
+seeded with $\bar{\boldsymbol{a}}=\Delta t\,\boldsymbol{b}$ then yields
 \begin{equation}
-  \bar{\boldsymbol{q}}=\bar{\boldsymbol{q}}_{\mathrm{int}}+\boldsymbol{F}_q\transpose(\Delta t\,b),\qquad
-  \bar{\boldsymbol{v}}=b+\boldsymbol{F}_v\transpose(\Delta t\,b),\qquad
-  \bar{\boldsymbol{u}}=\boldsymbol{F}_u\transpose(\Delta t\,b).
+  \bar{\boldsymbol{q}}=\bar{\boldsymbol{q}}_{\mathrm{int}}+\boldsymbol{F}_q\transpose(\Delta t\,\boldsymbol{b}),\qquad
+  \bar{\boldsymbol{v}}=\boldsymbol{b}+\boldsymbol{F}_v\transpose(\Delta t\,\boldsymbol{b}),\qquad
+  \bar{\boldsymbol{u}}=\boldsymbol{F}_u\transpose(\Delta t\,\boldsymbol{b}).
   \label{eq:learning-step-vjp}
 \end{equation}
 These equations are exactly $\boldsymbol{S}_x\transpose(\bar{\boldsymbol{q}}^+,\bar{\boldsymbol{v}}^+)$ and
@@ -90,13 +90,13 @@ $\boldsymbol{S}_u\transpose(\bar{\boldsymbol{q}}^+,\bar{\boldsymbol{v}}^+)$. The
 mistake of retaining only the paths through acceleration.
 
 \begin{workedexample}{A one-dimensional free particle}
-For mass $m>0$, $\boldsymbol{a}=\boldsymbol{u}/m$, $\boldsymbol{v}^+=\boldsymbol{v}+\Delta t\,\boldsymbol{u}/m$ and $\boldsymbol{q}^+=\boldsymbol{q}+\Delta t\,\boldsymbol{v}+(\Delta t)^2\boldsymbol{u}/m$.
-Thus $\delta \boldsymbol{q}^+=\delta \boldsymbol{q}+\Delta t\,\delta \boldsymbol{v}+(\Delta t)^2\delta \boldsymbol{u}/m$ and
-$\delta \boldsymbol{v}^+=\delta \boldsymbol{v}+\Delta t\,\delta \boldsymbol{u}/m$. The reverse rule gives
-$b=\bar{\boldsymbol{v}}^++\Delta t\,\bar{\boldsymbol{q}}^+$, $\bar{\boldsymbol{q}}=\bar{\boldsymbol{q}}^+$, $\bar{\boldsymbol{v}}=b$,
-and $\bar{\boldsymbol{u}}=\Delta t\,b/m$. Expanding the pairing gives
-$\bar{\boldsymbol{q}}^+\delta \boldsymbol{q}^++\bar{\boldsymbol{v}}^+\delta \boldsymbol{v}^+
-=\bar{\boldsymbol{q}}\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\delta \boldsymbol{v}+\bar{\boldsymbol{u}}\delta \boldsymbol{u}$.
+For mass $m>0$, $a=u/m$, $v^+=v+\Delta t\,u/m$ and $q^+=q+\Delta t\,v+(\Delta t)^2u/m$.
+Thus $\delta q^+=\delta q+\Delta t\,\delta v+(\Delta t)^2\delta u/m$ and
+$\delta v^+=\delta v+\Delta t\,\delta u/m$. The reverse rule gives
+$b=\bar{v}^++\Delta t\,\bar{q}^+$, $\bar{q}=\bar{q}^+$, $\bar{v}=b$,
+and $\bar{u}=\Delta t\,b/m$. Expanding the pairing gives
+$\bar{q}^+\delta q^++\bar{v}^+\delta v^+
+=\bar{q}\delta q+\bar{v}\delta v+\bar{u}\delta u$.
 The $(\Delta t)^2$ term in the control's position sensitivity distinguishes this
 semi-implicit update from integration with the old velocity.
 \end{workedexample}
@@ -105,14 +105,14 @@ semi-implicit update from integration with the old velocity.
 
 Let $\boldsymbol{x}_{t+1}=S_t(\boldsymbol{x}_t,\boldsymbol{u}_t)$ for $t=0,\ldots,N-1$, and define
 \begin{equation}
-  L=\boldsymbol{\phi}(\boldsymbol{x}_N)+\sum_{t=0}^{N-1}\boldsymbol{\ell}_t(\boldsymbol{x}_t,\boldsymbol{u}_t).
+  L=\phi(\boldsymbol{x}_N)+\sum_{t=0}^{N-1}\ell_t(\boldsymbol{x}_t,\boldsymbol{u}_t).
   \label{eq:learning-objective}
 \end{equation}
 For one perturbation of the initial state and the control sequence, propagate
 \begin{equation}
-  \delta \boldsymbol{x}_{t+1}=S_{t,x}\delta \boldsymbol{x}_t+S_{t,u}\delta \boldsymbol{u}_t,\qquad
-  \delta L=\boldsymbol{\phi}_x\cdot\delta \boldsymbol{x}_N+
-    \sum_t(\boldsymbol{\ell}_{t,x}\cdot\delta \boldsymbol{x}_t+\boldsymbol{\ell}_{t,u}\cdot\delta \boldsymbol{u}_t).
+  \delta \boldsymbol{x}_{t+1}=\boldsymbol{S}_{t,x}\delta \boldsymbol{x}_t+\boldsymbol{S}_{t,u}\delta \boldsymbol{u}_t,\qquad
+  \delta L=\nabla_x\phi\cdot\delta \boldsymbol{x}_N+
+    \sum_t(\nabla_x\ell_t\cdot\delta \boldsymbol{x}_t+\nabla_u\ell_t\cdot\delta \boldsymbol{u}_t).
   \label{eq:learning-rollout-jvp}
 \end{equation}
 Each transition is a step JVP. Because the integration differential already
@@ -121,17 +121,17 @@ of $\delta \boldsymbol{q}_t$ must not be added to this recurrence.
 
 \subsection{Open-loop rollout: backward adjoints}
 
-Set $\bar{\boldsymbol{x}}_N=\boldsymbol{\phi}_x$ and work backward. Pair the transition differential with
+Set $\bar{\boldsymbol{x}}_N=\nabla_x\phi$ and work backward. Pair the transition differential with
 $\bar{\boldsymbol{x}}_{t+1}$, then add the current stage loss:
 \begin{equation}
-  \bar{\boldsymbol{x}}_t=\boldsymbol{\ell}_{t,x}+S_{t,x}\transpose \bar{\boldsymbol{x}}_{t+1},\qquad
-  \boldsymbol{g}_t=\boldsymbol{\ell}_{t,u}+S_{t,u}\transpose \bar{\boldsymbol{x}}_{t+1}.
+  \bar{\boldsymbol{x}}_t=\nabla_x\ell_t+\boldsymbol{S}_{t,x}\transpose \bar{\boldsymbol{x}}_{t+1},\qquad
+  \boldsymbol{g}_t=\nabla_u\ell_t+\boldsymbol{S}_{t,u}\transpose \bar{\boldsymbol{x}}_{t+1}.
   \label{eq:learning-rollout-vjp}
 \end{equation}
 To prove this recurrence, substitute
 $\bar{\boldsymbol{x}}_{t+1}\cdot\delta \boldsymbol{x}_{t+1}
-=(S_{t,x}\transpose \bar{\boldsymbol{x}}_{t+1})\cdot\delta \boldsymbol{x}_t+
-(S_{t,u}\transpose \bar{\boldsymbol{x}}_{t+1})\cdot\delta \boldsymbol{u}_t$
+=(\boldsymbol{S}_{t,x}\transpose \bar{\boldsymbol{x}}_{t+1})\cdot\delta \boldsymbol{x}_t+
+(\boldsymbol{S}_{t,u}\transpose \bar{\boldsymbol{x}}_{t+1})\cdot\delta \boldsymbol{u}_t$
 into the loss differential at each time. All intermediate state variations
 are eliminated, leaving
 \begin{equation}
@@ -145,20 +145,20 @@ the entire rollout is unnecessary.
 \subsection{Closing the loop with a learned policy}
 
 Suppose $\boldsymbol{u}_t=\pi_\theta(\boldsymbol{o}(\boldsymbol{x}_t))$. Absorb the observation map into the policy
-for notation, and write its derivatives as $\pi_x,\pi_\theta$ in the chosen
+for notation, and write its derivatives as $\boldsymbol{\pi}_x,\boldsymbol{\pi}_\theta$ in the chosen
 state coordinates. Forward sensitivity in a parameter direction is
 \begin{equation}
-  \delta \boldsymbol{u}_t=\pi_x\delta \boldsymbol{x}_t+\pi_\theta\delta\theta,\qquad
-  \delta \boldsymbol{x}_{t+1}=S_{t,x}\delta \boldsymbol{x}_t+S_{t,u}\delta \boldsymbol{u}_t.
+  \delta \boldsymbol{u}_t=\boldsymbol{\pi}_x\delta \boldsymbol{x}_t+\boldsymbol{\pi}_\theta\delta\boldsymbol{\theta},\qquad
+  \delta \boldsymbol{x}_{t+1}=\boldsymbol{S}_{t,x}\delta \boldsymbol{x}_t+\boldsymbol{S}_{t,u}\delta \boldsymbol{u}_t.
   \label{eq:learning-policy-jvp}
 \end{equation}
 In reverse mode, first compute the step VJP and add the stage-loss
 cotangents as in equation~\eqref{eq:learning-rollout-vjp}. The control
 cotangent $\boldsymbol{g}_t$ then seeds the policy's VJP:
 \begin{equation}
-  \bar{\boldsymbol{x}}_t=\boldsymbol{\ell}_{t,x}+S_{t,x}\transpose \bar{\boldsymbol{x}}_{t+1}+\pi_x\transpose \boldsymbol{g}_t,
+  \bar{\boldsymbol{x}}_t=\nabla_x\ell_t+\boldsymbol{S}_{t,x}\transpose \bar{\boldsymbol{x}}_{t+1}+\boldsymbol{\pi}_x\transpose \boldsymbol{g}_t,
   \qquad
-  \bar{\theta}=\sum_t\pi_\theta\transpose \boldsymbol{g}_t.
+  \bar{\boldsymbol{\theta}}=\sum_t\boldsymbol{\pi}_\theta\transpose \boldsymbol{g}_t.
   \label{eq:learning-policy-vjp}
 \end{equation}
 Add explicit derivatives of losses with respect to $\theta$ if present.
@@ -185,9 +185,9 @@ normalization domains retain the assumptions of their individual chapters.
 
 \subsection{Batches, fixed parameters, and storage}
 
-For independent robots with fixed parameters $\mu_b$, write
-$\boldsymbol{x}_{t+1}^{(b)}=S_t(\boldsymbol{x}_t^{(b)},\boldsymbol{u}_t^{(b)};\mu_b)$ and
-$L=B^{-1}\sum_b \boldsymbol{L}_b$. The dynamics derivative is block diagonal across the
+For independent robots with fixed parameters $\boldsymbol{\mu}_b$, write
+$\boldsymbol{x}_{t+1}^{(b)}=S_t(\boldsymbol{x}_t^{(b)},\boldsymbol{u}_t^{(b)};\boldsymbol{\mu}_b)$ and
+$L=B^{-1}\sum_b L_b$. The dynamics derivative is block diagonal across the
 batch. Apply the same tangent or adjoint recurrence to each robot; shared
 policy-parameter cotangents sum across robots and time, with the loss's
 $1/B$ scaling. Parameter randomization changes $\mu_b$ between rollouts but

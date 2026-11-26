@@ -31,10 +31,10 @@ $\boldsymbol{h}$: the velocity argument of $\boldsymbol{h}$ is still variable.
 
 \paragraph{Potential energy.}
 For constant world gravity $\boldsymbol{g}_W$, let
-$\boldsymbol{\mathcal{V}}(\boldsymbol{q})=-\sum_i m_i \boldsymbol{g}_W\cdot \boldsymbol{x}_i(\boldsymbol{q})$. Differentiate each COM position
+$V(\boldsymbol{q})=-\sum_i m_i \boldsymbol{g}_W\cdot \boldsymbol{x}_i(\boldsymbol{q})$. Differentiate each COM position
 using equation~\eqref{eq:com-position-differential}:
 \begin{equation}
-  \delta \boldsymbol{\mathcal{V}}=-\sum_i m_i \boldsymbol{g}_W\cdot\delta \boldsymbol{x}_i
+  \delta V=-\sum_i m_i \boldsymbol{g}_W\cdot\delta \boldsymbol{x}_i
     =\boldsymbol{g}(\boldsymbol{q})\cdot\delta \boldsymbol{q},\qquad
   \bar{\boldsymbol{q}}=\bar{V}\,\boldsymbol{g}(\boldsymbol{q}).
   \label{eq:potential-energy-products}
@@ -77,7 +77,7 @@ By equation~\eqref{eq:gravity-world-map}, $\boldsymbol{g}=\boldsymbol{\mathcal{A
   \label{eq:gravity-derivatives}
 \end{equation}
 two faces of the trilinear form of equation~\eqref{eq:centroidal-trilinear} with $\boldsymbol{\mathcal{A}}_0$ in the place of the
-cotangent: each one pass. $\delta \boldsymbol{g}$ is the Hessian of $\boldsymbol{\mathcal{V}}$ along $\delta \boldsymbol{q}$; it is symmetric only where the coordinates
+cotangent: each one pass. $\delta \boldsymbol{g}$ is the Hessian of $V$ along $\delta \boldsymbol{q}$; it is symmetric only where the coordinates
 are flat.
 
 The products $\boldsymbol{C}\boldsymbol{x}$ and $\boldsymbol{C}\transpose \boldsymbol{x}$ (equation~\eqref{eq:coriolis-matvec}) are RNEA-like recursions, bilinear in $(\boldsymbol{v},\boldsymbol{x})$:
@@ -165,7 +165,7 @@ and
 goes to the first moments as above. The bodies' own displacements from $\boldsymbol{c}$ need no term of their own: $\sum_im_i(\boldsymbol{c}_i-\boldsymbol{c})=0$,
 so the motion of $\boldsymbol{c}$ drops out of $\sum_im_i\bigl(\lVert \boldsymbol{c}_i-\boldsymbol{c}\rVert^2\boldsymbol{I}_3-(\boldsymbol{c}_i-\boldsymbol{c})(\boldsymbol{c}_i-\boldsymbol{c})\transpose\bigr)$, and
 equation~\eqref{eq:centroidal-inertia-cotangent} is the gradient of the shift alone. The momentum $\boldsymbol{\mathcal{H}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{v}$ of
-$\texttt{centroidal\_map}(\boldsymbol{q},\boldsymbol{v})$ adds its own product derivatives.
+the centroidal map at $(\boldsymbol{q},\boldsymbol{v})$ adds its own product derivatives.
 
 \subsection{The centroidal dynamics}
 
@@ -180,8 +180,8 @@ $\boldsymbol{\mathcal{U}}=\Ad{\boldsymbol{T}_b}\boldsymbol{\mathcal{V}}_{\pi}$, 
 \end{align}
 the composite form of equations~\eqref{eq:guide-df-dq} and~\eqref{eq:guide-df-dv}: the world-frame $\boldsymbol{C}_c$ of RNEA's
 derivatives is $\boldsymbol{C}_c\boldsymbol{x}=\dot{\boldsymbol{\mathcal{I}}}^c\boldsymbol{x}+\boldsymbol{x}\times^*\boldsymbol{\mathcal{H}}^C$ here. Moved to the center, which moves by $\delta \boldsymbol{c}=(\Ad{{}^{b}T_W}\transpose
-\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}_k)_f/m_{\mathrm{tot}}$ in $\boldsymbol{q}$, these are the four dense derivatives $\partial \boldsymbol{\mathcal{H}}_G/\partial \boldsymbol{q}$ and $\partial\dot{\boldsymbol{\mathcal{H}}}_G/\partial(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$, the last being $\boldsymbol{\mathcal{A}}_G$, in one forward and one backward pass. $\delta\dot{\boldsymbol{c}}\times l$ does not enter,
-since $\dot{\boldsymbol{c}}\times l=0$ for every $\boldsymbol{q}$.
+\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}_k)_f/m_{\mathrm{tot}}$ in $\boldsymbol{q}$, these are the four dense derivatives $\partial \boldsymbol{\mathcal{H}}_G/\partial \boldsymbol{q}$ and $\partial\dot{\boldsymbol{\mathcal{H}}}_G/\partial(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$, the last being $\boldsymbol{\mathcal{A}}_G$, in one forward and one backward pass. $\delta\dot{\boldsymbol{c}}\times \boldsymbol{p}$ does not enter,
+since $\dot{\boldsymbol{c}}\times \boldsymbol{p}=0$ for every $\boldsymbol{q}$.
 
 \begin{workedexample}{a derivative that vanishes}
 On the planar arm, $\boldsymbol{C}$ depends on $\boldsymbol{q}$ only through $\boldsymbol{\eta}=\tfrac{1}{2}\sin q_2$, and $\partial\boldsymbol{\eta}/\partial q_2=\tfrac{1}{2}\cos
@@ -213,16 +213,16 @@ $\boldsymbol{\mathcal{V}}_i$, $\boldsymbol{\mathcal{Y}}_i$, and $\boldsymbol{\ma
     project them through $\boldsymbol{\mathcal{S}}_i\transpose$, as in RNEA-JVP.
 \end{enumerate}
 For the VJP, seed the final force projection and reverse these four
-steps. The $\boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})Y$ assignment contributes
-$\bar{Y}=\boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\transpose\bar{\boldsymbol{\mathcal{F}}}$ and a velocity cotangent determined by
+steps. The $\boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\boldsymbol{\mathcal{Y}}$ assignment contributes
+$\bar{\boldsymbol{\mathcal{Y}}}=\boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\transpose\bar{\boldsymbol{\mathcal{F}}}$ and a velocity cotangent determined by
 \begin{equation}
-  \bar{V}\cdot\delta \boldsymbol{\mathcal{V}}=\bar{\boldsymbol{\mathcal{F}}}\cdot \boldsymbol{B}(\delta \boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})Y.
+  \bar{\boldsymbol{\mathcal{V}}}\cdot\delta \boldsymbol{\mathcal{V}}=\bar{\boldsymbol{\mathcal{F}}}\cdot \boldsymbol{B}(\delta \boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\boldsymbol{\mathcal{Y}}.
   \label{eq:coriolis-b-velocity-adjoint}
 \end{equation}
 Expanding equation~\eqref{eq:coriolis-body} and using power duality gives
 \begin{equation}
-  \bar{V}=\tfrac{1}{2}\bigl[-\bar{\boldsymbol{\mathcal{F}}}\times^*(\boldsymbol{\mathcal{I}}Y)
-    -Y\times^*(\boldsymbol{\mathcal{I}}\bar{\boldsymbol{\mathcal{F}}})-\boldsymbol{\mathcal{I}}(Y\times\bar{\boldsymbol{\mathcal{F}}})\bigr].
+  \bar{\boldsymbol{\mathcal{V}}}=\tfrac{1}{2}\bigl[-\bar{\boldsymbol{\mathcal{F}}}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{Y}})
+    -\boldsymbol{\mathcal{Y}}\times^*(\boldsymbol{\mathcal{I}}\bar{\boldsymbol{\mathcal{F}}})-\boldsymbol{\mathcal{I}}(\boldsymbol{\mathcal{Y}}\times\bar{\boldsymbol{\mathcal{F}}})\bigr].
   \label{eq:coriolis-b-explicit-adjoint}
 \end{equation}
 The bilinear bias $\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{S}}_i\boldsymbol{x}_i$ reverses by the same rule as

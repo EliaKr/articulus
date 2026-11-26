@@ -42,27 +42,27 @@ For implementation work, the most frequently used equations are:
   {}^{i}\!\boldsymbol{\mathcal{I}}_i^c&={}^{i}\!\boldsymbol{\mathcal{I}}_i+\sum_{j\in\mathrm{children}(i)}
     (\Ad{{}^{j}\!\boldsymbol{T}_i})\transpose{}^{j}\!\boldsymbol{\mathcal{I}}_j^c\Ad{{}^{j}\!\boldsymbol{T}_i},\\
   {}^{i}\!\boldsymbol{\mathcal{F}}_i&={}^{i}\!\boldsymbol{\mathcal{I}}_i^c{}^{i}\!\boldsymbol{\mathcal{S}}_i,\quad
-    M_{ii}={}^{i}\!\boldsymbol{\mathcal{S}}_i\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i,\\
-  M_{ji}&={}^{j}\!\boldsymbol{\mathcal{S}}_j\transpose\bigl(
+    \boldsymbol{M}_{ii}={}^{i}\!\boldsymbol{\mathcal{S}}_i\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i,\\
+  \boldsymbol{M}_{ji}&={}^{j}\!\boldsymbol{\mathcal{S}}_j\transpose\bigl(
     (\Ad{{}^{k}\!\boldsymbol{T}_{\pi(k)}})\transpose\cdots
-    (\Ad{\boldsymbol{T}_i})\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i\bigr)=M_{ij}\transpose,
+    (\Ad{\boldsymbol{T}_i})\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i\bigr)=\boldsymbol{M}_{ij}\transpose,
   \quad j\ \text{an ancestor of}\ i,\\
-  M_{kl}&=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{I}}^c_{b(l)}\boldsymbol{\mathcal{S}}_l,\quad b(k)\ \text{an ancestor of or equal to}\ b(l)
+  \boldsymbol{M}_{kl}&=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{I}}^c_{b(l)}\boldsymbol{\mathcal{S}}_l,\quad b(k)\ \text{an ancestor of or equal to}\ b(l)
     \quad(\text{world frame}),\\
-  (M^{-1})_{ic}&=-\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{G}_i^{(c)}-\boldsymbol{D}_i^{-1}(\boldsymbol{\mathcal{U}}^W_i)\transpose \boldsymbol{P}_{\pi(i)}^{(c)},\\
-  \frac{\partial\tau_j}{\partial q_k}&=\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{c}_{0,k}+(\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j\cdot\delta v_k,
+  (\boldsymbol{M}^{-1})_{ic}&=-\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{G}_i^{(c)}-\boldsymbol{D}_i^{-1}(\boldsymbol{\mathcal{U}}^W_i)\transpose \boldsymbol{P}_{\pi(i)}^{(c)},\\
+  \frac{\partial\tau_j}{\partial q_k}&=\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{C}}_{0,k}+(\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j\cdot\delta\boldsymbol{\mathcal{V}}_k,
   \quad
   \frac{\partial\tau_j}{\partial v_k}=(\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{S}}_k-\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{e}_k
   \quad(k\preceq j),\\
-  \frac{\partial \boldsymbol{a}}{\partial \boldsymbol{x}}&=-M^{-1}\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{x}}\Big|_{a=a^*},\quad \boldsymbol{x}\in\{\boldsymbol{q},\boldsymbol{v}\},
-  \qquad \frac{\partial \boldsymbol{a}}{\partial\boldsymbol{\tau}}=M^{-1},\\
-  \boldsymbol{\tau}&=M(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}+\boldsymbol{\mathcal{A}}\boldsymbol{a}+\boldsymbol{D}\boldsymbol{v}+\boldsymbol{\mathcal{F}}\,\frac{\boldsymbol{v}}{\sqrt{\boldsymbol{v}^2+\boldsymbol{\mathcal{S}}^2}},\quad
-  \boldsymbol{h}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}+\boldsymbol{g}(\boldsymbol{q}),\quad \boldsymbol{g}=\boldsymbol{\mathcal{A}}_W\transpose \boldsymbol{\mathcal{A}}_0=\nabla \boldsymbol{\mathcal{V}},\\
-  \boldsymbol{\mathcal{V}}&=-m_{\mathrm{tot}}\,\boldsymbol{g}\cdot \boldsymbol{c},\quad \boldsymbol{T}=\tfrac{1}{2}\boldsymbol{v}\transpose(M+\boldsymbol{\mathcal{A}})\boldsymbol{v},\quad
-  \frac{\partial \boldsymbol{T}}{\partial q_k}=-\boldsymbol{\mathcal{S}}_k\cdot\bigl(\boldsymbol{u}_{b(k)}\times^*\boldsymbol{\mathcal{H}}_{b(k)}^C\bigr),\\
+  \frac{\partial \boldsymbol{a}}{\partial \boldsymbol{x}}&=-\boldsymbol{M}^{-1}\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{x}}\Big|_{\boldsymbol{a}=\boldsymbol{a}^*},\quad \boldsymbol{x}\in\{\boldsymbol{q},\boldsymbol{v}\},
+  \qquad \frac{\partial \boldsymbol{a}}{\partial\boldsymbol{\tau}}=\boldsymbol{M}^{-1},\\
+  \boldsymbol{\tau}&=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}+\boldsymbol{A}\boldsymbol{a}+\boldsymbol{D}\boldsymbol{v}+\boldsymbol{F}\,\frac{\boldsymbol{v}}{\sqrt{\boldsymbol{v}^2+s^2}},\quad
+  \boldsymbol{h}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}+\boldsymbol{g}(\boldsymbol{q}),\quad \boldsymbol{g}=\boldsymbol{\mathcal{A}}_W\transpose \boldsymbol{\mathcal{A}}_0=\nabla V,\\
+  V&=-m_{\mathrm{tot}}\,\boldsymbol{g}\cdot \boldsymbol{c},\quad T=\tfrac{1}{2}\boldsymbol{v}\transpose(\boldsymbol{M}+\boldsymbol{A})\boldsymbol{v},\quad
+  \frac{\partial T}{\partial q_k}=-\boldsymbol{\mathcal{S}}_k\cdot\bigl(\boldsymbol{\mathcal{U}}_{b(k)}\times^*\boldsymbol{\mathcal{H}}_{b(k)}^C\bigr),\\
   \boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\boldsymbol{y}&=\tfrac{1}{2}\bigl(\boldsymbol{\mathcal{V}}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{y})-\boldsymbol{\mathcal{I}}(\boldsymbol{\mathcal{V}}\times \boldsymbol{y})+\boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\bigr),\quad
-  \boldsymbol{C}=\sum_i\boldsymbol{J}_i\transpose(\boldsymbol{B}_i\boldsymbol{J}_i+\boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i),\quad \dot{M}=\boldsymbol{C}+\boldsymbol{C}\transpose,\\
-  \boldsymbol{\mathcal{H}}_G&=\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\boldsymbol{v}=(k-\boldsymbol{c}\times l,\ l),\quad \dot{\boldsymbol{\mathcal{H}}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{a}+\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v},\quad
+  \boldsymbol{C}=\sum_i\boldsymbol{J}_i\transpose(\boldsymbol{B}_i\boldsymbol{J}_i+\boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i),\quad \dot{\boldsymbol{M}}=\boldsymbol{C}+\boldsymbol{C}\transpose,\\
+  \boldsymbol{\mathcal{H}}_G&=\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\boldsymbol{v}=(\boldsymbol{\ell}-\boldsymbol{c}\times \boldsymbol{p},\ \boldsymbol{p}),\quad \dot{\boldsymbol{\mathcal{H}}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{a}+\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v},\quad
   \dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\boldsymbol{x}=\partial_q(\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\boldsymbol{x})[\boldsymbol{w}],\\
   \delta \boldsymbol{J}_k&=-\boldsymbol{\mathcal{X}}_k\times \boldsymbol{J}_k\ (\text{target axes}),\quad
   \delta \boldsymbol{\mathcal{I}}=\boldsymbol{w}\times^*\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}(\boldsymbol{w}\times),\quad

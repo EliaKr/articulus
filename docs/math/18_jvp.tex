@@ -196,11 +196,11 @@ and initialize a spatial force $\boldsymbol{\mathcal{B}}_i=0$ at each body. From
   \label{eq:jvp-mass-elimination}
 \end{equation}
 For fixed joints the $\boldsymbol{\mathcal{U}}_i \boldsymbol{y}_i$ term is absent. Then set the root spatial
-acceleration direction to zero and recover, from root to leaves,
+acceleration direction $\boldsymbol{\mathcal{A}}_0=0$ and recover, from root to leaves,
 \begin{equation}
-  \boldsymbol{B}_i=\Ad{\boldsymbol{T}_i} \boldsymbol{B}_{\pi(i)},\qquad
-  \boldsymbol{z}_i=\boldsymbol{D}_i^{-1}(\boldsymbol{u}_i-\boldsymbol{\mathcal{U}}_i\transpose \boldsymbol{B}_i),\qquad
-  \boldsymbol{B}_i\mathrel{+}=\boldsymbol{\mathcal{S}}_i \boldsymbol{z}_i.
+  \boldsymbol{\mathcal{A}}_i=\Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{A}}_{\pi(i)},\qquad
+  \boldsymbol{z}_i=\boldsymbol{D}_i^{-1}(\boldsymbol{u}_i-\boldsymbol{\mathcal{U}}_i\transpose \boldsymbol{\mathcal{A}}_i),\qquad
+  \boldsymbol{\mathcal{A}}_i\mathrel{+}=\boldsymbol{\mathcal{S}}_i \boldsymbol{z}_i.
   \label{eq:jvp-mass-recovery}
 \end{equation}
 The generalized solution is $\boldsymbol{z}=\boldsymbol{M}^{-1}\boldsymbol{r}$, and for this JVP $\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$.

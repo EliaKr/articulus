@@ -41,7 +41,7 @@ The direction travels in the same dependency order as the primal values.
 It is not necessary to construct either matrix in this equation: apply the
 local differentials as each intermediate value is computed.
 
-For example, $\boldsymbol{y}=\boldsymbol{A}(\boldsymbol{x})b(\boldsymbol{x})$ has
+For example, $\boldsymbol{y}=\boldsymbol{A}(\boldsymbol{x})\boldsymbol{b}(\boldsymbol{x})$ has
 $\delta \boldsymbol{y}=(\delta \boldsymbol{A})\boldsymbol{b}+\boldsymbol{A}\delta \boldsymbol{b}$. The symbol $\delta \boldsymbol{A}$ can itself be a
 structured operation, such as the differential of a spatial transform.
 It does not imply that a three-index derivative of $\boldsymbol{A}$ has been stored.
@@ -92,8 +92,8 @@ pairings. Directly differentiating and collecting coefficients gives
  \boldsymbol{z}=\boldsymbol{A}\boldsymbol{x} &: \quad \delta \boldsymbol{z}=(\delta \boldsymbol{A})\boldsymbol{x}+\boldsymbol{A}\delta \boldsymbol{x},
        & \bar{\boldsymbol{A}}\mathrel{+}=\bar{\boldsymbol{z}} \boldsymbol{x}\transpose,\quad
          \bar{\boldsymbol{x}}\mathrel{+}=\boldsymbol{A}\transpose\bar{\boldsymbol{z}},\\
- \boldsymbol{\mathcal{S}}=\boldsymbol{x}\cdot \boldsymbol{y} &: \quad \delta \boldsymbol{\mathcal{S}}=\boldsymbol{y}\cdot\delta \boldsymbol{x}+\boldsymbol{x}\cdot\delta \boldsymbol{y},
-       & \bar{\boldsymbol{x}}\mathrel{+}=\bar{\boldsymbol{\mathcal{S}}} \boldsymbol{y},\quad \bar{\boldsymbol{y}}\mathrel{+}=\bar{\boldsymbol{\mathcal{S}}} \boldsymbol{x}.
+ s=\boldsymbol{x}\cdot \boldsymbol{y} &: \quad \delta s=\boldsymbol{y}\cdot\delta \boldsymbol{x}+\boldsymbol{x}\cdot\delta \boldsymbol{y},
+       & \bar{\boldsymbol{x}}\mathrel{+}=\bar{s}\,\boldsymbol{y},\quad \bar{\boldsymbol{y}}\mathrel{+}=\bar{s}\,\boldsymbol{x}.
  \label{eq:product-local-rules}
 \end{align}
 For a solve $\boldsymbol{A}\boldsymbol{z}=\boldsymbol{b}$, differentiate the \emph{equation} $\boldsymbol{A}\boldsymbol{z}=\boldsymbol{b}$:
@@ -114,7 +114,7 @@ For bounded joint dimension, RNEA and its single-direction recursions
 have $O(N_b)$ work and $O(N_b)$ intermediate storage. A full dense derivative
 has $O(n_v^2)$ output entries even if its construction exploits the tree.
 An individual JVP or VJP removes the need to construct and store that output.
-For a dense $\boldsymbol{r}\times n_v$ quantity such as a Jacobian or a momentum map,
+For a dense $r\times n_v$ quantity such as a Jacobian or a momentum map,
 the primal output and its cotangent still have their stated matrix size.
 Avoiding its derivative tensor does not remove the primal output.
 

@@ -40,7 +40,14 @@ Math. & Function & Core file & Notes\\
 \ref{math:sec:contacts} & \code{contact\_jacobian}, its transpose product and \code{contact\_acceleration}; contacts in RNEA and ABA & \code{contacts.hpp}, \code{contact\_kinematics.hpp} & the derivatives in their \code{\_jvp}, \code{\_vjp} and \code{\_derivatives} files\\
 \ref{math:sec:constrained-dynamics} & \code{constrained\_aba}, \code{impulse\_dynamics}, \code{delassus} & \code{constrained\_dynamics.hpp}, \code{constrained\_aba.hpp}, \code{constraint\_dense.hpp} & \\
 \ref{math:sec:constrained-derivatives} & \code{constrained\_aba\_jvp}, \code{\_vjp}, \code{\_derivatives}; the same for \code{impulse\_dynamics} & \code{constrained\_aba\_jvp.hpp}, \code{\_vjp.hpp}, \code{\_derivatives.hpp} & dense solve: \code{constraint\_dense.hpp}\\
+\ref{math:sec:joint-dynamics} & armature, damping, smoothed Coulomb friction & \code{joint\_dynamics.hpp} & applied on independent coordinates when active\\
+\ref{math:sec:nonlinear-effects} & \code{nonlinear\_effects}, \code{generalized\_gravity}, \code{coriolis\_matrix}, \code{coriolis\_matvec}, \code{kinetic\_energy}, \code{potential\_energy} & \code{coriolis.hpp}, \code{energy.hpp}, \code{dynamics\_products.hpp} & \\
+\ref{math:sec:centroidal} & \code{centroidal\_momentum}, \code{centroidal\_map}, \code{centroidal\_map\_time\_variation} & \code{centroidal.hpp}, \code{centroidal\_derivatives.hpp} & \\
+\ref{math:sec:quantity-derivatives} & Coriolis, gravity, energy, and centroidal JVPs/VJPs and dense derivatives & \code{coriolis\_jvp.hpp}, \code{coriolis\_vjp.hpp}, \code{energy\_jvp.hpp}, \code{energy\_vjp.hpp}, \code{centroidal\_jvp.hpp}, \code{centroidal\_vjp.hpp}, \code{dense\_derivatives.hpp} & \\
 \ref{math:sec:manifolds} & \code{integrate}, \code{difference}, \code{interpolate} & \code{configuration.hpp} & \\
+\ref{math:sec:configuration-derivatives} & \code{integrate\_jvp}, \code{integrate\_vjp}, \code{difference\_jvp}, \code{difference\_vjp}, \code{interpolate\_jvp}, \code{interpolate\_vjp} & \code{configuration\_derivatives.hpp} & \\
+\ref{math:sec:guide-mimic}, \ref{math:sec:mimic-aba} & mimic coordinate folding, cluster ABA, and $\boldsymbol{M}^{-1}$ & \code{aba\_mimic.hpp}, \code{inverse\_mass\_matrix\_mimic.hpp}, \code{aba\_jvp\_mimic.hpp}, \code{aba\_vjp\_mimic.hpp} & dispatched via \code{HasMimic}\\
+\ref{math:sec:simulation-learning} & \code{step}, \code{step\_jvp}, \code{step\_vjp}, \code{constrained\_step\_jvp}, \code{constrained\_step\_vjp} & \code{algorithm/simd/step.hpp}, \code{algorithm/cuda/step.hpp} & semi-implicit Euler step and derivatives\\
 \bottomrule
 \end{longtable}
 \end{center}

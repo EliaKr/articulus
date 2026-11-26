@@ -86,10 +86,10 @@ The three act on the independent coordinates alone (Math.~Section~\ref{math:sec:
 equation~\eqref{math:eq:joint-dynamics}), so every algorithm adds them coordinate by coordinate, from
 \code{core/joint\_dynamics.hpp}, and only when the model or batch has any (\code{has\_joint\_dynamics}):
 \begin{itemize}[leftmargin=2em]
-  \item RNEA adds $\boldsymbol{A}\boldsymbol{a}+\boldsymbol{D}\boldsymbol{v}+\boldsymbol{\mathcal{F}}\,\boldsymbol{v}/\sqrt{\boldsymbol{v}^2+\boldsymbol{\mathcal{S}}^2}$ after the backward pass, and its JVP the tangent of the same; the VJP
+  \item RNEA adds $\boldsymbol{A}\boldsymbol{a}+\boldsymbol{D}\boldsymbol{v}+\boldsymbol{F}\,\boldsymbol{v}/\sqrt{\boldsymbol{v}^2+s^2}$ after the backward pass, and its JVP the tangent of the same; the VJP
     adds $\boldsymbol{A}\bar{\boldsymbol{\tau}}$ to $\bar{\boldsymbol{a}}$ and the slope~\eqref{math:eq:joint-dynamics-slope} times $\bar{\boldsymbol{\tau}}$ to $\bar{\boldsymbol{v}}$
     (\code{add\_joint\_dynamics\_cotangents});
-  \item CRBA adds $\boldsymbol{A}$ to the diagonal (\code{add\_armature\_to\_mass\_matrix}), ABA adds $\boldsymbol{\mathcal{A}}_k$ to the joint inertia
+  \item CRBA adds $\boldsymbol{A}$ to the diagonal (\code{add\_armature\_to\_mass\_matrix}), ABA adds $A_k$ to the joint inertia
     $\boldsymbol{D}_i$ and subtracts the damping and friction from its input torque, and the derivatives add the slope to the
     diagonal of $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$;
   \item a mimic model's tree layout has none of the three: they belong to the public coordinates and are added after

@@ -31,7 +31,7 @@ $ {}^{P}\!\boldsymbol{T}_C$ maps coordinates of a point in child frame $C$ into 
 frame $P$:
 \begin{equation}
   {}^{P}\!\boldsymbol{x}={}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{x}
-    +{}^{P}\!t_C.
+    +{}^{P}\!\boldsymbol{t}_C.
   \label{eq:pose-action}
 \end{equation}
 The rotation therefore maps child axes into parent axes, and the translation
@@ -41,8 +41,8 @@ $ {}^{C}\!\boldsymbol{R}_P$, so
 $ {}^{C}\!\boldsymbol{\omega}={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega}$.
 Composition is ordinary function composition:
 \begin{equation}
-  (\boldsymbol{R}_1,t_1)(\boldsymbol{R}_2,t_2)
-  = (\boldsymbol{R}_1\boldsymbol{R}_2,\;\boldsymbol{R}_1t_2+t_1).
+  (\boldsymbol{R}_1,\boldsymbol{t}_1)(\boldsymbol{R}_2,\boldsymbol{t}_2)
+  = (\boldsymbol{R}_1\boldsymbol{R}_2,\;\boldsymbol{R}_1\boldsymbol{t}_2+\boldsymbol{t}_1).
   \label{eq:se3-composition}
 \end{equation}
 
@@ -97,18 +97,18 @@ Fixed & empty & empty & $(0,0)$\\
 Revolute / hinge & scalar angle & angular scalar & $(1,1)$\\
 Continuous rotation & principal angle & angular scalar & $(1,1)$\\
 Prismatic / translation & scalar distance & linear scalar & $(1,1)$\\
-Translation $\R^3$ & $(\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$ & $(\boldsymbol{v}_x,\boldsymbol{v}_y,\boldsymbol{v}_z)$ & $(3,3)$\\
+Translation $\R^3$ & $(x,y,z)$ & $(v_x,v_y,v_z)$ & $(3,3)$\\
 Screw & scalar angle & scalar rate & $(1,1)$\\
 Cylindrical & (angle, distance) & (angular, linear) & $(2,2)$\\
 $\SO(2)$ & principal angle & scalar angular rate & $(1,1)$\\
-$\SO(3)$ & $(\boldsymbol{w},\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$ & angular 3-vector & $(4,3)$\\
-$\SE(2)$ & $(\text{angle},\boldsymbol{x},\boldsymbol{y})$ & (angular, linear $\boldsymbol{x}$, linear $\boldsymbol{y}$) & $(3,3)$\\
-$\SE(3)$ & $(\boldsymbol{w},\boldsymbol{x},\boldsymbol{y},\boldsymbol{z},t_x,t_y,t_z)$ & (angular 3-vector, linear 3-vector) & $(7,6)$\\
+$\SO(3)$ & $(w,x,y,z)$ & angular 3-vector & $(4,3)$\\
+$\SE(2)$ & $(\text{angle},x,y)$ & (angular, linear $x$, linear $y$) & $(3,3)$\\
+$\SE(3)$ & $(w,x,y,z,t_x,t_y,t_z)$ & (angular 3-vector, linear 3-vector) & $(7,6)$\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-The quaternion layout is scalar-first, $(\boldsymbol{w},\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$. A free-floating base is
+The quaternion layout is scalar-first, $(w,x,y,z)$. A free-floating base is
 therefore the first physical body's seven configuration values, followed by
 the joint configuration values. Its tangent, velocity, and acceleration start
 with angular components and then linear components.

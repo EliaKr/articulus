@@ -46,7 +46,7 @@ $$
 $$
 
 $\boldsymbol{\mathcal{A}}$ is unknown, while $\boldsymbol{\mathcal{V}}$ and $\boldsymbol{\mathcal{B}}$ are known from the velocity pass. This is an **affine law**:
-a matrix times the unknown, plus a known offset. For example, $2\boldsymbol{a}+3$ is an affine law in $a$.
+a matrix times the unknown, plus a known offset. For example, $2a+3$ is an affine law in $a$.
 
 After eliminating its descendants, a link has the same kind of law:
 
@@ -104,13 +104,13 @@ hinge inertia.” Store $\boldsymbol{\mathcal{U}}_i,d_i,u_i$; we will insert the
 
 ## Substitute the answer into the wrench law
 
-Suppress the index for a moment. Insert $\boldsymbol{a}=(u-\boldsymbol{\mathcal{U}}^{\mathsf T}\boldsymbol{\mathcal{A}}^0)/d$ into the subtree force:
+Suppress the index for a moment. Insert $a=(u-\boldsymbol{\mathcal{U}}^{\mathsf T}\boldsymbol{\mathcal{A}}^0)/d$ into the subtree force:
 
 $$
 \begin{aligned}
-\boldsymbol{\mathcal{F}}&=\boldsymbol{\mathcal{I}}^A(\boldsymbol{\mathcal{A}}^0+\boldsymbol{\mathcal{S}}\boldsymbol{a})+\boldsymbol{\mathcal{B}}^A\\
+\boldsymbol{\mathcal{F}}&=\boldsymbol{\mathcal{I}}^A(\boldsymbol{\mathcal{A}}^0+\boldsymbol{\mathcal{S}}a)+\boldsymbol{\mathcal{B}}^A\\
  &=\boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{A}}^0+\boldsymbol{\mathcal{U}}\frac{u-\boldsymbol{\mathcal{U}}^{\mathsf T}\boldsymbol{\mathcal{A}}^0}{d}+\boldsymbol{\mathcal{B}}^A\\
- &=\underbrace{\left(\boldsymbol{\mathcal{I}}^A-\frac{\boldsymbol{\mathcal{U}}\boldsymbol{\mathcal{U}}^{\mathsf T}}{d}\right)}_{\mathcal I^r}\boldsymbol{\mathcal{A}}^0
+ &=\underbrace{\left(\boldsymbol{\mathcal{I}}^A-\frac{\boldsymbol{\mathcal{U}}\boldsymbol{\mathcal{U}}^{\mathsf T}}{d}\right)}_{\boldsymbol{\mathcal{I}}^r}\boldsymbol{\mathcal{A}}^0
    +\boldsymbol{\mathcal{B}}^A+\boldsymbol{\mathcal{U}}\frac{u}{d}.
 \end{aligned}
 $$
@@ -240,5 +240,8 @@ equations by eliminating the elbow. Then compare with ABA. Which joint accelerat
 
 Set all speeds and gravity to zero. The bias vanishes and ABA solves $\boldsymbol{M}\boldsymbol{a}=\boldsymbol{\tau}$.
 This gives us an application of $\boldsymbol{M}^{-1}$ to a vector, which is the bridge to ABA's derivatives.
+
+!!! tip "In Articulus"
+    `articulus.aba(model, q, v, tau)` runs this three-pass elimination on general trees, multi-DoF joints, floating bases, and mimic clusters across scalar CPU, SIMD batches, and CUDA. See [Tutorial 4: Dynamics](../tutorials/04-dynamics.md).
 
 [Next: carry a direction through RNEA and ABA →](jvp.md)

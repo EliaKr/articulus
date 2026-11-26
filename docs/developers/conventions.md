@@ -62,8 +62,8 @@ silently changing RNEA or ABA.
 
 ### Mimic joints
 
-A mimic joint follows a source joint, $\boldsymbol{q}_m=\kappa \boldsymbol{q}_s+\beta$,
-$\boldsymbol{v}_m=\kappa \boldsymbol{v}_s$, $\boldsymbol{a}_m=\kappa \boldsymbol{a}_s$. Mimic bodies stay in the body list and in
+A mimic joint follows a source joint, $q_m=\kappa q_s+\beta$,
+$v_m=\kappa v_s$, $a_m=\kappa a_s$. Mimic bodies stay in the body list and in
 kinematics, but own no public `q`/`v`/`tau` coordinates: `nq()`, `nv()`, and
 every public state array exclude them. They are added with
 `Model::add_mimic_body` (source must be a scalar joint with a smaller body
@@ -89,7 +89,7 @@ Rules for algorithm authors:
   CRBA is the one exception, running the plain algorithm on the tree layout
   regardless of `nmimic` (see [Mimic joints](../concepts/mimic.md)).
 - **Reduced dynamics.** Kinematics, RNEA and Jacobians evaluate the mimic body
-  at implied $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$ and project torque with $\boldsymbol{\tau}_s \mathrel{+}= \kappa \boldsymbol{\mathcal{S}}_m^\top \boldsymbol{f}_m$. ABA and $\boldsymbol{M}^{-1}$
+  at implied $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$ and project torque with $\tau_s \mathrel{+}= \kappa \boldsymbol{\mathcal{S}}_m^{\mathsf T} \boldsymbol{\mathcal{F}}_m$. ABA and $\boldsymbol{M}^{-1}$
   use constraint embedding (cluster =
   source + followers, open variable carried to the LCA). CRBA and the
   derivatives run on the independent-joint *tree* model
@@ -112,26 +112,26 @@ parent frame $P$:
 
 $$
 {}^{P}\!\boldsymbol{x} = {}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{x}
-  + {}^{P}\!t_C.
+  + {}^{P}\!\boldsymbol{t}_C.
 $$
 
-Here $\boldsymbol{P}$ and $\boldsymbol{C}$ are explicit parent and child frame labels. A vector
+Here $P$ and $C$ are explicit parent and child frame labels. A vector
 superscript identifies the frame in which it is expressed. Thus
 ${}^{C}\!\boldsymbol{\omega}={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega}$ maps
 parent-expressed angular velocity components into child components.
 
 Body poses in the workspace use the world/universe as the parent of body zero.
-`SpatialTransform` stores the corresponding motion transform
-${}^{C}\!\boldsymbol{X}_P$, with ${}^{C}\!\boldsymbol{R}_P=({}^{P}\!\boldsymbol{R}_C)^T$ and
+`SpatialTransform` stores the corresponding adjoint motion action
+$\operatorname{Ad}_{{}^{C}\!\boldsymbol{T}_P}$, with ${}^{C}\!\boldsymbol{R}_P=({}^{P}\!\boldsymbol{R}_C)^{\mathsf T}$ and
 ${}^{P}\!\boldsymbol{r}_C={}^{P}\!\boldsymbol{t}_C$. It maps a parent-expressed spatial
 motion to child coordinates:
 
 $$
 {}^{C}\!\boldsymbol{\omega}
   = {}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega}, \qquad
-{}^{C}\!\boldsymbol{v}
+{}^{C}\!\boldsymbol{\nu}
   = {}^{C}\!\boldsymbol{R}_P
-    \left({}^{P}\!\boldsymbol{v}
+    \left({}^{P}\!\boldsymbol{\nu}
       - {}^{P}\!\boldsymbol{r}_C\times{}^{P}\!\boldsymbol{\omega}\right).
 $$
 
@@ -143,8 +143,8 @@ terms.
 All spatial vectors are angular-first:
 
 $$
-\boldsymbol{\mathcal{V}}=\begin{bmatrix}\boldsymbol{\omega} \\\\ \boldsymbol{v}\end{bmatrix}, \qquad
-\boldsymbol{\mathcal{F}}=\begin{bmatrix}\boldsymbol{n} \\\\ \boldsymbol{f}\end{bmatrix}.
+\boldsymbol{\mathcal{V}}=\begin{bmatrix}\boldsymbol{\omega} \\ \boldsymbol{\nu}\end{bmatrix}, \qquad
+\boldsymbol{\mathcal{F}}=\begin{bmatrix}\boldsymbol{n} \\ \boldsymbol{f}\end{bmatrix}.
 $$
 
 The same ordering is used by twists and Jacobian rows. A body or frame
@@ -155,8 +155,8 @@ row-major.
 `ReferenceFrame::Local` means axes and components are expressed in the target
 body/frame coordinates. `ReferenceFrame::LocalWorldAligned` rotates the components to
 world axes while keeping the value at the target origin. `ReferenceFrame::World` also moves
-the value to the world origin: with target pose $(\boldsymbol{R},\boldsymbol{p})$ the linear part becomes
-$\boldsymbol{R}\boldsymbol{v} + \boldsymbol{p}\times \boldsymbol{R}\boldsymbol{\omega}$, the velocity (or acceleration) of the target-fixed point currently at
+the value to the world origin: with target pose $(\boldsymbol{R},\boldsymbol{r})$ the linear part becomes
+$\boldsymbol{R}\boldsymbol{\nu} + \boldsymbol{r}\times \boldsymbol{R}\boldsymbol{\omega}$, the velocity (or acceleration) of the target-fixed point currently at
 the world origin. For Jacobians, `World` columns are the world-origin joint columns.
 
 ### Manifolds and trivialization
@@ -184,34 +184,35 @@ manifold code must preserve this convention in scalar, SIMD, and CUDA paths.
 
 Revolute joints are unwrapped Euclidean scalars. Continuous rotation and SO(2)
 coordinates are principal angles in $[-\pi, \pi]$. SO(3) and SE(3) use unit
-quaternions in $\left[\boldsymbol{w}, \boldsymbol{x}, \boldsymbol{y}, \boldsymbol{z}\right]$ order. Quaternion sign is not a physical state:
+quaternions in $[w, x, y, z]$ order. Quaternion sign is not a physical state:
 $\boldsymbol{q}$ and $-\boldsymbol{q}$ represent the same rotation, but integration preserves the local
 representative so a trajectory does not flip signs merely because it crossed a
 conversion boundary.
 
 For SE(2) and SE(3), translation is coupled to rotation by the group Jacobian.
-Do not integrate the translation as an ordinary $\boldsymbol{p} \mathrel{+}= \boldsymbol{v}_{linear}dt$ unless the
+Do not integrate the translation as an ordinary $\boldsymbol{r} \mathrel{+}= \boldsymbol{\nu}\,dt$ unless the
 joint is explicitly Euclidean. The half-angle formulas and Taylor branches in
 the manifold implementation avoid cancellation in $1-\cos(\theta)$ near the
 identity and are required for float, SIMD, and CUDA agreement.
 
 ### Kinematics recursion
 
-For body $i$, let $\boldsymbol{p}(i)$ denote its parent body. The motion transform
-${}^{i}\!\boldsymbol{X}_{p(i)}$ maps parent-body motion components into child-body
+For body $i$, let $\pi(i)$ denote its parent body and $\boldsymbol{T}_i = {}^{i}\!\boldsymbol{T}_{\pi(i)}$.
+The adjoint $\operatorname{Ad}_{\boldsymbol{T}_i}$ maps parent-body motion components into child-body
 components. The fixed placement and the joint motion compose as follows, where $i'$ is the
 body frame at zero joint configuration:
 
 $$
-{}^{i}\!\boldsymbol{X}_{p(i)}
-  = {}^{i}\!\boldsymbol{X}^{J}_{i'}(\boldsymbol{q}_i)\,{}^{i'}\!\boldsymbol{X}_{p(i)}^{tree},
+\operatorname{Ad}_{\boldsymbol{T}_i}
+  = \operatorname{Ad}_{{}^{i}\!\boldsymbol{T}^{J}_{i'}(\boldsymbol{q}_i)}\,\operatorname{Ad}_{{}^{i'}\!\boldsymbol{T}_{\pi(i)}^{\mathrm{tree}}},
 $$
+
 $$
-{}^{i}\!\boldsymbol{\mathcal{V}}_i={}^{i}\!\boldsymbol{X}_{p(i)}\,{}^{p(i)}\!\boldsymbol{\mathcal{V}}_{p(i)}
-  +\boldsymbol{\mathcal{S}}_i\,\dot{\boldsymbol{q}}_i,
+{}^{i}\!\boldsymbol{\mathcal{V}}_i=\operatorname{Ad}_{\boldsymbol{T}_i}\,{}^{\pi(i)}\!\boldsymbol{\mathcal{V}}_{\pi(i)}
+  +\boldsymbol{\mathcal{S}}_i\,\boldsymbol{v}_i,
 \qquad
-{}^{i}\!\boldsymbol{\mathcal{A}}_i={}^{i}\!\boldsymbol{X}_{p(i)}\,{}^{p(i)}\!\boldsymbol{\mathcal{A}}_{p(i)}
-  +\boldsymbol{\mathcal{S}}_i\,\ddot{\boldsymbol{q}}_i+{}^{i}\!\boldsymbol{c}_i.
+{}^{i}\!\boldsymbol{\mathcal{A}}_i=\operatorname{Ad}_{\boldsymbol{T}_i}\,{}^{\pi(i)}\!\boldsymbol{\mathcal{A}}_{\pi(i)}
+  +\boldsymbol{\mathcal{S}}_i\,\boldsymbol{a}_i+{}^{i}\!\boldsymbol{\mathcal{C}}_i.
 $$
 
 The root acceleration is chosen so that gravity appears as the usual inertial
@@ -224,12 +225,12 @@ RNEA then computes, in a forward and reverse sweep:
 $$
 {}^{i}\!\boldsymbol{\mathcal{F}}_i={}^{i}\!\boldsymbol{\mathcal{I}}_i\,{}^{i}\!\boldsymbol{\mathcal{A}}_i
   +{}^{i}\!\boldsymbol{\mathcal{V}}_i\times^*({}^{i}\!\boldsymbol{\mathcal{I}}_i\,{}^{i}\!\boldsymbol{\mathcal{V}}_i)
-  -{}^{i}\!\boldsymbol{\mathcal{F}}_i^{ext},
+  -{}^{i}\!\boldsymbol{\mathcal{F}}_i^{\mathrm{ext}},
 \qquad
-\boldsymbol{\tau}_i=\boldsymbol{\mathcal{S}}_i^T{}^{i}\!\boldsymbol{\mathcal{F}}_i,
+\boldsymbol{\tau}_i=\boldsymbol{\mathcal{S}}_i^{\mathsf T}\,{}^{i}\!\boldsymbol{\mathcal{F}}_i,
 \qquad
-{}^{p(i)}\!\boldsymbol{\mathcal{F}}_{p(i)}\mathrel{+}
-  =({}^{i}\!\boldsymbol{X}_{p(i)})^T{}^{i}\!\boldsymbol{\mathcal{F}}_i.
+{}^{\pi(i)}\!\boldsymbol{\mathcal{F}}_{\pi(i)}\mathrel{+}=
+  \operatorname{Ad}_{\boldsymbol{T}_i}^{\mathsf T}\,{}^{i}\!\boldsymbol{\mathcal{F}}_i.
 $$
 
 ABA computes the inverse relation without forming a dense mass matrix. It
@@ -272,11 +273,11 @@ The universe (body $0$) is fixed and contributes no mass. For body $i$, the
 world position of its link COM is
 
 $$
-\boldsymbol{p}_i = {}^{W}\!\boldsymbol{t}_i + {}^{W}\!\boldsymbol{R}_i \boldsymbol{c}_i,
+\boldsymbol{x}_i = {}^{W}\!\boldsymbol{t}_i + {}^{W}\!\boldsymbol{R}_i \boldsymbol{c}_i,
 \qquad
-\boldsymbol{M} = \sum_{i \ge 1} m_i,
+m_{\mathrm{tot}} = \sum_{i \ge 1} m_i,
 \qquad
-\boldsymbol{p}_{\mathrm{com}} = \frac{1}{\boldsymbol{M}}\sum_{i \ge 1} m_i \boldsymbol{p}_i.
+\boldsymbol{x}_{\mathrm{com}} = \frac{1}{m_{\mathrm{tot}}}\sum_{i \ge 1} m_i \boldsymbol{x}_i.
 $$
 
 The state pass in `core/center_of_mass.hpp` computes the corresponding velocity
@@ -287,21 +288,21 @@ not use the spatial acceleration directly and does not add a gravity offset.
 For a joint column of body $j$, let
 
 $$
-\boldsymbol{\mathcal{S}}_k = (\boldsymbol{\omega}_k, \boldsymbol{v}_{0,k}),
+\boldsymbol{\mathcal{S}}_k = (\boldsymbol{\omega}_k, \boldsymbol{\nu}_{0,k}),
 \qquad
 m_j = \sum_{i \in \mathrm{sub}(j)}m_i,
 \qquad
-\mu_j = \sum_{i \in \mathrm{sub}(j)}m_i \boldsymbol{p}_i.
+\boldsymbol{h}_j = \sum_{i \in \mathrm{sub}(j)}m_i \boldsymbol{x}_i.
 $$
 
 Because that column moves every point in the subtree,
 
 $$
 \boldsymbol{J}_{\mathrm{com},k}
-  = \frac{m_j \boldsymbol{v}_{0,k} + \boldsymbol{\omega}_k \times \mu_j}{\boldsymbol{M}}.
+  = \frac{m_j \boldsymbol{\nu}_{0,k} + \boldsymbol{\omega}_k \times \boldsymbol{h}_j}{m_{\mathrm{tot}}}.
 $$
 
-The implementation obtains $m_j$ and $\mu_j$ in one reverse body pass, then
+The implementation obtains $m_j$ and $\boldsymbol{h}_j$ in one reverse body pass, then
 assembles the $3 \times n_v$ column-major output. Mimic-body columns are
 multiplied by the mimic multiplier and accumulated into the source column.
 
@@ -310,42 +311,42 @@ For the time derivative, a world-origin joint column moves according to
 $$
 \dot{\boldsymbol{\mathcal{S}}}_k = \boldsymbol{\mathcal{V}}_j \times \boldsymbol{\mathcal{S}}_k,
 \qquad
-\dot{\mu}_j = \sum_{i \in \mathrm{sub}(j)}m_i\dot{\boldsymbol{p}}_i,
+\dot{\boldsymbol{h}}_j = \sum_{i \in \mathrm{sub}(j)}m_i\dot{\boldsymbol{x}}_i,
 $$
 
 so the assembled COM-Jacobian derivative is
 
 $$
 \dot{\boldsymbol{J}}_{\mathrm{com},k}
- = \frac{m_j\dot{\boldsymbol{v}}_{0,k} + \dot{\boldsymbol{\omega}}_k \times \mu_j
-    + \boldsymbol{\omega}_k \times \dot{\mu}_j}{\boldsymbol{M}}.
+ = \frac{m_j\dot{\boldsymbol{\nu}}_{0,k} + \dot{\boldsymbol{\omega}}_k \times \boldsymbol{h}_j
+    + \boldsymbol{\omega}_k \times \dot{\boldsymbol{h}}_j}{m_{\mathrm{tot}}}.
 $$
 
-`subtree_moment_rate` stores $\dot{\mu}_j$; `world_column_rate` either reads
+`subtree_moment_rate` stores $\dot{\boldsymbol{h}}_j$; `world_column_rate` either reads
 the cached rate or evaluates $\boldsymbol{\mathcal{V}}_j \times \boldsymbol{\mathcal{S}}_k$. Thus the code implements
 
 $$
-\ddot{\boldsymbol{p}}_{\mathrm{com}}
+\ddot{\boldsymbol{x}}_{\mathrm{com}}
  = \boldsymbol{J}_{\mathrm{com}}\boldsymbol{a} + \dot{\boldsymbol{J}}_{\mathrm{com}}\boldsymbol{v}.
 $$
 
 For body and frame Jacobians, `core/jacobian_time_derivative.hpp` uses the
 same world column rate and then differentiates the selected reference
-convention. With target origin $\boldsymbol{p}_T$ and target world-origin velocity
-$\boldsymbol{\mathcal{V}}_T=(\boldsymbol{\omega}_T,\boldsymbol{v}_T)$:
+convention. With target origin $\boldsymbol{r}_T$ and target world-origin velocity
+$\boldsymbol{\mathcal{V}}_T=(\boldsymbol{\omega}_T,\boldsymbol{\nu}_T)$:
 
 $$
 \begin{aligned}
-\text{World:}\quad &\dot{\boldsymbol{J}}_k = \dot{\boldsymbol{\mathcal{S}}}_k,\\\\
+\text{World:}\quad &\dot{\boldsymbol{J}}_k = \dot{\boldsymbol{\mathcal{S}}}_k,\\
 \text{LocalWorldAligned:}\quad
- &\boldsymbol{J}_k = (\boldsymbol{\omega}_k, \boldsymbol{v}_{0,k}+\boldsymbol{\omega}_k\times \boldsymbol{p}_T),\\\\
+ &\boldsymbol{J}_k = (\boldsymbol{\omega}_k, \boldsymbol{\nu}_{0,k}+\boldsymbol{\omega}_k\times \boldsymbol{r}_T),\\
  &\dot{\boldsymbol{J}}_k = (\dot{\boldsymbol{\omega}}_k,
-      \dot{\boldsymbol{v}}_{0,k}+\dot{\boldsymbol{\omega}}_k\times \boldsymbol{p}_T
-      +\boldsymbol{\omega}_k\times\dot{\boldsymbol{p}}_T),\\\\
- &\dot{\boldsymbol{p}}_T = \boldsymbol{v}_T+\boldsymbol{\omega}_T\times \boldsymbol{p}_T,\\\\
+      \dot{\boldsymbol{\nu}}_{0,k}+\dot{\boldsymbol{\omega}}_k\times \boldsymbol{r}_T
+      +\boldsymbol{\omega}_k\times\dot{\boldsymbol{r}}_T),\\
+ &\dot{\boldsymbol{r}}_T = \boldsymbol{\nu}_T+\boldsymbol{\omega}_T\times \boldsymbol{r}_T,\\
 \text{Local:}\quad
- &\boldsymbol{J}_k^T = {}^{T}\!\boldsymbol{X}_W\boldsymbol{\mathcal{S}}_k,\\\\
- &\dot{\boldsymbol{J}}_k^T = {}^{T}\!\boldsymbol{X}_W\dot{\boldsymbol{\mathcal{S}}}_k
+ &\boldsymbol{J}_k^T = \operatorname{Ad}_{{}^{T}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{S}}_k,\\
+ &\dot{\boldsymbol{J}}_k^T = \operatorname{Ad}_{{}^{T}\!\boldsymbol{T}_W}\dot{\boldsymbol{\mathcal{S}}}_k
       - {}^{T}\!\boldsymbol{\mathcal{V}}_T\times \boldsymbol{J}_k^T
     = ({}^{T}\!\boldsymbol{\mathcal{V}}_j-{}^{T}\!\boldsymbol{\mathcal{V}}_T)\times \boldsymbol{J}_k^T.
 \end{aligned}

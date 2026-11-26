@@ -19,12 +19,12 @@ The coefficients tell us the input sensitivities: $\bar{x}=y\bar{z}$ and $\bar{y
 A bar denotes this coefficient, called a **cotangent**. If $x=2$, $y=4$, and $\bar{z}=3$,
 the input cotangents are $12$ and $6$.
 
-For a vector assignment $y=Ax$ with a fixed matrix,
+For a vector assignment $\boldsymbol{y}=\boldsymbol{A}\boldsymbol{x}$ with a fixed matrix,
 
 $$
-\bar{y}^{\mathsf T}dy=\bar{y}^{\mathsf T}A\,dx
-=(A^{\mathsf T}\bar{y})^{\mathsf T}dx,
-\qquad \bar{x}=A^{\mathsf T}\bar{y}.
+\bar{\boldsymbol{y}}^{\mathsf T}d\boldsymbol{y}=\bar{\boldsymbol{y}}^{\mathsf T}\boldsymbol{A}\,d\boldsymbol{x}
+=(\boldsymbol{A}^{\mathsf T}\bar{\boldsymbol{y}})^{\mathsf T}d\boldsymbol{x},
+\qquad \bar{\boldsymbol{x}}=\boldsymbol{A}^{\mathsf T}\bar{\boldsymbol{y}}.
 $$
 
 That is the transpose rule from hand forces in lesson 3, now applied to changes in a computation.
@@ -241,5 +241,8 @@ After calculating the input cotangents, how would you improve the torques?
     Use `acceleration_bar = acceleration - target_acceleration`. For a small positive learning
     rate `eta`, try `new_torque = torque - eta * torque_bar`. Recompute the loss to check that the
     step improves it. A large step may overshoot because the derivative describes local behavior.
+
+!!! tip "In Articulus"
+    `articulus.rnea_vjp` and `articulus.aba_vjp` return the primal output and every input cotangent in one pass, and power the backward passes of `articulus.torch`. See [VJPs: reverse mode](../differentiation/vjp.md) and [Tutorial 6](../tutorials/06-jvp-vjp.md).
 
 [Next: use these pullbacks through an entire simulation →](simulation-and-learning.md)

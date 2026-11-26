@@ -3,7 +3,7 @@
 **Build:** inverse dynamics for the whole robot, using two tree walks.
 
 You choose each hinge's angle, speed, and acceleration. We want the motor torques that produce that
-motion. For one link this was $\boldsymbol{\tau}=\boldsymbol{\mathcal{I}}\boldsymbol{a}+m\boldsymbol{g}(l/2)\cos \boldsymbol{q}$. For many links, every parent must also carry
+motion. For one link this was $\tau=Ia+mg(l/2)\cos q$. For many links, every parent must also carry
 its children. We will account for that by collecting forces from the leaves back to the base.
 
 This algorithm is called the **recursive Newton–Euler algorithm**, or **RNEA**. “Recursive” here
@@ -59,7 +59,7 @@ A downward gravity vector is `[0, -9.81, 0]`. The equations can account for it b
 world a fictitious upward linear acceleration:
 
 $$
-\boldsymbol{\mathcal{A}}_{\mathrm{world}}=[0,0,0,-\boldsymbol{g}_x,-\boldsymbol{g}_y,-\boldsymbol{g}_z]^{\mathsf T}.
+\boldsymbol{\mathcal{A}}_{\mathrm{world}}=[0,0,0,-g_x,-g_y,-g_z]^{\mathsf T}.
 $$
 
 Transforming this through the tree gives every body its correct gravity contribution. A held robot
@@ -144,5 +144,8 @@ lesson 5. Is the parent's torque assigned once for each child, or accumulated?
 To add a known body-local external wrench later, subtract it from `force[i]` during initialization:
 it supplies part of the force the motors would otherwise have to produce. Its frame and reference
 origin must match that link's wrench coordinates.
+
+!!! tip "In Articulus"
+    The production routine is `articulus.rnea(model, q, v, a)` (and `articulus::rnea` in C++), which adds support for multi-DoF and floating-base joints, external wrenches, contacts, mimic joints, and joint armature/damping/friction. See [Tutorial 4: Dynamics](../tutorials/04-dynamics.md).
 
 [Next: discover the mass matrix and use it to solve forward dynamics →](mass-matrix-products.md)

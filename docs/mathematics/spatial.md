@@ -19,7 +19,7 @@ $\boldsymbol{\omega}=[0,0,1]$ and $\boldsymbol{r}=[1,0,0]$, it gives $[0,1,0]$: 
 NumPy provides `np.cross(omega, r)`. We can also express a cross product as a matrix multiplication:
 
 $$
-[\boldsymbol{x}]_\times=\begin{bmatrix}0&-\boldsymbol{x}_z&\boldsymbol{x}_y\\\boldsymbol{x}_z&0&-\boldsymbol{x}_x\\-\boldsymbol{x}_y&\boldsymbol{x}_x&0\end{bmatrix},
+[\boldsymbol{x}]_\times=\begin{bmatrix}0&-x_z&x_y\\x_z&0&-x_x\\-x_y&x_x&0\end{bmatrix},
 \qquad [\boldsymbol{x}]_\times \boldsymbol{y}=\boldsymbol{x}\times \boldsymbol{y}.
 $$
 

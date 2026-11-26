@@ -124,34 +124,13 @@ sections. Use them in this order after the `@brief`/`@param` block:
 
 Backend overloads (SIMD/CUDA) should carry the layout and failure notes and
 point to the scalar routine with `@see` for the derivation instead of
-repeating it. Markdown files should use GitHub-compatible math delimiters:
-`$...$ for ordinary inline expressions, $`...`$` when Markdown punctuation
-would be ambiguous, and fenced `math` blocks for display equations. The filter
-in `scripts/doxygen/md_math_filter.py` converts these forms for Doxygen.
+repeating it.
 
-Math has two deliberately different delimiter conventions. GitHub-compatible
-Markdown uses `$...$ or $`...`$` for inline expressions and fenced `math`
-blocks for display equations. Doxygen comments use Doxygen's LaTeX
-form: `\f$...\f$` inline and `\f[...\f]` for display equations. Keeping the
-delimiters appropriate to each renderer lets the same mathematical conventions
-survive both source review and the generated API reference.
+Math has two delimiter conventions:
 
-When a GitHub equation contains a matrix, write a row break as four
-backslashes in the Markdown source. GitHub's Markdown pass consumes one level
-of escaping before MathJax receives the expression.
-
-Alternatives are useful in different situations:
-
-* **Doxygen + Sphinx/Breathe** gives the best single site when the project
-  eventually needs versioned narrative docs, search, and cross-references.
-  Doxygen supplies the C++ model; Sphinx owns the prose and navigation.
-* **clang-doc** is a good lightweight option when the project wants compiler
-  AST output and Markdown/YAML/HTML, but its presentation and template-heavy
-  cross-references are less mature for this API.
-* **Natural Docs** can work for prose-first projects, but it would introduce a
-  second comment vocabulary without a clear benefit here.
-
-The current recommendation is to keep Doxygen comments as the source for API
-contracts, keep this Markdown guide as the source for theory and architecture,
-and add Sphinx/Breathe only when a hosted multi-page documentation site is
-needed.
+* **Site Markdown (`docs/**/*.md`)** uses `pymdownx.arithmatex` (MathJax 3): `$...$` for inline
+  expressions and `$$...$$` for display blocks, with standard LaTeX `\\` for matrix and aligned row
+  breaks (do not quadruple-escape `\\\\`, which renders extra blank rows in MathJax).
+* **Doxygen comments** in C++ headers use Doxygen's LaTeX form: `\f$...\f$` inline and `\f[...\f]`
+  for display equations. The filter in `scripts/doxygen/md_math_filter.py` adapts Markdown math when
+  Doxygen ingests `docs/doxygen/mainpage.md`.

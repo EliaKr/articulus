@@ -40,9 +40,9 @@ public core API is header-only, with no mandatory dependencies.
 - **A real browser viewer**, in C++ and Python, for visually debugging single- or multi-robot
   scenes.
 - **Every algorithm derived and documented.** Two guides ship with the code:
-  [Mathematics and Algorithms](docs/articulus_math.pdf) (113 pages) derives every algorithm and
+  [Mathematics and Algorithms](docs/articulus_math.pdf) (137 pages) derives every algorithm and
   every derivative from the spatial-algebra conventions up, and the
-  [Implementation Guide](docs/articulus_implementation.pdf) (66 pages) maps that mathematics onto
+  [Implementation Guide](docs/articulus_implementation.pdf) (70 pages) maps that mathematics onto
   the shared core and the three backends, with the verification strategy and the performance
   work. Usage guides, twenty-three examples and Doxygen API comments cover the rest (see
   [Documentation](#documentation)).
@@ -263,6 +263,7 @@ The documentation site (sources in [`docs/`](docs/index.md), built with `zensica
 | [Guides](docs/guides/index.md) | Each topic in depth: backends, contacts, constrained dynamics, simulation, per-robot parameters, Python, PyTorch, the viewer, errors |
 | [Differentiation](docs/differentiation/index.md) | Dense derivatives, JVPs and VJPs: what exists, on which backend, and how to use them in ML pipelines |
 | [Concepts](docs/concepts/workspaces.md) | Workspaces, state layout, configurations and manifolds, frames, backends, mimic joints, limits |
+| [Mathematics](docs/mathematics/index.md) | *Robot dynamics from scratch*: a 12-lesson NumPy implementation course covering FK, Jacobians, spatial algebra, RNEA, CRBA, ABA, JVPs, VJPs, and differentiable rollouts |
 | [Examples](docs/examples/index.md) | The twenty-three guided examples, one page each |
 | [Benchmarks](docs/benchmarks/index.md) | Methodology, results by family, scaling, per-robot parameters, cross-library comparisons |
 | [FAQ](docs/faq.md) | Common questions |

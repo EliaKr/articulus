@@ -38,6 +38,12 @@
   height: auto;
 }
 
+/* Course SVG diagrams use light paper cards; keep crisp edges in dark mode. */
+[data-md-color-scheme="slate"] .md-typeset img[src*="figures/"] {
+  border-radius: 12px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
 /* Long derivations can scroll independently of the page on narrow screens. */
 .md-typeset div.arithmatex {
   max-width: 100%;

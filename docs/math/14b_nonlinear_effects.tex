@@ -127,17 +127,17 @@ CRBA's equation~\eqref{eq:crba-offdiagonal}.
 
 \begin{workedexample}{gravity, energy and $\boldsymbol{C}$ of the planar arm}
 At $\boldsymbol{q}=(0,\pi/2)$ the centers are at $(\tfrac{1}{2},0)$ and $(1,\tfrac{1}{2})$, and $\boldsymbol{g}=(0,-9.81,0)$, so
-$\boldsymbol{\mathcal{V}}=9.81\,(0+\tfrac{1}{2})=4.905$. Its gradient: $\boldsymbol{y}_1=\tfrac{1}{2}\sin q_1$ and $\boldsymbol{y}_2=\sin q_1+\tfrac{1}{2}\sin(q_1+q_2)$, so
-$\partial(\boldsymbol{y}_1+\boldsymbol{y}_2)/\partial \boldsymbol{q}=(\tfrac{3}{2},0)$ and $\boldsymbol{g}(\boldsymbol{q})=(14.715,\,0)$: joint~1 holds both links, with lever arms
+$V=9.81\,(0+\tfrac{1}{2})=4.905$. Its gradient: $y_1=\tfrac{1}{2}\sin q_1$ and $y_2=\sin q_1+\tfrac{1}{2}\sin(q_1+q_2)$, so
+$\partial(y_1+y_2)/\partial \boldsymbol{q}=(\tfrac{3}{2},0)$ and $\boldsymbol{g}(\boldsymbol{q})=(14.715,\,0)$: joint~1 holds both links, with lever arms
 $\tfrac{1}{2}$ and $1$, and link~2 is vertical. \checkmark
 
 With $\boldsymbol{M}=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$ (Section~\ref{sec:crba}) and $\boldsymbol{v}=(1,0)$,
-$T=\tfrac{1}{2}\boldsymbol{M}_{11}=\tfrac{5}{6}$ and $\partial T/\partial \boldsymbol{v}=\boldsymbol{M}\boldsymbol{v}=(\tfrac{5}{3},\tfrac{1}{3})$. Since $\boldsymbol{M}_{11}=\tfrac{5}{3}+\cos q_2$ near
+$T=\tfrac{1}{2}M_{11}=\tfrac{5}{6}$ and $\partial T/\partial \boldsymbol{v}=\boldsymbol{M}\boldsymbol{v}=(\tfrac{5}{3},\tfrac{1}{3})$. Since $M_{11}=\tfrac{5}{3}+\cos q_2$ near
 here, $\partial T/\partial \boldsymbol{q}=(0,-\tfrac{1}{2})$.
 
-The arm's $\boldsymbol{C}$ is the familiar one with $\boldsymbol{\eta}=m\boldsymbol{\ell} \boldsymbol{c}\sin q_2=\tfrac{1}{2}$:
+The arm's $\boldsymbol{C}$ is the familiar one with $\eta=mlc\sin q_2=\tfrac{1}{2}$:
 \begin{equation}
-  \boldsymbol{C}=\begin{bmatrix}-\boldsymbol{\eta}\dot{q}_2&-\boldsymbol{\eta}(\dot{q}_1+\dot{q}_2)\\\boldsymbol{\eta}\dot{q}_1&0\end{bmatrix},
+  \boldsymbol{C}=\begin{bmatrix}-\eta\dot{q}_2&-\eta(\dot{q}_1+\dot{q}_2)\\\eta\dot{q}_1&0\end{bmatrix},
   \qquad \boldsymbol{C}\bigl|_{v=(1,0)}=\begin{bmatrix}0&-\tfrac{1}{2}\\\tfrac{1}{2}&0\end{bmatrix}.
 \end{equation}
 At $\boldsymbol{v}=(1,0)$, $\boldsymbol{C}\boldsymbol{v}=(0,\tfrac{1}{2})$: the centrifugal torque that link~1's rotation exerts on joint~2. And
