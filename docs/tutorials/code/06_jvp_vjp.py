@@ -1,4 +1,5 @@
 # Tutorial 6: JVPs and VJPs, derivatives without the matrices. Run from the repository root.
+# --8<-- [start:setup]
 import numpy as np
 import articulus as arti
 
@@ -10,6 +11,7 @@ v = rng.standard_normal(nv)
 a = rng.standard_normal(nv)
 dtau_dq, dtau_dv = arti.rnea_derivatives(model, q, v, a)
 M = arti.crba(model, q)
+# --8<-- [end:setup]
 
 # --8<-- [start:jvp]
 dq, dv, da = rng.standard_normal(nv), rng.standard_normal(nv), rng.standard_normal(nv)

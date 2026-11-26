@@ -47,10 +47,10 @@ target/expression frame and the subscript naming the source frame:
 
 $$
 {}^{P}\!\boldsymbol{x}
-  ={}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{x}+{}^{P}\!t_C.
+  ={}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{x}+{}^{P}\!\boldsymbol{t}_C.
 $$
 
-Here $\boldsymbol{P}$ and $\boldsymbol{C}$ denote parent and child frames. The superscript on a vector
+Here $P$ and $C$ denote parent and child frames. The superscript on a vector
 identifies its expression frame. Thus a rotation mapping parent-expressed
 components into child-expressed components is written
 ${}^{C}\!\boldsymbol{R}_P$, as in
@@ -63,7 +63,7 @@ frame poses in `Workspace::frame_pose`. Body zero is the fixed root.
 that pose. For ${}^{P}\!\boldsymbol{T}_C=({}^{P}\!\boldsymbol{R}_C,{}^{P}\!\boldsymbol{t}_C)$, it stores:
 
 $$
-{}^{C}\!\boldsymbol{R}_P=({}^{P}\!\boldsymbol{R}_C)^{T},
+{}^{C}\!\boldsymbol{R}_P=({}^{P}\!\boldsymbol{R}_C)^{\mathsf T},
 \qquad {}^{P}\!\boldsymbol{r}_C={}^{P}\!\boldsymbol{t}_C.
 $$
 
@@ -74,9 +74,9 @@ $$
 {}^{C}\!\boldsymbol{\omega}
   ={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega},
 \qquad
-{}^{C}\!\boldsymbol{v}
+{}^{C}\!\boldsymbol{\nu}
   ={}^{C}\!\boldsymbol{R}_P
-\left({}^{P}\!\boldsymbol{v}-{}^{P}\!\boldsymbol{r}_C\times
+\left({}^{P}\!\boldsymbol{\nu}-{}^{P}\!\boldsymbol{r}_C\times
 {}^{P}\!\boldsymbol{\omega}\right).
 $$
 

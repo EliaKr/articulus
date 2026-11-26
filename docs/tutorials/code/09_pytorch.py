@@ -1,10 +1,9 @@
 # Tutorial 9: differentiable dynamics in PyTorch. Run from the repository root.
+# --8<-- [start:aba]
 import numpy as np
 import torch
 import articulus as arti
 import articulus.torch as at
-
-# --8<-- [start:aba]
 model = arti.load_urdf("assets/urdf/panda/panda.urdf", constrain_mimic_joints=True)  # fixed base, nq == nv
 robots, nv = 64, model.nv
 

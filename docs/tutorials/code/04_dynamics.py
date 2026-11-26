@@ -1,4 +1,5 @@
 # Tutorial 4: dynamics. Run from the repository root.
+# --8<-- [start:setup]
 import numpy as np
 import articulus as arti
 
@@ -7,6 +8,7 @@ q = arti.random_configuration(model, seed=0)
 rng = np.random.default_rng(0)
 v = rng.standard_normal(model.nv)
 a = rng.standard_normal(model.nv)
+# --8<-- [end:setup]
 
 # --8<-- [start:rnea_aba]
 tau = arti.rnea(model, q, v, a)      # inverse dynamics: the forces that produce a

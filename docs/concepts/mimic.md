@@ -52,16 +52,16 @@ $q_s$ is the **source** (leader) joint, $\kappa$ the multiplier and $\beta$ the 
 Write the full tree's coordinates (every joint, mimic joints included) in terms of the independent ones $\boldsymbol{y}$:
 
 $$
-\boldsymbol{q}_{\text{tree}} = \boldsymbol{G}\,\boldsymbol{y} + b
+\boldsymbol{q}_{\text{tree}} = \boldsymbol{G}\,\boldsymbol{y} + \boldsymbol{b}
 $$
 
 $\boldsymbol{G}$ is the identity, with a $\kappa$ in each mimic joint's row at its source's column. For the Panda's
-gripper, with $\boldsymbol{y} = (q_1, \dots, q_7, \boldsymbol{q}_{\text{left}})$:
+gripper, with $\boldsymbol{y} = (q_1, \dots, q_7, q_{\text{left}})$:
 
 $$
-\begin{pmatrix} q_1 \\ \vdots \\ q_7 \\ \boldsymbol{q}_{\text{left}} \\ \boldsymbol{q}_{\text{right}} \end{pmatrix}
-= \begin{pmatrix} \boldsymbol{\mathcal{I}}_7 & 0 \\ 0 & 1 \\ 0 & 1 \end{pmatrix}
-\begin{pmatrix} q_1 \\ \vdots \\ q_7 \\ \boldsymbol{q}_{\text{left}} \end{pmatrix}
+\begin{pmatrix} q_1 \\ \vdots \\ q_7 \\ q_{\text{left}} \\ q_{\text{right}} \end{pmatrix}
+= \begin{pmatrix} \boldsymbol{I}_7 & 0 \\ 0 & 1 \\ 0 & 1 \end{pmatrix}
+\begin{pmatrix} q_1 \\ \vdots \\ q_7 \\ q_{\text{left}} \end{pmatrix}
 $$
 
 Every algorithm is the tree's algorithm **projected onto $\boldsymbol{y}$**. Articulus never forms $\boldsymbol{G}$: each algorithm
@@ -71,7 +71,7 @@ applies it in its own way.
 |---|---|---|
 | kinematics, velocities, accelerations | evaluates the mimic body at $\kappa q_s + \beta$, $\kappa\dot{q}_s$, $\kappa\ddot{q}_s$ | the tree's, at the implied state |
 | Jacobians, COM Jacobian, their time derivatives | adds the mimic's column, times $\kappa$, to its source's column | $\boldsymbol{J}_{\text{tree}}\,\boldsymbol{G}$ |
-| RNEA | adds the mimic's torque, times $\kappa$, to its source's, in the same backward pass | $\boldsymbol{G}^{\mathsf T}\,\mathrm{RNEA}_{\text{tree}}(\boldsymbol{G}\boldsymbol{y} + b, \boldsymbol{G}\dot{\boldsymbol{y}}, \boldsymbol{G}\ddot{\boldsymbol{y}})$ |
+| RNEA | adds the mimic's torque, times $\kappa$, to its source's, in the same backward pass | $\boldsymbol{G}^{\mathsf T}\,\mathrm{RNEA}_{\text{tree}}(\boldsymbol{G}\boldsymbol{y} + \boldsymbol{b}, \boldsymbol{G}\dot{\boldsymbol{y}}, \boldsymbol{G}\ddot{\boldsymbol{y}})$ |
 | CRBA, dense derivatives | runs on the tree, then adds each entry onto the independent coordinates | $\boldsymbol{G}^{\mathsf T} \boldsymbol{M}_{\text{tree}}\, \boldsymbol{G}$ |
 | ABA, inverse mass matrix | a cluster recursion (below) | $(\boldsymbol{G}^{\mathsf T} \boldsymbol{M}_{\text{tree}} \boldsymbol{G})^{-1}(\dots)$ |
 
@@ -147,10 +147,10 @@ and in the world frame like the plain one:
 ??? note "The equations"
 
     Pass 2: $\boldsymbol{e}_j \mathrel{+}= \delta_j - \boldsymbol{c}^{\mathsf T}\boldsymbol{P}_j$ for a body's own open column; $\boldsymbol{D}^{-1}\boldsymbol{u}$ with
-    $\boldsymbol{u} = \delta - \boldsymbol{\mathcal{S}}^{\mathsf T}\boldsymbol{P}$ and $\boldsymbol{e}_j \mathrel{-}= \boldsymbol{\mathcal{W}}^{\mathsf T}\boldsymbol{D}^{-1}\boldsymbol{u}$ for its regular coordinate; and for
-    the variables $\boldsymbol{E}$ it eliminates, $\boldsymbol{z} = \boldsymbol{D}_{EE}^{-1}\boldsymbol{e}_E$, $\boldsymbol{P}_j \mathrel{+}= \boldsymbol{\mathcal{U}}_E \boldsymbol{z}$, $\boldsymbol{e}_O \mathrel{-}= \boldsymbol{D}_{OE}\boldsymbol{z}$.
+    $\boldsymbol{u} = \delta - \boldsymbol{\mathcal{S}}^{\mathsf T}\boldsymbol{P}$ and $\boldsymbol{e}_j \mathrel{-}= \boldsymbol{W}^{\mathsf T}\boldsymbol{D}^{-1}\boldsymbol{u}$ for its regular coordinate; and for
+    the variables $E$ it eliminates, $\boldsymbol{z} = \boldsymbol{D}_{EE}^{-1}\boldsymbol{e}_E$, $\boldsymbol{P}_j \mathrel{+}= \boldsymbol{\mathcal{U}}_E \boldsymbol{z}$, $\boldsymbol{e}_O \mathrel{-}= \boldsymbol{D}_{OE}\boldsymbol{z}$.
 
-    Pass 3: $\boldsymbol{y}_E = \boldsymbol{z} - \boldsymbol{D}_{EE}^{-1}(\boldsymbol{\mathcal{U}}_E^{\mathsf T}\boldsymbol{\mathcal{A}} + \boldsymbol{D}_{EO}\boldsymbol{y}_O)$, then $\boldsymbol{D}^{-1}(\boldsymbol{\mathcal{U}}^{\mathsf T}\boldsymbol{\mathcal{A}} + \boldsymbol{\mathcal{W}}\boldsymbol{y})$ is
+    Pass 3: $\boldsymbol{y}_E = \boldsymbol{z} - \boldsymbol{D}_{EE}^{-1}(\boldsymbol{\mathcal{U}}_E^{\mathsf T}\boldsymbol{\mathcal{A}} + \boldsymbol{D}_{EO}\boldsymbol{y}_O)$, then $\boldsymbol{D}^{-1}(\boldsymbol{\mathcal{U}}^{\mathsf T}\boldsymbol{\mathcal{A}} + \boldsymbol{W}\boldsymbol{y})$ is
     subtracted from the regular coordinates.
 
 ## CRBA and the derivatives
@@ -160,10 +160,10 @@ There is no elimination to embed, so these use the projection directly:
 - **The tree layout:** the plain algorithm runs on the tree with every mimic joint promoted to a coordinate
   (`Model::tree_nv()`).
 - **The projection:** each entry is added onto the independent coordinates,
-  $\boldsymbol{M}_r[\pi(i)][\pi(j)] \mathrel{+}= \boldsymbol{w}_i \boldsymbol{w}_j \boldsymbol{M}[i][j]$, with $\pi$ the tree-to-public map and $\boldsymbol{w} = \kappa$ for
+  $\boldsymbol{M}_r[\pi(i)][\pi(j)] \mathrel{+}= w_i w_j \boldsymbol{M}[i][j]$, with $\pi$ the tree-to-public map and $w = \kappa$ for
   mimic coordinates (else 1). No $\boldsymbol{G}$ and no dense tree-sized matrix is formed.
 - **`aba_derivatives`** combines the cluster ABA, the cluster $\boldsymbol{M}^{-1}$ and the projected RNEA derivatives:
-  $\partial \boldsymbol{a}/\partial \boldsymbol{x} = -\boldsymbol{M}_r^{-1}\,\partial\tau_r/\partial \boldsymbol{x}$ (Carpentier and Mansard, RSS 2018, on the
+  $\partial \boldsymbol{a}/\partial \boldsymbol{x} = -\boldsymbol{M}_r^{-1}\,\partial\boldsymbol{\tau}_r/\partial \boldsymbol{x}$ (Carpentier and Mansard, RSS 2018, on the
   reduced dynamics).
 
 ## Cost

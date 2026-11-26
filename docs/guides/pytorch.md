@@ -88,7 +88,7 @@ pose = at.SE3.exp(xi.cuda())    # value and carrier on CUDA
 
     ```python
     config = at.Configuration(model)
-    config[0] = at.SE3.exp(xi)          # body 0: the floating base, xi (batch, 6)
+    config["base"] = at.SE3.exp(xi)     # or config[1]: the floating base, xi (batch, 6)
     config["FL_hip"] = angle            # a revolute joint, by name: (batch, 1)
     ...                                 # every joint-owning body
     a = at.aba(model, config, v, tau)
@@ -220,7 +220,7 @@ Jcom = at.center_of_mass_jacobian(model, q)                     # (batch, 3, nv)
 - **One frame index** instead of a list drops the frame axis. Several frames share one pass: ask for them
   together.
 - **Motions** are angular first, in the frame's axes unless `reference` says otherwise. The linear part of
-  `frame_acceleration` is the spatial one: the classical acceleration adds $\boldsymbol{\omega} \times \boldsymbol{v}$.
+  `frame_acceleration` is the spatial one: the classical acceleration adds $\boldsymbol{\omega} \times \boldsymbol{\nu}$.
 - **`frame_placement`** returns plain tensors, the simplest choice for a position or orientation loss.
 - **Gradients never form a Jacobian** and visit only the frames' ancestors. `frame_jacobian`'s own
   derivative uses a closed form, with no second-order tensor.

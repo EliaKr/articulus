@@ -36,7 +36,7 @@ the branch cut changes the stored representative, while `difference` returns
 the shortest principal relative angle. `RevoluteJoint` remains an unwrapped
 scalar joint for applications that need an accumulated angle.
 
-`SO(3)` joint configurations are unit quaternions in $(\boldsymbol{w},\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$ order. The
+`SO(3)` joint configurations are unit quaternions in $(w, x, y, z)$ order. The
 input quaternion is normalized when consumed by a pose or integration operation.
 The quaternion sign ambiguity is handled by the logarithm choosing the
 non-negative scalar representative, so $\boldsymbol{q}$ and $-\boldsymbol{q}$ denote the same rotation.
@@ -79,7 +79,7 @@ quaternion--translation storage itself carrying a gradient:
   log(P, identity)`): each a short combination of the above, so the only new
   closed-form math is in the two right-Jacobian functions.
 - `SE3::from_gram_schmidt`/`_jvp`/`_vjp`: the 6D-rotation-plus-translation
-  decoder (nine raw coordinates $\boldsymbol{z}=(\boldsymbol{a},b,t)$, a Gram-Schmidt-orthonormalized
+  decoder (nine raw coordinates $\boldsymbol{z}=(\boldsymbol{a},\boldsymbol{b},\boldsymbol{t})$, a Gram-Schmidt-orthonormalized
   rotation plus a direct translation) and its own matrix-free JVP/VJP -- new
   closed-form math (not a combination of the functions above), derived from
   reversing the same normalizations, projection and cross products as the
@@ -93,10 +93,9 @@ and `articulus.torch.log6` both take an optional second pose).
 
 Every one of these is checked against Pinocchio's `Jexp6`/`Jlog6`, against
 finite differences of the corresponding primal operation, and against the
-JVP/VJP adjoint identity $\langle\bar{\boldsymbol{y}},\boldsymbol{J}\boldsymbol{v}\rangle=\langle \boldsymbol{J}^\mathsf{\boldsymbol{T}}\bar{\boldsymbol{y}},\boldsymbol{v}\rangle$, in `tests/pinocchio/lie_tests.cpp`. Derivations are in the
-guide (Section "Derivation of the SE(3) exponential and its Jacobians" and
-"Differentiating composition, inversion, point action, pose residuals, and
-the Gram-Schmidt decoder").
+JVP/VJP adjoint identity $\langle\bar{\boldsymbol{y}},\boldsymbol{J}\boldsymbol{v}\rangle=\langle \boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}},\boldsymbol{v}\rangle$, in `tests/pinocchio/lie_tests.cpp`. Derivations are in the
+math guide (Sections "Derivation of the SE(3) exponential and its Jacobians" and
+"Differentiating geometric operations").
 
 `SO3` and `SE2` have the identical set of functions (`exp_right_jacobian_action`/
 `_transpose_action`, `adjoint`/`adjoint_transpose`, `compose_jvp`/`compose_vjp`,
@@ -114,7 +113,7 @@ two different low-risk routes rather than two fresh derivations:
   `to_twist6`/`from_twist6`) and calling `SE3`'s already-validated functions,
   rather than re-deriving SE(2)'s own Jacobian coefficients -- this is exact,
   not an approximation (the embedding's translation Jacobian reduces to
-  exactly SE(2)'s own $\boldsymbol{a},b$ coefficients for a pure z-rotation; see
+  exactly SE(2)'s own $a, b$ coefficients for a pure z-rotation; see
   `se2.hpp`'s comment on `to_se3`). Checked by first confirming the embedding
   reproduces SE(2)'s own native `exp`/`log`/`compose`/`act` exactly, then the
   same finite-difference/adjoint-identity checks as everywhere else.
@@ -123,9 +122,9 @@ two different low-risk routes rather than two fresh derivations:
 decoder to those two groups as well, by two different routes again:
 
 - `SO3`'s is an exact textual trim of `SE3::from_gram_schmidt`'s own formulas (the translation
-  terms `t`/`δv` simply removed): six raw coordinates $\boldsymbol{z}=(\boldsymbol{a},b)$ in place of nine.
+  terms `t`/`δv` simply removed): six raw coordinates $\boldsymbol{z}=(\boldsymbol{a},\boldsymbol{b})$ in place of nine.
 - `SE2`'s is new, direct math rather than an SE(3) embedding: 2D rotation needs only one
   direction vector, so there is no Gram-Schmidt projection step and no "Q"-correction term at all
-  (`SO(2)` is abelian) -- four raw coordinates $\boldsymbol{z}=(\boldsymbol{a},t)$. Checked by finite difference of the
+  (`SO(2)` is abelian) -- four raw coordinates $\boldsymbol{z}=(\boldsymbol{a},\boldsymbol{t})$. Checked by finite difference of the
   primal plus the JVP/VJP adjoint identity, since neither Pinocchio nor the SE(3)-embedding trick
   gives an independent cross-check for this one function.

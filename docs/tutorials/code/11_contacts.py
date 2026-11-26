@@ -1,4 +1,5 @@
 # Tutorial 11: contacts and constrained dynamics. Run from the repository root.
+# --8<-- [start:setup]
 import numpy as np
 import articulus as arti
 import articulus.batch as batch
@@ -10,6 +11,7 @@ rng = np.random.default_rng(0)
 v = 0.1 * rng.standard_normal(nv)
 tau = np.zeros(nv)
 M, h = arti.crba(model, q), arti.nonlinear_effects(model, q, v)
+# --8<-- [end:setup]
 
 # --8<-- [start:set]
 K, R = arti.ContactKind, arti.ReferenceFrame
@@ -58,9 +60,9 @@ A_given = batch.aba(ws, Q, V, TAU, contacts=contacts, contact_forces=LAM_given) 
 print(np.allclose(A[5], arti.constrained_aba(model, contacts, Q[5], V[5], TAU[5])[0]))   # True
 # --8<-- [end:simd]
 
+# --8<-- [start:cuda]
 cu = arti.cuda
 if cu is not None and cu.is_available():
-    # --8<-- [start:cuda]
     import torch
 
     f64 = dict(dtype=torch.float64, device="cuda")
@@ -74,9 +76,10 @@ if cu is not None and cu.is_available():
     gpu.upload_contact_forces(LAM_given)                    # given forces: rnea and aba include them
     gpu.upload(q=Q, v=V, tau=TAU)
     print(np.allclose(cu.aba(gpu), A_given))                # True
-    # --8<-- [end:cuda]
+# --8<-- [end:cuda]
 
-    # --8<-- [start:cuda_bind]
+# --8<-- [start:cuda_bind]
+if cu is not None and cu.is_available():
     # No copies: bind the state and the given forces, and write the outputs into tensors of yours
     q, v, tau = torch.tensor(Q, **f64), torch.tensor(V, **f64), torch.tensor(TAU, **f64)
     forces = torch.tensor(LAM_given, **f64)                 # e.g. computed on the GPU by your code
@@ -92,4 +95,4 @@ if cu is not None and cu.is_available():
     print(np.allclose(a.cpu().numpy(), batch.aba(ws, Q, V, TAU, contacts=contacts, contact_forces=2 * LAM_given)))
     gpu.unbind()
     gpu.clear_contacts()                                    # also unbinds the contact arrays
-    # --8<-- [end:cuda_bind]
+# --8<-- [end:cuda_bind]

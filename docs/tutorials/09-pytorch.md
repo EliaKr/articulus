@@ -6,6 +6,10 @@ tracing the algorithm in PyTorch, so a backward pass costs about as much as the 
 
 PyTorch is not a dependency of Articulus: install it separately (`pip install torch`).
 
+Full runnable program (run from the repository root):
+[`09_pytorch.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/09_pytorch.py).
+The code blocks below run continuously when copied in order.
+
 ## Dynamics as a tensor operation
 
 === "Python"

@@ -2,7 +2,7 @@
 
 The configuration operations have their own JVPs, VJPs and dense Jacobians, for custom
 integrators ($\boldsymbol{q}\oplus \boldsymbol{v}\,dt$ outside `step`) and for costs on configuration residuals
-($q_1\ominus \boldsymbol{q}_0$ in IK or trajectory optimization):
+($\boldsymbol{q}_1\ominus \boldsymbol{q}_0$ in IK or trajectory optimization):
 
 ```cpp
 #include <articulus/algorithm/configuration_jvp.hpp>

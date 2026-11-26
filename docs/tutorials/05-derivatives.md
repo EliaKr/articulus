@@ -4,6 +4,25 @@ Optimal control, trajectory optimization, system identification and learning all
 of the dynamics. Articulus computes them **analytically**: exact (to rounding), much faster than finite
 differences, and with no automatic differentiation framework involved.
 
+Full runnable programs (run from the repository root):
+[`05_derivatives.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/05_derivatives.py) ·
+[`05_derivatives.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/05_derivatives.cpp).
+The code blocks below run continuously when copied in order.
+
+## Setup
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/05_derivatives.py:setup"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/05_derivatives.cpp:setup"
+    ```
+
 ## The derivatives of RNEA
 
 === "Python"
@@ -86,10 +105,10 @@ $$
 
 ## Linearizing a simulation step
 
-Model-predictive control linearizes the dynamics around a trajectory: $\boldsymbol{x}_{k+1} \approx \boldsymbol{\mathcal{A}}\,\boldsymbol{x}_k + \boldsymbol{B}\,\boldsymbol{u}_k$.
+Model-predictive control linearizes the dynamics around a trajectory: $\boldsymbol{x}_{k+1} \approx \boldsymbol{A}\,\boldsymbol{x}_k + \boldsymbol{B}\,\boldsymbol{u}_k$.
 For one semi-implicit Euler step, with the state $\boldsymbol{x} = (\boldsymbol{q}, \boldsymbol{v})$ (the `q` part in the tangent layout) and
 the control $\boldsymbol{u} = \boldsymbol{\tau}$, the chain rule over the ABA derivatives and the derivatives of `integrate` gives
-$\boldsymbol{\mathcal{A}}$ and $\boldsymbol{B}$ exactly:
+$\boldsymbol{A}$ and $\boldsymbol{B}$ exactly:
 
 === "Python"
 
@@ -103,7 +122,7 @@ $\boldsymbol{\mathcal{A}}$ and $\boldsymbol{B}$ exactly:
     --8<-- "docs/tutorials/code/05_derivatives.cpp:linearize"
     ```
 
-The tutorial programs check $\boldsymbol{\mathcal{A}}$ and $\boldsymbol{B}$ against a finite difference of the whole step. For batches,
+The tutorial programs check $\boldsymbol{A}$ and $\boldsymbol{B}$ against a finite difference of the whole step. For batches,
 the derivatives of the step are built in ([Simulation steps](../guides/simulation.md)).
 
 ## When not to build the matrices

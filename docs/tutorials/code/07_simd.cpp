@@ -1,4 +1,5 @@
 // Tutorial 7: many robots on the CPU with SIMD batches. Run from the repository root.
+// --8<-- [start:setup]
 #include "tutorial.hpp"
 
 #include <articulus/algorithm/rnea_vjp.hpp>
@@ -17,6 +18,7 @@ int main()
     options.free_floating_base = true;
     const auto model = articulus::urdf::load_file("assets/urdf/go2/go2.urdf", options);
     const int nv = model.nv();
+    // --8<-- [end:setup]
 
     // --8<-- [start:state]
     const int robots = 1024;

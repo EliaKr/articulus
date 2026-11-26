@@ -1,5 +1,10 @@
 # 4. Dynamics
 
+Full runnable programs (run from the repository root):
+[`04_dynamics.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/04_dynamics.py) ·
+[`04_dynamics.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/04_dynamics.cpp).
+The code blocks below run continuously when copied in order.
+
 The equations of motion of a robot are
 
 $$
@@ -17,6 +22,20 @@ $$
 
 Without external forces the sum is zero. Contacts are external forces too, but forces that Articulus can
 compute for you ([Contacts](../guides/contacts.md), [lesson 11](11-contacts.md)).
+
+## Setup
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/04_dynamics.py:setup"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/04_dynamics.cpp:setup"
+    ```
 
 ## Inverse and forward dynamics
 

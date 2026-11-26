@@ -1,4 +1,5 @@
 // Tutorial 12: different parameters for every robot of a batch. Run from the repository root.
+// --8<-- [start:setup]
 #include "tutorial.hpp"
 
 #include <articulus/algorithm/derivative_workspace.hpp>
@@ -27,6 +28,7 @@ int main()
             state.tau_of(robot)[i] = normal(rng);
         }
     }
+    // --8<-- [end:setup]
 
     // --8<-- [start:shared]
     // The same values for every robot: a new model

@@ -3,6 +3,11 @@
 For thousands of robots, the GPU is faster still. The CUDA backend runs one GPU thread per robot, with
 the same algorithms and the same batch layout as the CPU.
 
+Full runnable programs (run from the repository root):
+[`08_cuda.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/08_cuda.py) ·
+[`08_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/08_cuda.cu).
+The code blocks below run continuously when copied in order.
+
 ## A model and a batch on the device
 
 === "Python"

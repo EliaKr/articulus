@@ -1,4 +1,5 @@
 # Tutorial 13: compiling Articulus code with torch.compile. Run from the repository root.
+# --8<-- [start:setup]
 import time
 
 import numpy as np
@@ -14,6 +15,7 @@ dt = 0.01
 def start(robots):
     q0 = torch.tensor(np.stack([arti.random_configuration(model, seed=i) for i in range(robots)]))
     return q0, q0 + 0.2                        # the start, and a target 0.2 rad away in every joint
+# --8<-- [end:setup]
 
 
 # --8<-- [start:function]

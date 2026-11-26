@@ -21,8 +21,11 @@ Run them from the repository root.
 | 12 | [Different parameters for every robot](12-parameters.md) | masses, gravity and friction per robot, for domain randomization |
 | 13 | [Compiling with `torch.compile`](13-compile.md) | compile a training loop around the dynamics, forward and backward |
 
-Before you start, [install Articulus](../getting-started/installation.md). The programs are in
-[`docs/tutorials/code/`](https://github.com/upatras-lar/articulus/tree/master/docs/tutorials/code).
+Before you start, [install Articulus](../getting-started/installation.md). Every lesson links to its
+complete program in
+[`docs/tutorials/code/`](https://github.com/upatras-lar/articulus/tree/master/docs/tutorials/code). The code
+blocks on each page also form a continuous program: copy them in order from top to bottom to run the whole
+lesson (in C++, close `main()` with `}` at the end, or download the linked `.cpp`/`.cu` file).
 
 !!! tip "Compiling the C++ programs"
 

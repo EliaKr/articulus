@@ -1053,8 +1053,8 @@ class Configuration:
 
     ```python
     config = Configuration(model)
-    config[0] = at.SE3.exp(xi)          # body 0: an se3 (floating-base) joint
-    config[1] = angle                   # body 1: a revolute joint, plain (batch, 1) tensor
+    config[1] = at.SE3.exp(xi)          # body 1 (e.g. "base"): an se3 (floating-base) joint
+    config[2] = angle                   # body 2: a revolute joint, plain (batch, 1) tensor
     a = at.aba(model, config, v, tau)
     ```
 

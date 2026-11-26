@@ -1,11 +1,11 @@
 # Tutorial 8: many robots on a GPU with CUDA batches. Run from the repository root.
+# --8<-- [start:setup]
 import numpy as np
 import articulus as arti
 
 model = arti.load_urdf("assets/urdf/go2/go2.urdf", free_floating_base=True)
 nv = model.nv
 
-# --8<-- [start:setup]
 cu = arti.cuda                                    # None when articulus has no CUDA backend
 if cu is None or not cu.is_available():
     raise SystemExit("no CUDA backend or no CUDA device")
@@ -15,12 +15,12 @@ device = cu.DeviceModel(model)                    # a copy of the model on the G
 gpu = cu.Batch(device, model, batch_size=robots)  # device buffers for 4096 robots
 # --8<-- [end:setup]
 
+# --8<-- [start:run]
 rng = np.random.default_rng(0)
 Q = np.stack([arti.random_configuration(model, seed=i) for i in range(robots)])
 V = rng.standard_normal((robots, nv))
 A = rng.standard_normal((robots, nv))
 
-# --8<-- [start:run]
 gpu.upload(q=Q, v=V, a=A)       # host -> device, (robots, nq) and (robots, nv)
 tau = cu.rnea(gpu)              # runs on the GPU, returns (robots, nv) on the host
 gpu.upload(tau=tau)

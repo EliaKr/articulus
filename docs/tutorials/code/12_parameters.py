@@ -1,4 +1,5 @@
 # Tutorial 12: different parameters for every robot of a batch. Run from the repository root.
+# --8<-- [start:setup]
 import numpy as np
 import articulus as arti
 import articulus.batch as batch
@@ -10,6 +11,7 @@ rng = np.random.default_rng(0)
 Q = np.stack([arti.random_configuration(model, seed=i) for i in range(robots)])
 V = rng.standard_normal((robots, nv))
 TAU = rng.standard_normal((robots, nv))
+# --8<-- [end:setup]
 
 # --8<-- [start:shared]
 # The same values for every robot: a new model
@@ -63,11 +65,11 @@ print(np.allclose(dtau_dq[3], arti.rnea_derivatives(model.with_gravity(gravity[3
 ws.clear_parameter_overrides()
 # --8<-- [end:derivatives]
 
+# --8<-- [start:cuda]
 cu = arti.cuda
 if cu is not None and cu.is_available():
     import torch
 
-    # --8<-- [start:cuda]
     f64 = dict(dtype=torch.float64, device="cuda")
     device = cu.DeviceModel(model)
     gpu = cu.Batch(device, model, batch_size=robots)
@@ -85,7 +87,8 @@ if cu is not None and cu.is_available():
 
     done = torch.tensor([2, 7, 11], dtype=torch.int32, device="cuda")  # a reset of some robots
     gpu.upload_gravity_cuda(g[done.long()] * 1.05, robots=done)
-    # --8<-- [end:cuda]
+# --8<-- [end:cuda]
+if cu is not None and cu.is_available():
     g[done.long()] *= 1.05
     gpu.upload(q=Q, v=V, tau=TAU)
     expected = model.with_inertias(inertias).with_gravity(g[3].cpu().numpy()).with_damping(damping[3])

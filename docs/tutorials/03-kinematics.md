@@ -2,6 +2,25 @@
 
 Kinematics answers where everything is and how fast it moves, given `q` and `v`.
 
+Full runnable programs (run from the repository root):
+[`03_kinematics.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/03_kinematics.py) ·
+[`03_kinematics.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/03_kinematics.cpp).
+The code blocks below run continuously when copied in order.
+
+## Setup
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/03_kinematics.py:setup"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/03_kinematics.cpp:setup"
+    ```
+
 ## Poses
 
 === "Python"

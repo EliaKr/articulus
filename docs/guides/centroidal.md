@@ -81,8 +81,8 @@ matrix or a matrix-free product.
     ```
 
 - **At the center of mass, in world axes, angular first.** (Pinocchio stores the linear part first.)
-- **The time variation has no gravity:** its linear part is $m\,\boldsymbol{a}_{com}$, and the wrench at a free root is
-  $m(\boldsymbol{a}_{com} - \boldsymbol{g})$.
+- **The time variation has no gravity:** its linear part is $m_{\mathrm{tot}}\,\boldsymbol{a}_{\mathrm{com}}$, and the wrench at a free root is
+  $m_{\mathrm{tot}}(\boldsymbol{a}_{\mathrm{com}} - \boldsymbol{g})$.
 - **Products:** `centroidal_map_matvec` is $\boldsymbol{\mathcal{A}}_G \boldsymbol{x}$, `centroidal_map_time_variation_matvec` and
   `_transpose_matvec` are $\dot{\boldsymbol{\mathcal{A}}}_G \boldsymbol{x}$ and $\dot{\boldsymbol{\mathcal{A}}}_G^{\mathsf T} \boldsymbol{f}$.
 - **The tangent of $\boldsymbol{\mathcal{A}}_G$ along `dq`** is `centroidal_map_time_variation(q, dq)`.

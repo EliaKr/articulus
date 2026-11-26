@@ -76,7 +76,7 @@ ABA eliminates each joint through its joint-space inertia $\boldsymbol{D} = \bol
   build: by the URDF loader (`check_inertia`), or by `check_joint_space_inertia(model)` for a model built
   in code.
 - **"Too small"** is relative to the body's subtree: $128\,\varepsilon$ times a bound on the inertia below it
-  along the joint axes (`Model::joint_inertia_tolerance()`). So a light finger ($\boldsymbol{\mathcal{I}}_{zz} = 10^{-7}$) works in
+  along the joint axes (`Model::joint_inertia_tolerance()`). So a light finger ($I_{zz} = 10^{-7}$) works in
   `float`, a heavy trunk does not raise the floor of its light branches, and a singular model is rejected
   at any scale.
 - **Multi-DoF joints** keep every Cholesky pivot above $128\,\varepsilon$ times the largest entry of their block.

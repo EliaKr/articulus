@@ -4,6 +4,25 @@ Evaluating many robots (a population of policies, a batch of trajectories, rando
 where Articulus is fastest. On the CPU, a **batch** packs several robots into each SIMD register (4
 doubles or 8 floats with AVX2) and spreads the packs over threads.
 
+Full runnable programs (run from the repository root):
+[`07_simd.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/07_simd.py) ·
+[`07_simd.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/07_simd.cpp).
+The code blocks below run continuously when copied in order.
+
+## Setup
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/07_simd.py:setup"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/07_simd.cpp:setup"
+    ```
+
 ## The batch layout
 
 Every batch array has the robot as its first axis: robot `i`'s row is exactly what the single-robot

@@ -21,6 +21,27 @@ $$
 - The constrained dynamics add a condition: the contacts do not accelerate, $\boldsymbol{J}_c\,\boldsymbol{a} + \dot{\boldsymbol{J}}_c\,\boldsymbol{v} = 0$.
 - There is no collision detection. You choose which contacts are active.
 
+Full runnable programs (run from the repository root):
+[`11_contacts.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts.py) ·
+[`11_contacts.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts.cpp) ·
+[`11_contacts_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts_cuda.cu).
+The Python blocks below run continuously when copied in order (the C++ CPU and CUDA sections come from
+`11_contacts.cpp` and `11_contacts_cuda.cu`, respectively).
+
+## Setup
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/11_contacts.py:setup"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/11_contacts.cpp:setup"
+    ```
+
 ## A contact set
 
 A `ContactSet` lists the contacts. Each one is a frame and a kind:
@@ -128,7 +149,8 @@ array:
 ## Many robots: CUDA
 
 On the GPU, the contact set and the given forces are batch state, like the external forces: upload them
-once, and every call uses them until `clear_contacts`:
+once, and every call uses them until `clear_contacts` (full CUDA C++ program:
+[`11_contacts_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts_cuda.cu)):
 
 === "Python"
 

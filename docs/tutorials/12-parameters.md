@@ -13,6 +13,27 @@ physical parameters. A batch can give **each robot its own** values, without bui
 
 Link placements, joint axes and the topology are the same for every robot.
 
+Full runnable programs (run from the repository root):
+[`12_parameters.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_parameters.py) ·
+[`12_parameters.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_parameters.cpp) ·
+[`12_parameters_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_parameters_cuda.cu).
+The Python blocks below run continuously when copied in order (the C++ CPU and CUDA sections come from
+`12_parameters.cpp` and `12_parameters_cuda.cu`, respectively).
+
+## Setup
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/12_parameters.py:setup"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/12_parameters.cpp:setup"
+    ```
+
 ## The same values for every robot
 
 When every robot shares the values, change the model instead. Each `with_*` method returns a new model:
@@ -117,6 +138,9 @@ device memory, one small kernel copies them into the batch instead, converting t
 - **SIMD** has only host uploads: they write into the workspace's storage, and belong in resets.
 - **Not zero-copy yet:** unlike the state, the parameters cannot be bound to your own arrays; every change
   goes through an upload.
+
+Full CUDA C++ program:
+[`12_parameters_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_parameters_cuda.cu).
 
 === "Python"
 

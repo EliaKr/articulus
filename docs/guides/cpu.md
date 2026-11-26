@@ -219,7 +219,7 @@ and the outputs, in that order. [Lessons 3 and 4](../tutorials/03-kinematics.md)
 - **`neutral`** uses the middle of two-sided limits, zero (or the nearest limit) otherwise, and the
   identity for manifold joints. `zero` ignores the limits.
 - **`random_configuration`** samples within the limits. Unbounded coordinates use `[-1, 1]` by default.
-- **`interpolate`** extrapolates for $\boldsymbol{\alpha}$ outside $[0, 1]$.
+- **`interpolate`** extrapolates for $\alpha$ outside $[0, 1]$.
 - [Configurations and manifolds](../concepts/configurations.md) has each joint's layout, and the
   derivatives of these functions.
 

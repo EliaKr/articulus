@@ -12,6 +12,25 @@ or two passes over the robot, without ever forming the matrix:
 Both cost about two to three times the algorithm itself, instead of about `nv` times for the matrix (see
 [Benchmarks](../benchmarks/index.md#at-a-glance)).
 
+Full runnable programs (run from the repository root):
+[`06_jvp_vjp.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/06_jvp_vjp.py) ·
+[`06_jvp_vjp.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/06_jvp_vjp.cpp).
+The code blocks below run continuously when copied in order.
+
+## Setup
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/06_jvp_vjp.py:setup"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/06_jvp_vjp.cpp:setup"
+    ```
+
 ## JVP: one direction
 
 === "Python"

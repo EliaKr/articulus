@@ -79,7 +79,7 @@ Composing those two dense primitives is also not the cheapest way to get it. `rn
 `aba_jvp` already accept an `external_force_tangent` array for exactly this: a single
 directional derivative in `O(N_b)`, with no `J_B` or `Minv` ever formed. Backward-propagating
 one unit wrench component at body `B` through the tree (the same transfer `rnea`'s own force
-propagation already does) produces that column of `J_B^{\mathsf T}` for free, and `aba_jvp`'s
+propagation already does) produces that column of $\boldsymbol{J}_B^{\mathsf T}$ for free, and `aba_jvp`'s
 matrix-free $\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve (reusing `aba`'s own cached $\boldsymbol{\mathcal{U}}$/$\boldsymbol{D}$-factor) turns it directly
 into the matching column of $\partial\dot{\boldsymbol{v}}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}$ — so the dense
 $n_v\times 6$ block for one body is six `rnea_jvp`/`aba_jvp` calls (one per wrench
