@@ -179,18 +179,21 @@ class ArticulusSimdBptt(_ArticulusSimdProblem):
         return {"loss": losses.astype(np.float64), "u": np.swapaxes(u, 0, 1).astype(np.float64)}
 
 
+# Index assignments rather than np.stack: at small batches each NumPy call is the cost.
 def _hat(w):
     """(..., 3) -> (..., 3, 3) skew matrices."""
-    zero = np.zeros_like(w[..., 0])
-    return np.stack([np.stack([zero, -w[..., 2], w[..., 1]], -1),
-                     np.stack([w[..., 2], zero, -w[..., 0]], -1),
-                     np.stack([-w[..., 1], w[..., 0], zero], -1)], -2)
+    m = np.zeros(w.shape + (3,), w.dtype)
+    m[..., 0, 1], m[..., 0, 2], m[..., 1, 2] = -w[..., 2], w[..., 1], -w[..., 0]
+    m[..., 1, 0], m[..., 2, 0], m[..., 2, 1] = w[..., 2], -w[..., 1], w[..., 0]
+    return m
+
+
+_VEE_PLUS, _VEE_MINUS = ([2, 0, 1], [1, 2, 0]), ([1, 2, 0], [2, 0, 1])
 
 
 def _vee_antisymmetric(m):
     """vee(m - m^T) for (..., 3, 3)."""
-    return np.stack([m[..., 2, 1] - m[..., 1, 2], m[..., 0, 2] - m[..., 2, 0],
-                     m[..., 1, 0] - m[..., 0, 1]], -1)
+    return m[..., _VEE_PLUS[0], _VEE_PLUS[1]] - m[..., _VEE_MINUS[0], _VEE_MINUS[1]]
 
 
 def _t(m):
@@ -231,19 +234,22 @@ class ArticulusSimdInverseKinematics(_ArticulusSimdProblem):
 
     def run(self):
         robots, nv, batch, ws = self.robots, self.model.nv, self.batch, self.workspace
+        frames = len(self.frames)
         q, history = self.q0, []
         for _ in range(spec.IK_ITERATIONS):
             rotation, position, local = self._frames(q)
             # World-aligned rows [linear; angular], the error's order.
-            jac = np.concatenate([rotation @ local[:, :, 3:], rotation @ local[:, :, :3]],
-                                 2).reshape(robots, -1, nv)
-            relative = self.target_r @ _t(rotation)
-            error = np.concatenate([self.target_p - position,
-                                    0.5 * _vee_antisymmetric(relative)], -1).reshape(robots, -1)
+            jac = np.empty((robots, frames, 6, nv), self.dtype)
+            np.matmul(rotation, local[:, :, 3:], out=jac[:, :, :3])
+            np.matmul(rotation, local[:, :, :3], out=jac[:, :, 3:])
+            jac = jac.reshape(robots, -1, nv)
+            error = np.empty((robots, frames, 6), self.dtype)
+            np.subtract(self.target_p, position, out=error[..., :3])
+            error[..., 3:] = 0.5 * _vee_antisymmetric(self.target_r @ _t(rotation))
             # Two solves with A = J J^T + damping (here and in the backward pass) cost less than
-            # NumPy's batched inverse.
+            # NumPy's batched inverse, or a Cholesky factor and SciPy's triangular solves.
             system = jac @ _t(jac) + self.damping
-            step = np.linalg.solve(system, error[..., None])[..., 0]
+            step = np.linalg.solve(system, error.reshape(robots, -1, 1))[..., 0]
             dq = np.einsum("rin,ri->rn", jac, step)
             history.append((q, rotation, local, jac, system, step, dq))
             q = np.asarray(batch.integrate(ws, q, dq, 1.0))
@@ -252,34 +258,42 @@ class ArticulusSimdInverseKinematics(_ArticulusSimdProblem):
         q_bar[:, self.jv:] = 2.0 * (q[:, self.jq:] - self.goal)
         target_p_bar = np.zeros_like(self.target_p)
         target_r_bar = np.zeros_like(self.target_r)
-        frames = len(self.frames)
         for q_k, rotation, local, jac, system, step, dq in reversed(history):
             q_bar, dq_bar = (np.asarray(x) for x in batch.integrate_vjp(
                 ws, q_k, dq, 1.0, self.rows(q_bar)))
             # dq = J^T step, step = A^-1 e (A symmetric): e_bar = A^-1 J dq_bar, and A_bar =
             # -e_bar step^T contributes (A_bar + A_bar^T) J = -(e_bar dq^T + step (J^T e_bar)^T)
-            # to J_bar: two outer products instead of a (6F, 6F) by (6F, nv) product.
-            error_bar = np.linalg.solve(system, (jac @ dq_bar[..., None]))[..., 0]
-            jac_bar = (step[:, :, None] * dq_bar[:, None, :] - error_bar[:, :, None] * dq[:, None, :]
-                       - step[:, :, None] * np.einsum("rin,ri->rn", jac, error_bar)[:, None, :])
-            # The errors: e_lin = p_target - p, e_ang = vee_skew(R_target R^T).
+            # to J_bar, so J_bar = step u^T - e_bar dq^T with u = dq_bar - J^T e_bar: rank two,
+            # never formed; what it feeds below is built from these vectors.
+            error_bar = np.linalg.solve(system, jac @ dq_bar[..., None])[..., 0]
+            vectors = np.empty((robots, 2, nv), self.dtype)            # [u; dq]
+            np.subtract(dq_bar, np.einsum("rin,ri->rn", jac, error_bar), out=vectors[:, 0])
+            vectors[:, 1] = dq
             error_bar = error_bar.reshape(robots, frames, 6)
+            # The errors: e_lin = p_target - p, e_ang = vee_skew(R_target R^T).
             target_p_bar += error_bar[..., :3]
-            position_bar = -error_bar[..., :3]
             relative_bar = 0.5 * _hat(error_bar[..., 3:])
             target_r_bar += relative_bar @ rotation
-            # The world-aligned Jacobian: [R J_linear; R J_angular] of the local one.
-            jac_bar = jac_bar.reshape(robots, frames, 6, nv)
-            linear_bar, angular_bar = jac_bar[:, :, :3], jac_bar[:, :, 3:]
-            rotation_bar = (_t(relative_bar) @ self.target_r + linear_bar @ _t(local[:, :, 3:])
-                            + angular_bar @ _t(local[:, :, :3]))
-            rotation_t = _t(rotation)
-            local_bar = np.concatenate([rotation_t @ angular_bar, rotation_t @ linear_bar], 2)
+            # The world-aligned Jacobian [R J_linear; R J_angular] of the local one (rows
+            # angular first): J_bar's blocks are s u^T - e dq^T with s, e the blocks of step and
+            # e_bar, so R^T J_bar (the local cotangent) is (R^T s) u^T - (R^T e) dq^T, and
+            # J_bar J_local^T is s (J_local u)^T - e (J_local dq)^T.
+            blocks = np.empty((robots, frames, 2, 3, 2), self.dtype)   # [linear; angular]
+            blocks[..., 0] = step.reshape(robots, frames, 2, 3)
+            np.negative(error_bar.reshape(robots, frames, 2, 3), out=blocks[..., 1])
+            rotated = _t(rotation)[:, :, None] @ blocks                  # (r, f, 2, 3, 2)
+            local_bar = (rotated[:, :, ::-1].reshape(robots, frames, 6, 2)
+                         @ vectors[:, None])                             # (r, f, 6, nv)
             for index, frame in enumerate(self.frames):
                 q_bar += batch.frame_jacobian_vjp(ws, q_k, frame, local_bar[:, index])
+            moved = local @ _t(vectors)[:, None]                         # (r, f, 6, 2)
+            moved = moved.reshape(robots, frames, 2, 3, 2)[:, :, ::-1]   # [linear; angular]
+            rotation_bar = (relative_bar @ self.target_r).__neg__() + np.einsum(
+                "rfbik,rfbjk->rfij", blocks, moved)
             # The poses: a local twist (theta, u) moves R by R [theta]x and p by R u.
+            rotation_t = _t(rotation)
             pose_bar = np.concatenate([_vee_antisymmetric(rotation_t @ rotation_bar),
-                                       (rotation_t @ position_bar[..., None])[..., 0]], -1)
+                                       (rotation_t @ -error_bar[..., :3, None])[..., 0]], -1)
             q_bar += batch.frame_kinematics_vjp(ws, q_k, self.frames,
                                                 pose_bar=self.rows(pose_bar))[0]
         # R_target = exp(theta) R_goal at theta = 0.
