@@ -249,6 +249,9 @@ def _compiling() -> bool:
     return False
 
 
+_forward_ad: Any = None   # torch.autograd.forward_ad, once torch is imported
+
+
 def _call(name: str, *args: Any) -> Any:
     if _compiling():
         return getattr(_require_torch().ops.articulus, name)(*args)
@@ -268,12 +271,13 @@ def _handle(value: Any) -> int:
 
 def _register_natives() -> None:
     """Defines every `@_native` as an op of the `articulus` library, once torch can be imported."""
-    global _compiling, _handle, _model_layout, _contact_layout, _LIBRARY
+    global _compiling, _forward_ad, _handle, _model_layout, _contact_layout, _LIBRARY
     try:
         import torch
     except ImportError:
         return
     _compiling = torch.compiler.is_compiling
+    _forward_ad = torch.autograd.forward_ad
     _handle = torch.compiler.assume_constant_result(_handle)
     _model_layout = torch.compiler.assume_constant_result(_model_layout)
     _contact_layout = torch.compiler.assume_constant_result(_contact_layout)
@@ -1524,6 +1528,18 @@ def _bound_call(call, batch, stream, inputs, outputs):
         batch.unbind()
 
 
+def _distinct_storage(inputs: dict) -> dict:
+    """`inputs` with a copy of each tensor whose storage an earlier one uses, so that `_bound_call`
+    binds them all, writing every output it binds, rather than uploading them."""
+    seen = set()
+    for key, value in inputs.items():
+        storage = value.untyped_storage().data_ptr()
+        if storage in seen:
+            inputs[key] = value.clone()
+        seen.add(storage)
+    return inputs
+
+
 def _empty(like, count=1):
     return tuple(like.new_empty(like.shape) for _ in range(count))
 
@@ -1664,17 +1680,20 @@ def _aba_vjp_kept_cuda(q, v, tau, kept, version, a_bar, model, spec):
 
 
 @_native("aba_jvp(Tensor q, Tensor v, Tensor tau, Tensor dq, Tensor dv, Tensor dtau, int model, "
-         "int spec) -> Tensor", _shaped(_NV))
+         "int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
 def _aba_jvp(q, v, tau, dq, dv, dtau, model, spec):
+    """(aba, its tangent)."""
     batch = _call_workspace(model, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        return _bound_call(
-            _cuda.aba_jvp_cuda, batch, stream,
-            {"q": q, "v": v, "tau": tau, "dq": dq, "dv": dv, "dtau": dtau},
-            {"aba_jvp_da": _empty(v)[0]})
-    return _from_host(_batch.aba_jvp(
-        batch, *(_host_array(x) for x in (q, v, tau, dq, dv, dtau)))[1], v)
+        a, da = _empty(v, 2)
+        _bound_call(_cuda.aba_jvp_cuda, batch, stream,
+                    _distinct_storage(
+                        {"q": q, "v": v, "tau": tau, "dq": dq, "dv": dv, "dtau": dtau}),
+                    {"a": a, "aba_jvp_da": da})
+        return a, da
+    a, da = _batch.aba_jvp(batch, *(_host_array(x) for x in (q, v, tau, dq, dv, dtau)))
+    return _from_host(a, v), _from_host(da, v)
 
 
 @_native("rnea(Tensor q, Tensor v, Tensor a, int model, int spec) -> Tensor", _shaped(_NV))
@@ -1749,17 +1768,19 @@ def _rnea_vjp_kept_cuda(q, v, a, kept, version, tau_bar, model, spec):
 
 
 @_native("rnea_jvp(Tensor q, Tensor v, Tensor a, Tensor dq, Tensor dv, Tensor da, int model, "
-         "int spec) -> Tensor", _shaped(_NV))
+         "int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
 def _rnea_jvp(q, v, a, dq, dv, da, model, spec):
+    """(rnea, its tangent)."""
     batch = _call_workspace(model, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        return _bound_call(
-            _cuda.rnea_jvp_cuda, batch, stream,
-            {"q": q, "v": v, "a": a, "dq": dq, "dv": dv, "da": da},
-            {"rnea_jvp_dtau": _empty(v)[0]})
-    return _from_host(_batch.rnea_jvp(
-        batch, *(_host_array(x) for x in (q, v, a, dq, dv, da)))[1], v)
+        tau, dtau = _empty(v, 2)
+        _bound_call(_cuda.rnea_jvp_cuda, batch, stream,
+                    _distinct_storage({"q": q, "v": v, "a": a, "dq": dq, "dv": dv, "da": da}),
+                    {"tau": tau, "rnea_jvp_dtau": dtau})
+        return tau, dtau
+    tau, dtau = _batch.rnea_jvp(batch, *(_host_array(x) for x in (q, v, a, dq, dv, da)))
+    return _from_host(tau, v), _from_host(dtau, v)
 
 
 @_native("mass_matvec(Tensor q, Tensor x, int model, int spec) -> Tensor", _shaped(_NV))
@@ -1893,7 +1914,7 @@ def _dynamics_jvp(kind: str):
         given = [zero if tangent is None else tangent for tangent in tangents[:count]]
 
         def evaluate(v, x, dv, dx):
-            return _call(native, q, v, x, dq, dv, dx, *ctx.native)
+            return _call(native, q, v, x, dq, dv, dx, *ctx.native)[1]
 
         if pair:
             return evaluate(zero, others[0], zero, given[0]) - evaluate(zero, zero, zero, zero)
@@ -1955,7 +1976,55 @@ def _apply_dynamics(impl, model, q, values, threads, threads_per_block, workspac
         spec = workspace
     else:
         spec = threads_per_block if q_value.is_cuda else threads
+    fused = _fused_dynamics_jvp(torch, impl, model, spec, q_value, q_carrier, values)
+    if fused is not None:
+        return fused
     return _get_function(torch, impl).apply(q_value, q_carrier, *values, model, spec)
+
+
+# The dynamics ops whose native JVP also returns the value: under forward mode alone, one call
+# gives both, where the Function would run the op and then its JVP.
+_FUSED_JVP_NATIVES = {"_AbaImpl": ("aba_jvp", ("v", "tau")),
+                      "_RneaImpl": ("rnea_jvp", ("v", "a"))}
+
+
+def _forward_only(torch, q_carrier, values):
+    """The unpacked duals of (q_carrier, *values) when only forward mode needs this call: inside a
+    forward-mode level, not compiling, some input with a tangent and none that reverse mode
+    differentiates. None otherwise, when the op's Function runs."""
+    if _forward_ad._current_level < 0 or _compiling():
+        return None
+    inputs = (q_carrier, *values)
+    if torch.is_grad_enabled() and any(x.requires_grad for x in inputs):
+        return None
+    unpacked = [_forward_ad.unpack_dual(x) for x in inputs]
+    if all(x.tangent is None for x in unpacked):
+        return None
+    return unpacked
+
+
+def _tangents(torch, unpacked):
+    """The tangents of unpacked duals, zero where an input has none."""
+    return [torch.zeros_like(x.primal) if x.tangent is None else x.tangent for x in unpacked]
+
+
+def _fused_dynamics_jvp(torch, impl, model, spec, q_value, q_carrier, values):
+    """The dual output of `impl` on dual inputs from one native JVP call (see `_forward_only`),
+    or None."""
+    fused = _FUSED_JVP_NATIVES.get(impl.__name__)
+    if fused is None:
+        return None
+    unpacked = _forward_only(torch, q_carrier, values)
+    if unpacked is None:
+        return None
+    native, names = fused
+    nv = _model_layout(model).nv
+    for value, name in zip(values, names):
+        _check_state(torch, value, name, nv, q_value)
+    value, tangent = _call(native, _forward_ad.unpack_dual(q_value).primal,
+                           *(x.primal for x in unpacked[1:]), *_tangents(torch, unpacked),
+                           _handle(model), _handle(spec))
+    return _forward_ad.make_dual(value, tangent)
 
 
 def _rotation_to_quaternion(torch, rotation):
@@ -5113,13 +5182,16 @@ class _Runner:
         return _call(name, self.q, *args, *self.ctx.native)
 
 
-def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cotangent, tangent):
+def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cotangent, tangent,
+                  fused=None):
     """A differentiable op from its closed forms. `apply` takes (q_value, q_carrier, *inputs, model,
     spec), on either device; q_value is what the algorithms read and q_carrier what the gradient
     goes to, as for the other dynamics ops. `primal(run, **inputs)`, `cotangent(run, grad,
     **inputs)` and `tangent(run, dq, tangents, **inputs)` call the native products through
     `run(name, **arrays)` (a `_Runner`), which already holds the configuration. A primal that
-    returns a tuple gets a tuple of gradients in `cotangent`, and `tangent` returns one too."""
+    returns a tuple gets a tuple of gradients in `cotangent`, and `tangent` returns one too.
+    `fused(run, dq, tangents, **inputs)`, when given, is (primal, tangent) from one native call,
+    which forward mode alone runs instead of the Function (see `_apply_product`)."""
     names = tuple(key for key, _ in inputs)
 
     @_tracks_parameters
@@ -5160,6 +5232,8 @@ def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cota
                         for key, value, given in zip(names, saved, rest)}
             return tangent(_Runner(ctx, q_value), dq, tangents, **dict(zip(names, saved)))
 
+    if fused is not None:
+        Impl.fused_jvp = staticmethod(fused)
     Impl.__name__ = f"_{name}_ProductImpl"
     return Impl
 
@@ -5176,8 +5250,27 @@ def _apply_product(impl, model, q, inputs, threads, threads_per_block, workspace
         spec = workspace
     else:
         spec = threads_per_block if q_value.is_cuda else threads
-    return _get_function(torch, impl).apply(q_value, q_carrier, *(value for value, _, _ in inputs),
-                                            model, spec)
+    values = [value for value, _, _ in inputs]
+    fused = getattr(impl, "fused_jvp", None)
+    unpacked = fused and _forward_only(torch, q_carrier, values)
+    if unpacked:
+        dq, *tangents = _tangents(torch, unpacked)
+        run = _Runner(_Handles((_handle(model), _handle(spec))),
+                      _forward_ad.unpack_dual(q_value).primal)
+        names = [name for _, name, _ in inputs]
+        value, tangent = fused(run, dq, dict(zip(names, tangents)),
+                               **{name: x.primal for name, x in zip(names, unpacked[1:])})
+        return _forward_ad.make_dual(value, tangent)
+    return _get_function(torch, impl).apply(q_value, q_carrier, *values, model, spec)
+
+
+class _Handles:
+    """A `_Runner`'s context outside a Function: only the call's handles."""
+
+    __slots__ = ("native",)
+
+    def __init__(self, native: tuple):
+        self.native = native
 
 
 def _matvec_impl(name, inputs, primal_name, vjp_name, jvp_name, primal_index, vjp_indices, jvp_index,
@@ -5203,7 +5296,15 @@ def _matvec_impl(name, inputs, primal_name, vjp_name, jvp_name, primal_index, vj
         directions = {tangent_of[renames.get(key, key)]: given for key, given in tangents.items()}
         return run(jvp_name, **rename(values), dq=dq, **directions)[jvp_index]
 
-    return _product_impl(name, inputs, primal, cotangent, tangent)
+    # A JVP native returning (primal, tangent) of a plain primal gives forward mode both at once.
+    fused = None
+    if primal_index is None and jvp_index == 1 and len(_PRODUCT_ARGUMENTS[jvp_name][2]) == 2:
+        def fused(run, dq, tangents, **values):
+            directions = {tangent_of[renames.get(key, key)]: given
+                          for key, given in tangents.items()}
+            return tuple(run(jvp_name, **rename(values), dq=dq, **directions))
+
+    return _product_impl(name, inputs, primal, cotangent, tangent, fused)
 
 
 _NonlinearEffectsImpl = _matvec_impl(
