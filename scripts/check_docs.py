@@ -22,6 +22,7 @@ ILLUSTRATIVE = {"X_C_from_P", "E_C_from_P", "r_P_from_C", "torso_link", "waist_y
 
 CODE = re.compile(r"\\code\{((?:[^{}]|\{[^{}]*\})*)\}")
 TEXTTT_CODE = re.compile(r"\\texttt\{[^}]*\\_[^}]*\}")
+LSTLISTING = re.compile(r"\\begin\{lstlisting\}(?:\[([^\]]*)\])?")
 HEADING = re.compile(r"\\(?:part|section|subsection)\*?\{((?:[^{}]|\{[^{}]*\})*)\}")
 GUIDE = re.compile(r"@guide\{([a-z]+),([^}]*)\}")
 
@@ -67,6 +68,14 @@ def main():
         for number, line in enumerate(path.read_text().split("\n"), 1):
             if CODE.search(line) or TEXTTT_CODE.search(line):
                 errors.append(f"{path.relative_to(ROOT)}:{number}: the math document must not name code")
+            match = LSTLISTING.search(line)
+            if match:
+                opts = match.group(1) or ""
+                if "style=pseudocode" not in opts or "caption=" not in opts:
+                    errors.append(
+                        f"{path.relative_to(ROOT)}:{number}: math pseudocode listing must use "
+                        "[style=pseudocode,caption={...}]"
+                    )
 
     for directory in DOCS.values():
         for path in sorted(directory.glob("*.tex")):

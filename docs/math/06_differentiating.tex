@@ -1,7 +1,7 @@
 \section{Differentiating geometric operations}
 \label{sec:se3-differentiation}
 
-The adjoint above and the right Jacobians of Section~\ref{sec:se3-derivation} are the only new
+The adjoint of Section~\ref{sec:spatial} and the right Jacobians of Section~\ref{sec:se3-derivation} are the only new
 closed-form math needed to differentiate every other pose operation: each rule below is a short
 combination of them, every incoming or outgoing quantity is a body tangent $\delta\boldsymbol{\mathcal{X}},\bar{\boldsymbol{\mathcal{X}}}\in
 \mathbb{R}^6$ (or $\mathbb{R}^3$ for a point), and the quaternion--translation storage itself is
@@ -156,6 +156,29 @@ Jacobian is ever built, matching the matrix-free discipline of the rest of this 
 
 Every JVP/VJP pair above, including the adjoint transpose of equation~\eqref{eq:adjoint-transpose},
 must satisfy the adjoint identity $\langle\bar{\boldsymbol{y}},\boldsymbol{J}\boldsymbol{v}\rangle=\langle \boldsymbol{J}\transpose\bar{\boldsymbol{y}},\boldsymbol{\nu}\rangle$.
+
+\begin{lstlisting}[style=pseudocode,caption={Matrix-free JVPs and VJPs of geometric pose operations on $\SE(3)$}]
+# Composition $\boldsymbol{C} = \boldsymbol{A}\boldsymbol{B}$ (eq.~\eqref{eq:compose-jvp}--\eqref{eq:compose-vjp}):
+#   JVP: $\delta\boldsymbol{\mathcal{X}}_C \leftarrow \Ad{\boldsymbol{B}^{-1}} \delta\boldsymbol{\mathcal{X}}_A + \delta\boldsymbol{\mathcal{X}}_B$
+#   VJP: $\bar{\boldsymbol{\mathcal{X}}}_A \leftarrow (\Ad{\boldsymbol{B}^{-1}})\transpose \bar{\boldsymbol{\mathcal{X}}}_C$,   $\bar{\boldsymbol{\mathcal{X}}}_B \leftarrow \bar{\boldsymbol{\mathcal{X}}}_C$
+
+# Inversion $\boldsymbol{Y} = \boldsymbol{T}^{-1}$ (eq.~\eqref{eq:inverse-jvp-vjp}):
+#   JVP: $\delta\boldsymbol{\mathcal{Y}} \leftarrow -\Ad{\boldsymbol{T}} \delta\boldsymbol{\mathcal{X}}$,   VJP: $\bar{\boldsymbol{\mathcal{X}}} \leftarrow -(\Ad{\boldsymbol{T}})\transpose \bar{\boldsymbol{\mathcal{Y}}}$
+
+# Point action $\boldsymbol{y} = \boldsymbol{R}\boldsymbol{x} + \boldsymbol{t}$ (eq.~\eqref{eq:act-jvp}--\eqref{eq:act-vjp}):
+#   JVP: $\delta\boldsymbol{y} \leftarrow \boldsymbol{R}(\delta\boldsymbol{x} + \delta\boldsymbol{\nu} + \delta\boldsymbol{\omega} \times \boldsymbol{x})$
+#   VJP: $\boldsymbol{h} \leftarrow \boldsymbol{R}\transpose \bar{\boldsymbol{y}}$;   $\bar{\boldsymbol{\nu}} \leftarrow \boldsymbol{h}$,   $\bar{\boldsymbol{\omega}} \leftarrow \boldsymbol{x} \times \boldsymbol{h}$,   $\bar{\boldsymbol{x}} \leftarrow \boldsymbol{h}$
+
+# Pose residual $\boldsymbol{\mathcal{R}} = \log(\boldsymbol{E})$, $\boldsymbol{E} = \boldsymbol{Q}^{-1}\boldsymbol{P}$ (eq.~\eqref{eq:log-jvp}--\eqref{eq:log-vjp}):
+#   JVP: $\delta\boldsymbol{\mathcal{E}} \leftarrow \delta\boldsymbol{\mathcal{X}}_P - \Ad{\boldsymbol{E}^{-1}} \delta\boldsymbol{\mathcal{X}}_Q$,   $\delta\boldsymbol{\mathcal{R}} \leftarrow \boldsymbol{J}_r^{\log}(\boldsymbol{E})\,\delta\boldsymbol{\mathcal{E}}$
+#   VJP: $\bar{\boldsymbol{\mathcal{E}}} \leftarrow \boldsymbol{J}_r^{\log}(\boldsymbol{E})\transpose \bar{\boldsymbol{\mathcal{R}}}$,   $\bar{\boldsymbol{\mathcal{X}}}_P \leftarrow \bar{\boldsymbol{\mathcal{E}}}$,   $\bar{\boldsymbol{\mathcal{X}}}_Q \leftarrow -(\Ad{\boldsymbol{E}^{-1}})\transpose \bar{\boldsymbol{\mathcal{E}}}$
+
+# Gram--Schmidt pose decoder $\boldsymbol{z} = (\boldsymbol{a}, \boldsymbol{b}, \boldsymbol{t}) \mapsto \boldsymbol{T} = ([\boldsymbol{r}_1,\boldsymbol{r}_2,\boldsymbol{r}_3], \boldsymbol{t})$ (eq.~\eqref{eq:gram-schmidt-jvp-columns}--\eqref{eq:gram-schmidt-vjp-final}):
+#   JVP: $\delta\boldsymbol{r}_1 \leftarrow \boldsymbol{P}_1\delta\boldsymbol{a}/\|\boldsymbol{a}\|$,   $\delta\boldsymbol{c} \leftarrow \boldsymbol{P}_1\delta\boldsymbol{b} - (\boldsymbol{r}_1\cdot\boldsymbol{b})\delta\boldsymbol{r}_1 - (\boldsymbol{b}\cdot\delta\boldsymbol{r}_1)\boldsymbol{r}_1$,   $\delta\boldsymbol{r}_2 \leftarrow \boldsymbol{P}_2\delta\boldsymbol{c}/\|\boldsymbol{c}\|$
+#        $\delta\boldsymbol{r}_3 \leftarrow \delta\boldsymbol{r}_1\times\boldsymbol{r}_2 + \boldsymbol{r}_1\times\delta\boldsymbol{r}_2$,   $\delta\boldsymbol{\omega} \leftarrow (\boldsymbol{r}_3\cdot\delta\boldsymbol{r}_2,\; \boldsymbol{r}_1\cdot\delta\boldsymbol{r}_3,\; \boldsymbol{r}_2\cdot\delta\boldsymbol{r}_1)$,   $\delta\boldsymbol{\nu} \leftarrow \boldsymbol{R}\transpose\delta\boldsymbol{t}$
+#   VJP: $\bar{\boldsymbol{t}} \leftarrow \boldsymbol{R}\bar{\boldsymbol{\nu}}$,   $\bar{\boldsymbol{c}} \leftarrow \bar{\omega}_1 \boldsymbol{r}_3 / \|\boldsymbol{c}\|$,   $\bar{\boldsymbol{b}} \leftarrow \boldsymbol{P}_1\bar{\boldsymbol{c}}$
+#        $\bar{\boldsymbol{r}}_1 \leftarrow \bar{\omega}_3\boldsymbol{r}_2 - \bar{\omega}_2\boldsymbol{r}_3 - (\boldsymbol{r}_1\cdot\boldsymbol{b})\bar{\boldsymbol{c}} - (\boldsymbol{r}_1\cdot\bar{\boldsymbol{c}})\boldsymbol{b}$,   $\bar{\boldsymbol{a}} \leftarrow \boldsymbol{P}_1\bar{\boldsymbol{r}}_1 / \|\boldsymbol{a}\|$
+\end{lstlisting}
 
 \paragraph{$\SO(3)$ and $\SE(2)$: the same derivatives, without two fresh derivations.}
 $\SO(3)$ and $\SE(2)$ have the identical family of functions above (the right Jacobian of

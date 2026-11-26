@@ -136,12 +136,11 @@ rooted at $i$, expressed about body $i$'s own origin:
     (\Ad{{}^{j}\!\boldsymbol{T}_i})\transpose{}^{j}\!\boldsymbol{\mathcal{I}}_j^c\Ad{{}^{j}\!\boldsymbol{T}_i}.
   \label{eq:crba-composite}
 \end{equation}
-This is the same congruence transform and the same leaves-to-root
-accumulation ABA uses for its articulated inertia
-(equation~\eqref{eq:aba-parent-fold}), with one difference: CRBA never
-eliminates a joint, so nothing is subtracted from $\boldsymbol{\mathcal{I}}_i^c$ before it is folded
-into its parent. The same simplification of the $6\times6$ congruence applies
-(Section~\ref{sec:aba}, ``Articulated-inertia transform simplification'').
+This is the spatial-inertia congruence transform of Section~\ref{sec:spatial}, summed from leaves
+to root over the welded subtree: every child's composite inertia is expressed in its parent's frame
+and added directly. (ABA in Section~\ref{sec:aba} will use the exact same upward congruence
+transform on articulated inertias after subtracting each eliminated joint, and will introduce a
+blockwise $3+3$ simplification that avoids dense $6\times 6$ products.)
 
 \subsection{Filling the mass matrix}
 
@@ -176,23 +175,25 @@ in~\cite{featherstone2004,featherstone2005}.
 
 \subsection{CRBA pseudocode}
 
-\begin{lstlisting}
-Ic[i] = inertia_matrix[i]
-for i = last body down to root:
-    if parent(i) >= 0:
-        Ic[parent(i)] += Ad[i]^T * Ic[i] * Ad[i]
+\begin{lstlisting}[style=pseudocode,caption={Local-frame Composite Rigid Body Algorithm (CRBA) for $\boldsymbol{M}(\boldsymbol{q})$}]
+# Pass 1 (leaves to root): accumulate composite spatial inertias
+for $i = 1, \dots, N_b$:
+    ${}^{i}\!\boldsymbol{\mathcal{I}}_i^c \leftarrow {}^{i}\!\boldsymbol{\mathcal{I}}_i$
+for $i = N_b, \dots, 1$:
+    if $\pi(i) > 0$:
+        ${}^{\pi(i)}\!\boldsymbol{\mathcal{I}}_{\pi(i)}^c \mathrel{+}= (\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}})\transpose\, {}^{i}\!\boldsymbol{\mathcal{I}}_i^c\, \Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}$
 
-M = 0
-for i = root to last body:
-    F = Ic[i] * S[i]              // one column per local DoF
-    M[i,i] = S[i]^T * F
-    k = i
-    while parent(k) >= 0:
-        F = Ad[k]^T * F
-        j = parent(k)
-        M[j,i] = S[j]^T * F
-        M[i,j] = M[j,i]
-        k = j
+# Pass 2 (root to leaves): project composite inertias along ancestor chains
+$\boldsymbol{M} \leftarrow \boldsymbol{0}$
+for $i = 1, \dots, N_b$:
+    $\boldsymbol{\mathcal{F}} \leftarrow {}^{i}\!\boldsymbol{\mathcal{I}}_i^c\, \boldsymbol{\mathcal{S}}_i$               # one 6D column per local DoF
+    $\boldsymbol{M}_{ii} \leftarrow \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{F}}$      # plus joint armature on diagonal if enabled
+    $k \leftarrow i$
+    while $\pi(k) > 0$:
+        $\boldsymbol{\mathcal{F}} \leftarrow (\Ad{{}^{k}\!\boldsymbol{T}_{\pi(k)}})\transpose \boldsymbol{\mathcal{F}}$
+        $j \leftarrow \pi(k)$
+        $\boldsymbol{M}_{ji} \leftarrow \boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}$,   $\boldsymbol{M}_{ij} \leftarrow \boldsymbol{M}_{ji}\transpose$
+        $k \leftarrow j$
 \end{lstlisting}
 
 \subsection{Complexity: why CRBA is not RNEA/ABA-shaped}
@@ -248,85 +249,17 @@ $\boldsymbol{z}$ component with $\boldsymbol{\mathcal{S}}_1$: $\boldsymbol{M}_{1
   \boldsymbol{M}=\begin{bmatrix}5/3&1/3\\1/3&1/3\end{bmatrix},
 \end{equation}
 which agrees with the closed form for a planar two-link arm,
-$\boldsymbol{M}_{11}=\boldsymbol{\mathcal{I}}_1+\boldsymbol{I}_2+m_1\boldsymbol{c}_1^2+m_2(\boldsymbol{\ell}_1^2+\boldsymbol{c}_2^2+2\boldsymbol{\ell}_1\boldsymbol{c}_2\cos q_2)$,
-$\boldsymbol{M}_{12}=\boldsymbol{I}_2+m_2(\boldsymbol{c}_2^2+\boldsymbol{\ell}_1\boldsymbol{c}_2\cos q_2)$, $\boldsymbol{M}_{22}=\boldsymbol{I}_2+m_2\boldsymbol{c}_2^2$ with $\cos q_2=0$.
+$M_{11}=I_1+I_2+m_1c_1^2+m_2(l_1^2+c_2^2+2l_1c_2\cos q_2)$,
+$M_{12}=I_2+m_2(c_2^2+l_1c_2\cos q_2)$, $M_{22}=I_2+m_2c_2^2$ with $\cos q_2=0$.
 The RNEA check of the earlier example ($\tau_1=16.3817=\tfrac{5}{3}\cdot1+14.715$)
-confirms $\boldsymbol{M}_{11}$ and $\boldsymbol{M}_{21}$ independently.
+confirms $M_{11}$ and $M_{21}$ independently.
 \end{workedexample}
 
 
-\subsection{The local--world dictionary}
-\label{sec:local-world-dictionary}
+\subsection{The world-frame form from kinetic energy}
 
-The sections so far expressed every quantity in the frame of the body that owns it. The
-world-frame forms of the mass matrix, its inverse, and the derivatives instead
-express everything in world axes at the world origin. The two descriptions are
-the same physics; this subsection derives the conversion once, so that each later
-derivation can move freely between them.
-
-\begin{center}
-\small
-\begin{tabular}{@{}p{0.26\linewidth}p{0.30\linewidth}p{0.36\linewidth}@{}}
-\toprule
-Quantity & Local (body $i$) & World\\
-\midrule
-motion vector & $\boldsymbol{\mathcal{M}}^i$ & $\boldsymbol{\mathcal{M}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{M}}^i$\\
-force vector & $\boldsymbol{\mathcal{F}}^i$ & $\boldsymbol{\mathcal{F}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{F}}^i$\\
-spatial inertia & $\boldsymbol{\mathcal{I}}^i$ & $\boldsymbol{\mathcal{I}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{I}}^i\,\Ad{{}^{i}\!\boldsymbol{T}_W}$\\
-joint column of coordinate $k$ & $\boldsymbol{\mathcal{S}}_k$ (constant) & $\boldsymbol{\mathcal{S}}_k^W=(\Ad{{}^{b(k)}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{S}}_k$\\
-spatial velocity & $\boldsymbol{\mathcal{V}}_i$ & $\boldsymbol{\mathcal{V}}_i^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{V}}_i$\\
-spatial acceleration & $\boldsymbol{\mathcal{A}}_i$ & $\boldsymbol{\mathcal{A}}_i^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{A}}_i$\\
-\bottomrule
-\end{tabular}
-\end{center}
-
-\paragraph{Derivation.}
-\begin{enumerate}[leftmargin=2em]
-  \item \emph{Motions.} A motion transform is a change of coordinates for a physical
-  motion, so going from body coordinates to world coordinates inverts
-  $\Ad{{}^{i}\!\boldsymbol{T}_W}$.
-  \item \emph{Forces.} Power $\boldsymbol{f}\cdot m$ does not depend on the coordinates
-  (Section~\ref{sec:rnea}). Writing the local power with $m^i=\Ad{{}^{i}\!\boldsymbol{T}_W}m^W$:
-  $\boldsymbol{f}^i\cdot m^i=\boldsymbol{f}^i\cdot(\Ad{{}^{i}\!\boldsymbol{T}_W}m^W)=\bigl((\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{f}^i\bigr)\cdot m^W$, hence
-  $\boldsymbol{f}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{f}^i$.
-  \item \emph{Inertia.} An inertia maps a motion to a force, $\boldsymbol{f}=\boldsymbol{\mathcal{I}}m$. In world
-  coordinates $\boldsymbol{f}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{I}}^i\,\Ad{{}^{i}\!\boldsymbol{T}_W}m^W$, which defines $\boldsymbol{\mathcal{I}}^W$.
-  \item \emph{Acceleration.} By Section~\ref{sec:fk-derivations} the world-frame derivative of
-  the world-frame spatial velocity is $(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{A}}_i$: the body-frame spatial
-  acceleration converts like a motion vector.
-  \item \emph{Cross products are equivariant.} A motion transform is the adjoint
-  action of a rigid motion, and the adjoint action preserves the Lie bracket, so
-  $\Ad{\boldsymbol{T}}(\boldsymbol{x}\times \boldsymbol{y})=(\Ad{\boldsymbol{T}}\boldsymbol{x})\times(\Ad{\boldsymbol{T}}\boldsymbol{y})$; transposing this identity with
-  $\times^*=-(\times)\transpose$ gives $(\Ad{\boldsymbol{T}}\boldsymbol{x})\times^*(\Ad{\boldsymbol{T}}^{-\mathsf T}\boldsymbol{f})=\Ad{\boldsymbol{T}}^{-\mathsf T}(\boldsymbol{x}\times^*\boldsymbol{f})$.
-\end{enumerate}
-
-\paragraph{Consequence: the recursions keep their form and lose their transforms.}
-Convert the velocity recursion $\boldsymbol{\mathcal{V}}_i=\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$ to the world:
-\begin{equation}
-  \boldsymbol{\mathcal{V}}_i^W=\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_i=\Ad{{}^{W}\!\boldsymbol{T}_i}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}+\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i
-  =\Ad{{}^{W}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i\dot{\boldsymbol{q}}_i=\boldsymbol{\mathcal{V}}_{\pi}^W+\boldsymbol{\mathcal{S}}_i\dot{\boldsymbol{q}}_i,
-\end{equation}
-because $\Ad{{}^{W}\!\boldsymbol{T}_i}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}=\Ad{{}^{W}\!\boldsymbol{T}_{\pi}}$. The force accumulation
-$\boldsymbol{\mathcal{F}}_{\pi}\mathrel{+}=(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}})\transpose \boldsymbol{\mathcal{F}}_i$ becomes $\boldsymbol{\mathcal{F}}^W_{\pi}\mathrel{+}=\boldsymbol{\mathcal{F}}^W_i$:
-$(\Ad{{}^{\pi}\!\boldsymbol{T}_W})\transpose(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}})\transpose=(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\,\Ad{{}^{\pi}\!\boldsymbol{T}_W})\transpose=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose$.
-So in world axes velocities add, forces add, and inertias add, with no
-transform in between; the price is one conversion per body and per coordinate
-(the ``preparation'' step of each algorithm below).
-
-\paragraph{The world column is a familiar object.} The world column of joint $j$ is
-the joint's spatial motion transported to the world origin and expressed in
-world axes. For a revolute joint about the world axis $\hat{\boldsymbol{a}}$ through the point
-$\boldsymbol{o}_j$ this is $\boldsymbol{\mathcal{S}}_j=(\hat{\boldsymbol{a}},\;\boldsymbol{o}_j\times\hat{\boldsymbol{a}})$, i.e.\ exactly the
-world Jacobian column of Section~\ref{sec:jacobian-world-derivation}. For the running example at
-$\boldsymbol{q}=(0,\pi/2)$: $\boldsymbol{\mathcal{S}}_1=(0,0,1;\,0,0,0)$ and
-$\boldsymbol{\mathcal{S}}_2=(0,0,1;\,(1,0,0)\times(0,0,1))=(0,0,1;\,0,-1,0)$.
-
-
-\subsection{The world-frame form}
-
-\subsection{Derivation from the kinetic energy}
-
-Work in the world frame: every spatial vector below is expressed in world axes
+Using the local--world dictionary of Section~\ref{sec:local-world-dictionary}, work in the world
+frame: every spatial vector below is expressed in world axes
 at the world origin, and $\boldsymbol{\mathcal{I}}_i$ denotes the $6\times6$ spatial inertia of body
 $i$ in those coordinates. Let $\boldsymbol{\mathcal{S}}_k$ be the world-frame motion-subspace column of
 coordinate $k$ ($k$ belongs to body $b(k)$; a body with $d_i$ coordinates owns
@@ -493,6 +426,27 @@ triples: $1+3+9$ additions.
 The decreasing loop is what makes one pass enough: a body's composite is complete
 when the loop reaches it, so its matrix entries are written in the same pass that
 merges it upward.
+
+\begin{lstlisting}[style=pseudocode,caption={World-frame CRBA using origin-referenced rigid inertia triples $(m,\boldsymbol{h},\boldsymbol{I}_o)$}]
+# Pass 1 (root to leaves): world poses, world joint columns, and world-origin inertia triples
+${}^{0}\!\boldsymbol{T}_W \leftarrow \boldsymbol{I}$
+for $i = 1, \dots, N_b$:
+    ${}^{i}\!\boldsymbol{T}_W \leftarrow {}^{i}\!\boldsymbol{T}_{\pi(i)}\, {}^{\pi(i)}\!\boldsymbol{T}_W$
+    $\boldsymbol{\mathcal{S}}_i^W \leftarrow (\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\, {}^{i}\!\boldsymbol{\mathcal{S}}_i$
+    $(m_i^c, \boldsymbol{h}_i^c, \boldsymbol{I}_{o,i}^c) \leftarrow$ convert body $i$ inertia to world origin via eq.~\eqref{eq:guide-origin-inertia}
+
+# Pass 2 (leaves to root): merge triples upward and fill upper/lower triangle via ancestor list
+$\boldsymbol{M} \leftarrow \boldsymbol{0}$
+for $i = N_b, \dots, 1$:
+    if $\pi(i) > 0$:
+        $(m_{\pi(i)}^c, \boldsymbol{h}_{\pi(i)}^c, \boldsymbol{I}_{o,\pi(i)}^c) \mathrel{+}= (m_i^c, \boldsymbol{h}_i^c, \boldsymbol{I}_{o,i}^c)$   # $1 + 3 + 9$ additions
+    for each coordinate $l$ of body $i$:
+        $\boldsymbol{\mathcal{F}}_l^W \leftarrow \bigl(\boldsymbol{I}_{o,i}^c \boldsymbol{\omega}_l + \boldsymbol{h}_i^c \times \boldsymbol{\nu}_l,\;\; m_i^c \boldsymbol{\nu}_l - \boldsymbol{h}_i^c \times \boldsymbol{\omega}_l\bigr)$
+        for each ancestor-or-self coordinate $k \in \operatorname{anc}(l)$:
+            $M_{kl} \leftarrow \boldsymbol{\mathcal{S}}_k^W \cdot \boldsymbol{\mathcal{F}}_l^W$,   $M_{lk} \leftarrow M_{kl}$
+        $M_{ll} \mathrel{+}= a_l$                                      # joint armature if enabled
+\end{lstlisting}
+
 The cost is $O(N_b)$ for steps~1--2 and the additions, plus
 \begin{equation}
   \sum_{l}\bigl|\operatorname{anc}(l)\bigr|

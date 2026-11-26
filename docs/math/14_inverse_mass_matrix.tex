@@ -182,6 +182,34 @@ $O\bigl(\sum_i d_i(n_v-v_i)\bigr)\le O(N_bn_v)$ six-term dot products for pass~3
 --- the same order as \emph{writing} the $n_v^2$ output, so no dense factorization
 or solve appears anywhere. The recursion is that of~\cite{carpentier2018minv}.
 
+\subsection{Direct inverse mass matrix pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Three-pass direct computation of $\boldsymbol{M}(\boldsymbol{q})^{-1}$ in world coordinates}]
+# Pass 1 (position-only ABA factorization + world conversion):
+run forward kinematics for ${}^{W}\!\boldsymbol{T}_i$ and local transforms $\boldsymbol{T}_i$
+for $i = N_b - 1$ down to $1$:                       # position-only articulated inertia
+    $\boldsymbol{\mathcal{U}}_i = \boldsymbol{\mathcal{I}}_i^A \boldsymbol{\mathcal{S}}_i$,   $\boldsymbol{D}_i = \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{U}}_i + \boldsymbol{A}_i$,   $\boldsymbol{\mathcal{I}}_i^r = \boldsymbol{\mathcal{I}}_i^A - \boldsymbol{\mathcal{U}}_i \boldsymbol{D}_i^{-1} \boldsymbol{\mathcal{U}}_i\transpose$
+    $\boldsymbol{\mathcal{I}}_{\pi(i)}^A \mathrel{+}= \Ad{\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{I}}_i^r \Ad{\boldsymbol{T}_i}$
+    convert $\boldsymbol{\mathcal{S}}_i \to \boldsymbol{\mathcal{S}}_i^W$,   $\boldsymbol{\mathcal{U}}_i \to \boldsymbol{\mathcal{U}}_i^W$,   $\boldsymbol{\mathcal{K}}_i^W = \boldsymbol{\mathcal{U}}_i^W \boldsymbol{D}_i^{-1}$
+
+# Pass 2 (leaves to root: subtree backward elimination for every column $c \in \mathrm{sub}(i)$):
+initialize $\boldsymbol{\mathcal{F}}_i^{(c)} = \boldsymbol{0}$
+for $i = N_b - 1$ down to $1$:
+    for each column $c$ in $\mathrm{sub}(i)$:
+        $\boldsymbol{u} = (\boldsymbol{I}_i \text{ if } c \in i \text{ else } \boldsymbol{0}) - (\boldsymbol{\mathcal{S}}_i^W)\transpose \boldsymbol{\mathcal{F}}_i^{(c)}$
+        $(\boldsymbol{M}^{-1})^{\downarrow}_{i,c} = \boldsymbol{D}_i^{-1} \boldsymbol{u}$
+        $\boldsymbol{\mathcal{F}}_i^{(c)} \mathrel{+}= \boldsymbol{\mathcal{U}}_i^W (\boldsymbol{M}^{-1})^{\downarrow}_{i,c}$
+    if $\pi(i) > 0$: $\boldsymbol{\mathcal{F}}_{\pi(i)}^{(\mathrm{sub}(i))} \mathrel{+}= \boldsymbol{\mathcal{F}}_i^{(\mathrm{sub}(i))}$
+
+# Pass 3 (root to leaves: forward acceleration recovery, upper triangle):
+set $\boldsymbol{P}_0^{(c)} = \boldsymbol{0}$ for all $c$
+for $i = 1$ to $N_b - 1$:
+    for $c = v_i$ to $n_v - 1$:
+        $(\boldsymbol{M}^{-1})_{i,c} = (\boldsymbol{M}^{-1})^{\downarrow}_{i,c} - (\boldsymbol{\mathcal{K}}_i^W)\transpose \boldsymbol{P}_{\pi(i)}^{(c)}$
+        $\boldsymbol{P}_i^{(c)} = \boldsymbol{P}_{\pi(i)}^{(c)} + \boldsymbol{\mathcal{S}}_i^W (\boldsymbol{M}^{-1})_{i,c}$
+mirror upper triangle to lower triangle
+\end{lstlisting}
+
 \begin{workedexample}{$\boldsymbol{M}^{-1}$ of the planar arm by the three passes}
 Configuration $\boldsymbol{q}=(0,\pi/2)$. From the ABA example of Section~\ref{sec:aba}: $\boldsymbol{\mathcal{U}}_2=(0,0,\tfrac{1}{3};\,0,\tfrac{1}{2},0)$, $\boldsymbol{D}_2=\tfrac{1}{3}$,
 $\boldsymbol{D}_1=\tfrac{4}{3}$, and $\Ad{{}^{2}\!\boldsymbol{T}_1}$ as before ($\Ad{{}^{1}\!\boldsymbol{T}_0}=\boldsymbol{\mathcal{I}}$). The computation is shown in local coordinates; the

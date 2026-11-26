@@ -1,6 +1,15 @@
 \section{Contacts}
 \label{sec:impl-contacts}
 
+\begin{ataglance}
+\textbf{Math reference.} Math.~Section~\ref{math:sec:contacts} (primal) and
+Section~\ref{math:sec:contact-derivatives} (derivatives).
+
+\textbf{Core headers.} \code{model/contacts.hpp}, \code{core/contacts.hpp},
+\code{core/contact\_kinematics.hpp}, and their \code{\_jvp}, \code{\_vjp}, and
+\code{\_derivatives} counterparts.
+\end{ataglance}
+
 \subsection{Contract}
 
 Contacts are an optional input of the dynamics; the generalized forces stay the main API. A \code{ContactSet}

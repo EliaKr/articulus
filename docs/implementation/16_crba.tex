@@ -1,6 +1,14 @@
 \section{CRBA}
 \label{sec:impl-crba}
 
+\begin{ataglance}
+\textbf{Math reference.} Math.~Section~\ref{math:sec:crba}.
+
+\textbf{Core and layout.} \code{core/crba.hpp} (\code{crba\_world} on scalar CPU and SIMD;
+\code{crba\_rigid} on CUDA). Writes the symmetric $n_v\times n_v$ mass matrix $\boldsymbol{M}(\boldsymbol{q})$
+row-major; adds diagonal armature when \code{has\_joint\_dynamics} is active.
+\end{ataglance}
+
 \subsection{Storage}
 
 The scalar path stores $(m,\boldsymbol{h},\boldsymbol{I}_o)$ in the same per-body slot as the physical

@@ -1,4 +1,4 @@
-\section{Definition and reduced dynamics}
+\section{Mimic joints: definition and reduced dynamics}
 \label{sec:guide-mimic}
 
 \begin{ataglance}
@@ -85,3 +85,24 @@ Each of these folds the mimic body into the ordinary recursion:
   source's column. As with RNEA this is a second walk of the support path, after the ordinary columns are
   written.
 \end{itemize}
+
+\begin{lstlisting}[style=pseudocode,caption={Mimic-aware kinematics, RNEA (deferred torque folding), and Jacobians}]
+# Forward pass (root to leaves): evaluate mimic joints from their independent source $s(i)$
+for $i = 1, \dots, N_b$:
+    if body $i$ is a mimic of source $s$ with $(\kappa_i, \beta_i)$:
+        $q_i^{\mathrm{eff}} \leftarrow \kappa_i q_s + \beta_i$,   $v_i^{\mathrm{eff}} \leftarrow \kappa_i v_s$,   $a_i^{\mathrm{eff}} \leftarrow \kappa_i a_s$
+    else:
+        $(q_i^{\mathrm{eff}}, v_i^{\mathrm{eff}}, a_i^{\mathrm{eff}}) \leftarrow (\boldsymbol{q}_i, \boldsymbol{v}_i, \boldsymbol{a}_i)$
+    compute $\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}$, ${}^{i}\!\boldsymbol{\mathcal{V}}_i$, ${}^{i}\!\boldsymbol{\mathcal{C}}_i$, ${}^{i}\!\boldsymbol{\mathcal{A}}_i$, and ${}^{i}\!\boldsymbol{\mathcal{F}}_i$ using $(q_i^{\mathrm{eff}}, v_i^{\mathrm{eff}}, a_i^{\mathrm{eff}})$
+
+# RNEA backward pass + deferred mimic torque folding (eq.~\eqref{eq:guide-mimic-rnea})
+for $i = N_b, \dots, 1$:
+    if body $i$ is independent:  $\boldsymbol{\tau}_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose\, {}^{i}\!\boldsymbol{\mathcal{F}}_i$
+    if $\pi(i) > 0$:             ${}^{\pi(i)}\!\boldsymbol{\mathcal{F}}_{\pi(i)} \mathrel{+}= (\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}})\transpose\, {}^{i}\!\boldsymbol{\mathcal{F}}_i$
+for each mimic body $m$ with source $s(m)$ and multiplier $\kappa_m$:
+    $\tau_{s(m)} \mathrel{+}= \kappa_m\, (\boldsymbol{\mathcal{S}}_m\transpose\, {}^{m}\!\boldsymbol{\mathcal{F}}_m)$
+
+# Mimic-aware Jacobian $\boldsymbol{J} = \tilde{\boldsymbol{J}}\boldsymbol{G}$ for target body $b$
+walk support path of $b$: write independent columns into $\boldsymbol{J}$
+walk support path of $b$ again: for each mimic body $m$, add $\kappa_m\, \boldsymbol{\mathcal{S}}_m^{\mathrm{target}}$ into column $s(m)$
+\end{lstlisting}

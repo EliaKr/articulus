@@ -274,25 +274,33 @@ $ {}^{i}\!\boldsymbol{\mathcal{A}}_i=\Ad{\boldsymbol{T}_i}{}^{\pi(i)}\!\boldsymb
 
 \subsection{ABA pseudocode}
 
-\begin{lstlisting}
-compute Ad[i], V[i], gamma[i]
-IA[i] = spatial_inertia[i]
-bA[i] = V[i] cross_star (IA[i] * V[i]) - fext[i]
+\begin{lstlisting}[style=pseudocode,caption={Articulated Body Algorithm (ABA) for $O(N_b)$ forward dynamics}]
+# Pass 1 (root to leaves): local transforms, velocities, bias accelerations, and initial inertias
+${}^{0}\!\boldsymbol{\mathcal{V}}_0 \leftarrow \boldsymbol{0}$,  ${}^{0}\!\boldsymbol{\mathcal{A}}_0 \leftarrow (\boldsymbol{0},\,-\boldsymbol{g})$
+for $i = 1, \dots, N_b$:
+    compute $\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}$ from $\boldsymbol{q}_i$
+    $\boldsymbol{\mathcal{V}}_{J,i} \leftarrow \boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i$
+    ${}^{i}\!\boldsymbol{\mathcal{V}}_i \leftarrow \Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}} {}^{\pi(i)}\!\boldsymbol{\mathcal{V}}_{\pi(i)} + \boldsymbol{\mathcal{V}}_{J,i}$
+    ${}^{i}\!\boldsymbol{\mathcal{C}}_i \leftarrow {}^{i}\!\boldsymbol{\mathcal{V}}_i \times \boldsymbol{\mathcal{V}}_{J,i}$
+    ${}^{i}\!\boldsymbol{\mathcal{I}}_i^A \leftarrow {}^{i}\!\boldsymbol{\mathcal{I}}_i$
+    ${}^{i}\!\boldsymbol{\mathcal{B}}_i^A \leftarrow {}^{i}\!\boldsymbol{\mathcal{V}}_i \times^* ({}^{i}\!\boldsymbol{\mathcal{I}}_i\, {}^{i}\!\boldsymbol{\mathcal{V}}_i) - {}^{i}\!\boldsymbol{\mathcal{F}}_i^{\mathrm{ext}}$
 
-for i = last body down to root:
-    U = IA[i] * S[i]
-    D = S[i]^T * U
-    u = tau[i] - S[i]^T * bA[i]
-    factor D (scalar inverse for one DoF)
-    IA_reduced = IA[i] - U * D^{-1} * U^T
-    bA_reduced = bA[i] + IA_reduced * gamma[i] + U * D^{-1} * u
-    IA[parent(i)] += Ad[i]^T * IA_reduced * Ad[i]
-    bA[parent(i)] += Ad[i]^T * bA_reduced
+# Pass 2 (leaves to root): articulated-body inertia and bias elimination
+for $i = N_b, \dots, 1$:
+    $\boldsymbol{\mathcal{U}}_i \leftarrow {}^{i}\!\boldsymbol{\mathcal{I}}_i^A \boldsymbol{\mathcal{S}}_i$,   $\boldsymbol{D}_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{U}}_i$   # plus joint armature on diagonal if enabled
+    $\boldsymbol{u}_i \leftarrow \boldsymbol{\tau}_i - \boldsymbol{\mathcal{S}}_i\transpose\, {}^{i}\!\boldsymbol{\mathcal{B}}_i^A$   # minus damping/friction if enabled
+    factor $\boldsymbol{D}_i$  (scalar inverse for 1-DoF joints)
+    $\boldsymbol{\mathcal{I}}_i^{\mathrm{red}} \leftarrow {}^{i}\!\boldsymbol{\mathcal{I}}_i^A - \boldsymbol{\mathcal{U}}_i \boldsymbol{D}_i^{-1} \boldsymbol{\mathcal{U}}_i\transpose$
+    $\boldsymbol{\mathcal{B}}_i^{\mathrm{red}} \leftarrow {}^{i}\!\boldsymbol{\mathcal{B}}_i^A + \boldsymbol{\mathcal{I}}_i^{\mathrm{red}}\, {}^{i}\!\boldsymbol{\mathcal{C}}_i + \boldsymbol{\mathcal{U}}_i \boldsymbol{D}_i^{-1} \boldsymbol{u}_i$
+    if $\pi(i) > 0$:
+        ${}^{\pi(i)}\!\boldsymbol{\mathcal{I}}_{\pi(i)}^A \mathrel{+}= (\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}})\transpose \boldsymbol{\mathcal{I}}_i^{\mathrm{red}} \Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}$
+        ${}^{\pi(i)}\!\boldsymbol{\mathcal{B}}_{\pi(i)}^A \mathrel{+}= (\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}})\transpose \boldsymbol{\mathcal{B}}_i^{\mathrm{red}}$
 
-for i = root to last body:
-    A_before_joint = Ad[i] * A[parent(i)] + gamma[i]
-    a_joint = D^{-1} * (u - U^T * A_before_joint)
-    A[i] = A_before_joint + S[i] * a_joint
+# Pass 3 (root to leaves): recover joint and body spatial accelerations
+for $i = 1, \dots, N_b$:
+    ${}^{i}\!\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}} \leftarrow \Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}} {}^{\pi(i)}\!\boldsymbol{\mathcal{A}}_{\pi(i)} + {}^{i}\!\boldsymbol{\mathcal{C}}_i$
+    $\boldsymbol{a}_i \leftarrow \boldsymbol{D}_i^{-1}\bigl(\boldsymbol{u}_i - \boldsymbol{\mathcal{U}}_i\transpose\, {}^{i}\!\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}}\bigr)$
+    ${}^{i}\!\boldsymbol{\mathcal{A}}_i \leftarrow {}^{i}\!\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}} + \boldsymbol{\mathcal{S}}_i \boldsymbol{a}_i$
 \end{lstlisting}
 
 The forward pass starts from the gravity-offset root acceleration $(0,-\boldsymbol{g})$,

@@ -1,4 +1,4 @@
-\section{ABA and the inverse mass matrix by constraint embedding}
+\section{Mimic ABA and inverse mass matrix by constraint embedding}
 \label{sec:mimic-aba}
 
 A first, direct implementation of~\eqref{eq:guide-mimic-reduced} runs the tree ABA with the mimic coordinates
@@ -74,15 +74,29 @@ $\boldsymbol{\mathcal{U}}_O\leftarrow\Ad{{}^{b}\boldsymbol{T}_{\pi}}\transpose \
 $\boldsymbol{\mathcal{B}}^r+\boldsymbol{\mathcal{I}}^r\boldsymbol{\mathcal{C}}$ are pushed to the parent exactly as in ABA.
 \end{lemma}
 \begin{proof}
-Write the force on the subtree $\boldsymbol{f}=\boldsymbol{\mathcal{I}}^A(\boldsymbol{\mathcal{A}}^{\mathrm{lock}}+\boldsymbol{\mathcal{S}}\boldsymbol{q}+\boldsymbol{C}\boldsymbol{y})+\boldsymbol{\mathcal{B}}^A+\boldsymbol{\mathcal{U}}_y^{\mathrm{ch}}\boldsymbol{y}$ (children's coupling
-$\boldsymbol{\mathcal{U}}_y^{\mathrm{ch}}$) and the joint equation $\boldsymbol{\mathcal{S}}\transpose \boldsymbol{f}=\tau_j$, which is
-$\boldsymbol{D}\boldsymbol{q}=\boldsymbol{u}-\boldsymbol{\mathcal{U}}\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}-\boldsymbol{W}\boldsymbol{y}$ with $\boldsymbol{W}=\boldsymbol{\mathcal{S}}\transpose(\boldsymbol{\mathcal{U}}_y^{\mathrm{ch}}+\boldsymbol{\mathcal{I}}^A\boldsymbol{C})$. The variable rows are the
-children's rows, $\boldsymbol{\mathcal{U}}_y^{\mathrm{ch}\,\mathsf T}(\boldsymbol{\mathcal{A}}^{\mathrm{lock}}+\boldsymbol{\mathcal{S}}\boldsymbol{q}+\boldsymbol{C}\boldsymbol{y})+\boldsymbol{D}_y^{\mathrm{ch}}\boldsymbol{y}=e^{\mathrm{ch}}$, plus
-$\boldsymbol{C}\transpose \boldsymbol{f}=\boldsymbol{C}\transpose\bigl(\boldsymbol{\mathcal{I}}^A(\boldsymbol{\mathcal{A}}^{\mathrm{lock}}+\boldsymbol{\mathcal{S}}\boldsymbol{q}+\boldsymbol{C}\boldsymbol{y})+\boldsymbol{\mathcal{B}}^A+\boldsymbol{\mathcal{U}}_y^{\mathrm{ch}}\boldsymbol{y}\bigr)$ for the bodies that drive a
-variable. Collecting terms gives $\bar{\boldsymbol{\mathcal{U}}}_y,\bar{\boldsymbol{D}}_y,\bar{\boldsymbol{e}}$, and substituting $\boldsymbol{q}=\boldsymbol{D}^{-1}(\boldsymbol{u}-\boldsymbol{\mathcal{U}}\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}-\boldsymbol{W}\boldsymbol{y})$
-is a Schur complement of the $\boldsymbol{q}$ block, giving $\boldsymbol{\mathcal{U}}_y',\boldsymbol{D}_y',\boldsymbol{e}'$ and the reduced $\boldsymbol{\mathcal{I}}^r,\boldsymbol{\mathcal{B}}^r$. The elimination
-of $E$ is the same Schur complement with $\boldsymbol{\mathcal{U}}_E$ playing the role of $\boldsymbol{\mathcal{U}}$. Symmetry of $\bar{\boldsymbol{D}}_y$ follows from
-the symmetry of $\boldsymbol{\mathcal{I}}^A$.
+We eliminate the unknowns at body $b$ in three steps, writing $\boldsymbol{a}_b$ for the regular-joint acceleration:
+\begin{enumerate}[leftmargin=1.8em,itemsep=2pt]
+  \item \emph{Fold body $b$'s own driven column into the bordered system.} Body $b$'s spatial acceleration is
+  $\boldsymbol{\mathcal{A}}_b=\boldsymbol{\mathcal{A}}^{\mathrm{lock}}+\boldsymbol{\mathcal{S}}\boldsymbol{a}_b+\boldsymbol{C}\boldsymbol{y}$, so the total force required to
+  accelerate body $b$ and its subtree is
+  $\boldsymbol{f}=\boldsymbol{\mathcal{I}}^A(\boldsymbol{\mathcal{A}}^{\mathrm{lock}}+\boldsymbol{\mathcal{S}}\boldsymbol{a}_b+\boldsymbol{C}\boldsymbol{y})+\boldsymbol{\mathcal{B}}^A+\boldsymbol{\mathcal{U}}_y^{\mathrm{ch}}\boldsymbol{y}$
+  (where $(\boldsymbol{\mathcal{U}}_y^{\mathrm{ch}},\boldsymbol{D}_y^{\mathrm{ch}},\boldsymbol{e}^{\mathrm{ch}})$ are the sums coming up from the children).
+  By virtual power, body $b$ adds $\boldsymbol{C}\transpose\boldsymbol{f}$ to the open-variable rows
+  $\boldsymbol{\mathcal{U}}_y^{\mathrm{ch}\,\mathsf T}\boldsymbol{\mathcal{A}}_b+\boldsymbol{D}_y^{\mathrm{ch}}\boldsymbol{y}=\boldsymbol{e}^{\mathrm{ch}}$, while moving
+  $\boldsymbol{C}\transpose\boldsymbol{\mathcal{B}}^A$ and any leader torque $\boldsymbol{\tau}_y^{(b)}$ to the right-hand side.
+  Collecting the coefficients of $\boldsymbol{\mathcal{A}}^{\mathrm{lock}}$ and $\boldsymbol{y}$ gives $\bar{\boldsymbol{\mathcal{U}}}_y$, $\bar{\boldsymbol{D}}_y$ (symmetric since $\boldsymbol{\mathcal{I}}^A$ is symmetric), and $\bar{\boldsymbol{e}}$.
+  \item \emph{Eliminate the regular joint $\boldsymbol{a}_b$ (if present).} Projecting $\boldsymbol{f}$ onto the regular joint subspace gives
+  $\boldsymbol{\mathcal{S}}\transpose\boldsymbol{f}=\boldsymbol{\tau}_b$, i.e.\
+  $\boldsymbol{D}\boldsymbol{a}_b=\boldsymbol{u}-\boldsymbol{\mathcal{U}}\transpose\boldsymbol{\mathcal{A}}^{\mathrm{lock}}-\boldsymbol{W}\boldsymbol{y}$
+  with $\boldsymbol{W}=\boldsymbol{\mathcal{S}}\transpose\bar{\boldsymbol{\mathcal{U}}}_y$.
+  Solving for $\boldsymbol{a}_b=\boldsymbol{D}^{-1}(\boldsymbol{u}-\boldsymbol{\mathcal{U}}\transpose\boldsymbol{\mathcal{A}}^{\mathrm{lock}}-\boldsymbol{W}\boldsymbol{y})$ and substituting it back
+  into both $\boldsymbol{f}$ and the open-variable equations performs a block Schur complement on the $\boldsymbol{a}_b$ block, producing
+  $(\boldsymbol{\mathcal{I}}^r,\boldsymbol{\mathcal{B}}^r)$ and $(\boldsymbol{\mathcal{U}}_y',\boldsymbol{D}_y',\boldsymbol{e}')$.
+  \item \emph{Eliminate the variables $E$ whose LCA is $b$.} Partitioning the remaining open-variable rows into $E$ (eliminated here) and $O$ (still open above $b$),
+  the $E$-block reads $\boldsymbol{D}_{EE}\boldsymbol{y}_E=\boldsymbol{e}_E-\boldsymbol{\mathcal{U}}_E\transpose\boldsymbol{\mathcal{A}}^{\mathrm{lock}}-\boldsymbol{D}_{EO}\boldsymbol{y}_O$.
+  Solving for $\boldsymbol{y}_E$ yields equation~\eqref{eq:guide-mimic-yE}, and substituting $\boldsymbol{y}_E$ back into $\boldsymbol{f}$ and the $O$-rows
+  performs the exact same Schur complement with $(\boldsymbol{\mathcal{U}}_E,\boldsymbol{D}_{EE})$ in place of $(\boldsymbol{\mathcal{U}},\boldsymbol{D})$.
+\end{enumerate}
 \end{proof}
 
 \subsubsection{Forward pass and cost}
@@ -123,54 +137,58 @@ Per-body state is indexed by the alive list of the body: $\boldsymbol{\mathcal{U
 elimination), $\boldsymbol{D}_y,\boldsymbol{D}_y^*$ ($k\times k$), and $\boldsymbol{e},e^*$. The accumulators start at zero, receive the children's
 contributions, and are read once at the body.
 
-\begin{lstlisting}[language={},basicstyle=\ttfamily\footnotesize,mathescape=true,caption={Backward pass of the cluster ABA. Dropping every $p$, $u$, $e$ term gives the position-only pass used by $M^{-1}$.},label={lst:mimic-aba-backward}]
-initialise $U_y, U_y^*, D_y, D_y^*, e, e^*$ $\leftarrow 0$
-for b = N-1 downto 0:                     // children before parents
-    $k$ $\leftarrow$ |alive(b)|;  $I^A, b^A$ $\leftarrow$ sums of children (as in the plain ABA)
-    // 1. own column: b is a source or mimic body of cluster c, with $\widetilde S_b=\kappa_b s_b$
-    if b belongs to a cluster:
-        $r$ $\leftarrow$ position of c in alive(b);   $w$ $\leftarrow I^A \widetilde S_b$
-        for $t$ in 0..$k-1$: $D_y[r,t]$ += $\widetilde S_b^\top U_y[t]$;  $D_y[t,r]$ += $\widetilde S_b^\top U_y[t]$
-        $D_y[r,r]$ += $\widetilde S_b^\top w$;  $U_y[r]$ += $w$
-        $e[r]$ += ($\tau_{\text{leader}}$ if b is the leader else 0) $-\ \widetilde S_b^\top b^A$
-    // 2. regular joint of b (dimension $n$; 0 for a cluster body)
-    if $n>0$:
-        $U \leftarrow I^A S$;  $D \leftarrow S^\top U$;  factor $D$ (check pivots);  $u \leftarrow \tau - S^\top b^A$
-        for $t$ in 0..$k-1$:
-            $W_t \leftarrow S^\top U_y[t]$
-            $U_y^*[t] \leftarrow U_y[t] - U\,D^{-1}W_t$
-            for $t'$: $D_y^*[t,t'] \leftarrow D_y[t,t'] - W_t^\top D^{-1} W_{t'}$
-            $e^*[t] \leftarrow e[t] - W_t^\top D^{-1}u$
-        $I^A \leftarrow I^A - U D^{-1} U^\top$;  $b^A \leftarrow b^A + U D^{-1} u$
-    else: $U_y^* \leftarrow U_y$, $D_y^*\leftarrow D_y$, $e^*\leftarrow e$
-    // 3. eliminate the variables whose LCA is b: they are the first $n_E$ entries of alive(b)
-    if $n_E>0$:
-        factor the leading block $D^*_{EE}$
-        $I^A \leftarrow I^A - U^*_E D^{*-1}_{EE} U^{*\top}_E$;   $b^A \leftarrow b^A + U^*_E D^{*-1}_{EE} e^*_E$
-        for open $o$:  $U^*_o$ -= $U^*_E D^{*-1}_{EE} D^*_{Eo}$;  $e^*_o$ -= $D^*_{oE} D^{*-1}_{EE} e^*_E$
-                       for open $o'$:  $D^*_{oo'}$ -= $D^*_{oE} D^{*-1}_{EE} D^*_{Eo'}$
-    // 4. hand over to the parent
-    $b^A \leftarrow b^A + I^A \gamma_b$;  store $I^A$, $b^A$
-    parent.$I^A$ += $\Ad{{}^{b}T_{\pi}}^{\top}$-transformed $I^A$;   parent.$b^A$ += $\Ad{{}^{b}T_{\pi}}^{\top}b^A$
-    for open $o$ (slot = position of $o$ in alive(parent)):
-        parent.$U_y$[slot] += $\Ad{{}^{b}T_{\pi}}^{\top} U^*_o$
-        parent.$e$[slot]   += $e^*_o - (\gamma_b)^\top U^*_o$
-        for open $o'$: parent.$D_y$[slot, slot'] += $D^*_{oo'}$
+\begin{lstlisting}[style=pseudocode,caption={Backward pass of the cluster ABA. Dropping every $\boldsymbol{\mathcal{B}}^A$, $\boldsymbol{u}$, $\boldsymbol{e}$ term gives the position-only pass used by $\boldsymbol{M}_r^{-1}$.},label={lst:mimic-aba-backward}]
+initialise $\boldsymbol{\mathcal{U}}_y, \boldsymbol{\mathcal{U}}_y^*, \boldsymbol{D}_y, \boldsymbol{D}_y^*, \boldsymbol{e}, \boldsymbol{e}^* \leftarrow \boldsymbol{0}$
+for $b = N_b, \dots, 1$:                         # children before parents
+    $k \leftarrow |\mathrm{alive}(b)|$;  $\boldsymbol{\mathcal{I}}^A, \boldsymbol{\mathcal{B}}^A \leftarrow$ sums of children (as in plain ABA)
+    # 1. own column: $b$ is a leader or follower body of cluster $c$, with $\tilde{\boldsymbol{\mathcal{S}}}_b = \kappa_b \boldsymbol{\mathcal{S}}_b$
+    if $b$ belongs to a cluster $c$:
+        $r \leftarrow$ position of $c$ in $\mathrm{alive}(b)$;   $\boldsymbol{w} \leftarrow \boldsymbol{\mathcal{I}}^A \tilde{\boldsymbol{\mathcal{S}}}_b$
+        for $t = 0, \dots, k-1$:
+            $\boldsymbol{D}_y[r,t] \mathrel{+}= \tilde{\boldsymbol{\mathcal{S}}}_b\transpose \boldsymbol{\mathcal{U}}_y[t]$;   $\boldsymbol{D}_y[t,r] \mathrel{+}= \tilde{\boldsymbol{\mathcal{S}}}_b\transpose \boldsymbol{\mathcal{U}}_y[t]$
+        $\boldsymbol{D}_y[r,r] \mathrel{+}= \tilde{\boldsymbol{\mathcal{S}}}_b\transpose \boldsymbol{w}$;   $\boldsymbol{\mathcal{U}}_y[r] \mathrel{+}= \boldsymbol{w}$
+        $\boldsymbol{e}[r] \mathrel{+}= (\tau_{\mathrm{leader}} \text{ if } b \text{ is leader else } 0) - \tilde{\boldsymbol{\mathcal{S}}}_b\transpose \boldsymbol{\mathcal{B}}^A$
+    # 2. regular joint of $b$ (dimension $n$; $0$ for a cluster body)
+    if $n > 0$:
+        $\boldsymbol{\mathcal{U}} \leftarrow \boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{S}}$;   $\boldsymbol{D} \leftarrow \boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}}$;   factor $\boldsymbol{D}$;   $\boldsymbol{u} \leftarrow \boldsymbol{\tau}_b - \boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{B}}^A$
+        for $t = 0, \dots, k-1$:
+            $\boldsymbol{W}_t \leftarrow \boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}}_y[t]$
+            $\boldsymbol{\mathcal{U}}_y^*[t] \leftarrow \boldsymbol{\mathcal{U}}_y[t] - \boldsymbol{\mathcal{U}}\, \boldsymbol{D}^{-1} \boldsymbol{W}_t$
+            for $t'$:  $\boldsymbol{D}_y^*[t,t'] \leftarrow \boldsymbol{D}_y[t,t'] - \boldsymbol{W}_t\transpose \boldsymbol{D}^{-1} \boldsymbol{W}_{t'}$
+            $\boldsymbol{e}^*[t] \leftarrow \boldsymbol{e}[t] - \boldsymbol{W}_t\transpose \boldsymbol{D}^{-1} \boldsymbol{u}$
+        $\boldsymbol{\mathcal{I}}^A \leftarrow \boldsymbol{\mathcal{I}}^A - \boldsymbol{\mathcal{U}}\, \boldsymbol{D}^{-1} \boldsymbol{\mathcal{U}}\transpose$;   $\boldsymbol{\mathcal{B}}^A \leftarrow \boldsymbol{\mathcal{B}}^A + \boldsymbol{\mathcal{U}}\, \boldsymbol{D}^{-1} \boldsymbol{u}$
+    else:
+        $\boldsymbol{\mathcal{U}}_y^* \leftarrow \boldsymbol{\mathcal{U}}_y$,   $\boldsymbol{D}_y^* \leftarrow \boldsymbol{D}_y$,   $\boldsymbol{e}^* \leftarrow \boldsymbol{e}$
+    # 3. eliminate variables whose LCA is $b$ (the first $n_E$ entries of $\mathrm{alive}(b)$)
+    if $n_E > 0$:
+        factor the leading block $\boldsymbol{D}^*_{EE}$
+        $\boldsymbol{\mathcal{I}}^A \leftarrow \boldsymbol{\mathcal{I}}^A - \boldsymbol{\mathcal{U}}^*_E (\boldsymbol{D}^*_{EE})^{-1} (\boldsymbol{\mathcal{U}}^*_E)\transpose$;   $\boldsymbol{\mathcal{B}}^A \leftarrow \boldsymbol{\mathcal{B}}^A + \boldsymbol{\mathcal{U}}^*_E (\boldsymbol{D}^*_{EE})^{-1} \boldsymbol{e}^*_E$
+        for open $o$:
+            $\boldsymbol{\mathcal{U}}^*_o \mathrel{-}= \boldsymbol{\mathcal{U}}^*_E (\boldsymbol{D}^*_{EE})^{-1} \boldsymbol{D}^*_{Eo}$;   $\boldsymbol{e}^*_o \mathrel{-}= \boldsymbol{D}^*_{oE} (\boldsymbol{D}^*_{EE})^{-1} \boldsymbol{e}^*_E$
+            for open $o'$:  $\boldsymbol{D}^*_{oo'} \mathrel{-}= \boldsymbol{D}^*_{oE} (\boldsymbol{D}^*_{EE})^{-1} \boldsymbol{D}^*_{Eo'}$
+    # 4. hand over to the parent $\pi(b)$
+    $\boldsymbol{\mathcal{B}}^A \leftarrow \boldsymbol{\mathcal{B}}^A + \boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{C}}_b$;   store $\boldsymbol{\mathcal{I}}^A, \boldsymbol{\mathcal{B}}^A$
+    if $\pi(b) > 0$:
+        $\boldsymbol{\mathcal{I}}^A_{\pi(b)} \mathrel{+}= (\Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}})\transpose \boldsymbol{\mathcal{I}}^A \Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}}$;   $\boldsymbol{\mathcal{B}}^A_{\pi(b)} \mathrel{+}= (\Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}})\transpose \boldsymbol{\mathcal{B}}^A$
+        for open $o$ (with slot $\sigma$ in $\mathrm{alive}(\pi(b))$):
+            $\boldsymbol{\mathcal{U}}_{y,\pi(b)}[\sigma] \mathrel{+}= (\Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}})\transpose \boldsymbol{\mathcal{U}}^*_o$
+            $\boldsymbol{e}_{\pi(b)}[\sigma] \mathrel{+}= \boldsymbol{e}^*_o - (\boldsymbol{\mathcal{C}}_b)\transpose \boldsymbol{\mathcal{U}}^*_o$
+            for open $o'$:  $\boldsymbol{D}_{y,\pi(b)}[\sigma,\sigma'] \mathrel{+}= \boldsymbol{D}^*_{oo'}$
 \end{lstlisting}
 
-\begin{lstlisting}[language={},basicstyle=\ttfamily\footnotesize,mathescape=true,caption={Forward pass of the cluster ABA.},label={lst:mimic-aba-forward}]
-for b = 0 to N-1:                          // parents before children
-    $A^{\text{lock}} \leftarrow \Ad{{}^{b}T_{\pi(b)}} A_{\pi(b)} + \gamma_b$
-    // variables eliminated here: solve the leading block, open ones are already known
-    for $a$ in eliminated(b):
-        $\text{rhs}_a \leftarrow e^*_a - U_a^{*\top} A^{\text{lock}} - \sum_{o\in O} D^*_{ao}\, y_o$
-    $y_E \leftarrow D^{*-1}_{EE}\,\text{rhs}$                       // stored per cluster
-    // regular joint
-    $\ddot q_b \leftarrow D^{-1}\bigl(u - U^\top A^{\text{lock}} - \sum_t (S^\top U_y[t])\, y_t\bigr)$
-    $A_b \leftarrow A^{\text{lock}} + S\,\ddot q_b$
-    // cluster body: its driven column
-    if b belongs to a cluster:
-        $A_b$ += $\kappa_b\, s_b\, y_{c}$;   if b is the leader, output $\ddot q_b \leftarrow y_c$
+\begin{lstlisting}[style=pseudocode,caption={Forward pass of the cluster ABA.},label={lst:mimic-aba-forward}]
+for $b = 1, \dots, N_b$:                       # parents before children
+    $\boldsymbol{\mathcal{A}}^{\mathrm{lock}} \leftarrow \Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}} \boldsymbol{\mathcal{A}}_{\pi(b)} + \boldsymbol{\mathcal{C}}_b$
+    # Variables eliminated here: solve the leading block (open ones are already known)
+    for $a \in \mathrm{eliminated}(b)$:
+        $\mathrm{rhs}_a \leftarrow \boldsymbol{e}^*_a - (\boldsymbol{\mathcal{U}}^*_a)\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}} - \sum_{o \in O} \boldsymbol{D}^*_{ao}\, y_o$
+    $\boldsymbol{y}_E \leftarrow (\boldsymbol{D}^*_{EE})^{-1}\, \mathrm{rhs}$     # stored per cluster
+    # Regular joint
+    $\boldsymbol{a}_b \leftarrow \boldsymbol{D}^{-1}\bigl(\boldsymbol{u} - \boldsymbol{\mathcal{U}}\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}} - \sum_t (\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}}_y[t])\, y_t\bigr)$
+    $\boldsymbol{\mathcal{A}}_b \leftarrow \boldsymbol{\mathcal{A}}^{\mathrm{lock}} + \boldsymbol{\mathcal{S}}\, \boldsymbol{a}_b$
+    # Cluster body: add its driven column
+    if $b$ belongs to cluster $c$:
+        $\boldsymbol{\mathcal{A}}_b \mathrel{+}= \kappa_b\, \boldsymbol{\mathcal{S}}_b\, y_c$;   if $b$ is the leader, output $a_b \leftarrow y_c$
 \end{lstlisting}
 
 \begin{workedexample}{reading the alive lists}
@@ -226,3 +244,33 @@ $\boldsymbol{D}^{-1}(\boldsymbol{\mathcal{U}}\transpose \boldsymbol{\mathcal{A}}
 source's row of $\boldsymbol{M}^{-1}$ is $\boldsymbol{y}$. Only the upper triangle is computed, so each body starts at the first
 coordinate of the lowest common ancestor of the clusters alive at it (a variable is solved at an ancestor and
 must be available for every column its descendants need). The result equals $(\boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G})^{-1}$.
+
+\begin{lstlisting}[style=pseudocode,caption={Clustered direct inverse mass matrix $\boldsymbol{M}_r^{-1} = (\boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G})^{-1}$ in world coordinates}]
+# Pass 1 (leaves to root): position-only cluster factorization
+run Algorithm~\ref{lst:mimic-aba-backward} without bias terms ($\boldsymbol{\mathcal{B}}^A, \boldsymbol{u}, \boldsymbol{e}$ omitted) in world frame
+store per-body $(\boldsymbol{\mathcal{U}}_b, \boldsymbol{D}_b, \boldsymbol{\mathcal{U}}_{y,b}, \boldsymbol{\mathcal{U}}_{y,b}^*, \boldsymbol{D}_{y,b}^*)$
+
+# Pass 2 (leaves to root): upper-triangle column-wise backward elimination
+for $b = N_b, \dots, 1$:
+    for each column $j$ in body $b$'s active upper-triangle range:
+        accumulate child $(\boldsymbol{\mathcal{P}}_j, \boldsymbol{e}_j)$ into body $b$
+        if $b$ is in cluster $c$:
+            $\boldsymbol{e}_j[r] \mathrel{+}= \delta_{j,\mathrm{leader}(c)} - \tilde{\boldsymbol{\mathcal{S}}}_b\transpose \boldsymbol{\mathcal{P}}_j$
+        if $b$ has regular joint:
+            $\boldsymbol{u}_j \leftarrow \boldsymbol{\delta}_{j,b} - \boldsymbol{\mathcal{S}}_b\transpose \boldsymbol{\mathcal{P}}_j$,   $\boldsymbol{w}_j \leftarrow \boldsymbol{D}_b^{-1}\boldsymbol{u}_j$
+            $\boldsymbol{e}_j \mathrel{-}= \boldsymbol{W}_b\transpose \boldsymbol{w}_j$,   $\boldsymbol{\mathcal{P}}_j \mathrel{+}= \boldsymbol{\mathcal{U}}_b \boldsymbol{w}_j$
+        if $n_E > 0$:
+            $\boldsymbol{z}_j \leftarrow (\boldsymbol{D}_{EE}^*)^{-1}\boldsymbol{e}_{j,E}$,   $\boldsymbol{\mathcal{P}}_j \mathrel{+}= \boldsymbol{\mathcal{U}}_E^* \boldsymbol{z}_j$,   $\boldsymbol{e}_{j,O} \mathrel{-}= \boldsymbol{D}_{OE}^* \boldsymbol{z}_j$
+        hand $(\boldsymbol{\mathcal{P}}_j, \boldsymbol{e}_{j,O})$ upward to $\pi(b)$
+
+# Pass 3 (root to leaves): recover upper triangle of $\boldsymbol{M}_r^{-1}$ and mirror
+for $b = 1, \dots, N_b$:
+    for each column $j$ in body $b$'s active range:
+        if $n_E > 0$:  $\boldsymbol{y}_{j,E} \leftarrow \boldsymbol{z}_j - (\boldsymbol{D}_{EE}^*)^{-1}\bigl((\boldsymbol{\mathcal{U}}_E^*)\transpose \boldsymbol{\mathcal{A}}_{j,\pi(b)} + \boldsymbol{D}_{EO}^* \boldsymbol{y}_{j,O}\bigr)$
+        if $b$ has regular joint:
+            $(\boldsymbol{M}_r^{-1})_{b,j} \leftarrow \boldsymbol{w}_j - \boldsymbol{D}_b^{-1}\bigl(\boldsymbol{\mathcal{U}}_b\transpose \boldsymbol{\mathcal{A}}_{j,\pi(b)} + \boldsymbol{W}_b \boldsymbol{y}_j\bigr)$
+            $\boldsymbol{\mathcal{A}}_{j,b} \leftarrow \boldsymbol{\mathcal{A}}_{j,\pi(b)} + \boldsymbol{\mathcal{S}}_b (\boldsymbol{M}_r^{-1})_{b,j}$
+        if $b$ is in cluster $c$:
+            $\boldsymbol{\mathcal{A}}_{j,b} \leftarrow \boldsymbol{\mathcal{A}}_{j,\pi(b)} + \tilde{\boldsymbol{\mathcal{S}}}_b y_{j,c}$;   if $b$ is leader, $(\boldsymbol{M}_r^{-1})_{b,j} \leftarrow y_{j,c}$
+mirror upper triangle to lower triangle of $\boldsymbol{M}_r^{-1}$
+\end{lstlisting}

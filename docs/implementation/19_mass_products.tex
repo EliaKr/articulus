@@ -1,6 +1,14 @@
 \section{Mass-matrix products}
 \label{sec:impl-mass-products}
 
+\begin{ataglance}
+\textbf{Math reference.} Math.~Section~\ref{math:sec:mass-products}.
+
+\textbf{Core and storage.} \code{core/mass\_matvec.hpp}, \code{core/inverse\_mass\_matrix.hpp},
+\code{core/aba\_jvp.hpp}, and \code{src/cuda/mass\_matvec\_vjp.cu}; kept-factor inverse-mass VJPs
+in \code{detail/inverse\_mass\_matvec\_factors.hpp} and \code{simd/detail/inverse\_mass\_matvec\_factors.hpp}.
+\end{ataglance}
+
 \subsection{Contract}
 
 \code{mass\_matvec(q, x)} returns $\boldsymbol{y}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$ and \code{inverse\_mass\_matvec(q, x)} returns $\boldsymbol{z}=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$

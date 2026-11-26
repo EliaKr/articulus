@@ -343,6 +343,23 @@ The minus sign is easy to lose: the lever arm runs \emph{from the target to the
 new reference point}, and $-\boldsymbol{r}\times\boldsymbol{\omega}=\boldsymbol{r}'\!\times\boldsymbol{\omega}$ with $\boldsymbol{r}'$ the
 opposite vector.
 
+\subsection{Kinematics pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Forward kinematics, velocities, and accelerations (root to leaves)}]
+set ${}^{W}\!\boldsymbol{T}_0 = \boldsymbol{I}$, ${}^{0}\!\boldsymbol{\mathcal{V}}_0 = 0$, ${}^{0}\!\boldsymbol{\mathcal{A}}_0 = \boldsymbol{\mathcal{A}}_{\mathrm{root}}$   # $(0,0)$ or $(0,-\boldsymbol{g})$
+for $i = 1$ to $N_b - 1$:
+    ${}^{\pi(i)}\!\boldsymbol{T}_i = {}^{\pi(i)}\!\boldsymbol{T}_{i'}^{\mathrm{tree}} \, \boldsymbol{T}_J(\boldsymbol{q}_i)$
+    ${}^{W}\!\boldsymbol{T}_i = {}^{W}\!\boldsymbol{T}_{\pi(i)} \, {}^{\pi(i)}\!\boldsymbol{T}_i$
+    $\boldsymbol{T}_i = ({}^{\pi(i)}\!\boldsymbol{T}_i)^{-1}$                                # parent $\to$ child
+    $\boldsymbol{\mathcal{V}}_{J,i} = \boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i$
+    ${}^{i}\!\boldsymbol{\mathcal{V}}_i = \Ad{\boldsymbol{T}_i} \, {}^{\pi(i)}\!\boldsymbol{\mathcal{V}}_{\pi(i)} + \boldsymbol{\mathcal{V}}_{J,i}$
+    ${}^{i}\!\boldsymbol{\mathcal{C}}_i = {}^{i}\!\boldsymbol{\mathcal{V}}_i \times \boldsymbol{\mathcal{V}}_{J,i}$
+    ${}^{i}\!\boldsymbol{\mathcal{A}}_i = \Ad{\boldsymbol{T}_i} \, {}^{\pi(i)}\!\boldsymbol{\mathcal{A}}_{\pi(i)} + \boldsymbol{\mathcal{S}}_i \boldsymbol{a}_i + {}^{i}\!\boldsymbol{\mathcal{C}}_i$
+
+# Target frame $F$ fixed on body $b$ at placement ${}^{b}\!\boldsymbol{T}_F$:
+${}^{W}\!\boldsymbol{T}_F = {}^{W}\!\boldsymbol{T}_b \, {}^{b}\!\boldsymbol{T}_F$
+${}^{F}\!\boldsymbol{\mathcal{V}}_F = \Ad{({}^{b}\!\boldsymbol{T}_F)^{-1}} \, {}^{b}\!\boldsymbol{\mathcal{V}}_b$,   ${}^{F}\!\boldsymbol{\mathcal{A}}_F = \Ad{({}^{b}\!\boldsymbol{T}_F)^{-1}} \, {}^{b}\!\boldsymbol{\mathcal{A}}_b$
+\end{lstlisting}
 
 \begin{workedexample}{kinematics of the planar two-link arm}
 Configuration $\boldsymbol{q}=(0,\pi/2)$, velocity $\boldsymbol{v}=(1,0)$, acceleration $\boldsymbol{a}=(2,0)$, zero root

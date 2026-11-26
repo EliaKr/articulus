@@ -484,3 +484,23 @@ Interpolation uses the same geodesic:
 $\alpha$ outside $[0,1]$ intentionally gives manifold extrapolation. A
 robot-level difference concatenates the joint differences, and the robot
 distance is the Euclidean norm of that concatenated tangent vector.
+
+\begin{lstlisting}[style=pseudocode,caption={Joint-by-joint configuration-space integration, difference, and interpolation}]
+# Integrate: $\boldsymbol{q}_{\mathrm{next}} = \operatorname{integrate}(\boldsymbol{q}, \boldsymbol{v}, \Delta t)$
+for each independent joint $j$ (manifold $\mathcal{M}_j$):
+    $\Delta\boldsymbol{\xi}_j \leftarrow \Delta t\, \boldsymbol{v}_j$
+    switch $\mathcal{M}_j$:
+        $\R$ (revolute, prismatic):    $q_{\mathrm{next},j} \leftarrow q_j + \Delta\xi_j$
+        $\SO(2)$ (continuous):         $(c',s') \leftarrow \boldsymbol{R}(\Delta\xi_j)(c,s)$;  renormalize
+        $\SO(3)$ (spherical):          $\boldsymbol{q}_{\mathrm{next},j} \leftarrow \boldsymbol{q}_j \otimes \Exp_{\SO(3)}(\Delta\boldsymbol{\xi}_j)$;  renormalize
+        $\SE(2)$ (planar):             $(\theta',\boldsymbol{r}') \leftarrow (\theta,\boldsymbol{r}) \cdot \Exp_{\SE(2)}(\Delta\boldsymbol{\xi}_j)$
+        $\SE(3)$ (free-flyer):         $(\boldsymbol{R}',\boldsymbol{r}') \leftarrow (\boldsymbol{R},\boldsymbol{r}) \cdot \Exp_{\SE(3)}(\Delta\boldsymbol{\xi}_j)$
+
+# Difference: $\boldsymbol{\Delta} = \operatorname{difference}(\boldsymbol{q}_0, \boldsymbol{q}_1)$
+for each independent joint $j$:
+    $\boldsymbol{\Delta}_j \leftarrow \log_{\mathcal{M}_j}\bigl(\boldsymbol{q}_{0,j}^{-1}\, \boldsymbol{q}_{1,j}\bigr)$       # $q_{1,j} - q_{0,j}$ on $\R$; wrapped angle on $\SO(2)$
+
+# Interpolate: $\boldsymbol{q}_\alpha = \operatorname{interpolate}(\boldsymbol{q}_0, \boldsymbol{q}_1, \alpha)$
+$\boldsymbol{\Delta} \leftarrow \operatorname{difference}(\boldsymbol{q}_0, \boldsymbol{q}_1)$
+$\boldsymbol{q}_\alpha \leftarrow \operatorname{integrate}(\boldsymbol{q}_0, \boldsymbol{\Delta}, \alpha)$
+\end{lstlisting}

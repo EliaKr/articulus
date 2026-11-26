@@ -1,4 +1,4 @@
-\section{Derivatives of RNEA}
+\section{Dense derivatives of RNEA}
 \label{sec:rnea-derivatives}
 
 \subsection{Step 1: rigid perturbations}
@@ -360,6 +360,25 @@ operations before projection, and would also pay the cancelling
 $\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_j$ terms numerically (a catastrophic cancellation of large
 terms) instead of removing them symbolically, as done here.
 
+\begin{lstlisting}[style=pseudocode,caption={World-frame dense RNEA derivatives $\partial\boldsymbol{\tau}/\partial\boldsymbol{q}$ and $\partial\boldsymbol{\tau}/\partial\boldsymbol{v}$}]
+run primal RNEA; convert $\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{A}}_i, \boldsymbol{\mathcal{F}}_i, \boldsymbol{\mathcal{I}}_i, \boldsymbol{\mathcal{S}}_k$ to world coordinates
+for $i = 1$ to $N_b - 1$:                            # forward: body factor $\boldsymbol{C}_i\transpose$ and per-coord defects
+    form $\boldsymbol{C}_i\transpose$ (coriolis-inertia factor of body $i$); set composites $\boldsymbol{\mathcal{I}}_i^c = \boldsymbol{\mathcal{I}}_i$, $\boldsymbol{C}_i^{c\mathsf T} = \boldsymbol{C}_i\transpose$, $\boldsymbol{\mathcal{F}}_i^c = \boldsymbol{\mathcal{F}}_i$
+    for each coordinate $k$ of body $i$:
+        $\delta\boldsymbol{\mathcal{V}}_k = -\boldsymbol{\mathcal{S}}_k \times \boldsymbol{\mathcal{V}}_{\pi(i)}$,   $\boldsymbol{\mathcal{C}}_{0,k} = -\boldsymbol{\mathcal{S}}_k \times \boldsymbol{\mathcal{A}}_{\pi(i)} - \delta\boldsymbol{\mathcal{V}}_k \times \boldsymbol{\mathcal{V}}_{\pi(i)}$
+        $\boldsymbol{e}_k = \boldsymbol{\mathcal{S}}_k \times (\boldsymbol{\mathcal{V}}_{\pi(i)} + \boldsymbol{\mathcal{V}}_i)$
+
+for $i = N_b - 1$ down to $1$:                       # backward: composite dot products
+    for each coordinate $j$ of body $i$:
+        $\boldsymbol{\mathcal{F}}_j^I = \boldsymbol{\mathcal{I}}_i^c \boldsymbol{\mathcal{S}}_j$,   $\boldsymbol{\mathcal{G}}_j = \boldsymbol{C}_i^{c\mathsf T} \boldsymbol{\mathcal{S}}_j$
+        for each ancestor-or-self coordinate $k \preceq j$:
+            $(\partial\boldsymbol{\tau}/\partial\boldsymbol{q})_{j,k} = \boldsymbol{\mathcal{F}}_j^I \cdot \boldsymbol{\mathcal{C}}_{0,k} + \boldsymbol{\mathcal{G}}_j \cdot \delta\boldsymbol{\mathcal{V}}_k$
+            $(\partial\boldsymbol{\tau}/\partial\boldsymbol{v})_{j,k} = \boldsymbol{\mathcal{G}}_j \cdot \boldsymbol{\mathcal{S}}_k - \boldsymbol{\mathcal{F}}_j^I \cdot \boldsymbol{e}_k$
+        $\boldsymbol{\mathcal{P}}_j^q = \boldsymbol{\mathcal{I}}_i^c \boldsymbol{\mathcal{C}}_{0,j} + \boldsymbol{C}_i^c \delta\boldsymbol{\mathcal{V}}_j + \boldsymbol{\mathcal{S}}_j \times^* \boldsymbol{\mathcal{F}}_i^c$,   $\boldsymbol{\mathcal{P}}_j^v = \boldsymbol{C}_i^c \boldsymbol{\mathcal{S}}_j - \boldsymbol{\mathcal{I}}_i^c \boldsymbol{e}_j$
+        for each strict ancestor coordinate $l \prec j$:
+            $(\partial\boldsymbol{\tau}/\partial\boldsymbol{q})_{l,j} = \boldsymbol{\mathcal{S}}_l \cdot \boldsymbol{\mathcal{P}}_j^q$,   $(\partial\boldsymbol{\tau}/\partial\boldsymbol{v})_{l,j} = \boldsymbol{\mathcal{S}}_l \cdot \boldsymbol{\mathcal{P}}_j^v$
+    if $\pi(i) > 0$: $\boldsymbol{\mathcal{I}}_{\pi(i)}^c \mathrel{+}= \boldsymbol{\mathcal{I}}_i^c$,   $\boldsymbol{C}_{\pi(i)}^{c\mathsf T} \mathrel{+}= \boldsymbol{C}_i^{c\mathsf T}$,   $\boldsymbol{\mathcal{F}}_{\pi(i)}^c \mathrel{+}= \boldsymbol{\mathcal{F}}_i^c$
+\end{lstlisting}
 
 \begin{workedexample}{RNEA derivatives of the planar arm}
 Configuration $\boldsymbol{q}=(0,\pi/2)$, velocity $\boldsymbol{v}=(1,1)$, acceleration $\boldsymbol{a}=(0,0)$, gravity as before.
@@ -395,7 +414,7 @@ $\boldsymbol{C}^c_2\delta v_2=0$, and $\boldsymbol{\mathcal{S}}_2\times^*\boldsy
 \textbf{Checks.} (i) Central finite differences of RNEA on the manifold agree to $10^{-9}$. (ii) The gravity torques of the arm are
 $\boldsymbol{G}_1=\tfrac{3}{2}\boldsymbol{g}\cos q_1+\tfrac{1}{2}\boldsymbol{g}\cos(q_1+q_2)$ and $\boldsymbol{G}_2=\tfrac{1}{2}\boldsymbol{g}\cos(q_1+q_2)$, whose derivatives at $\boldsymbol{q}=(0,\pi/2)$ are
 all $-\tfrac{1}{2}\boldsymbol{g}=-4.905$; the Coriolis torques of a planar two-link arm are
-$\boldsymbol{h}_1=-\boldsymbol{c}\,(2\dot{q}_1\dot{q}_2+\dot{q}_2^2)$, $\boldsymbol{h}_2=\boldsymbol{c}\,\dot{q}_1^2$ with $\boldsymbol{c}=\boldsymbol{\mathcal{M}}_2\boldsymbol{\ell}_1\boldsymbol{c}_2\sin q_2=\tfrac{1}{2}$,
+$\boldsymbol{h}_1=-c\,(2\dot{q}_1\dot{q}_2+\dot{q}_2^2)$, $\boldsymbol{h}_2=c\,\dot{q}_1^2$ with $c=m_2l_1c_2\sin q_2=\tfrac{1}{2}$,
 which are independent of $\boldsymbol{q}$ at $q_2=\pi/2$ to first order (their $\boldsymbol{q}$-derivatives contain $\cos q_2=0$) and give
 $\partial \boldsymbol{h}/\partial\dot{\boldsymbol{q}}=\bigl[\begin{smallmatrix}-1&-2\\1&0\end{smallmatrix}\bigr]$ at $\dot{\boldsymbol{q}}=(1,1)$. \checkmark
 \end{workedexample}

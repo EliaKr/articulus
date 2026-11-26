@@ -1,11 +1,19 @@
 \section{Inverse mass matrix (\code{inverse\_mass\_matrix})}
 \label{sec:impl-minv}
 
+\begin{ataglance}
+\textbf{Math reference.} Math.~Section~\ref{math:sec:guide-minv}.
+
+\textbf{Core and layout.} \code{core/inverse\_mass\_matrix.hpp} (mimic:
+\code{core/inverse\_mass\_matrix\_mimic.hpp}). Reuses ABA's position-only factorization and writes
+the symmetric $n_v\times n_v$ matrix $\boldsymbol{M}(\boldsymbol{q})^{-1}$ row-major without calling CRBA.
+\end{ataglance}
+
 \subsection{Verification}
 
 Check both products,
 \begin{equation}
-  \boldsymbol{M}\boldsymbol{M}^{-1}\approx \boldsymbol{\mathcal{I}},\qquad \boldsymbol{M}^{-1}\boldsymbol{M}\approx \boldsymbol{\mathcal{I}},
+  \boldsymbol{M}\boldsymbol{M}^{-1}\approx \boldsymbol{I}_{n_v},\qquad \boldsymbol{M}^{-1}\boldsymbol{M}\approx \boldsymbol{I}_{n_v},
 \end{equation}
 symmetry of the result (exactly, since the lower triangle is a mirror), and the
 acceleration
@@ -16,10 +24,10 @@ against ABA. Use a \emph{branched} model for the fill-in test, together with a
 zero-DoF (fixed) body in the middle of a chain and a fixed body directly under the
 universe carrying a child joint: a chain passes even if sibling coupling is
 dropped, and a pass-through bug in a zero-DoF body is invisible without one. The
-residual $\|\boldsymbol{M}\boldsymbol{M}^{-1}-\boldsymbol{\mathcal{I}}\|_\infty$ scales like $\kappa(\boldsymbol{M})\,\epsilon$, and $\kappa(\boldsymbol{M})$ is
+residual $\|\boldsymbol{M}\boldsymbol{M}^{-1}-\boldsymbol{I}_{n_v}\|_\infty$ scales like $\kappa(\boldsymbol{M})\,\epsilon$, and $\kappa(\boldsymbol{M})$ is
 strongly model dependent: at random configurations of the bundled robots it is about
 $10$ (A1, Go2), $10^{3}$ (Panda, G1) and $10^{6}$ (Talos, whose finger joints carry
-almost no inertia). In double precision $\boldsymbol{M}^{-1}\boldsymbol{M}-\boldsymbol{\mathcal{I}}$ is at the $10^{-13}$ level on
+almost no inertia). In double precision $\boldsymbol{M}^{-1}\boldsymbol{M}-\boldsymbol{I}_{n_v}$ is at the $10^{-13}$ level on
 every one of them. In single precision the \emph{max-norm} error of $\boldsymbol{M}^{-1}$
 measured against double is $1$--$4\,\epsilon_{\mathrm{float}}$
 ($\approx1$--$2\cdot10^{-7}$) on all five robots, even for Talos, because

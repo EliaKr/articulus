@@ -43,7 +43,7 @@ Setting $\delta \boldsymbol{q}=\delta \boldsymbol{v}=0$ in equation~\eqref{eq:gu
 zero, leaving exactly $\delta\ddot{\boldsymbol{q}}=\boldsymbol{M}(\boldsymbol{q})^{-1}\delta\boldsymbol{\tau}$. Writing $\boldsymbol{x}=\delta\boldsymbol{\tau}$, the solve needs only
 the position-only articulated-inertia factorization of Section~\ref{sec:guide-minv} (or, with mimic
 joints, its constraint-embedding counterpart of Section~\ref{sec:guide-mimic-minv}), followed by the
-matrix-free backward and forward solve of Section~\ref{sec:guide-jvp} with right-hand side $\boldsymbol{x}$. It does
+matrix-free backward and forward solve of Section~\ref{sec:aba-jvp} with right-hand side $\boldsymbol{x}$. It does
 not need $\boldsymbol{v}$, $\boldsymbol{\tau}$, a bias, or an external force, and it skips the three further world-frame passes that
 assemble the dense $\boldsymbol{M}^{-1}$.
 
@@ -69,16 +69,23 @@ it equals $\boldsymbol{M}(\boldsymbol{q})\bar{\boldsymbol{y}}$. The cost is two 
 
 \subsection{Reverse mode: the VJP of $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$}
 
-Let $\boldsymbol{z}(\boldsymbol{q},\boldsymbol{x})=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$ and let $\bar{\boldsymbol{z}}$ be a cotangent on $\boldsymbol{z}$. Differentiating $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{z}(\boldsymbol{q})\equiv \boldsymbol{x}$ with $\boldsymbol{x}$
-held fixed gives
-\begin{equation}
-  \boldsymbol{M}(\boldsymbol{q})\,d\boldsymbol{z}=-(\partial_q\boldsymbol{M}\cdot d\boldsymbol{q})\,\boldsymbol{z}
+Let $\boldsymbol{z}(\boldsymbol{q},\boldsymbol{x})=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$ and let $\bar{\boldsymbol{z}}$ be a cotangent on $\boldsymbol{z}$.
+Instead of differentiating the matrix inverse directly, differentiate the linear system
+$\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{z}(\boldsymbol{q},\boldsymbol{x}) \equiv \boldsymbol{x}$ by the product rule along a perturbation $(\delta\boldsymbol{q},\delta\boldsymbol{x})$:
+\[
+  (\delta\boldsymbol{M})\,\boldsymbol{z} + \boldsymbol{M}(\boldsymbol{q})\,\delta\boldsymbol{z} = \delta\boldsymbol{x}
   \quad\Longrightarrow\quad
-  \bar{\boldsymbol{z}}\cdot d\boldsymbol{z}=-\bar{\boldsymbol{z}}\cdot \boldsymbol{M}(\boldsymbol{q})^{-1}(\partial_q\boldsymbol{M}\cdot d\boldsymbol{q})\,\boldsymbol{z}.
+  \delta\boldsymbol{z} = \boldsymbol{M}(\boldsymbol{q})^{-1}\bigl(\delta\boldsymbol{x} - (\delta\boldsymbol{M})\,\boldsymbol{z}\bigr),
+\]
+where $\delta\boldsymbol{M} = \partial_{\boldsymbol{q}}\boldsymbol{M}\cdot\delta\boldsymbol{q}$ is the configuration change of $\boldsymbol{M}$ with $\boldsymbol{z}$ held fixed.
+Pair both sides with $\bar{\boldsymbol{z}}$ and use the symmetry of $\boldsymbol{M}(\boldsymbol{q})^{-1}$ to move it onto $\bar{\boldsymbol{z}}$, defining the adjoint vector $\bar{\boldsymbol{w}} := \boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{z}}$ (a second matrix-free solve reusing the primal factors):
+\begin{equation}
+  \bar{\boldsymbol{z}}\cdot\delta\boldsymbol{z}
+  = \bar{\boldsymbol{z}}\cdot\boldsymbol{M}(\boldsymbol{q})^{-1}\bigl(\delta\boldsymbol{x} - (\delta\boldsymbol{M})\,\boldsymbol{z}\bigr)
+  = \bar{\boldsymbol{w}}\cdot\delta\boldsymbol{x} - \bar{\boldsymbol{w}}\cdot\bigl((\delta\boldsymbol{M})\,\boldsymbol{z}\bigr).
 \end{equation}
-With $\bar{\boldsymbol{w}}=\boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{z}}$ (a second solve, using the symmetry of $\boldsymbol{M}^{-1}$),
-$\bar{\boldsymbol{z}}\cdot d\boldsymbol{z}=-\bar{\boldsymbol{w}}\cdot(\partial_q\boldsymbol{M}\cdot d\boldsymbol{q})\,\boldsymbol{z}$, and the right side is the $\bar{\boldsymbol{q}}$ of
-equation~\eqref{eq:mass-matvec-vjp} evaluated at $\boldsymbol{x}=\boldsymbol{z}$ with output cotangent $\bar{\boldsymbol{w}}$, negated. Hence
+The first term immediately gives $\bar{\boldsymbol{x}} = \bar{\boldsymbol{w}}$.
+In the second term, $\bar{\boldsymbol{w}}\cdot((\delta\boldsymbol{M})\,\boldsymbol{z})$ is the exact configuration pairing of the forward product $(\boldsymbol{q},\boldsymbol{z})\mapsto\boldsymbol{M}(\boldsymbol{q})\boldsymbol{z}$ evaluated at the fixed vector $\boldsymbol{x}=\boldsymbol{z}$ with output cotangent $\bar{\boldsymbol{w}}$, so its gradient is the $\bar{\boldsymbol{q}}$ of equation~\eqref{eq:mass-matvec-vjp}, negated:
 \begin{equation}
   \bar{\boldsymbol{x}}=\bar{\boldsymbol{w}}=\boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{z}},
   \qquad
@@ -124,3 +131,25 @@ and setting $\boldsymbol{w}=\boldsymbol{M}^{-1}\bar{\boldsymbol{z}}$ gives
 $\bar{\boldsymbol{x}}=\boldsymbol{w}$ and $\bar{\boldsymbol{q}}$ equal to the negative mass-product pullback at
 $(\boldsymbol{q},\boldsymbol{z})$ with seed $\boldsymbol{w}$. These recover the earlier VJPs directly and
 provide an independent tangent/adjoint consistency check.
+
+\subsection{Mass-matrix product pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Matrix-free $\boldsymbol{M}\boldsymbol{x}$, $\boldsymbol{M}^{-1}\boldsymbol{x}$, and their VJPs in $O(N_b)$}]
+# --- MassMatvec($\boldsymbol{q}, \boldsymbol{x}$) $\to \boldsymbol{y} = \boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$ ---
+set $\delta\boldsymbol{\mathcal{A}}_0 = \boldsymbol{0}$
+for $i = 1$ to $N_b - 1$:
+    $\delta\boldsymbol{\mathcal{A}}_i = \Ad{\boldsymbol{T}_i} \delta\boldsymbol{\mathcal{A}}_{\pi(i)} + \boldsymbol{\mathcal{S}}_i \boldsymbol{x}_i$,   $\delta\boldsymbol{\mathcal{F}}_i = \boldsymbol{\mathcal{I}}_i \delta\boldsymbol{\mathcal{A}}_i$
+for $i = N_b - 1$ down to $1$:
+    $\boldsymbol{y}_i = \boldsymbol{\mathcal{S}}_i\transpose \delta\boldsymbol{\mathcal{F}}_i + \boldsymbol{A}_i \boldsymbol{x}_i$
+    if $\pi(i) > 0$: $\delta\boldsymbol{\mathcal{F}}_{\pi(i)} \mathrel{+}= \Ad{\boldsymbol{T}_i}\transpose \delta\boldsymbol{\mathcal{F}}_i$
+
+# --- InverseMassMatvec($\boldsymbol{q}, \boldsymbol{x}$) $\to \boldsymbol{z} = \boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$ ---
+run position-only ABA backward inertia pass $\to (\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$
+$\boldsymbol{z} \leftarrow \mathrm{MassSolve}(\boldsymbol{r} = \boldsymbol{x};\, \boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$
+
+# --- MassMatvec-VJP($\boldsymbol{q}, \boldsymbol{x};\, \bar{\boldsymbol{y}}$) and InverseMassMatvec-VJP($\boldsymbol{q}, \boldsymbol{x};\, \bar{\boldsymbol{z}}$) ---
+# For $\boldsymbol{y} = \boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$ (zero gravity): $\bar{\boldsymbol{q}} = \bar{\boldsymbol{q}}^{\mathrm{RNEA}}(\boldsymbol{q}, \boldsymbol{0}, \boldsymbol{x};\, \bar{\boldsymbol{y}})$,   $\bar{\boldsymbol{x}} = \mathrm{MassMatvec}(\boldsymbol{q}, \bar{\boldsymbol{y}})$
+# For $\boldsymbol{z} = \boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$:
+$\bar{\boldsymbol{w}} \leftarrow \mathrm{MassSolve}(\boldsymbol{r} = \bar{\boldsymbol{z}};\, \boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$              # reuses primal factors
+return $\bar{\boldsymbol{x}} = \bar{\boldsymbol{w}}$,   $\bar{\boldsymbol{q}} = -\bar{\boldsymbol{q}}^{M}(\boldsymbol{q}, \boldsymbol{z};\, \bar{\boldsymbol{w}})$
+\end{lstlisting}

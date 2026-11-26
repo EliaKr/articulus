@@ -1,6 +1,16 @@
 \section{Constrained dynamics}
 \label{sec:impl-constrained-dynamics}
 
+\begin{ataglance}
+\textbf{Math reference.} Math.~Section~\ref{math:sec:constrained-dynamics} (primal) and
+Section~\ref{math:sec:constrained-derivatives} (derivatives).
+
+\textbf{Core headers.} \code{core/constrained\_aba.hpp}, \code{core/constrained\_aba\_jvp.hpp},
+\code{core/constrained\_aba\_vjp.hpp}, \code{core/constrained\_aba\_derivatives.hpp},
+\code{algorithm/detail/constraint\_dense.hpp}, and kept-factor helpers in
+\code{algorithm/simd/detail/constrained\_factors.hpp}.
+\end{ataglance}
+
 \subsection{Contract}
 
 \code{constrained\_dynamics.hpp} solves the forward dynamics under a \code{ContactSet},

@@ -165,6 +165,25 @@ backward pass:
 \end{equation}
 The mimic folding is the same as for the Jacobian.
 
+\subsection{Center-of-mass and Jacobian-rate pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Center-of-mass state, COM Jacobian, and Jacobian time derivative}]
+require world poses ${}^{W}\!\boldsymbol{T}_i$ and world velocities $\boldsymbol{\mathcal{V}}_i^W$
+for $i = 1$ to $N_b - 1$:
+    $\boldsymbol{x}_i = {}^{W}\!\boldsymbol{t}_i + {}^{W}\!\boldsymbol{R}_i \boldsymbol{c}_i$,   $\dot{\boldsymbol{x}}_i = \boldsymbol{\nu}_i^W + \boldsymbol{\omega}_i^W \times \boldsymbol{x}_i$
+    $m_i^{\mathrm{sub}} = m_i$,   $\boldsymbol{h}_i = m_i \boldsymbol{x}_i$,   $\dot{\boldsymbol{h}}_i = m_i \dot{\boldsymbol{x}}_i$
+
+for $i = N_b - 1$ down to $1$:                       # accumulate subtree masses and moments
+    if $\pi(i) > 0$:
+        $m_{\pi(i)}^{\mathrm{sub}} \mathrel{+}= m_i^{\mathrm{sub}}$,   $\boldsymbol{h}_{\pi(i)} \mathrel{+}= \boldsymbol{h}_i$,   $\dot{\boldsymbol{h}}_{\pi(i)} \mathrel{+}= \dot{\boldsymbol{h}}_i$
+
+$m_{\mathrm{tot}} = \sum_{i \ge 1} m_i$,   $\boldsymbol{x}_{\mathrm{com}} = \frac{1}{m_{\mathrm{tot}}} \sum_{i \ge 1} m_i \boldsymbol{x}_i$
+for each joint coordinate $k$ on body $j = b(k)$:
+    $\boldsymbol{\mathcal{S}}_k^W = (\boldsymbol{\omega}_k, \boldsymbol{\nu}_{0,k}) = \Ad{{}^{W}\!\boldsymbol{T}_j} \boldsymbol{\mathcal{S}}_k^{\mathrm{loc}}$
+    $\dot{\boldsymbol{\mathcal{S}}}_k^W = (\dot{\boldsymbol{\omega}}_k, \dot{\boldsymbol{\nu}}_{0,k}) = \boldsymbol{\mathcal{V}}_j^W \times \boldsymbol{\mathcal{S}}_k^W$
+    $\boldsymbol{J}_{\mathrm{com},k} = (m_j^{\mathrm{sub}} \boldsymbol{\nu}_{0,k} + \boldsymbol{\omega}_k \times \boldsymbol{h}_j) / m_{\mathrm{tot}}$
+    $\dot{\boldsymbol{J}}_{\mathrm{com},k} = (m_j^{\mathrm{sub}} \dot{\boldsymbol{\nu}}_{0,k} + \dot{\boldsymbol{\omega}}_k \times \boldsymbol{h}_j + \boldsymbol{\omega}_k \times \dot{\boldsymbol{h}}_j) / m_{\mathrm{tot}}$
+\end{lstlisting}
 
 \begin{workedexample}{center of mass and $\dot{\boldsymbol{J}}$ of the planar arm}
 Take the arm of Section~\ref{sec:running-example} at $\boldsymbol{q}=(0,\pi/2)$: masses $m=1$, link COMs at

@@ -1,6 +1,36 @@
 \section{Analytical derivatives, JVP, and VJP}
 \label{sec:impl-derivatives}
 
+\begin{ataglance}
+\textbf{Math reference.} Math.~Part~\ref{math:part:derivatives} (RNEA-JVP and ABA-JVP in
+Sections~\ref{math:sec:rnea-jvp}--\ref{math:sec:aba-jvp}, RNEA-VJP and ABA-VJP in
+Sections~\ref{math:sec:rnea-vjp}--\ref{math:sec:aba-vjp}) and Part~\ref{math:part:dense-derivatives}
+(dense Jacobians in Sections~\ref{math:sec:guide-derivatives}--\ref{math:sec:aba-derivatives}).
+
+\textbf{Core headers.} \code{core/rnea\_jvp.hpp}, \code{core/aba\_jvp.hpp},
+\code{core/rnea\_vjp.hpp}, \code{core/aba\_vjp.hpp}, \code{core/rnea\_derivatives.hpp}, and
+\code{core/aba\_derivatives.hpp} (mimic variants in \code{aba\_jvp\_mimic.hpp} and
+\code{aba\_vjp\_mimic.hpp}).
+
+\textbf{Kept-factor VJPs.} For frameworks that split forward and backward calls (\code{articulus.torch}),
+internal helpers (\code{simd/detail/aba\_factors.hpp}, \code{cuda/detail/aba\_factors.hpp},
+\code{simd/detail/rnea\_state.hpp}, \code{src/cuda/aba\_factors.cu}, \code{src/cuda/rnea\_state.cu},
+\code{src/cuda/detail/kept\_factors\_context.hpp}) retain the primal ABA factorization or RNEA
+state from the forward pass so the backward pass skips recomputing the primal factorization.
+\end{ataglance}
+
+\subsection{Matrix-free JVPs, VJPs, and kept-factor reuse}
+
+The public \code{rnea\_jvp}, \code{aba\_jvp}, \code{rnea\_vjp}, and \code{aba\_vjp} calls compute
+both the primal output and the directional tangent or cotangent in a single call, running the
+exact local-frame passes of Math.~Sections~\ref{math:sec:rnea-jvp}--\ref{math:sec:aba-vjp}.
+When a caller invokes forward and backward separately (as in PyTorch autograd), retaining the
+per-body ABA factors $(\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i)$ and primal acceleration via
+\code{aba\_keep\_factors} lets \code{aba\_vjp\_from\_factors} proceed straight to the
+matrix-free $\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}$ solve and RNEA reverse sweep without
+re-running ABA's inertia elimination. Analogous kept-state paths exist for RNEA,
+\code{inverse\_mass\_matvec}, and constrained dynamics.
+
 \subsection{Verification}
 \label{sec:guide-derivative-tests}
 
@@ -116,7 +146,7 @@ lanes of all outputs, and CUDA poisons all outputs of the failed robot and canno
 throw.
 
 
-\paragraph{Verification.} In addition to Section~\ref{sec:guide-derivative-tests}'s oracles
+\paragraph{Verification of JVPs.} In addition to Section~\ref{sec:guide-derivative-tests}'s oracles
 (the dense Jacobians of Math.~equation~\eqref{math:eq:guide-aba-chain}, and finite differences), the identity
 $\mathrm{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*)=\boldsymbol{\tau}$ gives an \emph{exact}, discretization-free round trip with no finite-difference
 step: feeding $(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{a}=\delta\ddot{\boldsymbol{q}})$ back through RNEA-JVP must reproduce
@@ -126,10 +156,9 @@ Two further special cases are exact oracles on their own: $\delta \boldsymbol{q}
 $\delta\ddot{\boldsymbol{q}}=\boldsymbol{M}^{-1}\delta\boldsymbol{\tau}$ (validating the matrix-free solve independently of RNEA-JVP), and
 $\delta\boldsymbol{\tau}=0$ must give $\delta\ddot{\boldsymbol{q}}=-\boldsymbol{M}^{-1}\boldsymbol{g}$.
 
-
-\paragraph{Verification.} Two independent, non-finite-difference oracles: the dense Jacobians
+\paragraph{Verification of RNEA-VJP.} Two independent, non-finite-difference oracles: the dense Jacobians
 of \code{rnea\_derivatives}/\code{crba}, contracted with $\bar{\boldsymbol{\tau}}$
-($\bar{\boldsymbol{q}}={}^{}\partial\boldsymbol{\tau}/\partial \boldsymbol{q}\transpose\bar{\boldsymbol{\tau}}$, likewise $\bar{\boldsymbol{v}}$, and
+($\bar{\boldsymbol{q}}=(\partial\boldsymbol{\tau}/\partial \boldsymbol{q})\transpose\bar{\boldsymbol{\tau}}$, likewise $\bar{\boldsymbol{v}}$, and
 $\bar{\boldsymbol{a}}=\boldsymbol{M}\bar{\boldsymbol{\tau}}$ since $\boldsymbol{M}$ is symmetric); and the adjoint identity
 $\bar{\boldsymbol{\tau}}\cdot\delta\boldsymbol{\tau}=\bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\cdot\delta \boldsymbol{v}+\bar{\boldsymbol{a}}\cdot\delta \boldsymbol{a}$ against
 \code{rnea\_jvp}'s own (independently verified) $\delta\boldsymbol{\tau}$, for every tangent direction --
@@ -137,11 +166,10 @@ exact to floating-point precision, not approximate. Both are checked with and wi
 joints, and a negative control (sabotaging one sign or one multiplier and confirming the
 specific expected check fails) accompanies every new identity above, on every backend.
 
-
-\paragraph{Verification.} The dense Jacobians of \code{aba\_derivatives} contracted with
+\paragraph{Verification of ABA-VJP.} The dense Jacobians of \code{aba\_derivatives} contracted with
 $\bar{\boldsymbol{a}}$ ($\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}}$ each $\partial(\cdot)/\partial(\cdot)\transpose\bar{\boldsymbol{a}}$), and
 the adjoint identity $\bar{\boldsymbol{a}}\cdot\delta\ddot{\boldsymbol{q}}=\bar{\boldsymbol{\tau}}\cdot\delta\boldsymbol{\tau}+\bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\cdot\delta \boldsymbol{v}$ against \code{aba\_jvp}'s own $\delta\ddot{\boldsymbol{q}}$, for every tangent direction --
-again exact, not approximate, and checked with a negative control on every backend.
+again exact, not approximate, and checked with a negative control on every backend (including kept-factor parity in \code{tests/core/vjp\_tests.cpp}, \code{tests/simd/vjp\_tests.cpp}, and \code{tests/cuda/vjp\_tests.cu}).
 
 \subsubsection{A buffer-aliasing pitfall specific to VJP}
 \label{sec:guide-vjp-pitfalls}

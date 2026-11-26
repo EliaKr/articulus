@@ -1,6 +1,15 @@
 \section{Coriolis matrix and nonlinear effects}
 \label{sec:impl-coriolis}
 
+\begin{ataglance}
+\textbf{Math reference.} Math.~Section~\ref{math:sec:nonlinear-effects} (primal) and
+Section~\ref{math:sec:quantity-derivatives} (derivatives).
+
+\textbf{Core headers.} \code{core/coriolis.hpp}, \code{core/coriolis\_jvp.hpp},
+\code{core/coriolis\_vjp.hpp}, \code{core/dynamics\_products.hpp}, and
+\code{core/dense\_derivatives.hpp}.
+\end{ataglance}
+
 \subsection{Contract}
 
 \code{nonlinear\_effects(q, v)} is \code{rnea(q, v, 0)}. It follows RNEA's convention, in which
@@ -57,6 +66,15 @@ of its own, since $\bar{\boldsymbol{y}}\cdot \boldsymbol{C}^{\mathsf T}\boldsymb
 
 \section{Centroidal dynamics}
 \label{sec:impl-centroidal}
+
+\begin{ataglance}
+\textbf{Math reference.} Math.~Section~\ref{math:sec:centroidal} (primal) and
+Section~\ref{math:sec:quantity-derivatives} (derivatives).
+
+\textbf{Core headers.} \code{core/centroidal.hpp}, \code{core/centroidal\_derivatives.hpp},
+\code{core/centroidal\_jvp.hpp}, \code{core/centroidal\_vjp.hpp}, and
+\code{core/dense\_derivatives.hpp}.
+\end{ataglance}
 
 \subsection{Contract and conventions}
 
@@ -226,6 +244,15 @@ differences of a body turned by $\mathrm{Exp}(\varepsilon \boldsymbol{w})$, $\bo
 and $\boldsymbol{B}\boldsymbol{\mathcal{V}}=\boldsymbol{\mathcal{V}}\times^{*}(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$, and the cotangent of $\boldsymbol{B}$ as the adjoint of its bilinear tangent. SIMD and CUDA are compared with the scalar results robot by robot in both array layouts and precisions.
 
 \section{Gravity and energy}
+\label{sec:impl-energy}
+
+\begin{ataglance}
+\textbf{Math reference.} Math.~Section~\ref{math:sec:nonlinear-effects} (primal) and
+Section~\ref{math:sec:quantity-derivatives} (derivatives).
+
+\textbf{Core headers.} \code{core/energy.hpp}, \code{core/energy\_jvp.hpp}, and
+\code{core/energy\_vjp.hpp}, dispatched through \code{run\_dynamics\_product}.
+\end{ataglance}
 
 \subsection{Contract}
 

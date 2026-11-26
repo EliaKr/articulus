@@ -72,20 +72,36 @@ and the workflow for extending the library safely.
 \clearpage
 \part{Algorithm by algorithm}
 \label{part:algorithms}
+
+\begin{ataglance}[Algorithm by algorithm at a glance]
+\textbf{How this part is ordered.} The sections follow the same progression as
+\emph{Articulus: Mathematics and Algorithms}: configuration and kinematics first, then the core
+unconstrained dynamics (RNEA, CRBA, ABA, direct $\boldsymbol{M}^{-1}$, Coriolis, centroidal
+quantities, gravity and energy), then structural extensions (contacts, constrained dynamics, mimic
+joints), then analytical derivatives and mass-matrix products (including kept-factor VJP reuse),
+and finally differentiable simulation steps.
+
+\textbf{What each section covers.} Derivations live in the companion Mathematics guide and are
+cited rather than repeated. Each section states the API contract, maps the pseudocode onto the
+shared core headers, documents backend divergences and scratch layout, and lists failure semantics
+and test oracles.
+\end{ataglance}
+
 \input{implementation/10_configuration.tex}
 \input{implementation/11_kinematics.tex}
 \input{implementation/12_jacobians.tex}
 \input{implementation/13_center_of_mass.tex}
 \input{implementation/14_rnea.tex}
-\input{implementation/15_aba.tex}
 \input{implementation/16_crba.tex}
+\input{implementation/15_aba.tex}
 \input{implementation/17_inverse_mass_matrix.tex}
-\input{implementation/18_derivatives.tex}
-\input{implementation/19_mass_products.tex}
 \input{implementation/19b_coriolis_centroidal.tex}
 \input{implementation/19c_contacts.tex}
 \input{implementation/19d_constrained_dynamics.tex}
 \input{implementation/20_mimic.tex}
+\input{implementation/18_derivatives.tex}
+\input{implementation/19_mass_products.tex}
+\input{implementation/20b_simulation.tex}
 
 \clearpage
 \part{Bindings}

@@ -1,26 +1,25 @@
-\section{Directional derivatives: JVP}
+\section{RNEA-JVP: forward-mode inverse dynamics}
 \label{sec:guide-jvp}
+\label{sec:rnea-jvp}
 
 \begin{ataglance}
-\textbf{Goal.} Given one tangent direction $(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{a})$ (RNEA) or
-$(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta\boldsymbol{\tau})$ (ABA), compute $\delta\boldsymbol{\tau}$ or $\delta\ddot{\boldsymbol{q}}$ directly, in
-$O(N_b)$, without ever assembling $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$, $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$, or $\boldsymbol{M}^{-1}$.
+\textbf{Goal.} Given one tangent direction $(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{a})$ (and optional
+external-wrench tangent $\delta\boldsymbol{\mathcal{F}}^{\mathrm{ext}}$), compute $\delta\boldsymbol{\tau}$ of inverse dynamics
+directly in $O(N_b)$, without ever assembling $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ or $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$.
 
-\textbf{Picture.} Section~\ref{sec:rnea-derivatives} differentiates one coordinate $k$ at a time and assembles the
-results into a matrix, in world axes, to get every column cheaply at once. A Jacobian-vector
-product (JVP) instead carries a second, lighter spatial quantity -- the directional derivative
-itself -- alongside each body's primal velocity, acceleration, and force, through the \emph{same}
-local-frame tree pass RNEA/ABA already runs, for a general linear combination of coordinates at once.
+\textbf{Picture.} Dense derivatives (Part~\ref{part:dense-derivatives}) differentiate one coordinate $k$ at a time and assemble the
+results into a matrix, in world axes, to get every column cheaply at once. A Jacobian--vector
+product (JVP) instead carries a second, lighter spatial quantity --- the directional derivative
+itself --- alongside each body's primal velocity, acceleration, and force, through the \emph{same}
+local-frame tree pass RNEA already runs, for a general linear combination of coordinates at once.
 
 \textbf{When to prefer it.} One or a few input directions, rather than an entire linearization.
-For ordinary trees with bounded joint dimension, a product costs $O(N_b)$ work, compared with
-up to $O(N_bn_v)$ to construct a dense derivative and $O(n_v^2)$ per dense contraction.
-The practical break-even depends on the tree, requested directions, backend, and reuse.
-Mimic-cluster solve costs retain their dependence on cluster size.
+For ordinary trees with bounded joint dimension, one RNEA-JVP costs $O(N_b)$ work, compared with
+up to $O(N_bn_v)$ to construct a dense derivative and $O(n_v^2)$ per dense contraction. Forward-mode
+forward dynamics (ABA-JVP) reuses this exact recursion in Section~\ref{sec:aba-jvp}.
 \end{ataglance}
 
-\subsection{RNEA-JVP}
-\label{sec:rnea-jvp}
+\subsection{Local-frame tangent recursion}
 
 Unlike the dense derivative's world-frame sweep, the JVP stays in each body's own local frame and mirrors
 RNEA's own recursion (equations~\eqref{eq:velocity-recursion}--\eqref{eq:acceleration-recursion},
@@ -120,11 +119,15 @@ coordinates. The armature is also part of the mass operator in ABA's solve.
     =(\Ad{\boldsymbol{T}_i})\transpose\bigl(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}\bigr).
   \label{eq:guide-jvp-identities}
 \end{equation}
-\textbf{Motion.} This is the local (single-joint) counterpart of the Lie-derivative lemma of
-Step~1 (equation~\eqref{eq:guide-lie-derivatives}), which displaces a whole \emph{subtree} by the
-rigid motion $\Exp(\varepsilon\hat{\boldsymbol{\mathcal{S}}}_k)$; here only $\Ad{\boldsymbol{T}_i}$ itself, composed with the
-right-trivialized perturbation $\Exp(\varepsilon\hat{\boldsymbol{\mathcal{D}}}_i)$ of its own joint factor
-(equation~\eqref{eq:right-integration}), is varied.
+\textbf{Motion.} Under the right-trivialized joint perturbation $\boldsymbol{q}_i \oplus \varepsilon\delta\boldsymbol{q}_i$
+(equation~\eqref{eq:right-integration}), the parent-to-child pose transforms as
+${}^{\pi(i)}\!\boldsymbol{T}_i(\varepsilon) = {}^{\pi(i)}\!\boldsymbol{T}_i\,\Exp(\varepsilon\hat{\boldsymbol{\mathcal{D}}}_i)$
+with $\boldsymbol{\mathcal{D}}_i = \boldsymbol{\mathcal{S}}_i\delta\boldsymbol{q}_i$. Inverting both sides gives the child-from-parent
+motion transform $\boldsymbol{T}_i(\varepsilon) = {}^{i}\!\boldsymbol{T}_{\pi(i)}(\varepsilon) = \Exp(-\varepsilon\hat{\boldsymbol{\mathcal{D}}}_i)\,\boldsymbol{T}_i$.
+Taking the adjoint yields $\Ad{\boldsymbol{T}_i(\varepsilon)} = \Ad{\Exp(-\varepsilon\hat{\boldsymbol{\mathcal{D}}}_i)}\Ad{\boldsymbol{T}_i}$,
+and since $\frac{d}{d\varepsilon}\big|_0 \Ad{\Exp(-\varepsilon\hat{\boldsymbol{\mathcal{D}}}_i)} = -\boldsymbol{\mathcal{D}}_i\times$,
+differentiating at $\varepsilon=0$ produces $\delta[\Ad{\boldsymbol{T}_i}m] = -\boldsymbol{\mathcal{D}}_i\times(\Ad{\boldsymbol{T}_i}m)$.
+(In world coordinates, the same mechanism yields the rigid-subtree Lie-derivative lemma used in Part~\ref{part:dense-derivatives}.)
 
 \textbf{Force.} Follows from the motion identity and power duality~\eqref{eq:cross-duality} alone,
 with no further assumption. For any fixed $m$, pair both sides of
@@ -148,76 +151,27 @@ placements cannot distinguish them.
 \end{derivbox}
 
 
-\subsection{ABA-JVP: a matrix-free $\boldsymbol{M}(\boldsymbol{q})^{-1}$ application}
-\label{sec:aba-jvp}
+\subsection{RNEA-JVP pseudocode}
 
-Equation~\eqref{eq:guide-aba-chain} is a statement about dense matrices; contracting it with a
-direction $(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta\boldsymbol{\tau})$ gives, with $\boldsymbol{a}^*$ the ABA-consistent acceleration,
-\begin{equation}
-  \delta\ddot{\boldsymbol{q}} = \boldsymbol{M}(\boldsymbol{q})^{-1}\bigl(\delta\boldsymbol{\tau}-\boldsymbol{g}\bigr),
-  \qquad
-  \boldsymbol{g} := \mathrm{RNEA\text{-}JVP}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*;\,\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{a}=0).
-  \label{eq:guide-aba-jvp}
-\end{equation}
-The right side's $\boldsymbol{g}$ is RNEA-JVP (equations~\eqref{eq:guide-jvp-velocity}--\eqref{eq:guide-jvp-propagation})
-evaluated \emph{at the true $\boldsymbol{a}^*$}, not at $\boldsymbol{a}=0$, with its own acceleration tangent held at zero.
-This single evaluation already equals $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}\,\delta \boldsymbol{q}+\partial\boldsymbol{\tau}/\partial \boldsymbol{v}\,\delta \boldsymbol{v}$
-at $\boldsymbol{a}=\boldsymbol{a}^*$ (equation~\eqref{eq:guide-aba-chain}'s right side), including the $\partial \boldsymbol{M}/\partial \boldsymbol{q}\,\boldsymbol{a}^*$
-term that term structurally contains: RNEA's affinity in $\boldsymbol{a}$ (equation~\eqref{eq:crba-equations-of-motion})
-means differentiating it with $\boldsymbol{a}$ \emph{held fixed at $\boldsymbol{a}^*$} already linearizes $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}^*$ about the
-correct point, with no separate term to add.
+\begin{lstlisting}[style=pseudocode,caption={Matrix-free RNEA-JVP in $O(N_b)$}]
+# RNEA-JVP($\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a};\, \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{a}, \delta\boldsymbol{\mathcal{F}}^{\mathrm{ext}}$)
+set $\boldsymbol{\mathcal{V}}_0 = \delta\boldsymbol{\mathcal{V}}_0 = \boldsymbol{0}$,   $\boldsymbol{\mathcal{A}}_0 = (\boldsymbol{0}, -\boldsymbol{g})$,   $\delta\boldsymbol{\mathcal{A}}_0 = (\boldsymbol{0}, -\delta\boldsymbol{g})$
+for $i = 1, \dots, N_b$:                                # forward primal + tangent pass
+    $\boldsymbol{\mathcal{D}}_i \leftarrow \boldsymbol{\mathcal{S}}_i \delta\boldsymbol{q}_i$,   $\boldsymbol{\mathcal{V}}_{J,i} \leftarrow \boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i$
+    $\boldsymbol{\mathcal{V}}_i^{\mathrm{p}} \leftarrow \Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{V}}_{\pi(i)}$,   $\boldsymbol{\mathcal{V}}_i \leftarrow \boldsymbol{\mathcal{V}}_i^{\mathrm{p}} + \boldsymbol{\mathcal{V}}_{J,i}$
+    $\delta\boldsymbol{\mathcal{V}}_i \leftarrow \Ad{\boldsymbol{T}_i} \delta\boldsymbol{\mathcal{V}}_{\pi(i)} - \boldsymbol{\mathcal{D}}_i \times \boldsymbol{\mathcal{V}}_i^{\mathrm{p}} + \boldsymbol{\mathcal{S}}_i \delta\boldsymbol{v}_i$
+    $\boldsymbol{\mathcal{A}}_i^{\mathrm{p}} \leftarrow \Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{A}}_{\pi(i)}$,   $\boldsymbol{\mathcal{C}}_i \leftarrow \boldsymbol{\mathcal{V}}_i \times \boldsymbol{\mathcal{V}}_{J,i}$,   $\boldsymbol{\mathcal{A}}_i \leftarrow \boldsymbol{\mathcal{A}}_i^{\mathrm{p}} + \boldsymbol{\mathcal{S}}_i \boldsymbol{a}_i + \boldsymbol{\mathcal{C}}_i$
+    $\delta\boldsymbol{\mathcal{A}}_i \leftarrow \Ad{\boldsymbol{T}_i} \delta\boldsymbol{\mathcal{A}}_{\pi(i)} - \boldsymbol{\mathcal{D}}_i \times \boldsymbol{\mathcal{A}}_i^{\mathrm{p}} + \boldsymbol{\mathcal{S}}_i \delta\boldsymbol{a}_i + \delta\boldsymbol{\mathcal{V}}_i \times \boldsymbol{\mathcal{V}}_{J,i} + \boldsymbol{\mathcal{V}}_i \times (\boldsymbol{\mathcal{S}}_i \delta\boldsymbol{v}_i)$
+    $\boldsymbol{\mathcal{F}}_i \leftarrow \boldsymbol{\mathcal{I}}_i \boldsymbol{\mathcal{A}}_i + \boldsymbol{\mathcal{V}}_i \times^* (\boldsymbol{\mathcal{I}}_i \boldsymbol{\mathcal{V}}_i) - \boldsymbol{\mathcal{F}}_i^{\mathrm{ext}}$
+    $\delta\boldsymbol{\mathcal{F}}_i \leftarrow \boldsymbol{\mathcal{I}}_i \delta\boldsymbol{\mathcal{A}}_i + \delta\boldsymbol{\mathcal{V}}_i \times^* (\boldsymbol{\mathcal{I}}_i \boldsymbol{\mathcal{V}}_i) + \boldsymbol{\mathcal{V}}_i \times^* (\boldsymbol{\mathcal{I}}_i \delta\boldsymbol{\mathcal{V}}_i) - \delta\boldsymbol{\mathcal{F}}_i^{\mathrm{ext}}$
 
-The $\boldsymbol{M}(\boldsymbol{q})^{-1}$ application reuses, rather than recomputes, the $\boldsymbol{\mathcal{U}}_i$, $\boldsymbol{D}_i$ (Cholesky
-factor/$\boldsymbol{D}_i^{-1}$) a completed ABA backward pass already leaves on every joint
-(Section~\ref{sec:aba}): a backward elimination of the residual $\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$ through the
-\emph{same} elimination tree, with $\boldsymbol{r}_i$ in place of $\boldsymbol{\tau}_i$ and no bias, velocity, or $\boldsymbol{\mathcal{C}}_i$ term
-(unlike ABA's own backward pass, $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{r}$ is a fixed-$\boldsymbol{q}$ linear solve, not a physical
-acceleration recursion), producing a reduced per-joint $\boldsymbol{y}_i=\boldsymbol{D}_i^{-1}\boldsymbol{u}_i$ exactly as in
-equation~\eqref{eq:aba-reduction} with $\boldsymbol{u}_i=\boldsymbol{r}_i-\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{B}}_i$; then a forward recovery
-mirroring equation~\eqref{eq:aba-forward-joint}, again without the $\boldsymbol{\mathcal{C}}_i$ term, root tangent held
-at $0$ (a nonzero root-acceleration tangent, e.g.\ from a gravity-direction perturbation, belongs
-inside $\boldsymbol{g}$, not inside this solve).
-
-\paragraph{Deriving the residual equation.}
-Let $\boldsymbol{R}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a},\boldsymbol{\tau})=\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})-\boldsymbol{\tau}$.
-At the primal solution $\boldsymbol{R}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*,\boldsymbol{\tau})=0$. Its total differential is
-$\boldsymbol{R}_q\delta \boldsymbol{q}+\boldsymbol{R}_v\delta \boldsymbol{v}+\boldsymbol{M}\delta \boldsymbol{a}-\delta\boldsymbol{\tau}=0$.
-The first two terms are exactly $\boldsymbol{g}$ in
-equation~\eqref{eq:guide-aba-jvp}. Thus the tangent is determined by
-the linear equation $\boldsymbol{M}\delta \boldsymbol{a}=\delta\boldsymbol{\tau}-\boldsymbol{g}$, not by differentiating
-the numerical instructions of each joint factorization.
-
-\paragraph{The two mass-solve sweeps.}
-For a body with local joint block, use the primal ABA factors $\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i$
-and initialize a spatial force $\boldsymbol{\mathcal{B}}_i=0$ at each body. From leaves to root,
-\begin{equation}
-  \boldsymbol{u}_i=\boldsymbol{r}_i-\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{B}}_i,\qquad \boldsymbol{y}_i=\boldsymbol{D}_i^{-1}\boldsymbol{u}_i,\qquad
-  \boldsymbol{\mathcal{B}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose(\boldsymbol{\mathcal{B}}_i+\boldsymbol{\mathcal{U}}_i \boldsymbol{y}_i).
-  \label{eq:jvp-mass-elimination}
-\end{equation}
-For fixed joints the $\boldsymbol{\mathcal{U}}_i \boldsymbol{y}_i$ term is absent. Then set the root spatial
-acceleration direction $\boldsymbol{\mathcal{A}}_0=0$ and recover, from root to leaves,
-\begin{equation}
-  \boldsymbol{\mathcal{A}}_i=\Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{A}}_{\pi(i)},\qquad
-  \boldsymbol{z}_i=\boldsymbol{D}_i^{-1}(\boldsymbol{u}_i-\boldsymbol{\mathcal{U}}_i\transpose \boldsymbol{\mathcal{A}}_i),\qquad
-  \boldsymbol{\mathcal{A}}_i\mathrel{+}=\boldsymbol{\mathcal{S}}_i \boldsymbol{z}_i.
-  \label{eq:jvp-mass-recovery}
-\end{equation}
-The generalized solution is $\boldsymbol{z}=\boldsymbol{M}^{-1}\boldsymbol{r}$, and for this JVP $\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$.
-There is no velocity bias in either sweep. $\boldsymbol{D}_i^{-1}$ denotes a scalar
-division or a solve against the retained small factor, rather than a
-requirement to construct a matrix inverse. Mimic models use the analogous
-clustered right-hand-side solve of Section~\ref{sec:mimic-aba}.
-
-\begin{workedexample}{One ABA direction for the planar arm}
-At the state in Section~\ref{sec:aba-derivatives}, take
-$\delta \boldsymbol{q}=(0,1)$, $\delta \boldsymbol{v}=\delta\boldsymbol{\tau}=0$. RNEA-JVP at $\boldsymbol{a}^*$ gives
-$\boldsymbol{g}=(0.613125,0.613125)$. With the stated $\boldsymbol{M}^{-1}$,
-$\delta \boldsymbol{a}=-\boldsymbol{M}^{-1}\boldsymbol{g}=(0,-1.839375)$, the second column of the dense
-forward-dynamics derivative. Using RNEA at $\boldsymbol{a}=0$ would omit
-$(\delta \boldsymbol{M})\boldsymbol{a}^*$ and give a different result.
-\end{workedexample}
-
+for $i = N_b, \dots, 1$:                                # backward primal + tangent accumulation
+    $\boldsymbol{\tau}_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{F}}_i$,   $\delta\boldsymbol{\tau}_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose \delta\boldsymbol{\mathcal{F}}_i$
+    if $\pi(i) > 0$:
+        $\boldsymbol{\mathcal{F}}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}_i$
+        $\delta\boldsymbol{\mathcal{F}}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose (\delta\boldsymbol{\mathcal{F}}_i + \boldsymbol{\mathcal{D}}_i \times^* \boldsymbol{\mathcal{F}}_i)$
+add joint-local armature, damping, and friction terms to $\boldsymbol{\tau}$ and $\delta\boldsymbol{\tau}$
+\end{lstlisting}
 
 \subsection{Derivatives with respect to external forces}
 

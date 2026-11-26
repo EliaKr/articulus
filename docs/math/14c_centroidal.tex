@@ -66,6 +66,24 @@ velocity of the motion, so $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\bol
 equation~\eqref{eq:centroidal-rate-derivative}. The tangent of $\boldsymbol{\mathcal{A}}_G$ itself along $\delta \boldsymbol{q}$ is therefore $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\delta \boldsymbol{q})$.
 \end{derivbox}
 
+\subsection{Centroidal map pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Composite centroidal momentum $\boldsymbol{\mathcal{H}}_G$, map $\boldsymbol{\mathcal{A}}_G$, and rate $\dot{\boldsymbol{\mathcal{A}}}_G$}]
+require world poses ${}^{W}\!\boldsymbol{T}_i$ and body velocities $\boldsymbol{\mathcal{V}}_i$
+for $i = 1$ to $N_b - 1$:
+    initialize $\boldsymbol{\mathcal{I}}_i^c = \boldsymbol{\mathcal{I}}_i$,   $\dot{\boldsymbol{\mathcal{I}}}_i^c = \boldsymbol{\mathcal{V}}_i \times^* \boldsymbol{\mathcal{I}}_i - \boldsymbol{\mathcal{I}}_i (\boldsymbol{\mathcal{V}}_i \times)$
+for $i = N_b - 1$ down to $1$:                       # accumulate local composites to root
+    if $\pi(i) > 0$:
+        $\boldsymbol{\mathcal{I}}_{\pi(i)}^c \mathrel{+}= \Ad{\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{I}}_i^c \Ad{\boldsymbol{T}_i}$,   $\dot{\boldsymbol{\mathcal{I}}}_{\pi(i)}^c \mathrel{+}= \Ad{\boldsymbol{T}_i}\transpose \dot{\boldsymbol{\mathcal{I}}}_i^c \Ad{\boldsymbol{T}_i}$
+
+compute $m_{\mathrm{tot}}$, $\boldsymbol{c}$, $\dot{\boldsymbol{c}}$ from root composite $\boldsymbol{\mathcal{I}}_0^c$ and $\sum_i \Ad{{}^{i}\!\boldsymbol{T}_W}\transpose \boldsymbol{\mathcal{I}}_i \boldsymbol{\mathcal{V}}_i$
+for each joint coordinate $k$ on body $b = b(k)$:
+    $(\boldsymbol{\mathcal{A}}_W)_k = \Ad{{}^{b}\!\boldsymbol{T}_W}\transpose (\boldsymbol{\mathcal{I}}_b^c \boldsymbol{\mathcal{S}}_k)$
+    $(\dot{\boldsymbol{\mathcal{A}}}_W)_k = \Ad{{}^{b}\!\boldsymbol{T}_W}\transpose (\dot{\boldsymbol{\mathcal{I}}}_b^c \boldsymbol{\mathcal{S}}_k + \boldsymbol{\mathcal{I}}_b^c \dot{\boldsymbol{\mathcal{S}}}_k)$
+    shift $(\boldsymbol{\mathcal{A}}_W)_k$ and $(\dot{\boldsymbol{\mathcal{A}}}_W)_k$ from origin to $\boldsymbol{c}$ via equations~\eqref{eq:centroidal-map}--\eqref{eq:centroidal-rate}
+$\boldsymbol{\mathcal{H}}_G = \boldsymbol{\mathcal{A}}_G \boldsymbol{v}$
+\end{lstlisting}
+
 \begin{workedexample}{the centroidal map of the planar arm}
 At $\boldsymbol{q}=(0,\pi/2)$, $\boldsymbol{c}=(\tfrac{3}{4},\tfrac{1}{4})$ and $m_{\mathrm{tot}}=2$. The linear rows of $\boldsymbol{\mathcal{A}}_G$ are $m_{\mathrm{tot}}\boldsymbol{J}_{\mathrm{com}}$:
 from Section~\ref{sec:com}, $(-\tfrac{1}{2},\tfrac{3}{2})$ and $(-\tfrac{1}{2},0)$ for the two columns. The angular row about $\boldsymbol{z}$,

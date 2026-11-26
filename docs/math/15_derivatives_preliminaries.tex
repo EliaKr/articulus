@@ -1,4 +1,4 @@
-\section{Preliminaries}
+\section{Dense dynamics derivatives: preliminaries and world-frame setup}
 \label{sec:guide-derivatives}
 
 \begin{ataglance}
@@ -118,6 +118,12 @@ because forces convert to the world and add there.
 \end{derivbox}
 
 \begin{derivbox}{The Jacobi identities}
+Section~\ref{sec:rnea-derivatives} repeatedly uses two spatial Jacobi identities:
+\[
+  \boldsymbol{x}\times(\boldsymbol{y}\times\boldsymbol{z})=(\boldsymbol{x}\times\boldsymbol{y})\times\boldsymbol{z}+\boldsymbol{y}\times(\boldsymbol{x}\times\boldsymbol{z}),
+  \qquad
+  (\boldsymbol{x}\times\boldsymbol{y})\times^*\boldsymbol{h}=\boldsymbol{x}\times^*(\boldsymbol{y}\times^*\boldsymbol{h})-\boldsymbol{y}\times^*(\boldsymbol{x}\times^*\boldsymbol{h}).
+\]
 \textbf{Motion version.} Represent a motion $\boldsymbol{x}=(\boldsymbol{\omega}_x,\boldsymbol{\mathcal{V}}_x)$ by the $4\times4$ matrix
 $\hat{\boldsymbol{x}}=\bigl[\begin{smallmatrix}\skewmat{\boldsymbol{\omega}_x}&\boldsymbol{\mathcal{V}}_x\\0&0\end{smallmatrix}\bigr]$. A direct multiplication gives
 \begin{equation}
@@ -128,7 +134,7 @@ $\hat{\boldsymbol{x}}=\bigl[\begin{smallmatrix}\skewmat{\boldsymbol{\omega}_x}&\
 using $\skewmat{\boldsymbol{a}}\skewmat{b}-\skewmat{b}\skewmat{\boldsymbol{a}}=\skewmat{\boldsymbol{a}\times b}$ and $\boldsymbol{\omega}_x\times \boldsymbol{\mathcal{V}}_y-\boldsymbol{\omega}_y\times \boldsymbol{\mathcal{V}}_x=\boldsymbol{\omega}_x\times \boldsymbol{\mathcal{V}}_y+\boldsymbol{\mathcal{V}}_x\times\boldsymbol{\omega}_y$
 (the linear part of $\boldsymbol{x}\times \boldsymbol{y}$). So the spatial cross product is the matrix commutator, and the commutator satisfies
 $[\hat{\boldsymbol{x}},[\hat{\boldsymbol{y}},\hat{\boldsymbol{z}}]]=[[\hat{\boldsymbol{x}},\hat{\boldsymbol{y}}],\hat{\boldsymbol{z}}]+[\hat{\boldsymbol{y}},[\hat{\boldsymbol{x}},\hat{\boldsymbol{z}}]]$ by associativity of matrix
-multiplication. That is the first identity of equation~\eqref{eq:guide-jacobi}.
+multiplication. That proves the motion identity.
 
 \textbf{Force version.} Write $\mathrm{ad}_x=(\boldsymbol{x}\times)$ (a $6\times6$ matrix) so that the first identity reads
 $\mathrm{ad}_{x\times y}=\mathrm{ad}_x\mathrm{ad}_y-\mathrm{ad}_y\mathrm{ad}_x$. Transposing,
@@ -139,5 +145,5 @@ $\mathrm{ad}^*_x=(\boldsymbol{x}\times^*)=-\mathrm{ad}_x\transpose$,
   =-(\mathrm{ad}_y\transpose\mathrm{ad}_x\transpose-\mathrm{ad}_x\transpose\mathrm{ad}_y\transpose)
   =\mathrm{ad}^*_x\mathrm{ad}^*_y-\mathrm{ad}^*_y\mathrm{ad}^*_x ,
 \end{equation}
-that is $(\boldsymbol{x}\times \boldsymbol{y})\times^*\boldsymbol{h}=\boldsymbol{x}\times^*(\boldsymbol{y}\times^*\boldsymbol{h})-\boldsymbol{y}\times^*(\boldsymbol{x}\times^*\boldsymbol{h})$, the second identity.
+that is $(\boldsymbol{x}\times \boldsymbol{y})\times^*\boldsymbol{h}=\boldsymbol{x}\times^*(\boldsymbol{y}\times^*\boldsymbol{h})-\boldsymbol{y}\times^*(\boldsymbol{x}\times^*\boldsymbol{h})$, the force identity.
 \end{derivbox}

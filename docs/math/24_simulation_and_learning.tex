@@ -69,16 +69,31 @@ direction. Each state direction has $2n_v$ entries, even when $n_q>n_v$.
 
 \subsection{The step VJP, in reverse dependency order}
 
-Start with output cotangents $(\bar{\boldsymbol{q}}^+,\bar{\boldsymbol{v}}^+)$. Reverse integration first:
+Start with output cotangents $(\bar{\boldsymbol{q}}^+,\bar{\boldsymbol{v}}^+)$ and expand the inner-product pairing
+$\bar{\boldsymbol{q}}^+\cdot\delta\boldsymbol{q}^+ + \bar{\boldsymbol{v}}^+\cdot\delta\boldsymbol{v}^+$ by substituting
+the forward tangents~\eqref{eq:learning-step-jvp} from last to first.
+First substitute $\delta\boldsymbol{q}^+ = \boldsymbol{G}_q\delta\boldsymbol{q} + \boldsymbol{G}_v\delta\boldsymbol{v}^+$:
+\[
+  \bar{\boldsymbol{q}}^+\cdot\delta\boldsymbol{q}^+ + \bar{\boldsymbol{v}}^+\cdot\delta\boldsymbol{v}^+
+  = (\boldsymbol{G}_q\transpose\bar{\boldsymbol{q}}^+)\cdot\delta\boldsymbol{q}
+    + (\bar{\boldsymbol{v}}^+ + \boldsymbol{G}_v\transpose\bar{\boldsymbol{q}}^+)\cdot\delta\boldsymbol{v}^+.
+\]
+Naming these two intermediate cotangents reverses integration:
 \begin{equation}
   \bar{\boldsymbol{q}}_{\mathrm{int}}=\boldsymbol{G}_q\transpose\bar{\boldsymbol{q}}^+,\qquad
   \boldsymbol{b}=\bar{\boldsymbol{v}}^++\boldsymbol{G}_v\transpose\bar{\boldsymbol{q}}^+.
   \label{eq:learning-step-integration-vjp}
 \end{equation}
-The sum in $\boldsymbol{b}$ collects the direct velocity-output path and the path through
-the configuration output. Reverse the velocity update: it contributes $\boldsymbol{b}$
-to the input velocity and $\Delta t\,\boldsymbol{b}$ to the dynamics output. One dynamics VJP
-seeded with $\bar{\boldsymbol{a}}=\Delta t\,\boldsymbol{b}$ then yields
+The sum in $\boldsymbol{b}$ collects both ways $\boldsymbol{v}^+$ affects the next state: directly through
+the velocity output and indirectly through the configuration update $\operatorname{integrate}(\boldsymbol{q},\boldsymbol{v}^+,\Delta t)$.
+Next substitute $\delta\boldsymbol{v}^+ = \delta\boldsymbol{v} + \Delta t\,\delta\boldsymbol{a}$ into $\boldsymbol{b}\cdot\delta\boldsymbol{v}^+$:
+\[
+  \bar{\boldsymbol{q}}_{\mathrm{int}}\cdot\delta\boldsymbol{q} + \boldsymbol{b}\cdot(\delta\boldsymbol{v} + \Delta t\,\delta\boldsymbol{a})
+  = \bar{\boldsymbol{q}}_{\mathrm{int}}\cdot\delta\boldsymbol{q} + \boldsymbol{b}\cdot\delta\boldsymbol{v} + (\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{a}.
+\]
+The last term is a single dynamics VJP seeded with $\bar{\boldsymbol{a}}=\Delta t\,\boldsymbol{b}$; substituting
+$(\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{a} = (\boldsymbol{F}_q\transpose\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{q} + (\boldsymbol{F}_v\transpose\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{v} + (\boldsymbol{F}_u\transpose\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{u}$
+and grouping coefficients yields
 \begin{equation}
   \bar{\boldsymbol{q}}=\bar{\boldsymbol{q}}_{\mathrm{int}}+\boldsymbol{F}_q\transpose(\Delta t\,\boldsymbol{b}),\qquad
   \bar{\boldsymbol{v}}=\boldsymbol{b}+\boldsymbol{F}_v\transpose(\Delta t\,\boldsymbol{b}),\qquad
@@ -211,6 +226,35 @@ For a single VJP, the required local primal quantities may be retained or
 recomputed. Reusing a mass factorization within that evaluation does not
 mean factors for every time step are retained across an entire rollout.
 No universal backward/forward timing ratio follows from the algebra.
+
+\subsection{Step and rollout pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Semi-implicit Euler StepJVP, StepVJP, and closed-loop BPTT rollout}]
+# --- StepJVP($\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{u}, \Delta t;\, \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{u}$) ---
+$\delta\boldsymbol{a} \leftarrow \mathrm{ABA\text{-}JVP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{u};\, \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{u})$
+$\delta\boldsymbol{v}^+ \leftarrow \delta\boldsymbol{v} + \Delta t\,\delta\boldsymbol{a}$
+$\delta\boldsymbol{q}^+ \leftarrow \mathrm{IntegrateJVP}(\boldsymbol{q}, \boldsymbol{v}^+, \Delta t;\, \delta\boldsymbol{q}, \delta\boldsymbol{v}^+)$
+return $(\delta\boldsymbol{q}^+, \delta\boldsymbol{v}^+)$
+
+# --- StepVJP($\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{u}, \Delta t;\, \bar{\boldsymbol{q}}^+, \bar{\boldsymbol{v}}^+$) ---
+$(\bar{\boldsymbol{q}}_{\mathrm{int}}, \bar{\boldsymbol{v}}_{\mathrm{int}}) \leftarrow \mathrm{IntegrateVJP}(\boldsymbol{q}, \boldsymbol{v}^+, \Delta t;\, \bar{\boldsymbol{q}}^+)$
+$\boldsymbol{b} \leftarrow \bar{\boldsymbol{v}}^+ + \bar{\boldsymbol{v}}_{\mathrm{int}}$                                # sum direct and configuration paths
+$(\bar{\boldsymbol{q}}^{\mathrm{dyn}}, \bar{\boldsymbol{v}}^{\mathrm{dyn}}, \bar{\boldsymbol{u}}) \leftarrow \mathrm{ABA\text{-}VJP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{u};\, \bar{\boldsymbol{a}} = \Delta t\, \boldsymbol{b})$
+return $\bar{\boldsymbol{q}} \leftarrow \bar{\boldsymbol{q}}_{\mathrm{int}} + \bar{\boldsymbol{q}}^{\mathrm{dyn}}$,   $\bar{\boldsymbol{v}} \leftarrow \boldsymbol{b} + \bar{\boldsymbol{v}}^{\mathrm{dyn}}$,   $\bar{\boldsymbol{u}}$
+
+# --- Closed-loop BPTT for $\boldsymbol{u}_t = \pi_\theta(\boldsymbol{x}_t)$ over $t = 0, \dots, N-1$ ---
+for $t = 0, \dots, N - 1$:                              # forward rollout, saving $(\boldsymbol{q}_t, \boldsymbol{v}_t, \boldsymbol{u}_t, \boldsymbol{v}_{t+1})$
+    $\boldsymbol{u}_t \leftarrow \pi_\theta(\boldsymbol{q}_t, \boldsymbol{v}_t)$,   $\boldsymbol{a}_t \leftarrow \mathrm{ABA}(\boldsymbol{q}_t, \boldsymbol{v}_t, \boldsymbol{u}_t)$
+    $\boldsymbol{v}_{t+1} \leftarrow \boldsymbol{v}_t + \Delta t\, \boldsymbol{a}_t$,   $\boldsymbol{q}_{t+1} \leftarrow \mathrm{integrate}(\boldsymbol{q}_t, \boldsymbol{v}_{t+1}, \Delta t)$
+
+$(\bar{\boldsymbol{q}}, \bar{\boldsymbol{v}}) \leftarrow \nabla_x \phi(\boldsymbol{q}_N, \boldsymbol{v}_N)$,   $\bar{\boldsymbol{\theta}} \leftarrow \boldsymbol{0}$
+for $t = N - 1, \dots, 0$:                              # reverse pass through time
+    $(\bar{\boldsymbol{q}}_t^{\mathrm{step}}, \bar{\boldsymbol{v}}_t^{\mathrm{step}}, \bar{\boldsymbol{u}}_t^{\mathrm{step}}) \leftarrow \mathrm{StepVJP}(\boldsymbol{q}_t, \boldsymbol{v}_t, \boldsymbol{u}_t, \Delta t;\, \bar{\boldsymbol{q}}, \bar{\boldsymbol{v}})$
+    $\boldsymbol{g}_t \leftarrow \nabla_u \ell_t(\boldsymbol{x}_t, \boldsymbol{u}_t) + \bar{\boldsymbol{u}}_t^{\mathrm{step}}$
+    $(\bar{\boldsymbol{q}}_t^{\pi}, \bar{\boldsymbol{v}}_t^{\pi}, \bar{\boldsymbol{\theta}}_t) \leftarrow \mathrm{PolicyVJP}(\boldsymbol{x}_t, \boldsymbol{\theta};\, \boldsymbol{g}_t)$
+    $\bar{\boldsymbol{\theta}} \mathrel{+}= \bar{\boldsymbol{\theta}}_t$
+    $(\bar{\boldsymbol{q}}, \bar{\boldsymbol{v}}) \leftarrow \nabla_x \ell_t(\boldsymbol{x}_t, \boldsymbol{u}_t) + (\bar{\boldsymbol{q}}_t^{\mathrm{step}} + \bar{\boldsymbol{q}}_t^{\pi},\; \bar{\boldsymbol{v}}_t^{\mathrm{step}} + \bar{\boldsymbol{v}}_t^{\pi})$
+\end{lstlisting}
 
 \subsection{Validation of a complete pipeline}
 

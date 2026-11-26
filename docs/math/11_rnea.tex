@@ -208,20 +208,23 @@ the child force is frame independent.
 
 \subsection{RNEA pseudocode}
 
-\begin{lstlisting}
-compute Ad[i] from q[i]
-for i = root to last body:
-    VJ = S[i] * joint_speed[i]
-    AJ = S[i] * joint_acceleration[i]
-    V[i] = Ad[i] * V[parent(i)] + VJ
-    gamma[i] = V[i] cross VJ
-    A[i] = Ad[i] * A[parent(i)] + AJ + gamma[i]
-    H[i] = I[i] * V[i]
-    F[i] = I[i] * A[i] + V[i] cross_star H[i] - fext[i]
+\begin{lstlisting}[style=pseudocode,caption={Recursive Newton--Euler Algorithm (RNEA) for inverse dynamics}]
+# Forward pass: kinematics, velocities, accelerations, and body wrenches
+${}^{0}\!\boldsymbol{\mathcal{V}}_0 \leftarrow \boldsymbol{0}$,  ${}^{0}\!\boldsymbol{\mathcal{A}}_0 \leftarrow (\boldsymbol{0},\,-\boldsymbol{g})$
+for $i = 1, \dots, N_b$:
+    compute $\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}$ from $\boldsymbol{q}_i$
+    $\boldsymbol{\mathcal{V}}_{J,i} \leftarrow \boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i$,   $\boldsymbol{\mathcal{A}}_{J,i} \leftarrow \boldsymbol{\mathcal{S}}_i \boldsymbol{a}_i$
+    ${}^{i}\!\boldsymbol{\mathcal{V}}_i \leftarrow \Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}} {}^{\pi(i)}\!\boldsymbol{\mathcal{V}}_{\pi(i)} + \boldsymbol{\mathcal{V}}_{J,i}$
+    ${}^{i}\!\boldsymbol{\mathcal{C}}_i \leftarrow {}^{i}\!\boldsymbol{\mathcal{V}}_i \times \boldsymbol{\mathcal{V}}_{J,i}$
+    ${}^{i}\!\boldsymbol{\mathcal{A}}_i \leftarrow \Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}} {}^{\pi(i)}\!\boldsymbol{\mathcal{A}}_{\pi(i)} + \boldsymbol{\mathcal{A}}_{J,i} + {}^{i}\!\boldsymbol{\mathcal{C}}_i$
+    ${}^{i}\!\boldsymbol{\mathcal{H}}_i \leftarrow {}^{i}\!\boldsymbol{\mathcal{I}}_i\, {}^{i}\!\boldsymbol{\mathcal{V}}_i$
+    ${}^{i}\!\boldsymbol{\mathcal{F}}_i \leftarrow {}^{i}\!\boldsymbol{\mathcal{I}}_i\, {}^{i}\!\boldsymbol{\mathcal{A}}_i + {}^{i}\!\boldsymbol{\mathcal{V}}_i \times^* {}^{i}\!\boldsymbol{\mathcal{H}}_i - {}^{i}\!\boldsymbol{\mathcal{F}}_i^{\mathrm{ext}}$
 
-for i = last body down to root:
-    tau[i] = S[i]^T * F[i]
-    F[parent(i)] += Ad[i]^T * F[i]
+# Backward pass: project joint generalized forces and propagate wrenches to parents
+for $i = N_b, \dots, 1$:
+    $\boldsymbol{\tau}_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose\, {}^{i}\!\boldsymbol{\mathcal{F}}_i$          # plus joint-local armature, damping, friction if enabled
+    if $\pi(i) > 0$:
+        ${}^{\pi(i)}\!\boldsymbol{\mathcal{F}}_{\pi(i)} \mathrel{+}= (\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}})\transpose\, {}^{i}\!\boldsymbol{\mathcal{F}}_i$
 \end{lstlisting}
 
 Note that RNEA needs the local transforms $ \Ad{\boldsymbol{T}_i}$, velocities,
@@ -236,9 +239,6 @@ torque/force pair. There is no reason to construct a $6\times1$ matrix.
 
 Without external forces the subtraction is omitted. With them, the root may also carry a
 wrench.
-where $i$ is body, $B$ is batch size, and $r$ is robot. Components
-$\boldsymbol{c}=0,1,2$ are torque $(\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$ and $\boldsymbol{c}=3,4,5$ are force $(\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$.
-
 
 \begin{workedexample}{gravity and inertia torques of the planar arm}
 Configuration $\boldsymbol{q}=(0,\pi/2)$, $\boldsymbol{v}=0$, so all $\boldsymbol{\mathcal{V}}$ and $\boldsymbol{c}$ terms vanish. Gravity is

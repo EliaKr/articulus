@@ -217,6 +217,23 @@ body does not move, consistent with the world output of the previous
 example.
 \end{workedexample}
 
+\subsection{Jacobian pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Target body or frame geometric Jacobian along its support path}]
+require world poses ${}^{W}\!\boldsymbol{T}_i$ for all bodies; let ${}^{W}\!\boldsymbol{T}_T = (\boldsymbol{R}_T, \boldsymbol{o}_T)$
+set $\boldsymbol{J} = \boldsymbol{0}_{6 \times n_v}$
+$b \leftarrow$ owning body of target $T$
+while $b > 0$:                                       # walk support path $T \to$ root
+    for each joint coordinate $k$ of body $b$:
+        $\boldsymbol{\mathcal{S}}_k^W = \Ad{{}^{W}\!\boldsymbol{T}_b} \, \boldsymbol{\mathcal{S}}_k^{\mathrm{loc}}$            # world-origin column
+        if convention is World:
+            $\boldsymbol{J}_{:,k} = \boldsymbol{\mathcal{S}}_k^W$
+        else if convention is LocalWorldAligned:
+            $\boldsymbol{J}_{:,k} = (\boldsymbol{\omega}_k^W,\; \boldsymbol{\nu}_k^W + \boldsymbol{\omega}_k^W \times \boldsymbol{o}_T)$
+        else if convention is Local:
+            $\boldsymbol{J}_{:,k} = \Ad{({}^{W}\!\boldsymbol{T}_T)^{-1}} \, \boldsymbol{\mathcal{S}}_k^W$
+    $b \leftarrow \pi(b)$
+\end{lstlisting}
 
 \subsection{A support path in a tree}
 

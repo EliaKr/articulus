@@ -1,4 +1,4 @@
-\section{Derivatives of the Coriolis and centroidal quantities}
+\section{Derivatives of energies, Coriolis, and centroidal quantities}
 \label{sec:quantity-derivatives}
 
 \begin{ataglance}
@@ -6,9 +6,10 @@
 $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$, each in one or two passes over the tree.
 
 \textbf{Picture.} Everything here is built from world-frame quantities that ride on the bodies: inertias $\boldsymbol{\mathcal{I}}_i$, columns
-$\boldsymbol{\mathcal{S}}_k$, velocities. A tangent $\delta \boldsymbol{q}$ turns each body with the twist $\boldsymbol{w}_i=\boldsymbol{J}_i\delta \boldsymbol{q}$, so the Lie derivatives of
-equation~\eqref{eq:guide-lie-derivatives}, summed along the path, give every tangent; their duals give every
-cotangent.
+$\boldsymbol{\mathcal{S}}_k$, and twists $\boldsymbol{\mathcal{V}}_i$. Under a configuration tangent $\delta \boldsymbol{q}$, each body $i$ undergoes
+an infinitesimal rigid displacement with world twist $\boldsymbol{w}_i=\boldsymbol{J}_i\delta \boldsymbol{q}$, so every body-fixed world motion vector turns by
+$\boldsymbol{w}_i\times$ and every world inertia turns by $\boldsymbol{w}_i\times^*\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i(\boldsymbol{w}_i\times)$
+(the same rigid-body rates used in Section~\ref{sec:nonlinear-effects}, formalized in Section~\ref{sec:rnea-derivatives}); their duals give every cotangent.
 
 \textbf{You need.} Sections~\ref{sec:nonlinear-effects} and~\ref{sec:centroidal}, the Lie derivatives, and the JVP/VJP
 rules of Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp}.
@@ -62,11 +63,39 @@ $\bar{\boldsymbol{v}}$ comes from the other occurrence of $\boldsymbol{v}$ in th
 which is why differentiating only the inner product's right operand
 would return half the correct velocity gradient.
 
-The direct momentum recursion in equation~\eqref{eq:kinetic-gradient}
-computes the same quantities more economically. On a body-trivialized
-configuration it is unsafe to replace this gradient with a flat-coordinate
-identity involving $\boldsymbol{C}\transpose \boldsymbol{v}$; the definition holds $\boldsymbol{v}$'s body
-components fixed when varying $\boldsymbol{q}$.
+The direct momentum recursion computes the exact gradients of $T(\boldsymbol{q},\boldsymbol{v})$ in one pass up and one pass down, without calling a mass-product VJP. Unroll the velocity recursion~\eqref{eq:velocity-recursion}, $\boldsymbol{\mathcal{V}}_i=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$. Only the joint's own transform depends on the joint's coordinates, and by equation~\eqref{eq:guide-jvp-identities}, for a column $k$ of joint $i$,
+\begin{equation}
+  \frac{\partial \boldsymbol{\mathcal{V}}_i}{\partial q_k}=-\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{U}}_i ,\qquad \boldsymbol{\mathcal{U}}_i=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)} ,
+\end{equation}
+carried rigidly to the subtree. Pairing with the momenta $\boldsymbol{\mathcal{I}}_j\boldsymbol{\mathcal{V}}_j$ gathered over the subtree, $\boldsymbol{\mathcal{H}}_i^C=\sum_{j\in\operatorname{sub}(i)}\Ad{{}^j\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{I}}_j\boldsymbol{\mathcal{V}}_j$, gives
+\begin{equation}
+  \frac{\partial T}{\partial v_k}=\boldsymbol{\mathcal{S}}_k\cdot \boldsymbol{\mathcal{H}}_{b(k)}^C+A_kv_k ,\qquad
+  \frac{\partial T}{\partial q_k}=-\boldsymbol{\mathcal{S}}_k\cdot\bigl(\boldsymbol{\mathcal{U}}_{b(k)}\times^*\boldsymbol{\mathcal{H}}_{b(k)}^C\bigr) .
+  \label{eq:kinetic-gradient}
+\end{equation}
+
+\begin{derivbox}{Why $\partial T/\partial \boldsymbol{q}$ is not $\boldsymbol{C}\transpose \boldsymbol{v}$ on a floating base}
+For flat coordinates the Euler--Lagrange equations give $\boldsymbol{C}\boldsymbol{v}=\dot{\boldsymbol{M}}\boldsymbol{v}-\partial_qT$, and with $\dot{\boldsymbol{M}}=\boldsymbol{C}+\boldsymbol{C}\transpose$
+(Section~\ref{sec:nonlinear-effects}) $\partial_qT=\boldsymbol{C}\transpose \boldsymbol{v}$. A free or spherical joint's velocity, however, is a body twist, and its
+configuration a pose: the equations of motion are the Euler--Poincar\'e equations, with an extra term from the group
+structure. Concretely, $T$ of a floating body in its own body velocity does not depend on its pose at all, so its
+gradient in the base coordinates is zero, while $\boldsymbol{C}\transpose \boldsymbol{v}$ is not. Equation~\eqref{eq:kinetic-gradient} is the
+gradient of the function $T(\boldsymbol{q},\boldsymbol{v})$ as it stands, at fixed body velocities.
+\end{derivbox}
+
+\begin{lstlisting}[style=pseudocode,caption={Direct $O(N_b)$ kinetic-energy gradients $\partial T/\partial(\boldsymbol{q},\boldsymbol{v})$ in body velocities}]
+# Pass 1 (root to leaves): body velocities, parent-transferred twists, and local momenta
+set ${}^{0}\!\boldsymbol{\mathcal{V}}_0 \leftarrow \boldsymbol{0}$
+for $i = 1, \dots, N_b$:
+    $\boldsymbol{\mathcal{U}}_i \leftarrow \Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}\, {}^{\pi(i)}\!\boldsymbol{\mathcal{V}}_{\pi(i)}$,   ${}^{i}\!\boldsymbol{\mathcal{V}}_i \leftarrow \boldsymbol{\mathcal{U}}_i + \boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i$
+    $\boldsymbol{\mathcal{H}}_i^C \leftarrow {}^{i}\!\boldsymbol{\mathcal{I}}_i\, {}^{i}\!\boldsymbol{\mathcal{V}}_i$
+
+# Pass 2 (leaves to root): accumulate subtree momenta and read off eq.~\eqref{eq:kinetic-gradient}
+for $i = N_b, \dots, 1$:
+    $(\partial T/\partial \boldsymbol{v})_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{H}}_i^C + \boldsymbol{A}_i \boldsymbol{v}_i$
+    $(\partial T/\partial \boldsymbol{q})_i \leftarrow -\boldsymbol{\mathcal{S}}_i\transpose\bigl(\boldsymbol{\mathcal{U}}_i \times^* \boldsymbol{\mathcal{H}}_i^C\bigr)$
+    if $\pi(i) > 0$:  $\boldsymbol{\mathcal{H}}_{\pi(i)}^C \mathrel{+}= (\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}})\transpose \boldsymbol{\mathcal{H}}_i^C$
+\end{lstlisting}
 
 \subsection{Gravity and the products}
 
@@ -167,21 +196,59 @@ so the motion of $\boldsymbol{c}$ drops out of $\sum_im_i\bigl(\lVert \boldsymbo
 equation~\eqref{eq:centroidal-inertia-cotangent} is the gradient of the shift alone. The momentum $\boldsymbol{\mathcal{H}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{v}$ of
 the centroidal map at $(\boldsymbol{q},\boldsymbol{v})$ adds its own product derivatives.
 
+\begin{lstlisting}[style=pseudocode,caption={Forward-mode JVP and 3-pass reverse-mode VJP of dense $\boldsymbol{C}$, $\boldsymbol{\mathcal{A}}_G$, and $\dot{\boldsymbol{\mathcal{A}}}_G$}]
+# --- Forward mode (JVP of dense $\boldsymbol{C}, \boldsymbol{\mathcal{A}}_W, \dot{\boldsymbol{\mathcal{A}}}_W$ and centroid shift) ---
+for $i = 1, \dots, N_b$:                                # body twists $\boldsymbol{w}_i = \boldsymbol{J}_i \delta\boldsymbol{q}$ and tangents (eq.~\eqref{eq:dense-tangents})
+    compute $\delta\boldsymbol{\mathcal{S}}_k = \boldsymbol{w}_i \times \boldsymbol{\mathcal{S}}_k$, $\delta\boldsymbol{\mathcal{I}}_i$, $\delta\boldsymbol{\mathcal{V}}_i$, and $\delta\boldsymbol{B}_i = \boldsymbol{B}(\delta\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i) + \boldsymbol{B}(\boldsymbol{\mathcal{V}}_i, \delta\boldsymbol{\mathcal{I}}_i)$
+for $i = N_b, \dots, 1$:                                # accumulate primal & tangent composites upward
+    merge $(\boldsymbol{\mathcal{I}}_i^c, \boldsymbol{B}_i^c, \delta\boldsymbol{\mathcal{I}}_i^c, \delta\boldsymbol{B}_i^c)$ into parent $\pi(i)$
+    differentiate eq.~\eqref{eq:dense-assembly} by product rule $\to \delta\boldsymbol{C}, \delta\boldsymbol{\mathcal{A}}_W, \delta\dot{\boldsymbol{\mathcal{A}}}_W$
+shift $\delta\boldsymbol{\mathcal{A}}_W, \delta\dot{\boldsymbol{\mathcal{A}}}_W$ to COM using $\delta\boldsymbol{c}, \delta\dot{\boldsymbol{c}}$ (and eq.~\eqref{eq:centroidal-inertia-tangent} for $\delta\boldsymbol{\mathcal{I}}_G$)
+
+# --- Reverse mode (3-pass VJP of dense $\boldsymbol{C}, \boldsymbol{\mathcal{A}}_G, \dot{\boldsymbol{\mathcal{A}}}_G$) ---
+pull output seeds $(\bar{\boldsymbol{\mathcal{A}}}_G, \bar{\dot{\boldsymbol{\mathcal{A}}}}_G, \bar{\boldsymbol{\mathcal{I}}}_G)$ through COM shift to $(\bar{\boldsymbol{\mathcal{A}}}_W, \bar{\dot{\boldsymbol{\mathcal{A}}}}_W, \bar{\boldsymbol{c}}, \bar{\dot{\boldsymbol{c}}})$
+# Pass 1 (leaves to root): accumulate primal composites and local adjoints $(\bar{\boldsymbol{\mathcal{S}}}_k, \bar{\dot{\boldsymbol{\mathcal{S}}}}_k, \bar{\boldsymbol{\mathcal{I}}}_b^c, \bar{\boldsymbol{B}}_b^c)$ from $(\bar{\boldsymbol{C}}, \bar{\boldsymbol{\mathcal{A}}}_W, \bar{\dot{\boldsymbol{\mathcal{A}}}}_W)$
+# Pass 2 (root to leaves): prefix-sum $\bar{\boldsymbol{\mathcal{I}}}_i \leftarrow \sum_{b \preceq i} \bar{\boldsymbol{\mathcal{I}}}_b^c$ and $\bar{\boldsymbol{B}}_i \leftarrow \sum_{b \preceq i} \bar{\boldsymbol{B}}_b^c$;
+#                          pull $\bar{\boldsymbol{B}}_i$ through $\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i)$ into $(\bar{\boldsymbol{\mathcal{V}}}_i, \bar{\boldsymbol{\mathcal{I}}}_i)$, and inject $(\bar{\boldsymbol{c}}, \bar{\dot{\boldsymbol{c}}})$
+# Pass 3 (leaves to root): reverse $\boldsymbol{\mathcal{V}}_i$ and $\dot{\boldsymbol{\mathcal{S}}}_k = \boldsymbol{\mathcal{V}}_i \times \boldsymbol{\mathcal{S}}_k \to \bar{\boldsymbol{v}}$;
+#                          sum rigid-motion duals $\boldsymbol{\Phi}_b \leftarrow \sum_{i \in \mathrm{sub}(b)} (\boldsymbol{\rho}(\bar{\boldsymbol{\mathcal{I}}}_i, \boldsymbol{\mathcal{I}}_i) + \sum_{k \in i} \boldsymbol{\mathcal{S}}_k \times^* \bar{\boldsymbol{\mathcal{S}}}_k)$;
+#                          project $\bar{q}_l \leftarrow \boldsymbol{\mathcal{S}}_l \cdot \boldsymbol{\Phi}_{b(l)}$ (eq.~\eqref{eq:dense-duals}--\eqref{eq:rigid-dual})
+\end{lstlisting}
+
 \subsection{The centroidal dynamics}
 
-A coordinate $q_k$ of body $b$ moves only the subtree of $b$, rigidly along $\boldsymbol{\mathcal{S}}_k$. With the subtree sums in $b$'s
-frame of the inertia $\boldsymbol{\mathcal{I}}^c$, its rate $\dot{\boldsymbol{\mathcal{I}}}^c$, the momentum $\boldsymbol{\mathcal{H}}^C$ and the gravity-free Newton--Euler force $\boldsymbol{\mathcal{F}}$, and
-$\boldsymbol{\mathcal{U}}=\Ad{\boldsymbol{T}_b}\boldsymbol{\mathcal{V}}_{\pi}$, $\boldsymbol{\mathcal{A}}'=\Ad{\boldsymbol{T}_b}\boldsymbol{\mathcal{A}}_{\pi}$, the totals change by $\Ad{{}^{b}T_W}\transpose$ of
+A coordinate $q_k$ of body $b$ moves only the subtree of $b$, rigidly along $\boldsymbol{\mathcal{S}}_k$.
+To see how the subtree's total momentum and Newton--Euler force respond in body $b$'s own frame, split the
+effect into two parts: (i)~the rigid turn of the subtree itself adds $\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{H}}^C$ to the
+momentum and $\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}$ to the force, and (ii)~the parent's velocity
+$\boldsymbol{\mathcal{U}}=\Ad{\boldsymbol{T}_b}\boldsymbol{\mathcal{V}}_{\pi}$ and acceleration $\boldsymbol{\mathcal{A}}'=\Ad{\boldsymbol{T}_b}\boldsymbol{\mathcal{A}}_{\pi}$
+are fixed in the parent frame, so turning joint $k$ changes how they appear in body $b$'s frame by
+$\Delta\boldsymbol{\mathcal{V}}=-\boldsymbol{\mathcal{S}}_k\times\boldsymbol{\mathcal{U}}$ and
+$\Delta\boldsymbol{\mathcal{A}}=-\boldsymbol{\mathcal{S}}_k\times\boldsymbol{\mathcal{A}}'-\Delta\boldsymbol{\mathcal{V}}\times\boldsymbol{\mathcal{U}}$
+(by the transform rule~\eqref{eq:guide-jvp-identities} applied at joint $k$, carried rigidly across the subtree).
+With the subtree sums in $b$'s frame of the inertia $\boldsymbol{\mathcal{I}}^c$, its rate $\dot{\boldsymbol{\mathcal{I}}}^c$, the momentum $\boldsymbol{\mathcal{H}}^C$, and the gravity-free Newton--Euler force $\boldsymbol{\mathcal{F}}$, differentiating $\boldsymbol{\mathcal{H}}^C = \boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{V}}$ and $\boldsymbol{\mathcal{F}} = \boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{A}} + \boldsymbol{\mathcal{V}}\times^*(\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{V}})$ against $(\Delta\boldsymbol{\mathcal{V}}, \Delta\boldsymbol{\mathcal{A}})$ gives the changes (expressed in world axes after applying $\Ad{{}^{b}T_W}\transpose$):
 \begin{align}
   \partial_{q_k}\boldsymbol{\mathcal{H}}^C&=\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{H}}^C+\boldsymbol{\mathcal{I}}^c\Delta \boldsymbol{\mathcal{V}} , & \Delta \boldsymbol{\mathcal{V}}&=-\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{U}} , \\
   \partial_{q_k}\boldsymbol{\mathcal{F}}&=\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}+\boldsymbol{\mathcal{I}}^c\Delta \boldsymbol{\mathcal{A}}+\dot{\boldsymbol{\mathcal{I}}}^c\Delta \boldsymbol{\mathcal{V}}+\Delta \boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{H}}^C , & \Delta \boldsymbol{\mathcal{A}}&=-\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{A}}'-\Delta \boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{U}} , \\
   \partial_{v_k}\boldsymbol{\mathcal{F}}&=\dot{\boldsymbol{\mathcal{I}}}^c\boldsymbol{\mathcal{S}}_k+\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{H}}^C+\boldsymbol{\mathcal{I}}^c\bigl((\boldsymbol{\mathcal{U}}+\boldsymbol{\mathcal{V}}_b)\times \boldsymbol{\mathcal{S}}_k\bigr) , & \partial_{a_k}\boldsymbol{\mathcal{F}}&=\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}_k ,
   \label{eq:centroidal-derivatives}
 \end{align}
-the composite form of equations~\eqref{eq:guide-df-dq} and~\eqref{eq:guide-df-dv}: the world-frame $\boldsymbol{C}_c$ of RNEA's
-derivatives is $\boldsymbol{C}_c\boldsymbol{x}=\dot{\boldsymbol{\mathcal{I}}}^c\boldsymbol{x}+\boldsymbol{x}\times^*\boldsymbol{\mathcal{H}}^C$ here. Moved to the center, which moves by $\delta \boldsymbol{c}=(\Ad{{}^{b}T_W}\transpose
+where $\dot{\boldsymbol{\mathcal{I}}}^c\boldsymbol{x}+\boldsymbol{x}\times^*\boldsymbol{\mathcal{H}}^C$ is the exact composite force-velocity coupling that will reappear per body in the dense RNEA derivatives of Section~\ref{sec:rnea-derivatives}. Moved to the center, which moves by $\delta \boldsymbol{c}=(\Ad{{}^{b}T_W}\transpose
 \boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}_k)_f/m_{\mathrm{tot}}$ in $\boldsymbol{q}$, these are the four dense derivatives $\partial \boldsymbol{\mathcal{H}}_G/\partial \boldsymbol{q}$ and $\partial\dot{\boldsymbol{\mathcal{H}}}_G/\partial(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$, the last being $\boldsymbol{\mathcal{A}}_G$, in one forward and one backward pass. $\delta\dot{\boldsymbol{c}}\times \boldsymbol{p}$ does not enter,
 since $\dot{\boldsymbol{c}}\times \boldsymbol{p}=0$ for every $\boldsymbol{q}$.
+
+\begin{lstlisting}[style=pseudocode,caption={Dense centroidal dynamics derivatives $\partial\boldsymbol{\mathcal{H}}_G/\partial\boldsymbol{q}$ and $\partial\dot{\boldsymbol{\mathcal{H}}}_G/\partial(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$}]
+# Pass 1 (root to leaves): local transforms, gravity-free twists $\boldsymbol{\mathcal{V}}_i$, accelerations $\boldsymbol{\mathcal{A}}_i$,
+#                          body momenta $\boldsymbol{\mathcal{H}}_i = \boldsymbol{\mathcal{I}}_i \boldsymbol{\mathcal{V}}_i$, body forces $\boldsymbol{\mathcal{F}}_i$, and $\dot{\boldsymbol{\mathcal{I}}}_i$
+# Pass 2 (leaves to root): accumulate subtree composites $(\boldsymbol{\mathcal{I}}_b^c, \dot{\boldsymbol{\mathcal{I}}}_b^c, \boldsymbol{\mathcal{H}}_b^C, \boldsymbol{\mathcal{F}}_b^c)$ in body $b$'s frame
+for $b = N_b, \dots, 1$:
+    $\boldsymbol{\mathcal{U}} \leftarrow \Ad{\boldsymbol{T}_b}\boldsymbol{\mathcal{V}}_{\pi(b)}$,   $\boldsymbol{\mathcal{A}}' \leftarrow \Ad{\boldsymbol{T}_b}\boldsymbol{\mathcal{A}}_{\pi(b)}$
+    for each coordinate $k$ of body $b$:
+        $\Delta\boldsymbol{\mathcal{V}} \leftarrow -\boldsymbol{\mathcal{S}}_k \times \boldsymbol{\mathcal{U}}$,   $\Delta\boldsymbol{\mathcal{A}} \leftarrow -\boldsymbol{\mathcal{S}}_k \times \boldsymbol{\mathcal{A}}' - \Delta\boldsymbol{\mathcal{V}} \times \boldsymbol{\mathcal{U}}$
+        evaluate $\partial_{q_k}\boldsymbol{\mathcal{H}}^C$, $\partial_{q_k}\boldsymbol{\mathcal{F}}$, $\partial_{v_k}\boldsymbol{\mathcal{F}}$, and $\partial_{a_k}\boldsymbol{\mathcal{F}} = \boldsymbol{\mathcal{I}}_b^c \boldsymbol{\mathcal{S}}_k$ via eq.~\eqref{eq:centroidal-derivatives}
+        transport to world origin by $(\Ad{{}^{b}\!\boldsymbol{T}_W})\transpose$ and shift to COM $\boldsymbol{c}$ (including $\delta\boldsymbol{c}_k$ shift for $\partial/\partial q_k$)
+    if $\pi(b) > 0$:  transform and accumulate $(\boldsymbol{\mathcal{I}}_b^c, \dot{\boldsymbol{\mathcal{I}}}_b^c, \boldsymbol{\mathcal{H}}_b^C, \boldsymbol{\mathcal{F}}_b^c)$ into parent $\pi(b)$
+\end{lstlisting}
 
 \begin{workedexample}{a derivative that vanishes}
 On the planar arm, $\boldsymbol{C}$ depends on $\boldsymbol{q}$ only through $\boldsymbol{\eta}=\tfrac{1}{2}\sin q_2$, and $\partial\boldsymbol{\eta}/\partial q_2=\tfrac{1}{2}\cos
@@ -235,6 +302,26 @@ pullbacks are therefore those of the ordinary Coriolis product with
 vector input $\bar{\boldsymbol{z}}$ and output seed $\boldsymbol{x}$. The vector-input cotangent
 of the transpose product is $\bar{\boldsymbol{x}}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\bar{\boldsymbol{z}}$. This identity
 explains the reuse without forming a derivative tensor of $\boldsymbol{C}$.
+
+\begin{lstlisting}[style=pseudocode,caption={Matrix-free Coriolis product $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{x}$ and $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\transpose\boldsymbol{x}$ JVPs and VJPs in $O(N_b)$}]
+# --- JVP of $\boldsymbol{y} = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{x}$ ---
+for $i = 1, \dots, N_b$:                                # forward pass: primal + tangent fields
+    propagate $(\delta\boldsymbol{\mathcal{V}}_i, \delta\boldsymbol{\mathcal{Y}}_i)$ by the velocity JVP rule on $(\boldsymbol{v},\delta\boldsymbol{v})$ and $(\boldsymbol{x},\delta\boldsymbol{x})$
+    $\delta\boldsymbol{\mathcal{A}}_i \leftarrow \Ad{\boldsymbol{T}_i}\delta\boldsymbol{\mathcal{A}}_{\pi(i)} - \boldsymbol{\mathcal{D}}_i \times (\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}) + \delta\boldsymbol{\mathcal{V}}_i \times (\boldsymbol{\mathcal{S}}_i\boldsymbol{x}_i) + \boldsymbol{\mathcal{V}}_i \times (\boldsymbol{\mathcal{S}}_i\delta\boldsymbol{x}_i)$
+    $\delta\boldsymbol{\mathcal{F}}_i \leftarrow \boldsymbol{\mathcal{I}}_i\delta\boldsymbol{\mathcal{A}}_i + \boldsymbol{B}(\delta\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{Y}}_i + \boldsymbol{B}(\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i)\delta\boldsymbol{\mathcal{Y}}_i$
+for $i = N_b, \dots, 1$:                                # backward force accumulation
+    $\delta\boldsymbol{y}_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose \delta\boldsymbol{\mathcal{F}}_i$
+    if $\pi(i) > 0$:  $\delta\boldsymbol{\mathcal{F}}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose(\delta\boldsymbol{\mathcal{F}}_i + \boldsymbol{\mathcal{D}}_i \times^* \boldsymbol{\mathcal{F}}_i)$
+
+# --- VJP of $\boldsymbol{y} = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{x}$ ---
+broadcast $\bar{\boldsymbol{\mathcal{F}}}_i \leftarrow \boldsymbol{\mathcal{S}}_i\bar{\boldsymbol{y}}_i + \Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)}$ (root to leaves) and accumulate transform cotangent into $\bar{\boldsymbol{q}}_i$
+for $i = N_b, \dots, 1$:
+    $\bar{\boldsymbol{\mathcal{A}}}_i \leftarrow \boldsymbol{\mathcal{I}}_i\bar{\boldsymbol{\mathcal{F}}}_i$,   $\bar{\boldsymbol{\mathcal{Y}}}_i \leftarrow \boldsymbol{B}(\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i)\transpose \bar{\boldsymbol{\mathcal{F}}}_i$,   accumulate $\bar{\boldsymbol{\mathcal{V}}}_i$ via eq.~\eqref{eq:coriolis-b-explicit-adjoint}
+    reverse $\boldsymbol{\mathcal{A}}_i$ bias $\boldsymbol{\mathcal{V}}_i \times (\boldsymbol{\mathcal{S}}_i\boldsymbol{x}_i)$ into $(\bar{\boldsymbol{\mathcal{V}}}_i, \bar{\boldsymbol{x}}_i)$, then reverse $(\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{Y}}_i)$ into $(\bar{\boldsymbol{q}}_i, \bar{\boldsymbol{v}}_i, \bar{\boldsymbol{x}}_i)$
+
+# --- VJP of $\boldsymbol{z} = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\transpose \boldsymbol{x}$ (reuses $\boldsymbol{C}\boldsymbol{x}$ VJP directly) ---
+$(\bar{\boldsymbol{q}}, \bar{\boldsymbol{v}}, \cdot) \leftarrow \mathrm{CoriolisProductVJP}(\boldsymbol{q}, \boldsymbol{v}, \bar{\boldsymbol{z}};\; \text{seed } \boldsymbol{x})$,   $\bar{\boldsymbol{x}} \leftarrow \boldsymbol{C}(\boldsymbol{q}, \boldsymbol{v})\bar{\boldsymbol{z}}$
+\end{lstlisting}
 
 \subsection{Momentum-map products and their transposes}
 

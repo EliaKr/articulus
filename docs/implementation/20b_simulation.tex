@@ -1,0 +1,68 @@
+\section{Differentiable simulation steps}
+\label{sec:impl-simulation}
+
+\begin{ataglance}
+\textbf{Math reference.} Math.~Section~\ref{math:sec:simulation-learning}.
+
+\textbf{Headers and sources.} \code{algorithm/simd/step.hpp}, \code{algorithm/cuda/step.hpp},
+\code{src/cuda/step.cu}, and kept-factor PyTorch helpers in
+\code{algorithm/simd/detail/step\_factors.hpp}.
+
+\textbf{Role.} Composes forward dynamics (\code{aba} or \code{constrained\_aba}) with semi-implicit
+Euler velocity update and manifold configuration integration in one batched entry point, together
+with its exact analytical JVP and VJP.
+\end{ataglance}
+
+\subsection{Contract and call paths}
+
+Each batched step evaluates Math.~equation~\eqref{math:eq:learning-primal-step}:
+\begin{enumerate}[leftmargin=2em]
+  \item \code{step} runs \code{aba}, updates $\boldsymbol{v}^+=\boldsymbol{v}+\Delta t\,\boldsymbol{a}$,
+    and integrates $\boldsymbol{q}^+=\operatorname{integrate}(\boldsymbol{q},\boldsymbol{v}^+,\Delta t)$.
+    \code{constrained\_step} replaces \code{aba} with \code{constrained\_aba} and additionally
+    writes the contact forces $\boldsymbol{\lambda}$.
+  \item \code{step\_jvp} and \code{constrained\_step\_jvp} propagate tangents in dependency order
+    (Math.~equation~\eqref{math:eq:learning-step-jvp}): dynamics JVP, velocity tangent update
+    $\delta\boldsymbol{v}^+=\delta\boldsymbol{v}+\Delta t\,\delta\boldsymbol{a}$, and per-joint
+    \code{integrate\_jvp} at $(\boldsymbol{q},\boldsymbol{v}^+,\Delta t)$.
+  \item \code{step\_vjp} and \code{constrained\_step\_vjp} reverse those three assignments
+    (Math.~equations~\eqref{math:eq:learning-step-integration-vjp}--\eqref{math:eq:learning-step-vjp}):
+    \code{integrate\_vjp} at the forward pass's $\boldsymbol{v}^+$, summation of the direct and
+    configuration velocity cotangents into $\boldsymbol{b}=\bar{\boldsymbol{v}}^++\bar{\boldsymbol{v}}_{\mathrm{int}}$,
+    dynamics VJP seeded with $\bar{\boldsymbol{a}}=\Delta t\,\boldsymbol{b}$, and final accumulation
+    into $\bar{\boldsymbol{q}}$ and $\bar{\boldsymbol{v}}$.
+\end{enumerate}
+
+\subsection{Kept-factor reuse for PyTorch and BPTT}
+
+In a multi-step rollout under \code{articulus.torch}, forward and backward passes execute as
+separate framework calls. Recomputing ABA's backward elimination inside every backward step would
+duplicate the cost of the forward factorization. The internal SIMD path
+(\code{algorithm/simd/detail/step\_factors.hpp}) therefore pairs \code{step\_keep\_factors}
+(which runs \code{aba\_keep\_factors} and retains the articulated factors and acceleration) with
+\code{step\_vjp\_from\_factors} (which calls \code{aba\_vjp\_from\_factors} directly). The
+integration's own VJP is inexpensive and needs only the saved $\boldsymbol{v}^+$. Analogous
+kept-factor paths exist for CUDA (\code{src/cuda/step.cu}, \code{src/cuda/aba\_factors.cu}) and
+for constrained steps (\code{algorithm/simd/detail/constrained\_factors.hpp}).
+
+\subsection{Backends, scratch, and CUDA graphs}
+
+On SIMD, the step helpers reuse the workspace's dedicated \code{step\_storage()} scratch for
+$\boldsymbol{a}$ and $\bar{\boldsymbol{a}}$ without allocating per call. On CUDA, \code{step},
+\code{step\_jvp}, \code{step\_vjp}, and their constrained counterparts operate asynchronously on
+the caller's \code{stream} over device-resident batch arrays (and may write \code{q\_next} /
+\code{v\_next} directly into the batch's buffers or caller-bound PyTorch tensors). Because the
+kernels perform no host synchronization or dynamic allocation during execution, multi-step
+rollouts and backward passes can be captured and replayed directly inside CUDA graphs.
+
+\subsection{Verification}
+
+\code{tests/simd/step\_tests.cpp} and \code{python/tests/test\_torch\_step.py} verify:
+\begin{itemize}[leftmargin=2em]
+  \item parity of \code{step} and \code{constrained\_step} with separate dynamics and integration
+    calls on fixed-base, floating-base, and mimic models;
+  \item \code{step\_jvp} against central finite differences on the joint manifolds;
+  \item \code{step\_vjp} and \code{step\_vjp\_from\_factors} against both the exact JVP/VJP
+    adjoint identity and single-step/multi-step BPTT finite differences;
+  \item SIMD/CUDA parity and CUDA-graph replay equivalence.
+\end{itemize}

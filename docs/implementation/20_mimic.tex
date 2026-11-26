@@ -1,6 +1,17 @@
 \section{Mimic joints}
 \label{sec:impl-mimic}
 
+\begin{ataglance}
+\textbf{Math reference.} Math.~Part~\ref{math:part:mimic} (definition and reduced dynamics in
+Section~\ref{math:sec:guide-mimic}; clustered ABA and $\boldsymbol{M}^{-1}$ in
+Section~\ref{math:sec:mimic-aba}) and Section~\ref{math:sec:guide-mimic-crba-proj} (CRBA
+projection and analytical derivatives).
+
+\textbf{Core headers.} \code{core/aba\_mimic.hpp}, \code{core/inverse\_mass\_matrix\_mimic.hpp},
+\code{core/aba\_jvp\_mimic.hpp}, and \code{core/aba\_vjp\_mimic.hpp}, dispatched via the
+compile-time context flag \code{HasMimic}.
+\end{ataglance}
+
 \subsection{Precomputation: clusters and alive lists}
 
 Everything structural is computed once, when a mimic body is added

@@ -1,4 +1,4 @@
-\section{Nonlinear effects, gravity, the Coriolis matrix and energy}
+\section{Nonlinear effects, gravity, Coriolis matrix, and energy}
 \label{sec:nonlinear-effects}
 
 \begin{ataglance}
@@ -11,10 +11,9 @@ matrices satisfy $\boldsymbol{C}\boldsymbol{v}=\boldsymbol{h}-\boldsymbol{g}$. T
 arguments need, and it is a sum of one small $6\times6$ matrix per body.
 
 \textbf{You need.} RNEA (Section~\ref{sec:rnea}), the world-frame quantities of Section~\ref{sec:local-world-dictionary},
-the Lie derivatives~\eqref{eq:guide-lie-derivatives}, and the center of mass (Section~\ref{sec:com}).
+and the center of mass (Section~\ref{sec:com}).
 
-\textbf{Remember.} $\boldsymbol{g}=\nabla V$; $\partial T/\partial \boldsymbol{v}=\boldsymbol{M}\boldsymbol{v}$; $\boldsymbol{B}_i+\boldsymbol{B}_i\transpose=\dot{\boldsymbol{\mathcal{I}}}_i$; $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew. In body
-velocities the gradient of $T$ in $\boldsymbol{q}$ is \emph{not} $\boldsymbol{C}\transpose \boldsymbol{v}$ for a floating base.
+\textbf{Remember.} $\boldsymbol{g}=\nabla V$; $\boldsymbol{B}_i+\boldsymbol{B}_i\transpose=\dot{\boldsymbol{\mathcal{I}}}_i$; $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew. Energy gradients and all derivatives of $\boldsymbol{g}$, $\boldsymbol{C}$, and $\boldsymbol{C}\boldsymbol{x}$ live in Section~\ref{sec:quantity-derivatives}.
 \end{ataglance}
 
 \subsection{Nonlinear effects and gravity}
@@ -44,35 +43,7 @@ gravity through the Jacobian of its own center.
   \label{eq:energies}
 \end{align}
 with $\boldsymbol{c}$ the center of mass of Section~\ref{sec:com} and $\boldsymbol{\mathcal{V}}_i$ the body velocities. The masses welded to the universe
-count in $V$ (a constant) but not in $\boldsymbol{g}$.
-
-\paragraph{The gradient of $V$ is $\boldsymbol{g}$.} Along a tangent $\delta \boldsymbol{q}$ each center moves by $\boldsymbol{J}_{c_i}\delta \boldsymbol{q}$, so $\delta
-V=-\sum_im_i\boldsymbol{g}\cdot \boldsymbol{J}_{c_i}\delta \boldsymbol{q}=\boldsymbol{g}(\boldsymbol{q})\cdot\delta \boldsymbol{q}$ by equation~\eqref{eq:gravity-world-map}. This holds on the
-manifold, with $\delta \boldsymbol{q}$ in the joints' own tangent coordinates (equation~\eqref{eq:right-integration}), because it
-is a statement about virtual work, not about coordinates.
-
-\paragraph{The gradients of $T$.} $\partial T/\partial \boldsymbol{v}=(\boldsymbol{M}+\boldsymbol{A})\boldsymbol{v}$. For the gradient in $\boldsymbol{q}$ at fixed $\boldsymbol{v}$, unroll the
-velocity recursion~\eqref{eq:velocity-recursion}, $\boldsymbol{\mathcal{V}}_i=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$. Only the joint's own transform
-depends on the joint's coordinates, and by equation~\eqref{eq:guide-jvp-identities}, for a column $k$ of joint $i$,
-\begin{equation}
-  \frac{\partial \boldsymbol{\mathcal{V}}_i}{\partial q_k}=-\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{U}}_i ,\qquad \boldsymbol{\mathcal{U}}_i=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)} ,
-\end{equation}
-carried rigidly to the subtree. Pairing with the momenta $\boldsymbol{\mathcal{I}}_j\boldsymbol{\mathcal{V}}_j$ gathered over the subtree, $\boldsymbol{\mathcal{H}}_i^C=\sum_{j\in\operatorname{sub}(i)}\Ad{{}^j\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{I}}_j\boldsymbol{\mathcal{V}}_j$,
-\begin{equation}
-  \frac{\partial T}{\partial v_k}=\boldsymbol{\mathcal{S}}_k\cdot \boldsymbol{\mathcal{H}}_{b(k)}^C+A_kv_k ,\qquad
-  \frac{\partial T}{\partial q_k}=-\boldsymbol{\mathcal{S}}_k\cdot\bigl(\boldsymbol{\mathcal{U}}_{b(k)}\times^*\boldsymbol{\mathcal{H}}_{b(k)}^C\bigr) ,
-  \label{eq:kinetic-gradient}
-\end{equation}
-one pass up for the velocities and one down for the momenta.
-
-\begin{derivbox}{Why $\partial T/\partial \boldsymbol{q}$ is not $\boldsymbol{C}\transpose \boldsymbol{v}$ on a floating base}
-For flat coordinates the Euler--Lagrange equations give $\boldsymbol{C}\boldsymbol{v}=\dot{\boldsymbol{M}}\boldsymbol{v}-\partial_qT$, and with $\dot{\boldsymbol{M}}=\boldsymbol{C}+\boldsymbol{C}\transpose$
-(below) $\partial_qT=\boldsymbol{C}\transpose \boldsymbol{v}$. A free or spherical joint's velocity, however, is a body twist, and its
-configuration a pose: the equations of motion are the Euler--Poincar\'e equations, with an extra term from the group
-structure. Concretely, $T$ of a floating body in its own body velocity does not depend on its pose at all, so its
-gradient in the base coordinates is zero, while $\boldsymbol{C}\transpose \boldsymbol{v}$ is not. Equation~\eqref{eq:kinetic-gradient} is the
-gradient of the function $T(\boldsymbol{q},\boldsymbol{v})$ as it stands, at fixed body velocities.
-\end{derivbox}
+count in $V$ (a constant) but not in $\boldsymbol{g}$. The analytical gradients $\partial V/\partial \boldsymbol{q} = \boldsymbol{g}(\boldsymbol{q})$ and $\partial T/\partial(\boldsymbol{q},\boldsymbol{v})$ are derived in Section~\ref{sec:quantity-derivatives} together with the other derivatives of this chapter.
 
 \subsection{The Coriolis matrix}
 
@@ -124,6 +95,52 @@ $\boldsymbol{B}^c_b=\sum_{i\in\operatorname{sub}(b)}\boldsymbol{B}_i$ and $\dot{
 \end{equation}
 for every $j$ at or above $k$: one backward pass, and one pair of dot products per structurally nonzero entry, like
 CRBA's equation~\eqref{eq:crba-offdiagonal}.
+
+\subsection{Coriolis pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Matrix-free Coriolis product $\boldsymbol{y} = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{x}$ in $O(N_b)$}]
+set $\boldsymbol{\mathcal{V}}_0 = \boldsymbol{\mathcal{Y}}_0 = \boldsymbol{\mathcal{A}}_0 = \boldsymbol{0}$
+for $i = 1, \dots, N_b$:                                # forward pass (two velocity fields)
+    $\boldsymbol{\mathcal{V}}_i \leftarrow \Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{V}}_{\pi(i)} + \boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i$
+    $\boldsymbol{\mathcal{Y}}_i \leftarrow \Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{Y}}_{\pi(i)} + \boldsymbol{\mathcal{S}}_i \boldsymbol{x}_i$
+    $\boldsymbol{\mathcal{A}}_i \leftarrow \Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{A}}_{\pi(i)} + \boldsymbol{\mathcal{V}}_i \times (\boldsymbol{\mathcal{S}}_i \boldsymbol{x}_i)$
+    $\boldsymbol{\mathcal{F}}_i \leftarrow \boldsymbol{\mathcal{I}}_i \boldsymbol{\mathcal{A}}_i + \boldsymbol{B}(\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i) \boldsymbol{\mathcal{Y}}_i$
+
+for $i = N_b, \dots, 1$:                                # backward pass
+    $\boldsymbol{y}_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{F}}_i$
+    if $\pi(i) > 0$: $\boldsymbol{\mathcal{F}}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}_i$
+\end{lstlisting}
+
+\begin{lstlisting}[style=pseudocode,caption={Matrix-free transpose Coriolis product $\boldsymbol{y} = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\transpose \boldsymbol{x}$ in $O(N_b)$}]
+set $\boldsymbol{\mathcal{V}}_0 = \boldsymbol{\mathcal{X}}_0 = \boldsymbol{0}$
+for $i = 1, \dots, N_b$:
+    $\boldsymbol{\mathcal{V}}_i \leftarrow \Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{V}}_{\pi(i)} + \boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i$,   $\boldsymbol{\mathcal{X}}_i \leftarrow \Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{X}}_{\pi(i)} + \boldsymbol{\mathcal{S}}_i \boldsymbol{x}_i$
+    $\boldsymbol{\mathcal{F}}_i \leftarrow \boldsymbol{B}(\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i)\transpose \boldsymbol{\mathcal{X}}_i$,   $\boldsymbol{\mathcal{G}}_i \leftarrow \boldsymbol{\mathcal{I}}_i \boldsymbol{\mathcal{X}}_i$
+for $i = N_b, \dots, 1$:
+    $\boldsymbol{y}_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose\bigl(\boldsymbol{\mathcal{F}}_i - \boldsymbol{\mathcal{V}}_i \times^* \boldsymbol{\mathcal{G}}_i\bigr)$
+    if $\pi(i) > 0$:
+        $\boldsymbol{\mathcal{F}}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}_i$,   $\boldsymbol{\mathcal{G}}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{G}}_i$
+\end{lstlisting}
+
+\begin{lstlisting}[style=pseudocode,caption={World-frame dense Coriolis matrix $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})$ in $O(N_b \bar{d})$}]
+# Pass 1 (root to leaves): world poses, twists, world columns $\boldsymbol{\mathcal{S}}_k^W$, and $\dot{\boldsymbol{\mathcal{S}}}_k^W$
+for $i = 1, \dots, N_b$:
+    compute ${}^{i}\!\boldsymbol{T}_W$, $\boldsymbol{\mathcal{V}}_i^W$, world inertia $\boldsymbol{\mathcal{I}}_i^W$, and $\boldsymbol{B}_i^W = \boldsymbol{B}(\boldsymbol{\mathcal{V}}_i^W, \boldsymbol{\mathcal{I}}_i^W)$
+    for each coordinate $k$ of body $i$:
+        $\boldsymbol{\mathcal{S}}_k^W \leftarrow (\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\, {}^{i}\!\boldsymbol{\mathcal{S}}_k$,   $\dot{\boldsymbol{\mathcal{S}}}_k^W \leftarrow \boldsymbol{\mathcal{V}}_i^W \times \boldsymbol{\mathcal{S}}_k^W$
+    $\boldsymbol{\mathcal{I}}_i^c \leftarrow \boldsymbol{\mathcal{I}}_i^W$,   $\boldsymbol{B}_i^c \leftarrow \boldsymbol{B}_i^W$
+
+# Pass 2 (leaves to root): composite $\boldsymbol{\mathcal{I}}_i^c, \boldsymbol{B}_i^c$ and ancestor-pair dot products
+$\boldsymbol{C} \leftarrow \boldsymbol{0}$
+for $i = N_b, \dots, 1$:
+    if $\pi(i) > 0$:
+        $\boldsymbol{\mathcal{I}}_{\pi(i)}^c \mathrel{+}= \boldsymbol{\mathcal{I}}_i^c$,   $\boldsymbol{B}_{\pi(i)}^c \mathrel{+}= \boldsymbol{B}_i^c$
+    for each coordinate $k$ of body $i$:
+        $\boldsymbol{\mathcal{F}}_k^{(1)} \leftarrow \boldsymbol{\mathcal{I}}_i^c \dot{\boldsymbol{\mathcal{S}}}_k^W + \boldsymbol{B}_i^c \boldsymbol{\mathcal{S}}_k^W$,   $\boldsymbol{\mathcal{F}}_k^{(2)} \leftarrow \boldsymbol{\mathcal{I}}_i^c \boldsymbol{\mathcal{S}}_k^W$,   $\boldsymbol{\mathcal{F}}_k^{(3)} \leftarrow (\boldsymbol{B}_i^c)\transpose \boldsymbol{\mathcal{S}}_k^W$
+        for each ancestor-or-self coordinate $j \in \operatorname{anc}(k)$:
+            $C_{jk} \leftarrow \boldsymbol{\mathcal{S}}_j^W \cdot \boldsymbol{\mathcal{F}}_k^{(1)}$
+            $C_{kj} \leftarrow \dot{\boldsymbol{\mathcal{S}}}_j^W \cdot \boldsymbol{\mathcal{F}}_k^{(2)} + \boldsymbol{\mathcal{S}}_j^W \cdot \boldsymbol{\mathcal{F}}_k^{(3)}$
+\end{lstlisting}
 
 \begin{workedexample}{gravity, energy and $\boldsymbol{C}$ of the planar arm}
 At $\boldsymbol{q}=(0,\pi/2)$ the centers are at $(\tfrac{1}{2},0)$ and $(1,\tfrac{1}{2})$, and $\boldsymbol{g}=(0,-9.81,0)$, so

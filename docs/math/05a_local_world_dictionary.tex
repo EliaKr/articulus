@@ -1,0 +1,81 @@
+\section{The local--world coordinate dictionary}
+\label{sec:local-world-dictionary}
+
+\begin{ataglance}
+\textbf{Goal.} Establish the exact dictionary between body-local spatial quantities and
+world-frame (world-origin, world-axes) spatial quantities so every algorithm can work in
+whichever frame is cheapest.
+
+\textbf{Picture.} In body-local coordinates, inertias and joint motion subspaces are constant,
+and recursions carry parent--child transforms $\Ad{\boldsymbol{T}_i}$. In world coordinates,
+velocities, forces, and inertias \emph{add} without intermediate transforms, at the price of one
+per-body conversion up front.
+
+\textbf{Results to remember.} Motions convert by $\Ad{{}^{W}\!\boldsymbol{T}_i}=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}$,
+forces by $(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose$, inertias by congruence
+$(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose\boldsymbol{\mathcal{I}}^i\Ad{{}^{i}\!\boldsymbol{T}_W}$, and spatial cross products
+are equivariant under rigid transforms.
+\end{ataglance}
+
+The spatial recursions of Kinematics and Dynamics can be written either in each body's own frame
+or in world axes at the world origin. The two descriptions represent the same physics; this
+section derives the conversion once so that later chapters (CRBA, the inverse mass matrix,
+Coriolis and centroidal quantities, and dense derivatives) can move freely between them.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.26\linewidth}p{0.30\linewidth}p{0.36\linewidth}@{}}
+\toprule
+Quantity & Local (body $i$) & World\\
+\midrule
+motion vector & $\boldsymbol{\mathcal{M}}^i$ & $\boldsymbol{\mathcal{M}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{M}}^i$\\
+force vector & $\boldsymbol{\mathcal{F}}^i$ & $\boldsymbol{\mathcal{F}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{F}}^i$\\
+spatial inertia & $\boldsymbol{\mathcal{I}}^i$ & $\boldsymbol{\mathcal{I}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{I}}^i\,\Ad{{}^{i}\!\boldsymbol{T}_W}$\\
+joint column of coordinate $k$ & $\boldsymbol{\mathcal{S}}_k$ (constant) & $\boldsymbol{\mathcal{S}}_k^W=(\Ad{{}^{b(k)}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{S}}_k$\\
+spatial velocity & $\boldsymbol{\mathcal{V}}_i$ & $\boldsymbol{\mathcal{V}}_i^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{V}}_i$\\
+spatial acceleration & $\boldsymbol{\mathcal{A}}_i$ & $\boldsymbol{\mathcal{A}}_i^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{A}}_i$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Derivation of the dictionary}
+
+\begin{enumerate}[leftmargin=2em]
+  \item \emph{Motions.} A motion transform is a change of coordinates for a physical
+  motion, so going from body coordinates to world coordinates inverts
+  $\Ad{{}^{i}\!\boldsymbol{T}_W}$, giving $\Ad{{}^{W}\!\boldsymbol{T}_i}=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}$.
+  \item \emph{Forces.} Power $\boldsymbol{\mathcal{F}}\cdot \boldsymbol{\mathcal{M}}$ does not depend on the coordinates
+  (Section~\ref{sec:spatial}). Writing the local power with $\boldsymbol{\mathcal{M}}^i=\Ad{{}^{i}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{M}}^W$:
+  $\boldsymbol{\mathcal{F}}^i\cdot \boldsymbol{\mathcal{M}}^i=\boldsymbol{\mathcal{F}}^i\cdot(\Ad{{}^{i}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{M}}^W)=\bigl((\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{F}}^i\bigr)\cdot \boldsymbol{\mathcal{M}}^W$, hence
+  $\boldsymbol{\mathcal{F}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{F}}^i$.
+  \item \emph{Inertia.} An inertia maps a motion to a force, $\boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{M}}$. In world
+  coordinates $\boldsymbol{\mathcal{F}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{I}}^i\,\Ad{{}^{i}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{M}}^W$, which defines $\boldsymbol{\mathcal{I}}^W$.
+  \item \emph{Acceleration.} As verified in Section~\ref{sec:fk-derivations}, the time derivative of
+  the world-frame spatial velocity is $(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{A}}_i$: the body-frame spatial
+  acceleration converts like a motion vector.
+  \item \emph{Cross products are equivariant.} A motion transform is the adjoint
+  action of a rigid motion, and the adjoint action preserves the Lie bracket, so
+  $\Ad{\boldsymbol{T}}(\boldsymbol{\mathcal{X}}\times \boldsymbol{\mathcal{Y}})=(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{X}})\times(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{Y}})$; transposing this identity with
+  $\times^*=-(\times)\transpose$ gives $(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{X}})\times^*(\Ad{\boldsymbol{T}}^{-\mathsf T}\boldsymbol{\mathcal{F}})=\Ad{\boldsymbol{T}}^{-\mathsf T}(\boldsymbol{\mathcal{X}}\times^*\boldsymbol{\mathcal{F}})$.
+\end{enumerate}
+
+\subsection{Consequence: recursions without intermediate transforms}
+
+Convert the local velocity recursion $\boldsymbol{\mathcal{V}}_i=\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$ to the world:
+\begin{equation}
+  \boldsymbol{\mathcal{V}}_i^W=\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_i=\Ad{{}^{W}\!\boldsymbol{T}_i}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}+\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i
+  =\Ad{{}^{W}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i^W\boldsymbol{v}_i=\boldsymbol{\mathcal{V}}_{\pi}^W+\boldsymbol{\mathcal{S}}_i^W\boldsymbol{v}_i,
+\end{equation}
+because $\Ad{{}^{W}\!\boldsymbol{T}_i}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}=\Ad{{}^{W}\!\boldsymbol{T}_{\pi}}$. Similarly, the force accumulation
+$\boldsymbol{\mathcal{F}}_{\pi}\mathrel{+}=(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}})\transpose \boldsymbol{\mathcal{F}}_i$ becomes $\boldsymbol{\mathcal{F}}^W_{\pi}\mathrel{+}=\boldsymbol{\mathcal{F}}^W_i$, since
+$(\Ad{{}^{\pi}\!\boldsymbol{T}_W})\transpose(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}})\transpose=(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\,\Ad{{}^{\pi}\!\boldsymbol{T}_W})\transpose=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose$.
+In world axes, velocities add, forces add, and composite inertias add with no transform in
+between; the price is one per-body conversion up front.
+
+\paragraph{The world joint column.} The world column of joint $j$ is the joint's spatial motion
+transported to the world origin and expressed in world axes. For a revolute joint about world axis
+$\hat{\boldsymbol{a}}$ through point $\boldsymbol{o}_j$, this is
+$\boldsymbol{\mathcal{S}}_j^W=(\hat{\boldsymbol{a}},\;\boldsymbol{o}_j\times\hat{\boldsymbol{a}})$, which is exactly the
+world Jacobian column of Section~\ref{sec:jacobian-world-derivation}. For the planar two-link arm at
+$\boldsymbol{q}=(0,\pi/2)$: $\boldsymbol{\mathcal{S}}_1^W=(0,0,1;\,0,0,0)$ and
+$\boldsymbol{\mathcal{S}}_2^W=(0,0,1;\,(1,0,0)\times(0,0,1))=(0,0,1;\,0,-1,0)$.
