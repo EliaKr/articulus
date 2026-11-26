@@ -79,9 +79,9 @@ start.
 === "Python"
 
     ```python
-    gpu.upload_inertias_cuda(mass, com, inertia_com)   # (count, nb), (count, nb * 3), (count, nb * 9)
-    gpu.upload_gravity_cuda(gravity, robots=robots)    # robots: a CUDA int32 tensor; all when omitted
-    gpu.upload_armature_cuda(armature)                 # also _damping_cuda, _friction_cuda: (count, nv)
+    cuda_batch.upload_inertias_cuda(mass, com, inertia_com)   # (count, nb), (count, nb * 3), (count, nb * 9)
+    cuda_batch.upload_gravity_cuda(gravity, robots=robots)    # robots: a CUDA int32 tensor; all when omitted
+    cuda_batch.upload_armature_cuda(armature)                 # also _damping_cuda, _friction_cuda: (count, nv)
     ```
 
 === "C++"

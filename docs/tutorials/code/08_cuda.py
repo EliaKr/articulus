@@ -12,7 +12,7 @@ if cu is None or not cu.is_available():
 
 robots = 4096
 device = cu.DeviceModel(model)                    # a copy of the model on the GPU
-gpu = cu.Batch(device, model, batch_size=robots)  # device buffers for 4096 robots
+batch = cu.Batch(device, model, batch_size=robots)  # device buffers for 4096 robots
 # --8<-- [end:setup]
 
 # --8<-- [start:run]
@@ -21,26 +21,26 @@ Q = np.stack([arti.random_configuration(model, seed=i) for i in range(robots)])
 V = rng.standard_normal((robots, nv))
 A = rng.standard_normal((robots, nv))
 
-gpu.upload(q=Q, v=V, a=A)       # host -> device, (robots, nq) and (robots, nv)
-tau = cu.rnea(gpu)              # runs on the GPU, returns (robots, nv) on the host
-gpu.upload(tau=tau)
-acc = cu.aba(gpu)
+batch.upload(q=Q, v=V, a=A)     # host -> device, (robots, nq) and (robots, nv)
+tau = cu.rnea(batch)            # runs on the GPU, returns (robots, nv) on the host
+batch.upload(tau=tau)
+acc = cu.aba(batch)
 print(np.allclose(acc, A))      # True
 # --8<-- [end:run]
 
 # --8<-- [start:resident]
 # Transfers cost more than most kernels: chain calls on the device and download only the result.
-gpu.upload(q=Q, v=V, a=A)
-cu.rnea(gpu, download=False)                    # tau stays on the device...
-cu.aba(gpu, download=False)                     # ...and is aba's input
-acc = gpu.download_accelerations()
+batch.upload(q=Q, v=V, a=A)
+cu.rnea(batch, download=False)                  # tau stays on the device...
+cu.aba(batch, download=False)                   # ...and is aba's input
+acc = batch.download_accelerations()
 print(np.allclose(acc, A))                      # True
 # --8<-- [end:resident]
 
 # --8<-- [start:vjp]
-gpu.upload(q=Q, v=V, a=A)
-gpu.upload_cotangents(tau_bar=np.ones((robots, nv)))
-tau, q_bar, v_bar, a_bar = cu.rnea_vjp(gpu)     # one cotangent per robot
+batch.upload(q=Q, v=V, a=A)
+batch.upload_cotangents(tau_bar=np.ones((robots, nv)))
+tau, q_bar, v_bar, a_bar = cu.rnea_vjp(batch)   # one cotangent per robot
 print(q_bar.shape)                              # (4096, 18)
 # --8<-- [end:vjp]
 
@@ -55,8 +55,8 @@ import torch
 f64 = dict(dtype=torch.float64, device="cuda")
 q, v, a = torch.tensor(Q, **f64), torch.tensor(V, **f64), torch.tensor(A, **f64)
 
-gpu.upload_cuda(q=q, v=v, a=a)                  # device -> device copy into the batch
-tau = cu.rnea_cuda(gpu)                         # a new (robots, nv) CUDA tensor
+batch.upload_cuda(q=q, v=v, a=a)                # device -> device copy into the batch
+tau = cu.rnea_cuda(batch)                       # a new (robots, nv) CUDA tensor
 print(tau.shape, tau.device)                    # torch.Size([4096, 18]) cuda:0
 # --8<-- [end:tensors]
 
@@ -70,10 +70,10 @@ print(torch.allclose(acc, a))                   # True
 
 # --8<-- [start:bind]
 # Or bind tensors to a batch: it then uses them as its own arrays, inputs and outputs.
-gpu.bind(q=q, v=v, tau=tau, a=acc)
+batch.bind(q=q, v=v, tau=tau, a=acc)
 for step in range(3):
     tau.mul_(1.01)                              # new values, written in place
-    cu.aba_cuda(gpu)                            # reads q, v, tau; writes acc and returns it
+    cu.aba_cuda(batch)                          # reads q, v, tau; writes acc and returns it
 print(torch.allclose(acc, cu.aba_cuda(device, q, v, tau)))   # True
-gpu.unbind()                                    # back to the batch's own arrays
+batch.unbind()                                  # back to the batch's own arrays
 # --8<-- [end:bind]

@@ -100,13 +100,13 @@ $$
 === "Python: CUDA"
 
     ```python
-    gpu.upload_contacts(contacts)            # the set is batch state
-    gpu.upload_contact_forces(LAM)           # (robots, force_dimension)
-    tau = cu.rnea(gpu)                       # includes the contacts
-    cu.rnea_vjp(gpu)
-    lam_bar = gpu.download_contact_force_bar()
-    r = cu.contact_acceleration(gpu)
-    gpu.clear_contacts()
+    cuda_batch.upload_contacts(contacts)            # the set is batch state
+    cuda_batch.upload_contact_forces(LAM)           # (robots, force_dimension)
+    tau = cu.rnea(cuda_batch)                       # includes the contacts
+    cu.rnea_vjp(cuda_batch)
+    lam_bar = cuda_batch.download_contact_force_bar()
+    r = cu.contact_acceleration(cuda_batch)
+    cuda_batch.clear_contacts()
     ```
 
 === "C++"

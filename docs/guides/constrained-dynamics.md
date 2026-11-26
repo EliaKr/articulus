@@ -128,10 +128,10 @@ $\boldsymbol{\mathcal{C}}$ is zero, or the Baumgarte term below. $\boldsymbol{\l
 === "Python: CUDA"
 
     ```python
-    gpu.upload_contacts(contacts)
-    gpu.upload_cuda(q=q, v=v, tau=tau)                  # CUDA tensors
-    a, lam = cu.constrained_aba_cuda(gpu, settings=settings)
-    iterations, residuals = gpu.download_constraint_status()   # per robot
+    cuda_batch.upload_contacts(contacts)
+    cuda_batch.upload_cuda(q=q, v=v, tau=tau)                  # CUDA tensors
+    a, lam = cu.constrained_aba_cuda(cuda_batch, settings=settings)
+    iterations, residuals = cuda_batch.download_constraint_status()   # per robot
     ```
 
 === "C++"
