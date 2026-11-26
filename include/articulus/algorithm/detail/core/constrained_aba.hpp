@@ -9,6 +9,7 @@
 #include <articulus/algorithm/detail/core/rnea.hpp>
 #include <articulus/manifold/se3.hpp>
 
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -45,6 +46,16 @@ namespace articulus::detail::algorithm_core
         int iterations { };
         V residual_squared { };
     };
+
+    // The status of a solve whose factorization failed (with validation, a joint-space inertia
+    // that is not clearly positive): a NaN residual, never mistaken for a converged solve. The
+    // scalar backend throws before; a batched backend poisons that robot's outputs from it.
+    template <class Context>
+    ARTICULUS_HD ConstraintStatus<typename Context::value_type> failed_constraint_status()
+    {
+        using scalar = typename Context::scalar_type;
+        return { 0, typename Context::value_type(std::numeric_limits<scalar>::quiet_NaN()) };
+    }
 
     // The settings of a first cotangent attempt: its refinements stop at a plateau far above the
     // tolerance instead of lowering mu down to mu_min and running to max_iterations. With
@@ -479,7 +490,7 @@ namespace articulus::detail::algorithm_core
                 const scalar_type mu = context.constraint_mu * settings.mu_decrease;
                 context.constraint_mu = mu > settings.mu_min ? mu : settings.mu_min;
                 if (!resolve(value_type(scalar_type(1) / context.constraint_mu))) {
-                    return status;
+                    return failed_constraint_status<Context>();
                 }
                 compare = false;
                 continue;
@@ -576,7 +587,7 @@ namespace articulus::detail::algorithm_core
         }
         context.constraint_mu = settings.mu;
         if (!constraint_dynamics_solve(context, root, value_type(1 / settings.mu), a)) {
-            return { };
+            return failed_constraint_status<Context>();
         }
         const auto status = constraint_iterate(context, settings, a, [&](value_type penalty) {
             return constraint_dynamics_solve(context, root, penalty, a);
@@ -738,7 +749,7 @@ namespace articulus::detail::algorithm_core
         context.constraint_mu = settings.mu;
         if (!constraint_factorization(context, value_type(1 / settings.mu))) {
             context.finish_aba();
-            return { };
+            return failed_constraint_status<Context>();
         }
         context.finish_aba();
         impulse_offsets(context, restitution);

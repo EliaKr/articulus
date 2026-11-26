@@ -2987,13 +2987,12 @@ atexit.register(_CUDA_CONTACT_CACHE.clear)
 
 def _cuda_contact_workspace(model: Any, contacts: Any, batch_size: int, threads_per_block: Any,
                             device_index: int) -> tuple[Any, bool]:
-    """(batch, owned): a CUDA batch with `contacts` attached; `owned` is False for the caller's own
-    workspace, which `_detach_contacts` detaches again."""
+    """(batch, owned): a CUDA batch with `contacts` attached, or (`owned` False) the caller's own
+    workspace, to which the caller attaches them for the call (and `_detach_contacts` detaches
+    them again)."""
     torch = _require_torch()
     if not isinstance(threads_per_block, int):
         _, batch = _cuda_workspace(model, batch_size, threads_per_block, device_index)
-        with torch.cuda.device(device_index):
-            batch.upload_contacts(contacts)
         return batch, False
     key = (id(model), id(contacts), batch_size, threads_per_block, device_index)
     cached = _CUDA_CONTACT_CACHE.get(key)

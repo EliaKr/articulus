@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 
 namespace articulus::simd
@@ -152,6 +153,28 @@ namespace articulus::simd
             }
             workspace.constraint_iterations(packed_robot) = status.iterations;
             workspace.constraint_residual(packed_robot) = residual;
+        }
+
+        // The contact forces of the lanes whose joint-space inertia failed (with validation) as
+        // NaN, like context.poison() does for their coordinates; the other lanes are unchanged.
+        template <class Context, class T> void poison_failed_forces(Context& context, T* forces)
+        {
+            if (!any_mask(context.aba_failed)) {
+                return;
+            }
+            using value_type = typename Context::value_type;
+            const value_type nan(std::numeric_limits<T>::quiet_NaN());
+            const auto mask = [&](Vec3<value_type>& value) {
+                value = { select(context.aba_failed, nan, value.x),
+                    select(context.aba_failed, nan, value.y),
+                    select(context.aba_failed, nan, value.z) };
+            };
+            for (int contact = 0; contact < context.contact_set->count; ++contact) {
+                auto& force = context.constraint_force(contact);
+                mask(force.torque);
+                mask(force.force);
+            }
+            articulus::detail::algorithm_core::store_constraint_forces(context, forces);
         }
 
         // y = x + scale * z over a pack block's coordinate arrays.
@@ -591,6 +614,7 @@ namespace articulus::simd
                         articulus::detail::algorithm_core::constrained_aba(context,
                             workspace.root_acceleration(packed_robot), settings, pack_a, lambda));
                     context.poison(pack_a);
+                    poison_failed_forces(context, lambda);
                     block.store(pack_a, a, nv);
                 });
         }
@@ -641,6 +665,7 @@ namespace articulus::simd
                             context, settings, Pack<T, Width>(restitution), pack_jump, impulse));
                     block_axpy<T, Width>(pack_jump, pack_v, T(1), pack_jump, nv);
                     context.poison(pack_jump);
+                    poison_failed_forces(context, impulse);
                     block.store(pack_jump, v_plus, nv);
                 });
         }

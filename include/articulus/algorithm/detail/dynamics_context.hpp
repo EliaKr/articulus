@@ -85,8 +85,20 @@ namespace articulus::detail
         ARTICULUS_HD T* mimic_minv_y() const { return mimic_minv_y_data; }
         ARTICULUS_HD const int* mimic_minv_e_offset() const { return mimic_minv_e_offset_data; }
         ARTICULUS_HD const int* mimic_minv_start() const { return mimic_minv_start_data; }
+
         // Whether a pivot of the open-variable blocks is clearly positive.
-        ARTICULUS_HD bool cluster_positive(T value) const { return value > T(0); }
+        // With validation off nothing is checked, as valid_joint_inertia(): a pivot that is not
+        // positive then gives a NaN factor rather than a half-factored block.
+        ARTICULUS_HD bool cluster_positive(T value) const
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            return value > T(0);
+#else
+            (void)value;
+            return true;
+#endif
+        }
+
         ARTICULUS_HD T cluster_sqrt(T value) const { return math::sqrt(value); }
 
         // Mimic-cluster Minv scratch (Workspace::mimic_minv); null otherwise.

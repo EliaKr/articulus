@@ -17,6 +17,7 @@
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -193,6 +194,25 @@ namespace articulus::cuda
         {
             workspace.constraint_iterations[env] = iterations;
             workspace.constraint_residual[env] = math::sqrt(residual_squared);
+        }
+
+        // A robot whose factorization failed (a NaN status): NaN coordinates (a, or the velocity
+        // jump) and contact forces, so it is never read as a solved one.
+        template <class Context, class T>
+        __device__ void poison_failed(Context& context, const core::ConstraintStatus<T>& status,
+            int nv, T* coordinates, T* forces)
+        {
+            if (status.residual_squared == status.residual_squared) {
+                return;
+            }
+            const T nan = std::numeric_limits<T>::quiet_NaN();
+            for (int i = 0; i < nv; ++i) {
+                context.coordinate(coordinates, i) = nan;
+            }
+            const SpatialForce<T> value { { nan, nan, nan }, { nan, nan, nan } };
+            for (int contact = 0; contact < context.contact_set->count; ++contact) {
+                core::store_contact_force(context, forces, contact, value);
+            }
         }
 
         // Robot `env`'s `entries` values of a robot-major batch array (null is zero), scaled; and
@@ -408,6 +428,7 @@ namespace articulus::cuda
                     const auto status = core::constrained_aba(
                         context, root, settings, arguments.a, arguments.lambda);
                     record(workspace, env, status.iterations, status.residual_squared);
+                    poison_failed(context, status, nv, arguments.a, arguments.lambda);
                 }
                 if constexpr (Kind == dynamics_keep) {
                     copy_constrained_factors<true>(context, arguments.layout, arguments.kept, env);
@@ -471,6 +492,7 @@ namespace articulus::cuda
                     const auto status = core::impulse_dynamics(
                         context, settings, arguments.restitution, jump, arguments.lambda);
                     record(workspace, env, status.iterations, status.residual_squared);
+                    poison_failed(context, status, nv, jump, arguments.lambda);
                 }
                 if constexpr (Kind == impulses_keep) {
                     copy_constrained_factors<true>(context, arguments.layout, arguments.kept, env);
