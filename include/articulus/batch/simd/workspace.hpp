@@ -15,10 +15,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <initializer_list>
 #include <memory>
@@ -29,6 +31,10 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#include <immintrin.h>
+#endif
 
 namespace articulus::simd
 {
@@ -56,12 +62,57 @@ namespace articulus::simd
 namespace articulus::simd::detail
 {
 
+    // Waits on a busy loop, at least one cycle and as cheaply for the sibling hyperthread as the
+    // CPU allows.
+    inline void spin_pause()
+    {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+        _mm_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+        __asm__ __volatile__("yield");
+#endif
+    }
+
+    // Spins on `ready` for at most `spin_time`, then returns whether it became true.
+    template <class Ready> bool spin_until(Ready&& ready, std::chrono::nanoseconds spin_time)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + spin_time;
+        for (;;) {
+            for (int i = 0; i < 64; ++i) {
+                if (ready()) {
+                    return true;
+                }
+                spin_pause();
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                return ready();
+            }
+        }
+    }
+
     // A workspace owns one executor because all SIMD algorithms already share
     // the same batch-shaped scratch storage. Jobs are independent packed robot
     // groups; the body recursion remains inside one job.
+    //
+    // A call is a few microseconds of work at small batches and a Python loop calls one after
+    // another, so going through the kernel to start and finish each one would cost as much as
+    // the work. After a call the workers spin on the generation counter for `spin_time`, and the
+    // caller spins on the remaining-worker count for as long, before either sleeps on its
+    // condition variable; the mutex and the notifications are only taken when someone sleeps.
     class ThreadPool
     {
     public:
+        // ARTICULUS_SPIN_US overrides the default, read once per process (0 never spins).
+        static std::chrono::nanoseconds spin_time()
+        {
+            static const std::chrono::nanoseconds time = [] {
+                const char* text = std::getenv("ARTICULUS_SPIN_US");
+                const long microseconds = text != nullptr ? std::strtol(text, nullptr, 10) : 20;
+                return std::chrono::microseconds(microseconds > 0 ? microseconds : 0);
+            }();
+            return time;
+        }
+
         explicit ThreadPool(int thread_count, ExternalThreadTeam team = { }) :
             thread_count_(thread_count), team_(team)
         {
@@ -107,39 +158,49 @@ namespace articulus::simd::detail
                 return;
             }
 
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-                if (running_) {
-                    throw std::logic_error("SIMD workspace execution is already in progress");
-                }
-#endif
-                task_object_
-                    = const_cast<void*>(static_cast<const void*>(std::addressof(function)));
-                task_call_ = [](void* object, int job, int worker) {
-                    call(*static_cast<Callable*>(object), job, worker);
-                };
-                job_count_ = count;
-                next_job_.store(0, std::memory_order_relaxed);
-                cancelled_.store(false, std::memory_order_relaxed);
-                failure_ = nullptr;
-                remaining_workers_ = thread_count_;
-                running_ = true;
-                ++generation_;
+            if (running_.exchange(true, std::memory_order_relaxed)) {
+                throw std::logic_error("SIMD workspace execution is already in progress");
             }
-            start_condition_.notify_all();
+#endif
+            // Every worker joins every call (one with no job left returns at once), so a call
+            // starts only once all have left the previous one.
+            task_object_ = const_cast<void*>(static_cast<const void*>(std::addressof(function)));
+            task_call_ = [](void* object, int job, int worker) {
+                call(*static_cast<Callable*>(object), job, worker);
+            };
+            job_count_ = count;
+            next_job_.store(0, std::memory_order_relaxed);
+            cancelled_.store(false, std::memory_order_relaxed);
+            failure_ = nullptr;
+            remaining_workers_.store(thread_count_ - 1, std::memory_order_relaxed);
+            generation_.fetch_add(1, std::memory_order_seq_cst);
+            if (sleeping_workers_.load(std::memory_order_seq_cst) > 0) {
+                // A sleeper saw the old generation under the mutex: taking it here means it is
+                // now waiting, so the notification reaches it.
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                }
+                start_condition_.notify_all();
+            }
 
             run_jobs(0);
 
-            std::exception_ptr failure;
-            {
+            if (!spin_until(
+                    [this] { return remaining_workers_.load(std::memory_order_acquire) == 0; },
+                    spin_time())) {
                 std::unique_lock<std::mutex> lock(mutex_);
-                done_condition_.wait(lock, [this] { return remaining_workers_ == 0; });
-                failure = failure_;
-                task_object_ = nullptr;
-                task_call_ = nullptr;
-                running_ = false;
+                caller_sleeping_.store(true, std::memory_order_seq_cst);
+                done_condition_.wait(lock,
+                    [this] { return remaining_workers_.load(std::memory_order_seq_cst) == 0; });
+                caller_sleeping_.store(false, std::memory_order_relaxed);
             }
+            std::exception_ptr failure = failure_;
+            task_object_ = nullptr;
+            task_call_ = nullptr;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            running_.store(false, std::memory_order_relaxed);
+#endif
             if (failure) {
                 std::rethrow_exception(failure);
             }
@@ -208,19 +269,33 @@ namespace articulus::simd::detail
         void worker_loop(int worker)
         {
             std::uint64_t observed_generation = 0;
+            const auto started = [this, &observed_generation] {
+                return stopping_.load(std::memory_order_acquire)
+                    || generation_.load(std::memory_order_acquire) != observed_generation;
+            };
             for (;;) {
-                {
+                if (!spin_until(started, spin_time())) {
                     std::unique_lock<std::mutex> lock(mutex_);
-                    start_condition_.wait(lock, [this, observed_generation] {
-                        return stopping_ || generation_ != observed_generation;
+                    sleeping_workers_.fetch_add(1, std::memory_order_seq_cst);
+                    start_condition_.wait(lock, [this, &observed_generation] {
+                        return stopping_.load(std::memory_order_seq_cst)
+                            || generation_.load(std::memory_order_seq_cst) != observed_generation;
                     });
-                    if (stopping_) {
-                        return;
-                    }
-                    observed_generation = generation_;
+                    sleeping_workers_.fetch_sub(1, std::memory_order_relaxed);
                 }
+                if (stopping_.load(std::memory_order_acquire)) {
+                    return;
+                }
+                observed_generation = generation_.load(std::memory_order_acquire);
 
                 run_jobs(worker);
+                if (remaining_workers_.fetch_sub(1, std::memory_order_seq_cst) == 1
+                    && caller_sleeping_.load(std::memory_order_seq_cst)) {
+                    {
+                        std::lock_guard<std::mutex> lock(mutex_);
+                    }
+                    done_condition_.notify_one();
+                }
             }
         }
 
@@ -244,19 +319,13 @@ namespace articulus::simd::detail
                     cancelled_.store(true, std::memory_order_relaxed);
                 }
             }
-
-            std::lock_guard<std::mutex> lock(mutex_);
-            --remaining_workers_;
-            if (remaining_workers_ == 0) {
-                done_condition_.notify_one();
-            }
         }
 
         void shutdown()
         {
             {
                 std::lock_guard<std::mutex> lock(mutex_);
-                stopping_ = true;
+                stopping_.store(true, std::memory_order_seq_cst);
             }
             start_condition_.notify_all();
             for (std::thread& worker : workers_) {
@@ -272,16 +341,22 @@ namespace articulus::simd::detail
         std::mutex mutex_;
         std::condition_variable start_condition_;
         std::condition_variable done_condition_;
+        // Written by the caller before generation_ moves and read by the workers after they see
+        // it move (and the reverse for failure_, under the mutex while workers run).
         void* task_object_ { nullptr };
         void (*task_call_)(void*, int, int) { nullptr };
+        int job_count_ { };
+        std::exception_ptr failure_;
         std::atomic<int> next_job_ { 0 };
         std::atomic<bool> cancelled_ { false };
-        int job_count_ { };
-        int remaining_workers_ { };
-        std::uint64_t generation_ { };
-        bool running_ { false };
-        bool stopping_ { false };
-        std::exception_ptr failure_;
+        std::atomic<int> remaining_workers_ { 0 };
+        std::atomic<std::uint64_t> generation_ { 0 };
+        std::atomic<int> sleeping_workers_ { 0 };
+        std::atomic<bool> caller_sleeping_ { false };
+        std::atomic<bool> stopping_ { false };
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        std::atomic<bool> running_ { false };
+#endif
     };
 
 } // namespace articulus::simd::detail
