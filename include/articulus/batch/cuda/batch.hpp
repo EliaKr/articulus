@@ -33,6 +33,23 @@ namespace articulus::cuda
 
     // clang-format off
     /**
+     * @brief How CRBA and the inverse mass matrix write their per-robot `nv x nv` outputs.
+     *
+     * `staged`: coordinate-major into the batch's staging array, then transposed into the
+     * robot-major output (coalesced on both sides, one extra pass over the matrices). `direct`:
+     * straight into the output (one thread per robot, uncoalesced). `automatic` stages from a warp
+     * of robots on; the crossover depends on the GPU and the robot, so either can be forced.
+     */
+    // clang-format on
+    enum class MatrixStaging
+    {
+        automatic,
+        staged,
+        direct,
+    };
+
+    // clang-format off
+    /**
      * @brief CUDA block-size policy for batched articulated kernels.
      *
      * Use `automatic_config()` or zero for occupancy-based selection, or set a
@@ -53,6 +70,8 @@ namespace articulus::cuda
         // one robot per thread, while the whole batch fits on the device at once (threads_per_block
         // does not apply to those launches). False always uses the workspace kernels.
         bool block_scratch { true };
+        // CRBA's and the inverse mass matrix's output path (see MatrixStaging).
+        MatrixStaging matrix_staging { MatrixStaging::automatic };
 
         static constexpr LaunchConfig automatic_config() { return { automatic }; }
     };

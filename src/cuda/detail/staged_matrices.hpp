@@ -57,6 +57,25 @@ namespace articulus::cuda::detail
         check(cudaGetLastError(), "staged matrix transpose launch");
     }
 
+    // Whether CRBA and the inverse mass matrix write through the stage
+    // (LaunchConfig::matrix_staging): automatically from a warp of robots, below which the
+    // transpose launch costs more than the uncoalesced writes (measured 2-8% slower at 1-16 robots,
+    // faster from 32 on most robots).
+    inline constexpr int automatic_stage_min_batch = 32;
+
+    template <class T> bool stage_matrices(const Batch<T>& batch)
+    {
+        switch (batch.launch_config().matrix_staging) {
+        case MatrixStaging::staged:
+            return true;
+        case MatrixStaging::direct:
+            return false;
+        case MatrixStaging::automatic:
+            break;
+        }
+        return batch.batch_size() >= automatic_stage_min_batch;
+    }
+
     // One nv x nv matrix per robot of `batch`.
     template <class T>
     void stage_to_robot_major(const Batch<T>& batch, T* dst, const T* src, cudaStream_t stream)
