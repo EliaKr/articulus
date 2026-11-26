@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/contacts.hpp>
+#include <articulus/algorithm/detail/core/crba.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/config.hpp>
@@ -47,13 +48,14 @@ namespace articulus::detail::algorithm_core
         using value_type = typename Context::value_type;
         const int dimension = N > 0 ? N : context.joint_dimension(body);
         value_type joint_inertia[36] { };
+        // Typed products: a free-flyer's or a spherical joint's columns are angular or linear only.
         for (int column = 0; column < dimension; ++column) {
-            const auto subspace = context.joint_subspace(body, column);
-            const auto U = context.articulated_inertia(body).mul(subspace);
+            const auto U = inertia_mul_typed(context.subspace_kind(body, column),
+                context.articulated_inertia(body), context.joint_subspace(body, column));
             context.set_articulated_U(body, column, U);
             for (int row = 0; row < dimension; ++row) {
-                joint_inertia[row * 6 + column]
-                    = motion_force_dot(context.joint_subspace(body, row), U);
+                joint_inertia[row * 6 + column] = motion_force_dot_typed(
+                    context.subspace_kind(body, row), context.joint_subspace(body, row), U);
             }
         }
         for (int column = 0; column < dimension; ++column) {

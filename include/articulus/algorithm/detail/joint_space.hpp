@@ -89,4 +89,39 @@ namespace articulus::detail
         }
     }
 
+    // The inverse of factor * factor^T, from the factor: W = L^-1 column by column, then
+    // inverse = W^T W (symmetric, written in full). N as in with_joint_dimension: the dimension
+    // when N > 0, `runtime_dimension` otherwise; fixed, the loops unroll.
+    template <int N, class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void cholesky_inverse(
+        const T* factor, int runtime_dimension, T inverse[6][6])
+    {
+        const int dimension = N > 0 ? N : runtime_dimension;
+        T inverse_diagonal[6] { };
+        for (int row = 0; row < dimension; ++row) {
+            inverse_diagonal[row] = T(1) / factor[row * 6 + row];
+        }
+        T W[6][6] { };
+        for (int column = 0; column < dimension; ++column) {
+            W[column][column] = inverse_diagonal[column];
+            for (int row = column + 1; row < dimension; ++row) {
+                T value { };
+                for (int k = column; k < row; ++k) {
+                    value += factor[row * 6 + k] * W[k][column];
+                }
+                W[row][column] = -value * inverse_diagonal[row];
+            }
+        }
+        for (int row = 0; row < dimension; ++row) {
+            for (int column = row; column < dimension; ++column) {
+                T value { };
+                for (int k = column; k < dimension; ++k) {
+                    value += W[k][row] * W[k][column];
+                }
+                inverse[row][column] = value;
+                inverse[column][row] = value;
+            }
+        }
+    }
+
 } // namespace articulus::detail

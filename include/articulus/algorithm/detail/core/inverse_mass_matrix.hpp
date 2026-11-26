@@ -105,10 +105,8 @@ namespace articulus::detail::algorithm_core
     }
 
     // D^-1 (dim x dim), explicit. The 1-DoF case already has it as a scalar;
-    // the multi-DoF case solves it column-by-column against the Cholesky
-    // factor backward_aba() left behind - a handful of <=6x6 triangular
-    // solves, the same size class ABA's own forward pass already does for
-    // the acceleration solve, not a new dense operation.
+    // the multi-DoF case inverts the Cholesky factor backward_aba() left
+    // behind (detail::cholesky_inverse: L^-1, then L^-T L^-1).
     // N as in reduce_joint_inertia (aba.hpp): the dimension when N > 0, `dimension` otherwise.
     template <int N = 0, class Context>
     ARTICULUS_HD ARTICULUS_FORCEINLINE void joint_space_inverse(
@@ -122,19 +120,11 @@ namespace articulus::detail::algorithm_core
         }
         T factor[36] { };
         for (int row = 0; row < dimension; ++row) {
-            for (int column = 0; column < dimension; ++column) {
+            for (int column = 0; column <= row; ++column) {
                 factor[row * 6 + column] = context.articulated_D_factor(body, row, column);
             }
         }
-        for (int column = 0; column < dimension; ++column) {
-            T rhs[6] { };
-            T solution[6] { };
-            rhs[column] = T(1);
-            detail::cholesky_solve(factor, dimension, rhs, solution);
-            for (int row = 0; row < dimension; ++row) {
-                Dinv[row][column] = solution[row];
-            }
-        }
+        detail::cholesky_inverse<N>(factor, dimension, Dinv);
     }
 
     // Featherstone RBDA (2nd ed.) Table 6.5: the joint-space inertia matrix's
@@ -189,17 +179,22 @@ namespace articulus::detail::algorithm_core
                 constexpr int N = decltype(fixed)::value;
                 const int dimension = N > 0 ? N : joint_dimension;
                 const int vi = context.velocity_index(body);
-                const auto& world = context.minv_world_transform(body);
-                for (int row = 0; row < dimension; ++row) {
-                    context.minv_world_u(vi + row)
-                        = world.apply_force_to_parent(context.articulated_U(body, row));
-                }
                 T Dinv[6][6] { };
                 joint_space_inverse<N>(context, body, dimension, Dinv);
                 for (int row = 0; row < dimension; ++row) {
                     for (int column = 0; column < dimension; ++column) {
                         context.minv_entry(Minv, vi + row, vi + column) = Dinv[row][column];
                     }
+                }
+                // U_w and U_w Dinv serve the parent (pass 2) and the descendants' ancestor
+                // correction (pass 3), both only below a real joint: not on the universe.
+                if (context.parent(body) <= 0) {
+                    return;
+                }
+                const auto& world = context.minv_world_transform(body);
+                for (int row = 0; row < dimension; ++row) {
+                    context.minv_world_u(vi + row)
+                        = world.apply_force_to_parent(context.articulated_U(body, row));
                 }
                 for (int row = 0; row < dimension; ++row) {
                     SpatialForce<T> udinv { };
