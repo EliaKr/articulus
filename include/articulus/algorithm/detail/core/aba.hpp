@@ -37,12 +37,12 @@ namespace articulus::detail::algorithm_core
     }
 
     // A multi-DOF joint's inertia part of backward_aba: its U columns and D factor (stored, and
-    // returned in `factor`), and reduced_inertia -= U D^-1 U^T. N as in
+    // returned in `factor`), and, unless `reduce` is false, reduced_inertia -= U D^-1 U^T. N as in
     // detail::with_joint_dimension: the joint's dimension when N > 0, read at run time when N == 0.
     template <int N, class Context>
     ARTICULUS_HD ARTICULUS_FORCEINLINE bool reduce_joint_inertia(Context& context, int body,
         SpatialMatrix6<typename Context::value_type>& reduced_inertia,
-        typename Context::value_type* factor)
+        typename Context::value_type* factor, bool reduce = true)
     {
         using value_type = typename Context::value_type;
         const int dimension = N > 0 ? N : context.joint_dimension(body);
@@ -68,6 +68,9 @@ namespace articulus::detail::algorithm_core
             for (int column = 0; column < dimension; ++column) {
                 context.set_articulated_D_factor(body, row, column, factor[row * 6 + column]);
             }
+        }
+        if (!reduce) {
+            return true;
         }
 
         // One column of D^-1 U^T at a time: 6 live values, not the whole 6 x 6 block.
