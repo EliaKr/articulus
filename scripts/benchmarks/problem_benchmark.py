@@ -58,6 +58,7 @@ def parse_args():
     parser.add_argument("--problems", nargs="+", default=list(spec.PROBLEMS),
                         choices=spec.PROBLEMS)
     parser.add_argument("--models", nargs="+", default=list(spec.MODELS), choices=spec.MODELS)
+    parser.add_argument("--tag", default="", help="suffix of the CSV name (one process per model)")
     parser.add_argument("--robots", nargs="+", type=int, default=list(spec.ROBOTS))
     parser.add_argument("--samples", type=int, default=5)
     parser.add_argument("--sample-ms", type=float, default=100.0)
@@ -294,6 +295,8 @@ def main():
     name = f"{args.library}-{args.device}-{args.precision}-{args.threads}t"
     if args.scheme == "loop":
         name += "-loop"
+    if args.tag:
+        name += f"-{args.tag}"
     handle = open(out / f"{name}.csv", "w", newline="")
     writer = csv.writer(handle)
     writer.writerow(CSV_FIELDS)

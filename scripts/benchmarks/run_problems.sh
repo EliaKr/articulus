@@ -48,6 +48,7 @@ done
 [[ -n "$python" && -n "$articulus" && -n "$out_dir" ]] || { usage >&2; exit 2; }
 
 script="$(dirname "$0")/problem_benchmark.py"
+models="$(PYTHONPATH="$(dirname "$0")" "$python" -c 'from problems.spec import MODELS; print(*MODELS)')"
 mkdir -p "$out_dir"
 {
     echo "date: $(date -Is)"
@@ -102,8 +103,18 @@ for rep in $(seq 1 "$reps"); do
         esac
         if [[ "$library" != pinocchio ]]; then
             for precision in float double; do
-                run "$library-cuda-$precision" "$core" --library "$library" --device cuda \
-                    --precision "$precision"
+                if [[ "$library" == grid ]]; then
+                    # GRiD keeps a robot's device workspaces (sized for the largest batch)
+                    # until the process exits: one process per model.
+                    for model in $models; do
+                        run "$library-cuda-$precision-$model" "$core" --library "$library" \
+                            --device cuda --precision "$precision" --models "$model" \
+                            --tag "$model"
+                    done
+                else
+                    run "$library-cuda-$precision" "$core" --library "$library" --device cuda \
+                        --precision "$precision"
+                fi
             done
         fi
     done

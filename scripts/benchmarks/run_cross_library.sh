@@ -47,6 +47,8 @@ done
 [[ -n "$python" && -n "$articulus" && -n "$out_dir" ]] || { usage >&2; exit 2; }
 
 script="$(dirname "$0")/cross_library.py"
+models="$(PYTHONPATH="$(dirname "$0")" "$python" -c \
+    'from cross_library import VARIANTS; print(*VARIANTS)')"
 mkdir -p "$out_dir"
 {
     echo "date: $(date -Is)"
@@ -96,8 +98,17 @@ for rep in $(seq 1 "$reps"); do
             done
         fi
         for precision in float double; do
-            run "$library-cuda-$precision" "$core" --library "$library" --device cuda \
-                --precision "$precision"
+            if [[ "$library" == grid ]]; then
+                # GRiD keeps a robot's device workspaces (sized for the largest batch) until
+                # the process exits: one process per model, or the later models run out.
+                for model in $models; do
+                    run "$library-cuda-$precision-$model" "$core" --library "$library" \
+                        --device cuda --precision "$precision" --models "$model"
+                done
+            else
+                run "$library-cuda-$precision" "$core" --library "$library" --device cuda \
+                    --precision "$precision"
+            fi
         done
     done
 done
