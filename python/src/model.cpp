@@ -260,6 +260,10 @@ namespace articulus_py
                 "name"_a, "parent_body"_a, "placement"_a = nb::none(),
                 "Attach a named frame to a body (4x4 pose in the body frame); returns its index.")
             .def_prop_ro(
+                "_topology", [](const Handle& self) { return self.topology; },
+                "Private (articulus.torch): counts this model's structural changes, which "
+                "invalidate the workspaces sized for it.")
+            .def_prop_ro(
                 "gravity", [](const Handle& self) { return vec3_to_array(self.model.gravity()); })
             .def(
                 "with_gravity",

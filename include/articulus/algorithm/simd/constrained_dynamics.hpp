@@ -93,6 +93,12 @@ namespace articulus::simd
                 });
         }
 
+        // The larger of two residuals, NaN (a failed robot) winning over any finite one.
+        template <class T> T worst_residual(T residual, T value)
+        {
+            return value > residual || value != value ? value : residual;
+        }
+
         // Validation, the scratch, and the pass; the result over the batch from what each job
         // recorded with record_constraint_status.
         template <class T, int Width, class Job>
@@ -128,7 +134,8 @@ namespace articulus::simd
             for (int pack = 0; pack < workspace.packed_batch_size(); ++pack) {
                 result.iterations
                     = std::max(result.iterations, workspace.constraint_iterations(pack));
-                result.residual = std::max(result.residual, workspace.constraint_residual(pack));
+                result.residual
+                    = worst_residual(result.residual, workspace.constraint_residual(pack));
             }
             return result;
         }
@@ -141,7 +148,7 @@ namespace articulus::simd
             const int base = packed_robot * Width;
             for (int lane = 0; lane < Width && base + lane < workspace.batch_size(); ++lane) {
                 const T value = std::sqrt(status.residual_squared.lane(lane));
-                residual = value > residual || value != value ? value : residual;
+                residual = worst_residual(residual, value);
             }
             workspace.constraint_iterations(packed_robot) = status.iterations;
             workspace.constraint_residual(packed_robot) = residual;
@@ -529,7 +536,7 @@ namespace articulus::simd
             ConstraintResult<T> result { };
             for (std::size_t robot = 0; robot < B; ++robot) {
                 result.iterations = std::max(result.iterations, int(status[2 * robot]));
-                result.residual = std::max(result.residual, status[2 * robot + 1]);
+                result.residual = worst_residual(result.residual, status[2 * robot + 1]);
             }
             return result;
         }

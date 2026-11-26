@@ -56,6 +56,9 @@ namespace articulus::cuda::detail
         int& automatic_threads_cache, cudaStream_t stream, const char* error_message,
         Args&&... args)
     {
+        if (batch.batch_size() <= 0) {
+            return; // a grid of zero blocks is an invalid configuration
+        }
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (automatic_threads_cache == 0) {
@@ -105,6 +108,9 @@ namespace articulus::cuda::detail
     void launch_kernel(int batch_size, int block_size, Kernel kernel, cudaStream_t stream,
         const char* error_message, Args&&... args)
     {
+        if (batch_size <= 0) {
+            return; // a grid of zero blocks is an invalid configuration
+        }
         kernel<<<blocks_for(batch_size, block_size), block_size, 0, stream>>>(
             std::forward<Args>(args)...);
         check(cudaGetLastError(), error_message);

@@ -84,7 +84,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from . import ConstraintSolver, ReferenceFrame
+from . import ConstraintSolver, ReferenceFrame, has_runtime_validation
 from . import batch as _batch
 from . import cuda as _cuda
 from . import manifold as _manifold
@@ -218,6 +218,21 @@ def _unflatten(torch, array: np.ndarray, batch_shape: tuple[int, ...], dtype) ->
 def _check_manifold_value(torch, tensor: Any, name: str, last_dim: int) -> None:
     check = _check_cuda_manifold_tensor if getattr(tensor, "is_cuda", False) else _check_tensor
     check(torch, tensor, name, last_dim)
+
+
+def _check_same_batch(a: Any, b: Any, names: str) -> None:
+    """The two operands of a binary manifold op share their batch shape, dtype and device (the
+    native call pairs their rows one to one; there is no broadcasting). Checked only in a build
+    with ARTICULUS_ENABLE_RUNTIME_VALIDATION, like the library's other per-call input checks."""
+    if not has_runtime_validation:
+        return
+    if tuple(a.shape[:-1]) != tuple(b.shape[:-1]):
+        raise ValueError(f"{names} must have the same batch shape; got {tuple(a.shape[:-1])} "
+                         f"and {tuple(b.shape[:-1])}")
+    if a.dtype != b.dtype:
+        raise ValueError(f"{names} must have the same dtype; got {a.dtype} and {b.dtype}")
+    if a.device != b.device:
+        raise ValueError(f"{names} must be on the same device; got {a.device} and {b.device}")
 
 
 # ---- native calls and torch.compile ------------------------------------------------------------
@@ -395,6 +410,7 @@ def _make_manifold_impl(group: str, operation: str):
             torch = _require_torch()
             _check_manifold_value(torch, av, "a.value", V)
             _check_manifold_value(torch, bv, "b.value", V)
+            _check_same_batch(av, bv, "a and b")
             ctx.inputs = (bv,)
             value = _call(name, av, bv)
             ctx.mark_non_differentiable(value)
@@ -427,6 +443,7 @@ def _make_manifold_impl(group: str, operation: str):
             torch = _require_torch()
             _check_manifold_value(torch, value_in, "pose.value", V)
             _check_manifold_value(torch, point, "point", P)
+            _check_same_batch(value_in, point, "pose and point")
             ctx.inputs = (value_in, point)
             return _call(name, value_in, point)
 
@@ -443,6 +460,7 @@ def _make_manifold_impl(group: str, operation: str):
             torch = _require_torch()
             _check_manifold_value(torch, pv, "p.value", V)
             _check_manifold_value(torch, qv, "q.value", V)
+            _check_same_batch(pv, qv, "p and q")
             ctx.inputs = (pv, qv)
             return _call(name, pv, qv)
 
@@ -463,6 +481,7 @@ def _make_manifold_impl(group: str, operation: str):
             if tuple(av.shape[:-1]) != tuple(xi.shape[:-1]):
                 raise ValueError(f"p and xi must have the same batch shape; got "
                                  f"{tuple(av.shape[:-1])} and {tuple(xi.shape[:-1])}")
+            _check_same_batch(av, xi, "p and xi")
             step = _call(exp, xi)
             ctx.inputs = (xi.detach(), step)
             value = _call(compose, av, step)
@@ -773,7 +792,7 @@ def se2_log(p: SE2, other: "SE2 | None" = None):
 # removes the ambient-vs-tangent bookkeeping from q.
 # ============================================================================================
 
-_WORKSPACE_CACHE: dict[tuple[int, int, int], tuple[Any, Any]] = {}
+_WORKSPACE_CACHE: dict[tuple[int, int, int], tuple[Any, Any, int]] = {}
 
 
 # The context of every dynamics call whose graph is alive. A result tensor still alive at exit, such
@@ -810,11 +829,11 @@ def _workspace(model: Any, batch_size: int, threads: Any):
     # A team of N and a pool of N are different workspaces, so a team's key is negative.
     key = (id(model), batch_size, threads if team is None else -team[1])
     cached = _WORKSPACE_CACHE.get(key)
-    if cached is not None and cached[0] is model:
+    if cached is not None and cached[0] is model and cached[2] == model._topology:
         return cached[1]
     _release_unused_workspaces()
     workspace = _new_workspace(model, batch_size, threads, team)
-    _WORKSPACE_CACHE[key] = (model, workspace)
+    _WORKSPACE_CACHE[key] = (model, workspace, model._topology)
     return workspace
 
 
@@ -870,7 +889,7 @@ def _thread_team(torch) -> "tuple[int, int] | None":
 # main()-wrapping fix). Keyed by device index too, in addition to the CPU key's (model,
 # batch_size, threads): a `cu.Batch` is built against one CUDA device and must not be reused
 # across devices.
-_CUDA_WORKSPACE_CACHE: dict[tuple[int, int, int, int], tuple[Any, Any, Any]] = {}
+_CUDA_WORKSPACE_CACHE: dict[tuple[int, int, int, int], tuple[Any, Any, Any, int]] = {}
 
 
 def _clear_cuda_workspace_cache() -> None:
@@ -904,7 +923,7 @@ def _cuda_workspace(model: Any, batch_size: int, threads_per_block: Any, device_
         return None, threads_per_block
     key = (id(model), batch_size, threads_per_block, device_index)
     cached = _CUDA_WORKSPACE_CACHE.get(key)
-    if cached is not None and cached[0] is model:
+    if cached is not None and cached[0] is model and cached[3] == model._topology:
         return cached[1], cached[2]
     _release_unused_workspaces()
     torch = _require_torch()
@@ -917,7 +936,7 @@ def _cuda_workspace(model: Any, batch_size: int, threads_per_block: Any, device_
     with torch.cuda.device(device_index):
         device_model = device_model_type(model)
         cuda_batch = batch_type(device_model, model, batch_size, threads_per_block)
-    _CUDA_WORKSPACE_CACHE[key] = (model, device_model, cuda_batch)
+    _CUDA_WORKSPACE_CACHE[key] = (model, device_model, cuda_batch, model._topology)
     return device_model, cuda_batch
 
 
@@ -1011,13 +1030,13 @@ class _Layout:
 
 # id(model) -> (model, layout); entries are released with the model's workspaces (see
 # _release_unused_workspaces).
-_LAYOUT_CACHE: dict[int, tuple[Any, _Layout]] = {}
+_LAYOUT_CACHE: dict[int, tuple[Any, _Layout, int]] = {}
 atexit.register(_LAYOUT_CACHE.clear)
 
 
 def _model_layout(model: Any) -> _Layout:
     cached = _LAYOUT_CACHE.get(id(model))
-    if cached is not None and cached[0] is model:
+    if cached is not None and cached[0] is model and cached[2] == model._topology:
         return cached[1]
     kinds = list(model.joint_kinds)
     q_index = [int(index) for index in model.q_index]
@@ -1041,7 +1060,7 @@ def _model_layout(model: Any) -> _Layout:
     layout = _Layout(tuple(bodies), tuple(segments), tuple(model.body_names),
                      any(kind in _MANIFOLD_JOINT_KINDS for kind in kinds), int(model.nq),
                      int(model.nv), int(model.num_bodies), int(model.num_frames))
-    _LAYOUT_CACHE[id(model)] = (model, layout)
+    _LAYOUT_CACHE[id(model)] = (model, layout, model._topology)
     return layout
 
 
@@ -1363,11 +1382,13 @@ def _one_device(function):
     return checked
 
 
-def _bind(ctx: Any, model: Any, spec: Any) -> None:
+def _bind(ctx: Any, model: Any, spec: Any, *kept: Any) -> None:
     """Sets `ctx.native`, the handles of `model` and `spec` (`threads`, `threads_per_block` or the
-    caller's workspace) for the native calls, and keeps both alive with the graph."""
+    caller's workspace) for the native calls, and keeps both alive with the graph, with `kept`:
+    the other objects whose handles the backward passes (a contact set, its settings), which
+    `_release_unused_workspaces` would otherwise drop once the caller no longer holds them."""
     ctx.native = (_handle(model), _handle(spec))
-    ctx.objects = (model, spec)
+    ctx.objects = (model, spec, *kept)
     if not _compiling():
         _LIVE_CONTEXTS.add(ctx)
 
@@ -1492,7 +1513,9 @@ def _tracks_parameters(impl):
 
 
 def _check_state(torch, tensor: Any, name: str, last_dim: int, like: Any) -> None:
-    """`tensor` is a (batch, last_dim) float tensor on `like`'s device."""
+    """`tensor` is a (batch, last_dim) float tensor on `like`'s device; in a build with
+    ARTICULUS_ENABLE_RUNTIME_VALIDATION also with `like`'s batch and dtype (the native call reads
+    `like`'s batch of rows from every input)."""
     if like.is_cuda:
         _check_cuda_tensor(torch, tensor, name, last_dim)
         if tensor.get_device() != like.get_device():
@@ -1501,6 +1524,13 @@ def _check_state(torch, tensor: Any, name: str, last_dim: int, like: Any) -> Non
         _check_tensor(torch, tensor, name, last_dim)
         if tensor.ndim != 2:
             raise ValueError(f"{name} must be (batch, {last_dim}); got shape {tuple(tensor.shape)}")
+    if not has_runtime_validation:
+        return
+    if tensor.shape[0] != like.shape[0]:
+        raise ValueError(f"{name} has a batch of {tensor.shape[0]}; the rest of this call has "
+                         f"{like.shape[0]}")
+    if tensor.dtype != like.dtype:
+        raise ValueError(f"{name} is {tensor.dtype}; the rest of this call is {like.dtype}")
 
 
 # ---- aba, rnea, mass_matvec, inverse_mass_matvec ---------------------------------------------------
@@ -2951,7 +2981,7 @@ def rnea(model: Any, q: Any, v: Any, a: Any, *, external_forces: Any = None, con
 # differentiable as the others are. On CUDA the set is batch state, so the contact calls run on
 # batches of their own, one per set, and the plain dynamics' batches never carry one; a caller's
 # own `workspace=` gets the set for the call only.
-_CUDA_CONTACT_CACHE: dict[tuple, tuple[Any, Any, Any, Any]] = {}
+_CUDA_CONTACT_CACHE: dict[tuple, tuple[Any, Any, Any, Any, int]] = {}
 atexit.register(_CUDA_CONTACT_CACHE.clear)
 
 
@@ -2967,7 +2997,8 @@ def _cuda_contact_workspace(model: Any, contacts: Any, batch_size: int, threads_
         return batch, False
     key = (id(model), id(contacts), batch_size, threads_per_block, device_index)
     cached = _CUDA_CONTACT_CACHE.get(key)
-    if cached is not None and cached[0] is model and cached[1] is contacts:
+    if (cached is not None and cached[0] is model and cached[1] is contacts
+            and cached[4] == model._topology):
         return cached[3], True
     _release_unused_workspaces()
     device_model_type = _cuda.DeviceModel32 if _is_float32(model) else _cuda.DeviceModel
@@ -2976,7 +3007,7 @@ def _cuda_contact_workspace(model: Any, contacts: Any, batch_size: int, threads_
         device_model = device_model_type(model)
         batch = batch_type(device_model, model, batch_size, threads_per_block)
         batch.upload_contacts(contacts)
-    _CUDA_CONTACT_CACHE[key] = (model, contacts, device_model, batch)
+    _CUDA_CONTACT_CACHE[key] = (model, contacts, device_model, batch, model._topology)
     return batch, True
 
 
@@ -4029,7 +4060,7 @@ class _ContactDynamicsImpl:
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, x, forces, wrenches, model, contacts, spec, first):
-        _bind(ctx, model, spec)
+        _bind(ctx, model, spec, contacts)
         ctx.contacts, ctx.first = _handle(contacts), first
         ctx.save_for_backward(q_value, v, x, forces, wrenches)
         ctx.save_for_forward(q_value, v, x, forces, wrenches)
@@ -4078,7 +4109,7 @@ class _ContactAccelerationImpl:
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, a, model, contacts, spec):
-        _bind(ctx, model, spec)
+        _bind(ctx, model, spec, contacts)
         ctx.contacts = _handle(contacts)
         ctx.save_for_backward(q_value, v, a)
         ctx.save_for_forward(q_value, v, a)
@@ -4104,7 +4135,7 @@ class _ContactTransposeImpl:
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, forces, model, contacts, spec):
-        _bind(ctx, model, spec)
+        _bind(ctx, model, spec, contacts)
         ctx.contacts, ctx.nv = _handle(contacts), _model_layout(model).nv
         ctx.save_for_backward(q_value, forces)
         ctx.save_for_forward(q_value, forces)
@@ -4179,7 +4210,7 @@ class _ConstrainedDynamicsImpl:
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, x, wrenches, model, contacts, settings, references,
                 restitution, spec, first, guess):
-        _bind(ctx, model, spec)
+        _bind(ctx, model, spec, contacts, settings)
         ctx.contacts, ctx.settings = _handle(contacts), _handle(settings)
         ctx.restitution, ctx.first, ctx.references = restitution, first, references
         ctx.save_for_forward(q_value, v, x, wrenches)
@@ -4332,7 +4363,7 @@ class _StepImpl:
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, tau, forces, wrenches, model, contacts, dt, spec):
-        _bind(ctx, model, spec)
+        _bind(ctx, model, spec, contacts)
         ctx.contacts, ctx.dt = _handle(contacts), dt
         # The step keeps its ABA's factorization for the backward (see _step_keep and
         # _step_keep_cuda).
@@ -4390,7 +4421,7 @@ class _ConstrainedStepImpl:
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, tau, forces, wrenches, model, contacts, settings,
                 references, guess, applied, dt, spec):
-        _bind(ctx, model, spec)
+        _bind(ctx, model, spec, contacts, settings, applied)
         ctx.contacts, ctx.settings, ctx.applied = _handle(contacts), _handle(settings), _handle(applied)
         ctx.references, ctx.dt = references, dt
         # As constrained_aba's: the recursive solver keeps its factors for the backward.

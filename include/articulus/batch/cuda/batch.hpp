@@ -275,7 +275,11 @@ namespace articulus::cuda
         {
             T* result = allocate<T>(count);
             if (result != nullptr) {
-                check(cudaMemset(result, 0, count * sizeof(T)), "cudaMemset");
+                const cudaError_t status = cudaMemset(result, 0, count * sizeof(T));
+                if (status != cudaSuccess) {
+                    cudaFree(result);
+                    check(status, "cudaMemset");
+                }
             }
             return result;
         }
@@ -731,6 +735,10 @@ namespace articulus::cuda
             cudaFree(robot_inertia_);
             cudaFree(robot_joint_inertia_tolerance_);
             cudaFree(robot_gravity_);
+            cudaFree(robot_armature_);
+            cudaFree(robot_damping_);
+            cudaFree(robot_friction_);
+            cudaFree(robot_friction_velocity_);
             cudaFree(q_);
             cudaFree(v_device_);
             cudaFree(a_device_);
@@ -878,11 +886,14 @@ namespace articulus::cuda
         void set_launch_config(LaunchConfig launch_config)
         {
             launch_config_ = detail::validate_launch_config(launch_config);
-            block_scratch_aba_robots_ = -1;
+            block_scratch_aba_robots_[0] = -1;
+            block_scratch_aba_robots_[1] = -1;
             block_scratch_aba_jvp_robots_ = -1;
             block_scratch_aba_vjp_robots_ = -1;
-            block_scratch_aba_factor_robots_[0] = -1;
-            block_scratch_aba_factor_robots_[1] = -1;
+            for (auto& robots : block_scratch_aba_factor_robots_) {
+                robots[0] = -1;
+                robots[1] = -1;
+            }
             automatic_forward_kinematics_threads_ = 0;
             automatic_update_frames_threads_ = 0;
             automatic_jacobian_threads_ = 0;
@@ -1079,6 +1090,7 @@ namespace articulus::cuda
                 return;
             }
             cudaFree(constraint_dense_);
+            constraint_dense_ = nullptr; // not dangling if the allocation below throws
             constraint_dense_size_ = size;
             constraint_dense_ = detail::allocate_zeroed<T>(size * batch_size_);
         }
@@ -1088,6 +1100,7 @@ namespace articulus::cuda
         {
             if (constraint_matrices_ == nullptr || constraint_matrices_size_ < size) {
                 cudaFree(constraint_matrices_);
+                constraint_matrices_ = nullptr; // not dangling if the allocation below throws
                 constraint_matrices_size_ = size;
                 constraint_matrices_ = detail::allocate_zeroed<T>(size);
             }
@@ -2176,6 +2189,8 @@ namespace articulus::cuda
             const auto index = static_cast<std::size_t>(slot);
             if (count > scratch_capacity_[index]) {
                 cudaFree(scratch_[index]);
+                scratch_[index] = nullptr; // not dangling if the allocation below throws
+                scratch_capacity_[index] = 0;
                 scratch_[index] = detail::allocate<T>(count);
                 scratch_capacity_[index] = count;
             }
@@ -2717,8 +2732,10 @@ namespace articulus::cuda
         int automatic_aba_threads_ { };
         int automatic_aba_shared_threads_ { };
         // Robots per block of the block-scratch ABA/JVP/VJP launches (0: workspace kernels), -1
-        // until the first launch decides (src/cuda/detail/block_scratch.hpp).
-        int block_scratch_aba_robots_ { -1 };
+        // until the first launch decides (src/cuda/detail/block_scratch.hpp). ABA's, indexed by
+        // whether the inertias are shared: each kernel instantiation raises its own shared memory
+        // limit, so a cached count is valid only for the kernel it was decided with.
+        int block_scratch_aba_robots_[2] { -1, -1 };
         int block_scratch_aba_jvp_robots_ { -1 };
         int block_scratch_aba_vjp_robots_ { -1 };
         int automatic_crba_threads_ { };
@@ -2726,9 +2743,9 @@ namespace articulus::cuda
         // The step kernels (src/cuda/step.cu): update, its tangent and cotangent, and the finish.
         int automatic_step_threads_[4] { };
         // The kept-factor ABA and its VJP (algorithm/cuda/detail/aba_factors.hpp), and their
-        // block-scratch robots per block (as block_scratch_aba_robots_).
+        // block-scratch robots per block (as block_scratch_aba_robots_, [kernel][shared]).
         int automatic_aba_factor_threads_[2] { };
-        int block_scratch_aba_factor_robots_[2] { -1, -1 };
+        int block_scratch_aba_factor_robots_[2][2] { { -1, -1 }, { -1, -1 } };
         // The kept-state RNEA and its VJP (algorithm/cuda/detail/rnea_state.hpp).
         int automatic_rnea_state_threads_[2] { };
         // The kept-factor inverse_mass_matvec and its VJP (algorithm/cuda/detail/aba_factors.hpp).
@@ -3288,6 +3305,11 @@ namespace articulus::cuda
                 cudaFree(contact_index_);
                 cudaFree(contact_flags_);
                 cudaFree(contact_placement_);
+                // Not dangling, and reallocated next time, if an allocation below throws.
+                contact_index_ = nullptr;
+                contact_flags_ = nullptr;
+                contact_placement_ = nullptr;
+                contact_capacity_count_ = 0;
                 contact_index_ = detail::allocate<std::int32_t>(index.size());
                 contact_flags_ = detail::allocate<std::uint8_t>(flags.size());
                 contact_placement_ = detail::allocate<SpatialTransform<T>>(placement.size());
@@ -3298,6 +3320,10 @@ namespace articulus::cuda
                 cudaFree(contact_forces_);
                 cudaFree(contact_force_tangent_);
                 cudaFree(contact_force_bar_);
+                contact_forces_ = nullptr;
+                contact_force_tangent_ = nullptr;
+                contact_force_bar_ = nullptr;
+                contact_capacity_dimension_ = 0;
                 contact_forces_ = detail::allocate<T>(values);
                 contact_force_tangent_ = detail::allocate<T>(values);
                 contact_force_bar_ = detail::allocate<T>(values);

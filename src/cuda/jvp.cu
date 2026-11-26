@@ -347,6 +347,7 @@ namespace articulus::cuda
         detail::launch_kernel(batch, kernel, batch.automatic_mass_matvec_threads_, stream,
             "mass-matvec kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.da_data(), batch.mass_matvec_Mx_device());
+        batch.invalidate_computed_state();
     }
 
     template <class T>
@@ -417,6 +418,7 @@ namespace articulus::cuda
         detail::launch_kernel(batch, kernel, batch.automatic_inverse_mass_matvec_threads_, stream,
             "inverse-mass-matvec kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.dtau_data(), batch.inverse_mass_matvec_z_device());
+        batch.invalidate_computed_state();
     }
 
     template void rnea_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);

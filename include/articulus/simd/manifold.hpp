@@ -183,8 +183,8 @@ namespace articulus::simd::detail
         const P axis_squared = axis.squared_norm();
         const P safe_axis_norm = math::sqrt(select(axis_squared > P(T(0)), axis_squared, P(T(1))));
         const PackedVec3<T, Width> normalized_axis = axis / safe_axis_norm;
-        const PackedVec3<T, Width> near_pi_value
-            = select_vec3(axis_squared > P(T(0)), normalized_axis, PackedVec3<T, Width> { });
+        const PackedVec3<T, Width> near_pi_value = select_vec3(
+            axis_squared > P(T(0)), normalized_axis * theta, PackedVec3<T, Width> { });
         const P safe_sine = select(sine > P(T(0)), sine, P(T(1)));
         const PackedVec3<T, Width> general_value = antisymmetric * (theta / safe_sine);
         const P squared_squared = antisymmetric_squared * antisymmetric_squared;

@@ -327,6 +327,7 @@ namespace articulus::cuda
             batch.inverse_mass_matvec_vjp_y_bar_data(), batch.mass_matvec_Mx_device(),
             batch.mass_matvec_vjp_q_bar_device(), batch.mass_matvec_vjp_x_bar_device(),
             batch.vjp_discard_device());
+        batch.invalidate_computed_state();
     }
 
     template <class T>
@@ -356,6 +357,7 @@ namespace articulus::cuda
             batch.inverse_mass_matvec_z_device(), batch.inverse_mass_matvec_vjp_q_bar_device(),
             batch.inverse_mass_matvec_vjp_x_bar_device(),
             batch.inverse_mass_matvec_vjp_tau0_device(), batch.vjp_discard_device());
+        batch.invalidate_computed_state();
     }
 
     template void mass_matvec_vjp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
@@ -391,6 +393,7 @@ namespace articulus::cuda
                 "kept-factor inverse-mass-matvec kernel launch", batch.model_view(),
                 batch.workspace_view(), aba_factor_layout(batch), kept, batch.q_data(),
                 batch.dtau_data(), batch.inverse_mass_matvec_z_device());
+            batch.invalidate_computed_state();
         }
 
         template <class T>
@@ -422,6 +425,7 @@ namespace articulus::cuda
                 batch.inverse_mass_matvec_vjp_q_bar_device(),
                 batch.inverse_mass_matvec_vjp_x_bar_device(),
                 batch.inverse_mass_matvec_vjp_tau0_device(), batch.vjp_discard_device());
+            batch.invalidate_computed_state();
         }
 
         template void inverse_mass_matvec_keep_factors<float>(
