@@ -78,8 +78,9 @@ PICKS = {
                          ("frax-CUDA-f32", "CUDA-f32", "frax vs Articulus, CUDA f32"),
                          ("Bard-CUDA-f32", "CUDA-f32", "Bard vs Articulus, CUDA f32"),
                          ("GRiD-CUDA-f32", "CUDA-f32", "GRiD vs Articulus, CUDA f32")],
-    # Figures 5 and 6: rows = problem x robot.
-    "problems": ("sim", "sim_contacts", "sim_dr", "trajopt_fd", "trajopt_id", "bptt", "ik"),
+    # Figures 5 and 6: rows = problem x robot. No sim_contacts: of the other libraries only
+    # Pinocchio has contact dynamics, on one thread; the problem tables have it.
+    "problems": ("sim", "sim_dr", "trajopt_fd", "trajopt_id", "bptt", "ik"),
     "problems_robots": ("panda", "go2", "g1", "talos"),
     "problems_batches": [1, 16, 128, 1024, 4096],
     "problems_panels": [("Pinocchio-16T", "SIMD-16T", "Pinocchio 16T vs SIMD 16T"),
@@ -87,13 +88,14 @@ PICKS = {
                         ("frax-CUDA-f32", "CUDA-f32", "frax vs Articulus, CUDA f32"),
                         ("Bard-CUDA-f32", "CUDA-f32", "Bard vs Articulus, CUDA f32"),
                         ("GRiD-CUDA-f32", "CUDA-f32", "GRiD vs Articulus, CUDA f32")],
-    # Figure 7: the model of the overhead bars, and its (label, Python backend, robots) groups.
+    # Figure 7: the model of the overhead bars, and its panels: (title, robots, [(label, Python
+    # backend)]).
     "overhead_model": "g1-floating",
-    "overhead_groups": [("bindings, 1 robot", "Python-CPU", 1),
-                        ("batch, 1", "Python-SIMD", 1), ("batch, 1024", "Python-SIMD", 1024),
-                        ("torch CPU, 1", "torch-CPU", 1), ("torch CPU, 1024", "torch-CPU", 1024),
-                        ("torch CUDA f32, 1", "torch-CUDA-f32", 1),
-                        ("torch CUDA f32, 1024", "torch-CUDA-f32", 1024)],
+    "overhead_panels": [("1 robot", 1, [("bindings", "Python-CPU"), ("batch", "Python-SIMD"),
+                                        ("torch CPU", "torch-CPU"),
+                                        ("torch CUDA f32", "torch-CUDA-f32")]),
+                        ("1,024 robots", 1024, [("batch", "Python-SIMD"), ("torch CPU", "torch-CPU"),
+                                                ("torch CUDA f32", "torch-CUDA-f32")])],
 }
 
 # Figure 1's bars: (backend, implementation, threads), one hue per implementation, lighter for
@@ -591,49 +593,67 @@ OVERHEAD_KINDS = [("Value", lambda r: not r.endswith(("-jvp", "-vjp", "-deriv"))
 
 
 def figure_overhead(run, theme):
-    """The median excess of the Python call over the C++ call (us per call, log scale) per
-    surface and batch size, one bar per kind of row, on one model."""
+    """The excess of the Python call over the C++ call on one model, per surface and batch size:
+    one bar per kind of row, its height the median excess relative to the C++ call (log scale),
+    its label the median excess in us."""
     cells, model = run.cells, PICKS["overhead_model"]
     pose = make_tables.nominal_pose(model)
     cpp_of = {python: cpp for _, _, pairs in make_tables.OVERHEAD_SURFACES for python, cpp in pairs}
-    groups = PICKS["overhead_groups"]
-    data = []
-    for label, python, n in groups:
-        line = []
-        for _, kind in OVERHEAD_KINDS:
-            excess = []
-            for row in make_tables.ROWS:
-                if not kind(row):
-                    continue
-                value = cells.overhead(model, pose, python, n, row)
-                reference = cells.cpp_batch(model, pose, cpp_of[python], n, row)
-                if value is not None and reference is not None:
-                    excess.append((value - reference) / 1e3)
-            positive = [e for e in excess if e > 0]
-            line.append(statistics.median(positive) if positive else None)
-        data.append(line)
-    if not any(v for line in data for v in line):
+
+    def excess(python, n, kind):
+        relative, absolute = [], []
+        for row in make_tables.ROWS:
+            if not kind(row):
+                continue
+            value = cells.overhead(model, pose, python, n, row)
+            reference = cells.cpp_batch(model, pose, cpp_of[python], n, row)
+            if value is not None and reference is not None and value > reference:
+                relative.append(100 * (value - reference) / reference)
+                absolute.append((value - reference) / 1e3)
+        if not relative:
+            return None
+        return statistics.median(relative), statistics.median(absolute)
+
+    panels = [(title, [[excess(python, n, kind) for _, kind in OVERHEAD_KINDS]
+                       for _, python in groups], groups)
+              for title, n, groups in PICKS["overhead_panels"]]
+    if not any(bar for _, data, _ in panels for line in data for bar in line):
         return None
-    fig, axes = new_figure(theme, 7.6, 3.2)
-    ax = axes[0]
-    style_axes(ax, theme, logx=False, logy=True)
-    ax.grid(False, axis="x")
-    fig.subplots_adjust(left=0.09, right=0.99, top=0.86, bottom=0.25)
+    width_ratios = [len(groups) for _, _, groups in panels]
+    fig, axes = new_figure(theme, 7.6, 3.4, ncols=len(panels), sharey=True,
+                           gridspec_kw={"width_ratios": width_ratios, "wspace": 0.06})
+    fig.subplots_adjust(left=0.1, right=0.99, top=0.78, bottom=0.2)
     width = 0.8 / len(OVERHEAD_KINDS)
-    for k, (name, _) in enumerate(OVERHEAD_KINDS):
-        xs = [g + (k - (len(OVERHEAD_KINDS) - 1) / 2) * width for g in range(len(groups))]
-        heights = [line[k] for line in data]
-        ax.bar([x for x, h in zip(xs, heights) if h], [h for h in heights if h], width * 0.92,
-               color=theme["series"][k], label=name, linewidth=0)
-    ax.set_xticks(range(len(groups)))
-    ax.set_xticklabels([g[0] for g in groups], fontsize=7, rotation=20, ha="right",
-                       color=theme["text"])
-    ax.yaxis.set_major_formatter(plt.FuncFormatter(compact))
-    ax.set_ylabel("µs per call over C++ (log)", fontsize=8)
-    ax.set_title(f"Python overhead, {NAMES[model]}: the median over each kind of row",
-                 fontsize=9, pad=5)
-    ax.legend(frameon=False, fontsize=7.5, ncol=len(OVERHEAD_KINDS), loc="upper left",
-              labelcolor=theme["text"])
+    for ax, (title, data, groups) in zip(axes, panels):
+        style_axes(ax, theme, logx=False, logy=True)
+        ax.grid(False, axis="x")
+        for k, (name, _) in enumerate(OVERHEAD_KINDS):
+            for g, line in enumerate(data):
+                if line[k] is None:
+                    continue
+                x = g + (k - (len(OVERHEAD_KINDS) - 1) / 2) * width
+                relative, absolute = line[k]
+                ax.bar(x, relative, width * 0.92, color=theme["series"][k], linewidth=0,
+                       label=name if g == 0 else None)
+                ax.annotate(f"{absolute:.0f}" if absolute >= 10 else f"{absolute:.1f}",
+                            (x, relative), xytext=(0, 2), textcoords="offset points",
+                            ha="center", va="bottom", fontsize=5.5, color=theme["muted"])
+        ax.set_xticks(range(len(groups)))
+        ax.set_xticklabels([label for label, _ in groups], fontsize=7.5, color=theme["text"])
+        ax.set_xlim(-0.5, len(groups) - 0.5)
+        ax.set_title(title, fontsize=8.5, pad=4)
+    axes[0].yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:,.4g}%"))
+    axes[0].set_ylabel("Excess over C++ (log)", fontsize=8)
+    axes[0].set_ylim(top=axes[0].get_ylim()[1] * 2.5)
+    handles = [matplotlib.patches.Patch(facecolor=theme["series"][k], label=name)
+               for k, (name, _) in enumerate(OVERHEAD_KINDS)]
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.54, 0.93),
+               ncol=len(handles), frameon=False, fontsize=7.5, labelcolor=theme["text"])
+    fig.suptitle(f"Python overhead over the C++ call, {NAMES[model]}", fontsize=9,
+                 color=theme["text"], y=0.985)
+    fig.text(0.54, 0.02, "Bar: the median, over each kind of row, of the Python call's excess "
+             "in % of the C++ call; label: that excess in µs.", ha="center", fontsize=6.5,
+             color=theme["muted"])
     return fig
 
 
