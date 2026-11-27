@@ -18,16 +18,21 @@ namespace articulus::simd::detail
     void mimic_expand_positions(
         const Model<T>& model, const Workspace<T, Width>& workspace, const T* q, T* tree_q)
     {
-        const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+        const int batch = workspace.batch_size();
         const std::size_t nq = static_cast<std::size_t>(model.nq());
         const std::size_t tree_nq = static_cast<std::size_t>(model.tree_nq());
         const ModelView<T>& view = workspace.mimic_view();
-        for (std::size_t env = 0; env < batch; ++env) {
-            for (int body = 0; body < model.num_bodies(); ++body) {
-                articulus::detail::mimic_expand_body_position(
-                    view, body, q + env * nq, tree_q + env * tree_nq);
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed) {
+            const int base = packed * Width;
+            const int end = std::min(batch, base + Width);
+            for (int env = base; env < end; ++env) {
+                const std::size_t e = static_cast<std::size_t>(env);
+                for (int body = 0; body < model.num_bodies(); ++body) {
+                    articulus::detail::mimic_expand_body_position(
+                        view, body, q + e * nq, tree_q + e * tree_nq);
+                }
             }
-        }
+        });
     }
 
     // Tree-layout rate (velocity or acceleration): mimic joints get kappa x_s.
@@ -35,16 +40,21 @@ namespace articulus::simd::detail
     void mimic_expand_rates(
         const Model<T>& model, const Workspace<T, Width>& workspace, const T* x, T* tree_x)
     {
-        const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+        const int batch = workspace.batch_size();
         const std::size_t nv = static_cast<std::size_t>(model.nv());
         const std::size_t tree_nv = static_cast<std::size_t>(model.tree_nv());
         const ModelView<T>& view = workspace.mimic_view();
-        for (std::size_t env = 0; env < batch; ++env) {
-            for (int body = 0; body < model.num_bodies(); ++body) {
-                articulus::detail::mimic_expand_body_rate(
-                    view, body, x + env * nv, tree_x + env * tree_nv);
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed) {
+            const int base = packed * Width;
+            const int end = std::min(batch, base + Width);
+            for (int env = base; env < end; ++env) {
+                const std::size_t e = static_cast<std::size_t>(env);
+                for (int body = 0; body < model.num_bodies(); ++body) {
+                    articulus::detail::mimic_expand_body_rate(
+                        view, body, x + e * nv, tree_x + e * tree_nv);
+                }
             }
-        }
+        });
     }
 
     // The tree layout's model has no armature, damping or friction: they belong to the public
@@ -55,17 +65,19 @@ namespace articulus::simd::detail
         if (!workspace.has_armature()) {
             return;
         }
-        const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+        const int batch = workspace.batch_size();
         const std::size_t nv = static_cast<std::size_t>(model.nv());
-        for (std::size_t robot = 0; robot < batch; ++robot) {
-            T* matrix = M + robot * nv * nv;
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed) {
+            const int base = packed * Width;
+            const int lanes = std::min(Width, batch - base);
             for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
-                matrix[coordinate * nv + coordinate]
-                    += workspace
-                           .armature(static_cast<int>(coordinate), static_cast<int>(robot / Width))
-                           .lane(static_cast<int>(robot % Width));
+                const auto values = workspace.armature(static_cast<int>(coordinate), packed);
+                for (int lane = 0; lane < lanes; ++lane) {
+                    T* matrix = M + static_cast<std::size_t>(base + lane) * nv * nv;
+                    matrix[coordinate * nv + coordinate] += values.lane(lane);
+                }
             }
-        }
+        });
     }
 
     template <class T, int Width>
@@ -77,17 +89,19 @@ namespace articulus::simd::detail
         }
         const int batch = workspace.batch_size();
         const int nv = model.nv();
-        for (int coordinate = 0; coordinate < nv; ++coordinate) {
-            for (int packed = 0; packed * Width < batch; ++packed) {
-                const auto slope = workspace.passive_joint_slope(coordinate, packed,
-                    load_robot_major<T, Width>(v, coordinate, nv, batch, packed * Width));
-                for (int lane = 0; lane < Width && packed * Width + lane < batch; ++lane) {
-                    dtau_dv[static_cast<std::size_t>(packed * Width + lane) * nv * nv
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed) {
+            const int base = packed * Width;
+            const int lanes = std::min(Width, batch - base);
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                const auto slope = workspace.passive_joint_slope(
+                    coordinate, packed, load_robot_major<T, Width>(v, coordinate, nv, batch, base));
+                for (int lane = 0; lane < lanes; ++lane) {
+                    dtau_dv[static_cast<std::size_t>(base + lane) * nv * nv
                         + static_cast<std::size_t>(coordinate) * nv + coordinate]
                         += slope.lane(lane);
                 }
             }
-        }
+        });
     }
 
     // tree (nt x entries, or nt x nt with `paired`, per environment) lifted from a public
@@ -96,7 +110,6 @@ namespace articulus::simd::detail
     void mimic_lift(const Model<T>& model, Workspace<T, Width>& workspace, int entries, bool paired,
         const T* public_array, T* tree)
     {
-        const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
         const int n = model.nv();
         const int nt = model.tree_nv();
         const int tree_entries = paired ? nt : entries;
@@ -104,13 +117,14 @@ namespace articulus::simd::detail
         const std::size_t tree_size = static_cast<std::size_t>(nt) * tree_entries;
         const auto& map = workspace.tree_state().map;
         const auto& weight = workspace.tree_state().weight;
-        for (std::size_t env = 0; env < batch; ++env) {
+        workspace.parallel_for(workspace.batch_size(), [&](int env_index) {
+            const std::size_t env = static_cast<std::size_t>(env_index);
             for (int i = 0; i < nt; ++i) {
                 articulus::detail::mimic_lift_row(map.data(), weight.data(), i, tree_entries,
                     paired ? n : entries, paired, public_array + env * public_size,
                     tree + env * tree_size + static_cast<std::size_t>(i) * tree_entries);
             }
-        }
+        });
     }
 
     // out (n x entries per environment) = G^T tree (nt x entries).
@@ -118,20 +132,20 @@ namespace articulus::simd::detail
     void mimic_project_entries(
         const Model<T>& model, Workspace<T, Width>& workspace, int entries, const T* tree, T* out)
     {
-        const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
         const int nt = model.tree_nv();
         const std::size_t out_size = static_cast<std::size_t>(model.nv()) * entries;
         const std::size_t tree_size = static_cast<std::size_t>(nt) * entries;
         const auto& map = workspace.tree_state().map;
         const auto& weight = workspace.tree_state().weight;
-        std::fill_n(out, out_size * batch, T(0));
-        for (std::size_t env = 0; env < batch; ++env) {
+        workspace.parallel_for(workspace.batch_size(), [&](int env_index) {
+            const std::size_t env = static_cast<std::size_t>(env_index);
+            T* out_env = out + env * out_size;
+            std::fill_n(out_env, out_size, T(0));
             for (int i = 0; i < nt; ++i) {
                 articulus::detail::mimic_project_entries(map.data(), weight.data(), i, entries,
-                    tree + env * tree_size + static_cast<std::size_t>(i) * entries,
-                    out + env * out_size);
+                    tree + env * tree_size + static_cast<std::size_t>(i) * entries, out_env);
             }
-        }
+        });
     }
 
     // out (n x n per environment) = G^T dense (nt x nt) G.
@@ -139,21 +153,21 @@ namespace articulus::simd::detail
     void mimic_project_matrix(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* dense, T* out)
     {
-        const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
         const int n = model.nv();
         const int nt = model.tree_nv();
         const std::size_t square = static_cast<std::size_t>(n) * n;
         const std::size_t tree_square = static_cast<std::size_t>(nt) * nt;
         const auto& map = workspace.tree_state().map;
         const auto& weight = workspace.tree_state().weight;
-        std::fill_n(out, square * batch, T(0));
-        for (std::size_t env = 0; env < batch; ++env) {
+        workspace.parallel_for(workspace.batch_size(), [&](int env_index) {
+            const std::size_t env = static_cast<std::size_t>(env_index);
+            T* out_env = out + env * square;
+            std::fill_n(out_env, square, T(0));
             for (int i = 0; i < nt; ++i) {
                 articulus::detail::mimic_project_row(map.data(), weight.data(), i, nt,
-                    dense + env * tree_square + static_cast<std::size_t>(i) * nt,
-                    out + env * square, n);
+                    dense + env * tree_square + static_cast<std::size_t>(i) * nt, out_env, n);
             }
-        }
+        });
     }
 
 } // namespace articulus::simd::detail

@@ -131,7 +131,7 @@ namespace articulus::simd
         const ContactForces<T>* contacts = nullptr)
     {
         auto& tree = workspace.tree_state();
-        const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+        const int batch = workspace.batch_size();
         const std::size_t n = static_cast<std::size_t>(model.nv());
         aba_impl<false>(model, workspace, q, v, tau, external_forces, a, contacts);
         inverse_mass_matrix_impl<false>(model, workspace, q, ddq_dtau);
@@ -144,26 +144,32 @@ namespace articulus::simd
         detail::mimic_project_matrix(model, workspace, tree.dense_a.data(), tree.reduced_a.data());
         detail::mimic_project_matrix(model, workspace, tree.dense_b.data(), tree.reduced_b.data());
         detail::mimic_add_passive_slope(model, workspace, v, tree.reduced_b.data());
-        std::fill_n(ddq_dq, n * n * batch, T(0));
-        std::fill_n(ddq_dv, n * n * batch, T(0));
-        // Column c of da/dx is -sum_k Minv[.][k] D[k][c]; Minv is symmetric, so Minv[.][k] is row
-        // k. Each robot's matrices are contiguous.
-        for (std::size_t e = 0; e < batch; ++e) {
+        // Row r of da/dx is -sum_k Minv[r][k] D[k][.]; keeping r outer keeps each output row
+        // contiguous and hot across all k while reading Minv[r][k] and D[k][.] unit-stride.
+        workspace.parallel_for(batch, [&](int env_index) {
+            const std::size_t e = static_cast<std::size_t>(env_index);
             const T* minv = ddq_dtau + e * n * n;
             const T* d_q = tree.reduced_a.data() + e * n * n;
             const T* d_v = tree.reduced_b.data() + e * n * n;
             T* out_q = ddq_dq + e * n * n;
             T* out_v = ddq_dv + e * n * n;
-            for (std::size_t k = 0; k < n; ++k) {
-                for (std::size_t r = 0; r < n; ++r) {
-                    const T weight = minv[k * n + r];
+            std::fill_n(out_q, n * n, T(0));
+            std::fill_n(out_v, n * n, T(0));
+            for (std::size_t r = 0; r < n; ++r) {
+                T* row_q = out_q + r * n;
+                T* row_v = out_v + r * n;
+                const T* minv_row = minv + r * n;
+                for (std::size_t k = 0; k < n; ++k) {
+                    const T weight = minv_row[k];
+                    const T* dk_q = d_q + k * n;
+                    const T* dk_v = d_v + k * n;
                     for (std::size_t column = 0; column < n; ++column) {
-                        out_q[r * n + column] -= d_q[k * n + column] * weight;
-                        out_v[r * n + column] -= d_v[k * n + column] * weight;
+                        row_q[column] -= dk_q[column] * weight;
+                        row_v[column] -= dk_v[column] * weight;
                     }
                 }
             }
-        }
+        });
     }
 
     template <bool Validate, class T, int Width>
