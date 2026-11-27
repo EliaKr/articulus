@@ -36,8 +36,11 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            [[maybe_unused]] const auto scratch
-                = detail::BlockScratch<T> { }.carve(workspace, block_scratch, model.njoints);
+            detail::ScratchArrays<T> scratch { };
+            if constexpr (BlockScratch) {
+                scratch
+                    = detail::BlockScratch<T> { }.carve(workspace, block_scratch, model.njoints);
+            }
             detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
             if constexpr (BlockScratch) {
                 kinematics_context.scratch = scratch;
@@ -77,8 +80,11 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            [[maybe_unused]] const auto scratch = detail::BlockScratch<T> { true, true }.carve(
-                workspace, block_scratch, model.njoints);
+            detail::ScratchArrays<T> scratch { };
+            if constexpr (BlockScratch) {
+                scratch = detail::BlockScratch<T> { true, true }.carve(
+                    workspace, block_scratch, model.njoints);
+            }
             // Only the factor accessors' setters write through it, and the backward calls none.
             T* factors = const_cast<T*>(kept);
             const T* a = layout.a(factors);

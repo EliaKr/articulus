@@ -144,7 +144,8 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
-            pack_pose(SE3<T>::exp(unpack_twist(xi + 6 * i)), pose + 7 * i);
+            const std::size_t idx = static_cast<std::size_t>(i);
+            pack_pose(SE3<T>::exp(unpack_twist(xi + 6 * idx)), pose + 7 * idx);
         }
 
         template <class T>
@@ -154,9 +155,10 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
+            const std::size_t idx = static_cast<std::size_t>(i);
             pack_twist(SE3<T>::exp_right_jacobian_action(
-                           unpack_twist(xi + 6 * i), unpack_twist(dxi + 6 * i)),
-                dtau + 6 * i);
+                           unpack_twist(xi + 6 * idx), unpack_twist(dxi + 6 * idx)),
+                dtau + 6 * idx);
         }
 
         template <class T>
@@ -166,9 +168,10 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
+            const std::size_t idx = static_cast<std::size_t>(i);
             pack_twist(SE3<T>::exp_right_jacobian_transpose_action(
-                           unpack_twist(xi + 6 * i), unpack_twist(tau_bar + 6 * i)),
-                xi_bar + 6 * i);
+                           unpack_twist(xi + 6 * idx), unpack_twist(tau_bar + 6 * idx)),
+                xi_bar + 6 * idx);
         }
 
         template <class T> __global__ void se3_gram_schmidt_kernel(T* pose, const T* z, int batch)
@@ -177,7 +180,8 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
-            pack_pose(SE3<T>::from_gram_schmidt(unpack_gram_schmidt(z + 9 * i)), pose + 7 * i);
+            const std::size_t idx = static_cast<std::size_t>(i);
+            pack_pose(SE3<T>::from_gram_schmidt(unpack_gram_schmidt(z + 9 * idx)), pose + 7 * idx);
         }
 
         template <class T>
@@ -187,9 +191,10 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
+            const std::size_t idx = static_cast<std::size_t>(i);
             pack_twist(SE3<T>::from_gram_schmidt_jvp(
-                           unpack_gram_schmidt(z + 9 * i), unpack_gram_schmidt(dz + 9 * i)),
-                dtau + 6 * i);
+                           unpack_gram_schmidt(z + 9 * idx), unpack_gram_schmidt(dz + 9 * idx)),
+                dtau + 6 * idx);
         }
 
         template <class T>
@@ -200,9 +205,10 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
-            pack_gram_schmidt(SE3<T>::from_gram_schmidt_vjp(
-                                  unpack_gram_schmidt(z + 9 * i), unpack_twist(tau_bar + 6 * i)),
-                z_bar + 9 * i);
+            const std::size_t idx = static_cast<std::size_t>(i);
+            pack_gram_schmidt(SE3<T>::from_gram_schmidt_vjp(unpack_gram_schmidt(z + 9 * idx),
+                                  unpack_twist(tau_bar + 6 * idx)),
+                z_bar + 9 * idx);
         }
 
         template <class T> __global__ void so3_exp_kernel(T* pose, const T* xi, int batch)
@@ -211,7 +217,8 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
-            pack_so3(SO3<T>::exp(unpack_vec3(xi + 3 * i)), pose + 4 * i);
+            const std::size_t idx = static_cast<std::size_t>(i);
+            pack_so3(SO3<T>::exp(unpack_vec3(xi + 3 * idx)), pose + 4 * idx);
         }
 
         template <class T>
@@ -221,9 +228,10 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
+            const std::size_t idx = static_cast<std::size_t>(i);
             pack_vec3(SO3<T>::exp_right_jacobian_action(
-                          unpack_vec3(xi + 3 * i), unpack_vec3(dxi + 3 * i)),
-                dtau + 3 * i);
+                          unpack_vec3(xi + 3 * idx), unpack_vec3(dxi + 3 * idx)),
+                dtau + 3 * idx);
         }
 
         template <class T>
@@ -233,9 +241,10 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
+            const std::size_t idx = static_cast<std::size_t>(i);
             pack_vec3(SO3<T>::exp_right_jacobian_transpose_action(
-                          unpack_vec3(xi + 3 * i), unpack_vec3(tau_bar + 3 * i)),
-                xi_bar + 3 * i);
+                          unpack_vec3(xi + 3 * idx), unpack_vec3(tau_bar + 3 * idx)),
+                xi_bar + 3 * idx);
         }
 
         template <class T> __global__ void so3_gram_schmidt_kernel(T* pose, const T* z, int batch)
@@ -244,8 +253,9 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
-            pack_so3(
-                SO3<T>::from_gram_schmidt(unpack_rotation_gram_schmidt(z + 6 * i)), pose + 4 * i);
+            const std::size_t idx = static_cast<std::size_t>(i);
+            pack_so3(SO3<T>::from_gram_schmidt(unpack_rotation_gram_schmidt(z + 6 * idx)),
+                pose + 4 * idx);
         }
 
         template <class T>
@@ -255,9 +265,10 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
-            pack_vec3(SO3<T>::from_gram_schmidt_jvp(unpack_rotation_gram_schmidt(z + 6 * i),
-                          unpack_rotation_gram_schmidt(dz + 6 * i)),
-                dtau + 3 * i);
+            const std::size_t idx = static_cast<std::size_t>(i);
+            pack_vec3(SO3<T>::from_gram_schmidt_jvp(unpack_rotation_gram_schmidt(z + 6 * idx),
+                          unpack_rotation_gram_schmidt(dz + 6 * idx)),
+                dtau + 3 * idx);
         }
 
         template <class T>
@@ -268,10 +279,11 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
+            const std::size_t idx = static_cast<std::size_t>(i);
             pack_rotation_gram_schmidt(
                 SO3<T>::from_gram_schmidt_vjp(
-                    unpack_rotation_gram_schmidt(z + 6 * i), unpack_vec3(tau_bar + 3 * i)),
-                z_bar + 6 * i);
+                    unpack_rotation_gram_schmidt(z + 6 * idx), unpack_vec3(tau_bar + 3 * idx)),
+                z_bar + 6 * idx);
         }
 
         template <class T> __global__ void se2_exp_kernel(T* pose, const T* xi, int batch)
@@ -280,7 +292,8 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
-            pack_se2(SE2<T>::exp(unpack_twist3(xi + 3 * i)), pose + 3 * i);
+            const std::size_t idx = static_cast<std::size_t>(i);
+            pack_se2(SE2<T>::exp(unpack_twist3(xi + 3 * idx)), pose + 3 * idx);
         }
 
         template <class T>
@@ -290,9 +303,10 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
+            const std::size_t idx = static_cast<std::size_t>(i);
             pack_twist3(SE2<T>::exp_right_jacobian_action(
-                            unpack_twist3(xi + 3 * i), unpack_twist3(dxi + 3 * i)),
-                dtau + 3 * i);
+                            unpack_twist3(xi + 3 * idx), unpack_twist3(dxi + 3 * idx)),
+                dtau + 3 * idx);
         }
 
         template <class T>
@@ -302,9 +316,10 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
+            const std::size_t idx = static_cast<std::size_t>(i);
             pack_twist3(SE2<T>::exp_right_jacobian_transpose_action(
-                            unpack_twist3(xi + 3 * i), unpack_twist3(tau_bar + 3 * i)),
-                xi_bar + 3 * i);
+                            unpack_twist3(xi + 3 * idx), unpack_twist3(tau_bar + 3 * idx)),
+                xi_bar + 3 * idx);
         }
 
         template <class T> __global__ void se2_gram_schmidt_kernel(T* pose, const T* z, int batch)
@@ -313,8 +328,9 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
+            const std::size_t idx = static_cast<std::size_t>(i);
             pack_se2(
-                SE2<T>::from_gram_schmidt(unpack_planar_gram_schmidt(z + 4 * i)), pose + 3 * i);
+                SE2<T>::from_gram_schmidt(unpack_planar_gram_schmidt(z + 4 * idx)), pose + 3 * idx);
         }
 
         template <class T>
@@ -324,9 +340,10 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
-            pack_twist3(SE2<T>::from_gram_schmidt_jvp(unpack_planar_gram_schmidt(z + 4 * i),
-                            unpack_planar_gram_schmidt(dz + 4 * i)),
-                dtau + 3 * i);
+            const std::size_t idx = static_cast<std::size_t>(i);
+            pack_twist3(SE2<T>::from_gram_schmidt_jvp(unpack_planar_gram_schmidt(z + 4 * idx),
+                            unpack_planar_gram_schmidt(dz + 4 * idx)),
+                dtau + 3 * idx);
         }
 
         template <class T>
@@ -337,10 +354,11 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
+            const std::size_t idx = static_cast<std::size_t>(i);
             pack_planar_gram_schmidt(
                 SE2<T>::from_gram_schmidt_vjp(
-                    unpack_planar_gram_schmidt(z + 4 * i), unpack_twist3(tau_bar + 3 * i)),
-                z_bar + 4 * i);
+                    unpack_planar_gram_schmidt(z + 4 * idx), unpack_twist3(tau_bar + 3 * idx)),
+                z_bar + 4 * idx);
         }
 
         template <class T> ARTICULUS_HD SE3<T> unpack_pose(const T* p)
@@ -410,78 +428,83 @@ namespace articulus::cuda
             if (i >= batch) {
                 return;
             }
+            const std::size_t idx = static_cast<std::size_t>(i);
             using Group = typename L::Group;
-            constexpr int V = L::value;
-            constexpr int D = L::tangent;
-            constexpr int P = L::point;
+            constexpr std::size_t V = L::value;
+            constexpr std::size_t D = L::tangent;
+            constexpr std::size_t P = L::point;
             switch (operation) {
             case ManifoldOperation::compose:
-                L::write(L::read(in0 + V * i) * L::read(in1 + V * i), out0 + V * i);
+                L::write(L::read(in0 + V * idx) * L::read(in1 + V * idx), out0 + V * idx);
                 break;
             case ManifoldOperation::compose_jvp:
-                L::write_tangent(Group::compose_jvp(L::read(in0 + V * i),
-                                     L::read_tangent(in1 + D * i), L::read_tangent(in2 + D * i)),
-                    out0 + D * i);
+                L::write_tangent(
+                    Group::compose_jvp(L::read(in0 + V * idx), L::read_tangent(in1 + D * idx),
+                        L::read_tangent(in2 + D * idx)),
+                    out0 + D * idx);
                 break;
             case ManifoldOperation::compose_vjp: {
                 const auto result
-                    = Group::compose_vjp(L::read(in0 + V * i), L::read_tangent(in1 + D * i));
-                L::write_tangent(result.first, out0 + D * i);
-                L::write_tangent(result.second, out1 + D * i);
+                    = Group::compose_vjp(L::read(in0 + V * idx), L::read_tangent(in1 + D * idx));
+                L::write_tangent(result.first, out0 + D * idx);
+                L::write_tangent(result.second, out1 + D * idx);
                 break;
             }
             case ManifoldOperation::inverse:
-                L::write(L::read(in0 + V * i).inverse(), out0 + V * i);
+                L::write(L::read(in0 + V * idx).inverse(), out0 + V * idx);
                 break;
             case ManifoldOperation::inverse_jvp:
-                L::write_tangent(
-                    L::read(in0 + V * i).inverse_jvp(L::read_tangent(in1 + D * i)), out0 + D * i);
+                L::write_tangent(L::read(in0 + V * idx).inverse_jvp(L::read_tangent(in1 + D * idx)),
+                    out0 + D * idx);
                 break;
             case ManifoldOperation::inverse_vjp:
-                L::write_tangent(
-                    L::read(in0 + V * i).inverse_vjp(L::read_tangent(in1 + D * i)), out0 + D * i);
+                L::write_tangent(L::read(in0 + V * idx).inverse_vjp(L::read_tangent(in1 + D * idx)),
+                    out0 + D * idx);
                 break;
             case ManifoldOperation::act:
-                L::write_point(L::read(in0 + V * i).act(L::read_point(in1 + P * i)), out0 + P * i);
+                L::write_point(
+                    L::read(in0 + V * idx).act(L::read_point(in1 + P * idx)), out0 + P * idx);
                 break;
             case ManifoldOperation::act_jvp:
-                L::write_point(L::read(in0 + V * i)
-                                   .act_jvp(L::read_point(in1 + P * i),
-                                       L::read_tangent(in2 + D * i), L::read_point(in3 + P * i)),
-                    out0 + P * i);
+                L::write_point(
+                    L::read(in0 + V * idx)
+                        .act_jvp(L::read_point(in1 + P * idx), L::read_tangent(in2 + D * idx),
+                            L::read_point(in3 + P * idx)),
+                    out0 + P * idx);
                 break;
             case ManifoldOperation::act_vjp: {
                 const auto result
-                    = L::read(in0 + V * i)
-                          .act_vjp(L::read_point(in1 + P * i), L::read_point(in2 + P * i));
-                L::write_tangent(result.first, out0 + D * i);
-                L::write_point(result.second, out1 + P * i);
+                    = L::read(in0 + V * idx)
+                          .act_vjp(L::read_point(in1 + P * idx), L::read_point(in2 + P * idx));
+                L::write_tangent(result.first, out0 + D * idx);
+                L::write_point(result.second, out1 + P * idx);
                 break;
             }
             case ManifoldOperation::log:
                 L::write_tangent(
-                    Group::log(L::read(in0 + V * i), L::read(in1 + V * i)), out0 + D * i);
+                    Group::log(L::read(in0 + V * idx), L::read(in1 + V * idx)), out0 + D * idx);
                 break;
             case ManifoldOperation::log_jvp:
-                L::write_tangent(Group::log_jvp(L::read(in0 + V * i), L::read(in1 + V * i),
-                                     L::read_tangent(in2 + D * i), L::read_tangent(in3 + D * i)),
-                    out0 + D * i);
+                L::write_tangent(
+                    Group::log_jvp(L::read(in0 + V * idx), L::read(in1 + V * idx),
+                        L::read_tangent(in2 + D * idx), L::read_tangent(in3 + D * idx)),
+                    out0 + D * idx);
                 break;
             case ManifoldOperation::log_vjp: {
                 const auto result = Group::log_vjp(
-                    L::read(in0 + V * i), L::read(in1 + V * i), L::read_tangent(in2 + D * i));
-                L::write_tangent(result.first, out0 + D * i);
-                L::write_tangent(result.second, out1 + D * i);
+                    L::read(in0 + V * idx), L::read(in1 + V * idx), L::read_tangent(in2 + D * idx));
+                L::write_tangent(result.first, out0 + D * idx);
+                L::write_tangent(result.second, out1 + D * idx);
                 break;
             }
             case ManifoldOperation::adjoint:
                 L::write_tangent(
-                    L::read(in0 + V * i).adjoint(L::read_tangent(in1 + D * i)), out0 + D * i);
+                    L::read(in0 + V * idx).adjoint(L::read_tangent(in1 + D * idx)), out0 + D * idx);
                 break;
             case ManifoldOperation::adjoint_transpose:
                 L::write_tangent(
-                    L::read(in0 + V * i).adjoint_transpose(L::read_tangent(in1 + D * i)),
-                    out0 + D * i);
+                    L::read(in0 + V * idx).adjoint_transpose(L::read_tangent(in1 + D * idx)),
+                    out0 + D * idx);
                 break;
             }
         }

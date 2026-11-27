@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -1149,7 +1150,9 @@ namespace articulus::cuda
                 }
                 const BatchArray bound = static_cast<BatchArray>(other);
                 const T* begin = array_member(bound);
-                if (data < begin + array_size(bound) && begin < data + size) {
+                const std::less<const T*> pointer_less { };
+                if (pointer_less(data, begin + array_size(bound))
+                    && pointer_less(begin, data + size)) {
                     throw std::invalid_argument(
                         "CUDA batch: a bound array overlaps another bound array");
                 }

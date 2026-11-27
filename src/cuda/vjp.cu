@@ -98,8 +98,11 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            [[maybe_unused]] const auto scratch = detail::BlockScratch<T> { true, true }.carve(
-                workspace, block_scratch, model.njoints);
+            detail::ScratchArrays<T> scratch { };
+            if constexpr (BlockScratch) {
+                scratch = detail::BlockScratch<T> { true, true }.carve(
+                    workspace, block_scratch, model.njoints);
+            }
 
             detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
             if constexpr (BlockScratch) {

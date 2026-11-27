@@ -54,4 +54,17 @@ namespace articulus::cuda
     void delassus(const DeviceModel<T>& model, Batch<T>& batch, T* G, T damping = T(0),
         cudaStream_t stream = nullptr);
 
+    extern template void constrained_aba<float>(const DeviceModel<float>&, Batch<float>&,
+        const ConstraintSettings<float>&, float*, float*, const float*, cudaStream_t);
+    extern template void constrained_aba<double>(const DeviceModel<double>&, Batch<double>&,
+        const ConstraintSettings<double>&, double*, double*, const double*, cudaStream_t);
+    extern template void impulse_dynamics<float>(const DeviceModel<float>&, Batch<float>&, float,
+        const ConstraintSettings<float>&, float*, float*, cudaStream_t);
+    extern template void impulse_dynamics<double>(const DeviceModel<double>&, Batch<double>&,
+        double, const ConstraintSettings<double>&, double*, double*, cudaStream_t);
+    extern template void delassus<float>(
+        const DeviceModel<float>&, Batch<float>&, float*, float, cudaStream_t);
+    extern template void delassus<double>(
+        const DeviceModel<double>&, Batch<double>&, double*, double, cudaStream_t);
+
 } // namespace articulus::cuda
