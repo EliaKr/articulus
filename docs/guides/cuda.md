@@ -344,3 +344,5 @@ cotangent = cu.se3_exp_vjp_cuda(xi, tau_bar)    # (batch, 6), (batch, 6) -> (bat
 
 They are what `articulus.torch`'s `SE3`/`SO3`/`SE2` use on CUDA, without autograd
 ([PyTorch](pytorch.md#differentiable-se3-poses-pytorch)).
+
+**C++ API reference:** [`articulus::cuda`](../reference/cpp/cuda/index.md).

@@ -141,3 +141,4 @@ $$
   ([PyTorch](pytorch.md#copies)).
 
 The math is in [articulus_math.pdf](../articulus_math.pdf), Section "Contacts".
+**C++ API reference:** [`articulus`](../reference/cpp/articulus/contacts.md), [`articulus::simd`](../reference/cpp/simd/contacts.md), [`articulus::cuda`](../reference/cpp/cuda/contacts.md).

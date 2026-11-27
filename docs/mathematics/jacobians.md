@@ -106,4 +106,7 @@ Use $\boldsymbol{f}=[1,0]$. What are the applied joint torques? Verify that `f @
 In [lesson 9](jvp.md), we will carry a direction through a whole algorithm without first constructing
 its Jacobian. In [lesson 10](vjp.md), the transpose idea will let us send a loss backward.
 
+!!! tip "In Articulus"
+    `frame_jacobian` and `body_jacobian` assemble 6×`nv` spatial Jacobians in `LOCAL`, `LOCAL_WORLD_ALIGNED`, or `WORLD` coordinates, and `contact_jacobian_transpose_matvec` applies $\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}$ without forming $\boldsymbol{J}_c$. See [Tutorial 3](../tutorials/03-kinematics.md) and the [C++ kinematics API](../reference/cpp/articulus/kinematics.md).
+
 [Next: express motion and force in three dimensions →](spatial.md)

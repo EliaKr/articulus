@@ -78,14 +78,15 @@ ways to get data in and out, from the most copies to none:
 - **`out=`** works on every `*_cuda` call, bound or not: the call writes into your tensor instead of
   allocating one. With `out=` everywhere, a loop allocates nothing and can be captured in a CUDA graph.
 
-**Keep results on the device.** Chain calls and download only what you need:
+**Keep results on the device (Python).** Chain calls and download only what you need (in C++, every launch
+leaves its results on the device by default):
 
 ```python
 --8<-- "docs/tutorials/code/08_cuda.py:resident"
 ```
 
-**Tensors in, tensors out.** The `*_cuda` form of every function takes and returns CUDA tensors and never
-touches the host:
+**Tensors in, tensors out (Python + PyTorch).** The `*_cuda` form of every function takes and returns CUDA
+tensors and never touches the host (requires PyTorch with CUDA):
 
 ```python
 --8<-- "docs/tutorials/code/08_cuda.py:tensors"

@@ -133,3 +133,5 @@ The same names in Python (keyword arguments) and C++ (`UrdfOptions` fields):
 `assets/urdf/` holds A1, G1 (23 DoF), Go2, Panda and Talos. The examples load them through the same
 loader: `01_basics --robot NAME` runs the kinematics and dynamics on any of them, and
 `10_visualize_robot` shows them.
+
+**C++ API reference:** [`Model`, joints & contacts](../reference/cpp/articulus/model.md), [`articulus::urdf`](../reference/cpp/urdf.md).

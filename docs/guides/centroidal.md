@@ -130,3 +130,5 @@ articulus::centroidal_map_time_variation_vjp(model, workspace, derivatives, q, v
   `y_bar` in `tau_bar` (`upload_cuda`, `upload_tangents_cuda`, `upload_cotangents_cuda`). Coordinate
   results land in the batch's `tau`, `rnea_jvp_dtau` and `rnea_vjp_*_bar` arrays.
   In C++, `cuda::centroidal_map_columns` gives $\boldsymbol{\mathcal{A}}_G$, $\dot{\boldsymbol{\mathcal{A}}}_G$ and the inertia together (in Python, use `centroidal_map_cuda(batch, velocity=True)`).
+
+**C++ API reference:** [`articulus` dynamics & centroidal](../reference/cpp/articulus/dynamics.md), [`articulus` dynamics derivatives](../reference/cpp/articulus/dynamics-derivatives.md).

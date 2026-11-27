@@ -1,8 +1,8 @@
 # From the lessons to Articulus
 
 The website is a course in building small algorithms. The [mathematics PDF](../articulus_math.pdf)
-is the advanced mathematical reference. The [API coverage table](../differentiation/coverage.md)
-records the operations available in the actual library.
+is the advanced mathematical reference. The [API coverage table](../differentiation/coverage.md) and
+[C++ API reference](../reference/index.md) record the operations available in the actual library.
 
 | Topic | What the course builds | Where to continue |
 |---|---|---|

@@ -146,6 +146,6 @@ it supplies part of the force the motors would otherwise have to produce. Its fr
 origin must match that link's wrench coordinates.
 
 !!! tip "In Articulus"
-    The production routine is `articulus.rnea(model, q, v, a)` (and `articulus::rnea` in C++), which adds support for multi-DoF and floating-base joints, external wrenches, contacts, mimic joints, and joint armature/damping/friction. See [Tutorial 4: Dynamics](../tutorials/04-dynamics.md).
+    The production routine is `articulus.rnea(model, q, v, a)` (and `articulus::rnea` in C++), which adds support for multi-DoF and floating-base joints, external wrenches, contacts, mimic joints, and joint armature/damping/friction. See [Tutorial 4: Dynamics](../tutorials/04-dynamics.md) and the [C++ dynamics API](../reference/cpp/articulus/dynamics.md).
 
 [Next: discover the mass matrix and use it to solve forward dynamics →](mass-matrix-products.md)

@@ -135,3 +135,5 @@ when using or extending them are:
   behind `CenterOfMassContext` and `JacobianDerivativeContext` on each backend. The `Workspace`
   owns three per-body scratch arrays (subtree mass, moment and moment rate); the CUDA `Batch`
   allocates them, and its result buffers, on first use and tracks a validity flag per result.
+
+**C++ API reference:** [Spatial algebra](../reference/cpp/articulus/spatial.md), [Math](../reference/cpp/articulus/math.md).

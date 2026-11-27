@@ -120,6 +120,6 @@ For multiplying by $\boldsymbol{M}$ without storing it, use RNEA at zero speed a
 set to the input vector. For $\boldsymbol{M}^{-1}$ times a vector, [lesson 9](jvp.md) will reuse ABA as a solve.
 
 !!! tip "In Articulus"
-    Use `articulus.crba(model, q)` for the dense mass matrix, `articulus.inverse_mass_matrix(model, q)` for $\boldsymbol{M}(\boldsymbol{q})^{-1}$ without a dense solve, and `articulus.mass_matvec` / `articulus.inverse_mass_matvec` for matrix-free products. See [Tutorial 4: Dynamics](../tutorials/04-dynamics.md).
+    Use `articulus.crba(model, q)` for the dense mass matrix, `articulus.inverse_mass_matrix(model, q)` for $\boldsymbol{M}(\boldsymbol{q})^{-1}$ without a dense solve, and `articulus.mass_matvec` / `articulus.inverse_mass_matvec` for matrix-free products. See [Tutorial 4: Dynamics](../tutorials/04-dynamics.md) and the [C++ dynamics API](../reference/cpp/articulus/dynamics.md).
 
 [Next: eliminate joints and implement ABA →](aba.md)

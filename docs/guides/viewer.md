@@ -114,3 +114,5 @@ gentler start.
 - **Colors:** glTF assets with only vertex colors (Talos) use the URDF material color instead.
 - **Mimic joints:** robots with them (Panda, Talos) need `constrain_mimic_joints` or `allow_mimic_joints`
   to load ([Mimic joints](../concepts/mimic.md)).
+
+**C++ API reference:** [`articulus::viz`](../reference/cpp/viz.md).

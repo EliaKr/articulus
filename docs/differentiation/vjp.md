@@ -37,3 +37,6 @@ For a complete loss-gradient example, see [Tutorial 6](../tutorials/06-jvp-vjp.m
 and [cotangents](../examples/14_cotangents_vjp.md).
 To implement the backward pass yourself, see [the VJP lesson](../mathematics/vjp.md)
 and [rollout and policy adjoints](../mathematics/simulation-and-learning.md).
+For exact C++ signatures, see the API reference for [`articulus`](../reference/cpp/articulus/dynamics-derivatives.md),
+[`articulus::simd`](../reference/cpp/simd/dynamics-derivatives.md), and
+[`articulus::cuda`](../reference/cpp/cuda/dynamics-derivatives.md).

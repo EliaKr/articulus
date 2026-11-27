@@ -102,3 +102,5 @@ $$
   the model's dtype.
 - **PyTorch:** `at.step` on CUDA copies the state into a cached batch on each step. For a loop of small
   batches, capture it with `at.cuda_graph` ([PyTorch](pytorch.md#cuda-graphs)).
+
+**C++ API reference:** [`articulus::simd` dynamics & steps](../reference/cpp/simd/dynamics.md), [`articulus::cuda` dynamics & steps](../reference/cpp/cuda/dynamics.md).

@@ -242,6 +242,6 @@ Set all speeds and gravity to zero. The bias vanishes and ABA solves $\boldsymbo
 This gives us an application of $\boldsymbol{M}^{-1}$ to a vector, which is the bridge to ABA's derivatives.
 
 !!! tip "In Articulus"
-    `articulus.aba(model, q, v, tau)` runs this three-pass elimination on general trees, multi-DoF joints, floating bases, and mimic clusters across scalar CPU, SIMD batches, and CUDA. See [Tutorial 4: Dynamics](../tutorials/04-dynamics.md).
+    `articulus.aba(model, q, v, tau)` runs this three-pass elimination on general trees, multi-DoF joints, floating bases, and mimic clusters across scalar CPU, SIMD batches, and CUDA. See [Tutorial 4: Dynamics](../tutorials/04-dynamics.md) and the [C++ dynamics API](../reference/cpp/articulus/dynamics.md).
 
 [Next: carry a direction through RNEA and ABA →](jvp.md)

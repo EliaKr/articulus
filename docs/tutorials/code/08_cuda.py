@@ -49,8 +49,11 @@ _, q_bar0, v_bar0, a_bar0 = arti.rnea_vjp(model, Q[3], V[3], A[3], np.ones(nv))
 assert np.allclose(q_bar[3], q_bar0) and np.allclose(v_bar[3], v_bar0) and np.allclose(a_bar[3], a_bar0)
 
 # --8<-- [start:tensors]
-# CUDA tensors in, CUDA tensors out: nothing goes through the host.
-import torch
+# CUDA tensors in, CUDA tensors out: nothing goes through the host (requires PyTorch with CUDA).
+try:
+    import torch
+except ImportError:
+    raise SystemExit(0)
 
 f64 = dict(dtype=torch.float64, device="cuda")
 q, v, a = torch.tensor(Q, **f64), torch.tensor(V, **f64), torch.tensor(A, **f64)

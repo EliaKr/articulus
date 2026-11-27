@@ -34,6 +34,25 @@ print(arti.aba(model, arti.neutral(model), np.zeros(6), np.zeros(6)))   # free f
 print("CUDA:", arti.cuda is not None and arti.cuda.is_available())
 ```
 
+### Runtime validation
+
+Like the C++ library, the Python bindings split checks into two tiers so the hot path stays fast:
+
+- **Always checked (every build, including PyPI wheels):** argument types and ranks (Python lists are
+  rejected with `TypeError`; other dtypes and non-contiguous NumPy arrays are converted with a copy),
+  `out=` output buffers (exact shape, dtype, writability, and layout), model/URDF/workspace/batch setup,
+  host per-robot parameter uploads, CUDA tensor calls (`*_cuda`, `bind`, and `articulus.torch`), and the
+  viewer (`articulus.viz`).
+- **Checked only with `ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON` (off by default):** NumPy input array
+  sizes/shapes on `articulus` and `articulus.batch` calls, body and frame indices, workspace/model pairing,
+  cached-state preconditions (`RuntimeError`), finite scalar parameters, and ABA positive-definiteness
+  pivots. In the default build, passing an undersized NumPy array or an out-of-range index to a scalar or
+  SIMD call is undefined behavior (reads out of bounds), just as in C++.
+
+Check `arti.has_runtime_validation` to see which build you have, or build from source with
+`-Ccmake.define.ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON` (pip) / `-DARTICULUS_ENABLE_RUNTIME_VALIDATION=ON`
+(CMake) while debugging. See [Errors and invalid input](../guides/errors.md) for the full contract.
+
 ### Building from source
 
 
@@ -58,20 +77,6 @@ or `articulus_cuda12` (the newer one when both are installed), and is `None` whe
 
 The package files are copied next to the extension at configure time, so re-run CMake after editing
 `python/articulus/*.py`.
-
-Core numerical bindings generally follow the C++ API: array sizes, shapes, body and frame indices and workspace/model
-pairing are the caller's responsibility, and a wrong one is undefined behaviour, as it is in C++ (an array too short
-for the model is read out of bounds). The optional viewer binding is different where browser protocol safety requires
-it: it validates its own pose and geometry inputs and raises `ValueError` for malformed shapes, non-finite values and
-invalid dimensions. For all bindings, numpy arrays of the model's dtype are accepted (other dtypes are converted,
-lists are rejected with `TypeError`), and C++ library errors are mapped to exceptions. The library's optional runtime
-validation follows the project option
-`ARTICULUS_ENABLE_RUNTIME_VALIDATION`, off by default as in C++ builds; turn it on for debugging with
-`-Ccmake.define.ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON` (pip) or `-DARTICULUS_ENABLE_RUNTIME_VALIDATION=ON`
-(CMake). It then catches, among others, a workspace of another model, non-finite parameters, an uncomputed cached
-state (`RuntimeError`) and a non-positive ABA inertia; `arti.has_runtime_validation` tells which build you have (the
-tests that need it are skipped without it). It does not make undersized arrays safe: the library only receives
-pointers.
 
 ## C++
 

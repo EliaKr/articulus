@@ -92,3 +92,5 @@ The scalar workspaces grow with the number of bodies, and the dense-derivative o
 kilobytes to a few hundred for typical robots. A SIMD workspace grows linearly with the batch, about
 23 KB per robot for Go2 in double precision; see [SIMD batches](../guides/simd.md#allocation-memory-and-batch-size).
 The CUDA derivative scratch is about 125-180 KB per robot for a humanoid in double precision.
+
+**C++ API reference:** [Workspaces & checks](../reference/cpp/articulus/workspaces.md).

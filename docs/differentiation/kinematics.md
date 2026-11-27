@@ -5,11 +5,36 @@ in the frames' own axes or, with a last `reference` argument, `LocalWorldAligned
 `frame_kinematics_jvp` and `frame_kinematics_vjp` the closed-form tangents and cotangents of the local ones, without
 assembling a Jacobian. `center_of_mass_vjp` is $\boldsymbol{J}_{\mathrm{com}}(\boldsymbol{q})^{\mathsf T}\bar{\boldsymbol{c}}$; its JVP is the center-of-mass velocity at `v = dq`.
 
-```cpp
-const int frames[] = { left_foot, right_foot };
-articulus::frame_kinematics_vjp(model, workspace, vjp, q, v, a, frames, 2,
-    pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);   // any bar may be nullptr
-```
+=== "Python"
+
+    ```python
+    import articulus as arti
+
+    frames = [left_foot, right_foot]
+    q_bar, v_bar, a_bar = arti.frame_kinematics_vjp(
+        model, q, frames, pose_bar=pose_bar, velocity_bar=velocity_bar,
+        acceleration_bar=acceleration_bar, v=v, a=a)                        # any bar may be None
+    J, dJ = arti.frame_jacobian_jvp(model, q, dq, left_foot)                # (6, nv) each
+    q_bar = arti.frame_jacobian_vjp(model, q, left_foot, jacobian_bar)      # (nv,)
+    q_bar = arti.center_of_mass_vjp(model, q, com_bar)                      # J_com(q)^T com_bar
+    ```
+
+=== "C++"
+
+    ```cpp
+    #include <articulus/algorithm/frame_kinematics_vjp.hpp>
+
+    const int frames[] = { left_foot, right_foot };
+    articulus::frame_kinematics_vjp(model, workspace, vjp, q, v, a, frames, 2,
+        pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);     // any bar may be nullptr
+    ```
+
+| Operation | Direction / cotangent | Result |
+|---|---|---|
+| `frame_kinematics_jvp` / `_vjp` | `(dq, dv, da)` or `(pose_bar, velocity_bar, acceleration_bar)` | local frame tangents or `(q_bar, v_bar, a_bar)` |
+| `frame_jacobian_jvp` / `_vjp`, `body_jacobian_jvp` / `_vjp` | `dq` or `jacobian_bar` | `(J, dJ)` or `q_bar` (visits target ancestors only) |
+| `center_of_mass_vjp` | `com_bar` | $\boldsymbol{J}_{\mathrm{com}}(\boldsymbol{q})^{\mathsf T}\bar{\boldsymbol{c}}$ |
+| `center_of_mass_jacobian_jvp` / `_vjp` | `dq` or `jacobian_bar` | $\dot{\boldsymbol{J}}_{\mathrm{com}}$ at $\boldsymbol{v}=\delta\boldsymbol{q}$, or `q_bar` |
 
 `frame_jacobian_jvp` and `frame_jacobian_vjp` give the tangent and cotangent of a frame's local Jacobian with no
 second-order tensor, and `body_jacobian_jvp` and `body_jacobian_vjp` those of a body's. Only the target's ancestors are
@@ -21,3 +46,5 @@ A pose's tangent and cotangent live on the frame's local twist, angular first. `
 `(batch, dims)` arrays, and `cuda::` takes device arrays in the same layout. As for RNEA, the
 tangents are in `algorithm/frame_kinematics_jvp.hpp` and the cotangents in `algorithm/frame_kinematics_vjp.hpp`, with
 the same names under `algorithm/simd/` and `algorithm/cuda/`.
+
+**C++ API reference:** [`articulus`](../reference/cpp/articulus/kinematics.md), [`articulus::simd`](../reference/cpp/simd/kinematics.md), [`articulus::cuda`](../reference/cpp/cuda/kinematics.md).

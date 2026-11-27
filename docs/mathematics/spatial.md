@@ -257,4 +257,7 @@ Use an identity rotation and a child origin at $[1,0,0]$. Transform parent motio
     speed 1 about z and linear speed 1 along y. The wrench has torque 1 about z and force 1 along y.
     Check the scalar power identity using these input and output vectors.
 
+!!! tip "In Articulus"
+    `SpatialMotion`, `SpatialForce`, `SpatialInertia`, and `SpatialTransform` implement these exact 6D operators without forming dense 6×6 matrices in hot loops. See [Frames and conventions](../concepts/frames.md) and the [C++ spatial algebra API](../reference/cpp/articulus/spatial.md).
+
 [Next: store a complete robot in a few arrays →](model.md)

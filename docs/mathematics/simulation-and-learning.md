@@ -159,6 +159,6 @@ Try changing the number of steps or the time step. A useful local derivative doe
 a very large integration step or learning rate will produce a good trajectory. Recheck the actual loss.
 
 !!! tip "In Articulus"
-    Batched semi-implicit Euler steps and their analytical derivatives are built in (`step_jvp` / `step_vjp` on SIMD and CUDA batches, and `articulus.torch` for end-to-end PyTorch training with CUDA graphs and `torch.compile`). See the [Simulation guide](../guides/simulation.md) and [PyTorch guide](../guides/pytorch.md).
+    Batched semi-implicit Euler steps and their analytical derivatives are built in (`step_jvp` / `step_vjp` on SIMD and CUDA batches, and `articulus.torch` for end-to-end PyTorch training with CUDA graphs and `torch.compile`). See the [Simulation guide](../guides/simulation.md), [PyTorch guide](../guides/pytorch.md), and [C++ SIMD/CUDA APIs](../reference/cpp/simd/dynamics.md).
 
 [Next: add a center of mass, energy, and one constraint →](extending.md)

@@ -24,8 +24,8 @@ in `assets/urdf/`), after [installing](installation.md).
 - **`aba_vjp`** returns the gradient of a loss with respect to every input of forward dynamics, in one
   pass over the robot and without building any matrix. Most algorithms provide analytical
   [VJPs and JVPs](../differentiation/index.md) (see the [coverage table](../differentiation/coverage.md)).
-- **The batch** (shown in the Python tab) evaluates 1024 robots with SIMD instructions on all cores. The
-  same exists in C++ (`articulus::simd`), on CUDA, and as differentiable PyTorch operations.
+- **The batch** evaluates 1024 robots with SIMD instructions on all cores (`articulus.batch` in Python,
+  `articulus::simd` in C++). The same exists on CUDA, and as differentiable PyTorch operations.
 
 ## Where to go next
 

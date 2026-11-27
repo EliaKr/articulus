@@ -230,3 +230,7 @@ and the outputs, in that order. [Lessons 3 and 4](../tutorials/03-kinematics.md)
 - **`joint_info()`** (C++) keeps each joint's URDF name, limits, damping and friction.
 - **None of these is applied** by the kinematics or dynamics. Joint damping and friction are applied only
   through `with_damping` and `with_friction` ([Armature, damping and friction](joint-dynamics.md)).
+
+**C++ API reference:** [`articulus` kinematics](../reference/cpp/articulus/kinematics.md),
+[`articulus` dynamics](../reference/cpp/articulus/dynamics.md),
+[`articulus` configuration](../reference/cpp/articulus/configuration.md).

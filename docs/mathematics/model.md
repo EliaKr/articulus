@@ -89,4 +89,7 @@ Do you need to change the order in which the algorithms walk the model?
     entries. The same forward and reversed loops work. Give the state arrays three entries too.
     A branch changes the model data, not the traversal algorithm.
 
+!!! tip "In Articulus"
+    `Model<T>` stores the kinematic tree (with an explicit universe body 0, multi-DoF and manifold joints, fixed frames, and mimic joints) once, separated from mutable evaluation scratch in `Workspace<T>`. See [Models and URDF](../guides/models.md) and the [C++ model API](../reference/cpp/articulus/model.md).
+
 [Next: calculate the torque needed at every hinge →](rnea.md)

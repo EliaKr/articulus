@@ -95,4 +95,7 @@ What should `planar_tip([pi/2, 0])` return? What about `planar_tip([pi/2, -pi/2]
     The results are $[0,2]$ and $[1,1]$. In the second case the first link points up and the second
     points right. The second joint angle is relative: setting it to zero does not make link 2 horizontal.
 
+!!! tip "In Articulus"
+    `forward_kinematics` and `forward_frame_kinematics` compute all body and frame poses in one pass over the tree on scalar CPU, SIMD, and CUDA. See [Tutorial 3: Kinematics](../tutorials/03-kinematics.md) and the [C++ kinematics API](../reference/cpp/articulus/kinematics.md).
+
 [Next: turn a small angle change into a hand displacement →](jacobians.md)

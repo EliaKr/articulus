@@ -4,25 +4,42 @@ The configuration operations have their own JVPs, VJPs and dense Jacobians, for 
 integrators ($\boldsymbol{q}\oplus \boldsymbol{v}\,\Delta t$ outside `step`) and for costs on configuration residuals
 ($\boldsymbol{q}_1\ominus \boldsymbol{q}_0$ in IK or trajectory optimization):
 
-```cpp
-#include <articulus/algorithm/configuration_jvp.hpp>
-#include <articulus/algorithm/configuration_vjp.hpp>
-#include <articulus/algorithm/configuration_derivatives.hpp>
+=== "Python"
 
-std::vector<double> q_next(model.nq()), dq_next(nv), q_bar(nv), v_bar(nv);
-articulus::integrate_jvp(model, q, v, dt, dq, dv, q_next.data(), dq_next.data());
-articulus::integrate_vjp(model, q, v, dt, q_next_bar, q_bar.data(), v_bar.data());
+    ```python
+    import articulus as arti
 
-std::vector<double> r(nv), dr(nv), q0_bar(nv), q1_bar(nv);
-articulus::difference_jvp(model, q0, q1, dq0, dq1, r.data(), dr.data());
-articulus::difference_vjp(model, q0, q1, r_bar, q0_bar.data(), q1_bar.data());
+    q_next, dq_next = arti.integrate_jvp(model, q, v, dt, dq, dv)
+    q_bar, v_bar = arti.integrate_vjp(model, q, v, dt, q_next_bar)
 
-double alpha_bar = 0.0;
-articulus::interpolate_vjp(model, q0, q1, alpha, q_bar_in, q0_bar.data(), q1_bar.data(), alpha_bar);
+    r, dr = arti.difference_jvp(model, q0, q1, dq0, dq1)
+    q0_bar, q1_bar = arti.difference_vjp(model, q0, q1, r_bar)
 
-std::vector<double> dv_dq0(nv * nv), dv_dq1(nv * nv);
-articulus::difference_derivatives(model, q0, q1, dv_dq0.data(), dv_dq1.data());
-```
+    q0_bar, q1_bar, alpha_bar = arti.interpolate_vjp(model, q0, q1, alpha, q_bar_in)
+    dv_dq0, dv_dq1 = arti.difference_derivatives(model, q0, q1)                # (nv, nv) each
+    ```
+
+=== "C++"
+
+    ```cpp
+    #include <articulus/algorithm/configuration_jvp.hpp>
+    #include <articulus/algorithm/configuration_vjp.hpp>
+    #include <articulus/algorithm/configuration_derivatives.hpp>
+
+    std::vector<double> q_next(model.nq()), dq_next(nv), q_bar(nv), v_bar(nv);
+    articulus::integrate_jvp(model, q, v, dt, dq, dv, q_next.data(), dq_next.data());
+    articulus::integrate_vjp(model, q, v, dt, q_next_bar, q_bar.data(), v_bar.data());
+
+    std::vector<double> r(nv), dr(nv), q0_bar(nv), q1_bar(nv);
+    articulus::difference_jvp(model, q0, q1, dq0, dq1, r.data(), dr.data());
+    articulus::difference_vjp(model, q0, q1, r_bar, q0_bar.data(), q1_bar.data());
+
+    double alpha_bar = 0.0;
+    articulus::interpolate_vjp(model, q0, q1, alpha, q_bar_in, q0_bar.data(), q1_bar.data(), alpha_bar);
+
+    std::vector<double> dv_dq0(nv * nv), dv_dq1(nv * nv);
+    articulus::difference_derivatives(model, q0, q1, dv_dq0.data(), dv_dq1.data());
+    ```
 
 * Tangents and cotangents of a configuration (`dq`, `dq_next`, `q_bar`, ...) are in each
   joint's body tangent, in the layout of `v` (`nv` entries), like every other derivative of
@@ -53,3 +70,5 @@ articulus::difference_derivatives(model, q0, q1, dv_dq0.data(), dv_dq1.data());
 * CUDA (headers `algorithm/cuda/configuration_{jvp,vjp,derivatives}.hpp`): `cuda::` versions
   taking `(model, batch, ...)` and device pointers in the batch layout, float and double,
   with an optional trailing `cudaStream_t`.
+
+**C++ API reference:** [`articulus`](../reference/cpp/articulus/configuration.md), [`articulus::simd`](../reference/cpp/simd/configuration.md), [`articulus::cuda`](../reference/cpp/cuda/configuration.md).

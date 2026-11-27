@@ -179,3 +179,4 @@ frame), the Delassus matrix is singular: the accelerations are unique, the force
   differences of it need `mu >= 1e-2` and a step around `1e-5`; the analytic derivatives do not depend on it.
 
 The math is in [articulus_math.pdf](../articulus_math.pdf), Section "Constrained dynamics".
+**C++ API reference:** [`articulus`](../reference/cpp/articulus/contacts.md), [`articulus::simd`](../reference/cpp/simd/contacts.md), [`articulus::cuda`](../reference/cpp/cuda/contacts.md).

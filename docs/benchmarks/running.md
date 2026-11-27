@@ -202,36 +202,7 @@ See [Reproducing the reported comparison](#reproducing-the-reported-comparison).
 Each family is also a quick CTest smoke run (`ctest -L benchmark`), so a broken
 benchmark fails the test suite.
 
-## Running the benchmark executables directly
-
-The optional benchmarks are two executables, `articulus_benchmarks` (host) and
-`articulus_cuda_benchmarks`, that run the same benchmark families (`--list`
-prints them; `--family` and `--filter` select; see
-[`benchmarks/README.md`](https://github.com/upatras-lar/articulus/blob/master/benchmarks/README.md) for the layout). They support a
-synthetic 7-DoF arm plus the A1, G1, Go2, Panda, and Talos URDFs through
-`--model` (a list of model names, or `all`; `chain` remains accepted as an alias of
-`arm`).
-Pinocchio, when enabled with
-`-DARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`, contributes only single-robot
-scalar CPU reference rows for every selected model; it is not linked into the
-CUDA executable. All URDF assets use a valid neutral configuration; Go2 also
-has valid `standing` and `crouched` poses. `--pose nominal|random|all` selects the
-states. Use `--merge-fixed on` for the standard
-comparison against Pinocchio: both loaders collapse fixed joints into the
-articulated model while retaining fixed-link frames. Use `--merge-fixed off`
-only to study the unmerged Articulus topology. For floating-root benchmarks,
-select the `-floating` model variants; the host Pinocchio rows then use a
-free-flyer too.
-
-`--robots 1,16,256,4096` runs the batched rows once per batch size (the single-robot rows
-once); `--samples`, `--sample-ms` and `--warmup-ms` set the timing (5 samples of 2 ms after
-10 ms of warmup by default) and `--backends cpu,simd,pinocchio` the host backends. Both
-executables accept `--precision float|double|both`; the host one also takes `--threads N`
-(`0` means automatic worker selection; any value but 1 runs only the SIMD rows, as
-`SIMD-<N>T`) and the CUDA one `--threads-per-block N` for explicit launch geometry.
-[The benchmark executables](#the-benchmark-executables) lists every option.
-
-### Cross-library script
+## Cross-library script
 
 `scripts/benchmarks/cross_library.py` times frax, Bard and GRiD on the published algorithm
 rows (see the capability table in [Methodology](methodology.md)), one library, device,
@@ -265,7 +236,7 @@ batches skipped. The rows are written in the C++ CSV schema (backends `frax-CPU`
 `grid-rbd` (registered once per model, precision and base; the first fp64 registration takes
 minutes).
 
-### Problem benchmark script
+## Problem benchmark script
 
 `scripts/benchmarks/problem_benchmark.py` times the whole problems (sim, sim_contacts, sim_dr,
 trajopt_fd, trajopt_id, bptt, ik; `scripts/benchmarks/problems/spec.py` holds every constant)
@@ -326,7 +297,7 @@ GPU (JAX's default there is TF32); for GRiD, `GRID_RBD_CXX_STD=c++20` and
 `NVCC_APPEND_FLAGS=-DGLOG_USE_GLOG_EXPORT`, without which GRiD's per-robot build fails against
 a system PyTorch.
 
-### Python overhead
+## Python overhead
 
 `scripts/benchmarks/python_overhead.py` times every published C++ row of the six algorithms
 (values, dense derivatives, JVPs, VJPs) from Python, on the C++ nominal states and at 1, 16,

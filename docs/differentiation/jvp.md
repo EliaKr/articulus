@@ -37,3 +37,6 @@ For runnable examples, see [Tutorial 6](../tutorials/06-jvp-vjp.md) and
 To implement products from scratch, follow [the JVP lesson](../mathematics/jvp.md),
 [mass products](../mathematics/mass-matrix-products.md), and
 [simulation and learning](../mathematics/simulation-and-learning.md).
+For exact C++ signatures, see the API reference for [`articulus`](../reference/cpp/articulus/dynamics-derivatives.md),
+[`articulus::simd`](../reference/cpp/simd/dynamics-derivatives.md), and
+[`articulus::cuda`](../reference/cpp/cuda/dynamics-derivatives.md).

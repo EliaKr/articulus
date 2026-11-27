@@ -2,27 +2,40 @@
 
 The derivatives of RNEA and ABA as dense $n_v \times n_v$ matrices, and the inverse mass matrix. Use them when you need the whole Jacobian, for a linearization (MPC, iLQR, DDP) or a small model; for products with a vector, the [JVPs](jvp.md) and [VJPs](vjp.md) are much cheaper. [Tutorial 5](../tutorials/05-derivatives.md) is a gentler start.
 
-Closed-form (not finite-difference, not autodiff) derivatives of the dynamics live
-in three headers that are not pulled in by `articulus.hpp`:
+Closed-form (not finite-difference, not autodiff) derivatives of the dynamics live in Python on the main
+`articulus` module (and `articulus.batch` / `articulus.cuda`), and in C++ in three headers that are not
+pulled in by `articulus.hpp`:
 
-```cpp
-#include <articulus/algorithm/rnea_derivatives.hpp>
-#include <articulus/algorithm/aba_derivatives.hpp>
-#include <articulus/algorithm/inverse_mass_matrix.hpp>
+=== "Python"
 
-articulus::DerivativeWorkspace<double> derivatives(model);   // scratch, reused like Workspace
-const int nv = model.nv();
-std::vector<double> dtau_dq(nv * nv), dtau_dv(nv * nv);
-articulus::rnea_derivatives(model, workspace, derivatives, q, v, a,
-                            dtau_dq.data(), dtau_dv.data());
+    ```python
+    import articulus as arti
 
-std::vector<double> ddq_dq(nv * nv), ddq_dv(nv * nv), ddq_dtau(nv * nv);
-articulus::aba_derivatives(model, workspace, derivatives, q, v, tau,
-                           ddq_dq.data(), ddq_dv.data(), ddq_dtau.data());
+    dtau_dq, dtau_dv = arti.rnea_derivatives(model, q, v, a)                    # (nv, nv) each
+    da_dq, da_dv, da_dtau, a = arti.aba_derivatives(model, q, v, tau)           # da_dtau == M^-1
+    Minv = arti.inverse_mass_matrix(model, q)                                   # (nv, nv)
+    ```
 
-std::vector<double> Minv(nv * nv);
-articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
-```
+=== "C++"
+
+    ```cpp
+    #include <articulus/algorithm/rnea_derivatives.hpp>
+    #include <articulus/algorithm/aba_derivatives.hpp>
+    #include <articulus/algorithm/inverse_mass_matrix.hpp>
+
+    articulus::DerivativeWorkspace<double> derivatives(model);   // scratch, reused like Workspace
+    const int nv = model.nv();
+    std::vector<double> dtau_dq(nv * nv), dtau_dv(nv * nv);
+    articulus::rnea_derivatives(model, workspace, derivatives, q, v, a,
+                                dtau_dq.data(), dtau_dv.data());
+
+    std::vector<double> ddq_dq(nv * nv), ddq_dv(nv * nv), ddq_dtau(nv * nv);
+    articulus::aba_derivatives(model, workspace, derivatives, q, v, tau,
+                               ddq_dq.data(), ddq_dv.data(), ddq_dtau.data());
+
+    std::vector<double> Minv(nv * nv);
+    articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
+    ```
 
 * `rnea_derivatives` returns $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ and $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$ at
   the given $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$. ($\partial\boldsymbol{\tau}/\partial \boldsymbol{a}$ is the mass matrix $\boldsymbol{M}(\boldsymbol{q})$ from `crba`.)
@@ -86,3 +99,8 @@ $n_v\times 6$ block for one body is six `rnea_jvp`/`aba_jvp` calls (one per wren
 component, `dq = dv = dtau = 0`, a unit `external_force_tangent`), each $O(N_b)$ and without
 forming a dense `Minv`. Articulus does not ship that looping wrapper; build it at the
 call site if the dense block is needed.
+
+## Other dense derivatives & API reference
+
+- **Other families:** dense derivatives also exist for [centroidal dynamics](../guides/centroidal.md) (`centroidal_dynamics_derivatives`), [constrained dynamics](../guides/constrained-dynamics.md) (`constrained_aba_derivatives`, `impulse_dynamics_derivatives`), and [configuration operations](configuration.md) (`integrate_derivatives`, `difference_derivatives`, `interpolate_derivatives`). See the [coverage table](coverage.md).
+- **C++ API reference:** [`articulus`](../reference/cpp/articulus/dynamics-derivatives.md), [`articulus::simd`](../reference/cpp/simd/dynamics-derivatives.md), [`articulus::cuda`](../reference/cpp/cuda/dynamics-derivatives.md).

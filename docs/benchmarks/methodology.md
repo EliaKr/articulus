@@ -4,7 +4,7 @@
 
 **Robots.** Panda, Go2, G1 and Talos, from the repository's URDF assets (the Panda and TALOS
 robots are described in Haddadin et al., *IEEE RAM* 29(2), 2022, and Stasse et al.,
-Humanoids 2017; full references are in the bibliography of `articulus_math.pdf`). Every
+Humanoids 2017; full references are in the bibliography of [articulus_math.pdf](../articulus_math.pdf)). Every
 library loads the same file: Panda's and Talos's mimic tags are stripped into
 `panda_no_mimic.urdf` and `talos_no_mimic.urdf` (`scripts/benchmarks/strip_mimic.py`), the
 mimicked joints becoming ordinary joints, and `panda-mimic` is the original Panda with its

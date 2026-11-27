@@ -128,3 +128,5 @@ decoder to those two groups as well, by two different routes again:
   (`SO(2)` is abelian) — four raw coordinates $\boldsymbol{z}=(\boldsymbol{a},\boldsymbol{t})$. Checked by finite difference of the
   primal plus the JVP/VJP adjoint identity, since neither Pinocchio nor the SE(3)-embedding trick
   gives an independent cross-check for this one function.
+
+**C++ API reference:** [Manifolds & Lie groups](../reference/cpp/articulus/manifold.md), [Configuration operations](../reference/cpp/articulus/configuration.md).

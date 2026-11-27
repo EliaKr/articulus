@@ -1,5 +1,6 @@
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/articulus.hpp>
+#include <articulus/simd.hpp>
 
 #include <cstdio>
 #include <random>
@@ -32,5 +33,15 @@ int main()
     std::vector<double> a_bar(nv, 1.0), tau_bar(nv), q_bar(nv), v_bar(nv);
     articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar.data(),
         acc.data(), tau_bar.data(), q_bar.data(), v_bar.data());
-    std::printf("acceleration %g, dL/dtau[0] %g\n", acc[0], tau_bar[0]);
+
+    // Many robots at once on the CPU (SIMD + threads)
+    constexpr int robots = 1024;
+    articulus::BatchState<double> state(model, robots);
+    for (int i = 0; i < robots; ++i) {
+        articulus::random_configuration(model, rng, state.q_of(i));
+    }
+    articulus::simd::Workspace<double> batch_ws(model, robots, 0);
+    articulus::simd::rnea(
+        model, batch_ws, state.q.data(), state.v.data(), state.a.data(), state.tau.data());
+    std::printf("batch (%d, %d), acc[0] = %g, dL/dtau[0] = %g\n", robots, nv, acc[0], tau_bar[0]);
 }

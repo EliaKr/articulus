@@ -195,3 +195,5 @@ The batch has the same algorithms as one robot, with the same names, on `articul
   the generator, so a seed gives the scalar sampler's configurations.
 - **Derivatives:** the dense derivatives, JVPs and VJPs of all of these ([Differentiation](../differentiation/index.md)).
 - **Precision:** `BatchWorkspace32` (Python) or `simd::Workspace<float>` (C++) for single precision.
+
+**C++ API reference:** [`articulus::simd`](../reference/cpp/simd/index.md).

@@ -51,4 +51,5 @@ The scalar module (`articulus`) and `articulus.batch` expose every function of t
 names. `articulus.cuda` exposes host-array wrappers for core dynamics (and their dense derivatives, JVPs
 and VJPs), primal kinematics/Jacobians/COM, and contact products; configuration operations, constrained
 dynamics, centroidal, Coriolis, energies, and simulation steps are exposed via its `*_cuda` functions on
-CUDA tensors. See [Python bindings](../guides/python.md) and [PyTorch](../guides/pytorch.md).
+CUDA tensors. See [Python bindings](../guides/python.md), [PyTorch](../guides/pytorch.md), and the
+[C++ API reference](../reference/index.md).
