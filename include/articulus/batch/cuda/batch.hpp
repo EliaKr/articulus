@@ -2674,6 +2674,7 @@ namespace articulus::cuda
         int automatic_centroidal_map_rate_matvec_vjp_threads_ { };
         int automatic_centroidal_map_rate_transpose_matvec_jvp_threads_ { };
         int automatic_coriolis_matrix_threads_ { };
+        int compute_capability_ { -1 };
         int automatic_centroidal_map_threads_ { };
         int automatic_centroidal_dynamics_derivatives_threads_ { };
         int automatic_dense_jvp_threads_ { };

@@ -945,12 +945,6 @@ namespace articulus::cuda
             crba_if(model, batch, unconverged, stream);
             attach(arguments, matrices(model, batch, stream, false));
             arguments.only_if = unconverged;
-            const bool mimic = batch.model_view().nmimic > 0;
-            const auto maps = mimic ? maps_kernel<T, true> : maps_kernel<T, false>;
-            detail::launch_kernel(batch, maps,
-                detail::ConstraintAccess<T>::threads(batch, maps_only), stream,
-                "CUDA constraint maps", batch.model_view(), batch.workspace_view(), batch.q_data(),
-                arguments, false);
             arguments.project = true;
             arguments.unconverged = nullptr;
             launch_recursive<Kind>(model, batch, batch.v_data(), arguments, stream, name);

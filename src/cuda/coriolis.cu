@@ -84,7 +84,8 @@ namespace articulus::cuda
             T* stage = batch.ensure_matrix_stage();
             bool bounded = false;
             if constexpr (std::is_same_v<T, float>) {
-                bounded = detail::device_is(8, 6) || detail::device_is(8, 9);
+                const int capability = detail::cached_compute_capability(batch.compute_capability_);
+                bounded = capability == 86 || capability == 89;
                 if (bounded) {
                     detail::launch_bounded_kernel(batch, coriolis_bounded_threads,
                         coriolis_matrix_bounded_kernel, batch.automatic_coriolis_matrix_threads_,

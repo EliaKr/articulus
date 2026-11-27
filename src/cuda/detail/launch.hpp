@@ -74,18 +74,21 @@ namespace articulus::cuda::detail
         check(cudaGetLastError(), error_message);
     }
 
-    // True on a device of compute capability major.minor (the current device).
-    inline bool device_is(int major, int minor)
+    // Compute capability (major * 10 + minor) of the current device, cached per Batch.
+    inline int cached_compute_capability(int& cache)
     {
-        int device = 0;
-        check(cudaGetDevice(&device), "cudaGetDevice");
-        int device_major = 0;
-        int device_minor = 0;
-        check(cudaDeviceGetAttribute(&device_major, cudaDevAttrComputeCapabilityMajor, device),
-            "cudaDeviceGetAttribute compute capability");
-        check(cudaDeviceGetAttribute(&device_minor, cudaDevAttrComputeCapabilityMinor, device),
-            "cudaDeviceGetAttribute compute capability");
-        return device_major == major && device_minor == minor;
+        if (cache < 0) {
+            int device = 0;
+            check(cudaGetDevice(&device), "cudaGetDevice");
+            int major = 0;
+            int minor = 0;
+            check(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, device),
+                "cudaDeviceGetAttribute compute capability");
+            check(cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, device),
+                "cudaDeviceGetAttribute compute capability");
+            cache = major * 10 + minor;
+        }
+        return cache;
     }
 
     // Block size (batch.launch_config(), falling back to automatic_threads_per_block and
