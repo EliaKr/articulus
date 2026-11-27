@@ -1,29 +1,37 @@
 \section{Inverse mass matrix (\code{inverse\_mass\_matrix})}
 \label{sec:impl-minv}
 
+\begin{ataglance}
+\textbf{Math reference.} Math.~Section~\ref{math:sec:guide-minv}.
+
+\textbf{Core and layout.} \code{core/inverse\_mass\_matrix.hpp} (mimic:
+\code{core/inverse\_mass\_matrix\_mimic.hpp}). Reuses ABA's position-only factorization and writes
+the symmetric $n_v\times n_v$ matrix $\boldsymbol{M}(\boldsymbol{q})^{-1}$ row-major without calling CRBA.
+\end{ataglance}
+
 \subsection{Verification}
 
 Check both products,
 \begin{equation}
-  MM^{-1}\approx I,\qquad M^{-1}M\approx I,
+  \boldsymbol{M}\boldsymbol{M}^{-1}\approx \boldsymbol{I}_{n_v},\qquad \boldsymbol{M}^{-1}\boldsymbol{M}\approx \boldsymbol{I}_{n_v},
 \end{equation}
 symmetry of the result (exactly, since the lower triangle is a mirror), and the
 acceleration
 \begin{equation}
-  a=M^{-1}(\tau-h)
+  \boldsymbol{a}=\boldsymbol{M}^{-1}(\boldsymbol{\tau}-\boldsymbol{h})
 \end{equation}
 against ABA. Use a \emph{branched} model for the fill-in test, together with a
 zero-DoF (fixed) body in the middle of a chain and a fixed body directly under the
 universe carrying a child joint: a chain passes even if sibling coupling is
 dropped, and a pass-through bug in a zero-DoF body is invisible without one. The
-residual $\|MM^{-1}-I\|_\infty$ scales like $\kappa(M)\,\epsilon$, and $\kappa(M)$ is
+residual $\|\boldsymbol{M}\boldsymbol{M}^{-1}-\boldsymbol{I}_{n_v}\|_\infty$ scales like $\kappa(\boldsymbol{M})\,\epsilon$, and $\kappa(\boldsymbol{M})$ is
 strongly model dependent: at random configurations of the bundled robots it is about
 $10$ (A1, Go2), $10^{3}$ (Panda, G1) and $10^{6}$ (Talos, whose finger joints carry
-almost no inertia). In double precision $M^{-1}M-I$ is at the $10^{-13}$ level on
-every one of them. In single precision the \emph{max-norm} error of $M^{-1}$
+almost no inertia). In double precision $\boldsymbol{M}^{-1}\boldsymbol{M}-\boldsymbol{I}_{n_v}$ is at the $10^{-13}$ level on
+every one of them. In single precision the \emph{max-norm} error of $\boldsymbol{M}^{-1}$
 measured against double is $1$--$4\,\epsilon_{\mathrm{float}}$
 ($\approx1$--$2\cdot10^{-7}$) on all five robots, even for Talos, because
-$\|M^{-1}\|_\infty$ is dominated by the light modes and the error is measured
+$\|\boldsymbol{M}^{-1}\|_\infty$ is dominated by the light modes and the error is measured
 relative to it; entries belonging to the heavy directions are much smaller and
 have correspondingly larger \emph{relative} error. Tolerances in float parity
 tests must therefore be normwise (relative to the matrix scale), not entrywise.
@@ -31,7 +39,7 @@ tests must therefore be normwise (relative to the matrix scale), not entrywise.
 \subsection{Failure semantics}
 
 Minv uses ABA's position-only backward pass, so it fails under the same
-condition (a joint-space pivot $D$ below its floor, Section~\ref{sec:impl-numerics}).
+condition (a joint-space pivot $\boldsymbol{D}$ below its floor, Section~\ref{sec:impl-numerics}).
 The scalar call throws after writing NaN to the entire output; SIMD poisons only
 the failed lanes' outputs; CUDA poisons the failed robot's outputs and cannot throw.
 The scalar call must not touch an acceleration output (Minv has none): an earlier

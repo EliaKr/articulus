@@ -17,7 +17,8 @@ What Articulus checks, when, and what it raises.
 - **A rejected structural call changes nothing**, so a caller that catches the error can keep using the
   object.
 - **Per-call checks** are off by default, for speed. Turn them on while developing. In Python,
-  `arti.has_runtime_validation` tells whether they are on; `out=` shapes are always checked.
+  `arti.has_runtime_validation` tells whether they are on; `out=` shapes and stale workspaces/batches
+  (after a model changes structure) are always checked.
 - **The test targets** turn per-call checks on, and the `*_structural_tests` targets leave them off, so both
   configurations are tested.
 
@@ -47,6 +48,8 @@ What Articulus checks, when, and what it raises.
 ## Workspace lifecycle
 
 A workspace belongs to the model it was built for: another model's workspace raises `std::invalid_argument`.
+In Python, a `Workspace` or `BatchWorkspace` created before the model changed structure (`add_body`,
+`add_frame`, ...) also raises `ValueError` in every build (`articulus.torch` caches adapt automatically).
 The split kinematics have prerequisites:
 
 ```text
@@ -67,9 +70,9 @@ forward_accelerations    -> update_frame_accelerations
 
 ## ABA positive definiteness
 
-ABA eliminates each joint through its joint-space inertia $D = S^{\mathsf T} I^A S$, which must be positive.
+ABA eliminates each joint through its joint-space inertia $\boldsymbol{D} = \boldsymbol{\mathcal{S}}^{\mathsf T} \boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{S}}$, which must be positive.
 
-- **Per-call check:** with runtime validation on, a $D$ that is zero, negative, NaN, or too small to tell
+- **Per-call check:** with runtime validation on, a $\boldsymbol{D}$ that is zero, negative, NaN, or too small to tell
   from round-off is rejected. Without it, the result of a singular state is unspecified, typically `inf` or
   NaN.
 - **Models that are singular everywhere** (a massless link on a moving joint) are caught once, in every
@@ -85,7 +88,7 @@ ABA eliminates each joint through its joint-space inertia $D = S^{\mathsf T} I^A
 
 ### ABA failure reporting
 
-With per-call checks on, when a robot's $D$ is rejected:
+With per-call checks on, when a robot's $\boldsymbol{D}$ is rejected:
 
 - **That robot's whole output is NaN:** the accelerations of `aba`, the inverse mass matrix, every output of
   `aba_derivatives`. It is never stale or partly written.
@@ -109,8 +112,9 @@ With per-call checks on, when a robot's $D$ is rejected:
   `is_configuration_valid` for configurations.
 - **`is_configuration_valid`** returns `false` for a non-finite value or a non-unit quaternion. A null
   configuration or an invalid tolerance throws `std::invalid_argument`.
-- **Parameter changes** (`with_gravity`, `with_inertia`, the per-robot uploads) reject a wrong size, a
-  non-finite value, a negative mass, an asymmetric inertia and an index out of range, in every build.
+- **Parameter changes** (`with_gravity`, `with_inertia`, and the host per-robot uploads) reject a wrong size, a
+  non-finite value, a negative mass, an asymmetric inertia and an index out of range, in every build (CUDA
+  device-memory uploads skip value validation).
 - **URDF content errors** (malformed XML, unsupported joints, missing references, invalid limits or
   inertias) are `std::invalid_argument`. A file that cannot be opened is `std::runtime_error`.
 

@@ -92,7 +92,7 @@ The same names in Python (keyword arguments) and C++ (`UrdfOptions` fields):
 - **Bodies** are added parent first. Body 0 is the fixed world: `add_root()` creates it, and
   `add_free_floating_base` creates it together with an SE(3) base.
 - **Inertias** are given at the body's center of mass, in the body frame.
-- **Joints:** `revolute`, `continuous`, `prismatic`, `fixed`, `cylindrical`, `screw`, `translation3`,
+- **Joints:** `revolute`, `continuous` (`continuous_rotation` in C++), `prismatic`, `fixed`, `cylindrical`, `screw`, `translation3`,
   and the manifold joints `so2`, `so3`, `se2`, `se3`.
 - **Mimic joints** are `add_mimic_body`, with a multiplier and an offset on their source joint.
 
@@ -110,7 +110,7 @@ The same names in Python (keyword arguments) and C++ (`UrdfOptions` fields):
 | URDF joint | Articulus joint | Notes |
 |---|---|---|
 | `revolute` | `RevoluteJoint` | an angle; it accumulates turns |
-| `continuous` | `ContinuousRotationJoint` | an angle kept in $(-\pi, \pi]$ by `integrate` and `difference` |
+| `continuous` | `ContinuousRotationJoint` | an angle kept in $[-\pi, \pi]$ by `integrate` and `difference` |
 | `prismatic` | `PrismaticJoint` | |
 | `planar` | `SE2Joint` | the URDF axis is the plane's normal |
 | `floating` | `SE3Joint` | |
@@ -133,3 +133,5 @@ The same names in Python (keyword arguments) and C++ (`UrdfOptions` fields):
 `assets/urdf/` holds A1, G1 (23 DoF), Go2, Panda and Talos. The examples load them through the same
 loader: `01_basics --robot NAME` runs the kinematics and dynamics on any of them, and
 `10_visualize_robot` shows them.
+
+**C++ API reference:** [`Model`, joints & contacts](../reference/cpp/articulus/model.md), [`articulus::urdf`](../reference/cpp/urdf.md).

@@ -1,8 +1,9 @@
-\usepackage[a4paper,margin=25mm]{geometry}
+\usepackage[a4paper,margin=25mm,headheight=24pt]{geometry}
 \usepackage{amsmath,amssymb,mathtools,amsthm}
 \newtheorem{lemma}{Lemma}
 \setlength{\emergencystretch}{3em}
 \usepackage{booktabs,longtable,array}
+\usepackage{fancyhdr}
 \usepackage{xcolor}
 \usepackage{graphicx}
 \usepackage{float}
@@ -42,6 +43,25 @@
   keywordstyle=\color{codekeyword},
   language=C++
 }
+\lstdefinestyle{pseudocode}{
+  language={},
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{blue!2!white},
+  frame=tb,
+  framerule=0.6pt,
+  rulecolor=\color{blue!45!black},
+  mathescape=true,
+  columns=fullflexible,
+  keepspaces=true,
+  breaklines=true,
+  showstringspaces=false,
+  aboveskip=8pt,
+  belowskip=8pt,
+  xleftmargin=4pt,
+  xrightmargin=4pt,
+  morecomment=[l]{\#},
+  commentstyle=\color{black!55}\itshape,
+}
 
 \newcommand{\R}{\mathbb{R}}
 \newcommand{\SO}{\mathrm{SO}}
@@ -59,4 +79,39 @@
 % Code names in typewriter type; a line may break after an underscore, so long names do not run
 % into the margin.
 \newcommand{\codeunderscore}{\textunderscore\allowbreak}
-\newcommand{\code}[1]{\texttt{\let\_\codeunderscore#1}}
+\DeclareRobustCommand{\code}[1]{\texttt{\let\_\codeunderscore#1}}
+\pdfstringdefDisableCommands{\def\code#1{#1}}
+
+% Adjoint of a rigid transformation: six-dimensional action of the pose T.
+\newcommand{\Ad}[1]{\operatorname{Ad}_{#1}}
+
+% Semantic notation helpers: prefer these over ad-hoc formatting so spatial
+% quantities, ordinary vectors/matrices, and scalars stay unambiguously distinct.
+\newcommand{\bv}[1]{\boldsymbol{#1}}
+\newcommand{\sV}{\boldsymbol{\mathcal{V}}}
+\newcommand{\sA}{\boldsymbol{\mathcal{A}}}
+\newcommand{\sF}{\boldsymbol{\mathcal{F}}}
+\newcommand{\sH}{\boldsymbol{\mathcal{H}}}
+\newcommand{\sI}{\boldsymbol{\mathcal{I}}}
+\newcommand{\sS}{\boldsymbol{\mathcal{S}}}
+\newcommand{\sC}{\boldsymbol{\mathcal{C}}}
+\newcommand{\sB}{\boldsymbol{\mathcal{B}}}
+\newcommand{\sU}{\boldsymbol{\mathcal{U}}}
+\newcommand{\sW}{\boldsymbol{\mathcal{W}}}
+
+% Running headers and footers for multi-part navigation.
+\newcommand{\docshorttitle}{Articulus}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{black!65}\nouppercase{\leftmark}}
+\fancyhead[R]{\footnotesize\color{black!65}\docshorttitle}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{black!18}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\footrulewidth}{0pt}
+\renewcommand{\sectionmark}[1]{\markboth{\thesection\quad #1}{}}
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \fancyfoot[C]{\small\thepage}%
+  \renewcommand{\headrulewidth}{0pt}%
+}

@@ -97,7 +97,7 @@ model = arti.Model()
 base = model.add_free_floating_base("base", ...)
 model.add_body("ball", base, arti.Joint.so3(), np.eye(4), link_inertia)
 model.add_body("planar", base, arti.Joint.se2(), np.eye(4), link_inertia)
-model.add_body("hinge", base, arti.Joint.revolute([0, 0, 1]), np.eye(4), link_inertia)
+model.add_body("hinge", base, arti.Joint.revolute(np.array([0.0, 0.0, 1.0])), np.eye(4), link_inertia)
 
 config = at.Configuration(model)
 config[1] = at.SE3.exp(xi_base)

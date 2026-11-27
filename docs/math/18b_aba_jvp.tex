@@ -1,0 +1,133 @@
+\section{ABA-JVP: forward-mode forward dynamics}
+\label{sec:aba-jvp}
+
+\begin{ataglance}
+\textbf{Goal.} Given one tangent direction $(\delta\boldsymbol{q},\delta\boldsymbol{v},\delta\boldsymbol{\tau})$ (and
+optional external-wrench tangent $\delta\boldsymbol{\mathcal{F}}^{\mathrm{ext}}$), compute the forward-dynamics
+acceleration tangent $\delta\ddot{\boldsymbol{q}}$ directly in $O(N_b)$, without assembling $\boldsymbol{M}$,
+$\boldsymbol{M}^{-1}$, or any dense Jacobian.
+
+\textbf{Picture.} Forward dynamics satisfies the implicit identity
+$\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*)=\boldsymbol{\tau}$. Differentiating that
+identity avoids differentiating ABA's articulated-inertia elimination altogether: one RNEA-JVP
+call at $\boldsymbol{a}^*$ (with $\delta\boldsymbol{a}=0$) produces the residual $\boldsymbol{g}$, and two
+lightweight sweeps reusing ABA's already-factored $(\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i)$ apply
+$\boldsymbol{M}(\boldsymbol{q})^{-1}$ to $\delta\boldsymbol{\tau}-\boldsymbol{g}$.
+
+\textbf{You need.} ABA (Section~\ref{sec:aba}) and RNEA-JVP (Section~\ref{sec:rnea-jvp}).
+
+\textbf{Remember.} $\delta\ddot{\boldsymbol{q}}=\boldsymbol{M}(\boldsymbol{q})^{-1}(\delta\boldsymbol{\tau}-\boldsymbol{g})$
+where $\boldsymbol{g}$ is evaluated at the ABA-consistent acceleration $\boldsymbol{a}^*$, never at $\boldsymbol{a}=0$.
+\end{ataglance}
+
+\subsection{Implicit-function residual and matrix-free $\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve}
+
+Rather than differentiating ABA's recursive Schur complements line by line, we exploit the defining
+equilibrium identity that connects forward and inverse dynamics. For every state and torque
+$(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$, the forward-dynamics output
+$\boldsymbol{a}^* = \operatorname{ABA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ is the unique acceleration that makes the
+inverse-dynamics residual vanish:
+\begin{equation}
+  \boldsymbol{R}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*,\boldsymbol{\tau})
+  := \operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*) - \boldsymbol{\tau} = \boldsymbol{0}.
+  \label{eq:aba-jvp-residual}
+\end{equation}
+Now perturb the inputs along a single direction $(\delta\boldsymbol{q},\delta\boldsymbol{v},\delta\boldsymbol{\tau})$.
+To keep equation~\eqref{eq:aba-jvp-residual} satisfied to first order, the acceleration must shift by a
+matching tangent $\delta\boldsymbol{a}$ so that the total directional derivative of $\boldsymbol{R}$ is zero.
+Writing out every partial contribution by the chain rule:
+\begin{equation}
+  \underbrace{\frac{\partial\operatorname{RNEA}}{\partial\boldsymbol{q}}\Big|_{\boldsymbol{a}^*}\delta\boldsymbol{q}
+  + \frac{\partial\operatorname{RNEA}}{\partial\boldsymbol{v}}\Big|_{\boldsymbol{a}^*}\delta\boldsymbol{v}}_{\displaystyle\boldsymbol{g}}
+  + \underbrace{\frac{\partial\operatorname{RNEA}}{\partial\boldsymbol{a}}\Big|_{\boldsymbol{a}^*}}_{\displaystyle\boldsymbol{M}(\boldsymbol{q})}\delta\boldsymbol{a}
+  - \delta\boldsymbol{\tau} = \boldsymbol{0}.
+  \label{eq:aba-jvp-total-diff}
+\end{equation}
+Two structural facts immediately simplify equation~\eqref{eq:aba-jvp-total-diff}:
+\begin{enumerate}[leftmargin=2em,itemsep=2pt]
+  \item Because $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) = \boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$ is affine in $\boldsymbol{a}$
+  (equation~\eqref{eq:crba-equations-of-motion}), its derivative with respect to $\boldsymbol{a}$ is simply the
+  mass matrix $\boldsymbol{M}(\boldsymbol{q})$, which is symmetric positive definite and therefore invertible.
+  By the implicit function theorem, $\delta\boldsymbol{a}$ is uniquely determined as the solution of the linear
+  system $\boldsymbol{M}(\boldsymbol{q})\,\delta\boldsymbol{a} = \delta\boldsymbol{\tau} - \boldsymbol{g}$.
+  \item The combined state-perturbation term $\boldsymbol{g}$ is nothing more than RNEA-JVP
+  (Section~\ref{sec:rnea-jvp}) evaluated \emph{at the true ABA acceleration $\boldsymbol{a}^*$} with the
+  acceleration tangent held at zero ($\delta\boldsymbol{a}=\boldsymbol{0}$). Holding $\boldsymbol{a}=\boldsymbol{a}^*$ fixed inside
+  RNEA-JVP automatically captures both $\partial\boldsymbol{h}/\partial(\boldsymbol{q},\boldsymbol{v})$ and the
+  configuration variation $(\delta\boldsymbol{M})\boldsymbol{a}^*$ of the inertia term $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}^*$.
+\end{enumerate}
+Isolating $\delta\boldsymbol{a}$ (written $\delta\ddot{\boldsymbol{q}}$ below) gives the matrix-free ABA-JVP formula:
+\begin{equation}
+  \delta\ddot{\boldsymbol{q}} = \boldsymbol{M}(\boldsymbol{q})^{-1}\bigl(\delta\boldsymbol{\tau}-\boldsymbol{g}\bigr),
+  \qquad
+  \boldsymbol{g} := \mathrm{RNEA\text{-}JVP}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*;\,\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{a}=0).
+  \label{eq:guide-aba-jvp}
+\end{equation}
+Notice why evaluating $\boldsymbol{g}$ at $\boldsymbol{a}^*$ (and never at $\boldsymbol{a}=\boldsymbol{0}$) is essential:
+setting $\boldsymbol{a}=\boldsymbol{0}$ would drop $(\delta\boldsymbol{M})\boldsymbol{a}^*$ from the residual and produce the
+wrong tangent whenever the robot is accelerating.
+
+The $\boldsymbol{M}(\boldsymbol{q})^{-1}$ application reuses, rather than recomputes, the $\boldsymbol{\mathcal{U}}_i$, $\boldsymbol{D}_i$ (Cholesky
+factor/$\boldsymbol{D}_i^{-1}$) a completed ABA backward pass already leaves on every joint
+(Section~\ref{sec:aba}): a backward elimination of the residual $\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$ through the
+\emph{same} elimination tree, with $\boldsymbol{r}_i$ in place of $\boldsymbol{\tau}_i$ and no bias, velocity, or $\boldsymbol{\mathcal{C}}_i$ term
+(unlike ABA's own backward pass, $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{r}$ is a fixed-$\boldsymbol{q}$ linear solve, not a physical
+acceleration recursion), producing a reduced per-joint $\boldsymbol{y}_i=\boldsymbol{D}_i^{-1}\boldsymbol{u}_i$ exactly as in
+equation~\eqref{eq:aba-reduction} with $\boldsymbol{u}_i=\boldsymbol{r}_i-\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{B}}_i$; then a forward recovery
+mirroring equation~\eqref{eq:aba-forward-joint}, again without the $\boldsymbol{\mathcal{C}}_i$ term, root tangent held
+at $0$ (a nonzero root-acceleration tangent, e.g.\ from a gravity-direction perturbation, belongs
+inside $\boldsymbol{g}$, not inside this solve).
+
+\subsection{The two matrix-free mass-solve sweeps}
+
+For a body with local joint block, use the primal ABA factors $\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i$
+and initialize a spatial force $\boldsymbol{\mathcal{B}}_i=0$ at each body. From leaves to root,
+\begin{equation}
+  \boldsymbol{u}_i=\boldsymbol{r}_i-\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{B}}_i,\qquad \boldsymbol{y}_i=\boldsymbol{D}_i^{-1}\boldsymbol{u}_i,\qquad
+  \boldsymbol{\mathcal{B}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose(\boldsymbol{\mathcal{B}}_i+\boldsymbol{\mathcal{U}}_i \boldsymbol{y}_i).
+  \label{eq:jvp-mass-elimination}
+\end{equation}
+For fixed joints the $\boldsymbol{\mathcal{U}}_i \boldsymbol{y}_i$ term is absent. Then set the root spatial
+acceleration direction $\boldsymbol{\mathcal{A}}_0=0$ and recover, from root to leaves,
+\begin{equation}
+  \boldsymbol{\mathcal{A}}_i=\Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{A}}_{\pi(i)},\qquad
+  \boldsymbol{z}_i=\boldsymbol{D}_i^{-1}(\boldsymbol{u}_i-\boldsymbol{\mathcal{U}}_i\transpose \boldsymbol{\mathcal{A}}_i),\qquad
+  \boldsymbol{\mathcal{A}}_i\mathrel{+}=\boldsymbol{\mathcal{S}}_i \boldsymbol{z}_i.
+  \label{eq:jvp-mass-recovery}
+\end{equation}
+The generalized solution is $\boldsymbol{z}=\boldsymbol{M}^{-1}\boldsymbol{r}$, and for this JVP $\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$.
+There is no velocity bias in either sweep. $\boldsymbol{D}_i^{-1}$ denotes a scalar
+division or a solve against the retained small factor, rather than a
+requirement to construct a matrix inverse. Mimic models use the analogous
+clustered right-hand-side solve of Section~\ref{sec:guide-mimic-jvp}.
+
+\subsection{ABA-JVP pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Matrix-free ABA-JVP and reusable $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{r}$ solve in $O(N_b)$}]
+# --- Helper: MassSolve($\boldsymbol{r};\, \boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i$) $\to \boldsymbol{z} = \boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{r}$ ---
+initialize $\boldsymbol{\mathcal{B}}_i \leftarrow \boldsymbol{0}$ for $i = 1, \dots, N_b$
+for $i = N_b, \dots, 1$:                                # leaves to root (eq.~\eqref{eq:jvp-mass-elimination})
+    $\boldsymbol{u}_i \leftarrow \boldsymbol{r}_i - \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{B}}_i$,   $\boldsymbol{y}_i \leftarrow \boldsymbol{D}_i^{-1}\boldsymbol{u}_i$
+    if $\pi(i) > 0$:  $\boldsymbol{\mathcal{B}}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose(\boldsymbol{\mathcal{B}}_i + \boldsymbol{\mathcal{U}}_i\boldsymbol{y}_i)$
+set $\boldsymbol{\mathcal{A}}_0 \leftarrow \boldsymbol{0}$
+for $i = 1, \dots, N_b$:                                # root to leaves (eq.~\eqref{eq:jvp-mass-recovery})
+    $\boldsymbol{\mathcal{A}}_i \leftarrow \Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}$
+    $\boldsymbol{z}_i \leftarrow \boldsymbol{D}_i^{-1}(\boldsymbol{u}_i - \boldsymbol{\mathcal{U}}_i\transpose \boldsymbol{\mathcal{A}}_i)$,   $\boldsymbol{\mathcal{A}}_i \mathrel{+}= \boldsymbol{\mathcal{S}}_i \boldsymbol{z}_i$
+return $\boldsymbol{z}$
+
+# --- ABA-JVP($\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau};\, \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{\tau}, \delta\boldsymbol{\mathcal{F}}^{\mathrm{ext}}$) ---
+run primal ABA $\to \boldsymbol{a}^*$ and retained factors $(\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$
+$\boldsymbol{g} \leftarrow \mathrm{RNEA\text{-}JVP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}^*;\, \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{a} = \boldsymbol{0}, \delta\boldsymbol{\mathcal{F}}^{\mathrm{ext}})$
+return $\delta\boldsymbol{a} \leftarrow \mathrm{MassSolve}(\boldsymbol{r} = \delta\boldsymbol{\tau} - \boldsymbol{g};\, \boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$
+\end{lstlisting}
+
+\begin{workedexample}{One ABA direction for the planar arm}
+On the planar two-link arm (Section~\ref{sec:running-example}) at $\boldsymbol{q}=(0,\pi/2)$,
+$\boldsymbol{v}=0$, $\boldsymbol{\tau}=0$ (where ABA gives $\boldsymbol{a}^*=(-11.03625,11.03625)$ and
+$\boldsymbol{M}^{-1}=\bigl[\begin{smallmatrix}3/4&-3/4\\-3/4&15/4\end{smallmatrix}\bigr]$), take
+$\delta \boldsymbol{q}=(0,1)$, $\delta \boldsymbol{v}=\delta\boldsymbol{\tau}=0$. RNEA-JVP at $\boldsymbol{a}^*$ gives
+$\boldsymbol{g}=(0.613125,0.613125)$. With $\boldsymbol{M}^{-1}$,
+$\delta \boldsymbol{a}=-\boldsymbol{M}^{-1}\boldsymbol{g}=(0,-1.839375)$, matching the second column of the dense
+forward-dynamics derivative (Section~\ref{sec:aba-derivatives}). Using RNEA at $\boldsymbol{a}=0$ would omit
+$(\delta \boldsymbol{M})\boldsymbol{a}^*$ and give a different result.
+\end{workedexample}

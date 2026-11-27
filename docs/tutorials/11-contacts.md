@@ -4,22 +4,43 @@ A legged robot stands, walks and pushes through its contacts. Articulus handles 
 
 | | You give | Articulus returns | Functions |
 |---|---|---|---|
-| **Given forces** | the contact forces $\lambda$ | the dynamics with $J_c^{\mathsf T}\lambda$ added | `rnea`, `aba` and their derivatives, with `contacts=` |
+| **Given forces** | the contact forces $\boldsymbol{\lambda}$ | the dynamics with $\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}$ added | `rnea`, `aba` and their derivatives, with `contacts=` |
 | **Constrained dynamics** | the contacts that hold | the accelerations **and** the forces that keep the contacts still | `constrained_aba`, `impulse_dynamics` |
 
 Both solve the equation of motion of [lesson 4](04-dynamics.md), with the contacts' forces as external
 forces:
 
 $$
-M(q)\,a + h(q, v) = \tau + J_c(q)^{\mathsf T} \lambda
+\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{a} + \boldsymbol{h}(\boldsymbol{q}, \boldsymbol{v}) = \boldsymbol{\tau} + \boldsymbol{J}_c(\boldsymbol{q})^{\mathsf T} \boldsymbol{\lambda}
 $$
 
-- $J_c$ is the **contact Jacobian**: one row per force component. For a point contact its rows map $v$ to
+- $\boldsymbol{J}_c$ is the **contact Jacobian**: one row per force component. For a point contact its rows map $\boldsymbol{v}$ to
   the point's linear velocity.
-- $\lambda$ holds the forces of every contact, in the set's order, as the environment applies them to the
+- $\boldsymbol{\lambda}$ holds the forces of every contact, in the set's order, as the environment applies them to the
   robot.
-- The constrained dynamics add a condition: the contacts do not accelerate, $J_c\,a + \dot J_c\,v = 0$.
+- The constrained dynamics add a condition: the contacts do not accelerate, $\boldsymbol{J}_c\,\boldsymbol{a} + \dot{\boldsymbol{J}}_c\,\boldsymbol{v} = 0$.
 - There is no collision detection. You choose which contacts are active.
+
+Full runnable programs (run from the repository root):
+[`11_contacts.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts.py) ·
+[`11_contacts.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts.cpp) ·
+[`11_contacts_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts_cuda.cu).
+The Python blocks below run continuously when copied in order (the C++ CPU and CUDA sections come from
+`11_contacts.cpp` and `11_contacts_cuda.cu`, respectively).
+
+## Setup
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/11_contacts.py:setup"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/11_contacts.cpp:setup"
+    ```
 
 ## A contact set
 
@@ -80,7 +101,7 @@ When the contacts must hold, `constrained_aba` solves for the accelerations and 
     ```
 
 - **The solver.** The default is a recursive solver: a few passes of ABA, linear in the number of bodies.
-  `ConstraintSettings(solver=DIRECT)` factors the system instead. `result.residual` tells whether it
+  `ConstraintSettings(solver=arti.ConstraintSolver.DIRECT)` (C++: `ConstraintSolver::Direct`) factors the system instead. `result.residual` tells whether it
   converged.
 - **Drift.** The condition is on the accelerations, so positions drift slowly in a simulation. Baumgarte
   gains (`Kp`, `Kd` in the settings) pull the contacts back to reference poses.
@@ -104,8 +125,8 @@ The constrained dynamics have JVPs, VJPs and dense derivatives, like ABA:
     --8<-- "docs/tutorials/code/11_contacts.cpp:derivatives"
     ```
 
-With given forces, the derivatives of RNEA and ABA include the forces too. The derivatives in $\lambda$
-are $-J_c^{\mathsf T}$ for RNEA and $M^{-1}J_c^{\mathsf T}$ for ABA, and the VJPs return $\bar\lambda$
+With given forces, the derivatives of RNEA and ABA include the forces too. The derivatives in $\boldsymbol{\lambda}$
+are $-\boldsymbol{J}_c^{\mathsf T}$ for RNEA and $\boldsymbol{M}^{-1}\boldsymbol{J}_c^{\mathsf T}$ for ABA, and the VJPs return $\bar{\boldsymbol{\lambda}}$
 when given contacts.
 
 ## Many robots: SIMD
@@ -128,7 +149,8 @@ array:
 ## Many robots: CUDA
 
 On the GPU, the contact set and the given forces are batch state, like the external forces: upload them
-once, and every call uses them until `clear_contacts`:
+once, and every call uses them until `clear_contacts` (full CUDA C++ program:
+[`11_contacts_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts_cuda.cu)):
 
 === "Python"
 
@@ -164,8 +186,8 @@ and [8](08-cuda.md#copies-and-how-to-avoid-them):
   `clear_contacts` unbind them, since their size is the set's.
 - **Bound forces count as uploaded:** every later call uses them, and writes into them in place are seen by
   the next call (C++: call `invalidate_body_state()` after writing).
-- **`contact_force_bar`,** the VJPs' $\bar\lambda$, can be bound as an output too.
-- **`constrained_aba`** on CUDA writes into your arrays already: `out=` in Python, device pointers in C++.
+- **`contact_force_bar`,** the VJPs' $\bar{\boldsymbol{\lambda}}$, can be bound as an output too.
+- **`constrained_aba_cuda`** (Python) / **`constrained_aba`** (C++) on CUDA writes into your arrays already: `out=` in Python, device pointers in C++.
 
 === "Python"
 

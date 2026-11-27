@@ -8,6 +8,18 @@ while PyTorch compiles everything around them.
 Like [lesson 9](09-pytorch.md), this lesson uses the Panda arm, whose configuration is a plain tensor. It
 needs PyTorch 2 (`pip install torch`).
 
+Full runnable program (run from the repository root):
+[`13_compile.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/13_compile.py).
+The code blocks below run continuously when copied in order.
+
+## Setup
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/13_compile.py:setup"
+    ```
+
 ## Compile a function
 
 === "Python"

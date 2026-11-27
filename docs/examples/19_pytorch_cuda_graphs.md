@@ -63,8 +63,9 @@ RTX 3080:
 ## What to keep in mind
 
 - The outputs are the graph's own tensors, overwritten by the next call: `.clone()` what must
-  outlive it. The graph has no autograd connection to its arguments; put the backward pass
-  inside the function, as the BPTT step does.
+  outlive it. `at.cuda_graph` also accepts `at.Configuration` arguments and preserves `requires_grad` on the
+  captured graph's inputs (so `torch.autograd.grad` inside the function can differentiate with respect to
+  them directly), while the graph itself has no autograd connection back to the caller's arguments.
 - The function must launch the same kernels on every call: no data-dependent Python control
   flow, and no host transfers or synchronizations (`.item()`, `.cpu()`, CPU tensors,
   `torch.linalg.solve`, which checks for singular matrices on the host -- use

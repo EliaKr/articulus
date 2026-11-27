@@ -88,7 +88,7 @@ pose = at.SE3.exp(xi.cuda())    # value and carrier on CUDA
 
     ```python
     config = at.Configuration(model)
-    config[0] = at.SE3.exp(xi)          # body 0: the floating base, xi (batch, 6)
+    config["base"] = at.SE3.exp(xi)     # or config[1]: the floating base, xi (batch, 6)
     config["FL_hip"] = angle            # a revolute joint, by name: (batch, 1)
     ...                                 # every joint-owning body
     a = at.aba(model, config, v, tau)
@@ -187,7 +187,7 @@ q, v, lam = at.constrained_step(model, contacts, q, v, tau, dt, settings=setting
                                 applied=pushes, applied_forces=w)   # tau + J_a^T w
 ```
 
-- **One node per step:** $v' = v + \Delta t\, a$, then $q' = \mathrm{integrate}(q, v', \Delta t)$, in place
+- **One node per step:** $\boldsymbol{v}' = \boldsymbol{v} + \Delta t\, \boldsymbol{a}$, then $\boldsymbol{q}' = \mathrm{integrate}(\boldsymbol{q}, \boldsymbol{v}', \Delta t)$, in place
   of the `aba`, `SE3.integrate` and update nodes.
 - **Differentiable** in both modes, through the given, applied and external forces too. `dt` is a constant.
 - **CUDA graphs:** a loop of steps captures in `at.cuda_graph`, backward included.
@@ -221,7 +221,7 @@ Jcom = at.center_of_mass_jacobian(model, q)                     # (batch, 3, nv)
 - **One frame index** instead of a list drops the frame axis. Several frames share one pass: ask for them
   together.
 - **Motions** are angular first, in the frame's axes unless `reference` says otherwise. The linear part of
-  `frame_acceleration` is the spatial one: the classical acceleration adds $\omega \times v$.
+  `frame_acceleration` is the spatial one: the classical acceleration adds $\boldsymbol{\omega} \times \boldsymbol{\nu}$.
 - **`frame_placement`** returns plain tensors, the simplest choice for a position or orientation loss.
 - **Gradients never form a Jacobian** and visit only the frames' ancestors. `frame_jacobian`'s own
   derivative uses a closed form, with no second-order tensor.
@@ -249,7 +249,7 @@ at.upload_inertias(ws, mass, com, inertia_com)     # (batch, nb), (batch, nb, 3)
 at.upload_gravity(ws, gravity)                     # (batch, 3)
 at.upload_damping(ws, damping)                     # also upload_armature, upload_friction
 
-a = at.aba(model, q, v, tau, workspace=ws)         # rnea, mass_matvec, inverse_mass_matvec too
+a = at.aba(model, q, v, tau, workspace=ws)         # every model-based op takes workspace=
 a.sum().backward()
 
 at.upload_gravity(ws, gravity[robots], robots=robots)   # reset some robots
@@ -333,7 +333,9 @@ with torch.no_grad():
 - **Not differentiated:** an op given `out=` refuses arguments that require grad while grad mode is on.
 - **No allocation** on CUDA for `aba`, `rnea`, `mass_matvec`, `inverse_mass_matvec` and the single-output
   products, with a plain-tensor `q`. The other ops, and the CPU path, copy the result into `out`.
-- **`frame_pose` and `frame_kinematics`** take no `out=`.
+- **`out=` only writes tensor outputs:** `SE3`/`SO3`/`SE2` and `Configuration` outputs (such as `frame_pose`,
+  the pose element of `frame_kinematics`, or the next `Configuration` of `step`/`integrate`/`interpolate`)
+  cannot take an `out=` tensor (pass `None` in their tuple slot).
 - **For a differentiated loop,** use `at.cuda_graph` instead.
 
 ## CUDA graphs

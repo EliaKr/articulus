@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" role="img" aria-labelledby="title description">
+  <title id="title">Three spatial cross-product effects</title>
+  <desc id="description">A small rotation turns a linear motion arrow toward y. Moving a z rotation axis along y introduces a linear motion along x. Moving a rightward force along y adds a clockwise moment about the original origin.</desc>
+  <defs>
+    <style>
+      .vec { font-weight: 700; font-style: italic; }
+      .sub { font-size: 72%; }
+    </style>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M0 0L8 4L0 8Z" fill="context-stroke"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="959" height="419" rx="12" fill="#fafaf8" stroke="#d5dbde" stroke-width="1"/>
+  <g font-family="DejaVu Sans, sans-serif">
+    <text x="30" y="35" font-size="24" fill="#29353d" font-weight="bold">Read each spatial cross-product term as a tiny transport</text>
+    <text x="30" y="85" font-size="21" fill="#246c8a">1. Rotate an arrow</text>
+    <text x="350" y="85" font-size="21" fill="#28734f">2. Translate a rotation</text>
+    <text x="670" y="85" font-size="21" fill="#ac4b1f">3. Translate a load</text>
+
+    <circle cx="90" cy="240" r="6" fill="#29353d"/>
+    <path d="M90 240L245 240" fill="none" stroke="#246c8a" stroke-width="4" marker-end="url(#arrow)"/>
+    <path d="M90 240L90 125" fill="none" stroke="#77469a" stroke-width="4" marker-end="url(#arrow)"/>
+    <path d="M90 240L235 190" fill="none" stroke="#246c8a" stroke-width="3" marker-end="url(#arrow)" stroke-dasharray="7 5"/>
+    <path d="M157 240A67 67 0 0 0 146.04 203.28" fill="none" stroke="#687680" stroke-width="3" marker-end="url(#arrow)"/>
+    <text x="206" y="268" font-size="18" fill="#246c8a">x</text>
+    <text x="105" y="140" font-size="18" fill="#77469a">change: +y</text>
+
+    <circle cx="420" cy="240" r="6" fill="#29353d"/>
+    <circle cx="420" cy="155" r="6" fill="#28734f"/>
+    <path d="M420 240L420 164" fill="none" stroke="#28734f" stroke-width="3" marker-end="url(#arrow)"/>
+    <path d="M453 155A33 33 0 0 0 390.17 140.9" fill="none" stroke="#246c8a" stroke-width="3" marker-end="url(#arrow)"/>
+    <path d="M420 240L565 240" fill="none" stroke="#77469a" stroke-width="4" marker-end="url(#arrow)"/>
+    <text x="438" y="198" font-size="18" fill="#28734f">+y</text>
+    <text x="455" y="268" font-size="18" fill="#77469a">change: +x</text>
+
+    <circle cx="735" cy="255" r="6" fill="#29353d"/>
+    <path d="M735 255L735 158" fill="none" stroke="#28734f" stroke-width="3" marker-end="url(#arrow)"/>
+    <path d="M735 158L905 158" fill="none" stroke="#ac4b1f" stroke-width="4" marker-end="url(#arrow)"/>
+    <path d="M700.55 229.27A43 43 0 0 1 777.95 252.85" fill="none" stroke="#77469a" stroke-width="3" marker-end="url(#arrow)"/>
+    <text x="748" y="205" font-size="18" fill="#28734f">+y</text>
+    <text x="825" y="140" font-size="17" fill="#ac4b1f"><tspan class="vec">f</tspan> along +x</text>
+    <text x="773" y="291" font-size="17" fill="#77469a">clockwise moment</text>
+
+    <text x="30" y="329" font-size="20" fill="#29353d"><tspan class="vec">e</tspan><tspan class="sub" dy="5">z</tspan><tspan dy="-5"> &#xD7; </tspan><tspan class="vec">e</tspan><tspan class="sub" dy="5">x</tspan><tspan dy="-5"> = </tspan><tspan class="vec">e</tspan><tspan class="sub" dy="5">y</tspan></text>
+    <text x="350" y="329" font-size="20" fill="#29353d"><tspan class="vec">e</tspan><tspan class="sub" dy="5">y</tspan><tspan dy="-5"> &#xD7; </tspan><tspan class="vec">e</tspan><tspan class="sub" dy="5">z</tspan><tspan dy="-5"> = </tspan><tspan class="vec">e</tspan><tspan class="sub" dy="5">x</tspan></text>
+    <text x="670" y="329" font-size="20" fill="#29353d"><tspan class="vec">e</tspan><tspan class="sub" dy="5">y</tspan><tspan dy="-5"> &#xD7; </tspan><tspan class="vec">e</tspan><tspan class="sub" dy="5">x</tspan><tspan dy="-5"> = &#x2212;</tspan><tspan class="vec">e</tspan><tspan class="sub" dy="5">z</tspan></text>
+
+    <text x="30" y="379" font-size="19" fill="#246c8a">Motion &#xD7; motion</text>
+    <text x="350" y="379" font-size="19" fill="#28734f">Motion &#xD7; motion</text>
+    <text x="670" y="379" font-size="19" fill="#ac4b1f">Motion &#xD7;* force</text>
+
+    <path d="M320 65L320 390" fill="none" stroke="#d5dbde" stroke-width="1"/>
+    <path d="M640 65L640 390" fill="none" stroke="#d5dbde" stroke-width="1"/>
+  </g>
+</svg>

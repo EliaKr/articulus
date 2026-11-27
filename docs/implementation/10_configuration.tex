@@ -4,7 +4,7 @@
 \begin{ataglance}
 \textbf{Goal.} Integrate, difference, and interpolate configurations on the product manifold, with one shared tangent convention.
 
-\textbf{Picture.} The configuration $q$ lives on a curved space; a tangent vector $\delta$ is a small step in the body frame. \code{integrate} follows the
+\textbf{Picture.} The configuration $\boldsymbol{q}$ lives on a curved space; a tangent vector $\delta$ is a small step in the body frame. \code{integrate} follows the
 step, \code{difference} finds the step between two configurations, and \code{interpolate} walks along the step by a fraction.
 
 \textbf{Derived in.} Math.~Section~\ref{math:sec:manifolds}; below, the identities that tie the three operations together.
@@ -18,9 +18,9 @@ Configuration operations are stateless with respect to the workspace. They
 operate on a product manifold and map between configuration and tangent
 coordinates. The central operations are
 \begin{align}
-  q_+&=\operatorname{integrate}(q,\delta),\\
+  \boldsymbol{q}_+&=\operatorname{integrate}(\boldsymbol{q},\delta),\\
   \Delta&=\operatorname{difference}(q_1,q_2),\\
-  q(\alpha)&=\operatorname{interpolate}(q_1,q_2,\alpha).
+  \boldsymbol{q}(\boldsymbol{\alpha})&=\operatorname{interpolate}(q_1,q_2,\boldsymbol{\alpha}).
 \end{align}
 For Euclidean joints these reduce to addition, subtraction, and affine
 interpolation. For rotations and free poses they use the corresponding group
@@ -41,12 +41,12 @@ The actual implementation dispatches per joint model. Each joint supplies
 the resulting block to the model's global offset. No workspace is needed,
 because there is no reusable tree intermediate.
 
-For a rotation, the local convention is a right/body perturbation. If $R$ is
+For a rotation, the local convention is a right/body perturbation. If $\boldsymbol{R}$ is
 the current orientation and $\delta$ is a tangent vector,
 \begin{equation}
-  R_+=R\,\Exp([\delta]_{\times}),
+  \boldsymbol{R}_+=\boldsymbol{R}\,\Exp([\delta]_{\times}),
   \qquad
-  \delta=\log(R_1^{-1}R_2).
+  \delta=\log(\boldsymbol{R}_1^{-1}\boldsymbol{R}_2).
   \label{eq:guide-right-rotation}
 \end{equation}
 This convention is shared by configuration differences and analytical
@@ -55,14 +55,14 @@ meaning of Jacobian and derivative columns.
 
 
 \begin{derivbox}{Derivation: the three operations are consistent}
-Let $q_+=q\,\Exp(\delta)$, $\Delta=\log(q_1^{-1}q_2)$ and $q(\alpha)=q_1\Exp(\alpha\Delta)$, as in Math.~equations~\eqref{math:eq:right-integration}--\eqref{math:eq:interpolation}.
+Let $\boldsymbol{q}_+=\boldsymbol{q}\,\Exp(\delta)$, $\Delta=\log(q_1^{-1}q_2)$ and $\boldsymbol{q}(\boldsymbol{\alpha})=q_1\Exp(\boldsymbol{\alpha}\Delta)$, as in Math.~equations~\eqref{math:eq:right-integration}--\eqref{math:eq:interpolation}.
 
 \textbf{Step 1: integration undoes difference.} $q_1\Exp(\Delta)=q_1\Exp\bigl(\log(q_1^{-1}q_2)\bigr)=q_1\,q_1^{-1}q_2=q_2$, because $\Exp$ and $\log$ are inverse
 on the principal branch. So $\operatorname{integrate}(q_1,\operatorname{difference}(q_1,q_2))=q_2$.
 
-\textbf{Step 2: difference of nothing is nothing.} $\operatorname{difference}(q,q)=\log(q^{-1}q)=\log(\mathbf 1)=0$.
+\textbf{Step 2: difference of nothing is nothing.} $\operatorname{difference}(\boldsymbol{q},\boldsymbol{q})=\log(\boldsymbol{q}^{-1}\boldsymbol{q})=\log(\mathrm{id})=0$.
 
-\textbf{Step 3: interpolation endpoints.} $q(0)=q_1\Exp(0)=q_1$ and $q(1)=q_1\Exp(\Delta)=q_2$ by Step~1.
+\textbf{Step 3: interpolation endpoints.} $\boldsymbol{q}(0)=q_1\Exp(0)=q_1$ and $\boldsymbol{q}(1)=q_1\Exp(\Delta)=q_2$ by Step~1.
 
 \textbf{Step 4: symmetry of the distance.} $\log(q_2^{-1}q_1)=\log\bigl((q_1^{-1}q_2)^{-1}\bigr)=-\log(q_1^{-1}q_2)$ (the logarithm of an inverse is the negative logarithm on the principal branch), so
 $\norm{\operatorname{difference}(q_2,q_1)}=\norm{\operatorname{difference}(q_1,q_2)}$ and the distance is symmetric. These four statements are exactly the identity tests listed below.
@@ -80,10 +80,10 @@ preferred where it does not evaluate a dangerous expression before selection.
 For a new manifold joint, add the scalar implementation first, then the SIMD
 counterpart, and test the operations against group identities:
 \begin{align}
-  \operatorname{integrate}(q,0)&\approx q,\\
-  \operatorname{difference}(q,q)&\approx0,\\
-  \operatorname{integrate}(q,\operatorname{difference}(q,q'))&\approx q',\\
-  \operatorname{distance}(q,q')&=\operatorname{distance}(q',q)
+  \operatorname{integrate}(\boldsymbol{q},0)&\approx \boldsymbol{q},\\
+  \operatorname{difference}(\boldsymbol{q},\boldsymbol{q})&\approx0,\\
+  \operatorname{integrate}(\boldsymbol{q},\operatorname{difference}(\boldsymbol{q},\boldsymbol{q}'))&\approx \boldsymbol{q}',\\
+  \operatorname{distance}(\boldsymbol{q},\boldsymbol{q}')&=\operatorname{distance}(\boldsymbol{q}',\boldsymbol{q})
   \quad\text{when the chosen metric is symmetric.}
 \end{align}
 

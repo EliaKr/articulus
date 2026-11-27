@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" role="img" aria-labelledby="title description">
+  <title id="title">Jacobian direction and transpose weighting</title>
+  <desc id="description">The Jacobian maps the input angle direction point two, minus point one to hand direction minus point one, point two. Its transpose maps output weighting zero, minus one to angle sensitivities minus one, zero. Their scalar pairings are both minus point two.</desc>
+  <defs>
+    <style>
+      .vec { font-weight: 700; font-style: italic; }
+      .bar { font-weight: 700; font-style: italic; text-decoration: overline; }
+      .sub { font-size: 72%; }
+      .sup { font-size: 72%; }
+    </style>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M0 0L8 4L0 8Z" fill="context-stroke"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="959" height="439" rx="12" fill="#fafaf8" stroke="#d5dbde" stroke-width="1"/>
+  <g font-family="DejaVu Sans, sans-serif">
+    <text x="30" y="35" font-size="25" fill="#29353d" font-weight="bold">One Jacobian, two questions</text>
+
+    <text x="35" y="90" font-size="22" fill="#246c8a">JVP: choose an input direction</text>
+    <rect x="40" y="120" width="245" height="65" rx="9" fill="white" stroke="#246c8a" stroke-width="2"/>
+    <text x="162.5" y="159.5" font-size="20" fill="#246c8a" text-anchor="middle"><tspan font-style="italic">d</tspan><tspan class="vec">q</tspan> = [0.2, &#x2212;0.1]</text>
+    <rect x="390" y="120" width="155" height="65" rx="9" fill="white" stroke="#246c8a" stroke-width="2"/>
+    <text x="467.5" y="159.5" font-size="20" fill="#246c8a" text-anchor="middle">apply <tspan class="vec">J</tspan></text>
+    <rect x="650" y="120" width="270" height="65" rx="9" fill="white" stroke="#246c8a" stroke-width="2"/>
+    <text x="785" y="159.5" font-size="20" fill="#246c8a" text-anchor="middle">&#x3B4;<tspan class="vec">x</tspan><tspan class="sub" dy="5">tip</tspan><tspan dy="-5"> = [&#x2212;0.1, 0.2]</tspan></text>
+    <path d="M295 152L380 152" fill="none" stroke="#246c8a" stroke-width="3" marker-end="url(#arrow)"/>
+    <path d="M555 152L640 152" fill="none" stroke="#246c8a" stroke-width="3" marker-end="url(#arrow)"/>
+
+    <text x="35" y="252" font-size="22" fill="#77469a">VJP: choose an output weighting</text>
+    <rect x="40" y="285" width="245" height="65" rx="9" fill="white" stroke="#77469a" stroke-width="2"/>
+    <text x="162.5" y="324.5" font-size="20" fill="#77469a" text-anchor="middle"><tspan class="bar">q</tspan> = [&#x2212;1, 0]</text>
+    <rect x="390" y="285" width="155" height="65" rx="9" fill="white" stroke="#77469a" stroke-width="2"/>
+    <text x="467.5" y="324.5" font-size="20" fill="#77469a" text-anchor="middle">apply <tspan class="vec">J</tspan><tspan class="sup" dy="-7">T</tspan></text>
+    <rect x="650" y="285" width="270" height="65" rx="9" fill="white" stroke="#77469a" stroke-width="2"/>
+    <text x="785" y="324.5" font-size="20" fill="#77469a" text-anchor="middle"><tspan class="bar">x</tspan><tspan class="sub" dy="5">tip</tspan><tspan dy="-5"> = [0, &#x2212;1]</tspan></text>
+    <path d="M640 318L555 318" fill="none" stroke="#77469a" stroke-width="3" marker-end="url(#arrow)"/>
+    <path d="M380 318L295 318" fill="none" stroke="#77469a" stroke-width="3" marker-end="url(#arrow)"/>
+
+    <text x="480" y="405" font-size="20" fill="#29353d" text-anchor="middle">Same scalar change: <tspan class="bar">x</tspan><tspan class="sub" dy="5">tip</tspan><tspan class="sup" dy="-12">T</tspan><tspan dy="7"> &#x3B4;</tspan><tspan class="vec">x</tspan><tspan class="sub" dy="5">tip</tspan><tspan dy="-5"> = </tspan><tspan class="bar">q</tspan><tspan class="sup" dy="-7">T</tspan><tspan dy="7"> </tspan><tspan font-style="italic">d</tspan><tspan class="vec">q</tspan> = &#x2212;0.2</text>
+  </g>
+</svg>

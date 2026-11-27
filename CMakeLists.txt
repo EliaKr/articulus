@@ -152,22 +152,22 @@ if(ARTICULUS_BUILD_DOCS)
     add_custom_target(articulus_docs
         COMMAND "${DOXYGEN_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/docs/Doxyfile"
         COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/doxygen/build_search_index.py"
-            "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/xml" "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/html"
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/doxygen/cpp_reference.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/xml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/docs/reference/cpp"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Generating the Articulus Doxygen API reference and its ranked search index")
+        COMMENT "Generating the Articulus C++ API reference pages from Doxygen XML")
+    add_dependencies(articulus_docs articulus_docs_check)
     if(TARGET articulus_pdfs)
         add_dependencies(articulus_docs articulus_pdfs)
     endif()
 
-    # The documentation site (zensical.toml): the guides from docs/, then the Doxygen reference
-    # copied into site/reference/cpp/. Both site/ and docs/api/ are generated and not tracked.
+    # The documentation site (zensical.toml): includes the generated C++ reference pages in
+    # docs/reference/cpp/. None of site/, docs/api/, or docs/reference/cpp/ is tracked.
     find_program(ARTICULUS_ZENSICAL zensical)
     if(ARTICULUS_ZENSICAL)
         add_custom_target(articulus_site
-            COMMAND "${ARTICULUS_ZENSICAL}" build --clean
-            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/html"
-                "${CMAKE_CURRENT_SOURCE_DIR}/site/reference/cpp"
+            COMMAND "${ARTICULUS_ZENSICAL}" build --clean --strict
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
             COMMENT "Building the documentation site into site/")
         add_dependencies(articulus_site articulus_docs)

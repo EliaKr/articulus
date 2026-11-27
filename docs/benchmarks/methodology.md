@@ -4,7 +4,7 @@
 
 **Robots.** Panda, Go2, G1 and Talos, from the repository's URDF assets (the Panda and TALOS
 robots are described in Haddadin et al., *IEEE RAM* 29(2), 2022, and Stasse et al.,
-Humanoids 2017; full references are in the bibliography of `articulus_math.pdf`). Every
+Humanoids 2017; full references are in the bibliography of [articulus_math.pdf](../articulus_math.pdf)). Every
 library loads the same file: Panda's and Talos's mimic tags are stripped into
 `panda_no_mimic.urdf` and `talos_no_mimic.urdf` (`scripts/benchmarks/strip_mimic.py`), the
 mimicked joints becoming ordinary joints, and `panda-mimic` is the original Panda with its
@@ -187,9 +187,9 @@ the median range over the processes went from 8.0% to 5.1% at 4096 robots), so
 (`--threaded-sample-ms`).
 
 **Input states.** Every model runs two poses (`--pose all`). In `nominal` all robots
-in a batch share one named pose (`neutral`, or `standing` for Go2) as $q$, while
-$v$, $a$ and $\tau$ are deterministic sinusoids whose phase depends on the robot index
-($v=0.2\cos(0.4(i+1)-s)$, $a=0.1\sin(0.3(i+1)+s)$, $\tau=0.15\cos(0.2(i+1)+s)$
+in a batch share one named pose (`neutral`, or `standing` for Go2) as $\boldsymbol{q}$, while
+$\boldsymbol{v}$, $\boldsymbol{a}$ and $\boldsymbol{\tau}$ are deterministic sinusoids whose phase depends on the robot index
+($v_i=0.2\cos(0.4(i+1)-s)$, $a_i=0.1\sin(0.3(i+1)+s)$, $\tau_i=0.15\cos(0.2(i+1)+s)$
 with $s=(\text{robot} \bmod 1024+1)/1025$). `random` (`--seed N`) instead
 gives every robot its own random configuration (valid on the manifolds and within joint
 limits) and `v`, `a`, `tau` uniform in `[-1, 1]`. In both poses a robot's state depends

@@ -1,4 +1,5 @@
 # Tutorial 5: analytical derivatives as dense matrices. Run from the repository root.
+# --8<-- [start:setup]
 import numpy as np
 import articulus as arti
 
@@ -8,6 +9,7 @@ q = arti.random_configuration(model, seed=0)
 rng = np.random.default_rng(0)
 v = rng.standard_normal(nv)
 a = rng.standard_normal(nv)
+# --8<-- [end:setup]
 
 # --8<-- [start:rnea]
 dtau_dq, dtau_dv = arti.rnea_derivatives(model, q, v, a)   # (nv, nv) each; dtau/da is crba(q)

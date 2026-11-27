@@ -1,4 +1,5 @@
 # Tutorial 3: kinematics, frames and Jacobians. Run from the repository root.
+# --8<-- [start:setup]
 import numpy as np
 import articulus as arti
 
@@ -6,6 +7,7 @@ model = arti.load_urdf("assets/urdf/go2/go2.urdf", free_floating_base=True)
 q = arti.random_configuration(model, seed=0)
 rng = np.random.default_rng(0)
 v = rng.standard_normal(model.nv)
+# --8<-- [end:setup]
 
 # --8<-- [start:poses]
 body_poses, frame_poses = arti.forward_frame_kinematics(model, q)   # (14, 4, 4) and (60, 4, 4)

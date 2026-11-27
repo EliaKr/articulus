@@ -25,9 +25,15 @@ backend and loader below is opt-in through a CMake option.
 | --- | --- |
 | `docs` | `scripts/check_docs.py` |
 | `linux` | GCC and Clang with every CPU option on, plus a portable configuration without SLEEF, AVX2, or the viewer: builds, then runs `ctest` |
+| `sanitizers` | Debug GCC with AddressSanitizer and UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`), AVX2 SIMD included: runs the CPU tests (core, SIMD, structural, URDF) |
 | `pinocchio` | the comparison tests, against a cached dependency prefix |
 | `cuda` | compiles the CUDA backend and its tests; hosted runners have no GPU, so the CUDA tests report as skipped |
 | `python` | builds the package and runs `python/tests`, with CPU PyTorch |
+
+`.github/workflows/docs.yml` runs on documentation and public-header changes: it runs
+`scripts/check_docs.py` and `docs/mathematics/code/check_lessons.py`, generates the C++ API
+reference with Doxygen and `scripts/doxygen/cpp_reference.py`, builds the site with
+`zensical build --clean --strict`, and deploys on pushes to `master`.
 
 ## Developer presets
 
@@ -114,7 +120,7 @@ CUDA code targets the detected local GPU by default. Override this when
 cross-compiling or distributing binaries, for example with
 `-DCMAKE_CUDA_ARCHITECTURES=86`.
 
-## Release build flags
+## Optimization and architecture flags
 
 Release builds use `-O3` (or `/O2` with MSVC). Every configuration, Debug and
 RelWithDebInfo included, uses host-native CPU instructions by default

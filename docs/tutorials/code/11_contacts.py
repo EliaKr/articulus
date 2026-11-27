@@ -1,4 +1,5 @@
 # Tutorial 11: contacts and constrained dynamics. Run from the repository root.
+# --8<-- [start:setup]
 import numpy as np
 import articulus as arti
 import articulus.batch as batch
@@ -10,9 +11,10 @@ rng = np.random.default_rng(0)
 v = 0.1 * rng.standard_normal(nv)
 tau = np.zeros(nv)
 M, h = arti.crba(model, q), arti.nonlinear_effects(model, q, v)
+# --8<-- [end:setup]
 
 # --8<-- [start:set]
-K, R = arti.ContactKind, arti.ReferenceFrame
+K = arti.ContactKind
 feet = ["FL_foot", "FR_foot", "RL_foot", "RR_foot"]
 contacts = arti.ContactSet(model, [(foot, K.POINT) for foot in feet])   # LOCAL_WORLD_ALIGNED by default
 print(contacts.force_dimension)                 # 12: a 3D force per foot, in world axes
@@ -58,38 +60,39 @@ A_given = batch.aba(ws, Q, V, TAU, contacts=contacts, contact_forces=LAM_given) 
 print(np.allclose(A[5], arti.constrained_aba(model, contacts, Q[5], V[5], TAU[5])[0]))   # True
 # --8<-- [end:simd]
 
+# --8<-- [start:cuda]
 cu = arti.cuda
 if cu is not None and cu.is_available():
-    # --8<-- [start:cuda]
     import torch
 
     f64 = dict(dtype=torch.float64, device="cuda")
     device = cu.DeviceModel(model)
-    gpu = cu.Batch(device, model, batch_size=robots)
-    gpu.upload_contacts(contacts)                           # the set is batch state on the GPU
-    gpu.upload_cuda(q=torch.tensor(Q, **f64), v=torch.tensor(V, **f64), tau=torch.tensor(TAU, **f64))
-    A_gpu, LAM_gpu = cu.constrained_aba_cuda(gpu)           # (robots, nv) and (robots, 12) CUDA tensors
+    cuda_batch = cu.Batch(device, model, batch_size=robots)
+    cuda_batch.upload_contacts(contacts)                    # the set is batch state on the GPU
+    cuda_batch.upload_cuda(q=torch.tensor(Q, **f64), v=torch.tensor(V, **f64), tau=torch.tensor(TAU, **f64))
+    A_gpu, LAM_gpu = cu.constrained_aba_cuda(cuda_batch)    # (robots, nv) and (robots, 12) CUDA tensors
     print(np.allclose(A_gpu.cpu().numpy(), A))              # True
 
-    gpu.upload_contact_forces(LAM_given)                    # given forces: rnea and aba include them
-    gpu.upload(q=Q, v=V, tau=TAU)
-    print(np.allclose(cu.aba(gpu), A_given))                # True
-    # --8<-- [end:cuda]
+    cuda_batch.upload_contact_forces(LAM_given)             # given forces: rnea and aba include them
+    cuda_batch.upload(q=Q, v=V, tau=TAU)
+    print(np.allclose(cu.aba(cuda_batch), A_given))         # True
+# --8<-- [end:cuda]
 
-    # --8<-- [start:cuda_bind]
+# --8<-- [start:cuda_bind]
+if cu is not None and cu.is_available():
     # No copies: bind the state and the given forces, and write the outputs into tensors of yours
     q, v, tau = torch.tensor(Q, **f64), torch.tensor(V, **f64), torch.tensor(TAU, **f64)
     forces = torch.tensor(LAM_given, **f64)                 # e.g. computed on the GPU by your code
-    gpu.bind(q=q, v=v, tau=tau, contact_forces=forces)      # needs the contact set uploaded first
+    cuda_batch.bind(q=q, v=v, tau=tau, contact_forces=forces)  # needs the contact set uploaded first
     a = torch.empty(robots, nv, **f64)
     lam = torch.empty(robots, contacts.force_dimension, **f64)
-    cu.constrained_aba_cuda(gpu, out=(a, lam))              # reads q, v, tau in place
+    cu.constrained_aba_cuda(cuda_batch, out=(a, lam))       # reads q, v, tau in place
     print(np.allclose(a.cpu().numpy(), A))                  # True
 
-    gpu.bind(a=a)                                           # aba's output, too
+    cuda_batch.bind(a=a)                                    # aba's output, too
     forces.mul_(2.0)                                        # new forces, written in place
-    cu.aba_cuda(gpu)                                        # reads them, writes a
+    cu.aba_cuda(cuda_batch)                                 # reads them, writes a
     print(np.allclose(a.cpu().numpy(), batch.aba(ws, Q, V, TAU, contacts=contacts, contact_forces=2 * LAM_given)))
-    gpu.unbind()
-    gpu.clear_contacts()                                    # also unbinds the contact arrays
-    # --8<-- [end:cuda_bind]
+    cuda_batch.unbind()
+    cuda_batch.clear_contacts()                             # also unbinds the contact arrays
+# --8<-- [end:cuda_bind]

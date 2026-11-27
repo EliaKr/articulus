@@ -21,8 +21,31 @@ SOURCES = ["include", "src", "python", "tests", "examples", "benchmarks", "scrip
 ILLUSTRATIVE = {"X_C_from_P", "E_C_from_P", "r_P_from_C", "torso_link", "waist_yaw_fixed_link"}
 
 CODE = re.compile(r"\\code\{((?:[^{}]|\{[^{}]*\})*)\}")
+TEXTTT_CODE = re.compile(r"\\texttt\{[^}]*\\_[^}]*\}")
+LSTLISTING = re.compile(r"\\begin\{lstlisting\}(?:\[([^\]]*)\])?")
 HEADING = re.compile(r"\\(?:part|section|subsection)\*?\{((?:[^{}]|\{[^{}]*\})*)\}")
 GUIDE = re.compile(r"@guide\{([a-z]+),([^}]*)\}")
+
+# Notation regression checks for the LaTeX guides: catch mechanical symbol
+# collisions (e.g. scalar s -> spatial S, energy V/T -> spatial V / pose T).
+LATEX_NOTATION_CHECKS = [
+    (re.compile(r"(\\Ad\{[^}]+\})\s*=\s*\1(?![_^\w{])"),
+     "tautological adjoint equation (likely leftover from a symbol rename)"),
+    (re.compile(r"\\Exp\(\\boldsymbol\{\\mathcal\{S\}\}\s*\\boldsymbol\{|\\sqrt\{[^}]*\\boldsymbol\{\\mathcal\{S\}\}|\\boldsymbol\{\\mathcal\{S\}\}\s*=\s*\\boldsymbol\{[a-z]\}\\cdot"),
+     "scalar variable typeset as spatial subspace \\boldsymbol{\\mathcal{S}}"),
+    (re.compile(r"\\nabla\s*\\boldsymbol\{\\mathcal\{V\}\}|\\boldsymbol\{\\mathcal\{V\}\}\s*=\s*-?(?:m|M|9\.81|\\sum)"),
+     "potential energy V typeset as spatial velocity \\boldsymbol{\\mathcal{V}}"),
+    (re.compile(r"\\boldsymbol\{T\}\s*=\s*\\tfrac\{1\}\{2\}|\\partial\s*\\boldsymbol\{T\}/\\partial"),
+     "kinetic energy T typeset as pose \\boldsymbol{T}"),
+    (re.compile(r"(?:\\boldsymbol\{M\}|M)\+\\boldsymbol\{\\mathcal\{A\}\}|\\boldsymbol\{\\mathcal\{A\}\}\\boldsymbol\{a\}"),
+     "armature A typeset as spatial acceleration \\boldsymbol{\\mathcal{A}}"),
+    (re.compile(r"b\(\\boldsymbol\{\\ell\}\)"),
+     "body index b(k) corrupted to b(\\boldsymbol{\\ell})"),
+    (re.compile(r"\\boldsymbol\{\\mathcal\{W\}\}\\ddot|\\boldsymbol\{\\mathcal\{W\}\}\(\\ddot"),
+     "total mass corrupted to \\boldsymbol{\\mathcal{W}}"),
+]
+
+UNICODE_MATH_ALNUM = re.compile(r"[\U0001D400-\U0001D7FF]")
 
 
 def tracked(*paths):
@@ -43,8 +66,44 @@ def main():
 
     for path in sorted(DOCS["math"].glob("*.tex")):
         for number, line in enumerate(path.read_text().split("\n"), 1):
-            if CODE.search(line):
+            if CODE.search(line) or TEXTTT_CODE.search(line):
                 errors.append(f"{path.relative_to(ROOT)}:{number}: the math document must not name code")
+            match = LSTLISTING.search(line)
+            if match:
+                opts = match.group(1) or ""
+                if "style=pseudocode" not in opts or "caption=" not in opts:
+                    errors.append(
+                        f"{path.relative_to(ROOT)}:{number}: math pseudocode listing must use "
+                        "[style=pseudocode,caption={...}]"
+                    )
+
+    for directory in DOCS.values():
+        for path in sorted(directory.glob("*.tex")):
+            for number, line in enumerate(path.read_text().split("\n"), 1):
+                for pattern, message in LATEX_NOTATION_CHECKS:
+                    if pattern.search(line):
+                        errors.append(f"{path.relative_to(ROOT)}:{number}: {message}")
+
+    for path in sorted((ROOT / "docs").rglob("*.md")):
+        if "api" in path.relative_to(ROOT / "docs").parts:
+            continue
+        in_display_math = False
+        for number, line in enumerate(path.read_text().split("\n"), 1):
+            if line.strip() == "$$":
+                in_display_math = not in_display_math
+                continue
+            if in_display_math and "\\\\\\\\" in line:
+                errors.append(
+                    f"{path.relative_to(ROOT)}:{number}: quadruple backslash '\\\\\\\\' in display math "
+                    "(use '\\\\' for Zensical/MathJax)"
+                )
+
+    for path in sorted((ROOT / "docs" / "mathematics" / "figures").glob("*.svg")):
+        if UNICODE_MATH_ALNUM.search(path.read_text()):
+            errors.append(
+                f"{path.relative_to(ROOT)}: contains Unicode Mathematical Alphanumeric glyphs "
+                "(use styled <tspan> elements for cross-platform font support)"
+            )
 
     for path in sorted(DOCS["implementation"].glob("*.tex")):
         for number, line in enumerate(path.read_text().split("\n"), 1):

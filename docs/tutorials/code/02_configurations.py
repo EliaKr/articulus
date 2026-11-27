@@ -1,8 +1,10 @@
 # Tutorial 2: configurations and velocities. Run from the repository root.
+# --8<-- [start:setup]
 import numpy as np
 import articulus as arti
 
 model = arti.load_urdf("assets/urdf/go2/go2.urdf", free_floating_base=True)
+# --8<-- [end:setup]
 
 # --8<-- [start:neutral]
 q = arti.neutral(model)          # (nq,) = (19,)

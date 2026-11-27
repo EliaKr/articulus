@@ -1,13 +1,13 @@
-\section{Derivatives of the kinematics}
+\section{Derivatives of kinematics, Jacobians, and center of mass}
 \label{sec:kinematics-derivatives}
 
 \begin{ataglance}
-\textbf{Goal.} Tangents and cotangents in $(q,v,a)$ of a frame's pose, velocity and acceleration, and in $q$ of a
+\textbf{Goal.} Tangents and cotangents in $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$ of a frame's pose, velocity and acceleration, and in $\boldsymbol{q}$ of a
 frame's or body's Jacobian and of the center-of-mass Jacobian, each in $O(N_b)$ along one chain or one tree pass,
 without a second-order tensor.
 
-\textbf{Picture.} A pose's tangent is the frame's local twist, which is the frame's Jacobian applied to $\delta q$: it
-follows the velocity recursion with $v=\delta q$. A Jacobian column of a joint changes only when the joints between
+\textbf{Picture.} A pose's tangent is the frame's local twist, which is the frame's Jacobian applied to $\delta \boldsymbol{q}$: it
+follows the velocity recursion with $\boldsymbol{v}=\delta \boldsymbol{q}$. A Jacobian column of a joint changes only when the joints between
 that joint and the target move, by the bracket with their relative twist.
 
 \textbf{You need.} The kinematic recursions (Section~\ref{sec:fk}), the Jacobians (Section~\ref{sec:jacobians}), the
@@ -16,64 +16,236 @@ center of mass (Section~\ref{sec:com}), and the JVP/VJP rules of Sections~\ref{s
 
 \subsection{Poses, velocities and accelerations}
 
-With the right trivialization the tangent of a frame's pose $T_f$ along $\delta q$ is a twist in the frame's own axes,
-$T_f(q\oplus\varepsilon\delta q)=T_f\Exp(\varepsilon\,\widehat{t_f})$, and
+With the right trivialization the tangent of a frame's pose $\boldsymbol{T}_f$ along $\delta \boldsymbol{q}$ is a twist in the frame's own axes,
+$\boldsymbol{T}_f(\boldsymbol{q}\oplus\varepsilon\delta \boldsymbol{q})=\boldsymbol{T}_f\Exp(\varepsilon\,\widehat{t_f})$, and
 \begin{equation}
-  t_i={}^iX_{p(i)}t_{p(i)}+S_i\,\delta q_i ,\qquad t_f={}^fX_{b(f)}t_{b(f)}=J_f\,\delta q ,
+  \boldsymbol{t}_i=\Ad{\boldsymbol{T}_i}t_{\pi(i)}+\boldsymbol{\mathcal{S}}_i\,\delta \boldsymbol{q}_i ,\qquad t_f=\Ad{{}^f\boldsymbol{T}_{b(f)}}t_{b(f)}=\boldsymbol{J}_f\,\delta \boldsymbol{q} ,
   \label{eq:pose-tangent}
 \end{equation}
-the velocity recursion at $v=\delta q$, with no dependence of its own on $q$ beyond the transforms. Its adjoint, for a
-cotangent $\bar t_f$ on the frame's twist, is $J_f\transpose\bar t_f$, a reduction from the frames to the root:
+the velocity recursion at $\boldsymbol{v}=\delta \boldsymbol{q}$, with no dependence of its own on $\boldsymbol{q}$ beyond the transforms. Its adjoint, for a
+cotangent $\bar{t}_f$ on the frame's twist, is $\boldsymbol{J}_f\transpose\bar{t}_f$, a reduction from the frames to the root:
 \begin{equation}
-  w_{b(f)}\mathrel{+}={}^fX_{b(f)}\transpose\bar t_f ,\qquad
-  \bar q_i\mathrel{+}=S_i\transpose w_i ,\qquad w_{p(i)}\mathrel{+}={}^iX_{p(i)}\transpose w_i .
+  \boldsymbol{w}_{b(f)}\mathrel{+}=\Ad{{}^f\boldsymbol{T}_{b(f)}}\transpose\bar{t}_f ,\qquad
+  \bar{\boldsymbol{q}}_i\mathrel{+}=\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{w}_i ,\qquad \boldsymbol{w}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose \boldsymbol{w}_i .
   \label{eq:pose-cotangent}
 \end{equation}
 The velocity and acceleration of a frame are those of its body moved by a fixed transform, so their tangents and
-cotangents are the forward passes of the RNEA-JVP (equations~\eqref{eq:guide-jvp-velocity}
-and~\eqref{eq:guide-jvp-acceleration}) and the reverse passes of the RNEA-VJP (Section~\ref{sec:guide-vjp}), seeded at
-the frames instead of from the force recursion. Only the frames' supports, the bodies on their paths to the root, are
+cotangents use the exact same local-frame velocity and acceleration tangent/cotangent sweeps derived next in
+RNEA-JVP and RNEA-VJP (Sections~\ref{sec:rnea-jvp} and~\ref{sec:rnea-vjp}), seeded at
+the frames instead of from the Newton--Euler force recursion. Only the frames' supports, the bodies on their paths to the root, are
 visited.
 
 \subsection{Jacobians}
 
-In the target's own axes column $k$ is $J_k={}^fX_{b(k)}S_k$, with $S_k$ constant in its body. It changes only when a
-joint strictly below $b(k)$ on the target's path moves, and then by the relative motion of the target and $b(k)$:
+In the target's own axes column $k$ is $\boldsymbol{J}_k=\Ad{{}^f\boldsymbol{T}_{b(k)}}\boldsymbol{\mathcal{S}}_k$, with $\boldsymbol{\mathcal{S}}_k$ constant in its body.
+When a single joint $j$ moves by a right-trivialized perturbation $\varepsilon\delta q_j$, its child-to-parent placement
+${}^{\pi(j)}\!\boldsymbol{T}_{b(j)}$ is multiplied on the right by $\Exp(\varepsilon\widehat{\boldsymbol{\mathcal{S}}_j\delta q_j})$, so its inverse
+${}^{b(j)}\!\boldsymbol{T}_{\pi(j)}$ is multiplied on the left by $\Exp(-\varepsilon\widehat{\boldsymbol{\mathcal{S}}_j\delta q_j})$.
+Because $\frac{d}{d\varepsilon}\big|_0 \Ad{\Exp(-\varepsilon\hat{\boldsymbol{\mathcal{D}}})} = -\boldsymbol{\mathcal{D}}\times$, differentiating the adjoint factor gives
+$\delta\bigl(\Ad{{}^{b(j)}\!\boldsymbol{T}_{\pi(j)}}\boldsymbol{\mathcal{M}}\bigr) = -(\boldsymbol{\mathcal{S}}_j\delta q_j)\times\bigl(\Ad{{}^{b(j)}\!\boldsymbol{T}_{\pi(j)}}\boldsymbol{\mathcal{M}}\bigr)$ for any parent-frame motion $\boldsymbol{\mathcal{M}}$.
+Consequently, column $k$ changes only when a joint strictly below $b(k)$ on the target's path moves, and then by the relative motion of the target and $b(k)$:
 \begin{equation}
-  \delta J_k=-\xi_k\times J_k ,\qquad \xi_k=\sum_{j:\ b(k)\prec b(j)\preceq f}J_j\,\delta q_j ,
+  \delta \boldsymbol{J}_k=-\boldsymbol{\mathcal{X}}_k\times \boldsymbol{J}_k ,\qquad \boldsymbol{\mathcal{X}}_k=\sum_{j:\ b(k)\prec b(j)\preceq f}\boldsymbol{J}_j\,\delta q_j .
   \label{eq:jacobian-tangent}
 \end{equation}
-by equation~\eqref{eq:guide-jvp-identities} applied to every transform between them. For cotangents $W_k$ on the
-columns, $W_k\cdot\delta J_k=-\xi_k\cdot(J_k\times^*W_k)$ by the duality~\eqref{eq:cross-duality}, so
+For cotangents $\boldsymbol{w}_k$ on the
+columns, $\boldsymbol{w}_k\cdot\delta \boldsymbol{J}_k=-\boldsymbol{\mathcal{X}}_k\cdot(\boldsymbol{J}_k\times^*\boldsymbol{w}_k)$ by the duality~\eqref{eq:cross-duality}, so
 \begin{equation}
-  \bar q_j=-J_j\cdot\sum_{k:\ b(k)\prec b(j)}J_k\times^*W_k ,
+  \bar{q}_j=-\boldsymbol{J}_j\cdot\sum_{k:\ b(k)\prec b(j)}\boldsymbol{J}_k\times^*\boldsymbol{w}_k ,
   \label{eq:jacobian-cotangent}
 \end{equation}
 gathered going down the chain from the root to the target. Both are one walk along the chain, $O(\text{depth})$, and
 both are of the Jacobian in the target's own axes.
 
-\paragraph{The center-of-mass Jacobian.} A column is $J_{\mathrm{com},k}=R_ba_k/m_{\mathrm{tot}}$, with
-$a_k=m_b\nu_k+\omega_k\times\mu_b$ for the mass $m_b$ and first moment $\mu_b$ of the subtree of $b=b(k)$ in $b$'s axes
-and $S_k=(\omega_k,\nu_k)$. The joints strictly below $b$ change $\mu_b$, and every joint from the root to $b$ turns
-$b$'s axes; with $w$ the angular tangent of $b$ in its axes,
+\paragraph{The center-of-mass Jacobian.} A column is $\boldsymbol{J}_{\mathrm{com},k}=\boldsymbol{R}_ba_k/m_{\mathrm{tot}}$, with
+$a_k=m_b\boldsymbol{\nu}_k+\boldsymbol{\omega}_k\times\boldsymbol{h}_b$ for the mass $m_b$ and first moment $\boldsymbol{h}_b$ of the subtree of $b=b(k)$ in $b$'s axes
+and $\boldsymbol{\mathcal{S}}_k=(\boldsymbol{\omega}_k,\boldsymbol{\nu}_k)$. The joints strictly below $b$ change $\boldsymbol{h}_b$, and every joint from the root to $b$ turns
+$b$'s axes; with $\boldsymbol{w}$ the angular tangent of $b$ in its axes,
 \begin{equation}
-  \delta J_{\mathrm{com},k}=R_b\bigl(w\times a_k+\omega_k\times\delta\mu_b\bigr)/m_{\mathrm{tot}} ,
+  \delta \boldsymbol{J}_{\mathrm{com},k}=\boldsymbol{R}_b\bigl(\boldsymbol{w}\times a_k+\boldsymbol{\omega}_k\times\delta\boldsymbol{h}_b\bigr)/m_{\mathrm{tot}} ,
   \label{eq:com-jacobian-tangent}
 \end{equation}
-which is $\dot J_{\mathrm{com}}$ at $v=\delta q$. For world cotangents $W_k$ and world axes $e_k=R_b\omega_k$, the
+which is $\dot{\boldsymbol{J}}_{\mathrm{com}}$ at $\boldsymbol{v}=\delta \boldsymbol{q}$. For world cotangents $\boldsymbol{w}_k$ and world axes $\boldsymbol{e}_k=\boldsymbol{R}_b\boldsymbol{\omega}_k$, the
 adjoint is
 \begin{equation}
-  \bar q_j=e_j\cdot\sum_{k\succeq j}J_{\mathrm{com},k}\times W_k+J_{\mathrm{com},j}\cdot\sum_{k\prec j}W_k\times e_k ,
+  \bar{q}_j=\boldsymbol{e}_j\cdot\sum_{k\succeq j}\boldsymbol{J}_{\mathrm{com},k}\times \boldsymbol{w}_k+\boldsymbol{J}_{\mathrm{com},j}\cdot\sum_{k\prec j}\boldsymbol{w}_k\times \boldsymbol{e}_k ,
   \label{eq:com-jacobian-cotangent}
 \end{equation}
 over the joints from $j$'s body down its subtree and those strictly above it: one pass from the root and one back.
-The cotangent of the center of mass itself, $J_{\mathrm{com}}\transpose\bar c$, is the gravity torque of
-equation~\eqref{eq:gravity-world-map} for the uniform acceleration $\bar c/m_{\mathrm{tot}}$ at the root.
+The cotangent of the center of mass itself, $\boldsymbol{J}_{\mathrm{com}}\transpose\bar{\boldsymbol{c}}$, is the gravity torque of
+equation~\eqref{eq:gravity-world-map} for the uniform acceleration $\bar{\boldsymbol{c}}/m_{\mathrm{tot}}$ at the root.
 
 \begin{derivbox}{Equation~\eqref{eq:jacobian-tangent} from the transforms}
-${}^fX_{b(k)}=\prod{}^{i}X_{p(i)}$ over the bodies $i$ on the path strictly below $b(k)$, up to $f$. A joint $j$ on
-that path changes only its own factor, by $-\sigma_j\times$ (equation~\eqref{eq:guide-jvp-identities}) in $b(j)$'s
-axes, and the factors after it carry that change to $f$ as the twist $J_j\delta q_j$. Summing over the path and
-applying to $S_k$ gives $-\xi_k\times J_k$. A joint at or above $b(k)$ moves $b(k)$ and the target together, so it
+Factor the transform along the chain as $\Ad{{}^f\boldsymbol{T}_{b(k)}}=\prod\Ad{{}^{i}\boldsymbol{T}_{\pi(i)}}$ over the bodies $i$ on the path strictly below $b(k)$, up to $f$. By the product rule, a joint $j$ on
+that path differentiates only its own factor $\Ad{{}^{b(j)}\!\boldsymbol{T}_{\pi(j)}}$, inserting $-(\boldsymbol{\mathcal{S}}_j\delta q_j)\times$ in $b(j)$'s
+axes; by equivariance of the spatial cross product ($\Ad{\boldsymbol{T}}(\boldsymbol{x}\times\boldsymbol{y}) = (\Ad{\boldsymbol{T}}\boldsymbol{x})\times(\Ad{\boldsymbol{T}}\boldsymbol{y})$), the remaining factors between $b(j)$ and $f$ carry that generator to $f$ as the twist $\boldsymbol{J}_j\delta q_j$. Summing over every joint $j$ strictly between $b(k)$ and $f$ and
+applying to $\boldsymbol{J}_k$ gives $-\boldsymbol{\mathcal{X}}_k\times \boldsymbol{J}_k$. A joint at or above $b(k)$ moves $b(k)$ and the target together, so it
 does not change the column in the target's axes.
 \end{derivbox}
+
+\subsection{Why frame motion derivatives reuse the dynamics rules}
+
+For a fixed frame placement, let $\Ad{\boldsymbol{T}_f}=\Ad{{}^f\boldsymbol{T}_{b(f)}}$. Its local velocity
+and spatial acceleration are $m_f=\Ad{\boldsymbol{T}_f}m_{b(f)}$. Since $\Ad{\boldsymbol{T}_f}$ is fixed,
+$\delta m_f=\Ad{\boldsymbol{T}_f}\delta m_{b(f)}$ and
+$\bar{m}_{b(f)}\mathrel{+}=\Ad{\boldsymbol{T}_f}\transpose\bar{m}_f$. Consequently:
+\begin{enumerate}
+  \item propagate the body's primal velocity and acceleration;
+  \item propagate their tangents using the velocity and acceleration
+    assignments derived in Section~\ref{sec:rnea-jvp};
+  \item transform the requested outputs to their fixed frames;
+  \item for a pullback, move frame cotangents to their bodies, reverse
+    acceleration first, then reverse velocity;
+  \item add the pose-output cotangents through equation~\eqref{eq:pose-cotangent}.
+\end{enumerate}
+No inertial force calculation is required. Several frames may share a
+body or an ancestor, so their cotangents add before the shared state is
+reversed. Poses are geometric outputs, while velocities and accelerations
+are components in the chosen frame; both output paths matter to a loss.
+
+\subsection{Differentiating a moving reference convention}
+
+The local, local-world-aligned, and world-origin conventions are different
+functions of the configuration. Rotating a local tangent alone omits the
+derivative of the rotation. Write the target pose as $\boldsymbol{T}=(\boldsymbol{R},\boldsymbol{x})$, its local
+pose direction as $t=(\boldsymbol{\omega},\boldsymbol{\rho})$, and the local motion quantity as
+$m=(m_\omega,m_v)$ with direction $\delta m$.
+
+\paragraph{Step 1: differentiate the pose.}
+The right perturbation gives $\delta \boldsymbol{R}=\boldsymbol{R}\skewmat{\boldsymbol{\omega}}$ and
+$\delta \boldsymbol{x}=\boldsymbol{R}\boldsymbol{\rho}$. In particular $\boldsymbol{\rho}$ is not a world translation.
+
+\paragraph{Step 2: rotate at the target origin.}
+Let $\boldsymbol{\mathcal{R}}=\operatorname{diag}(\boldsymbol{R},\boldsymbol{R})$ and
+$\Omega=\operatorname{diag}(\skewmat{\boldsymbol{\omega}},\skewmat{\boldsymbol{\omega}})$.
+For local-world-aligned components $\boldsymbol{y}=\boldsymbol{\mathcal{R}}m$,
+\begin{equation}
+  \delta \boldsymbol{y}=\boldsymbol{\mathcal{R}}(\delta m+\Omega m).
+  \label{eq:kinematics-aligned-differential}
+\end{equation}
+Pairing with $\bar{\boldsymbol{y}}$, set $b=\boldsymbol{\mathcal{R}}\transpose\bar{\boldsymbol{y}}$. Then
+\begin{equation}
+  \bar{m}\mathrel{+}=b,\qquad
+  \bar{t}_\omega\mathrel{+}=m_\omega\times \boldsymbol{\mathcal{B}}_\omega+m_v\times \boldsymbol{\mathcal{B}}_v,
+  \qquad \bar{t}_\rho\mathrel{+}=0.
+  \label{eq:kinematics-aligned-adjoint}
+\end{equation}
+The angular pose term follows from the scalar triple product. There is
+no translation term because the output still refers to the target origin.
+
+\paragraph{Step 3: also move to the world origin.}
+For world components $\boldsymbol{y}=\operatorname{Ad}_{\boldsymbol{T}} m$, the group product rule gives
+\begin{equation}
+  \delta \boldsymbol{y}=\operatorname{Ad}_{\boldsymbol{T}}(\delta m+t\times m),\qquad
+  b=\operatorname{Ad}_{\boldsymbol{T}}\transpose\bar{\boldsymbol{y}},\qquad
+  \bar{m}\mathrel{+}=b,\quad \bar{t}\mathrel{+}=m\times^*b.
+  \label{eq:kinematics-world-adjoint}
+\end{equation}
+Indeed $\operatorname{Ad}_{\boldsymbol{T}\Exp(\varepsilon t)}
+=\operatorname{Ad}_{\boldsymbol{T}}(\boldsymbol{\mathcal{I}}+\varepsilon\,t\times)+O(\varepsilon^2)$,
+and $b\cdot(t\times m)=t\cdot(m\times^*b)$.
+Apply these rules to each returned velocity, acceleration, or Jacobian
+column, sum their pose cotangents, and send that sum through the pose
+pullback. For spatial acceleration these rules concern the spatial
+components; converting to classical point acceleration introduces the
+additional velocity cross terms from Section~\ref{sec:fk}.
+
+\subsection{A linear-time Jacobian product and pullback}
+
+Equation~\eqref{eq:jacobian-tangent} appears to sum over many pairs of
+columns, but a traversal can share the sums. Along the target support,
+in the target's axes, define the strict-descendant suffix
+$\boldsymbol{\mathcal{X}}_k=\sum_{b(j)\succ b(k)}\boldsymbol{J}_j\delta q_j$.
+\begin{enumerate}
+  \item Walk from the target toward the root, carrying the suffix twist.
+  \item At a body, compute $\delta \boldsymbol{J}_k=-\boldsymbol{\mathcal{X}}_k\times \boldsymbol{J}_k$ for every column
+    of that body's joint, using the suffix before adding that joint.
+  \item Add the joint's $\sum_{j\in i}\boldsymbol{J}_j\delta q_j$ to the suffix and
+    continue to the parent.
+\end{enumerate}
+For the pullback, carry instead a strict-ancestor prefix force
+$\boldsymbol{P}=\sum_{b(k)\prec b(j)}\boldsymbol{J}_k\times^*\boldsymbol{w}_k$ while walking root to target.
+At body $j$, set $\bar{q}_j=-\boldsymbol{J}_j\cdot \boldsymbol{P}$, then add all its own column
+contributions to $P$. Processing the columns of a multi-DoF joint as a
+block prevents one column from being treated as another's ancestor.
+With bounded joint dimension, both walks are linear in support depth.
+
+\subsection{Center-of-mass position: weighted differentiation}
+
+Let $\boldsymbol{c}_i$ be a body's fixed local COM, $\boldsymbol{x}_i=\boldsymbol{t}_i+\boldsymbol{R}_i\boldsymbol{c}_i$ its world
+position, and $m_{\mathrm{tot}}=\sum_i m_i>0$. To avoid confusing a pose
+translation with the pose tangent, write the latter as
+$\boldsymbol{\eta}_i=(\boldsymbol{\omega}_i,\boldsymbol{\rho}_i)$. Differentiate the COM definition:
+\begin{equation}
+  \delta \boldsymbol{x}_i=\boldsymbol{R}_i(\boldsymbol{\rho}_i+\boldsymbol{\omega}_i\times \boldsymbol{c}_i),\qquad
+  \delta \boldsymbol{c}=\frac{1}{m_{\mathrm{tot}}}\sum_i m_i\delta \boldsymbol{x}_i.
+  \label{eq:com-position-differential}
+\end{equation}
+For a world cotangent $\bar{\boldsymbol{c}}$, each body's world position receives
+$m_i\bar{\boldsymbol{c}}/m_{\mathrm{tot}}$. Rotate it into the body,
+$\boldsymbol{\mathcal{B}}_i=\boldsymbol{R}_i\transpose m_i\bar{\boldsymbol{c}}/m_{\mathrm{tot}}$, and collect
+\begin{equation}
+  \bar{\boldsymbol{\eta}}_i=(\boldsymbol{c}_i\times \boldsymbol{\mathcal{B}}_i,\ \boldsymbol{\mathcal{B}}_i).
+  \label{eq:com-position-pose-adjoint}
+\end{equation}
+Sending these wrenches through the pose pullback gives
+$\bar{\boldsymbol{q}}=\boldsymbol{J}_{\mathrm{com}}\transpose\bar{\boldsymbol{c}}$, explaining the equivalent
+uniform-acceleration recursion without constructing $\boldsymbol{J}_{\mathrm{com}}$.
+
+For the COM Jacobian tangent, first compute the subtree first-moment
+directions, then use equation~\eqref{eq:com-jacobian-tangent}. Reversing
+that assembly is precisely the prefix/suffix accumulation of
+equation~\eqref{eq:com-jacobian-cotangent}: subtree terms collect columns
+below a joint, and prefix terms collect columns above it. Fixed masses
+mean that $\delta m_{\mathrm{tot}}=0$; parameter derivatives would require
+additional terms and are outside this contract.
+
+\subsection{Kinematics-derivative pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Frame pose, velocity, and acceleration JVP and VJP with moving-reference rules}]
+# --- Forward JVP (along support of requested frames) ---
+for $i = 1, \dots, N_b$ (on support):
+    $\boldsymbol{t}_i \leftarrow \Ad{\boldsymbol{T}_i}\boldsymbol{t}_{\pi(i)} + \boldsymbol{\mathcal{S}}_i \delta \boldsymbol{q}_i$                     # pose tangent (eq.~\eqref{eq:pose-tangent})
+    propagate $\delta\boldsymbol{\mathcal{V}}_i$ and $\delta\boldsymbol{\mathcal{A}}_i$ by the RNEA-JVP velocity/acceleration rules (Section~\ref{sec:guide-jvp})
+for each requested frame $f$ on body $b = b(f)$:
+    $\boldsymbol{t}_f \leftarrow \Ad{{}^{f}\!\boldsymbol{T}_b}\boldsymbol{t}_b$,   $\delta\boldsymbol{\mathcal{V}}_f \leftarrow \Ad{{}^{f}\!\boldsymbol{T}_b}\delta\boldsymbol{\mathcal{V}}_b$,   $\delta\boldsymbol{\mathcal{A}}_f \leftarrow \Ad{{}^{f}\!\boldsymbol{T}_b}\delta\boldsymbol{\mathcal{A}}_b$
+    apply moving-reference correction for LWA (eq.~\eqref{eq:kinematics-aligned-differential}) or World (eq.~\eqref{eq:kinematics-world-adjoint})
+
+# --- Reverse VJP (seed body cotangents from frames, reverse acceleration then velocity, then pose) ---
+initialize $\bar{\boldsymbol{\mathcal{A}}}_i, \bar{\boldsymbol{\mathcal{V}}}_i, \boldsymbol{w}_i \leftarrow \boldsymbol{0}$
+for each requested frame $f$ on body $b = b(f)$:
+    pull $(\bar{\boldsymbol{y}}_{\mathcal{A}}, \bar{\boldsymbol{y}}_{\mathcal{V}})$ through moving-reference adjoints (eq.~\eqref{eq:kinematics-aligned-adjoint}--\eqref{eq:kinematics-world-adjoint}) $\to (\bar{\boldsymbol{\mathcal{A}}}_f, \bar{\boldsymbol{\mathcal{V}}}_f, \bar{\boldsymbol{t}}_f^{\mathrm{ref}})$
+    $\bar{\boldsymbol{\mathcal{A}}}_b \mathrel{+}= (\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \bar{\boldsymbol{\mathcal{A}}}_f$,   $\bar{\boldsymbol{\mathcal{V}}}_b \mathrel{+}= (\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \bar{\boldsymbol{\mathcal{V}}}_f$,   $\boldsymbol{w}_b \mathrel{+}= (\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose (\bar{\boldsymbol{t}}_f + \bar{\boldsymbol{t}}_f^{\mathrm{ref}})$
+reverse acceleration and velocity passes (as in RNEA-VJP without inertias) $\to (\bar{\boldsymbol{q}}, \bar{\boldsymbol{v}}, \bar{\boldsymbol{a}})$
+for $i = N_b, \dots, 1$:                               # pose-tangent reduction (eq.~\eqref{eq:pose-cotangent})
+    $\bar{\boldsymbol{q}}_i \mathrel{+}= \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{w}_i$;   if $\pi(i) > 0$:  $\boldsymbol{w}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{w}_i$
+\end{lstlisting}
+
+\begin{lstlisting}[style=pseudocode,caption={Linear-time Jacobian JVP/VJP (suffix/prefix walks) and COM Jacobian JVP/VJP}]
+# --- Target Jacobian JVP (suffix walk: target $f$ up to root) ---
+$\boldsymbol{\mathcal{X}} \leftarrow \boldsymbol{0}$
+for body $i$ from $b(f)$ up to root:
+    for each column $k$ of body $i$:  $\delta \boldsymbol{J}_k \leftarrow -\boldsymbol{\mathcal{X}} \times \boldsymbol{J}_k$   # eq.~\eqref{eq:jacobian-tangent}
+    $\boldsymbol{\mathcal{X}} \mathrel{+}= \sum_{j \in i} \boldsymbol{J}_j \delta q_j$
+
+# --- Target Jacobian VJP (prefix walk: root down to target $f$) ---
+$\boldsymbol{\mathcal{P}} \leftarrow \boldsymbol{0}$
+for body $i$ from root down to $b(f)$:
+    for each column $j$ of body $i$:  $\bar{q}_j \leftarrow -\boldsymbol{J}_j \cdot \boldsymbol{\mathcal{P}}$           # eq.~\eqref{eq:jacobian-cotangent}
+    $\boldsymbol{\mathcal{P}} \mathrel{+}= \sum_{k \in i} \boldsymbol{J}_k \times^* \boldsymbol{w}_k$
+
+# --- COM position and COM Jacobian JVP / VJP ---
+# COM position VJP: seed $\bar{\boldsymbol{\eta}}_i = (\boldsymbol{c}_i \times \boldsymbol{b}_i,\, \boldsymbol{b}_i)$ with $\boldsymbol{b}_i = \boldsymbol{R}_i\transpose m_i \bar{\boldsymbol{c}}/m_{\mathrm{tot}}$, run pose reduction eq.~\eqref{eq:pose-cotangent}
+# COM Jacobian JVP: compute subtree first-moment tangents $\delta\boldsymbol{h}_b$ and body angular tangents $\boldsymbol{w}_b$;
+#                   evaluate $\delta \boldsymbol{J}_{\mathrm{com},k} = \boldsymbol{R}_b(\boldsymbol{w}_b \times \boldsymbol{a}_k + \boldsymbol{\omega}_k \times \delta\boldsymbol{h}_b)/m_{\mathrm{tot}}$ (eq.~\eqref{eq:com-jacobian-tangent})
+# COM Jacobian VJP: accumulate subtree sums $\sum_{k \succeq j} \boldsymbol{J}_{\mathrm{com},k} \times \boldsymbol{w}_k$ (leaves to root)
+#                   and ancestor prefix sums $\sum_{k \prec j} \boldsymbol{w}_k \times \boldsymbol{e}_k$ (root to leaves); combine via eq.~\eqref{eq:com-jacobian-cotangent}
+\end{lstlisting}
+
+\begin{workedexample}{The position and pose paths both matter}
+For a point $\boldsymbol{r}$ fixed in a frame, $\boldsymbol{y}=\boldsymbol{x}+\boldsymbol{R}\boldsymbol{r}$. The tangent is
+$\delta \boldsymbol{y}=\boldsymbol{R}(\boldsymbol{\rho}+\boldsymbol{\omega}\times \boldsymbol{r})$, and its local pose cotangent for
+world seed $\bar{\boldsymbol{y}}$ is $(\boldsymbol{r}\times \boldsymbol{R}\transpose\bar{\boldsymbol{y}},\boldsymbol{R}\transpose\bar{\boldsymbol{y}})$.
+At $\boldsymbol{r}=0$ only the translation term remains. This is also the per-body
+rule in equation~\eqref{eq:com-position-pose-adjoint}, before mass weighting.
+\end{workedexample}

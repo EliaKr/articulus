@@ -10,8 +10,7 @@ every backend: one robot on the CPU, SIMD batches and CUDA batches. They come in
 
     ---
 
-    The whole Jacobian, `nv` x `nv` for the dynamics: $\partial\tau/\partial q$, $\partial a/\partial
-    v$, ... For linearizations (MPC, LQR, DDP) and small models.
+    The whole Jacobian, $n_v \times n_v$ for the dynamics: $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$, $\partial \boldsymbol{a}/\partial \boldsymbol{v}$, ... For linearizations (MPC, LQR, DDP) and small models.
 
     [Dense derivatives](dense.md)
 
@@ -19,7 +18,7 @@ every backend: one robot on the CPU, SIMD batches and CUDA batches. They come in
 
     ---
 
-    The change of the outputs along one input direction, $J\,\dot x$, without forming $J$. For
+    The change of the outputs along one input direction, $\boldsymbol{J}\,\delta\boldsymbol{x}$, without forming $\boldsymbol{J}$. For
     sensitivities, Newton-Krylov solvers, directional checks.
 
     [JVPs](jvp.md)
@@ -28,12 +27,31 @@ every backend: one robot on the CPU, SIMD batches and CUDA batches. They come in
 
     ---
 
-    The gradient of a weighted output with respect to every input, $J^{\mathsf T}\bar y$, without forming
-    $J$. For gradients of losses, backpropagation through time, learning.
+    The gradient of a weighted output with respect to every input, $\boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}}$, without forming
+    $\boldsymbol{J}$. For gradients of losses, backpropagation through time, learning.
 
     [VJPs](vjp.md)
 
 </div>
+
+## What Articulus contributes
+
+Articulus develops explicit analytical tangent and adjoint tree recursions that compute the requested
+JVP or VJP directly. For RNEA and ABA on ordinary trees with bounded joint dimension, one direction or
+output cotangent requires $O(N_b)$ work and storage, without assembling a dense derivative matrix.
+The ABA products combine an RNEA differential or adjoint with a solve using the articulated-body mass
+factorization; inverse-mass products reuse that structure too.
+
+The algorithmic contribution is this family of concrete product recursions and its consistent extension
+across configuration operations, kinematics, Jacobian products, center-of-mass and centroidal quantities,
+Coriolis products, contacts, constrained dynamics and mimic joints. The implementation carries these
+algorithms across scalar CPU, SIMD and CUDA. Contact count and mimic-cluster size add the costs
+described in their respective guides.
+
+These developments build on established dynamics and differentiation principles. Analytical adjoints
+of articulated dynamics also appear in [Qiao et al. (2021)](https://proceedings.mlr.press/v139/qiao21a.html).
+The [mathematics guide](../articulus_math.pdf) distinguishes these foundations from Articulus's
+derivative-product algorithms and derives the recursions in detail.
 
 ## Why matrix-free products matter
 
@@ -57,7 +75,7 @@ Jacobian ([ML pipelines](ml.md)).
 | backpropagation through a simulated rollout | VJP of each step (`step_vjp`, or `articulus.torch`) |
 | sensitivity of the outputs to one parameter or direction | JVP |
 | Gauss-Newton or a linearization for MPC / iLQR / DDP | dense derivatives (or `nv` JVPs on a GPU batch) |
-| matrix-vector products with $M$ or $M^{-1}$ | `mass_matvec`, `inverse_mass_matvec` (no matrix) |
+| matrix-vector products with $\boldsymbol{M}$ or $\boldsymbol{M}^{-1}$ | `mass_matvec`, `inverse_mass_matvec` (no matrix) |
 
 ## Conventions shared by every derivative
 
@@ -68,8 +86,7 @@ Jacobian ([ML pipelines](ml.md)).
   to: `dq`, `q_bar` like `v`; a matrix cotangent like the matrix.
 - **The value comes free.** A JVP returns the value and its tangent; a VJP returns the value and the
   cotangents of every input, so a forward and backward pass is one call.
-- **Exact adjoints.** Every VJP is the exact transpose of its JVP: $\bar y\cdot\dot y = \bar x\cdot\dot
-  x$ holds to rounding, and the tests check it for every function.
+- **Exact adjoints.** Every VJP is the exact transpose of its JVP: $\bar{\boldsymbol{y}}\cdot\delta\boldsymbol{y} = \bar{\boldsymbol{x}}\cdot\delta\boldsymbol{x}$ holds to rounding, and the tests check it for every function.
 
 ## In this section
 
@@ -79,4 +96,5 @@ Jacobian ([ML pipelines](ml.md)).
 - [Configuration operations](configuration.md): `integrate`, `difference`, `interpolate`.
 - [ML pipelines](ml.md): PyTorch, batches with randomized parameters, CUDA graphs.
 
-The derivations are in [Mathematics and algorithms](../articulus_math.pdf).
+For a gradual implementation course, follow [Robot dynamics from scratch](../mathematics/index.md).
+The [Mathematics and algorithms PDF](../articulus_math.pdf) is the advanced reference.

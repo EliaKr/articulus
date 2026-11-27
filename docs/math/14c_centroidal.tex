@@ -2,82 +2,97 @@
 \label{sec:centroidal}
 
 \begin{ataglance}
-\textbf{Goal.} The total momentum of the robot about its center of mass, $h_G$, the centroidal map $A_G(q)$ with
-$h_G=A_G(q)v$, its time variation $\dot A_G(q,v)$, and the rate $\dot h_G=A_Ga+\dot A_Gv$.
+\textbf{Goal.} The total momentum of the robot about its center of mass, $\boldsymbol{\mathcal{H}}_G$, the centroidal map $\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})$ with
+$\boldsymbol{\mathcal{H}}_G=\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\boldsymbol{v}$, its time variation $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{v})$, and the rate $\dot{\boldsymbol{\mathcal{H}}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{a}+\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v}$.
 
 \textbf{Picture.} Every body's momentum is moved to the center of mass and summed. Its linear part is
-$m_{\mathrm{tot}}\dot c$, the whole robot treated as one point mass; its angular part is the spin about the center. The
-time variation is that of the robot's own motion, with no gravity: the linear part of $\dot h_G$ is
-$m_{\mathrm{tot}}\ddot c$, and adding gravity gives the external wrench, $m_{\mathrm{tot}}(\ddot c-g)$ for a free base.
+$m_{\mathrm{tot}}\dot{\boldsymbol{c}}$, the whole robot treated as one point mass; its angular part is the spin about the center. The
+time variation is that of the robot's own motion, with no gravity: the linear part of $\dot{\boldsymbol{\mathcal{H}}}_G$ is
+$m_{\mathrm{tot}}\ddot{\boldsymbol{c}}$, and adding gravity gives the external wrench, $m_{\mathrm{tot}}(\ddot{\boldsymbol{c}}-\boldsymbol{g})$ for a free base.
 
 \textbf{You need.} The spatial inertia and force transform (Section~\ref{sec:spatial}), the world Jacobians
 (Section~\ref{sec:jacobians}), and the center of mass (Section~\ref{sec:com}).
 
-\textbf{Remember.} Angular first, at the center, in world axes. $\dot A_G(q,w)x$ is the derivative of $A_G(q)x$ in
-$q$ along $w$, so the four products $A_Gx$, $A_G\transpose f$, $\dot A_Gx$, $\dot A_G\transpose f$ are faces of one
+\textbf{Remember.} Angular first, at the center, in world axes. $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\boldsymbol{x}$ is the derivative of $\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\boldsymbol{x}$ in
+$\boldsymbol{q}$ along $\boldsymbol{w}$, so the four products $\boldsymbol{\mathcal{A}}_G\boldsymbol{x}$, $\boldsymbol{\mathcal{A}}_G\transpose \boldsymbol{\mathcal{F}}$, $\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{x}$, $\dot{\boldsymbol{\mathcal{A}}}_G\transpose \boldsymbol{\mathcal{F}}$ are faces of one
 trilinear form, all one pass.
 \end{ataglance}
 
 \subsection{Definitions}
 
-With $J_i$ the world Jacobian of body $i$, the momentum about the world origin of a velocity $x$ and its shift to the
-center of mass $c$ are
+With $\boldsymbol{J}_i$ the world Jacobian of body $i$, the momentum about the world origin of a velocity $\boldsymbol{x}$ and its shift to the
+center of mass $\boldsymbol{c}$ are
 \begin{equation}
-  H(q,x)=\sum_iI_iJ_ix=A_W(q)x=(k,l) ,\qquad h_G=(k-c\times l,\ l) ,\qquad A_G=\begin{bmatrix}\mathbf 1&-\skewmat{c}\\0&\mathbf 1\end{bmatrix}A_W ,
+  \boldsymbol{\mathcal{H}}(\boldsymbol{q},\boldsymbol{x})=\sum_i\boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i\boldsymbol{x}=\boldsymbol{\mathcal{A}}_W(\boldsymbol{q})\boldsymbol{x}=(\boldsymbol{\ell},\boldsymbol{p}) ,\qquad \boldsymbol{\mathcal{H}}_G=(\boldsymbol{\ell}-\boldsymbol{c}\times \boldsymbol{p},\ \boldsymbol{p}) ,\qquad \boldsymbol{\mathcal{A}}_G=\begin{bmatrix}\boldsymbol{I}_3&-\skewmat{\boldsymbol{c}}\\0&\boldsymbol{I}_3\end{bmatrix}\boldsymbol{\mathcal{A}}_W ,
   \label{eq:centroidal-map}
 \end{equation}
-the force transform of equation~\eqref{eq:force-transform} from the origin to $c$, with world axes kept. Column $k$
-of $A_W$ is the momentum of the subtree of $b(k)$ moving rigidly along $s_k$, $I^c_{b(k)}s_k$, as in CRBA. The
-composite inertia at the center is $I_G=\operatorname{diag}(I_{G,\mathrm{rot}},\,m_{\mathrm{tot}}\mathbf 1)$, the
-inertia of the welded robot about $c$.
+the force transform of equation~\eqref{eq:force-transform} from the origin to $\boldsymbol{c}$, with world axes kept. Column $k$
+of $\boldsymbol{\mathcal{A}}_W$ is the momentum of the subtree of $b(k)$ moving rigidly along $\boldsymbol{\mathcal{S}}_k$, $\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{\mathcal{S}}_k$, as in CRBA. The
+composite inertia at the center is $\boldsymbol{\mathcal{I}}_G=\operatorname{diag}(\boldsymbol{I}_{G,\mathrm{rot}},\,m_{\mathrm{tot}}\boldsymbol{I}_3)$, the
+inertia of the welded robot about $\boldsymbol{c}$.
 
-\paragraph{The time variation.} Differentiate~\eqref{eq:centroidal-map} along the motion. $\dot I_i=V_i\times^*I_i-I_i(V_i\times)$
-and $\dot J_i$ are those of Section~\ref{sec:nonlinear-effects}, and the shift contributes $-\dot c\times l$, but $\dot
-c\times l=\dot c\times m_{\mathrm{tot}}\dot c=0$ at $x=v$. So
+\paragraph{The time variation.} Differentiate~\eqref{eq:centroidal-map} along the motion. $\dot{\boldsymbol{\mathcal{I}}}_i=\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{V}}_i\times)$
+and $\dot{\boldsymbol{J}}_i$ are those of Section~\ref{sec:nonlinear-effects}, and the shift contributes $-\dot{\boldsymbol{c}}\times \boldsymbol{p}$, but $\dot{\boldsymbol{c}}\times \boldsymbol{p}=\dot{\boldsymbol{c}}\times m_{\mathrm{tot}}\dot{\boldsymbol{c}}=0$ at $\boldsymbol{x}=\boldsymbol{v}$. So
 \begin{align}
-  \dot h_G&=A_Ga+\dot A_Gv ,\qquad (\dot A_W)_k=\dot I^c_{b(k)}s_k+I^c_{b(k)}\dot s_k ,\notag\\
-  (\dot A_G)_k&=\bigl((\dot A_W)_{k,\tau}-c\times(\dot A_W)_{k,f}-\dot c\times(A_W)_{k,f},\ (\dot A_W)_{k,f}\bigr),
+  \dot{\boldsymbol{\mathcal{H}}}_G&=\boldsymbol{\mathcal{A}}_G\boldsymbol{a}+\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v} ,\qquad (\dot{\boldsymbol{\mathcal{A}}}_W)_k=\dot{\boldsymbol{\mathcal{I}}}^c_{b(k)}\boldsymbol{\mathcal{S}}_k+\boldsymbol{\mathcal{I}}^c_{b(k)}\dot{\boldsymbol{\mathcal{S}}}_k ,\notag\\
+  (\dot{\boldsymbol{\mathcal{A}}}_G)_k&=\bigl((\dot{\boldsymbol{\mathcal{A}}}_W)_{k,\tau}-\boldsymbol{c}\times(\dot{\boldsymbol{\mathcal{A}}}_W)_{k,f}-\dot{\boldsymbol{c}}\times(\boldsymbol{\mathcal{A}}_W)_{k,f},\ (\dot{\boldsymbol{\mathcal{A}}}_W)_{k,f}\bigr),
   \label{eq:centroidal-rate}
 \end{align}
-with $\tau$ and $f$ the angular and linear rows. $\dot h_G$ equals the sum of the bodies' Newton--Euler forces without
-gravity, moved to the center: RNEA's root force at $a_0=0$.
+with $\tau$ and $f$ denoting the angular and linear rows. $\dot{\boldsymbol{\mathcal{H}}}_G$ equals the sum of the bodies' Newton--Euler forces without
+gravity, moved to the center: RNEA's root force at $\boldsymbol{\mathcal{A}}_0=0$.
 
 \subsection{One trilinear form}
 
-Because the bodies' momenta depend on $q$ only through where the bodies are, the time variation at a velocity $w$ is
-the directional derivative in $q$ of the momentum of a fixed $x$:
+Because the bodies' momenta depend on $\boldsymbol{q}$ only through where the bodies are, the time variation at a velocity $\boldsymbol{w}$ is
+the directional derivative in $\boldsymbol{q}$ of the momentum of a fixed $\boldsymbol{x}$:
 \begin{equation}
-  \dot A_G(q,w)\,x=\partial_q\bigl(A_G(q)x\bigr)[w] .
+  \dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\,\boldsymbol{x}=\partial_q\bigl(\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\boldsymbol{x}\bigr)[\boldsymbol{w}] .
   \label{eq:centroidal-rate-derivative}
 \end{equation}
-So $f\cdot\dot A_G(q,w)x$ is linear in each of $f$, $w$ and $x$, and its three gradients are the transpose product
-$\dot A_G\transpose f$ (in $x$), the adjoint of a momentum in $q$ (in $w$), and $\dot A_Gx$ (in $f$). With $m=(f_k,\
-f_l+c\times f_k)$ the twist at the origin that pairs with $H$ as $f$ pairs with $h_G$,
+So $\boldsymbol{\mathcal{F}}\cdot\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\boldsymbol{x}$ is linear in each of $\boldsymbol{\mathcal{F}}$, $\boldsymbol{w}$ and $\boldsymbol{x}$, and its three gradients are the transpose product
+$\dot{\boldsymbol{\mathcal{A}}}_G\transpose \boldsymbol{\mathcal{F}}$ (in $\boldsymbol{x}$), the adjoint of a momentum in $\boldsymbol{q}$ (in $\boldsymbol{w}$), and $\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{x}$ (in $\boldsymbol{\mathcal{F}}$). With $\boldsymbol{\mathcal{F}}=(\boldsymbol{f}_\ell,\boldsymbol{f}_p)$ and $\boldsymbol{\mathcal{M}}=(\boldsymbol{f}_\ell,\ \boldsymbol{f}_p+\boldsymbol{c}\times \boldsymbol{f}_\ell)$ the twist at the origin that pairs with $\boldsymbol{\mathcal{H}}$ as $\boldsymbol{\mathcal{F}}$ pairs with $\boldsymbol{\mathcal{H}}_G$,
 \begin{equation}
-  \partial_qH(q,x)[w]=\sum_i\Bigl(T_i\times^*(I_iV_i)-I_i\!\!\sum_{k\preceq i}(T_i-T_{b(k)})\times s_kx_k\Bigr) ,
+  \partial_q\boldsymbol{\mathcal{H}}(\boldsymbol{q},\boldsymbol{x})[\boldsymbol{w}]=\sum_i\Bigl(\boldsymbol{\mathcal{W}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)-\boldsymbol{\mathcal{I}}_i\!\!\sum_{k\preceq i}(\boldsymbol{\mathcal{W}}_i-\boldsymbol{\mathcal{W}}_{b(k)})\times \boldsymbol{\mathcal{S}}_k\boldsymbol{x}_k\Bigr) ,
   \label{eq:centroidal-trilinear}
 \end{equation}
-with $T_i$ and $V_i$ the world twists of $w$ and $x$. Each gradient is one forward and one backward pass in the
-bodies' own frames, and none needs a tensor: the second-order products of $\dot A_Gx$ in $q$ differentiate the four-line
+with $\boldsymbol{\mathcal{W}}_i$ and $\boldsymbol{\mathcal{V}}_i$ the world twists of $\boldsymbol{w}$ and $\boldsymbol{x}$. Each gradient is one forward and one backward pass in the
+bodies' own frames, and none needs a tensor: the second-order products of $\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{x}$ in $\boldsymbol{q}$ differentiate the four-line
 program that computes~\eqref{eq:centroidal-trilinear} once more.
 
-\begin{derivbox}{Why $\dot A_G(q,w)x$ is a derivative in $q$}
-$\dot A_G(q,v)$ is defined by $\dot h_G=\tfrac{d}{dt}\bigl(A_G(q)\bigr)v+A_Ga$, i.e.\ $\dot A_G(q,v)=\partial_qA_G[v]$ along
-the motion $\dot q=v$, in the joints' tangent coordinates. Nothing in $\partial_qA_G[w]$ requires $w$ to be the
-velocity of the motion, so $\dot A_G(q,w)=\partial_qA_G[w]$ for any $w$, and applying it to $x$ gives
-equation~\eqref{eq:centroidal-rate-derivative}. The tangent of $A_G$ itself along $\delta q$ is therefore $\dot
-A_G(q,\delta q)$.
+\begin{derivbox}{Why $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\boldsymbol{x}$ is a derivative in $\boldsymbol{q}$}
+$\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{v})$ is defined by $\dot{\boldsymbol{\mathcal{H}}}_G=\tfrac{d}{dt}\bigl(\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\bigr)\boldsymbol{v}+\boldsymbol{\mathcal{A}}_G\boldsymbol{a}$, i.e.\ $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{v})=\partial_q\boldsymbol{\mathcal{A}}_G[\boldsymbol{v}]$ along
+the motion $\dot{\boldsymbol{q}}=\boldsymbol{v}$, in the joints' tangent coordinates. Nothing in $\partial_q\boldsymbol{\mathcal{A}}_G[\boldsymbol{w}]$ requires $\boldsymbol{w}$ to be the
+velocity of the motion, so $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})=\partial_q\boldsymbol{\mathcal{A}}_G[\boldsymbol{w}]$ for any $\boldsymbol{w}$, and applying it to $\boldsymbol{x}$ gives
+equation~\eqref{eq:centroidal-rate-derivative}. The tangent of $\boldsymbol{\mathcal{A}}_G$ itself along $\delta \boldsymbol{q}$ is therefore $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\delta \boldsymbol{q})$.
 \end{derivbox}
 
-\begin{workedexample}{the centroidal map of the planar arm}
-At $q=(0,\pi/2)$, $c=(\tfrac34,\tfrac14)$ and $m_{\mathrm{tot}}=2$. The linear rows of $A_G$ are $m_{\mathrm{tot}}J_{\mathrm{com}}$:
-from Section~\ref{sec:com}, $(-\tfrac12,\tfrac32)$ and $(-\tfrac12,0)$ for the two columns. The angular row about $z$,
-for $v=(1,0)$: each link spins at $\omega=1$ with $\tfrac1{12}$ about its own center, and the centers at
-$(\tfrac12,0)$ and $(1,\tfrac12)$ move with $(0,\tfrac12)$ and $(-\tfrac12,1)$; about $c$ their moments are
-$(-\tfrac14)(\tfrac12)=-\tfrac18$ and $\tfrac14\cdot1-\tfrac14(-\tfrac12)=\tfrac38$. So
-$(A_G)_{z,1}=\tfrac1{12}+\tfrac1{12}-\tfrac18+\tfrac38=\tfrac5{12}$. \checkmark
+\subsection{Centroidal map pseudocode}
 
-At $v=(1,0)$ every point turns about the origin, so $\ddot c=-\omega^2c=(-\tfrac34,-\tfrac14)$ and the linear part of
-$\dot A_Gv$ is $m_{\mathrm{tot}}\ddot c=(-\tfrac32,-\tfrac12)$, with no angular part: the spin about the moving center
+\begin{lstlisting}[style=pseudocode,caption={Composite centroidal momentum $\boldsymbol{\mathcal{H}}_G$, map $\boldsymbol{\mathcal{A}}_G$, and rate $\dot{\boldsymbol{\mathcal{A}}}_G$}]
+require world poses ${}^{W}\!\boldsymbol{T}_i$ and body velocities $\boldsymbol{\mathcal{V}}_i$
+for $i = 1$ to $N_b - 1$:
+    initialize $\boldsymbol{\mathcal{I}}_i^c = \boldsymbol{\mathcal{I}}_i$,   $\dot{\boldsymbol{\mathcal{I}}}_i^c = \boldsymbol{\mathcal{V}}_i \times^* \boldsymbol{\mathcal{I}}_i - \boldsymbol{\mathcal{I}}_i (\boldsymbol{\mathcal{V}}_i \times)$
+for $i = N_b - 1$ down to $1$:                       # accumulate local composites to root
+    if $\pi(i) > 0$:
+        $\boldsymbol{\mathcal{I}}_{\pi(i)}^c \mathrel{+}= \Ad{\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{I}}_i^c \Ad{\boldsymbol{T}_i}$,   $\dot{\boldsymbol{\mathcal{I}}}_{\pi(i)}^c \mathrel{+}= \Ad{\boldsymbol{T}_i}\transpose \dot{\boldsymbol{\mathcal{I}}}_i^c \Ad{\boldsymbol{T}_i}$
+
+compute $m_{\mathrm{tot}}$, $\boldsymbol{c}$, $\dot{\boldsymbol{c}}$ from root composite $\boldsymbol{\mathcal{I}}_0^c$ and $\sum_i \Ad{{}^{i}\!\boldsymbol{T}_W}\transpose \boldsymbol{\mathcal{I}}_i \boldsymbol{\mathcal{V}}_i$
+for each joint coordinate $k$ on body $b = b(k)$:
+    $(\boldsymbol{\mathcal{A}}_W)_k = \Ad{{}^{b}\!\boldsymbol{T}_W}\transpose (\boldsymbol{\mathcal{I}}_b^c \boldsymbol{\mathcal{S}}_k)$
+    $(\dot{\boldsymbol{\mathcal{A}}}_W)_k = \Ad{{}^{b}\!\boldsymbol{T}_W}\transpose (\dot{\boldsymbol{\mathcal{I}}}_b^c \boldsymbol{\mathcal{S}}_k + \boldsymbol{\mathcal{I}}_b^c \dot{\boldsymbol{\mathcal{S}}}_k)$
+    shift $(\boldsymbol{\mathcal{A}}_W)_k$ and $(\dot{\boldsymbol{\mathcal{A}}}_W)_k$ from origin to $\boldsymbol{c}$ via equations~\eqref{eq:centroidal-map}--\eqref{eq:centroidal-rate}
+$\boldsymbol{\mathcal{H}}_G = \boldsymbol{\mathcal{A}}_G \boldsymbol{v}$
+\end{lstlisting}
+
+\begin{workedexample}{the centroidal map of the planar arm}
+At $\boldsymbol{q}=(0,\pi/2)$, $\boldsymbol{c}=(\tfrac{3}{4},\tfrac{1}{4})$ and $m_{\mathrm{tot}}=2$. The linear rows of $\boldsymbol{\mathcal{A}}_G$ are $m_{\mathrm{tot}}\boldsymbol{J}_{\mathrm{com}}$:
+from Section~\ref{sec:com}, $(-\tfrac{1}{2},\tfrac{3}{2})$ and $(-\tfrac{1}{2},0)$ for the two columns. The angular row about $\boldsymbol{z}$,
+for $\boldsymbol{v}=(1,0)$: each link spins at $\omega=1$ with $\tfrac{1}{12}$ about its own center, and the centers at
+$(\tfrac{1}{2},0)$ and $(1,\tfrac{1}{2})$ move with $(0,\tfrac{1}{2})$ and $(-\tfrac{1}{2},1)$; about $\boldsymbol{c}$ their moments are
+$(-\tfrac{1}{4})(\tfrac{1}{2})=-\tfrac{1}{8}$ and $\tfrac{1}{4}\cdot1-\tfrac{1}{4}(-\tfrac{1}{2})=\tfrac{3}{8}$. So
+$(\boldsymbol{\mathcal{A}}_G)_{z,1}=\tfrac{1}{12}+\tfrac{1}{12}-\tfrac{1}{8}+\tfrac{3}{8}=\tfrac{5}{12}$. \checkmark
+
+At $\boldsymbol{v}=(1,0)$ every point turns about the origin, so $\ddot{\boldsymbol{c}}=-\omega^2\boldsymbol{c}=(-\tfrac{3}{4},-\tfrac{1}{4})$ and the linear part of
+$\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v}$ is $m_{\mathrm{tot}}\ddot{\boldsymbol{c}}=(-\tfrac{3}{2},-\tfrac{1}{2})$, with no angular part: the spin about the moving center
 does not change. \checkmark
 \end{workedexample}

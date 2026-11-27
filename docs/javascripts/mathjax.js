@@ -1,7 +1,11 @@
-// MathJax configuration for pymdownx.arithmatex (generic mode). The macros are those of
-// docs/doxygen/formula_macros.tex, so formulas read the same in the guides and the C++ reference.
+// MathJax configuration for pymdownx.arithmatex (generic mode). Shared macros keep formulas
+// consistent across the guides, mathematics course, and generated C++ reference.
 window.MathJax = {
+  loader: {
+    load: ["[tex]/boldsymbol"],
+  },
   tex: {
+    packages: { "[+]": ["boldsymbol"] },
     inlineMath: [["\\(", "\\)"]],
     displayMath: [["\\[", "\\]"]],
     processEscapes: true,
@@ -25,6 +29,9 @@ window.MathJax = {
 
 // Re-typeset after instant navigation.
 document$.subscribe(() => {
+  if (!window.MathJax?.startup?.output) {
+    return;
+  }
   MathJax.startup.output.clearCache();
   MathJax.typesetClear();
   MathJax.texReset();

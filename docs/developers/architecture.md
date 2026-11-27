@@ -69,8 +69,8 @@ The context is intentionally more primitive than the public API. It supplies
 indexed values and storage; it does not decide whether a launch is a CUDA
 kernel, a packed SIMD job, or a scalar loop. That keeps equations such as
 $$
-{}^{i}\!A_i = {}^{i}\!X_{p(i)}\,{}^{p(i)}\!A_{p(i)}
-  + S_i(dq_i/dt) + c_i.
+{}^{i}\!\boldsymbol{\mathcal{A}}_i = {}^{i}\!\boldsymbol{X}_{p(i)}\,{}^{p(i)}\!\boldsymbol{\mathcal{A}}_{p(i)}
+  + \boldsymbol{\mathcal{S}}_i(d\boldsymbol{q}_i/dt) + \boldsymbol{c}_i.
 $$
 in one place.
 
@@ -82,7 +82,7 @@ are responsible for copying state, selecting work, checking launch choices,
 and marking caches valid.
 
 In implementation-facing names, `Xup[i]` is simply the workspace slot for the
-mathematical local transform ${}^{i}\!X_{p(i)}$; it is not a separate frame
+mathematical local transform ${}^{i}\!\boldsymbol{X}_{p(i)}$; it is not a separate frame
 convention.
 
 ## Host API versus optional dependencies
@@ -96,12 +96,14 @@ Keep this boundary intact. A convenient dependency in a public header increases
 compile time, leaks a representation into downstream applications, and makes
 CUDA/device compilation harder. If a dependency is needed for an optional
 feature, put the feature behind its existing target and document the build
-choice in `README.md`.
+choice in [Building from source](building.md).
 
 ## Optional browser viewer
 
 The viewer is deliberately outside the core execution path. `ViewerScene` owns copied model instances and static
-shape descriptions; each model has a reusable `Workspace` and body-pose buffer. The server sends one static scene
+shape descriptions; each model has a reusable `Workspace` and body-pose buffer. The server binds strictly to
+`127.0.0.1` (accepting only `127.0.0.1:<port>` and `localhost:<port>` `Host` headers) and embeds the HTML frontend
+together with vendored Three.js 0.160.0 (MIT) so no network access is required. It sends one static scene
 message and the latest dynamic frame when a WebSocket tab connects, then replaces the tab's pending frame with the
 newest model and object poses. Each tab has its own readiness token, so `loaded_clients()` cannot inherit stale
 readiness from a previous tab. This keeps simulation code from blocking behind a slow browser.
@@ -177,7 +179,7 @@ the specialization cannot silently change the model.
 
 ### Use a small joint solve rather than a general dense solve
 
-**Naive approach:** assemble $M(q)$ and call a general-purpose matrix solver
+**Naive approach:** assemble $\boldsymbol{M}(\boldsymbol{q})$ and call a general-purpose matrix solver
 for ABA every step.
 
 **Articulus choice:** articulated-body elimination keeps the solve local to
@@ -221,11 +223,11 @@ Two hot-path exceptions are deliberately outside `algorithm/detail/core`,
 because they are exactly the "operations that genuinely require a backend
 primitive" carve-out above:
 
-* CRBA's ancestor-walk-versus-world-frame choice (`docs/benchmarks.md`, "CRBA"):
+* CRBA's ancestor-walk-versus-world-frame choice ([Benchmarks — CRBA](../benchmarks/algorithms.md#crba)):
   the scalar/SIMD and CUDA recursions use different mathematical formulations
   of the same result, chosen per backend because the faster one measured
   differently on each.
-* `negated_sparse_products` (the $\frac{da}{dx} = -M^{-1}\frac{d\tau}{dx}$ sparse chain-rule
+* `negated_sparse_products` (the $\frac{d\boldsymbol{a}}{d\boldsymbol{x}} = -\boldsymbol{M}^{-1}\frac{d\boldsymbol{\tau}}{d\boldsymbol{x}}$ sparse chain-rule
   step of `aba_derivatives`/`simd::aba_derivatives`/`cuda::aba_derivatives`,
   in `algorithm/aba_derivatives.hpp`, `algorithm/simd/aba_derivatives.hpp`,
   and `src/cuda/derivatives.cu`): the loop nest and the ancestor/subtree
@@ -306,5 +308,7 @@ trusted callers are responsible for satisfying the documented lengths.
 
 Owning batch classes own their state and workspace. `BatchView` borrows state
 buffers and may either own a workspace or borrow one supplied by the caller.
-CUDA classes own device allocations and are non-copyable. Keep those ownership
+CUDA `DeviceModel` and `Batch` manage every device allocation with RAII (`detail::DeviceBuffer`) and are
+non-copyable: partial construction or reallocation cleans up cleanly on out-of-memory errors, and binding a
+caller's device pointer keeps the batch's own backing allocation intact for `unbind`. Keep those ownership
 rules visible in constructors and comments.

@@ -1,4 +1,5 @@
 // Tutorial 12: different parameters for every robot of a batch. Run from the repository root.
+// --8<-- [start:setup]
 #include "tutorial.hpp"
 
 #include <articulus/algorithm/derivative_workspace.hpp>
@@ -24,9 +25,11 @@ int main()
         articulus::random_configuration(model, rng, state.q_of(robot));
         for (int i = 0; i < nv; ++i) {
             state.v_of(robot)[i] = normal(rng);
+            state.a_of(robot)[i] = normal(rng);
             state.tau_of(robot)[i] = normal(rng);
         }
     }
+    // --8<-- [end:setup]
 
     // --8<-- [start:shared]
     // The same values for every robot: a new model
@@ -89,14 +92,14 @@ int main()
     workspace.upload_gravity(gravity);
     std::vector<double> dtau_dq(nv * nv * robots), dtau_dv(nv * nv * robots);
     articulus::simd::rnea_derivatives(model, workspace, state.q.data(), state.v.data(),
-        state.tau.data(), dtau_dq.data(), dtau_dv.data());
+        state.a.data(), dtau_dq.data(), dtau_dv.data());
 
     const auto robot3_gravity = model.with_gravity(gravity[3]);
     articulus::Workspace<double> scalar(robot3_gravity);
     articulus::DerivativeWorkspace<double> derivatives(robot3_gravity);
     std::vector<double> dq3(nv * nv), dv3(nv * nv);
     articulus::rnea_derivatives(robot3_gravity, scalar, derivatives, state.q_of(3), state.v_of(3),
-        state.tau_of(3), dq3.data(), dv3.data());
+        state.a_of(3), dq3.data(), dv3.data());
     tutorial::check("derivatives of robot 3",
         tutorial::allclose(dq3, { dtau_dq.begin() + 3 * nv * nv, dtau_dq.begin() + 4 * nv * nv }));
     workspace.clear_parameter_overrides();

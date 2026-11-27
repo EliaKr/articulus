@@ -19,7 +19,7 @@ expression algebraically to avoid cancellation is the standard remedy~\cite{high
 \subsection{Near-$\pi$ rotations}
 
 At $\theta=\pi$, the skew part of a rotation matrix is zero. A matrix log
-implementation based only on $s/\norm{s}$ is therefore singular exactly at a
+implementation based only on $\boldsymbol{\mathcal{S}}/\norm{\boldsymbol{\mathcal{S}}}$ is therefore singular exactly at a
 valid rotation. Articulus recovers an axis from the largest diagonal element,
 uses symmetric off-diagonal elements for the remaining components, normalizes
 the result, and uses the skew part only to choose the sign below $\pi$. The idea mirrors numerically
@@ -28,7 +28,7 @@ stable matrix-to-quaternion conversions~\cite{shepperd1978,markley2008}.
 \subsection{Positive definiteness in ABA}
 \label{sec:aba-positive-definite}
 
-The joint-space matrix $D=S\transpose I^AS$ should be positive definite for
+The joint-space matrix $\boldsymbol{D}=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}}$ should be positive definite for
 every active joint. For physically consistent link inertias~\cite{wensing2018,traversaro2016}
 the articulated-body inertias are positive (semi)definite~\cite{featherstone2008}, and elimination
 preserves this (Section~\ref{sec:aba}). A non-positive pivot therefore signals a defect of the model and
@@ -37,22 +37,22 @@ ruled out once and for all when the model is built.
 
 \paragraph{Tolerance.}
 Eliminating a child subtracts a rank-one term from its articulated inertia, and
-the parent's $D$ inherits round-off of about $\epsilon$ times the child's
-\emph{unreduced} inertia even when the exact $D$ is zero, for instance for a
+the parent's $\boldsymbol{D}$ inherits round-off of about $\epsilon$ times the child's
+\emph{unreduced} inertia even when the exact $\boldsymbol{D}$ is zero, for instance for a
 massless body followed by a collinear joint. A fixed absolute floor cannot
-separate that noise from a legitimately small $D$ in a light link, so each body
+separate that noise from a legitimately small $\boldsymbol{D}$ in a light link, so each body
 $i$ has its own floor
 \begin{equation}
-  \tau_i = 128\,\epsilon\,\max_c\bigl(\|w_c\|^2 A_i
-    + 2\|w_c\|\|v_c\|G_i + \|v_c\|^2 L_i\bigr),
+  \tau_i = 128\,\epsilon\,\max_c\bigl(\|\boldsymbol{w}_c\|^2 A_i
+    + 2\|\boldsymbol{w}_c\|\|\boldsymbol{v}_c\|G_i + \|\boldsymbol{v}_c\|^2 L_i\bigr),
 \end{equation}
-where $(w_c,v_c)$ is the $c$-th column of $S_i$ and
+where $(\boldsymbol{w}_c,\boldsymbol{v}_c)$ is the $c$-th column of $\boldsymbol{\mathcal{S}}_i$ and
 \begin{equation}
-  A_i=\sum_{j\in\text{subtree}(i)}\operatorname{tr}(I_j^{c})+m_j(d_{ij}+\|c_j\|)^2,\quad
-  G_i=\sum_j m_j(d_{ij}+\|c_j\|),\quad
+  A_i=\sum_{j\in\text{subtree}(i)}\operatorname{tr}(\boldsymbol{\mathcal{I}}_j^{c})+m_j(d_{ij}+\|\boldsymbol{c}_j\|)^2,\quad
+  G_i=\sum_j m_j(d_{ij}+\|\boldsymbol{c}_j\|),\quad
   L_i=\sum_j m_j .
 \end{equation}
-Here $d_{ij}$ is the sum of the fixed link offsets $\|r\|$ along the path from
+Here $d_{ij}$ is the sum of the fixed link offsets $\|\boldsymbol{r}\|$ along the path from
 $i$ to $j$. The constants are computed once when the model is built. Rotational
 joints cannot exceed this reach, so the bound holds in every configuration;
 translation contributed by prismatic, screw, cylindrical, planar and free joints is left out, which can only

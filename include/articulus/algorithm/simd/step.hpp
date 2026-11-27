@@ -371,7 +371,10 @@ namespace articulus::simd
     }
 
     // clang-format off
-    /** @overload @brief With given contact forces, as `aba`'s (`contacts.forces[env * force_dimension + entry]`). */
+    /**
+     * @overload
+     * @brief With given contact forces, as `aba`'s (`contacts.forces[env * force_dimension + entry]`).
+     */
     // clang-format on
     template <class T, int Width>
     void step(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
@@ -383,7 +386,8 @@ namespace articulus::simd
 
     // clang-format off
     /**
-     * @overload @brief With body-local wrenches, as `aba`'s
+     * @overload
+     * @brief With body-local wrenches, as `aba`'s
      * (`external_forces[(env * num_bodies + body) * 6 + component]`), and given contact forces;
      * either may be null.
      */

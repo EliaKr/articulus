@@ -21,7 +21,7 @@ its own workspaces. [Workspaces](concepts/workspaces.md) has the full table and 
 
 ## How do I get the gradient of a loss through the dynamics?
 
-With a VJP: pass $\partial L/\partial y$ for the output, get $\partial L/\partial x$ for every input.
+With a VJP: pass $\partial L/\partial \boldsymbol{y}$ for the output, get $\partial L/\partial \boldsymbol{x}$ for every input.
 
 === "Python"
 
@@ -86,6 +86,7 @@ A model never changes once it is in use. Each `with_*` method returns a **new mo
 | `with_armature(values)` | rotor inertia per coordinate (`nv` values) |
 | `with_damping(values)` | viscous damping per coordinate |
 | `with_friction(values, velocity_scale)` | Coulomb friction per coordinate |
+| `with_joint_info_dynamics()` | applies the damping and friction stored in the URDF `<dynamics>` tags |
 
 === "Python"
 
@@ -114,7 +115,8 @@ A model never changes once it is in use. Each `with_*` method returns a **new mo
     ```
 
 - **Workspaces and device models:** build new ones for the new model. In Python the default workspace
-  comes with the model.
+  comes with the model; if you add bodies or frames to a model still being built, its default workspace is
+  reset and any existing user-created `Workspace` or `BatchWorkspace` raises `ValueError` on use.
 - **Not changeable:** the topology, the joint types, the joint placements and the frames. Build a new
   model for those ([lesson 1](tutorials/01-models.md#build-a-model-in-code)).
 - **Different values per robot of a batch:** upload them to the batch instead
@@ -202,7 +204,9 @@ for `articulus.torch`). See [Installation](getting-started/installation.md).
 
 Models are read-only and can be shared. Workspaces and batches are not: one per thread. Python batch and
 CUDA calls release the GIL while they run, and each batch has a lock, so sharing one between threads is
-serialized rather than unsafe. SIMD batches have their own worker threads (`threads=`).
+serialized rather than unsafe. SIMD batches have their own worker threads (`threads=`), and their thread
+pool is fork-safe: a workspace inherited across `fork()` starts fresh worker threads in the child on its
+first threaded call.
 
 ## What does Articulus not do (yet)?
 

@@ -2,8 +2,8 @@
 \label{sec:aba}
 
 \begin{ataglance}
-\textbf{Goal.} Given $(q,v)$ and the applied generalized forces $\tau$, compute
-the accelerations $a$ that result. This is \emph{forward dynamics}.
+\textbf{Goal.} Given $(\boldsymbol{q},\boldsymbol{v})$ and the applied generalized forces $\boldsymbol{\tau}$, compute
+the accelerations $\boldsymbol{a}$ that result. This is \emph{forward dynamics}.
 
 \textbf{Picture.} In RNEA the accelerations are known and the forces are the
 unknown. In ABA the accelerations are the unknown, and they are coupled through the
@@ -11,7 +11,7 @@ whole tree: pushing on one link accelerates its neighbors. ABA untangles this
 coupling by working from the leaves toward the root. For every body it asks: ``if
 the joint of this body were free and everything below it responded optimally, how
 does the wrench transmitted from the parent depend on the body's acceleration?''
-The answer is an affine relation $f=I^Aa+p^A$, where $I^A$ is the
+The answer is an affine relation $\boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{A}}+\boldsymbol{\mathcal{B}}^A$, where $\boldsymbol{\mathcal{I}}^A$ is the
 \emph{articulated-body inertia}, the inertia the parent effectively feels, which is
 \emph{smaller} than the rigid inertia because the descendants can move out of the
 way. Once the relation is known, the joint's own acceleration can be solved for
@@ -19,37 +19,37 @@ and eliminated, and the process repeats one level up. A final root-to-leaf pass
 recovers all accelerations.
 
 \textbf{You need.} RNEA's velocity pass and body force, spatial inertia, and the
-congruence transform $X\transpose IX$.
+congruence transform $\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{I}}\Ad{\boldsymbol{T}}$.
 
 \textbf{Results to remember.}
 \begin{enumerate}[leftmargin=2em,itemsep=1pt]
-  \item For each joint: $U=I^AS$, $D=S\transpose U$, $u=\tau-S\transpose p^A$.
-  \item Eliminate: $\bar I^A=I^A-UD^{-1}U\transpose$, $\bar p^A=p^A+\bar I^Ac+UD^{-1}u$, then add $X\transpose\bar I^AX$ and $X\transpose\bar p^A$ to the parent.
-  \item Recover: $a_i=D^{-1}(u-U\transpose a^{\mathrm{lock}}_i)$ where $a^{\mathrm{lock}}_i=X A_p+c_i$.
+  \item For each joint: $\boldsymbol{\mathcal{U}}=\boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}}$, $\boldsymbol{D}=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}}$, $\boldsymbol{u}=\boldsymbol{\tau}-\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{B}}^A$.
+  \item Eliminate: $\boldsymbol{\mathcal{I}}^r=\boldsymbol{\mathcal{I}}^A-\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose$, $\boldsymbol{\mathcal{B}}^r=\boldsymbol{\mathcal{B}}^A+\boldsymbol{\mathcal{I}}^r\boldsymbol{\mathcal{C}}+\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{u}$, then add $\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{I}}^r\Ad{\boldsymbol{T}}$ and $\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{B}}^r$ to the parent.
+  \item Recover: $\boldsymbol{\mathcal{A}}_i=\boldsymbol{D}^{-1}(\boldsymbol{u}-\boldsymbol{\mathcal{U}}\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_i)$ where $\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_i=\Ad{\boldsymbol{T}} \boldsymbol{\mathcal{A}}_{\pi}+\boldsymbol{\mathcal{C}}_i$.
   \item Cost $O(N_b)$; no $n_v\times n_v$ matrix is formed or inverted.
 \end{enumerate}
 
-\textbf{Typical mistakes.} Forgetting the bias term $\bar I^Ac$ in $\bar p^A$; using the
-composite (rigid) inertia in place of the articulated inertia; dividing by a $D$
-that is not positive (physically inconsistent model); reusing $u$ or $U$ after they
+\textbf{Typical mistakes.} Forgetting the bias term $\boldsymbol{\mathcal{I}}^r\boldsymbol{\mathcal{C}}$ in $\boldsymbol{\mathcal{B}}^r$; using the
+composite (rigid) inertia in place of the articulated inertia; dividing by a $\boldsymbol{D}$
+that is not positive (physically inconsistent model); reusing $\boldsymbol{u}$ or $\boldsymbol{\mathcal{U}}$ after they
 were overwritten in the backward pass (the forward pass needs them).
 \end{ataglance}
 
 \subsection{Problem statement}
 
-ABA~\cite{featherstone1983} solves the inverse of inverse dynamics. Given $q$, $v$, generalized force
-$\tau$, gravity, and external forces, it computes generalized acceleration:
+ABA~\cite{featherstone1983} solves the inverse of inverse dynamics. Given $\boldsymbol{q}$, $\boldsymbol{v}$, generalized force
+$\boldsymbol{\tau}$, gravity, and external forces, it computes generalized acceleration:
 \begin{equation}
-  a=\operatorname{ABA}(q,v,\tau;g,f_{\mathrm{ext}}).
+  \boldsymbol{a}=\operatorname{ABA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau};\boldsymbol{g},\boldsymbol{\mathcal{F}}_{\mathrm{ext}}).
 \end{equation}
 At the whole-robot level the equations have the familiar form
 \begin{equation}
-  M(q)a+h(q,v,g,f_{\mathrm{ext}})=\tau,
+  \boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{g},\boldsymbol{\mathcal{F}}_{\mathrm{ext}})=\boldsymbol{\tau},
 \end{equation}
-but ABA does not form or invert the full $n_v\times n_v$ matrix $M$. It
+but ABA does not form or invert the full $n_v\times n_v$ matrix $\boldsymbol{M}$. It
 eliminates one joint at a time through the tree. The spatial-vector presentation
 followed here is that of~\cite{featherstone2008}; the same elimination is a
-sparse factorization of $M$ in the spatial-operator view
+sparse factorization of $\boldsymbol{M}$ in the spatial-operator view
 of~\cite{rodriguez1991,jain2011}, and the relation between elimination methods and
 the mass-matrix factorization is discussed in~\cite{featherstone2005,ascher1997}.
 
@@ -61,143 +61,146 @@ elimination of a joint, forward pass) are derived here from a single idea: the
 wrench a body receives through its joint is an \emph{affine function} of its own
 acceleration.
 
-\paragraph{Notation.} As in RNEA, let $f_i$ denote the wrench the joint applies to
-body $i$ (previously $f_i^J$). Let $a_i$ denote the spatial acceleration $A_i$ and
-$\ddot q_i$ the joint's generalized acceleration (the entries of $a$).
+\paragraph{Notation.} As in RNEA, let $\boldsymbol{\mathcal{F}}_i$ denote the wrench the joint applies to
+body $i$ (previously $\boldsymbol{\mathcal{F}}_i^J$). Let $\boldsymbol{\mathcal{A}}_i$ denote its spatial acceleration and
+$\ddot{\boldsymbol{q}}_i$ the joint's generalized acceleration (the entries of $\boldsymbol{a}$).
 The equations of body $i$ are (Section~\ref{sec:rnea-derivation-tree})
 \begin{align}
-  f_i&=I_ia_i+p_i+\sum_{c\in\mathrm{children}(i)}({}^{c}\!X_i)\transpose f_c,
-  &p_i&:=V_i\times^*I_iV_i-F_{\mathrm{ext},i},
+  \boldsymbol{\mathcal{F}}_i&=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{B}}_i+\sum_{c\in\mathrm{children}(i)}(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}_c,
+  &\boldsymbol{\mathcal{B}}_i&:=\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i-\boldsymbol{\mathcal{F}}_{\mathrm{ext},i},
   \label{eq:p2-aba-body}\\
-  a_i&={}^{i}\!X_pa_p+c_i+S_i\ddot q_i,
-  &\tau_i&=S_i\transpose f_i .
+  \boldsymbol{\mathcal{A}}_i&=\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{A}}_{\pi}+\boldsymbol{\mathcal{C}}_i+\boldsymbol{\mathcal{S}}_i\ddot{\boldsymbol{q}}_i,
+  &\boldsymbol{\tau}_i&=\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{F}}_i .
   \label{eq:p2-aba-joint}
 \end{align}
-The velocities, hence $p_i$ and $c_i$, are known from the first pass; the unknowns
-are $a_i$, $f_i$ and $\ddot q_i$.
+The velocities, hence $\boldsymbol{\mathcal{B}}_i$ and $\boldsymbol{\mathcal{C}}_i$, are known from the first pass; the unknowns
+are $\boldsymbol{\mathcal{A}}_i$, $\boldsymbol{\mathcal{F}}_i$ and $\ddot{\boldsymbol{q}}_i$.
 
 \paragraph{Claim (articulated-body relation).} For every body $i$ there are a
-symmetric matrix $I^A_i$ and a vector $p^A_i$, independent of the accelerations
+symmetric matrix $\boldsymbol{\mathcal{I}}^A_i$ and a vector $\boldsymbol{\mathcal{B}}^A_i$, independent of the accelerations
 below body $i$, such that the wrench its joint applies obeys
 \begin{equation}
-  f_i=I^A_ia_i+p^A_i .
+  \boldsymbol{\mathcal{F}}_i=\boldsymbol{\mathcal{I}}^A_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{B}}^A_i .
   \label{eq:p2-aba-claim}
 \end{equation}
-($I^A_i$ is the \emph{articulated} inertia: the inertia of body $i$ together with
+($\boldsymbol{\mathcal{I}}^A_i$ is the \emph{articulated} inertia: the inertia of body $i$ together with
 everything below it, where all joints below $i$ are free to move.)
 
 \paragraph{Step 1: leaves.} A leaf has no children, so equation~\eqref{eq:p2-aba-body}
-is already of the claimed form with $I^A_i=I_i$ and $p^A_i=p_i$.
+is already of the claimed form with $\boldsymbol{\mathcal{I}}^A_i=\boldsymbol{\mathcal{I}}_i$ and $\boldsymbol{\mathcal{B}}^A_i=\boldsymbol{\mathcal{B}}_i$.
 
 \paragraph{Step 2: eliminate the joint of a child.} Suppose the claim holds for a
-child $c$ of $i$, $f_c=I^A_ca_c+p^A_c$. Write
-$a^{\mathrm{lock}}_c={}^{c}\!X_ia_i+c_c$ for the acceleration that $c$ would have if
-its joint did not accelerate, so $a_c=a^{\mathrm{lock}}_c+S_c\ddot q_c$. Define
-$U=I^A_cS_c$, $D=S_c\transpose U$ and $u=\tau_c-S_c\transpose p^A_c$. The joint
-equation $\tau_c=S_c\transpose f_c$ becomes
+child $c$ of $i$, $\boldsymbol{\mathcal{F}}_c=\boldsymbol{\mathcal{I}}^A_c\boldsymbol{\mathcal{A}}_c+\boldsymbol{\mathcal{B}}^A_c$. Write
+$\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_c=\Ad{{}^{c}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{C}}_c$ for the acceleration that $\boldsymbol{c}$ would have if
+its joint did not accelerate, so $\boldsymbol{\mathcal{A}}_c=\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_c+\boldsymbol{\mathcal{S}}_c\ddot{\boldsymbol{q}}_c$. Define
+$\boldsymbol{\mathcal{U}}=\boldsymbol{\mathcal{I}}^A_c\boldsymbol{\mathcal{S}}_c$, $\boldsymbol{D}=\boldsymbol{\mathcal{S}}_c\transpose \boldsymbol{\mathcal{U}}$ and $\boldsymbol{u}=\boldsymbol{\tau}_c-\boldsymbol{\mathcal{S}}_c\transpose \boldsymbol{\mathcal{B}}^A_c$. The joint
+equation $\boldsymbol{\tau}_c=\boldsymbol{\mathcal{S}}_c\transpose \boldsymbol{\mathcal{F}}_c$ becomes
 \begin{equation}
-  \tau_c=S_c\transpose I^A_ca^{\mathrm{lock}}_c+S_c\transpose I^A_cS_c\,\ddot q_c+S_c\transpose p^A_c
-  =U\transpose a^{\mathrm{lock}}_c+D\ddot q_c+S_c\transpose p^A_c ,
+  \boldsymbol{\tau}_c=\boldsymbol{\mathcal{S}}_c\transpose \boldsymbol{\mathcal{I}}^A_c\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_c+\boldsymbol{\mathcal{S}}_c\transpose \boldsymbol{\mathcal{I}}^A_c\boldsymbol{\mathcal{S}}_c\,\ddot{\boldsymbol{q}}_c+\boldsymbol{\mathcal{S}}_c\transpose \boldsymbol{\mathcal{B}}^A_c
+  =\boldsymbol{\mathcal{U}}\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_c+\boldsymbol{D}\ddot{\boldsymbol{q}}_c+\boldsymbol{\mathcal{S}}_c\transpose \boldsymbol{\mathcal{B}}^A_c ,
 \end{equation}
 which can be solved for the joint acceleration,
 \begin{equation}
-  \ddot q_c=D^{-1}\bigl(u-U\transpose a^{\mathrm{lock}}_c\bigr).
+  \ddot{\boldsymbol{q}}_c=\boldsymbol{D}^{-1}\bigl(\boldsymbol{u}-\boldsymbol{\mathcal{U}}\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_c\bigr).
   \label{eq:p2-aba-qdd}
 \end{equation}
-This is equation~\eqref{eq:aba-forward-joint}. It exists when $D$ is invertible and
-says: the joint accelerates just enough for the applied force $\tau_c$ to balance
+This is equation~\eqref{eq:aba-forward-joint}. It exists when $\boldsymbol{D}$ is invertible and
+says: the joint accelerates just enough for the applied force $\boldsymbol{\tau}_c$ to balance
 what the rest of the subtree demands.
 
-\paragraph{Step 3: substitute back.} Insert $\ddot q_c$ into
-$f_c=I^A_c(a^{\mathrm{lock}}_c+S_c\ddot q_c)+p^A_c$:
+\paragraph{Step 3: substitute back.} Insert $\ddot{\boldsymbol{q}}_c$ into
+$\boldsymbol{\mathcal{F}}_c=\boldsymbol{\mathcal{I}}^A_c(\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_c+\boldsymbol{\mathcal{S}}_c\ddot{\boldsymbol{q}}_c)+\boldsymbol{\mathcal{B}}^A_c$:
 \begin{equation}
-  f_c=I^A_ca^{\mathrm{lock}}_c+p^A_c+UD^{-1}\bigl(u-U\transpose a^{\mathrm{lock}}_c\bigr)
-  =\bar I^A_c\,a^{\mathrm{lock}}_c+p^A_c+UD^{-1}u,
-  \qquad\bar I^A_c:=I^A_c-UD^{-1}U\transpose .
+  \boldsymbol{\mathcal{F}}_c=\boldsymbol{\mathcal{I}}^A_c\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_c+\boldsymbol{\mathcal{B}}^A_c+\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\bigl(\boldsymbol{u}-\boldsymbol{\mathcal{U}}\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_c\bigr)
+  =\boldsymbol{\mathcal{I}}^r_c\,\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_c+\boldsymbol{\mathcal{B}}^A_c+\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{u},
+  \qquad \boldsymbol{\mathcal{I}}^r_c:=\boldsymbol{\mathcal{I}}^A_c-\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose .
 \end{equation}
-Now use $a^{\mathrm{lock}}_c={}^{c}\!X_ia_i+c_c$ to express $f_c$ through the parent's
+Now use $\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_c=\Ad{{}^{c}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{C}}_c$ to express $\boldsymbol{\mathcal{F}}_c$ through the parent's
 acceleration:
 \begin{equation}
-  f_c=\bar I^A_c\,{}^{c}\!X_ia_i+\bar p^A_c,
-  \qquad\bar p^A_c:=p^A_c+\bar I^A_cc_c+UD^{-1}u .
+  \boldsymbol{\mathcal{F}}_c=\boldsymbol{\mathcal{I}}^r_c\,\Ad{{}^{c}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{B}}^r_c,
+  \qquad \boldsymbol{\mathcal{B}}^r_c:=\boldsymbol{\mathcal{B}}^A_c+\boldsymbol{\mathcal{I}}^r_c\boldsymbol{\mathcal{C}}_c+\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{u} .
 \end{equation}
 These are the reduced quantities of equation~\eqref{eq:aba-reduction}. The relation
-between $f_c$ and $a_i$ is again affine: eliminating the joint has removed the
-direction $S_c$ from the inertia (the rank of $\bar I^A_c$ drops by $d$).
+between $\boldsymbol{\mathcal{F}}_c$ and $\boldsymbol{\mathcal{A}}_i$ is again affine: eliminating the joint has removed the
+direction $\boldsymbol{\mathcal{S}}_c$ from the inertia (the rank of $\boldsymbol{\mathcal{I}}^r_c$ drops by $d$).
 
 \paragraph{Step 4: fold the children into the parent.} Insert these expressions
 into the parent's body equation \eqref{eq:p2-aba-body}:
 \begin{equation}
-  f_i=I_ia_i+p_i+\sum_c({}^{c}\!X_i)\transpose\bigl(\bar I^A_c\,{}^{c}\!X_ia_i+\bar p^A_c\bigr)
-  =\Bigl(I_i+\sum_c({}^{c}\!X_i)\transpose\bar I^A_c\,{}^{c}\!X_i\Bigr)a_i
-   +\Bigl(p_i+\sum_c({}^{c}\!X_i)\transpose\bar p^A_c\Bigr).
+\begin{aligned}
+  \boldsymbol{\mathcal{F}}_i&=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{B}}_i+\sum_c(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose
+       \bigl(\boldsymbol{\mathcal{I}}^r_c\,\Ad{{}^{c}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{B}}^r_c\bigr)\\
+     &=\Bigl(\boldsymbol{\mathcal{I}}_i+\sum_c(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{I}}^r_c\,\Ad{{}^{c}\!\boldsymbol{T}_i}\Bigr)\boldsymbol{\mathcal{A}}_i\\
+     &\quad+\Bigl(\boldsymbol{\mathcal{B}}_i+\sum_c(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{B}}^r_c\Bigr).
+\end{aligned}
 \end{equation}
-The bracketed quantities are $I^A_i$ and $p^A_i$, which proves the claim by
+The bracketed quantities are $\boldsymbol{\mathcal{I}}^A_i$ and $\boldsymbol{\mathcal{B}}^A_i$, which proves the claim by
 induction and gives the parent-fold rules of equation~\eqref{eq:aba-parent-fold}.
-The congruence $X\transpose\bar IX$ arises because the child's relation is turned
-from ``$f_c$ versus $a_c$'' (child coordinates) into ``force on $i$ versus $a_i$''
-(parent coordinates) by $f\mapsto X\transpose f$ and $a\mapsto Xa$.
+The congruence $\Ad{\boldsymbol{T}}\transpose\bar{\boldsymbol{\mathcal{I}}}\Ad{\boldsymbol{T}}$ arises because the child's relation is turned
+from ``$\boldsymbol{\mathcal{F}}_c$ versus $\boldsymbol{\mathcal{A}}_c$'' (child coordinates) into ``force on $i$ versus $\boldsymbol{\mathcal{A}}_i$''
+(parent coordinates) by $\boldsymbol{\mathcal{F}}\mapsto \Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{F}}$ and $\boldsymbol{a}\mapsto \Ad{\boldsymbol{T}}\boldsymbol{a}$.
 
-\paragraph{Step 5: the recovery pass.} After the backward pass every $D$, $U$,
-$u$ is known. Starting from the root acceleration $a_0=(0,-g)$ and proceeding to
-the leaves, each body first computes $a^{\mathrm{lock}}_i={}^{i}\!X_pa_p+c_i$, then its
+\paragraph{Step 5: the recovery pass.} After the backward pass every $\boldsymbol{D}$, $\boldsymbol{\mathcal{U}}$,
+$\boldsymbol{u}$ is known. Starting from the root acceleration $\boldsymbol{\mathcal{A}}_0=(0,-\boldsymbol{g})$ and proceeding to
+the leaves, each body first computes $\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_i=\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{A}}_{\pi}+\boldsymbol{\mathcal{C}}_i$, then its
 joint acceleration from equation~\eqref{eq:p2-aba-qdd}, then
-$a_i=a^{\mathrm{lock}}_i+S_i\ddot q_i$, which is the input to its children.
+$\boldsymbol{\mathcal{A}}_i=\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_i+\boldsymbol{\mathcal{S}}_i\ddot{\boldsymbol{q}}_i$, which is the input to its children.
 
-\paragraph{A remark on the sign of the subtraction.} The term $-UD^{-1}U\transpose$
-in $\bar I^A$ is why the articulated inertia is \emph{smaller} than the composite (rigid)
+\paragraph{A remark on the sign of the subtraction.} The term $-\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose$
+in $\boldsymbol{\mathcal{I}}^r$ is why the articulated inertia is \emph{smaller} than the composite (rigid)
 inertia that CRBA uses: allowing the joint to move lets the body dodge part of the force.
-For a physically valid model, $I^A$ stays positive semidefinite and $D>0$.
+For a physically valid model, $\boldsymbol{\mathcal{I}}^A$ stays positive semidefinite and $\boldsymbol{D}>0$.
 
 \subsection{Velocity and bias initialization}
 
 The first pass is the velocity part of RNEA:
 \begin{align}
-  {}^{i}\!X_{p(i)}&={}^{i}\!X^J_{i'}(q_i)\,
-    {}^{i'}\!X^{\mathrm{tree}}_{p(i)},\\
-  {}^{i}\!V_i&={}^{i}\!X_{p(i)}{}^{p(i)}\!V_{p(i)}+{}^{i}\!S_i v_i,\\
-  {}^{i}\!c_i&={}^{i}\!V_i\times({}^{i}\!S_i v_i).
+  \Ad{\boldsymbol{T}_i}&=\Ad{{}^{i}\!\boldsymbol{T}^J_{i'}(\boldsymbol{q}_i)}\,
+    \Ad{{}^{i'}\!\boldsymbol{T}^{\mathrm{tree}}_{\pi(i)}},\\
+  {}^{i}\!\boldsymbol{\mathcal{V}}_i&=\Ad{\boldsymbol{T}_i}{}^{\pi(i)}\!\boldsymbol{\mathcal{V}}_{\pi(i)}+{}^{i}\!\boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i,\\
+  {}^{i}\!\boldsymbol{\mathcal{C}}_i&={}^{i}\!\boldsymbol{\mathcal{V}}_i\times({}^{i}\!\boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i).
 \end{align}
 Initialize each articulated body with the link spatial inertia and the
 velocity-dependent bias force:
 \begin{align}
-  I^A_i&=I_i,\\
-  {}^{i}\!p^A_i&={}^{i}\!V_i\times^*
-    ({}^{i}\!I_i{}^{i}\!V_i)-{}^{i}\!F_{\mathrm{ext},i}.
+  \boldsymbol{\mathcal{I}}^A_i&=\boldsymbol{\mathcal{I}}_i,\\
+  {}^{i}\!\boldsymbol{\mathcal{B}}^A_i&={}^{i}\!\boldsymbol{\mathcal{V}}_i\times^*
+    ({}^{i}\!\boldsymbol{\mathcal{I}}_i{}^{i}\!\boldsymbol{\mathcal{V}}_i)-{}^{i}\!\boldsymbol{\mathcal{F}}_{\mathrm{ext},i}.
   \label{eq:aba-init}
 \end{align}
 
 The superscript $A$ means ``articulated'' rather than acceleration. As child
-bodies are eliminated, $I^A$ and $p^A$ become the inertia and bias seen by the
+bodies are eliminated, $\boldsymbol{\mathcal{I}}^A$ and $\boldsymbol{\mathcal{B}}^A$ become the inertia and bias seen by the
 remaining parent coordinates.
 
 \subsection{Eliminating a joint}
 
-Let $S_i$ be the $6\times d$ motion-subspace matrix for a joint with
-$d=n_{v,i}$, and let $I^A$ and $p^A$ be its current articulated quantities.
+Let $\boldsymbol{\mathcal{S}}_i$ be the $6\times d$ motion-subspace matrix for a joint with
+$d=n_{v,i}$, and let $\boldsymbol{\mathcal{I}}^A$ and $\boldsymbol{\mathcal{B}}^A$ be its current articulated quantities.
 Define
 \begin{align}
-  U&=I^AS,\\
-  D&=S\transpose U=S\transpose I^AS,\\
-  u&=\tau-S\transpose p^A.
+  \boldsymbol{\mathcal{U}}&=\boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}},\\
+  \boldsymbol{D}&=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}}=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}},\\
+  \boldsymbol{u}&=\boldsymbol{\tau}-\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{B}}^A.
   \label{eq:aba-joint-quantities}
 \end{align}
-The matrix $D$ is the joint-space inertia after the rest of the tree has been
-folded into the current body. For a valid positive-inertia model, $D$ is
+The matrix $\boldsymbol{D}$ is the joint-space inertia after the rest of the tree has been
+folded into the current body. For a valid positive-inertia model, $\boldsymbol{D}$ is
 symmetric positive definite on the active joint subspace.
 
 Eliminating the joint acceleration gives the reduced quantities
 \begin{align}
-  \bar I^A&=I^A-UD^{-1}U\transpose,\\
-  \bar p^A&=p^A+\bar I^Ac+UD^{-1}u.
+  \boldsymbol{\mathcal{I}}^r&=\boldsymbol{\mathcal{I}}^A-\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose,\\
+  \boldsymbol{\mathcal{B}}^r&=\boldsymbol{\mathcal{B}}^A+\boldsymbol{\mathcal{I}}^r\boldsymbol{\mathcal{C}}+\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{u}.
   \label{eq:aba-reduction}
 \end{align}
 They are transmitted to the parent by
 \begin{align}
-  {}^{p(i)}\!I^A_{p(i)}&\mathrel{+}
-    =({}^{i}\!X_{p(i)})\transpose{}^{i}\!\bar I^A_i{}^{i}\!X_{p(i)},\\
-  {}^{p(i)}\!p^A_{p(i)}&\mathrel{+}
-    =({}^{i}\!X_{p(i)})\transpose{}^{i}\!\bar p^A_i.
+  {}^{\pi(i)}\!\boldsymbol{\mathcal{I}}^A_{\pi(i)}&\mathrel{+}
+    =(\Ad{\boldsymbol{T}_i})\transpose{}^{i}\!\boldsymbol{\mathcal{I}}^r_i\Ad{\boldsymbol{T}_i},\\
+  {}^{\pi(i)}\!\boldsymbol{\mathcal{B}}^A_{\pi(i)}&\mathrel{+}
+    =(\Ad{\boldsymbol{T}_i})\transpose{}^{i}\!\boldsymbol{\mathcal{B}}^r_i.
   \label{eq:aba-parent-fold}
 \end{align}
 
@@ -207,19 +210,19 @@ coordinates. The second is the corresponding force transformation.
 
 \subsection{One-DoF joints}
 
-For a scalar joint, $D$ is a scalar:
+For a scalar joint, $\boldsymbol{D}$ is a scalar:
 \begin{equation}
-  d=S\cdot U,
+  d=\boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{U}},
   \qquad
-  u=\tau-S\cdot p^A,
+  \boldsymbol{u}=\boldsymbol{\tau}-\boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{B}}^A,
   \qquad
   d^{-1}=1/d.
 \end{equation}
 The reduction is a rank-one update:
 \begin{equation}
-  \bar I^A=I^A-Ud^{-1}U\transpose,
+  \boldsymbol{\mathcal{I}}^r=\boldsymbol{\mathcal{I}}^A-\boldsymbol{\mathcal{U}}d^{-1}\boldsymbol{\mathcal{U}}\transpose,
   \qquad
-  \bar p^A=p^A+\bar I^Ac+Ud^{-1}u.
+  \boldsymbol{\mathcal{B}}^r=\boldsymbol{\mathcal{B}}^A+\boldsymbol{\mathcal{I}}^r\boldsymbol{\mathcal{C}}+\boldsymbol{\mathcal{U}}d^{-1}\boldsymbol{u}.
   \label{eq:aba-rank-one}
 \end{equation}
 This covers ordinary revolute and prismatic joints, with no general factorization and
@@ -228,18 +231,18 @@ no joint-space matrix larger than one scalar.
 \subsection{Multi-DoF factorization}
 
 For $d>1$, use the lower-triangular Cholesky factor
-$D=LL\transpose$~\cite{golub2013}. The factorization is
+$\boldsymbol{D}=LL\transpose$~\cite{golub2013}. The factorization is
 \begin{equation}
-  L_{rr}=\sqrt{D_{rr}-\sum_{k<r}L_{rk}^2},
+  \boldsymbol{L}_{rr}=\sqrt{\boldsymbol{D}_{rr}-\sum_{k<r}\boldsymbol{L}_{rk}^2},
   \qquad
-  L_{rc}=\frac{D_{rc}-\sum_{k<c}L_{rk}L_{ck}}{L_{cc}}.
+  \boldsymbol{L}_{rc}=\frac{\boldsymbol{D}_{rc}-\sum_{k<c}\boldsymbol{L}_{rk}\boldsymbol{L}_{ck}}{\boldsymbol{L}_{cc}}.
 \end{equation}
 The right-hand side is solved by forward and backward substitution:
 \begin{align}
-  Ly&=b,\\
-  L\transpose x&=y.
+  L\boldsymbol{y}&=\boldsymbol{\mathcal{B}},\\
+  L\transpose \boldsymbol{x}&=\boldsymbol{y}.
 \end{align}
-The factorization is not an arbitrary numerical convenience. $D$ is the
+The factorization is not an arbitrary numerical convenience. $\boldsymbol{D}$ is the
 inertia seen by the joint coordinates, so a non-positive pivot indicates a
 physically or numerically invalid articulated system. Pivots are therefore
 checked against a tolerance that is proportional to $\epsilon$ and to the
@@ -252,179 +255,187 @@ After all joints have been eliminated, recover accelerations in parent-before-
 child order. First propagate the acceleration that would occur if the joint
 were locked:
 \begin{equation}
-  {}^{i}\!A_i^{\mathrm{lock}}
-    ={}^{i}\!X_{p(i)}{}^{p(i)}\!A_{p(i)}+{}^{i}\!c_i.
+  {}^{i}\!\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}}
+    =\Ad{\boldsymbol{T}_i}{}^{\pi(i)}\!\boldsymbol{\mathcal{A}}_{\pi(i)}+{}^{i}\!\boldsymbol{\mathcal{C}}_i.
 \end{equation}
 Then solve the joint acceleration:
 \begin{equation}
-  a_i^{\mathrm{joint}}=D^{-1}\left(u-U\transpose a_i^{\mathrm{lock}}\right),
+  \boldsymbol{a}_i^{\mathrm{joint}}=\boldsymbol{D}^{-1}\left(\boldsymbol{u}-\boldsymbol{\mathcal{U}}\transpose \boldsymbol{\mathcal{A}}_i^{\mathrm{lock}}\right),
   \label{eq:aba-forward-joint}
 \end{equation}
 and add it to the body acceleration:
 \begin{equation}
-  a_i=a_i^{\mathrm{lock}}+S_i a_i^{\mathrm{joint}}.
+  \boldsymbol{\mathcal{A}}_i=\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}}+\boldsymbol{\mathcal{S}}_i \boldsymbol{a}_i^{\mathrm{joint}}.
   \label{eq:aba-forward-body}
 \end{equation}
 The result is written into the global acceleration layout at the joint's
-$v$-offset. A fixed joint has $d=0$ and only propagates
-$ {}^{i}\!A_i={}^{i}\!X_{p(i)}{}^{p(i)}\!A_{p(i)}+{}^{i}\!c_i$.
+$\boldsymbol{v}$-offset. A fixed joint has $d=0$ and only propagates
+$ {}^{i}\!\boldsymbol{\mathcal{A}}_i=\Ad{\boldsymbol{T}_i}{}^{\pi(i)}\!\boldsymbol{\mathcal{A}}_{\pi(i)}+{}^{i}\!\boldsymbol{\mathcal{C}}_i$.
 
 \subsection{ABA pseudocode}
 
-\begin{lstlisting}
-compute X_i_from_parent[i], v[i], c[i]
-IA[i] = spatial_inertia[i]
-pA[i] = v[i] cross_star (IA[i] * v[i]) - fext[i]
+\begin{lstlisting}[style=pseudocode,caption={Articulated Body Algorithm (ABA) for $O(N_b)$ forward dynamics}]
+# Pass 1 (root to leaves): local transforms, velocities, bias accelerations, and initial inertias
+${}^{0}\!\boldsymbol{\mathcal{V}}_0 \leftarrow \boldsymbol{0}$,  ${}^{0}\!\boldsymbol{\mathcal{A}}_0 \leftarrow (\boldsymbol{0},\,-\boldsymbol{g})$
+for $i = 1, \dots, N_b$:
+    compute $\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}$ from $\boldsymbol{q}_i$
+    $\boldsymbol{\mathcal{V}}_{J,i} \leftarrow \boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i$
+    ${}^{i}\!\boldsymbol{\mathcal{V}}_i \leftarrow \Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}} {}^{\pi(i)}\!\boldsymbol{\mathcal{V}}_{\pi(i)} + \boldsymbol{\mathcal{V}}_{J,i}$
+    ${}^{i}\!\boldsymbol{\mathcal{C}}_i \leftarrow {}^{i}\!\boldsymbol{\mathcal{V}}_i \times \boldsymbol{\mathcal{V}}_{J,i}$
+    ${}^{i}\!\boldsymbol{\mathcal{I}}_i^A \leftarrow {}^{i}\!\boldsymbol{\mathcal{I}}_i$
+    ${}^{i}\!\boldsymbol{\mathcal{B}}_i^A \leftarrow {}^{i}\!\boldsymbol{\mathcal{V}}_i \times^* ({}^{i}\!\boldsymbol{\mathcal{I}}_i\, {}^{i}\!\boldsymbol{\mathcal{V}}_i) - {}^{i}\!\boldsymbol{\mathcal{F}}_i^{\mathrm{ext}}$
 
-for i = last body down to root:
-    U = IA[i] * S[i]
-    D = S[i]^T * U
-    u = tau[i] - S[i]^T * pA[i]
-    factor D (scalar inverse for one DoF)
-    IAbar = IA[i] - U * D^{-1} * U^T
-    pAbar = pA[i] + IAbar * c[i] + U * D^{-1} * u
-    IA[parent(i)] += X_i_from_parent[i]^T * IAbar * X_i_from_parent[i]
-    pA[parent(i)] += X_i_from_parent[i]^T * pAbar
+# Pass 2 (leaves to root): articulated-body inertia and bias elimination
+for $i = N_b, \dots, 1$:
+    $\boldsymbol{\mathcal{U}}_i \leftarrow {}^{i}\!\boldsymbol{\mathcal{I}}_i^A \boldsymbol{\mathcal{S}}_i$,   $\boldsymbol{D}_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{U}}_i$   # plus joint armature on diagonal if enabled
+    $\boldsymbol{u}_i \leftarrow \boldsymbol{\tau}_i - \boldsymbol{\mathcal{S}}_i\transpose\, {}^{i}\!\boldsymbol{\mathcal{B}}_i^A$   # minus damping/friction if enabled
+    factor $\boldsymbol{D}_i$  (scalar inverse for 1-DoF joints)
+    $\boldsymbol{\mathcal{I}}_i^{\mathrm{red}} \leftarrow {}^{i}\!\boldsymbol{\mathcal{I}}_i^A - \boldsymbol{\mathcal{U}}_i \boldsymbol{D}_i^{-1} \boldsymbol{\mathcal{U}}_i\transpose$
+    $\boldsymbol{\mathcal{B}}_i^{\mathrm{red}} \leftarrow {}^{i}\!\boldsymbol{\mathcal{B}}_i^A + \boldsymbol{\mathcal{I}}_i^{\mathrm{red}}\, {}^{i}\!\boldsymbol{\mathcal{C}}_i + \boldsymbol{\mathcal{U}}_i \boldsymbol{D}_i^{-1} \boldsymbol{u}_i$
+    if $\pi(i) > 0$:
+        ${}^{\pi(i)}\!\boldsymbol{\mathcal{I}}_{\pi(i)}^A \mathrel{+}= (\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}})\transpose \boldsymbol{\mathcal{I}}_i^{\mathrm{red}} \Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}$
+        ${}^{\pi(i)}\!\boldsymbol{\mathcal{B}}_{\pi(i)}^A \mathrel{+}= (\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}})\transpose \boldsymbol{\mathcal{B}}_i^{\mathrm{red}}$
 
-for i = root to last body:
-    a_lock = X_i_from_parent[i] * a[parent(i)] + c[i]
-    a_joint = D^{-1} * (u - U^T * a_lock)
-    a[i] = a_lock + S[i] * a_joint
+# Pass 3 (root to leaves): recover joint and body spatial accelerations
+for $i = 1, \dots, N_b$:
+    ${}^{i}\!\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}} \leftarrow \Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}} {}^{\pi(i)}\!\boldsymbol{\mathcal{A}}_{\pi(i)} + {}^{i}\!\boldsymbol{\mathcal{C}}_i$
+    $\boldsymbol{a}_i \leftarrow \boldsymbol{D}_i^{-1}\bigl(\boldsymbol{u}_i - \boldsymbol{\mathcal{U}}_i\transpose\, {}^{i}\!\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}}\bigr)$
+    ${}^{i}\!\boldsymbol{\mathcal{A}}_i \leftarrow {}^{i}\!\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}} + \boldsymbol{\mathcal{S}}_i \boldsymbol{a}_i$
 \end{lstlisting}
 
-The forward pass starts from the gravity-offset root acceleration $(0,-g)$,
+The forward pass starts from the gravity-offset root acceleration $(0,-\boldsymbol{g})$,
 matching RNEA. Thus RNEA followed by ABA is a useful consistency test:
-if $\tau$ is generated by RNEA for $(q,v,a)$, ABA should recover the same $a$
+if $\boldsymbol{\tau}$ is generated by RNEA for $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$, ABA should recover the same $\boldsymbol{a}$
 up to numerical error.
 
 \subsection{Articulated-inertia transform simplification}
 
 A generic computation of
-$({}^{C}\!X_P)\transpose{}^{C}\!A\,{}^{C}\!X_P$ would perform several $6\times6$
+$(\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{A}}\,\Ad{{}^{C}\!\boldsymbol{T}_P}$ would perform several $6\times6$
 products. The $3+3$ block structure avoids them. Write a symmetric
 articulated inertia as
 \begin{equation}
-  A=\begin{bmatrix}A_{\omega\omega}&A_{v\omega}\transpose\\
-  A_{v\omega}&A_{vv}\end{bmatrix}.
+  \boldsymbol{\mathcal{A}}=\begin{bmatrix}\boldsymbol{\mathcal{A}}_{\omega\omega}&\boldsymbol{\mathcal{A}}_{v\omega}\transpose\\
+  \boldsymbol{\mathcal{A}}_{v\omega}&\boldsymbol{\mathcal{A}}_{vv}\end{bmatrix}.
 \end{equation}
 First rotate each block with
-$({}^{C}\!R_P)\transpose(\cdot){}^{C}\!R_P$. Let the rotated blocks be
-$B_{\omega\omega}$, $B_{v\omega}$, and $B_{vv}$, and let $C=\skewmat{r}$.
+$({}^{C}\!\boldsymbol{R}_P)\transpose(\cdot){}^{C}\!\boldsymbol{R}_P$. Let the rotated blocks be
+$\boldsymbol{B}_{\omega\omega}$, $\boldsymbol{B}_{v\omega}$, and $\boldsymbol{B}_{vv}$, and let $\boldsymbol{C}=\skewmat{\boldsymbol{r}}$.
 Then the translated blocks are
 \begin{align}
-  \bar A_{\omega\omega}&=B_{\omega\omega}+CB_{v\omega}
-  +(CB_{v\omega})\transpose-CB_{vv}C,\\
-  \bar A_{\omega v}&=B_{v\omega}\transpose+CB_{vv},\\
-  \bar A_{v\omega}&=B_{v\omega}-B_{vv}C
-  =\bar A_{\omega v}\transpose,\\
-  \bar A_{vv}&=B_{vv}.
+  \bar{\boldsymbol{\mathcal{A}}}_{\omega\omega}&=\boldsymbol{B}_{\omega\omega}+\boldsymbol{C}\boldsymbol{B}_{v\omega}
+  +(\boldsymbol{C}\boldsymbol{B}_{v\omega})\transpose-\boldsymbol{C}\boldsymbol{B}_{vv}\boldsymbol{C},\\
+  \bar{\boldsymbol{\mathcal{A}}}_{\omega v}&=\boldsymbol{B}_{v\omega}\transpose+\boldsymbol{C}\boldsymbol{B}_{vv},\\
+  \bar{\boldsymbol{\mathcal{A}}}_{v\omega}&=\boldsymbol{B}_{v\omega}-\boldsymbol{B}_{vv}\boldsymbol{C}
+  =\bar{\boldsymbol{\mathcal{A}}}_{\omega v}\transpose,\\
+  \bar{\boldsymbol{\mathcal{A}}}_{vv}&=\boldsymbol{B}_{vv}.
 \end{align}
-(These follow by multiplying out $X\transpose AX$ with
-$X=\bigl[\begin{smallmatrix}R&0\\-RC&R\end{smallmatrix}\bigr]$; the
+(These follow by multiplying out $\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{A}}\Ad{\boldsymbol{T}}$ with
+$\Ad{\boldsymbol{T}}=\bigl[\begin{smallmatrix}\boldsymbol{R}&0\\-\boldsymbol{R}\boldsymbol{C}&\boldsymbol{R}\end{smallmatrix}\bigr]$; the
 lower-left block is the transpose of the upper-right one, and
-$C\transpose=-C$.) This is still mathematically
-$({}^{C}\!X_P)\transpose{}^{C}\!A\,{}^{C}\!X_P$, but it uses $3\times3$
+$\boldsymbol{C}\transpose=-\boldsymbol{C}$.) This is still mathematically
+$(\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{A}}\,\Ad{{}^{C}\!\boldsymbol{T}_P}$, but it uses $3\times3$
 products and skew-matrix operations, preserves symmetry explicitly, and
 avoids unnecessary zero blocks.
 
 
-\paragraph{Derivation of the block formulas.} Write $R={}^{C}\!R_P$, $C=\skewmat{r}$,
-so that $X=\bigl[\begin{smallmatrix}R&0\\-RC&R\end{smallmatrix}\bigr]$ and, using
-$C\transpose=-C$,
-$X\transpose=\bigl[\begin{smallmatrix}R\transpose&(-RC)\transpose\\0&R\transpose\end{smallmatrix}\bigr]
-=\bigl[\begin{smallmatrix}R\transpose&CR\transpose\\0&R\transpose\end{smallmatrix}\bigr]$.
+\paragraph{Derivation of the block formulas.} Write $\boldsymbol{R}={}^{C}\!\boldsymbol{R}_P$, $\boldsymbol{C}=\skewmat{\boldsymbol{r}}$,
+so that $\Ad{\boldsymbol{T}}=\bigl[\begin{smallmatrix}\boldsymbol{R}&0\\-\boldsymbol{R}\boldsymbol{C}&\boldsymbol{R}\end{smallmatrix}\bigr]$ and, using
+$\boldsymbol{C}\transpose=-\boldsymbol{C}$,
+$\Ad{\boldsymbol{T}}\transpose=\bigl[\begin{smallmatrix}\boldsymbol{R}\transpose&(-\boldsymbol{R}\boldsymbol{C})\transpose\\0&\boldsymbol{R}\transpose\end{smallmatrix}\bigr]
+=\bigl[\begin{smallmatrix}\boldsymbol{R}\transpose&\boldsymbol{C}\boldsymbol{R}\transpose\\0&\boldsymbol{R}\transpose\end{smallmatrix}\bigr]$.
 \begin{enumerate}[leftmargin=2em]
   \item Multiply on the right first:
   \begin{equation}
-    AX=\begin{bmatrix}A_{\omega\omega}R-A_{v\omega}\transpose RC&A_{v\omega}\transpose R\\
-       A_{v\omega}R-A_{vv}RC&A_{vv}R\end{bmatrix}.
+    \boldsymbol{\mathcal{A}}\Ad{\boldsymbol{T}}=\begin{bmatrix}\boldsymbol{\mathcal{A}}_{\omega\omega}\boldsymbol{R}-\boldsymbol{\mathcal{A}}_{v\omega}\transpose \boldsymbol{R}\boldsymbol{C}&\boldsymbol{\mathcal{A}}_{v\omega}\transpose \boldsymbol{R}\\
+       \boldsymbol{\mathcal{A}}_{v\omega}\boldsymbol{R}-\boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}\boldsymbol{C}&\boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}\end{bmatrix}.
   \end{equation}
-  \item Multiply on the left by $X\transpose$, block by block. With
-  $B_{\omega\omega}=R\transpose A_{\omega\omega}R$, $B_{v\omega}=R\transpose A_{v\omega}R$,
-  $B_{vv}=R\transpose A_{vv}R$:
+  \item Multiply on the left by $\Ad{\boldsymbol{T}}\transpose$, block by block. With
+  $\boldsymbol{B}_{\omega\omega}=\boldsymbol{R}\transpose \boldsymbol{\mathcal{A}}_{\omega\omega}\boldsymbol{R}$, $\boldsymbol{B}_{v\omega}=\boldsymbol{R}\transpose \boldsymbol{\mathcal{A}}_{v\omega}\boldsymbol{R}$,
+  $\boldsymbol{B}_{vv}=\boldsymbol{R}\transpose \boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}$:
   \begin{align}
-    (X\transpose AX)_{11}&=R\transpose\bigl(A_{\omega\omega}R-A_{v\omega}\transpose RC\bigr)+CR\transpose\bigl(A_{v\omega}R-A_{vv}RC\bigr)\notag\\
-      &=B_{\omega\omega}-B_{v\omega}\transpose C+CB_{v\omega}-CB_{vv}C,\\
-    (X\transpose AX)_{12}&=R\transpose A_{v\omega}\transpose R+CR\transpose A_{vv}R=B_{v\omega}\transpose+CB_{vv},\\
-    (X\transpose AX)_{21}&=R\transpose\bigl(A_{v\omega}R-A_{vv}RC\bigr)=B_{v\omega}-B_{vv}C,\\
-    (X\transpose AX)_{22}&=R\transpose A_{vv}R=B_{vv}.
+    (\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{A}}\Ad{\boldsymbol{T}})_{11}&=\boldsymbol{R}\transpose\bigl(\boldsymbol{\mathcal{A}}_{\omega\omega}\boldsymbol{R}-\boldsymbol{\mathcal{A}}_{v\omega}\transpose \boldsymbol{R}\boldsymbol{C}\bigr)+\boldsymbol{C}\boldsymbol{R}\transpose\bigl(\boldsymbol{\mathcal{A}}_{v\omega}\boldsymbol{R}-\boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}\boldsymbol{C}\bigr)\notag\\
+      &=\boldsymbol{B}_{\omega\omega}-\boldsymbol{B}_{v\omega}\transpose \boldsymbol{C}+\boldsymbol{C}\boldsymbol{B}_{v\omega}-\boldsymbol{C}\boldsymbol{B}_{vv}\boldsymbol{C},\\
+    (\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{A}}\Ad{\boldsymbol{T}})_{12}&=\boldsymbol{R}\transpose \boldsymbol{\mathcal{A}}_{v\omega}\transpose \boldsymbol{R}+\boldsymbol{C}\boldsymbol{R}\transpose \boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}=\boldsymbol{B}_{v\omega}\transpose+\boldsymbol{C}\boldsymbol{B}_{vv},\\
+    (\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{A}}\Ad{\boldsymbol{T}})_{21}&=\boldsymbol{R}\transpose\bigl(\boldsymbol{\mathcal{A}}_{v\omega}\boldsymbol{R}-\boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}\boldsymbol{C}\bigr)=\boldsymbol{B}_{v\omega}-\boldsymbol{B}_{vv}\boldsymbol{C},\\
+    (\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{A}}\Ad{\boldsymbol{T}})_{22}&=\boldsymbol{R}\transpose \boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}=\boldsymbol{B}_{vv}.
   \end{align}
-  \item Finally $-B_{v\omega}\transpose C=(CB_{v\omega})\transpose$ because
-  $C\transpose=-C$, so the $(1,1)$ block is
-  $B_{\omega\omega}+CB_{v\omega}+(CB_{v\omega})\transpose-CB_{vv}C$: symmetric by
+  \item Finally $-\boldsymbol{B}_{v\omega}\transpose \boldsymbol{C}=(\boldsymbol{C}\boldsymbol{B}_{v\omega})\transpose$ because
+  $\boldsymbol{C}\transpose=-\boldsymbol{C}$, so the $(1,1)$ block is
+  $\boldsymbol{B}_{\omega\omega}+\boldsymbol{C}\boldsymbol{B}_{v\omega}+(\boldsymbol{C}\boldsymbol{B}_{v\omega})\transpose-\boldsymbol{C}\boldsymbol{B}_{vv}\boldsymbol{C}$: symmetric by
   construction, and equal to the formula above.
 \end{enumerate}
 The cost is three $3\times3$ rotations of blocks and two products with the skew
-matrix $C$, instead of two $6\times6$ products.
+matrix $\boldsymbol{C}$, instead of two $6\times6$ products.
 
 
 \begin{workedexample}{forward dynamics of the planar arm}
-Configuration $q=(0,\pi/2)$, $v=0$, $\tau=0$: the arm is released from a horizontal
-first link with a vertical second link and falls under gravity. With $v=0$ we have
-$c_i=0$ and $p_i=0$, and the gravity acts through $A_0=(0;\,0,9.81,0)$.
+Configuration $\boldsymbol{q}=(0,\pi/2)$, $\boldsymbol{v}=0$, $\boldsymbol{\tau}=0$: the arm is released from a horizontal
+first link with a vertical second link and falls under gravity. With $\boldsymbol{v}=0$ we have
+$\boldsymbol{\mathcal{C}}_i=0$ and $\boldsymbol{\mathcal{B}}_i=0$, and the gravity acts through $\boldsymbol{\mathcal{A}}_0=(0;\,0,9.81,0)$.
 
-\textbf{Backward pass, body 2 (leaf).} $I^A_2=I_2$, $p^A_2=0$, $U_2=I_2S=(0,0,\tfrac13;\,0,\tfrac12,0)$, $D_2=S\cdot U_2=\tfrac13$,
-$u_2=\tau_2-S\cdot p_2^A=0$. Then
+\textbf{Backward pass, body 2 (leaf).} $\boldsymbol{I}^A_2=\boldsymbol{I}_2$, $\boldsymbol{\mathcal{B}}^A_2=0$, $\boldsymbol{\mathcal{U}}_2=\boldsymbol{I}_2\boldsymbol{\mathcal{S}}=(0,0,\tfrac{1}{3};\,0,\tfrac{1}{2},0)$, $\boldsymbol{D}_2=\boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{U}}_2=\tfrac{1}{3}$,
+$\boldsymbol{u}_2=\tau_2-\boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{B}}_2^A=0$. Then
 \begin{equation}
-  \bar I^A_2=I_2-U_2D_2^{-1}U_2\transpose,\qquad\bar p^A_2=0 .
+  \boldsymbol{I}^r_2=\boldsymbol{I}_2-\boldsymbol{\mathcal{U}}_2\boldsymbol{D}_2^{-1}\boldsymbol{\mathcal{U}}_2\transpose,\qquad \boldsymbol{\mathcal{B}}^r_2=0 .
 \end{equation}
-Notice that the entry of $\bar I^A_2$ corresponding to rotation about $z$ has become
+Notice that the entry of $\boldsymbol{I}^r_2$ corresponding to rotation about $\boldsymbol{z}$ has become
 zero: after the joint is allowed to rotate, the body offers no resistance to
 rotation about the joint axis. The reduced inertia is folded into body~1:
-$I^A_1=I_1+({}^{2}\!X_1)\transpose\bar I^A_2\,{}^{2}\!X_1$, $p^A_1=0$.
+$\boldsymbol{\mathcal{I}}^A_1=\boldsymbol{\mathcal{I}}_1+(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose \boldsymbol{I}^r_2\,\Ad{{}^{2}\!\boldsymbol{T}_1}$, $\boldsymbol{\mathcal{B}}^A_1=0$.
 
-\textbf{Body 1.} $U_1=I^A_1S=(0,0,\tfrac43;\,0,\tfrac32,0)$ and
-$D_1=S\cdot U_1=\tfrac43$. This is the \emph{effective inertia at joint~1 when
-joint~2 is free}. It is smaller than the rigid value $\tfrac53$ that CRBA gives
-for the same joint: with $M=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$
+\textbf{Body 1.} $\boldsymbol{\mathcal{U}}_1=\boldsymbol{\mathcal{I}}^A_1\boldsymbol{\mathcal{S}}=(0,0,\tfrac{4}{3};\,0,\tfrac{3}{2},0)$ and
+$\boldsymbol{D}_1=\boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{U}}_1=\tfrac{4}{3}$. This is the \emph{effective inertia at joint~1 when
+joint~2 is free}. It is smaller than the rigid value $\tfrac{5}{3}$ that CRBA gives
+for the same joint: with $\boldsymbol{M}=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$
 (computed in the CRBA example), a free joint~2 ($\tau_2=0$) has
-$M_{21}\ddot q_1+M_{22}\ddot q_2+h_2=0$ with $h_2=0$ here, i.e.\ $\ddot q_2=-M_{21}\ddot q_1/M_{22}$, so the first equation
-$M_{11}\ddot q_1+M_{12}\ddot q_2=\tau_1-h_1$ reads
-$(M_{11}-M_{12}^2/M_{22})\ddot q_1=\tfrac43\ddot q_1=\tau_1-h_1$. The elimination in ABA has
-found the same Schur complement without ever forming $M$.
+$\boldsymbol{M}_{21}\ddot{q}_1+\boldsymbol{M}_{22}\ddot{q}_2+\boldsymbol{h}_2=0$ with $\boldsymbol{h}_2=0$ here, i.e.\ $\ddot{q}_2=-\boldsymbol{M}_{21}\ddot{q}_1/\boldsymbol{M}_{22}$, so the first equation
+$\boldsymbol{M}_{11}\ddot{q}_1+\boldsymbol{M}_{12}\ddot{q}_2=\tau_1-\boldsymbol{h}_1$ reads
+$(\boldsymbol{M}_{11}-\boldsymbol{M}_{12}^2/\boldsymbol{M}_{22})\ddot{q}_1=\tfrac{4}{3}\ddot{q}_1=\tau_1-\boldsymbol{h}_1$. The elimination in ABA has
+found the same Schur complement without ever forming $\boldsymbol{M}$.
 
-\textbf{Forward pass.} $a^{\mathrm{lock}}_1={}^{1}\!X_0A_0=(0;\,0,9.81,0)$ and
-$U_1\transpose a^{\mathrm{lock}}_1=\tfrac32\cdot9.81=14.715$, so
+\textbf{Forward pass.} $\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_1=\Ad{{}^{1}\!\boldsymbol{T}_0}\boldsymbol{\mathcal{A}}_0=(0;\,0,9.81,0)$ and
+$\boldsymbol{\mathcal{U}}_1\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_1=\tfrac{3}{2}\cdot9.81=14.715$, so
 \begin{equation}
-  \ddot q_1=D_1^{-1}(u_1-U_1\transpose a^{\mathrm{lock}}_1)=\tfrac34(0-14.715)=-11.036 .
+  \ddot{q}_1=\boldsymbol{D}_1^{-1}(\boldsymbol{u}_1-\boldsymbol{\mathcal{U}}_1\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_1)=\tfrac{3}{4}(0-14.715)=-11.036 .
 \end{equation}
-Body~2: $\ddot q_2=+11.036$ (from $\ddot q_2=-M_{21}\ddot q_1/M_{22}=-\tfrac{1/3}{1/3}\ddot q_1$).
-Consistency with the other algorithms: $M^{-1}=\bigl[\begin{smallmatrix}0.75&-0.75\\-0.75&3.75\end{smallmatrix}\bigr]$
-and the gravity torques computed by RNEA are $h=(14.715,0)$, so
-$a=M^{-1}(\tau-h)=(-11.036,\;11.036)$. \checkmark
+Body~2: $\ddot{q}_2=+11.036$ (from $\ddot{q}_2=-\boldsymbol{M}_{21}\ddot{q}_1/\boldsymbol{M}_{22}=-\tfrac{1/3}{1/3}\ddot{q}_1$).
+Consistency with the other algorithms: $\boldsymbol{M}^{-1}=\bigl[\begin{smallmatrix}0.75&-0.75\\-0.75&3.75\end{smallmatrix}\bigr]$
+and the gravity torques computed by RNEA are $\boldsymbol{h}=(14.715,0)$, so
+$\boldsymbol{a}=\boldsymbol{M}^{-1}(\boldsymbol{\tau}-\boldsymbol{h})=(-11.036,\;11.036)$. \checkmark
 \end{workedexample}
 
 
 sparsity, which the inverse mass matrix reuses (Section~\ref{sec:guide-minv}). Third, the
-whole backward pass is independent of $\tau$ and $v$ except through $p^A$ and $c$, which is
+whole backward pass is independent of $\boldsymbol{\tau}$ and $\boldsymbol{v}$ except through $\boldsymbol{\mathcal{B}}^A$ and $\boldsymbol{c}$, which is
 why the position-only inverse can skip them.
 
 
 \begin{derivbox}{Derivation: the reduced inertia is a Schur complement and stays positive semidefinite}
-\textbf{Claim.} If $I^A\succeq0$ and $D=S\transpose I^AS\succ0$, then
-$\bar I^A=I^A-UD^{-1}U\transpose\succeq0$ with $U=I^AS$.
+\textbf{Claim.} If $\boldsymbol{\mathcal{I}}^A\succeq0$ and $\boldsymbol{D}=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}}\succ0$, then
+$\boldsymbol{\mathcal{I}}^r=\boldsymbol{\mathcal{I}}^A-\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose\succeq0$ with $\boldsymbol{\mathcal{U}}=\boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}}$.
 
-\textbf{Step 1: form a shifted vector.} For any vector $y$ define
-$z=y-SD^{-1}U\transpose y$.
+\textbf{Step 1: form a shifted vector.} For any vector $\boldsymbol{y}$ define
+$\boldsymbol{z}=\boldsymbol{y}-\boldsymbol{\mathcal{S}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose \boldsymbol{y}$.
 
-\textbf{Step 2: expand $z\transpose I^Az$.}
+\textbf{Step 2: expand $\boldsymbol{z}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{z}$.}
 \begin{align}
-  z\transpose I^Az&=y\transpose I^Ay-2\,y\transpose I^AS\,D^{-1}U\transpose y
-     +y\transpose UD^{-1}\,(S\transpose I^AS)\,D^{-1}U\transpose y\notag\\
-    &=y\transpose I^Ay-2\,y\transpose UD^{-1}U\transpose y+y\transpose UD^{-1}U\transpose y
-     =y\transpose\bar I^Ay ,
+  \boldsymbol{z}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{z}&=\boldsymbol{y}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{y}-2\,\boldsymbol{y}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}}\,\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose \boldsymbol{y}
+     +\boldsymbol{y}\transpose \boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\,(\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}})\,\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose \boldsymbol{y}\notag\\
+    &=\boldsymbol{y}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{y}-2\,\boldsymbol{y}\transpose \boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose \boldsymbol{y}+\boldsymbol{y}\transpose \boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose \boldsymbol{y}
+     =\boldsymbol{y}\transpose \boldsymbol{\mathcal{I}}^r\boldsymbol{y} ,
 \end{align}
-using $I^AS=U$ and $S\transpose I^AS=D$ (so the middle factor cancels $D^{-1}$).
+using $\boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}}=\boldsymbol{\mathcal{U}}$ and $\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}}=\boldsymbol{D}$ (so the middle factor cancels $\boldsymbol{D}^{-1}$).
 
-\textbf{Step 3: conclude.} Since $I^A\succeq0$, $z\transpose I^Az\ge0$ for every $z$,
-hence $y\transpose\bar I^Ay\ge0$ for every $y$. Moreover $\bar I^AS=U-UD^{-1}D=0$: the
+\textbf{Step 3: conclude.} Since $\boldsymbol{\mathcal{I}}^A\succeq0$, $\boldsymbol{z}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{z}\ge0$ for every $\boldsymbol{z}$,
+hence $\boldsymbol{y}\transpose \boldsymbol{\mathcal{I}}^r\boldsymbol{y}\ge0$ for every $\boldsymbol{y}$. Moreover $\boldsymbol{\mathcal{I}}^r\boldsymbol{\mathcal{S}}=\boldsymbol{\mathcal{U}}-\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{D}=0$: the
 direction of the eliminated joint has \emph{no} remaining inertia, matching the worked
-example above in which the $z$-rotation entry of $\bar I^A_2$ vanished.
+example above in which the $\boldsymbol{z}$-rotation entry of $\boldsymbol{I}^r_2$ vanished.
 
 \textbf{Consequences.} (i) Elimination never creates negative inertia, so a nonpositive pivot
-$D$ cannot be caused by the algorithm itself: it signals a defect of the model (a
+$\boldsymbol{D}$ cannot be caused by the algorithm itself: it signals a defect of the model (a
 massless subtree below a joint, or an inconsistent inertia), which is why it is checked
-when validation is enabled. (ii) Folding $\bar I^A$ into the parent by the
-congruence $X\transpose\bar I^AX$ preserves positive semidefiniteness, so the argument
+when validation is enabled. (ii) Folding $\boldsymbol{\mathcal{I}}^r$ into the parent by the
+congruence $\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{I}}^r\Ad{\boldsymbol{T}}$ preserves positive semidefiniteness, so the argument
 applies at every level of the tree by induction from the leaves.
 \end{derivbox}

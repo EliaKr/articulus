@@ -37,22 +37,37 @@ thousands of robots on the GPU.**
     ```cpp
     #include <articulus/algorithm/aba_vjp.hpp>
     #include <articulus/articulus.hpp>
+    #include <random>
+    #include <vector>
 
     articulus::urdf::UrdfOptions options;
     options.free_floating_base = true;
     const auto model = articulus::urdf::load_file("go2.urdf", options);
+    std::mt19937_64 rng(0);
+    std::vector<double> q(model.nq()), v(model.nv(), 0.0), tau(model.nv(), 0.0);
+    std::vector<double> a(model.nv()), a_out(model.nv()), tau_bar(model.nv()), q_bar(model.nv()), v_bar(model.nv());
+    articulus::random_configuration(model, rng, q.data());
+
     articulus::Workspace<double> workspace(model);
     articulus::VjpWorkspace<double> vjp(model);
 
-    articulus::aba(model, workspace, q, v, tau, a);                     // forward dynamics
-    articulus::aba_vjp(model, workspace, vjp, q, v, tau, /* a_bar */ a, // gradient of |a|^2 / 2
-        a_out, tau_bar, q_bar, v_bar);
+    articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a.data());       // forward dynamics
+    articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(),         // gradient of |a|^2 / 2
+        /* a_bar */ a.data(), a_out.data(), tau_bar.data(), q_bar.data(), v_bar.data());
     ```
 
 === "PyTorch"
 
     ```python
+    import numpy as np
+    import torch
+    import articulus as arti
     import articulus.torch as at
+
+    model = arti.load_urdf("panda.urdf", constrain_mimic_joints=True)
+    q = torch.tensor(np.stack([arti.random_configuration(model, seed=i) for i in range(64)]))
+    v = torch.zeros(64, model.nv, dtype=torch.float64)
+    tau = torch.zeros(64, model.nv, dtype=torch.float64, requires_grad=True)
 
     a = at.aba(model, q, v, tau)        # (batch, nv) tensors, CPU or CUDA
     a.square().sum().backward()         # gradients from the analytical VJPs
@@ -129,6 +144,7 @@ program runs.
 | New to Articulus | [Installation](getting-started/installation.md), then the [Quickstart](getting-started/quickstart.md) and the [Tutorials](tutorials/index.md) |
 | Looking for something specific | The [Guides](guides/index.md) and the [FAQ](faq.md) |
 | Differentiating through dynamics | [Differentiation](differentiation/index.md) |
+| Understanding the algorithms and their derivatives | [Robot dynamics from scratch](mathematics/index.md) |
 | Complete programs | [Examples](examples/index.md) |
 | The API | [C++ reference](reference/index.md) |
 | Changing Articulus | [Contributing](developers/contributing.md) and the [Developer guide](developers/index.md) |

@@ -9,6 +9,11 @@ browser on the same machine, or from another one through an SSH tunnel that keep
 
 The viewer is optional: Python wheels include it, and C++ builds need `-DARTICULUS_BUILD_VIEWER=ON`.
 
+Full runnable programs (run from the repository root):
+[`10_viewer.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/10_viewer.py) ·
+[`10_viewer.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/10_viewer.cpp).
+The code blocks below run continuously when copied in order.
+
 ## Open a viewer
 
 === "Python"

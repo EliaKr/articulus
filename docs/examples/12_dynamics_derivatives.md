@@ -15,7 +15,7 @@ nonlinear dynamics to measurable accuracy; finally, two independently-derived wa
 ## Walkthrough
 
 The problem: find the configuration where gravity exactly balances a constant commanded torque,
-$g(q^*) = \tau_{\mathrm{cmd}}$, starting away from any equilibrium and commanding a nonzero torque on
+$\boldsymbol{g}(\boldsymbol{q}^*) = \boldsymbol{\tau}_{\mathrm{cmd}}$, starting away from any equilibrium and commanding a nonzero torque on
 one joint (not just zero, which would make the found equilibrium the trivial "hangs straight down"
 case):
 
@@ -28,8 +28,8 @@ Vec tau_cmd(nv, 0.0);
 tau_cmd[1] = 0.5;
 ```
 
-At $v=a=0$, `rnea_derivatives`'s `dtau_dq` is exactly $\partial g/\partial q$ — the Jacobian a
-Newton solver needs for the root-finding problem $g(q)-\tau_{\mathrm{cmd}}=0$:
+At $\boldsymbol{v}=\boldsymbol{a}=0$, `rnea_derivatives`'s `dtau_dq` is exactly $\partial \boldsymbol{g}/\partial \boldsymbol{q}$ — the Jacobian a
+Newton solver needs for the root-finding problem $\boldsymbol{g}(\boldsymbol{q})-\boldsymbol{\tau}_{\mathrm{cmd}}=0$:
 
 ```cpp
 rnea(model, workspace, q.data(), zero.data(), zero.data(), g.data());
@@ -40,18 +40,18 @@ rnea_derivatives(model, workspace, derivatives, q.data(), zero.data(), zero.data
 ```
 
 > **`rnea_derivatives(model, workspace, derivatives, q, v, a, dtau_dq, dtau_dv)`** — the dense,
-> closed-form (not finite-differenced, not autodiff) Jacobians $\partial\tau/\partial q$ and
-> $\partial\tau/\partial v$ of `rnea`'s own output at the given state; needs its own
+> closed-form (not finite-differenced, not autodiff) Jacobians $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ and
+> $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$ of `rnea`'s own output at the given state; needs its own
 > `DerivativeWorkspace` scratch object, constructed once and reused like `Workspace`. Only `dtau_dq`
 > is used here (at `v=0`, `dtau_dv` isn't needed for this particular equilibrium condition).
 
-This is Newton's method for the root-finding problem $g(q)-\tau_{\mathrm{cmd}}=0$: linearizing
-$g(q+\delta)\approx g(q) + J\delta$ with $J=$ `dtau_dq` (the tangent-space differential, which is
+This is Newton's method for the root-finding problem $\boldsymbol{g}(\boldsymbol{q})-\boldsymbol{\tau}_{\mathrm{cmd}}=0$: linearizing
+$\boldsymbol{g}(\boldsymbol{q}+\delta)\approx \boldsymbol{g}(\boldsymbol{q}) + \boldsymbol{J}\delta$ with $\boldsymbol{J}=$ `dtau_dq` (the tangent-space differential, which is
 exactly why the step below is applied with `integrate` rather than plain addition), the step that
-would zero the linearized residual solves $J\delta = r$, $r=\tau_{\mathrm{cmd}}-g(q)$. `dtau_dq` is
+would zero the linearized residual solves $\boldsymbol{J}\delta = \boldsymbol{r}$, $\boldsymbol{r}=\boldsymbol{\tau}_{\mathrm{cmd}}-\boldsymbol{g}(\boldsymbol{q})$. `dtau_dq` is
 square but not symmetric, so that system is instead formed as the square Gauss-Newton normal
-equations $(J^\mathsf{T}J+\lambda^2 I)\,\delta = J^\mathsf{T}r$ — for invertible $J$ this $\delta$ is
-exactly $J^{-1}r$, the plain Newton step, obtained using only a symmetric-positive-definite
+equations $(\boldsymbol{J}^{\mathsf T}\boldsymbol{J}+\lambda^2 \boldsymbol{I})\,\delta = \boldsymbol{J}^{\mathsf T}\boldsymbol{r}$ — for invertible $\boldsymbol{J}$ this $\delta$ is
+exactly $\boldsymbol{J}^{-1}\boldsymbol{r}$, the plain Newton step, obtained using only a symmetric-positive-definite
 solve rather than a general linear solve the library doesn't provide:
 
 ```cpp
@@ -86,7 +86,7 @@ aba_derivatives(model, workspace, derivatives, q.data(), zero.data(), tau_cmd.da
 ```
 
 > **`aba_derivatives(model, workspace, derivatives, q, v, tau, ddq_dq, ddq_dv, ddq_dtau, [a])`** —
-> $\partial\dot v/\partial q$, $\partial\dot v/\partial v$, and $\partial\dot v/\partial\tau = M(q)^{-1}$
+> $\partial\dot{\boldsymbol{v}}/\partial \boldsymbol{q}$, $\partial\dot{\boldsymbol{v}}/\partial \boldsymbol{v}$, and $\partial\dot{\boldsymbol{v}}/\partial\boldsymbol{\tau} = \boldsymbol{M}(\boldsymbol{q})^{-1}$
 > for the acceleration `aba` would produce at this state, all from one fused traversal
 > (calling `aba`, `rnea_derivatives`, and `inverse_mass_matrix` separately would repeat the underlying
 > kinematics and articulated-body pass); the optional trailing `a` pointer returns that primal
@@ -121,7 +121,7 @@ const double error_2h = linearized_prediction_error(2 * h);
 ```
 
 Finally, `ddq_dtau` (from the fused ABA-derivatives pass above) and `inverse_mass_matrix`'s `Minv` (its
-own dedicated, cheaper-than-`crba`+solve recursion) are the same $M(q)^{-1}$ computed two completely
+own dedicated, cheaper-than-`crba`+solve recursion) are the same $\boldsymbol{M}(\boldsymbol{q})^{-1}$ computed two completely
 different ways — a cross-check between two independent implementations of the same mathematical
 object:
 
@@ -132,7 +132,7 @@ crba(model, workspace, q.data(), M.data());
 // M @ Minv should be the identity
 ```
 
-> **`inverse_mass_matrix(model, workspace, q, Minv)`** — $M(q)^{-1}$ directly, via Featherstone's
+> **`inverse_mass_matrix(model, workspace, q, Minv)`** — $\boldsymbol{M}(\boldsymbol{q})^{-1}$ directly, via Featherstone's
 > articulated-body recursion; it never forms, factorizes, or solves against the dense `M` that
 > `crba` builds.
 
@@ -147,4 +147,4 @@ are fixed for reproducibility).
 Edit `tau_cmd`'s index in the source: the panda's last coordinate is a mimic-constrained gripper
 finger whose gravity torque is structurally zero for *every* `q` (the two fingers' contributions
 cancel), so commanding a nonzero torque there has no solution — Newton's residual floors instead of
-going to zero, a instructive way to see the method fail to converge rather than diverge.
+going to zero, an instructive way to see the method fail to converge rather than diverge.

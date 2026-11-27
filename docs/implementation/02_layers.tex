@@ -53,9 +53,9 @@ There are four index spaces that are easy to confuse:
 Index & Owner & Meaning\\
 \midrule
 body index $i$ & model & body-aligned arrays, topological order, parent lookup\\
-configuration index & $q$ & stored manifold coordinates; may differ from $n_v$\\
-tangent index $k$ & $v,a,\tau$ & generalized velocity, acceleration, force, and matrix columns\\
-frame index $f$ & model & fixed coordinate systems attached to bodies\\
+configuration index & $\boldsymbol{q}$ & stored manifold coordinates; may differ from $n_v$\\
+tangent index $k$ & $\boldsymbol{v},\boldsymbol{a},\boldsymbol{\tau}$ & generalized velocity, acceleration, force, and matrix columns\\
+frame index $\boldsymbol{f}$ & model & fixed coordinate systems attached to bodies\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -80,11 +80,11 @@ Public operation & Preparation & Core passes\\
 \endhead
 \code{forward\_kinematics} & q validation and pose invalidation & body pose recursion\\
 \code{update\_frames} & require body poses & fixed frame pose pass\\
-\code{forward\_velocities} & local transforms from $q$ & forward velocity recursion\\
+\code{forward\_velocities} & local transforms from $\boldsymbol{q}$ & forward velocity recursion\\
 \code{forward\_accelerations} & local transforms and velocities & forward acceleration recursion\\
 \code{body\_jacobian} & poses or target support path & clear, path transform, reference conversion\\
-\code{rnea} & local transforms and context & forward $V$, forward $A$, force init, reverse forces\\
-\code{aba} & local transforms and context & forward $V$, ABA backward, ABA forward\\
+\code{rnea} & local transforms and context & forward $\boldsymbol{\mathcal{V}}$, forward $\boldsymbol{\mathcal{A}}$, force init, reverse forces\\
+\code{aba} & local transforms and context & forward $\boldsymbol{\mathcal{V}}$, ABA backward, ABA forward\\
 \code{crba} & scalar and SIMD: world transforms and world subspaces; CUDA: local transforms & scalar and SIMD: compact composite merge, ancestor projection; CUDA: local-frame ancestor walk\\
 \code{inverse\_mass\_matrix} & local transforms and position-only context & ABA position-only, three Minv passes\\
 \code{rnea\_derivatives} & RNEA primal quantities and world conversion & derivative forward and reverse passes\\
@@ -95,7 +95,7 @@ Public operation & Preparation & Core passes\\
 
 \subsection{Ownership and aliasing}
 
-Inputs such as $q,v,a,\tau$ are caller-owned and read-only during a normal
+Inputs such as $\boldsymbol{q},\boldsymbol{v},\boldsymbol{a},\boldsymbol{\tau}$ are caller-owned and read-only during a normal
 algorithm call. Outputs are caller-owned and written according to the API's
 layout. The workspace is library-owned scratch and may be overwritten by a
 later operation. A workspace must not be used concurrently by overlapping

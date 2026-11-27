@@ -1,0 +1,153 @@
+\section{Differentials, JVPs, and adjoints}
+\label{sec:derivative-products}
+
+The derivative of a robot algorithm is a linear map between perturbations.
+Its matrix representation is one way to use that map; propagating a direction
+or pulling back a loss differential are two others. This section fixes the
+meaning of those operations before deriving their tree recursions.
+
+\subsection{The differential and its coordinate convention}
+
+Let $\boldsymbol{y}=F(\boldsymbol{q},\boldsymbol{v},\boldsymbol{u})$ with $\boldsymbol{q}\in\mathcal{Q}$ and Euclidean output $\boldsymbol{y}\in\R^m$.
+Choose the same body-local perturbation used by integration and hold the
+components of $\boldsymbol{v}$ and $\boldsymbol{u}$ fixed when differentiating $\boldsymbol{q}$. Define
+\begin{equation}
+  \delta \boldsymbol{y}=\left.\frac{d}{d\varepsilon}\right|_0
+    F(\boldsymbol{q}\oplus\varepsilon\delta \boldsymbol{q},\boldsymbol{v}+\varepsilon\delta \boldsymbol{v},
+      \boldsymbol{u}+\varepsilon\delta \boldsymbol{u})
+    =F_q\delta \boldsymbol{q}+F_v\delta \boldsymbol{v}+F_u\delta \boldsymbol{u}.
+  \label{eq:product-differential}
+\end{equation}
+Here $F_q$ has $n_v$ columns, regardless of the storage dimension $n_q$.
+For a group-valued output $Y$, its tangent is defined by
+$F(\boldsymbol{x}\oplus\varepsilon\delta \boldsymbol{x})=Y\Exp(\varepsilon\delta \boldsymbol{y})+O(\varepsilon^2)$;
+subtracting quaternion coefficients would define a different map.
+
+The output acceleration and velocity coordinates of the dynamics are the
+components returned in the joint tangent layout. Their variations are
+ordinary variations of those components. This convention determines the
+meaning of every partial derivative used below.
+
+\subsection{One direction: the JVP}
+
+Concatenate the input directions as $\delta \boldsymbol{x}=(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{u})$.
+Then equation~\eqref{eq:product-differential} is the Jacobian--vector product
+$\delta \boldsymbol{y}=\boldsymbol{J}_F\delta \boldsymbol{x}$. For a composition $F=H\circ G$,
+\begin{equation}
+  \delta \boldsymbol{z}=\boldsymbol{J}_G\delta \boldsymbol{x},\qquad \delta \boldsymbol{y}=\boldsymbol{J}_H\delta \boldsymbol{z}.
+  \label{eq:product-forward-chain}
+\end{equation}
+The direction travels in the same dependency order as the primal values.
+It is not necessary to construct either matrix in this equation: apply the
+local differentials as each intermediate value is computed.
+
+For example, $\boldsymbol{y}=\boldsymbol{A}(\boldsymbol{x})\boldsymbol{b}(\boldsymbol{x})$ has
+$\delta \boldsymbol{y}=(\delta \boldsymbol{A})\boldsymbol{b}+\boldsymbol{A}\delta \boldsymbol{b}$. The symbol $\delta \boldsymbol{A}$ can itself be a
+structured operation, such as the differential of a spatial transform.
+It does not imply that a three-index derivative of $\boldsymbol{A}$ has been stored.
+
+\subsection{One loss differential: the VJP}
+
+A cotangent $\bar{\boldsymbol{y}}$ is the linear functional $\delta \boldsymbol{y}\mapsto\bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y}$.
+Given $\bar{\boldsymbol{y}}$, define the input cotangents by equality for \emph{every}
+input direction:
+\begin{equation}
+  \bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y}
+    =\bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\cdot\delta \boldsymbol{v}+\bar{\boldsymbol{u}}\cdot\delta \boldsymbol{u},
+  \qquad
+  (\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{u}})
+    =(F_q\transpose\bar{\boldsymbol{y}},F_v\transpose\bar{\boldsymbol{y}},F_u\transpose\bar{\boldsymbol{y}}).
+  \label{eq:product-adjoint}
+\end{equation}
+This is the transpose action, conventionally called a vector--Jacobian
+product (VJP), with cotangents written as columns. If $\bar{\boldsymbol{y}}=dL/d\boldsymbol{y}$,
+the returned cotangents are the components of $d(L\circ F)$.
+No metric on the configuration manifold is needed to define this pullback.
+
+For the same composition as above,
+\begin{equation}
+  \bar{\boldsymbol{z}}=\boldsymbol{J}_H\transpose\bar{\boldsymbol{y}},\qquad
+  \bar{\boldsymbol{x}}=\boldsymbol{J}_G\transpose\bar{\boldsymbol{z}}.
+  \label{eq:product-reverse-chain}
+\end{equation}
+Thus dependencies are visited in reverse order. When several outputs read
+the same input, their cotangents \emph{add}; replacing an accumulated
+cotangent would discard a path through the computation.
+
+\begin{workedexample}{A shared intermediate}
+Let $\boldsymbol{z}=G(\boldsymbol{x})$ and $\boldsymbol{y}=H(\boldsymbol{z})+\boldsymbol{K}(\boldsymbol{z})$. Its tangent is
+$\delta \boldsymbol{y}=(\boldsymbol{J}_H+\boldsymbol{J}_K)\boldsymbol{J}_G\delta \boldsymbol{x}$. Pairing with $\bar{\boldsymbol{y}}$ gives
+$\bar{\boldsymbol{z}}=\boldsymbol{J}_H\transpose\bar{\boldsymbol{y}}+\boldsymbol{J}_K\transpose\bar{\boldsymbol{y}}$, then
+$\bar{\boldsymbol{x}}=\boldsymbol{J}_G\transpose\bar{\boldsymbol{z}}$. A tree's shared parent state follows exactly
+this rule when the cotangents from its children are accumulated.
+\end{workedexample}
+
+\subsection{Reusable local rules}
+
+For vectors $\boldsymbol{x},\boldsymbol{y},\boldsymbol{z}$ and a matrix $\boldsymbol{A}$, use the Euclidean and Frobenius
+pairings. Directly differentiating and collecting coefficients gives
+\begin{align}
+ \boldsymbol{z}=\boldsymbol{x}+\boldsymbol{y} &: \quad \delta \boldsymbol{z}=\delta \boldsymbol{x}+\delta \boldsymbol{y},
+       & \bar{\boldsymbol{x}}\mathrel{+}=\bar{\boldsymbol{z}},\quad \bar{\boldsymbol{y}}\mathrel{+}=\bar{\boldsymbol{z}},\\
+ \boldsymbol{z}=\boldsymbol{A}\boldsymbol{x} &: \quad \delta \boldsymbol{z}=(\delta \boldsymbol{A})\boldsymbol{x}+\boldsymbol{A}\delta \boldsymbol{x},
+       & \bar{\boldsymbol{A}}\mathrel{+}=\bar{\boldsymbol{z}} \boldsymbol{x}\transpose,\quad
+         \bar{\boldsymbol{x}}\mathrel{+}=\boldsymbol{A}\transpose\bar{\boldsymbol{z}},\\
+ s=\boldsymbol{x}\cdot \boldsymbol{y} &: \quad \delta s=\boldsymbol{y}\cdot\delta \boldsymbol{x}+\boldsymbol{x}\cdot\delta \boldsymbol{y},
+       & \bar{\boldsymbol{x}}\mathrel{+}=\bar{s}\,\boldsymbol{y},\quad \bar{\boldsymbol{y}}\mathrel{+}=\bar{s}\,\boldsymbol{x}.
+ \label{eq:product-local-rules}
+\end{align}
+For a solve $\boldsymbol{A}\boldsymbol{z}=\boldsymbol{b}$, differentiate the \emph{equation} $\boldsymbol{A}\boldsymbol{z}=\boldsymbol{b}$:
+\begin{equation}
+  \boldsymbol{A}\delta \boldsymbol{z}=\delta \boldsymbol{b}-(\delta \boldsymbol{A})\boldsymbol{z},\qquad
+  \boldsymbol{A}\transpose \boldsymbol{w}=\bar{\boldsymbol{z}},\qquad
+  \bar{\boldsymbol{b}}\mathrel{+}=\boldsymbol{w},\quad \bar{\boldsymbol{A}}\mathrel{+}=-\boldsymbol{w}\boldsymbol{z}\transpose.
+  \label{eq:product-solve-rule}
+\end{equation}
+Indeed $\bar{\boldsymbol{z}}\cdot\delta \boldsymbol{z}=\boldsymbol{w}\cdot\delta \boldsymbol{b}-\boldsymbol{w}\cdot(\delta \boldsymbol{A})\boldsymbol{z}$.
+In a rigid-body solve, neither $\bar{\boldsymbol{A}}$ nor $\delta \boldsymbol{A}$ needs to be
+materialized: differentiate the structured residual with the solution held
+fixed. This is the mechanism behind ABA and the constrained dynamics.
+
+\subsection{What matrix-free computation does and does not save}
+
+For bounded joint dimension, RNEA and its single-direction recursions
+have $O(N_b)$ work and $O(N_b)$ intermediate storage. A full dense derivative
+has $O(n_v^2)$ output entries even if its construction exploits the tree.
+An individual JVP or VJP removes the need to construct and store that output.
+For a dense $r\times n_v$ quantity such as a Jacobian or a momentum map,
+the primal output and its cotangent still have their stated matrix size.
+Avoiding its derivative tensor does not remove the primal output.
+
+There is no hardware-independent number of directions at which dense
+derivatives become preferable. Compare preparation plus $k$ product calls
+against dense construction plus $k$ contractions, including storage and data
+movement. A JVP propagates one chosen input direction to every output; a VJP
+pulls one output cotangent back to every input. Their usefulness depends on
+the quantities needed by the surrounding computation.
+
+Analytical first derivatives of a Jacobian or a time-varying momentum map
+can involve second derivatives of a more elementary pose or momentum
+function. This does not imply that the library supports differentiating
+its derivative operators again to arbitrary order.
+
+\subsection{Three complementary correctness checks}
+
+\textbf{Directional difference.} Perturb $\boldsymbol{q}$ with integration and the
+Euclidean inputs by addition. For Euclidean output,
+\begin{equation}
+  \boldsymbol{J}_F\delta \boldsymbol{x}\approx
+  \frac{F(\boldsymbol{x}\oplus\varepsilon\delta \boldsymbol{x})-F(\boldsymbol{x}\oplus(-\varepsilon\delta \boldsymbol{x}))}{2\varepsilon}.
+  \label{eq:product-finite-difference}
+\end{equation}
+For a group-valued output, replace each subtraction by a difference in the
+same tangent chart at the unperturbed output. Decrease $\varepsilon$ over
+a range: truncation error initially falls, then cancellation dominates.
+
+\textbf{Dense contraction.} When a separately derived dense derivative
+exists, compare its products with the recursive JVP and VJP.
+
+\textbf{Adjoint identity.} Compare both sides of
+equation~\eqref{eq:product-adjoint} for independent random directions and
+cotangents. This tests the transposition without a finite-difference step.
+It is complementary to a directional difference: a JVP and VJP can be
+mutually adjoint while sharing an incorrect primal linearization.

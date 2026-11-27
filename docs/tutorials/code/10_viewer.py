@@ -1,4 +1,5 @@
 # Tutorial 10: looking at a robot in the browser viewer. Run from the repository root.
+# --8<-- [start:open]
 import math
 import sys
 import time
@@ -6,8 +7,6 @@ import numpy as np
 import articulus as arti
 
 seconds = float(sys.argv[1]) if len(sys.argv) > 1 else 30.0
-
-# --8<-- [start:open]
 path = "assets/urdf/go2/go2.urdf"
 model = arti.load_urdf(path, free_floating_base=True)
 viewer = arti.viz.Viewer(model, path, port=0)    # port=0: any free port; the URDF gives the meshes

@@ -31,9 +31,9 @@ for (int i = 0; i < 4; ++i) {
 > then returns its `q`-index via `model.q_index()`; a convenience over writing out numeric joint
 > indices by hand.
 
-With an external wrench, the equation of motion gains a term: $M(q)\dot v + h(q,v) = \tau + f_{\mathrm{ext}}$,
-where $f_{\mathrm{ext}}$ is a generalized force already expressed in the same joint-space coordinates
-as $\tau$ — no Jacobian needed when the force acts directly on a body's own six degrees of freedom,
+With an external wrench, the equation of motion gains a term: $\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) = \boldsymbol{\tau} + \boldsymbol{\mathcal{F}}_{\mathrm{ext}}$,
+where $\boldsymbol{\mathcal{F}}_{\mathrm{ext}}$ is a generalized force already expressed in the same joint-space coordinates
+as $\boldsymbol{\tau}$ — no Jacobian needed when the force acts directly on a body's own six degrees of freedom,
 which is exactly the base's case.
 
 **`--support gantry`**: one wrench on the base body, expressed in the base's *own* frame (what
@@ -57,20 +57,19 @@ external[base] = SpatialForce<double>(moment_body, base_pose.rotation.inverse().
 > **`external_forces`** — one `SpatialForce` (`moment`, `force`) per body, including the universe
 > (body 0), expressed in *that body's own frame*, not the world frame — which is why every world
 > vector above gets passed through `base_pose.rotation.inverse().act(...)` before being stored.
-> `SE3::act(vec)` rotates a vector by a pose's rotation (and, for a point, also translates it);
-> `.inverse().act(...)` is therefore "world → body." `rnea`/`aba`/`step_dynamics` all accept this same
-> array as an optional trailing argument.
+> `SO3::act(vec)` rotates a 3D vector by a rotation; `.inverse().act(...)` is therefore "world → body."
+> `rnea`/`aba`/`step_dynamics` all accept this same array as an optional trailing argument.
 
 **`--support ground`**: a foot contact force is not already in joint-space coordinates — it acts at
 a point on the foot, in world coordinates — so it needs a Jacobian to become a generalized force.
-The *principle of virtual work* makes the conversion exact: a virtual joint displacement $\delta q$
-moves the foot by $\delta x = J(q)\,\delta q$ (the same linear map example 01 checked), so the work
-a contact force $f$ does is $f^\mathsf{T}\delta x = f^\mathsf{T}J(q)\,\delta q = (J(q)^\mathsf{T}f)^\mathsf{T}\delta q$
-— and for that to match the work the equivalent generalized force would do, $\tau_{\mathrm{contact}}^\mathsf{T}\delta q$,
-for *every* $\delta q$, the generalized force must be $\tau_{\mathrm{contact}} = J(q)^\mathsf{T}f$.
+The *principle of virtual work* makes the conversion exact: a virtual joint displacement $\delta \boldsymbol{q}$
+moves the foot by $\delta \boldsymbol{x} = \boldsymbol{J}(\boldsymbol{q})\,\delta \boldsymbol{q}$ (the same linear map example 01 checked), so the work
+a contact force $\boldsymbol{f}$ does is $\boldsymbol{f}^{\mathsf T}\delta \boldsymbol{x} = \boldsymbol{f}^{\mathsf T}\boldsymbol{J}(\boldsymbol{q})\,\delta \boldsymbol{q} = (\boldsymbol{J}(\boldsymbol{q})^{\mathsf T}\boldsymbol{f})^{\mathsf T}\delta \boldsymbol{q}$
+— and for that to match the work the equivalent generalized force would do, $\boldsymbol{\tau}_{\mathrm{contact}}^{\mathsf T}\delta \boldsymbol{q}$,
+for *every* $\delta \boldsymbol{q}$, the generalized force must be $\boldsymbol{\tau}_{\mathrm{contact}} = \boldsymbol{J}(\boldsymbol{q})^{\mathsf T}\boldsymbol{f}$.
 That is the only equation this half of the example runs: `frame_jacobian`'s linear rows do double
 duty — the foot's world velocity (`J @ v`, for the contact's damping term) and, transposed, turning
-a desired foot force directly into generalized joint forces via $J^\mathsf{T}f$:
+a desired foot force directly into generalized joint forces via $\boldsymbol{J}^{\mathsf T}\boldsymbol{f}$:
 
 ```cpp
 frame_jacobian(model, workspace, feet[i], J.data(), ReferenceFrame::LocalWorldAligned);
@@ -84,12 +83,12 @@ for (int k = 0; k < nv; ++k) {   // tau += J_linear^T f
 }
 ```
 
-> **`frame_jacobian(model, workspace, q, frame, J, reference_frame)`** — the `6 x nv` Jacobian of a
-> frame's spatial velocity (rows 0-2 angular, 3-5 linear, column-major); `LocalWorldAligned` is used
-> here so the linear rows map joint velocities directly to the foot's world-frame velocity, and so
-> $J_{\mathrm{linear}}^\mathsf{T}f$ above is a world-frame force's generalized force directly, with no
-> extra rotation needed. The transpose itself is applied as a three-line loop rather than through a
-> dedicated library function, since the virtual-work identity above is all it takes.
+> **`frame_jacobian(model, workspace, frame, J, reference_frame)`** (cached-state overload) — the `6 x nv`
+> Jacobian of a frame's spatial velocity (rows 0-2 angular, 3-5 linear, column-major), reading the poses
+> already in `workspace`; `LocalWorldAligned` is used here so the linear rows map joint velocities directly
+> to the foot's world-frame velocity, and so $\boldsymbol{J}_{\mathrm{linear}}^{\mathsf T}\boldsymbol{f}$ above is a world-frame force's
+> generalized force directly, with no extra rotation needed. The transpose itself is applied as a three-line
+> loop rather than through a dedicated library function, since the virtual-work identity above is all it takes.
 
 The normal force is a one-sided spring-damper (never pulls); friction is a "bristle" spring anchored
 to the point the foot last touched down, clamped to the Coulomb cone and dragged along once it

@@ -2,6 +2,7 @@
 /build-*/
 /bench-results*/
 /docs/api/
+/docs/reference/cpp/
 /site/
 .DS_Store
 handoff.md

@@ -40,9 +40,9 @@ public core API is header-only, with no mandatory dependencies.
 - **A real browser viewer**, in C++ and Python, for visually debugging single- or multi-robot
   scenes.
 - **Every algorithm derived and documented.** Two guides ship with the code:
-  [Mathematics and Algorithms](docs/articulus_math.pdf) (113 pages) derives every algorithm and
+  [Mathematics and Algorithms](docs/articulus_math.pdf) (157 pages) derives every algorithm and
   every derivative from the spatial-algebra conventions up, and the
-  [Implementation Guide](docs/articulus_implementation.pdf) (66 pages) maps that mathematics onto
+  [Implementation Guide](docs/articulus_implementation.pdf) (74 pages) maps that mathematics onto
   the shared core and the three backends, with the verification strategy and the performance
   work. Usage guides, twenty-three examples and Doxygen API comments cover the rest (see
   [Documentation](#documentation)).
@@ -83,7 +83,7 @@ x86-64, and other CPUs get a portable, non-vectorized fallback.
 | CPU batch | ✅ (SIMD lanes)* | ❌ | ✅ (Torch) | ❌ (GPU only) | ✅ (JAX `vmap`) |
 | GPU batch | ✅ (CUDA; needs the CUDA toolkit, no per-robot compile step) | ❌ | ✅ (Torch; needs a CUDA-enabled PyTorch) | ✅ (CUDA; needs a per-robot generated/compiled kernel) | ✅ (JAX; needs a CUDA-enabled `jaxlib`) |
 | ML lib integration | ✅ PyTorch (optional; custom ops with analytical VJPs, on CPU and CUDA tensors) | ❌ | ✅ PyTorch (written in PyTorch) | ✅ PyTorch and JAX (optional; custom ops that build the dense Jacobian in each backward) | ✅ JAX (written in JAX) |
-| Autodiff integration | ✅ Through PyTorch (optional; custom ops with analytical VJPs, on CPU and CUDA tensors) | ✅ Through [CppAD](https://github.com/coin-or/CppAD) and/or [CasADi](https://web.casadi.org/) | ✅ Throuh PyTorch (written in PyTorch) | ✅ Through PyTorch and JAX (optional; custom ops that build the dense Jacobian in each backward) | ✅ Through JAX (written in JAX) |
+| Autodiff integration | ✅ Through PyTorch (optional; custom ops with analytical VJPs, on CPU and CUDA tensors) | ✅ Through [CppAD](https://github.com/coin-or/CppAD) and/or [CasADi](https://web.casadi.org/) | ✅ Through PyTorch (written in PyTorch) | ✅ Through PyTorch and JAX (optional; custom ops that build the dense Jacobian in each backward) | ✅ Through JAX (written in JAX) |
 | Floating base | ✅ | ✅ | ✅ | ✅ | ✅ |
 | RNEA · ABA · CRBA | ✅ | ✅ | ✅ | ✅ | ⚠️ RNEA and CRBA; forward dynamics by CRBA and a dense solve, no ABA |
 | Closed-form analytical derivatives | ✅ | ✅ | ❌ (PyTorch autodiff instead) | ✅ | ❌ (JAX autodiff instead) |
@@ -245,9 +245,10 @@ ctest --test-dir build --output-on-failure
 ```
 
 Everything else — building the examples, the CUDA and viewer backends, installing and using the
-CMake package, formatting, benchmark CLI flags, the dependency-resolution modes
-(`AUTO`/`FETCH`/`PREBUILT`), the private dependency cache, and the optional Pinocchio comparison
-tests — is in [Building from source](docs/developers/building.md).
+CMake package, formatting, the dependency-resolution modes (`AUTO`/`FETCH`/`PREBUILT`), the private
+dependency cache, and the optional Pinocchio comparison tests — is in
+[Building from source](docs/developers/building.md) (benchmark CLI flags are in
+[Running the benchmarks](docs/benchmarks/running.md)).
 
 ## Documentation
 
@@ -260,11 +261,13 @@ The documentation site (sources in [`docs/`](docs/index.md), built with `zensica
 | [Tutorials](docs/tutorials/index.md) | Thirteen short lessons, in C++ and Python: models, configurations, kinematics, dynamics, derivatives, JVPs/VJPs, SIMD, CUDA, PyTorch, the viewer, contacts, per-robot parameters, `torch.compile` |
 | [Guides](docs/guides/index.md) | Each topic in depth: backends, contacts, constrained dynamics, simulation, per-robot parameters, Python, PyTorch, the viewer, errors |
 | [Differentiation](docs/differentiation/index.md) | Dense derivatives, JVPs and VJPs: what exists, on which backend, and how to use them in ML pipelines |
-| [Concepts](docs/concepts/workspaces.md) | Workspaces, state layout, configurations and manifolds, frames, backends, mimic joints, limits |
+| [Concepts](docs/concepts/workspaces.md) | Workspaces, state layout, configurations and manifolds, frames, backends, mimic joints, precision |
+| [Mathematics](docs/mathematics/index.md) | *Robot dynamics from scratch*: a 12-lesson NumPy implementation course covering FK, Jacobians, spatial algebra, RNEA, CRBA, ABA, JVPs, VJPs, and differentiable rollouts |
 | [Examples](docs/examples/index.md) | The twenty-three guided examples, one page each |
 | [Benchmarks](docs/benchmarks/index.md) | Methodology, results by family, scaling, per-robot parameters, cross-library comparisons |
 | [FAQ](docs/faq.md) | Common questions |
 | [Developer guide](docs/developers/index.md) | Architecture, conventions, extension workflow, [contributing](docs/developers/contributing.md), [building](docs/developers/building.md), [testing](docs/developers/testing.md) |
+| [API](docs/reference/index.md) | C++ API reference generated from the public headers |
 
 The two PDF guides state the conventions and derive each algorithm and its derivatives step by step
 ([mathematics](docs/articulus_math.pdf), [.tex](docs/articulus_math.tex)), and explain how the code realizes them
@@ -274,7 +277,11 @@ and is part of the site.
 
 ## References and acknowledgments
 
-Articulus implements established rigid-body dynamics algorithms; it does not claim new ones.
+Articulus builds on established rigid-body dynamics algorithms and develops explicit matrix-free
+analytical JVP and VJP recursions. Its algorithmic contribution is the direct computation of derivative
+products, reuse of dynamics factorizations, and consistent treatment across kinematics, dynamics,
+mass products, centroidal quantities, contacts and mimic joints. These algorithms share scalar CPU,
+SIMD and CUDA implementations.
 [Mathematics and Algorithms](docs/articulus_math.pdf) cites the sources where each result is used and
 ends with two reference lists, the scientific literature and the software and code
 (source: [docs/references.bib](docs/references.bib)). The main sources are:
@@ -291,7 +298,10 @@ ends with two reference lists, the scientific literature and the software and co
 - J. Carpentier, N. Mansard, "Analytical derivatives of rigid body dynamics algorithms", RSS 2018
   ([doi:10.15607/RSS.2018.XIV.038](https://doi.org/10.15607/RSS.2018.XIV.038)) and J. Carpentier,
   "Analytical inverse of the joint space inertia matrix", 2018
-  ([hal-01790934](https://laas.hal.science/hal-01790934)): the derivative and inverse-mass-matrix recursions.
+  ([hal-01790934](https://laas.hal.science/hal-01790934)): the dense analytical derivatives and inverse-mass-matrix recursions.
+- Y.-L. Qiao, J. Liang, V. Koltun, M. C. Lin, "Efficient differentiable simulation of articulated bodies",
+  ICML 2021 ([paper and supplement](https://proceedings.mlr.press/v139/qiao21a.html)):
+  prior analytical adjoints of articulated dynamics and spatial operators.
 - J. Solà, J. Deray, D. Atchuthan, "A micro Lie theory for state estimation in robotics", 2018
   ([arXiv:1812.01537](https://arxiv.org/abs/1812.01537)): the manifold/Lie-group conventions.
 - J. Carpentier et al., "The Pinocchio C++ library", SII 2019
@@ -317,8 +327,9 @@ ends with two reference lists, the scientific literature and the software and co
   derivative support is first-order (JVP/VJP) only, included here as context for the wider analytical-
   derivatives literature this project sits alongside.
 
-Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF loader), the CUDA toolkit (CUDA backend), and,
-for the optional comparison tests and benchmarks only, Pinocchio with Eigen, Boost, urdfdom, and console_bridge.
+Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF loader), Three.js 0.160.0 (MIT, embedded in the
+optional browser viewer), the CUDA toolkit (CUDA backend), and, for the optional comparison tests and benchmarks only,
+Pinocchio with Eigen, Boost, urdfdom, and console_bridge.
 The URDF robot descriptions under `assets/` (Unitree A1, G1, Go2; Franka Emika Panda; TALOS) are third-party
 assets and remain subject to their own licenses.
 

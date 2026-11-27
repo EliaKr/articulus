@@ -3,6 +3,11 @@
 For thousands of robots, the GPU is faster still. The CUDA backend runs one GPU thread per robot, with
 the same algorithms and the same batch layout as the CPU.
 
+Full runnable programs (run from the repository root):
+[`08_cuda.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/08_cuda.py) ·
+[`08_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/08_cuda.cu).
+The code blocks below run continuously when copied in order.
+
 ## A model and a batch on the device
 
 === "Python"
@@ -67,19 +72,21 @@ ways to get data in and out, from the most copies to none:
   calls. They read the tensors where they are and write into `out=` (or new tensors). They work with
   shared parameters only, not per-robot ones.
 - **`batch.bind(q=q, ...)`** makes the batch use your tensors (Python) or device pointers (C++) as its own
-  arrays: no copy in, no copy out. `unbind` restores the batch's own arrays. In C++, call
+  arrays: no copy in, no copy out. `unbind()` (Python) or `unbind_all()` (C++, or `unbind(array)` for one
+  array) restores the batch's own arrays. In C++, call
   `invalidate_body_state()` after writing new values into a bound input; Python does it for you.
 - **`out=`** works on every `*_cuda` call, bound or not: the call writes into your tensor instead of
   allocating one. With `out=` everywhere, a loop allocates nothing and can be captured in a CUDA graph.
 
-**Keep results on the device.** Chain calls and download only what you need:
+**Keep results on the device (Python).** Chain calls and download only what you need (in C++, every launch
+leaves its results on the device by default):
 
 ```python
 --8<-- "docs/tutorials/code/08_cuda.py:resident"
 ```
 
-**Tensors in, tensors out.** The `*_cuda` form of every function takes and returns CUDA tensors and never
-touches the host:
+**Tensors in, tensors out (Python + PyTorch).** The `*_cuda` form of every function takes and returns CUDA
+tensors and never touches the host (requires PyTorch with CUDA):
 
 ```python
 --8<-- "docs/tutorials/code/08_cuda.py:tensors"

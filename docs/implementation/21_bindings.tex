@@ -14,7 +14,7 @@ library's own layouts and workspaces.
 
 \subsection{The autograd carrier}
 
-A pose's storage $(q,t)\in\R^7$ and its intrinsic perturbation in $\R^6$ have different dimensions, so an
+A pose's storage $(\boldsymbol{q},t)\in\R^7$ and its intrinsic perturbation in $\R^6$ have different dimensions, so an
 ordinary PyTorch gradient of the storage tensor would be the wrong object: a seven-dimensional ``gradient'' of a
 redundant quaternion. \code{articulus.torch} therefore represents a pose as a pair: \code{value}, the plain
 $(\dots,7)$ data that PyTorch never differentiates, and \code{carrier}, a $(\dots,6)$ tensor whose only purpose is to
@@ -26,8 +26,8 @@ six-dimensional cotangents propagate end to end through PyTorch's native backwar
 \subsection{Differentiable dynamics}
 
 \code{aba}, \code{rnea}, \code{mass\_matvec}, and \code{inverse\_mass\_matvec} in \code{articulus.torch} are the batched
-dynamics with their VJPs attached. A plain tensor has the wrong shape for the gradient of $q$ whenever
-$n_q\ne n_v$ for a joint, so \code{Configuration} is the carrier-aware $q$: it knows each body's joint kind, treats an
+dynamics with their VJPs attached. A plain tensor has the wrong shape for the gradient of $\boldsymbol{q}$ whenever
+$n_q\ne n_v$ for a joint, so \code{Configuration} is the carrier-aware $\boldsymbol{q}$: it knows each body's joint kind, treats an
 \code{se3}, \code{so3}, or \code{se2} block as the matching manifold type, and every other block as a plain tensor.
 For a model without such joints, a plain tensor works directly.
 
@@ -51,7 +51,7 @@ and backward raises an error if that changed, rather than differentiating throug
 Frame poses, velocities, accelerations, Jacobians and the center of mass are custom functions in the same way, seeded from the
 frames' cotangents. Each of these operations also defines a \code{jvp} hook, so \code{torch.autograd.forward\_ad} reaches
 the closed-form JVPs rather than differentiating anything automatically. The mass-matrix products have no dedicated JVP:
-theirs is that of RNEA or ABA at $\dot q=0$, minus the same at $x=0$, which cancels gravity.
+theirs is that of RNEA or ABA at $\dot{\boldsymbol{q}}=0$, minus the same at $\boldsymbol{x}=0$, which cancels gravity.
 
 \subsection{CUDA}
 
@@ -60,7 +60,7 @@ stream; crossing streams without synchronizing is the caller's responsibility, a
 operation. A $(\text{batch},\text{dims})$ tensor is already in the batch's own layout, so no call copies it: RNEA, ABA,
 and their JVPs and VJPs bind their input tensors and fresh output tensors to the cached batch for the call
 (\code{Batch.bind}, see Section~\ref{sec:cuda}), run it, and unbind them; the calls whose functions take their arrays as
-arguments read and write the tensors themselves. Only when two inputs share memory (one tensor for $v$ and $a$), which
+arguments read and write the tensors themselves. Only when two inputs share memory (one tensor for $\boldsymbol{v}$ and $\boldsymbol{a}$), which
 binding refuses, are they uploaded into the batch's own arrays instead. Every op runs on the device of its arguments, which must all be on one: the CPU path reads host
 memory and the CUDA bindings accept device arrays only, so a call mixing devices fails instead of copying, and a wrapper
 around every public op turns that failure into an error naming each argument's device (read only on failure, so the

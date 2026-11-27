@@ -1,6 +1,9 @@
 \documentclass[11pt,a4paper]{article}
 
 \input{common/preamble.tex}
+\renewcommand{\docshorttitle}{Articulus: Mathematics and Algorithms}
+\renewcommand{\lstlistingname}{Algorithm}
+\renewcommand{\lstlistlistingname}{List of Algorithms}
 \hypersetup{
   pdftitle={Articulus: Mathematics and Algorithms},
   pdfauthor={Konstantinos Chatzilygeroudis}
@@ -29,6 +32,8 @@
 \end{titlepage}
 \tableofcontents
 \clearpage
+\lstlistoflistings
+\clearpage
 
 \begin{abstract}
 This document derives the mathematics and algorithms behind Articulus from basic
@@ -40,6 +45,12 @@ CRBA), its inverse computed without a dense solve, the joints' armature, damping
 friction, the nonlinear effects, gravity, the Coriolis matrix and the energies, centroidal
 dynamics, the analytical derivatives of all of these and of the kinematics, and mimic joints.
 
+The derivative chapters develop explicit matrix-free analytical JVP and VJP
+recursions, including reuse of the articulated-body factorization for forward
+dynamics and inverse-mass products. This formulation makes directional
+sensitivities and loss pullbacks available directly across the supported
+robot quantities.
+
 The intended reader knows vectors, matrices, matrix multiplication, and basic calculus,
 but does not need prior robotics or Lie-group knowledge. The document describes no code:
 everything here would still be true if the library were rewritten in another language.
@@ -47,34 +58,51 @@ How the code realises these results is the subject of the companion
 \emph{Articulus: Implementation Guide}.
 \end{abstract}
 
+\clearpage
 \part{Foundations}
 \label{part:foundations}
+
+\begin{ataglance}[Foundations at a glance]
+\textbf{What this part does.} It sets the mental model, scope, attribution, and global conventions
+used across the rest of the document and the companion implementation guide: tree topology, pose
+directions, angular-first spatial ordering, configuration/tangent layouts, and the running two-link
+arm used for hand-checked worked examples.
+\end{ataglance}
+
 \input{math/01_how_to_read.tex}
 \input{math/02_problem.tex}
 \input{math/03_conventions.tex}
 
-\part{Geometry}
+\clearpage
+\part{Geometry and spatial algebra}
 \label{part:geometry}
+
+\begin{ataglance}[Geometry and spatial algebra at a glance]
+\textbf{What this part does.} It builds the geometric vocabulary needed by every tree recursion:
+rotations and rigid poses on $\SO(2)$, $\SO(3)$, $\SE(2)$, and $\SE(3)$, exponential and
+logarithmic maps, six-dimensional spatial motion, force, and inertia algebra, and the local--world
+coordinate dictionary that lets algorithms switch freely between body-local and world-origin forms.
+\end{ataglance}
+
 \input{math/04_manifolds.tex}
 \input{math/05_spatial.tex}
-\input{math/06_differentiating.tex}
-\input{math/06a_configuration_derivatives.tex}
+\input{math/05a_local_world_dictionary.tex}
 
+\clearpage
 \part{Kinematics}
 \label{part:kinematics}
 
 \begin{ataglance}[Kinematics at a glance]
 \textbf{What this part does.} Parts~I and~II supplied the vocabulary: manifolds for the
-configuration $q$, and spatial vectors for motion, force, and inertia. This part uses it to
-answer where every body is, how it moves, and how the motion of one target responds to the
-joint velocities. Everything here needs only the model and the joint state, no masses or forces
-except for the center of mass.
+configuration $\boldsymbol{q}$, spatial vectors for motion, force, and inertia, and the local--world
+dictionary. This part uses them to answer where every body is, how it moves, and how the motion of
+one target responds to the joint velocities. Everything here needs only the model and the joint
+state, no masses or forces except for the center of mass.
 
-\textbf{How each section is organized.} Every section opens with an \emph{at a glance} box (goal,
-geometric picture, prerequisites, results to remember, typical mistakes). The equations are then
-\emph{derived} in small steps; derivations are marked as such and can be skipped on a first reading.
-Sections end with pseudocode or a \emph{worked example} on the running two-link arm of
-Section~\ref{sec:running-example}, which can be checked by hand.
+\textbf{How each algorithm section is organized.} Every algorithm section follows the same rhythm:
+an \emph{at a glance} box (goal, picture, prerequisites, results), step-by-step \emph{derivation}
+(with deeper proofs in orange boxes), language-neutral \emph{pseudocode}, and a hand-checkable
+\emph{worked example} on the running two-link arm of Section~\ref{sec:running-example}.
 \end{ataglance}
 
 \input{math/07_model.tex}
@@ -82,62 +110,129 @@ Section~\ref{sec:running-example}, which can be checked by hand.
 \input{math/09_jacobians.tex}
 \input{math/10_center_of_mass.tex}
 
-\part{Dynamics}
+\clearpage
+\part{Rigid-body dynamics}
 \label{part:dynamics}
 
-\begin{ataglance}[Dynamics at a glance]
-\textbf{What this part does.} It adds mass and force to the kinematic recursions. RNEA answers which
-generalized forces $\tau$ produce a prescribed motion $(q,v,a)$; ABA answers which acceleration $a$ given
-forces produce; CRBA computes the inertia the joints feel, $M(q)$; and the direct algorithm computes $M(q)^{-1}$.
+\begin{ataglance}[Rigid-body dynamics at a glance]
+\textbf{What this part does.} It adds mass and force to the kinematic recursions for an
+unconstrained articulated tree. RNEA answers which generalized forces $\boldsymbol{\tau}$ produce a
+prescribed motion $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$; CRBA collects the inertia term
+$\boldsymbol{M}(\boldsymbol{q})$ in $\boldsymbol{\tau}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}$;
+ABA solves for the forward acceleration $\boldsymbol{a}$ without forming $\boldsymbol{M}$; and the
+direct algorithm computes $\boldsymbol{M}(\boldsymbol{q})^{-1}$ from ABA's factorization.
 
-\textbf{How the sections depend on each other.} ABA is RNEA's velocity pass followed by an \emph{elimination}
-of the unknown accelerations, and CRBA collects the inertia part of the equations of motion in a matrix.
-Consequently each algorithm can be checked against the others (Appendix~\ref{sec:tests}): RNEA differenced
-in $a$ gives $M$, and ABA inverts RNEA. The next three sections add the joints' own armature, damping and friction,
-name the pieces of the bias (gravity, the Coriolis matrix, the energies), and collect the momentum about the center of
-mass. The next adds contact forces at frames and the contact residual of the inverse-dynamics formulations, and the
-last solves the forward dynamics under those contacts.
+\textbf{How the sections connect.} After the four core algorithms, the remaining sections add
+joint-level armature, damping, and friction; decompose the bias into gravity, the Coriolis matrix,
+and energies; and assemble the robot's total centroidal momentum and centroidal map.
 \end{ataglance}
 
 \input{math/11_rnea.tex}
-\input{math/12_aba.tex}
 \input{math/13_crba.tex}
+\input{math/12_aba.tex}
 \input{math/14_inverse_mass_matrix.tex}
 \input{math/14a_joint_dynamics.tex}
 \input{math/14b_nonlinear_effects.tex}
 \input{math/14c_centroidal.tex}
+
+\clearpage
+\part{Contacts and constrained dynamics}
+\label{part:extensions}
+
+\begin{ataglance}[Contacts and constrained dynamics at a glance]
+\textbf{What this part does.} It extends the unconstrained tree dynamics of Part~\ref{part:dynamics}
+to external contact forces and bilateral/impact constraints at frames: point and wrench contact
+coordinates, contact Jacobians and acceleration residuals, proximal recursive and direct
+constrained ABA, Baumgarte stabilization, impact impulses, and the Delassus matrix.
+\end{ataglance}
+
 \input{math/14d_contacts.tex}
 \input{math/14e_constrained_dynamics.tex}
 
+\clearpage
+\part{Mimic joints}
+\label{part:mimic}
+
+\begin{ataglance}[Mimic joints at a glance]
+\textbf{What this part does.} It handles affine mimic-joint couplings $q_m=\kappa q_s+\beta$ while
+keeping the public state strictly in the independent coordinates: coordinate folding for
+kinematics, RNEA, and Jacobians, and recursive constraint-embedding cluster eliminations for ABA
+and the direct inverse mass matrix $\boldsymbol{M}_r^{-1}$.
+\end{ataglance}
+
+\input{math/21_mimic_definition.tex}
+\input{math/22_mimic_aba.tex}
+
+\clearpage
 \part{Analytical derivatives}
 \label{part:derivatives}
 
 \begin{ataglance}[Analytical derivatives at a glance]
-\textbf{What this part does.} It differentiates RNEA and ABA in closed form. The dense Jacobians come first;
-Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp} then compute one directional derivative or one cotangent at the
-cost of a single pass, without any dense Jacobian, and Section~\ref{sec:mass-products} specializes both to
-products with $M(q)$ and $M(q)^{-1}$. Sections~\ref{sec:kinematics-derivatives} and~\ref{sec:quantity-derivatives}
-differentiate the kinematics, the Jacobians, gravity, the Coriolis and centroidal quantities, and their dense matrices,
-and Section~\ref{sec:constrained-derivatives} the constrained dynamics and the impulses by the implicit function
-theorem.
+\textbf{What this part does.} It develops Articulus's matrix-free analytical differentiation
+framework --- forward-mode Jacobian--vector products (JVPs) and reverse-mode vector--Jacobian
+products (VJPs) --- across geometry, configuration operations, kinematics, inverse and forward
+dynamics (RNEA-JVP, ABA-JVP, RNEA-VJP, ABA-VJP), mass-matrix products, and energy, Coriolis, and
+centroidal quantities. Dense dynamics Jacobians follow in Part~\ref{part:dense-derivatives}, and
+contact, constrained-dynamics, and mimic derivatives follow in
+Part~\ref{part:extension-derivatives}.
+\end{ataglance}
+
+\input{math/15a_derivative_products.tex}
+\input{math/06_differentiating.tex}
+\input{math/06a_configuration_derivatives.tex}
+\input{math/20a_kinematics_derivatives.tex}
+\input{math/18_jvp.tex}
+\input{math/18b_aba_jvp.tex}
+\input{math/19_vjp.tex}
+\input{math/19b_aba_vjp.tex}
+\input{math/20_mass_matrix_products.tex}
+\input{math/20b_quantity_derivatives.tex}
+
+\clearpage
+\part{Dense dynamics derivatives}
+\label{part:dense-derivatives}
+
+\begin{ataglance}[Dense dynamics derivatives at a glance]
+\textbf{What this part does.} When all columns of $\partial\boldsymbol{\tau}/\partial(\boldsymbol{q},\boldsymbol{v})$
+or $\partial\boldsymbol{a}/\partial(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ are needed at once (for
+example in trajectory optimization or whole-body SQP), world-frame rigid-perturbation sweeps assemble
+the full $n_v\times n_v$ Jacobians directly, and fused ABA derivatives reuse the primal ABA factors
+and $\boldsymbol{M}^{-1}$ with a sparsity-aware chain rule.
 \end{ataglance}
 
 \input{math/15_derivatives_preliminaries.tex}
 \input{math/16_rnea_derivatives.tex}
 \input{math/17_aba_derivatives.tex}
-\input{math/18_jvp.tex}
-\input{math/19_vjp.tex}
-\input{math/20_mass_matrix_products.tex}
-\input{math/20a_kinematics_derivatives.tex}
-\input{math/20b_quantity_derivatives.tex}
-\input{math/20c_constrained_derivatives.tex}
 
-\part{Mimic joints}
-\label{part:mimic}
-\input{math/21_mimic_definition.tex}
-\input{math/22_mimic_aba.tex}
+\clearpage
+\part{Derivatives of contacts, constraints, and mimic joints}
+\label{part:extension-derivatives}
+
+\begin{ataglance}[Derivatives of contacts, constraints, and mimic joints at a glance]
+\textbf{What this part does.} It derives both matrix-free (JVP/VJP) and dense analytical derivatives
+for the structural extensions of Parts~\ref{part:extensions} and~\ref{part:mimic}: contact forces
+and residuals (including world-frame rotation terms), constrained ABA and impact impulses (via the
+implicit function theorem on the saddle-point system $\boldsymbol{K}$), and mimic-joint projection
+and clustered RHS-only solves.
+\end{ataglance}
+
+\input{math/20c0_contact_derivatives.tex}
+\input{math/20c_constrained_derivatives.tex}
 \input{math/23_mimic_derivatives.tex}
 
+\clearpage
+\part{Simulation and learning}
+\label{part:learning}
+
+\begin{ataglance}[Simulation and learning at a glance]
+\textbf{What this part does.} It composes the dynamics and manifold-integration derivatives into
+forward and reverse sensitivities of a semi-implicit Euler step, open-loop rollouts, closed-loop
+feedback policies, and batched domain-randomized training pipelines.
+\end{ataglance}
+
+\input{math/24_simulation_and_learning.tex}
+
+\clearpage
 \appendix
 \input{math/a_numerical_limits.tex}
 \input{math/b_identities.tex}

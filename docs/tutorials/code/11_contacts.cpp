@@ -1,4 +1,5 @@
 // Tutorial 11: contacts and constrained dynamics. Run from the repository root.
+// --8<-- [start:setup]
 #include "tutorial.hpp"
 
 #include <articulus/algorithm/constrained_dynamics_vjp.hpp>
@@ -26,6 +27,7 @@ int main()
     articulus::Workspace<double> workspace(model);
     articulus::crba(model, workspace, q.data(), M.data());
     articulus::nonlinear_effects(model, workspace, q.data(), v.data(), h.data());
+    // --8<-- [end:setup]
 
     // --8<-- [start:set]
     using articulus::ContactKind;
@@ -39,9 +41,9 @@ int main()
     const int m = contacts.force_dimension(); // 12: a 3D force per foot, in world axes
     std::vector<double> Jc(m * nv); // column-major: Jc[column * m + row]
     articulus::contact_jacobian(model, workspace, contacts, q.data(), Jc.data());
-    // --8<-- [end:set]
 
     // M a + h - tau, and tau + Jc^T lambda, for the checks below
+    // A column-major Jc is Jc^T row-major: tutorial::times(Jc, lambda) is Jc^T lambda.
     const auto residual = [&](const std::vector<double>& a, const std::vector<double>& lambda) {
         std::vector<double> lhs = tutorial::times(M, a), rhs = tutorial::times(Jc, lambda);
         for (int i = 0; i < nv; ++i) {
@@ -50,7 +52,7 @@ int main()
         }
         return tutorial::allclose(lhs, rhs);
     };
-    // A column-major Jc is Jc^T row-major: tutorial::times(Jc, lambda) is Jc^T lambda.
+    // --8<-- [end:set]
 
     // --8<-- [start:given]
     // Forces you give enter the dynamics like external forces: M a + h = tau + Jc^T lambda

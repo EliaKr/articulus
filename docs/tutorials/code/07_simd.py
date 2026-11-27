@@ -1,4 +1,5 @@
 # Tutorial 7: many robots on the CPU with SIMD batches. Run from the repository root.
+# --8<-- [start:setup]
 import time
 import numpy as np
 import articulus as arti
@@ -6,6 +7,7 @@ import articulus.batch as batch
 
 model = arti.load_urdf("assets/urdf/go2/go2.urdf", free_floating_base=True)
 nv = model.nv
+# --8<-- [end:setup]
 
 # --8<-- [start:workspace]
 robots = 1024

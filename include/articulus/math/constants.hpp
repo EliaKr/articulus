@@ -46,13 +46,13 @@ namespace articulus::math
      * | `finite_difference_step` | @f$\sqrt\epsilon@f$ | default step for numerical checks |
      *
      * @hint The small-angle cutoff is on @f$\theta^2@f$, so the Taylor branch is used for
- * @f$\theta<\epsilon^{1/4}@f$ (about @f$1.2\cdot10^{-4}@f$ in double and @f$1.9\cdot10^{-2}@f$ in
- * float), where the truncated series is far more accurate than @f$\epsilon@f$ while the direct
- * formulas would lose about @f$\epsilon/\theta^2@f$. `finite_difference_step` is the optimal step
- * for a *one-sided* difference; a central difference is more accurate with
- * @f$h\approx\epsilon^{1/3}@f$ (about @f$6\cdot10^{-6}@f$ in double), while the derivative tests use
- * the default step with a correspondingly loose tolerance (@f$\sim10^{-5}@f$).
-  */
+     * @f$\theta<\epsilon^{1/4}@f$ (about @f$1.2\cdot10^{-4}@f$ in double and @f$1.9\cdot10^{-2}@f$ in
+     * float), where the truncated series is far more accurate than @f$\epsilon@f$ while the direct
+     * formulas would lose about @f$\epsilon/\theta^2@f$. `finite_difference_step` is the optimal step
+     * for a *one-sided* difference; a central difference is more accurate with
+     * @f$h\approx\epsilon^{1/3}@f$ (about @f$6\cdot10^{-6}@f$ in double), while the derivative tests use
+     * the default step with a correspondingly loose tolerance (@f$\sim10^{-5}@f$).
+     */
     // clang-format on
     template <class T> struct constants
     {

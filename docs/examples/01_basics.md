@@ -9,8 +9,8 @@ goal is to need *no* reference data: every quantity it computes is checked again
 computed a different way (an algebraic identity, or a finite difference), so the example proves the
 API is internally consistent rather than asking you to trust a hard-coded number. The flow is: load a
 model → kinematics → the three dynamics algorithms cross-checked against each other → Jacobians
-cross-checked against finite differences of the kinematics → center of mass → one column of the
-dense analytical derivatives. Snippets below are C++; the Python port
+cross-checked against finite differences of the kinematics → center of mass → the
+dense analytical derivatives (`dtau_dv` checked column-by-column). Snippets below are C++; the Python port
 (`examples/python/01_basics.py`) is a line-for-line translation.
 
 ## Walkthrough
@@ -68,14 +68,14 @@ forward_frame_kinematics(model, workspace, q.data(), body_poses.data(), frame_po
 Every dynamics call from here on evaluates or inverts one equation, the joint-space equations of
 motion:
 $$
-M(q)\dot v + h(q, v) = \tau,\qquad h(q,v) = C(q,v)v + g(q),
+\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{h}(\boldsymbol{q}, \boldsymbol{v}) = \boldsymbol{\tau},\qquad \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v} + \boldsymbol{g}(\boldsymbol{q}),
 $$
-where $h$ bundles the velocity-dependent Coriolis/centrifugal terms and gravity, and $M(q)$ is the
+where $\boldsymbol{h}$ bundles the velocity-dependent Coriolis/centrifugal terms and gravity, and $\boldsymbol{M}(\boldsymbol{q})$ is the
 joint-space mass matrix. `rnea(q, v, a)` evaluates the left-hand side at a *given* acceleration — it
-returns $M(q)a + h(q,v)$ — which is affine in `a`, so calling it once with the real `a` and once with
-`a = 0` cleanly separates $M(q)a$ from $h(q,v)$ without needing `M` itself. With poses available, the
+returns $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a} + \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$ — which is affine in `a`, so calling it once with the real `a` and once with
+`a = 0` cleanly separates $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}$ from $\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$ without needing `M` itself. With poses available, the
 three dynamics algorithms are run and cross-checked against each other — not against a reference
-library, against *each other*. `crba` gives the dense mass matrix $M(q)$ directly; `rnea` called
+library, against *each other*. `crba` gives the dense mass matrix $\boldsymbol{M}(\boldsymbol{q})$ directly; `rnea` called
 twice (once with the real acceleration, once at zero) separates the inertia term from everything else
 (gravity, Coriolis, centrifugal):
 
@@ -89,9 +89,9 @@ rnea(model, workspace, q.data(), v.data(), zero.data(), bias.data());   // gravi
 ```
 
 > **`crba(model, workspace, q, M)`** — the composite-rigid-body algorithm: the dense joint-space mass
-> matrix $M(q)$, row-major, `nv x nv`. It only reads `q` (no `v`, `a`, or `tau`).
+> matrix $\boldsymbol{M}(\boldsymbol{q})$, row-major, `nv x nv`. It only reads `q` (no `v`, `a`, or `tau`).
 > **`inverse_mass_matrix(model, workspace, q, Minv)`** — a *separate*, dedicated recursion that returns
-> $M(q)^{-1}$ directly; it never forms, factorizes, or solves against the dense `M` above — the two
+> $\boldsymbol{M}(\boldsymbol{q})^{-1}$ directly; it never forms, factorizes, or solves against the dense `M` above — the two
 > functions compute related but independently-derived quantities, which is exactly what the next
 > check verifies.
 > **`rnea(model, workspace, q, v, a, tau)`** — inverse dynamics: the generalized force `tau` needed to
@@ -100,8 +100,8 @@ rnea(model, workspace, q.data(), v.data(), zero.data(), bias.data());   // gravi
 
 `tau` is rebuilt from `M @ a + bias` and compared against the `tau` RNEA returned directly for the
 real `a` — two unrelated code paths that must produce the same number. Solving the equation of
-motion above for the acceleration gives $\dot v = M(q)^{-1}(\tau - h(q,v))$ — that is exactly what
-`aba` computes, via an $O(N_b)$ recursion that never forms $M(q)^{-1}$ explicitly, rather than by
+motion above for the acceleration gives $\dot{\boldsymbol{v}} = \boldsymbol{M}(\boldsymbol{q})^{-1}(\boldsymbol{\tau} - \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}))$ — that is exactly what
+`aba` computes, via an $O(N_b)$ recursion that never forms $\boldsymbol{M}(\boldsymbol{q})^{-1}$ explicitly, rather than by
 building `M`/`Minv` and multiplying. So `aba` is checked as the exact inverse of `rnea`: feeding its
 own output `tau` back in must reproduce the original `a`:
 
@@ -117,8 +117,8 @@ aba(model, workspace, q.data(), v.data(), tau.data(), a_forward.data());
 — see the source), closing the loop between the two independent recursions.
 
 Next, a different equation entirely — pure kinematics, no mass or force anywhere. A frame's spatial
-velocity is *linear* in the joint velocity, $\dot x = J(q)v$, which is both the definition of the
-Jacobian and the thing the next check verifies by computing $\dot x$ two unrelated ways: once as
+velocity is *linear* in the joint velocity, $\dot{\boldsymbol{x}} = \boldsymbol{J}(\boldsymbol{q})\boldsymbol{v}$, which is both the definition of the
+Jacobian and the thing the next check verifies by computing $\dot{\boldsymbol{x}}$ two unrelated ways: once as
 `J @ v`, and once as a finite difference of the kinematics themselves (`integrate` and
 `forward_frame_kinematics` again, no dynamics involved):
 
@@ -145,12 +145,12 @@ forward_frame_kinematics(model, other, q_minus.data(), no_bodies, fm.data());
 > base here).
 
 `J @ v` is compared to the central difference `(fp - fm) / (2h)` of the frame's world position.
-Differentiating $\dot x = J(q)v$ once more in time gives the frame's spatial *acceleration*,
-$\ddot x = J(q)\dot v + \dot J(q,v)v$ — a second term, $\dot J v$, that has no counterpart in the
-velocity equation and exists only because $J$ itself changes as the tree moves ($x$ is an ordinary
-Euclidean quantity, so $\ddot x$ is a literal second time derivative here; $\dot v$, not $\ddot q$, is
+Differentiating $\dot{\boldsymbol{x}} = \boldsymbol{J}(\boldsymbol{q})\boldsymbol{v}$ once more in time gives the frame's spatial *acceleration*,
+$\ddot{\boldsymbol{x}} = \boldsymbol{J}(\boldsymbol{q})\dot{\boldsymbol{v}} + \dot{\boldsymbol{J}}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}$ — a second term, $\dot{\boldsymbol{J}} \boldsymbol{v}$, that has no counterpart in the
+velocity equation and exists only because $\boldsymbol{J}$ itself changes as the tree moves ($\boldsymbol{x}$ is an ordinary
+Euclidean quantity, so $\ddot{\boldsymbol{x}}$ is a literal second time derivative here; $\dot{\boldsymbol{v}}$, not $\ddot{\boldsymbol{q}}$, is
 the generalized acceleration, since `q` itself only admits a well-defined second time derivative when
-every joint's `nq == nv`). That $\dot J$ is checked one level up from the velocity check, the same
+every joint's `nq == nv`). That $\dot{\boldsymbol{J}}$ is checked one level up from the velocity check, the same
 finite-difference idea applied to `frame_jacobian` itself rather than to the kinematics:
 
 ```cpp
@@ -159,7 +159,7 @@ frame_jacobian_time_derivative(model, workspace, q.data(), v.data(), frame, Jdot
 ```
 
 > **`frame_jacobian_time_derivative(model, workspace, q, v, frame, Jdot, reference_frame)`** —
-> $\dot J$, such that $Ja+\dot Jv$ is the frame's spatial acceleration; needs `v` in addition to `q`
+> $\dot{\boldsymbol{J}}$, such that $\boldsymbol{J}\boldsymbol{a}+\dot{\boldsymbol{J}}\boldsymbol{v}$ is the frame's spatial acceleration; needs `v` in addition to `q`
 > because the Jacobian's own rate of change depends on how fast the tree is moving.
 
 Center of mass, with its own Jacobian cross-check:
@@ -176,9 +176,9 @@ center_of_mass_jacobian(model, workspace, q.data(), Jcom.data());
 > gravity offset folded in). **`center_of_mass_jacobian(model, workspace, q, Jcom)`** — the `3 x nv`
 > Jacobian such that `Jcom @ v` is the center of mass velocity, checked against `vcom` above.
 
-Finally, a preview of what examples 12-14 do at length for the rest of the derivative API: one
-column of the dense analytical derivative `dtau_dq`'s velocity counterpart, checked against a central
-difference of `rnea` in velocity:
+Finally, a preview of what examples 12-14 do at length for the rest of the derivative API: the dense
+analytical velocity derivative `dtau_dv`, checked column-by-column against central finite differences of
+`rnea` in velocity:
 
 ```cpp
 DerivativeWorkspace<double> derivatives(model);
@@ -188,7 +188,7 @@ rnea_derivatives(model, workspace, derivatives, q.data(), v.data(), a.data(),
 ```
 
 > **`rnea_derivatives(model, workspace, derivatives, q, v, a, dtau_dq, dtau_dv)`** — the dense
-> analytical Jacobians $\partial\tau/\partial q$ and $\partial\tau/\partial v$ at the given state,
+> analytical Jacobians $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ and $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$ at the given state,
 > computed in closed form (not finite-differenced, not autodiff). It needs its own
 > `DerivativeWorkspace` scratch object, constructed once and reused like `Workspace`.
 
@@ -204,5 +204,5 @@ rnea_derivatives(model, workspace, derivatives, q.data(), v.data(), a.data(),
 ./articulus_example_01_basics --robot panda --seed 7
 ```
 
-Different robots exercise different joint types (talos/g1 have many revolute joints and a deep tree;
-panda is fixed-base) through the exact same code path.
+Different robots exercise different joint types and tree structures (`talos`/`g1` have deep humanoid trees,
+`panda` adds prismatic and mimic-constrained gripper joints) through the exact same code path.

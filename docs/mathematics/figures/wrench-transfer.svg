@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" role="img" aria-labelledby="title description">
+  <title id="title">Wrench transfer from child to parent</title>
+  <desc id="description">An upward force one metre right of a parent origin is equivalent to the same upward force at that origin plus one newton metre of counterclockwise torque.</desc>
+  <defs>
+    <style>
+      .vec { font-weight: 700; font-style: italic; }
+    </style>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M0 0L8 4L0 8Z" fill="context-stroke"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="959" height="419" rx="12" fill="#fafaf8" stroke="#d5dbde" stroke-width="1"/>
+  <g font-family="DejaVu Sans, sans-serif">
+    <text x="30" y="35" font-size="25" fill="#29353d" font-weight="bold">The same load, expressed about two origins</text>
+
+    <text x="35" y="80" font-size="22" fill="#29353d">At the child origin</text>
+    <path d="M75 245L330 245" fill="none" stroke="#687680" stroke-width="5"/>
+    <circle cx="75" cy="245" r="6" fill="#29353d"/>
+    <circle cx="330" cy="245" r="6" fill="#29353d"/>
+    <text x="53" y="275" font-size="18" fill="#29353d">parent</text>
+    <text x="310" y="275" font-size="18" fill="#29353d">child</text>
+    <path d="M330 245L330 125" fill="none" stroke="#246c8a" stroke-width="4" marker-end="url(#arrow)"/>
+    <text x="342" y="143" font-size="18" fill="#246c8a"><tspan class="vec">f</tspan> = 1 N</text>
+    <path d="M75 310L330 310" fill="none" stroke="#687680" stroke-width="2" marker-end="url(#arrow)"/>
+    <text x="150" y="338" font-size="18" fill="#687680"><tspan class="vec">r</tspan> = 1 m</text>
+    <text x="35" y="380" font-size="18" fill="#29353d">Torque at the force application point: zero</text>
+
+    <text x="515" y="80" font-size="22" fill="#29353d">At the parent origin</text>
+    <path d="M555 245L810 245" fill="none" stroke="#687680" stroke-width="5"/>
+    <circle cx="555" cy="245" r="6" fill="#29353d"/>
+    <circle cx="810" cy="245" r="6" fill="#29353d"/>
+    <text x="533" y="275" font-size="18" fill="#29353d">parent</text>
+    <text x="790" y="275" font-size="18" fill="#29353d">child</text>
+    <path d="M810 245L810 125" fill="none" stroke="#246c8a" stroke-width="4" marker-end="url(#arrow)"/>
+    <text x="822" y="143" font-size="18" fill="#246c8a"><tspan class="vec">f</tspan> = 1 N</text>
+    <path d="M555 310L810 310" fill="none" stroke="#687680" stroke-width="2" marker-end="url(#arrow)"/>
+    <text x="630" y="338" font-size="18" fill="#687680"><tspan class="vec">r</tspan> = 1 m</text>
+    <path d="M555 245L555 125" fill="none" stroke="#28734f" stroke-width="4" marker-end="url(#arrow)"/>
+    <path d="M600.77 240.41A46 46 0 0 0 518.15 217.47" fill="none" stroke="#ac4b1f" stroke-width="3" marker-end="url(#arrow)"/>
+    <text x="605" y="200" font-size="18" fill="#ac4b1f"><tspan class="vec">n</tspan> = 1 N m</text>
+    <text x="515" y="380" font-size="18" fill="#29353d">Equivalent wrench: upward force + torque</text>
+
+    <path d="M470 68L470 395" fill="none" stroke="#d5dbde" stroke-width="1"/>
+  </g>
+</svg>

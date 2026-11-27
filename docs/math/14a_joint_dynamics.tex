@@ -1,4 +1,4 @@
-\section{Armature, damping and friction}
+\section{Joint dynamics: armature, damping, and friction}
 \label{sec:joint-dynamics}
 
 \begin{ataglance}
@@ -7,18 +7,18 @@ armature $A_k$ (the reflected inertia of a motor rotor, felt as extra inertia al
 $D_k$, and a smoothed Coulomb friction $F_k$ with velocity scale $s_k$.
 
 \textbf{Picture.} Each is a torque on coordinate $k$ that depends only on that coordinate's own velocity or
-acceleration, so it never couples joints and never involves $q$:
+acceleration, so it never couples joints and never involves $\boldsymbol{q}$:
 \begin{equation}
-  \tau=M(q)a+h(q,v,\dots)+Aa+Dv+F\,\frac{v}{\sqrt{v^2+s^2}} ,
+  \boldsymbol{\tau}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v},\dots)+\boldsymbol{A}\boldsymbol{a}+\boldsymbol{D}\boldsymbol{v}+\boldsymbol{F}\,\frac{\boldsymbol{v}}{\sqrt{\boldsymbol{v}^2+s^2}} ,
   \label{eq:joint-dynamics}
 \end{equation}
-with $A$, $D$, $F$ diagonal and the last fraction taken entry by entry. All three are zero unless the model sets them.
+with $\boldsymbol{A}$, $\boldsymbol{D}$, $\boldsymbol{F}$ diagonal and the last fraction taken entry by entry. All three are zero unless the model sets them.
 
 \textbf{You need.} The equations of motion of Section~\ref{sec:crba}.
 
-\textbf{Remember.} Armature is inertia: it belongs in the mass matrix, $M\to M+A$, and in the kinetic energy. Damping
-and friction depend only on $v$: they are part of the bias, zero at rest, and their only derivative is the diagonal of
-$\partial\tau/\partial v$.
+\textbf{Remember.} Armature is inertia: it belongs in the mass matrix, $\boldsymbol{M}\to \boldsymbol{M}+\boldsymbol{A}$, and in the kinetic energy. Damping
+and friction depend only on $\boldsymbol{v}$: they are part of the bias, zero at rest, and their only derivative is the diagonal of
+$\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$.
 \end{ataglance}
 
 \subsection{How each algorithm sees them}
@@ -26,26 +26,26 @@ $\partial\tau/\partial v$.
 \paragraph{RNEA.} Equation~\eqref{eq:joint-dynamics} is the rigid-body torque plus the three terms, added coordinate by
 coordinate after the backward pass.
 
-\paragraph{CRBA and the inverse.} Armature multiplies $a$, so the joint-space inertia is $M(q)+A$. Every algorithm that
-uses or factors $M$ uses $M+A$; in particular the articulated-body recursion adds $A_k$ to the joint's own scalar
-inertia $D_i=S_i\transpose I^A_iS_i$ of equation~\eqref{eq:aba-joint-quantities}. With armature, $M+A$ stays positive
-definite for any $A\succeq0$.
+\paragraph{CRBA and the inverse.} Armature multiplies $\boldsymbol{a}$, so the joint-space inertia is $\boldsymbol{M}(\boldsymbol{q})+\boldsymbol{A}$. Every algorithm that
+uses or factors $\boldsymbol{M}$ uses $\boldsymbol{M}+\boldsymbol{A}$; in particular the articulated-body recursion adds $A_k$ to the joint's own scalar
+inertia $\boldsymbol{D}_i=\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{I}}^A_i\boldsymbol{\mathcal{S}}_i$ of equation~\eqref{eq:aba-joint-quantities}. With armature, $\boldsymbol{M}+\boldsymbol{A}$ stays positive
+definite for any $\boldsymbol{A}\succeq0$.
 
-\paragraph{ABA.} Damping and friction are a known torque once $v$ is known, so the forward dynamics solves
-$(M+A)a=\tau-h-Dv-F\,v/\sqrt{v^2+s^2}$: they are subtracted from the input torque.
+\paragraph{ABA.} Damping and friction are a known torque once $\boldsymbol{v}$ is known, so the forward dynamics solves
+$(\boldsymbol{M}+\boldsymbol{A})\boldsymbol{a}=\boldsymbol{\tau}-\boldsymbol{h}-\boldsymbol{D}\boldsymbol{v}-\boldsymbol{F}\,\boldsymbol{v}/\sqrt{\boldsymbol{v}^2+s^2}$: they are subtracted from the input torque.
 
-\paragraph{Derivatives.} None of the three depends on $q$. The derivative in $v$ is the diagonal slope
+\paragraph{Derivatives.} None of the three depends on $\boldsymbol{q}$. The derivative in $\boldsymbol{v}$ is the diagonal slope
 \begin{equation}
   \frac{\partial}{\partial v_k}\Bigl(D_kv_k+F_k\frac{v_k}{\sqrt{v_k^2+s_k^2}}\Bigr)=D_k+F_k\frac{s_k^2}{(v_k^2+s_k^2)^{3/2}} ,
   \label{eq:joint-dynamics-slope}
 \end{equation}
-added to $\partial\tau/\partial v$; the derivative in $a$ is $A$, added to $\partial\tau/\partial a=M$. The JVPs and VJPs
+added to $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$; the derivative in $\boldsymbol{a}$ is $\boldsymbol{A}$, added to $\partial\boldsymbol{\tau}/\partial \boldsymbol{a}=\boldsymbol{M}$. The JVPs and VJPs
 add the same diagonal terms to the tangents and cotangents.
 
 \begin{derivbox}{Why the friction is smoothed}
 Coulomb friction is $F_k\operatorname{sign}(v_k)$, discontinuous at rest, so neither its derivative nor an implicit
-integrator is defined there. Replacing $\operatorname{sign}(v)$ by $v/\sqrt{v^2+s^2}$ keeps the limits $\pm F_k$ for
-$|v|\gg s$ and makes the torque smooth, odd and monotone, with the largest slope $F_k/s_k$ at $v=0$: a scale $s$ well
+integrator is defined there. Replacing $\operatorname{sign}(\boldsymbol{v})$ by $\boldsymbol{v}/\sqrt{\boldsymbol{v}^2+s^2}$ keeps the limits $\pm F_k$ for
+$|\boldsymbol{v}|\gg s$ and makes the torque smooth, odd and monotone, with the largest slope $F_k/s_k$ at $\boldsymbol{v}=0$: a scale $s$ well
 below the velocities of interest reproduces Coulomb friction, at the cost of a stiff slope near rest, which is why
 too small an $s$ makes explicit integration unstable.
 \end{derivbox}

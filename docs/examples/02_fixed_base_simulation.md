@@ -24,14 +24,15 @@ q[1] += 0.6;
 q[3] += 0.4;
 ```
 
-> **`neutral(model, q)`** — fills `q` with the model's reference configuration (every joint at its
-> zero/identity position); a plain starting point to offset from.
+> **`neutral(model, q)`** — fills `q` with the model's neutral configuration (identity for Lie-group
+> joints, the midpoint of the limits for bounded 1-DoF joints, and zero otherwise); a plain starting point to
+> offset from.
 
-The equation of motion being integrated is $M(q)\dot v + h(q,v) = \tau$, with $\tau$ set below to
-pure joint damping. Multiplying both sides by $v^\mathsf{T}$ and using the standard identity
-$v^\mathsf{T}(M(q)\dot v + h(q,v)) = \frac{d}{dt}\big(\tfrac12 v^\mathsf{T}M(q)v + V(q)\big)$ (kinetic
-plus potential energy — the Coriolis/centrifugal part of $h$ does no net work, by construction) gives
-$\dot E = v^\mathsf{T}\tau$: the mechanical energy's rate of change is exactly the power the
+The equation of motion being integrated is $\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) = \boldsymbol{\tau}$, with $\boldsymbol{\tau}$ set below to
+pure joint damping. Multiplying both sides by $\boldsymbol{v}^{\mathsf T}$ and using the standard identity
+$\boldsymbol{v}^{\mathsf T}(\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})) = \frac{d}{dt}\big(\tfrac{1}{2} \boldsymbol{v}^{\mathsf T}\boldsymbol{M}(\boldsymbol{q})\boldsymbol{v} + V(\boldsymbol{q})\big)$ (kinetic
+plus potential energy — the Coriolis/centrifugal part of $\boldsymbol{h}$ does no net work, by construction) gives
+$\dot{E} = \boldsymbol{v}^{\mathsf T}\boldsymbol{\tau}$: the mechanical energy's rate of change is exactly the power the
 generalized force delivers. That is the one identity this whole example checks numerically. The
 energy function is called at `t = 0`, then again at the end, so it needs to recompute both terms
 from whatever `(q, v)` happen to be at the time — nothing is cached between calls:
@@ -51,16 +52,16 @@ const auto energy = [&] {
 };
 ```
 
-> **`crba(model, workspace, q, M)`** — the dense joint-space mass matrix $M(q)$ (row-major, `nv x
-> nv`); here it supplies the kinetic-energy quadratic form $\tfrac12 v^\mathsf{T}Mv$.
+> **`crba(model, workspace, q, M)`** — the dense joint-space mass matrix $\boldsymbol{M}(\boldsymbol{q})$ (row-major, `nv x
+> nv`); here it supplies the kinetic-energy quadratic form $\tfrac{1}{2} \boldsymbol{v}^{\mathsf T}\boldsymbol{M}\boldsymbol{v}$.
 > **`center_of_mass(model, workspace, q, com)`** — the world-frame center of mass (position only,
 > since velocity/acceleration aren't needed for potential energy); `model.gravity()` points down, so
 > `-mass * gravity.dot(com)` works out to $+mgh$ with the usual sign convention.
 
-The control law is pure joint viscous damping, $\tau = -c v$ — nothing else acts on the arm, which
-is exactly what makes the energy balance a clean check. Substituting into $\dot E = v^\mathsf{T}\tau$
-gives $\dot E = -c\,v^\mathsf{T}v \le 0$: the energy is monotonically non-increasing, and its exact
-rate of loss is the same quantity accumulated on the right below, so integrating $-\dot E$ over the
+The control law is pure joint viscous damping, $\boldsymbol{\tau} = -c\,\boldsymbol{v}$ — nothing else acts on the arm, which
+is exactly what makes the energy balance a clean check. Substituting into $\dot{E} = \boldsymbol{v}^{\mathsf T}\boldsymbol{\tau}$
+gives $\dot{E} = -c\,\boldsymbol{v}^{\mathsf T}\boldsymbol{v} \le 0$: the energy is monotonically non-increasing, and its exact
+rate of loss is the same quantity accumulated on the right below, so integrating $-\dot{E}$ over the
 run should reproduce `dissipated` to within the integrator's own error:
 
 ```cpp
@@ -70,7 +71,7 @@ for (int i = 0; i < nv; ++i) {
 }
 ```
 
-`dissipated` accumulates $c\,v^\mathsf{T}v\,dt$ — a forward-Euler approximation of $\int -\dot E\,dt$
+`dissipated` accumulates $c\,\boldsymbol{v}^{\mathsf T}\boldsymbol{v}\,dt$ — a forward-Euler approximation of $\int -\dot{E}\,dt$
 — in the same loop that applies the torque, rather than being inferred from the trajectory
 afterward. The one physics call per step is
 `step_dynamics`, an example-local helper (not part of the library) that bundles the whole
@@ -97,7 +98,7 @@ inline void step_dynamics(const Model<double>& model, Workspace<double>& workspa
 
 The quantity worth looking at afterward is `energy(T) + dissipated - energy(0)`: by the power-balance
 identity above, this should be zero in continuous time — what's left plus what the damping removed
-should equal what you started with. Semi-implicit Euler doesn't satisfy $\dot E = v^\mathsf{T}\tau$
+should equal what you started with. Semi-implicit Euler doesn't satisfy $\dot{E} = \boldsymbol{v}^{\mathsf T}\boldsymbol{\tau}$
 exactly at any finite `dt` (it has a known first-order energy-drift error, the price of being an
 explicit, symplectic-like scheme rather than an implicit one), which is why this check uses a
 tolerance rather than requiring an exact match.

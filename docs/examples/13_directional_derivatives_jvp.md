@@ -14,14 +14,14 @@ specifically to prove the tangent-length convention holds even when `nq != nv`.
 
 ## Walkthrough
 
-Formally, a JVP evaluates the directional derivative of a map $f$ at $x$ along a direction
-$\delta x$:
+Formally, a JVP evaluates the directional derivative of a map $\boldsymbol{f}$ at $\boldsymbol{x}$ along a direction
+$\delta \boldsymbol{x}$:
 $$
-\mathrm df(x)[\delta x] = \left.\frac{d}{d\varepsilon}\right|_{\varepsilon=0} f(x+\varepsilon\,\delta x) = Jf(x)\,\delta x,
+\mathrm{d}\boldsymbol{f}(\boldsymbol{x})[\delta \boldsymbol{x}] = \left.\frac{d}{d\varepsilon}\right|_{\varepsilon=0} \boldsymbol{f}(\boldsymbol{x}+\varepsilon\,\delta \boldsymbol{x}) = \boldsymbol{J}\boldsymbol{f}(\boldsymbol{x})\,\delta \boldsymbol{x},
 $$
-computed without ever forming the Jacobian $Jf$ — only the (cheap) one-sided limit along one
-direction. The four functions below are four different $f$'s sharing this one definition, all fed
-the same random $\delta x = (dq, dv, dx)$:
+computed without ever forming the Jacobian $\boldsymbol{J}\boldsymbol{f}$ — only the (cheap) one-sided limit along one
+direction. The four functions below are four different $\boldsymbol{f}$'s sharing this one definition, all fed
+the same random $\delta \boldsymbol{x} = (d\boldsymbol{q}, d\boldsymbol{v}, d\boldsymbol{x})$:
 
 ```cpp
 Vec q(nq), v(nv), a(nv), dq(nv), dv(nv), dx(nv);
@@ -95,7 +95,7 @@ aba_jvp(model, workspace, jvp, q.data(), v.data(), tau_consistent.data(), dq.dat
 
 > **`aba_jvp(model, workspace, jvp, q, v, tau, dq, dv, dtau, a, da)`** — the directional
 > derivative of `aba`'s output along `(dq, dv, dtau)`; internally built from `rnea_jvp` plus a
-> matrix-free application of $M(q)^{-1}$ that *reuses* (not recomputes) the articulated-inertia
+> matrix-free application of $\boldsymbol{M}(\boldsymbol{q})^{-1}$ that *reuses* (not recomputes) the articulated-inertia
 > factorization `aba` itself leaves behind — never building a dense `Minv`.
 
 **`inverse_mass_matvec`**: `M(q)^-1 @ x`, with `x = dx`, never assembling `Minv` — `aba_jvp`'s own chain rule

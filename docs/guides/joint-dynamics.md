@@ -3,19 +3,22 @@
 Joint effects per velocity coordinate, off by default. With them, inverse dynamics is
 
 $$
-\tau = M(q)\,a + h(q, v) + k_a\,a + k_d\,v + k_f\,\frac{v}{\sqrt{v^2 + s^2}}
+\boldsymbol{\tau} = \boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{a} + \boldsymbol{h}(\boldsymbol{q}, \boldsymbol{v}) + \boldsymbol{K}_a\,\boldsymbol{a} + \boldsymbol{K}_d\,\boldsymbol{v} + \boldsymbol{K}_f\,\frac{\boldsymbol{v}}{\sqrt{\boldsymbol{v}^2 + s^2}}
 $$
+
+The diagonal matrices $\boldsymbol{K}_a$, $\boldsymbol{K}_d$, and $\boldsymbol{K}_f$ collect
+the per-coordinate parameters. The fraction and square root apply entry by entry.
 
 | Effect | Term | Parameter |
 |---|---|---|
-| armature (rotor inertia) | $k_a\,a$, added to the mass matrix's diagonal | `armature`, `nv` values |
-| viscous damping | $k_d\,v$ | `damping`, `nv` values |
-| Coulomb friction, smoothed | $k_f\,v / \sqrt{v^2 + s^2}$ | `friction`, `nv` values, and a velocity scale $s$ |
+| armature (rotor inertia) | $\boldsymbol{K}_a\,\boldsymbol{a}$, added to the mass matrix's diagonal | `armature`, `nv` values |
+| viscous damping | $\boldsymbol{K}_d\,\boldsymbol{v}$ | `damping`, `nv` values |
+| Coulomb friction, smoothed | $\boldsymbol{K}_f\,\boldsymbol{v} / \sqrt{\boldsymbol{v}^2 + s^2}$ | `friction`, `nv` values, and a velocity scale $s$ |
 
 - **Everything follows:** every dynamics algorithm, derivative, JVP and VJP, on every backend.
 - **Forward dynamics** treats damping and friction as torques that oppose the motion.
 - **Smoothed friction.** A true sign function has no useful gradient. A smaller scale $s$ is closer to
-  Coulomb friction but stiffer: the largest slope is $k_f / s$, which can make gradients large and explicit
+  Coulomb friction but stiffer: coordinate $k$ has its largest slope $(\boldsymbol{K}_f)_{kk}/s$ at zero speed, which can make gradients large and explicit
   integration unstable.
 - **Mimic joints:** the values belong to the independent coordinates in `q` and `v`.
 

@@ -30,7 +30,7 @@ namespace articulus::cuda
      * @f$\partial\tau_j/\partial v_k=(C^c_j)^{\mathsf T}s_j\cdot s_k-I^c_js_j\cdot e_k@f$ for
      * @f$k@f$ on the root path of
      * @f$j@f$'s subtree relation; zero otherwise.
-     * @layout Robot-major, dense: robot `r`\'s row-major `nv x nv` block at `r * nv * nv`.
+     * @layout Robot-major, dense: robot `r`'s row-major `nv x nv` block at `r * nv * nv`.
      * @hint The exact identity @f$(\partial\tau/\partial
      * v)\,v=2(\mathrm{RNEA}(q,v,a)-\mathrm{RNEA}(q,0,a))@f$ is a handy test.
      */

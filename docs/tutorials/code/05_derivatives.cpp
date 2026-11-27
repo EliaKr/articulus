@@ -1,4 +1,5 @@
 // Tutorial 5: analytical derivatives as dense matrices. Run from the repository root.
+// --8<-- [start:setup]
 #include "tutorial.hpp"
 
 #include <articulus/algorithm/aba_derivatives.hpp>
@@ -30,6 +31,7 @@ int main()
         dq[i] = normal(rng);
     }
     articulus::Workspace<double> workspace(model);
+    // --8<-- [end:setup]
 
     // --8<-- [start:rnea]
     articulus::DerivativeWorkspace<double> derivatives(model); // scratch, reused like Workspace
