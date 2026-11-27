@@ -20,8 +20,7 @@ namespace articulus::simd::detail
     {
         validate_step(dt);
         aba_keep_factors(model, workspace, factors, q, v, tau, external_forces, a, contacts);
-        step_axpy(v, dt, a, v_next, step_size(model, workspace));
-        step_integrate(model, workspace, q, v_next, dt, q_next);
+        step_advance(model, workspace, q, v, a, dt, q_next, v_next);
     }
 
     // step_vjp()'s cotangents from what step_keep_factors() left in `factors` and `a` for the

@@ -195,8 +195,7 @@ namespace articulus::simd::detail
         const ConstraintResult<T> result
             = constrained_aba_keep_factors(model, workspace, set, q, v, effective, settings, kept,
                 a, lambda, references, ConstraintExternal<T> { external_forces });
-        step_axpy(v, dt, a, v_next, step_size(model, workspace));
-        step_integrate(model, workspace, q, v_next, dt, q_next);
+        step_advance(model, workspace, q, v, a, dt, q_next, v_next);
         return result;
     }
 
@@ -221,7 +220,7 @@ namespace articulus::simd::detail
             T* applied_q_bar = storage.da.data();
             detail::contact_jacobian_transpose_matvec_vjp(
                 model, workspace, *applied, q, tau_bar, storage.dtau.data(), applied_q_bar);
-            step_add(applied_q_bar, q_bar, step_size(model, workspace));
+            step_add_robots(model, workspace, applied_q_bar, q_bar);
         }
         step_reverse_finish(model, workspace, q_bar, v_bar);
     }
