@@ -1517,6 +1517,7 @@ namespace articulus
                             u < alive_offset_[static_cast<std::size_t>(parent) + 1]; ++u) {
                             if (alive_vars_[static_cast<std::size_t>(u)] == cluster) {
                                 slot = u - alive_offset_[static_cast<std::size_t>(parent)];
+                                break;
                             }
                         }
                     }
@@ -1552,7 +1553,7 @@ namespace articulus
             parent_.push_back(parent);
             joint_models_.push_back(joint);
             joint_info_.push_back(std::move(joint_info));
-            joint_info_views_.push_back(joint_info_[index].view());
+            joint_info_views_.push_back(joint_info_[static_cast<std::size_t>(index)].view());
             Xtree_.push_back(xtree);
             inertia_.push_back(inertia);
             joint_nq_.push_back(nq);
@@ -1569,9 +1570,11 @@ namespace articulus
                 tree_ancestor_column_offset_.push_back(0);
             }
             if (parent >= 0) {
+                const std::size_t parent_index = static_cast<std::size_t>(parent);
                 const std::vector<std::int32_t> path(
-                    tree_ancestor_columns_.begin() + tree_ancestor_column_offset_[parent],
-                    tree_ancestor_columns_.begin() + tree_ancestor_column_offset_[parent + 1]);
+                    tree_ancestor_columns_.begin() + tree_ancestor_column_offset_[parent_index],
+                    tree_ancestor_columns_.begin()
+                        + tree_ancestor_column_offset_[parent_index + 1]);
                 tree_ancestor_columns_.insert(
                     tree_ancestor_columns_.end(), path.begin(), path.end());
             }
@@ -1619,17 +1622,22 @@ namespace articulus
                 ancestor_column_offset_.push_back(0);
             }
             if (parent >= 0) {
+                const std::size_t parent_index = static_cast<std::size_t>(parent);
                 const std::vector<std::int32_t> path(
-                    ancestor_columns_.begin() + ancestor_column_offset_[parent],
-                    ancestor_columns_.begin() + ancestor_column_offset_[parent + 1]);
+                    ancestor_columns_.begin() + ancestor_column_offset_[parent_index],
+                    ancestor_columns_.begin() + ancestor_column_offset_[parent_index + 1]);
                 ancestor_columns_.insert(ancestor_columns_.end(), path.begin(), path.end());
             }
             for (int column = 0; column < nv; ++column) {
                 // The parent's path ends with the last coordinate above this body.
                 std::int32_t before = column > 0 ? nv_ + column - 1 : -1;
-                if (column == 0 && parent >= 0
-                    && ancestor_column_offset_[parent + 1] > ancestor_column_offset_[parent]) {
-                    before = ancestor_columns_[ancestor_column_offset_[parent + 1] - 1];
+                if (column == 0 && parent >= 0) {
+                    const std::size_t parent_index = static_cast<std::size_t>(parent);
+                    if (ancestor_column_offset_[parent_index + 1]
+                        > ancestor_column_offset_[parent_index]) {
+                        before = ancestor_columns_[static_cast<std::size_t>(
+                            ancestor_column_offset_[parent_index + 1] - 1)];
+                    }
                 }
                 coordinate_parent_.push_back(before);
                 coordinate_chain_.push_back(nv_ + column - 1);
