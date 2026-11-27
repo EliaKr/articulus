@@ -34,9 +34,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Graphviz
-        run: sudo apt-get update && sudo apt-get install -y graphviz
-
       - name: Install Doxygen
         run: |
           curl -fsSL "https://github.com/doxygen/doxygen/releases/download/Release_${DOXYGEN_VERSION//./_}/doxygen-${DOXYGEN_VERSION}.linux.bin.tar.gz" \
@@ -60,13 +57,10 @@ jobs:
         run: |
           doxygen --version
           doxygen docs/Doxyfile
-          python3 scripts/doxygen/build_search_index.py docs/api/xml docs/api/html
+          python3 scripts/doxygen/cpp_reference.py docs/api/xml docs/reference/cpp
 
       - name: Build the site
-        run: |
-          "$RUNNER_TEMP/docvenv/bin/zensical" build --clean --strict
-          mkdir -p site/reference/cpp
-          cp -r docs/api/html/. site/reference/cpp/
+        run: '"$RUNNER_TEMP/docvenv/bin/zensical" build --clean --strict'
 
       # Pull requests only build the site
       - name: Deploy website

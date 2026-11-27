@@ -270,8 +270,9 @@ namespace articulus::simd
             generalized_accelerations_valid_ = false;
         }
 
-        /** @copydoc Workspace::upload_inertias(const std::vector<int>&, const
-         * std::vector<SpatialInertia<T>>&) */
+        // clang-format off
+        /** @copydoc Workspace::upload_inertias(const std::vector<int>&, const std::vector<SpatialInertia<T>>&) */
+        // clang-format on
         void upload_inertias(
             const std::vector<int>& robots, const std::vector<SpatialInertia<T>>& inertias)
         {
@@ -329,10 +330,9 @@ namespace articulus::simd
             generalized_accelerations_valid_ = false;
         }
 
-        /**
-         * @copydoc Workspace::upload_friction(const std::vector<int>&, const std::vector<T>&, const
-         * std::vector<T>&)
-         */
+        // clang-format off
+        /** @copydoc Workspace::upload_friction(const std::vector<int>&, const std::vector<T>&, const std::vector<T>&) */
+        // clang-format on
         void upload_friction(const std::vector<int>& robots, const std::vector<T>& friction,
             const std::vector<T>& velocity_scale)
         {

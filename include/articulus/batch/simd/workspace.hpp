@@ -1017,14 +1017,27 @@ namespace articulus::simd
                 T(0), armature_view_, armature_stride_);
         }
 
-        /** @copydoc upload_armature(const std::vector<T>&) */
+        // clang-format off
+        /**
+         * @brief Give every robot its own joint damping, without changing the model.
+         * @param damping `damping[robot * nv + coordinate]`.
+         * @throws std::invalid_argument When the size is wrong or a value is negative or not finite.
+         */
+        // clang-format on
         void upload_damping(const std::vector<T>& damping)
         {
             upload_joint_values(all_robots(), damping, "damping", false, robot_damping_, damping_,
                 T(0), damping_view_, damping_stride_);
         }
 
-        /** @copydoc upload_armature(const std::vector<int>&, const std::vector<T>&) */
+        // clang-format off
+        /**
+         * @brief `upload_damping` for some robots only; the others keep their values.
+         * @param robots The robots to change, each at most once.
+         * @param damping `damping[i * nv + coordinate]` for `robots[i]`.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
+         */
+        // clang-format on
         void upload_damping(const std::vector<int>& robots, const std::vector<T>& damping)
         {
             upload_joint_values(robots, damping, "damping", false, robot_damping_, damping_, T(0),

@@ -20,19 +20,19 @@ The documentation has three parts, all built from sources in the repository:
 | Part | Sources | Tool |
 |---|---|---|
 | the site: tutorials, guides, concepts, differentiation, mathematics, examples, benchmarks, FAQ | `docs/**/*.md`, `zensical.toml` | [Zensical](https://zensical.org) |
-| the C++ API reference | the public headers' comments, `docs/Doxyfile`, `docs/doxygen/` | Doxygen |
+| the C++ API reference | the public headers' comments, `docs/Doxyfile`, `scripts/doxygen/` | Doxygen XML + `cpp_reference.py` |
 | the mathematics and implementation guides | `docs/math/`, `docs/implementation/` | LaTeX |
 
 Configure with `-DARTICULUS_BUILD_DOCS=ON` and build `articulus_site` (it needs `zensical`, from
-`pip install zensical`, and Doxygen): it runs Doxygen into `docs/api/`, builds the site into `site/`, and copies
-the reference into `site/reference/cpp/`. Neither `site/` nor `docs/api/` is tracked. While writing, `zensical
-serve` previews the site on `localhost:8000` and rebuilds it on every save. By hand:
+`pip install zensical`, and Doxygen): it runs Doxygen into `docs/api/xml/`, generates native Zensical
+Markdown pages under `docs/reference/cpp/`, and builds the site into `site/`. None of `site/`, `docs/api/`,
+or `docs/reference/cpp/` is tracked. While writing, `zensical serve` previews the site on `localhost:8000`
+and rebuilds it on every save. By hand:
 
 ```sh
 doxygen docs/Doxyfile
-python3 scripts/doxygen/build_search_index.py docs/api/xml docs/api/html
-zensical build --clean
-cmake -E copy_directory docs/api/html site/reference/cpp
+python3 scripts/doxygen/cpp_reference.py docs/api/xml docs/reference/cpp
+zensical build --clean --strict
 ```
 
 Rules for the site:
@@ -52,9 +52,11 @@ Rules for the site:
   docs/benchmarks/figures` draws the figures.
 * **Current numbers only.** The pages state what is true now; history belongs in the changelog.
 
-The Doxygen reference covers the public headers only, with `docs/doxygen/mainpage.md` as its front page. It uses the
-vendored [Doxygen Awesome](https://github.com/jothepro/doxygen-awesome-css) theme (`docs/doxygen/awesome/`, MIT) plus
-`docs/doxygen/articulus-theme.css`, in the site's colors. Its `@guide` citations link to the PDFs at the site's root.
+The C++ reference covers the public headers only: `scripts/doxygen/doxygen_filter.py` hides `protected:` and
+`private:` class sections before Doxygen parses them into XML, and `scripts/doxygen/cpp_reference.py` renders
+that XML as Zensical Markdown pages under `docs/reference/cpp/` using Zensical's native `.doc` styling,
+theme, MathJax rendering, and full-text search. Its `@guide` citations resolve automatically to the PDFs at
+the site's root.
 
 The two PDF documents (`articulus_math.pdf`, `articulus_implementation.pdf`) live next to their
 sources in `docs/`. Configure with `-DARTICULUS_BUILD_DOCS=ON` and build the `articulus_pdfs` target (it
@@ -96,15 +98,10 @@ finite differences, tangent/adjoint pairings, and complete rollout and controlle
 it before building the site. The website's prose, examples, and diagrams are maintained directly;
 there is no PDF-to-web generation step.
 
-The search box is not Doxygen's: Doxygen lists every overload and member alphabetically, so a
-query like `aba` buries the documented routine. `build_search_index.py` reads the XML and writes
-one entry per qualified name (overloads and explicit specializations collapsed, linked to the
-best-documented overload); `docs/doxygen/articulus-search.js` ranks by name match, symbol kind,
-namespace (`articulus::` before `simd`/`cuda` before class members) and documentation. Press `/`
-to focus it. Without the second step the search box shows no results, so always run both. The API reference includes
-the public headers only; private `detail` headers are excluded from the navigation. Doxygen is the
-lowest-friction generator for this C++17, template-heavy header API because it
-can consume comments without requiring a separate binding layer.
+The API reference covers the public headers only; private `detail` headers and non-public class sections are
+excluded. Doxygen is the lowest-friction parser for this C++17, template-heavy header API because it can
+consume comments without requiring a separate binding layer, while `scripts/doxygen/cpp_reference.py`
+integrates the rendered pages directly into the Zensical site and its search index.
 
 ## Documenting the API
 
@@ -131,6 +128,6 @@ Math has two delimiter conventions:
 * **Site Markdown (`docs/**/*.md`)** uses `pymdownx.arithmatex` (MathJax 3): `$...$` for inline
   expressions and `$$...$$` for display blocks, with standard LaTeX `\\` for matrix and aligned row
   breaks (do not quadruple-escape `\\\\`, which renders extra blank rows in MathJax).
-* **Doxygen comments** in C++ headers use Doxygen's LaTeX form: `\f$...\f$` inline and `\f[...\f]`
-  for display equations. The filter in `scripts/doxygen/md_math_filter.py` adapts Markdown math when
-  Doxygen ingests `docs/doxygen/mainpage.md`.
+* **Doxygen comments** in C++ headers use Doxygen's LaTeX form: `\f$...\f$` (or `@f$...@f$`) inline and
+  `\f[...\f]` (or `@f[...@f]`) for display equations; `cpp_reference.py` converts them to `$...$` and
+  `$$...$$` for MathJax.

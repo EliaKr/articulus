@@ -62,7 +62,10 @@ namespace articulus
     }
 
     // clang-format off
-    /** @overload @brief With contacts, `contacts.cotangents` receiving @f$\bar\lambda@f$ (or null). */
+    /**
+     * @overload
+     * @brief With contacts, `contacts.cotangents` receiving @f$\bar\lambda@f$ (or null).
+     */
     // clang-format on
     template <class T>
     void nonlinear_effects_vjp(const ModelView<T>& model, Workspace<T>& workspace,

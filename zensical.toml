@@ -3,8 +3,9 @@
 #     zensical build        # into site/
 #     zensical serve        # live preview on localhost:8000
 #
-# The C++ API reference is the Doxygen HTML (docs/Doxyfile), built separately and copied into
-# site/reference/cpp/ by the `articulus_docs` CMake target. Neither site/ nor docs/api/ is tracked.
+# The C++ API reference pages are generated into docs/reference/cpp/ from Doxygen's XML
+# (see docs/Doxyfile and scripts/doxygen/cpp_reference.py) by the `articulus_docs` CMake target.
+# Neither site/, docs/api/, nor docs/reference/cpp/ is tracked.
 
 [project]
 site_name = "Articulus Dynamics"
@@ -19,7 +20,6 @@ site_dir = "site"
 # docs/ also holds the LaTeX guides, the Doxygen configuration and generated Doxygen output.
 exclude_docs = """
 api/
-doxygen/
 Doxyfile
 common/
 implementation/
@@ -197,7 +197,38 @@ nav = [
     "developers/guides.md",
   ] },
   { "API" = [
-    { "C++ reference" = "reference/index.md" },
+    "reference/index.md",
+    { "articulus" = [
+      "reference/cpp/articulus/index.md",
+      { "Math" = "reference/cpp/articulus/math.md" },
+      { "Spatial algebra" = "reference/cpp/articulus/spatial.md" },
+      { "Manifolds & Lie groups" = "reference/cpp/articulus/manifold.md" },
+      { "Model, joints & contacts" = "reference/cpp/articulus/model.md" },
+      { "Workspaces & checks" = "reference/cpp/articulus/workspaces.md" },
+      { "Kinematics, Jacobians & COM" = "reference/cpp/articulus/kinematics.md" },
+      { "Dynamics & centroidal" = "reference/cpp/articulus/dynamics.md" },
+      { "Dynamics derivatives" = "reference/cpp/articulus/dynamics-derivatives.md" },
+      { "Contacts & constrained dynamics" = "reference/cpp/articulus/contacts.md" },
+      { "Configuration operations" = "reference/cpp/articulus/configuration.md" },
+    ] },
+    { "articulus::simd" = [
+      "reference/cpp/simd/index.md",
+      { "Kinematics, Jacobians & COM" = "reference/cpp/simd/kinematics.md" },
+      { "Dynamics & simulation steps" = "reference/cpp/simd/dynamics.md" },
+      { "Dynamics derivatives" = "reference/cpp/simd/dynamics-derivatives.md" },
+      { "Contacts & constrained dynamics" = "reference/cpp/simd/contacts.md" },
+      { "Configuration operations" = "reference/cpp/simd/configuration.md" },
+    ] },
+    { "articulus::cuda" = [
+      "reference/cpp/cuda/index.md",
+      { "Kinematics, Jacobians & COM" = "reference/cpp/cuda/kinematics.md" },
+      { "Dynamics & simulation steps" = "reference/cpp/cuda/dynamics.md" },
+      { "Dynamics derivatives" = "reference/cpp/cuda/dynamics-derivatives.md" },
+      { "Contacts & constrained dynamics" = "reference/cpp/cuda/contacts.md" },
+      { "Configuration operations" = "reference/cpp/cuda/configuration.md" },
+    ] },
+    { "articulus::urdf" = "reference/cpp/urdf.md" },
+    { "articulus::viz" = "reference/cpp/viz.md" },
   ] },
 ]
 
@@ -260,6 +291,7 @@ footnotes = {}
 md_in_html = {}
 tables = {}
 toc.permalink = true
+toc.toc_depth = 3
 pymdownx.arithmatex.generic = true
 pymdownx.betterem = {}
 pymdownx.caret = {}

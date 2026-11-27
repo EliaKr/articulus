@@ -1339,7 +1339,6 @@ namespace articulus::cuda
         // clang-format off
         /**
          * @brief `upload_inertias` for some robots only; the others keep their values.
-         * @param robots The robots to change.
          *
          * Makes one transfer of the changed values, however many robots change, and returns once
          * they are in place on every stream.
@@ -1465,7 +1464,13 @@ namespace articulus::cuda
                 model_.armature_stride);
         }
 
-        /** @copydoc upload_armature(const std::vector<T>&) */
+        // clang-format off
+        /**
+         * @brief Give every robot its own joint damping, without changing the model.
+         * @param damping `damping[robot * nv + coordinate]`.
+         * @throws std::invalid_argument When the size is wrong or a value is negative or not finite.
+         */
+        // clang-format on
         void upload_damping(const std::vector<T>& damping)
         {
             upload_joint_values(all_robots(),
@@ -1474,7 +1479,18 @@ namespace articulus::cuda
                 model_.damping_stride);
         }
 
-        /** @copydoc upload_armature(const std::vector<int>&, const std::vector<T>&) */
+        // clang-format off
+        /**
+         * @brief `upload_damping` for some robots only; the others keep their values.
+         *
+         * Makes one transfer of the changed values, however many robots change, and returns once
+         * they are in place on every stream.
+         *
+         * @param robots The robots to change, each at most once.
+         * @param damping `damping[i * nv + coordinate]` for `robots[i]`.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
+         */
+        // clang-format on
         void upload_damping(const std::vector<int>& robots, const std::vector<T>& damping)
         {
             upload_joint_values(robots,
