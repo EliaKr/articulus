@@ -297,6 +297,58 @@ namespace articulus_test::simd_configuration
         expect_small_rotation_result(difference, reference, "SIMD difference()");
     }
 
+    // Relative rotations at and just below pi take the packed SO(3) logarithm's near-pi branch,
+    // which once returned the unit axis instead of axis * theta. Checked as a round trip
+    // (integrate(q_from, difference(q_from, q_to)) == q_to), which does not depend on the sign
+    // of the axis the logarithm picks at pi.
+    template <class T, int Width> void test_near_pi_difference_round_trip()
+    {
+        const int batch = 2 * Width + 1;
+        const auto model = make_small_rotation_model<T>();
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const T pi = articulus::math::constants<T>::pi;
+        const T step = articulus::math::constants<T>::sqrt_epsilon;
+        const auto axis = articulus::Vec3<T> { T(1), T(2), T(3) }.normalized();
+        std::vector<T> q_from(static_cast<std::size_t>(nq) * batch);
+        std::vector<T> q_to(q_from.size());
+        for (int robot = 0; robot < batch; ++robot) {
+            T* from = q_from.data() + static_cast<std::size_t>(robot) * nq;
+            T* to = q_to.data() + static_cast<std::size_t>(robot) * nq;
+            articulus::neutral(model, from);
+            articulus::neutral(model, to);
+            from[4] = T(0.1);
+            from[5] = T(-0.2);
+            from[6] = T(0.3);
+            const auto rotation = articulus::Quaternion<T>::exp(axis * (pi - T(robot % 4) * step));
+            to[0] = rotation.w;
+            to[1] = rotation.x;
+            to[2] = rotation.y;
+            to[3] = rotation.z;
+            to[4] = T(0.4);
+            to[5] = T(0.5);
+            to[6] = T(-0.6);
+        }
+        articulus::simd::Workspace<T, Width> workspace(model, batch, 1);
+        std::vector<T> difference(static_cast<std::size_t>(nv) * batch);
+        articulus::simd::difference(
+            model, workspace, q_from.data(), q_to.data(), difference.data());
+        const T tolerance = T(64) * step;
+        for (int robot = 0; robot < batch; ++robot) {
+            const T* from = q_from.data() + static_cast<std::size_t>(robot) * nq;
+            const T* to = q_to.data() + static_cast<std::size_t>(robot) * nq;
+            std::vector<T> back(static_cast<std::size_t>(nq));
+            articulus::integrate(model, from,
+                difference.data() + static_cast<std::size_t>(robot) * nv, T(1), back.data());
+            const T dot = back[0] * to[0] + back[1] * to[1] + back[2] * to[2] + back[3] * to[3];
+            expect_near(std::abs(dot), T(1), tolerance, "SIMD near-pi difference rotation");
+            for (int coordinate = 4; coordinate < 7; ++coordinate) {
+                expect_near(back[static_cast<std::size_t>(coordinate)], to[coordinate], tolerance,
+                    "SIMD near-pi difference translation");
+            }
+        }
+    }
+
     // The packed quaternion exponential must be accurate at every angle. Its
     // small-angle branch once normalized (1, w/2), which is only right to
     // O(theta^2): up to ~300 double eps just below the cutoff. The reference is an
@@ -557,6 +609,20 @@ namespace articulus_test::simd_configuration
                 } },
             { "small_rotation_difference_accuracy<double, 1>",
                 [] { test_small_rotation_difference_accuracy<double, 1>(); } },
+            { "near_pi_difference_round_trip<float, native>",
+                [] {
+                    test_near_pi_difference_round_trip<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
+            { "near_pi_difference_round_trip<float, 1>",
+                [] { test_near_pi_difference_round_trip<float, 1>(); } },
+            { "near_pi_difference_round_trip<double, native>",
+                [] {
+                    test_near_pi_difference_round_trip<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "near_pi_difference_round_trip<double, 1>",
+                [] { test_near_pi_difference_round_trip<double, 1>(); } },
             { "packed_quaternion_exp_accuracy<float, native>",
                 [] {
                     test_packed_quaternion_exp_accuracy<float,

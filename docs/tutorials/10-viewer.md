@@ -2,7 +2,8 @@
 
 Articulus has a small browser viewer for checking that a URDF loads as intended, watching a simulation,
 or debugging a controller. It is a web server inside your program: open the printed address in any
-browser, on the same machine or over the network.
+browser on the same machine, or from another one through an SSH tunnel that keeps the port number
+([Viewer](../guides/viewer.md)).
 
 ![The viewer showing the Go2 quadruped](../assets/viewer/go2.webp)
 

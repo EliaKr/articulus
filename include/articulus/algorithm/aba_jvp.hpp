@@ -328,6 +328,9 @@ namespace articulus
         const SpatialForce<T>* external_forces, const SpatialForce<T>* external_force_tangents,
         const ContactForces<T>& contacts, T* a, T* da)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         aba_jvp(model.view(), workspace, jvp, q, v, tau, dq, dv, dtau, external_forces,
             external_force_tangents, contacts, a, da);
     }

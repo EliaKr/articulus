@@ -47,7 +47,8 @@ threads, and what a call costs. The other guides show the Python API of each top
 - **Sizes and indices** of inputs (`q`, `v`, `external_forces`, a batch's `(robots, dims)`, body and frame
   indices) are checked only in a build with runtime validation (`arti.has_runtime_validation`). The default
   build adds no cost per call.
-- **`out=` shapes** are always checked.
+- **`out=` shapes** and stale workspaces/batches (created before the model changed structure via `add_body`
+  or `add_frame`) are always checked (`ValueError`).
 - [Errors and invalid input](errors.md) has the whole contract.
 
 ## Copies and `out=`

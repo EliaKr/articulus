@@ -9,8 +9,7 @@
 // the group is done, and the backward copies it back before running the reverse pass on it. Only
 // the transforms and the forces are kept: the backward rebuilds the body velocities and
 // accelerations from them (two cheap sweeps), which halves what goes through memory, and saves
-// more than it costs only while that traffic stays small (measured, ~/articulus-alpha/
-// saved-forward/PLAN.md).
+// more than it costs only while that traffic stays small (measured).
 
 #include <articulus/algorithm/simd/detail/contacts.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>

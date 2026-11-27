@@ -294,6 +294,14 @@ namespace articulus::simd
     void aba_derivatives(
         const Model<T>& model, Batch<T, Width>& batch, T* ddq_dq, T* ddq_dv, T* ddq_dtau)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, batch.workspace());
+        const std::size_t nv2
+            = static_cast<std::size_t>(batch.batch_size()) * model.nv() * model.nv();
+        articulus::detail::require_buffer(ddq_dq, nv2, "ddq_dq output");
+        articulus::detail::require_buffer(ddq_dv, nv2, "ddq_dv output");
+        articulus::detail::require_buffer(ddq_dtau, nv2, "ddq_dtau output");
+#endif
         aba_derivatives_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(),
             batch.tau_data(), batch.external_forces_data(), ddq_dq, ddq_dv, ddq_dtau,
             batch.a_data());
@@ -311,6 +319,14 @@ namespace articulus::simd
     void aba_derivatives(
         const Model<T>& model, BatchView<T, Width>& batch, T* ddq_dq, T* ddq_dv, T* ddq_dtau)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, batch.workspace());
+        const std::size_t nv2
+            = static_cast<std::size_t>(batch.batch_size()) * model.nv() * model.nv();
+        articulus::detail::require_buffer(ddq_dq, nv2, "ddq_dq output");
+        articulus::detail::require_buffer(ddq_dv, nv2, "ddq_dv output");
+        articulus::detail::require_buffer(ddq_dtau, nv2, "ddq_dtau output");
+#endif
         aba_derivatives_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(),
             batch.tau_data(), batch.external_forces_data(), ddq_dq, ddq_dv, ddq_dtau,
             batch.a_data());

@@ -209,3 +209,35 @@ def test_contact_sets_of_any_size_after_growing_and_reallocating(go2):
         for got, want in zip((cu.contact_jacobian_cuda(b), cu.contact_acceleration_cuda(b)),
                              reference(contacts)):
             assert torch.equal(got, want)
+
+
+def allocation_stream(tensor):
+    """The stream PyTorch's caching allocator assigned `tensor`'s memory to."""
+    address = tensor.data_ptr()
+    for segment in torch.cuda.memory._snapshot()["segments"]:
+        if segment["address"] <= address < segment["address"] + segment["total_size"]:
+            return segment["stream"]
+    raise AssertionError("tensor not found in the allocator's snapshot")
+
+
+def test_outputs_are_allocated_on_the_calls_stream(go2):
+    """An output a call allocates belongs to its stream=, not to PyTorch's current one: memory free
+    there, and freed after the call's work there."""
+    q, v, tau = state(go2)
+    b = batch(go2, q, v, tau)
+    xi = torch.zeros(ROBOTS, 6, dtype=torch.float64, device="cuda")
+    side = torch.cuda.Stream()
+    side.wait_stream(torch.cuda.current_stream())
+    current = torch.cuda.current_stream().cuda_stream
+    outputs = {
+        "aba": cu.aba_cuda(b, stream=side.cuda_stream),                      # the batch's calls
+        "se3_exp": cu.se3_exp_cuda(xi, stream=side.cuda_stream),             # the manifold maps
+        "frame_kinematics": cu.frame_kinematics_cuda(
+            b, [go2.frame_index("FL_foot")], stream=side.cuda_stream)[0],
+    }
+    torch.cuda.synchronize()
+    for name, tensor in outputs.items():
+        assert allocation_stream(tensor) == side.cuda_stream, name
+    assert allocation_stream(cu.aba_cuda(b)) == current      # stream= the current one
+    with torch.cuda.stream(side):
+        assert allocation_stream(cu.aba_cuda(b, stream=0)) == 0

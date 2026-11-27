@@ -25,6 +25,7 @@
 #include <initializer_list>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -34,6 +35,10 @@
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 #include <immintrin.h>
+#endif
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <pthread.h>
 #endif
 
 namespace articulus::simd
@@ -90,6 +95,27 @@ namespace articulus::simd::detail
         }
     }
 
+    // How many times this process was forked, counted in the child: workers started under another
+    // count belong to a parent process, and their threads do not exist in this one.
+    inline std::atomic<unsigned>& fork_count_storage()
+    {
+        static std::atomic<unsigned> count { 0 };
+        return count;
+    }
+
+    inline unsigned fork_count()
+    {
+#if defined(__unix__) || defined(__APPLE__)
+        static const bool registered = [] {
+            return ::pthread_atfork(nullptr, nullptr, [] {
+                fork_count_storage().fetch_add(1, std::memory_order_relaxed);
+            }) == 0;
+        }();
+        static_cast<void>(registered);
+#endif
+        return fork_count_storage().load(std::memory_order_relaxed);
+    }
+
     // A workspace owns one executor because all SIMD algorithms already share
     // the same batch-shaped scratch storage. Jobs are independent packed robot
     // groups; the body recursion remains inside one job.
@@ -99,6 +125,10 @@ namespace articulus::simd::detail
     // the work. After a call the workers spin on the generation counter for `spin_time`, and the
     // caller spins on the remaining-worker count for as long, before either sleeps on its
     // condition variable; the mutex and the notifications are only taken when someone sleeps.
+    //
+    // fork() copies the pool but not its workers, and a lock a worker held stays held in the
+    // child. A pool used in a forked child (multiprocessing, a DataLoader's workers) starts workers
+    // of its own at its first parallel call, over fresh synchronization objects.
     class ThreadPool
     {
     public:
@@ -119,18 +149,17 @@ namespace articulus::simd::detail
             if (team_.parallel != nullptr) {
                 return;
             }
-            try {
-                workers_.reserve(static_cast<std::size_t>(thread_count_ - 1));
-                for (int worker = 1; worker < thread_count_; ++worker) {
-                    workers_.emplace_back([this, worker] { worker_loop(worker); });
-                }
-            } catch (...) {
-                shutdown();
-                throw;
-            }
+            start_workers();
         }
 
-        ~ThreadPool() { shutdown(); }
+        ~ThreadPool()
+        {
+            if (fork_count_ == fork_count()) {
+                shutdown();
+            } else {
+                forget_parent_workers();
+            }
+        }
 
         ThreadPool(const ThreadPool&) = delete;
         ThreadPool& operator=(const ThreadPool&) = delete;
@@ -156,6 +185,9 @@ namespace articulus::simd::detail
             if (team_.parallel != nullptr) {
                 run_on_team(count, function);
                 return;
+            }
+            if (fork_count_ != fork_count()) {
+                restart_after_fork();
             }
 
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -209,6 +241,48 @@ namespace articulus::simd::detail
         bool uses_external_team() const { return team_.parallel != nullptr; }
 
     private:
+        void start_workers()
+        {
+            fork_count_ = fork_count();
+            try {
+                workers_.reserve(static_cast<std::size_t>(thread_count_ - 1));
+                for (int worker = 1; worker < thread_count_; ++worker) {
+                    workers_.emplace_back([this, worker] { worker_loop(worker); });
+                }
+            } catch (...) {
+                shutdown();
+                throw;
+            }
+        }
+
+        void restart_after_fork()
+        {
+            forget_parent_workers();
+            start_workers();
+        }
+
+        // In a forked child the parent's workers do not exist: their threads cannot be joined or
+        // destroyed (they are joinable), and the mutex or a condition variable may be held. The
+        // storage is reused without running those destructors, which nothing depends on.
+        void forget_parent_workers()
+        {
+            new (&workers_) std::vector<std::thread>();
+            new (&mutex_) std::mutex();
+            new (&start_condition_) std::condition_variable();
+            new (&done_condition_) std::condition_variable();
+            task_object_ = nullptr;
+            task_call_ = nullptr;
+            failure_ = nullptr;
+            cancelled_.store(false, std::memory_order_relaxed);
+            remaining_workers_.store(0, std::memory_order_relaxed);
+            sleeping_workers_.store(0, std::memory_order_relaxed);
+            caller_sleeping_.store(false, std::memory_order_relaxed);
+            stopping_.store(false, std::memory_order_relaxed);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            running_.store(false, std::memory_order_relaxed);
+#endif
+        }
+
         // The whole team is asked for even when fewer threads have work: OpenMP destroys the
         // threads of a team that shrinks, and the framework's next parallel region would have to
         // start them again. Threads beyond thread_count_ have no scratch, so they return at once.
@@ -357,6 +431,8 @@ namespace articulus::simd::detail
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         std::atomic<bool> running_ { false };
 #endif
+        // fork_count() when the workers started.
+        unsigned fork_count_ { 0 };
     };
 
 } // namespace articulus::simd::detail

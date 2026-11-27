@@ -10,6 +10,7 @@
 #include <articulus/manifold/quaternion.hpp>
 #include <articulus/math/detail/functions.hpp>
 
+#include <limits>
 #include <utility>
 
 namespace articulus
@@ -322,9 +323,13 @@ namespace articulus
         // error grows like eps / theta^2, so float lost about 200 eps near
         // 1.7 degrees. Writing 1 - cos(theta) = 2 sin^2(theta/2) removes the
         // cancellation from alpha at every angle in (0, pi]. beta is still a
-        // difference, but it only ever multiplies terms of size theta^2 (w w^T
-        // or K^2), so its absolute error in the result stays about eps.
-        // Below the small-angle cutoff the Taylor series is used instead.
+        // difference and loses about 12 eps / theta^2 relative; the Jacobian
+        // inverse and the logarithm multiply it by theta^2-sized terms only, but
+        // the SE(3) Jacobians' correction term multiplies it by theta-sized ones.
+        // Below theta^2 = 1 the Taylor series of beta (coefficients
+        // |B_(2k+2)| / (2k+2)!, B the Bernoulli numbers) is used instead, with
+        // alpha = 1 - theta^2 beta: 5 terms (float) or 10 (double) truncate below
+        // eps there, and above it the closed form is within a few eps.
         struct InverseJacobianCoefficients
         {
             T alpha;
@@ -333,9 +338,21 @@ namespace articulus
 
         ARTICULUS_HD static InverseJacobianCoefficients inverse_jacobian_coefficients(T theta2)
         {
-            if (theta2 < math::constants<T>::small_angle_squared) {
-                const T theta4 = theta2 * theta2;
-                return { T(1) - theta2 / T(12) - theta4 / T(720), T(1) / T(12) + theta2 / T(720) };
+            if (theta2 < T(1)) {
+                T beta = T(0);
+                if constexpr (std::numeric_limits<T>::digits > 24) {
+                    beta = T(2.1748686985580619e-16);
+                    beta = T(8.5860620562778446e-15) + theta2 * beta;
+                    beta = T(3.3896802963225829e-13) + theta2 * beta;
+                    beta = T(1.3382536530684679e-11) + theta2 * beta;
+                    beta = T(5.2841901386874932e-10) + theta2 * beta;
+                }
+                beta = T(2.0876756987868099e-8) + theta2 * beta;
+                beta = T(8.2671957671957672e-7) + theta2 * beta;
+                beta = T(3.3068783068783069e-5) + theta2 * beta;
+                beta = T(1.3888888888888889e-3) + theta2 * beta;
+                beta = T(8.3333333333333333e-2) + theta2 * beta;
+                return { T(1) - theta2 * beta, beta };
             }
             const T half_angle = math::sqrt(theta2) * T(0.5);
             const T alpha = half_angle * math::cos(half_angle) / math::sin(half_angle);
@@ -374,8 +391,35 @@ namespace articulus
         // clang-format on
         ARTICULUS_HD static T right_jacobian_beta_dot_over_theta(T theta2)
         {
-            if (theta2 < math::constants<T>::small_angle_squared) {
-                return T(1) / T(360);
+            // The closed form below cancels two terms of size 2/theta^4 against a value near
+            // 1/360, so it loses about 720 eps/theta^4 relative. Up to theta^2 = 4 the Taylor
+            // series in theta^2 is used instead: its coefficients are 2 (k+1) |B_(2k+4)| / (2k+4)!
+            // (B the Bernoulli numbers), it converges below theta = 2 pi, and 9 terms (float) or
+            // 18 (double) truncate below eps there; above it the closed form is within about
+            // 20 eps.
+            if (theta2 < T(4)) {
+                T series = T(0);
+                if constexpr (std::numeric_limits<T>::digits > 24) {
+                    series = T(3.3612243325542161e-29);
+                    series = T(1.2532382798262055e-27) + theta2 * series;
+                    series = T(4.6565519219675677e-26) + theta2 * series;
+                    series = T(1.7234372006616607e-24) + theta2 * series;
+                    series = T(6.3502668665455126e-23) + theta2 * series;
+                    series = T(2.3279145310297622e-21) + theta2 * series;
+                    series = T(8.4832968951107219e-20) + theta2 * series;
+                    series = T(3.0699822308787551e-18) + theta2 * series;
+                    series = T(1.1018005656720459e-16) + theta2 * series;
+                }
+                series = T(3.9147636574045114e-15) + theta2 * series;
+                series = T(1.3737699290044551e-13) + theta2 * series;
+                series = T(4.745552414851616e-12) + theta2 * series;
+                series = T(1.6059043836821615e-10) + theta2 * series;
+                series = T(5.2841901386874932e-9) + theta2 * series;
+                series = T(1.6701405590294479e-7) + theta2 * series;
+                series = T(4.9603174603174603e-6) + theta2 * series;
+                series = T(1.3227513227513228e-4) + theta2 * series;
+                series = T(2.7777777777777778e-3) + theta2 * series;
+                return series;
             }
             const T theta = math::sqrt(theta2);
             const T half_sine = math::sin(theta * T(0.5));

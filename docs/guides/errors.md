@@ -17,7 +17,8 @@ What Articulus checks, when, and what it raises.
 - **A rejected structural call changes nothing**, so a caller that catches the error can keep using the
   object.
 - **Per-call checks** are off by default, for speed. Turn them on while developing. In Python,
-  `arti.has_runtime_validation` tells whether they are on; `out=` shapes are always checked.
+  `arti.has_runtime_validation` tells whether they are on; `out=` shapes and stale workspaces/batches
+  (after a model changes structure) are always checked.
 - **The test targets** turn per-call checks on, and the `*_structural_tests` targets leave them off, so both
   configurations are tested.
 
@@ -47,6 +48,8 @@ What Articulus checks, when, and what it raises.
 ## Workspace lifecycle
 
 A workspace belongs to the model it was built for: another model's workspace raises `std::invalid_argument`.
+In Python, a `Workspace` or `BatchWorkspace` created before the model changed structure (`add_body`,
+`add_frame`, ...) also raises `ValueError` in every build (`articulus.torch` caches adapt automatically).
 The split kinematics have prerequisites:
 
 ```text

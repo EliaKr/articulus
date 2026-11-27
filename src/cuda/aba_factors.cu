@@ -173,7 +173,7 @@ namespace articulus::cuda
                                                    : aba_keep_factors_kernel<T, false, false, true>;
                 const std::size_t bytes
                     = BlockScratch<T> { }.bytes_per_robot(batch.model_view().njoints);
-                int& robots = batch.block_scratch_aba_factor_robots_[0];
+                int& robots = batch.block_scratch_aba_factor_robots_[0][shared ? 1 : 0];
                 if (robots < 0) {
                     robots = block_scratch_robots(scratch_kernel, batch.batch_size(), bytes);
                 }
@@ -232,7 +232,7 @@ namespace articulus::cuda
                     : aba_vjp_from_factors_kernel<T, false, false, true>;
                 const std::size_t bytes
                     = BlockScratch<T> { true, true }.bytes_per_robot(batch.model_view().njoints);
-                int& robots = batch.block_scratch_aba_factor_robots_[1];
+                int& robots = batch.block_scratch_aba_factor_robots_[1][shared ? 1 : 0];
                 if (robots < 0) {
                     robots = block_scratch_robots(scratch_kernel, batch.batch_size(), bytes);
                 }

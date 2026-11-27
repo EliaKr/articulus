@@ -8,10 +8,12 @@
 
 #include <cmath>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/indefinite_models.hpp"
 #include "../support/random_tree_model.hpp"
 #include "../support/test_runner.hpp"
 
@@ -947,10 +949,29 @@ namespace articulus_test::scalar_mimic
         expect(single.nq() == 3, "cast keeps public dimensions");
     }
 
+    // A mimic cluster whose pivot is negative: the clustered ABA stops at the cluster (it never
+    // solves on a half-factored block) and, with validation, throws; the load-time check names it.
+    void test_negative_mimic_cluster_is_rejected()
+    {
+        const articulus::Model<double> model = indefinite::negative_mimic_cluster<double>();
+        articulus::Workspace<double> workspace(model);
+        std::vector<double> q(static_cast<std::size_t>(model.nq()), 0.0);
+        std::vector<double> zero(static_cast<std::size_t>(model.nv()), 0.0);
+        std::vector<double> a(static_cast<std::size_t>(model.nv()));
+        expect_throws_as<std::domain_error>(
+            [&] { articulus::aba(model, workspace, q.data(), zero.data(), zero.data(), a.data()); },
+            "ABA accepted a negative mimic cluster");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::check_joint_space_inertia(model); },
+            "check_joint_space_inertia accepted a negative mimic cluster");
+    }
+
     TestCases cases()
     {
         return {
             { "dimensions_and_resolution", [] { test_dimensions_and_resolution(); } },
+            { "negative_mimic_cluster_is_rejected",
+                [] { test_negative_mimic_cluster_is_rejected(); } },
             { "kinematics_match_unconstrained", [] { test_kinematics_match_unconstrained(); } },
             { "rnea_is_projected_full_rnea", [] { test_rnea_is_projected_full_rnea(); } },
             { "jacobians_are_reduced", [] { test_jacobians_are_reduced(); } },

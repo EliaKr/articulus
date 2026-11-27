@@ -16,6 +16,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/dynamics_product_checks.hpp"
+#include "../support/indefinite_models.hpp"
 #include "../support/models.hpp"
 #include "../support/simd_mimic_model.hpp"
 #include "../support/test_runner.hpp"
@@ -872,6 +873,32 @@ namespace articulus_test::scalar_constrained
         }
     }
 
+    // A joint-space inertia that is not positive definite (with validation): the scalar backend
+    // throws instead of returning a solve that looks converged.
+    void test_indefinite_inertia_throws()
+    {
+        const articulus::Model<double> model = indefinite::indefinite_contact_model<double>();
+        const articulus::ContactSet<double> set(model, indefinite::indefinite_contacts());
+        articulus::Workspace<double> ws(model);
+        std::vector<double> q(static_cast<std::size_t>(model.nq()));
+        articulus::neutral(model, q.data());
+        const std::vector<double> zero(static_cast<std::size_t>(model.nv()), 0.0);
+        std::vector<double> out(static_cast<std::size_t>(model.nv()));
+        std::vector<double> forces(static_cast<std::size_t>(set.force_dimension()));
+        expect_throws_as<std::domain_error>(
+            [&] {
+                articulus::constrained_aba(model, ws, set, q.data(), zero.data(), zero.data(),
+                    ConstraintSettings<double> { }, out.data(), forces.data());
+            },
+            "constrained_aba accepted an indefinite inertia");
+        expect_throws_as<std::domain_error>(
+            [&] {
+                articulus::impulse_dynamics(model, ws, set, q.data(), zero.data(), 0.0,
+                    ConstraintSettings<double> { }, out.data(), forces.data());
+            },
+            "impulse_dynamics accepted an indefinite inertia");
+    }
+
     TestCases cases()
     {
         TestCases cases {
@@ -910,6 +937,8 @@ namespace articulus_test::scalar_constrained
                                  test_tree_factor<float>(make());
                              } });
         }
+        // The recursive solver's ABA only (the direct one factors M without ABA's checks).
+        cases.push_back({ "indefinite_inertia_throws", [] { test_indefinite_inertia_throws(); } });
         return cases;
     }
 

@@ -22,6 +22,8 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -594,10 +596,181 @@ namespace articulus_test::scalar_model
             [&] { (void)model.with_inertia(1, invalid); }, "non-finite mass");
     }
 
+    // Model construction rejects a body inertia, a placement or a joint axis no algorithm can use,
+    // and a rejected call leaves the model unchanged (also add_free_floating_base, which adds the
+    // universe first).
+    template <class T> void test_construction_rejects_invalid_bodies()
+    {
+        using articulus::JointModel;
+        using articulus::SE3;
+        using articulus::SpatialInertia;
+        articulus::Model<T> model;
+        model.add_root();
+        const auto unit = SpatialInertia<T>::from_com(
+            T(1), { T(0), T(0), T(0) }, articulus::Mat3<T>::identity() * T(0.1));
+        auto negative = unit;
+        negative.mass = T(-1);
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                model.add_body("negative", 0, JointModel<T>::revolute({ T(0), T(0), T(1) }),
+                    SE3<T>::identity(), negative);
+            },
+            "add_body with a negative mass");
+        auto asymmetric = unit;
+        asymmetric.inertia_com.v[1] = T(1);
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                model.add_body("asymmetric", 0, JointModel<T>::revolute({ T(0), T(0), T(1) }),
+                    SE3<T>::identity(), asymmetric);
+            },
+            "add_body with an asymmetric inertia");
+        for (const auto& joint : { JointModel<T>::revolute({ T(0), T(0), T(0) }),
+                 JointModel<T>::prismatic({ T(0), T(0), T(0) }),
+                 JointModel<T>::continuous_rotation({ T(0), T(0), T(0) }),
+                 JointModel<T>::screw({ T(0), T(0), T(0) }, T(0.1)),
+                 JointModel<T>::cylindrical({ T(0), T(0), T(0) }) }) {
+            expect_throws_as<std::invalid_argument>(
+                [&] { model.add_body("zero_axis", 0, joint, SE3<T>::identity(), unit); },
+                "a joint with a zero axis");
+        }
+        const T nan = std::numeric_limits<T>::quiet_NaN();
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                model.add_body("non_finite", 0, JointModel<T>::revolute({ T(0), T(0), T(1) }),
+                    SE3<T>(articulus::SO3<T>::identity(), { nan, T(0), T(0) }), unit);
+            },
+            "a non-finite placement");
+        const articulus::Mat3<T> sheared { T(1), T(0.5), T(0), T(0), T(1), T(0), T(0), T(0), T(1) };
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                model.add_body("sheared", 0, JointModel<T>::revolute({ T(0), T(0), T(1) }),
+                    SE3<T>(articulus::SO3<T>(sheared), { T(0), T(0), T(0) }), unit);
+            },
+            "a placement whose rotation is not orthonormal");
+        const articulus::Mat3<T> reflection { T(-1), T(0), T(0), T(0), T(1), T(0), T(0), T(0),
+            T(1) };
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                model.add_frame(
+                    "mirrored", 0, SE3<T>(articulus::SO3<T>(reflection), { T(0), T(0), T(0) }));
+            },
+            "a frame placement that is a reflection");
+        expect(model.num_bodies() == 1 && model.num_frames() == 0,
+            "rejected bodies and frames leave the model unchanged");
+
+        for (const std::string name : { "", "universe" }) {
+            articulus::Model<T> floating;
+            expect_throws_as<std::invalid_argument>(
+                [&] { floating.add_free_floating_base(name, unit); },
+                "add_free_floating_base with an invalid name");
+            expect(floating.num_bodies() == 0, "a rejected free-floating base adds no universe");
+        }
+        articulus::Model<T> floating;
+        expect_throws_as<std::invalid_argument>(
+            [&] { floating.add_free_floating_base("base", negative); },
+            "add_free_floating_base with a negative mass");
+        expect(floating.num_bodies() == 0, "a rejected free-floating base adds no universe");
+    }
+
+    // Without mimic joints, independent_copy is a plain copy: it keeps the joint dynamics.
+    template <class T> void test_independent_copy_keeps_joint_dynamics()
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        model.add_body("link", 0, articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
+            articulus::SE3<T>::identity(),
+            articulus::SpatialInertia<T>::from_com(
+                T(1), { T(0.1), T(0), T(0) }, articulus::Mat3<T>::identity() * T(0.1)));
+        model = model.with_armature({ T(0.5) })
+                    .with_damping({ T(0.25) })
+                    .with_friction({ T(0.125) }, T(0.01));
+        const articulus::Model<T> copy = model.independent_copy();
+        expect(copy.armature() == model.armature() && copy.damping() == model.damping()
+                && copy.friction() == model.friction()
+                && copy.friction_velocity() == model.friction_velocity(),
+            "independent_copy without mimic joints keeps armature, damping and friction");
+    }
+
+    // The workspaces move, so they can live in a std::vector: one grown by emplace_back moves its
+    // workspaces, which still give the results of new ones.
+    template <class T> void test_workspaces_move()
+    {
+        static_assert(std::is_nothrow_move_constructible_v<articulus::Workspace<T>>
+            && std::is_nothrow_move_assignable_v<articulus::Workspace<T>>);
+        static_assert(std::is_nothrow_move_constructible_v<articulus::DerivativeWorkspace<T>>
+            && std::is_nothrow_move_assignable_v<articulus::DerivativeWorkspace<T>>);
+        static_assert(std::is_nothrow_move_constructible_v<articulus::VjpWorkspace<T>>
+            && std::is_nothrow_move_assignable_v<articulus::VjpWorkspace<T>>);
+        static_assert(std::is_nothrow_move_constructible_v<articulus::JvpWorkspace<T>>
+            && std::is_nothrow_move_assignable_v<articulus::JvpWorkspace<T>>);
+
+        const articulus::Model<T> model = models::branching_tree<T>();
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        std::vector<T> q(static_cast<std::size_t>(model.nq()));
+        articulus::neutral(model, q.data());
+        std::vector<T> v(nv, T(0.3)), x(nv, T(-0.2)), dq(nv, T(0.1)), bar(nv, T(1));
+
+        std::vector<articulus::Workspace<T>> workspaces;
+        std::vector<articulus::DerivativeWorkspace<T>> derivatives;
+        std::vector<articulus::VjpWorkspace<T>> vjps;
+        std::vector<articulus::JvpWorkspace<T>> jvps;
+        for (int k = 0; k < 4; ++k) {
+            workspaces.emplace_back(model);
+            derivatives.emplace_back(model);
+            vjps.emplace_back(model);
+            jvps.emplace_back(model);
+        }
+        articulus::Workspace<T> assigned(model);
+        assigned = std::move(workspaces.back());
+
+        const auto run
+            = [&](articulus::Workspace<T>& workspace, articulus::DerivativeWorkspace<T>& derivative,
+                  articulus::VjpWorkspace<T>& vjp, articulus::JvpWorkspace<T>& jvp) {
+                  std::vector<T> out(3 * nv * nv + 8 * nv);
+                  T* cursor = out.data();
+                  const auto take
+                      = [&](std::size_t count) { return std::exchange(cursor, cursor + count); };
+                  T* const a = take(nv);
+                  articulus::aba(model, workspace, q.data(), v.data(), x.data(), a);
+                  T* const dq_dq = take(nv * nv);
+                  T* const dq_dv = take(nv * nv);
+                  T* const dq_dtau = take(nv * nv);
+                  articulus::aba_derivatives(model, workspace, derivative, q.data(), v.data(),
+                      x.data(), dq_dq, dq_dv, dq_dtau);
+                  T* const tau = take(nv);
+                  T* const q_bar = take(nv);
+                  T* const v_bar = take(nv);
+                  T* const a_bar = take(nv);
+                  articulus::rnea_vjp(model, workspace, vjp, q.data(), v.data(), x.data(),
+                      bar.data(), tau, q_bar, v_bar, a_bar);
+                  T* const tau_jvp = take(nv);
+                  T* const dtau = take(nv);
+                  articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), x.data(),
+                      dq.data(), dq.data(), dq.data(), tau_jvp, dtau);
+                  return out;
+              };
+        articulus::Workspace<T> fresh(model);
+        articulus::DerivativeWorkspace<T> fresh_derivative(model);
+        articulus::VjpWorkspace<T> fresh_vjp(model);
+        articulus::JvpWorkspace<T> fresh_jvp(model);
+        const std::vector<T> expected = run(fresh, fresh_derivative, fresh_vjp, fresh_jvp);
+        expect(run(workspaces.front(), derivatives.front(), vjps.front(), jvps.front()) == expected,
+            "moved workspaces give the results of new ones");
+        expect(run(assigned, derivatives.back(), vjps.back(), jvps.back()) == expected,
+            "a move-assigned workspace gives the results of a new one");
+    }
+
     TestCases cases()
     {
         return {
             { "with_parameters<float>", [] { test_with_parameters<float>(); } },
+            { "workspaces_move<double>", [] { test_workspaces_move<double>(); } },
+            { "construction_rejects_invalid_bodies<float>",
+                [] { test_construction_rejects_invalid_bodies<float>(); } },
+            { "construction_rejects_invalid_bodies<double>",
+                [] { test_construction_rejects_invalid_bodies<double>(); } },
+            { "independent_copy_keeps_joint_dynamics<double>",
+                [] { test_independent_copy_keeps_joint_dynamics<double>(); } },
             { "with_parameters<double>", [] { test_with_parameters<double>(); } },
             { "batch_state_layout", [] { test_batch_state_layout(); } },
             { "static_joint_collection", [] { test_static_joint_collection(); } },

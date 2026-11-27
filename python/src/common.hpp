@@ -18,9 +18,11 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -77,11 +79,23 @@ namespace articulus_py
     template <class T> using Out2F = nb::ndarray<T, nb::ndim<2>, nb::device::cpu, nb::f_contig>;
     template <class T> using Out3C = nb::ndarray<T, nb::ndim<3>, nb::device::cpu, nb::c_contig>;
 
+    // A workspace or batch sized for an earlier topology of its model (see PyModel::topology).
+    inline void require_topology(std::uint64_t built, std::uint64_t current, const char* what)
+    {
+        if (built != current) {
+            throw std::invalid_argument(std::string(what)
+                + " was created before its model changed structure (add_body, add_frame, ...); "
+                  "create it again");
+        }
+    }
+
     // The Python `Model`: the C++ model plus the default workspaces used when a call does not
-    // pass one. Any structural change drops them (a workspace is sized for its model).
+    // pass one. Any structural change drops them (a workspace is sized for its model) and moves
+    // `topology`, which the caller's own workspaces and batches check before every use.
     template <class T> struct PyModel
     {
         articulus::Model<T> model;
+        std::uint64_t topology { };
         std::unique_ptr<articulus::Workspace<T>> workspace;
         std::unique_ptr<articulus::DerivativeWorkspace<T>> derivatives;
         std::unique_ptr<articulus::JvpWorkspace<T>> jvp;
@@ -94,6 +108,7 @@ namespace articulus_py
 
         void invalidate()
         {
+            ++topology;
             workspace.reset();
             derivatives.reset();
             jvp.reset();
@@ -141,8 +156,13 @@ namespace articulus_py
         articulus::DerivativeWorkspace<T> derivatives;
         articulus::JvpWorkspace<T> jvp;
         articulus::VjpWorkspace<T> vjp;
+        std::uint64_t topology;
         explicit PyWorkspace(PyModel<T>& model) :
-            workspace(model.model), derivatives(model.model), jvp(model.model), vjp(model.model)
+            workspace(model.model),
+            derivatives(model.model),
+            jvp(model.model),
+            vjp(model.model),
+            topology(model.topology)
         { }
         PyWorkspace(const PyWorkspace&) = delete;
         PyWorkspace& operator=(const PyWorkspace&) = delete;
@@ -151,26 +171,42 @@ namespace articulus_py
     template <class T>
     articulus::Workspace<T>& pick_workspace(PyModel<T>& model, PyWorkspace<T>* workspace)
     {
-        return workspace != nullptr ? workspace->workspace : model.default_workspace();
+        if (workspace == nullptr) {
+            return model.default_workspace();
+        }
+        require_topology(workspace->topology, model.topology, "Workspace");
+        return workspace->workspace;
     }
 
     template <class T>
     articulus::DerivativeWorkspace<T>& pick_derivatives(
         PyModel<T>& model, PyWorkspace<T>* workspace)
     {
-        return workspace != nullptr ? workspace->derivatives : model.default_derivatives();
+        if (workspace == nullptr) {
+            return model.default_derivatives();
+        }
+        require_topology(workspace->topology, model.topology, "Workspace");
+        return workspace->derivatives;
     }
 
     template <class T>
     articulus::JvpWorkspace<T>& pick_jvp(PyModel<T>& model, PyWorkspace<T>* workspace)
     {
-        return workspace != nullptr ? workspace->jvp : model.default_jvp();
+        if (workspace == nullptr) {
+            return model.default_jvp();
+        }
+        require_topology(workspace->topology, model.topology, "Workspace");
+        return workspace->jvp;
     }
 
     template <class T>
     articulus::VjpWorkspace<T>& pick_vjp(PyModel<T>& model, PyWorkspace<T>* workspace)
     {
-        return workspace != nullptr ? workspace->vjp : model.default_vjp();
+        if (workspace == nullptr) {
+            return model.default_vjp();
+        }
+        require_topology(workspace->topology, model.topology, "Workspace");
+        return workspace->vjp;
     }
 
     // Runs native code that touches no Python object. With `release_gil` the GIL is released around

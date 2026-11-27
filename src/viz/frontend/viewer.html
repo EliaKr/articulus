@@ -31,8 +31,8 @@
 <script type="importmap">
 {
   "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    "three": "/vendor/three-0.160.0/build/three.module.min.js",
+    "three/addons/": "/vendor/three-0.160.0/examples/jsm/"
   }
 }
 </script>
@@ -217,6 +217,26 @@ function applyUrdfColorToColorOnlyMesh(object3d, shape) {
   });
 }
 
+// Frees the GPU resources of a removed object: its geometries, materials and
+// their textures (the shared placeholder material stays).
+function disposeObject(object3d) {
+  object3d.traverse((node) => {
+    node.geometry?.dispose();
+    const materials = Array.isArray(node.material) ? node.material : [node.material];
+    for (const material of materials) {
+      if (!material || material === placeholderMaterial) {
+        continue;
+      }
+      for (const value of Object.values(material)) {
+        if (value && value.isTexture) {
+          value.dispose();
+        }
+      }
+      material.dispose();
+    }
+  });
+}
+
 function addShape(group, shape, id) {
   const holder = new THREE.Group();
   applyOrigin(holder, shape.origin);
@@ -249,6 +269,10 @@ function addShape(group, shape, id) {
     // so this is a no-op for them; ColladaLoader is the one that matters
     // here (see below).
     const onLoaded = (object3d) => {
+      if (id !== sceneId) {
+        disposeObject(object3d); // a mesh of a scene that has since been replaced
+        return;
+      }
       prepareObject(object3d);
       applyUrdfColorToColorOnlyMesh(object3d, shape);
       object3d.scale.multiply(new THREE.Vector3(shape.scale[0], shape.scale[1], shape.scale[2]));
@@ -257,7 +281,9 @@ function addShape(group, shape, id) {
     };
     const onError = (error) => {
       console.warn("articulus viewer: could not load mesh", shape.url, error);
-      holder.add(new THREE.AxesHelper(0.05));
+      if (id === sceneId) {
+        holder.add(new THREE.AxesHelper(0.05));
+      }
       meshFinished(id);
     };
     if (extension === "glb" || extension === "gltf") {
@@ -320,9 +346,11 @@ function fitCameraToScene() {
 function buildScene(message) {
   for (const model of modelGroups) {
     scene.remove(model.root);
+    disposeObject(model.root);
   }
   for (const group of objectGroups) {
     scene.remove(group);
+    disposeObject(group);
   }
   const id = ++sceneId;
   readyToken = message.readyToken || null;
@@ -418,7 +446,13 @@ function connect() {
   };
   socket.onerror = () => socket.close();
   socket.onmessage = (event) => {
-    const message = JSON.parse(event.data);
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch (error) {
+      console.warn("articulus viewer: could not parse a message", error);
+      return;
+    }
     if (message.type === "scene") {
       buildScene(message);
     } else if (message.type === "frame") {

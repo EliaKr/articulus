@@ -126,16 +126,45 @@ namespace articulus_py
 
         struct PyViewer
         {
+            // Each model instance's nq: Viewer::update_model reads that many values from q.
+            // Before `viewer`, which the scene constructor builds after filling it.
+            std::vector<std::size_t> nq;
             articulus::viz::Viewer viewer;
+
             PyViewer(const articulus::Model<double>& model,
                 std::vector<articulus::viz::BodyVisuals> visuals,
                 articulus::viz::ViewerOptions options) :
+                nq { static_cast<std::size_t>(model.nq()) },
                 viewer(model, std::move(visuals), options)
             { }
 
             PyViewer(articulus::viz::ViewerScene scene, articulus::viz::ViewerOptions options) :
-                viewer(std::move(scene), options)
+                viewer(scene_nq(scene, nq), options)
             { }
+
+            // q for model instance `model`, checked against its nq.
+            const double* configuration(std::size_t model, const In1<double>& q) const
+            {
+                if (model >= nq.size()) {
+                    throw nb::index_error("viewer model index out of range");
+                }
+                if (q.size() != nq[model]) {
+                    throw nb::value_error(("q must have " + std::to_string(nq[model])
+                        + " entries (the model's nq); got " + std::to_string(q.size()))
+                            .c_str());
+                }
+                return q.data();
+            }
+
+        private:
+            static articulus::viz::ViewerScene scene_nq(
+                articulus::viz::ViewerScene& scene, std::vector<std::size_t>& nq)
+            {
+                for (const auto& instance : scene.models) {
+                    nq.push_back(static_cast<std::size_t>(instance.model.nq()));
+                }
+                return std::move(scene);
+            }
         };
 
         using Poses = nb::ndarray<const double, nb::ndim<3>, nb::device::cpu, nb::c_contig>;
@@ -311,8 +340,10 @@ namespace articulus_py
                 "Build a scene from viz.ModelInstance and viz.SceneObject values.")
             .def(
                 "update",
-                [](PyViewer& self, const In1<double>& q) { self.viewer.update(q.data()); }, "q"_a,
-                "Show the configuration q (nq entries).")
+                [](PyViewer& self, const In1<double>& q) {
+                    self.viewer.update(self.configuration(0, q));
+                },
+                "q"_a, "Show the configuration q (nq entries).")
             .def(
                 "update_poses",
                 [](PyViewer& self, const Poses& poses) {
@@ -325,7 +356,7 @@ namespace articulus_py
             .def(
                 "update_model",
                 [](PyViewer& self, std::size_t model, const In1<double>& q) {
-                    self.viewer.update_model(model, q.data());
+                    self.viewer.update_model(model, self.configuration(model, q));
                 },
                 "model"_a, "q"_a, "Update one model instance from q.")
             .def(

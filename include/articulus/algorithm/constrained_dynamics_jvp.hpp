@@ -99,6 +99,9 @@ namespace articulus
         const SpatialForce<T>* external_forces = nullptr,
         const SpatialForce<T>* external_force_tangents = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         return constrained_aba_jvp(model.view(), workspace, jvp, set, q, v, tau, dq, dv, dtau,
             settings, a, lambda, da, dlambda, references, external_forces, external_force_tangents);
     }
@@ -199,6 +202,9 @@ namespace articulus
         const T* dq, const T* dv, const ConstraintSettings<T>& settings, T* v_plus, T* impulse,
         T* dv_plus, T* dimpulse)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         return impulse_dynamics_jvp(model.view(), workspace, jvp, set, q, v, restitution, dq, dv,
             settings, v_plus, impulse, dv_plus, dimpulse);
     }

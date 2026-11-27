@@ -326,10 +326,11 @@ namespace articulus::detail::algorithm_core
                         dstar, eliminated, k,
                         [&](V diagonal) { return context.cluster_positive(diagonal); },
                         [&](V diagonal) { return context.cluster_sqrt(diagonal); })) {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+                    // The context's cluster_positive() decides whether pivots are checked (with
+                    // validation, and always by the load-time check): a failure stops the pass,
+                    // never solving on a half-factored block.
                     context.handle_aba_failure(body);
                     return false;
-#endif
                 }
                 if constexpr (WithBias) {
                     for (int a = 0; a < eliminated; ++a) {

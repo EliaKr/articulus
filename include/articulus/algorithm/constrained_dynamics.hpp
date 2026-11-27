@@ -66,6 +66,16 @@ namespace articulus
             }
         }
 
+        // The dense solve has no room for contact forces without degrees of freedom (and the
+        // Delassus matrix would be zero), so constrained dynamics reject such a model.
+        template <class T> void require_degrees_of_freedom(int nv, const ContactSet<T>& set)
+        {
+            if (nv == 0 && set.force_dimension() > 0) {
+                throw std::invalid_argument(
+                    "constrained dynamics: contacts need a model with degrees of freedom");
+            }
+        }
+
         // The per-contact scratch, sized on first use by a set.
         template <class T>
         void reserve_constraints(Workspace<T>& workspace, const ContactSet<T>& set)
@@ -130,6 +140,7 @@ namespace articulus
             typename not_deduced<const SpatialForce<T>>::type* external_forces,
             typename not_deduced<const SpatialForce<T>>::type* external_force_tangents, Run&& run)
         {
+            require_degrees_of_freedom(model.nv, set);
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
             if (jvp != nullptr) {
@@ -189,6 +200,7 @@ namespace articulus
             Workspace<T>& workspace, const ContactSet<T>& set,
             const ConstraintSettings<T>& settings, const T* q)
         {
+            require_degrees_of_freedom(model.nv, set);
             const std::size_t size
                 = constraint_dense_size<T>(model.nv, set.force_dimension(), set.size());
             if (workspace.constraint_dense.size() < size) {
@@ -267,7 +279,8 @@ namespace articulus
      * @param settings The iteration and the Baumgarte gains.
      * @param a Output accelerations, length `nv`.
      * @param lambda Output contact forces, `set.force_dimension()` values in the contacts' coordinates; with
-     *        `settings.warm_start` also the recursive solver's initial forces.
+     *        `settings.warm_start` also the recursive solver's initial forces. The outputs must not alias
+     *        the inputs (`v` included) or each other.
      * @param references Optional reference placements, 7 values per contact: a unit quaternion
      *        @f$(w,x,y,z)@f$ and a position in the world, as a free-flyer configuration (the rotation of a point
      *        contact is not read). Without them `Kp` is not used.
@@ -324,6 +337,9 @@ namespace articulus
         const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr,
         const SpatialForce<T>* external_forces = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         return constrained_aba(model.view(), workspace, set, q, v, tau, settings, a, lambda,
             references, external_forces);
     }
@@ -338,7 +354,8 @@ namespace articulus
      * @param restitution The coefficient @f$e@f$, 0 for an impact that stops the contacts.
      * @param v_plus Output velocity after the impact, length `nv`.
      * @param impulse Output impulses @f$\Lambda@f$, `set.force_dimension()` values in the contacts'
-     *        coordinates; with `settings.warm_start` also the recursive solver's initial impulses.
+     *        coordinates; with `settings.warm_start` also the recursive solver's initial impulses. The
+     *        outputs must not alias the inputs (`v_plus` is not updated in place from `v`) or each other.
      * @complexity @f$O(N_b)@f$ per refinement, as `constrained_aba`.
      */
     // clang-format on
@@ -389,6 +406,9 @@ namespace articulus
         const ContactSet<T>& set, const T* q, const T* v, T restitution,
         const ConstraintSettings<T>& settings, T* v_plus, T* impulse)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         return impulse_dynamics(
             model.view(), workspace, set, q, v, restitution, settings, v_plus, impulse);
     }
@@ -434,6 +454,9 @@ namespace articulus
     void delassus(const Model<T>& model, Workspace<T>& workspace, const ContactSet<T>& set,
         const T* q, T* G, T damping = T(0))
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         delassus(model.view(), workspace, set, q, G, damping);
     }
 

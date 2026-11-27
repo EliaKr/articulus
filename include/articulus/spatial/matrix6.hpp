@@ -500,3 +500,5 @@ namespace articulus
     }
 
 } // namespace articulus
+
+#undef ARTICULUS_SPATIAL_MATRIX6_AVX2

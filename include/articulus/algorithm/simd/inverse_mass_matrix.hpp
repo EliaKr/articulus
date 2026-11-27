@@ -132,6 +132,11 @@ namespace articulus::simd
     template <class T, class BatchType>
     void inverse_mass_matrix(const Model<T>& model, BatchType& batch, T* Minv)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, batch.workspace());
+        articulus::detail::require_buffer(Minv,
+            static_cast<std::size_t>(batch.batch_size()) * model.nv() * model.nv(), "Minv output");
+#endif
         inverse_mass_matrix_impl<false>(model, batch.workspace(), batch.q_data(), Minv);
     }
 

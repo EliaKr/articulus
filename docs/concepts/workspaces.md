@@ -47,6 +47,10 @@ articulus::rnea_vjp(model, workspace, vjp, q, v, a, tau_bar, tau, q_bar, v_bar, 
 - **No allocation after construction.** Every scalar workspace allocates all its memory in its
   constructor, so the guarantee is simple to state and to test: once the workspaces exist, no call
   allocates. A single workspace that grew on demand would allocate on the first call of each kind.
+- **Movable, not copyable.** All four scalar C++ workspaces (`Workspace`, `DerivativeWorkspace`,
+  `JvpWorkspace`, `VjpWorkspace`) default `noexcept` move construction and assignment, so they can be
+  returned from functions or stored in `std::vector`, while copying is deleted to prevent accidental
+  scratch duplication.
 
 ## Batches and Python
 

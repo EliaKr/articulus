@@ -49,6 +49,8 @@ namespace articulus
                 return this->checked_factor_joint_matrix(body, matrix, dimension, factor);
             }
 
+            bool cluster_positive(T value) const { return value > T(0); }
+
             void handle_aba_failure(int body) { failed_body = body; }
         };
 

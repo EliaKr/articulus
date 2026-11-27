@@ -101,7 +101,9 @@ choice in [Building from source](building.md).
 ## Optional browser viewer
 
 The viewer is deliberately outside the core execution path. `ViewerScene` owns copied model instances and static
-shape descriptions; each model has a reusable `Workspace` and body-pose buffer. The server sends one static scene
+shape descriptions; each model has a reusable `Workspace` and body-pose buffer. The server binds strictly to
+`127.0.0.1` (accepting only `127.0.0.1:<port>` and `localhost:<port>` `Host` headers) and embeds the HTML frontend
+together with vendored Three.js 0.160.0 (MIT) so no network access is required. It sends one static scene
 message and the latest dynamic frame when a WebSocket tab connects, then replaces the tab's pending frame with the
 newest model and object poses. Each tab has its own readiness token, so `loaded_clients()` cannot inherit stale
 readiness from a previous tab. This keeps simulation code from blocking behind a slow browser.
@@ -306,5 +308,7 @@ trusted callers are responsible for satisfying the documented lengths.
 
 Owning batch classes own their state and workspace. `BatchView` borrows state
 buffers and may either own a workspace or borrow one supplied by the caller.
-CUDA classes own device allocations and are non-copyable. Keep those ownership
+CUDA `DeviceModel` and `Batch` manage every device allocation with RAII (`detail::DeviceBuffer`) and are
+non-copyable: partial construction or reallocation cleans up cleanly on out-of-memory errors, and binding a
+caller's device pointer keeps the batch's own backing allocation intact for `unbind`. Keep those ownership
 rules visible in constructors and comments.

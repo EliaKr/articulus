@@ -22,7 +22,7 @@ namespace articulus::cuda
         {
             static int& jvp_threads(Batch<T>& batch) { return batch.automatic_dense_jvp_threads_; }
             static int& vjp_threads(Batch<T>& batch) { return batch.automatic_dense_vjp_threads_; }
-            static T* frames(Batch<T>& batch) { return batch.dense_frames_; }
+            static T* frames(Batch<T>& batch) { return batch.dense_frames_.get(); }
             static void ensure(Batch<T>& batch) { batch.ensure_dense_derivative_storage(); }
             static void invalidate(Batch<T>& batch) { batch.invalidate_computed_state(); }
         };

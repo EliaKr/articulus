@@ -3,7 +3,10 @@
 
 #include <tinyxml2.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <locale>
 #include <sstream>
@@ -85,6 +88,28 @@ namespace articulus::urdf
             return { SO3<double>(rotation), xyz };
         }
 
+        // The smallest eigenvalue of a symmetric 3x3 matrix (the trigonometric closed form).
+        double smallest_eigenvalue(const Mat3<double>& m)
+        {
+            const double off = m(0, 1) * m(0, 1) + m(0, 2) * m(0, 2) + m(1, 2) * m(1, 2);
+            const double mean = (m(0, 0) + m(1, 1) + m(2, 2)) / 3.0;
+            if (off == 0.0) {
+                return std::min({ m(0, 0), m(1, 1), m(2, 2) });
+            }
+            const double a = m(0, 0) - mean;
+            const double b = m(1, 1) - mean;
+            const double c = m(2, 2) - mean;
+            const double p = std::sqrt((a * a + b * b + c * c + 2.0 * off) / 6.0);
+            // det((m - mean I) / p) / 2, clamped to the cosine's range against roundoff.
+            const double det = a * (b * c - m(1, 2) * m(1, 2))
+                - m(0, 1) * (m(0, 1) * c - m(1, 2) * m(0, 2))
+                + m(0, 2) * (m(0, 1) * m(1, 2) - b * m(0, 2));
+            const double r = std::clamp(det / (2.0 * p * p * p), -1.0, 1.0);
+            const double phi = std::acos(r) / 3.0;
+            constexpr double two_thirds_pi = 2.0943951023931954923;
+            return mean + 2.0 * p * std::cos(phi + two_thirds_pi);
+        }
+
         SpatialInertia<double> link_inertia(const XMLElement* link)
         {
             const XMLElement* inertial = link->FirstChildElement("inertial");
@@ -114,6 +139,19 @@ namespace articulus::urdf
             if (inertia_inertial(0, 0) < 0.0 || inertia_inertial(1, 1) < 0.0
                 || inertia_inertial(2, 2) < 0.0) {
                 throw std::invalid_argument("URDF link inertia diagonal must be non-negative");
+            }
+            // Positive semi-definite, up to the rounding of the file's printed values.
+            double largest = 0.0;
+            for (int row = 0; row < 3; ++row) {
+                for (int column = 0; column < 3; ++column) {
+                    largest = std::max(largest, std::abs(inertia_inertial(row, column)));
+                }
+            }
+            if (smallest_eigenvalue(inertia_inertial) < -1e-6 * largest) {
+                throw std::invalid_argument(
+                    "URDF link inertia must be positive semi-definite (link "
+                    + std::string(link->Attribute("name") != nullptr ? link->Attribute("name") : "")
+                    + ")");
             }
             const SE3<double> inertial_origin = origin_pose(inertial->FirstChildElement("origin"));
             const Mat3<double> rotation = inertial_origin.rotation.matrix();
@@ -461,14 +499,6 @@ namespace articulus::urdf
             throw std::invalid_argument("URDF contains no root link");
         }
 
-        bool has_explicit_root_floating_joint = false;
-        for (const JointRecord& joint : joints) {
-            if (joint.parent == links[root].name && joint.type == "floating") {
-                has_explicit_root_floating_joint = true;
-                break;
-            }
-        }
-
         struct Component
         {
             int anchor_link { -1 };
@@ -587,6 +617,17 @@ namespace articulus::urdf
             }
         }
 
+        // A floating joint out of the root's component (the root link itself, or with merged
+        // fixed joints a link fixed to it) already frees the base.
+        bool has_explicit_root_floating_joint = false;
+        for (const JointRecord& joint : joints) {
+            if (joint.type == "floating"
+                && component_of[link_index.at(joint.parent)] == component_of[root]) {
+                has_explicit_root_floating_joint = true;
+                break;
+            }
+        }
+
         Model<double> result;
         std::vector<int> component_body(components.size(), -1);
         int root_body = -1;
@@ -699,12 +740,24 @@ namespace articulus::urdf
 
     Model<double> load_file(const std::string& path, const UrdfOptions& options)
     {
-        std::ifstream stream(path);
+        constexpr std::uintmax_t max_file_bytes = std::uintmax_t(64) << 20;
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(path, error) || error) {
+            throw std::runtime_error("Could not open URDF file (not a regular file): " + path);
+        }
+        const std::uintmax_t size = std::filesystem::file_size(path, error);
+        if (error || size > max_file_bytes) {
+            throw std::runtime_error("URDF file is too large (over 64 MiB): " + path);
+        }
+        std::ifstream stream(path, std::ios::binary);
         if (!stream) {
             throw std::runtime_error("Could not open URDF file: " + path);
         }
         std::ostringstream contents;
         contents << stream.rdbuf();
+        if (stream.bad()) {
+            throw std::runtime_error("Could not read URDF file: " + path);
+        }
         return parse(contents.str(), options);
     }
 

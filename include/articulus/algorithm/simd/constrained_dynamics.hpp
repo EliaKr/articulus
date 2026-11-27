@@ -9,7 +9,8 @@
  *
  * The same quantities and conventions as the scalar `algorithm/constrained_dynamics.hpp`, for every robot of a
  * batch, with one contact set for the whole batch and the layouts of `simd/contacts.hpp`. The references are
- * `references[(robot * contacts + contact) * 7 + entry]`. Body-local wrenches (`external_forces`, and their
+ * `references[(robot * contacts + contact) * 7 + entry]`, each a unit quaternion @f$(w,x,y,z)@f$ and a position, as
+ * the scalar `constrained_aba`'s. The outputs must not alias the inputs or each other. Body-local wrenches (`external_forces`, and their
  * tangents for the JVPs) are in `aba`'s layout, `[(robot * num_bodies + body) * 6 + component]`. A pack
  * iterates until all its robots have converged; the result is the most refinements and the largest residual over
  * the batch.
@@ -28,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 
 namespace articulus::simd
@@ -93,6 +95,12 @@ namespace articulus::simd
                 });
         }
 
+        // The larger of two residuals, NaN (a failed robot) winning over any finite one.
+        template <class T> T worst_residual(T residual, T value)
+        {
+            return value > residual || value != value ? value : residual;
+        }
+
         // Validation, the scratch, and the pass; the result over the batch from what each job
         // recorded with record_constraint_status.
         template <class T, int Width, class Job>
@@ -100,6 +108,7 @@ namespace articulus::simd
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
             const T* references, bool cotangents, const ConstraintExternal<T>& external, Job&& job)
         {
+            articulus::detail::require_degrees_of_freedom(model.nv(), set);
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
             validate_constraint_settings(settings);
@@ -128,7 +137,8 @@ namespace articulus::simd
             for (int pack = 0; pack < workspace.packed_batch_size(); ++pack) {
                 result.iterations
                     = std::max(result.iterations, workspace.constraint_iterations(pack));
-                result.residual = std::max(result.residual, workspace.constraint_residual(pack));
+                result.residual
+                    = worst_residual(result.residual, workspace.constraint_residual(pack));
             }
             return result;
         }
@@ -141,10 +151,32 @@ namespace articulus::simd
             const int base = packed_robot * Width;
             for (int lane = 0; lane < Width && base + lane < workspace.batch_size(); ++lane) {
                 const T value = std::sqrt(status.residual_squared.lane(lane));
-                residual = value > residual || value != value ? value : residual;
+                residual = worst_residual(residual, value);
             }
             workspace.constraint_iterations(packed_robot) = status.iterations;
             workspace.constraint_residual(packed_robot) = residual;
+        }
+
+        // The contact forces of the lanes whose joint-space inertia failed (with validation) as
+        // NaN, like context.poison() does for their coordinates; the other lanes are unchanged.
+        template <class Context, class T> void poison_failed_forces(Context& context, T* forces)
+        {
+            if (!any_mask(context.aba_failed)) {
+                return;
+            }
+            using value_type = typename Context::value_type;
+            const value_type nan(std::numeric_limits<T>::quiet_NaN());
+            const auto mask = [&](Vec3<value_type>& value) {
+                value = { select(context.aba_failed, nan, value.x),
+                    select(context.aba_failed, nan, value.y),
+                    select(context.aba_failed, nan, value.z) };
+            };
+            for (int contact = 0; contact < context.contact_set->count; ++contact) {
+                auto& force = context.constraint_force(contact);
+                mask(force.torque);
+                mask(force.force);
+            }
+            articulus::detail::algorithm_core::store_constraint_forces(context, forces);
         }
 
         // y = x + scale * z over a pack block's coordinate arrays.
@@ -191,6 +223,7 @@ namespace articulus::simd
         ConstraintBatch<T> constraint_batch(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const T* q, std::size_t extra = 0)
         {
+            articulus::detail::require_degrees_of_freedom(model.nv(), set);
             // The direct paths take contact-value scratch before their first pass reserves it.
             workspace.reserve_constraints(set.size(), set.force_dimension());
             ConstraintBatch<T> d { };
@@ -529,7 +562,7 @@ namespace articulus::simd
             ConstraintResult<T> result { };
             for (std::size_t robot = 0; robot < B; ++robot) {
                 result.iterations = std::max(result.iterations, int(status[2 * robot]));
-                result.residual = std::max(result.residual, status[2 * robot + 1]);
+                result.residual = worst_residual(result.residual, status[2 * robot + 1]);
             }
             return result;
         }
@@ -584,6 +617,7 @@ namespace articulus::simd
                         articulus::detail::algorithm_core::constrained_aba(context,
                             workspace.root_acceleration(packed_robot), settings, pack_a, lambda));
                     context.poison(pack_a);
+                    poison_failed_forces(context, lambda);
                     block.store(pack_a, a, nv);
                 });
         }
@@ -634,6 +668,7 @@ namespace articulus::simd
                             context, settings, Pack<T, Width>(restitution), pack_jump, impulse));
                     block_axpy<T, Width>(pack_jump, pack_v, T(1), pack_jump, nv);
                     context.poison(pack_jump);
+                    poison_failed_forces(context, impulse);
                     block.store(pack_jump, v_plus, nv);
                 });
         }

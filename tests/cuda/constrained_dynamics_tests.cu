@@ -13,6 +13,7 @@
 #include "../support/constrained_parity.hpp"
 #include "../support/cuda_device_array.hpp"
 #include "../support/cuda_mimic_batch.hpp"
+#include "../support/indefinite_models.hpp"
 #include "../support/models.hpp"
 #include "../support/per_robot_parameters.hpp"
 #include "../support/test_runner.hpp"
@@ -507,8 +508,54 @@ namespace
             settings_of<T>(true), sizeof(T) == 8 ? T(1e-9) : T(2e-3), "per-robot");
     }
 
+    // A robot whose joint-space inertia is not positive definite (with validation): NaN in every
+    // output (a, lambda; the impulse jump and the impulses) and a NaN residual, never a stale
+    // value or a status that looks converged.
+    template <class T> void test_indefinite_inertia_is_poisoned()
+    {
+        const articulus::Model<T> model = indefinite::indefinite_contact_model<T>();
+        const articulus::ContactSet<T> set(model, indefinite::indefinite_contacts());
+        cu::DeviceModel<T> device(model);
+        const int size = 3;
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        const std::size_t dim = static_cast<std::size_t>(set.force_dimension());
+        cu::Batch<T> batch(device, size);
+        const articulus::BatchState<T> state(model, size);
+        batch.upload_state(state);
+        batch.upload_tau(state);
+        batch.upload_contacts(set);
+        const std::vector<T> stale_coordinates(nv * size, T(555)), stale_forces(dim * size, T(555));
+        DeviceArray<T> a(stale_coordinates), lambda(stale_forces), v_plus(stale_coordinates),
+            impulse(stale_forces);
+        const auto expect_failed = [&](const char* what) {
+            std::vector<int> iterations;
+            std::vector<T> residuals;
+            batch.download_constraint_status(iterations, residuals);
+            for (const T residual : residuals) {
+                expect(std::isnan(residual), std::string(what) + ": the residual is not NaN");
+            }
+        };
+        const auto expect_nan = [](const DeviceArray<T>& values, const char* what) {
+            for (const T value : values.download()) {
+                expect(
+                    std::isnan(value), std::string(what) + " of an indefinite inertia is not NaN");
+            }
+        };
+        cu::constrained_aba(device, batch, ConstraintSettings<T> { }, a.data, lambda.data);
+        expect_nan(a, "CUDA a");
+        expect_nan(lambda, "CUDA lambda");
+        expect_failed("CUDA constrained_aba");
+        cu::impulse_dynamics(
+            device, batch, T(0), ConstraintSettings<T> { }, v_plus.data, impulse.data);
+        expect_nan(v_plus, "CUDA v_plus");
+        expect_nan(impulse, "CUDA impulse");
+        expect_failed("CUDA impulse_dynamics");
+    }
+
     template <class T> void add_cases(TestCases& cases, const std::string& suffix)
     {
+        cases.push_back({ "indefinite_inertia_is_poisoned" + suffix,
+            [] { test_indefinite_inertia_is_poisoned<T>(); } });
         cases.push_back({ "warm_start" + suffix,
             [] { test_warm_start<T>(models::floating_hinge<double>().template cast<T>()); } });
         cases.push_back({ "branching" + suffix,

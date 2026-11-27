@@ -3,10 +3,16 @@
 #include <articulus/simd.hpp>
 
 #include <atomic>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <thread>
 #include <vector>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #include "../support/models.hpp"
 #include "../support/simd_mimic_model.hpp"
@@ -128,6 +134,64 @@ namespace articulus_test::simd_thread_team
             "a job's exception");
     }
 
+#if defined(__unix__) || defined(__APPLE__)
+    // Runs `child` in a forked child, which a 20 s alarm stops if it hangs, and returns whether
+    // it exited with true.
+    template <class Child> bool forked(Child&& child)
+    {
+        const pid_t pid = ::fork();
+        if (pid == 0) {
+            ::alarm(20);
+            bool passed = false;
+            try {
+                passed = child();
+            } catch (...) {
+            }
+            ::_exit(passed ? 0 : 1);
+        }
+        int status = 0;
+        return pid > 0 && ::waitpid(pid, &status, 0) == pid && WIFEXITED(status)
+            && WEXITSTATUS(status) == 0;
+    }
+
+    // A pool whose workers ran in the parent: a forked child uses it (with workers of its own)
+    // and destroys it, used or not, without waiting for the parent's workers.
+    template <class T> void test_pool_survives_fork()
+    {
+        namespace simd = articulus::simd;
+        constexpr int width = simd::native_width_v<T>;
+        const articulus::Model<T> model = models::branching_tree<T>();
+        const int batch = width * 8;
+        const State<T> state(model, batch);
+        const std::size_t size = static_cast<std::size_t>(model.nv() * batch);
+        std::vector<T> expected(size);
+        auto workspace = std::make_unique<simd::Workspace<T, width>>(model, batch, 4);
+        simd::aba(
+            model, *workspace, state.q.data(), state.v.data(), state.tau.data(), expected.data());
+
+        expect(forked([&] {
+            std::vector<T> actual(size);
+            for (int call = 0; call < 3; ++call) {
+                simd::aba(model, *workspace, state.q.data(), state.v.data(), state.tau.data(),
+                    actual.data());
+            }
+            workspace.reset();
+            return actual == expected;
+        }),
+            "a forked child runs and destroys the parent's pool");
+        expect(forked([&] {
+            workspace.reset();
+            return true;
+        }),
+            "a forked child destroys the parent's pool unused");
+
+        std::vector<T> after(size);
+        simd::aba(
+            model, *workspace, state.q.data(), state.v.data(), state.tau.data(), after.data());
+        expect(after == expected, "the parent's pool still works");
+    }
+#endif
+
     template <class T> void test_invalid_team()
     {
         const articulus::Model<T> model = models::branching_tree<T>();
@@ -165,6 +229,9 @@ namespace articulus_test::simd_thread_team
             { "exception_reaches_the_caller<double>",
                 [] { test_exception_reaches_the_caller<double>(); } },
             { "invalid_team<double>", [] { test_invalid_team<double>(); } },
+#if defined(__unix__) || defined(__APPLE__)
+            { "pool_survives_fork<double>", [] { test_pool_survives_fork<double>(); } },
+#endif
         };
     }
 

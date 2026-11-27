@@ -137,14 +137,47 @@ namespace articulus_py
             return device;
         }
 
-        // Every CUDA-resident ("_cuda"-suffixed) binding calls this first: a PyDeviceModel/
-        // PyCudaBatch records the device it was built on (device_id below), but CUDA's "current
-        // device" is a per-thread global the caller (or unrelated code running on the same
-        // thread in between calls) could have changed since -- so each call must set it back
-        // before touching this batch, rather than trusting whatever happens to be current.
-        inline void select_device(int device_id)
+        // Every binding that touches a PyDeviceModel/PyCudaBatch holds one: each records the
+        // device it was built on (device_id below), but CUDA's "current device" is a per-thread
+        // global the caller (or unrelated code running on the same thread in between calls) could
+        // have changed since. The guard makes `device_id` current for its scope and gives the
+        // caller's back after, so a call never changes the device PyTorch sees as current
+        // (torch.cuda.current_device()).
+        class DeviceGuard
         {
-            cu::detail::check(cudaSetDevice(device_id), "cudaSetDevice");
+        public:
+            explicit DeviceGuard(int device_id) : previous_(current_device_id())
+            {
+                if (previous_ != device_id) {
+                    cu::detail::check(cudaSetDevice(device_id), "cudaSetDevice");
+                    switched_ = true;
+                }
+            }
+
+            ~DeviceGuard()
+            {
+                if (switched_) {
+                    cudaSetDevice(previous_);
+                }
+            }
+
+            DeviceGuard(const DeviceGuard&) = delete;
+            DeviceGuard& operator=(const DeviceGuard&) = delete;
+
+        private:
+            int previous_;
+            bool switched_ { false };
+        };
+
+        // run_native on a batch, on its device: the guard is taken after the GIL is released,
+        // on the thread that runs the call (CUDA's current device is per thread).
+        template <class Batch, class Function>
+        void run_on_device(Batch& b, bool release_gil, Function&& function)
+        {
+            run_native(b.mutex, release_gil, [&] {
+                const DeviceGuard device_guard(b.model.device_id);
+                function();
+            });
         }
 
         template <class T> struct PyCudaBatch;
@@ -183,13 +216,10 @@ namespace articulus_py
             const PyModel<T>* host_handle; // nullptr for a DeviceModel's scratch batch
             std::uint64_t parameter_version { }; // counts the per-robot parameter changes
 
-            // select_device() first: cu::Batch's own constructor cudaMalloc's its scratch
-            // buffers, which must land on the same device as the DeviceModel it is paired with.
-            static cu::DeviceModel<T>& selected(PyDeviceModel<T>& m)
-            {
-                select_device(m.device_id);
-                return m.device;
-            }
+            // Built under a DeviceGuard of the DeviceModel's device (scratch_batch, Batch's
+            // __init__): cu::Batch's own constructor cudaMalloc's its scratch buffers, which must
+            // land on the same device as the DeviceModel it is paired with.
+            static cu::DeviceModel<T>& selected(PyDeviceModel<T>& m) { return m.device; }
 
             PyCudaBatch(PyDeviceModel<T>& device_model, int size, int threads_per_block,
                 const PyModel<T>* host) :
@@ -239,6 +269,7 @@ namespace articulus_py
             std::lock_guard<std::mutex> lock(model.scratch_mutex);
             std::unique_ptr<PyCudaBatch<T>>& entry = model.scratch[robots];
             if (entry == nullptr) {
+                const DeviceGuard device_guard(model.device_id);
                 entry = std::make_unique<PyCudaBatch<T>>(
                     model, static_cast<int>(robots), cu::LaunchConfig::automatic, nullptr);
             }
@@ -361,14 +392,42 @@ namespace articulus_py
         // torch.empty keeps the tensor inside PyTorch's own allocator/stream-tracking, exactly
         // like a native PyTorch CUDA op's output, so every consumer waits correctly.
         template <class T>
-        nb::object new_cuda_tensor(std::size_t batch, std::size_t dims, int device_id)
+        nb::object new_cuda_tensor(
+            std::size_t batch, std::size_t dims, int device_id, cudaStream_t stream)
         {
             static nb::object* torch_module = new nb::object(nb::module_::import_("torch"));
             static nb::object* empty = new nb::object(torch_module->attr("empty"));
             static nb::object* dtype = new nb::object(
                 torch_module->attr(std::is_same_v<T, double> ? "float64" : "float32"));
+            static nb::object* current_stream = new nb::object(
+                nb::module_::import_("torch._C").attr("_cuda_getCurrentRawStream"));
             nb::object device = torch_module->attr("device")("cuda", device_id);
-            return (*empty)(nb::make_tuple(batch, dims), "dtype"_a = *dtype, "device"_a = device);
+            const auto allocate = [&] {
+                return (*empty)(
+                    nb::make_tuple(batch, dims), "dtype"_a = *dtype, "device"_a = device);
+            };
+            const auto handle = reinterpret_cast<std::uintptr_t>(stream);
+            if (nb::cast<std::uintptr_t>((*current_stream)(device_id)) == handle) {
+                return allocate();
+            }
+            // PyTorch's caching allocator hands out memory free on its current stream, and frees
+            // a tensor after the work of that stream. Made current for the allocation, the call's
+            // stream gets memory no pending work on another stream still uses.
+            static nb::object* cuda = new nb::object(torch_module->attr("cuda"));
+            nb::object target = stream == nullptr
+                ? cuda->attr("default_stream")(device)
+                : cuda->attr("ExternalStream")(handle, "device"_a = device);
+            nb::object context = cuda->attr("stream")(target);
+            context.attr("__enter__")();
+            nb::object tensor;
+            try {
+                tensor = allocate();
+            } catch (...) {
+                context.attr("__exit__")(nb::none(), nb::none(), nb::none());
+                throw;
+            }
+            context.attr("__exit__")(nb::none(), nb::none(), nb::none());
+            return tensor;
         }
 
         template <class T> T* cuda_tensor_data(nb::handle tensor)
@@ -453,8 +512,9 @@ namespace articulus_py
         template <class T> class Outputs
         {
         public:
-            Outputs(nb::handle out, std::size_t count, std::size_t batch, int device_id) :
-                batch_(batch), device_id_(device_id), given_(count, nb::none())
+            Outputs(nb::handle out, std::size_t count, std::size_t batch, int device_id,
+                cudaStream_t stream) :
+                batch_(batch), device_id_(device_id), stream_(stream), given_(count, nb::none())
             {
                 if (out.is_none()) {
                     return;
@@ -488,7 +548,7 @@ namespace articulus_py
             {
                 const nb::object& given = given_.at(index);
                 if (given.is_none()) {
-                    return new_cuda_tensor<T>(batch_, dims, device_id_);
+                    return new_cuda_tensor<T>(batch_, dims, device_id_, stream_);
                 }
                 check_cuda_tensor<T>(
                     given, "out[" + std::to_string(index) + "]", batch_, dims, device_id_);
@@ -508,6 +568,7 @@ namespace articulus_py
         private:
             std::size_t batch_;
             int device_id_;
+            cudaStream_t stream_;
             std::vector<nb::object> given_;
         };
 
@@ -846,7 +907,7 @@ namespace articulus_py
             {
                 PyCudaBatch<T>& b = b_;
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 std::lock_guard<std::mutex> lock(b.mutex);
                 for (const auto& [array, tensor] : inputs) {
                     if (!tensor.is_valid() || tensor.is_none()) {
@@ -881,7 +942,8 @@ namespace articulus_py
                         : index < entries.size()             ? entries[index]
                                                              : nb::none();
                     if (tensor.is_none()) {
-                        tensor = new_cuda_tensor<T>(b.robots(), dims, b.model.device_id);
+                        tensor
+                            = new_cuda_tensor<T>(b.robots(), dims, b.model.device_id, cuda_stream);
                     } else {
                         check_cuda_tensor<T>(tensor, "out[" + std::to_string(index) + "]",
                             b.robots(), dims, b.model.device_id);
@@ -950,9 +1012,10 @@ namespace articulus_py
             nb::handle out)
         {
             const cudaStream_t cuda_stream = to_stream(stream);
-            select_device(b.model.device_id);
+            const DeviceGuard device_guard(b.model.device_id);
             const auto lock = b.lock_call();
-            const Outputs<T> results(out, outputs.size(), b.robots(), b.model.device_id);
+            const Outputs<T> results(
+                out, outputs.size(), b.robots(), b.model.device_id, to_stream(stream));
             CallArrays<T> arrays(b, results, cuda_stream);
             for (const auto& [array, tensor] : inputs) {
                 arrays.input(array, tensor, bindable_name(array));
@@ -994,7 +1057,7 @@ namespace articulus_py
         template <class T> nb::object download_poses(PyCudaBatch<T>& b, bool release)
         {
             std::vector<articulus::SE3<T>> poses(b.bodies() * b.robots());
-            run_native(b.mutex, release, [&] { b.batch.download_body_poses(poses); });
+            run_on_device(b, release, [&] { b.batch.download_body_poses(poses); });
             return pack_poses(b.bodies(), b.robots(), poses);
         }
 
@@ -1005,7 +1068,7 @@ namespace articulus_py
             static_assert(
                 sizeof(articulus::SpatialMotion<T>) == 6 * sizeof(T), "SpatialMotion layout");
             Owned<articulus::SpatialMotion<T>> d(b.bodies() * b.robots());
-            run_native(b.mutex, release, [&] {
+            run_on_device(b, release, [&] {
                 if (accelerations) {
                     b.batch.download_body_accelerations(*d.storage, reference);
                 } else {
@@ -1028,7 +1091,7 @@ namespace articulus_py
             // threads proceed. A batch is used by one thread at a time; a lock only keeps
             // concurrent misuse from crashing.
             const auto sync
-                = [](B& b, bool release) { run_native(b.mutex, release, [] { synchronize(); }); };
+                = [](B& b, bool release) { run_on_device(b, release, [] { synchronize(); }); };
 
             nb::class_<DM>(m, name("DeviceModel").c_str(),
                 "A model copied to the GPU. It is a snapshot: later changes to the host Model are "
@@ -1055,6 +1118,7 @@ namespace articulus_py
             cls.def(
                    "__init__",
                    [](B* self, DM& model, PyModel<T>& host, int batch_size, int threads_per_block) {
+                       const DeviceGuard device_guard(model.device_id);
                        new (self) B(model, batch_size, threads_per_block, &host);
                    },
                    "device_model"_a, "model"_a, "batch_size"_a, "threads_per_block"_a = 0,
@@ -1080,7 +1144,7 @@ namespace articulus_py
                             }
                             given.emplace_back(found->array, nb::borrow(value));
                         }
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         std::lock_guard<std::mutex> lock(b.mutex);
                         for (auto& [array, tensor] : given) {
                             if (tensor.is_none()) {
@@ -1134,7 +1198,8 @@ namespace articulus_py
                     "without names). They hold what they held before the binding.")
                 .def_prop_ro(
                     "bound",
-                    [](const B& b) {
+                    [](B& b) {
+                        std::lock_guard<std::mutex> lock(b.mutex);
                         nb::dict arrays;
                         for (const auto& [array, tensor] : b.bound) {
                             arrays[bindable_name(array)] = tensor;
@@ -1163,8 +1228,8 @@ namespace articulus_py
                         const std::size_t count = robots ? robots->size() : b.robots();
                         const std::vector<articulus::SpatialInertia<T>> inertias
                             = inertias_from_arrays(mass, com, inertia_com, b.bodies(), count);
-                        run_native(b.mutex, release_gil, [&] {
-                            select_device(b.model.device_id);
+                        run_on_device(b, release_gil, [&] {
+                            const DeviceGuard device_guard(b.model.device_id);
                             synchronize();
                             if (robots) {
                                 b.batch.upload_inertias(*robots, inertias);
@@ -1191,8 +1256,8 @@ namespace articulus_py
                         bool release_gil) {
                         const std::vector<articulus::Vec3<T>> vectors
                             = gravity_from_array(gravity, robots ? robots->size() : b.robots());
-                        run_native(b.mutex, release_gil, [&] {
-                            select_device(b.model.device_id);
+                        run_on_device(b, release_gil, [&] {
+                            const DeviceGuard device_guard(b.model.device_id);
                             synchronize();
                             if (robots) {
                                 b.batch.upload_gravity(*robots, vectors);
@@ -1213,8 +1278,8 @@ namespace articulus_py
                         bool release_gil) {
                         const std::vector<T> values = joint_values_from_array(
                             armature, b.nv(), robots ? robots->size() : b.robots(), "armature");
-                        run_native(b.mutex, release_gil, [&] {
-                            select_device(b.model.device_id);
+                        run_on_device(b, release_gil, [&] {
+                            const DeviceGuard device_guard(b.model.device_id);
                             synchronize();
                             if (robots) {
                                 b.batch.upload_armature(*robots, values);
@@ -1235,8 +1300,8 @@ namespace articulus_py
                         bool release_gil) {
                         const std::vector<T> values = joint_values_from_array(
                             damping, b.nv(), robots ? robots->size() : b.robots(), "damping");
-                        run_native(b.mutex, release_gil, [&] {
-                            select_device(b.model.device_id);
+                        run_on_device(b, release_gil, [&] {
+                            const DeviceGuard device_guard(b.model.device_id);
                             synchronize();
                             if (robots) {
                                 b.batch.upload_damping(*robots, values);
@@ -1260,8 +1325,8 @@ namespace articulus_py
                             = joint_values_from_array(friction, b.nv(), count, "friction");
                         const std::vector<T> scales = joint_values_from_array(
                             velocity_scale, b.nv(), count, "velocity_scale");
-                        run_native(b.mutex, release_gil, [&] {
-                            select_device(b.model.device_id);
+                        run_on_device(b, release_gil, [&] {
+                            const DeviceGuard device_guard(b.model.device_id);
                             synchronize();
                             if (robots) {
                                 b.batch.upload_friction(*robots, values, scales);
@@ -1291,7 +1356,7 @@ namespace articulus_py
                             "inertias must be CUDA (count, num_bodies), (count, num_bodies * 3) "
                             "and "
                             "(count, num_bodies * 9) tensors");
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
                         b.batch.upload_inertias_device(mass.data(), com.data(), inertia_com.data(),
                             robot_data(robots), static_cast<int>(count), to_stream(stream));
@@ -1312,7 +1377,7 @@ namespace articulus_py
                         const std::size_t count = device_rows(b, robots);
                         require(gravity.shape(0) == count && gravity.shape(1) == 3,
                             "gravity must be a CUDA (count, 3) tensor");
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
                         b.batch.upload_gravity_device(gravity.data(), robot_data(robots),
                             static_cast<int>(count), to_stream(stream));
@@ -1327,7 +1392,7 @@ namespace articulus_py
                         const std::size_t count = device_rows(b, robots);
                         require(armature.shape(0) == count && armature.shape(1) == b.nv(),
                             "armature must be a CUDA (count, nv) tensor");
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
                         b.batch.upload_armature_device(armature.data(), robot_data(robots),
                             static_cast<int>(count), to_stream(stream));
@@ -1342,7 +1407,7 @@ namespace articulus_py
                         const std::size_t count = device_rows(b, robots);
                         require(damping.shape(0) == count && damping.shape(1) == b.nv(),
                             "damping must be a CUDA (count, nv) tensor");
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
                         b.batch.upload_damping_device(damping.data(), robot_data(robots),
                             static_cast<int>(count), to_stream(stream));
@@ -1359,7 +1424,7 @@ namespace articulus_py
                                 && velocity_scale.shape(0) == count
                                 && velocity_scale.shape(1) == b.nv(),
                             "friction and velocity_scale must be CUDA (count, nv) tensors");
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
                         b.batch.upload_friction_device(friction.data(), velocity_scale.data(),
                             robot_data(robots), static_cast<int>(count), to_stream(stream));
@@ -1371,8 +1436,8 @@ namespace articulus_py
                 .def(
                     "clear_parameter_overrides",
                     [](B& b, bool release_gil) {
-                        run_native(b.mutex, release_gil, [&] {
-                            select_device(b.model.device_id);
+                        run_on_device(b, release_gil, [&] {
+                            const DeviceGuard device_guard(b.model.device_id);
                             synchronize();
                             b.batch.clear_parameter_overrides();
                             ++b.parameter_version;
@@ -1391,7 +1456,7 @@ namespace articulus_py
                         require_shape(tau, b.robots(), b.nv(), "tau");
                         // Only the arrays given, straight from them: an algorithm that reads only
                         // q (CRBA, the kinematics) costs one transfer.
-                        run_native(b.mutex, release_gil, [&] {
+                        run_on_device(b, release_gil, [&] {
                             if (q) {
                                 b.batch.upload_q(q->data());
                             }
@@ -1439,7 +1504,7 @@ namespace articulus_py
                         if (tau) {
                             check_shape(*tau, b.nv(), "tau");
                         }
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
                         if (q) {
                             copy_rows(b.batch.q_data(), q->data(), static_cast<int>(b.nq()),
@@ -1493,7 +1558,7 @@ namespace articulus_py
                             require(dtau->shape(0) == b.robots() && dtau->shape(1) == b.nv(),
                                 "dtau must have shape (batch, nv)");
                         }
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
                         if (dq) {
                             copy_rows(b.batch.dq_data(), dq->data(), static_cast<int>(b.nv()),
@@ -1536,7 +1601,7 @@ namespace articulus_py
                         if (y_bar) {
                             check_shape(*y_bar, "y_bar");
                         }
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
                         if (tau_bar) {
                             copy_rows(b.batch.vjp_tau_bar_data(), tau_bar->data(),
@@ -1564,7 +1629,7 @@ namespace articulus_py
                 .def(
                     "upload_external_forces",
                     [](B& b, const In3<T>& forces, bool release_gil) {
-                        run_native(b.mutex, release_gil, [&] {
+                        run_on_device(b, release_gil, [&] {
                             std::vector<T> values(forces.data(), forces.data() + forces.size());
                             b.batch.upload_external_forces(values);
                         });
@@ -1583,7 +1648,7 @@ namespace articulus_py
                                 "external forces must have shape (batch, num_bodies * 6)");
                         }
                         const cudaStream_t cuda_stream = to_stream(stream);
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
                         if (forces) {
                             copy_rows(b.batch.external_forces_upload_device(), forces->data(),
@@ -1602,11 +1667,15 @@ namespace articulus_py
                     "forces"_a.none(), "tangents"_a = nb::none(), nb::kw_only(), "stream"_a = 0,
                     "Body-local wrenches (moment, force) as a CUDA (batch, num_bodies * 6) tensor, "
                     "and optionally their tangents, enqueued on `stream`; None clears them.")
-                .def("clear_external_forces", [](B& b) { b.batch.clear_external_forces(); })
+                .def("clear_external_forces",
+                    [](B& b) {
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        b.batch.clear_external_forces();
+                    })
                 .def(
                     "upload_contacts",
                     [](B& b, const articulus::ContactSet<T>& contacts, bool reallocate) {
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
                         b.batch.upload_contacts(contacts, reallocate);
                         forget_contact_bindings(b);
@@ -1620,7 +1689,7 @@ namespace articulus_py
                     "larger earlier set took.")
                 .def("clear_contacts",
                     [](B& b) {
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
                         b.batch.clear_contacts();
                         forget_contact_bindings(b);
@@ -1631,7 +1700,7 @@ namespace articulus_py
                     [](B& b, bool release_gil) {
                         std::vector<int> iterations;
                         std::vector<T> residuals;
-                        run_native(b.mutex, release_gil, [&] {
+                        run_on_device(b, release_gil, [&] {
                             synchronize();
                             b.batch.download_constraint_status(iterations, residuals);
                         });
@@ -1645,7 +1714,7 @@ namespace articulus_py
                 .def(
                     "upload_contact_forces",
                     [](B& b, const In2<T>& forces, bool release_gil) {
-                        run_native(b.mutex, release_gil, [&] {
+                        run_on_device(b, release_gil, [&] {
                             b.batch.upload_contact_forces(
                                 std::vector<T>(forces.data(), forces.data() + forces.size()));
                         });
@@ -1655,7 +1724,7 @@ namespace articulus_py
                 .def(
                     "upload_contact_force_tangents",
                     [](B& b, const In2<T>& tangents, bool release_gil) {
-                        run_native(b.mutex, release_gil, [&] {
+                        run_on_device(b, release_gil, [&] {
                             b.batch.upload_contact_force_tangent(
                                 std::vector<T>(tangents.data(), tangents.data() + tangents.size()));
                         });
@@ -1663,14 +1732,17 @@ namespace articulus_py
                     "tangents"_a, nb::kw_only(), "release_gil"_a = true,
                     "The JVPs' contact force tangents, (batch, force_dimension).")
                 .def("clear_contact_force_tangents",
-                    [](B& b) { b.batch.clear_contact_force_tangent(); })
+                    [](B& b) {
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        b.batch.clear_contact_force_tangent();
+                    })
                 .def(
                     "download_contact_force_bar",
                     [](B& b, bool release_gil) {
                         const std::size_t dimension
                             = static_cast<std::size_t>(b.batch.contact_force_dimension());
                         Owned<T> d(dimension * b.robots());
-                        run_native(b.mutex, release_gil,
+                        run_on_device(b, release_gil,
                             [&] { b.batch.download_contact_force_bar(*d.storage); });
                         return rows_by_batch(d, dimension, b.robots());
                     },
@@ -1691,7 +1763,7 @@ namespace articulus_py
                                 "contact arrays must have shape (batch, force_dimension)");
                         }
                         const cudaStream_t cuda_stream = to_stream(stream);
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
                         if (forces) {
                             copy_rows(b.batch.contact_forces_data(), forces->data(),
@@ -1710,9 +1782,10 @@ namespace articulus_py
                 .def(
                     "contact_force_bar_cuda",
                     [](B& b, std::uintptr_t stream, nb::handle out) {
-                        select_device(b.model.device_id);
+                        const DeviceGuard device_guard(b.model.device_id);
                         const auto lock = b.lock_call();
-                        const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                        const Outputs<T> outputs(
+                            out, 1, b.robots(), b.model.device_id, to_stream(stream));
                         return outputs.to_batch(0, b.batch.contact_force_bar_device(),
                             static_cast<std::size_t>(b.batch.contact_force_dimension()),
                             to_stream(stream));
@@ -1724,7 +1797,7 @@ namespace articulus_py
                     [](B& b, const std::optional<In2<T>>& dq, const std::optional<In2<T>>& dv,
                         const std::optional<In2<T>>& da, const std::optional<In2<T>>& dtau,
                         bool release_gil) {
-                        run_native(b.mutex, release_gil, [&] {
+                        run_on_device(b, release_gil, [&] {
                             if (dq) {
                                 b.batch.upload_dq(
                                     std::vector<T>(dq->data(), dq->data() + dq->size()));
@@ -1752,7 +1825,7 @@ namespace articulus_py
                 .def(
                     "upload_external_force_tangents",
                     [](B& b, const In3<T>& forces, bool release_gil) {
-                        run_native(b.mutex, release_gil, [&] {
+                        run_on_device(b, release_gil, [&] {
                             b.batch.upload_external_force_tangent(
                                 std::vector<T>(forces.data(), forces.data() + forces.size()));
                         });
@@ -1765,7 +1838,7 @@ namespace articulus_py
                     [](B& b, const std::optional<In2<T>>& tau_bar,
                         const std::optional<In2<T>>& a_bar, const std::optional<In2<T>>& y_bar,
                         bool release_gil) {
-                        run_native(b.mutex, release_gil, [&] {
+                        run_on_device(b, release_gil, [&] {
                             if (tau_bar) {
                                 b.batch.upload_tau_bar(std::vector<T>(
                                     tau_bar->data(), tau_bar->data() + tau_bar->size()));
@@ -1792,93 +1865,92 @@ namespace articulus_py
             // ---- Each raises RuntimeError if its result was not computed.
             const auto fetch_tau = [](B& b, bool release) {
                 Uninitialized<T> d(b.nv() * b.robots());
-                run_native(b.mutex, release, [&] { b.batch.download_tau(d.data()); });
+                run_on_device(b, release, [&] { b.batch.download_tau(d.data()); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_acc = [](B& b, bool release) {
                 Uninitialized<T> d(b.nv() * b.robots());
-                run_native(b.mutex, release, [&] { b.batch.download_accelerations(d.data()); });
+                run_on_device(b, release, [&] { b.batch.download_accelerations(d.data()); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_mass = [](B& b, bool release) {
                 Uninitialized<T> d(b.nv() * b.nv() * b.robots());
-                run_native(b.mutex, release, [&] { b.batch.download_mass_matrix(d.data()); });
+                run_on_device(b, release, [&] { b.batch.download_mass_matrix(d.data()); });
                 return row_major_batch(d, b.nv(), b.nv(), b.robots());
             };
             const auto fetch_minv = [](B& b, bool release) {
                 Uninitialized<T> d(b.nv() * b.nv() * b.robots());
-                run_native(
-                    b.mutex, release, [&] { b.batch.download_inverse_mass_matrix(d.data()); });
+                run_on_device(b, release, [&] { b.batch.download_inverse_mass_matrix(d.data()); });
                 return row_major_batch(d, b.nv(), b.nv(), b.robots());
             };
             const auto fetch_jac = [](B& b, bool release) {
                 Uninitialized<T> d(6 * b.nv() * b.robots());
-                run_native(b.mutex, release, [&] { b.batch.download_jacobian(d.data()); });
+                run_on_device(b, release, [&] { b.batch.download_jacobian(d.data()); });
                 return column_major_batch(d, 6, b.nv(), b.robots());
             };
             const auto fetch_jdot = [](B& b, bool release) {
                 Uninitialized<T> d(6 * b.nv() * b.robots());
-                run_native(
-                    b.mutex, release, [&] { b.batch.download_jacobian_time_derivative(d.data()); });
+                run_on_device(
+                    b, release, [&] { b.batch.download_jacobian_time_derivative(d.data()); });
                 return column_major_batch(d, 6, b.nv(), b.robots());
             };
             const auto fetch_com_jac = [](B& b, bool release) {
                 Uninitialized<T> d(3 * b.nv() * b.robots());
-                run_native(
-                    b.mutex, release, [&] { b.batch.download_center_of_mass_jacobian(d.data()); });
+                run_on_device(
+                    b, release, [&] { b.batch.download_center_of_mass_jacobian(d.data()); });
                 return column_major_batch(d, 3, b.nv(), b.robots());
             };
             const auto fetch_com_jdot = [](B& b, bool release) {
                 Uninitialized<T> d(3 * b.nv() * b.robots());
-                run_native(b.mutex, release,
+                run_on_device(b, release,
                     [&] { b.batch.download_center_of_mass_jacobian_time_derivative(d.data()); });
                 return column_major_batch(d, 3, b.nv(), b.robots());
             };
             const auto fetch_com = [](B& b, bool release) {
                 Uninitialized<T> d(3 * b.robots());
-                run_native(b.mutex, release, [&] { b.batch.download_center_of_mass(d.data()); });
+                run_on_device(b, release, [&] { b.batch.download_center_of_mass(d.data()); });
                 return rows_by_batch(d, 3, b.robots());
             };
             const auto fetch_vcom = [](B& b, bool release) {
                 Uninitialized<T> d(3 * b.robots());
-                run_native(
-                    b.mutex, release, [&] { b.batch.download_center_of_mass_velocity(d.data()); });
+                run_on_device(
+                    b, release, [&] { b.batch.download_center_of_mass_velocity(d.data()); });
                 return rows_by_batch(d, 3, b.robots());
             };
             const auto fetch_acom = [](B& b, bool release) {
                 Uninitialized<T> d(3 * b.robots());
-                run_native(b.mutex, release,
-                    [&] { b.batch.download_center_of_mass_acceleration(d.data()); });
+                run_on_device(
+                    b, release, [&] { b.batch.download_center_of_mass_acceleration(d.data()); });
                 return rows_by_batch(d, 3, b.robots());
             };
             const auto fetch_rnea_derivatives = [](B& b, bool release) {
                 Uninitialized<T> dq(b.nv() * b.nv() * b.robots()), dv(b.nv() * b.nv() * b.robots());
-                run_native(b.mutex, release,
-                    [&] { b.batch.download_rnea_derivatives(dq.data(), dv.data()); });
+                run_on_device(
+                    b, release, [&] { b.batch.download_rnea_derivatives(dq.data(), dv.data()); });
                 return nb::make_tuple(row_major_batch(dq, b.nv(), b.nv(), b.robots()),
                     row_major_batch(dv, b.nv(), b.nv(), b.robots()));
             };
             const auto fetch_rnea_jvp_dtau = [](B& b, bool release) {
                 Uninitialized<T> d(b.nv() * b.robots());
-                run_native(b.mutex, release,
+                run_on_device(b, release,
                     [&] { b.batch.download(b.batch.rnea_jvp_dtau_device(), d.data()); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_mass_matvec_Mx = [](B& b, bool release) {
                 Uninitialized<T> d(b.nv() * b.robots());
-                run_native(b.mutex, release,
+                run_on_device(b, release,
                     [&] { b.batch.download(b.batch.mass_matvec_Mx_device(), d.data()); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_aba_jvp_da = [](B& b, bool release) {
                 Uninitialized<T> d(b.nv() * b.robots());
-                run_native(b.mutex, release,
-                    [&] { b.batch.download(b.batch.aba_jvp_da_device(), d.data()); });
+                run_on_device(
+                    b, release, [&] { b.batch.download(b.batch.aba_jvp_da_device(), d.data()); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_inverse_mass_matvec_z = [](B& b, bool release) {
                 Uninitialized<T> d(b.nv() * b.robots());
-                run_native(b.mutex, release,
+                run_on_device(b, release,
                     [&] { b.batch.download(b.batch.inverse_mass_matvec_z_device(), d.data()); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
@@ -1943,7 +2015,7 @@ namespace articulus_py
 
             // ---- algorithms: launch, and download the result unless download=False --------
             const auto launch = [](B& b, bool release, auto&& function) {
-                run_native(b.mutex, release, [&] { function(); });
+                run_on_device(b, release, [&] { function(); });
             };
             const auto simple = [&](const char* fn, auto launcher, auto fetch, const char* doc) {
                 m.def(
@@ -2181,7 +2253,7 @@ namespace articulus_py
             const auto download_device = [](B& b, const T* source, std::size_t count,
                                              bool release) {
                 Owned<T> d(count);
-                run_native(b.mutex, release, [&] {
+                run_on_device(b, release, [&] {
                     synchronize();
                     cu::detail::check(
                         cudaMemcpy(d.data(), source, count * sizeof(T), cudaMemcpyDeviceToHost),
@@ -2192,6 +2264,7 @@ namespace articulus_py
             m.def(
                 "contact_jacobian",
                 [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t count = rows * b.nv() * b.robots();
                     T* Jc = b.batch.scratch_device(0, count);
@@ -2204,6 +2277,7 @@ namespace articulus_py
             m.def(
                 "contact_jacobian_transpose_matvec",
                 [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
                     contact_dimension(b);
                     const std::size_t count = b.nv() * b.robots();
                     T* y = b.batch.scratch_device(0, count);
@@ -2217,6 +2291,7 @@ namespace articulus_py
             m.def(
                 "contact_jacobian_transpose_matvec_jvp",
                 [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
                     contact_dimension(b);
                     const std::size_t count = b.nv() * b.robots();
                     T* y = b.batch.scratch_device(0, count);
@@ -2235,6 +2310,7 @@ namespace articulus_py
             m.def(
                 "contact_jacobian_transpose_matvec_vjp",
                 [=](B& b, const In2<T>& y_bar, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b);
                     require(y_bar.size() == b.nv() * b.robots(), "y_bar must be (batch, nv)");
                     const std::size_t count = b.nv() * b.robots();
@@ -2258,6 +2334,7 @@ namespace articulus_py
             m.def(
                 "contact_acceleration",
                 [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t count = rows * b.robots();
                     T* r = b.batch.scratch_device(0, count);
@@ -2273,6 +2350,7 @@ namespace articulus_py
             m.def(
                 "contact_acceleration_jvp",
                 [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t count = rows * b.robots();
                     T* r = b.batch.scratch_device(0, count);
@@ -2289,6 +2367,7 @@ namespace articulus_py
             m.def(
                 "contact_acceleration_vjp",
                 [=](B& b, const In2<T>& r_bar, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b);
                     require(r_bar.size() == rows * b.robots(),
                         "r_bar must be (batch, force_dimension)");
@@ -2321,9 +2400,10 @@ namespace articulus_py
                 [=](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t dims = contact_dimension(b) * b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object Jc = outputs.tensor(0, dims);
                     cu::contact_jacobian(
                         b.model.device, b.batch, cuda_tensor_data<T>(Jc), cuda_stream);
@@ -2337,9 +2417,10 @@ namespace articulus_py
                 [=](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     contact_dimension(b);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     T* y = direct.output(0, 0, b.nv());
                     cu::contact_jacobian_transpose_matvec(b.model.device, b.batch, y, cuda_stream);
@@ -2352,9 +2433,10 @@ namespace articulus_py
                 [=](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     contact_dimension(b);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     T* y = direct.output(0, 0, b.nv());
                     T* dy = direct.output(1, 1, b.nv());
@@ -2369,9 +2451,10 @@ namespace articulus_py
                 [=](B& b, const CudaIn2<T>& y_bar, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
                     DirectArrays<T> direct(b, outputs, cuda_stream);
@@ -2390,9 +2473,10 @@ namespace articulus_py
                 [=](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     T* r = direct.output(0, 0, rows);
                     cu::contact_acceleration(b.model.device, b.batch, r, cuda_stream);
@@ -2405,9 +2489,10 @@ namespace articulus_py
                 [=](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     T* r = direct.output(0, 0, rows);
                     T* dr = direct.output(1, 1, rows);
@@ -2421,9 +2506,10 @@ namespace articulus_py
                 [=](B& b, const CudaIn2<T>& r_bar, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 4, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
                     arrays.output(2, cu::BatchArray::rnea_vjp_v_bar);
@@ -2448,9 +2534,10 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
                     auto s = constraint_settings<T>(settings);
@@ -2473,9 +2560,10 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 4, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
                     auto s = constraint_settings<T>(settings);
@@ -2501,9 +2589,10 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 5, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 5, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
                     const T* abar = direct.input(1, a_bar, n);
@@ -2537,12 +2626,13 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     require(
                         cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
                         "kept factors: wrong size for this batch");
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
                     auto s = constraint_settings<T>(settings);
@@ -2564,12 +2654,13 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     require(
                         cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
                         "kept factors: wrong size for this batch");
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
                     const T* abar = direct.input(1, a_bar, n);
@@ -2598,12 +2689,13 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     require(
                         cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
                         "kept factors: wrong size for this batch");
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     auto s = constraint_settings<T>(settings);
                     T* v_plus = direct.output(0, 1, n);
@@ -2623,12 +2715,13 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     require(
                         cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
                         "kept factors: wrong size for this batch");
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* vbar = direct.input(1, v_plus_bar, n);
                     const T* ibar = impulse_bar ? direct.input(2, *impulse_bar, rows) : nullptr;
@@ -2649,9 +2742,10 @@ namespace articulus_py
                 "step_cuda",
                 [=](B& b, T dt, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     T* q_next = direct.output(0, 0, b.nq());
                     T* v_next = direct.output(1, 1, b.nv());
@@ -2668,9 +2762,10 @@ namespace articulus_py
                 "step_jvp_cuda",
                 [=](B& b, T dt, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 4, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     T* q_next = direct.output(0, 0, b.nq());
                     T* v_next = direct.output(1, 1, b.nv());
@@ -2692,9 +2787,10 @@ namespace articulus_py
                     const std::optional<CudaIn2<T>>& v_next_bar, std::uintptr_t stream,
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* next = direct.input(0, v_next, b.nv());
                     const T* pq = direct.optional_input(1, q_next_bar, b.nv());
@@ -2718,11 +2814,12 @@ namespace articulus_py
                 [=](B& b, T dt, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     require(cu::detail::aba_factor_layout(b.batch).entries() == entries,
                         "kept factors: wrong size for this batch");
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     T* q_next = direct.output(0, 0, b.nq());
                     T* v_next = direct.output(1, 1, b.nv());
@@ -2739,11 +2836,12 @@ namespace articulus_py
                     const std::optional<CudaIn2<T>>& v_next_bar, std::uintptr_t kept,
                     std::size_t entries, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     require(cu::detail::aba_factor_layout(b.batch).entries() == entries,
                         "kept factors: wrong size for this batch");
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* next = direct.input(0, v_next, b.nv());
                     const T* pq = direct.optional_input(1, q_next_bar, b.nv());
@@ -2764,9 +2862,9 @@ namespace articulus_py
             const auto integrate_impl = [=](B& b, const CudaIn2<T>& q, const CudaIn2<T>& v, T dt,
                                             std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 DirectArrays<T> direct(b, outputs, cuda_stream);
                 const T* pq = direct.input(0, q, b.nq());
                 const T* pv = direct.input(1, v, b.nv());
@@ -2789,24 +2887,24 @@ namespace articulus_py
                 nb::arg("out").none() = nb::none(),
                 "q integrated along v for a time dt, a CUDA (batch, nq) tensor. "
                 "Given a DeviceModel: computed in a batch it keeps per batch size.");
-            const auto integrate_jvp_impl
-                = [=](B& b, const CudaIn2<T>& q, const CudaIn2<T>& v, T dt, const CudaIn2<T>& dq,
-                      const CudaIn2<T>& dv, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
-                      DirectArrays<T> direct(b, outputs, cuda_stream);
-                      const T* pq = direct.input(0, q, b.nq());
-                      const T* pv = direct.input(1, v, b.nv());
-                      const T* pdq = direct.input(2, dq, b.nv());
-                      const T* pdv = direct.input(3, dv, b.nv());
-                      T* next = direct.output(0, 4, b.nq());
-                      T* dnext = direct.output(1, 5, b.nv());
-                      cu::integrate_jvp(
-                          b.model.device, b.batch, pq, pv, dt, pdq, pdv, next, dnext, cuda_stream);
-                      return nb::make_tuple(direct.result(0), direct.result(1));
-                  };
+            const auto integrate_jvp_impl = [=](B& b, const CudaIn2<T>& q, const CudaIn2<T>& v,
+                                                T dt, const CudaIn2<T>& dq, const CudaIn2<T>& dv,
+                                                std::uintptr_t stream, nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                DirectArrays<T> direct(b, outputs, cuda_stream);
+                const T* pq = direct.input(0, q, b.nq());
+                const T* pv = direct.input(1, v, b.nv());
+                const T* pdq = direct.input(2, dq, b.nv());
+                const T* pdv = direct.input(3, dv, b.nv());
+                T* next = direct.output(0, 4, b.nq());
+                T* dnext = direct.output(1, 5, b.nv());
+                cu::integrate_jvp(
+                    b.model.device, b.batch, pq, pv, dt, pdq, pdv, next, dnext, cuda_stream);
+                return nb::make_tuple(direct.result(0), direct.result(1));
+            };
             m.def("integrate_jvp_cuda", integrate_jvp_impl, "batch"_a, "q"_a, "v"_a, "dt"_a, "dq"_a,
                 "dv"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "(q_next, dq_next), CUDA (batch, nq) and (batch, nv) tensors: integrate and its "
@@ -2824,23 +2922,23 @@ namespace articulus_py
                 "(q_next, dq_next), CUDA (batch, nq) and (batch, nv) tensors: integrate and its "
                 "tangent along (dq, dv). "
                 "Given a DeviceModel: computed in a batch it keeps per batch size.");
-            const auto integrate_vjp_impl
-                = [=](B& b, const CudaIn2<T>& q, const CudaIn2<T>& v, T dt,
-                      const CudaIn2<T>& q_next_bar, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
-                      DirectArrays<T> direct(b, outputs, cuda_stream);
-                      const T* pq = direct.input(0, q, b.nq());
-                      const T* pv = direct.input(1, v, b.nv());
-                      const T* bar = direct.input(2, q_next_bar, b.nv());
-                      T* q_bar = direct.output(0, 3, b.nv());
-                      T* v_bar = direct.output(1, 4, b.nv());
-                      cu::integrate_vjp(
-                          b.model.device, b.batch, pq, pv, dt, bar, q_bar, v_bar, cuda_stream);
-                      return nb::make_tuple(direct.result(0), direct.result(1));
-                  };
+            const auto integrate_vjp_impl = [=](B& b, const CudaIn2<T>& q, const CudaIn2<T>& v,
+                                                T dt, const CudaIn2<T>& q_next_bar,
+                                                std::uintptr_t stream, nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                DirectArrays<T> direct(b, outputs, cuda_stream);
+                const T* pq = direct.input(0, q, b.nq());
+                const T* pv = direct.input(1, v, b.nv());
+                const T* bar = direct.input(2, q_next_bar, b.nv());
+                T* q_bar = direct.output(0, 3, b.nv());
+                T* v_bar = direct.output(1, 4, b.nv());
+                cu::integrate_vjp(
+                    b.model.device, b.batch, pq, pv, dt, bar, q_bar, v_bar, cuda_stream);
+                return nb::make_tuple(direct.result(0), direct.result(1));
+            };
             m.def("integrate_vjp_cuda", integrate_vjp_impl, "batch"_a, "q"_a, "v"_a, "dt"_a,
                 "q_next_bar"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "(q_bar, v_bar), CUDA (batch, nv) tensors, for the cotangent q_next_bar of "
@@ -2862,9 +2960,9 @@ namespace articulus_py
                                                         const CudaIn2<T>& v, T dt,
                                                         std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
                 DirectArrays<T> direct(b, outputs, cuda_stream);
                 const std::size_t dims = b.nv() * b.nv();
                 const T* pq = direct.input(0, q, b.nq());
@@ -2894,9 +2992,9 @@ namespace articulus_py
             const auto difference_impl = [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1,
                                              std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 DirectArrays<T> direct(b, outputs, cuda_stream);
                 const T* p0 = direct.input(0, q0, b.nq());
                 const T* p1 = direct.input(1, q1, b.nq());
@@ -2923,9 +3021,9 @@ namespace articulus_py
                                                  const CudaIn2<T>& dq0, const CudaIn2<T>& dq1,
                                                  std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
                 DirectArrays<T> direct(b, outputs, cuda_stream);
                 const T* p0 = direct.input(0, q0, b.nq());
                 const T* p1 = direct.input(1, q1, b.nq());
@@ -2951,23 +3049,23 @@ namespace articulus_py
                 nb::arg("out").none() = nb::none(),
                 "(v, dv), CUDA (batch, nv) tensors: difference and its tangent along (dq0, dq1). "
                 "Given a DeviceModel: computed in a batch it keeps per batch size.");
-            const auto difference_vjp_impl
-                = [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1, const CudaIn2<T>& v_bar,
-                      std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
-                      DirectArrays<T> direct(b, outputs, cuda_stream);
-                      const T* p0 = direct.input(0, q0, b.nq());
-                      const T* p1 = direct.input(1, q1, b.nq());
-                      const T* bar = direct.input(2, v_bar, b.nv());
-                      T* q0_bar = direct.output(0, 3, b.nv());
-                      T* q1_bar = direct.output(1, 4, b.nv());
-                      cu::difference_vjp(
-                          b.model.device, b.batch, p0, p1, bar, q0_bar, q1_bar, cuda_stream);
-                      return nb::make_tuple(direct.result(0), direct.result(1));
-                  };
+            const auto difference_vjp_impl = [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1,
+                                                 const CudaIn2<T>& v_bar, std::uintptr_t stream,
+                                                 nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                DirectArrays<T> direct(b, outputs, cuda_stream);
+                const T* p0 = direct.input(0, q0, b.nq());
+                const T* p1 = direct.input(1, q1, b.nq());
+                const T* bar = direct.input(2, v_bar, b.nv());
+                T* q0_bar = direct.output(0, 3, b.nv());
+                T* q1_bar = direct.output(1, 4, b.nv());
+                cu::difference_vjp(
+                    b.model.device, b.batch, p0, p1, bar, q0_bar, q1_bar, cuda_stream);
+                return nb::make_tuple(direct.result(0), direct.result(1));
+            };
             m.def("difference_vjp_cuda", difference_vjp_impl, "batch"_a, "q0"_a, "q1"_a, "v_bar"_a,
                 nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "(q0_bar, q1_bar), CUDA (batch, nv) tensors, for the cotangent v_bar of "
@@ -2989,9 +3087,9 @@ namespace articulus_py
                                                          const CudaIn2<T>& q1,
                                                          std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
                 DirectArrays<T> direct(b, outputs, cuda_stream);
                 const std::size_t dims = b.nv() * b.nv();
                 const T* p0 = direct.input(0, q0, b.nq());
@@ -3019,9 +3117,9 @@ namespace articulus_py
             const auto interpolate_impl = [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1,
                                               T alpha, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 DirectArrays<T> direct(b, outputs, cuda_stream);
                 const T* p0 = direct.input(0, q0, b.nq());
                 const T* p1 = direct.input(1, q1, b.nq());
@@ -3046,25 +3144,25 @@ namespace articulus_py
                 "The configurations a fraction alpha of the way from q0 to q1, a CUDA (batch, nq) "
                 "tensor. "
                 "Given a DeviceModel: computed in a batch it keeps per batch size.");
-            const auto interpolate_jvp_impl
-                = [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1, T alpha,
-                      const CudaIn2<T>& dq0, const CudaIn2<T>& dq1, T dalpha, std::uintptr_t stream,
-                      nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
-                      DirectArrays<T> direct(b, outputs, cuda_stream);
-                      const T* p0 = direct.input(0, q0, b.nq());
-                      const T* p1 = direct.input(1, q1, b.nq());
-                      const T* pd0 = direct.input(2, dq0, b.nv());
-                      const T* pd1 = direct.input(3, dq1, b.nv());
-                      T* q = direct.output(0, 4, b.nq());
-                      T* dq = direct.output(1, 5, b.nv());
-                      cu::interpolate_jvp(b.model.device, b.batch, p0, p1, alpha, pd0, pd1, dalpha,
-                          q, dq, cuda_stream);
-                      return nb::make_tuple(direct.result(0), direct.result(1));
-                  };
+            const auto interpolate_jvp_impl = [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1,
+                                                  T alpha, const CudaIn2<T>& dq0,
+                                                  const CudaIn2<T>& dq1, T dalpha,
+                                                  std::uintptr_t stream, nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                DirectArrays<T> direct(b, outputs, cuda_stream);
+                const T* p0 = direct.input(0, q0, b.nq());
+                const T* p1 = direct.input(1, q1, b.nq());
+                const T* pd0 = direct.input(2, dq0, b.nv());
+                const T* pd1 = direct.input(3, dq1, b.nv());
+                T* q = direct.output(0, 4, b.nq());
+                T* dq = direct.output(1, 5, b.nv());
+                cu::interpolate_jvp(
+                    b.model.device, b.batch, p0, p1, alpha, pd0, pd1, dalpha, q, dq, cuda_stream);
+                return nb::make_tuple(direct.result(0), direct.result(1));
+            };
             m.def("interpolate_jvp_cuda", interpolate_jvp_impl, "batch"_a, "q0"_a, "q1"_a,
                 "alpha"_a, "dq0"_a, "dq1"_a, "dalpha"_a = T(0), nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
@@ -3084,24 +3182,24 @@ namespace articulus_py
                 "(q, dq), CUDA (batch, nq) and (batch, nv) tensors: interpolate and its tangent "
                 "along (dq0, dq1, dalpha). "
                 "Given a DeviceModel: computed in a batch it keeps per batch size.");
-            const auto interpolate_vjp_impl
-                = [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1, T alpha,
-                      const CudaIn2<T>& q_bar, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
-                      DirectArrays<T> direct(b, outputs, cuda_stream);
-                      const T* p0 = direct.input(0, q0, b.nq());
-                      const T* p1 = direct.input(1, q1, b.nq());
-                      const T* bar = direct.input(2, q_bar, b.nv());
-                      T* q0_bar = direct.output(0, 3, b.nv());
-                      T* q1_bar = direct.output(1, 4, b.nv());
-                      nb::object alpha_bar = outputs.tensor(2, 1);
-                      cu::interpolate_vjp(b.model.device, b.batch, p0, p1, alpha, bar, q0_bar,
-                          q1_bar, cuda_tensor_data<T>(alpha_bar), cuda_stream);
-                      return nb::make_tuple(direct.result(0), direct.result(1), alpha_bar);
-                  };
+            const auto interpolate_vjp_impl = [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1,
+                                                  T alpha, const CudaIn2<T>& q_bar,
+                                                  std::uintptr_t stream, nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id, to_stream(stream));
+                DirectArrays<T> direct(b, outputs, cuda_stream);
+                const T* p0 = direct.input(0, q0, b.nq());
+                const T* p1 = direct.input(1, q1, b.nq());
+                const T* bar = direct.input(2, q_bar, b.nv());
+                T* q0_bar = direct.output(0, 3, b.nv());
+                T* q1_bar = direct.output(1, 4, b.nv());
+                nb::object alpha_bar = outputs.tensor(2, 1);
+                cu::interpolate_vjp(b.model.device, b.batch, p0, p1, alpha, bar, q0_bar, q1_bar,
+                    cuda_tensor_data<T>(alpha_bar), cuda_stream);
+                return nb::make_tuple(direct.result(0), direct.result(1), alpha_bar);
+            };
             m.def("interpolate_vjp_cuda", interpolate_vjp_impl, "batch"_a, "q0"_a, "q1"_a,
                 "alpha"_a, "q_bar"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
@@ -3120,24 +3218,24 @@ namespace articulus_py
                 "(q0_bar, q1_bar, alpha_bar) for the cotangent q_bar of interpolate: CUDA (batch, "
                 "nv) tensors and a (batch, 1) one, each robot's cotangent of the shared alpha. "
                 "Given a DeviceModel: computed in a batch it keeps per batch size.");
-            const auto interpolate_derivatives_impl
-                = [=](B& b, const CudaIn2<T>& q0, const CudaIn2<T>& q1, T alpha,
-                      std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
-                      DirectArrays<T> direct(b, outputs, cuda_stream);
-                      const std::size_t dims = b.nv() * b.nv();
-                      const T* p0 = direct.input(0, q0, b.nq());
-                      const T* p1 = direct.input(1, q1, b.nq());
-                      T* d0 = direct.output(0, 2, dims);
-                      T* d1 = direct.output(1, 3, dims);
-                      T* dalpha = direct.output(2, 4, b.nv());
-                      cu::interpolate_derivatives(
-                          b.model.device, b.batch, p0, p1, alpha, d0, d1, dalpha, cuda_stream);
-                      return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2));
-                  };
+            const auto interpolate_derivatives_impl = [=](B& b, const CudaIn2<T>& q0,
+                                                          const CudaIn2<T>& q1, T alpha,
+                                                          std::uintptr_t stream, nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id, to_stream(stream));
+                DirectArrays<T> direct(b, outputs, cuda_stream);
+                const std::size_t dims = b.nv() * b.nv();
+                const T* p0 = direct.input(0, q0, b.nq());
+                const T* p1 = direct.input(1, q1, b.nq());
+                T* d0 = direct.output(0, 2, dims);
+                T* d1 = direct.output(1, 3, dims);
+                T* dalpha = direct.output(2, 4, b.nv());
+                cu::interpolate_derivatives(
+                    b.model.device, b.batch, p0, p1, alpha, d0, d1, dalpha, cuda_stream);
+                return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2));
+            };
             m.def("interpolate_derivatives_cuda", interpolate_derivatives_impl, "batch"_a, "q0"_a,
                 "q1"_a, "alpha"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
@@ -3164,9 +3262,10 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
                     auto s = constraint_settings<T>(settings);
@@ -3191,9 +3290,10 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 6, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 6, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
                     auto s = constraint_settings<T>(settings);
@@ -3224,9 +3324,10 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 4, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
                     const T* next = direct.input(1, v_next, b.nv());
@@ -3262,12 +3363,13 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     require(
                         cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
                         "kept factors: wrong size for this batch");
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
                     auto s = constraint_settings<T>(settings);
@@ -3292,12 +3394,13 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     require(
                         cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
                         "kept factors: wrong size for this batch");
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
                     const T* next = direct.input(1, v_next, b.nv());
@@ -3325,9 +3428,10 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 8, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 8, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
                     T* a = direct.output(6, 1, n);
@@ -3359,9 +3463,10 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     auto s = constraint_settings<T>(settings);
                     T* v_plus = direct.output(0, 0, n);
@@ -3381,9 +3486,10 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 4, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     auto s = constraint_settings<T>(settings);
                     T* v_plus = direct.output(0, 0, n);
@@ -3408,9 +3514,10 @@ namespace articulus_py
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 4, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* vbar = direct.input(0, v_plus_bar, n);
                     const T* ibar = impulse_bar ? direct.input(1, *impulse_bar, rows) : nullptr;
@@ -3435,9 +3542,10 @@ namespace articulus_py
                     std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 6, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 6, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     T* v_plus = direct.output(4, 0, n);
                     T* impulse = direct.output(5, 1, rows);
@@ -3466,9 +3574,10 @@ namespace articulus_py
                 [=](B& b, T damping, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     T* G = direct.output(0, 0, rows * rows);
                     cu::delassus(b.model.device, b.batch, G, damping, cuda_stream);
@@ -3483,9 +3592,10 @@ namespace articulus_py
                 [](B& b, const std::vector<int>& frames, bool velocity, bool acceleration,
                     ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     const std::size_t count = frames.size();
                     nb::object pose_out = outputs.tensor(0, count * 12);
                     nb::object velocity_out = velocity ? outputs.tensor(1, count * 6) : nb::none();
@@ -3509,9 +3619,10 @@ namespace articulus_py
                 [](B& b, const std::vector<int>& frames, bool velocity, bool acceleration,
                     std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     const std::size_t count = frames.size();
                     nb::object pose_out = outputs.tensor(0, count * 6);
                     nb::object velocity_out = velocity ? outputs.tensor(1, count * 6) : nb::none();
@@ -3534,9 +3645,10 @@ namespace articulus_py
                     const std::optional<CudaIn2<T>>& acceleration_bar, std::uintptr_t stream,
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
                     arrays.output(1, cu::BatchArray::rnea_vjp_v_bar);
@@ -3555,9 +3667,9 @@ namespace articulus_py
             const auto frame_jacobian_impl = [](B& b, int frame, ReferenceFrame reference,
                                                  std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 const std::size_t dims = b.nv() * 6;
                 if (reference != ReferenceFrame::Local) {
                     CallArrays<T> arrays(b, outputs, cuda_stream);
@@ -3595,21 +3707,21 @@ namespace articulus_py
                 "(batch, nv * 6) tensor with columns contiguous, computed and kept on the device. "
                 "Given a DeviceModel and the tensors q (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
-            const auto frame_jacobian_jvp_impl
-                = [](B& b, int frame, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
-                      const std::size_t dims = b.nv() * 6;
-                      nb::object J = outputs.tensor(0, dims);
-                      nb::object dJ = outputs.tensor(1, dims);
-                      J.attr("zero_")();
-                      dJ.attr("zero_")();
-                      cu::frame_jacobian_jvp(b.model.device, b.batch, frame, cuda_tensor_data<T>(J),
-                          cuda_tensor_data<T>(dJ), cuda_stream);
-                      return nb::make_tuple(J, dJ);
-                  };
+            const auto frame_jacobian_jvp_impl = [](B& b, int frame, std::uintptr_t stream,
+                                                     nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                const std::size_t dims = b.nv() * 6;
+                nb::object J = outputs.tensor(0, dims);
+                nb::object dJ = outputs.tensor(1, dims);
+                J.attr("zero_")();
+                dJ.attr("zero_")();
+                cu::frame_jacobian_jvp(b.model.device, b.batch, frame, cuda_tensor_data<T>(J),
+                    cuda_tensor_data<T>(dJ), cuda_stream);
+                return nb::make_tuple(J, dJ);
+            };
             m.def("frame_jacobian_jvp_cuda", frame_jacobian_jvp_impl, "batch"_a, "frame"_a,
                 nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "A frame's local Jacobian and its tangent along the uploaded dq, each (batch, "
@@ -3632,9 +3744,9 @@ namespace articulus_py
             const auto frame_jacobian_vjp_impl = [](B& b, int frame, const CudaIn2<T>& jacobian_bar,
                                                      std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
                 cu::frame_jacobian_vjp(
@@ -3661,9 +3773,9 @@ namespace articulus_py
             const auto body_jacobian_impl = [](B& b, int body, ReferenceFrame reference,
                                                 std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 const std::size_t dims = b.nv() * 6;
                 if (reference != ReferenceFrame::Local) {
                     CallArrays<T> arrays(b, outputs, cuda_stream);
@@ -3701,21 +3813,21 @@ namespace articulus_py
                 "(batch, nv * 6) tensor with columns contiguous, computed and kept on the device. "
                 "Given a DeviceModel and the tensors q (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
-            const auto body_jacobian_jvp_impl
-                = [](B& b, int body, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
-                      const std::size_t dims = b.nv() * 6;
-                      nb::object J = outputs.tensor(0, dims);
-                      nb::object dJ = outputs.tensor(1, dims);
-                      J.attr("zero_")();
-                      dJ.attr("zero_")();
-                      cu::body_jacobian_jvp(b.model.device, b.batch, body, cuda_tensor_data<T>(J),
-                          cuda_tensor_data<T>(dJ), cuda_stream);
-                      return nb::make_tuple(J, dJ);
-                  };
+            const auto body_jacobian_jvp_impl = [](B& b, int body, std::uintptr_t stream,
+                                                    nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                const std::size_t dims = b.nv() * 6;
+                nb::object J = outputs.tensor(0, dims);
+                nb::object dJ = outputs.tensor(1, dims);
+                J.attr("zero_")();
+                dJ.attr("zero_")();
+                cu::body_jacobian_jvp(b.model.device, b.batch, body, cuda_tensor_data<T>(J),
+                    cuda_tensor_data<T>(dJ), cuda_stream);
+                return nb::make_tuple(J, dJ);
+            };
             m.def("body_jacobian_jvp_cuda", body_jacobian_jvp_impl, "batch"_a, "body"_a,
                 nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "A body's local Jacobian and its tangent along the uploaded dq, each (batch, "
@@ -3738,9 +3850,9 @@ namespace articulus_py
             const auto body_jacobian_vjp_impl = [](B& b, int body, const CudaIn2<T>& jacobian_bar,
                                                     std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
                 cu::body_jacobian_vjp(
@@ -3766,9 +3878,9 @@ namespace articulus_py
                 "computed in a batch the DeviceModel keeps per batch size.");
             const auto nonlinear_effects_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::tau);
                 cu::nonlinear_effects(b.model.device, b.batch, cuda_stream);
@@ -3796,18 +3908,18 @@ namespace articulus_py
                 "computed in a batch the DeviceModel keeps per batch size. external_forces, "
                 "(batch, num_bodies * 6) or (batch, num_bodies, 6) body-local wrenches, are read "
                 "in place too.");
-            const auto nonlinear_effects_jvp_impl
-                = [](B& b, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(0, cu::BatchArray::tau);
-                      arrays.output(1, cu::BatchArray::rnea_jvp_dtau);
-                      cu::nonlinear_effects_jvp(b.model.device, b.batch, cuda_stream);
-                      return nb::make_tuple(arrays.result(0), arrays.result(1));
-                  };
+            const auto nonlinear_effects_jvp_impl = [](B& b, std::uintptr_t stream,
+                                                        nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(0, cu::BatchArray::tau);
+                arrays.output(1, cu::BatchArray::rnea_jvp_dtau);
+                cu::nonlinear_effects_jvp(b.model.device, b.batch, cuda_stream);
+                return nb::make_tuple(arrays.result(0), arrays.result(1));
+            };
             m.def("nonlinear_effects_jvp_cuda", nonlinear_effects_jvp_impl, "batch"_a,
                 nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "h and its tangent along (delta q,delta v).");
@@ -3835,19 +3947,19 @@ namespace articulus_py
                 "or out; computed in a batch the DeviceModel keeps per batch size. "
                 "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
                 "wrenches, and their tangents external_force_tangents, are read in place too.");
-            const auto nonlinear_effects_vjp_impl
-                = [](B& b, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(0, cu::BatchArray::tau);
-                      arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
-                      arrays.output(2, cu::BatchArray::rnea_vjp_v_bar);
-                      cu::nonlinear_effects_vjp(b.model.device, b.batch, cuda_stream);
-                      return nb::make_tuple(arrays.result(0), arrays.result(1), arrays.result(2));
-                  };
+            const auto nonlinear_effects_vjp_impl = [](B& b, std::uintptr_t stream,
+                                                        nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(0, cu::BatchArray::tau);
+                arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
+                arrays.output(2, cu::BatchArray::rnea_vjp_v_bar);
+                cu::nonlinear_effects_vjp(b.model.device, b.batch, cuda_stream);
+                return nb::make_tuple(arrays.result(0), arrays.result(1), arrays.result(2));
+            };
             m.def("nonlinear_effects_vjp_cuda", nonlinear_effects_vjp_impl, "batch"_a,
                 nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "h and the cotangents of bar y in (q,v).");
@@ -3875,9 +3987,9 @@ namespace articulus_py
                 "wrenches, are read in place too.");
             const auto coriolis_matvec_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::tau);
                 cu::coriolis_matvec(b.model.device, b.batch, cuda_stream);
@@ -3901,17 +4013,17 @@ namespace articulus_py
                 "y=C(q,v)x without forming C. "
                 "Given a DeviceModel and the tensors q, v, x (read in place), with no copy in or "
                 "out; computed in a batch the DeviceModel keeps per batch size.");
-            const auto coriolis_transpose_matvec_impl
-                = [](B& b, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(0, cu::BatchArray::tau);
-                      cu::coriolis_transpose_matvec(b.model.device, b.batch, cuda_stream);
-                      return arrays.result(0);
-                  };
+            const auto coriolis_transpose_matvec_impl = [](B& b, std::uintptr_t stream,
+                                                            nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(0, cu::BatchArray::tau);
+                cu::coriolis_transpose_matvec(b.model.device, b.batch, cuda_stream);
+                return arrays.result(0);
+            };
             m.def("coriolis_transpose_matvec_cuda", coriolis_transpose_matvec_impl, "batch"_a,
                 nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "y=C(q,v)^{T}x without forming C.");
@@ -3933,9 +4045,9 @@ namespace articulus_py
                 "out; computed in a batch the DeviceModel keeps per batch size.");
             const auto coriolis_matvec_jvp_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::tau);
                 arrays.output(1, cu::BatchArray::rnea_jvp_dtau);
@@ -3963,18 +4075,18 @@ namespace articulus_py
                 "y=Cx and its tangent along (delta q,delta v,delta x). "
                 "Given a DeviceModel and the tensors q, v, x, dq, dv, dx (read in place), with no "
                 "copy in or out; computed in a batch the DeviceModel keeps per batch size.");
-            const auto coriolis_transpose_matvec_jvp_impl
-                = [](B& b, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(0, cu::BatchArray::tau);
-                      arrays.output(1, cu::BatchArray::rnea_jvp_dtau);
-                      cu::coriolis_transpose_matvec_jvp(b.model.device, b.batch, cuda_stream);
-                      return nb::make_tuple(arrays.result(0), arrays.result(1));
-                  };
+            const auto coriolis_transpose_matvec_jvp_impl = [](B& b, std::uintptr_t stream,
+                                                                nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(0, cu::BatchArray::tau);
+                arrays.output(1, cu::BatchArray::rnea_jvp_dtau);
+                cu::coriolis_transpose_matvec_jvp(b.model.device, b.batch, cuda_stream);
+                return nb::make_tuple(arrays.result(0), arrays.result(1));
+            };
             m.def("coriolis_transpose_matvec_jvp_cuda", coriolis_transpose_matvec_jvp_impl,
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "y=C^{T}x and its tangent along (delta q,delta v,delta x).");
@@ -3998,9 +4110,9 @@ namespace articulus_py
                 "copy in or out; computed in a batch the DeviceModel keeps per batch size.");
             const auto coriolis_matvec_vjp_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::tau);
                 arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
@@ -4032,21 +4144,21 @@ namespace articulus_py
                 "y=Cx and the cotangents of bar y in (q,v,x); bar x=C^{T}bar y. "
                 "Given a DeviceModel and the tensors q, v, x, y_bar (read in place), with no copy "
                 "in or out; computed in a batch the DeviceModel keeps per batch size.");
-            const auto coriolis_transpose_matvec_vjp_impl
-                = [](B& b, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(0, cu::BatchArray::tau);
-                      arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
-                      arrays.output(2, cu::BatchArray::rnea_vjp_v_bar);
-                      arrays.output(3, cu::BatchArray::rnea_vjp_a_bar);
-                      cu::coriolis_transpose_matvec_vjp(b.model.device, b.batch, cuda_stream);
-                      return nb::make_tuple(
-                          arrays.result(0), arrays.result(1), arrays.result(2), arrays.result(3));
-                  };
+            const auto coriolis_transpose_matvec_vjp_impl = [](B& b, std::uintptr_t stream,
+                                                                nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(0, cu::BatchArray::tau);
+                arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
+                arrays.output(2, cu::BatchArray::rnea_vjp_v_bar);
+                arrays.output(3, cu::BatchArray::rnea_vjp_a_bar);
+                cu::coriolis_transpose_matvec_vjp(b.model.device, b.batch, cuda_stream);
+                return nb::make_tuple(
+                    arrays.result(0), arrays.result(1), arrays.result(2), arrays.result(3));
+            };
             m.def("coriolis_transpose_matvec_vjp_cuda", coriolis_transpose_matvec_vjp_impl,
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "y=C^{T}x and the cotangents of bar y: since bar ycdot C^{T}x=xcdot "
@@ -4077,9 +4189,10 @@ namespace articulus_py
                 "centroidal_momentum_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object h_out = outputs.tensor(0, 6);
                     cu::centroidal_momentum(
                         b.model.device, b.batch, cuda_tensor_data<T>(h_out), cuda_stream);
@@ -4091,9 +4204,10 @@ namespace articulus_py
                 "centroidal_map_matvec_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object h_out = outputs.tensor(0, 6);
                     cu::centroidal_map_matvec(
                         b.model.device, b.batch, cuda_tensor_data<T>(h_out), cuda_stream);
@@ -4105,9 +4219,10 @@ namespace articulus_py
                 "centroidal_map_transpose_matvec_cuda",
                 [](B& b, const CudaIn2<T>& f, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::tau);
                     cu::centroidal_map_transpose_matvec(
@@ -4120,9 +4235,10 @@ namespace articulus_py
                 "centroidal_momentum_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object h_out = outputs.tensor(0, 6);
                     nb::object dh_out = outputs.tensor(1, 6);
                     cu::centroidal_momentum_jvp(b.model.device, b.batch, cuda_tensor_data<T>(h_out),
@@ -4135,9 +4251,10 @@ namespace articulus_py
                 "centroidal_map_matvec_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object h_out = outputs.tensor(0, 6);
                     nb::object dh_out = outputs.tensor(1, 6);
                     cu::centroidal_map_matvec_jvp(b.model.device, b.batch,
@@ -4151,9 +4268,10 @@ namespace articulus_py
                 "centroidal_momentum_vjp_cuda",
                 [](B& b, const CudaIn2<T>& h_bar, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
                     arrays.output(1, cu::BatchArray::rnea_vjp_v_bar);
@@ -4175,9 +4293,10 @@ namespace articulus_py
                     nb::handle out) {
                     require(entries == b.robots() * 6, "kept center: wrong size for this batch");
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object h_out = outputs.tensor(0, 6);
                     cu::detail::centroidal_momentum_keep_center(b.model.device, b.batch,
                         cuda_tensor_data<T>(h_out), reinterpret_cast<T*>(center), cuda_stream);
@@ -4191,9 +4310,10 @@ namespace articulus_py
                     std::uintptr_t stream, nb::handle out) {
                     require(entries == b.robots() * 6, "kept center: wrong size for this batch");
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
                     arrays.output(1, cu::BatchArray::rnea_vjp_v_bar);
@@ -4207,9 +4327,10 @@ namespace articulus_py
                 "centroidal_map_matvec_vjp_cuda",
                 [](B& b, const CudaIn2<T>& h_bar, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
                     arrays.output(1, cu::BatchArray::rnea_vjp_a_bar);
@@ -4226,9 +4347,10 @@ namespace articulus_py
                 [](B& b, const CudaIn2<T>& f, const CudaIn2<T>& df, std::uintptr_t stream,
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::tau);
                     arrays.output(1, cu::BatchArray::rnea_jvp_dtau);
@@ -4244,9 +4366,10 @@ namespace articulus_py
                 "centroidal_map_transpose_matvec_vjp_cuda",
                 [](B& b, const CudaIn2<T>& f, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::tau);
                     arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
@@ -4262,9 +4385,10 @@ namespace articulus_py
                 "centroidal_momentum_time_variation_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object h_out = outputs.tensor(0, 6);
                     nb::object dh_out = outputs.tensor(1, 6);
                     cu::centroidal_momentum_time_variation(b.model.device, b.batch,
@@ -4278,9 +4402,10 @@ namespace articulus_py
                 "centroidal_momentum_time_variation_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object dh_out = outputs.tensor(0, 6);
                     nb::object ddh_out = outputs.tensor(1, 6);
                     cu::centroidal_momentum_time_variation_jvp(b.model.device, b.batch,
@@ -4294,9 +4419,10 @@ namespace articulus_py
                 "centroidal_momentum_time_variation_vjp_cuda",
                 [](B& b, const CudaIn2<T>& dh_bar, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 4, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
                     arrays.output(1, cu::BatchArray::rnea_vjp_v_bar);
@@ -4314,9 +4440,10 @@ namespace articulus_py
                 "centroidal_map_time_variation_matvec_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object h_out = outputs.tensor(0, 6);
                     cu::centroidal_map_time_variation_matvec(
                         b.model.device, b.batch, cuda_tensor_data<T>(h_out), cuda_stream);
@@ -4329,9 +4456,10 @@ namespace articulus_py
                 "centroidal_map_time_variation_transpose_matvec_cuda",
                 [](B& b, const CudaIn2<T>& f, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::tau);
                     cu::centroidal_map_time_variation_transpose_matvec(
@@ -4344,9 +4472,10 @@ namespace articulus_py
                 "centroidal_map_time_variation_matvec_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object h_out = outputs.tensor(0, 6);
                     nb::object dh_out = outputs.tensor(1, 6);
                     cu::centroidal_map_time_variation_matvec_jvp(b.model.device, b.batch,
@@ -4360,9 +4489,10 @@ namespace articulus_py
                 "centroidal_map_time_variation_matvec_vjp_cuda",
                 [](B& b, const CudaIn2<T>& h_bar, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 4, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
                     arrays.output(1, cu::BatchArray::rnea_vjp_v_bar);
@@ -4382,9 +4512,10 @@ namespace articulus_py
                 [](B& b, const CudaIn2<T>& f, const CudaIn2<T>& df, std::uintptr_t stream,
                     nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::tau);
                     arrays.output(1, cu::BatchArray::rnea_jvp_dtau);
@@ -4399,9 +4530,10 @@ namespace articulus_py
                 "centroidal_map_time_variation_transpose_matvec_vjp_cuda",
                 [](B& b, const CudaIn2<T>& f, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 4, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::tau);
                     arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
@@ -4420,9 +4552,10 @@ namespace articulus_py
                 "coriolis_matrix_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::dtau_dq);
                     cu::coriolis_matrix(b.model.device, b.batch, cuda_stream);
@@ -4571,19 +4704,20 @@ namespace articulus_py
                 "computed in a batch the DeviceModel keeps per batch size (shared parameters). "
                 "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
                 "wrenches, are read in place too.");
-            const auto body_jacobian_time_derivative_impl
-                = [](B& b, int body, ReferenceFrame reference, std::uintptr_t stream,
-                      nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(0, cu::BatchArray::jacobian_time_derivative);
-                      cu::body_jacobian_time_derivative(
-                          b.model.device, b.batch, body, reference, cuda_stream);
-                      return arrays.result(0);
-                  };
+            const auto body_jacobian_time_derivative_impl = [](B& b, int body,
+                                                                ReferenceFrame reference,
+                                                                std::uintptr_t stream,
+                                                                nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(0, cu::BatchArray::jacobian_time_derivative);
+                cu::body_jacobian_time_derivative(
+                    b.model.device, b.batch, body, reference, cuda_stream);
+                return arrays.result(0);
+            };
             m.def("body_jacobian_time_derivative_cuda", body_jacobian_time_derivative_impl,
                 "batch"_a, "body"_a, "reference"_a = local, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
@@ -4606,19 +4740,20 @@ namespace articulus_py
                 "(batch, nv * 6) tensor with columns contiguous. "
                 "Given a DeviceModel and the tensors q, v (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
-            const auto frame_jacobian_time_derivative_impl
-                = [](B& b, int frame, ReferenceFrame reference, std::uintptr_t stream,
-                      nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(0, cu::BatchArray::jacobian_time_derivative);
-                      cu::frame_jacobian_time_derivative(
-                          b.model.device, b.batch, frame, reference, cuda_stream);
-                      return arrays.result(0);
-                  };
+            const auto frame_jacobian_time_derivative_impl = [](B& b, int frame,
+                                                                 ReferenceFrame reference,
+                                                                 std::uintptr_t stream,
+                                                                 nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(0, cu::BatchArray::jacobian_time_derivative);
+                cu::frame_jacobian_time_derivative(
+                    b.model.device, b.batch, frame, reference, cuda_stream);
+                return arrays.result(0);
+            };
             m.def("frame_jacobian_time_derivative_cuda", frame_jacobian_time_derivative_impl,
                 "batch"_a, "frame"_a, "reference"_a = local, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
@@ -4645,9 +4780,10 @@ namespace articulus_py
                 "center_of_mass_jacobian_time_derivative_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::center_of_mass_jacobian_time_derivative);
                     cu::center_of_mass_jacobian_time_derivative(
@@ -4662,9 +4798,10 @@ namespace articulus_py
                 "forward_kinematics_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object pose = outputs.tensor(0, b.bodies() * 12);
                     cu::forward_kinematics(b.model.device, b.batch, cuda_stream);
                     cu::body_states(b.model.device, b.batch, cuda_tensor_data<T>(pose),
@@ -4679,9 +4816,10 @@ namespace articulus_py
                 "forward_velocities_cuda",
                 [](B& b, ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object velocity = outputs.tensor(0, b.bodies() * 6);
                     cu::forward_velocities(b.model.device, b.batch, cuda_stream);
                     cu::body_states(b.model.device, b.batch, static_cast<T*>(nullptr),
@@ -4697,9 +4835,10 @@ namespace articulus_py
                 "forward_accelerations_cuda",
                 [](B& b, ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object acceleration = outputs.tensor(0, b.bodies() * 6);
                     cu::forward_accelerations(b.model.device, b.batch, cuda_stream);
                     cu::body_states(b.model.device, b.batch, static_cast<T*>(nullptr),
@@ -4715,9 +4854,10 @@ namespace articulus_py
                 "centroidal_map_cuda",
                 [](B& b, bool velocity, std::uintptr_t stream, nb::handle out) -> nb::object {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, velocity ? 3 : 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, velocity ? 3 : 1, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object map = outputs.tensor(0, b.nv() * 6);
                     if (!velocity) {
                         cu::centroidal_map_columns(b.model.device, b.batch,
@@ -4742,9 +4882,10 @@ namespace articulus_py
                 "centroidal_map_time_variation_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object rate = outputs.tensor(0, b.nv() * 6);
                     cu::centroidal_map_columns(b.model.device, b.batch, static_cast<T*>(nullptr),
                         cuda_tensor_data<T>(rate), static_cast<T*>(nullptr), cuda_stream);
@@ -4757,9 +4898,10 @@ namespace articulus_py
                 "centroidal_map_jvp_cuda",
                 [](B& b, bool velocity, std::uintptr_t stream, nb::handle out) -> nb::object {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, velocity ? 6 : 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, velocity ? 6 : 2, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object map = outputs.tensor(0, b.nv() * 6);
                     nb::object dmap = outputs.tensor(velocity ? 3 : 1, b.nv() * 6);
                     if (!velocity) {
@@ -4789,9 +4931,10 @@ namespace articulus_py
                 "centroidal_dynamics_derivatives_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 4, b.robots(), b.model.device_id, to_stream(stream));
                     const std::size_t dims = b.nv() * 6;
                     nb::object dh_dq = outputs.tensor(0, dims);
                     nb::object dhdot_dq = outputs.tensor(1, dims);
@@ -4807,9 +4950,9 @@ namespace articulus_py
                 "CUDA (batch, nv * 6) tensor.");
             const auto generalized_gravity_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::tau);
                 cu::generalized_gravity(b.model.device, b.batch, cuda_stream);
@@ -4830,18 +4973,18 @@ namespace articulus_py
                 "g(q) of the uploaded q, a fresh CUDA (batch, nv) tensor. "
                 "Given a DeviceModel and the tensors q (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
-            const auto generalized_gravity_jvp_impl
-                = [](B& b, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(0, cu::BatchArray::tau);
-                      arrays.output(1, cu::BatchArray::rnea_jvp_dtau);
-                      cu::generalized_gravity_jvp(b.model.device, b.batch, cuda_stream);
-                      return nb::make_tuple(arrays.result(0), arrays.result(1));
-                  };
+            const auto generalized_gravity_jvp_impl = [](B& b, std::uintptr_t stream,
+                                                          nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(0, cu::BatchArray::tau);
+                arrays.output(1, cu::BatchArray::rnea_jvp_dtau);
+                cu::generalized_gravity_jvp(b.model.device, b.batch, cuda_stream);
+                return nb::make_tuple(arrays.result(0), arrays.result(1));
+            };
             m.def("generalized_gravity_jvp_cuda", generalized_gravity_jvp_impl, "batch"_a,
                 nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "(g, dg) along the dq uploaded via upload_tangents_cuda.");
@@ -4860,18 +5003,18 @@ namespace articulus_py
                 "(g, dg) along the dq uploaded via upload_tangents_cuda. "
                 "Given a DeviceModel and the tensors q, dq (read in place), with no copy in or "
                 "out; computed in a batch the DeviceModel keeps per batch size.");
-            const auto generalized_gravity_vjp_impl
-                = [](B& b, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(0, cu::BatchArray::tau);
-                      arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
-                      cu::generalized_gravity_vjp(b.model.device, b.batch, cuda_stream);
-                      return nb::make_tuple(arrays.result(0), arrays.result(1));
-                  };
+            const auto generalized_gravity_vjp_impl = [](B& b, std::uintptr_t stream,
+                                                          nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(0, cu::BatchArray::tau);
+                arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
+                cu::generalized_gravity_vjp(b.model.device, b.batch, cuda_stream);
+                return nb::make_tuple(arrays.result(0), arrays.result(1));
+            };
             m.def("generalized_gravity_vjp_cuda", generalized_gravity_vjp_impl, "batch"_a,
                 nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "(g, q_bar) for the cotangent uploaded via upload_cotangents_cuda(tau_bar=...).");
@@ -4893,9 +5036,9 @@ namespace articulus_py
                 "out; computed in a batch the DeviceModel keeps per batch size.");
             const auto potential_energy_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 nb::object energy = outputs.tensor(0, 1);
                 cu::potential_energy(
                     b.model.device, b.batch, cuda_tensor_data<T>(energy), false, cuda_stream);
@@ -4915,23 +5058,23 @@ namespace articulus_py
                 "V of the uploaded q, a fresh CUDA (batch, 1) tensor. "
                 "Given a DeviceModel and the tensors q (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
-            const auto potential_energy_vjp_impl
-                = [](B& b, nb::handle energy_bar, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
-                      nb::object energy = outputs.tensor(0, 1);
-                      cu::potential_energy(
-                          b.model.device, b.batch, cuda_tensor_data<T>(energy), true, cuda_stream);
-                      nb::object q_bar = arrays.result(1);
-                      if (!energy_bar.is_none()) {
-                          q_bar.attr("mul_")(energy_bar);
-                      }
-                      return nb::make_tuple(energy, q_bar);
-                  };
+            const auto potential_energy_vjp_impl = [](B& b, nb::handle energy_bar,
+                                                       std::uintptr_t stream, nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
+                nb::object energy = outputs.tensor(0, 1);
+                cu::potential_energy(
+                    b.model.device, b.batch, cuda_tensor_data<T>(energy), true, cuda_stream);
+                nb::object q_bar = arrays.result(1);
+                if (!energy_bar.is_none()) {
+                    q_bar.attr("mul_")(energy_bar);
+                }
+                return nb::make_tuple(energy, q_bar);
+            };
             m.def("potential_energy_vjp_cuda", potential_energy_vjp_impl, "batch"_a,
                 "energy_bar"_a = nb::none(), nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
@@ -4954,9 +5097,9 @@ namespace articulus_py
                 "computed in a batch the DeviceModel keeps per batch size.");
             const auto kinetic_energy_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 nb::object energy = outputs.tensor(0, 1);
                 cu::kinetic_energy(
                     b.model.device, b.batch, cuda_tensor_data<T>(energy), false, cuda_stream);
@@ -4978,26 +5121,26 @@ namespace articulus_py
                 "T of the uploaded q and v, a fresh CUDA (batch, 1) tensor. "
                 "Given a DeviceModel and the tensors q, v (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
-            const auto kinetic_energy_vjp_impl
-                = [](B& b, nb::handle energy_bar, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
-                      arrays.output(2, cu::BatchArray::rnea_vjp_v_bar);
-                      nb::object energy = outputs.tensor(0, 1);
-                      cu::kinetic_energy(
-                          b.model.device, b.batch, cuda_tensor_data<T>(energy), true, cuda_stream);
-                      nb::object q_bar = arrays.result(1);
-                      nb::object v_bar = arrays.result(2);
-                      if (!energy_bar.is_none()) {
-                          q_bar.attr("mul_")(energy_bar);
-                          v_bar.attr("mul_")(energy_bar);
-                      }
-                      return nb::make_tuple(energy, q_bar, v_bar);
-                  };
+            const auto kinetic_energy_vjp_impl = [](B& b, nb::handle energy_bar,
+                                                     std::uintptr_t stream, nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(1, cu::BatchArray::rnea_vjp_q_bar);
+                arrays.output(2, cu::BatchArray::rnea_vjp_v_bar);
+                nb::object energy = outputs.tensor(0, 1);
+                cu::kinetic_energy(
+                    b.model.device, b.batch, cuda_tensor_data<T>(energy), true, cuda_stream);
+                nb::object q_bar = arrays.result(1);
+                nb::object v_bar = arrays.result(2);
+                if (!energy_bar.is_none()) {
+                    q_bar.attr("mul_")(energy_bar);
+                    v_bar.attr("mul_")(energy_bar);
+                }
+                return nb::make_tuple(energy, q_bar, v_bar);
+            };
             m.def("kinetic_energy_vjp_cuda", kinetic_energy_vjp_impl, "batch"_a,
                 "energy_bar"_a = nb::none(), nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
@@ -5027,9 +5170,10 @@ namespace articulus_py
                 "coriolis_matrix_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object C = outputs.tensor(0, b.nv() * b.nv());
                     nb::object dC = outputs.tensor(1, b.nv() * b.nv());
                     cu::coriolis_matrix_jvp(b.model.device, b.batch, cuda_tensor_data<T>(C),
@@ -5043,9 +5187,10 @@ namespace articulus_py
                 "coriolis_matrix_vjp_cuda",
                 [](B& b, const CudaIn2<T>& C_bar, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
                     arrays.output(1, cu::BatchArray::rnea_vjp_v_bar);
@@ -5063,10 +5208,10 @@ namespace articulus_py
                     const std::optional<CudaIn2<T>>& momentum_bar, std::uintptr_t stream,
                     nb::handle out) -> nb::object {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(
-                        out, momentum_bar ? 2 : 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(out, momentum_bar ? 2 : 1, b.robots(),
+                        b.model.device_id, to_stream(stream));
                     // Without momentum_bar, q_bar in place (bound); with it, two passes share the
                     // batch's q_bar, so the results are copied out.
                     CallArrays<T> arrays(b, outputs, cuda_stream);
@@ -5081,11 +5226,12 @@ namespace articulus_py
                     }
                     nb::object q_bar
                         = outputs.to_batch(0, b.batch.rnea_vjp_q_bar_device(), b.nv(), cuda_stream);
-                    nb::object momentum = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    nb::object momentum
+                        = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id, cuda_stream);
                     cu::centroidal_momentum_vjp(b.model.device, b.batch, momentum_bar->data(),
                         cuda_tensor_data<T>(momentum), cuda_stream);
                     nb::object momentum_q_bar
-                        = new_cuda_tensor<T>(b.robots(), b.nv(), b.model.device_id);
+                        = new_cuda_tensor<T>(b.robots(), b.nv(), b.model.device_id, cuda_stream);
                     copy_rows(cuda_tensor_data<T>(momentum_q_bar), b.batch.rnea_vjp_q_bar_device(),
                         static_cast<int>(b.nv()), static_cast<int>(b.robots()), cuda_stream);
                     q_bar.attr("add_")(momentum_q_bar);
@@ -5102,9 +5248,10 @@ namespace articulus_py
                 "centroidal_map_time_variation_vjp_cuda",
                 [](B& b, const CudaIn2<T>& map_rate_bar, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
                     arrays.output(1, cu::BatchArray::rnea_vjp_v_bar);
@@ -5120,9 +5267,10 @@ namespace articulus_py
                 "centroidal_map_time_variation_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object rate = outputs.tensor(0, b.nv() * 6);
                     nb::object drate = outputs.tensor(1, b.nv() * 6);
                     cu::centroidal_map_time_variation_jvp(b.model.device, b.batch,
@@ -5137,9 +5285,10 @@ namespace articulus_py
                 "center_of_mass_jacobian_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object J = outputs.tensor(0, b.nv() * 3);
                     J.attr("zero_")();
                     cu::center_of_mass_jacobian_jvp(b.model.device, b.batch, cuda_tensor_data<T>(J),
@@ -5152,9 +5301,10 @@ namespace articulus_py
                 "center_of_mass_jacobian_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     nb::object J = outputs.tensor(0, b.nv() * 3);
                     nb::object dJ = outputs.tensor(1, b.nv() * 3);
                     J.attr("zero_")();
@@ -5170,9 +5320,10 @@ namespace articulus_py
                 "center_of_mass_jacobian_vjp_cuda",
                 [](B& b, const CudaIn2<T>& jacobian_bar, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
-                    select_device(b.model.device_id);
+                    const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
                     CallArrays<T> arrays(b, outputs, cuda_stream);
                     arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
                     cu::center_of_mass_jacobian_vjp(
@@ -5187,10 +5338,11 @@ namespace articulus_py
                       nb::handle out) -> nb::object {
                 require(!acceleration || velocity, "the acceleration needs the velocity too");
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
                 const int level = acceleration ? 2 : velocity ? 1 : 0;
-                const Outputs<T> outputs(out, level + 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(
+                    out, level + 1, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::center_of_mass);
                 arrays.output(1, cu::BatchArray::center_of_mass_velocity);
@@ -5250,9 +5402,9 @@ namespace articulus_py
 
             const auto center_of_mass_jvp_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::center_of_mass);
                 arrays.output(1, cu::BatchArray::center_of_mass_velocity);
@@ -5280,17 +5432,17 @@ namespace articulus_py
                 "tangent J_com(q) dq along the dq uploaded via upload_tangents_cuda. "
                 "Given a DeviceModel and the tensors q, dq (read in place), with no copy in or "
                 "out; computed in a batch the DeviceModel keeps per batch size.");
-            const auto center_of_mass_vjp_impl
-                = [](B& b, const CudaIn2<T>& com_bar, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
-                      cu::center_of_mass_vjp(b.model.device, b.batch, com_bar.data(), cuda_stream);
-                      return arrays.result(0);
-                  };
+            const auto center_of_mass_vjp_impl = [](B& b, const CudaIn2<T>& com_bar,
+                                                     std::uintptr_t stream, nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
+                cu::center_of_mass_vjp(b.model.device, b.batch, com_bar.data(), cuda_stream);
+                return arrays.result(0);
+            };
             m.def("center_of_mass_vjp_cuda", center_of_mass_vjp_impl, "batch"_a, "com_bar"_a,
                 nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "J_com(q)^T com_bar for a CUDA (batch, 3) cotangent, a fresh CUDA (batch, nv) "
@@ -5509,7 +5661,7 @@ namespace articulus_py
                     sync(b, release);
                     Uninitialized<T> dq(b.nv() * b.nv() * b.robots()),
                         dv(b.nv() * b.nv() * b.robots()), dtau(b.nv() * b.nv() * b.robots());
-                    run_native(b.mutex, release, [&] {
+                    run_on_device(b, release, [&] {
                         b.batch.download_aba_derivatives(dq.data(), dv.data(), dtau.data());
                     });
                     return nb::make_tuple(row_major_batch(dq, b.nv(), b.nv(), b.robots()),
@@ -5541,9 +5693,9 @@ namespace articulus_py
                 "upload_tangents(da=...).");
             const auto mass_matvec_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::mass_matvec_Mx);
                 cu::mass_matvec(b.model.device, b.batch, cuda_stream);
@@ -5570,9 +5722,9 @@ namespace articulus_py
                 "computed in a batch the DeviceModel keeps per batch size.");
             const auto mass_matvec_vjp_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::mass_matvec_Mx);
                 arrays.output(1, cu::BatchArray::mass_matvec_vjp_q_bar);
@@ -5630,9 +5782,9 @@ namespace articulus_py
                 "Needs x uploaded via upload_tangents(dtau=...).");
             const auto inverse_mass_matvec_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
-                select_device(b.model.device_id);
+                const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id);
+                const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::inverse_mass_matvec_z);
                 cu::inverse_mass_matvec(b.model.device, b.batch, cuda_stream);
@@ -5659,19 +5811,19 @@ namespace articulus_py
                 "upload_tangents_cuda(dtau=...). "
                 "Given a DeviceModel and the tensors q, x (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
-            const auto inverse_mass_matvec_vjp_impl
-                = [](B& b, std::uintptr_t stream, nb::handle out) {
-                      const cudaStream_t cuda_stream = to_stream(stream);
-                      select_device(b.model.device_id);
-                      const auto lock = b.lock_call();
-                      const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
-                      CallArrays<T> arrays(b, outputs, cuda_stream);
-                      arrays.output(0, cu::BatchArray::inverse_mass_matvec_z);
-                      arrays.output(1, cu::BatchArray::inverse_mass_matvec_vjp_q_bar);
-                      arrays.output(2, cu::BatchArray::inverse_mass_matvec_vjp_x_bar);
-                      cu::inverse_mass_matvec_vjp(b.model.device, b.batch, cuda_stream);
-                      return nb::make_tuple(arrays.result(0), arrays.result(1), arrays.result(2));
-                  };
+            const auto inverse_mass_matvec_vjp_impl = [](B& b, std::uintptr_t stream,
+                                                          nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id, to_stream(stream));
+                CallArrays<T> arrays(b, outputs, cuda_stream);
+                arrays.output(0, cu::BatchArray::inverse_mass_matvec_z);
+                arrays.output(1, cu::BatchArray::inverse_mass_matvec_vjp_q_bar);
+                arrays.output(2, cu::BatchArray::inverse_mass_matvec_vjp_x_bar);
+                cu::inverse_mass_matvec_vjp(b.model.device, b.batch, cuda_stream);
+                return nb::make_tuple(arrays.result(0), arrays.result(1), arrays.result(2));
+            };
             m.def("inverse_mass_matvec_vjp_cuda", inverse_mass_matvec_vjp_impl, "batch"_a,
                 nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "Reverse-mode (VJP) companion to inverse_mass_matvec_cuda, entirely on the device: "
@@ -5710,7 +5862,7 @@ namespace articulus_py
                     sync(b, release);
                     Uninitialized<T> q_bar(b.nv() * b.robots()), v_bar(b.nv() * b.robots()),
                         a_bar(b.nv() * b.robots());
-                    run_native(b.mutex, release, [&] {
+                    run_on_device(b, release, [&] {
                         b.batch.download(b.batch.rnea_vjp_q_bar_device(), q_bar.data());
                         b.batch.download(b.batch.rnea_vjp_v_bar_device(), v_bar.data());
                         b.batch.download(b.batch.rnea_vjp_a_bar_device(), a_bar.data());
@@ -5734,7 +5886,7 @@ namespace articulus_py
                     sync(b, release);
                     Uninitialized<T> tau_bar(b.nv() * b.robots()), q_bar(b.nv() * b.robots()),
                         v_bar(b.nv() * b.robots());
-                    run_native(b.mutex, release, [&] {
+                    run_on_device(b, release, [&] {
                         b.batch.download(b.batch.aba_vjp_tau_bar_device(), tau_bar.data());
                         b.batch.download(b.batch.aba_vjp_q_bar_device(), q_bar.data());
                         b.batch.download(b.batch.aba_vjp_v_bar_device(), v_bar.data());
@@ -5757,7 +5909,7 @@ namespace articulus_py
                     }
                     sync(b, release);
                     Uninitialized<T> q_bar(b.nv() * b.robots()), x_bar(b.nv() * b.robots());
-                    run_native(b.mutex, release, [&] {
+                    run_on_device(b, release, [&] {
                         b.batch.download(b.batch.mass_matvec_vjp_q_bar_device(), q_bar.data());
                         b.batch.download(b.batch.mass_matvec_vjp_x_bar_device(), x_bar.data());
                     });
@@ -5779,7 +5931,7 @@ namespace articulus_py
                     }
                     sync(b, release);
                     Owned<T> q_bar(b.nv() * b.robots()), x_bar(b.nv() * b.robots());
-                    run_native(b.mutex, release, [&] {
+                    run_on_device(b, release, [&] {
                         b.batch.download(
                             b.batch.inverse_mass_matvec_vjp_q_bar_device(), *q_bar.storage);
                         b.batch.download(
@@ -5954,7 +6106,7 @@ namespace articulus_py
         // Unlike the dynamics ops above, there is no Batch/DeviceModel here at all -- each
         // binding reads the device straight off its own input tensor (CudaIn2<T>::device_id())
         // and selects it before launching, rather than trusting whatever device happens to be
-        // "current" (the same discipline select_device() gives every dynamics binding, applied
+        // "current" (the same discipline DeviceGuard gives every dynamics binding, applied
         // here per call since there is no persistent object to pin a device to). Bound with the
         // same (no-suffix, dtype-overloaded) convention as the CPU python/src/manifold.cpp
         // bindings, not the dynamics ops' "32"-suffix convention (that suffix exists only to
@@ -6001,8 +6153,9 @@ namespace articulus_py
                             }
                             const std::size_t n = arrays[0].shape(0);
                             const int device_id = arrays[0].device_id();
-                            select_device(device_id);
-                            const Outputs<T> given(out, outputs.size(), n, device_id);
+                            const DeviceGuard device_guard(device_id);
+                            const Outputs<T> given(
+                                out, outputs.size(), n, device_id, to_stream(stream));
                             nb::object first = given.tensor(0, outputs[0]);
                             nb::object second
                                 = outputs.size() > 1 ? given.tensor(1, outputs[1]) : nb::none();
@@ -6045,8 +6198,9 @@ namespace articulus_py
                     require(xi.shape(1) == 6, "xi must have shape (batch, 6)");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 7);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 7);
                     cu::se3_exp(cuda_tensor_data<T>(result), xi.data(), static_cast<int>(n),
                         to_stream(stream));
                     return result;
@@ -6063,8 +6217,9 @@ namespace articulus_py
                         "dxi must have shape (batch, 6), matching xi's batch");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 6);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 6);
                     cu::se3_exp_jvp(cuda_tensor_data<T>(result), xi.data(), dxi.data(),
                         static_cast<int>(n), to_stream(stream));
                     return result;
@@ -6080,8 +6235,9 @@ namespace articulus_py
                         "tau_bar must have shape (batch, 6), matching xi's batch");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 6);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 6);
                     cu::se3_exp_vjp(cuda_tensor_data<T>(result), xi.data(), tau_bar.data(),
                         static_cast<int>(n), to_stream(stream));
                     return result;
@@ -6096,8 +6252,9 @@ namespace articulus_py
                     require(z.shape(1) == 9, "z must have shape (batch, 9)");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 7);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 7);
                     cu::se3_gram_schmidt(cuda_tensor_data<T>(result), z.data(), static_cast<int>(n),
                         to_stream(stream));
                     return result;
@@ -6114,8 +6271,9 @@ namespace articulus_py
                         "dz must have shape (batch, 9), matching z's batch");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 6);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 6);
                     cu::se3_gram_schmidt_jvp(cuda_tensor_data<T>(result), z.data(), dz.data(),
                         static_cast<int>(n), to_stream(stream));
                     return result;
@@ -6132,8 +6290,9 @@ namespace articulus_py
                         "tau_bar must have shape (batch, 6), matching z's batch");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 9);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 9);
                     cu::se3_gram_schmidt_vjp(cuda_tensor_data<T>(result), z.data(), tau_bar.data(),
                         static_cast<int>(n), to_stream(stream));
                     return result;
@@ -6148,8 +6307,9 @@ namespace articulus_py
                     require(xi.shape(1) == 3, "xi must have shape (batch, 3)");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 4);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 4);
                     cu::so3_exp(cuda_tensor_data<T>(result), xi.data(), static_cast<int>(n),
                         to_stream(stream));
                     return result;
@@ -6166,8 +6326,9 @@ namespace articulus_py
                         "dxi must have shape (batch, 3), matching xi's batch");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 3);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
                     cu::so3_exp_jvp(cuda_tensor_data<T>(result), xi.data(), dxi.data(),
                         static_cast<int>(n), to_stream(stream));
                     return result;
@@ -6183,8 +6344,9 @@ namespace articulus_py
                         "tau_bar must have shape (batch, 3), matching xi's batch");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 3);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
                     cu::so3_exp_vjp(cuda_tensor_data<T>(result), xi.data(), tau_bar.data(),
                         static_cast<int>(n), to_stream(stream));
                     return result;
@@ -6199,8 +6361,9 @@ namespace articulus_py
                     require(z.shape(1) == 6, "z must have shape (batch, 6)");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 4);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 4);
                     cu::so3_gram_schmidt(cuda_tensor_data<T>(result), z.data(), static_cast<int>(n),
                         to_stream(stream));
                     return result;
@@ -6217,8 +6380,9 @@ namespace articulus_py
                         "dz must have shape (batch, 6), matching z's batch");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 3);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
                     cu::so3_gram_schmidt_jvp(cuda_tensor_data<T>(result), z.data(), dz.data(),
                         static_cast<int>(n), to_stream(stream));
                     return result;
@@ -6235,8 +6399,9 @@ namespace articulus_py
                         "tau_bar must have shape (batch, 3), matching z's batch");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 6);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 6);
                     cu::so3_gram_schmidt_vjp(cuda_tensor_data<T>(result), z.data(), tau_bar.data(),
                         static_cast<int>(n), to_stream(stream));
                     return result;
@@ -6251,8 +6416,9 @@ namespace articulus_py
                     require(xi.shape(1) == 3, "xi must have shape (batch, 3)");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 3);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
                     cu::se2_exp(cuda_tensor_data<T>(result), xi.data(), static_cast<int>(n),
                         to_stream(stream));
                     return result;
@@ -6270,8 +6436,9 @@ namespace articulus_py
                         "dxi must have shape (batch, 3), matching xi's batch");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 3);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
                     cu::se2_exp_jvp(cuda_tensor_data<T>(result), xi.data(), dxi.data(),
                         static_cast<int>(n), to_stream(stream));
                     return result;
@@ -6287,8 +6454,9 @@ namespace articulus_py
                         "tau_bar must have shape (batch, 3), matching xi's batch");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 3);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
                     cu::se2_exp_vjp(cuda_tensor_data<T>(result), xi.data(), tau_bar.data(),
                         static_cast<int>(n), to_stream(stream));
                     return result;
@@ -6303,8 +6471,9 @@ namespace articulus_py
                     require(z.shape(1) == 4, "z must have shape (batch, 4)");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 3);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
                     cu::se2_gram_schmidt(cuda_tensor_data<T>(result), z.data(), static_cast<int>(n),
                         to_stream(stream));
                     return result;
@@ -6321,8 +6490,9 @@ namespace articulus_py
                         "dz must have shape (batch, 4), matching z's batch");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 3);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
                     cu::se2_gram_schmidt_jvp(cuda_tensor_data<T>(result), z.data(), dz.data(),
                         static_cast<int>(n), to_stream(stream));
                     return result;
@@ -6339,8 +6509,9 @@ namespace articulus_py
                         "tau_bar must have shape (batch, 3), matching z's batch");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
-                    select_device(device_id);
-                    nb::object result = Outputs<T>(out, 1, n, device_id).tensor(0, 4);
+                    const DeviceGuard device_guard(device_id);
+                    nb::object result
+                        = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 4);
                     cu::se2_gram_schmidt_vjp(cuda_tensor_data<T>(result), z.data(), tau_bar.data(),
                         static_cast<int>(n), to_stream(stream));
                     return result;

@@ -69,6 +69,31 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 4
 
+  # Debug with AddressSanitizer and UndefinedBehaviorSanitizer (any report fails the test), the AVX2 SIMD path
+  # included: the CPU tests (core, SIMD, structural, URDF). Not the install test, whose consumer project is
+  # built without the sanitizers.
+  sanitizers:
+    runs-on: ubuntu-24.04
+    env:
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:strict_string_checks=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_COMPILER=g++
+          "-DCMAKE_CXX_FLAGS=-march=${{ env.ARCHITECTURE }} -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+          "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
+          -DARTICULUS_DEPENDENCY_MODE=FETCH
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4 -LE install
+
   pinocchio:
     runs-on: ubuntu-24.04
     steps:

@@ -111,7 +111,8 @@ pose = at.SE3.exp(xi.cuda())    # value and carrier on CUDA
 - **Checks:** every joint-owning body must be set. A wrong wrapper raises `TypeError`, a wrong count
   `ValueError`.
 - **In place:** on the CPU the ops read the tensors without a copy. Changing one in place between forward
-  and backward raises PyTorch's usual "modified by an inplace operation" error.
+  and backward raises PyTorch's usual "modified by an inplace operation" error. The ops keep those tensors
+  with `save_for_backward`, so `saved_tensors_hooks` (activation checkpointing, offloading) see them.
 
 ## PyTorch's threads
 
@@ -275,6 +276,9 @@ a = at.aba(model, q.cuda(), v.cuda(), tau.cuda())   # the same call, on the GPU
   devices implicitly. `Configuration.to("cuda")` moves a configuration, differentiably.
 - **PyTorch's current stream:** every call is enqueued on it, so work on that stream is ordered. Mixing
   streams needs the usual `wait_stream` or `synchronize`.
+- **Streams and threads:** each stream gets its own cached batch, so calls on several streams can run
+  at once. Threads share a stream's batch and take turns while each call is enqueued; the GPU work itself
+  overlaps as usual. A `workspace=` of your own is one call at a time: give each stream and thread its own.
 - **No host round trip:** `python/tests/test_device_residency.py` checks every op with the CUDA profiler.
 - **`threads_per_block=`** (default `0`, by occupancy) is the CUDA counterpart of `threads=`.
 - **Copies:** see the next section.
@@ -351,10 +355,11 @@ base_T, joints_T, v_T = graphed(base, joints, v)    # replay, with any arguments
 
 - **Why:** at small batches a loop costs what launching its kernels costs. A graph replays every kernel
   without Python, autograd or launch overhead.
-- **Arguments:** tensors, poses, and tuples, lists and dicts of these, on CUDA. Anything else is fixed at
-  capture.
+- **Arguments:** tensors, poses, `Configuration`s, and tuples, lists and dicts of these, all on one CUDA
+  device. Anything else is fixed at capture.
 - **Everything is captured,** a `torch.autograd.grad` inside included, so a whole training step can be one
-  graph. The graph has no autograd connection to its arguments.
+  graph. The graph's inputs require grad where the example arguments do, so the function can
+  differentiate with respect to them. The graph has no autograd connection to its arguments.
 - **Outputs** are the graph's own tensors, overwritten by the next call: `.clone()` what must outlive it.
 - **Rules:** the same kernels on every call. No data-dependent Python control flow, no host transfers or
   synchronizations (`.item()`, `.cpu()`, CPU tensors, `torch.linalg.solve`; use `torch.linalg.solve_ex`).

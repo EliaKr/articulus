@@ -72,13 +72,20 @@ namespace articulus_py
             PyModel<T>& handle;
             int batch_size;
             articulus::simd::Workspace<T, width> workspace;
+            std::uint64_t topology; // the model's when the workspace was sized
 
             PyBatch(PyModel<T>& model, int batch, int threads) :
-                handle(model), batch_size(batch), workspace(model.model, batch, threads)
+                handle(model),
+                batch_size(batch),
+                workspace(model.model, batch, threads),
+                topology(model.topology)
             { }
 
             PyBatch(PyModel<T>& model, int batch, articulus::simd::ExternalThreadTeam team) :
-                handle(model), batch_size(batch), workspace(model.model, batch, team)
+                handle(model),
+                batch_size(batch),
+                workspace(model.model, batch, team),
+                topology(model.topology)
             { }
 
             PyBatch(const PyBatch&) = delete;
@@ -86,14 +93,19 @@ namespace articulus_py
             std::mutex mutex; // serializes concurrent use of this workspace (see run_native)
             std::uint64_t parameter_version { }; // counts the per-robot parameter changes
             std::size_t robots() const { return static_cast<std::size_t>(batch_size); }
-            const articulus::Model<T>& model() const { return handle.model; }
-            std::size_t nq() const { return static_cast<std::size_t>(handle.model.nq()); }
-            std::size_t nv() const { return static_cast<std::size_t>(handle.model.nv()); }
 
-            std::size_t bodies() const
+            // Every use goes through these, so a batch whose model has since changed structure
+            // (its workspace sized for the old one) throws instead of overrunning it.
+            const articulus::Model<T>& model() const
             {
-                return static_cast<std::size_t>(handle.model.num_bodies());
+                require_topology(topology, handle.topology, "BatchWorkspace");
+                return handle.model;
             }
+
+            std::size_t nq() const { return static_cast<std::size_t>(model().nq()); }
+            std::size_t nv() const { return static_cast<std::size_t>(model().nv()); }
+
+            std::size_t bodies() const { return static_cast<std::size_t>(model().num_bodies()); }
         };
 
         // Body-local wrenches (batch, num_bodies, 6) in the batch layout, or null.

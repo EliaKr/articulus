@@ -347,6 +347,44 @@ namespace articulus
             }
         }
 
+        // A fixed placement (a joint's child-to-parent transform at zero, a frame's): finite,
+        // with a proper rotation (orthonormal to a loose tolerance, determinant +1).
+        template <class T> void check_placement(const SpatialTransform<T>& X, const char* what)
+        {
+            bool finite = std::isfinite(X.r.x) && std::isfinite(X.r.y) && std::isfinite(X.r.z);
+            for (int entry = 0; entry < 9; ++entry) {
+                finite = finite && std::isfinite(X.E.v[entry]);
+            }
+            if (!finite) {
+                throw std::invalid_argument(std::string(what) + " must be finite");
+            }
+            const Mat3<T> gram = X.E.transpose() * X.E;
+            const T tolerance = T(64) * math::constants<T>::sqrt_epsilon;
+            bool orthonormal = X.E.determinant() > T(0);
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) {
+                    const T expected = row == col ? T(1) : T(0);
+                    orthonormal = orthonormal && std::abs(gram(row, col) - expected) <= tolerance;
+                }
+            }
+            if (!orthonormal) {
+                throw std::invalid_argument(std::string(what) + " must have a proper rotation");
+            }
+        }
+
+        // Every column of a joint's motion subspace is nonzero: a zero axis normalizes to zero
+        // (Vec3::normalized) and would leave the joint without motion.
+        template <class T> void check_joint_axes(const JointModelView<T>& joint)
+        {
+            for (int column = 0; column < joint.nv(); ++column) {
+                const SpatialMotion<T> subspace = joint.motion_subspace(column);
+                if (subspace.angular.squared_norm() == T(0)
+                    && subspace.linear.squared_norm() == T(0)) {
+                    throw std::invalid_argument("Articulus joint axis must not be zero");
+                }
+            }
+        }
+
         // The tree-layout view of `model` (mimic joints as ordinary joints,
         // nmimic == 0). Returns `model` itself when it has no mimic joints.
         template <class T> ModelView<T> tree_view(ModelView<T> model)
@@ -472,6 +510,14 @@ namespace articulus
             if (!parent_.empty()) {
                 throw std::logic_error("Articulus models may only have one root");
             }
+            // Everything add_body checks, before the universe goes in: a rejected call leaves the
+            // model unchanged.
+            if (name.empty() || name == "universe") {
+                throw std::invalid_argument(name.empty() ? "Articulus body name must not be empty"
+                                                         : "Duplicate Articulus body: " + name);
+            }
+            detail::check_body_inertia(base_inertia);
+            validate_joint_info(JointModel<T>::se3().view(), joint_info);
             const int universe = add_root();
             return add_body(std::move(name), universe, JointModel<T>::se3(), SE3<T>::identity(),
                 base_inertia, std::move(joint_info));
@@ -926,10 +972,19 @@ namespace articulus
         }
 
         // clang-format off
-        /** @brief The same model with every mimic joint replaced by an ordinary joint (its tree layout); a copy when there are none. */
+        /**
+         * @brief The same model with every mimic joint replaced by an ordinary joint (its tree layout); a copy when there are none.
+         *
+         * With mimic joints, the copy has no armature, damping or friction: those are per public
+         * coordinate, and the tree layout has more coordinates (the mimic backends add them to the
+         * public result instead).
+         */
         // clang-format on
         Model<T> independent_copy() const
         {
+            if (mimic_joints_.empty()) {
+                return *this;
+            }
             Model<T> result;
             result.gravity_ = gravity_;
             for (int i = 0; i < num_bodies(); ++i) {
@@ -1006,8 +1061,10 @@ namespace articulus
                 || frame_name_to_index_.find(name) != frame_name_to_index_.end()) {
                 throw std::invalid_argument("Duplicate Articulus frame: " + name);
             }
+            const SpatialTransform<T> placement = SpatialTransform<T>::from_pose(frame_to_body);
+            detail::check_placement(placement, "Articulus frame placement");
             const int index = num_frames();
-            frames_.push_back({ parent_body, SpatialTransform<T>::from_pose(frame_to_body) });
+            frames_.push_back({ parent_body, placement });
             frame_names_.push_back(std::move(name));
             frame_name_to_index_[frame_names_.back()] = index;
             return index;
@@ -1481,6 +1538,9 @@ namespace articulus
                 throw std::invalid_argument("Duplicate Articulus body: " + name);
             }
             validate_joint_info(joint, joint_info);
+            detail::check_joint_axes(joint);
+            detail::check_placement(xtree, "Articulus joint placement");
+            detail::check_body_inertia(inertia);
             const int index = num_bodies();
             const bool is_mimic = mimic_source >= 0;
             const int tree_nq = joint.nq();

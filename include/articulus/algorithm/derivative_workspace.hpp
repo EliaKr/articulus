@@ -102,6 +102,8 @@ namespace articulus
 
         DerivativeWorkspace(const DerivativeWorkspace&) = delete;
         DerivativeWorkspace& operator=(const DerivativeWorkspace&) = delete;
+        DerivativeWorkspace(DerivativeWorkspace&&) noexcept = default;
+        DerivativeWorkspace& operator=(DerivativeWorkspace&&) noexcept = default;
 
     private:
         const Model<T>* model_ { };

@@ -620,7 +620,9 @@ namespace articulus::simd::detail
         // lanes that failed are changed, and nothing runs when none failed.
         void finish_aba()
         {
-            if (!any_mask(aba_failed)) {
+            // No acceleration output (impulse_dynamics' factorization): the caller poisons its
+            // own outputs (poison()).
+            if (acceleration_output == nullptr || !any_mask(aba_failed)) {
                 return;
             }
             const value_type nan(std::numeric_limits<T>::quiet_NaN());

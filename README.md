@@ -327,8 +327,9 @@ ends with two reference lists, the scientific literature and the software and co
   derivative support is first-order (JVP/VJP) only, included here as context for the wider analytical-
   derivatives literature this project sits alongside.
 
-Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF loader), the CUDA toolkit (CUDA backend), and,
-for the optional comparison tests and benchmarks only, Pinocchio with Eigen, Boost, urdfdom, and console_bridge.
+Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF loader), Three.js 0.160.0 (MIT, embedded in the
+optional browser viewer), the CUDA toolkit (CUDA backend), and, for the optional comparison tests and benchmarks only,
+Pinocchio with Eigen, Boost, urdfdom, and console_bridge.
 The URDF robot descriptions under `assets/` (Unitree A1, G1, Go2; Franka Emika Panda; TALOS) are third-party
 assets and remain subject to their own licenses.
 

@@ -231,6 +231,9 @@ namespace articulus
         const SpatialForce<T>* external_forces, const SpatialForce<T>* external_force_tangents,
         const ContactForces<T>& contacts, T* tau, T* dtau)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         rnea_jvp(model.view(), workspace, jvp, q, v, a, dq, dv, da, external_forces,
             external_force_tangents, contacts, tau, dtau);
     }

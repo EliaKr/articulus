@@ -90,16 +90,15 @@ namespace articulus::cuda
                 = shared ? aba_kernel<T, true, true> : aba_kernel<T, false, true>;
             const std::size_t bytes
                 = detail::BlockScratch<T> { }.bytes_per_robot(batch.model_view().njoints);
-            if (batch.block_scratch_aba_robots_ < 0) {
-                batch.block_scratch_aba_robots_
-                    = detail::block_scratch_robots(scratch_kernel, batch.batch_size(), bytes);
+            int& robots = batch.block_scratch_aba_robots_[shared ? 1 : 0];
+            if (robots < 0) {
+                robots = detail::block_scratch_robots(scratch_kernel, batch.batch_size(), bytes);
             }
-            if (batch.block_scratch_aba_robots_ > 0) {
-                detail::launch_block_scratch_kernel(batch.batch_size(),
-                    batch.block_scratch_aba_robots_, bytes, scratch_kernel, stream,
-                    "ABA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
-                    batch.v_data(), batch.tau_data(), batch.external_forces_device(),
-                    batch.a_data());
+            if (robots > 0) {
+                detail::launch_block_scratch_kernel(batch.batch_size(), robots, bytes,
+                    scratch_kernel, stream, "ABA kernel launch", batch.model_view(),
+                    batch.workspace_view(), batch.q_data(), batch.v_data(), batch.tau_data(),
+                    batch.external_forces_device(), batch.a_data());
                 batch.invalidate_computed_state();
                 batch.mark_generalized_accelerations();
                 return;

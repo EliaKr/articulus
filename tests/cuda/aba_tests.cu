@@ -297,16 +297,30 @@ template <class T> void test_cuda_aba_positive_definite_edge_cases()
     }
 
     {
+        // A negative mass is rejected when the body is added; an indefinite rotational inertia
+        // (positive mass) reaches the multi-DoF block.
         articulus::Model<T> model;
         model.add_root();
-        model.add_body("negative_translation", 0, articulus::JointModel<T>::translation3(),
+        bool rejected = false;
+        try {
+            model.add_body("negative_translation", 0, articulus::JointModel<T>::translation3(),
+                articulus::SE3<T>::identity(),
+                articulus::SpatialInertia<T>::from_com(
+                    T(-1), { 0, 0, 0 }, articulus::Mat3<T>::identity()));
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        if (!rejected) {
+            throw std::runtime_error("CUDA test: negative mass accepted by add_body");
+        }
+        model.add_body("indefinite_rotation", 0, articulus::JointModel<T>::so3(),
             articulus::SE3<T>::identity(),
-            articulus::SpatialInertia<T>::from_com(
-                T(-1), { 0, 0, 0 }, articulus::Mat3<T>::identity()));
+            articulus::SpatialInertia<T>::from_com(T(1), { 0, 0, 0 },
+                articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))));
         const std::vector<T> acceleration = run(model);
         for (const T value : acceleration) {
             if (std::isfinite(value)) {
-                throw std::runtime_error("CUDA indefinite translation inertia was accepted");
+                throw std::runtime_error("CUDA indefinite rotational inertia was accepted");
             }
         }
     }
@@ -586,6 +600,81 @@ template <class T> void test_cuda_block_scratch_matches_workspace()
     }
 }
 
+// One batch switching from shared to per-robot inertias between two block-scratch ABA calls:
+// the two calls launch different kernel instantiations, and each must get its own robots per
+// block and shared memory limit. A chain long enough for blocks of more than the default 48 KB
+// of shared memory (about 160 * sizeof(T) bytes per body and robot: one double robot, or two
+// float robots, per multiprocessor) takes the block-scratch path, where a count cached for the
+// other kernel once failed the launch.
+template <class T> void test_cuda_block_scratch_inertia_switch()
+{
+    articulus::Model<T> model;
+    model.add_root();
+    int parent = 0;
+    constexpr bool single = std::is_same_v<T, float>;
+    const int bodies = single ? 48 : 56;
+    for (int body = 0; body < bodies; ++body) {
+        const articulus::Vec3<T> axis = body % 3 == 0 ? articulus::Vec3<T> { T(0), T(0), T(1) }
+            : body % 3 == 1                           ? articulus::Vec3<T> { T(0), T(1), T(0) }
+                                                      : articulus::Vec3<T> { T(1), T(0), T(0) };
+        parent = model.add_body("link" + std::to_string(body), parent,
+            articulus::JointModel<T>::revolute(axis),
+            articulus::SE3<T>(articulus::SO3<T>::identity(), { T(0), T(0), T(0.1) }),
+            articulus::SpatialInertia<T>::from_com(
+                T(1), { T(0), T(0), T(0.05) }, T(0.01) * articulus::Mat3<T>::identity()));
+    }
+    const articulus::cuda::DeviceModel<T> device_model(model);
+    int device = 0;
+    int multiprocessors = 0;
+    if (cudaGetDevice(&device) != cudaSuccess
+        || cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device)
+            != cudaSuccess) {
+        throw std::runtime_error("cannot query the CUDA device");
+    }
+    const int batch_size = (single ? 2 : 1) * multiprocessors;
+    articulus::BatchState<T> state(model, batch_size);
+    for (int env = 0; env < batch_size; ++env) {
+        for (int i = 0; i < model.nv(); ++i) {
+            state.q_of(env)[i] = T(0.3) * std::sin(T(0.7) * T(i) + T(env));
+            state.v_of(env)[i] = T(0.2) * std::cos(T(0.3) * T(i) + T(env));
+            state.tau_of(env)[i] = T(0.1) * std::sin(T(1.3) * T(i) - T(env));
+        }
+    }
+    std::vector<articulus::SpatialInertia<T>> inertias;
+    for (int env = 0; env < batch_size; ++env) {
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            inertias.push_back(model.inertia()[static_cast<std::size_t>(body)]);
+        }
+    }
+    const auto run = [&](bool block_scratch) {
+        auto config = articulus::cuda::LaunchConfig::automatic_config();
+        config.block_scratch = block_scratch;
+        articulus::cuda::Batch<T> batch(device_model, batch_size, config);
+        batch.upload_state(state);
+        batch.upload_tau(state);
+        std::vector<std::vector<T>> outputs(2);
+        articulus::cuda::aba(device_model, batch);
+        batch.download(batch.a_data(), outputs[0]);
+        batch.upload_inertias(inertias);
+        articulus::cuda::aba(device_model, batch);
+        batch.download(batch.a_data(), outputs[1]);
+        return outputs;
+    };
+    const auto block = run(true);
+    const auto workspace = run(false);
+    for (std::size_t output = 0; output < block.size(); ++output) {
+        for (const T value : workspace[output]) {
+            if (!std::isfinite(value)) {
+                throw std::runtime_error("the inertia-switch test chain gives a non-finite ABA");
+            }
+        }
+        if (block[output].empty() || block[output] != workspace[output]) {
+            throw std::runtime_error("block-scratch ABA " + std::to_string(output)
+                + " differs from the workspace kernel's after an inertia switch");
+        }
+    }
+}
+
 articulus_test::TestCases cuda_aba_cases()
 {
     return {
@@ -614,6 +703,10 @@ articulus_test::TestCases cuda_aba_cases()
             [] { test_cuda_block_scratch_matches_workspace<float>(); } },
         { "block_scratch_matches_workspace<double>",
             [] { test_cuda_block_scratch_matches_workspace<double>(); } },
+        { "block_scratch_inertia_switch<float>",
+            [] { test_cuda_block_scratch_inertia_switch<float>(); } },
+        { "block_scratch_inertia_switch<double>",
+            [] { test_cuda_block_scratch_inertia_switch<double>(); } },
         { "mimic<float>", [] { test_cuda_mimic_aba<float>(); } },
         { "mimic<double>", [] { test_cuda_mimic_aba<double>(); } },
         { "mimic<float>(floating)", [] { test_cuda_mimic_aba<float>(true); } },

@@ -227,6 +227,19 @@ namespace articulus::cuda
                 dynamics_v_bar, q_bar, v_bar);
         }
 
+        // The dynamics' tau_bar to the caller's (a no-op when the caller passes the batch's own).
+        template <class T>
+        void copy_tau_bar(Batch<T>& batch, T* tau_bar, cudaStream_t stream, const char* label)
+        {
+            const std::size_t count = static_cast<std::size_t>(batch.nv()) * batch.batch_size();
+            if (tau_bar == batch.aba_vjp_tau_bar_device() || count == 0) {
+                return;
+            }
+            detail::check(cudaMemcpyAsync(tau_bar, batch.aba_vjp_tau_bar_device(),
+                              sizeof(T) * count, cudaMemcpyDeviceToDevice, stream),
+                label);
+        }
+
     } // namespace
 
     template <class T>
@@ -265,10 +278,7 @@ namespace articulus::cuda
         }
         update_vjp(model, batch, dt, v_next, q_next_bar, v_next_bar, q_bar, v_bar, stream);
         aba_vjp(model, batch, stream);
-        detail::check(cudaMemcpyAsync(tau_bar, batch.aba_vjp_tau_bar_device(),
-                          sizeof(T) * static_cast<std::size_t>(batch.nv()) * batch.batch_size(),
-                          cudaMemcpyDeviceToDevice, stream),
-            "step tau_bar copy");
+        copy_tau_bar(batch, tau_bar, stream, "step tau_bar copy");
         finish(batch, batch.aba_vjp_q_bar_device(), batch.aba_vjp_v_bar_device(), q_bar, v_bar,
             stream);
     }
@@ -345,10 +355,7 @@ namespace articulus::cuda
             }
             update_vjp(model, batch, dt, v_next, q_next_bar, v_next_bar, q_bar, v_bar, stream);
             aba_vjp_from_factors(model, batch, kept, stream);
-            check(cudaMemcpyAsync(tau_bar, batch.aba_vjp_tau_bar_device(),
-                      sizeof(T) * static_cast<std::size_t>(batch.nv()) * batch.batch_size(),
-                      cudaMemcpyDeviceToDevice, stream),
-                "kept-factor step tau_bar copy");
+            copy_tau_bar(batch, tau_bar, stream, "kept-factor step tau_bar copy");
             finish(batch, batch.aba_vjp_q_bar_device(), batch.aba_vjp_v_bar_device(), q_bar, v_bar,
                 stream);
         }

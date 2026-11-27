@@ -1,7 +1,7 @@
 # Viewer
 
-A small web server inside your program: open the address it prints in any browser, on the same machine or
-over the network, and every update shows the new configuration. It shows one robot, or a scene of robots
+A small web server inside your program: open the address it prints in a browser on the same machine, and
+every update shows the new configuration. It shows one robot, or a scene of robots
 and simple shapes, and never simulates anything itself. [Lesson 10](../tutorials/10-viewer.md) is a
 gentler start.
 
@@ -10,6 +10,11 @@ gentler start.
 - **Python:** `articulus.viz`, in the wheels. It is `None` in a build without the viewer.
 - **C++:** `articulus::viewer`, built with `-DARTICULUS_BUILD_VIEWER=ON`.
 - **Precision:** the viewer takes a `float64` `Model` (call `model32.to_float64()` if you are working with a `Model32`).
+- **No network needed:** the page and three.js 0.160.0 (MIT, installed as `LICENSE.three.js`) are
+  embedded in the library.
+- **Local only:** the server listens on `127.0.0.1` and answers only requests addressed to
+  `127.0.0.1:<port>` or `localhost:<port>`. From another machine, forward the same port number:
+  `ssh -L 8765:localhost:8765 robot-pc`.
 
 ## One robot
 
