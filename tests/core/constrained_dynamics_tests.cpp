@@ -897,6 +897,12 @@ namespace articulus_test::scalar_constrained
                     ConstraintSettings<double> { }, out.data(), forces.data());
             },
             "impulse_dynamics accepted an indefinite inertia");
+        const std::size_t m = static_cast<std::size_t>(set.force_dimension());
+        std::vector<double> G(m * m, 0.0);
+        articulus::delassus(model, ws, set, q.data(), G.data());
+        for (double value : G) {
+            expect(std::isnan(value), "delassus on an indefinite inertia returns NaN");
+        }
     }
 
     TestCases cases()
