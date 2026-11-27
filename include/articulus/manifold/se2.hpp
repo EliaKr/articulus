@@ -13,6 +13,7 @@
 #include <articulus/math/detail/functions.hpp>
 #include <articulus/math/vec2.hpp>
 
+#include <limits>
 #include <utility>
 
 namespace articulus
@@ -309,12 +310,18 @@ namespace articulus
          * @f$t@f$ directly. Derived directly (not by embedding into @f$\SE(3)@f$, unlike the
          * functions above): planar rotation needs only one direction, so there is no
          * Gram-Schmidt projection step at all, and no @f$Q@f$-style correction term, since
-         * @f$\SO(2)@f$ is abelian.
+         * @f$\SO(2)@f$ is abelian. NaN, with its derivatives, for @f$a=0@f$, which has no
+         * direction.
          * @guide{math,Section "Differentiating geometric operations"}
          */
         // clang-format on
         ARTICULUS_HD static SE2 from_gram_schmidt(const PlanarGramSchmidtTangent<T>& z)
         {
+            // A zero direction has no rotation: NaN, as the 3D decoders and the derivatives give.
+            if (!(z.a.x * z.a.x + z.a.y * z.a.y > T(0))) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return { SO2<T>(nan), { nan, nan } };
+            }
             return { SO2<T>(math::atan2(z.a.y, z.a.x)), z.t };
         }
 

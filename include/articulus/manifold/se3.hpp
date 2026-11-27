@@ -9,6 +9,7 @@
 
 #include <articulus/manifold/so3.hpp>
 
+#include <limits>
 #include <utility>
 
 namespace articulus
@@ -441,7 +442,9 @@ namespace articulus
          * @brief The 6D-rotation-plus-translation decoder: @f$z=(a,b,t)\in\R^9@f$ to a pose,
          * @f$R=[r_1\ r_2\ r_3]@f$ with @f$r_1=a/\|a\|@f$, @f$r_2=c/\|c\|@f$,
          * @f$c=b-(r_1\cdot b)r_1@f$, @f$r_3=r_1\times r_2@f$, and translation @f$t@f$ directly.
-         * Degenerate when @f$a\approx0@f$ or @f$a,b@f$ are nearly collinear (then @f$c\approx0@f$).
+         * Ill-conditioned when @f$a\approx0@f$ or @f$a,b@f$ are nearly collinear (then
+         * @f$c\approx0@f$); where the rotation is undefined (`SO3::gram_schmidt_degenerate`:
+         * @f$a=0@f$, or @f$c@f$ only rounding error) the pose and the derivatives are NaN.
          * @guide{math,Section "Differentiating geometric operations"}
          */
         // clang-format on
@@ -449,6 +452,11 @@ namespace articulus
         {
             const Vec3<T> r1 = z.a.normalized();
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            if (SO3<T>::gram_schmidt_degenerate(z.a, z.b, c)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return { SO3<T>(Mat3<T> { nan, nan, nan, nan, nan, nan, nan, nan, nan }),
+                    { nan, nan, nan } };
+            }
             const Vec3<T> r2 = c.normalized();
             const Vec3<T> r3 = r1.cross(r2);
             return { SO3<T>(Mat3<T> { r1.x, r2.x, r3.x, r1.y, r2.y, r3.y, r1.z, r2.z, r3.z }),
@@ -477,6 +485,10 @@ namespace articulus
             const T a_norm = z.a.norm();
             const Vec3<T> r1 = z.a / a_norm;
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            if (SO3<T>::gram_schmidt_degenerate(z.a, z.b, c)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return { { nan, nan, nan }, { nan, nan, nan } };
+            }
             const T c_norm = c.norm();
             const Vec3<T> r2 = c / c_norm;
             const Vec3<T> r3 = r1.cross(r2);
@@ -507,6 +519,10 @@ namespace articulus
             const T a_norm = z.a.norm();
             const Vec3<T> r1 = z.a / a_norm;
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            if (SO3<T>::gram_schmidt_degenerate(z.a, z.b, c)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return { { nan, nan, nan }, { nan, nan, nan }, { nan, nan, nan } };
+            }
             const T c_norm = c.norm();
             const Vec3<T> r2 = c / c_norm;
             const Vec3<T> r3 = r1.cross(r2);

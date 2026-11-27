@@ -654,12 +654,26 @@ namespace articulus
             return { e_bar, -ad };
         }
 
+        // Whether the Gram-Schmidt decoders have no rotation at (a, b): a is zero, or b is
+        // parallel to it (zero included), so that c = b - (r1 . b) r1 is rounding error,
+        // |c| <= 4 eps |b|, and its direction arbitrary. The decoders (SO3, SE3) and their
+        // derivatives return NaN there, as a failed solve does, rather than a matrix that is not a
+        // rotation.
+        ARTICULUS_HD static bool gram_schmidt_degenerate(
+            const Vec3<T>& a, const Vec3<T>& b, const Vec3<T>& c)
+        {
+            const T limit = T(4) * std::numeric_limits<T>::epsilon();
+            return !(a.squared_norm() > T(0))
+                || !(c.squared_norm() > limit * limit * b.squared_norm());
+        }
+
         // clang-format off
         /**
          * @brief The 6D-rotation Gram-Schmidt decoder: @f$z=(a,b)\in\R^6@f$ to a rotation,
          * @f$R=[r_1\ r_2\ r_3]@f$ with @f$r_1=a/\|a\|@f$, @f$r_2=c/\|c\|@f$,
          * @f$c=b-(r_1\cdot b)r_1@f$, @f$r_3=r_1\times r_2@f$ -- the rotation-only case of
-         * `SE3::from_gram_schmidt` (translation dropped).
+         * `SE3::from_gram_schmidt` (translation dropped). NaN, with its derivatives, where the
+         * rotation is undefined (`gram_schmidt_degenerate`).
          * @guide{math,Section "Differentiating geometric operations"}
          */
         // clang-format on
@@ -667,6 +681,10 @@ namespace articulus
         {
             const Vec3<T> r1 = z.a.normalized();
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            if (gram_schmidt_degenerate(z.a, z.b, c)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return SO3(Mat3<T> { nan, nan, nan, nan, nan, nan, nan, nan, nan });
+            }
             const Vec3<T> r2 = c.normalized();
             const Vec3<T> r3 = r1.cross(r2);
             return SO3(Mat3<T> { r1.x, r2.x, r3.x, r1.y, r2.y, r3.y, r1.z, r2.z, r3.z });
@@ -681,6 +699,10 @@ namespace articulus
             const T a_norm = z.a.norm();
             const Vec3<T> r1 = z.a / a_norm;
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            if (gram_schmidt_degenerate(z.a, z.b, c)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return { nan, nan, nan };
+            }
             const T c_norm = c.norm();
             const Vec3<T> r2 = c / c_norm;
             const Vec3<T> r3 = r1.cross(r2);
@@ -703,6 +725,10 @@ namespace articulus
             const T a_norm = z.a.norm();
             const Vec3<T> r1 = z.a / a_norm;
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            if (gram_schmidt_degenerate(z.a, z.b, c)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return { { nan, nan, nan }, { nan, nan, nan } };
+            }
             const T c_norm = c.norm();
             const Vec3<T> r2 = c / c_norm;
             const Vec3<T> r3 = r1.cross(r2);

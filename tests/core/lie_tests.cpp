@@ -6,11 +6,13 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -500,6 +502,66 @@ namespace articulus_test::scalar_lie
         }
     }
 
+    // The Gram-Schmidt decoders have no rotation where a is zero or b is parallel to it (b zero
+    // included): there the decoders and their derivatives are NaN, never a matrix with zero
+    // columns. Inputs that only come close keep a proper rotation.
+    template <class T> void test_gram_schmidt_degenerate_inputs()
+    {
+        using V = articulus::Vec3<T>;
+        const auto all_nan = [](std::initializer_list<T> values) {
+            return std::all_of(values.begin(), values.end(), [](T x) { return std::isnan(x); });
+        };
+        const auto nan_vec = [&](const V& v) { return all_nan({ v.x, v.y, v.z }); };
+        const auto nan_matrix = [&](const articulus::Mat3<T>& m) {
+            return all_nan({ m(0, 0), m(0, 1), m(0, 2), m(1, 0), m(1, 1), m(1, 2), m(2, 0), m(2, 1),
+                m(2, 2) });
+        };
+        const V t { T(1), T(2), T(3) };
+        const V one { T(1), T(1), T(1) };
+        const articulus::RotationGramSchmidtTangent<T> degenerate[] = {
+            { V { T(0), T(0), T(0) }, V { T(0), T(1), T(0) } }, // a zero
+            { V { T(1), T(0), T(0) }, V { T(2), T(0), T(0) } }, // b parallel to a
+            { V { T(1), T(2), T(3) }, V { T(-2), T(-4), T(-6) } }, // b antiparallel
+            { V { T(1), T(0), T(0) }, V { T(0), T(0), T(0) } }, // b zero
+        };
+        for (const auto& z : degenerate) {
+            expect(nan_matrix(articulus::SO3<T>::from_gram_schmidt(z).matrix()), "SO3 decoder");
+            expect(nan_vec(articulus::SO3<T>::from_gram_schmidt_jvp(z, { one, one })), "SO3 JVP");
+            const auto vjp = articulus::SO3<T>::from_gram_schmidt_vjp(z, one);
+            expect(nan_vec(vjp.a) && nan_vec(vjp.b), "SO3 VJP");
+            const articulus::GramSchmidtTangent<T> pose { z.a, z.b, t };
+            const auto decoded = articulus::SE3<T>::from_gram_schmidt(pose);
+            expect(nan_matrix(decoded.rotation.matrix()) && nan_vec(decoded.translation),
+                "SE3 decoder");
+            const auto jvp = articulus::SE3<T>::from_gram_schmidt_jvp(pose, { one, one, one });
+            expect(nan_vec(jvp.angular) && nan_vec(jvp.linear), "SE3 JVP");
+            const auto pose_vjp = articulus::SE3<T>::from_gram_schmidt_vjp(pose, { one, one });
+            expect(nan_vec(pose_vjp.a) && nan_vec(pose_vjp.b) && nan_vec(pose_vjp.t), "SE3 VJP");
+        }
+        const auto planar = articulus::SE2<T>::from_gram_schmidt(
+            { articulus::Vec2<T> { T(0), T(0) }, articulus::Vec2<T> { T(1), T(1) } });
+        expect(std::isnan(planar.rotation.angle), "SE2 decoder of a zero direction");
+
+        const T tilt = std::is_same_v<T, float> ? T(1e-3) : T(1e-6);
+        const articulus::RotationGramSchmidtTangent<T> resolvable[] = {
+            { V { T(1), T(0), T(0) }, V { T(1), tilt, T(0) } },
+            { V { T(1e-30), T(0), T(0) }, V { T(0), T(1), T(0) } },
+            { V { T(0.3), T(-1), T(2) }, V { T(1), T(0.5), T(-0.2) } },
+        };
+        for (const auto& z : resolvable) {
+            const articulus::Mat3<T> R = articulus::SO3<T>::from_gram_schmidt(z).matrix();
+            const articulus::Mat3<T> gram = R.transpose() * R;
+            T worst = std::fabs(R.determinant() - T(1));
+            for (int i = 0; i < 3; ++i) {
+                for (int j = 0; j < 3; ++j) {
+                    worst = std::max(worst, std::fabs(gram(i, j) - (i == j ? T(1) : T(0))));
+                }
+            }
+            expect(worst <= T(16) * std::numeric_limits<T>::epsilon(),
+                "a resolvable input keeps a proper rotation");
+        }
+    }
+
     // Quaternion::exp must be accurate at every angle. Its small-angle branch
     // once normalized (1, w/2), which is only correct to O(theta^2): up to ~1500
     // double eps (and ~20 float eps) just below the cutoff. The reference is an
@@ -660,6 +722,10 @@ namespace articulus_test::scalar_lie
                 [] { test_small_rotation_difference_accuracy<float>(); } },
             { "small_rotation_difference_accuracy<double>",
                 [] { test_small_rotation_difference_accuracy<double>(); } },
+            { "gram_schmidt_degenerate_inputs<float>",
+                [] { test_gram_schmidt_degenerate_inputs<float>(); } },
+            { "gram_schmidt_degenerate_inputs<double>",
+                [] { test_gram_schmidt_degenerate_inputs<double>(); } },
             { "exp_right_jacobian_at_full_turns<float>",
                 [] { test_exp_right_jacobian_at_full_turns<float>(); } },
             { "exp_right_jacobian_at_full_turns<double>",

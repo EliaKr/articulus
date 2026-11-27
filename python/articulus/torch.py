@@ -635,8 +635,10 @@ class SE3:
     @staticmethod
     def from_gram_schmidt(z) -> "SE3":
         """The 6D-rotation-plus-translation decoder: `z` is `(..., 9)`, the concatenated raw
-        coordinates `(a, b, t)` a single `nn.Linear(in, 9)` head would emit. Degenerate when `a`
-        is near zero, or `a` and `b` are nearly collinear (see `SE3::from_gram_schmidt`)."""
+        coordinates `(a, b, t)` a single `nn.Linear(in, 9)` head would emit. Ill-conditioned when
+        `a` is near zero, or `a` and `b` are nearly collinear; NaN (the pose and its gradients)
+        where the rotation is undefined: `a` zero, or `b` parallel to it (see
+        `SE3::from_gram_schmidt`)."""
         value, carrier = _manifold_apply("se3", "gram_schmidt", z)
         return SE3(value, carrier)
 
@@ -713,8 +715,9 @@ class SO3:
     @staticmethod
     def from_gram_schmidt(z) -> "SO3":
         """The 6D-rotation decoder: `z` is `(..., 6)`, the concatenated raw coordinates `(a, b)`
-        a single `nn.Linear(in, 6)` head would emit. Degenerate when `a` is near zero, or `a` and
-        `b` are nearly collinear (see `SO3::from_gram_schmidt`)."""
+        a single `nn.Linear(in, 6)` head would emit. Ill-conditioned when `a` is near zero, or
+        `a` and `b` are nearly collinear; NaN where the rotation is undefined: `a` zero, or `b`
+        parallel to it (see `SO3::from_gram_schmidt`)."""
         value, carrier = _manifold_apply("so3", "gram_schmidt", z)
         return SO3(value, carrier)
 
@@ -789,8 +792,8 @@ class SE2:
     @staticmethod
     def from_gram_schmidt(z) -> "SE2":
         """The direction-plus-translation decoder: `z` is `(..., 4)`, the concatenated raw
-        coordinates `(a, t)` a single `nn.Linear(in, 4)` head would emit. Degenerate only when
-        `a` is near zero (see `SE2::from_gram_schmidt`)."""
+        coordinates `(a, t)` a single `nn.Linear(in, 4)` head would emit. Ill-conditioned only when
+        `a` is near zero; NaN for `a` zero (see `SE2::from_gram_schmidt`)."""
         value, carrier = _manifold_apply("se2", "gram_schmidt", z)
         return SE2(value, carrier)
 

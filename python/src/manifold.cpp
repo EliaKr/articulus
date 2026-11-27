@@ -230,7 +230,9 @@ namespace articulus_py
                 },
                 "z"_a, nb::kw_only(), "out"_a = nb::none(),
                 "The 6D-rotation-plus-translation decoder: (batch, 9) z=(a,b,t) -> (batch, 7) "
-                "poses. Degenerate when a is near zero, or a and b are nearly collinear.");
+                "poses. Ill-conditioned when a is near zero, or a and b are nearly collinear; NaN "
+                "where the "
+                "rotation is undefined (a zero, or b parallel to a).");
             m.def(
                 "se3_gram_schmidt_jvp",
                 [](const In2<T>& z, const In2<T>& dz, const nb::object& out) {

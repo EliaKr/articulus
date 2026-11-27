@@ -49,8 +49,8 @@ r.square().sum().backward()    # xi1.grad, xi2.grad, xi3.grad
 | `SE2` | `(batch, 3)`: angle, translation | `(batch, 3)`, angular first | `(batch, 2)` |
 
 - **Decoders** turn unconstrained network outputs into poses: `SE3.exp(xi)` (exponential coordinates,
-  `(..., 6)`) and `SE3.from_gram_schmidt(z)` (`(..., 9)`, degenerate when the two directions are nearly
-  collinear). `SO3.from_gram_schmidt` takes `(..., 6)`, `SE2.from_gram_schmidt` `(..., 4)`.
+  `(..., 6)`) and `SE3.from_gram_schmidt(z)` (`(..., 9)`, ill-conditioned when the two directions are nearly
+  collinear, and NaN where they are parallel or the first is zero). `SO3.from_gram_schmidt` takes `(..., 6)`, `SE2.from_gram_schmidt` `(..., 4)`.
 - **Operations:** `compose` (or `@`), `inverse`, `act` (on points), `integrate`, and `log6`, `log3`,
   `se2_log`. With a second pose, the log is the relative one, `log(other^-1 pose)`.
 - **`p.integrate(xi)`** is `p @ SE3.exp(xi)` as one autograd node: the update of a floating base,
