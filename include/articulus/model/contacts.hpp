@@ -186,6 +186,16 @@ namespace articulus
                         + " names frame " + std::to_string(contact.frame)
                         + ", which the model does not have");
                 }
+                if (contact.kind != ContactKind::Point && contact.kind != ContactKind::Wrench) {
+                    throw std::invalid_argument(
+                        "ContactSet: contact " + std::to_string(index) + " has an invalid kind");
+                }
+                if (contact.reference != ReferenceFrame::Local
+                    && contact.reference != ReferenceFrame::World
+                    && contact.reference != ReferenceFrame::LocalWorldAligned) {
+                    throw std::invalid_argument("ContactSet: contact " + std::to_string(index)
+                        + " has an invalid reference frame");
+                }
                 const auto& frame = model.frames()[static_cast<std::size_t>(contact.frame)];
                 frame_.push_back(contact.frame);
                 body_.push_back(frame.parent_body);

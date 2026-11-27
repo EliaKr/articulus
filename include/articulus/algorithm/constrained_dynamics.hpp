@@ -31,6 +31,7 @@
 #include <articulus/algorithm/vjp_workspace.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <stdexcept>
 #include <type_traits>
@@ -44,25 +45,39 @@ namespace articulus
 
         template <class T> void validate_constraint_settings(const ConstraintSettings<T>& settings)
         {
-            if (settings.solver == ConstraintSolver::Direct) {
-                if (!(settings.mu >= T(0)) || settings.max_iterations < 0) {
-                    throw std::invalid_argument(
-                        "ConstraintSettings: the direct solver needs mu >= 0 and "
-                        "max_iterations >= 0");
-                }
-                return;
+            if (settings.solver != ConstraintSolver::Recursive
+                && settings.solver != ConstraintSolver::Direct) {
+                throw std::invalid_argument("ConstraintSettings: invalid solver");
             }
-            if (!(settings.mu > T(0))) {
-                throw std::invalid_argument("ConstraintSettings: mu must be positive");
-            }
-            if (!(settings.mu_min > T(0)) || settings.mu_min > settings.mu
-                || !(settings.mu_decrease > T(0) && settings.mu_decrease < T(1))) {
+            if (!std::isfinite(settings.tolerance) || settings.tolerance < T(0)) {
                 throw std::invalid_argument(
-                    "ConstraintSettings: need 0 < mu_min <= mu and 0 < mu_decrease < 1");
+                    "ConstraintSettings: tolerance must be finite and non-negative");
+            }
+            if (!std::isfinite(settings.Kp) || !std::isfinite(settings.Kd)) {
+                throw std::invalid_argument("ConstraintSettings: Kp and Kd must be finite");
             }
             if (settings.max_iterations < 0) {
                 throw std::invalid_argument(
                     "ConstraintSettings: max_iterations must not be negative");
+            }
+            if (settings.solver == ConstraintSolver::Direct) {
+                if (!std::isfinite(settings.mu) || !(settings.mu >= T(0))) {
+                    throw std::invalid_argument(
+                        "ConstraintSettings: the direct solver needs finite mu >= 0");
+                }
+                return;
+            }
+            if (!std::isfinite(settings.mu) || !(settings.mu > T(0))) {
+                throw std::invalid_argument("ConstraintSettings: mu must be finite and positive");
+            }
+            if (!std::isfinite(settings.mu_min) || !(settings.mu_min > T(0))
+                || settings.mu_min > settings.mu || !std::isfinite(settings.mu_decrease)
+                || !(settings.mu_decrease > T(0) && settings.mu_decrease < T(1))) {
+                throw std::invalid_argument(
+                    "ConstraintSettings: need 0 < mu_min <= mu and 0 < mu_decrease < 1");
+            }
+            if (!std::isfinite(settings.mu_stall)) {
+                throw std::invalid_argument("ConstraintSettings: mu_stall must be finite");
             }
         }
 
@@ -366,6 +381,9 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_constraint_settings(settings);
+        if (!std::isfinite(restitution)) {
+            throw std::invalid_argument("impulse_dynamics: restitution must be finite");
+        }
         detail::require_coordinate_arrays(model, v, v_plus);
         detail::require_buffer(
             impulse, static_cast<std::size_t>(set.force_dimension()), "impulse output");
@@ -427,6 +445,13 @@ namespace articulus
         const T* q, T* G, T damping = T(0))
     {
         const int m = set.force_dimension();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(
+            G, static_cast<std::size_t>(m) * static_cast<std::size_t>(m), "G output");
+        if (!std::isfinite(damping) || damping < T(0)) {
+            throw std::invalid_argument("delassus: damping must be finite and non-negative");
+        }
+#endif
         auto scratch
             = detail::constraint_dense_scratch(model, workspace, set, ConstraintSettings<T> { }, q);
         detail::constraint_run(

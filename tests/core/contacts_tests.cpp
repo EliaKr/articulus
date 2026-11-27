@@ -12,6 +12,7 @@
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/articulus.hpp>
 
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -433,6 +434,20 @@ namespace articulus_test::scalar_contacts
             threw = true;
         }
         expect(threw, "a frame the model does not have is rejected");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                const ContactSet<double> bad(
+                    model, { { 0, static_cast<ContactKind>(99), ReferenceFrame::Local } });
+                (void)bad;
+            },
+            "invalid ContactKind is rejected");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                const ContactSet<double> bad(
+                    model, { { 0, ContactKind::Point, static_cast<ReferenceFrame>(99) } });
+                (void)bad;
+            },
+            "invalid ReferenceFrame is rejected");
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         const ContactSet<double> set(model, { { 0, ContactKind::Point, ReferenceFrame::Local } });
         Workspace<double> ws(other);
@@ -517,6 +532,61 @@ namespace articulus_test::scalar_contacts
                     model, foreign, set, mq.data(), mv.data(), mv.data(), r.data());
             },
             "contact_acceleration");
+
+        // delassus rejects a null output and negative or non-finite damping.
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::delassus(model, own, set, mq.data(), static_cast<double*>(nullptr)); },
+            "delassus accepted a null G");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::delassus(model, own, set, mq.data(), G.data(), -1.0); },
+            "delassus accepted negative damping");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::delassus(model, own, set, mq.data(), G.data(), inf); },
+            "delassus accepted non-finite damping");
+
+        // Non-finite settings scalars and restitution are rejected.
+        const auto bad_settings
+            = [&](articulus::ConstraintSettings<double> settings, const char* label) {
+                  expect_throws_as<std::invalid_argument>(
+                      [&] {
+                          articulus::constrained_aba(model, own, set, mq.data(), mv.data(),
+                              mtau.data(), settings, out.data(), forces.data());
+                      },
+                      label);
+              };
+        {
+            articulus::ConstraintSettings<double> s;
+            s.mu = inf;
+            bad_settings(s, "non-finite mu accepted");
+        }
+        {
+            articulus::ConstraintSettings<double> s;
+            s.tolerance = nan;
+            bad_settings(s, "NaN tolerance accepted");
+        }
+        {
+            articulus::ConstraintSettings<double> s;
+            s.mu_stall = inf;
+            bad_settings(s, "non-finite mu_stall accepted");
+        }
+        {
+            articulus::ConstraintSettings<double> s;
+            s.Kp = nan;
+            bad_settings(s, "NaN Kp accepted");
+        }
+        {
+            articulus::ConstraintSettings<double> s;
+            s.Kd = inf;
+            bad_settings(s, "non-finite Kd accepted");
+        }
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::impulse_dynamics(model, own, set, mq.data(), mv.data(), nan,
+                    articulus::ConstraintSettings<double> { }, out.data(), forces.data());
+            },
+            "impulse_dynamics accepted NaN restitution");
 #endif
     }
 

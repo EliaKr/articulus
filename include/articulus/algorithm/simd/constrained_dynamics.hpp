@@ -50,18 +50,7 @@ namespace articulus::simd
 
         template <class T> void validate_constraint_settings(const ConstraintSettings<T>& settings)
         {
-            if (!(settings.mu > T(0))) {
-                throw std::invalid_argument("ConstraintSettings: mu must be positive");
-            }
-            if (!(settings.mu_min > T(0)) || settings.mu_min > settings.mu
-                || !(settings.mu_decrease > T(0) && settings.mu_decrease < T(1))) {
-                throw std::invalid_argument(
-                    "ConstraintSettings: need 0 < mu_min <= mu and 0 < mu_decrease < 1");
-            }
-            if (settings.max_iterations < 0) {
-                throw std::invalid_argument(
-                    "ConstraintSettings: max_iterations must not be negative");
-            }
+            articulus::detail::validate_constraint_settings(settings);
         }
 
         // `job(context, block, packed_robot)` for every pack, with the set attached, the
