@@ -407,10 +407,17 @@ namespace articulus::simd
             }
 #endif
             const int count = model_->num_bodies();
-            workspace_.parallel_for(batch_size(), [&](int robot) {
+            const int total = batch_size();
+            workspace_.parallel_for(workspace_.packed_batch_size(), [&](int packed_robot) {
+                const int base = packed_robot * Width;
+                const int lanes = std::min(Width, total - base);
                 for (int body = 0; body < count; ++body) {
-                    output[static_cast<std::size_t>(robot) * count + body]
-                        = workspace_.body_pose(body, robot);
+                    const auto& packed
+                        = workspace_.pose_data()[workspace_.body_index(body, packed_robot)];
+                    Workspace<T, Width>::unpack_pose_lanes(
+                        packed, lanes, [&](int lane, const SE3<T>& pose) {
+                            output[static_cast<std::size_t>(base + lane) * count + body] = pose;
+                        });
                 }
             });
         }
@@ -428,10 +435,17 @@ namespace articulus::simd
             }
 #endif
             const int count = model_->num_frames();
-            workspace_.parallel_for(batch_size(), [&](int robot) {
+            const int total = batch_size();
+            workspace_.parallel_for(workspace_.packed_batch_size(), [&](int packed_robot) {
+                const int base = packed_robot * Width;
+                const int lanes = std::min(Width, total - base);
                 for (int frame = 0; frame < count; ++frame) {
-                    output[static_cast<std::size_t>(robot) * count + frame]
-                        = workspace_.frame_pose(frame, robot);
+                    const auto& packed
+                        = workspace_.frame_pose_data()[workspace_.frame_index(frame, packed_robot)];
+                    Workspace<T, Width>::unpack_pose_lanes(
+                        packed, lanes, [&](int lane, const SE3<T>& pose) {
+                            output[static_cast<std::size_t>(base + lane) * count + frame] = pose;
+                        });
                 }
             });
         }
@@ -521,11 +535,23 @@ namespace articulus::simd
             }
 #endif
             const int count = model_->num_bodies();
-            workspace_.parallel_for(batch_size(), [&](int robot) {
+            const int total = batch_size();
+            const auto* motions = acceleration ? workspace_.a_data() : workspace_.v_data();
+            workspace_.parallel_for(workspace_.packed_batch_size(), [&](int packed_robot) {
+                const int base = packed_robot * Width;
+                const int lanes = std::min(Width, total - base);
                 for (int body = 0; body < count; ++body) {
-                    output[static_cast<std::size_t>(robot) * count + body] = acceleration
-                        ? workspace_.body_acceleration(body, robot, reference)
-                        : workspace_.body_velocity(body, robot, reference);
+                    SpatialMotion<Pack<T, Width>> value
+                        = motions[workspace_.body_index(body, packed_robot)];
+                    if (reference != ReferenceFrame::Local) {
+                        value = articulus::express_motion(value,
+                            workspace_.pose_data()[workspace_.body_index(body, packed_robot)],
+                            reference);
+                    }
+                    Workspace<T, Width>::unpack_motion_lanes(
+                        value, lanes, [&](int lane, const SpatialMotion<T>& motion) {
+                            output[static_cast<std::size_t>(base + lane) * count + body] = motion;
+                        });
                 }
             });
         }
@@ -555,11 +581,26 @@ namespace articulus::simd
             }
 #endif
             const int count = model_->num_frames();
-            workspace_.parallel_for(batch_size(), [&](int robot) {
+            const int total = batch_size();
+            const auto* motions
+                = acceleration ? workspace_.frame_a_data() : workspace_.frame_v_data();
+            workspace_.parallel_for(workspace_.packed_batch_size(), [&](int packed_robot) {
+                const int base = packed_robot * Width;
+                const int lanes = std::min(Width, total - base);
                 for (int frame = 0; frame < count; ++frame) {
-                    output[static_cast<std::size_t>(robot) * count + frame] = acceleration
-                        ? workspace_.frame_acceleration(frame, robot, reference)
-                        : workspace_.frame_velocity(frame, robot, reference);
+                    SpatialMotion<Pack<T, Width>> value
+                        = motions[workspace_.frame_index(frame, packed_robot)];
+                    if (reference != ReferenceFrame::Local) {
+                        const int body = model_->frames()[frame].parent_body;
+                        const auto& body_pose
+                            = workspace_.pose_data()[workspace_.body_index(body, packed_robot)];
+                        value = articulus::express_motion(
+                            value, body_pose * workspace_.frame_transform_data()[frame], reference);
+                    }
+                    Workspace<T, Width>::unpack_motion_lanes(
+                        value, lanes, [&](int lane, const SpatialMotion<T>& motion) {
+                            output[static_cast<std::size_t>(base + lane) * count + frame] = motion;
+                        });
                 }
             });
         }

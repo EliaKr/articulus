@@ -1536,6 +1536,45 @@ namespace articulus::simd
             return unpack_motion_impl(packed, lane);
         }
 
+        template <class Store>
+        static void unpack_motion_lanes(
+            const SpatialMotion<pack_type>& packed, int lanes, Store&& store)
+        {
+            alignas(64) T wx[Width], wy[Width], wz[Width], vx[Width], vy[Width], vz[Width];
+            packed.angular.x.store(wx);
+            packed.angular.y.store(wy);
+            packed.angular.z.store(wz);
+            packed.linear.x.store(vx);
+            packed.linear.y.store(vy);
+            packed.linear.z.store(vz);
+            for (int lane = 0; lane < lanes; ++lane) {
+                store(lane,
+                    SpatialMotion<T> {
+                        { wx[lane], wy[lane], wz[lane] }, { vx[lane], vy[lane], vz[lane] } });
+            }
+        }
+
+        template <class Store>
+        static void unpack_pose_lanes(const packed_pose_type& packed, int lanes, Store&& store)
+        {
+            alignas(64) T r[9][Width];
+            alignas(64) T tx[Width], ty[Width], tz[Width];
+            const Mat3<pack_type>& rot = packed.rotation.matrix();
+            for (int entry = 0; entry < 9; ++entry) {
+                rot.v[entry].store(r[entry]);
+            }
+            packed.translation.x.store(tx);
+            packed.translation.y.store(ty);
+            packed.translation.z.store(tz);
+            for (int lane = 0; lane < lanes; ++lane) {
+                Mat3<T> m;
+                for (int entry = 0; entry < 9; ++entry) {
+                    m.v[entry] = r[entry][lane];
+                }
+                store(lane, SE3<T> { SO3<T>(m), { tx[lane], ty[lane], tz[lane] } });
+            }
+        }
+
         // ----- Mimic joints -----
         // Models with mimic joints run RNEA, ABA and Minv on the cluster algorithms
         // (algorithm/detail/core/{aba,inverse_mass_matrix}_mimic.hpp) and CRBA / the derivatives on
@@ -1744,10 +1783,12 @@ namespace articulus::simd
 #endif
             const int packed_robot = robot / Width;
             const int lane = robot % Width;
-            const auto& packed = motions[body_index(body, packed_robot)];
-            return unpack_motion(
-                articulus::express_motion(packed, pose_[body_index(body, packed_robot)], reference),
-                lane);
+            const SpatialMotion<T> motion
+                = unpack_motion(motions[body_index(body, packed_robot)], lane);
+            if (reference == ReferenceFrame::Local) {
+                return motion;
+            }
+            return articulus::express_motion(motion, body_pose(body, robot), reference);
         }
 
         SpatialMotion<T> express_frame_motion(const std::vector<SpatialMotion<pack_type>>& motions,
@@ -1763,15 +1804,15 @@ namespace articulus::simd
 #endif
             const int packed_robot = robot / Width;
             const int lane = robot % Width;
-            const auto& packed = motions[frame_index(frame, packed_robot)];
-            if (reference != ReferenceFrame::Local) {
-                const int body = model_->frames()[frame].parent_body;
-                const auto& body_pose = pose_[body_index(body, packed_robot)];
-                const auto& frame_pose = frame_transform_[static_cast<std::size_t>(frame)];
-                return unpack_motion(
-                    articulus::express_motion(packed, body_pose * frame_pose, reference), lane);
+            const SpatialMotion<T> motion
+                = unpack_motion(motions[frame_index(frame, packed_robot)], lane);
+            if (reference == ReferenceFrame::Local) {
+                return motion;
             }
-            return unpack_motion(packed, lane);
+            const int body = model_->frames()[frame].parent_body;
+            const SE3<T> frame_pose
+                = body_pose(body, robot) * model_->frames()[frame].Xframe.to_pose();
+            return articulus::express_motion(motion, frame_pose, reference);
         }
 
         SE3<T> scalar_pose(const std::vector<packed_pose_type>& poses, int count, int index,
