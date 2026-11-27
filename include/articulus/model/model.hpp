@@ -1201,64 +1201,60 @@ namespace articulus
         // clang-format on
         ModelView<T> view() const
         {
-            ModelView<T> result {
-                num_bodies(),
-                nq_,
-                nv_,
-                parent_.data(),
-                joint_models_.data(),
-                Xtree_.data(),
-                inertia_.data(),
-                q_index_.data(),
-                v_index_.data(),
-                joint_info_views_.data(),
-                lower_q_limits_.data(),
-                upper_q_limits_.data(),
-                velocity_limits_.data(),
-                effort_limits_.data(),
-                num_frames(),
-                frames_.data(),
-                gravity_,
-                joint_nq_.data(),
-                joint_nv_.data(),
-                joint_subspaces_.data(),
-                inertia_matrix_.data(),
-                joint_inertia_tolerance_.data(),
-                parent_v_index_.data(),
-                parent_dimension_.data(),
-                joint_subspace_kind_.data(),
-                ancestor_column_offset_.data(),
-                ancestor_columns_.data(),
-                nullptr,
-                nullptr,
-                nullptr,
-                static_cast<int>(mimic_joints_.size()),
-                mimic_source_.data(),
-                mimic_multiplier_.data(),
-                mimic_offset_.data(),
-                mimic_bodies_.data(),
-                tree_nq_,
-                tree_nv_,
-                tree_q_index_.data(),
-                tree_v_index_.data(),
-                tree_joint_nq_.data(),
-                tree_joint_nv_.data(),
-                tree_parent_v_index_.data(),
-                tree_parent_dimension_.data(),
-                tree_ancestor_column_offset_.data(),
-                tree_ancestor_columns_.data(),
-                public_to_tree_q_.data(),
-                public_to_tree_v_.data(),
-                static_cast<int>(cluster_leader_.size()),
-                max_alive_,
-                cluster_leader_.data(),
-                cluster_lca_.data(),
-                body_cluster_.data(),
-                body_cluster_coeff_.data(),
-                alive_offset_.data(),
-                alive_vars_.data(),
-                alive_parent_slot_.data(),
-            };
+            ModelView<T> result { };
+            result.njoints = num_bodies();
+            result.nq = nq_;
+            result.nv = nv_;
+            result.parent = parent_.data();
+            result.joint_models = joint_models_.data();
+            result.Xtree = Xtree_.data();
+            result.inertia = inertia_.data();
+            result.q_index = q_index_.data();
+            result.v_index = v_index_.data();
+            result.joint_info = joint_info_views_.data();
+            result.lower_q_limits = lower_q_limits_.data();
+            result.upper_q_limits = upper_q_limits_.data();
+            result.velocity_limits = velocity_limits_.data();
+            result.effort_limits = effort_limits_.data();
+            result.nframes = num_frames();
+            result.frames = frames_.data();
+            result.gravity = gravity_;
+            result.joint_nq = joint_nq_.data();
+            result.joint_nv = joint_nv_.data();
+            result.joint_subspaces = joint_subspaces_.data();
+            result.inertia_matrix = inertia_matrix_.data();
+            result.joint_inertia_tolerance = joint_inertia_tolerance_.data();
+            result.parent_v_index = parent_v_index_.data();
+            result.parent_dimension = parent_dimension_.data();
+            result.joint_subspace_kind = joint_subspace_kind_.data();
+            result.ancestor_column_offset = ancestor_column_offset_.data();
+            result.ancestor_columns = ancestor_columns_.data();
+            result.nmimic = static_cast<int>(mimic_joints_.size());
+            result.mimic_source = mimic_source_.data();
+            result.mimic_multiplier = mimic_multiplier_.data();
+            result.mimic_offset = mimic_offset_.data();
+            result.mimic_bodies = mimic_bodies_.data();
+            result.tree_nq = tree_nq_;
+            result.tree_nv = tree_nv_;
+            result.tree_q_index = tree_q_index_.data();
+            result.tree_v_index = tree_v_index_.data();
+            result.tree_joint_nq = tree_joint_nq_.data();
+            result.tree_joint_nv = tree_joint_nv_.data();
+            result.tree_parent_v_index = tree_parent_v_index_.data();
+            result.tree_parent_dimension = tree_parent_dimension_.data();
+            result.tree_ancestor_column_offset = tree_ancestor_column_offset_.data();
+            result.tree_ancestor_columns = tree_ancestor_columns_.data();
+            result.public_to_tree_q = public_to_tree_q_.data();
+            result.public_to_tree_v = public_to_tree_v_.data();
+            result.ncluster = static_cast<int>(cluster_leader_.size());
+            result.max_alive = max_alive_;
+            result.cluster_leader = cluster_leader_.data();
+            result.cluster_lca = cluster_lca_.data();
+            result.body_cluster = body_cluster_.data();
+            result.body_cluster_coeff = body_cluster_coeff_.data();
+            result.alive_offset = alive_offset_.data();
+            result.alive_vars = alive_vars_.data();
+            result.alive_parent_slot = alive_parent_slot_.data();
             result.coordinate_parent
                 = mimic_joints_.empty() ? coordinate_parent_.data() : coordinate_chain_.data();
             result.armature = armature_.empty() ? nullptr : armature_.data();
