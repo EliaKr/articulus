@@ -97,7 +97,7 @@ namespace articulus::simd::detail
                 }
             }
         }
-        return SpatialTransform<P>::compose(Xtree, packed_joint_pose<T, Width>(joint, q));
+        return SpatialTransform<P>::compose_joint(Xtree, packed_joint_pose<T, Width>(joint, q));
     }
 
     template <class T, int Width>

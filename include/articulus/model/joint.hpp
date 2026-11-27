@@ -35,7 +35,7 @@ namespace articulus
                 return SpatialTransform<T>::template compose_axis_rotation<AxisKind::Z>(
                     Xtree, axis.z * math::sin(q[0]), math::cos(q[0]));
             default:
-                return SpatialTransform<T>::compose(
+                return SpatialTransform<T>::compose_joint(
                     Xtree, SE3<T> { SO3<T>::from_unit_axis_angle(axis, q[0]), Vec3<T> { } });
             }
         }
@@ -857,7 +857,7 @@ namespace articulus
                     || std::is_same_v<Joint, ContinuousRotationJoint<T>>) {
                     return joint.compose(*Xtree, q);
                 } else {
-                    return SpatialTransform<T>::compose(*Xtree, joint.pose(q));
+                    return SpatialTransform<T>::compose_joint(*Xtree, joint.pose(q));
                 }
             }
         };

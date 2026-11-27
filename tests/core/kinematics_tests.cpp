@@ -330,7 +330,7 @@ namespace articulus_test::scalar_kinematics
                 forced_general.axis_kind = articulus::AxisKind::Generic;
                 const auto fast = joint.compose(Xtree, &angle);
                 const auto general
-                    = articulus::SpatialTransform<T>::compose(Xtree, joint.pose(&angle));
+                    = articulus::SpatialTransform<T>::compose_joint(Xtree, joint.pose(&angle));
                 const auto forced = forced_general.compose(Xtree, &angle);
                 for (int entry = 0; entry < 9; ++entry) {
                     expect_near(fast.E.v[entry], general.E.v[entry], tolerance,

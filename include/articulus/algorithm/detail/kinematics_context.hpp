@@ -53,7 +53,7 @@ namespace articulus::detail
                     .compose(model.Xtree[body], joint_q);
             }
             if (std::holds_alternative<PrismaticJoint<T>>(joint_model.model)) {
-                return SpatialTransform<T>::compose(model.Xtree[body],
+                return SpatialTransform<T>::compose_joint(model.Xtree[body],
                     std::get<PrismaticJoint<T>>(joint_model.model).pose(joint_q));
             }
             return joint_model.compose_transform(model.Xtree[body], joint_q);
