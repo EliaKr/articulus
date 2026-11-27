@@ -297,16 +297,30 @@ template <class T> void test_cuda_aba_positive_definite_edge_cases()
     }
 
     {
+        // A negative mass is rejected when the body is added; an indefinite rotational inertia
+        // (positive mass) reaches the multi-DoF block.
         articulus::Model<T> model;
         model.add_root();
-        model.add_body("negative_translation", 0, articulus::JointModel<T>::translation3(),
+        bool rejected = false;
+        try {
+            model.add_body("negative_translation", 0, articulus::JointModel<T>::translation3(),
+                articulus::SE3<T>::identity(),
+                articulus::SpatialInertia<T>::from_com(
+                    T(-1), { 0, 0, 0 }, articulus::Mat3<T>::identity()));
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        if (!rejected) {
+            throw std::runtime_error("CUDA test: negative mass accepted by add_body");
+        }
+        model.add_body("indefinite_rotation", 0, articulus::JointModel<T>::so3(),
             articulus::SE3<T>::identity(),
-            articulus::SpatialInertia<T>::from_com(
-                T(-1), { 0, 0, 0 }, articulus::Mat3<T>::identity()));
+            articulus::SpatialInertia<T>::from_com(T(1), { 0, 0, 0 },
+                articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))));
         const std::vector<T> acceleration = run(model);
         for (const T value : acceleration) {
             if (std::isfinite(value)) {
-                throw std::runtime_error("CUDA indefinite translation inertia was accepted");
+                throw std::runtime_error("CUDA indefinite rotational inertia was accepted");
             }
         }
     }

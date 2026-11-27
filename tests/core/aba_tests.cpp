@@ -124,15 +124,24 @@ namespace articulus_test::scalar_aba
 
         // The previous generic inverse could accept an indefinite block. ABA
         // must reject it because the articulated-body elimination assumes an
-        // SPD joint-space inertia.
+        // SPD joint-space inertia. A negative mass is rejected when the body is
+        // added; an indefinite rotational inertia reaches ABA's multi-DoF block.
         {
             articulus::Model<T> model;
             model.add_root();
-            model.add_body("negative_translation", 0, articulus::JointModel<T>::translation3(),
+            expect_throws(
+                [&] {
+                    model.add_body("negative_translation", 0,
+                        articulus::JointModel<T>::translation3(), articulus::SE3<T>::identity(),
+                        articulus::SpatialInertia<T>::from_com(
+                            T(-1), { T(0), T(0), T(0) }, articulus::Mat3<T>::identity()));
+                },
+                "negative mass accepted by add_body");
+            model.add_body("indefinite_rotation", 0, articulus::JointModel<T>::so3(),
                 articulus::SE3<T>::identity(),
-                articulus::SpatialInertia<T>::from_com(
-                    T(-1), { T(0), T(0), T(0) }, articulus::Mat3<T>::identity()));
-            expect_throws([&] { run_aba(model); }, "indefinite translation inertia accepted");
+                articulus::SpatialInertia<T>::from_com(T(1), { T(0), T(0), T(0) },
+                    articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))));
+            expect_throws([&] { run_aba(model); }, "indefinite rotational inertia accepted");
         }
 
         // Check the specialized one-DoF path as well; positivity, not merely
