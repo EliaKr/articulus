@@ -498,7 +498,9 @@ namespace
         static_cast<void>(cudaGetLastError()); // the failed cudaMalloc's error
         std::size_t free_after = 0;
         articulus::cuda::detail::check(cudaMemGetInfo(&free_after, &total), "cudaMemGetInfo");
-        constexpr std::size_t slack = std::size_t { 64 } << 20; // other processes on the device
+        // Other processes on the device (ctest runs tests in parallel) move the free memory; the
+        // batch's first array alone takes an eighth of it, so a leak is at least twice the slack.
+        const std::size_t slack = free_before / 16;
         articulus_test::expect(free_after + slack >= free_before,
             "a CUDA batch that failed to construct leaked "
                 + std::to_string((free_before - free_after) >> 20) + " MiB of device memory");

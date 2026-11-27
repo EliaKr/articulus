@@ -271,13 +271,15 @@ namespace articulus_test::urdf_parser
     // there no longer fails), a revolute joint's still is.
     void test_fixed_joint_dynamics_are_ignored()
     {
-        const auto robot = [](const char* type) {
+        const auto robot = [](const std::string& type) {
             return std::string("<robot name=\"d\"><link name=\"base\"/><link name=\"tip\">")
                 + "<inertial><mass value=\"1\"/><inertia ixx=\"0.1\" ixy=\"0\" ixz=\"0\" "
                 + "iyy=\"0.1\" iyz=\"0\" izz=\"0.1\"/></inertial></link>"
                 + "<joint name=\"j\" type=\"" + type + "\"><parent link=\"base\"/>"
                 + "<child link=\"tip\"/><axis xyz=\"0 0 1\"/>"
-                + "<limit lower=\"-1\" upper=\"1\" effort=\"1\" velocity=\"1\"/>"
+                + (type == "fixed"
+                        ? ""
+                        : "<limit lower=\"-1\" upper=\"1\" effort=\"1\" velocity=\"1\"/>")
                 + "<dynamics damping=\"-1\" friction=\"-1\"/></joint></robot>";
         };
         articulus::urdf::parse(robot("fixed"));

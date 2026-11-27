@@ -557,7 +557,11 @@ namespace articulus_test::scalar_lie
                     worst = std::max(worst, std::fabs(gram(i, j) - (i == j ? T(1) : T(0))));
                 }
             }
-            expect(worst <= T(16) * std::numeric_limits<T>::epsilon(),
+            // Orthogonality is lost like eps |b| / |c|, c the part of b off a's direction.
+            const articulus::Vec3<T> r1 = z.a.normalized();
+            const articulus::Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            const T conditioning = std::sqrt(z.b.squared_norm() / c.squared_norm());
+            expect(worst <= T(16) * std::numeric_limits<T>::epsilon() * conditioning,
                 "a resolvable input keeps a proper rotation");
         }
     }
