@@ -28,8 +28,8 @@ namespace articulus::detail::algorithm_core
         for (int body = context.body_count() - 1; body >= 0; --body) {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
-                const auto value
-                    = motion_force_dot(context.joint_subspace(body, column), context.force(body));
+                const auto value = motion_force_dot_typed(context.subspace_kind(body, column),
+                    context.joint_subspace(body, column), context.force(body));
                 context.store_torque(body, column, value);
             }
 

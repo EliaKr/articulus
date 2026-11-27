@@ -42,6 +42,7 @@ namespace articulus::detail
             }
         }
 
+        T inverse_diagonal[6] { };
         for (int row = 0; row < dimension; ++row) {
             for (int column = 0; column <= row; ++column) {
                 T value = matrix[row * 6 + column];
@@ -53,8 +54,11 @@ namespace articulus::detail
                         return false;
                     }
                     factor[row * 6 + column] = sqrt_function(value);
+                    if (row + 1 < dimension) {
+                        inverse_diagonal[column] = T(1) / factor[row * 6 + column];
+                    }
                 } else {
-                    factor[row * 6 + column] = value / factor[column * 6 + column];
+                    factor[row * 6 + column] = value * inverse_diagonal[column];
                 }
             }
         }
