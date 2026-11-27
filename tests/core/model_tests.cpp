@@ -22,6 +22,8 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -689,10 +691,80 @@ namespace articulus_test::scalar_model
             "independent_copy without mimic joints keeps armature, damping and friction");
     }
 
+    // The workspaces move, so they can live in a std::vector: one grown by emplace_back moves its
+    // workspaces, which still give the results of new ones.
+    template <class T> void test_workspaces_move()
+    {
+        static_assert(std::is_nothrow_move_constructible_v<articulus::Workspace<T>>
+            && std::is_nothrow_move_assignable_v<articulus::Workspace<T>>);
+        static_assert(std::is_nothrow_move_constructible_v<articulus::DerivativeWorkspace<T>>
+            && std::is_nothrow_move_assignable_v<articulus::DerivativeWorkspace<T>>);
+        static_assert(std::is_nothrow_move_constructible_v<articulus::VjpWorkspace<T>>
+            && std::is_nothrow_move_assignable_v<articulus::VjpWorkspace<T>>);
+        static_assert(std::is_nothrow_move_constructible_v<articulus::JvpWorkspace<T>>
+            && std::is_nothrow_move_assignable_v<articulus::JvpWorkspace<T>>);
+
+        const articulus::Model<T> model = models::branching_tree<T>();
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        std::vector<T> q(static_cast<std::size_t>(model.nq()));
+        articulus::neutral(model, q.data());
+        std::vector<T> v(nv, T(0.3)), x(nv, T(-0.2)), dq(nv, T(0.1)), bar(nv, T(1));
+
+        std::vector<articulus::Workspace<T>> workspaces;
+        std::vector<articulus::DerivativeWorkspace<T>> derivatives;
+        std::vector<articulus::VjpWorkspace<T>> vjps;
+        std::vector<articulus::JvpWorkspace<T>> jvps;
+        for (int k = 0; k < 4; ++k) {
+            workspaces.emplace_back(model);
+            derivatives.emplace_back(model);
+            vjps.emplace_back(model);
+            jvps.emplace_back(model);
+        }
+        articulus::Workspace<T> assigned(model);
+        assigned = std::move(workspaces.back());
+
+        const auto run
+            = [&](articulus::Workspace<T>& workspace, articulus::DerivativeWorkspace<T>& derivative,
+                  articulus::VjpWorkspace<T>& vjp, articulus::JvpWorkspace<T>& jvp) {
+                  std::vector<T> out(3 * nv * nv + 8 * nv);
+                  T* cursor = out.data();
+                  const auto take
+                      = [&](std::size_t count) { return std::exchange(cursor, cursor + count); };
+                  T* const a = take(nv);
+                  articulus::aba(model, workspace, q.data(), v.data(), x.data(), a);
+                  T* const dq_dq = take(nv * nv);
+                  T* const dq_dv = take(nv * nv);
+                  T* const dq_dtau = take(nv * nv);
+                  articulus::aba_derivatives(model, workspace, derivative, q.data(), v.data(),
+                      x.data(), dq_dq, dq_dv, dq_dtau);
+                  T* const tau = take(nv);
+                  T* const q_bar = take(nv);
+                  T* const v_bar = take(nv);
+                  T* const a_bar = take(nv);
+                  articulus::rnea_vjp(model, workspace, vjp, q.data(), v.data(), x.data(),
+                      bar.data(), tau, q_bar, v_bar, a_bar);
+                  T* const tau_jvp = take(nv);
+                  T* const dtau = take(nv);
+                  articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), x.data(),
+                      dq.data(), dq.data(), dq.data(), tau_jvp, dtau);
+                  return out;
+              };
+        articulus::Workspace<T> fresh(model);
+        articulus::DerivativeWorkspace<T> fresh_derivative(model);
+        articulus::VjpWorkspace<T> fresh_vjp(model);
+        articulus::JvpWorkspace<T> fresh_jvp(model);
+        const std::vector<T> expected = run(fresh, fresh_derivative, fresh_vjp, fresh_jvp);
+        expect(run(workspaces.front(), derivatives.front(), vjps.front(), jvps.front()) == expected,
+            "moved workspaces give the results of new ones");
+        expect(run(assigned, derivatives.back(), vjps.back(), jvps.back()) == expected,
+            "a move-assigned workspace gives the results of a new one");
+    }
+
     TestCases cases()
     {
         return {
             { "with_parameters<float>", [] { test_with_parameters<float>(); } },
+            { "workspaces_move<double>", [] { test_workspaces_move<double>(); } },
             { "construction_rejects_invalid_bodies<float>",
                 [] { test_construction_rejects_invalid_bodies<float>(); } },
             { "construction_rejects_invalid_bodies<double>",

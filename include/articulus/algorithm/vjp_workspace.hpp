@@ -98,6 +98,8 @@ namespace articulus
 
         VjpWorkspace(const VjpWorkspace&) = delete;
         VjpWorkspace& operator=(const VjpWorkspace&) = delete;
+        VjpWorkspace(VjpWorkspace&&) noexcept = default;
+        VjpWorkspace& operator=(VjpWorkspace&&) noexcept = default;
 
     private:
         const Model<T>* model_ { };

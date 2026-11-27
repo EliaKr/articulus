@@ -399,6 +399,8 @@ namespace articulus
 
         Workspace(const Workspace&) = delete;
         Workspace& operator=(const Workspace&) = delete;
+        Workspace(Workspace&&) noexcept = default;
+        Workspace& operator=(Workspace&&) noexcept = default;
 
     private:
         void initialize_crba_subtree_storage(const Model<T>& model)

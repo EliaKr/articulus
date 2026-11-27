@@ -55,6 +55,8 @@ namespace articulus
 
         JvpWorkspace(const JvpWorkspace&) = delete;
         JvpWorkspace& operator=(const JvpWorkspace&) = delete;
+        JvpWorkspace(JvpWorkspace&&) noexcept = default;
+        JvpWorkspace& operator=(JvpWorkspace&&) noexcept = default;
 
     private:
         const Model<T>* model_ { };
