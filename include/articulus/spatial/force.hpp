@@ -34,6 +34,20 @@ namespace articulus
             force += other.force;
             return *this;
         }
+
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce& operator-=(const SpatialForce& other)
+        {
+            torque -= other.torque;
+            force -= other.force;
+            return *this;
+        }
+
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce& operator*=(T scalar)
+        {
+            torque *= scalar;
+            force *= scalar;
+            return *this;
+        }
     };
 
     template <class T>
@@ -41,6 +55,31 @@ namespace articulus
         SpatialForce<T> lhs, const SpatialForce<T>& rhs)
     {
         return lhs += rhs;
+    }
+
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> operator-(const SpatialForce<T>& value)
+    {
+        return { -value.torque, -value.force };
+    }
+
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> operator-(
+        SpatialForce<T> lhs, const SpatialForce<T>& rhs)
+    {
+        return lhs -= rhs;
+    }
+
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> operator*(SpatialForce<T> value, T scalar)
+    {
+        return value *= scalar;
+    }
+
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> operator*(T scalar, SpatialForce<T> value)
+    {
+        return value *= scalar;
     }
 
     // clang-format off

@@ -398,8 +398,8 @@ namespace articulus::detail::algorithm_core
             }
             if (bias) {
                 context.articulated_bias(body) += X.apply_force_to_parent(
-                    as_force(as_motion(context.constraint_force(contact)) * value_type(-1)
-                        + context.constraint_offset(contact) * penalty));
+                    as_force(context.constraint_offset(contact) * penalty)
+                    - context.constraint_force(contact));
             }
         }
     }
@@ -503,9 +503,8 @@ namespace articulus::detail::algorithm_core
             for (int contact = 0; contact < set.count; ++contact) {
                 context.tangent_force(set.body[contact])
                     += contact_placement(context, contact)
-                           .apply_force_to_parent(
-                               as_force(as_motion(context.constraint_base_force(contact))
-                                   - as_motion(context.constraint_force(contact))));
+                           .apply_force_to_parent(context.constraint_base_force(contact)
+                               - context.constraint_force(contact));
             }
             context.constraint_step_begin(nullptr);
             constraint_mass_solve(context);
@@ -611,8 +610,8 @@ namespace articulus::detail::algorithm_core
         for (int contact = 0; contact < set.count; ++contact) {
             context.tangent_force(set.body[contact])
                 += contact_placement(context, contact)
-                       .apply_force_to_parent(as_force(context.constraint_offset(contact) * penalty
-                           - as_motion(context.constraint_force(contact))));
+                       .apply_force_to_parent(as_force(context.constraint_offset(contact) * penalty)
+                           - context.constraint_force(contact));
         }
         context.constraint_step_begin(b1);
         constraint_mass_solve(context);

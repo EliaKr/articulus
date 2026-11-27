@@ -217,6 +217,21 @@ namespace articulus_test::scalar_math
                 -motion_force_dot(other_motion, articulus::cross_force(motion, force)), 2e-12,
                 "spatial cross duality");
 
+            const articulus::SpatialForce<T> other_force { random.vector(-2.0, 2.0),
+                random.vector(-2.0, 2.0) };
+            const articulus::SpatialForce<T> diff = force - other_force;
+            articulus::SpatialForce<T> acc = force;
+            acc -= other_force;
+            expect_vec_near(diff.torque, acc.torque, 1e-13, "spatial force -= torque");
+            expect_vec_near(diff.force, acc.force, 1e-13, "spatial force -= force");
+            expect_vec_near(
+                (-force).torque, (-1.0 * force).torque, 1e-13, "spatial force negation torque");
+            expect_vec_near(
+                (-force).force, (force * -1.0).force, 1e-13, "spatial force negation force");
+            acc *= 2.5;
+            expect_vec_near(acc.torque, (diff * 2.5).torque, 1e-13, "spatial force *= torque");
+            expect_vec_near(acc.force, (2.5 * diff).force, 1e-13, "spatial force *= force");
+
             const articulus::SpatialInertia<T> inertia
                 = articulus::SpatialInertia<T>::from_com(1.5, random.vector(-0.5, 0.5),
                     articulus::Mat3<T> { 1.4, 0.1, -0.05, 0.1, 1.8, 0.08, -0.05, 0.08, 2.1 });
