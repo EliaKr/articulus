@@ -382,9 +382,13 @@ def _make_manifold_impl(group: str, operation: str):
     (pv, pc, qv, qc) -> r, and `integrate` (av, ac, xi) -> (value, carrier), `p @ exp(xi)` in one
     node. Carriers' contents are never read: the outputs' carriers are uninitialized, and only
     the gradient that reaches them matters (see the module docstring). The inputs the derivatives
-    need are kept on ctx (`ctx.inputs`), which costs less than saving them."""
+    need are saved (`save`), so an in-place change to one before the backward is an error."""
     V, D, P, log_name = _MANIFOLD_DIMS[group]
     name = f"{group}_{log_name if operation == 'log' else operation}"
+
+    def save(ctx, *tensors):
+        ctx.save_for_backward(*tensors)
+        ctx.save_for_forward(*tensors)
 
     def zeros_or(tangent, like, dims):
         return like.new_zeros(*like.shape[:-1], dims) if tangent is None else tangent
@@ -395,48 +399,48 @@ def _make_manifold_impl(group: str, operation: str):
         def forward(ctx, z):
             torch = _require_torch()
             _check_manifold_value(torch, z, argument, dims)
-            ctx.inputs = (z,)
+            save(ctx, z)
             value = _call(name, z)
             ctx.mark_non_differentiable(value)
             return value, torch.empty_like(z) if dims == D else z.new_empty(*z.shape[:-1], D)
 
         def backward(ctx, _grad_value, grad_carrier):
-            return _call(f"{name}_vjp", ctx.inputs[0], grad_carrier)
+            return _call(f"{name}_vjp", ctx.saved_tensors[0], grad_carrier)
 
         def jvp(ctx, dz):
-            return None, _call(f"{name}_jvp", ctx.inputs[0], dz)
+            return None, _call(f"{name}_jvp", ctx.saved_tensors[0], dz)
     elif operation == "compose":
         def forward(ctx, av, ac, bv, bc):
             torch = _require_torch()
             _check_manifold_value(torch, av, "a.value", V)
             _check_manifold_value(torch, bv, "b.value", V)
             _check_same_batch(av, bv, "a and b")
-            ctx.inputs = (bv,)
+            save(ctx, bv)
             value = _call(name, av, bv)
             ctx.mark_non_differentiable(value)
             return value, torch.empty_like(ac)
 
         def backward(ctx, _grad_value, grad_carrier):
-            da, db = _call(f"{name}_vjp", ctx.inputs[0], grad_carrier)
+            da, db = _call(f"{name}_vjp", ctx.saved_tensors[0], grad_carrier)
             return None, da, None, db
 
         def jvp(ctx, _av, dac, _bv, dbc):
-            bv, = ctx.inputs
+            bv, = ctx.saved_tensors
             return None, _call(f"{name}_jvp", bv, zeros_or(dac, bv, D), zeros_or(dbc, bv, D))
     elif operation == "inverse":
         def forward(ctx, value_in, carrier):
             torch = _require_torch()
             _check_manifold_value(torch, value_in, "value", V)
-            ctx.inputs = (value_in,)
+            save(ctx, value_in)
             value = _call(name, value_in)
             ctx.mark_non_differentiable(value)
             return value, torch.empty_like(carrier)
 
         def backward(ctx, _grad_value, grad_carrier):
-            return None, _call(f"{name}_vjp", ctx.inputs[0], grad_carrier)
+            return None, _call(f"{name}_vjp", ctx.saved_tensors[0], grad_carrier)
 
         def jvp(ctx, _value, dc):
-            value_in, = ctx.inputs
+            value_in, = ctx.saved_tensors
             return None, _call(f"{name}_jvp", value_in, zeros_or(dc, value_in, D))
     elif operation == "act":
         def forward(ctx, value_in, carrier, point):
@@ -444,15 +448,15 @@ def _make_manifold_impl(group: str, operation: str):
             _check_manifold_value(torch, value_in, "pose.value", V)
             _check_manifold_value(torch, point, "point", P)
             _check_same_batch(value_in, point, "pose and point")
-            ctx.inputs = (value_in, point)
+            save(ctx, value_in, point)
             return _call(name, value_in, point)
 
         def backward(ctx, grad_out):
-            tau_bar, point_bar = _call(f"{name}_vjp", *ctx.inputs, grad_out)
+            tau_bar, point_bar = _call(f"{name}_vjp", *ctx.saved_tensors, grad_out)
             return None, tau_bar, point_bar
 
         def jvp(ctx, _value, dc, dp):
-            value_in, point = ctx.inputs
+            value_in, point = ctx.saved_tensors
             return _call(f"{name}_jvp", value_in, point, zeros_or(dc, value_in, D),
                          zeros_or(dp, value_in, P))
     elif operation == "log":
@@ -461,15 +465,15 @@ def _make_manifold_impl(group: str, operation: str):
             _check_manifold_value(torch, pv, "p.value", V)
             _check_manifold_value(torch, qv, "q.value", V)
             _check_same_batch(pv, qv, "p and q")
-            ctx.inputs = (pv, qv)
+            save(ctx, pv, qv)
             return _call(name, pv, qv)
 
         def backward(ctx, grad_r):
-            dp, dq = _call(f"{name}_vjp", *ctx.inputs, grad_r)
+            dp, dq = _call(f"{name}_vjp", *ctx.saved_tensors, grad_r)
             return None, dp, None, dq
 
         def jvp(ctx, _pv, dpc, _qv, dqc):
-            pv, qv = ctx.inputs
+            pv, qv = ctx.saved_tensors
             return _call(f"{name}_jvp", pv, qv, zeros_or(dpc, pv, D), zeros_or(dqc, pv, D))
     else:
         exp, compose = f"{group}_exp", f"{group}_compose"
@@ -483,18 +487,18 @@ def _make_manifold_impl(group: str, operation: str):
                                  f"{tuple(av.shape[:-1])} and {tuple(xi.shape[:-1])}")
             _check_same_batch(av, xi, "p and xi")
             step = _call(exp, xi)
-            ctx.inputs = (xi.detach(), step)
+            save(ctx, xi, step)
             value = _call(compose, av, step)
             ctx.mark_non_differentiable(value)
             return value, torch.empty_like(ac)
 
         def backward(ctx, _grad_value, grad_carrier):
-            xi, step = ctx.inputs
+            xi, step = ctx.saved_tensors
             da, db = _call(f"{compose}_vjp", step, grad_carrier)
             return None, da, _call(f"{exp}_vjp", xi, db)
 
         def jvp(ctx, _av, dac, dxi):
-            xi, step = ctx.inputs
+            xi, step = ctx.saved_tensors
             db = zeros_or(None, xi, D) if dxi is None else _call(f"{exp}_jvp", xi, dxi)
             return None, _call(f"{compose}_jvp", step, zeros_or(dac, xi, D), db)
 
@@ -2152,7 +2156,6 @@ def _frame_outputs(torch, ctx, outputs, batch, count, pose, velocity, accelerati
     if "se3" in outputs or "placement" in outputs:
         entries = pose.reshape(batch, count, 12)
         rotation, translation = entries[..., :9].reshape(batch, count, 3, 3), entries[..., 9:]
-        ctx.rotation = rotation
     if "se3" in outputs:
         value = torch.cat([_rotation_to_quaternion(torch, rotation), translation], dim=-1)
         ctx.mark_non_differentiable(value)
@@ -2232,17 +2235,31 @@ def _frame_tangents(torch, ctx, outputs, pose_tangent, velocity_tangent, acceler
     return tuple(results)
 
 
-def _keep_reference(torch, ctx, reference, batch, count, pose, velocity, acceleration):
-    """For a reference other than LOCAL, keep what the derivatives need: the frames' placements
-    and the native (expressed) motions, whose local ones _local_motions recovers when asked."""
+def _frame_kept(ctx, outputs, reference, pose, velocity, acceleration):
+    """What the derivatives of a frame call need besides its inputs, to save with them: the
+    frames' placements for an SE(3) or placement output or a reference other than LOCAL, and in
+    such a reference the native (expressed) motions, whose local ones _local_motions recovers."""
     ctx.reference = reference
-    if reference == ReferenceFrame.LOCAL:
+    ctx.keeps_pose = "se3" in outputs or "placement" in outputs or reference != ReferenceFrame.LOCAL
+    kept = [pose] if ctx.keeps_pose else []
+    if reference != ReferenceFrame.LOCAL:
+        kept += [motion for motion in (velocity, acceleration) if motion is not None]
+    return kept
+
+
+def _restore_frame_kept(ctx, kept):
+    """The views of a frame call's saved placements and motions (see _frame_kept) its derivatives
+    read."""
+    if not ctx.keeps_pose:
         return
-    entries = pose.reshape(batch, count, 12)
-    ctx.reference_rotation = entries[..., :9].reshape(batch, count, 3, 3)
+    batch, count = ctx.frame_batch, len(ctx.frames)
+    kept = list(kept)
+    entries = kept.pop(0).reshape(batch, count, 12)
+    ctx.rotation = ctx.reference_rotation = entries[..., :9].reshape(batch, count, 3, 3)
     ctx.reference_translation = entries[..., 9:]
-    ctx.expressed = [None if motion is None else motion.reshape(batch, count, 6)
-                     for motion in (velocity, acceleration)]
+    if ctx.reference != ReferenceFrame.LOCAL:
+        ctx.expressed = [kept.pop(0).reshape(batch, count, 6) if present else None
+                         for present in (ctx.has_v, ctx.has_a)]
 
 
 def _local_motions(torch, ctx):
@@ -2450,15 +2467,15 @@ class _FrameKinematicsImpl:
         ctx.frames, ctx.outputs, ctx.frame_batch = frames, outputs, batch
         ctx.has_v, ctx.has_a = v is not None, a is not None
         ctx.set_materialize_grads(False)
-        ctx.save_for_backward(*[x for x in (q_value, v, a) if x is not None])
-        ctx.save_for_forward(*[x for x in (q_value, v, a) if x is not None])
         pose, velocity, acceleration = _call("frame_kinematics", q_value, v, a, frames,
                                              _handle(reference), *ctx.native)
         velocity = velocity if ctx.has_v else None
         acceleration = acceleration if ctx.has_a else None
-        torch = _require_torch()
-        _keep_reference(torch, ctx, reference, batch, len(frames), pose, velocity, acceleration)
-        return _frame_outputs(torch, ctx, outputs, batch, len(frames), pose, velocity,
+        saved = [x for x in (q_value, v, a) if x is not None]
+        saved += _frame_kept(ctx, outputs, reference, pose, velocity, acceleration)
+        ctx.save_for_backward(*saved)
+        ctx.save_for_forward(*saved)
+        return _frame_outputs(_require_torch(), ctx, outputs, batch, len(frames), pose, velocity,
                               acceleration)
 
     @staticmethod
@@ -2467,6 +2484,7 @@ class _FrameKinematicsImpl:
         q_value = saved.pop(0)
         v = saved.pop(0) if ctx.has_v else None
         a = saved.pop(0) if ctx.has_a else None
+        _restore_frame_kept(ctx, saved)
         return q_value, v, a
 
     @staticmethod
@@ -4211,8 +4229,7 @@ class _ConstrainedDynamicsImpl:
                 restitution, spec, first, guess):
         _bind(ctx, model, spec, contacts, settings)
         ctx.contacts, ctx.settings = _handle(contacts), _handle(settings)
-        ctx.restitution, ctx.first, ctx.references = restitution, first, references
-        ctx.save_for_forward(q_value, v, x, wrenches)
+        ctx.restitution, ctx.first = restitution, first
         # The recursive solver keeps its factors for the backward (constrained_aba's and the
         # impulses'), which then does not solve the dynamics again (see _KEPT_NATIVES).
         ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad) and _recursive(settings)
@@ -4225,40 +4242,38 @@ class _ConstrainedDynamicsImpl:
             else:
                 y, lam, *kept = _call("impulse_dynamics_keep" + suffix, q_value, v, guess,
                                       ctx.contacts, ctx.settings, restitution, *ctx.native)
-            ctx.save_for_backward(q_value, v, x, wrenches, *kept)
         else:
-            ctx.save_for_backward(q_value, v, x, wrenches)
+            kept = []
             y, lam = _call("constrained_dynamics", q_value, v, x, wrenches, references, guess,
                            ctx.contacts, ctx.settings, restitution, first, *ctx.native)
-        # The derivatives start from these forces: the same solution, without refinements.
-        ctx.forces = lam.detach()
+        # The derivatives start from the forces lam: the same solution, without refinements.
+        ctx.save_for_backward(q_value, v, x, wrenches, references, lam, *kept)
+        ctx.save_for_forward(q_value, v, x, wrenches, references, lam)
         return y, lam
 
     @staticmethod
     def backward(ctx, grad_y, grad_lambda):
         torch = _require_torch()
+        q_value, v, x, wrenches, references, forces, *kept = ctx.saved_tensors
         if ctx.kept and not ctx.first:
-            q_value, v, x, wrenches, *kept = ctx.saved_tensors
             name = "impulse_dynamics_vjp_kept" + ("_cuda" if q_value.is_cuda else "")
-            q_bar, v_bar = _call(name, q_value, v, *kept, ctx.forces, _tangent(torch, grad_y, v),
+            q_bar, v_bar = _call(name, q_value, v, *kept, forces, _tangent(torch, grad_y, v),
                                  grad_lambda, ctx.contacts, ctx.settings, ctx.restitution,
                                  *ctx.native)
             x_bar = None
         elif ctx.kept:
-            q_value, v, x, wrenches, *kept = ctx.saved_tensors
             y_bar = _tangent(torch, grad_y, v)
             if q_value.is_cuda:
                 q_bar, v_bar, x_bar = _call("constrained_dynamics_vjp_kept_cuda", q_value, v, x,
-                                            wrenches, ctx.references, *kept, ctx.forces, y_bar,
+                                            wrenches, references, *kept, forces, y_bar,
                                             grad_lambda, ctx.contacts, ctx.settings, *ctx.native)
             else:
                 q_bar, v_bar, x_bar = _call("constrained_dynamics_vjp_kept", q_value, v, wrenches,
-                                            ctx.references, *kept, ctx.forces, y_bar,
+                                            references, *kept, forces, y_bar,
                                             grad_lambda, ctx.contacts, ctx.settings, *ctx.native)
         else:
-            q_value, v, x, wrenches = ctx.saved_tensors
             q_bar, v_bar, x_bar = _call("constrained_dynamics_vjp", q_value, v, x, wrenches,
-                                        ctx.references, ctx.forces, _tangent(torch, grad_y, v),
+                                        references, forces, _tangent(torch, grad_y, v),
                                         grad_lambda, ctx.contacts, ctx.settings, ctx.restitution,
                                         ctx.first, *ctx.native)
         wrench_bar = None
@@ -4270,9 +4285,9 @@ class _ConstrainedDynamicsImpl:
     @staticmethod
     def jvp(ctx, _q_value, dq, dv, dx, dwrenches, *_):
         torch = _require_torch()
-        q_value, v, x, wrenches = ctx.saved_tensors
-        return _call("constrained_dynamics_jvp", q_value, v, x, wrenches, ctx.references,
-                     ctx.forces, _tangent(torch, dq, v), _tangent(torch, dv, v),
+        q_value, v, x, wrenches, references, forces = ctx.saved_tensors
+        return _call("constrained_dynamics_jvp", q_value, v, x, wrenches, references,
+                     forces, _tangent(torch, dq, v), _tangent(torch, dv, v),
                      _tangent(torch, dx, x), _optional_tangent(torch, dwrenches, wrenches),
                      ctx.contacts, ctx.settings, ctx.restitution, ctx.first, *ctx.native)
 
@@ -4372,27 +4387,25 @@ class _StepImpl:
         if ctx.kept:
             q_next, v_next, *kept = _call(ctx.kept[0], q_value, v, tau, forces, wrenches,
                                           ctx.contacts, dt, *ctx.native)
-            ctx.save_for_backward(q_value, v, tau, forces, wrenches, *kept)
         else:
+            kept = []
             q_next, v_next = _call("step", q_value, v, tau, forces, wrenches, ctx.contacts, dt,
                                    *ctx.native)
-            ctx.save_for_backward(q_value, v, tau, forces, wrenches)
-        # Detached: an output kept on ctx would close a cycle through its grad_fn.
-        ctx.v_next = v_next.detach()
+        ctx.save_for_backward(q_value, v, tau, forces, wrenches, v_next, *kept)
         ctx.save_for_forward(q_value, v, tau, forces, wrenches)
         ctx.mark_non_differentiable(q_next)
         return q_next, _step_carrier(_require_torch(), model, q_next), v_next
 
     @staticmethod
     def backward(ctx, _grad_value, grad_carrier, grad_v):
-        q_value, v, tau, forces, wrenches, *kept = ctx.saved_tensors
+        q_value, v, tau, forces, wrenches, v_next, *kept = ctx.saved_tensors
         if ctx.kept:
             q_bar, v_bar, tau_bar, forces_bar = _call(
-                ctx.kept[1], q_value, v, tau, forces, wrenches, *kept, ctx.v_next, grad_carrier,
+                ctx.kept[1], q_value, v, tau, forces, wrenches, *kept, v_next, grad_carrier,
                 grad_v, ctx.contacts, ctx.dt, *ctx.native)
         else:
             q_bar, v_bar, tau_bar, forces_bar = _call(
-                "step_vjp", q_value, v, tau, forces, wrenches, ctx.v_next, grad_carrier, grad_v,
+                "step_vjp", q_value, v, tau, forces, wrenches, v_next, grad_carrier, grad_v,
                 ctx.contacts, ctx.dt, *ctx.native)
         wrench_bar = None
         if wrenches is not None and ctx.needs_input_grad[5]:
@@ -4403,7 +4416,7 @@ class _StepImpl:
     @staticmethod
     def jvp(ctx, _q_value, dq, dv, dtau, dforces, dwrenches, *_):
         torch = _require_torch()
-        q_value, v, tau, forces, wrenches = ctx.saved_tensors[:5]
+        q_value, v, tau, forces, wrenches = ctx.saved_tensors
         dq_next, dv_next = _call(
             "step_jvp", q_value, v, tau, forces, wrenches, _tangent(torch, dq, v),
             _tangent(torch, dv, v), _tangent(torch, dtau, tau),
@@ -4422,7 +4435,7 @@ class _ConstrainedStepImpl:
                 references, guess, applied, dt, spec):
         _bind(ctx, model, spec, contacts, settings, applied)
         ctx.contacts, ctx.settings, ctx.applied = _handle(contacts), _handle(settings), _handle(applied)
-        ctx.references, ctx.dt = references, dt
+        ctx.dt = dt
         # As constrained_aba's: the recursive solver keeps its factors for the backward.
         ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad) and _recursive(settings)
         kept = []
@@ -4435,31 +4448,29 @@ class _ConstrainedStepImpl:
             q_next, v_next, lam = _call("constrained_step", q_value, v, tau, forces, wrenches,
                                         references, guess, ctx.contacts, ctx.settings,
                                         ctx.applied, dt, *ctx.native)
-        # The derivatives start from these forces, as constrained_aba's (detached: an output kept
-        # on ctx would close a cycle through its grad_fn).
-        ctx.forces, ctx.v_next = lam.detach(), v_next.detach()
-        ctx.save_for_backward(q_value, v, tau, forces, wrenches, *kept)
-        ctx.save_for_forward(q_value, v, tau, forces, wrenches)
+        # The derivatives start from the forces lam, as constrained_aba's.
+        ctx.save_for_backward(q_value, v, tau, forces, wrenches, references, lam, v_next, *kept)
+        ctx.save_for_forward(q_value, v, tau, forces, wrenches, references, lam)
         ctx.mark_non_differentiable(q_next)
         return q_next, _step_carrier(_require_torch(), model, q_next), v_next, lam
 
     @staticmethod
     def backward(ctx, _grad_value, grad_carrier, grad_v, grad_lambda):
-        q_value, v, tau, forces, wrenches, *kept = ctx.saved_tensors
+        q_value, v, tau, forces, wrenches, references, lam, v_next, *kept = ctx.saved_tensors
         if ctx.kept and q_value.is_cuda:
             q_bar, v_bar, tau_bar, forces_bar = _call(
                 "constrained_step_vjp_kept_cuda", q_value, v, tau, forces, wrenches,
-                ctx.references, *kept, ctx.forces, ctx.v_next, grad_carrier, grad_v, grad_lambda,
+                references, *kept, lam, v_next, grad_carrier, grad_v, grad_lambda,
                 ctx.contacts, ctx.settings, ctx.applied, ctx.dt, *ctx.native)
         elif ctx.kept:
             q_bar, v_bar, tau_bar, forces_bar = _call(
-                "constrained_step_vjp_kept", q_value, v, forces, wrenches, ctx.references, *kept,
-                ctx.forces, ctx.v_next, grad_carrier, grad_v, grad_lambda, ctx.contacts,
+                "constrained_step_vjp_kept", q_value, v, forces, wrenches, references, *kept,
+                lam, v_next, grad_carrier, grad_v, grad_lambda, ctx.contacts,
                 ctx.settings, ctx.applied, ctx.dt, *ctx.native)
         else:
             q_bar, v_bar, tau_bar, forces_bar = _call(
-                "constrained_step_vjp", q_value, v, tau, forces, wrenches, ctx.references,
-                ctx.forces, ctx.v_next, grad_carrier, grad_v, grad_lambda, ctx.contacts,
+                "constrained_step_vjp", q_value, v, tau, forces, wrenches, references,
+                lam, v_next, grad_carrier, grad_v, grad_lambda, ctx.contacts,
                 ctx.settings, ctx.applied, ctx.dt, *ctx.native)
         wrench_bar = None
         if wrenches is not None and ctx.needs_input_grad[5]:
@@ -4470,9 +4481,9 @@ class _ConstrainedStepImpl:
     @staticmethod
     def jvp(ctx, _q_value, dq, dv, dtau, dforces, dwrenches, *_):
         torch = _require_torch()
-        q_value, v, tau, forces, wrenches = ctx.saved_tensors
+        q_value, v, tau, forces, wrenches, references, lam = ctx.saved_tensors
         dq_next, dv_next, dlam = _call(
-            "constrained_step_jvp", q_value, v, tau, forces, wrenches, ctx.references, ctx.forces,
+            "constrained_step_jvp", q_value, v, tau, forces, wrenches, references, lam,
             _tangent(torch, dq, v), _tangent(torch, dv, v), _tangent(torch, dtau, tau),
             _optional_tangent(torch, dforces, forces),
             _optional_tangent(torch, dwrenches, wrenches), ctx.contacts, ctx.settings,

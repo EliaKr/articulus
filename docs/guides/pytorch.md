@@ -111,7 +111,8 @@ pose = at.SE3.exp(xi.cuda())    # value and carrier on CUDA
 - **Checks:** every joint-owning body must be set. A wrong wrapper raises `TypeError`, a wrong count
   `ValueError`.
 - **In place:** on the CPU the ops read the tensors without a copy. Changing one in place between forward
-  and backward raises PyTorch's usual "modified by an inplace operation" error.
+  and backward raises PyTorch's usual "modified by an inplace operation" error. The ops keep those tensors
+  with `save_for_backward`, so `saved_tensors_hooks` (activation checkpointing, offloading) see them.
 
 ## PyTorch's threads
 
