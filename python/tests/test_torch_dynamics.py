@@ -414,3 +414,15 @@ tau = torch.ones(4, 1, dtype=torch.float64)
     result = subprocess.run([sys.executable, "-c", source], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert "leaked" not in result.stderr
+
+
+def test_an_in_place_transpose_is_seen():
+    """A CPU tensor's NumPy view is kept on it between calls; an in-place transpose of a square
+    tensor keeps its data pointer and shape, so the view must not be reused."""
+    model = fixed_base_model(3)
+    n = model.nv
+    rng = np.random.default_rng(4)
+    q, v, a = (torch.tensor(rng.uniform(-1, 1, (n, n))) for _ in range(3))
+    at.rnea(model, q, v, a)          # keeps the views
+    v.t_()
+    torch.testing.assert_close(at.rnea(model, q, v, a), at.rnea(model, q, v.contiguous(), a))

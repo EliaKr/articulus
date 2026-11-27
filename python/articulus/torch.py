@@ -186,14 +186,20 @@ def _host(tensor) -> np.ndarray:
     the tensor, so that the next native call that reads it -- the backward pass reading a saved
     input, or the next op reading a native result (see `_from_host`) -- does not convert it again;
     it shares the tensor's memory, and is checked against its data pointer and shape, which
-    `.data =` or a resize changes."""
-    cached = tensor.__dict__.get("_articulus_host")
-    if cached is not None and cached[0] == tensor.data_ptr() and cached[1].shape == tensor.shape:
+    `.data =` or a resize changes, and against its contiguity, which an in-place transpose of a
+    square tensor (`t_()`) changes alone. A tensor subclass without `__dict__` keeps nothing."""
+    try:
+        cached = tensor.__dict__.get("_articulus_host")
+    except AttributeError:
+        cached = False
+    if (cached and cached[0] == tensor.data_ptr() and cached[1].shape == tensor.shape
+            and tensor.is_contiguous()):
         return cached[1]
     array = tensor.detach().numpy()
     if not array.flags.c_contiguous:
         return np.ascontiguousarray(array)   # a copy: not kept
-    tensor._articulus_host = (tensor.data_ptr(), array)
+    if cached is not False:
+        tensor._articulus_host = (tensor.data_ptr(), array)
     return array
 
 
