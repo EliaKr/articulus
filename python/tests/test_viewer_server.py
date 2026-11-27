@@ -350,3 +350,26 @@ def test_only_well_formed_colors_are_used(tmp_path):
     assert len(shapes) == len(colors)
     assert shapes[0].get("color") == [1, 0, 0, 1]
     assert all("color" not in shape for shape in shapes[1:])
+
+
+def test_apply_is_atomic(model):
+    """A failing Viewer.apply() leaves earlier staged entries unapplied."""
+    box = arti.viz.SceneObject("box", size=np.array([0.5, 0.5, 0.5]))
+    viewer = arti.viz.Viewer([arti.viz.ModelInstance(model)], objects=[box], port=0)
+
+    moved = np.eye(4)
+    moved[0, 3] = 2.0
+    bad_update = arti.viz.Update().object_pose(0, moved).object_pose(99, moved)
+    with pytest.raises(IndexError):
+        viewer.apply(bad_update)
+
+    tab, reader, status = upgrade(viewer.port)
+    assert status == 101
+    try:
+        assert read_frame(reader)[0] == 1  # scene
+        opcode, payload = read_frame(reader)  # initial frame
+        assert opcode == 1
+        frame = json.loads(payload)
+    finally:
+        tab.close()
+    assert frame["objects"][0]["pose"][0] == 0.0

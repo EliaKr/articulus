@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -25,6 +26,13 @@
 #include <thread>
 #include <unordered_map>
 #include <utility>
+
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
 
 namespace articulus::viz
 {
@@ -50,7 +58,8 @@ namespace articulus::viz
                 default:
                     if (static_cast<unsigned char>(c) < 0x20) {
                         char buffer[8];
-                        std::snprintf(buffer, sizeof(buffer), "\\u%04x", c);
+                        std::snprintf(buffer, sizeof(buffer), "\\u%04x",
+                            static_cast<unsigned int>(static_cast<unsigned char>(c)));
                         out += buffer;
                     } else {
                         out.push_back(c);
@@ -670,17 +679,34 @@ namespace articulus::viz
         validate_scene(scene);
         impl_ = std::make_unique<Impl>(std::move(scene), options);
         if (options.open_browser) {
-            const std::string command =
+            std::string target_url = url();
 #if defined(__APPLE__)
-                "open "
+            char program[] = "open";
 #else
-                "xdg-open "
+            char program[] = "xdg-open";
 #endif
-                + url();
-            if (std::system((command + " > /dev/null 2>&1").c_str()) != 0) {
+            char* argv[] = { program, target_url.data(), nullptr };
+            posix_spawn_file_actions_t actions;
+            bool spawned = false;
+            if (posix_spawn_file_actions_init(&actions) == 0) {
+                posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+                posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+                posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+                pid_t pid = 0;
+                if (posix_spawnp(&pid, program, &actions, nullptr, argv, environ) == 0) {
+                    spawned = true;
+                    std::thread([pid] {
+                        int status = 0;
+                        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+                        }
+                    }).detach();
+                }
+                posix_spawn_file_actions_destroy(&actions);
+            }
+            if (!spawned) {
                 std::cerr << "articulus::viz::Viewer: could not launch a browser automatically; "
                              "open "
-                          << url() << " manually.\n";
+                          << target_url << " manually.\n";
             }
         }
     }
@@ -701,7 +727,12 @@ namespace articulus::viz
             throw std::out_of_range("articulus::viz::Viewer: model index out of range");
         }
         auto& state = *impl_->models[model];
-        forward_kinematics(state.scene.model, *state.workspace, q, state.pose_buffer.data());
+        std::vector<SE3<double>> next_poses(state.pose_buffer.size());
+        forward_kinematics(state.scene.model, *state.workspace, q, next_poses.data());
+        for (const SE3<double>& pose : next_poses) {
+            validate_pose(pose, "body pose");
+        }
+        state.pose_buffer = std::move(next_poses);
         impl_->publish_frame_locked();
     }
 
@@ -773,6 +804,9 @@ namespace articulus::viz
     void Viewer::apply(const Update& update)
     {
         std::lock_guard<std::mutex> lock(impl_->state_mutex);
+        // Validate every entry and compute kinematics into staging buffers before mutating state.
+        std::vector<std::vector<SE3<double>>> staged_poses;
+        staged_poses.reserve(update.configurations_.size());
         for (const Update::Configuration& entry : update.configurations_) {
             if (entry.model >= impl_->models.size()) {
                 throw std::out_of_range("articulus::viz::Viewer: model index out of range");
@@ -782,14 +816,18 @@ namespace articulus::viz
                 throw std::invalid_argument(
                     "articulus::viz::Viewer: configuration size does not match the model");
             }
-            forward_kinematics(
-                state.scene.model, *state.workspace, entry.q.data(), state.pose_buffer.data());
+            std::vector<SE3<double>> poses(state.pose_buffer.size());
+            forward_kinematics(state.scene.model, *state.workspace, entry.q.data(), poses.data());
+            for (const SE3<double>& pose : poses) {
+                validate_pose(pose, "body pose");
+            }
+            staged_poses.push_back(std::move(poses));
         }
         for (const Update::BodyPoses& entry : update.body_poses_) {
             if (entry.model >= impl_->models.size()) {
                 throw std::out_of_range("articulus::viz::Viewer: model index out of range");
             }
-            auto& state = *impl_->models[entry.model];
+            const auto& state = *impl_->models[entry.model];
             if (entry.body_poses.size() != state.pose_buffer.size()) {
                 throw std::invalid_argument(
                     "articulus::viz::Viewer: body pose count does not match the model");
@@ -797,20 +835,31 @@ namespace articulus::viz
             for (const SE3<double>& pose : entry.body_poses) {
                 validate_pose(pose, "body pose");
             }
-            state.pose_buffer = entry.body_poses;
         }
         for (const Update::IndexedPose& entry : update.model_poses_) {
             if (entry.index >= impl_->models.size()) {
                 throw std::out_of_range("articulus::viz::Viewer: model index out of range");
             }
             validate_pose(entry.pose, "model pose");
-            impl_->models[entry.index]->scene.pose = entry.pose;
         }
         for (const Update::IndexedPose& entry : update.object_poses_) {
             if (entry.index >= impl_->objects.size()) {
                 throw std::out_of_range("articulus::viz::Viewer: object index out of range");
             }
             validate_pose(entry.pose, "object pose");
+        }
+
+        for (std::size_t i = 0; i < update.configurations_.size(); ++i) {
+            impl_->models[update.configurations_[i].model]->pose_buffer
+                = std::move(staged_poses[i]);
+        }
+        for (const Update::BodyPoses& entry : update.body_poses_) {
+            impl_->models[entry.model]->pose_buffer = entry.body_poses;
+        }
+        for (const Update::IndexedPose& entry : update.model_poses_) {
+            impl_->models[entry.index]->scene.pose = entry.pose;
+        }
+        for (const Update::IndexedPose& entry : update.object_poses_) {
             impl_->objects[entry.index].pose = entry.pose;
         }
         impl_->publish_frame_locked();

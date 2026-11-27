@@ -15,6 +15,7 @@
 #include <unordered_map>
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -398,6 +399,7 @@ namespace articulus::viz::net
         if (listen_socket_ < 0) {
             throw std::runtime_error("articulus::viz: could not create the viewer socket");
         }
+        ::fcntl(listen_socket_, F_SETFD, FD_CLOEXEC);
         const int reuse = 1;
         ::setsockopt(listen_socket_, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
 
@@ -509,6 +511,7 @@ namespace articulus::viz::net
                 }
                 continue;
             }
+            ::fcntl(client_socket, F_SETFD, FD_CLOEXEC);
             try {
                 reap_workers();
                 if (workers_.size() >= max_connections) {
@@ -704,8 +707,13 @@ namespace articulus::viz::net
             scene_message = scene_message_;
         }
         if (!scene_message.empty() && scene_message.back() == '}') {
-            scene_message.insert(
-                scene_message.size() - 1, ",\"readyToken\":\"" + connection->token + "\"");
+            const std::size_t before = scene_message.size() >= 2
+                ? scene_message.find_last_not_of(" \t\r\n", scene_message.size() - 2)
+                : std::string::npos;
+            const bool empty_object = before != std::string::npos && scene_message[before] == '{';
+            scene_message.insert(scene_message.size() - 1,
+                std::string(empty_object ? "" : ",") + "\"readyToken\":\"" + connection->token
+                    + "\"");
         }
         std::string frame_message;
         {
