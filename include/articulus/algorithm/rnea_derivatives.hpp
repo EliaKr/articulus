@@ -62,16 +62,16 @@ namespace articulus
             if constexpr (TreeLayout) {
                 auto& tree = workspace.mimic_tree;
                 context.world_subspace_data = tree.world_subspace.data();
-                context.ancestor_column_offset_data = tree.ancestor_column_offset.data();
-                context.ancestor_columns_data = tree.ancestor_columns.data();
+                context.ancestor_column_offset_data = model.ancestor_column_offset;
+                context.ancestor_columns_data = model.ancestor_columns;
                 context.crba_map_data = tree.map.data();
                 context.crba_weight_data = tree.weight.data();
                 context.crba_public_nv = public_nv;
                 output_nv = public_nv;
             } else {
                 context.world_subspace_data = workspace.world_subspace_data();
-                context.ancestor_column_offset_data = workspace.ancestor_column_offset_data();
-                context.ancestor_columns_data = workspace.ancestor_columns_data();
+                context.ancestor_column_offset_data = model.ancestor_column_offset;
+                context.ancestor_columns_data = model.ancestor_columns;
             }
             // The backward pass only writes the structurally nonzero entries
             // (ancestor/subtree pairs); the outputs are documented dense, so

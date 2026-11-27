@@ -53,8 +53,8 @@ namespace articulus
             const T* Minv, const T* dtau_q, const T* dtau_v, T* out_q, T* out_v)
         {
             const int nv = model.nv;
-            const int* ancestor_offset = workspace.ancestor_column_offset_data();
-            const int* ancestor_columns = workspace.ancestor_columns_data();
+            const int* ancestor_offset = model.ancestor_column_offset;
+            const int* ancestor_columns = model.ancestor_columns;
             const int* subtree_offset = workspace.crba_subtree_column_offset_data();
             const int* subtree_columns = workspace.crba_subtree_columns_data();
             for (int body = 0; body < model.njoints; ++body) {
@@ -313,8 +313,8 @@ namespace articulus
             context.coord_c0_data = derivatives.coord_c0_data();
             context.coord_dv_data = derivatives.coord_dv_data();
             context.coord_e_data = derivatives.coord_e_data();
-            context.ancestor_column_offset_data = workspace.ancestor_column_offset_data();
-            context.ancestor_columns_data = workspace.ancestor_columns_data();
+            context.ancestor_column_offset_data = model.ancestor_column_offset;
+            context.ancestor_columns_data = model.ancestor_columns;
             // rnea_derivatives_backward writes every structurally nonzero
             // (ancestor/descendant) dtau entry, and the sparse products below
             // read only those, so the scratch needs no clearing.

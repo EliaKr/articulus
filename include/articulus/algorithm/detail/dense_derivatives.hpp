@@ -34,16 +34,10 @@ namespace articulus::detail
         context.coord_dv_data = derivatives.coord_dv_data();
         context.coord_e_data = derivatives.coord_e_data();
         context.minv_world_transform_data = workspace.minv_world_transform_data();
-        if (tree) {
-            auto& scratch = workspace.mimic_tree;
-            context.world_subspace_data = scratch.world_subspace.data();
-            context.ancestor_column_offset_data = scratch.ancestor_column_offset.data();
-            context.ancestor_columns_data = scratch.ancestor_columns.data();
-        } else {
-            context.world_subspace_data = workspace.world_subspace_data();
-            context.ancestor_column_offset_data = workspace.ancestor_column_offset_data();
-            context.ancestor_columns_data = workspace.ancestor_columns_data();
-        }
+        context.world_subspace_data
+            = tree ? workspace.mimic_tree.world_subspace.data() : workspace.world_subspace_data();
+        context.ancestor_column_offset_data = layout.ancestor_column_offset;
+        context.ancestor_columns_data = layout.ancestor_columns;
         run(context);
     }
 

@@ -43,8 +43,8 @@ namespace articulus
                 context.crba_composite_inertia_data = workspace.crba_composite_inertia_data();
                 context.minv_world_transform_data = workspace.minv_world_transform_data();
                 context.world_subspace_data = tree.world_subspace.data();
-                context.ancestor_column_offset_data = tree.ancestor_column_offset.data();
-                context.ancestor_columns_data = tree.ancestor_columns.data();
+                context.ancestor_column_offset_data = tree_model.ancestor_column_offset;
+                context.ancestor_columns_data = tree_model.ancestor_columns;
                 context.crba_map_data = tree.map.data();
                 context.crba_weight_data = tree.weight.data();
                 context.crba_public_nv = model.nv;
@@ -67,8 +67,8 @@ namespace articulus
                 context.crba_composite_inertia_data = workspace.crba_composite_inertia_data();
                 context.minv_world_transform_data = workspace.minv_world_transform_data();
                 context.world_subspace_data = workspace.world_subspace_data();
-                context.ancestor_column_offset_data = workspace.ancestor_column_offset_data();
-                context.ancestor_columns_data = workspace.ancestor_columns_data();
+                context.ancestor_column_offset_data = model.ancestor_column_offset;
+                context.ancestor_columns_data = model.ancestor_columns;
                 algorithm_core::crba_world(context, M);
             }
         }
