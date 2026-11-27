@@ -180,6 +180,42 @@ namespace articulus_py
             }
         };
 
+        // A pack-aligned view of `kept`: borrows `kept.data()` when already aligned and copies into
+        // a temporary aligned buffer only when a caller passed less-aligned storage (e.g. a NumPy
+        // copy).
+        template <class T, class Pack> struct AlignedStorage
+        {
+            static constexpr std::align_val_t alignment { alignof(Pack) };
+            T* copied { nullptr };
+            const T* pointer { nullptr };
+
+            explicit AlignedStorage(const FactorStorage<T>& kept)
+            {
+                const T* raw = kept.data();
+                if (reinterpret_cast<std::uintptr_t>(raw) % alignof(Pack) == 0) {
+                    pointer = raw;
+                    return;
+                }
+                const std::size_t count = kept.shape(0);
+                copied = static_cast<T*>(::operator new[](count * sizeof(T), alignment));
+                std::memcpy(copied, raw, count * sizeof(T));
+                pointer = copied;
+            }
+
+            ~AlignedStorage()
+            {
+                if (copied != nullptr) {
+                    ::operator delete[](copied, alignment);
+                }
+            }
+
+            AlignedStorage(const AlignedStorage&) = delete;
+            AlignedStorage& operator=(const AlignedStorage&) = delete;
+
+            Pack* packs() const { return reinterpret_cast<Pack*>(const_cast<T*>(pointer)); }
+            const T* data() const { return pointer; }
+        };
+
         template <class T> std::uint64_t stored_version(const T* tail)
         {
             std::uint64_t version;
@@ -2198,22 +2234,19 @@ namespace articulus_py
                             "lambda must hold force_dimension values per robot");
                         const T* plambda = lambda.data();
                         const auto s = constraint_settings<T>(settings);
-                        require(
-                            reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
-                            "factors: not aligned");
                         Out q_bar(b, b.nv()), v_bar(b, b.nv()), tau_bar(b, b.nv());
                         run_native(b.mutex, release_gil, [&] {
                             const std::size_t packs = Kept::packs(b.model(), b.workspace);
                             require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
                                 "factors: wrong size for this workspace");
-                            const T* a = kept.data() + packs * B::width;
+                            const AlignedStorage<T, pack_type> aligned(kept);
+                            const T* a = aligned.data() + packs * B::width;
                             if (stored_version(a + b.robots() * b.nv()) != b.parameter_version) {
                                 throw std::runtime_error(
                                     "the workspace's per-robot parameters changed between forward "
                                     "and backward; run backward before uploading new ones");
                             }
-                            Kept factors(b.model(), b.workspace,
-                                reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                            Kept factors(b.model(), b.workspace, aligned.packs());
                             simd::detail::constrained_aba_vjp_from_factors(b.model(), b.workspace,
                                 contacts, q.data(), v.data(), a, plambda, a_bar.data(), pl, s,
                                 factors, q_bar.data(), v_bar.data(), tau_bar.data(), r,
@@ -2352,23 +2385,20 @@ namespace articulus_py
                                 == static_cast<std::size_t>(contacts.force_dimension())
                                     * b.robots(),
                             "impulse must hold force_dimension values per robot");
-                        require(
-                            reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
-                            "factors: not aligned");
                         const auto s = constraint_settings<T>(settings);
                         Out q_bar(b, b.nv()), v_bar(b, b.nv());
                         run_native(b.mutex, release_gil, [&] {
                             const std::size_t packs = Kept::packs(b.model(), b.workspace);
                             require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
                                 "factors: wrong size for this workspace");
-                            const T* jump = kept.data() + packs * B::width;
+                            const AlignedStorage<T, pack_type> aligned(kept);
+                            const T* jump = aligned.data() + packs * B::width;
                             if (stored_version(jump + b.robots() * b.nv()) != b.parameter_version) {
                                 throw std::runtime_error(
                                     "the workspace's per-robot parameters changed between forward "
                                     "and backward; run backward before uploading new ones");
                             }
-                            Kept factors(b.model(), b.workspace,
-                                reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                            Kept factors(b.model(), b.workspace, aligned.packs());
                             simd::detail::impulse_dynamics_vjp_from_factors(b.model(), b.workspace,
                                 contacts, q.data(), v.data(), jump, impulse.data(), restitution,
                                 v_plus_bar.data(), pi, s, factors, q_bar.data(), v_bar.data());
@@ -2553,9 +2583,6 @@ namespace articulus_py
                             = tangent_of(b, q_next_bar, "q_next_bar must hold nv values per robot");
                         const T* pv_bar
                             = tangent_of(b, v_next_bar, "v_next_bar must hold nv values per robot");
-                        require(
-                            reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
-                            "factors: not aligned");
                         Out q_bar(b, b.nv()), v_bar(b, b.nv()), tau_bar(b, b.nv());
                         ContactArguments<T> contact(
                             contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
@@ -2570,14 +2597,14 @@ namespace articulus_py
                             const std::size_t packs = Factors<T>::packs(b.model(), b.workspace);
                             require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
                                 "factors: wrong size for this workspace");
-                            const T* a = kept.data() + packs * B::width;
+                            const AlignedStorage<T, pack_type> aligned(kept);
+                            const T* a = aligned.data() + packs * B::width;
                             if (stored_version(a + b.robots() * b.nv()) != b.parameter_version) {
                                 throw std::runtime_error(
                                     "the workspace's per-robot parameters changed between forward "
                                     "and backward; run backward before uploading new ones");
                             }
-                            Factors<T> factors(b.model(), b.workspace,
-                                reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                            Factors<T> factors(b.model(), b.workspace, aligned.packs());
                             simd::detail::step_vjp_from_factors(b.model(), b.workspace, factors,
                                 q.data(), v.data(), tau.data(), a, dt, v_next.data(), pq_bar,
                                 pv_bar, wrenches, forces, q_bar.data(), v_bar.data(),
@@ -2809,9 +2836,6 @@ namespace articulus_py
                                 == static_cast<std::size_t>(contacts.force_dimension())
                                     * b.robots(),
                             "lambda must hold force_dimension values per robot");
-                        require(
-                            reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
-                            "factors: not aligned");
                         const auto s = constraint_settings<T>(settings);
                         Out q_bar(b, b.nv()), v_bar(b, b.nv()), tau_bar(b, b.nv());
                         ContactArguments<T> given(
@@ -2827,14 +2851,14 @@ namespace articulus_py
                             const std::size_t packs = Kept::packs(b.model(), b.workspace);
                             require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
                                 "factors: wrong size for this workspace");
-                            const T* a = kept.data() + packs * B::width;
+                            const AlignedStorage<T, pack_type> aligned(kept);
+                            const T* a = aligned.data() + packs * B::width;
                             if (stored_version(a + b.robots() * b.nv()) != b.parameter_version) {
                                 throw std::runtime_error(
                                     "the workspace's per-robot parameters changed between forward "
                                     "and backward; run backward before uploading new ones");
                             }
-                            Kept factors(b.model(), b.workspace,
-                                reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                            Kept factors(b.model(), b.workspace, aligned.packs());
                             simd::detail::constrained_step_vjp_from_factors(b.model(), b.workspace,
                                 contacts, q.data(), v.data(), a, lambda.data(), dt, v_next.data(),
                                 pq_bar, pv_bar, pl, s, factors, q_bar.data(), v_bar.data(),
@@ -3278,21 +3302,19 @@ namespace articulus_py
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
                     const T* pa_bar = input(b, a_bar, b.nv(), "a_bar");
-                    require(reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
-                        "factors: not aligned");
                     VecOut<T> tau_bar(b, b.nv()), q_bar(b, b.nv()), v_bar(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
                         const std::size_t packs = Factors<T>::packs(b.model(), b.workspace);
                         require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
                             "factors: wrong size for this workspace");
-                        const T* a = kept.data() + packs * B::width;
+                        const AlignedStorage<T, pack_type> aligned(kept);
+                        const T* a = aligned.data() + packs * B::width;
                         if (stored_version(a + b.robots() * b.nv()) != b.parameter_version) {
                             throw std::runtime_error(
                                 "the workspace's per-robot parameters changed between forward "
                                 "and backward; run backward before uploading new ones");
                         }
-                        Factors<T> factors(b.model(), b.workspace,
-                            reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                        Factors<T> factors(b.model(), b.workspace, aligned.packs());
                         simd::detail::aba_vjp_from_factors(b.model(), b.workspace, factors, pq, pv,
                             ptau, a, pa_bar, static_cast<const T*>(nullptr), tau_bar.data(),
                             q_bar.data(), v_bar.data());
@@ -3340,21 +3362,19 @@ namespace articulus_py
                     using pack_type = typename Factors<T>::pack_type;
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pz_bar = input(b, z_bar, b.nv(), "z_bar");
-                    require(reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
-                        "factors: not aligned");
                     VecOut<T> q_bar(b, b.nv()), x_bar(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
                         const std::size_t packs = Factors<T>::packs(b.model(), b.workspace);
                         require(kept.shape(0) == kept_entries<T>(packs, b.robots(), b.nv()),
                             "factors: wrong size for this workspace");
-                        const T* z = kept.data() + packs * B::width;
+                        const AlignedStorage<T, pack_type> aligned(kept);
+                        const T* z = aligned.data() + packs * B::width;
                         if (stored_version(z + b.robots() * b.nv()) != b.parameter_version) {
                             throw std::runtime_error(
                                 "the workspace's per-robot parameters changed between forward "
                                 "and backward; run backward before uploading new ones");
                         }
-                        Factors<T> factors(b.model(), b.workspace,
-                            reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                        Factors<T> factors(b.model(), b.workspace, aligned.packs());
                         simd::detail::inverse_mass_matvec_vjp_from_factors(b.model(), b.workspace,
                             factors, pq, z, pz_bar, q_bar.data(), x_bar.data());
                     });
@@ -3451,20 +3471,19 @@ namespace articulus_py
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
                     const T* ptau_bar = input(b, tau_bar, b.nv(), "tau_bar");
-                    require(reinterpret_cast<std::uintptr_t>(kept.data()) % alignof(pack_type) == 0,
-                        "state: not aligned");
                     const std::size_t packs = RneaState<T>::packs(b.model(), b.workspace);
                     require(kept.shape(0) == packs * B::width + version_entries<T>,
                         "state: wrong size for this workspace");
-                    if (stored_version(kept.data() + packs * B::width) != b.parameter_version) {
-                        throw std::runtime_error(
-                            "the workspace's per-robot parameters changed between forward and "
-                            "backward; run backward before uploading new ones");
-                    }
                     VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv()), a_bar(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        const RneaState<T> state(b.model(), b.workspace,
-                            reinterpret_cast<pack_type*>(const_cast<T*>(kept.data())));
+                        const AlignedStorage<T, pack_type> aligned(kept);
+                        if (stored_version(aligned.data() + packs * B::width)
+                            != b.parameter_version) {
+                            throw std::runtime_error(
+                                "the workspace's per-robot parameters changed between forward and "
+                                "backward; run backward before uploading new ones");
+                        }
+                        const RneaState<T> state(b.model(), b.workspace, aligned.packs());
                         simd::detail::rnea_vjp_from_state(b.model(), b.workspace, state, pv, pa,
                             ptau_bar, static_cast<const T*>(nullptr), q_bar.data(), v_bar.data(),
                             a_bar.data());

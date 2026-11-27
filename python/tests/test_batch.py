@@ -277,3 +277,24 @@ def test_batch_on_a_real_robot(go2_path):
     q, v, a = states(model, 32)
     tau = batch.rnea(ws, q, v, a)
     np.testing.assert_allclose(batch.aba(ws, q, v, tau), a, atol=1e-7)
+
+
+def test_unaligned_kept_factors_are_accepted():
+    """Copying kept factors into less-aligned NumPy storage (e.g. an 8-byte shifted slice) still
+    works in the _*_from_factors backward bindings."""
+    model = make_tree(1, mimic=False)
+    ws = batch.BatchWorkspace(model, 8)
+    q, v, a = states(model, 8)
+    tau = batch.rnea(ws, q, v, a)
+    a_bar = np.ones_like(a)
+
+    _, kept = batch._aba_keep_factors(ws, q, v, tau)
+    ref = batch._aba_vjp_from_factors(ws, q, v, tau, kept, a_bar)
+
+    padded = np.empty(kept.size + 1, dtype=kept.dtype)
+    padded[1:] = kept
+    unaligned = padded[1:]
+    assert unaligned.ctypes.data % 32 != 0 or kept.dtype.itemsize == 32
+    got = batch._aba_vjp_from_factors(ws, q, v, tau, unaligned, a_bar)
+    for g, r in zip(got, ref):
+        np.testing.assert_array_equal(g, r)

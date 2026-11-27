@@ -61,13 +61,20 @@ namespace articulus_py
     template <class T> using In3 = FastIn<T, 3>;
     template <class T> using In4 = FastIn<T, 4>;
 
-    // Whether a buffer-protocol format string ("d", "<d", "=f", ...) names the scalar type T.
+    // Whether a buffer-protocol format string ("d", "<d", "=f", ...) names the native scalar T.
+    inline bool host_is_little_endian() noexcept
+    {
+        const std::uint16_t one = 1;
+        return *reinterpret_cast<const unsigned char*>(&one) == 1;
+    }
+
     template <class T> bool buffer_format_is(const char* format)
     {
         if (format == nullptr) {
             return false;
         }
-        if (*format == '<' || *format == '=' || *format == '@') {
+        const char native_endian = host_is_little_endian() ? '<' : '>';
+        if (*format == native_endian || *format == '=' || *format == '@') {
             ++format;
         }
         return format[0] == (std::is_same_v<T, double> ? 'd' : 'f') && format[1] == '\0';
@@ -434,10 +441,17 @@ namespace articulus_py
             nb::module_::import_("numpy").attr(std::is_same_v<T, double> ? "float64" : "float32"));
         static nb::object* c_order = new nb::object(nb::str("C"));
         static nb::object* f_order = new nb::object(nb::str("F"));
-        nb::object dimensions = nb::steal(PyTuple_New(static_cast<Py_ssize_t>(shape.size())));
+        PyObject* raw_dimensions = PyTuple_New(static_cast<Py_ssize_t>(shape.size()));
+        if (raw_dimensions == nullptr) {
+            throw nb::python_error();
+        }
+        nb::object dimensions = nb::steal(raw_dimensions);
         for (std::size_t axis = 0; axis < shape.size(); ++axis) {
-            PyTuple_SET_ITEM(
-                dimensions.ptr(), static_cast<Py_ssize_t>(axis), PyLong_FromSize_t(shape[axis]));
+            PyObject* extent = PyLong_FromSize_t(shape[axis]);
+            if (extent == nullptr) {
+                throw nb::python_error();
+            }
+            PyTuple_SET_ITEM(dimensions.ptr(), static_cast<Py_ssize_t>(axis), extent);
         }
         PyObject* arguments[3]
             = { dimensions.ptr(), dtype->ptr(), (column_major ? f_order : c_order)->ptr() };
