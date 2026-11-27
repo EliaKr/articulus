@@ -26,6 +26,10 @@ namespace articulus::cuda
      * also written, as `aba` would. Read with `Batch::download_aba_derivatives` or the `*_device`
      * accessors.
      *
+     * It uses the batch's `dtau_dq` and `dtau_dv` arrays as scratch, so a previous
+     * `rnea_derivatives` result, or the memory bound in their place (`Batch::bind`), is
+     * overwritten.
+     *
      * @math @f$\partial a/\partial x=-M^{-1}\,\partial\tau/\partial x\big|_{a=a^{*}}@f$ for
      * @f$x\in\{q,v\}@f$.
      * @layout Robot-major, dense: robot `r`'s row-major `nv x nv` block at `r * nv * nv`.

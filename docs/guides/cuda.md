@@ -94,6 +94,8 @@ Copies between host and device usually cost more than the algorithms. From most 
 | given a `DeviceModel` | a new tensor, written in place | written straight into `out=` |
 | contacts, constrained dynamics, steps, configuration functions | a new tensor, written in place | written straight into `out=` |
 
+- **Scratch arrays.** A call may use a batch array that is not its output as scratch, bound or not:
+  `aba_derivatives` overwrites `dtau_dq` and `dtau_dv` (a bound tensor there included).
 - **Aliasing falls back to a copy.** An `out=` tensor that overlaps an input, or two inputs that share
   memory (one tensor for `v` and `a`), make the call compute in the batch's own arrays and copy, rather than
   read and write the same memory.

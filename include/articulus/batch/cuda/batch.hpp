@@ -1130,6 +1130,9 @@ namespace articulus::cuda
          * writes to a bound input: after writing one, call `invalidate_body_state()` before the
          * next algorithm. A result written to a bound output is not in the batch's own array:
          * after `unbind`, that array still holds what it held before the binding.
+         *
+         * An algorithm may use an array that is not its output as scratch, bound or not:
+         * `aba_derivatives` overwrites `dtau_dq` and `dtau_dv`.
          */
         // clang-format on
         void bind(BatchArray array, T* data)
