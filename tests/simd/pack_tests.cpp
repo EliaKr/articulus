@@ -1,6 +1,23 @@
 #include <articulus/algorithm/aba.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/rnea.hpp>
+
+// Parsed before <articulus/simd.hpp> to verify that math::sqrt/sincos/atan2 resolve via ADL
+// to the SIMD Pack overloads regardless of header include order.
+namespace articulus_test::simd_pack_pre_include
+{
+
+    template <class T>
+    void eval_pre_include_math(
+        const T& x, const T& y, T& out_sqrt, T& out_sin, T& out_cos, T& out_atan2)
+    {
+        out_sqrt = articulus::math::sqrt(x);
+        articulus::math::sincos(y, out_sin, out_cos);
+        out_atan2 = articulus::math::atan2(out_sin, out_cos);
+    }
+
+} // namespace articulus_test::simd_pack_pre_include
+
 #include <articulus/simd.hpp>
 
 #include <cmath>
@@ -115,6 +132,22 @@ namespace articulus_test::simd_pack
             articulus::simd::Pack<T, Width>::load(x_input.data()))
             .store(tangent.data());
 
+        // Exercise templates parsed before <articulus/simd.hpp> (ADL dispatch).
+        articulus::simd::Pack<T, Width> adl_sqrt;
+        articulus::simd::Pack<T, Width> adl_sin;
+        articulus::simd::Pack<T, Width> adl_cos;
+        articulus::simd::Pack<T, Width> adl_atan2;
+        simd_pack_pre_include::eval_pre_include_math(articulus::simd::Pack<T, Width>(T(4)),
+            packed_input, adl_sqrt, adl_sin, adl_cos, adl_atan2);
+        std::vector<T> adl_sqrt_out(static_cast<std::size_t>(Width));
+        std::vector<T> adl_sin_out(static_cast<std::size_t>(Width));
+        std::vector<T> adl_cos_out(static_cast<std::size_t>(Width));
+        std::vector<T> adl_atan2_out(static_cast<std::size_t>(Width));
+        adl_sqrt.store(adl_sqrt_out.data());
+        adl_sin.store(adl_sin_out.data());
+        adl_cos.store(adl_cos_out.data());
+        adl_atan2.store(adl_atan2_out.data());
+
         const T tolerance = std::is_same_v<T, float> ? T(3e-6) : T(3e-13);
         for (int lane = 0; lane < Width; ++lane) {
             using std::atan2;
@@ -133,6 +166,18 @@ namespace articulus_test::simd_pack
                 atan2(y_input[static_cast<std::size_t>(lane)],
                     x_input[static_cast<std::size_t>(lane)]),
                 tolerance, "SIMD atan2 mismatch");
+            expect_near(adl_sqrt_out[static_cast<std::size_t>(lane)], T(2), tolerance,
+                "Pre-include ADL sqrt mismatch");
+            expect_near(adl_sin_out[static_cast<std::size_t>(lane)],
+                sincos_sine[static_cast<std::size_t>(lane)], T(0),
+                "Pre-include ADL sincos sine mismatch");
+            expect_near(adl_cos_out[static_cast<std::size_t>(lane)],
+                sincos_cosine[static_cast<std::size_t>(lane)], T(0),
+                "Pre-include ADL sincos cosine mismatch");
+            expect_near(adl_atan2_out[static_cast<std::size_t>(lane)],
+                atan2(sincos_sine[static_cast<std::size_t>(lane)],
+                    sincos_cosine[static_cast<std::size_t>(lane)]),
+                tolerance, "Pre-include ADL atan2 mismatch");
         }
     }
 

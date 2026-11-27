@@ -35,7 +35,13 @@ namespace articulus
         ARTICULUS_HD static constexpr SO2 identity() { return SO2 { }; }
         ARTICULUS_HD static constexpr SO2 exp(T tangent) { return SO2 { tangent }; }
 
-        ARTICULUS_HD T log() const { return math::atan2(math::sin(angle), math::cos(angle)); }
+        ARTICULUS_HD T log() const
+        {
+            T sine;
+            T cosine;
+            math::sincos(angle, sine, cosine);
+            return math::atan2(sine, cosine);
+        }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE SO2 inverse() const { return SO2 { -angle }; }
 

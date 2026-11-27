@@ -67,9 +67,11 @@ namespace articulus
                     tangent.y * scale, tangent.z * scale };
             }
             const T half_angle = math::sqrt(theta2) * T(0.5);
-            const T scale = math::sin(half_angle) / (T(2) * half_angle);
-            return { math::cos(half_angle), tangent.x * scale, tangent.y * scale,
-                tangent.z * scale };
+            T sine;
+            T cosine;
+            math::sincos(half_angle, sine, cosine);
+            const T scale = sine / (T(2) * half_angle);
+            return { cosine, tangent.x * scale, tangent.y * scale, tangent.z * scale };
         }
 
         // clang-format off

@@ -24,19 +24,23 @@ namespace articulus
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialTransform<T> compose_axis_rotation_joint(
             const Vec3<T>& axis, AxisKind kind, const SpatialTransform<T>& Xtree, const T* q)
         {
+            if (kind == AxisKind::Generic) {
+                return SpatialTransform<T>::compose_joint(
+                    Xtree, SE3<T> { SO3<T>::from_unit_axis_angle(axis, q[0]), Vec3<T> { } });
+            }
+            T s;
+            T c;
+            math::sincos(q[0], s, c);
             switch (kind) {
             case AxisKind::X:
                 return SpatialTransform<T>::template compose_axis_rotation<AxisKind::X>(
-                    Xtree, axis.x * math::sin(q[0]), math::cos(q[0]));
+                    Xtree, axis.x * s, c);
             case AxisKind::Y:
                 return SpatialTransform<T>::template compose_axis_rotation<AxisKind::Y>(
-                    Xtree, axis.y * math::sin(q[0]), math::cos(q[0]));
-            case AxisKind::Z:
-                return SpatialTransform<T>::template compose_axis_rotation<AxisKind::Z>(
-                    Xtree, axis.z * math::sin(q[0]), math::cos(q[0]));
+                    Xtree, axis.y * s, c);
             default:
-                return SpatialTransform<T>::compose_joint(
-                    Xtree, SE3<T> { SO3<T>::from_unit_axis_angle(axis, q[0]), Vec3<T> { } });
+                return SpatialTransform<T>::template compose_axis_rotation<AxisKind::Z>(
+                    Xtree, axis.z * s, c);
             }
         }
 

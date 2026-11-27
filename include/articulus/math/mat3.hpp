@@ -49,15 +49,17 @@ namespace articulus
 
         ARTICULUS_HD static Mat3 rotation_x(T angle)
         {
-            const T c = math::cos(angle);
-            const T s = math::sin(angle);
+            T s;
+            T c;
+            math::sincos(angle, s, c);
             return { T(1), T(0), T(0), T(0), c, -s, T(0), s, c };
         }
 
         ARTICULUS_HD static Mat3 rotation_y(T angle)
         {
-            const T c = math::cos(angle);
-            const T s = math::sin(angle);
+            T s;
+            T c;
+            math::sincos(angle, s, c);
             return { c, T(0), s, T(0), T(1), T(0), -s, T(0), c };
         }
 
@@ -77,8 +79,9 @@ namespace articulus
             axis = axis.normalized();
             const Mat3 K = skew(axis);
             const Mat3 K2 = K * K;
-            const T c = math::cos(angle);
-            const T s = math::sin(angle);
+            T s;
+            T c;
+            math::sincos(angle, s, c);
             Mat3 result = identity();
             result += K * s;
             result += K2 * (T(1) - c);

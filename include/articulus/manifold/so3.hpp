@@ -106,8 +106,9 @@ namespace articulus
                     WithQuaternion ? T(0.5) - theta2 / T(48) : T(0) };
             }
             const T theta = math::sqrt(theta2);
-            const T half_sine = math::sin(theta * T(0.5));
-            const T half_cosine = math::cos(theta * T(0.5));
+            T half_sine;
+            T half_cosine;
+            math::sincos(theta * T(0.5), half_sine, half_cosine);
             const T sine = T(2) * half_sine * half_cosine;
             return { sine / theta, T(2) * half_sine * half_sine / theta2,
                 WithJacobianTerm ? (theta - sine) / (theta2 * theta) : T(0),
@@ -423,7 +424,10 @@ namespace articulus
                 return { T(1) - theta2 * beta, beta };
             }
             const T half_angle = math::sqrt(theta2) * T(0.5);
-            const T alpha = half_angle * math::cos(half_angle) / math::sin(half_angle);
+            T half_sine;
+            T half_cosine;
+            math::sincos(half_angle, half_sine, half_cosine);
+            const T alpha = half_angle * half_cosine / half_sine;
             return { alpha, (T(1) - alpha) / theta2 };
         }
 
@@ -490,8 +494,9 @@ namespace articulus
                 return series;
             }
             const T theta = math::sqrt(theta2);
-            const T half_sine = math::sin(theta * T(0.5));
-            const T half_cosine = math::cos(theta * T(0.5));
+            T half_sine;
+            T half_cosine;
+            math::sincos(theta * T(0.5), half_sine, half_cosine);
             const T sine = T(2) * half_sine * half_cosine;
             const T one_minus_cosine = T(2) * half_sine * half_sine;
             const T theta4 = theta2 * theta2;

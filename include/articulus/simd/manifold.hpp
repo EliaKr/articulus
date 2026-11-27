@@ -70,10 +70,12 @@ namespace articulus::simd::detail
         const P theta = math::sqrt(theta_squared);
         const P half_angle = theta * T(0.5);
         const P safe_half_angle = select(small, P(T(1)), half_angle);
-        const P sine = math::sin(safe_half_angle);
+        P sine;
+        P cosine;
+        math::sincos(safe_half_angle, sine, cosine);
         const P scale = sine / (P(T(2)) * safe_half_angle);
-        const PackedQuaternion<T, Width> regular { math::cos(half_angle), tangent.x * scale,
-            tangent.y * scale, tangent.z * scale };
+        const PackedQuaternion<T, Width> regular { cosine, tangent.x * scale, tangent.y * scale,
+            tangent.z * scale };
         // Same series as Quaternion::exp: cos(theta/2) = 1 - theta^2/8 +
         // theta^4/384 and sin(theta/2)/theta = 1/2 - theta^2/48 + theta^4/3840.
         // Normalizing (1, tangent/2) instead is only right to O(theta^2)

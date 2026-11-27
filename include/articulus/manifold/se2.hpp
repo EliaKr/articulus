@@ -88,8 +88,9 @@ namespace articulus
                 return { T(1) - theta2 / T(6), theta / T(2) - theta * theta2 / T(24) };
             }
             const T half_angle = theta * T(0.5);
-            const T sine = math::sin(half_angle);
-            const T cosine = math::cos(half_angle);
+            T sine;
+            T cosine;
+            math::sincos(half_angle, sine, cosine);
             return { T(2) * sine * cosine / theta, T(2) * sine * sine / theta };
         }
 
@@ -115,8 +116,9 @@ namespace articulus
         ARTICULUS_HD ARTICULUS_FORCEINLINE SE2 inverse() const
         {
             const SO2<T> inverse_rotation = rotation.inverse();
-            const T c = math::cos(inverse_rotation.angle);
-            const T s = math::sin(inverse_rotation.angle);
+            T s;
+            T c;
+            math::sincos(inverse_rotation.angle, s, c);
             return { inverse_rotation,
                 { -(c * translation.x - s * translation.y),
                     -(s * translation.x + c * translation.y) } };
@@ -124,8 +126,9 @@ namespace articulus
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Vec2<T> act(const Vec2<T>& point) const
         {
-            const T c = math::cos(rotation.angle);
-            const T s = math::sin(rotation.angle);
+            T s;
+            T c;
+            math::sincos(rotation.angle, s, c);
             return { c * point.x - s * point.y + translation.x,
                 s * point.x + c * point.y + translation.y };
         }
@@ -137,8 +140,9 @@ namespace articulus
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Twist3<T> adjoint(const Twist3<T>& twist) const
         {
-            const T c = math::cos(rotation.angle);
-            const T s = math::sin(rotation.angle);
+            T s;
+            T c;
+            math::sincos(rotation.angle, s, c);
             const Vec2<T> rotated { c * twist.linear.x - s * twist.linear.y,
                 s * twist.linear.x + c * twist.linear.y };
             return { twist.angular,
