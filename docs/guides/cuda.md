@@ -157,6 +157,10 @@ batch's own arrays and bound arrays, in C++ and Python, and times them.
 - **`out=`** is a tensor, or a tuple with an entry per output (`None` to allocate that one). Each must be
   contiguous, on the batch's device and dtype, with the batch first: `(batch, nv, nv)` serves a matrix.
   With `out=`, a call allocates nothing, so a loop of them can be captured in a CUDA graph.
+- **Capturing a CUDA graph yourself** (C++, or raw `*_cuda` calls): run every call once first, on the
+  capture stream. A batch's first call of an algorithm allocates its scratch and sets its kernels'
+  attributes, and attaching a contact set (or a different one) copies it synchronously; none of these can
+  happen inside a capture. `articulus.torch.cuda_graph` does this warm-up itself.
 - **Outputs the call allocates** come from PyTorch's caching allocator on the call's `stream=`, as if that
   stream were current: PyTorch's stream rules apply to them as to any tensor made there, so using one on
   another stream needs `wait_stream` and `record_stream`.
