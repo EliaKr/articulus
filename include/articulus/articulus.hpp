@@ -7,8 +7,10 @@
  *
  * Include this header for scalar CPU model construction, fixed-size math,
  * manifold operations, spatial quantities, workspaces, and scalar
- * algorithms. Optional URDF, SIMD, and CUDA entry points have additional
- * headers and build targets; see the developer guide for their boundaries.
+ * algorithms. URDF loader declarations are included here as well (linking
+ * `articulus::urdf` is still required when used); optional SIMD, CUDA, and
+ * visualizer entry points have separate headers and build targets. See the
+ * developer guide for their boundaries.
  */
 // clang-format on
 
