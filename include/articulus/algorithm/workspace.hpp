@@ -505,26 +505,97 @@ namespace articulus
         void validate_workspace(const ModelView<T>& model, const Workspace<T>& workspace)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            const bool dimensions_match = workspace.njoints == model.njoints
-                && workspace.nv == model.nv
-                && workspace.pose.size() == static_cast<std::size_t>(model.njoints)
-                && workspace.Xup.size() == static_cast<std::size_t>(model.njoints)
-                && workspace.v.size() == static_cast<std::size_t>(model.njoints)
-                && workspace.a.size() == static_cast<std::size_t>(model.njoints)
-                && workspace.c.size() == static_cast<std::size_t>(model.njoints)
-                && workspace.f.size() == static_cast<std::size_t>(model.njoints)
-                && workspace.frame_pose.size() == static_cast<std::size_t>(model.nframes)
-                && workspace.frame_v.size() == static_cast<std::size_t>(model.nframes)
-                && workspace.frame_a.size() == static_cast<std::size_t>(model.nframes)
-                && workspace.joint_jacobian.size() == static_cast<std::size_t>(model.njoints) * 6
-                && workspace.articulated_inertia.size() == static_cast<std::size_t>(model.njoints)
-                && workspace.articulated_U.size() == static_cast<std::size_t>(model.njoints) * 6
-                && workspace.articulated_bias.size() == static_cast<std::size_t>(model.njoints)
-                && workspace.articulated_D_factor.size()
-                    == static_cast<std::size_t>(model.njoints) * 36
-                && workspace.articulated_D_inverse_scalar.size()
-                    == static_cast<std::size_t>(model.njoints)
-                && workspace.articulated_u.size() == static_cast<std::size_t>(model.njoints) * 6;
+            const std::size_t bodies = static_cast<std::size_t>(model.njoints);
+            const std::size_t frames = static_cast<std::size_t>(model.nframes);
+            const std::size_t coordinates = static_cast<std::size_t>(model.nv);
+            bool dimensions_match = workspace.njoints == model.njoints && workspace.nv == model.nv
+                && workspace.pose.size() == bodies && workspace.Xup.size() == bodies
+                && workspace.v.size() == bodies && workspace.a.size() == bodies
+                && workspace.c.size() == bodies && workspace.f.size() == bodies
+                && workspace.frame_pose.size() == frames && workspace.frame_v.size() == frames
+                && workspace.frame_a.size() == frames
+                && workspace.joint_jacobian.size() == bodies * 6
+                && workspace.joint_jacobian_rate.size() == bodies * 6
+                && workspace.articulated_inertia.size() == bodies
+                && workspace.articulated_U.size() == bodies * 6
+                && workspace.articulated_bias.size() == bodies
+                && workspace.articulated_D_factor.size() == bodies * 36
+                && workspace.articulated_D_inverse_scalar.size() == bodies
+                && workspace.articulated_u.size() == bodies * 6
+                && workspace.crba_composite_inertia.size() == bodies
+                && workspace.com_subtree_mass.size() == bodies
+                && workspace.com_subtree_moment.size() == bodies
+                && workspace.com_subtree_moment_rate.size() == bodies
+                && workspace.minv_world_transform.size() == bodies
+                && workspace.contact_wrench.size() == bodies
+                && workspace.contact_tangent.size() == bodies
+                && workspace.contact_motion.size() == bodies
+                && workspace.constraint_step.size() == coordinates
+                && workspace.constraint_base.size() == coordinates
+                && workspace.constraint_vectors.size() == coordinates * 7
+                && workspace.constraint_acceleration.size() == bodies
+                && workspace.world_subspace.size() == coordinates
+                && workspace.minv_world_u.size() == coordinates
+                && workspace.minv_world_udinv.size() == coordinates
+                && workspace.crba_subtree_column_offset.size() == bodies + 1
+                && workspace.crba_subtree_child_offset.size() == bodies
+                && workspace.inverse_mass_matrix_carry_slot.size() == bodies;
+            if (dimensions_match) {
+                const std::size_t subtree_count
+                    = static_cast<std::size_t>(workspace.crba_subtree_column_offset.back());
+                dimensions_match = workspace.crba_subtree_columns.size() == subtree_count
+                    && workspace.crba_subtree_force.size() == subtree_count;
+            }
+            if (dimensions_match && coordinates > 0) {
+                int max_slot = -1;
+                for (int slot : workspace.inverse_mass_matrix_carry_slot) {
+                    if (slot > max_slot) {
+                        max_slot = slot;
+                    }
+                }
+                const std::size_t required_slots
+                    = max_slot >= 0 ? static_cast<std::size_t>(max_slot + 1) : std::size_t { 0 };
+                dimensions_match
+                    = workspace.inverse_mass_matrix_fcrb.size() >= required_slots * coordinates;
+            }
+            if (dimensions_match && model.nmimic > 0) {
+                const std::size_t nt = static_cast<std::size_t>(model.tree_nv);
+                const std::size_t slots
+                    = static_cast<std::size_t>(model.alive_offset[model.njoints]);
+                const std::size_t ma = static_cast<std::size_t>(model.max_alive);
+                const std::size_t clusters = static_cast<std::size_t>(model.ncluster);
+                dimensions_match
+                    = workspace.mimic_tree.q.size() == static_cast<std::size_t>(model.tree_nq)
+                    && workspace.mimic_tree.v.size() == nt && workspace.mimic_tree.a.size() == nt
+                    && workspace.mimic_tree.world_subspace.size() == nt
+                    && workspace.mimic_tree.map.size() == nt
+                    && workspace.mimic_tree.weight.size() == nt
+                    && workspace.mimic_tree.dense_a.size() == nt * nt
+                    && workspace.mimic_tree.dense_b.size() == nt * nt
+                    && workspace.mimic_tree.reduced_a.size() == coordinates * coordinates
+                    && workspace.mimic_tree.reduced_b.size() == coordinates * coordinates
+                    && workspace.mimic_tree.accumulator.size() == 2 * coordinates
+                    && workspace.mimic_aba.sq_offset.size() == bodies + 1
+                    && workspace.mimic_aba.ub.size() == slots
+                    && workspace.mimic_aba.ustar.size() == slots
+                    && workspace.mimic_aba.eacc.size() == slots
+                    && workspace.mimic_aba.estar.size() == slots
+                    && workspace.mimic_aba.value.size() == clusters
+                    && workspace.mimic_aba.tmp.size() == 8 * ma * ma + 32 * ma + 64
+                    && workspace.mimic_minv.first_coordinate.size() == bodies + 1
+                    && workspace.mimic_minv.start.size() == bodies
+                    && workspace.mimic_minv.y.size() == clusters * coordinates
+                    && workspace.mimic_minv.e_offset.size() == bodies + 1;
+                if (dimensions_match) {
+                    const std::size_t squares
+                        = static_cast<std::size_t>(workspace.mimic_aba.sq_offset.back());
+                    const std::size_t e_count
+                        = static_cast<std::size_t>(workspace.mimic_minv.e_offset.back());
+                    dimensions_match = workspace.mimic_aba.dacc.size() == squares
+                        && workspace.mimic_aba.dstar.size() == squares
+                        && workspace.mimic_minv.e.size() == e_count;
+                }
+            }
             if (!dimensions_match) {
                 throw std::invalid_argument("Workspace dimensions do not match the model");
             }

@@ -760,11 +760,62 @@ namespace articulus_test::scalar_model
             "a move-assigned workspace gives the results of a new one");
     }
 
+    void test_workspace_buffer_validation()
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const articulus::Model<double> model = models::branching_tree<double>();
+        const std::size_t nq = static_cast<std::size_t>(model.nq());
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        std::vector<double> q(nq, 0.0), v(nv, 0.1), a(nv, 0.2), tau(nv, 0.0);
+        articulus::neutral(model, q.data());
+
+        {
+            articulus::Workspace<double> ws(model);
+            ws.crba_subtree_force.clear();
+            expect_throws_as<std::invalid_argument>(
+                [&] { articulus::rnea(model, ws, q.data(), v.data(), a.data(), tau.data()); },
+                "shrunk crba_subtree_force was accepted");
+        }
+        {
+            articulus::Workspace<double> ws(model);
+            ws.constraint_vectors.clear();
+            expect_throws_as<std::invalid_argument>(
+                [&] { articulus::rnea(model, ws, q.data(), v.data(), a.data(), tau.data()); },
+                "shrunk constraint_vectors was accepted");
+        }
+        {
+            articulus::Workspace<double> ws(model);
+            articulus::DerivativeWorkspace<double> dws(model);
+            dws.tree_vectors.clear();
+            std::vector<double> dq(nv * nv), dv(nv * nv), da(nv * nv);
+            expect_throws_as<std::invalid_argument>(
+                [&] {
+                    articulus::rnea_derivatives(model, ws, dws, q.data(), v.data(), a.data(),
+                        dq.data(), dv.data(), da.data());
+                },
+                "shrunk DerivativeWorkspace::tree_vectors was accepted");
+        }
+        {
+            articulus::Workspace<double> ws(model);
+            articulus::VjpWorkspace<double> vws(model);
+            vws.mass_solve_force.clear();
+            std::vector<double> bar(nv, 1.0), qb(nv), vb(nv), ab(nv);
+            expect_throws_as<std::invalid_argument>(
+                [&] {
+                    articulus::rnea_vjp(model, ws, vws, q.data(), v.data(), a.data(), bar.data(),
+                        tau.data(), qb.data(), vb.data(), ab.data());
+                },
+                "shrunk VjpWorkspace::mass_solve_force was accepted");
+        }
+#endif
+    }
+
     TestCases cases()
     {
         return {
             { "with_parameters<float>", [] { test_with_parameters<float>(); } },
             { "workspaces_move<double>", [] { test_workspaces_move<double>(); } },
+            { "workspace_buffer_validation", [] { test_workspace_buffer_validation(); } },
             { "construction_rejects_invalid_bodies<float>",
                 [] { test_construction_rejects_invalid_bodies<float>(); } },
             { "construction_rejects_invalid_bodies<double>",

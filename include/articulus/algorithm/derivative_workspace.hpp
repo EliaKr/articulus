@@ -130,7 +130,10 @@ namespace articulus
                 && derivatives.coord_dv.size() == coordinates
                 && derivatives.coord_e.size() == coordinates
                 && derivatives.dtau_dq_scratch.size() == coordinates * coordinates
-                && derivatives.dtau_dv_scratch.size() == coordinates * coordinates;
+                && derivatives.dtau_dv_scratch.size() == coordinates * coordinates
+                && derivatives.discard_a.size() == static_cast<std::size_t>(model.nv)
+                && derivatives.tree_vectors.size() == coordinates * 3
+                && derivatives.tree_frames.size() == coordinates * 12;
             if (!dimensions_match) {
                 throw std::invalid_argument(
                     "DerivativeWorkspace dimensions do not match the model");

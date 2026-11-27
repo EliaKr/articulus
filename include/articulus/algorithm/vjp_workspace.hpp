@@ -113,11 +113,15 @@ namespace articulus
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const std::size_t bodies = static_cast<std::size_t>(model.njoints);
+            const std::size_t coordinates = static_cast<std::size_t>(model.nv);
             const bool dimensions_match = vjp.njoints == model.njoints
                 && vjp.velocity_cotangent.size() == bodies
                 && vjp.acceleration_cotangent.size() == bodies
-                && vjp.force_cotangent.size() == bodies
-                && vjp.discard_a_bar.size() == static_cast<std::size_t>(model.nv);
+                && vjp.force_cotangent.size() == bodies && vjp.discard_a_bar.size() == coordinates
+                && vjp.mass_solve_force.size() == bodies
+                && vjp.mass_solve_acceleration.size() == bodies
+                && vjp.mass_zero.size() == coordinates && vjp.mass_v_bar.size() == coordinates
+                && vjp.mass_y.size() == coordinates && vjp.mass_x_bar.size() == coordinates;
             if (!dimensions_match) {
                 throw std::invalid_argument("VjpWorkspace dimensions do not match the model");
             }
