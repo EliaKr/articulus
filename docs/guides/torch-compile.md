@@ -78,6 +78,9 @@ PyTorch guards a compiled function on what it saw. With Articulus, it recompiles
 - **Keep one model object:** `model.with_gravity(...)` returns a new model, so calling it inside the
   compiled function, or alternating models, recompiles. For values that change, use
   [per-robot parameters](parameters.md) on a workspace.
+- **Objects a trace saw stay alive.** A compiled graph refers to the models, contact sets and settings it
+  traced, so `articulus.torch` keeps those objects (not their workspaces) for the rest of the process. A new
+  temporary contact set on each call then recompiles rather than running with a stale one: create it once.
 - **`TORCH_LOGS=recompiles`** prints every recompilation and the guard that failed.
 
 ## Debugging

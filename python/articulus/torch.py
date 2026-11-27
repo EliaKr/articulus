@@ -301,11 +301,20 @@ def _call(name: str, *args: Any) -> Any:
 # id -> object for `_handle`; entries nothing else holds are dropped with the unused workspaces.
 _OBJECTS: dict[int, Any] = {}
 atexit.register(_OBJECTS.clear)
+# The objects of handles a torch.compile trace took. The compiled graph keeps the handle, a
+# constant, and not the object, so they stay for the process: never dropped from _OBJECTS, and
+# their ids never reused by an object another call of the graph would then pass the guards with.
+# Only the objects: the workspaces of a model nothing else holds are still released, and built
+# again by the graph's next call.
+_TRACED_OBJECTS: dict[int, Any] = {}
+atexit.register(_TRACED_OBJECTS.clear)
 
 
 def _handle(value: Any) -> int:
     """`value` as an int a native op can take (a constant to `torch.compile`)."""
     _OBJECTS[id(value)] = value
+    if _compiling():
+        _TRACED_OBJECTS[id(value)] = value
     return id(value)
 
 
@@ -1003,13 +1012,15 @@ def _release_unused_workspaces() -> None:
          for entry in cache.values()),
         ((entry[0], 1) for entry in _LAYOUT_CACHE.values()),
         ((entry[1], 1) for entry in _CUDA_CONTACT_CACHE.values()),
-        ((value, 1) for value in _OBJECTS.values())))
+        ((value, 1) for value in _OBJECTS.values()),
+        ((value, 1) for value in _TRACED_OBJECTS.values())))
     for cache in (_WORKSPACE_CACHE, _CUDA_WORKSPACE_CACHE):
         for key in [key for key in cache if key[0] in unused]:
             del cache[key]
-    for cache in (_LAYOUT_CACHE, _OBJECTS):
-        for key in [key for key in cache if key in unused]:
-            del cache[key]
+    for key in [key for key in _LAYOUT_CACHE if key in unused]:
+        del _LAYOUT_CACHE[key]
+    for key in [key for key in _OBJECTS if key in unused and key not in _TRACED_OBJECTS]:
+        del _OBJECTS[key]
     for key in [key for key in _CUDA_CONTACT_CACHE if key[0] in unused or key[1] in unused]:
         del _CUDA_CONTACT_CACHE[key]
 

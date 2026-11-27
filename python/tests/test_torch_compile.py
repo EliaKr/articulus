@@ -510,3 +510,23 @@ def test_identity_log_traces_no_cpu_constant(group):
                              backend=aot_autograd(fw_compiler=collect, bw_compiler=collect))
     compiled(xi).backward()
     assert "cpu" not in constants
+
+
+def test_compiled_graphs_keep_the_objects_they_traced():
+    """A compiled graph keeps an object's handle, not the object: a temporary contact set it traced
+    stays valid after the caches drop what nothing else holds (a call of another batch size)."""
+    import gc
+
+    from test_constrained_dynamics import chain
+
+    model, _ = chain()
+    rng = np.random.default_rng(0)
+    q, v, tau = (torch.tensor(rng.uniform(-1, 1, (4, n))) for n in (model.nq, model.nv, model.nv))
+    point = [("tip", arti.ContactKind.POINT, arti.ReferenceFrame.LOCAL)]
+    compiled = torch.compile(
+        lambda q, v, tau, contacts: at.constrained_aba(model, contacts, q, v, tau)[0])
+    expected = compiled(q, v, tau, arti.ContactSet(model, point))
+    for robots in range(1, 6):
+        gc.collect()
+        at.aba(model, q[:robots], v[:robots], tau[:robots])   # a cache miss: drops unused objects
+        torch.testing.assert_close(compiled(q, v, tau, arti.ContactSet(model, point)), expected)
