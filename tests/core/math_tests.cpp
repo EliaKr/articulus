@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <numeric>
@@ -233,10 +234,30 @@ namespace articulus_test::scalar_math
         }
     }
 
+    // The compile-time square root, from 0 to far above 1, within an ulp of std::sqrt; sqrt_epsilon
+    // exactly.
+    template <class T> void test_constexpr_sqrt()
+    {
+        static_assert(articulus::math::detail::constexpr_sqrt(T(0)) == T(0));
+        expect(articulus::math::constants<T>::sqrt_epsilon
+                == std::sqrt(std::numeric_limits<T>::epsilon()),
+            "sqrt_epsilon");
+        for (const T value : { T(1e-30), T(1e-12), T(0.25), T(1), T(2), T(10), T(12345.678),
+                 T(1e20), std::numeric_limits<T>::max() }) {
+            const T root = articulus::math::detail::constexpr_sqrt(value);
+            const T reference = std::sqrt(value);
+            expect(root == reference || root == std::nextafter(reference, T(0))
+                    || root == std::nextafter(reference, std::numeric_limits<T>::infinity()),
+                "constexpr_sqrt(" + std::to_string(static_cast<double>(value)) + ")");
+        }
+    }
+
     TestCases cases()
     {
         return {
             { "math_constants", [] { test_math_constants(); } },
+            { "constexpr_sqrt<float>", [] { test_constexpr_sqrt<float>(); } },
+            { "constexpr_sqrt<double>", [] { test_constexpr_sqrt<double>(); } },
             { "spatial_math", [] { test_spatial_math(); } },
             { "symmetric_inertia_kernels", [] { test_symmetric_inertia_kernels(); } },
             { "vectors_and_matrices", [] { test_vectors_and_matrices(); } },

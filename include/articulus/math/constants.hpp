@@ -16,13 +16,21 @@ namespace articulus::math
     namespace detail
     {
 
+        // Newton's iteration for sqrt(value), value >= 0, from max(value, 1), which is above the
+        // root: the iterates fall until rounding stops them, and the last one is the result.
         template <class T> constexpr T constexpr_sqrt(T value)
         {
-            T estimate = T(1);
-            for (int iteration = 0; iteration < 32; ++iteration) {
-                estimate = (estimate + value / estimate) * T(0.5);
+            if (!(value > T(0))) {
+                return T(0);
             }
-            return estimate;
+            T estimate = value > T(1) ? value : T(1);
+            for (;;) {
+                const T next = (estimate + value / estimate) * T(0.5);
+                if (!(next < estimate)) {
+                    return estimate;
+                }
+                estimate = next;
+            }
         }
 
     } // namespace detail
