@@ -291,6 +291,9 @@ class Entry:
     labels: list[str] = field(default_factory=list)
     children: list[Entry] = field(default_factory=list)
     header: str = ""
+    owner_ns: str = ""
+    is_member: bool = False
+    fallback_note: str = ""
 
 
 def text_of(element: ET.Element | None) -> str:
@@ -376,6 +379,8 @@ def classify_page(namespace: str, file_path: str) -> str:
         return "urdf"
     if namespace == "articulus::viz":
         return "viz"
+    if len(parts) >= 2 and parts[1] == "simd":
+        return "simd/index"
     if namespace == "articulus::math":
         return "articulus/math"
 
@@ -413,7 +418,11 @@ class Reference:
         self.xml_dir = xml_dir
         self.docs_rel_root = docs_rel_root
         self.targets: dict[str, tuple[str, str]] = {}
+        self.symbol_targets: dict[str, tuple[str, str]] = {}
+        self.short_targets: dict[str, tuple[str, str]] = {}
+        self.file_docs: dict[str, ET.Element] = {}
         self.current_page = ""
+        self.current_ns = "articulus"
 
         index = ET.parse(xml_dir / "index.xml").getroot()
         ns_compounds = {
@@ -422,15 +431,26 @@ class Reference:
             if compound.get("kind") == "namespace" and self.documented(compound.findtext("name", ""))
         }
 
-        # Collect top-level members and classes per target page
-        buckets: dict[str, tuple[list[tuple[str, ET.Element]], list[tuple[str, ET.Element]]]] = {
-            page: ([], []) for page, *_ in PAGE_SPECS
-        }
-        ns_descriptions: dict[str, ET.Element] = {}
+        # Load @file documentation blocks for public headers
+        for compound in index.findall("compound"):
+            if compound.get("kind") != "file":
+                continue
+            file_el = self.compound(compound.get("refid"))
+            fpath, _ = location_of(file_el)
+            inc = header_include_path(fpath)
+            if not inc or "/detail/" in inc:
+                continue
+            detail = file_el.find("detaileddescription")
+            if detail is not None and "".join(detail.itertext()).strip():
+                self.file_docs[inc] = file_el
+
+        # First pass: collect top-level members and classes per target page
+        raw_ns_members: list[tuple[str, ET.Element, str, int]] = []
+        raw_ns_classes: list[tuple[str, ET.Element]] = []
+        cuda_algo_header: dict[str, tuple[str, str, int]] = {}
 
         for ns_name in sorted(ns_compounds):
             compound = self.compound(ns_compounds[ns_name])
-            ns_descriptions[ns_name] = compound
             for section in compound.findall("sectiondef"):
                 if section.get("kind") in ("friend", "define"):
                     continue
@@ -445,23 +465,54 @@ class Reference:
                     # Drop explicit template instantiations (`extern template void foo<double>(...)`)
                     if member.get("kind") == "function" and "<" in mname and not mname.startswith("operator"):
                         continue
-                    fpath, _ = location_of(member)
-                    page = classify_page(ns_name, fpath)
-                    buckets[page][0].append((ns_name, member))
+                    fpath, fline = location_of(member)
+                    inc = header_include_path(fpath)
+                    if ns_name == "articulus::cuda" and member.get("kind") == "function" and inc.startswith("articulus/algorithm/cuda/"):
+                        page = classify_page(ns_name, fpath)
+                        if mname not in cuda_algo_header:
+                            cuda_algo_header[mname] = (page, inc, fline)
+                    raw_ns_members.append((ns_name, member, fpath, fline))
 
             for inner in compound.findall("innerclass"):
                 if inner.get("prot", "public") != "public":
                     continue
                 cls_compound = self.compound(inner.get("refid"))
-                fpath, _ = location_of(cls_compound)
+                raw_ns_classes.append((ns_name, cls_compound))
+
+        # Route CUDA batch.hpp forward declarations (cudaStream_t overloads) onto their algorithm pages
+        buckets: dict[str, tuple[list[tuple[str, ET.Element, str, int, str]], list[tuple[str, ET.Element]]]] = {
+            page: ([], []) for page, *_ in PAGE_SPECS
+        }
+        for ns_name, member, fpath, fline in raw_ns_members:
+            inc = header_include_path(fpath)
+            mname = member.findtext("name", "")
+            fallback_note = ""
+            sort_header = inc
+            sort_line = fline
+            if (
+                ns_name == "articulus::cuda"
+                and member.get("kind") == "function"
+                and inc == "articulus/batch/cuda/batch.hpp"
+                and mname in cuda_algo_header
+            ):
+                page, sort_header, algo_line = cuda_algo_header[mname]
+                sort_line = algo_line + 100000 + fline
+                if not text_of(member.find("briefdescription")).strip():
+                    fallback_note = "Overload accepting an explicit `cudaStream_t`."
+            else:
                 page = classify_page(ns_name, fpath)
-                buckets[page][1].append((ns_name, cls_compound))
+            buckets[page][0].append((ns_name, member, sort_header, sort_line, fallback_note))
+
+        for ns_name, cls_compound in raw_ns_classes:
+            fpath, _ = location_of(cls_compound)
+            page = classify_page(ns_name, fpath)
+            buckets[page][1].append((ns_name, cls_compound))
 
         # Build Page Entry trees and populate self.targets across all pages first
-        self.pages: list[tuple[str, str, str, Entry]] = []
+        self.pages: list[tuple[str, str, str, Entry, list[str]]] = []
         for page, title, display_name, intro in PAGE_SPECS:
             raw_members, raw_classes = buckets[page]
-            raw_members.sort(key=lambda item: location_of(item[1]))
+            raw_members.sort(key=lambda item: (item[2], item[3]))
             raw_classes.sort(key=lambda item: location_of(item[1]))
 
             root_ns = {
@@ -472,7 +523,7 @@ class Reference:
                 "viz": "articulus::viz",
             }[page.split("/")[0]]
             page_anchor = page.replace("/", ".")
-            owner_entry = Entry("namespace", display_name, root_ns, page, page_anchor, None)
+            owner_entry = Entry("namespace", display_name, root_ns, page, page_anchor, None, owner_ns=root_ns)
 
             seen: dict[str, int] = {}
 
@@ -481,19 +532,51 @@ class Reference:
                 seen[base] = seen.get(base, 0) + 1
                 return base if seen[base] == 1 else f"{base}-{seen[base]}"
 
+            def qualify_name(ns_prefix: str, name: str) -> str:
+                if ns_prefix == root_ns:
+                    return name
+                if ns_prefix.startswith(root_ns + "::"):
+                    return f"{ns_prefix[len(root_ns) + 2 :]}::{name}"
+                return f"{ns_prefix}::{name}"
+
             attributes = [
-                self.member(m, ns, page, lambda n, p=ns: make_anchor(p, n), show_header=True)
-                for ns, m in raw_members
+                self.member(
+                    m,
+                    ns,
+                    page,
+                    lambda n, p=ns: make_anchor(p, n),
+                    show_header=True,
+                    display_name=qualify_name(ns, m.findtext("name", "")),
+                    header_override=hdr,
+                    fallback_note=note,
+                )
+                for ns, m, hdr, _, note in raw_members
                 if m.get("kind") != "function"
             ]
-            classes = [self.cls(c, ns, page) for ns, c in raw_classes]
+            classes = [self.cls(c, ns, page, root_ns=root_ns) for ns, c in raw_classes]
             functions = [
-                self.member(m, ns, page, lambda n, p=ns: make_anchor(p, n), show_header=True)
-                for ns, m in raw_members
+                self.member(
+                    m,
+                    ns,
+                    page,
+                    lambda n, p=ns: make_anchor(p, n),
+                    show_header=True,
+                    display_name=qualify_name(ns, m.findtext("name", "")),
+                    header_override=hdr,
+                    fallback_note=note,
+                )
+                for ns, m, hdr, _, note in raw_members
                 if m.get("kind") == "function"
             ]
             owner_entry.children = attributes + classes + functions
-            self.pages.append((page, title, intro, owner_entry))
+
+            # Collect distinct headers on this page that have @file documentation, in order
+            page_headers: list[str] = []
+            for child in owner_entry.children:
+                if child.header and child.header in self.file_docs and child.header not in page_headers:
+                    page_headers.append(child.header)
+
+            self.pages.append((page, title, intro, owner_entry, page_headers))
 
     @staticmethod
     def documented(namespace: str) -> bool:
@@ -533,33 +616,76 @@ class Reference:
             seen[base] = seen.get(base, 0) + 1
             return base if seen[base] == 1 else f"{base}-{seen[base]}"
 
-        attributes = [self.member(m, owner.full_name, owner.page, anchor) for m in members if m.get("kind") != "function"]
+        attributes = [
+            self.member(m, owner.full_name, owner.page, anchor, is_member=True)
+            for m in members
+            if m.get("kind") != "function"
+        ]
         nested = [self.cls(c, owner.full_name, owner.page) for c in classes]
-        functions = [self.member(m, owner.full_name, owner.page, anchor) for m in members if m.get("kind") == "function"]
+        functions = [
+            self.member(m, owner.full_name, owner.page, anchor, is_member=True)
+            for m in members
+            if m.get("kind") == "function"
+        ]
         return attributes + nested + functions
 
-    def cls(self, compound: ET.Element, owner_ns: str, page: str) -> Entry:
+    def register_symbol(self, full_name: str, short_name: str, page: str, anchor: str) -> None:
+        self.symbol_targets.setdefault(full_name, (page, anchor))
+        # Prefer root `articulus::` namespace for unqualified short-name lookups
+        if short_name not in self.short_targets or full_name == f"articulus::{short_name}":
+            self.short_targets[short_name] = (page, anchor)
+
+    def cls(self, compound: ET.Element, owner_ns: str, page: str, root_ns: str = "") -> Entry:
         full = compound.findtext("compoundname")
-        name = full[len(owner_ns) + 2 :] if full.startswith(owner_ns + "::") else full
+        prefix = root_ns or owner_ns
+        name = full[len(prefix) + 2 :] if full.startswith(prefix + "::") else (
+            full[len(owner_ns) + 2 :] if full.startswith(owner_ns + "::") else full
+        )
         anchor = re.sub(r"[^\w.-]", "_", full.replace("::", "."))
         fpath, _ = location_of(compound)
-        entry = Entry("class", name, full, page, anchor, compound, header=header_include_path(fpath))
+        entry = Entry(
+            "class",
+            name,
+            full,
+            page,
+            anchor,
+            compound,
+            header=header_include_path(fpath),
+            owner_ns=owner_ns,
+        )
         self.targets[compound.get("id")] = (entry.page, entry.anchor)
+        self.register_symbol(full, full.split("::")[-1], entry.page, entry.anchor)
         entry.children = self.class_contents(compound, entry)
         return entry
 
-    def member(self, member: ET.Element, owner_ns: str, page: str, anchor_fn, show_header: bool = False) -> Entry:
+    def member(
+        self,
+        member: ET.Element,
+        owner_ns: str,
+        page: str,
+        anchor_fn,
+        show_header: bool = False,
+        display_name: str | None = None,
+        header_override: str = "",
+        is_member: bool = False,
+        fallback_note: str = "",
+    ) -> Entry:
         kind = member.get("kind")
-        name = member.findtext("name")
+        raw_name = member.findtext("name")
+        name = display_name or raw_name
         fpath, _ = location_of(member)
+        hdr = header_override or header_include_path(fpath)
         entry = Entry(
             "function" if kind == "function" else "attribute",
             name,
-            f"{owner_ns}::{name}",
+            f"{owner_ns}::{raw_name}",
             page,
-            anchor_fn(name),
+            anchor_fn(raw_name),
             member,
-            header=header_include_path(fpath) if show_header else "",
+            header=hdr if show_header else "",
+            owner_ns=owner_ns,
+            is_member=is_member,
+            fallback_note=fallback_note,
         )
         if member.get("static") == "yes":
             entry.labels.append("static")
@@ -572,6 +698,7 @@ class Reference:
         if kind in ("typedef", "enum"):
             entry.labels.append(kind)
         self.targets[member.get("id")] = (entry.page, entry.anchor)
+        self.register_symbol(entry.full_name, raw_name, entry.page, entry.anchor)
         return entry
 
     # Pages
@@ -579,21 +706,53 @@ class Reference:
     def write(self, out_dir: Path) -> None:
         if out_dir.exists():
             shutil.rmtree(out_dir)
-        intro_by_page = {page: intro for page, _, intro, _ in PAGE_SPECS}
-        for page, title, intro, entry in self.pages:
+        intro_by_page = {page: intro for page, _, _, intro in PAGE_SPECS}
+        for page, title, intro, entry, page_headers in self.pages:
             self.current_page = page
+            self.current_ns = entry.owner_ns
             parts = [f"# {escape(title)}", intro]
             if page in SUBPAGES:
                 rows = ["| Section | Contents |", "| --- | --- |"]
                 for label, target in SUBPAGES[page]:
                     rows.append(f"| [{label}]({self.href(target)}) | {intro_by_page.get(target, '')} |")
                 parts.append("\n".join(rows))
+            if page_headers:
+                parts.append(self.render_file_notes(page_headers))
             if entry.children:
                 parts.append(self.render(entry, 2))
             text = "\n\n".join(parts)
             path = out_dir / f"{page}.md"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(re.sub(r"\n{3,}", "\n\n", text).rstrip() + "\n", encoding="utf-8")
+
+    def render_file_notes(self, headers: list[str]) -> str:
+        blocks: list[str] = []
+        for hdr in headers:
+            file_el = self.file_docs[hdr]
+            desc_blocks = Description(self).blocks(file_el.find("briefdescription"))
+            desc_blocks += Description(self).blocks(file_el.find("detaileddescription"))
+            body = "\n\n".join(desc_blocks).strip()
+            if body:
+                blocks.append(f'??? info "Header notes — `{hdr}`"\n\n' + indent(body))
+        return "\n\n".join(blocks)
+
+    def resolve_symbol(self, token: str) -> tuple[str, str] | None:
+        cleaned = token.strip()
+        if cleaned.startswith("::"):
+            cleaned = cleaned[2:]
+        if cleaned in self.symbol_targets:
+            return self.symbol_targets[cleaned]
+        if "::" not in cleaned:
+            for prefix in (self.current_ns, "articulus"):
+                candidate = f"{prefix}::{cleaned}"
+                if candidate in self.symbol_targets:
+                    return self.symbol_targets[candidate]
+            return self.short_targets.get(cleaned)
+        if not cleaned.startswith("articulus::"):
+            candidate = f"articulus::{cleaned}"
+            if candidate in self.symbol_targets:
+                return self.symbol_targets[candidate]
+        return None
 
     def href(self, page: str, anchor: str = "") -> str:
         """Link to another reference page, relative to the page being written."""
@@ -658,8 +817,30 @@ class Reference:
         elif entry.header:
             out.append(code_span(f"#include <{entry.header}>"))
 
-        out += Description(self).blocks(element.find("briefdescription"))
-        out += Description(self).blocks(element.find("detaileddescription"))
+        prev_ns = self.current_ns
+        if entry.owner_ns:
+            self.current_ns = entry.owner_ns
+        desc = Description(self, is_member=entry.is_member)
+        body_blocks = desc.blocks(element.find("briefdescription"))
+        body_blocks += desc.blocks(element.find("detaileddescription"))
+        # For namespace-scope @overload functions, avoid Doxygen's misleading "member function" boilerplate
+        if not entry.is_member and body_blocks:
+            canned = (
+                "This is an overloaded member function, provided for convenience. "
+                "It differs from the above function only in what argument(s) it accepts."
+            )
+            if body_blocks[0] == canned:
+                if len(body_blocks) > 1:
+                    body_blocks = body_blocks[1:]
+                else:
+                    body_blocks[0] = (
+                        "This is an overloaded function, provided for convenience. "
+                        "It differs from the above function only in what argument(s) it accepts."
+                    )
+        if not body_blocks and entry.fallback_note:
+            body_blocks = [entry.fallback_note]
+        out += body_blocks
+        self.current_ns = prev_ns
         if element.get("kind") == "enum":
             rows = ["| Value | Description |", "| --- | --- |"]
             for value in element.findall("enumvalue"):
@@ -739,7 +920,11 @@ class Reference:
             qualifiers.append("constexpr")
         returns = tidy(text_of(element.find("type")))
         while True:
-            stripped = re.sub(r"^(inline|static|virtual|explicit|constexpr)\s+", "", returns)
+            stripped = re.sub(
+                r"^(inline|static|virtual|explicit|constexpr|ARTICULUS_HD|ARTICULUS_FORCEINLINE)(?:\s+|$)",
+                "",
+                returns,
+            )
             if stripped == returns:
                 break
             returns = stripped
@@ -772,8 +957,9 @@ class Reference:
 class Description:
     """Markdown blocks from a Doxygen description."""
 
-    def __init__(self, reference: Reference):
+    def __init__(self, reference: Reference, is_member: bool = False):
         self.reference = reference
+        self.is_member = is_member
 
     def blocks(self, element: ET.Element | None) -> list[str]:
         out = []
@@ -795,6 +981,8 @@ class Description:
 
         def flush():
             text = re.sub(r"\s+", " ", "".join(inline)).strip()
+            text = re.sub(r"([(\[])\s+(\$)", r"\1\2", text)
+            text = re.sub(r"(\w-)\s+(\$)", r"\1\2", text)
             if re.match(r"([#>+-]|\d+\.)\s", text):
                 text = "\\" + text
             if text:
@@ -881,7 +1069,10 @@ class Description:
             title = SECTION_TITLES.get(kind, kind.capitalize())
             kind_css = "warning" if kind in ("warning", "attention", "deprecated") else "note"
             heading = f"!!! {kind_css}" if title.lower() == kind_css else f'!!! {kind_css} "{title}"'
-            body = "\n\n".join(self.blocks(element))
+            if kind == "see":
+                body = self.see_also(element)
+            else:
+                body = "\n\n".join(self.blocks(element))
             return heading + "\n\n" + indent(body) if body else f"**{escape(title)}**"
         if tag == "parameterlist":
             title = {"param": "Parameters", "retval": "Return values", "exception": "Exceptions", "templateparam": "Template parameters"}
@@ -908,6 +1099,52 @@ class Description:
                 code = text_of(element).strip("\n")
             return f"```cpp\n{code}\n```"
         return None
+
+    def link_see_text(self, text: str) -> str:
+        """Turn C++ symbol names inside @see text into reference links (or inline code)."""
+        out: list[str] = []
+        pos = 0
+        for match in re.finditer(
+            r"(?:::)?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*(?:\.[A-Za-z0-9_]+)?",
+            text,
+        ):
+            if match.start() > pos:
+                out.append(escape(text[pos : match.start()]))
+            token = match.group(0)
+            target = self.reference.resolve_symbol(token) if "." not in token else None
+            if target is not None:
+                out.append(f"[{code_span(token)}]({self.reference.href(*target)})")
+            elif "_" in token or "::" in token or token.endswith((".hpp", ".h", ".md")):
+                out.append(code_span(token))
+            else:
+                out.append(escape(token))
+            pos = match.end()
+        if pos < len(text):
+            out.append(escape(text[pos:]))
+        return "".join(out)
+
+    def see_also(self, element: ET.Element) -> str:
+        paragraphs: list[str] = []
+        for para in element.findall("para"):
+            parts: list[str] = []
+            if para.text:
+                parts.append(self.link_see_text(para.text))
+            for child in para:
+                if child.tag == "computeroutput":
+                    raw = text_of(child).strip()
+                    target = self.reference.resolve_symbol(raw)
+                    if target is not None:
+                        parts.append(f"[{code_span(raw)}]({self.reference.href(*target)})")
+                    else:
+                        parts.append(code_span(raw))
+                else:
+                    parts.append(self.inline(child))
+                if child.tail:
+                    parts.append(self.link_see_text(child.tail))
+            text = re.sub(r"\s+", " ", "".join(parts)).strip()
+            if text:
+                paragraphs.append(text)
+        return "\n\n".join(paragraphs)
 
     def code(self, element: ET.Element) -> list[str]:
         parts = [element.text or ""]

@@ -29,6 +29,9 @@ window.MathJax = {
 
 // Re-typeset after instant navigation.
 document$.subscribe(() => {
+  if (!window.MathJax?.startup?.output) {
+    return;
+  }
   MathJax.startup.output.clearCache();
   MathJax.typesetClear();
   MathJax.texReset();

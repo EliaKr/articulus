@@ -204,18 +204,22 @@ namespace articulus::cuda
 
     template <class T> void aba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void rnea_derivatives(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    /** @cond */
     // Internal: dtau/dq alone at v = 0 and without gravity, into the batch's dtau/dq; the
     // batch's v must be zero and its dtau/dv is left untouched (src/cuda/derivatives.cu).
     template <class T>
     void rnea_derivatives_at_rest(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    /** @endcond */
     template <class T> void inverse_mass_matrix(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void aba_derivatives(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T> void crba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    /** @cond */
     // Internal: crba, skipped on the device when *only_if is zero (a flag a kernel set), so the
     // host never waits to decide; the mass matrix is not marked computed (src/cuda/crba.cu).
     template <class T>
     void crba_if(const DeviceModel<T>&, Batch<T>&, const int* only_if, cudaStream_t);
+    /** @endcond */
 
     template <class T> void rnea_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void mass_matvec(const DeviceModel<T>&, Batch<T>&, cudaStream_t);

@@ -4,8 +4,8 @@
 #     zensical serve        # live preview on localhost:8000
 #
 # The C++ API reference pages are generated into docs/reference/cpp/ from Doxygen's XML
-# (see docs/Doxyfile and scripts/doxygen/cpp_reference.py) by the `articulus_docs` CMake target.
-# Neither site/, docs/api/, nor docs/reference/cpp/ is tracked.
+# (see docs/Doxyfile and scripts/doxygen/cpp_reference.py) by the `articulus_docs` CMake target
+# (and built into site/ by `articulus_site`). Neither site/, docs/api/, nor docs/reference/cpp/ is tracked.
 
 [project]
 site_name = "Articulus Dynamics"
@@ -16,29 +16,6 @@ repo_name = "upatras-lar/articulus"
 copyright = "Copyright &copy; 2026 Konstantinos Chatzilygeroudis and the Laboratory of Automation and Robotics (LAR), University of Patras"
 docs_dir = "docs"
 site_dir = "site"
-
-# docs/ also holds the LaTeX guides, the Doxygen configuration and generated Doxygen output.
-exclude_docs = """
-api/
-Doxyfile
-common/
-implementation/
-math/
-*.tex
-*.bib
-*.csv
-*.aux
-*.bbl
-*.bcf
-*.blg
-*.fdb_latexmk
-*.fls
-*.log
-*.out
-*.run.xml
-*.toc
-benchmarks/figures/*.pdf
-"""
 
 extra_css = ["stylesheets/articulus.css"]
 extra_javascript = [
@@ -315,3 +292,31 @@ pymdownx.tabbed.alternate_style = true
 pymdownx.tabbed.combine_header_slug = true
 pymdownx.tasklist.custom_checkbox = true
 pymdownx.tilde = {}
+
+# docs/ also holds the LaTeX guides, raw benchmark CSVs, Doxygen configuration, and Doxygen XML.
+[project.plugins.exclude]
+glob = [
+  "api/*",
+  "api/**/*",
+  "Doxyfile",
+  "common/*",
+  "common/**/*",
+  "implementation/*",
+  "implementation/**/*",
+  "math/*",
+  "math/**/*",
+  "*.tex",
+  "*.bib",
+  "*.csv",
+  "*.aux",
+  "*.bbl",
+  "*.bcf",
+  "*.blg",
+  "*.fdb_latexmk",
+  "*.fls",
+  "*.log",
+  "*.out",
+  "*.run.xml",
+  "*.toc",
+  "benchmarks/figures/*.pdf",
+]

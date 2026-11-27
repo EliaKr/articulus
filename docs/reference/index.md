@@ -5,9 +5,10 @@ CUDA backend, and embedded browser viewer. The headers live under
 [`include/articulus/`](https://github.com/upatras-lar/articulus/tree/master/include/articulus).
 
 This reference is generated directly from the public headers' comments at doc build time via Doxygen XML, so
-it stays in sync with the source and integrates with the site's search and navigation. Every algorithm entry
-lists its mathematical definition, frames and conventions, memory layout, complexity, and a link to the
-section of the [mathematics guide](../articulus_math.pdf) that derives it.
+it stays in sync with the source and integrates with the site's search and navigation. Algorithm entries
+document their mathematical definition, frames and conventions, memory layout, complexity, and links to the
+[mathematics guide](../articulus_math.pdf) (with SIMD and CUDA overloads cross-referencing the scalar
+routines).
 
 ## Main types and algorithms
 
@@ -38,14 +39,14 @@ All public code lives under `articulus::`:
   semi-implicit Euler simulation steps
 * [`articulus::cuda`](cpp/cuda/index.md): GPU device models, batched CUDA buffers, zero-copy device bindings,
   and batched CUDA algorithms
-* [`articulus::urdf`](cpp/urdf.md): URDF file and string loading (`UrdfOptions`, `load_file`, `load_string`)
+* [`articulus::urdf`](cpp/urdf.md): URDF file and string loading (`UrdfOptions`, `load_file`, `parse`)
 * [`articulus::viz`](cpp/viz.md): embedded browser viewer for single robots and multi-robot scenes
 
 ## Building against the C++ library
 
 The core algorithms are header-only: include `<articulus/articulus.hpp>` (plus `<articulus/simd.hpp>`,
 `<articulus/cuda.hpp>`, `<articulus/io/urdf.hpp>`, or `<articulus/viz/viewer.hpp>` as needed) and link
-against the CMake targets `articulus::articulus`, `articulus::urdf`, `articulus::cuda`, or `articulus::viz`
+against the CMake targets `articulus::articulus`, `articulus::urdf`, `articulus::cuda`, or `articulus::viewer`
 (see [Installation](../getting-started/installation.md#c)).
 
 A Python API reference is planned; until then, every Python function has a docstring (`help(arti.aba)`)

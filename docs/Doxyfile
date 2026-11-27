@@ -61,6 +61,9 @@ WARN_IF_DOC_ERROR      = YES
 WARN_LOGFILE           = docs/api/doxygen-warnings.log
 WARN_AS_ERROR          = NO
 
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
 PREDEFINED             = ARTICULUS_HD= \
                          ARTICULUS_FORCEINLINE= \
                          ARTICULUS_CUDA_CONSTANT= \
