@@ -545,7 +545,9 @@ namespace articulus_test::scalar_lie
         const T tilt = std::is_same_v<T, float> ? T(1e-3) : T(1e-6);
         const articulus::RotationGramSchmidtTangent<T> resolvable[] = {
             { V { T(1), T(0), T(0) }, V { T(1), tilt, T(0) } },
-            { V { T(1e-30), T(0), T(0) }, V { T(0), T(1), T(0) } },
+            // The smallest a whose squared norm does not underflow, times 16.
+            { V { T(16) * std::sqrt(std::numeric_limits<T>::min()), T(0), T(0) },
+                V { T(0), T(1), T(0) } },
             { V { T(0.3), T(-1), T(2) }, V { T(1), T(0.5), T(-0.2) } },
         };
         for (const auto& z : resolvable) {
