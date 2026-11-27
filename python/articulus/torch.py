@@ -5851,8 +5851,8 @@ _PENDING_OUT: "contextvars.ContextVar[Any]" = contextvars.ContextVar("articulus_
 def _take_out():
     """The pending out= tensor, once, when it can be a native (batch, dims) output; else None."""
     out = _PENDING_OUT.get()
-    if out is None or out.dim() != 2:
-        return None
+    if out is None or out.dim() != 2 or not out.is_contiguous():
+        return None   # computed into a new tensor, then copied into out= (_write_out)
     _PENDING_OUT.set(None)
     return out
 

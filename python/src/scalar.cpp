@@ -535,7 +535,6 @@ namespace articulus_py
                     require(!a || v, "center_of_mass needs v when a is given");
                     articulus::Workspace<T>& ws = pick_workspace(h, workspace);
                     articulus::Vec3<T> com, vcom, acom;
-                    Owned<T> position(3);
                     const auto vec = [](const articulus::Vec3<T>& x) {
                         Owned<T> buffer(3);
                         buffer.data()[0] = x.x;

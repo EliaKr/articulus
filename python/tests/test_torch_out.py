@@ -111,3 +111,17 @@ def test_nested_ops_leave_the_callers_out_alone(model):
     out = torch.full_like(expected, float("nan"))
     assert at.aba(model, q, v, x, contacts=contacts, contact_forces=forces, out=out) is out
     assert torch.equal(out, expected)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_non_contiguous_out_receives_a_copy(model, device):
+    """A non-contiguous out= (a transposed view) gets the result copied in, on either device."""
+    q, v, x = state(model, device)
+    expected = at.aba(model, q, v, x)
+    out = torch.full((model.nv, ROBOTS), float("nan"), dtype=torch.float64, device=device).t()
+    assert at.aba(model, q, v, x, out=out) is out
+    assert torch.equal(out, expected)
+
+
+def test_all_lists_each_name_once():
+    assert len(arti.__all__) == len(set(arti.__all__))
