@@ -100,7 +100,11 @@ endif()
 
 include(GNUInstallDirs)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusOptimization.cmake")
-articulus_configure_release_optimization_flags()
+# The global release flags belong to the top-level project: as a subproject only Articulus's own
+# targets get the optimization flags (articulus_apply_release_optimization_flags).
+if(PROJECT_IS_TOP_LEVEL)
+    articulus_configure_release_optimization_flags()
+endif()
 
 if(ARTICULUS_BUILD_DOCS)
     find_package(Doxygen REQUIRED)
@@ -202,7 +206,7 @@ articulus_apply_release_optimization_flags(articulus INTERFACE)
 if(ARTICULUS_ENABLE_NATIVE_ARCHITECTURE AND ARTICULUS_NATIVE_ARCHITECTURE
     AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang|IntelLLVM|Intel|NVHPC")
     target_compile_options(articulus INTERFACE
-        "$<INSTALL_INTERFACE:$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-march=${ARTICULUS_NATIVE_ARCHITECTURE}>>")
+        "$<INSTALL_INTERFACE:$<$<COMPILE_LANGUAGE:CXX>:-march=${ARTICULUS_NATIVE_ARCHITECTURE}>>")
 endif()
 target_include_directories(articulus INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -274,8 +278,8 @@ if(ARTICULUS_SLEEF_TARGET)
     articulus_apply_release_optimization_flags(articulus_private_simd_math PRIVATE)
 
     # The current Pack implementation uses AVX2 as its native x86 storage
-    # type. Compile the wrapper with AVX2 explicitly so it also works in a
-    # Debug build where Articulus' Release-only -march setting is absent.
+    # type. Compile the wrapper with AVX2 explicitly so it also works when
+    # Articulus adds no -march (ARTICULUS_ENABLE_NATIVE_ARCHITECTURE=OFF).
     if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
         target_compile_options(articulus_private_simd_math PRIVATE /arch:AVX2)
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang|IntelLLVM|Intel|NVHPC"
@@ -351,6 +355,9 @@ if(ARTICULUS_BUILD_VIEWER)
         target_compile_features(articulus_viewer PUBLIC cxx_std_17)
         target_link_libraries(articulus_viewer PUBLIC articulus)
         target_link_libraries(articulus_viewer PRIVATE Threads::Threads)
+        # The generated assets source includes src/viz/frontend_assets.hpp.
+        target_include_directories(articulus_viewer PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/viz")
         # Both archives may embed the same TinyXML2 object: a link pulls it from the first one only.
         if(TARGET articulus_private_tinyxml2)
             target_sources(articulus_viewer PRIVATE $<TARGET_OBJECTS:articulus_private_tinyxml2>)
@@ -461,6 +468,11 @@ if(ARTICULUS_INSTALL)
         "${CMAKE_CURRENT_BINARY_DIR}/articulusConfigVersion.cmake"
         DESTINATION "${_articulus_package_dir}")
     install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+    if(TARGET articulus_viewer)
+        # The viewer library embeds three.js (MIT).
+        install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/viz/frontend/vendor/three-0.160.0/LICENSE"
+            DESTINATION "${CMAKE_INSTALL_DOCDIR}" RENAME LICENSE.three.js)
+    endif()
 endif()
 
 if(ARTICULUS_BUILD_BENCHMARKS)

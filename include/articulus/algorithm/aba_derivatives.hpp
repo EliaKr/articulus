@@ -517,6 +517,9 @@ namespace articulus
         const SpatialForce<T>* external_forces, const ContactForces<T>& contacts, T* ddq_dq,
         T* ddq_dv, T* ddq_dtau, T* a = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         aba_derivatives(model.view(), workspace, derivatives, q, v, tau, external_forces, contacts,
             ddq_dq, ddq_dv, ddq_dtau, a);
     }

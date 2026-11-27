@@ -116,8 +116,8 @@ rules off with a warning. Use `ARTICULUS_INSTALL=OFF` to omit them yourself; it 
 top-level project and `OFF` with the Python bindings or under `add_subdirectory`.
 
 Set `ARTICULUS_NATIVE_ARCHITECTURE` to a baseline such as `x86-64-v3` for a package that will be
-used on other machines. The architecture is part of the package: Release consumers compile with the
-same `-march` as the libraries, which is what gives them the AVX2 SIMD path. With
+used on other machines. The architecture is part of the package: consumers compile with the same
+`-march` as the libraries in every configuration, which is what gives them the AVX2 SIMD path. With
 `ARTICULUS_ENABLE_NATIVE_ARCHITECTURE=OFF` no flag is added, and consumers choose for themselves.
 
 `ctest` covers this with `articulus_install`, which installs the build tree to a temporary prefix

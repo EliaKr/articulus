@@ -109,6 +109,11 @@ namespace articulus::simd
     // copy, or a BatchView's caller-owned state; no copy).
     template <class T, class BatchType> void crba(const Model<T>& model, BatchType& batch, T* M)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, batch.workspace());
+        articulus::detail::require_buffer(
+            M, static_cast<std::size_t>(batch.batch_size()) * model.nv() * model.nv(), "M output");
+#endif
         detail::crba_impl<false>(model, batch.workspace(), batch.q_data(), M);
     }
 

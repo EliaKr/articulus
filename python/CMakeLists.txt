@@ -51,7 +51,8 @@ set_target_properties(_core PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/articulus")
 
 # The pure-Python package next to the extension so the build tree is importable.
-file(GLOB _articulus_python_files "${CMAKE_CURRENT_SOURCE_DIR}/articulus/*")
+file(GLOB _articulus_python_files "${CMAKE_CURRENT_SOURCE_DIR}/articulus/*.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/articulus/py.typed")
 foreach(_file IN LISTS _articulus_python_files)
     get_filename_component(_name "${_file}" NAME)
     configure_file("${_file}" "${CMAKE_CURRENT_BINARY_DIR}/articulus/${_name}" COPYONLY)
@@ -81,6 +82,9 @@ if(TARGET articulus_viewer)
     install(TARGETS _viz LIBRARY DESTINATION articulus)
     install(FILES "${PROJECT_SOURCE_DIR}/src/viz/frontend/viewer.html"
         "${PROJECT_SOURCE_DIR}/src/viz/frontend/logo.png" DESTINATION articulus)
+    # _viz embeds three.js (MIT).
+    install(FILES "${PROJECT_SOURCE_DIR}/src/viz/frontend/vendor/three-0.160.0/LICENSE"
+        DESTINATION articulus RENAME LICENSE.three.js)
 endif()
 
 # The benchmarks' private module (`_articulus_loops`, benchmarks/python/loops.cpp): the CPU-<N>T scalar

@@ -96,6 +96,8 @@ function(articulus_configure_release_optimization_flags)
     message(STATUS "Articulus Release optimization flags: ${_release_flags_text}")
 endfunction()
 
+# The optimization level applies to Release only. The architecture applies to every configuration,
+# so Debug and RelWithDebInfo builds compile the same SIMD path (Pack width) as Release.
 function(articulus_apply_release_optimization_flags target visibility)
     articulus_get_release_optimization_flags(_release_flags)
     foreach(_flag IN LISTS _release_flags)
@@ -105,20 +107,36 @@ function(articulus_apply_release_optimization_flags target visibility)
             if(NOT _existing_optimization_flag EQUAL -1)
                 continue()
             endif()
-        elseif(_flag MATCHES "^-march=" OR _flag MATCHES "^-mcpu=")
-            string(REGEX MATCH "(^|[ \t])-(march|mcpu)=[^ \t]+([ \t]|$)"
-                _existing_architecture_flag "${CMAKE_CXX_FLAGS_RELEASE}")
-            if(_existing_architecture_flag)
-                continue()
-            endif()
-        elseif(_flag MATCHES "^/arch:")
-            string(REGEX MATCH "(^|[ \t])/arch:[^ \t]+([ \t]|$)"
-                _existing_msvc_architecture_flag "${CMAKE_CXX_FLAGS_RELEASE}")
-            if(_existing_msvc_architecture_flag)
-                continue()
-            endif()
+            target_compile_options("${target}" ${visibility}
+                "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:${_flag}>")
+            continue()
         endif()
-        target_compile_options("${target}" ${visibility}
-            "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:${_flag}>")
+
+        if(_flag MATCHES "^-march=" OR _flag MATCHES "^-mcpu=")
+            set(_architecture_pattern "(^|[ \t])-(march|mcpu)=[^ \t]+([ \t]|$)")
+        elseif(_flag MATCHES "^/arch:")
+            set(_architecture_pattern "(^|[ \t])/arch:[^ \t]+([ \t]|$)")
+        else()
+            target_compile_options("${target}" ${visibility}
+                "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:${_flag}>")
+            continue()
+        endif()
+        # An architecture the caller/toolchain already supplied wins: for every configuration when
+        # it is in CMAKE_CXX_FLAGS, for Release when it is in CMAKE_CXX_FLAGS_RELEASE. Installed
+        # packages carry their architecture separately (INSTALL_INTERFACE in CMakeLists.txt).
+        string(REGEX MATCH "${_architecture_pattern}" _existing_architecture_flag
+            "${CMAKE_CXX_FLAGS}")
+        if(_existing_architecture_flag)
+            continue()
+        endif()
+        string(REGEX MATCH "${_architecture_pattern}" _existing_release_architecture_flag
+            "${CMAKE_CXX_FLAGS_RELEASE}")
+        if(_existing_release_architecture_flag)
+            target_compile_options("${target}" ${visibility}
+                "$<BUILD_INTERFACE:$<$<AND:$<NOT:$<CONFIG:Release>>,$<COMPILE_LANGUAGE:CXX>>:${_flag}>>")
+        else()
+            target_compile_options("${target}" ${visibility}
+                "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:CXX>:${_flag}>>")
+        endif()
     endforeach()
 endfunction()

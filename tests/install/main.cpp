@@ -87,8 +87,8 @@ namespace
         address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         std::string reply;
         if (connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0) {
-            const std::string request
-                = "GET " + path + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+            const std::string request = "GET " + path + " HTTP/1.1\r\nHost: localhost:"
+                + std::to_string(port) + "\r\nConnection: close\r\n\r\n";
             if (write(fd, request.data(), request.size()) == static_cast<ssize_t>(request.size())) {
                 char buffer[4096];
                 ssize_t count = 0;
@@ -112,6 +112,10 @@ namespace
             "viewer page is embedded");
         check(page.find("</html>") != std::string::npos, "viewer page is complete");
         check(http_get(viewer.port(), "/logo.png").find("PNG") != std::string::npos, "viewer logo");
+        check(http_get(viewer.port(), "/vendor/three-0.160.0/build/three.module.min.js")
+                    .find("Three.js Authors")
+                != std::string::npos,
+            "viewer serves three.js");
     }
 #endif
 

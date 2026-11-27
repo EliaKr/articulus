@@ -12,7 +12,8 @@
  * are the batch's state (`upload_state`, `upload_tau`); the outputs are robot-major device arrays of the caller:
  * coordinates `a[robot * nv + coordinate]`, contact values `lambda[robot * force_dimension + entry]`, dense matrices
  * `G[(robot * force_dimension + column) * force_dimension + row]`. The references, when given, are a device array
- * `references[(robot * contacts + contact) * 7 + entry]`.
+ * `references[(robot * contacts + contact) * 7 + entry]`, each a unit quaternion @f$(w,x,y,z)@f$ and a position, as
+ * the scalar `constrained_aba`'s. The outputs must not alias the inputs or each other.
  *
  * Each robot refines (with its own adaptive mu) until it converges; its refinements and final residual are kept
  * in the batch (`Batch::constraint_iterations_device`, `constraint_residual_device`,

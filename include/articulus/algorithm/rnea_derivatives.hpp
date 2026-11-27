@@ -340,6 +340,9 @@ namespace articulus
         const SpatialForce<T>* external_forces, const ContactForces<T>& contacts, T* dtau_dq,
         T* dtau_dv)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         rnea_derivatives(model.view(), workspace, derivatives, q, v, a, external_forces, contacts,
             dtau_dq, dtau_dv);
     }

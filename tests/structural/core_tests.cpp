@@ -3,6 +3,9 @@
 // target intentionally does not force that macro on: it exercises the shipped
 // configuration. A structural error is one in the model or object being set up
 // (topology, names, limits, sizes), as opposed to a per-call argument.
+#include <articulus/algorithm/constrained_dynamics_derivatives.hpp>
+#include <articulus/algorithm/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/constrained_dynamics_vjp.hpp>
 #include <articulus/articulus.hpp>
 
 #include <cmath>
@@ -14,6 +17,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/indefinite_models.hpp"
+#include "../support/no_dof_models.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::structural_core
@@ -225,6 +229,78 @@ namespace articulus_test::structural_core
         }
     }
 
+    // Contacts on a model without degrees of freedom: every constrained entry point rejects them
+    // (the dense solve has no room for the forces), also without runtime validation.
+    void test_contacts_without_degrees_of_freedom()
+    {
+        using articulus::ConstraintSettings;
+        const articulus::Model<double> model = no_dof::contact_model<double>();
+        const articulus::ContactSet<double> set(model, no_dof::contacts());
+        articulus::Workspace<double> workspace(model);
+        articulus::JvpWorkspace<double> jvp(model);
+        articulus::VjpWorkspace<double> vjp(model);
+        articulus::DerivativeWorkspace<double> derivatives(model);
+        std::vector<double> q(static_cast<std::size_t>(model.nq()), 0.0);
+        std::vector<double> forces(static_cast<std::size_t>(set.force_dimension()), 0.0);
+        std::vector<double> G(forces.size() * forces.size(), 0.0);
+        double* none = nullptr;
+        const ConstraintSettings<double> settings { };
+        const auto rejects = [](auto&& call, const char* what) {
+            expect_throws_as<std::invalid_argument>(call, std::string(what) + " accepted nv == 0");
+        };
+        rejects(
+            [&] {
+                articulus::constrained_aba(
+                    model, workspace, set, q.data(), none, none, settings, none, forces.data());
+            },
+            "constrained_aba");
+        rejects(
+            [&] {
+                articulus::impulse_dynamics(
+                    model, workspace, set, q.data(), none, 0.0, settings, none, forces.data());
+            },
+            "impulse_dynamics");
+        rejects(
+            [&] { articulus::delassus(model, workspace, set, q.data(), G.data()); }, "delassus");
+        rejects(
+            [&] {
+                articulus::constrained_aba_jvp(model, workspace, jvp, set, q.data(), none, none,
+                    none, none, none, settings, none, forces.data(), none, forces.data());
+            },
+            "constrained_aba_jvp");
+        rejects(
+            [&] {
+                articulus::impulse_dynamics_jvp(model, workspace, jvp, set, q.data(), none, 0.0,
+                    none, none, settings, none, forces.data(), none, forces.data());
+            },
+            "impulse_dynamics_jvp");
+        rejects(
+            [&] {
+                articulus::constrained_aba_vjp(model, workspace, vjp, set, q.data(), none, none,
+                    none, forces.data(), settings, none, forces.data(), none, none, none);
+            },
+            "constrained_aba_vjp");
+        rejects(
+            [&] {
+                articulus::impulse_dynamics_vjp(model, workspace, vjp, set, q.data(), none, 0.0,
+                    none, forces.data(), settings, none, forces.data(), none, none);
+            },
+            "impulse_dynamics_vjp");
+        rejects(
+            [&] {
+                articulus::constrained_aba_derivatives(model, workspace, derivatives, jvp, set,
+                    q.data(), none, none, settings, none, forces.data(), none, none, none, none,
+                    none, none);
+            },
+            "constrained_aba_derivatives");
+        rejects(
+            [&] {
+                articulus::impulse_dynamics_derivatives(model, workspace, derivatives, jvp, set,
+                    q.data(), none, 0.0, settings, none, forces.data(), none, none, none, none);
+            },
+            "impulse_dynamics_derivatives");
+    }
+
     void test_batch_state_size()
     {
         const articulus::Model<double> model = make_chain();
@@ -244,6 +320,8 @@ namespace articulus_test::structural_core
             { "gravity", [] { test_gravity(); } },
             { "batch_state_size", [] { test_batch_state_size(); } },
             { "negative_mimic_cluster", [] { test_negative_mimic_cluster(); } },
+            { "contacts_without_degrees_of_freedom",
+                [] { test_contacts_without_degrees_of_freedom(); } },
         };
     }
 

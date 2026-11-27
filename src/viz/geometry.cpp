@@ -94,9 +94,18 @@ namespace articulus::viz
         // package:// URIs are returned unresolved (their content simply will
         // not be found on disk; the caller downgrades that shape to a
         // placeholder).
+        // package:// and model:// URIs stay as they are (resolved later); a file:// URI is
+        // its path; an absolute path is used as it is, a relative one is relative to the URDF.
         std::string resolve_mesh_path(const std::string& urdf_directory, std::string filename)
         {
             if (filename.rfind("package://", 0) == 0 || filename.rfind("model://", 0) == 0) {
+                return filename;
+            }
+            constexpr const char* file_scheme = "file://";
+            if (filename.rfind(file_scheme, 0) == 0) {
+                filename.erase(0, std::char_traits<char>::length(file_scheme));
+            }
+            if (!filename.empty() && filename.front() == '/') {
                 return filename;
             }
             return urdf_directory + "/" + filename;

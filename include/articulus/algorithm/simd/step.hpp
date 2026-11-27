@@ -470,8 +470,8 @@ namespace articulus::simd
     // clang-format off
     /**
      * @overload @brief With body-local wrenches and contacts (either null). The wrenches'
-     * cotangent is @f$J_i(q)ar	au@f$ per body, the bodies' local velocities at
-     * @f$v=ar	au@f$ (`forward_velocities`).
+     * cotangent is @f$J_i(q)\bar\tau@f$ per body, the bodies' local velocities at
+     * @f$v=\bar\tau@f$ (`forward_velocities`).
      */
     // clang-format on
     template <class T, int Width>

@@ -282,6 +282,14 @@ namespace articulus::cuda
             context.layout = layout;
             context.kept = factors;
             const int nv = model.nv;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            // A robot the forward poisoned (a NaN z) stays poisoned.
+            bool failed = false;
+            for (int dof = 0; dof < nv; ++dof) {
+                const T value = z[static_cast<std::size_t>(env) * nv + dof];
+                failed = failed || !(value == value);
+            }
+#endif
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 x_bar[idx] = z_bar[idx];
@@ -302,6 +310,12 @@ namespace articulus::cuda
                 const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
                 q_bar[idx] = -q_bar[idx];
             }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (failed) {
+                context.poison(q_bar);
+                context.poison(x_bar);
+            }
+#endif
         }
 
     } // namespace

@@ -447,6 +447,76 @@ namespace articulus_test::scalar_contacts
             threw = true;
         }
         expect(threw, "a set of another model is rejected");
+
+        // A ContactForces without a set is rejected, not dereferenced.
+        Workspace<double> own(model);
+        const std::size_t n = static_cast<std::size_t>(model.nv());
+        const Vector mq = random_configuration(model, 2), mv(n, 0.1), mtau(n, 0.2);
+        Vector out(n), forces(3, 0.0), G(9), r(3), Jc(3 * n);
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::rnea(model, own, mq.data(), mv.data(), mv.data(), none,
+                    ContactForces<double> { nullptr, lambda.data() }, out.data());
+            },
+            "rnea accepted contacts without a set");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::contact_jacobian_transpose_matvec(model, own,
+                    ContactForces<double> { nullptr, lambda.data() }, mq.data(), out.data());
+            },
+            "contact_jacobian_transpose_matvec accepted contacts without a set");
+
+        // The contact aba checks v like the plain one.
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::aba(model, own, mq.data(), static_cast<const double*>(nullptr),
+                    mtau.data(), none, ContactForces<double> { &set, lambda.data() }, out.data());
+            },
+            "contact aba accepted a null v");
+
+        // The Model overloads with contacts check that the workspace belongs to that model, as
+        // the overloads without do; a copy has the same dimensions, so only the identity differs.
+        const Model<double> copy = model;
+        Workspace<double> foreign(copy);
+        const auto foreign_rejected = [](auto&& call, const char* what) {
+            expect_throws_as<std::invalid_argument>(
+                call, std::string(what) + " accepted the workspace of another model");
+        };
+        foreign_rejected(
+            [&] {
+                articulus::aba(model, foreign, mq.data(), mv.data(), mtau.data(), none,
+                    ContactForces<double> { &set, lambda.data() }, out.data());
+            },
+            "contact aba");
+        foreign_rejected(
+            [&] {
+                articulus::rnea(model, foreign, mq.data(), mv.data(), mv.data(), none,
+                    ContactForces<double> { &set, lambda.data() }, out.data());
+            },
+            "contact rnea");
+        foreign_rejected(
+            [&] {
+                articulus::constrained_aba(model, foreign, set, mq.data(), mv.data(), mtau.data(),
+                    articulus::ConstraintSettings<double> { }, out.data(), forces.data());
+            },
+            "constrained_aba");
+        foreign_rejected(
+            [&] {
+                articulus::impulse_dynamics(model, foreign, set, mq.data(), mv.data(), 0.0,
+                    articulus::ConstraintSettings<double> { }, out.data(), forces.data());
+            },
+            "impulse_dynamics");
+        foreign_rejected(
+            [&] { articulus::delassus(model, foreign, set, mq.data(), G.data()); }, "delassus");
+        foreign_rejected(
+            [&] { articulus::contact_jacobian(model, foreign, set, mq.data(), Jc.data()); },
+            "contact_jacobian");
+        foreign_rejected(
+            [&] {
+                articulus::contact_acceleration(
+                    model, foreign, set, mq.data(), mv.data(), mv.data(), r.data());
+            },
+            "contact_acceleration");
 #endif
     }
 

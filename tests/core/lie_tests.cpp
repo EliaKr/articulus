@@ -324,6 +324,104 @@ namespace articulus_test::scalar_lie
         expect_small_rotation_result(difference, reference, "scalar difference()");
     }
 
+    // Partial-fraction forms of the inverse-Jacobian coefficient beta = (1 - alpha) / theta^2 and
+    // of beta'(theta) / theta, from (theta/2) cot(theta/2) = 1 - 2 theta^2 sum_k 1 / (a_k -
+    // theta^2) with a_k = (2 pi k)^2:
+    //   beta = 2 sum_k 1 / (a_k - theta^2),   beta' / theta = 4 sum_k 1 / (a_k - theta^2)^2.
+    // Every term is positive, so neither cancels at any angle below 2 pi. The tails beyond K are
+    // their midpoint integrals.
+    inline long double reference_beta(long double theta2)
+    {
+        const long double pi = 3.141592653589793238462643383279502884L;
+        const int K = 20000;
+        long double sum = 0;
+        for (int k = K; k >= 1; --k) {
+            sum += 1 / (4 * pi * pi * static_cast<long double>(k) * k - theta2);
+        }
+        const long double tail = K + 0.5L;
+        return 2 * (sum + 1 / (4 * pi * pi * tail));
+    }
+
+    inline long double reference_beta_dot_over_theta(long double theta2)
+    {
+        const long double pi = 3.141592653589793238462643383279502884L;
+        const int K = 20000;
+        long double sum = 0;
+        for (int k = K; k >= 1; --k) {
+            const long double a = 4 * pi * pi * static_cast<long double>(k) * k - theta2;
+            sum += 1 / (a * a);
+        }
+        const long double tail = K + 0.5L;
+        return 4 * (sum + 1 / (3 * 16 * pi * pi * pi * pi * tail * tail * tail));
+    }
+
+    // beta'(theta)/theta, and the SE(3) exponential's right Jacobian it enters, across 1e-6 .. 3
+    // rad. The closed form of beta'/theta cancels two terms of size 2/theta^4 against a value of
+    // 1/360, so it loses about 720 eps / theta^4 relative; the Taylor series covers theta < 2.
+    template <class T> void test_exp_right_jacobian_accuracy()
+    {
+        using LD = long double;
+        const LD eps = std::numeric_limits<T>::epsilon();
+        Random random(37);
+        const auto lift = [](const articulus::Vec3<T>& v) {
+            return articulus::Vec3<LD> { static_cast<LD>(v.x), static_cast<LD>(v.y),
+                static_cast<LD>(v.z) };
+        };
+        const auto max_difference = [](const articulus::Vec3<T>& a, const articulus::Vec3<LD>& b) {
+            return std::max({ std::fabs(static_cast<LD>(a.x) - b.x),
+                std::fabs(static_cast<LD>(a.y) - b.y), std::fabs(static_cast<LD>(a.z) - b.z) });
+        };
+
+        LD worst_beta_dot = 0;
+        LD worst_action = 0;
+        for (int step = 0; step <= 64; ++step) {
+            const double angle = std::pow(10.0, -6.0 + step * (6.0 + std::log10(3.0)) / 64.0);
+            const T theta = static_cast<T>(angle);
+            const T theta2 = theta * theta;
+            const LD beta_dot_reference = reference_beta_dot_over_theta(static_cast<LD>(theta2));
+            const LD beta_dot
+                = static_cast<LD>(articulus::SO3<T>::right_jacobian_beta_dot_over_theta(theta2));
+            worst_beta_dot = std::max(
+                worst_beta_dot, std::fabs(beta_dot - beta_dot_reference) / beta_dot_reference);
+
+            for (int trial = 0; trial < 8; ++trial) {
+                const articulus::Vec3<double> axis = random.axis();
+                const articulus::Vec3<T> phi { static_cast<T>(axis.x * angle),
+                    static_cast<T>(axis.y * angle), static_cast<T>(axis.z * angle) };
+                const articulus::Vec3<T> rho { static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)) };
+                const articulus::Twist6<T> direction {
+                    { static_cast<T>(random.uniform(-1.0, 1.0)),
+                        static_cast<T>(random.uniform(-1.0, 1.0)),
+                        static_cast<T>(random.uniform(-1.0, 1.0)) },
+                    { static_cast<T>(random.uniform(-1.0, 1.0)),
+                        static_cast<T>(random.uniform(-1.0, 1.0)),
+                        static_cast<T>(random.uniform(-1.0, 1.0)) }
+                };
+                const articulus::Twist6<T> value
+                    = articulus::SE3<T>::exp_right_jacobian_action({ phi, rho }, direction);
+
+                const articulus::Vec3<LD> w = lift(phi);
+                const LD w2 = w.squared_norm();
+                const articulus::Vec3<LD> p = articulus::SO3<LD>::left_jacobian(w) * lift(rho);
+                const articulus::Mat3<LD> jr = articulus::SO3<LD>::right_jacobian(w);
+                const articulus::Vec3<LD> correction
+                    = articulus::SE3<LD>::jacobian_correction_action(w, p, reference_beta(w2),
+                        reference_beta_dot_over_theta(w2), w2, lift(direction.angular));
+                const articulus::Vec3<LD> angular = jr * lift(direction.angular);
+                const articulus::Vec3<LD> linear = jr * (lift(direction.linear) - correction);
+                worst_action = std::max({ worst_action, max_difference(value.angular, angular),
+                    max_difference(value.linear, linear) });
+            }
+        }
+        std::cout << "  max relative beta_dot error " << static_cast<double>(worst_beta_dot / eps)
+                  << " eps, max absolute exp_right_jacobian_action error "
+                  << static_cast<double>(worst_action / eps) << " eps\n";
+        expect(worst_beta_dot <= 64 * eps, "right_jacobian_beta_dot_over_theta inaccurate");
+        expect(worst_action <= 64 * eps, "SE3::exp_right_jacobian_action inaccurate");
+    }
+
     // Quaternion::exp must be accurate at every angle. Its small-angle branch
     // once normalized (1, w/2), which is only correct to O(theta^2): up to ~1500
     // double eps (and ~20 float eps) just below the cutoff. The reference is an
@@ -484,6 +582,10 @@ namespace articulus_test::scalar_lie
                 [] { test_small_rotation_difference_accuracy<float>(); } },
             { "small_rotation_difference_accuracy<double>",
                 [] { test_small_rotation_difference_accuracy<double>(); } },
+            { "exp_right_jacobian_accuracy<float>",
+                [] { test_exp_right_jacobian_accuracy<float>(); } },
+            { "exp_right_jacobian_accuracy<double>",
+                [] { test_exp_right_jacobian_accuracy<double>(); } },
             { "quaternion_exp_accuracy<float>", [] { test_quaternion_exp_accuracy<float>(); } },
             { "quaternion_exp_accuracy<double>", [] { test_quaternion_exp_accuracy<double>(); } },
             { "se3_integrate_convention<float>", [] { test_se3_integrate_convention<float>(); } },

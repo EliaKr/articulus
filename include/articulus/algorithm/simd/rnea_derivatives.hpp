@@ -171,6 +171,13 @@ namespace articulus::simd
     template <class T, class BatchType>
     void rnea_derivatives(const Model<T>& model, BatchType& batch, T* dtau_dq, T* dtau_dv)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, batch.workspace());
+        const std::size_t nv2
+            = static_cast<std::size_t>(batch.batch_size()) * model.nv() * model.nv();
+        articulus::detail::require_buffer(dtau_dq, nv2, "dtau_dq output");
+        articulus::detail::require_buffer(dtau_dv, nv2, "dtau_dv output");
+#endif
         rnea_derivatives_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(),
             batch.a_data(), batch.external_forces_data(), dtau_dq, dtau_dv);
     }

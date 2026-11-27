@@ -4,11 +4,16 @@
 #include <articulus/algorithm/jacobian_time_derivative.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/rnea.hpp>
+#include <articulus/algorithm/simd/aba_derivatives.hpp>
+#include <articulus/algorithm/simd/crba.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/simd.hpp>
 
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -139,6 +144,44 @@ namespace articulus_test::simd_errors
         articulus::BatchState<T> accelerations(model, 1);
         expect_throws_as<std::logic_error>([&] { batch.download_accelerations(accelerations); },
             "SIMD generalized acceleration download before ABA is not rejected");
+    }
+
+    // The Batch and BatchView overloads with caller outputs check those outputs and the model,
+    // like the workspace overloads.
+    void test_batch_overload_outputs()
+    {
+        using T = float;
+        constexpr int width = 4;
+        constexpr int batch_size = 3;
+        const auto model = models::revolute_with_tool<T>();
+        const auto other = models::revolute_with_tool<T>();
+        articulus::simd::Batch<T, width> batch(model, batch_size);
+        articulus::BatchState<T> state(model, batch_size);
+        articulus::simd::BatchView<T, width> view(model, state);
+        std::vector<T> matrix(static_cast<std::size_t>(model.nv()) * model.nv() * batch_size);
+        T* none = nullptr;
+        const auto check = [&](auto& target, const char* what) {
+            expect_throws_as<std::invalid_argument>(
+                [&] { articulus::simd::crba(model, target, none); },
+                std::string(what) + " crba accepts a null M");
+            expect_throws_as<std::invalid_argument>(
+                [&] { articulus::simd::crba(other, target, matrix.data()); },
+                std::string(what) + " crba accepts another model");
+            expect_throws_as<std::invalid_argument>(
+                [&] { articulus::simd::inverse_mass_matrix(model, target, none); },
+                std::string(what) + " inverse_mass_matrix accepts a null Minv");
+            expect_throws_as<std::invalid_argument>(
+                [&] { articulus::simd::rnea_derivatives(model, target, matrix.data(), none); },
+                std::string(what) + " rnea_derivatives accepts a null dtau_dv");
+            expect_throws_as<std::invalid_argument>(
+                [&] {
+                    articulus::simd::aba_derivatives(
+                        model, target, matrix.data(), matrix.data(), none);
+                },
+                std::string(what) + " aba_derivatives accepts a null ddq_dtau");
+        };
+        check(batch, "Batch");
+        check(view, "BatchView");
     }
 
     // Center of mass, its Jacobian and the Jacobian time derivatives: null inputs and outputs,
@@ -356,6 +399,7 @@ namespace articulus_test::simd_errors
             { "buffers_and_parameters", [] { test_buffers_and_parameters(); } },
             { "batch_validation_and_download_lifecycle",
                 [] { test_batch_validation_and_download_lifecycle(); } },
+            { "batch_overload_outputs", [] { test_batch_overload_outputs(); } },
             { "center_of_mass_and_derivative_errors",
                 [] { test_center_of_mass_and_derivative_errors(); } },
         };

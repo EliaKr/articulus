@@ -11,6 +11,7 @@
 
 #include <cuda_runtime_api.h>
 
+#include <cmath>
 #include <cstddef>
 #include <random>
 #include <type_traits>
@@ -20,6 +21,7 @@
 #include "../support/cuda_mimic_batch.hpp"
 #include "../support/models.hpp"
 #include "../support/test_runner.hpp"
+using articulus_test::expect;
 using articulus_test::expect_near;
 
 namespace
@@ -714,6 +716,49 @@ template <class T> void test_cuda_inverse_mass_matvec_vjp_from_factors_models()
         articulus_test::cuda_mimic::make_mimic_model<T>(true));
 }
 
+// A robot whose kept factorization failed (a massless body followed by a collinear joint: the
+// forward poisoned its z) gets NaN cotangents from the kept-factor VJP, never finite garbage.
+template <class T> void test_cuda_inverse_mass_matvec_vjp_from_factors_failure()
+{
+    constexpr int batch_size = 5;
+    articulus::Model<T> model;
+    model.add_root();
+    model.add_body("massless", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+        articulus::SE3<T>::identity(), articulus::SpatialInertia<T> { });
+    model.add_body("tip", 1, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+        articulus::SE3<T> {
+            articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.3))), { T(0), T(0), T(0.3) } },
+        articulus::SpatialInertia<T>::from_com(T(1), { T(0.1), T(0), T(0) },
+            articulus::Mat3<T>(T(0.01), T(0), T(0), T(0), T(0.02), T(0), T(0), T(0), T(0.03))));
+    const int nv = model.nv();
+    articulus::BatchState<T> state(model, batch_size);
+    std::vector<T> x(static_cast<std::size_t>(nv) * batch_size, T(0.5));
+    std::vector<T> z_bar(x.size(), T(0.25));
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    batch.upload_state(state);
+    batch.upload_dtau(x);
+    batch.upload_inverse_mass_matvec_vjp_y_bar(z_bar);
+
+    const auto layout = articulus::cuda::detail::aba_factor_layout(batch);
+    T* kept = nullptr;
+    articulus::cuda::detail::check(
+        cudaMalloc(&kept, layout.entries() * sizeof(T)), "cudaMalloc kept factors");
+    articulus::cuda::detail::inverse_mass_matvec_keep_factors(device_model, batch, kept, nullptr);
+    articulus::cuda::detail::inverse_mass_matvec_vjp_from_factors(
+        device_model, batch, kept, nullptr);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "kept-factor Minv failure");
+    std::vector<T> q_bar, x_bar;
+    batch.download(batch.inverse_mass_matvec_vjp_q_bar_device(), q_bar);
+    batch.download(batch.inverse_mass_matvec_vjp_x_bar_device(), x_bar);
+    cudaFree(kept);
+    for (std::size_t i = 0; i < q_bar.size(); ++i) {
+        expect(std::isnan(q_bar[i]), "kept-factor Minv VJP of a failed robot: finite q_bar");
+        expect(std::isnan(x_bar[i]), "kept-factor Minv VJP of a failed robot: finite x_bar");
+    }
+}
+
 // The kept-center pair (algorithm/cuda/detail/centroidal_center.hpp) must give
 // cuda::centroidal_momentum_vjp()'s h and cotangents, with the batch's state and workspace
 // overwritten by another momentum between the two halves.
@@ -828,6 +873,10 @@ articulus_test::TestCases cuda_vjp_cases()
             [] { test_cuda_inverse_mass_matvec_vjp_from_factors_models<float>(); } },
         { "inverse_mass_matvec_vjp_from_factors<double>",
             [] { test_cuda_inverse_mass_matvec_vjp_from_factors_models<double>(); } },
+        { "inverse_mass_matvec_vjp_from_factors_failure<float>",
+            [] { test_cuda_inverse_mass_matvec_vjp_from_factors_failure<float>(); } },
+        { "inverse_mass_matvec_vjp_from_factors_failure<double>",
+            [] { test_cuda_inverse_mass_matvec_vjp_from_factors_failure<double>(); } },
         { "centroidal_momentum_vjp_from_center<float>",
             [] { test_cuda_centroidal_momentum_vjp_from_center_models<float>(); } },
         { "centroidal_momentum_vjp_from_center<double>",

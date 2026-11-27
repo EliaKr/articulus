@@ -844,6 +844,10 @@ namespace articulus::cuda
             if (!batch.has_contacts()) {
                 throw std::logic_error(std::string(name) + ": no contact set attached");
             }
+            if (batch.model_view().nv == 0 && batch.contact_force_dimension() > 0) {
+                throw std::invalid_argument(
+                    std::string(name) + ": contacts need a model with degrees of freedom");
+            }
         }
 
         template <class T> void validate(const ConstraintSettings<T>& settings)
@@ -1334,10 +1338,13 @@ namespace articulus::cuda
             }
         }
 
-        // Copies `count` device values (stream-ordered).
+        // Copies `count` device values (stream-ordered); nothing to do onto itself.
         template <class T>
         void copy(T* destination, const T* source, std::size_t count, cudaStream_t stream)
         {
+            if (destination == source || count == 0) {
+                return;
+            }
             detail::check(cudaMemcpyAsync(destination, source, count * sizeof(T),
                               cudaMemcpyDeviceToDevice, stream),
                 "cudaMemcpyAsync constraint copy");

@@ -49,6 +49,9 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
             require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            if (contacts.set == nullptr) {
+                throw std::invalid_argument("ContactForces has no contact set");
+            }
             require_contact_set(model, *contacts.set);
 #endif
             workspace.invalidate_body_state();
@@ -93,6 +96,9 @@ namespace articulus
     void contact_jacobian(
         const Model<T>& model, Workspace<T>& workspace, const ContactSet<T>& set, const T* q, T* Jc)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         contact_jacobian(model.view(), workspace, set, q, Jc);
     }
 
@@ -119,6 +125,9 @@ namespace articulus
     void contact_jacobian_transpose_matvec(const Model<T>& model, Workspace<T>& workspace,
         const ContactForces<T>& contacts, const T* q, T* y)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         contact_jacobian_transpose_matvec(model.view(), workspace, contacts, q, y);
     }
 
@@ -148,6 +157,9 @@ namespace articulus
     void contact_acceleration(const Model<T>& model, Workspace<T>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* a, T* r)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         contact_acceleration(model.view(), workspace, set, q, v, a, r);
     }
 

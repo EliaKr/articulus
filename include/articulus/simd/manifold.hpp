@@ -280,10 +280,12 @@ namespace articulus::simd::detail
         const P theta_squared = angular.squared_norm();
         const Mask<T, Width> small = theta_squared < P(math::constants<T>::small_angle_squared);
         const P theta = math::sqrt(theta_squared);
-        // Same evaluation as SO3::inverse_jacobian_coefficients:
+        // The closed form of SO3::inverse_jacobian_coefficients:
         // alpha = (theta/2) cot(theta/2) and beta = (1 - alpha) / theta^2, with
-        // no 1 - cos(theta) cancellation. Small lanes use safe values here and
-        // are replaced by the Taylor series below.
+        // no 1 - cos(theta) cancellation. Here beta only multiplies terms of size
+        // theta^2, so its absolute error stays about eps without the scalar
+        // version's longer series. Small lanes use safe values here and are
+        // replaced by the Taylor series below.
         const P half_angle = theta * T(0.5);
         const P safe_half_angle = select(small, P(T(1)), half_angle);
         const P safe_theta_squared = select(small, P(T(1)), theta_squared);

@@ -727,7 +727,7 @@ namespace articulus::cuda
         ~Batch()
         {
             for (std::size_t index = 0; index < own_arrays_.size(); ++index) {
-                if (own_arrays_[index] != nullptr) {
+                if (bound_[index]) {
                     array_member(static_cast<BatchArray>(index)) = own_arrays_[index];
                 }
             }
@@ -1209,7 +1209,7 @@ namespace articulus::cuda
             const std::size_t index = static_cast<std::size_t>(array);
             const std::size_t size = array_size(array);
             for (std::size_t other = 0; other < own_arrays_.size(); ++other) {
-                if (other == index || own_arrays_[other] == nullptr || size == 0) {
+                if (other == index || !bound_[other] || size == 0) {
                     continue;
                 }
                 const BatchArray bound = static_cast<BatchArray>(other);
@@ -1223,9 +1223,10 @@ namespace articulus::cuda
             ensure_array_storage(array);
             T*& member = array_member(array);
             bool* present = presence_flag(array);
-            if (own_arrays_[index] == nullptr) {
+            if (!bound_[index]) {
                 own_arrays_[index] = member;
                 own_presence_[index] = present != nullptr && *present;
+                bound_[index] = true;
             }
             member = data;
             if (present != nullptr) {
@@ -1238,11 +1239,12 @@ namespace articulus::cuda
         void unbind(BatchArray array)
         {
             const std::size_t index = static_cast<std::size_t>(array);
-            if (own_arrays_[index] == nullptr) {
+            if (!bound_[index]) {
                 return;
             }
             array_member(array) = own_arrays_[index];
             own_arrays_[index] = nullptr;
+            bound_[index] = false;
             if (bool* present = presence_flag(array)) {
                 *present = own_presence_[index];
             }
@@ -1266,7 +1268,7 @@ namespace articulus::cuda
 
         bool is_bound(BatchArray array) const
         {
-            return own_arrays_[static_cast<std::size_t>(array)] != nullptr;
+            return bound_[static_cast<std::size_t>(array)];
         }
 
         /** @brief The number of values of `array`, over the whole batch. */
@@ -1794,6 +1796,7 @@ namespace articulus::cuda
         // v_data()/tau_data().
         void upload_dq(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "dq");
             ensure_jvp_input_storage();
             detail::copy_to_device(
                 dq_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -1801,6 +1804,7 @@ namespace articulus::cuda
 
         void upload_dv(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "dv");
             ensure_jvp_input_storage();
             detail::copy_to_device(
                 dv_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -1808,6 +1812,7 @@ namespace articulus::cuda
 
         void upload_da(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "da");
             ensure_jvp_input_storage();
             detail::copy_to_device(
                 da_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -1815,6 +1820,7 @@ namespace articulus::cuda
 
         void upload_dtau(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "dtau");
             ensure_jvp_input_storage();
             detail::copy_to_device(
                 dtau_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -1912,6 +1918,7 @@ namespace articulus::cuda
         // as tau_data()/a_data().
         void upload_tau_bar(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "tau_bar");
             ensure_vjp_input_storage();
             detail::copy_to_device(
                 vjp_tau_bar_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -1919,6 +1926,7 @@ namespace articulus::cuda
 
         void upload_a_bar(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "a_bar");
             ensure_vjp_input_storage();
             detail::copy_to_device(
                 vjp_a_bar_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -2094,6 +2102,7 @@ namespace articulus::cuda
         // on inverse_mass_matvec_z_device()). Same robot-major layout.
         void upload_inverse_mass_matvec_vjp_y_bar(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "inverse_mass_matvec_vjp y_bar");
             ensure_inverse_mass_matvec_vjp_scratch_storage();
             detail::copy_to_device(inverse_mass_matvec_vjp_y_bar_, values.data(),
                 static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -2760,7 +2769,9 @@ namespace articulus::cuda
         int automatic_configuration_neutral_threads_ { };
         int automatic_configuration_random_threads_ { };
         int automatic_configuration_valid_threads_ { };
-        // The batch's own allocation of each bound array, by BatchArray; nullptr: not bound.
+        // Whether each array, by BatchArray, is bound to caller memory, and the batch's own
+        // allocation of each bound one (null for zero-size storage, so not the binding's flag).
+        std::array<bool, static_cast<std::size_t>(BatchArray::contact_force_bar) + 1> bound_ { };
         std::array<T*, static_cast<std::size_t>(BatchArray::contact_force_bar) + 1> own_arrays_ { };
         // Whether each bound array was present (presence_flag) before its binding.
         std::array<bool, static_cast<std::size_t>(BatchArray::contact_force_bar) + 1>
@@ -3417,6 +3428,20 @@ namespace articulus::cuda
             contact_host_index_.clear();
             contact_host_flags_.clear();
             contact_host_placement_.clear();
+        }
+
+        // nv values per robot, robot-major.
+        void require_coordinate_values(const std::vector<T>& values, const char* what) const
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (values.size() != static_cast<std::size_t>(model_.nv) * batch_size_) {
+                throw std::invalid_argument(
+                    std::string("CUDA ") + what + " input has an incorrect size");
+            }
+#else
+            (void)values;
+            (void)what;
+#endif
         }
 
         void require_contact_values(const std::vector<T>& values, const char* what) const

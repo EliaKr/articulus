@@ -116,12 +116,24 @@ cross-compiling or distributing binaries, for example with
 
 ## Release build flags
 
-Release builds use `-O3` (or `/O2` with MSVC) and, by default, host-native CPU
-instructions (`-march=native` with GCC/Clang-family compilers). This applies
-to Articulus and to the private dependency-cache builds, including Pinocchio.
+Release builds use `-O3` (or `/O2` with MSVC). Every configuration, Debug and
+RelWithDebInfo included, uses host-native CPU instructions by default
+(`-march=native` with GCC/Clang-family compilers), so each one compiles the
+same SIMD path: the SIMD width follows the compiler's target, and without AVX2
+the SIMD backend runs one robot at a time. The optimization level applies to
+Articulus and to the private dependency-cache builds, including Pinocchio.
 Set `ARTICULUS_ENABLE_NATIVE_ARCHITECTURE=OFF` for portable artifacts, or set
 `ARTICULUS_NATIVE_ARCHITECTURE` to a deployment baseline such as `x86-64-v3`.
-The native setting is intentionally not applied to Debug builds.
+An architecture already in `CMAKE_CXX_FLAGS` (every configuration) or
+`CMAKE_CXX_FLAGS_RELEASE` (Release) is kept instead.
+
+The SIMD math library (SLEEF wrappers, `src/simd/math.cpp`) is always compiled
+with AVX2 on x86-64. Compile the code that includes Articulus with AVX2 as well
+(the default, or an `x86-64-v3` or newer baseline): the width-8 `float` and
+width-4 `double` packs are AVX2 registers in that library and plain arrays
+without AVX2, so a non-AVX2 file that uses those pack types directly and is
+linked with it has two definitions of the same type. Articulus' own headers
+only call the library under AVX2, so this only concerns such hand-written uses.
 
 ## Dependency resolution modes
 

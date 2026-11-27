@@ -42,6 +42,9 @@ namespace articulus
         template <class T>
         void validate_contacts(const ModelView<T>& model, const ContactForces<T>& contacts)
         {
+            if (contacts.set == nullptr) {
+                throw std::invalid_argument("ContactForces has no contact set");
+            }
             if (contacts.set->num_bodies() != model.njoints) {
                 throw std::invalid_argument("ContactSet was built for another model");
             }

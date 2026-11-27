@@ -9,7 +9,8 @@
  *
  * The same quantities and conventions as the scalar `algorithm/constrained_dynamics.hpp`, for every robot of a
  * batch, with one contact set for the whole batch and the layouts of `simd/contacts.hpp`. The references are
- * `references[(robot * contacts + contact) * 7 + entry]`. Body-local wrenches (`external_forces`, and their
+ * `references[(robot * contacts + contact) * 7 + entry]`, each a unit quaternion @f$(w,x,y,z)@f$ and a position, as
+ * the scalar `constrained_aba`'s. The outputs must not alias the inputs or each other. Body-local wrenches (`external_forces`, and their
  * tangents for the JVPs) are in `aba`'s layout, `[(robot * num_bodies + body) * 6 + component]`. A pack
  * iterates until all its robots have converged; the result is the most refinements and the largest residual over
  * the batch.
@@ -107,6 +108,7 @@ namespace articulus::simd
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
             const T* references, bool cotangents, const ConstraintExternal<T>& external, Job&& job)
         {
+            articulus::detail::require_degrees_of_freedom(model.nv(), set);
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
             validate_constraint_settings(settings);
@@ -221,6 +223,7 @@ namespace articulus::simd
         ConstraintBatch<T> constraint_batch(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const T* q, std::size_t extra = 0)
         {
+            articulus::detail::require_degrees_of_freedom(model.nv(), set);
             // The direct paths take contact-value scratch before their first pass reserves it.
             workspace.reserve_constraints(set.size(), set.force_dimension());
             ConstraintBatch<T> d { };

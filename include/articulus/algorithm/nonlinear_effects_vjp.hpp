@@ -90,6 +90,9 @@ namespace articulus
         const T* q, const T* v, const T* h_bar, const SpatialForce<T>* external_forces,
         const ContactForces<T>& contacts, T* h, T* q_bar, T* v_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         nonlinear_effects_vjp(
             model.view(), workspace, vjp, q, v, h_bar, external_forces, contacts, h, q_bar, v_bar);
     }
