@@ -422,6 +422,84 @@ namespace articulus_test::scalar_lie
         expect(worst_action <= 64 * eps, "SE3::exp_right_jacobian_action inaccurate");
     }
 
+    // At theta = 2 k pi the left Jacobian of SO(3) is singular, but the SE(3) exponential's right
+    // Jacobian is finite: its action matches long-double central differences of Exp there and next
+    // to it, and the transpose action is its transpose.
+    template <class T> void test_exp_right_jacobian_at_full_turns()
+    {
+        using LD = long double;
+        const LD pi = 3.141592653589793238462643383279502884L;
+        const LD eps = std::numeric_limits<T>::epsilon();
+        Random random(41);
+        const auto lift = [](const articulus::Twist6<T>& t) {
+            return articulus::Twist6<LD> { { static_cast<LD>(t.angular.x),
+                                               static_cast<LD>(t.angular.y),
+                                               static_cast<LD>(t.angular.z) },
+                { static_cast<LD>(t.linear.x), static_cast<LD>(t.linear.y),
+                    static_cast<LD>(t.linear.z) } };
+        };
+        const auto random_twist = [&] {
+            return articulus::Twist6<T> { { static_cast<T>(random.uniform(-1.0, 1.0)),
+                                              static_cast<T>(random.uniform(-1.0, 1.0)),
+                                              static_cast<T>(random.uniform(-1.0, 1.0)) },
+                { static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)) } };
+        };
+        const auto dot = [](const articulus::Twist6<T>& a, const articulus::Twist6<T>& b) {
+            return static_cast<LD>(a.angular.dot(b.angular))
+                + static_cast<LD>(a.linear.dot(b.linear));
+        };
+        for (const LD angle :
+            { 2 * pi, 2 * pi * (1 + 1e-6L), 2 * pi * (1 - 1e-4L), 4 * pi, 6 * pi }) {
+            for (int trial = 0; trial < 8; ++trial) {
+                const articulus::Vec3<double> axis = random.axis();
+                articulus::Twist6<T> xi = random_twist();
+                xi.angular = { static_cast<T>(axis.x * angle), static_cast<T>(axis.y * angle),
+                    static_cast<T>(axis.z * angle) };
+                const articulus::Twist6<T> direction = random_twist();
+                const articulus::Twist6<T> cotangent = random_twist();
+                const articulus::Twist6<T> value
+                    = articulus::SE3<T>::exp_right_jacobian_action(xi, direction);
+                const articulus::Twist6<T> transpose
+                    = articulus::SE3<T>::exp_right_jacobian_transpose_action(xi, cotangent);
+
+                const LD h = 1e-5L;
+                const articulus::Twist6<LD> x = lift(xi);
+                const articulus::Twist6<LD> d = lift(direction);
+                const articulus::SE3<LD> base_inverse = articulus::SE3<LD>::exp(x).inverse();
+                const auto step = [&](LD sign) {
+                    const articulus::Twist6<LD> moved { x.angular + d.angular * (sign * h),
+                        x.linear + d.linear * (sign * h) };
+                    return (base_inverse * articulus::SE3<LD>::exp(moved)).log();
+                };
+                const articulus::Twist6<LD> plus = step(1);
+                const articulus::Twist6<LD> minus = step(-1);
+                const LD components[6][2] = {
+                    { value.angular.x, (plus.angular.x - minus.angular.x) / (2 * h) },
+                    { value.angular.y, (plus.angular.y - minus.angular.y) / (2 * h) },
+                    { value.angular.z, (plus.angular.z - minus.angular.z) / (2 * h) },
+                    { value.linear.x, (plus.linear.x - minus.linear.x) / (2 * h) },
+                    { value.linear.y, (plus.linear.y - minus.linear.y) / (2 * h) },
+                    { value.linear.z, (plus.linear.z - minus.linear.z) / (2 * h) },
+                };
+                const std::string where = " at theta " + std::to_string(static_cast<double>(angle));
+                for (const auto& [got, want] : components) {
+                    expect(std::isfinite(static_cast<double>(got)),
+                        "SE3::exp_right_jacobian_action not finite" + where);
+                    expect(std::fabs(got - want)
+                            <= std::max(LD(256) * eps, LD(1e-7)) * std::max(LD(1), std::fabs(want)),
+                        "SE3::exp_right_jacobian_action differs from Exp's differences" + where);
+                }
+                const LD forward = dot(value, cotangent);
+                const LD backward = dot(direction, transpose);
+                expect(std::fabs(forward - backward)
+                        <= LD(256) * eps * std::max(LD(1), std::fabs(forward)),
+                    "SE3::exp_right_jacobian_transpose_action is not the transpose" + where);
+            }
+        }
+    }
+
     // Quaternion::exp must be accurate at every angle. Its small-angle branch
     // once normalized (1, w/2), which is only correct to O(theta^2): up to ~1500
     // double eps (and ~20 float eps) just below the cutoff. The reference is an
@@ -582,6 +660,10 @@ namespace articulus_test::scalar_lie
                 [] { test_small_rotation_difference_accuracy<float>(); } },
             { "small_rotation_difference_accuracy<double>",
                 [] { test_small_rotation_difference_accuracy<double>(); } },
+            { "exp_right_jacobian_at_full_turns<float>",
+                [] { test_exp_right_jacobian_at_full_turns<float>(); } },
+            { "exp_right_jacobian_at_full_turns<double>",
+                [] { test_exp_right_jacobian_at_full_turns<double>(); } },
             { "exp_right_jacobian_accuracy<float>",
                 [] { test_exp_right_jacobian_accuracy<float>(); } },
             { "exp_right_jacobian_accuracy<double>",

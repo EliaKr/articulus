@@ -114,6 +114,74 @@ namespace articulus
                 WithQuaternion ? half_cosine : T(0), WithQuaternion ? half_sine / theta : T(0) };
         }
 
+        // What the SE(3) exponential's Jacobian needs besides exp_coefficients: c = (theta -
+        // sin)/theta^3 accurate at every angle (exp_coefficients' cancels at small angles, which
+        // its other users do not see: they multiply it by theta^2-sized terms), and the
+        // derivatives of b = (1 - cos)/theta^2 and of c with respect to theta^2,
+        //   b_dot = (a - 2 b) / (2 theta^2),   c_dot = (b - 3 c) / (2 theta^2),
+        // entire in theta^2, finite at every angle. Below theta^2 = 4 the three are Taylor
+        // series, with coefficients (-1)^k / (2k+3)!, (-1)^(k+1) (k+1) / (2k+4)! and
+        // (-1)^(k+1) (k+1) / (2k+5)!: 7 terms (float) or 12 (double) truncate below eps there;
+        // above it the closed forms are within a few eps of the terms they multiply.
+        struct ExpJacobianTerms
+        {
+            T c;
+            T b_dot;
+            T c_dot;
+        };
+
+        ARTICULUS_HD static ExpJacobianTerms exp_jacobian_terms(
+            T theta2, const ExpCoefficients& coefficients)
+        {
+            if (theta2 < T(4)) {
+                T c = T(0);
+                T b_dot = T(0);
+                T c_dot = T(0);
+                if constexpr (std::numeric_limits<T>::digits > 24) {
+                    c = T(-6.4469502843844736e-26);
+                    c = T(3.8681701706306841e-23) + theta2 * c;
+                    c = T(-1.9572941063391263e-20) + theta2 * c;
+                    c = T(8.2206352466243295e-18) + theta2 * c;
+                    c = T(-2.8114572543455206e-15) + theta2 * c;
+                    b_dot = T(2.9755155158697568e-26);
+                    b_dot = T(-1.7729113282057301e-23) + theta2 * b_dot;
+                    b_dot = T(8.8967913924505729e-21) + theta2 * b_dot;
+                    b_dot = T(-3.6992858609809485e-18) + theta2 * b_dot;
+                    b_dot = T(1.249536557486898e-15) + theta2 * b_dot;
+                    c_dot = T(1.1020427836554655e-27);
+                    c_dot = T(-7.0916453128229206e-25) + theta2 * c_dot;
+                    c_dot = T(3.8681701706306839e-22) + theta2 * c_dot;
+                    c_dot = T(-1.7615646957052136e-19) + theta2 * c_dot;
+                    c_dot = T(6.5765081972994636e-17) + theta2 * c_dot;
+                }
+                c = T(7.6471637318198164e-13) + theta2 * c;
+                c = T(-1.6059043836821613e-10) + theta2 * c;
+                c = T(2.505210838544172e-08) + theta2 * c;
+                c = T(-2.7557319223985893e-06) + theta2 * c;
+                c = T(0.00019841269841269841) + theta2 * c;
+                c = T(-0.0083333333333333332) + theta2 * c;
+                c = T(0.16666666666666666) + theta2 * c;
+                b_dot = T(-3.3456341326711696e-13) + theta2 * b_dot;
+                b_dot = T(6.882447358637835e-11) + theta2 * b_dot;
+                b_dot = T(-1.043837849393405e-08) + theta2 * b_dot;
+                b_dot = T(1.1022927689594355e-06) + theta2 * b_dot;
+                b_dot = T(-7.4404761904761911e-05) + theta2 * b_dot;
+                b_dot = T(0.0027777777777777779) + theta2 * b_dot;
+                b_dot = T(-0.041666666666666664) + theta2 * b_dot;
+                c_dot = T(-1.9680200780418645e-14) + theta2 * c_dot;
+                c_dot = T(4.5882982390918896e-12) + theta2 * c_dot;
+                c_dot = T(-8.0295219184108074e-10) + theta2 * c_dot;
+                c_dot = T(1.0020843354176688e-07) + theta2 * c_dot;
+                c_dot = T(-8.2671957671957678e-06) + theta2 * c_dot;
+                c_dot = T(0.00039682539682539683) + theta2 * c_dot;
+                c_dot = T(-0.0083333333333333332) + theta2 * c_dot;
+                return { c, b_dot, c_dot };
+            }
+            const T half_over_theta2 = T(0.5) / theta2;
+            return { coefficients.c, (coefficients.a - T(2) * coefficients.b) * half_over_theta2,
+                (coefficients.b - T(3) * coefficients.c) * half_over_theta2 };
+        }
+
         // exp(w) from the coefficients a and b of exp_coefficients.
         ARTICULUS_HD static SO3 exp_from_coefficients(const Vec3<T>& tangent, T theta2, T a, T b)
         {
@@ -384,8 +452,8 @@ namespace articulus
         // clang-format off
         /**
          * @brief Derivative of `inverse_jacobian_coefficients().beta` with respect to
-         * @f$\theta@f$, divided by @f$\theta@f$. Used only by `SE3::exp_right_jacobian_action`
-         * and its transpose (the SE(3) exponential's Jacobian "Q" block).
+         * @f$\theta@f$, divided by @f$\theta@f$. Used only by `SE3::log_right_jacobian_action`
+         * and its transpose.
          * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
