@@ -81,6 +81,9 @@ namespace articulus::simd::detail
     // Spins on `ready` for at most `spin_time`, then returns whether it became true.
     template <class Ready> bool spin_until(Ready&& ready, std::chrono::nanoseconds spin_time)
     {
+        if (spin_time <= std::chrono::nanoseconds::zero()) {
+            return ready();
+        }
         const auto deadline = std::chrono::steady_clock::now() + spin_time;
         for (;;) {
             for (int i = 0; i < 64; ++i) {
@@ -517,7 +520,7 @@ namespace articulus::simd
         {
             if (!jvp_storage_.ready) {
                 const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
-                const std::size_t packed = static_cast<std::size_t>(thread_pool_.thread_count());
+                const std::size_t packed = static_cast<std::size_t>(thread_pool_->thread_count());
                 jvp_storage_.tangent_velocity.resize(bodies * packed);
                 jvp_storage_.tangent_acceleration.resize(bodies * packed);
                 jvp_storage_.tangent_force.resize(bodies * packed);
@@ -551,7 +554,7 @@ namespace articulus::simd
         {
             if (!vjp_storage_.ready) {
                 const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
-                const std::size_t packed = static_cast<std::size_t>(thread_pool_.thread_count());
+                const std::size_t packed = static_cast<std::size_t>(thread_pool_->thread_count());
                 vjp_storage_.velocity_cotangent.resize(bodies * packed);
                 vjp_storage_.acceleration_cotangent.resize(bodies * packed);
                 vjp_storage_.force_cotangent.resize(bodies * packed);
@@ -600,7 +603,7 @@ namespace articulus::simd
         {
             if (derivative_storage_.subtree.offset.empty()) {
                 const std::size_t nv = static_cast<std::size_t>(model_->nv());
-                const std::size_t packed = static_cast<std::size_t>(thread_pool_.thread_count());
+                const std::size_t packed = static_cast<std::size_t>(thread_pool_->thread_count());
                 derivative_storage_.subtree = articulus::detail::build_subtree_columns(*model_);
                 derivative_storage_.subtree_total = derivative_storage_.subtree.offset.back();
                 derivative_storage_.subtree_force.resize(
@@ -621,7 +624,7 @@ namespace articulus::simd
             if (!storage.derivatives_ready) {
                 const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
                 const std::size_t nv = static_cast<std::size_t>(model_->nv());
-                const std::size_t packed = static_cast<std::size_t>(thread_pool_.thread_count());
+                const std::size_t packed = static_cast<std::size_t>(thread_pool_->thread_count());
                 storage.world_v.resize(bodies * packed);
                 storage.world_a.resize(bodies * packed);
                 storage.inertia6.resize(bodies * packed);
@@ -657,7 +660,10 @@ namespace articulus::simd
         { }
 
     private:
-        Workspace(const Model<T>& model, int batch_size, int threads, ExternalThreadTeam team) :
+        // `shared_pool`: run on that pool (the mimic tree workspace on its parent's, which never
+        // runs at the same time) instead of starting one.
+        Workspace(const Model<T>& model, int batch_size, int threads, ExternalThreadTeam team,
+            detail::ThreadPool* shared_pool = nullptr) :
             model_(&model),
             batch_size_(batch_size),
             packed_batch_size_(checked_packed_batch_size(batch_size)),
@@ -708,7 +714,11 @@ namespace articulus::simd
             articulated_D_inverse_scalar_(
                 static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
             articulated_u_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
-            thread_pool_(checked_thread_count(threads, packed_batch_size_), team)
+            own_thread_pool_(shared_pool != nullptr
+                    ? nullptr
+                    : std::make_unique<detail::ThreadPool>(
+                          checked_thread_count(threads, packed_batch_size_), team)),
+            thread_pool_(shared_pool != nullptr ? shared_pool : own_thread_pool_.get())
         {
             const ModelView<T> model_view = model.view();
             for (int body = 0; body < model.num_bodies(); ++body) {
@@ -737,9 +747,9 @@ namespace articulus::simd
             if (model.num_mimic_joints() > 0) {
                 mimic_view_ = model_view;
                 tree_model_ = std::make_unique<Model<T>>(model.independent_copy());
-                tree_workspace_ = team.parallel != nullptr
-                    ? std::make_unique<Workspace>(*tree_model_, batch_size, team)
-                    : std::make_unique<Workspace>(*tree_model_, batch_size, threads);
+                // The same batch, so the same threads and per-worker scratch, on this pool.
+                tree_workspace_ = std::unique_ptr<Workspace>(
+                    new Workspace(*tree_model_, batch_size, threads, team, thread_pool_));
                 const std::size_t batch = static_cast<std::size_t>(batch_size);
                 tree_state_.nt = model.tree_nv();
                 tree_state_.ntq = model.tree_nq();
@@ -766,10 +776,10 @@ namespace articulus::simd
         const Model<T>& model() const { return *model_; }
         int batch_size() const { return batch_size_; }
         int packed_batch_size() const { return packed_batch_size_; }
-        int thread_count() const { return thread_pool_.thread_count(); }
+        int thread_count() const { return thread_pool_->thread_count(); }
 
         /** @brief Whether the jobs run on an `ExternalThreadTeam`. */
-        bool uses_external_team() const { return thread_pool_.uses_external_team(); }
+        bool uses_external_team() const { return thread_pool_->uses_external_team(); }
 
         bool has_body_poses() const { return body_poses_valid_; }
         bool has_frame_poses() const { return frame_poses_valid_; }
@@ -859,7 +869,7 @@ namespace articulus::simd
         T* output_tiles(std::size_t per_worker)
         {
             const std::size_t size
-                = per_worker * static_cast<std::size_t>(thread_pool_.thread_count());
+                = per_worker * static_cast<std::size_t>(thread_pool_->thread_count());
             if (output_tiles_.size() < size) {
                 output_tiles_.resize(size);
             }
@@ -873,7 +883,7 @@ namespace articulus::simd
                 throw std::invalid_argument("SIMD parallel-for count cannot be negative");
             }
 #endif
-            thread_pool_.parallel_for(count, std::forward<Function>(function));
+            thread_pool_->parallel_for(count, std::forward<Function>(function));
         }
 
         // Packed state is traversed pack-major: one SIMD pack walks the complete
@@ -1520,7 +1530,7 @@ namespace articulus::simd
                 DerivativeStorage& derivative = minv_storage();
                 const ModelView<T>& view = mimic_view_;
                 MimicStorage& m = mimic_storage_;
-                const std::size_t slots = static_cast<std::size_t>(thread_pool_.thread_count());
+                const std::size_t slots = static_cast<std::size_t>(thread_pool_->thread_count());
                 const int bodies = view.njoints;
                 m.K = static_cast<std::size_t>(view.alive_offset[bodies]);
                 m.sq_offset.assign(static_cast<std::size_t>(bodies) + 1, 0);
@@ -2007,7 +2017,8 @@ namespace articulus::simd
         bool jacobians_valid_ { false };
         bool jacobian_rates_valid_ { false };
         bool frame_accelerations_valid_ { false };
-        mutable detail::ThreadPool thread_pool_;
+        std::unique_ptr<detail::ThreadPool> own_thread_pool_;
+        detail::ThreadPool* thread_pool_ { };
 
         // Mimic-joint support (all empty for models without mimic joints).
         ModelView<T> mimic_view_ { };

@@ -3,6 +3,7 @@
 #include <articulus/simd.hpp>
 
 #include <atomic>
+#include <filesystem>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #if defined(__unix__) || defined(__APPLE__)
+#include <sched.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -192,6 +194,49 @@ namespace articulus_test::simd_thread_team
     }
 #endif
 
+#if defined(__linux__)
+    int process_threads()
+    {
+        int count = 0;
+        for (const auto& entry : std::filesystem::directory_iterator("/proc/self/task")) {
+            static_cast<void>(entry);
+            ++count;
+        }
+        return count;
+    }
+
+    // A mimic model's tree workspace runs on its parent's pool: one pool of workers, not two.
+    template <class T> void test_mimic_workspace_starts_one_pool()
+    {
+        constexpr int width = articulus::simd::native_width_v<T>;
+        const articulus::Model<T> model = simd_mimic::make_model<T>();
+        const int before = process_threads();
+        articulus::simd::Workspace<T, width> workspace(model, width * 8, 4);
+        expect(process_threads() - before == workspace.thread_count() - 1,
+            "a mimic workspace starts one pool's workers");
+    }
+
+    // The automatic thread count counts only the cores the process may run on.
+    void test_core_count_follows_the_affinity()
+    {
+        cpu_set_t allowed;
+        CPU_ZERO(&allowed);
+        expect(sched_getaffinity(0, sizeof(allowed), &allowed) == 0, "sched_getaffinity");
+        int first = 0;
+        while (!CPU_ISSET(first, &allowed)) {
+            ++first;
+        }
+        expect(forked([first] {
+            cpu_set_t one;
+            CPU_ZERO(&one);
+            CPU_SET(first, &one);
+            return sched_setaffinity(0, sizeof(one), &one) == 0
+                && articulus::simd::detail::count_physical_cores() == 1;
+        }),
+            "one allowed CPU is one core");
+    }
+#endif
+
     template <class T> void test_invalid_team()
     {
         const articulus::Model<T> model = models::branching_tree<T>();
@@ -231,6 +276,11 @@ namespace articulus_test::simd_thread_team
             { "invalid_team<double>", [] { test_invalid_team<double>(); } },
 #if defined(__unix__) || defined(__APPLE__)
             { "pool_survives_fork<double>", [] { test_pool_survives_fork<double>(); } },
+#endif
+#if defined(__linux__)
+            { "mimic_workspace_starts_one_pool<double>",
+                [] { test_mimic_workspace_starts_one_pool<double>(); } },
+            { "core_count_follows_the_affinity", [] { test_core_count_follows_the_affinity(); } },
 #endif
         };
     }

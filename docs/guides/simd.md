@@ -104,7 +104,9 @@ On the CPU every copy is a plain memory copy, but at a few hundred nanoseconds o
 
 ## Threads
 
-- **`threads`:** `1` runs serially, `n` uses `n` threads, `0` one per physical core (at most one per pack).
+- **`threads`:** `1` runs serially, `n` uses `n` threads, `0` one per physical core the process may run on
+  (its CPU affinity and a cgroup's CPU quota, as `taskset`, SLURM or Docker's `--cpus` set them), at most one
+  per pack.
 - **The workers** start with the workspace and process whole packs; the recursion inside a pack follows
   the model's order.
 - **One call at a time** per workspace. Reuse it from the calling thread across the loop.
