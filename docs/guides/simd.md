@@ -108,6 +108,9 @@ On the CPU every copy is a plain memory copy, but at a few hundred nanoseconds o
 - **The workers** start with the workspace and process whole packs; the recursion inside a pack follows
   the model's order.
 - **One call at a time** per workspace. Reuse it from the calling thread across the loop.
+- **After `fork()`** (`multiprocessing`, a `DataLoader`'s workers), a workspace inherited from the parent
+  starts threads of its own in the child at its first threaded call. The parent's thread handles are
+  left behind, a few bytes per thread.
 - **Inside PyTorch,** `articulus.torch` can run on PyTorch's own OpenMP threads instead
   ([PyTorch](pytorch.md#pytorchs-threads)).
 
