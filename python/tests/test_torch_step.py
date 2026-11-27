@@ -309,3 +309,27 @@ def test_step_rollout_captures_in_a_cuda_graph():
     actual = graphed(base, joints, v, u)
     for a, b in zip(actual, expected):
         torch.testing.assert_close(a, b, atol=1e-10, rtol=1e-9)
+
+
+@cuda
+def test_cuda_graph_takes_configurations_and_keeps_requires_grad():
+    """A Configuration argument is an input of the graph like a tensor (not a constant fixed at
+    capture), and an argument that requires grad gives an input that does, which a
+    torch.autograd.grad inside the graph differentiates with respect to."""
+    model, _ = legged()
+
+    def state(seed):
+        xi, joints, v, tau = floating_state(model, 4, "cuda", seed=seed)
+        q = at.Configuration.from_blocks(model, at.SE3.exp(xi.detach()), joints.detach())
+        return q, v.detach(), tau
+
+    def accelerations(q, v, tau):
+        a = at.aba(model, q, v, tau)
+        (tau_bar,) = torch.autograd.grad(a.square().sum(), tau)
+        return a.detach(), tau_bar
+
+    graphed = at.cuda_graph(accelerations, *state(31))
+    for seed in (32, 33):
+        arguments = state(seed)
+        for got, want in zip(graphed(*arguments), accelerations(*arguments)):
+            torch.testing.assert_close(got, want, atol=1e-10, rtol=1e-9)

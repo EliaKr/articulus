@@ -353,10 +353,11 @@ base_T, joints_T, v_T = graphed(base, joints, v)    # replay, with any arguments
 
 - **Why:** at small batches a loop costs what launching its kernels costs. A graph replays every kernel
   without Python, autograd or launch overhead.
-- **Arguments:** tensors, poses, and tuples, lists and dicts of these, on CUDA. Anything else is fixed at
-  capture.
+- **Arguments:** tensors, poses, `Configuration`s, and tuples, lists and dicts of these, all on one CUDA
+  device. Anything else is fixed at capture.
 - **Everything is captured,** a `torch.autograd.grad` inside included, so a whole training step can be one
-  graph. The graph has no autograd connection to its arguments.
+  graph. The graph's inputs require grad where the example arguments do, so the function can
+  differentiate with respect to them. The graph has no autograd connection to its arguments.
 - **Outputs** are the graph's own tensors, overwritten by the next call: `.clone()` what must outlive it.
 - **Rules:** the same kernels on every call. No data-dependent Python control flow, no host transfers or
   synchronizations (`.item()`, `.cpu()`, CPU tensors, `torch.linalg.solve`; use `torch.linalg.solve_ex`).
