@@ -151,6 +151,9 @@ batch's own arrays and bound arrays, in C++ and Python, and times them.
 - **`out=`** is a tensor, or a tuple with an entry per output (`None` to allocate that one). Each must be
   contiguous, on the batch's device and dtype, with the batch first: `(batch, nv, nv)` serves a matrix.
   With `out=`, a call allocates nothing, so a loop of them can be captured in a CUDA graph.
+- **Outputs the call allocates** come from PyTorch's caching allocator on the call's `stream=`, as if that
+  stream were current: PyTorch's stream rules apply to them as to any tensor made there, so using one on
+  another stream needs `wait_stream` and `record_stream`.
 - **Output shapes:** matrices `(batch, nv * nv)`, row-major per robot; Jacobians `(batch, nv * rows)`,
   columns contiguous; body poses `(batch, num_bodies * 12)`, each rotation row-major then the translation;
   motions `(batch, num_bodies * 6)`, angular first.
