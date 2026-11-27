@@ -449,7 +449,9 @@ namespace articulus::urdf
             }
             record.info.name = record.name;
             record.info.limits = joint_limits(joint, record.type);
-            joint_dynamics(joint, record.info);
+            if (record.type != "fixed") { // a fixed joint has no motion to damp: not read
+                joint_dynamics(joint, record.info);
+            }
             if (const auto* mimic = joint->FirstChildElement("mimic")) {
                 if (!options.allow_mimic_joints && !options.constrain_mimic_joints) {
                     throw std::invalid_argument(
@@ -657,6 +659,9 @@ namespace articulus::urdf
         std::size_t added_components = 1;
         while (added_components < components.size()) {
             bool progress = false;
+            // A joint whose parent is in but whose mimic source is not: if nothing else can be
+            // added, the source is its descendant or the mimic joints form a cycle.
+            const JointRecord* waiting_on_mimic = nullptr;
             for (int component = 0; component < static_cast<int>(components.size()); ++component) {
                 if (component_body[component] >= 0 || incoming_joint[component] < 0) {
                     continue;
@@ -681,6 +686,7 @@ namespace articulus::urdf
                     mimic_source_body = component_body[component_of[link_index.at(source.child)]];
                     if (mimic_source_body < 0) {
                         // The source joint's body is added first (a mimic body needs it).
+                        waiting_on_mimic = &joint;
                         continue;
                     }
                 }
@@ -711,6 +717,12 @@ namespace articulus::urdf
                             unique_frame_name(frame.name, used_frame_names), body, frame_to_body);
                     }
                 }
+            }
+            if (!progress && waiting_on_mimic != nullptr) {
+                throw std::invalid_argument("URDF mimic joint " + waiting_on_mimic->name
+                    + " follows joint " + waiting_on_mimic->mimic_joint
+                    + ", which is its descendant or follows it in turn: a mimic joint's source "
+                      "must come before it in the tree");
             }
             if (!progress) {
                 throw std::invalid_argument("URDF joint graph is disconnected or cyclic");

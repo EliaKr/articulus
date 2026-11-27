@@ -331,3 +331,22 @@ def test_three_js_is_served_by_the_viewer(model):
     assert len(served) == 7         # three.js, 4 add-ons and the 2 modules they import
     assert get(port, "/vendor/three-0.160.0/LICENSE")[0] == 404
     assert get(port, "/vendor/missing.js")[0] == 404
+
+
+def test_only_well_formed_colors_are_used(tmp_path):
+    """A URDF color is four finite numbers in [0, 1] and nothing more; any other rgba is ignored
+    (the shape keeps no color) instead of reaching the scene."""
+    colors = ["1 0 0 1", "0.5 0.5 0.5 1 extra", "2 0 0 1", "nan 0 0 1", "0.1 0.2 0.3"]
+    visuals = "".join(f'<visual><geometry><box size="1 1 1"/></geometry>'
+                      f'<material name="m{i}"><color rgba="{rgba}"/></material></visual>'
+                      for i, rgba in enumerate(colors))
+    urdf = tmp_path / "r.urdf"
+    urdf.write_text(f"""<robot name="r"><link name="base"><inertial><mass value="1"/>
+<inertia ixx="0.1" ixy="0" ixz="0" iyy="0.1" iyz="0" izz="0.1"/></inertial>{visuals}</link></robot>""")
+    viewer = arti.viz.Viewer(arti.load_urdf(str(urdf)), str(urdf), port=0)
+    tab, reader, scene = open_tab(viewer)
+    tab.close()
+    shapes = [shape for body in scene["models"][0]["bodies"] for shape in body["shapes"]]
+    assert len(shapes) == len(colors)
+    assert shapes[0].get("color") == [1, 0, 0, 1]
+    assert all("color" not in shape for shape in shapes[1:])

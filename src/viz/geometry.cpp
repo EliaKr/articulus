@@ -7,6 +7,7 @@
 #include <locale>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 
@@ -122,9 +123,19 @@ namespace articulus::viz
             }
             std::istringstream stream(rgba);
             stream.imbue(std::locale::classic());
+            // Exactly four finite components in [0, 1]; anything else is not a color.
             std::array<double, 4> value { 1.0, 1.0, 1.0, 1.0 };
             if (!(stream >> value[0] >> value[1] >> value[2] >> value[3])) {
                 return false;
+            }
+            std::string rest;
+            if (stream >> rest) {
+                return false;
+            }
+            for (const double component : value) {
+                if (!std::isfinite(component) || component < 0.0 || component > 1.0) {
+                    return false;
+                }
             }
             out = value;
             return true;

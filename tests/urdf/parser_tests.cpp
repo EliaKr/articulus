@@ -267,6 +267,54 @@ namespace articulus_test::urdf_parser
 
     // The full inertia tensor must be positive semi-definite, not only its diagonal; a
     // tensor that is so up to the file's printed rounding still loads.
+    // <dynamics> belongs to joints that move: a fixed joint's is not read (a negative damping
+    // there no longer fails), a revolute joint's still is.
+    void test_fixed_joint_dynamics_are_ignored()
+    {
+        const auto robot = [](const char* type) {
+            return std::string("<robot name=\"d\"><link name=\"base\"/><link name=\"tip\">")
+                + "<inertial><mass value=\"1\"/><inertia ixx=\"0.1\" ixy=\"0\" ixz=\"0\" "
+                + "iyy=\"0.1\" iyz=\"0\" izz=\"0.1\"/></inertial></link>"
+                + "<joint name=\"j\" type=\"" + type + "\"><parent link=\"base\"/>"
+                + "<child link=\"tip\"/><axis xyz=\"0 0 1\"/>"
+                + "<limit lower=\"-1\" upper=\"1\" effort=\"1\" velocity=\"1\"/>"
+                + "<dynamics damping=\"-1\" friction=\"-1\"/></joint></robot>";
+        };
+        articulus::urdf::parse(robot("fixed"));
+        expect_throws_as<std::invalid_argument>([&] { articulus::urdf::parse(robot("revolute")); },
+            "a revolute joint's negative damping must fail");
+    }
+
+    // A mimic joint whose source is its own descendant names both joints.
+    void test_mimic_source_after_its_joint()
+    {
+        const std::string inertial = "<inertial><mass value=\"1\"/><inertia ixx=\"0.1\" "
+                                     "ixy=\"0\" ixz=\"0\" iyy=\"0.1\" iyz=\"0\" "
+                                     "izz=\"0.1\"/></inertial>";
+        const auto joint = [](const char* name, const char* parent, const char* child,
+                               const char* extra) {
+            return std::string("<joint name=\"") + name + "\" type=\"revolute\"><parent link=\""
+                + parent + "\"/><child link=\"" + child
+                + "\"/><axis xyz=\"0 0 1\"/><limit lower=\"-1\" upper=\"1\" effort=\"1\" "
+                  "velocity=\"1\"/>"
+                + extra + "</joint>";
+        };
+        const std::string xml = "<robot name=\"m\"><link name=\"base\"/><link name=\"a\">"
+            + inertial + "</link><link name=\"b\">" + inertial + "</link>"
+            + joint("first", "base", "a", "<mimic joint=\"second\"/>")
+            + joint("second", "a", "b", "") + "</robot>";
+        articulus::urdf::UrdfOptions options;
+        options.constrain_mimic_joints = true;
+        std::string message;
+        try {
+            articulus::urdf::parse(xml, options);
+        } catch (const std::invalid_argument& error) {
+            message = error.what();
+        }
+        expect(message.find("mimic joint first follows joint second") != std::string::npos,
+            "a mimic joint behind its source names both joints, got: " + message);
+    }
+
     void test_inertia_tensor_definiteness()
     {
         const auto link_with = [](const char* inertia) {
@@ -338,6 +386,8 @@ namespace articulus_test::urdf_parser
             { "floating_joint_behind_a_fixed_root",
                 [] { test_floating_joint_behind_a_fixed_root(); } },
             { "load_file_inputs", [] { test_load_file_inputs(); } },
+            { "fixed_joint_dynamics_are_ignored", [] { test_fixed_joint_dynamics_are_ignored(); } },
+            { "mimic_source_after_its_joint", [] { test_mimic_source_after_its_joint(); } },
         };
     }
 
