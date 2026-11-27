@@ -8,13 +8,16 @@
 #include <articulus/simd.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../support/constrained_parity.hpp"
 #include "../support/contact_parity.hpp"
+#include "../support/indefinite_models.hpp"
 #include "../support/models.hpp"
 #include "../support/per_robot_parameters.hpp"
 #include "../support/simd_mimic_model.hpp"
@@ -560,8 +563,37 @@ namespace articulus_test::simd_constrained
             settings_of<T>(true), sizeof(T) == 8 ? T(1e-9) : T(2e-3), "per-robot");
     }
 
+    // Lanes whose joint-space inertia is not positive definite (with validation) come out NaN in
+    // every output: the coordinates (a, v_plus) and the contact forces (lambda, impulses).
+    template <class T, int Width> void test_indefinite_inertia_is_poisoned()
+    {
+        namespace simd = articulus::simd;
+        const articulus::Model<T> model = indefinite::indefinite_contact_model<T>();
+        const articulus::ContactSet<T> set(model, indefinite::indefinite_contacts());
+        const int batch = Width + 1;
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        const std::size_t dim = static_cast<std::size_t>(set.force_dimension());
+        articulus::BatchState<T> state(model, batch);
+        simd::Workspace<T, Width> ws(model, batch, 1);
+        std::vector<T> a(nv * batch, T(555)), lambda(dim * batch, T(555));
+        simd::constrained_aba(model, ws, set, state.q.data(), state.v.data(), state.tau.data(),
+            ConstraintSettings<T> { }, a.data(), lambda.data());
+        std::vector<T> v_plus(nv * batch, T(555)), impulse(dim * batch, T(555));
+        simd::impulse_dynamics(model, ws, set, state.q.data(), state.v.data(), T(0),
+            ConstraintSettings<T> { }, v_plus.data(), impulse.data());
+        for (const auto& [name, values] : { std::pair { "a", &a }, std::pair { "lambda", &lambda },
+                 std::pair { "v_plus", &v_plus }, std::pair { "impulse", &impulse } }) {
+            for (const T value : *values) {
+                expect(std::isnan(value),
+                    std::string("SIMD ") + name + " of an indefinite inertia is not NaN");
+            }
+        }
+    }
+
     template <class T, int Width> void add_cases(TestCases& cases, const std::string& suffix)
     {
+        cases.push_back({ "indefinite_inertia_is_poisoned" + suffix,
+            [] { test_indefinite_inertia_is_poisoned<T, Width>(); } });
         cases.push_back({ "warm_start" + suffix, [] {
                              test_warm_start<T, Width>(
                                  models::floating_hinge<double>().template cast<T>());

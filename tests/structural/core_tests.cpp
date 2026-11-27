@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/indefinite_models.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::structural_core
@@ -206,6 +207,24 @@ namespace articulus_test::structural_core
         expect(model.gravity().z == -9.81, "rejected gravity was applied");
     }
 
+    // The default build checks no pivot in ABA, but a negative mimic cluster must still give a
+    // NaN (never a solve on a half-factored block), and the load-time check must still name it.
+    void test_negative_mimic_cluster()
+    {
+        const articulus::Model<double> model = indefinite::negative_mimic_cluster<double>();
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::check_joint_space_inertia(model); },
+            "check_joint_space_inertia accepted a negative mimic cluster");
+        articulus::Workspace<double> workspace(model);
+        std::vector<double> q(static_cast<std::size_t>(model.nq()), 0.0);
+        std::vector<double> zero(static_cast<std::size_t>(model.nv()), 0.0);
+        std::vector<double> a(static_cast<std::size_t>(model.nv()), 0.0);
+        articulus::aba(model, workspace, q.data(), zero.data(), zero.data(), a.data());
+        for (const double value : a) {
+            expect(!std::isfinite(value), "ABA of a negative mimic cluster gave a finite result");
+        }
+    }
+
     void test_batch_state_size()
     {
         const articulus::Model<double> model = make_chain();
@@ -224,6 +243,7 @@ namespace articulus_test::structural_core
             { "joint_limits_and_dynamics", [] { test_joint_limits_and_dynamics(); } },
             { "gravity", [] { test_gravity(); } },
             { "batch_state_size", [] { test_batch_state_size(); } },
+            { "negative_mimic_cluster", [] { test_negative_mimic_cluster(); } },
         };
     }
 
