@@ -192,10 +192,10 @@ Reversing velocity too early would miss the paths that pass through acceleration
 
 ## A powerful check: match the JVP and VJP pairings
 
-For any direction and any output seed, the two calculations must satisfy
+For any direction and any output seed $\bar{\boldsymbol{\tau}}$ (`seed` in code), the two calculations must satisfy
 
 $$
-\mathrm{seed}^{\mathsf T}\delta\boldsymbol{\tau}
+\bar{\boldsymbol{\tau}}^{\mathsf T}\delta\boldsymbol{\tau}
 =\bar{\boldsymbol{q}}^{\mathsf T}d\boldsymbol{q}+\bar{\boldsymbol{v}}^{\mathsf T}d\boldsymbol{v}+\bar{\boldsymbol{a}}^{\mathsf T}d\boldsymbol{a}.
 $$
 
@@ -205,11 +205,11 @@ other's transpose.
 
 ## ABA's pullback is a solve followed by RNEA's pullback
 
-Lesson 9 gave $\boldsymbol{M}\delta \boldsymbol{a}=d\boldsymbol{\tau}-\boldsymbol{g}$. For an acceleration-output seed $\bar{\boldsymbol{a}}$, solve $\boldsymbol{M}\boldsymbol{z}=\bar{\boldsymbol{a}}$.
+Lesson 9 gave $\boldsymbol{M}\delta \boldsymbol{a}=d\boldsymbol{\tau}-\delta\boldsymbol{\tau}_0$. For an acceleration-output seed $\bar{\boldsymbol{a}}$, solve $\boldsymbol{M}\boldsymbol{z}=\bar{\boldsymbol{a}}$.
 Because $\boldsymbol{M}$ is symmetric,
 
 $$
-\bar{\boldsymbol{a}}^{\mathsf T}\delta \boldsymbol{a}=\boldsymbol{z}^{\mathsf T}d\boldsymbol{\tau}-\boldsymbol{z}^{\mathsf T}\boldsymbol{g}.
+\bar{\boldsymbol{a}}^{\mathsf T}\delta \boldsymbol{a}=\boldsymbol{z}^{\mathsf T}d\boldsymbol{\tau}-\boldsymbol{z}^{\mathsf T}\delta\boldsymbol{\tau}_0.
 $$
 
 Read off the coefficients. The torque cotangent is $\boldsymbol{z}$. The angle and speed cotangents are the

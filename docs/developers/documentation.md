@@ -11,7 +11,7 @@ the contract that a caller needs:
 * exceptional or singular cases.
 
 Avoid repeating implementation line-by-line in a public comment. Put derivation,
-complexity, and rationale in this guide or in the [Concepts](../concepts/workspaces.md) pages, then link to it from
+complexity, and rationale in the [mathematics and implementation guides](guides.md) or in the [Concepts](../concepts/workspaces.md) pages, then link to it from
 the API comment. Private implementation comments should explain why a fast path
 is valid, what invariant it relies on, or what numerical cancellation it avoids.
 
@@ -52,11 +52,12 @@ Rules for the site:
   docs/benchmarks/figures` draws the figures.
 * **Current numbers only.** The pages state what is true now; history belongs in the changelog.
 
-The C++ reference covers the public headers only: `scripts/doxygen/doxygen_filter.py` hides `protected:` and
-`private:` class sections before Doxygen parses them into XML, and `scripts/doxygen/cpp_reference.py` renders
-that XML as Zensical Markdown pages under `docs/reference/cpp/` using Zensical's native `.doc` styling,
-theme, MathJax rendering, and full-text search. Its `@guide` citations resolve automatically to the PDFs at
-the site's root.
+The C++ reference covers the public headers only; private `detail` headers and non-public class sections
+are excluded (`scripts/doxygen/doxygen_filter.py` hides `protected:` and `private:` class sections before
+Doxygen parses them into XML). Doxygen is the lowest-friction parser for this C++17, template-heavy header
+API, while `scripts/doxygen/cpp_reference.py` renders that XML as native Zensical Markdown pages under
+`docs/reference/cpp/` with Zensical's `.doc` styling, theme, MathJax rendering, and full-text search. Its
+`@guide` citations resolve automatically to the PDFs at the site's root.
 
 The two PDF documents (`articulus_math.pdf`, `articulus_implementation.pdf`) live next to their
 sources in `docs/`. Configure with `-DARTICULUS_BUILD_DOCS=ON` and build the `articulus_pdfs` target (it
@@ -97,11 +98,6 @@ The lesson checker verifies hand-worked values, independent dynamics constructio
 finite differences, tangent/adjoint pairings, and complete rollout and controller gradients. CI runs
 it before building the site. The website's prose, examples, and diagrams are maintained directly;
 there is no PDF-to-web generation step.
-
-The API reference covers the public headers only; private `detail` headers and non-public class sections are
-excluded. Doxygen is the lowest-friction parser for this C++17, template-heavy header API because it can
-consume comments without requiring a separate binding layer, while `scripts/doxygen/cpp_reference.py`
-integrates the rendered pages directly into the Zensical site and its search index.
 
 ## Documenting the API
 

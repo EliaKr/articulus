@@ -109,8 +109,9 @@ With per-call checks on, when a robot's $\boldsymbol{D}$ is rejected:
   `is_configuration_valid` for configurations.
 - **`is_configuration_valid`** returns `false` for a non-finite value or a non-unit quaternion. A null
   configuration or an invalid tolerance throws `std::invalid_argument`.
-- **Parameter changes** (`with_gravity`, `with_inertia`, the per-robot uploads) reject a wrong size, a
-  non-finite value, a negative mass, an asymmetric inertia and an index out of range, in every build.
+- **Parameter changes** (`with_gravity`, `with_inertia`, and the host per-robot uploads) reject a wrong size, a
+  non-finite value, a negative mass, an asymmetric inertia and an index out of range, in every build (CUDA
+  device-memory uploads skip value validation).
 - **URDF content errors** (malformed XML, unsupported joints, missing references, invalid limits or
   inertias) are `std::invalid_argument`. A file that cannot be opened is `std::runtime_error`.
 

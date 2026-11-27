@@ -92,7 +92,7 @@ The same names in Python (keyword arguments) and C++ (`UrdfOptions` fields):
 - **Bodies** are added parent first. Body 0 is the fixed world: `add_root()` creates it, and
   `add_free_floating_base` creates it together with an SE(3) base.
 - **Inertias** are given at the body's center of mass, in the body frame.
-- **Joints:** `revolute`, `continuous`, `prismatic`, `fixed`, `cylindrical`, `screw`, `translation3`,
+- **Joints:** `revolute`, `continuous` (`continuous_rotation` in C++), `prismatic`, `fixed`, `cylindrical`, `screw`, `translation3`,
   and the manifold joints `so2`, `so3`, `se2`, `se3`.
 - **Mimic joints** are `add_mimic_body`, with a multiplier and an offset on their source joint.
 
@@ -110,7 +110,7 @@ The same names in Python (keyword arguments) and C++ (`UrdfOptions` fields):
 | URDF joint | Articulus joint | Notes |
 |---|---|---|
 | `revolute` | `RevoluteJoint` | an angle; it accumulates turns |
-| `continuous` | `ContinuousRotationJoint` | an angle kept in $(-\pi, \pi]$ by `integrate` and `difference` |
+| `continuous` | `ContinuousRotationJoint` | an angle kept in $[-\pi, \pi]$ by `integrate` and `difference` |
 | `prismatic` | `PrismaticJoint` | |
 | `planar` | `SE2Joint` | the URDF axis is the plane's normal |
 | `floating` | `SE3Joint` | |

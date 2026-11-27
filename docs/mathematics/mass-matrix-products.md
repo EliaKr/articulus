@@ -15,7 +15,7 @@ $$
 \boldsymbol{\tau}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}).
 $$
 
-$\boldsymbol{M}$ is the **mass matrix**. For our two joints it has two rows and two columns. Entry $\boldsymbol{M}_{ij}$
+$\boldsymbol{M}$ is the **mass matrix**. For our two joints it has two rows and two columns. Entry $M_{ij}$
 tells us the additional torque at joint $i$ for one unit of acceleration at joint $j$.
 The vector $\boldsymbol{h}$ collects the torque needed at zero joint acceleration.
 
@@ -82,13 +82,13 @@ Process children before parents. At link $i$:
 
 1. Its composite inertia already includes every descendant.
 2. A unit hinge acceleration produces subtree wrench $\boldsymbol{\mathcal{F}}^{\mathrm{unit}}=\boldsymbol{\mathcal{I}}_i^C \boldsymbol{\mathcal{S}}$.
-3. Project it onto the hinge to obtain $\boldsymbol{M}_{ii}=\boldsymbol{\mathcal{S}}^{\mathsf T}\boldsymbol{\mathcal{F}}^{\mathrm{unit}}$.
+3. Project it onto the hinge to obtain $M_{ii}=\boldsymbol{\mathcal{S}}^{\mathsf T}\boldsymbol{\mathcal{F}}^{\mathrm{unit}}$.
 4. Carry that force up the ancestor chain. Each projection gives the corresponding off-diagonal entry.
 5. Add this link's composite inertia to its parent.
 
 The mass matrix is symmetric: the coupling between joints $i$ and $j$ is the same in both directions.
 This also follows from kinetic energy $T=\tfrac{1}{2}\boldsymbol{v}^{\mathsf T}\boldsymbol{M}\boldsymbol{v}$, a sum of symmetric inertia
-contributions. We therefore fill both $\boldsymbol{M}_{ij}$ and $\boldsymbol{M}_{ji}$ together.
+contributions. We therefore fill both $M_{ij}$ and $M_{ji}$ together.
 
 ```python
 --8<-- "docs/mathematics/code/robot.py:crba"

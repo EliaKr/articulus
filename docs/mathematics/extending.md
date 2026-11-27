@@ -124,6 +124,6 @@ second method. For example, compare an energy derivative with the gravity torque
 JVP with a difference of RNEA JVPs, or a constrained solution with the residual of its stacked equations.
 
 !!! tip "In Articulus"
-    Center of mass (`center_of_mass`), energies (`kinetic_energy`, `potential_energy`), and constrained forward dynamics (`constrained_aba`, `impulse_dynamics`, `delassus`) all include analytical JVPs, VJPs, and dense derivatives on every backend. See [Constrained dynamics](../guides/constrained-dynamics.md) and [Centroidal dynamics](../guides/centroidal.md).
+    Articulus provides `center_of_mass` (with its Jacobian and derivative products), `kinetic_energy` and `potential_energy` (with analytical gradients/VJPs), `constrained_aba` and `impulse_dynamics` (with analytical JVPs, VJPs, and dense derivatives), and `delassus` on every backend. See [Constrained dynamics](../guides/constrained-dynamics.md), [Centroidal dynamics](../guides/centroidal.md), and the [differentiation coverage table](../differentiation/coverage.md).
 
 [Return to the course →](index.md)

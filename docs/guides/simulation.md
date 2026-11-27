@@ -30,11 +30,11 @@ $$
     ```cpp
     #include <articulus/algorithm/simd/step.hpp>
 
-    simd::step(model, ws, q, v, tau, dt, q_next, v_next);  // the outputs may be q and v
-    simd::step(model, ws, q, v, tau, dt, articulus::ContactForces<double> { &contacts, forces }, q_next, v_next);
-    simd::step(model, ws, q, v, tau, dt, body_wrenches, &given, q_next, v_next); // either may be null
-    simd::step_jvp(model, ws, q, v, tau, dq, dv, dtau, dt, q_next, v_next, dq_next, dv_next);
-    simd::step_vjp(model, ws, q, v, tau, dt, v_next, q_next_bar, v_next_bar, q_bar, v_bar, tau_bar);
+    articulus::simd::step(model, ws, q, v, tau, dt, q_next, v_next); // the outputs may be q and v
+    articulus::simd::step(model, ws, q, v, tau, dt, articulus::ContactForces<double> { &contacts, forces }, q_next, v_next);
+    articulus::simd::step(model, ws, q, v, tau, dt, body_wrenches, &given, q_next, v_next); // either may be null
+    articulus::simd::step_jvp(model, ws, q, v, tau, dq, dv, dtau, dt, q_next, v_next, dq_next, dv_next);
+    articulus::simd::step_vjp(model, ws, q, v, tau, dt, v_next, q_next_bar, v_next_bar, q_bar, v_bar, tau_bar);
     ```
 
 ## A constrained step
@@ -52,9 +52,9 @@ $$
 
     ```cpp
     const articulus::ContactForces<double> applied { &pushes, push_values }; // optional
-    simd::constrained_step(model, ws, contacts, q, v, tau, dt, settings, q_next, v_next, lambda,
+    articulus::simd::constrained_step(model, ws, contacts, q, v, tau, dt, settings, q_next, v_next, lambda,
         references, &applied, body_wrenches);
-    simd::constrained_step_vjp(model, ws, contacts, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
+    articulus::simd::constrained_step_vjp(model, ws, contacts, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
         lambda_bar, settings, lambda, q_bar, v_bar, tau_bar, references, &applied, body_wrenches);
     ```
 

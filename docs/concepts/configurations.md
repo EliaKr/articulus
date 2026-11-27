@@ -26,7 +26,7 @@ configuration stored as $-\boldsymbol{q}$ stays stored as $-\boldsymbol{q}$. Sca
 this, coefficient for coefficient, so raw $\boldsymbol{q}$ values can be compared or logged
 across backends. The stored norm does not drift: each call
 normalizes its input, so the result is unit to within a few eps. `SE3`
-integration is $t+\boldsymbol{R}(\boldsymbol{q})\boldsymbol{J}(\boldsymbol{\omega})\boldsymbol{p}$ for the translation with $\boldsymbol{J}$ applied directly,
+integration is $\boldsymbol{t}+\boldsymbol{R}(\boldsymbol{q})\boldsymbol{J}(\boldsymbol{\omega})\boldsymbol{p}$ for the translation with $\boldsymbol{J}$ applied directly,
 and shares one half-angle sine/cosine with the quaternion increment.
 
 `SO(2)` logarithms and the `ContinuousRotationJoint` scalar configuration are
@@ -75,26 +75,26 @@ quaternion--translation storage itself carrying a gradient:
 - `SE3::adjoint_transpose`: the transpose of `adjoint`.
 - `SE3::compose_jvp`/`compose_vjp`, `inverse_jvp`/`inverse_vjp`,
   `act_jvp`/`act_vjp`, and `log`/`log_jvp`/`log_vjp` (an overload of `log()`
-  taking two poses, the logarithmic residual $\log(\boldsymbol{Q}^{-1}\boldsymbol{P})$ -- `log(P) ==
-  log(P, identity)`): each a short combination of the above, so the only new
+  taking two poses, the logarithmic residual $\log(\boldsymbol{Q}^{-1}\boldsymbol{P})$ — `log(P) == log(P, identity)`):
+  each a short combination of the above, so the only new
   closed-form math is in the two right-Jacobian functions.
 - `SE3::from_gram_schmidt`/`_jvp`/`_vjp`: the 6D-rotation-plus-translation
   decoder (nine raw coordinates $\boldsymbol{z}=(\boldsymbol{a},\boldsymbol{b},\boldsymbol{t})$, a Gram-Schmidt-orthonormalized
-  rotation plus a direct translation) and its own matrix-free JVP/VJP -- new
+  rotation plus a direct translation) and its own matrix-free JVP/VJP — new
   closed-form math (not a combination of the functions above), derived from
   reversing the same normalizations, projection and cross products as the
   forward map.
 
 In C++ this two-pose logarithm is an overload named `log`, like the one-pose
-form (`SO(3)`'s `log3`/`SE(3)`'s `log6` naming convention -- 3 or 6 output
-numbers -- only applies to the Python bindings' function *names*, where
+form (`SO(3)`'s `log3`/`SE(3)`'s `log6` naming convention — 3 or 6 output
+numbers — only applies to the Python bindings' function *names*, where
 overloading on argument count isn't available: `articulus.manifold.se3_log6`
 and `articulus.torch.log6` both take an optional second pose).
 
 Every one of these is checked against Pinocchio's `Jexp6`/`Jlog6`, against
 finite differences of the corresponding primal operation, and against the
 JVP/VJP adjoint identity $\langle\bar{\boldsymbol{y}},\boldsymbol{J}\boldsymbol{v}\rangle=\langle \boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}},\boldsymbol{v}\rangle$, in `tests/pinocchio/lie_tests.cpp`. Derivations are in the
-math guide (Sections "Derivation of the SE(3) exponential and its Jacobians" and
+[math guide](../articulus_math.pdf) (Sections "Derivation of the SE(3) exponential and its Jacobians" and
 "Differentiating geometric operations").
 
 `SO3` and `SE2` have the identical set of functions (`exp_right_jacobian_action`/
@@ -105,13 +105,13 @@ two different low-risk routes rather than two fresh derivations:
 - `SO3`'s versions are direct simplifications of `SE3`'s math with the
   translation terms dropped (`exp_right_jacobian_action` is just
   `right_jacobian(phi) * direction`, reusing the already-existing $\boldsymbol{J}_l$/$\boldsymbol{J}_r$;
-  `adjoint(w)` is just `act(w)`, since $\mathrm{Ad}_R=\boldsymbol{R}$ for SO(3)). Checked
+  `adjoint(w)` is just `act(w)`, since $\operatorname{Ad}_{\boldsymbol{R}}=\boldsymbol{R}$ for SO(3)). Checked
   against Pinocchio's `Jexp3`/`Jlog3` directly, the same way `SE3`'s were
   against `Jexp6`/`Jlog6`.
 - `SE2`'s versions are computed by embedding the pose/tangent as the
   z-axis-rotation, zero-z-translation subgroup of SE(3) (`SE2::to_se3`,
   `to_twist6`/`from_twist6`) and calling `SE3`'s already-validated functions,
-  rather than re-deriving SE(2)'s own Jacobian coefficients -- this is exact,
+  rather than re-deriving SE(2)'s own Jacobian coefficients — this is exact,
   not an approximation (the embedding's translation Jacobian reduces to
   exactly SE(2)'s own $a, b$ coefficients for a pure z-rotation; see
   `se2.hpp`'s comment on `to_se3`). Checked by first confirming the embedding
@@ -122,9 +122,9 @@ two different low-risk routes rather than two fresh derivations:
 decoder to those two groups as well, by two different routes again:
 
 - `SO3`'s is an exact textual trim of `SE3::from_gram_schmidt`'s own formulas (the translation
-  terms `t`/`δv` simply removed): six raw coordinates $\boldsymbol{z}=(\boldsymbol{a},\boldsymbol{b})$ in place of nine.
+  terms $\boldsymbol{t}$ / $\delta\boldsymbol{v}$ simply removed): six raw coordinates $\boldsymbol{z}=(\boldsymbol{a},\boldsymbol{b})$ in place of nine.
 - `SE2`'s is new, direct math rather than an SE(3) embedding: 2D rotation needs only one
   direction vector, so there is no Gram-Schmidt projection step and no "Q"-correction term at all
-  (`SO(2)` is abelian) -- four raw coordinates $\boldsymbol{z}=(\boldsymbol{a},\boldsymbol{t})$. Checked by finite difference of the
+  (`SO(2)` is abelian) — four raw coordinates $\boldsymbol{z}=(\boldsymbol{a},\boldsymbol{t})$. Checked by finite difference of the
   primal plus the JVP/VJP adjoint identity, since neither Pinocchio nor the SE(3)-embedding trick
   gives an independent cross-check for this one function.

@@ -9,8 +9,8 @@ goal is to need *no* reference data: every quantity it computes is checked again
 computed a different way (an algebraic identity, or a finite difference), so the example proves the
 API is internally consistent rather than asking you to trust a hard-coded number. The flow is: load a
 model → kinematics → the three dynamics algorithms cross-checked against each other → Jacobians
-cross-checked against finite differences of the kinematics → center of mass → one column of the
-dense analytical derivatives. Snippets below are C++; the Python port
+cross-checked against finite differences of the kinematics → center of mass → the
+dense analytical derivatives (`dtau_dv` checked column-by-column). Snippets below are C++; the Python port
 (`examples/python/01_basics.py`) is a line-for-line translation.
 
 ## Walkthrough
@@ -176,9 +176,9 @@ center_of_mass_jacobian(model, workspace, q.data(), Jcom.data());
 > gravity offset folded in). **`center_of_mass_jacobian(model, workspace, q, Jcom)`** — the `3 x nv`
 > Jacobian such that `Jcom @ v` is the center of mass velocity, checked against `vcom` above.
 
-Finally, a preview of what examples 12-14 do at length for the rest of the derivative API: one
-column of the dense analytical derivative `dtau_dq`'s velocity counterpart, checked against a central
-difference of `rnea` in velocity:
+Finally, a preview of what examples 12-14 do at length for the rest of the derivative API: the dense
+analytical velocity derivative `dtau_dv`, checked column-by-column against central finite differences of
+`rnea` in velocity:
 
 ```cpp
 DerivativeWorkspace<double> derivatives(model);
@@ -204,5 +204,5 @@ rnea_derivatives(model, workspace, derivatives, q.data(), v.data(), a.data(),
 ./articulus_example_01_basics --robot panda --seed 7
 ```
 
-Different robots exercise different joint types (talos/g1 have many revolute joints and a deep tree;
-panda is fixed-base) through the exact same code path.
+Different robots exercise different joint types and tree structures (`talos`/`g1` have deep humanoid trees,
+`panda` adds prismatic and mimic-constrained gripper joints) through the exact same code path.

@@ -72,7 +72,8 @@ ways to get data in and out, from the most copies to none:
   calls. They read the tensors where they are and write into `out=` (or new tensors). They work with
   shared parameters only, not per-robot ones.
 - **`batch.bind(q=q, ...)`** makes the batch use your tensors (Python) or device pointers (C++) as its own
-  arrays: no copy in, no copy out. `unbind` restores the batch's own arrays. In C++, call
+  arrays: no copy in, no copy out. `unbind()` (Python) or `unbind_all()` (C++, or `unbind(array)` for one
+  array) restores the batch's own arrays. In C++, call
   `invalidate_body_state()` after writing new values into a bound input; Python does it for you.
 - **`out=`** works on every `*_cuda` call, bound or not: the call writes into your tensor instead of
   allocating one. With `out=` everywhere, a loop allocates nothing and can be captured in a CUDA graph.

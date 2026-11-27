@@ -101,7 +101,7 @@ When the contacts must hold, `constrained_aba` solves for the accelerations and 
     ```
 
 - **The solver.** The default is a recursive solver: a few passes of ABA, linear in the number of bodies.
-  `ConstraintSettings(solver=DIRECT)` factors the system instead. `result.residual` tells whether it
+  `ConstraintSettings(solver=arti.ConstraintSolver.DIRECT)` (C++: `ConstraintSolver::Direct`) factors the system instead. `result.residual` tells whether it
   converged.
 - **Drift.** The condition is on the accelerations, so positions drift slowly in a simulation. Baumgarte
   gains (`Kp`, `Kd` in the settings) pull the contacts back to reference poses.
@@ -187,7 +187,7 @@ and [8](08-cuda.md#copies-and-how-to-avoid-them):
 - **Bound forces count as uploaded:** every later call uses them, and writes into them in place are seen by
   the next call (C++: call `invalidate_body_state()` after writing).
 - **`contact_force_bar`,** the VJPs' $\bar{\boldsymbol{\lambda}}$, can be bound as an output too.
-- **`constrained_aba`** on CUDA writes into your arrays already: `out=` in Python, device pointers in C++.
+- **`constrained_aba_cuda`** (Python) / **`constrained_aba`** (C++) on CUDA writes into your arrays already: `out=` in Python, device pointers in C++.
 
 === "Python"
 

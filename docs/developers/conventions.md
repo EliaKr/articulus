@@ -55,7 +55,7 @@ does not become a larger articulated system.
 Joint limits, damping, friction, and effort limits are stored as model
 metadata. The current kinematics and dynamics algorithms do not apply damping,
 friction, limits, or contact constraints automatically. (Mimic joints are the
-exception: they are a structural constraint, see section 4.5.) A
+exception: they are a structural constraint, see [Mimic joints](#mimic-joints).) A
 controller or simulation layer must apply those effects explicitly. If a new
 algorithm changes this policy, it needs a new documented API rather than
 silently changing RNEA or ABA.
@@ -100,8 +100,9 @@ Rules for algorithm authors:
   in the algorithm's SIMD/CUDA family on the shared mimic model
   (`tests/support/simd_mimic_model.hpp`, `tests/support/cuda_mimic_batch.hpp`).
 
-Full derivations, backend table, and cost measurements are in the Articulus
-Guide (developer guide, "Mimic joints") and [Mimic joints](../concepts/mimic.md).
+Full derivations, backend table, and cost measurements are in the
+[Implementation guide](../articulus_implementation.pdf), [Implementation notes](internals.md#mimic-joints-on-the-backends),
+and [Mimic joints](../concepts/mimic.md).
 
 ## Mathematical and representation conventions
 
@@ -373,7 +374,7 @@ pairing on every call; callers must satisfy the same preconditions as C++ caller
 viewer binding is separate and may validate its scene/update inputs at its API boundary. The Python `Model` is the C++ model plus lazily created default workspaces that are
 dropped when the model changes; batch functions use the library's robot-major layout (the batch is the first numpy
 axis), reading inputs in place and returning views of the output buffers. `articulus.torch` takes the same `(batch, dims)` layout as tensors: on the CPU it reads their memory in place, and on CUDA it binds them to the batch's arrays (`Batch.bind`), so the calls read and write them in place. Every algorithm exposed in C++ should get a Python binding and a pytest check (an identity or a finite
-difference) in the same change; see `docs/python.md`. The CUDA extension (`articulus._cuda`) is separate so that a
+difference) in the same change; see [Python bindings](../guides/python.md). The CUDA extension (`articulus._cuda`) is separate so that a
 base install never needs CUDA; it shares the `Model` type with `_core` through nanobind's type registry and links a
 copy of the CUDA backend compiled with runtime validation (the production backend does not validate). Types that
 the two extensions define privately must have distinct names (nanobind registers them by type name).

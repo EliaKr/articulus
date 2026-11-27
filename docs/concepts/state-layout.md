@@ -12,7 +12,7 @@ first). `a` and `tau` have the layout of `v`.
 |---|---|---|---|
 | fixed | none | none | `(0, 0)` |
 | revolute | an angle, accumulating turns | a rate | `(1, 1)` |
-| continuous (SO(2)) | an angle in $(-\pi, \pi]$ | a rate | `(1, 1)` |
+| continuous (SO(2)) | an angle in $[-\pi, \pi]$ | a rate | `(1, 1)` |
 | prismatic | a position | a rate | `(1, 1)` |
 | screw | an angle | a rate | `(1, 1)` |
 | cylindrical | rotation, translation | angular, linear | `(2, 2)` |
@@ -21,7 +21,7 @@ first). `a` and `tau` have the layout of `v`.
 | SE(2), planar | angle, `translation[2]` | angular, `linear[2]` | `(3, 3)` |
 | SE(3), free | quaternion `(w, x, y, z)`, `translation[3]` | `angular[3]`, `linear[3]` | `(7, 6)` |
 
-- **Where a joint starts:** `q_index[body]` and `v_index[body]`; `-1` for a fixed joint.
+- **Where a joint starts:** `q_index[body]` and `v_index[body]`; `-1` for fixed and mimic joints.
 - **Velocities of SO(3), SE(2) and SE(3)** are in the body's own frame.
 - **A floating base** comes first: `q[0:4]` is its quaternion, `q[4:7]` its position, `v[0:3]` and
   `v[3:6]` its angular and linear velocity. So `nq = nv + 1`.
@@ -40,8 +40,8 @@ first). `a` and `tau` have the layout of `v`.
 ## Batches
 
 Every batch array, on SIMD and CUDA, in C++ and Python, is **robot-major**: robot `r`'s block is exactly
-what the single-robot function reads or writes, at `r` times its size. That is the layout of a `(robots,
-dims)` NumPy array or tensor.
+what the single-robot function reads or writes, at `r` times its size. That is the layout of a `(robots, dims)`
+NumPy array or tensor.
 
 | Array | Index |
 |---|---|
@@ -58,9 +58,10 @@ dims)` NumPy array or tensor.
 
 - **`BatchState<T>`** holds `q`, `v`, `a` and `tau` this way. `q_of(robot)`, `v_of(robot)`, ... point at one
   robot's block.
-- **Python shapes:** matrices `(robots, nv, nv)`, Jacobians `(robots, 6, nv)`, poses
-  `(robots, num_bodies, 4, 4)`, motions `(robots, num_bodies, 6)`. CUDA `*_cuda` tensors flatten each
-  robot: `(robots, nv * nv)`, `(robots, num_bodies * 12)`.
+- **Python shapes:** matrices `(robots, nv, nv)`, Jacobians `(robots, 6, nv)`, body poses
+  `(robots, num_bodies, 4, 4)` (`frame_kinematics` returns `(robots, frames, 12)`, row-major rotation then
+  translation), motions `(robots, num_bodies, 6)`. CUDA `*_cuda` tensors flatten each robot:
+  `(robots, nv * nv)`, `(robots, num_bodies * 12)`.
 - **Any external buffer in this layout** (a PyTorch tensor, a simulator's array) can be the batch's own:
   `simd::BatchView` borrows it, and `cuda::Batch::bind` reads and writes it in place.
 

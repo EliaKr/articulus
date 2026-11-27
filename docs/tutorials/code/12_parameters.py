@@ -60,8 +60,9 @@ print(np.allclose(batch.aba(ws, Q, V, TAU)[3], arti.aba(model, Q[3], V[3], TAU[3
 # --8<-- [start:derivatives]
 # The derivatives use each robot's values too
 ws.upload_gravity(gravity)
-dtau_dq, dtau_dv = batch.rnea_derivatives(ws, Q, V, TAU)
-print(np.allclose(dtau_dq[3], arti.rnea_derivatives(model.with_gravity(gravity[3]), Q[3], V[3], TAU[3])[0]))  # True
+A_in = rng.standard_normal((robots, nv))
+dtau_dq, dtau_dv = batch.rnea_derivatives(ws, Q, V, A_in)
+print(np.allclose(dtau_dq[3], arti.rnea_derivatives(model.with_gravity(gravity[3]), Q[3], V[3], A_in[3])[0]))  # True
 ws.clear_parameter_overrides()
 # --8<-- [end:derivatives]
 

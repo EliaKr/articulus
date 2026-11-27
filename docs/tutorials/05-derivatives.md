@@ -105,7 +105,7 @@ $$
 
 ## Linearizing a simulation step
 
-Model-predictive control linearizes the dynamics around a trajectory: $\boldsymbol{x}_{k+1} \approx \boldsymbol{A}\,\boldsymbol{x}_k + \boldsymbol{B}\,\boldsymbol{u}_k$.
+Model-predictive control linearizes the dynamics around a trajectory: $\delta\boldsymbol{x}_{k+1} \approx \boldsymbol{A}\,\delta\boldsymbol{x}_k + \boldsymbol{B}\,\delta\boldsymbol{u}_k$.
 For one semi-implicit Euler step, with the state $\boldsymbol{x} = (\boldsymbol{q}, \boldsymbol{v})$ (the `q` part in the tangent layout) and
 the control $\boldsymbol{u} = \boldsymbol{\tau}$, the chain rule over the ABA derivatives and the derivatives of `integrate` gives
 $\boldsymbol{A}$ and $\boldsymbol{B}$ exactly:

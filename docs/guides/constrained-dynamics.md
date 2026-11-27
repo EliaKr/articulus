@@ -4,10 +4,10 @@ The forward dynamics under contacts: the accelerations **and** the contact force
 not accelerate. [Lesson 11](../tutorials/11-contacts.md) is a gentler start.
 
 $$
-\boldsymbol{M} \boldsymbol{a} + \boldsymbol{h} - \boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda} = \boldsymbol{\tau}, \qquad \mathrm{contact\_acceleration}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}) + \boldsymbol{\mathcal{C}} = 0
+\boldsymbol{M} \boldsymbol{a} + \boldsymbol{h} - \boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda} = \boldsymbol{\tau}, \qquad \mathrm{contact\_acceleration}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}) + \boldsymbol{\gamma} = \boldsymbol{0}
 $$
 
-$\boldsymbol{\mathcal{C}}$ is zero, or the Baumgarte term below. $\boldsymbol{\lambda}$ is in the contacts' coordinates, as in
+$\boldsymbol{\gamma}$ is zero, or the Baumgarte term below. $\boldsymbol{\lambda}$ is in the contacts' coordinates, as in
 [Contacts](contacts.md).
 
 ## Solving
@@ -58,10 +58,12 @@ $\boldsymbol{\mathcal{C}}$ is zero, or the Baumgarte term below. $\boldsymbol{\l
 |---|---|---|
 | `solver` | `Recursive` | `Recursive` or `Direct` (below) |
 | `mu` | `1e-4` / `1e-3` | the proximal parameter of the recursive solver |
-| `mu_min` | `1e-9` / `1e-5` | the smallest `mu` the adaptive schedule goes to |
+| `mu_min` | `1e-9` / `1e-5` | the smallest `mu` the adaptive schedule goes to (`mu_min = mu` keeps `mu` fixed) |
+| `mu_decrease` | `0.1` | factor by which `mu` shrinks when refinements stall |
+| `mu_stall` | `0.5` | residual-reduction ratio above which an iteration counts as stalled |
 | `tolerance` | `1e-10` / `1e-5` | convergence threshold on the residual |
 | `max_iterations` | 50 | the most refinements |
-| `Kp`, `Kd` | 0 | Baumgarte gains: $\boldsymbol{r} + \boldsymbol{K}_d \boldsymbol{J}_c \boldsymbol{v} + \boldsymbol{K}_p \boldsymbol{e} = 0$, pulling the contacts to `references` |
+| `Kp`, `Kd` | 0 | scalar Baumgarte gains: $\boldsymbol{r} + K_d \boldsymbol{J}_c \boldsymbol{v} + K_p \boldsymbol{e} = \boldsymbol{0}$, pulling the contacts to `references` |
 | `warm_start` | off (C++) | start from the forces in `lambda`; Python passes `lambda_guess=` instead |
 
 - **`references`:** 7 values per contact, a unit quaternion `(w, x, y, z)` and a position, like a

@@ -50,7 +50,7 @@ $\boldsymbol{g}(\boldsymbol{q}+\delta)\approx \boldsymbol{g}(\boldsymbol{q}) + \
 exactly why the step below is applied with `integrate` rather than plain addition), the step that
 would zero the linearized residual solves $\boldsymbol{J}\delta = \boldsymbol{r}$, $\boldsymbol{r}=\boldsymbol{\tau}_{\mathrm{cmd}}-\boldsymbol{g}(\boldsymbol{q})$. `dtau_dq` is
 square but not symmetric, so that system is instead formed as the square Gauss-Newton normal
-equations $(\boldsymbol{J}^\mathsf{\boldsymbol{T}}\boldsymbol{J}+\boldsymbol{\lambda}^2 \boldsymbol{\mathcal{I}})\,\delta = \boldsymbol{J}^\mathsf{\boldsymbol{T}}\boldsymbol{r}$ — for invertible $\boldsymbol{J}$ this $\delta$ is
+equations $(\boldsymbol{J}^{\mathsf T}\boldsymbol{J}+\lambda^2 \boldsymbol{I})\,\delta = \boldsymbol{J}^{\mathsf T}\boldsymbol{r}$ — for invertible $\boldsymbol{J}$ this $\delta$ is
 exactly $\boldsymbol{J}^{-1}\boldsymbol{r}$, the plain Newton step, obtained using only a symmetric-positive-definite
 solve rather than a general linear solve the library doesn't provide:
 
@@ -94,7 +94,7 @@ aba_derivatives(model, workspace, derivatives, q.data(), zero.data(), tau_cmd.da
 
 The linear model built from those three matrices predicts the acceleration after a small
 perturbation `(dq, dv, dtau)`; it's compared against nonlinear `aba` at the perturbed state, at two
-step sizes, specifically to see the error scale like $O(\boldsymbol{h}^2)$ — the signature of a linearization
+step sizes, specifically to see the error scale like $O(h^2)$ — the signature of a linearization
 that's actually correct, as opposed to one that merely happens to match at a single arbitrary `h`:
 
 ```cpp
@@ -147,4 +147,4 @@ are fixed for reproducibility).
 Edit `tau_cmd`'s index in the source: the panda's last coordinate is a mimic-constrained gripper
 finger whose gravity torque is structurally zero for *every* `q` (the two fingers' contributions
 cancel), so commanding a nonzero torque there has no solution — Newton's residual floors instead of
-going to zero, a instructive way to see the method fail to converge rather than diverge.
+going to zero, an instructive way to see the method fail to converge rather than diverge.

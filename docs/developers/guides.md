@@ -26,5 +26,6 @@ in Python/NumPy. It is written independently of the advanced PDF; the
 </div>
 
 Their LaTeX sources are in `docs/math/` and `docs/implementation/`; they are built by the
-`articulus_docs` CMake target ([Developer guide](documentation.md)), and
-`scripts/check_docs.py` checks that every name the implementation guide cites still exists in the code.
+`articulus_pdfs` CMake target (which `articulus_docs` depends on when `latexmk` is available; see
+[Documentation](documentation.md)), and `scripts/check_docs.py` checks that every name the
+implementation guide cites still exists in the code.

@@ -10,8 +10,7 @@ every backend: one robot on the CPU, SIMD batches and CUDA batches. They come in
 
     ---
 
-    The whole Jacobian, `nv` x `nv` for the dynamics: $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$, $\partial \boldsymbol{a}/\partial
-    \boldsymbol{v}$, ... For linearizations (MPC, LQR, DDP) and small models.
+    The whole Jacobian, $n_v \times n_v$ for the dynamics: $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$, $\partial \boldsymbol{a}/\partial \boldsymbol{v}$, ... For linearizations (MPC, LQR, DDP) and small models.
 
     [Dense derivatives](dense.md)
 
@@ -19,7 +18,7 @@ every backend: one robot on the CPU, SIMD batches and CUDA batches. They come in
 
     ---
 
-    The change of the outputs along one input direction, $\boldsymbol{J}\,\dot{\boldsymbol{x}}$, without forming $\boldsymbol{J}$. For
+    The change of the outputs along one input direction, $\boldsymbol{J}\,\delta\boldsymbol{x}$, without forming $\boldsymbol{J}$. For
     sensitivities, Newton-Krylov solvers, directional checks.
 
     [JVPs](jvp.md)
@@ -39,7 +38,7 @@ every backend: one robot on the CPU, SIMD batches and CUDA batches. They come in
 
 Articulus develops explicit analytical tangent and adjoint tree recursions that compute the requested
 JVP or VJP directly. For RNEA and ABA on ordinary trees with bounded joint dimension, one direction or
-output cotangent requires `O(N_b)` work and storage, without assembling a dense derivative matrix.
+output cotangent requires $O(N_b)$ work and storage, without assembling a dense derivative matrix.
 The ABA products combine an RNEA differential or adjoint with a solve using the articulated-body mass
 factorization; inverse-mass products reuse that structure too.
 
@@ -87,7 +86,7 @@ Jacobian ([ML pipelines](ml.md)).
   to: `dq`, `q_bar` like `v`; a matrix cotangent like the matrix.
 - **The value comes free.** A JVP returns the value and its tangent; a VJP returns the value and the
   cotangents of every input, so a forward and backward pass is one call.
-- **Exact adjoints.** Every VJP is the exact transpose of its JVP: $\bar{\boldsymbol{y}}\cdot\dot{\boldsymbol{y}} = \bar{\boldsymbol{x}}\cdot\dot{\boldsymbol{x}}$ holds to rounding, and the tests check it for every function.
+- **Exact adjoints.** Every VJP is the exact transpose of its JVP: $\bar{\boldsymbol{y}}\cdot\delta\boldsymbol{y} = \bar{\boldsymbol{x}}\cdot\delta\boldsymbol{x}$ holds to rounding, and the tests check it for every function.
 
 ## In this section
 

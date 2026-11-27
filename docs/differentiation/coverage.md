@@ -1,17 +1,16 @@
 # Coverage
 
 Every derivative below is analytical and exists on the scalar CPU, SIMD and CUDA backends, in single and
-double precision, unless the notes say otherwise. The last column is `articulus.torch`, where the
-function is a differentiable PyTorch operation whose backward pass is the VJP; the dynamics, frame,
-Jacobian and center-of-mass operations also support forward mode (`torch.autograd.forward_ad`) through
-the JVP.
+double precision, unless the notes say otherwise. The last column is `articulus.torch`, where each
+function is a differentiable PyTorch operation supporting both reverse mode (via the VJP) and forward mode
+(`torch.autograd.forward_ad`, via the JVP).
 
 | Function | Dense | JVP | VJP | PyTorch | Notes |
 |---|:---:|:---:|:---:|:---:|---|
 | **Kinematics** | | | | | |
 | `frame_kinematics` (poses, velocities, accelerations of frames) | | ✓ | ✓ | ✓ | the dense derivative of a pose is the frame Jacobian |
 | `frame_jacobian`, `body_jacobian` | | ✓ | ✓ | ✓ | the derivative of the Jacobian, without the 3-index tensor |
-| `center_of_mass` | | ✓ | ✓ | ✓ | dense: `center_of_mass_jacobian`; JVP: the COM velocity at `v = dq` (a function on CUDA) |
+| `center_of_mass` | | ✓ | ✓ | ✓ | dense: `center_of_mass_jacobian`; JVP: the COM velocity at `v = dq` (a standalone function in CUDA C++ and in all Python modules) |
 | `center_of_mass_jacobian` | | ✓ | ✓ | ✓ | |
 | **Dynamics** | | | | | |
 | `rnea` (inverse dynamics) | ✓ | ✓ | ✓ | ✓ | the derivative in `a` is the mass matrix |
@@ -23,7 +22,7 @@ the JVP.
 | `coriolis_matrix` | | ✓ | ✓ | ✓ | |
 | `coriolis_matvec`, `coriolis_transpose_matvec` | | ✓ | ✓ | ✓ | |
 | **Centroidal dynamics** | | | | | |
-| `centroidal_momentum` and its time variation | | ✓ | ✓ | ✓ | dense: `centroidal_dynamics_derivatives` |
+| `centroidal_momentum` and its time variation | ✓ | ✓ | ✓ | ✓ | dense: `centroidal_dynamics_derivatives` |
 | `centroidal_map` and its time variation | | ✓ | ✓ | ✓ | the JVP of the map along `dq` is its time variation at `v = dq`; on CUDA the maps are `centroidal_map_columns` |
 | products with the map, its transpose and its time variation | | ✓ | ✓ | ✓ | |
 | **Contacts** | | | | | |
@@ -49,6 +48,7 @@ gravity); second-order derivatives; `crba` and `inverse_mass_matrix` themselves 
 ## Python
 
 The scalar module (`articulus`) and `articulus.batch` expose every function of the table under the same
-names. `articulus.cuda` has the dynamics, their dense derivatives, JVPs and VJPs, the configuration
-operations and the contact products; the remaining families are its `*_cuda` functions on CUDA tensors.
-See [Python bindings](../guides/python.md) and [PyTorch](../guides/pytorch.md).
+names. `articulus.cuda` exposes host-array wrappers for core dynamics (and their dense derivatives, JVPs
+and VJPs), primal kinematics/Jacobians/COM, and contact products; configuration operations, constrained
+dynamics, centroidal, Coriolis, energies, and simulation steps are exposed via its `*_cuda` functions on
+CUDA tensors. See [Python bindings](../guides/python.md) and [PyTorch](../guides/pytorch.md).

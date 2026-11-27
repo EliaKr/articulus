@@ -38,8 +38,8 @@
   height: auto;
 }
 
-/* Course SVG diagrams use light paper cards; keep crisp edges in dark mode. */
-[data-md-color-scheme="slate"] .md-typeset img[src*="figures/"] {
+/* Course SVG diagrams use light paper cards; keep crisp edges in dark mode (skip dark benchmark SVGs). */
+[data-md-color-scheme="slate"] .md-typeset img[src*="figures/"]:not([src*="-dark.svg"]) {
   border-radius: 12px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }

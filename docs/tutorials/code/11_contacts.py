@@ -14,7 +14,7 @@ M, h = arti.crba(model, q), arti.nonlinear_effects(model, q, v)
 # --8<-- [end:setup]
 
 # --8<-- [start:set]
-K, R = arti.ContactKind, arti.ReferenceFrame
+K = arti.ContactKind
 feet = ["FL_foot", "FR_foot", "RL_foot", "RR_foot"]
 contacts = arti.ContactSet(model, [(foot, K.POINT) for foot in feet])   # LOCAL_WORLD_ALIGNED by default
 print(contacts.force_dimension)                 # 12: a 3D force per foot, in world axes

@@ -9,6 +9,7 @@ gentler start.
 
 - **Python:** `articulus.viz`, in the wheels. It is `None` in a build without the viewer.
 - **C++:** `articulus::viewer`, built with `-DARTICULUS_BUILD_VIEWER=ON`.
+- **Precision:** the viewer takes a `float64` `Model` (call `model32.to_float64()` if you are working with a `Model32`).
 
 ## One robot
 
@@ -76,13 +77,15 @@ gentler start.
 | Update | Python | C++ |
 |---|---|---|
 | a model's configuration | `update_model(index, q)` | `update_model(index, q)` |
+| a model's body poses | `update_model_poses(index, poses)` | `update_model_poses(index, poses)` |
 | a model's placement | `update_model_pose(index, pose)` | `update_model_pose(index, pose)` |
 | an object's pose | `update_object(index, pose)` | `update_object_pose(index, pose)` |
 | several at once | `apply(Update().model(...).object_pose(...))` | `apply(update)` |
 
 - **Indices** follow the order of the models and of the objects.
 - **Shapes:** `box` (`size`), `cylinder` (`radius`, `length`), `sphere` (`radius`), and `mesh` (a `mesh`
-  path and an optional `scale`). Each object holds shapes in its own frame.
+  path and an optional `scale`). In C++ each `ViewerObject` holds a vector of shapes in its own frame; in
+  Python each `SceneObject` holds one shape.
 - **A scene of objects only** is valid: `arti.viz.Viewer([], objects=[...])`.
 
 ## Tabs and timing

@@ -136,7 +136,7 @@ lets PyTorch do the chaining.
 | the change along one or a few directions | a JVP |
 | the whole matrix (a linearization for MPC, a small `nv`) | the [dense derivatives](05-derivatives.md) |
 
-Every algorithm has all three, on every backend: see the [coverage table](../differentiation/coverage.md).
+See the [coverage table](../differentiation/coverage.md) for which algorithms provide dense derivatives, JVPs and VJPs on each backend.
 
 ## Next
 

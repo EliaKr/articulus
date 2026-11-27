@@ -106,7 +106,7 @@ flowchart TB
 The orange bodies carry $\boldsymbol{y}$; the dashed ones run plain ABA. The two passes:
 
 1. **Backward pass (leaves to root).** Each body on a cluster's path:
-    - adds its own column $\boldsymbol{c} = \kappa\,\boldsymbol{\mathcal{S}}$ (its joint's motion times its multiplier) to the open variable's
+    - adds its own column $\boldsymbol{\mathcal{C}} = \kappa\,\boldsymbol{\mathcal{S}}$ (its joint's motion times its multiplier) to the open variable's
       terms;
     - eliminates its regular coordinates, as plain ABA does, with the open variable as an extra border;
     - passes the open variable's terms on to its parent.
@@ -120,14 +120,14 @@ The orange bodies carry $\boldsymbol{y}$; the dashed ones run plain ABA. The two
     own frame,
 
     $$
-    \boldsymbol{f} = \boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{A}} + \boldsymbol{p}^A + \boldsymbol{\mathcal{U}}_y\,\boldsymbol{y}, \qquad \boldsymbol{\mathcal{U}}_y^{\mathsf T}\boldsymbol{\mathcal{A}} + \boldsymbol{D}_y\,\boldsymbol{y} = \boldsymbol{e}
+    \boldsymbol{\mathcal{F}} = \boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{A}} + \boldsymbol{\mathcal{B}}^A + \boldsymbol{\mathcal{U}}_y\,\boldsymbol{y}, \qquad \boldsymbol{\mathcal{U}}_y^{\mathsf T}\boldsymbol{\mathcal{A}} + \boldsymbol{D}_y\,\boldsymbol{y} = \boldsymbol{e}
     $$
 
-    where $\boldsymbol{f}$ is the force from the parent, and the second relation collects the equations of $\boldsymbol{y}$,
-    $\sum_b \boldsymbol{c}_b^{\mathsf T} \boldsymbol{f}_b = \boldsymbol{\tau}_y$, with $\boldsymbol{c}_b = \kappa_b \boldsymbol{\mathcal{S}}_b$ the column body $b$ contributes.
+    where $\boldsymbol{\mathcal{F}}$ is the spatial force from the parent, and the second relation collects the equations of $\boldsymbol{y}$,
+    $\sum_b \boldsymbol{\mathcal{C}}_b^{\mathsf T} \boldsymbol{\mathcal{F}}_b = \boldsymbol{\tau}_y$, with $\boldsymbol{\mathcal{C}}_b = \kappa_b \boldsymbol{\mathcal{S}}_b$ the column body $b$ contributes.
 
-    - **A body's own column:** $\boldsymbol{\mathcal{U}}_y \mathrel{+}= \boldsymbol{\mathcal{I}}^A \boldsymbol{c}$, $\boldsymbol{D}_y \mathrel{+}= \boldsymbol{c}^{\mathsf T}\boldsymbol{\mathcal{U}}_y^{\text{children}} +
-      \boldsymbol{\mathcal{U}}_y^{\text{children}\,\mathsf T}\boldsymbol{c} + \boldsymbol{c}^{\mathsf T}\boldsymbol{\mathcal{I}}^A \boldsymbol{c}$, $\boldsymbol{e} \mathrel{+}= \boldsymbol{\tau}_y - \boldsymbol{c}^{\mathsf T}\boldsymbol{p}^A$.
+    - **A body's own column:** $\boldsymbol{\mathcal{U}}_y \mathrel{+}= \boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{C}}$, $\boldsymbol{D}_y \mathrel{+}= \boldsymbol{\mathcal{C}}^{\mathsf T}\boldsymbol{\mathcal{U}}_y^{\text{children}} +
+      \boldsymbol{\mathcal{U}}_y^{\text{children}\,\mathsf T}\boldsymbol{\mathcal{C}} + \boldsymbol{\mathcal{C}}^{\mathsf T}\boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{C}}$, $\boldsymbol{e} \mathrel{+}= \boldsymbol{\tau}_y - \boldsymbol{\mathcal{C}}^{\mathsf T}\boldsymbol{\mathcal{B}}^A$.
     - **Eliminating a regular coordinate** with the bordered system $\boldsymbol{D}\ddot{\boldsymbol{q}} = \boldsymbol{u} - \boldsymbol{\mathcal{U}}^{\mathsf T}\boldsymbol{\mathcal{A}} -
       \boldsymbol{\mathcal{S}}^{\mathsf T}\boldsymbol{\mathcal{U}}_y\,\boldsymbol{y}$: $\boldsymbol{\mathcal{U}}_y \mathrel{-}= \boldsymbol{\mathcal{U}} \boldsymbol{D}^{-1} \boldsymbol{\mathcal{S}}^{\mathsf T} \boldsymbol{\mathcal{U}}_y$, $\boldsymbol{D}_y \mathrel{-}= \boldsymbol{\mathcal{U}}_y^{\mathsf T} \boldsymbol{\mathcal{S}} \boldsymbol{D}^{-1}
       \boldsymbol{\mathcal{S}}^{\mathsf T} \boldsymbol{\mathcal{U}}_y$, $\boldsymbol{e} \mathrel{-}= \boldsymbol{\mathcal{U}}_y^{\mathsf T} \boldsymbol{\mathcal{S}} \boldsymbol{D}^{-1} \boldsymbol{u}$.
@@ -142,13 +142,13 @@ and in the world frame like the plain one:
   right-hand side of each open variable. A body adds its own open column, eliminates its regular
   coordinate, and eliminates the variables whose lowest common ancestor it is.
 - **Pass 3 (root to leaves)** recovers the eliminated variables, then the regular coordinates, and adds
-  $\boldsymbol{c}\,\boldsymbol{y}$ to the motion of the bodies that carry an open column. The source's row of $\boldsymbol{M}^{-1}$ is $\boldsymbol{y}$.
+  $\boldsymbol{\mathcal{C}}\,\boldsymbol{y}$ to the motion of the bodies that carry an open column. The source's row of $\boldsymbol{M}^{-1}$ is $\boldsymbol{y}$.
 
 ??? note "The equations"
 
-    Pass 2: $\boldsymbol{e}_j \mathrel{+}= \delta_j - \boldsymbol{c}^{\mathsf T}\boldsymbol{P}_j$ for a body's own open column; $\boldsymbol{D}^{-1}\boldsymbol{u}$ with
-    $\boldsymbol{u} = \delta - \boldsymbol{\mathcal{S}}^{\mathsf T}\boldsymbol{P}$ and $\boldsymbol{e}_j \mathrel{-}= \boldsymbol{W}^{\mathsf T}\boldsymbol{D}^{-1}\boldsymbol{u}$ for its regular coordinate; and for
-    the variables $E$ it eliminates, $\boldsymbol{z} = \boldsymbol{D}_{EE}^{-1}\boldsymbol{e}_E$, $\boldsymbol{P}_j \mathrel{+}= \boldsymbol{\mathcal{U}}_E \boldsymbol{z}$, $\boldsymbol{e}_O \mathrel{-}= \boldsymbol{D}_{OE}\boldsymbol{z}$.
+    Pass 2: $\boldsymbol{e}_j \mathrel{+}= \delta_j - \boldsymbol{\mathcal{C}}^{\mathsf T}\boldsymbol{\mathcal{P}}_j$ for a body's own open column; $\boldsymbol{D}^{-1}\boldsymbol{u}$ with
+    $\boldsymbol{u} = \delta - \boldsymbol{\mathcal{S}}^{\mathsf T}\boldsymbol{\mathcal{P}}$ and $\boldsymbol{e}_j \mathrel{-}= \boldsymbol{W}^{\mathsf T}\boldsymbol{D}^{-1}\boldsymbol{u}$ for its regular coordinate; and for
+    the variables $E$ it eliminates, $\boldsymbol{z} = \boldsymbol{D}_{EE}^{-1}\boldsymbol{e}_E$, $\boldsymbol{\mathcal{P}}_j \mathrel{+}= \boldsymbol{\mathcal{U}}_E \boldsymbol{z}$, $\boldsymbol{e}_O \mathrel{-}= \boldsymbol{D}_{OE}\boldsymbol{z}$.
 
     Pass 3: $\boldsymbol{y}_E = \boldsymbol{z} - \boldsymbol{D}_{EE}^{-1}(\boldsymbol{\mathcal{U}}_E^{\mathsf T}\boldsymbol{\mathcal{A}} + \boldsymbol{D}_{EO}\boldsymbol{y}_O)$, then $\boldsymbol{D}^{-1}(\boldsymbol{\mathcal{U}}^{\mathsf T}\boldsymbol{\mathcal{A}} + \boldsymbol{W}\boldsymbol{y})$ is
     subtracted from the regular coordinates.

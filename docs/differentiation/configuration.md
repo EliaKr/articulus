@@ -1,7 +1,7 @@
 # Configuration operations
 
 The configuration operations have their own JVPs, VJPs and dense Jacobians, for custom
-integrators ($\boldsymbol{q}\oplus \boldsymbol{v}\,dt$ outside `step`) and for costs on configuration residuals
+integrators ($\boldsymbol{q}\oplus \boldsymbol{v}\,\Delta t$ outside `step`) and for costs on configuration residuals
 ($\boldsymbol{q}_1\ominus \boldsymbol{q}_0$ in IK or trajectory optimization):
 
 ```cpp
@@ -39,12 +39,12 @@ articulus::difference_derivatives(model, q0, q1, dv_dq0.data(), dv_dq1.data());
 * `integrate_derivatives(model, q, v, dt, dq_next_dq, dq_next_dv)`,
   `difference_derivatives(model, q_from, q_to, dv_dq_from, dv_dq_to)` and
   `interpolate_derivatives(model, q_from, q_to, alpha, dq_dq_from, dq_dq_to, dq_dalpha)` build
-  the dense `nv x nv` row-major Jacobians (`dq_dalpha` is a vector). They are
+  the dense $n_v \times n_v$ row-major Jacobians (`dq_dalpha` is a vector). They are
   block-diagonal over the joints, so prefer the products when only products are needed.
 * No workspace is needed; the functions have `ModelView` overloads usable in device code.
   Fixed and mimic joints own no coordinates and are skipped. `difference` is discontinuous
   where a joint's relative rotation reaches $\pi$; the derivatives there are those of the
-  branch returned (see the math document, Section "Derivatives of the configuration
+  branch returned (see [the math document](../articulus_math.pdf), Section "Derivatives of the configuration
   operations").
 * SIMD (headers `algorithm/simd/configuration_{jvp,vjp,derivatives}.hpp`): the same names on
   `(model, workspace, ...)` with robot-major arrays; `dt`, `alpha` and `dalpha` are shared by

@@ -35,7 +35,7 @@ N, nv = args.robots, model.nv
 dt, kd = 1e-3, 2.0
 q_start, v_start, _ = random_states(model, N)
 device = cu.DeviceModel(model)
-gpu = cu.Batch(device, model, N)
+cuda_batch = cu.Batch(device, model, N)
 f64 = dict(dtype=torch.float64, device="cuda")
 print(f"{args.robot}: {N} robots, {args.steps} steps per run, on the GPU")
 
@@ -45,8 +45,8 @@ def round_trips():
     q, v = q_start.copy(), v_start.copy()
     for _ in range(args.steps):
         tau = -kd * v                                           # the controller, on the host
-        gpu.upload(q=q, v=v, tau=tau)                           # host -> device
-        q_next, v_next = cu.step_cuda(gpu, dt)                  # new CUDA tensors
+        cuda_batch.upload(q=q, v=v, tau=tau)                    # host -> device
+        q_next, v_next = cu.step_cuda(cuda_batch, dt)           # new CUDA tensors
         q, v = q_next.cpu().numpy(), v_next.cpu().numpy()       # device -> host, and a synchronization
     return q, v
 
@@ -56,8 +56,8 @@ def round_trips():
 def device_copies():
     q, v = torch.tensor(q_start, **f64), torch.tensor(v_start, **f64)
     for _ in range(args.steps):
-        gpu.upload_cuda(q=q, v=v, tau=-kd * v)                  # device -> device
-        q, v = cu.step_cuda(gpu, dt)                            # new tensors: allocations
+        cuda_batch.upload_cuda(q=q, v=v, tau=-kd * v)           # device -> device
+        q, v = cu.step_cuda(cuda_batch, dt)                     # new tensors: allocations
     torch.cuda.synchronize()
     return q.cpu().numpy(), v.cpu().numpy()
 
@@ -68,11 +68,11 @@ def device_copies():
 def bound_in_place():
     q, v = torch.tensor(q_start, **f64), torch.tensor(v_start, **f64)
     tau = torch.empty(N, nv, **f64)
-    gpu.bind(q=q, v=v, tau=tau)
+    cuda_batch.bind(q=q, v=v, tau=tau)
     for _ in range(args.steps):
         torch.mul(v, -kd, out=tau)                              # the controller writes the bound tau
-        cu.step_cuda(gpu, dt, out=(q, v))
-    gpu.unbind()
+        cu.step_cuda(cuda_batch, dt, out=(q, v))
+    cuda_batch.unbind()
     torch.cuda.synchronize()
     return q.cpu().numpy(), v.cpu().numpy()
 
@@ -83,13 +83,13 @@ def bound_ping_pong():
     q = [torch.tensor(q_start, **f64), torch.empty(N, model.nq, **f64)]
     v = [torch.tensor(v_start, **f64), torch.empty(N, nv, **f64)]
     tau = torch.empty(N, nv, **f64)
-    gpu.bind(tau=tau)
+    cuda_batch.bind(tau=tau)
     for step in range(args.steps):
         now, after = step % 2, (step + 1) % 2
-        gpu.bind(q=q[now], v=v[now])
+        cuda_batch.bind(q=q[now], v=v[now])
         torch.mul(v[now], -kd, out=tau)
-        cu.step_cuda(gpu, dt, out=(q[after], v[after]))
-    gpu.unbind()
+        cu.step_cuda(cuda_batch, dt, out=(q[after], v[after]))
+    cuda_batch.unbind()
     torch.cuda.synchronize()
     last = args.steps % 2
     return q[last].cpu().numpy(), v[last].cpu().numpy()

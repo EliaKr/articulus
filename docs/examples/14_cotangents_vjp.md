@@ -40,9 +40,9 @@ aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar.data(),
 > **`aba_vjp(model, workspace, vjp, q, v, tau, a_bar, a, tau_bar, q_bar, v_bar)`** — given a
 > cotangent `a_bar` on `aba`'s output, returns the cotangents on all three inputs,
 > `(tau_bar, q_bar, v_bar) = dL/d(tau, q, v)` for whatever scalar `L` `a_bar` came from, in one
-> extra $O(N_b)$ reverse pass; `a` (the primal output, named `aba_a` in the snippet above only to
-> avoid shadowing the file's own `a`) comes back too, at no extra cost, same as the
-> primal-for-free pattern in `rnea_jvp`.
+> extra $O(N_b)$ reverse pass; `a` (the primal output, named `a_out` in the snippet above to avoid
+> shadowing the file's own `a`) comes back too, at no extra cost, same as the primal-for-free pattern in
+> `rnea_jvp`.
 
 `(tau_bar, q_bar, v_bar)` is checked against a per-component central finite difference of `L`
 itself — `tau`/`v` perturbed with plain `±h` (both already live in `Rⁿᵛ`), `q` perturbed with
@@ -86,9 +86,9 @@ Same finite-difference check as above, this time perturbing `(q, v, a)` and comp
 **`mass_matvec_vjp`/`inverse_mass_matvec_vjp`**: for `y = M(q) @ x`, there's no scalar loss to differentiate — `y` is
 a vector, not a number — so instead of a loss gradient check, the adjoint identity itself is
 verified directly. A VJP's defining property, for any map $\boldsymbol{y}=\boldsymbol{f}(\boldsymbol{q},\boldsymbol{x})$ with Jacobian
-$\boldsymbol{J}=[\partial \boldsymbol{y}/\partial \boldsymbol{q}\ \ \partial \boldsymbol{y}/\partial \boldsymbol{x}]$, is that it returns $(\bar{\boldsymbol{q}},\bar{\boldsymbol{x}})=\boldsymbol{J}^\mathsf{\boldsymbol{T}}\bar{\boldsymbol{y}}$;
+$\boldsymbol{J}=[\partial \boldsymbol{y}/\partial \boldsymbol{q}\ \ \partial \boldsymbol{y}/\partial \boldsymbol{x}]$, is that it returns $(\bar{\boldsymbol{q}},\bar{\boldsymbol{x}})=\boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}}$;
 substituting $\delta \boldsymbol{y} = \boldsymbol{J}(\delta \boldsymbol{q},\delta \boldsymbol{x})$ (the first-order Taylor expansion) into
-$\bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y}$ and using $\bar{\boldsymbol{y}}^\mathsf{\boldsymbol{T}}\boldsymbol{J}=(\boldsymbol{J}^\mathsf{\boldsymbol{T}}\bar{\boldsymbol{y}})^\mathsf{\boldsymbol{T}}$ gives
+$\bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y}$ and using $\bar{\boldsymbol{y}}^{\mathsf T}\boldsymbol{J}=(\boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}})^{\mathsf T}$ gives
 $\bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y} = \bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{x}}\cdot\delta \boldsymbol{x}$ for *every* $(\delta \boldsymbol{q},\delta \boldsymbol{x})$ —
 not an approximation, an algebraic identity that must hold exactly. That is what's checked below,
 with $\delta \boldsymbol{y}$ obtained from a central finite difference of the same dense-`M`-plus-matvec
@@ -118,8 +118,8 @@ dy_fd[i] = (y_plus[i] - y_minus[i]) / (2 * h);
 
 > **`mass_matvec_vjp(model, workspace, vjp, q, x, y_bar, y, q_bar, x_bar)`** — given a cotangent `y_bar`
 > on `M(q) @ x`, returns `(q_bar, x_bar)` such that the adjoint identity above holds for every
-> tangent direction; `y` (the primal `M(q) @ x`) comes back too. Declared in `mass_matvec_vjp.hpp` despite
-> the `mvp` name, alongside `inverse_mass_matvec_vjp` itself.
+> tangent direction; `y` (the primal `M(q) @ x`) comes back too. Declared in `mass_matvec_vjp.hpp`
+> alongside `inverse_mass_matvec_vjp`.
 >
 > **`inverse_mass_matvec_vjp(model, workspace, vjp, q, x, z_bar, z, q_bar, x_bar)`** — the same adjoint relationship
 > for `z = M(q)^{-1} @ x` instead of `M(q) @ x`; checked the identical way below against a finite

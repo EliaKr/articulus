@@ -25,11 +25,10 @@ Vec e = position_only ? Vec { e_position.x, e_position.y, e_position.z }
                             e_position.y, e_position.z };
 ```
 
-> **`SE3::log()`** — the `SO(3)`/`SE(3)` logarithm: for a rotation, the rotation vector (axis times
-> angle) that, exponentiated, gives that rotation back. `target.rotation * pose.rotation.inverse()`
-> is "the rotation that takes the current orientation to the target one," and its logarithm is
-> therefore a genuine 3-vector orientation error, safe to feed into a least-squares solve the way a
-> quaternion or matrix difference would not be.
+> **`SO3::log()`** — the `SO(3)` logarithm: the rotation vector (axis times angle) that, exponentiated,
+> gives that rotation back. `target.rotation * pose.rotation.inverse()` is "the rotation that takes the
+> current orientation to the target one," and its logarithm is therefore a genuine 3-vector orientation error,
+> safe to feed into a least-squares solve the way a quaternion or matrix difference would not be.
 
 `frame_jacobian` in `LocalWorldAligned` coordinates matches that `[rotation; position]` layout (rows
 0-2 angular, 3-5 linear); the poses are already in the workspace from the kinematics call just
@@ -50,11 +49,11 @@ Linearizing the pose error around the current `q`, a step $\delta \boldsymbol{q}
 $\boldsymbol{e}(\boldsymbol{q}+\delta \boldsymbol{q})\approx \boldsymbol{e}(\boldsymbol{q}) - \boldsymbol{J}(\boldsymbol{q})\,\delta \boldsymbol{q}$ — so driving the error to zero in one Newton step means
 solving $\boldsymbol{J}\,\delta \boldsymbol{q} = \boldsymbol{e}$ for $\delta \boldsymbol{q}$. With more joints than error rows (`nv > rows` on most
 robots), this is underdetermined; among all solutions, the minimum-norm one is
-$\delta \boldsymbol{q} = \boldsymbol{J}^\mathsf{\boldsymbol{T}}(\boldsymbol{J}\boldsymbol{J}^\mathsf{\boldsymbol{T}})^{-1}\boldsymbol{e}$ (the Moore-Penrose pseudoinverse for a wide $\boldsymbol{J}$), and
-adding $\boldsymbol{\lambda}^2 \boldsymbol{\mathcal{I}}$ before inverting is the Levenberg-Marquardt damping that keeps the solve
+$\delta \boldsymbol{q} = \boldsymbol{J}^{\mathsf T}(\boldsymbol{J}\boldsymbol{J}^{\mathsf T})^{-1}\boldsymbol{e}$ (the Moore-Penrose pseudoinverse for a wide $\boldsymbol{J}$), and
+adding $\lambda^2 \boldsymbol{I}$ before inverting is the Levenberg-Marquardt damping that keeps the solve
 well-posed as $\boldsymbol{J}$ loses rank near a singularity, at the cost of no longer hitting the target in
-exactly one step. The code solves the `rows × rows` system $(\boldsymbol{J}\boldsymbol{J}^\mathsf{\boldsymbol{T}}+\boldsymbol{\lambda}^2\boldsymbol{\mathcal{I}})\boldsymbol{y}=\boldsymbol{e}$ for $\boldsymbol{y}$
-first, then recovers $\delta \boldsymbol{q} = \boldsymbol{J}^\mathsf{\boldsymbol{T}}\boldsymbol{y}$ — cheaper than forming or inverting anything
+exactly one step. The code solves the `rows × rows` system $(\boldsymbol{J}\boldsymbol{J}^{\mathsf T}+\lambda^2\boldsymbol{I})\boldsymbol{y}=\boldsymbol{e}$ for $\boldsymbol{y}$
+first, then recovers $\delta \boldsymbol{q} = \boldsymbol{J}^{\mathsf T}\boldsymbol{y}$ — cheaper than forming or inverting anything
 `nv × nv`, and well-posed near a singularity by the same damping argument:
 
 ```cpp

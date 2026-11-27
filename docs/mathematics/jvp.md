@@ -197,11 +197,11 @@ $$
 $$
 
 If angles or speeds change while we momentarily keep $\boldsymbol{a}^*$ fixed, the required torque changes by
-$\boldsymbol{g}=\operatorname{RNEA\!\_JVP}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*;d\boldsymbol{q},d\boldsymbol{v},0)$. Any leftover torque change must produce an
+$\delta\boldsymbol{\tau}_0=\operatorname{RNEA\!\_JVP}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*;d\boldsymbol{q},d\boldsymbol{v},0)$. Any leftover torque change must produce an
 acceleration change through $\boldsymbol{M}$:
 
 $$
-\boldsymbol{g}+\boldsymbol{M}\delta \boldsymbol{a}=d\boldsymbol{\tau},\qquad \boldsymbol{M}\delta \boldsymbol{a}=d\boldsymbol{\tau}-\boldsymbol{g}.
+\delta\boldsymbol{\tau}_0+\boldsymbol{M}\delta \boldsymbol{a}=d\boldsymbol{\tau},\qquad \boldsymbol{M}\delta \boldsymbol{a}=d\boldsymbol{\tau}-\delta\boldsymbol{\tau}_0.
 $$
 
 ```mermaid

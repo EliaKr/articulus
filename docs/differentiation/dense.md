@@ -1,6 +1,6 @@
 # Dense derivatives
 
-The derivatives of RNEA and ABA as dense `nv` x `nv` matrices, and the inverse mass matrix. Use them when you need the whole Jacobian, for a linearization (MPC, iLQR, DDP) or a small model; for products with a vector, the [JVPs](jvp.md) and [VJPs](vjp.md) are much cheaper. [Tutorial 5](../tutorials/05-derivatives.md) is a gentler start.
+The derivatives of RNEA and ABA as dense $n_v \times n_v$ matrices, and the inverse mass matrix. Use them when you need the whole Jacobian, for a linearization (MPC, iLQR, DDP) or a small model; for products with a vector, the [JVPs](jvp.md) and [VJPs](vjp.md) are much cheaper. [Tutorial 5](../tutorials/05-derivatives.md) is a gentler start.
 
 Closed-form (not finite-difference, not autodiff) derivatives of the dynamics live
 in three headers that are not pulled in by `articulus.hpp`:
@@ -41,14 +41,14 @@ articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
   forces are treated as constant in their body frames.
 * `DerivativeWorkspace` is a per-model scratch object like `Workspace` (it is
   not allocated per call). The scalar algorithms above are CPU-only.
-* SIMD batch versions live in `articulus/simd` (headers
+* SIMD batch versions live in `articulus::simd` (headers
   `algorithm/simd/rnea_derivatives.hpp`, `inverse_mass_matrix.hpp` and
   `aba_derivatives.hpp`): `simd::rnea_derivatives(model, workspace, q, v, a[,
   external_forces], dtau_dq, dtau_dv)`, `simd::inverse_mass_matrix(model, workspace,
   q, Minv)` and `simd::aba_derivatives(model, workspace, q, v, tau[,
   external_forces], ddq_dq, ddq_dv, ddq_dtau[, a])`, plus `Batch`/`BatchView`
   overloads that take only the output pointers. Outputs use the same dense
-  `nv x nv` batch layout as `simd::crba` (`out[(environment * nv + row) * nv +
+  $n_v \times n_v$ batch layout as `simd::crba` (`out[(environment * nv + row) * nv +
   column]`). They need no `DerivativeWorkspace`: the `simd::Workspace`
   allocates its Minv/derivative scratch on the first call that needs it (so that
   first call allocates; later calls do not).
@@ -60,10 +60,10 @@ articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
   `Batch::download_rnea_derivatives`, `download_inverse_mass_matrix` and
   `download_aba_derivatives` (or the `dtau_dq_device()`, `dtau_dv_device()`,
   `inverse_mass_matrix_device()`, `ddq_dq_device()`, `ddq_dv_device()` pointers), in the
-  same robot-major `nv x nv` layout as `download_mass_matrix`.
+  same robot-major $n_v \times n_v$ layout as `download_mass_matrix`.
   The device scratch (about 125-180 KB per robot on a humanoid in double, G1 to Talos) is allocated on the
   first call that needs it. `aba_derivatives` also writes the primal accelerations and
-  overwrites the `dtau/dq`, `dtau/dv` buffers (used as scratch).
+  overwrites the $\partial\boldsymbol{\tau}/\partial\boldsymbol{q}$, $\partial\boldsymbol{\tau}/\partial\boldsymbol{v}$ buffers (used as scratch).
 
 ## Derivatives with respect to external forces
 
@@ -72,17 +72,17 @@ articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
 derivative is given directly by the (transposed) body Jacobian. By virtual work,
 $\partial\boldsymbol{\tau}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}=-\boldsymbol{J}_B(\boldsymbol{q})^{\mathsf T}$ (the
 body Jacobian of `jacobian.hpp` in the body's own frame, transposed; RNEA subtracts the external forces) and
-$\partial\dot{\boldsymbol{v}}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{J}_B(\boldsymbol{q})^{\mathsf T}$, so a dedicated
+$\partial\boldsymbol{a}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{J}_B(\boldsymbol{q})^{\mathsf T}$, so a dedicated
 function can be constructed by composing `jacobian` and `inverse_mass_matrix`.
 
 Composing those two dense primitives is also not the cheapest way to get it. `rnea_jvp`/
 `aba_jvp` already accept an `external_force_tangent` array for exactly this: a single
-directional derivative in `O(N_b)`, with no `J_B` or `Minv` ever formed. Backward-propagating
-one unit wrench component at body `B` through the tree (the same transfer `rnea`'s own force
+directional derivative in $O(N_b)$, with no $\boldsymbol{J}_B$ or $\boldsymbol{M}^{-1}$ ever formed. Backward-propagating
+one unit wrench component at body $B$ through the tree (the same transfer `rnea`'s own force
 propagation already does) produces that column of $\boldsymbol{J}_B^{\mathsf T}$ for free, and `aba_jvp`'s
-matrix-free $\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve (reusing `aba`'s own cached $\boldsymbol{\mathcal{U}}$/$\boldsymbol{D}$-factor) turns it directly
-into the matching column of $\partial\dot{\boldsymbol{v}}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}$ — so the dense
+matrix-free $\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve (reusing `aba`'s own cached articulated-body $\boldsymbol{\mathcal{U}}$/$\boldsymbol{D}$ factors) turns it directly
+into the matching column of $\partial\boldsymbol{a}/\partial \boldsymbol{\mathcal{F}}_{\mathrm{ext},B}$ — so the dense
 $n_v\times 6$ block for one body is six `rnea_jvp`/`aba_jvp` calls (one per wrench
-component, `dq = dv = dtau = 0`, a unit `external_force_tangent`), each `O(N_b)` and without
+component, `dq = dv = dtau = 0`, a unit `external_force_tangent`), each $O(N_b)$ and without
 forming a dense `Minv`. Articulus does not ship that looping wrapper; build it at the
 call site if the dense block is needed.

@@ -52,7 +52,7 @@ cmake --build build-python --target _core -j
 PYTHONPATH=build-python/python python -m pytest python/tests
 ```
 
-With CUDA available, add `-DARTICULUS_BUILD_CUDA=ON` (or `-Ccmake.define.ARTICULUS_BUILD_CUDA=ON` for pip) to also build
+With CUDA available, add `-DARTICULUS_BUILD_CUDA=ON` (and build `--target _core _cuda`, or omit `--target`) — or pass `-Ccmake.define.ARTICULUS_BUILD_CUDA=ON` for pip — to also build
 the `articulus._cuda` extension; without it, `articulus.cuda` comes from the plugin package `articulus_cuda13`
 or `articulus_cuda12` (the newer one when both are installed), and is `None` when neither is.
 

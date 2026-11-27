@@ -110,7 +110,7 @@ and the outputs, in that order. [Lessons 3 and 4](../tutorials/03-kinematics.md)
 
 - **Layout:** 6 x `nv`, rows `(angular, linear)`. C++ stores it column-major; Python returns a `(6, nv)`
   array.
-- **`J v`** is the body's or frame's velocity, and $\boldsymbol{J} \boldsymbol{a} + \dot{\boldsymbol{J}} \boldsymbol{v}$ its acceleration, in the same reference.
+- **$\boldsymbol{J} \boldsymbol{v}$** is the body's or frame's velocity, and $\boldsymbol{J} \boldsymbol{a} + \dot{\boldsymbol{J}} \boldsymbol{v}$ its acceleration, in the same reference.
 - **With `q`**, a call computes only the target's path to the root. **Without `q`**, it reads the poses
   already in the workspace.
 - **`compute_jacobians`** caches every joint's column once. Each later Jacobian then costs only its own

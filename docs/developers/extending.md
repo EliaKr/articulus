@@ -82,8 +82,9 @@ Use this pattern for a new algorithm that should share all backends.
 6. Add scalar tests, allocation tests, and a numerical reference test. If the
    result is exposed by SIMD/CUDA, add backend-equivalence tests before
    optimizing.
-7. Add a short user-facing section to `docs/usage.md` and a deeper derivation
-   or tradeoff section here.
+7. Add a short user-facing section to the relevant page under `docs/guides/` (and
+   `docs/differentiation/` or `docs/tutorials/` where applicable) and a deeper
+   derivation or tradeoff section in the guides.
 
 The public wrapper should have the shape `model, workspace, inputs, outputs`.
 Do not hide workspace ownership in a temporary object: that makes allocation

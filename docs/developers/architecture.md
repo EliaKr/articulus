@@ -96,7 +96,7 @@ Keep this boundary intact. A convenient dependency in a public header increases
 compile time, leaks a representation into downstream applications, and makes
 CUDA/device compilation harder. If a dependency is needed for an optional
 feature, put the feature behind its existing target and document the build
-choice in `README.md`.
+choice in [Building from source](building.md).
 
 ## Optional browser viewer
 
@@ -196,8 +196,8 @@ sees is robot-major: environment `e`'s block is the single-robot array, at `e`
 times its size,
 
 $$
-\mathrm{state}[\boldsymbol{e}\,n+\boldsymbol{c}],
-\qquad 0\le \boldsymbol{c}<n,\quad 0\le \boldsymbol{e}<\boldsymbol{B},
+\mathrm{state}[e\,n+c],
+\qquad 0\le c<n,\quad 0\le e<B,
 $$
 
 the `(batch, dims)` layout of NumPy and framework tensors. The internal
@@ -221,7 +221,7 @@ Two hot-path exceptions are deliberately outside `algorithm/detail/core`,
 because they are exactly the "operations that genuinely require a backend
 primitive" carve-out above:
 
-* CRBA's ancestor-walk-versus-world-frame choice (`docs/benchmarks.md`, "CRBA"):
+* CRBA's ancestor-walk-versus-world-frame choice ([Benchmarks — CRBA](../benchmarks/algorithms.md#crba)):
   the scalar/SIMD and CUDA recursions use different mathematical formulations
   of the same result, chosen per backend because the faster one measured
   differently on each.

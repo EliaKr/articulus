@@ -1,7 +1,7 @@
 # Tutorials
 
 Thirteen short lessons that take you from loading a robot to differentiating its dynamics on a GPU. Each one
-is a complete program in Python and in C++ (switch with the tabs; the choice sticks across pages), uses
+is a complete program in Python and (except the two PyTorch lessons) in C++ (switch with the tabs; the choice sticks across pages), uses
 the Unitree Go2 shipped in `assets/urdf/`, and checks its own results, so what you read is what runs.
 Run them from the repository root.
 

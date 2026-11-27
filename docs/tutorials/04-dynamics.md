@@ -81,7 +81,7 @@ $\boldsymbol{M}(\boldsymbol{q})^{-1}$ directly from the articulated-body recursi
 
 ## External forces
 
-A wrench on a body is one `(torque, force)` pair per body, in that body's frame. Examples are a push, a
+External forces are given as one wrench — a `(torque, force)` pair — per body, in that body's frame. Examples are a push, a
 payload, or a contact force you computed yourself. RNEA and ABA take them as an extra argument, and they
 enter the equation through $\boldsymbol{J}_B^{\mathsf T} \boldsymbol{\mathcal{F}}_B$:
 

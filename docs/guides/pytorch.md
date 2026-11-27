@@ -248,7 +248,7 @@ at.upload_inertias(ws, mass, com, inertia_com)     # (batch, nb), (batch, nb, 3)
 at.upload_gravity(ws, gravity)                     # (batch, 3)
 at.upload_damping(ws, damping)                     # also upload_armature, upload_friction
 
-a = at.aba(model, q, v, tau, workspace=ws)         # rnea, mass_matvec, inverse_mass_matvec too
+a = at.aba(model, q, v, tau, workspace=ws)         # every model-based op takes workspace=
 a.sum().backward()
 
 at.upload_gravity(ws, gravity[robots], robots=robots)   # reset some robots
@@ -329,7 +329,9 @@ with torch.no_grad():
 - **Not differentiated:** an op given `out=` refuses arguments that require grad while grad mode is on.
 - **No allocation** on CUDA for `aba`, `rnea`, `mass_matvec`, `inverse_mass_matvec` and the single-output
   products, with a plain-tensor `q`. The other ops, and the CPU path, copy the result into `out`.
-- **`frame_pose` and `frame_kinematics`** take no `out=`.
+- **`out=` only writes tensor outputs:** `SE3`/`SO3`/`SE2` and `Configuration` outputs (such as `frame_pose`,
+  the pose element of `frame_kinematics`, or the next `Configuration` of `step`/`integrate`/`interpolate`)
+  cannot take an `out=` tensor (pass `None` in their tuple slot).
 - **For a differentiated loop,** use `at.cuda_graph` instead.
 
 ## CUDA graphs

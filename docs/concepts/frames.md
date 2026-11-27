@@ -106,7 +106,7 @@ column-major, with rows $0$--$2$ angular and rows $3$--$5$ linear.
 `center_of_mass.hpp` and `jacobian_time_derivative.hpp` add `total_mass`, `center_of_mass`
 (position, velocity, classical acceleration), `center_of_mass_jacobian`,
 `center_of_mass_jacobian_time_derivative`, and `body_/frame_jacobian_time_derivative`. The
-derivations are in `articulus_math.pdf` (Section "Center of mass and Jacobian time derivatives"); the points that matter
+derivations are in [articulus_math.pdf](../articulus_math.pdf) (Section "Center of mass and Jacobian time derivatives"); the points that matter
 when using or extending them are:
 
 - All COM quantities are in the world frame. The universe (body $0$) carries no mass, so mass

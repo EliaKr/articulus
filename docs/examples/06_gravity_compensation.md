@@ -39,8 +39,8 @@ if (t < hold_end) {
 ```
 
 **Push**: a velocity kick on the first three joints, then pure joint viscous damping *on top of*
-gravity compensation. Substituting $\boldsymbol{\tau} = \boldsymbol{g}(\boldsymbol{q}) - \boldsymbol{c}\boldsymbol{v}$ into $\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) = \boldsymbol{\tau}$ and using
-$\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v} + \boldsymbol{g}(\boldsymbol{q})$ cancels $\boldsymbol{g}(\boldsymbol{q})$ from both sides, leaving $\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v} = -\boldsymbol{c}\boldsymbol{v}$ — the
+gravity compensation. Substituting $\boldsymbol{\tau} = \boldsymbol{g}(\boldsymbol{q}) - c\,\boldsymbol{v}$ into $\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) = \boldsymbol{\tau}$ and using
+$\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v} + \boldsymbol{g}(\boldsymbol{q})$ cancels $\boldsymbol{g}(\boldsymbol{q})$ from both sides, leaving $\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v} = -c\,\boldsymbol{v}$ — the
 same damped, gravity-free dynamics as example 02's pendulum, just now embedded in a full arm with no
 particular pose driving it. So it should simply coast to a stop wherever the damping leaves it:
 
@@ -81,7 +81,7 @@ That gap between the two control architectures is exactly what example 05 exists
 
 ## Options
 
-`--robot panda`, `--kp` (regulation gain; `kd` is set to a damping ratio of ~0.5 on the heavy joints,
+`--robot panda`, `--seconds`, `--kp` (regulation gain; `kd` is set to a damping ratio of ~0.5 on the heavy joints,
 `0.12 * kp`), `--damping` (push-phase joint damping), `--dt`, `--viewer`.
 
 ## Try it

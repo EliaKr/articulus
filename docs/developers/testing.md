@@ -5,7 +5,7 @@
 The dependency-free tests cover scalar CPU and CPU SIMD:
 
 ```sh
-ctest --test-dir build-bench --output-on-failure
+ctest --test-dir build --output-on-failure
 ```
 
 With CUDA enabled, the same command adds `articulus_cuda_tests`. The CUDA test
@@ -15,8 +15,8 @@ external forces, body/frame propagation, Jacobians, manifold configuration
 operations, and non-multiple-of-width SIMD tails.
 
 Optional URDF and Pinocchio comparison tests remain separate from the public
-library and can be enabled with the private dependency prefix described in the
-main README.
+library and can be enabled with the private dependency prefix described in
+[Building from source](building.md#a-private-dependency-cache-then-prebuilt).
 
 ## Verification strategy
 
@@ -45,8 +45,8 @@ ctest --test-dir build --output-on-failure
 ```
 
 Add the optional parser/reference checks by enabling the corresponding CMake
-options and pointing them at the private dependency prefix described in the
-README.
+options and pointing them at the private dependency prefix described in
+[Building from source](building.md#a-private-dependency-cache-then-prebuilt).
 
 ## Testing strategy
 

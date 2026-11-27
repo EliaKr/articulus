@@ -86,6 +86,7 @@ A model never changes once it is in use. Each `with_*` method returns a **new mo
 | `with_armature(values)` | rotor inertia per coordinate (`nv` values) |
 | `with_damping(values)` | viscous damping per coordinate |
 | `with_friction(values, velocity_scale)` | Coulomb friction per coordinate |
+| `with_joint_info_dynamics()` | applies the damping and friction stored in the URDF `<dynamics>` tags |
 
 === "Python"
 

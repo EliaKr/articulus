@@ -62,7 +62,7 @@ display.show(t, q.data());
 
 ## Options
 
-`--robot a1|g1|go2|panda|talos`, `--floating` (adds a synthesized `SE3` base), `--seconds`,
+`--robot go2|a1|g1|panda|talos`, `--floating` (adds a synthesized `SE3` base), `--seconds`,
 `--viewer`, `--collision`, `--port`.
 
 ## Try it

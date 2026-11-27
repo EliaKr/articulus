@@ -85,7 +85,7 @@ const double batch_us = microseconds(repetitions, [&] { simd::rnea(model, batch)
 
 ## Options
 
-`--robot go2|a1|g1|talos|panda`, `--robots N`, `--threads N` (`0` = hardware concurrency),
+`--robot go2|a1|g1|talos|panda`, `--robots N`, `--threads N` (`0` = one per physical core),
 `--frame NAME`, `--repetitions N`.
 
 ## Try it
