@@ -27,6 +27,8 @@ namespace articulus::simd::detail
         using pack_type = Pack<T, Width>;
         static_assert(sizeof(SpatialTransform<pack_type>) == 12 * sizeof(pack_type));
         static_assert(sizeof(SpatialForce<pack_type>) == 6 * sizeof(pack_type));
+        static_assert(alignof(SpatialTransform<pack_type>) == alignof(pack_type));
+        static_assert(alignof(SpatialForce<pack_type>) == alignof(pack_type));
 
         std::size_t bodies { };
         SpatialTransform<pack_type>* Xup { nullptr };

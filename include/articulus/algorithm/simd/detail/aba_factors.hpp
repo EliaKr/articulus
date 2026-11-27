@@ -23,6 +23,9 @@ namespace articulus::simd::detail
     template <class T, int Width> struct AbaFactors
     {
         using pack_type = Pack<T, Width>;
+        // The storage holds packs; U and the mimic forces are read as forces of packs.
+        static_assert(sizeof(SpatialForce<pack_type>) == 6 * sizeof(pack_type));
+        static_assert(alignof(SpatialForce<pack_type>) == alignof(pack_type));
 
         std::size_t U_count { };
         std::size_t D_count { };
@@ -69,7 +72,6 @@ namespace articulus::simd::detail
             D_count(workspace.articulated_D_count()),
             bodies(static_cast<std::size_t>(model.num_bodies()))
         {
-            static_assert(sizeof(SpatialForce<pack_type>) == 6 * sizeof(pack_type));
             if (model.num_mimic_joints() > 0) {
                 const auto& clusters = workspace.mimic_storage();
                 K = clusters.K;
