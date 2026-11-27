@@ -787,11 +787,11 @@ namespace articulus_test::scalar_model
             articulus::Workspace<double> ws(model);
             articulus::DerivativeWorkspace<double> dws(model);
             dws.tree_vectors.clear();
-            std::vector<double> dq(nv * nv), dv(nv * nv), da(nv * nv);
+            std::vector<double> dq(nv * nv), dv(nv * nv);
             expect_throws_as<std::invalid_argument>(
                 [&] {
-                    articulus::rnea_derivatives(model, ws, dws, q.data(), v.data(), a.data(),
-                        dq.data(), dv.data(), da.data());
+                    articulus::rnea_derivatives(
+                        model, ws, dws, q.data(), v.data(), a.data(), dq.data(), dv.data());
                 },
                 "shrunk DerivativeWorkspace::tree_vectors was accepted");
         }
