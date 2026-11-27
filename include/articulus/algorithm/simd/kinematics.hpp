@@ -41,7 +41,8 @@ namespace articulus::simd
             workspace.parallel_for(
                 workspace.packed_batch_size(), [&](int packed_robot, int worker) {
                     const int base = packed_robot * Width;
-                    PackBlock<T, Width> block { workspace.pack_block(worker), base, batch_size };
+                    PackBlock<T, Width> block { workspace.pack_block(worker), base, batch_size,
+                        workspace.pack_block_end(worker) };
                     KinematicsContext<T, Width, HasMimic> context { model, workspace,
                         block.input(q, model.nq()), packed_robot };
                     block.attach(context);
@@ -67,7 +68,7 @@ namespace articulus::simd
             workspace.parallel_for(
                 workspace.packed_batch_size(), [&](int packed_robot, int worker) {
                     PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                        workspace.batch_size() };
+                        workspace.batch_size(), workspace.pack_block_end(worker) };
                     detail::DynamicsContext<T, Width, HasMimic> context { model, workspace,
                         block.input(v, model.nv()), nullptr, packed_robot };
                     block.attach(context);
@@ -92,7 +93,7 @@ namespace articulus::simd
             workspace.parallel_for(
                 workspace.packed_batch_size(), [&](int packed_robot, int worker) {
                     PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                        workspace.batch_size() };
+                        workspace.batch_size(), workspace.pack_block_end(worker) };
                     detail::DynamicsContext<T, Width, HasMimic> context { model, workspace, nullptr,
                         block.input(a, model.nv()), packed_robot };
                     block.attach(context);

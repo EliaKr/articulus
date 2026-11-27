@@ -114,7 +114,7 @@ namespace articulus::simd::detail
         // No kinematics: the transforms come from the state.
         workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
             PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                workspace.batch_size() };
+                workspace.batch_size(), workspace.pack_block_end(worker) };
             const T* pack_v = block.input(v, nv);
             const T* pack_a = block.input(a, nv);
             const T* pack_tau_bar = block.input(tau_bar, nv);

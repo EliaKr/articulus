@@ -276,6 +276,18 @@ namespace articulus_test::simd_errors
             "delassus accepts a null G");
     }
 
+    // A pack block refuses arrays beyond its end.
+    void test_pack_block_bound()
+    {
+        constexpr int width = 4;
+        std::vector<double> storage(4 * width); // a block of 3 arrays, then room it must not use
+        articulus::simd::detail::PackBlock<double, width> block { storage.data(), 0, width,
+            storage.data() + 3 * width };
+        block.output(2);
+        block.output(1);
+        expect_throws_as<std::logic_error>([&] { block.output(1); }, "a pack block overflow");
+    }
+
     // A thread pool needs a thread.
     void test_thread_pool_size()
     {
@@ -538,6 +550,7 @@ namespace articulus_test::simd_errors
             { "batch_overload_outputs", [] { test_batch_overload_outputs(); } },
             { "constrained_buffers", [] { test_constrained_buffers(); } },
             { "thread_pool_size", [] { test_thread_pool_size(); } },
+            { "pack_block_bound", [] { test_pack_block_bound(); } },
             { "in_place_configuration_invalidates_results",
                 [] { test_in_place_configuration_invalidates_results(); } },
             { "center_of_mass_and_derivative_errors",

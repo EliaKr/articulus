@@ -20,7 +20,7 @@ namespace articulus::simd
             workspace.parallel_for(
                 workspace.packed_batch_size(), [&](int packed_robot, int worker) {
                     PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                        workspace.batch_size() };
+                        workspace.batch_size(), workspace.pack_block_end(worker) };
                     run(packed_robot, block);
                 });
         }

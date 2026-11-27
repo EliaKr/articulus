@@ -26,7 +26,7 @@ namespace articulus::simd::detail
     {
         workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
             PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                workspace.batch_size() };
+                workspace.batch_size(), workspace.pack_block_end(worker) };
             KinematicsContext<T, Width, HasMimic, true> context { model, workspace,
                 block.input(q, model.nq()), packed_robot, worker };
             block.attach(context);
@@ -44,7 +44,7 @@ namespace articulus::simd::detail
         for_each_output_tile(
             workspace, outputs, [&](int packed_robot, int worker, const OutputTile<T, N>& tile) {
                 PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                    workspace.batch_size() };
+                    workspace.batch_size(), workspace.pack_block_end(worker) };
                 KinematicsContext<T, Width, HasMimic, true> context { model, workspace,
                     block.input(q, model.nq()), packed_robot, worker };
                 block.attach(context);
@@ -60,7 +60,7 @@ namespace articulus::simd::detail
     {
         workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
             PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                workspace.batch_size() };
+                workspace.batch_size(), workspace.pack_block_end(worker) };
             KinematicsContext<T, Width, HasMimic, true> context { model, workspace,
                 block.input(q, model.nq()), packed_robot, worker };
             block.attach(context);

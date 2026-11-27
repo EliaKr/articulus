@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstddef>
+#include <stdexcept>
 #include <type_traits>
 
 namespace articulus::simd::detail
@@ -203,6 +204,8 @@ namespace articulus::simd::detail
         T* next;
         int base;
         int batch_size;
+        // The end of the worker's block (Workspace::pack_block_end), checked with validation.
+        const T* end { nullptr };
 
         int lanes() const { return batch_size - base < Width ? batch_size - base : Width; }
 
@@ -241,6 +244,11 @@ namespace articulus::simd::detail
         {
             T* block = next;
             next += static_cast<std::size_t>(dimension) * Width;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (end != nullptr && next > end) {
+                throw std::logic_error("SIMD pack block overflow: more arrays than it holds");
+            }
+#endif
             return block;
         }
     };

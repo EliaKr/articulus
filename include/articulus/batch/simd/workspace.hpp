@@ -862,6 +862,13 @@ namespace articulus::simd
             return pack_blocks_.data() + pack_block_stride_ * static_cast<std::size_t>(worker);
         }
 
+        // The end of pack_block(worker): its arrays, without the separation from the next one.
+        const T* pack_block_end(int worker) const
+        {
+            return pack_blocks_.data() + pack_block_stride_ * static_cast<std::size_t>(worker)
+                + (pack_block_stride_ - pack_block_separation);
+        }
+
         // Staging for the large outputs of one pack (detail::for_each_output_tile), reserved with
         // the workspace for every worker: one pack of a humanoid's dense derivatives fits.
         static constexpr std::size_t output_tile_bytes = std::size_t(256) << 10;
@@ -1638,12 +1645,15 @@ namespace articulus::simd
 
         // Room for q and the most arrays an algorithm uses at once (mass_matvec_vjp's nine, and
         // one to spare), with two cache lines between the workers' blocks.
+        // A block holds q and 14 arrays of nv, then a gap that keeps the workers' blocks on
+        // separate cache lines.
+        static constexpr std::size_t pack_block_separation = 128 / sizeof(T);
+
         static std::size_t pack_block_stride(const Model<T>& model)
         {
             constexpr std::size_t arrays = 14;
-            constexpr std::size_t separation = 128 / sizeof(T);
             return (static_cast<std::size_t>(model.nq()) + arrays * model.nv()) * Width
-                + separation;
+                + pack_block_separation;
         }
 
         static packed_pose_type pack_pose(const SE3<T>& pose)
