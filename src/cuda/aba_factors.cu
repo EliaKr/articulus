@@ -191,7 +191,8 @@ namespace articulus::cuda
             const auto kernel = mimic ? aba_keep_factors_kernel<T, true, false, false>
                                       : (shared ? aba_keep_factors_kernel<T, false, true, false>
                                                 : aba_keep_factors_kernel<T, false, false, false>);
-            launch_kernel(batch, kernel, batch.automatic_aba_factor_threads_[0], stream,
+            launch_kernel(batch, kernel,
+                batch.automatic_aba_factor_threads_[0][!mimic && shared ? 1 : 0], stream,
                 "kept-factor ABA kernel launch", batch.model_view(), batch.workspace_view(),
                 aba_factor_layout(batch), kept, batch.q_data(), batch.v_data(), batch.tau_data(),
                 batch.external_forces_device(), batch.a_data());
@@ -251,7 +252,8 @@ namespace articulus::cuda
                 ? aba_vjp_from_factors_kernel<T, true, false, false>
                 : (shared ? aba_vjp_from_factors_kernel<T, false, true, false>
                           : aba_vjp_from_factors_kernel<T, false, false, false>);
-            launch_kernel(batch, kernel, batch.automatic_aba_factor_threads_[1], stream,
+            launch_kernel(batch, kernel,
+                batch.automatic_aba_factor_threads_[1][!mimic && shared ? 1 : 0], stream,
                 "kept-factor ABA-VJP kernel launch", batch.model_view(), batch.workspace_view(),
                 aba_factor_layout(batch), kept, batch.q_data(), batch.v_data(), batch.tau_data(),
                 batch.vjp_a_bar_data(), batch.external_forces_device(),

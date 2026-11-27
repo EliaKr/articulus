@@ -77,7 +77,7 @@ namespace articulus::cuda
                 batch.q_data(), batch.mass_matrix_device(), only_if);
         } else {
             T* stage = batch.ensure_matrix_stage();
-            detail::launch_kernel(batch, crba_kernel<T, true>, batch.automatic_crba_threads_,
+            detail::launch_kernel(batch, crba_kernel<T, true>, batch.automatic_crba_staged_threads_,
                 stream, "CRBA kernel launch", batch.model_view(), batch.workspace_view(),
                 batch.q_data(), stage, only_if);
             detail::stage_to_robot_major(batch, batch.mass_matrix_device(), stage, stream);

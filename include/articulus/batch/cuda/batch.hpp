@@ -881,7 +881,9 @@ namespace articulus::cuda
             automatic_aba_threads_ = 0;
             automatic_aba_shared_threads_ = 0;
             automatic_crba_threads_ = 0;
+            automatic_crba_staged_threads_ = 0;
             automatic_rnea_derivatives_threads_ = 0;
+            automatic_rnea_derivatives_at_rest_threads_ = 0;
             automatic_inverse_mass_matrix_threads_ = 0;
             automatic_aba_derivatives_threads_ = 0;
             automatic_rnea_jvp_threads_ = 0;
@@ -899,8 +901,10 @@ namespace articulus::cuda
             automatic_mass_matvec_vjp_threads_ = 0;
             automatic_inverse_mass_matvec_vjp_threads_ = 0;
             automatic_configuration_integrate_threads_ = 0;
-            for (int& threads : automatic_aba_factor_threads_) {
-                threads = 0;
+            for (auto& row : automatic_aba_factor_threads_) {
+                for (int& threads : row) {
+                    threads = 0;
+                }
             }
             for (int& threads : automatic_rnea_state_threads_) {
                 threads = 0;
@@ -2688,13 +2692,16 @@ namespace articulus::cuda
         int block_scratch_aba_robots_[2] { -1, -1 };
         int block_scratch_aba_jvp_robots_ { -1 };
         int block_scratch_aba_vjp_robots_ { -1 };
+        // One cache per kernel instantiation: their register use, and so their best block size,
+        // differ (the staged CRBA, the derivatives at rest, the factor kernels' shared variant).
         int automatic_crba_threads_ { };
+        int automatic_crba_staged_threads_ { };
         int automatic_configuration_integrate_threads_ { };
         // The step kernels (src/cuda/step.cu): update, its tangent and cotangent, and the finish.
         int automatic_step_threads_[4] { };
         // The kept-factor ABA and its VJP (algorithm/cuda/detail/aba_factors.hpp), and their
         // block-scratch robots per block (as block_scratch_aba_robots_, [kernel][shared]).
-        int automatic_aba_factor_threads_[2] { };
+        int automatic_aba_factor_threads_[2][2] { }; // [forward, VJP][per-robot, shared]
         int block_scratch_aba_factor_robots_[2][2] { { -1, -1 }, { -1, -1 } };
         // The kept-state RNEA and its VJP (algorithm/cuda/detail/rnea_state.hpp).
         int automatic_rnea_state_threads_[2] { };
@@ -2904,6 +2911,7 @@ namespace articulus::cuda
         bool rnea_derivatives_valid_ { false };
         bool aba_derivatives_valid_ { false };
         int automatic_rnea_derivatives_threads_ { };
+        int automatic_rnea_derivatives_at_rest_threads_ { };
         int automatic_inverse_mass_matrix_threads_ { };
         int automatic_aba_derivatives_threads_ { };
         int automatic_rnea_jvp_threads_ { };

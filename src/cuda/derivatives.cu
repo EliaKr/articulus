@@ -293,7 +293,7 @@ namespace articulus::cuda
         } else {
             T* stage = batch.ensure_matrix_stage();
             detail::launch_kernel(batch, rnea_derivatives_kernel<T, true>,
-                batch.automatic_rnea_derivatives_threads_, stream,
+                batch.automatic_rnea_derivatives_at_rest_threads_, stream,
                 "RNEA derivatives at rest kernel launch", batch.model_view(),
                 batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(),
                 batch.external_forces_device(), stage, batch.dtau_dv_.get());
