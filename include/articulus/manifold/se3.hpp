@@ -167,6 +167,14 @@ namespace articulus
                 + w * (beta * p.dot(u));
         }
 
+        // (I + first K + second K^2) v for K = [w]x, without forming the matrix.
+        ARTICULUS_HD static Vec3<T> quadratic_skew_action(
+            const Vec3<T>& w, T first, T second, const Vec3<T>& v)
+        {
+            const Vec3<T> w_x_v = w.cross(v);
+            return v + w_x_v * first + w.cross(w_x_v) * second;
+        }
+
         // Transpose of jacobian_correction_action's matrix.
         ARTICULUS_HD static Vec3<T> jacobian_correction_transpose_action(
             const Vec3<T>& w, const Vec3<T>& p, T beta, T beta_dot, T theta2, const Vec3<T>& u)
@@ -211,20 +219,22 @@ namespace articulus
             const T theta2 = phi.squared_norm();
             const auto coefficients = SO3<T>::template exp_coefficients<true>(theta2);
             const auto terms = SO3<T>::exp_jacobian_terms(theta2, coefficients);
-            const Mat3<T> K = Mat3<T>::skew(phi);
-            const Mat3<T> jr = Mat3<T>::identity() - K * coefficients.b + K * K * coefficients.c;
-            const SO3<T> rotation
-                = SO3<T>::exp_from_coefficients(phi, theta2, coefficients.a, coefficients.b);
+            const T a = coefficients.a;
+            const T b = coefficients.b;
+            const T c = coefficients.c;
 
             const Vec3<T>& dphi = direction.angular;
             const Vec3<T>& drho = direction.linear;
             const Vec3<T> phi_x_rho = phi.cross(rho);
-            const Vec3<T> derivative = dphi.cross(rho) * coefficients.b
+            const Vec3<T> derivative = dphi.cross(rho) * b
                 + (dphi.cross(phi_x_rho) + phi.cross(dphi.cross(rho))) * terms.c
                 + (phi_x_rho * terms.b_dot + phi.cross(phi_x_rho) * terms.c_dot)
                     * (T(2) * phi.dot(dphi));
 
-            return { jr * dphi, jr * drho + rotation.inverse().act(derivative) };
+            // J_r = I - b K + c K^2 and R^T = I - a K + b K^2 applied to vectors.
+            return { quadratic_skew_action(phi, -b, c, dphi),
+                quadratic_skew_action(phi, -b, c, drho)
+                    + quadratic_skew_action(phi, -a, b, derivative) };
         }
 
         // clang-format off
@@ -242,24 +252,25 @@ namespace articulus
             const T theta2 = phi.squared_norm();
             const auto coefficients = SO3<T>::template exp_coefficients<true>(theta2);
             const auto terms = SO3<T>::exp_jacobian_terms(theta2, coefficients);
-            const Mat3<T> K = Mat3<T>::skew(phi);
-            const Mat3<T> jl = Mat3<T>::identity() + K * coefficients.b + K * K * coefficients.c;
-            const SO3<T> rotation
-                = SO3<T>::exp_from_coefficients(phi, theta2, coefficients.a, coefficients.b);
+            const T a = coefficients.a;
+            const T b = coefficients.b;
+            const T c = coefficients.c;
 
             const Vec3<T>& dphi_bar = cotangent.angular;
             const Vec3<T>& drho_bar = cotangent.linear;
-            // (R^T D)^T drho_bar = D^T u with u = R drho_bar, term by term.
-            const Vec3<T> u = rotation.act(drho_bar);
+            // (R^T D)^T drho_bar = D^T u with u = R drho_bar, term by term; R = I + a K + b K^2
+            // and J_l = I + b K + c K^2 applied to vectors.
+            const Vec3<T> u = quadratic_skew_action(phi, a, b, drho_bar);
             const Vec3<T> phi_x_rho = phi.cross(rho);
-            const Vec3<T> gradient = rho.cross(u) * coefficients.b
+            const Vec3<T> gradient = rho.cross(u) * b
                 + (phi_x_rho.cross(u) + rho.cross(u.cross(phi))) * terms.c
                 + phi
                     * (T(2)
                         * (terms.b_dot * phi_x_rho.dot(u)
                             + terms.c_dot * phi.cross(phi_x_rho).dot(u)));
 
-            return { jl * dphi_bar + gradient, jl * drho_bar };
+            return { quadratic_skew_action(phi, b, c, dphi_bar) + gradient,
+                quadratic_skew_action(phi, b, c, drho_bar) };
         }
 
         // clang-format off
