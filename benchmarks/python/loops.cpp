@@ -33,8 +33,7 @@ namespace
     using articulus_py::PyModel;
 
     // Inputs C-contiguous like articulus.batch's, converted by nanobind otherwise.
-    template <class T>
-    using In2 = nb::ndarray<const T, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+    template <class T> using In2 = nb::ndarray<const T, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
     template <class T> using In3 = nb::ndarray<const T, nb::ndim<3>, nb::device::cpu>;
 
     // Robots per job: a SIMD pack's worth, as the C++ loop rows.
@@ -43,7 +42,9 @@ namespace
     template <class T> struct Worker
     {
         explicit Worker(const articulus::Model<T>& model) :
-            workspace(model), derivatives(model), vjp(model),
+            workspace(model),
+            derivatives(model),
+            vjp(model),
             scratch(6 * static_cast<std::size_t>(model.nv()) + 36)
         { }
 
@@ -59,7 +60,7 @@ namespace
         int robots;
         articulus::simd::detail::ThreadPool pool;
         std::vector<std::unique_ptr<Worker<T>>> workers;
-        std::vector<articulus::Model<T>> models;   // per-robot inertias, empty without them
+        std::vector<articulus::Model<T>> models; // per-robot inertias, empty without them
 
         LoopWorkspace(PyModel<T>& model, int batch_size, int threads) :
             handle(model), robots(batch_size), pool(std::max(threads, 1))
@@ -101,8 +102,9 @@ namespace
     const T* rows(const LoopWorkspace<T>& w, const In2<T>& array, std::size_t dim, const char* name)
     {
         if (array.shape(0) != static_cast<std::size_t>(w.robots) || array.shape(1) != dim) {
-            throw nb::value_error((std::string(name) + " must have shape (batch, "
-                + std::to_string(dim) + ")").c_str());
+            throw nb::value_error(
+                (std::string(name) + " must have shape (batch, " + std::to_string(dim) + ")")
+                    .c_str());
         }
         return array.data();
     }
@@ -141,11 +143,11 @@ namespace
                     const auto& model = w.handle.model;
                     const std::size_t bodies = static_cast<std::size_t>(model.num_bodies());
                     const std::vector<articulus::SpatialInertia<T>> all
-                        = articulus_py::inertias_from_arrays(mass, com, inertia_com, bodies,
-                            static_cast<std::size_t>(w.robots));
+                        = articulus_py::inertias_from_arrays(
+                            mass, com, inertia_com, bodies, static_cast<std::size_t>(w.robots));
                     w.models.clear();
                     for (std::size_t robot = 0; robot < static_cast<std::size_t>(w.robots);
-                         ++robot) {
+                        ++robot) {
                         w.models.push_back(model.with_inertias(
                             { all.begin() + robot * bodies, all.begin() + (robot + 1) * bodies }));
                     }
@@ -201,8 +203,8 @@ namespace
                         *pa = rows(w, a, nv, "a");
                 Output<T> dq({ robots, nv, nv }), dv({ robots, nv, nv });
                 w.run([&](int r, Worker<T>& k) {
-                    articulus::rnea_derivatives(w.model(r), k.workspace, k.derivatives,
-                        pq + r * nq, pv + r * nv, pa + r * nv,
+                    articulus::rnea_derivatives(w.model(r), k.workspace, k.derivatives, pq + r * nq,
+                        pv + r * nv, pa + r * nv,
                         static_cast<const articulus::SpatialForce<T>*>(nullptr),
                         dq.data + r * nv * nv, dv.data + r * nv * nv);
                 });
@@ -234,8 +236,8 @@ namespace
                 const T *pq = rows(w, q, nq, "q"), *pv = rows(w, v, nv, "v");
                 Output<T> next({ static_cast<std::size_t>(w.robots), nq });
                 w.run([&](int r, Worker<T>&) {
-                    articulus::integrate(w.model(r), pq + r * nq, pv + r * nv, dt,
-                        next.data + r * nq);
+                    articulus::integrate(
+                        w.model(r), pq + r * nq, pv + r * nv, dt, next.data + r * nq);
                 });
                 return next.object;
             },
@@ -263,8 +265,8 @@ namespace
                 Output<T> q_next({ robots, nq }), v_next({ robots, nv });
                 w.run([&](int r, Worker<T>& k) {
                     T* vn = v_next.data + r * nv;
-                    articulus::aba(w.model(r), k.workspace, pq + r * nq, pv + r * nv, pt + r * nv,
-                        vn);
+                    articulus::aba(
+                        w.model(r), k.workspace, pq + r * nq, pv + r * nv, pt + r * nv, vn);
                     for (std::size_t i = 0; i < nv; ++i) {
                         vn[i] = pv[r * nv + i] + dt * vn[i];
                     }
@@ -291,10 +293,10 @@ namespace
                     T* aba_q_bar = a + nv;
                     T* qb = q_bar.data + r * nv;
                     T* vb = v_bar.data + r * nv;
-                    articulus::integrate_vjp(w.model(r), pq + r * nq, pn + r * nv, dt,
-                        pqb + r * nv, qb, integrate_v_bar);
+                    articulus::integrate_vjp(w.model(r), pq + r * nq, pn + r * nv, dt, pqb + r * nv,
+                        qb, integrate_v_bar);
                     for (std::size_t i = 0; i < nv; ++i) {
-                        integrate_v_bar[i] += pvb[r * nv + i];   // the cotangent of v_next
+                        integrate_v_bar[i] += pvb[r * nv + i]; // the cotangent of v_next
                         a_bar[i] = dt * integrate_v_bar[i];
                     }
                     articulus::aba_vjp(w.model(r), k.workspace, k.vjp, pq + r * nq, pv + r * nv,
@@ -306,8 +308,8 @@ namespace
                 });
                 return nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object);
             },
-            "workspace"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, "v_next"_a, nb::kw_only(),
-            "q_next_bar"_a, "v_next_bar"_a, "(q_bar, v_bar, tau_bar), as articulus.batch.step_vjp.");
+            "workspace"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, "v_next"_a, nb::kw_only(), "q_next_bar"_a,
+            "v_next_bar"_a, "(q_bar, v_bar, tau_bar), as articulus.batch.step_vjp.");
         m.def(
             "constrained_step",
             [](W& w, const articulus::ContactSet<T>& contacts, const In2<T>& q, const In2<T>& v,
@@ -317,7 +319,8 @@ namespace
                 const std::size_t nc = static_cast<std::size_t>(contacts.force_dimension());
                 const T *pq = rows(w, q, nq, "q"), *pv = rows(w, v, nv, "v"),
                         *pt = rows(w, tau, nv, "tau");
-                const T* guess = lambda_guess ? rows(w, *lambda_guess, nc, "lambda_guess") : nullptr;
+                const T* guess
+                    = lambda_guess ? rows(w, *lambda_guess, nc, "lambda_guess") : nullptr;
                 auto s = articulus_py::constraint_settings<T>(settings);
                 s.warm_start = guess != nullptr;
                 Output<T> q_next({ robots, nq }), v_next({ robots, nv }), lambda({ robots, nc });

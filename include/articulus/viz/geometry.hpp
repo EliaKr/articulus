@@ -40,7 +40,8 @@ namespace articulus::viz
         /// True when a URDF `<material>` color was resolved (visual geometry only; always
         /// false for collision geometry).
         bool has_color { false };
-        std::array<double, 4> color { 1.0, 1.0, 1.0, 1.0 }; ///< RGBA color with components in `[0, 1]`.
+        std::array<double, 4> color { 1.0, 1.0, 1.0,
+            1.0 }; ///< RGBA color with components in `[0, 1]`.
     };
 
     /// Visual or collision geometry attached to one `Model` body.
