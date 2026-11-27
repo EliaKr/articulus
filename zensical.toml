@@ -4,8 +4,10 @@
 #     zensical serve        # live preview on localhost:8000
 #
 # The C++ API reference pages are generated into docs/reference/cpp/ from Doxygen's XML
-# (see docs/Doxyfile and scripts/doxygen/cpp_reference.py) by the `articulus_docs` CMake target
-# (and built into site/ by `articulus_site`). Neither site/, docs/api/, nor docs/reference/cpp/ is tracked.
+# (see docs/Doxyfile and scripts/doxygen/cpp_reference.py), and the Python API reference pages and
+# stubs are generated into docs/reference/python/ and docs/api/python/ by
+# scripts/prepare_python_docs.py. None of site/, docs/api/, docs/reference/cpp/, or
+# docs/reference/python/ is tracked.
 
 [project]
 site_name = "Articulus Dynamics"
@@ -173,7 +175,8 @@ nav = [
     "developers/documentation.md",
     "developers/guides.md",
   ] },
-  { "API" = [
+  { "Python API" = "reference/python/" },
+  { "C++ API" = [
     "reference/index.md",
     { "articulus" = [
       "reference/cpp/articulus/index.md",
@@ -320,3 +323,20 @@ glob = [
   "*.toc",
   "benchmarks/figures/*.pdf",
 ]
+
+[project.plugins.literate-nav]
+nav_file = "SUMMARY.md"
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["docs/api/python"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "google"
+show_source = false
+show_root_heading = false
+show_root_full_path = false
+merge_init_into_class = true
+group_by_category = true
+members_order = "source"
+show_signature_annotations = false
+separate_signature = true

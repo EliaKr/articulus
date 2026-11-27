@@ -146,7 +146,7 @@ program runs.
 | Differentiating through dynamics | [Differentiation](differentiation/index.md) |
 | Understanding the algorithms and their derivatives | [Robot dynamics from scratch](mathematics/index.md) |
 | Complete programs | [Examples](examples/index.md) |
-| The API | [C++ reference](reference/index.md) |
+| The API | [Python API](reference/python/index.md) and [C++ API](reference/index.md) references |
 | Changing Articulus | [Contributing](developers/contributing.md) and the [Developer guide](developers/index.md) |
 
 ## Use of AI tools

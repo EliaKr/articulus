@@ -6561,7 +6561,7 @@ NB_MODULE(_cuda, m)
 {
     namespace nb = nanobind;
     nb::module_::import_("articulus._core"); // the Model and ReferenceFrame types live there
-    m.doc() = "Articulus CUDA batch algorithms (GPU-resident batches; the batch is the last array "
+    m.doc() = "Articulus CUDA batch algorithms (GPU-resident batches; the batch is the first array "
               "axis).";
     articulus_py::bind_cuda(m);
 }

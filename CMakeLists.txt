@@ -423,6 +423,24 @@ endif()
 
 if(ARTICULUS_BUILD_PYTHON)
     add_subdirectory(python)
+    if(ARTICULUS_BUILD_DOCS AND TARGET _core_stub)
+        set(_articulus_python_stub_targets _core_stub)
+        if(TARGET _viz_stub)
+            list(APPEND _articulus_python_stub_targets _viz_stub)
+        endif()
+        if(TARGET _cuda_stub)
+            list(APPEND _articulus_python_stub_targets _cuda_stub)
+        endif()
+        add_custom_target(articulus_python_docs
+            COMMAND "${Python3_EXECUTABLE}" -I
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/prepare_python_docs.py"
+                "${CMAKE_BINARY_DIR}/python"
+                "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/python"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            DEPENDS ${_articulus_python_stub_targets}
+            COMMENT "Preparing the Articulus Python API reference stubs for mkdocstrings")
+        add_dependencies(articulus_docs articulus_python_docs)
+    endif()
 endif()
 
 if(ARTICULUS_INSTALL)

@@ -412,3 +412,5 @@ status = main()
 gc.collect()
 sys.exit(status)
 ```
+
+**Python API reference:** [`articulus.torch`](../reference/python/torch.md).

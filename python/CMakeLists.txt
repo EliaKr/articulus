@@ -97,16 +97,30 @@ if(ARTICULUS_BUILD_BENCHMARKS)
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
 
-# Type stubs (`_core.pyi`, and `batch`'s) for IDEs and type checkers.
+# Type stubs (`_core/` including `batch` and `manifold`, plus `_viz.pyi` and `_cuda.pyi`) for IDEs,
+# type checkers, and the Python API reference.
 option(ARTICULUS_PYTHON_STUBS "Generate type stubs for the Python module" ON)
 if(ARTICULUS_PYTHON_STUBS)
     nanobind_add_stub(_core_stub
         MODULE articulus._core
-        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/articulus/_core.pyi"
+        OUTPUT
+            "${CMAKE_CURRENT_BINARY_DIR}/articulus/_core/__init__.pyi"
+            "${CMAKE_CURRENT_BINARY_DIR}/articulus/_core/batch.pyi"
+            "${CMAKE_CURRENT_BINARY_DIR}/articulus/_core/manifold.pyi"
+        OUTPUT_PATH "${CMAKE_CURRENT_BINARY_DIR}/articulus"
+        RECURSIVE
         PYTHON_PATH "${CMAKE_CURRENT_BINARY_DIR}"
         DEPENDS _core
         MARKER_FILE "${CMAKE_CURRENT_BINARY_DIR}/articulus/py.typed")
-    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/articulus/_core.pyi" DESTINATION articulus)
+    install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/articulus/_core" DESTINATION articulus)
+    if(TARGET _viz)
+        nanobind_add_stub(_viz_stub
+            MODULE articulus._viz
+            OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/articulus/_viz.pyi"
+            PYTHON_PATH "${CMAKE_CURRENT_BINARY_DIR}"
+            DEPENDS _viz _core_stub)
+        install(FILES "${CMAKE_CURRENT_BINARY_DIR}/articulus/_viz.pyi" DESTINATION articulus)
+    endif()
     if(_articulus_python_cuda_built)
         nanobind_add_stub(_cuda_stub
             MODULE articulus._cuda

@@ -169,8 +169,9 @@ Browse the [documentation site](https://lar.upatras.gr/articulus/) (sources in [
   course), [Mathematics and Algorithms](docs/articulus_math.pdf) ([.tex](docs/articulus_math.tex)),
   and the [Implementation Guide](docs/articulus_implementation.pdf)
   ([.tex](docs/articulus_implementation.tex)).
-- **Reference & development:** [C++ API reference](docs/reference/index.md) (Doxygen),
-  [Developer guide](docs/developers/index.md), and [Contributing](CONTRIBUTING.md).
+- **Reference & development:** [Python API](docs/reference/python/index.md) and
+  [C++ API](docs/reference/index.md) references, [Developer guide](docs/developers/index.md), and
+  [Contributing](CONTRIBUTING.md).
 
 ## References and acknowledgments
 

@@ -1,0 +1,8 @@
+# Documentation site dependencies (Zensical + mkdocstrings for the Python API reference, plus NumPy
+# for the mathematics course lesson checks). Create a venv with:
+#
+#     python3 -m venv docvenv && docvenv/bin/pip install -r docs/requirements.txt
+zensical==0.1.2
+mkdocstrings==1.0.7
+mkdocstrings-python==2.0.8
+numpy>=1.22

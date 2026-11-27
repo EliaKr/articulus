@@ -183,3 +183,5 @@ no runtime validation.
 - **Transfers dominate:** at 4,096 Go2 robots, `rnea` takes 151 µs on the device and 363 µs with the
   download; uploading `q`, `v` and `a` takes 347 µs. Upload once, chain calls with `download=False`, and
   download only what you need ([CUDA](cuda.md#copies-and-how-to-avoid-them)).
+
+**Python API reference:** [`articulus`](../reference/python/index.md).

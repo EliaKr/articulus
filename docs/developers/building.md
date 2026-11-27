@@ -30,9 +30,10 @@ backend and loader below is opt-in through a CMake option.
 | `cuda` | compiles the CUDA backend and its tests; hosted runners have no GPU, so the CUDA tests report as skipped |
 | `python` | builds the package and runs `python/tests`, with CPU PyTorch |
 
-`.github/workflows/docs.yml` runs on documentation and public-header changes: it runs
-`scripts/check_docs.py` and `docs/mathematics/code/check_lessons.py`, generates the C++ API
-reference with Doxygen and `scripts/doxygen/cpp_reference.py`, builds the site with
+`.github/workflows/docs.yml` runs on documentation, public-header, and Python-binding changes: it builds the
+Python bindings and stubs (`_core_stub`, `_viz_stub`, `_cuda_stub`) and prepares `docs/api/python/` for
+`mkdocstrings`, runs `scripts/check_docs.py` and `docs/mathematics/code/check_lessons.py`, generates the C++
+API reference with Doxygen and `scripts/doxygen/cpp_reference.py`, builds the site with
 `zensical build --clean --strict`, and deploys on pushes to `master`.
 
 ## Developer presets

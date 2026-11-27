@@ -49,5 +49,5 @@ The core algorithms are header-only: include `<articulus/articulus.hpp>` (plus `
 against the CMake targets `articulus::articulus`, `articulus::urdf`, `articulus::cuda`, or `articulus::viewer`
 (see [Installation](../getting-started/installation.md#c)).
 
-A Python API reference is planned; until then, every Python function has a docstring (`help(arti.aba)`)
-and type stubs for editors, and the [Python guide](../guides/python.md) lists the functions of each module.
+For the Python bindings, see the [Python API Reference](python/index.md) and the
+[Python guide](../guides/python.md).

@@ -15,24 +15,30 @@ complexity, and rationale in the [mathematics and implementation guides](guides.
 the API comment. Private implementation comments should explain why a fast path
 is valid, what invariant it relies on, or what numerical cancellation it avoids.
 
-The documentation has three parts, all built from sources in the repository:
+The documentation has four parts, all built from sources in the repository:
 
 | Part | Sources | Tool |
 |---|---|---|
 | the site: tutorials, guides, concepts, differentiation, mathematics, examples, benchmarks, FAQ | `docs/**/*.md`, `zensical.toml` | [Zensical](https://zensical.org) |
+| the Python API reference | nanobind `.pyi` stubs (`_core_stub`, `_viz_stub`, `_cuda_stub`), `python/articulus/torch.py`, `scripts/prepare_python_docs.py` | [mkdocstrings](https://mkdocstrings.github.io/) (Griffe) |
 | the C++ API reference | the public headers' comments, `docs/Doxyfile`, `scripts/doxygen/` | Doxygen XML + `cpp_reference.py` |
 | the mathematics and implementation guides | `docs/math/`, `docs/implementation/` | LaTeX |
 
-Configure with `-DARTICULUS_BUILD_DOCS=ON` and build `articulus_site` (it needs `zensical`, from
-`pip install zensical`, and Doxygen): it runs Doxygen into `docs/api/xml/`, generates native Zensical
-Markdown pages under `docs/reference/cpp/`, and builds the site into `site/`. None of `site/`, `docs/api/`,
-or `docs/reference/cpp/` is tracked. While writing, `zensical serve` previews the site on `localhost:8000`
-and rebuilds it on every save. By hand:
+Install the site tools from `docs/requirements.txt` (`python3 -m venv docvenv && docvenv/bin/pip install -r docs/requirements.txt`).
+Configure with `-DARTICULUS_BUILD_DOCS=ON -DARTICULUS_BUILD_PYTHON=ON` (plus `-DARTICULUS_BUILD_VIEWER=ON` and
+`-DARTICULUS_BUILD_CUDA=ON` to include `articulus.viz` and `articulus.cuda`) and build `articulus_site`:
+it builds the Python stubs, generates `docs/api/python/` and `docs/reference/python/` (omitting optional
+modules that were not built), runs Doxygen into `docs/api/xml/`, generates native Zensical Markdown pages
+under `docs/reference/cpp/`, and builds the site into `site/`. None of `site/`, `docs/api/`,
+`docs/reference/cpp/`, `docs/reference/python/`, or `docvenv/` is tracked. While writing,
+`docvenv/bin/zensical serve` previews the site on `localhost:8000` and rebuilds it on every save. By hand:
 
 ```sh
+cmake --build build --target _core_stub _viz_stub   # add _cuda_stub when built with CUDA
+python3 scripts/prepare_python_docs.py build/python docs/api/python
 doxygen docs/Doxyfile
 python3 scripts/doxygen/cpp_reference.py docs/api/xml docs/reference/cpp
-zensical build --clean --strict
+docvenv/bin/zensical build --clean --strict
 ```
 
 Rules for the site:
