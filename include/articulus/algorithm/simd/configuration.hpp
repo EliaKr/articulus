@@ -213,6 +213,7 @@ namespace articulus::simd
     void integrate(const Model<T>& model, Batch<T, Width>& batch, T dt)
     {
         integrate(model, batch.workspace(), batch.q_data(), batch.v_data(), dt, batch.q_data());
+        batch.invalidate_state();
     }
 
     template <class T, int Width = native_width_v<T>>
@@ -246,6 +247,7 @@ namespace articulus::simd
     void zero(const Model<T>& model, Batch<T, Width>& batch)
     {
         zero(model, batch.workspace(), batch.q_data());
+        batch.invalidate_state();
     }
 
     template <class T, int Width = native_width_v<T>>
@@ -258,6 +260,7 @@ namespace articulus::simd
     void neutral(const Model<T>& model, Batch<T, Width>& batch)
     {
         neutral(model, batch.workspace(), batch.q_data());
+        batch.invalidate_state();
     }
 
     template <class T, int Width = native_width_v<T>, class Generator>
@@ -272,6 +275,7 @@ namespace articulus::simd
         T unbounded_range = T(1))
     {
         random_configuration(model, batch.workspace(), generator, batch.q_data(), unbounded_range);
+        batch.invalidate_state();
     }
 
     template <class T, int Width = native_width_v<T>>

@@ -176,6 +176,15 @@ namespace articulus::simd
             external_forces_(static_cast<std::size_t>(6) * model.num_bodies() * batch_size)
         { }
 
+        /** @brief A batch whose workspace runs on `team` (see `ExternalThreadTeam`). */
+        Batch(const Model<T>& model, int batch_size, ExternalThreadTeam team) :
+            model_(&model),
+            state_(model, batch_size),
+            workspace_(model, batch_size, team),
+            jacobian_(static_cast<std::size_t>(6) * model.nv() * batch_size),
+            external_forces_(static_cast<std::size_t>(6) * model.num_bodies() * batch_size)
+        { }
+
         Batch(const Batch&) = delete;
         Batch& operator=(const Batch&) = delete;
 
@@ -209,6 +218,17 @@ namespace articulus::simd
             state_.q = source.q;
             state_.v = source.v;
             state_.a = source.a;
+            workspace_.invalidate_body_state();
+            jacobian_valid_ = false;
+            generalized_accelerations_valid_ = false;
+        }
+
+        /**
+         * @brief Forget every computed result (body state, the Jacobian, the accelerations), after
+         * the state was written in place, e.g. through `q_data()`.
+         */
+        void invalidate_state()
+        {
             workspace_.invalidate_body_state();
             jacobian_valid_ = false;
             generalized_accelerations_valid_ = false;

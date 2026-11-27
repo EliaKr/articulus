@@ -103,6 +103,29 @@ namespace articulus_test::simd_thread_team
     }
 
     // A team bigger than the jobs need: its extra threads have no scratch and take no job.
+    // A Batch on an external team gives a serial Batch's accelerations.
+    template <class T> void test_batch_on_a_team()
+    {
+        namespace simd = articulus::simd;
+        constexpr int width = simd::native_width_v<T>;
+        const articulus::Model<T> model = models::branching_tree<T>();
+        const int batch = width * 5 + 1;
+        const State<T> state(model, batch);
+        const auto accelerations = [&](simd::Batch<T, width>& target) {
+            std::copy(state.q.begin(), state.q.end(), target.q_data());
+            std::copy(state.v.begin(), state.v.end(), target.v_data());
+            std::copy(state.tau.begin(), state.tau.end(), target.tau_data());
+            target.invalidate_state();
+            simd::aba(model, target);
+            return std::vector<T>(target.a_data(), target.a_data() + model.nv() * batch);
+        };
+        simd::Batch<T, width> serial(model, batch, 1);
+        simd::Batch<T, width> teamed(model, batch, simd::ExternalThreadTeam { &run_team, 3 });
+        const int calls = team_calls.load();
+        expect(accelerations(teamed) == accelerations(serial), "a Batch on a team");
+        expect(team_calls.load() > calls, "a Batch on a team runs on it");
+    }
+
     template <class T> void test_workers_stay_in_range()
     {
         const articulus::Model<T> model = models::branching_tree<T>();
@@ -274,6 +297,7 @@ namespace articulus_test::simd_thread_team
             { "exception_reaches_the_caller<double>",
                 [] { test_exception_reaches_the_caller<double>(); } },
             { "invalid_team<double>", [] { test_invalid_team<double>(); } },
+            { "batch_on_a_team<double>", [] { test_batch_on_a_team<double>(); } },
 #if defined(__unix__) || defined(__APPLE__)
             { "pool_survives_fork<double>", [] { test_pool_survives_fork<double>(); } },
 #endif

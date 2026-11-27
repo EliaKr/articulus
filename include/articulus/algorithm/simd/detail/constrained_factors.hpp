@@ -263,6 +263,12 @@ namespace articulus::simd::detail
         const ConstraintSettings<T>& settings, ConstrainedFactors<T, Width>& kept, T* q_bar,
         T* v_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        require_constraint_buffers(model, workspace, set,
+            { { v, "v input" }, { jump, "v_plus input" }, { v_plus_bar, "v_plus_bar input" },
+                { q_bar, "q_bar output" }, { v_bar, "v_bar output" } },
+            { { impulse, "impulse input" } });
+#endif
         const int nv = model.nv(), m = set.force_dimension();
         const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
         const auto run = [&](const T* cotangent_of_impulse) {

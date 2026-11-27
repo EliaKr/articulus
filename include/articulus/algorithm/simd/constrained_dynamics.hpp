@@ -29,8 +29,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <initializer_list>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace articulus::simd
 {
@@ -100,6 +102,27 @@ namespace articulus::simd
         {
             return value > residual || value != value ? value : residual;
         }
+
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        // The coordinate (nv per robot) and force (force_dimension per robot) arrays of a
+        // constrained call, checked before anything is written.
+        template <class T, int Width>
+        void require_constraint_buffers(const Model<T>& model, const Workspace<T, Width>& workspace,
+            const ContactSet<T>& set,
+            std::initializer_list<std::pair<const T*, const char*>> coordinates,
+            std::initializer_list<std::pair<const T*, const char*>> forces)
+        {
+            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+            for (const auto& [data, name] : coordinates) {
+                articulus::detail::require_buffer(
+                    data, batch * static_cast<std::size_t>(model.nv()), name);
+            }
+            for (const auto& [data, name] : forces) {
+                articulus::detail::require_buffer(
+                    data, batch * static_cast<std::size_t>(set.force_dimension()), name);
+            }
+        }
+#endif
 
         // Validation, the scratch, and the pass; the result over the batch from what each job
         // recorded with record_constraint_status.
@@ -684,6 +707,12 @@ namespace articulus::simd
         const ConstraintSettings<T>& settings, T* a, T* lambda, const T* references = nullptr,
         const T* external_forces = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_constraint_settings(settings);
+        detail::require_constraint_buffers(model, workspace, set,
+            { { v, "v input" }, { tau, "tau input" }, { a, "a output" } },
+            { { lambda, "lambda output" } });
+#endif
         return detail::constrained_aba(model, workspace, set, q, v, tau, settings, a, lambda,
             references, detail::ConstraintExternal<T> { external_forces });
     }
@@ -696,6 +725,11 @@ namespace articulus::simd
         const ContactSet<T>& set, const T* q, const T* v, T restitution,
         const ConstraintSettings<T>& settings, T* v_plus, T* impulse)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_constraint_settings(settings);
+        detail::require_constraint_buffers(model, workspace, set,
+            { { v, "v input" }, { v_plus, "v_plus output" } }, { { impulse, "impulse output" } });
+#endif
         return detail::impulse_dynamics(
             model, workspace, set, q, v, restitution, settings, v_plus, impulse);
     }
@@ -710,6 +744,11 @@ namespace articulus::simd
     void delassus(const Model<T>& model, Workspace<T, Width>& workspace, const ContactSet<T>& set,
         const T* q, T* G, T damping = T(0))
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const std::size_t dimension = static_cast<std::size_t>(set.force_dimension());
+        articulus::detail::require_buffer(G,
+            static_cast<std::size_t>(workspace.batch_size()) * dimension * dimension, "G output");
+#endif
         const ConstraintSettings<T> settings { };
         auto d = detail::constraint_batch(model, workspace, set, q);
         const std::size_t B = d.B, K = d.K;

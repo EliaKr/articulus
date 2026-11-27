@@ -291,6 +291,14 @@ namespace articulus::simd
         const T* lambda_bar, const ConstraintSettings<T>& settings, T* a, T* lambda, T* q_bar,
         T* v_bar, T* tau_bar, const T* references = nullptr, const T* external_forces = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_constraint_settings(settings);
+        detail::require_constraint_buffers(model, workspace, set,
+            { { v, "v input" }, { tau, "tau input" }, { a_bar, "a_bar input" }, { a, "a output" },
+                { q_bar, "q_bar output" }, { v_bar, "v_bar output" },
+                { tau_bar, "tau_bar output" } },
+            { { lambda, "lambda output" } });
+#endif
         return detail::constrained_aba_vjp(model, workspace, set, q, v, tau, a_bar, lambda_bar,
             settings, a, lambda, q_bar, v_bar, tau_bar, references,
             detail::ConstraintExternal<T> { external_forces });
@@ -305,6 +313,13 @@ namespace articulus::simd
         const T* impulse_bar, const ConstraintSettings<T>& settings, T* v_plus, T* impulse,
         T* q_bar, T* v_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_constraint_settings(settings);
+        detail::require_constraint_buffers(model, workspace, set,
+            { { v, "v input" }, { v_plus_bar, "v_plus_bar input" }, { v_plus, "v_plus output" },
+                { q_bar, "q_bar output" }, { v_bar, "v_bar output" } },
+            { { impulse, "impulse output" } });
+#endif
         return detail::impulse_dynamics_vjp(model, workspace, set, q, v, restitution, v_plus_bar,
             impulse_bar, settings, v_plus, impulse, q_bar, v_bar);
     }

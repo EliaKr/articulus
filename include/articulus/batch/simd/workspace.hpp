@@ -149,6 +149,9 @@ namespace articulus::simd::detail
         explicit ThreadPool(int thread_count, ExternalThreadTeam team = { }) :
             thread_count_(thread_count), team_(team)
         {
+            if (thread_count_ < 1) {
+                throw std::invalid_argument("SIMD thread pool needs at least one thread");
+            }
             if (team_.parallel != nullptr) {
                 return;
             }
@@ -1154,6 +1157,12 @@ namespace articulus::simd
             const std::vector<T>& velocity_scale)
         {
             check_joint_values(robots, velocity_scale, "friction velocity scale", true);
+            // Both per-robot arrays first: the friction is in use only with its velocity scale,
+            // so an allocation that throws must leave neither published.
+            const std::size_t entries = static_cast<std::size_t>(packed_batch_size_)
+                * static_cast<std::size_t>(model_->nv());
+            robot_friction_.reserve(entries);
+            robot_friction_velocity_.reserve(entries);
             upload_joint_values(robots, friction, "friction", false, robot_friction_, friction_,
                 T(0), friction_view_, friction_stride_);
             std::size_t velocity_stride = 0;
