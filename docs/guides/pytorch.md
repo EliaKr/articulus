@@ -276,6 +276,9 @@ a = at.aba(model, q.cuda(), v.cuda(), tau.cuda())   # the same call, on the GPU
   devices implicitly. `Configuration.to("cuda")` moves a configuration, differentiably.
 - **PyTorch's current stream:** every call is enqueued on it, so work on that stream is ordered. Mixing
   streams needs the usual `wait_stream` or `synchronize`.
+- **Streams and threads:** each stream gets its own cached batch, so calls on several streams can run
+  at once. Threads share a stream's batch and take turns while each call is enqueued; the GPU work itself
+  overlaps as usual. A `workspace=` of your own is one call at a time: give each stream and thread its own.
 - **No host round trip:** `python/tests/test_device_residency.py` checks every op with the CUDA profiler.
 - **`threads_per_block=`** (default `0`, by occupancy) is the CUDA counterpart of `threads=`.
 - **Copies:** see the next section.
