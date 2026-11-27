@@ -266,9 +266,9 @@ namespace articulus::cuda
         detail::launch_kernel(batch, rnea_derivatives_kernel<T>,
             batch.automatic_rnea_derivatives_threads_, stream, "RNEA derivatives kernel launch",
             batch.model_view(), batch.workspace_view(), batch.q_data(), batch.v_data(),
-            batch.a_data(), batch.external_forces_device(), stage, batch.dtau_dq_);
-        detail::stage_to_robot_major(batch, batch.dtau_dv_, batch.dtau_dq_, stream);
-        detail::stage_to_robot_major(batch, batch.dtau_dq_, stage, stream);
+            batch.a_data(), batch.external_forces_device(), stage, batch.dtau_dq_.get());
+        detail::stage_to_robot_major(batch, batch.dtau_dv_.get(), batch.dtau_dq_.get(), stream);
+        detail::stage_to_robot_major(batch, batch.dtau_dq_.get(), stage, stream);
         const bool keep_minv = batch.minv_valid_;
         const bool keep_aba = batch.aba_derivatives_valid_;
         batch.invalidate_computed_state();
@@ -296,8 +296,8 @@ namespace articulus::cuda
                 batch.automatic_rnea_derivatives_threads_, stream,
                 "RNEA derivatives at rest kernel launch", batch.model_view(),
                 batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(),
-                batch.external_forces_device(), stage, batch.dtau_dv_);
-            detail::stage_to_robot_major(batch, batch.dtau_dq_, stage, stream);
+                batch.external_forces_device(), stage, batch.dtau_dv_.get());
+            detail::stage_to_robot_major(batch, batch.dtau_dq_.get(), stage, stream);
         }
         // Not the derivatives of the batch's state: nothing is marked valid.
         const bool keep_minv = batch.minv_valid_;
@@ -330,13 +330,13 @@ namespace articulus::cuda
             detail::launch_kernel(batch, kernel, batch.automatic_inverse_mass_matrix_threads_,
                 stream, "Minv kernel launch", batch.model_view(), batch.workspace_view(),
                 batch.q_data(), stage);
-            detail::stage_to_robot_major(batch, batch.minv_, stage, stream);
+            detail::stage_to_robot_major(batch, batch.minv_.get(), stage, stream);
         } else {
             const auto kernel = mimic ? inverse_mass_matrix_mimic_kernel<T, false>
                                       : inverse_mass_matrix_kernel<T, false>;
             detail::launch_kernel(batch, kernel, batch.automatic_inverse_mass_matrix_threads_,
                 stream, "Minv kernel launch", batch.model_view(), batch.workspace_view(),
-                batch.q_data(), batch.minv_);
+                batch.q_data(), batch.minv_.get());
         }
         const bool keep_rnea = batch.rnea_derivatives_valid_;
         const bool keep_aba = batch.aba_derivatives_valid_;
@@ -362,8 +362,9 @@ namespace articulus::cuda
             aba(model, batch, stream);
             inverse_mass_matrix(model, batch, stream);
             rnea_derivatives_mimic<false>(model, batch, batch.a_data(), stream);
-            detail::mimic_chain_rule(batch.model_view().nv, batch.batch_size(), batch.minv_,
-                batch.dtau_dq_, batch.dtau_dv_, batch.ddq_dq_, batch.ddq_dv_, stream);
+            detail::mimic_chain_rule(batch.model_view().nv, batch.batch_size(), batch.minv_.get(),
+                batch.dtau_dq_.get(), batch.dtau_dv_.get(), batch.ddq_dq_.get(),
+                batch.ddq_dv_.get(), stream);
             batch.invalidate_computed_state();
             batch.mark_generalized_accelerations();
             batch.mark_aba_derivatives();
@@ -377,11 +378,11 @@ namespace articulus::cuda
         detail::launch_kernel(batch, aba_derivatives_kernel<T>,
             batch.automatic_aba_derivatives_threads_, stream, "ABA derivatives kernel launch",
             batch.model_view(), batch.workspace_view(), batch.q_data(), batch.v_data(),
-            batch.tau_data(), batch.external_forces_device(), batch.a_data(), batch.dtau_dq_,
-            batch.dtau_dv_, batch.ddq_dv_, batch.minv_, stage);
-        detail::stage_to_robot_major(batch, batch.ddq_dq_, batch.ddq_dv_, stream);
-        detail::stage_to_robot_major(batch, batch.ddq_dv_, batch.minv_, stream);
-        detail::stage_to_robot_major(batch, batch.minv_, stage, stream);
+            batch.tau_data(), batch.external_forces_device(), batch.a_data(), batch.dtau_dq_.get(),
+            batch.dtau_dv_.get(), batch.ddq_dv_.get(), batch.minv_.get(), stage);
+        detail::stage_to_robot_major(batch, batch.ddq_dq_.get(), batch.ddq_dv_.get(), stream);
+        detail::stage_to_robot_major(batch, batch.ddq_dv_.get(), batch.minv_.get(), stream);
+        detail::stage_to_robot_major(batch, batch.minv_.get(), stage, stream);
         batch.invalidate_computed_state();
         batch.mark_generalized_accelerations();
         batch.mark_aba_derivatives();

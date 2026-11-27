@@ -476,6 +476,34 @@ namespace
             "the caller's array bound to a zero-size array was already freed");
     }
 
+    // A batch that runs out of device memory part-way through its construction frees what it had
+    // allocated: its first array takes an eighth of the free memory, so the first few fit and a
+    // larger one after them does not.
+    template <class T> void test_cuda_failed_construction_frees_its_memory()
+    {
+        const auto model = articulus_test::models::branching_tree<T>();
+        articulus::cuda::DeviceModel<T> device_model(model);
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA test synchronize");
+        std::size_t free_before = 0;
+        std::size_t total = 0;
+        articulus::cuda::detail::check(cudaMemGetInfo(&free_before, &total), "cudaMemGetInfo");
+        const std::size_t robots
+            = free_before / 8 / (static_cast<std::size_t>(model.nq()) * sizeof(T));
+        if (robots > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            return; // more device memory than one batch can address: nothing to exhaust
+        }
+        articulus_test::expect_throws_as<std::runtime_error>(
+            [&] { articulus::cuda::Batch<T> batch(device_model, static_cast<int>(robots)); },
+            "CUDA batch larger than the device memory");
+        static_cast<void>(cudaGetLastError()); // the failed cudaMalloc's error
+        std::size_t free_after = 0;
+        articulus::cuda::detail::check(cudaMemGetInfo(&free_after, &total), "cudaMemGetInfo");
+        constexpr std::size_t slack = std::size_t { 64 } << 20; // other processes on the device
+        articulus_test::expect(free_after + slack >= free_before,
+            "a CUDA batch that failed to construct leaked "
+                + std::to_string((free_before - free_after) >> 20) + " MiB of device memory");
+    }
+
     // The tangent and cotangent uploads check their size (nv per robot) with validation.
     template <class T> void test_cuda_coordinate_upload_sizes()
     {
@@ -514,6 +542,8 @@ articulus_test::TestCases cuda_batch_cases()
         { "bind_zero_size<float>", [] { test_cuda_bind_zero_size<float>(); } },
         { "bind_zero_size<double>", [] { test_cuda_bind_zero_size<double>(); } },
         { "coordinate_upload_sizes<double>", [] { test_cuda_coordinate_upload_sizes<double>(); } },
+        { "failed_construction_frees_its_memory<double>",
+            [] { test_cuda_failed_construction_frees_its_memory<double>(); } },
         { "bound_arrays<float>",
             [] {
                 test_cuda_bound_arrays<float>(articulus_test::models::branching_tree<float>());

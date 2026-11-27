@@ -69,7 +69,7 @@ namespace articulus::cuda
         detail::launch_kernel(batch, kernel, batch.automatic_jacobian_time_derivative_threads_,
             stream, "Jacobian time derivative kernel launch", model.view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), target_body, target_frame, reference, poses, velocities,
-            batch.has_jacobians(), batch.has_jacobian_rates(), batch.jacobian_derivative_);
+            batch.has_jacobians(), batch.has_jacobian_rates(), batch.jacobian_derivative_.get());
         if (velocities) {
             batch.mark_body_velocities();
         }

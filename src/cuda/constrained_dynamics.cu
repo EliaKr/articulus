@@ -63,7 +63,7 @@ namespace articulus::cuda
             // Set by a robot whose cotangent solve did not converge (after prepare).
             static int* unconverged(Batch<T>& batch)
             {
-                return batch.constraint_iterations_ + batch.batch_size();
+                return batch.constraint_iterations_.get() + batch.batch_size();
             }
         };
 
