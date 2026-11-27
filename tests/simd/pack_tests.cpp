@@ -32,6 +32,23 @@ namespace articulus_test::simd_pack
                 input[static_cast<std::size_t>(lane)] * T(2) + T(1),
                 T(10) * std::numeric_limits<T>::epsilon(), "SIMD pack arithmetic mismatch");
         }
+        // Unary negation flips the sign bit, including +0.0 -> -0.0 and -0.0 -> +0.0.
+        std::vector<T> zeros(static_cast<std::size_t>(Width), T(0));
+        if (Width > 1) {
+            zeros[1] = -T(0);
+        }
+        std::vector<T> negated(static_cast<std::size_t>(Width));
+        (-articulus::simd::Pack<T, Width>::load(zeros.data())).store(negated.data());
+        expect(std::signbit(negated[0]), "unary minus on +0.0 must produce -0.0");
+        if (Width > 1) {
+            expect(!std::signbit(negated[1]), "unary minus on -0.0 must produce +0.0");
+        }
+        (-value).store(negated.data());
+        for (int lane = 0; lane < Width; ++lane) {
+            expect_near(negated[static_cast<std::size_t>(lane)],
+                -input[static_cast<std::size_t>(lane)], T(10) * std::numeric_limits<T>::epsilon(),
+                "SIMD pack unary negation mismatch");
+        }
     }
 
     // any_not_greater backs the ABA validity check: it must report a lane that

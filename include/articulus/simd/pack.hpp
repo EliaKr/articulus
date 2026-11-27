@@ -246,7 +246,21 @@ namespace articulus::simd
 
     template <class T, int Width> Pack<T, Width> operator-(const Pack<T, Width>& value)
     {
-        return Pack<T, Width>(T(0)) - value;
+        Pack<T, Width> result;
+#if defined(__AVX2__)
+        if constexpr (Pack<T, Width>::avx_float) {
+            result.value = _mm256_xor_ps(value.value, _mm256_set1_ps(-0.0f));
+            return result;
+        } else if constexpr (Pack<T, Width>::avx_double) {
+            result.value = _mm256_xor_pd(value.value, _mm256_set1_pd(-0.0));
+            return result;
+        }
+#endif
+        for (int lane = 0; lane < Width; ++lane) {
+            result.value[static_cast<std::size_t>(lane)]
+                = -value.value[static_cast<std::size_t>(lane)];
+        }
+        return result;
     }
 
     template <class T, int Width> Pack<T, Width> operator*(Pack<T, Width> lhs, T rhs)

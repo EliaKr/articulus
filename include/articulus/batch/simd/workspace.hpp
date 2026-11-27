@@ -67,6 +67,43 @@ namespace articulus::simd
 namespace articulus::simd::detail
 {
 
+    template <class T, std::size_t Alignment> struct AlignedAllocator
+    {
+        using value_type = T;
+
+        template <class U> struct rebind
+        {
+            using other = AlignedAllocator<U, Alignment>;
+        };
+
+        AlignedAllocator() noexcept = default;
+
+        template <class U> AlignedAllocator(const AlignedAllocator<U, Alignment>&) noexcept { }
+
+        T* allocate(std::size_t count)
+        {
+            if (count > std::size_t(-1) / sizeof(T)) {
+                throw std::bad_alloc();
+            }
+            return static_cast<T*>(::operator new(count * sizeof(T), std::align_val_t(Alignment)));
+        }
+
+        void deallocate(T* pointer, std::size_t) noexcept
+        {
+            ::operator delete(pointer, std::align_val_t(Alignment));
+        }
+
+        template <class U> bool operator==(const AlignedAllocator<U, Alignment>&) const noexcept
+        {
+            return true;
+        }
+
+        template <class U> bool operator!=(const AlignedAllocator<U, Alignment>&) const noexcept
+        {
+            return false;
+        }
+    };
+
     // Waits on a busy loop, at least one cycle and as cheaply for the sibling hyperthread as the
     // CPU allows.
     inline void spin_pause()
@@ -1948,8 +1985,8 @@ namespace articulus::simd
         // Worker threads, and so blocks of per-worker scratch. Declared before that scratch.
         int scratch_slots_ { };
         std::size_t pack_block_stride_ { };
-        std::vector<T> pack_blocks_;
-        std::vector<T> output_tiles_;
+        std::vector<T, detail::AlignedAllocator<T, 64>> pack_blocks_;
+        std::vector<T, detail::AlignedAllocator<T, 64>> output_tiles_;
         std::vector<packed_transform_type> Xup_;
         std::vector<packed_pose_type> pose_;
         std::vector<packed_pose_type> frame_pose_;
