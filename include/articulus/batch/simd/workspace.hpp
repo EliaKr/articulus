@@ -1043,8 +1043,53 @@ namespace articulus::simd
                 articulus::detail::check_body_inertia(inertia);
             }
             ensure_inertia_overrides();
-            for (int robot = 0; robot < batch_size_; ++robot) {
-                set_robot_inertias(robot, inertias.data() + robot * bodies, 1);
+            const int full_packs = batch_size_ / Width;
+            std::vector<T> tolerances(bodies * static_cast<std::size_t>(Width));
+            for (int packed = 0; packed < full_packs; ++packed) {
+                const int base_robot = packed * Width;
+                for (int lane = 0; lane < Width; ++lane) {
+                    model_->joint_inertia_tolerances(
+                        inertias.data() + static_cast<std::size_t>(base_robot + lane) * bodies, 1,
+                        tolerances.data() + static_cast<std::size_t>(lane) * bodies, 1);
+                }
+                const std::size_t pack_base = static_cast<std::size_t>(packed) * bodies;
+                for (std::size_t body = 0; body < bodies; ++body) {
+                    alignas(64) T mass[Width], cx[Width], cy[Width], cz[Width];
+                    alignas(64) T xx[Width], xy[Width], xz[Width], yy[Width], yz[Width], zz[Width];
+                    alignas(64) T tol[Width];
+                    for (int lane = 0; lane < Width; ++lane) {
+                        const CompactInertia<T> ci = CompactInertia<T>::from(
+                            inertias[static_cast<std::size_t>(base_robot + lane) * bodies + body]);
+                        mass[lane] = ci.mass;
+                        cx[lane] = ci.center.x;
+                        cy[lane] = ci.center.y;
+                        cz[lane] = ci.center.z;
+                        xx[lane] = ci.xx;
+                        xy[lane] = ci.xy;
+                        xz[lane] = ci.xz;
+                        yy[lane] = ci.yy;
+                        yz[lane] = ci.yz;
+                        zz[lane] = ci.zz;
+                        tol[lane] = tolerances[static_cast<std::size_t>(lane) * bodies + body];
+                    }
+                    CompactInertia<pack_type>& dst = robot_compact_inertia_[pack_base + body];
+                    dst.mass = pack_type::load(mass);
+                    dst.center.x = pack_type::load(cx);
+                    dst.center.y = pack_type::load(cy);
+                    dst.center.z = pack_type::load(cz);
+                    dst.xx = pack_type::load(xx);
+                    dst.xy = pack_type::load(xy);
+                    dst.xz = pack_type::load(xz);
+                    dst.yy = pack_type::load(yy);
+                    dst.yz = pack_type::load(yz);
+                    dst.zz = pack_type::load(zz);
+                    robot_joint_inertia_tolerance_[pack_base + body] = pack_type::load(tol);
+                }
+            }
+            for (int robot = full_packs * Width; robot < batch_size_; ++robot) {
+                set_robot_inertias(robot,
+                    inertias.data() + static_cast<std::size_t>(robot) * bodies, 1,
+                    tolerances.data());
             }
         }
 
@@ -1068,8 +1113,9 @@ namespace articulus::simd
             }
             check_robots(robots);
             ensure_inertia_overrides();
+            std::vector<T> tolerance(bodies);
             for (std::size_t i = 0; i < robots.size(); ++i) {
-                set_robot_inertias(robots[i], inertias.data() + i * bodies, 1);
+                set_robot_inertias(robots[i], inertias.data() + i * bodies, 1, tolerance.data());
             }
         }
 
@@ -1085,11 +1131,33 @@ namespace articulus::simd
             if (gravity.size() != static_cast<std::size_t>(batch_size_)) {
                 throw std::invalid_argument("SIMD gravity needs one entry per robot");
             }
-            std::vector<int> robots(gravity.size());
-            for (std::size_t robot = 0; robot < robots.size(); ++robot) {
-                robots[robot] = static_cast<int>(robot);
+            for (const Vec3<T>& value : gravity) {
+                articulus::detail::check_finite_vector(value, "gravity");
             }
-            upload_gravity(robots, gravity);
+            ensure_gravity_overrides();
+            const int full_packs = batch_size_ / Width;
+            for (int packed = 0; packed < full_packs; ++packed) {
+                const int base_robot = packed * Width;
+                alignas(64) T gx[Width], gy[Width], gz[Width];
+                for (int lane = 0; lane < Width; ++lane) {
+                    const Vec3<T>& g = gravity[static_cast<std::size_t>(base_robot + lane)];
+                    gx[lane] = g.x;
+                    gy[lane] = g.y;
+                    gz[lane] = g.z;
+                }
+                Vec3<pack_type>& dst = robot_gravity_[static_cast<std::size_t>(packed)];
+                dst.x = pack_type::load(gx);
+                dst.y = pack_type::load(gy);
+                dst.z = pack_type::load(gz);
+            }
+            for (int robot = full_packs * Width; robot < batch_size_; ++robot) {
+                Vec3<pack_type>& packed = robot_gravity_[static_cast<std::size_t>(robot / Width)];
+                const int lane = robot % Width;
+                const Vec3<T>& g = gravity[static_cast<std::size_t>(robot)];
+                set_lane(packed.x, lane, g.x);
+                set_lane(packed.y, lane, g.y);
+                set_lane(packed.z, lane, g.z);
+            }
         }
 
         // clang-format off
@@ -1107,12 +1175,7 @@ namespace articulus::simd
                 articulus::detail::check_finite_vector(value, "gravity");
             }
             check_robots(robots);
-            if (robot_gravity_.empty() && packed_batch_size_ > 0) {
-                robot_gravity_.assign(static_cast<std::size_t>(packed_batch_size_), gravity_);
-                gravity_view_ = robot_gravity_.data();
-                gravity_stride_ = 1;
-                share_parameters_with_tree_workspace();
-            }
+            ensure_gravity_overrides();
             for (std::size_t i = 0; i < robots.size(); ++i) {
                 Vec3<pack_type>& packed
                     = robot_gravity_[static_cast<std::size_t>(robots[i] / Width)];
@@ -1132,8 +1195,8 @@ namespace articulus::simd
         // clang-format on
         void upload_armature(const std::vector<T>& armature)
         {
-            upload_joint_values(all_robots(), armature, "armature", false, robot_armature_,
-                armature_, T(0), armature_view_, armature_stride_);
+            upload_all_joint_values(armature, "armature", false, robot_armature_, armature_, T(0),
+                armature_view_, armature_stride_);
         }
 
         // clang-format off
@@ -1159,8 +1222,8 @@ namespace articulus::simd
         // clang-format on
         void upload_damping(const std::vector<T>& damping)
         {
-            upload_joint_values(all_robots(), damping, "damping", false, robot_damping_, damping_,
-                T(0), damping_view_, damping_stride_);
+            upload_all_joint_values(damping, "damping", false, robot_damping_, damping_, T(0),
+                damping_view_, damping_stride_);
         }
 
         // clang-format off
@@ -1188,7 +1251,20 @@ namespace articulus::simd
         // clang-format on
         void upload_friction(const std::vector<T>& friction, const std::vector<T>& velocity_scale)
         {
-            upload_friction(all_robots(), friction, velocity_scale);
+            const std::size_t robots = static_cast<std::size_t>(batch_size_);
+            check_joint_values_array(robots, velocity_scale, "friction velocity scale", true);
+            check_joint_values_array(robots, friction, "friction", false);
+            // Both per-robot arrays first: the friction is in use only with its velocity scale,
+            // so an allocation that throws must leave neither published.
+            const std::size_t entries = static_cast<std::size_t>(packed_batch_size_)
+                * static_cast<std::size_t>(model_->nv());
+            robot_friction_.reserve(entries);
+            robot_friction_velocity_.reserve(entries);
+            write_all_joint_values(
+                friction, robot_friction_, friction_, T(0), friction_view_, friction_stride_);
+            std::size_t velocity_stride = 0;
+            write_all_joint_values(velocity_scale, robot_friction_velocity_, friction_velocity_,
+                T(1), friction_velocity_view_, velocity_stride);
         }
 
         // clang-format off
@@ -1200,19 +1276,21 @@ namespace articulus::simd
         void upload_friction(const std::vector<int>& robots, const std::vector<T>& friction,
             const std::vector<T>& velocity_scale)
         {
-            check_joint_values(robots, velocity_scale, "friction velocity scale", true);
+            check_joint_values_array(
+                robots.size(), velocity_scale, "friction velocity scale", true);
+            check_joint_values_array(robots.size(), friction, "friction", false);
+            check_robots(robots);
             // Both per-robot arrays first: the friction is in use only with its velocity scale,
             // so an allocation that throws must leave neither published.
             const std::size_t entries = static_cast<std::size_t>(packed_batch_size_)
                 * static_cast<std::size_t>(model_->nv());
             robot_friction_.reserve(entries);
             robot_friction_velocity_.reserve(entries);
-            upload_joint_values(robots, friction, "friction", false, robot_friction_, friction_,
-                T(0), friction_view_, friction_stride_);
+            write_joint_values(robots, friction, robot_friction_, friction_, T(0), friction_view_,
+                friction_stride_);
             std::size_t velocity_stride = 0;
-            upload_joint_values(robots, velocity_scale, "friction velocity scale", true,
-                robot_friction_velocity_, friction_velocity_, T(1), friction_velocity_view_,
-                velocity_stride);
+            write_joint_values(robots, velocity_scale, robot_friction_velocity_, friction_velocity_,
+                T(1), friction_velocity_view_, velocity_stride);
         }
 
         bool has_armature() const { return armature_view_ != nullptr; }
@@ -1866,19 +1944,20 @@ namespace articulus::simd
             }
         }
 
-        std::vector<int> all_robots() const
+        void ensure_gravity_overrides()
         {
-            std::vector<int> robots(static_cast<std::size_t>(batch_size_));
-            for (int robot = 0; robot < batch_size_; ++robot) {
-                robots[static_cast<std::size_t>(robot)] = robot;
+            if (robot_gravity_.empty() && packed_batch_size_ > 0) {
+                robot_gravity_.assign(static_cast<std::size_t>(packed_batch_size_), gravity_);
+                gravity_view_ = robot_gravity_.data();
+                gravity_stride_ = 1;
+                share_parameters_with_tree_workspace();
             }
-            return robots;
         }
 
-        void check_joint_values(const std::vector<int>& robots, const std::vector<T>& values,
+        void check_joint_values_array(std::size_t robot_count, const std::vector<T>& values,
             const char* name, bool positive) const
         {
-            if (values.size() != static_cast<std::size_t>(model_->nv()) * robots.size()) {
+            if (values.size() != static_cast<std::size_t>(model_->nv()) * robot_count) {
                 throw std::invalid_argument(std::string("SIMD joint ") + name
                     + " needs one entry per velocity coordinate and robot");
             }
@@ -1888,17 +1967,12 @@ namespace articulus::simd
                         std::string("SIMD joint ") + name + " has an invalid value");
                 }
             }
-            check_robots(robots);
         }
 
-        // The first upload starts every robot from the model's values, or from `unset` when the
-        // model has none.
-        void upload_joint_values(const std::vector<int>& robots, const std::vector<T>& values,
-            const char* name, bool positive, std::vector<pack_type>& robot_values,
+        void ensure_joint_value_overrides(std::vector<pack_type>& robot_values,
             const std::vector<pack_type>& shared, T unset, const pack_type*& view,
             std::size_t& stride)
         {
-            check_joint_values(robots, values, name, positive);
             const std::size_t nv = static_cast<std::size_t>(model_->nv());
             if (robot_values.empty() && packed_batch_size_ > 0 && nv > 0) {
                 robot_values.assign(
@@ -1912,6 +1986,42 @@ namespace articulus::simd
                 view = robot_values.data();
                 stride = nv;
             }
+        }
+
+        void write_all_joint_values(const std::vector<T>& values,
+            std::vector<pack_type>& robot_values, const std::vector<pack_type>& shared, T unset,
+            const pack_type*& view, std::size_t& stride)
+        {
+            ensure_joint_value_overrides(robot_values, shared, unset, view, stride);
+            const std::size_t nv = static_cast<std::size_t>(model_->nv());
+            const int full_packs = batch_size_ / Width;
+            for (int packed = 0; packed < full_packs; ++packed) {
+                const std::size_t base_robot = static_cast<std::size_t>(packed) * Width;
+                const std::size_t pack_base = static_cast<std::size_t>(packed) * nv;
+                for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
+                    alignas(64) T lanes[Width];
+                    for (int lane = 0; lane < Width; ++lane) {
+                        lanes[lane] = values[(base_robot + lane) * nv + coordinate];
+                    }
+                    robot_values[pack_base + coordinate] = pack_type::load(lanes);
+                }
+            }
+            for (int robot = full_packs * Width; robot < batch_size_; ++robot) {
+                const std::size_t packed = static_cast<std::size_t>(robot / Width);
+                const int lane = robot % Width;
+                for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
+                    set_lane(robot_values[packed * nv + coordinate], lane,
+                        values[static_cast<std::size_t>(robot) * nv + coordinate]);
+                }
+            }
+        }
+
+        void write_joint_values(const std::vector<int>& robots, const std::vector<T>& values,
+            std::vector<pack_type>& robot_values, const std::vector<pack_type>& shared, T unset,
+            const pack_type*& view, std::size_t& stride)
+        {
+            ensure_joint_value_overrides(robot_values, shared, unset, view, stride);
+            const std::size_t nv = static_cast<std::size_t>(model_->nv());
             for (std::size_t i = 0; i < robots.size(); ++i) {
                 const std::size_t packed = static_cast<std::size_t>(robots[i] / Width);
                 const int lane = robots[i] % Width;
@@ -1920,6 +2030,26 @@ namespace articulus::simd
                         robot_values[packed * nv + coordinate], lane, values[i * nv + coordinate]);
                 }
             }
+        }
+
+        // The first upload starts every robot from the model's values, or from `unset` when the
+        // model has none.
+        void upload_all_joint_values(const std::vector<T>& values, const char* name, bool positive,
+            std::vector<pack_type>& robot_values, const std::vector<pack_type>& shared, T unset,
+            const pack_type*& view, std::size_t& stride)
+        {
+            check_joint_values_array(static_cast<std::size_t>(batch_size_), values, name, positive);
+            write_all_joint_values(values, robot_values, shared, unset, view, stride);
+        }
+
+        void upload_joint_values(const std::vector<int>& robots, const std::vector<T>& values,
+            const char* name, bool positive, std::vector<pack_type>& robot_values,
+            const std::vector<pack_type>& shared, T unset, const pack_type*& view,
+            std::size_t& stride)
+        {
+            check_joint_values_array(robots.size(), values, name, positive);
+            check_robots(robots);
+            write_joint_values(robots, values, robot_values, shared, unset, view, stride);
         }
 
         // The tree-layout workspace of a mimic model has the same bodies, so it reads these
@@ -1937,15 +2067,21 @@ namespace articulus::simd
 
         void check_robots(const std::vector<int>& robots) const
         {
-            std::vector<bool> seen(static_cast<std::size_t>(batch_size_));
+            if (robots.size() == 1) {
+                if (robots[0] < 0 || robots[0] >= batch_size_) {
+                    throw std::invalid_argument("SIMD robot index is out of range");
+                }
+                return;
+            }
+            std::vector<std::uint8_t> seen(static_cast<std::size_t>(batch_size_), 0);
             for (const int robot : robots) {
                 if (robot < 0 || robot >= batch_size_) {
                     throw std::invalid_argument("SIMD robot index is out of range");
                 }
-                if (seen[static_cast<std::size_t>(robot)]) {
+                if (seen[static_cast<std::size_t>(robot)] != 0) {
                     throw std::invalid_argument("SIMD robot index is repeated");
                 }
-                seen[static_cast<std::size_t>(robot)] = true;
+                seen[static_cast<std::size_t>(robot)] = 1;
             }
         }
 
@@ -1981,11 +2117,12 @@ namespace articulus::simd
         }
 
         // One robot's inertias, read as inertias[body * stride], and what is derived from them.
-        void set_robot_inertias(int robot, const SpatialInertia<T>* inertias, std::size_t stride)
+        // Caller supplies `tolerance` scratch of length `model_->num_bodies()`.
+        void set_robot_inertias(
+            int robot, const SpatialInertia<T>* inertias, std::size_t stride, T* tolerance)
         {
             const int bodies = model_->num_bodies();
-            std::vector<T> tolerance(static_cast<std::size_t>(bodies));
-            model_->joint_inertia_tolerances(inertias, stride, tolerance.data(), 1);
+            model_->joint_inertia_tolerances(inertias, stride, tolerance, 1);
             const std::size_t base = static_cast<std::size_t>(robot / Width) * bodies;
             const int lane = robot % Width;
             for (int body = 0; body < bodies; ++body) {
