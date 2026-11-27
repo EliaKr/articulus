@@ -372,7 +372,9 @@ namespace articulus::detail::algorithm_core
 
     // articulated_inertia() += k X_f^T P_c X_f of every contact, and with bias
     // articulated_bias() += X_f^T (k o_c - lambda_f): the contact wrench X_f^T (lambda_f - k o_c)
-    // taken as an external force.
+    // taken as an external force. Because X_f.E is orthogonal, X_f^T P_c X_f depends only on
+    // r = X_f.r: [[(||r||^2 I - r r^T) + rot I, [r]_x], [-[r]_x, I]] with rot = 0 (Point) or 1
+    // (Wrench).
     template <class Context>
     ARTICULUS_HD void add_constraint_inertias(
         Context& context, typename Context::value_type penalty, bool bias)
@@ -383,19 +385,46 @@ namespace articulus::detail::algorithm_core
             const auto X = contact_placement(context, contact);
             const int body = set.body[contact];
             auto& inertia = context.articulated_inertia(body);
-            for (int column = 0; column < 6; ++column) {
-                SpatialMotion<value_type> unit { };
-                if (column < 3) {
-                    unit.angular[column] = value_type(1);
-                } else {
-                    unit.linear[column - 3] = value_type(1);
-                }
-                const auto F = X.apply_force_to_parent(
-                    as_force(constraint_projection(context, contact, X.apply_motion(unit))));
-                for (int row = 0; row < 6; ++row) {
-                    inertia(row, column) += penalty * force_component(F, row);
-                }
-            }
+            const value_type rx = X.r.x;
+            const value_type ry = X.r.y;
+            const value_type rz = X.r.z;
+            const value_type krx = penalty * rx;
+            const value_type kry = penalty * ry;
+            const value_type krz = penalty * rz;
+            const value_type xx = krx * rx;
+            const value_type yy = kry * ry;
+            const value_type zz = krz * rz;
+            const value_type xy = -(krx * ry);
+            const value_type xz = -(krx * rz);
+            const value_type yz = -(kry * rz);
+            const value_type rot = set.is_point(contact) ? value_type(0) : penalty;
+
+            inertia(0, 0) += yy + zz + rot;
+            inertia(1, 1) += xx + zz + rot;
+            inertia(2, 2) += xx + yy + rot;
+            inertia(0, 1) += xy;
+            inertia(1, 0) += xy;
+            inertia(0, 2) += xz;
+            inertia(2, 0) += xz;
+            inertia(1, 2) += yz;
+            inertia(2, 1) += yz;
+
+            inertia(0, 4) -= krz;
+            inertia(4, 0) -= krz;
+            inertia(0, 5) += kry;
+            inertia(5, 0) += kry;
+            inertia(1, 3) += krz;
+            inertia(3, 1) += krz;
+            inertia(1, 5) -= krx;
+            inertia(5, 1) -= krx;
+            inertia(2, 3) -= kry;
+            inertia(3, 2) -= kry;
+            inertia(2, 4) += krx;
+            inertia(4, 2) += krx;
+
+            inertia(3, 3) += penalty;
+            inertia(4, 4) += penalty;
+            inertia(5, 5) += penalty;
             if (bias) {
                 context.articulated_bias(body) += X.apply_force_to_parent(
                     as_force(context.constraint_offset(contact) * penalty)
