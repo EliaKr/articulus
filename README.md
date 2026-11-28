@@ -5,11 +5,20 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/upatras-lar/articulus/actions/workflows/ci.yml"><img src="https://github.com/upatras-lar/articulus/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/upatras-lar/articulus/actions/workflows/docs.yml"><img src="https://github.com/upatras-lar/articulus/actions/workflows/docs.yml/badge.svg" alt="Docs"></a>
+  <a href="https://pypi.org/project/articulus/"><img src="https://img.shields.io/pypi/v/articulus" alt="PyPI"></a>
+  <a href="https://github.com/upatras-lar/articulus/blob/master/LICENSE"><img src="https://img.shields.io/badge/License-BSD_3--Clause-blue.svg" alt="License: BSD 3-Clause"></a>
+  <img src="https://img.shields.io/badge/C%2B%2B-17-blue" alt="C++17">
+  <img src="https://img.shields.io/badge/Python-3.10%2B-blue" alt="Python 3.10+">
+</p>
+
+<p align="center">
   <a href="https://lar.upatras.gr/articulus/">Docs</a> ·
-  <a href="docs/getting-started/quickstart.md">Quickstart</a> ·
-  <a href="docs/benchmarks/index.md">Benchmarks</a> ·
-  <a href="docs/articulus_math.pdf">Math PDF</a> ·
-  <a href="docs/articulus_implementation.pdf">Implementation PDF</a>
+  <a href="https://lar.upatras.gr/articulus/getting-started/quickstart/">Quickstart</a> ·
+  <a href="https://lar.upatras.gr/articulus/benchmarks/">Benchmarks</a> ·
+  <a href="https://lar.upatras.gr/articulus/articulus_math.pdf">Math PDF</a> ·
+  <a href="https://lar.upatras.gr/articulus/articulus_implementation.pdf">Implementation PDF</a>
 </p>
 
 **A dependency-light rigid-body dynamics and kinematics library that runs the same algorithm on
@@ -28,27 +37,27 @@ public core is header-only with no mandatory dependencies.
   derivatives, manifold configuration ops, RNEA, ABA, CRBA, $M^{-1}$ and mass products, nonlinear
   effects, Coriolis, energies, centroidal dynamics, and joint armature/damping/friction.
 - **Mimic joints everywhere, including ABA.** Real DOF folding across kinematics, RNEA, ABA, CRBA,
-  and all derivatives ([Mimic joints](docs/concepts/mimic.md)).
+  and all derivatives ([Mimic joints](https://lar.upatras.gr/articulus/concepts/mimic/)).
 - **Contacts & constrained dynamics.** Point and wrench contacts in RNEA/ABA, proximal and direct
   constrained ABA with Baumgarte stabilization, impulse dynamics, and the Delassus matrix.
 - **Analytical derivatives on every backend.** Dense Jacobians, forward-mode JVPs, and
   reverse-mode VJPs for every algorithm above, matrix-free where possible.
 - **Domain randomization & ML.** Per-robot inertias, gravity, armature, damping, and friction on
-  SIMD and CUDA batches ([benchmarks](docs/benchmarks/parameters.md)); differentiable CPU/CUDA
+  SIMD and CUDA batches ([benchmarks](https://lar.upatras.gr/articulus/benchmarks/parameters/)); differentiable CPU/CUDA
   PyTorch ops (`articulus.torch`) powered by the analytical VJPs; plus an embedded browser viewer
   in C++ and Python.
 - **Derived and verified.** Ships with two full PDF guides
-  ([Mathematics](docs/articulus_math.pdf), [Implementation](docs/articulus_implementation.pdf)),
+  ([Mathematics](https://lar.upatras.gr/articulus/articulus_math.pdf), [Implementation](https://lar.upatras.gr/articulus/articulus_implementation.pdf)),
   twenty-three guided examples, and a test suite checked against physics identities, finite
   differences, and Pinocchio ([Test layout](tests/README.md)).
 
 *Planned:* MJCF loading, closed kinematic loops, second-order derivatives, code generation, and
-NEON / AVX-512 SIMD backends (see [FAQ](docs/faq.md#what-does-articulus-not-do-yet)).
+NEON / AVX-512 SIMD backends (see [FAQ](https://lar.upatras.gr/articulus/faq/#what-does-articulus-not-do-yet)).
 
 ## Quick start
 
-**Install** (see [Installation](docs/getting-started/installation.md) and
-[Building from source](docs/developers/building.md) for CMake options, CUDA, and dependency modes):
+**Install** (see [Installation](https://lar.upatras.gr/articulus/getting-started/installation/) and
+[Building from source](https://lar.upatras.gr/articulus/developers/building/) for CMake options, CUDA, and dependency modes):
 
 ```sh
 pip install articulus             # Python: scalar CPU, SIMD batches, URDF, viewer
@@ -96,9 +105,9 @@ ctest --test-dir build --output-on-failure
 ```
 
 For batched SIMD/CUDA loops, floating-base `Configuration`s, contacts, and training loops, see the
-[tutorials](docs/tutorials/index.md), [guides](docs/guides/index.md), and
-[twenty-three guided examples](docs/examples/index.md) (e.g.
-[Example 18](docs/examples/18_pytorch_randomized_reaching.md) for randomized BPTT).
+[tutorials](https://lar.upatras.gr/articulus/tutorials/), [guides](https://lar.upatras.gr/articulus/guides/), and
+[twenty-three guided examples](https://lar.upatras.gr/articulus/examples/) (e.g.
+[Example 18](https://lar.upatras.gr/articulus/examples/18_pytorch_randomized_reaching/) for randomized BPTT).
 
 ## Feature comparison
 
@@ -129,7 +138,7 @@ have a code-generation path of its own on either backend.
 
 ## Benchmarks
 
-Snapshot from [the benchmark report](docs/benchmarks/index.md) at **4,096 robots** (treat as
+Snapshot from [the benchmark report](https://lar.upatras.gr/articulus/benchmarks/) at **4,096 robots** (treat as
 directional; `> 1.00x` means Articulus is faster). `P` is Pinocchio / Articulus on one robot and
 one thread; batched columns compare against the fastest of 1, 8, and 16 CPU threads (double
 precision).
@@ -151,26 +160,26 @@ precision).
   every GPU batch size.
 
 Full tables, 256-robot results, per-robot parameter overhead, and reproduction commands:
-[Individual algorithms](docs/benchmarks/algorithms.md) ·
-[Whole problems](docs/benchmarks/problems.md) ·
-[Running the benchmarks](docs/benchmarks/running.md).
+[Individual algorithms](https://lar.upatras.gr/articulus/benchmarks/algorithms/) ·
+[Whole problems](https://lar.upatras.gr/articulus/benchmarks/problems/) ·
+[Running the benchmarks](https://lar.upatras.gr/articulus/benchmarks/running/).
 
 ## Documentation
 
 Browse the [documentation site](https://lar.upatras.gr/articulus/) (sources in [`docs/`](docs/index.md)):
 
-- **Learn & use:** [Getting started](docs/getting-started/installation.md),
-  [13 C++/Python tutorials](docs/tutorials/index.md), [Topic guides](docs/guides/index.md),
-  [Differentiation](docs/differentiation/index.md), [Concepts](docs/concepts/workspaces.md), and
-  [FAQ](docs/faq.md).
-- **Examples & benchmarks:** [23 guided examples](docs/examples/index.md) and the
-  [benchmark report](docs/benchmarks/index.md).
-- **Course & PDFs:** [*Robot dynamics from scratch*](docs/mathematics/index.md) (12-lesson NumPy
-  course), [Mathematics and Algorithms](docs/articulus_math.pdf) ([.tex](docs/articulus_math.tex)),
-  and the [Implementation Guide](docs/articulus_implementation.pdf)
+- **Learn & use:** [Getting started](https://lar.upatras.gr/articulus/getting-started/installation/),
+  [13 C++/Python tutorials](https://lar.upatras.gr/articulus/tutorials/), [Topic guides](https://lar.upatras.gr/articulus/guides/),
+  [Differentiation](https://lar.upatras.gr/articulus/differentiation/), [Concepts](https://lar.upatras.gr/articulus/concepts/workspaces/), and
+  [FAQ](https://lar.upatras.gr/articulus/faq/).
+- **Examples & benchmarks:** [23 guided examples](https://lar.upatras.gr/articulus/examples/) and the
+  [benchmark report](https://lar.upatras.gr/articulus/benchmarks/).
+- **Course & PDFs:** [*Robot dynamics from scratch*](https://lar.upatras.gr/articulus/mathematics/) (12-lesson NumPy
+  course), [Mathematics and Algorithms](https://lar.upatras.gr/articulus/articulus_math.pdf) ([.tex](docs/articulus_math.tex)),
+  and the [Implementation Guide](https://lar.upatras.gr/articulus/articulus_implementation.pdf)
   ([.tex](docs/articulus_implementation.tex)).
-- **Reference & development:** [Python API](docs/reference/python/index.md) and
-  [C++ API](docs/reference/index.md) references, [Developer guide](docs/developers/index.md), and
+- **Reference & development:** [Python API](https://lar.upatras.gr/articulus/reference/python/) and
+  [C++ API](https://lar.upatras.gr/articulus/reference/) references, [Developer guide](https://lar.upatras.gr/articulus/developers/), and
   [Contributing](CONTRIBUTING.md).
 
 ## References and acknowledgments
@@ -178,7 +187,7 @@ Browse the [documentation site](https://lar.upatras.gr/articulus/) (sources in [
 Articulus builds on established rigid-body dynamics algorithms (Featherstone's spatial-vector
 formulation, RNEA, ABA, CRBA, and analytical derivative recursions) and develops matrix-free
 analytical JVP and VJP recursions shared across scalar CPU, SIMD, and CUDA. Every derivation cites
-its sources in [Mathematics and Algorithms](docs/articulus_math.pdf)
+its sources in [Mathematics and Algorithms](https://lar.upatras.gr/articulus/articulus_math.pdf)
 ([docs/references.bib](docs/references.bib)).
 
 <details>
@@ -240,6 +249,33 @@ mathematics. Every algorithm is checked by the test suite against finite differe
 Pinocchio. If you find an error, please [open an issue](https://github.com/upatras-lar/articulus/issues).
 Contributors may use these tools as well, under the same responsibility (see
 [Contributing](CONTRIBUTING.md)).
+
+## Authors
+
+Articulus is developed at the [Laboratory of Automation and Robotics (LAR)](https://lar.upatras.gr/)
+of the University of Patras by:
+
+- Konstantinos Chatzilygeroudis ([@costashatz](https://github.com/costashatz), <costashatz@upatras.gr>)
+
+## Citing
+
+If you use Articulus in your work, please cite it as
+
+```bibtex
+@misc{chatzilygeroudis2026articulus,
+  author       = {Chatzilygeroudis, Konstantinos},
+  title        = {{Articulus Dynamics: A Dependency-Light Rigid-Body Dynamics Library for Scalar CPU, SIMD, and CUDA}},
+  year         = {2026},
+  howpublished = {\url{https://github.com/upatras-lar/articulus}},
+  note         = {Software}
+}
+```
+
+## Development status
+
+Articulus is under active alpha development (`v0.x`). While most of the C++17 and Python APIs,
+build system, and documentation are not expected to change drastically, breaking changes may still
+occur before version 1.0 as we refine the interfaces and restructure to improve performance.
 
 ## License
 

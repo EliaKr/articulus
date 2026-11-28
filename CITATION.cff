@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+title: "Articulus Dynamics: A Dependency-Light Rigid-Body Dynamics Library for Scalar CPU, SIMD, and CUDA"
+message: "If you use Articulus in your work, please cite it using the metadata from this file."
+type: software
+authors:
+  - family-names: Chatzilygeroudis
+    given-names: Konstantinos
+    email: costashatz@upatras.gr
+    affiliation: "Laboratory of Automation and Robotics (LAR), University of Patras"
+repository-code: "https://github.com/upatras-lar/articulus"
+url: "https://lar.upatras.gr/articulus/"
+license: BSD-3-Clause
+version: "0.1.0"
+keywords:
+  - robotics
+  - rigid-body-dynamics
+  - kinematics
+  - differentiable-physics
+  - simd
+  - cuda
+  - pytorch

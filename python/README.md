@@ -29,19 +29,19 @@ arti.forward_velocities(model, q, v)
 arti.compute_jacobians_time_derivative(model)
 dJ = arti.frame_jacobian_time_derivative(model, model.frame_index("FL_foot"))
 
-# many robots at once (packed SIMD): the batch is the LAST axis, (dim, batch), the library's own layout
+# many robots at once (packed SIMD): robot-major layout, (batch, dim)
 import articulus.batch as batch
 ws = batch.BatchWorkspace(model, 256, threads=4)
-Q = np.stack([arti.random_configuration(model, seed=i) for i in range(256)], axis=1)   # (nq, 256)
-tau_batch = batch.rnea(ws, Q, np.zeros((model.nv, 256)), np.zeros((model.nv, 256)))    # (nv, 256)
+Q = np.stack([arti.random_configuration(model, seed=i) for i in range(256)], axis=0)   # (256, nq)
+tau_batch = batch.rnea(ws, Q, np.zeros((256, model.nv)), np.zeros((256, model.nv)))    # (256, nv)
 ```
 
-Conventions: spatial vectors and Jacobian rows are `[angular; linear]`; poses are $4\times4$ homogeneous
-matrices; a Jacobian is returned as a Fortran-ordered $(6,n_v)$ array; `ReferenceFrame.LOCAL`,
+Conventions: spatial vectors and Jacobian rows are `[angular; linear]`; poses are `4x4` homogeneous
+matrices; a Jacobian is returned as a Fortran-ordered `(6, nv)` array; `ReferenceFrame.LOCAL`,
 `LOCAL_WORLD_ALIGNED` and `WORLD` select the axes and origin of returned motions and Jacobians.
 Inputs must be numpy arrays (other dtypes are converted). Core numerical bindings follow the C++ size/index rules;
 the optional viewer binding additionally validates pose shapes, finite values and primitive dimensions before serving
-JSON (see `../docs/guides/python.md`). C++ `std::invalid_argument` maps to `ValueError`, `std::out_of_range` to `IndexError`
+JSON (see [the Python guide](https://lar.upatras.gr/articulus/guides/python/)). C++ `std::invalid_argument` maps to `ValueError`, `std::out_of_range` to `IndexError`
 and `std::logic_error` to `RuntimeError`.
 
 ## Installing
@@ -66,7 +66,7 @@ pip install . -Ccmake.define.ARTICULUS_DEPENDENCY_MODE=PREBUILT \
 ```
 
 Add `-Ccmake.define.ARTICULUS_BUILD_CUDA=ON` to also build the CUDA batch backend into the package
-(`articulus.cuda`; see `docs/guides/cuda.md`).
+(`articulus.cuda`; see [the CUDA guide](https://lar.upatras.gr/articulus/guides/cuda/)).
 
 For development, configure the repository with `-DARTICULUS_BUILD_PYTHON=ON`, build the `_core`
 target and run `PYTHONPATH=<build>/python python -m pytest python/tests`.
