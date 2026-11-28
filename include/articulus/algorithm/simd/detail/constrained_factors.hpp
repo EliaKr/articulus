@@ -140,8 +140,7 @@ namespace articulus::simd::detail
                     // The lanes the forward poisoned (a NaN) stay poisoned here.
                     const T infinity = std::numeric_limits<T>::infinity();
                     for (int dof = 0; dof < nv; ++dof) {
-                        const Pack<T, Width> value
-                            = load_coordinate<T, Width>(pack_a, dof, context.io_batch_size, 0);
+                        const Pack<T, Width> value = load_pack_coordinate<T, Width>(pack_a, dof);
                         context.aba_failed
                             = context.aba_failed || !((value < infinity) || (value > -infinity));
                     }
@@ -289,8 +288,7 @@ namespace articulus::simd::detail
                     // The lanes the forward poisoned (a NaN) stay poisoned here.
                     const T infinity = std::numeric_limits<T>::infinity();
                     for (int dof = 0; dof < nv; ++dof) {
-                        const Pack<T, Width> value
-                            = load_coordinate<T, Width>(pack_jump, dof, context.io_batch_size, 0);
+                        const Pack<T, Width> value = load_pack_coordinate<T, Width>(pack_jump, dof);
                         context.aba_failed
                             = context.aba_failed || !((value < infinity) || (value > -infinity));
                     }

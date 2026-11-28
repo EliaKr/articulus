@@ -221,7 +221,7 @@ namespace articulus::detail::algorithm_core
         for (int body = 0; body < context.body_count(); ++body) {
             if (!body_moves(context, body)) {
                 if (centroidal && body >= 1) {
-                    const auto in = context.inertia(body);
+                    const auto& in = context.inertia(body);
                     const auto& w = context.minv_world_transform(body);
                     total_mass = total_mass + in.mass;
                     total_moment += (w.r + w.E.transpose() * in.center) * in.mass;
@@ -497,7 +497,7 @@ namespace articulus::detail::algorithm_core
         for (int body = 0; body < context.body_count(); ++body) {
             if (!body_moves(context, body)) {
                 if (centroidal && body >= 1) {
-                    const auto in = context.inertia(body);
+                    const auto& in = context.inertia(body);
                     const auto& wt = context.minv_world_transform(body);
                     total_mass = total_mass + in.mass;
                     total_moment += (wt.r + wt.E.transpose() * in.center) * in.mass;

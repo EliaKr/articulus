@@ -222,7 +222,7 @@ namespace articulus::detail::algorithm_core
             context.tangent_velocity(0).linear = Vec3<value_type> { };
         }
         for (int body = 1; body < context.body_count(); ++body) {
-            const auto inertia = context.inertia(body);
+            const auto& inertia = context.inertia(body);
             context.force(body).torque.x = inertia.mass;
             context.force(body).force = inertia.center * inertia.mass;
             if (com_tangent != nullptr) {
@@ -295,7 +295,7 @@ namespace articulus::detail::algorithm_core
             context.force(body) = SpatialForce<value_type> { };
             return value_type { };
         }
-        const auto inertia = context.inertia(body);
+        const auto& inertia = context.inertia(body);
         context.force(body).torque.x = inertia.mass;
         context.force(body).force = inertia.center * inertia.mass;
         return inertia.mass;

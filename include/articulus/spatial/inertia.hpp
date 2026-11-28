@@ -241,6 +241,28 @@ namespace articulus
             return { inertia.mass, inertia.center, I.v[0], I.v[1], I.v[2], I.v[4], I.v[5], I.v[8] };
         }
 
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> mul(const SpatialMotion<T>& a) const
+        {
+            const Vec3<T> force = (a.linear - center.cross(a.angular)) * mass;
+            const Vec3<T> torque { xx * a.angular.x + xy * a.angular.y + xz * a.angular.z,
+                xy * a.angular.x + yy * a.angular.y + yz * a.angular.z,
+                xz * a.angular.x + yz * a.angular.y + zz * a.angular.z };
+            return { torque + center.cross(force), force };
+        }
+
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> momentum(const SpatialMotion<T>& v) const
+        {
+            return mul(v);
+        }
+
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialInertia<T> transform_to_parent(
+            const SpatialTransform<T>& X) const
+        {
+            return expand().transform_to_parent(X);
+        }
+
+        ARTICULUS_HD ARTICULUS_FORCEINLINE operator SpatialInertia<T>() const { return expand(); }
+
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialInertia<T> expand() const
         {
             SpatialInertia<T> result;

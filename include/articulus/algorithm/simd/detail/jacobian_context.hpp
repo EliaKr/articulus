@@ -19,9 +19,6 @@ namespace articulus::simd::detail
         Workspace<T, Width>& workspace;
         const T* q;
         int packed_robot;
-        // Where q is: the pack's block (PackBlock::attach sets Width and 0).
-        int io_batch_size { workspace.batch_size() };
-        int io_base { packed_robot * Width };
         // Where the Jacobian output is: a worker's tile (OutputTile).
         int out_batch_size { workspace.batch_size() };
         int out_base { packed_robot * Width };
@@ -43,8 +40,6 @@ namespace articulus::simd::detail
 
         ARTICULUS_FORCEINLINE transform_type compose_joint_transform(int body) const
         {
-            const int batch_size = io_batch_size;
-            const int base = io_base;
             const int qi = model.q_index()[body];
             Pack<T, Width> joint_q[7] { };
             bool mimic_body = false;
@@ -53,16 +48,14 @@ namespace articulus::simd::detail
                 if (source >= 0) {
                     mimic_body = true;
                     joint_q[0] = Pack<T, Width>(model.mimic_multiplier()[body])
-                            * load_coordinate<T, Width>(
-                                q, model.q_index()[source], batch_size, base)
+                            * load_pack_coordinate<T, Width>(q, model.q_index()[source])
                         + Pack<T, Width>(model.mimic_offset()[body]);
                 }
             }
             if (qi >= 0 && !mimic_body) {
                 for (int coordinate = 0; coordinate < model.joint_models()[body].nq();
                     ++coordinate) {
-                    joint_q[coordinate]
-                        = load_coordinate<T, Width>(q, qi + coordinate, batch_size, base);
+                    joint_q[coordinate] = load_pack_coordinate<T, Width>(q, qi + coordinate);
                 }
             }
 

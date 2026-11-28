@@ -120,7 +120,7 @@ namespace articulus::detail::algorithm_core
             context.velocity(body) = u + input_motion(context, body, x);
             context.c(body) = transported_E - cross_motion(t, u);
             if (body >= 1) {
-                const auto inertia = context.inertia(body);
+                const auto& inertia = context.inertia(body);
                 context.force(body) = inertia.mul(context.velocity(body));
                 context.articulated_bias(body) = inertia.mul(context.c(body));
             } else {
@@ -163,7 +163,7 @@ namespace articulus::detail::algorithm_core
             add_transport_cotangent(context, body, pushed_K, body_force, w_bar);
             context.acceleration(body) = pushed_K;
             context.force_cotangent(body) = pushed_F - cross_motion(t, pushed_K);
-            const auto inertia = context.inertia(body);
+            const auto& inertia = context.inertia(body);
             context.acceleration_cotangent(body) = inertia.mul(pushed_K);
             context.velocity_cotangent(body) = inertia.mul(context.force_cotangent(body));
         }
@@ -201,7 +201,7 @@ namespace articulus::detail::algorithm_core
             context.acceleration(body).linear = mF_lin;
             context.c(body).linear = mK_lin;
             if (body >= 1) {
-                const auto inertia = context.inertia(body);
+                const auto& inertia = context.inertia(body);
                 const auto& V_i = context.velocity(body);
                 const Vec3<value_type> fF = mF_lin * inertia.mass;
                 const SpatialForce<value_type> pF { inertia.center.cross(fF), fF };

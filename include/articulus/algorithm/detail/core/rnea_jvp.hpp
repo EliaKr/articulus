@@ -100,21 +100,43 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    template <class Context, class = void>
+    struct has_external_force_tangents_query : std::false_type
+    {
+    };
+    template <class Context>
+    struct has_external_force_tangents_query<Context,
+        std::void_t<decltype(std::declval<const Context&>().has_external_force_tangents())>>
+        : std::true_type
+    {
+    };
+
+    template <class Context> ARTICULUS_HD bool context_has_external_force_tangents(const Context& c)
+    {
+        if constexpr (has_external_force_tangents_query<Context>::value) {
+            return c.has_external_force_tangents();
+        }
+        return true;
+    }
+
     template <class Context> ARTICULUS_HD void initialize_rnea_forces_jvp(Context& context)
     {
         contact_tangents_hook(context);
+        const bool has_external_tangent = context_has_external_force_tangents(context);
         for (int body = 0; body < context.body_count(); ++body) {
             const auto& velocity = context.velocity(body);
             const auto& dv = context.tangent_velocity(body);
-            const auto momentum = context.inertia(body).mul(velocity);
-            const auto tangent_momentum = context.inertia(body).mul(dv);
-            context.tangent_force(body)
-                = context.inertia(body).mul(context.tangent_acceleration(body))
+            const auto& inertia = context.inertia(body);
+            const auto momentum = inertia.mul(velocity);
+            const auto tangent_momentum = inertia.mul(dv);
+            context.tangent_force(body) = inertia.mul(context.tangent_acceleration(body))
                 + cross_force(dv, momentum) + cross_force(velocity, tangent_momentum);
 
-            const auto external_tangent = context.external_force_tangent(body);
-            context.tangent_force(body).torque -= external_tangent.torque;
-            context.tangent_force(body).force -= external_tangent.force;
+            if (has_external_tangent) {
+                const auto external_tangent = context.external_force_tangent(body);
+                context.tangent_force(body).torque -= external_tangent.torque;
+                context.tangent_force(body).force -= external_tangent.force;
+            }
         }
     }
 

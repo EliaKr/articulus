@@ -42,7 +42,7 @@ namespace articulus::simd
                 model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_a = block.input(a, nv);
-                    T* pack_tau = block.output(nv);
+                    T* pack_tau = block.output_uninitialized(nv);
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_v,
                         pack_a, packed_robot, external_forces, pack_tau };
                     context.slot = worker;

@@ -77,7 +77,7 @@ namespace articulus::detail::algorithm_core
                     context.acceleration(0).linear = Vec3<value_type> { };
                     continue;
                 }
-                const auto inertia = context.inertia(body);
+                const auto& inertia = context.inertia(body);
                 const auto moment = inertia.center * inertia.mass;
                 const auto& twist = context.acceleration(body);
                 context.force(body) = SpatialForce<value_type> {
@@ -105,7 +105,7 @@ namespace articulus::detail::algorithm_core
         context.force(0).force = Vec3<value_type> { };
         context.acceleration(0).linear.x = value_type { };
         for (int body = context.body_count() - 1; body >= 1; --body) {
-            const auto inertia = context.inertia(body);
+            const auto& inertia = context.inertia(body);
             context.force(body).force = inertia.center * inertia.mass;
             context.acceleration(body).linear.x = inertia.mass;
         }
@@ -174,7 +174,7 @@ namespace articulus::detail::algorithm_core
                 * (parent >= 0 ? context.acceleration(parent).linear : linear);
             context.acceleration(body).linear = g;
             if (body >= 1) {
-                const auto inertia = context.inertia(body);
+                const auto& inertia = context.inertia(body);
                 const Vec3<value_type> force = g * inertia.mass;
                 context.force(body)
                     = SpatialForce<value_type> { inertia.center.cross(force), force };
@@ -229,7 +229,7 @@ namespace articulus::detail::algorithm_core
             context.acceleration(body)
                 = X.apply_motion(parent >= 0 ? context.acceleration(parent) : twist);
             if (body >= 1) {
-                const auto inertia = context.inertia(body);
+                const auto& inertia = context.inertia(body);
                 const auto& T_i = context.velocity(body);
                 const auto& m_i = context.acceleration(body);
                 const auto p = inertia.mul(m_i);
@@ -273,7 +273,7 @@ namespace articulus::detail::algorithm_core
             context.acceleration(body)
                 = X.apply_motion(parent >= 0 ? context.acceleration(parent) : twist);
             if (body >= 1) {
-                const auto inertia = context.inertia(body);
+                const auto& inertia = context.inertia(body);
                 const auto& V_i = context.velocity(body);
                 const auto& m_i = context.acceleration(body);
                 const auto p = inertia.mul(m_i);
@@ -438,6 +438,13 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class T>
+    ARTICULUS_HD SpatialInertia<T> inertia_rate_of_body(
+        const CompactInertia<T>& inertia, const SpatialMotion<T>& motion)
+    {
+        return inertia_rate_of_body(inertia.expand(), motion);
+    }
+
+    template <class T>
     ARTICULUS_HD SpatialForce<T> inertia_rate_mul(
         const SpatialInertia<T>& rate, const SpatialMotion<T>& motion)
     {
@@ -483,7 +490,7 @@ namespace articulus::detail::algorithm_core
         using value_type = typename Context::value_type;
         Vec3<value_type> moment { };
         for (int body = 1; body < context.body_count(); ++body) {
-            const auto inertia = context.inertia(body);
+            const auto& inertia = context.inertia(body);
             const auto& world = context.minv_world_transform(body);
             moment += (world.r + world.E.transpose() * inertia.center) * inertia.mass;
         }

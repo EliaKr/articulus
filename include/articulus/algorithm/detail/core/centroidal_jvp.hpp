@@ -30,7 +30,7 @@ namespace articulus::detail::algorithm_core
             context.velocity(body) = above + input_motion(context, body, input);
             context.tangent_velocity(body) = tangent;
             if (body >= 1) {
-                const auto inertia = context.inertia(body);
+                const auto& inertia = context.inertia(body);
                 context.force(body) = inertia.mul(context.velocity(body));
                 context.tangent_force(body) = inertia.mul(tangent);
             } else {
@@ -88,7 +88,7 @@ namespace articulus::detail::algorithm_core
                 = X.apply_motion(parent >= 0 ? context.acceleration(parent) : twist);
             context.c(body) = X.apply_motion(parent >= 0 ? context.c(parent) : twist_tangent);
             if (body >= 1) {
-                const auto inertia = context.inertia(body);
+                const auto& inertia = context.inertia(body);
                 const auto& T_i = context.velocity(body);
                 const auto& m_i = context.acceleration(body);
                 const auto p = inertia.mul(m_i);
@@ -136,7 +136,7 @@ namespace articulus::detail::algorithm_core
             context.acceleration(body).linear = g;
             context.c(body).linear = dg;
             if (body >= 1) {
-                const auto inertia = context.inertia(body);
+                const auto& inertia = context.inertia(body);
                 const auto& T_i = context.velocity(body);
                 const Vec3<value_type> f_g = g * inertia.mass;
                 const SpatialForce<value_type> p { inertia.center.cross(f_g), f_g };
@@ -218,7 +218,7 @@ namespace articulus::detail::algorithm_core
             context.c(body) = transported_E - cross_motion(t, u);
             context.tangent_acceleration(body) = dE;
             if (body >= 1) {
-                const auto inertia = context.inertia(body);
+                const auto& inertia = context.inertia(body);
                 context.force(body) = inertia.mul(context.velocity(body));
                 context.tangent_force(body) = inertia.mul(context.tangent_velocity(body));
                 context.articulated_bias(body) = inertia.mul(context.c(body));
@@ -304,7 +304,7 @@ namespace articulus::detail::algorithm_core
             context.acceleration(body) = m;
             context.tangent_acceleration(body) = dm;
             if (body >= 1) {
-                const auto inertia = context.inertia(body);
+                const auto& inertia = context.inertia(body);
                 const auto p = inertia.mul(m);
                 const auto dp = inertia.mul(dm);
                 context.force(body) = p;

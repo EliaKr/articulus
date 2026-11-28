@@ -100,7 +100,7 @@ namespace articulus::detail::algorithm_core
             context.acceleration(body)
                 = (parent >= 0 ? X.apply_motion(context.acceleration(parent)) : motion { })
                 + cross_motion(context.velocity(body), joint_x);
-            const auto inertia = context.inertia(body);
+            const auto& inertia = context.inertia(body);
             context.force(body) = inertia.mul(context.acceleration(body))
                 + coriolis_body_product<Context>(inertia, context.velocity(body), context.c(body));
         }
@@ -137,7 +137,7 @@ namespace articulus::detail::algorithm_core
                 + input_motion(context, body, v);
             context.c(body) = (parent >= 0 ? X.apply_motion(context.c(parent)) : motion { })
                 + input_motion(context, body, x);
-            const auto inertia = context.inertia(body);
+            const auto& inertia = context.inertia(body);
             context.force(body) = inertia.mul(context.c(body));
             context.articulated_bias(body) = coriolis_body_transpose_product<Context>(
                 inertia, context.velocity(body), context.c(body));

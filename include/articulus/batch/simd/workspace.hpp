@@ -1065,18 +1065,21 @@ namespace articulus::simd
         const packed_pose_type* frame_transform_data() const { return frame_transform_.data(); }
 
         // One packed robot's parameters: the model's own, or its per-robot values once uploaded.
-        const CompactInertia<pack_type>& compact_inertia(int body, int packed_robot) const
+        ARTICULUS_FORCEINLINE const CompactInertia<pack_type>& compact_inertia(
+            int body, int packed_robot) const
         {
             return compact_inertia_view_[static_cast<std::size_t>(packed_robot) * inertia_stride_
                 + body];
         }
 
-        SpatialInertia<pack_type> spatial_inertia(int body, int packed_robot) const
+        ARTICULUS_FORCEINLINE SpatialInertia<pack_type> spatial_inertia(
+            int body, int packed_robot) const
         {
             return compact_inertia(body, packed_robot).expand();
         }
 
-        SpatialMatrix6<pack_type> inertia_matrix(int body, int packed_robot) const
+        ARTICULUS_FORCEINLINE SpatialMatrix6<pack_type> inertia_matrix(
+            int body, int packed_robot) const
         {
             return SpatialMatrix6<pack_type>::from_inertia(spatial_inertia(body, packed_robot));
         }

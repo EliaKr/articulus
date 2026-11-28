@@ -44,7 +44,7 @@ namespace articulus::simd
                     const T* pack_v = block.input(v, nv);
                     const T* pack_a = block.input(a, nv);
                     const T* pack_tau_bar = block.input(tau_bar, nv);
-                    T* pack_tau = block.output(nv);
+                    T* pack_tau = block.output_uninitialized(nv);
                     T* pack_q_bar = block.output(nv);
                     T* pack_v_bar = block.output(nv);
                     T* pack_a_bar = block.output(nv);

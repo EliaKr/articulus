@@ -35,7 +35,7 @@ namespace articulus::detail::algorithm_core
                 cotangent += pushed;
             }
             context.force_cotangent(body) = cotangent;
-            const auto inertia = context.inertia(body);
+            const auto& inertia = context.inertia(body);
             const auto imu = inertia.mul(cotangent);
             const auto& vel = context.velocity(body);
             const auto& y_i = context.c(body);

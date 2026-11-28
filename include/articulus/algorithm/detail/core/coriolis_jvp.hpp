@@ -45,7 +45,7 @@ namespace articulus::detail::algorithm_core
             context.tangent_velocity(body) = tangent_v;
             context.articulated_bias(body) = as_force(tangent_y);
             context.tangent_acceleration(body) = tangent_a;
-            const auto inertia = context.inertia(body);
+            const auto& inertia = context.inertia(body);
             const auto Iv = inertia.mul(velocity);
             const auto Iy = inertia.mul(field);
             const auto Idv = inertia.mul(tangent_v);
@@ -104,7 +104,7 @@ namespace articulus::detail::algorithm_core
             context.c(body) = field;
             context.tangent_velocity(body) = tangent_v;
             context.tangent_acceleration(body) = tangent_y;
-            const auto inertia = context.inertia(body);
+            const auto& inertia = context.inertia(body);
             const auto If = inertia.mul(field);
             const auto Idf = inertia.mul(tangent_y);
             const auto Iv = inertia.mul(velocity);
