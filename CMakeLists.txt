@@ -500,6 +500,30 @@ if(ARTICULUS_INSTALL)
         install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/viz/frontend/vendor/three-0.160.0/LICENSE"
             DESTINATION "${CMAKE_INSTALL_DOCDIR}" RENAME LICENSE.three.js)
     endif()
+
+    if(PROJECT_IS_TOP_LEVEL)
+        set(CPACK_PACKAGE_NAME "articulus")
+        set(CPACK_PACKAGE_VENDOR "Laboratory of Automation and Robotics (LAR), University of Patras")
+        set(CPACK_PACKAGE_CONTACT "Konstantinos Chatzilygeroudis <costashatz@upatras.gr>")
+        set(CPACK_PACKAGE_HOMEPAGE_URL "https://lar.upatras.gr/articulus/")
+        set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+            "Dependency-light C++17 rigid-body dynamics and kinematics library (scalar CPU, AVX2 SIMD, URDF, viewer)")
+        set(CPACK_PACKAGE_DESCRIPTION
+            "Articulus Dynamics provides forward kinematics, Jacobians and time derivatives, RNEA, ABA, CRBA, contacts, constrained dynamics, centroidal quantities, and closed-form analytical derivatives (dense, JVP, VJP) for scalar CPU and AVX2 SIMD batches, together with optional URDF loading and a browser viewer.")
+        set(CPACK_PACKAGE_VERSION_MAJOR "${PROJECT_VERSION_MAJOR}")
+        set(CPACK_PACKAGE_VERSION_MINOR "${PROJECT_VERSION_MINOR}")
+        set(CPACK_PACKAGE_VERSION_PATCH "${PROJECT_VERSION_PATCH}")
+        set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+
+        set(CPACK_DEBIAN_PACKAGE_NAME "libarticulus-dev")
+        set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+        set(CPACK_DEBIAN_PACKAGE_SECTION "libdevel")
+        set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
+        set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://lar.upatras.gr/articulus/")
+        set(CPACK_DEBIAN_PACKAGE_DEPENDS "libc6-dev")
+        set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)
+        include(CPack)
+    endif()
 endif()
 
 if(ARTICULUS_BUILD_BENCHMARKS)

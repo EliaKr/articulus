@@ -6,7 +6,8 @@ Articulus is a C++17 library with Python bindings. Pick the route that matches h
 |---|---|
 | Python, CPU (scalar, SIMD batches, PyTorch) | `pip install articulus` |
 | Python with a CUDA GPU | `pip install articulus[cuda13]` or `articulus[cuda12]` |
-| C++ | the header-only core, or `cmake --install` for the URDF loader, viewer and CUDA backend |
+| C++ (Ubuntu / Linux x86-64, CPU) | `libarticulus-dev` `.deb` or `.tar.gz` archive from GitHub Releases |
+| C++ (any platform, or with CUDA) | header-only core, `FetchContent`, or `cmake --install` |
 
 ## Python
 
@@ -84,7 +85,40 @@ The package files are copied next to the extension at configure time, so re-run 
 
 The core (models, every algorithm, the SIMD backend) is header-only, with no dependency: add
 `include/` to your include path and compile with C++17 or newer. The URDF loader, the viewer and the CUDA backend
-are compiled libraries; build and install them with CMake.
+are compiled libraries; install a prebuilt Linux package or build and install them with CMake.
+
+### Prebuilt Linux packages
+
+Each [GitHub Release](https://github.com/upatras-lar/articulus/releases) attaches prebuilt CPU C++
+packages for Linux x86-64 (`-march=x86-64-v3`, requiring AVX2 and FMA): a `.deb` package for Ubuntu
+22.04 and 24.04, and a relocatable `.tar.gz` archive (built on `manylinux_2_28`) for other Linux
+distributions.
+
+Both ship the headers, CMake package config, AVX2 SIMD math (with private SLEEF), `articulus::urdf`
+(TinyXML2 embedded), and `articulus::viewer` (Three.js and TinyXML2 embedded) with no external
+dependencies beyond standard C/C++ development headers.
+
+On Ubuntu 22.04 or 24.04:
+
+```sh
+sudo apt install ./libarticulus-dev_*-ubuntu24.04_amd64.deb
+```
+
+On another Linux distribution (or without `sudo`), extract the archive anywhere and point CMake at it:
+
+```sh
+tar xzf articulus-v*-linux-x86_64.tar.gz
+cmake -S your_project -B build -DCMAKE_PREFIX_PATH=/path/to/articulus-v0.1.0-linux-x86_64
+```
+
+Then find and link Articulus in your `CMakeLists.txt`:
+
+```cmake
+find_package(articulus 0.1 REQUIRED COMPONENTS urdf viewer)
+target_link_libraries(my_app PRIVATE articulus::articulus articulus::urdf articulus::viewer)
+```
+
+For the C++ CUDA backend (`articulus::cuda`) or non-x86-64 / pre-AVX2 CPUs, build from source below.
 
 ### Installing with CMake
 

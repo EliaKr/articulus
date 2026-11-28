@@ -36,6 +36,12 @@ Python bindings and stubs (`_core_stub`, `_viz_stub`, `_cuda_stub`) and prepares
 API reference with Doxygen and `scripts/doxygen/cpp_reference.py`, builds the site with
 `zensical build --clean --strict`, and deploys on pushes to `master`.
 
+`.github/workflows/deb.yml` builds and smoke-tests the C++ binary packages on packaging pull requests, manual
+runs, and `v*` tags: `scripts/build_deb.sh` produces `libarticulus-dev` `.deb` packages for Ubuntu 22.04 and
+24.04 (`amd64`), and `scripts/build_archive.sh` produces a relocatable `manylinux_2_28` `.tar.gz` archive. Each
+package is installed or unpacked and verified against `tests/install`; on `v*` tags the workflow publishes all
+three assets to the GitHub Release.
+
 ## Developer presets
 
 `CMakePresets.json` provides fast local configurations with Ninja and

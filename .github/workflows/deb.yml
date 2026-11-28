@@ -1,0 +1,207 @@
+name: Debian & Archive
+
+# Builds the C++ binary packages:
+# - libarticulus-dev (.deb) for Ubuntu 22.04 and 24.04 (amd64)
+# - articulus-v<version>-linux-x86_64.tar.gz (relocatable manylinux_2_28 archive)
+#
+# Pull requests touching packaging and manual runs build and verify the packages as artifacts.
+# Pushing a v* tag also publishes them to the GitHub Release.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - CMakeLists.txt
+      - cmake/**
+      - tests/install/**
+      - scripts/build_deb.sh
+      - scripts/build_archive.sh
+      - .github/workflows/deb.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check CMake, pyproject, and tag versions
+        id: check
+        shell: python
+        run: |
+          import os, re, tomllib
+
+          cmake = open("CMakeLists.txt", encoding="utf-8").read()
+          match = re.search(r"^project\(articulus\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)", cmake, re.M)
+          if not match:
+              raise SystemExit("Could not find project(articulus VERSION ...) in CMakeLists.txt")
+          version = match.group(1)
+
+          py_version = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          errors = []
+          if py_version != version:
+              errors.append(f"pyproject.toml is {py_version}, CMakeLists.txt is {version}")
+
+          ref = os.environ["GITHUB_REF"]
+          if ref.startswith("refs/tags/v"):
+              tag_version = ref.removeprefix("refs/tags/v")
+              if tag_version != version:
+                  errors.append(f"tag {ref} does not match CMakeLists.txt version {version}")
+
+          if errors:
+              raise SystemExit("\n".join(errors))
+
+          print(f"articulus {version}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"version={version}\n")
+
+  deb:
+    name: deb (ubuntu-${{ matrix.ubuntu }})
+    needs: versions
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ["22.04", "24.04"]
+    runs-on: ubuntu-${{ matrix.ubuntu }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Debian package
+        run: bash scripts/build_deb.sh dist/deb
+
+      - name: Inspect and test installed Debian package
+        run: |
+          set -euo pipefail
+          deb=(dist/deb/*.deb)
+          dpkg-deb --info "${deb[0]}"
+          dpkg-deb --contents "${deb[0]}"
+
+          # Ensure every expected component archive is packaged.
+          contents="$(dpkg-deb --contents "${deb[0]}")"
+          for lib in libarticulus_private_simd_math.a libarticulus_private_sleef.a libarticulus_urdf.a libarticulus_viewer.a; do
+            grep -q "${lib}" <<< "${contents}" || { echo "Missing ${lib} in package"; exit 1; }
+          done
+
+          sudo apt-get update
+          sudo apt-get install -y "./${deb[0]}"
+
+          # Build and run the standalone consumer project against the /usr installation.
+          cmake -S tests/install -B /tmp/test-deb -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/test-deb -j "$(nproc)"
+          ctest --test-dir /tmp/test-deb --output-on-failure
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-ubuntu-${{ matrix.ubuntu }}
+          path: dist/deb/*.deb
+          if-no-files-found: error
+
+  archive:
+    name: archive (linux-x86_64)
+    needs: versions
+    runs-on: ubuntu-24.04
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure CMake >= 3.24 is available
+        run: |
+          if ! python3 -c '
+          import re, shutil, subprocess, sys
+          cmake = shutil.which("cmake")
+          if not cmake:
+              sys.exit(1)
+          out = subprocess.check_output([cmake, "--version"], text=True)
+          m = re.search(r"(\d+)\.(\d+)", out)
+          sys.exit(0 if m and (int(m.group(1)), int(m.group(2))) >= (3, 24) else 1)
+          '; then
+            /opt/python/cp312-cp312/bin/pip install --quiet --no-cache-dir "cmake>=3.24"
+            echo "/opt/python/cp312-cp312/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Build portable Linux archive
+        run: >-
+          bash scripts/build_archive.sh
+          "articulus-v${{ needs.versions.outputs.version }}-linux-x86_64"
+          dist/archive
+
+      - name: Test relocated archive
+        run: |
+          set -euo pipefail
+          name="articulus-v${{ needs.versions.outputs.version }}-linux-x86_64"
+          mkdir -p /tmp/relocated
+          tar -xzf "dist/archive/${name}.tar.gz" -C /tmp/relocated
+
+          for lib in libarticulus_private_simd_math.a libarticulus_private_sleef.a libarticulus_urdf.a libarticulus_viewer.a; do
+            test -f "/tmp/relocated/${name}/lib/${lib}" || { echo "Missing ${lib} in archive"; exit 1; }
+          done
+
+          cmake -S tests/install -B /tmp/test-archive \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="/tmp/relocated/${name}"
+          cmake --build /tmp/test-archive -j "$(nproc)"
+          ctest --test-dir /tmp/test-archive --output-on-failure
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-linux-x86_64
+          path: dist/archive/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [versions, deb, archive]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Extract changelog section
+        run: |
+          version="${{ needs.versions.outputs.version }}"
+          awk -v v="$version" '
+            BEGIN { gsub(/\./, "\\.", v) }
+            /^## / {
+              if (p) exit
+              if ($0 ~ ("^## \\[?" v "(\\])?($|[[:space:]])")) { p = 1; next }
+            }
+            p { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::No CHANGELOG.md entry found for version ${version}"
+            exit 1
+          fi
+
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${tag}" dist/* --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            prerelease=()
+            if [[ "${tag}" == *-* ]]; then
+              prerelease+=(--prerelease)
+            fi
+            gh release create "${tag}" dist/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Articulus ${tag}" \
+              --notes-file notes.md \
+              "${prerelease[@]}"
+          fi
