@@ -185,6 +185,9 @@ namespace articulus::detail::algorithm_core
             center = composite_center(context, v);
         }
         compute_world_frame(context);
+        if (centroidal) {
+            center.com = shifted_center_of_mass(context, center.mass);
+        }
         dense_world_forward(context, v, coriolis);
         const int nv = context.velocity_dimension();
         for (int k = 0; k < nv; ++k) {
@@ -404,6 +407,9 @@ namespace articulus::detail::algorithm_core
             center = composite_center(context, v);
         }
         compute_world_frame(context);
+        if (centroidal) {
+            center.com = shifted_center_of_mass(context, center.mass);
+        }
         Vec3<value_type> moment_tangent { }, momentum_tangent { };
         for (int body = 0; body < context.body_count(); ++body) {
             if (!body_moves(context, body)) {

@@ -2,10 +2,13 @@
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
+#include <articulus/algorithm/simd/coriolis.hpp>
+#include <articulus/algorithm/simd/crba.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/simd.hpp>
 
+#include <cmath>
 #include <type_traits>
 #include <vector>
 
@@ -183,6 +186,94 @@ namespace articulus_test::simd_derivatives
         simd_mimic::expect_batched_near(ddtau, e_ddtau, "SIMD mimic da/dtau");
     }
 
+    template <class T, int Width> void test_far_from_origin_invariance()
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        const auto base_I
+            = articulus::SpatialInertia<T>::from_com(T(6.0), { T(0.02), T(-0.01), T(0.03) },
+                articulus::Mat3<T> { T(0.08), T(0.002), T(-0.001), T(0.002), T(0.12), T(0.003),
+                    T(-0.001), T(0.003), T(0.15) });
+        const auto link_I = articulus::SpatialInertia<T>::from_com(T(1.2), { T(0), T(0), T(-0.15) },
+            articulus::Mat3<T> {
+                T(0.015), T(0.001), T(0), T(0.001), T(0.016), T(0.001), T(0), T(0.001), T(0.004) });
+        const int base = model.add_body(
+            "base", 0, articulus::JointModel<T>::se3(), articulus::SE3<T>::identity(), base_I);
+        const int hip
+            = model.add_body("hip", base, articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
+                articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.2), T(0.12), T(-0.05) } },
+                link_I);
+        const int knee = model.add_body("knee", hip,
+            articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0), T(-0.25) } }, link_I);
+        model.add_frame("foot", knee,
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0), T(-0.25) } });
+        model = model.with_gravity({ T(0), T(0), T(-9.81) });
+
+        // Put origin and far-from-origin robots in different lanes of the same SIMD pack.
+        const int batch = Width + 2;
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const std::size_t nn = static_cast<std::size_t>(nv) * nv;
+        std::vector<T> q(static_cast<std::size_t>(nq) * batch, T(0)),
+            v(static_cast<std::size_t>(nv) * batch), a(static_cast<std::size_t>(nv) * batch),
+            tau(static_cast<std::size_t>(nv) * batch);
+        const auto quat = articulus::Quaternion<T>::exp({ T(0.3), T(-0.4), T(0.5) });
+        for (int r = 0; r < batch; ++r) {
+            T* qr = q.data() + static_cast<std::size_t>(r) * nq;
+            qr[0] = quat.w;
+            qr[1] = quat.x;
+            qr[2] = quat.y;
+            qr[3] = quat.z;
+            if (r > 0) {
+                qr[4] = T(50) * T(r);
+                qr[5] = T(-80) * T(r);
+                qr[6] = T(120) * T(r);
+            }
+            qr[7] = T(0.4);
+            qr[8] = T(-0.7);
+            for (int i = 0; i < nv; ++i) {
+                v[static_cast<std::size_t>(r) * nv + i] = T(0.3) * std::sin(T(i + 1));
+                a[static_cast<std::size_t>(r) * nv + i] = T(0.5) * std::cos(T(2 * i + 1));
+                tau[static_cast<std::size_t>(r) * nv + i] = T(1.2) * std::sin(T(3 * i + 2));
+            }
+        }
+
+        articulus::simd::Workspace<T, Width> ws(model, batch, 2);
+        std::vector<T> M(nn * batch), Minv(nn * batch), C(nn * batch), dq(nn * batch),
+            dv(nn * batch), ddq(nn * batch), ddv(nn * batch), ddtau(nn * batch),
+            acc(static_cast<std::size_t>(nv) * batch);
+        articulus::simd::crba(model, ws, q.data(), M.data());
+        articulus::simd::inverse_mass_matrix(model, ws, q.data(), Minv.data());
+        articulus::simd::coriolis_matrix(model, ws, q.data(), v.data(), C.data());
+        articulus::simd::rnea_derivatives(
+            model, ws, q.data(), v.data(), a.data(), dq.data(), dv.data());
+        articulus::simd::aba_derivatives(model, ws, q.data(), v.data(), tau.data(), ddq.data(),
+            ddv.data(), ddtau.data(), acc.data());
+
+        const double tol = std::is_same_v<T, float> ? 1e-5 : 1e-13;
+        const auto check_batch = [&](const std::vector<T>& data, const char* label) {
+            double max_ref = 1.0;
+            for (std::size_t i = 0; i < nn; ++i) {
+                max_ref = std::max(max_ref, std::abs(double(data[i])));
+            }
+            for (int r = 1; r < batch; ++r) {
+                for (std::size_t i = 0; i < nn; ++i) {
+                    expect_near(data[static_cast<std::size_t>(r) * nn + i], data[i],
+                        static_cast<T>(tol * max_ref), label);
+                }
+            }
+        };
+        check_batch(M, "SIMD far-from-origin crba");
+        check_batch(Minv, "SIMD far-from-origin inverse_mass_matrix");
+        check_batch(C, "SIMD far-from-origin coriolis_matrix");
+        check_batch(dq, "SIMD far-from-origin rnea_derivatives dtau/dq");
+        check_batch(dv, "SIMD far-from-origin rnea_derivatives dtau/dv");
+        check_batch(ddq, "SIMD far-from-origin aba_derivatives da/dq");
+        check_batch(ddv, "SIMD far-from-origin aba_derivatives da/dv");
+        check_batch(ddtau, "SIMD far-from-origin aba_derivatives da/dtau");
+    }
+
     TestCases cases()
     {
         return {
@@ -216,6 +307,16 @@ namespace articulus_test::simd_derivatives
                 [] {
                     test_mimic_derivatives<double, articulus::simd::native_width_v<double>>(
                         2, true);
+                } },
+            { "far_from_origin_invariance<float, native>",
+                [] {
+                    test_far_from_origin_invariance<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
+            { "far_from_origin_invariance<double, native>",
+                [] {
+                    test_far_from_origin_invariance<double,
+                        articulus::simd::native_width_v<double>>();
                 } },
         };
     }

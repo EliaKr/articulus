@@ -34,13 +34,17 @@ namespace articulus::detail::algorithm_core
         forward_velocities(context);
         forward_accelerations(context);
         initialize_rnea_forces(context);
+        const Vec3<value_type> origin = world_frame_origin(context);
         SpatialForce<value_type> rate { };
         for (int body = 0; body < context.body_count(); ++body) {
             const int parent = context.parent(body);
-            context.minv_world_transform(body) = parent < 0
-                ? context.xup(body)
-                : SpatialTransform<value_type>::compose(
-                      context.xup(body), context.minv_world_transform(parent));
+            if (parent < 0) {
+                const auto& root = context.xup(body);
+                context.minv_world_transform(body) = { root.E, root.r - origin };
+            } else {
+                context.minv_world_transform(body) = SpatialTransform<value_type>::compose(
+                    context.xup(body), context.minv_world_transform(parent));
+            }
             rate += context.minv_world_transform(body).apply_force_to_parent(context.force(body));
             const bool massive = body >= 1;
             context.articulated_bias(body) = massive
@@ -61,6 +65,7 @@ namespace articulus::detail::algorithm_core
             context.store_frame_motion(dhdot_da, k, SpatialMotion<value_type> { });
         }
         const value_type inverse_mass = value_type(typename Context::scalar_type(1)) / center.mass;
+        const Vec3<value_type> c = shifted_center_of_mass(context, center.mass);
         const Vec3<value_type> momentum = center.rate * center.mass;
         for (int body = context.body_count() - 1; body >= 1; --body) {
             const int parent = context.parent(body);
@@ -89,17 +94,16 @@ namespace articulus::detail::algorithm_core
                     + cross_force(S, P) + composite.mul(cross_motion(u + velocity, S)));
                 context.add_frame_motion(dh_dq, coordinate,
                     SpatialMotion<value_type> {
-                        dP.torque - dc.cross(momentum) - center.com.cross(dP.force), dP.force }
+                        dP.torque - dc.cross(momentum) - c.cross(dP.force), dP.force }
                         * weight);
                 context.add_frame_motion(dhdot_dq, coordinate,
                     SpatialMotion<value_type> {
-                        dF_dq.torque - dc.cross(rate.force) - center.com.cross(dF_dq.force),
-                        dF_dq.force }
+                        dF_dq.torque - dc.cross(rate.force) - c.cross(dF_dq.force), dF_dq.force }
                         * weight);
                 context.add_frame_motion(
-                    dhdot_dv, coordinate, as_motion(wrench_at_center(dF_dv, center.com)) * weight);
+                    dhdot_dv, coordinate, as_motion(wrench_at_center(dF_dv, c)) * weight);
                 context.add_frame_motion(
-                    dhdot_da, coordinate, as_motion(wrench_at_center(map, center.com)) * weight);
+                    dhdot_da, coordinate, as_motion(wrench_at_center(map, c)) * weight);
             }
             context.articulated_inertia(parent) += composite.transform_symmetric_to_parent(X);
             add_inertia_rate_to_parent(context.crba_composite_inertia(parent), composite_rate, X);

@@ -3,6 +3,7 @@
 #include <articulus/algorithm/detail/core/product_support.hpp>
 #include <articulus/algorithm/detail/core/rnea_jvp.hpp>
 #include <articulus/algorithm/detail/core/rnea_vjp.hpp>
+#include <articulus/algorithm/detail/core/world_frame.hpp>
 
 // Centroidal dynamics, its map and their products, at the center of mass in world axes, angular
 // first in every 6-vector. The universe
@@ -402,22 +403,42 @@ namespace articulus::detail::algorithm_core
         }
     }
 
-    // A_G and I_G without rates, from composites in world axes at the world origin: mass m, first
-    // moment h and inertia I_O about the origin, held in `mass`, `center` and `inertia_com` of
-    // crba_composite_inertia(). A subtree's composite is then the plain sum of its bodies', its
-    // world wrench for a world column s = (w, u) is (I_O w + h x u, m u - h x w), and the root's
-    // gives the center c = h / M; every column is shifted to it at the end.
+    // Center of mass expressed in the shifted world frame of minv_world_transform() (c - origin),
+    // computed directly from the shifted transforms so large robot coordinates never cancel.
+    template <class Context>
+    ARTICULUS_HD Vec3<typename Context::value_type> shifted_center_of_mass(
+        Context& context, const typename Context::value_type& total_mass)
+    {
+        using value_type = typename Context::value_type;
+        Vec3<value_type> moment { };
+        for (int body = 1; body < context.body_count(); ++body) {
+            const auto inertia = context.inertia(body);
+            const auto& world = context.minv_world_transform(body);
+            moment += (world.r + world.E.transpose() * inertia.center) * inertia.mass;
+        }
+        return moment * (value_type(typename Context::scalar_type(1)) / total_mass);
+    }
+
+    // A_G and I_G without rates, from composites in world axes at the shifted reference origin:
+    // mass m, first moment h and inertia I_O about the reference origin, held in `mass`, `center`
+    // and `inertia_com` of crba_composite_inertia(). A subtree's composite is then the plain sum
+    // of its bodies', its wrench for a world column s = (w, u) is (I_O w + h x u, m u - h x w),
+    // and the root's gives the center c = h / M; every column is shifted to it at the end.
     template <class Context>
     ARTICULUS_HD void centroidal_map_world(Context& context,
         typename Context::scalar_type* map_output, typename Context::scalar_type* inertia_output)
     {
         using value_type = typename Context::value_type;
+        const Vec3<value_type> origin = world_frame_origin(context);
         for (int body = 0; body < context.body_count(); ++body) {
             const int parent = context.parent(body);
-            context.minv_world_transform(body) = parent < 0
-                ? context.xup(body)
-                : SpatialTransform<value_type>::compose(
-                      context.xup(body), context.minv_world_transform(parent));
+            if (parent < 0) {
+                const auto& root = context.xup(body);
+                context.minv_world_transform(body) = { root.E, root.r - origin };
+            } else {
+                context.minv_world_transform(body) = SpatialTransform<value_type>::compose(
+                    context.xup(body), context.minv_world_transform(parent));
+            }
             SpatialInertia<value_type> world { };
             if (body >= 1) {
                 const auto inertia
@@ -501,22 +522,40 @@ namespace articulus::detail::algorithm_core
             return;
         }
         const auto center = composite_center(context, v);
+        const Vec3<value_type> origin = world_frame_origin(context);
+        SpatialMatrix6<value_type> total_inertia { };
+        SpatialInertia<value_type> total_rate { };
         for (int body = 0; body < context.body_count(); ++body) {
             const int parent = context.parent(body);
             context.velocity(body)
                 = (parent >= 0 ? context.xup(body).apply_motion(context.velocity(parent))
                                : SpatialMotion<value_type> { })
                 + input_motion(context, body, v);
-            context.minv_world_transform(body) = parent < 0
-                ? context.xup(body)
-                : SpatialTransform<value_type>::compose(
-                      context.xup(body), context.minv_world_transform(parent));
-            context.set_articulated_inertia(
-                body, body >= 1 ? context.inertia_matrix(body) : SpatialMatrix6<value_type> { });
-            context.set_crba_composite_inertia(body,
-                body >= 1 ? inertia_rate_of_body(context.inertia(body), context.velocity(body))
-                          : SpatialInertia<value_type> { });
+            if (parent < 0) {
+                const auto& root = context.xup(body);
+                context.minv_world_transform(body) = { root.E, root.r - origin };
+            } else {
+                context.minv_world_transform(body) = SpatialTransform<value_type>::compose(
+                    context.xup(body), context.minv_world_transform(parent));
+            }
+            const SpatialMatrix6<value_type> body_inertia
+                = body >= 1 ? context.inertia_matrix(body) : SpatialMatrix6<value_type> { };
+            const SpatialInertia<value_type> body_rate = body >= 1
+                ? inertia_rate_of_body(context.inertia(body), context.velocity(body))
+                : SpatialInertia<value_type> { };
+            context.set_articulated_inertia(body, body_inertia);
+            context.set_crba_composite_inertia(body, body_rate);
+            if (body >= 1) {
+                const auto& world = context.minv_world_transform(body);
+                if (inertia_output != nullptr) {
+                    total_inertia += body_inertia.transform_symmetric_to_parent(world);
+                }
+                if (inertia_rate_output != nullptr) {
+                    add_inertia_rate_to_parent(total_rate, body_rate, world);
+                }
+            }
         }
+        const Vec3<value_type> c = shifted_center_of_mass(context, center.mass);
         set_frame_array_size(context, context.velocity_dimension());
         for (int body = context.body_count() - 1; body >= 1; --body) {
             const auto& composite = context.articulated_inertia(body);
@@ -528,38 +567,37 @@ namespace articulus::detail::algorithm_core
                 const int coordinate = context.jacobian_coordinate(body, column);
                 const auto wrench = world.apply_force_to_parent(composite.mul(S));
                 if (map_output != nullptr) {
-                    context.add_frame_motion(map_output, coordinate,
-                        as_motion(wrench_at_center(wrench, center.com)) * weight);
+                    context.add_frame_motion(
+                        map_output, coordinate, as_motion(wrench_at_center(wrench, c)) * weight);
                 }
                 if (rate_output != nullptr) {
                     const auto local = composite.mul(cross_motion(context.velocity(body), S))
                         + inertia_rate_mul(context.crba_composite_inertia(body), S);
                     const auto rate = world.apply_force_to_parent(local);
                     context.add_frame_motion(rate_output, coordinate,
-                        SpatialMotion<value_type> { rate.torque - center.com.cross(rate.force)
-                                - center.rate.cross(wrench.force),
+                        SpatialMotion<value_type> {
+                            rate.torque - c.cross(rate.force) - center.rate.cross(wrench.force),
                             rate.force }
                             * weight);
                 }
             }
             const int parent = context.parent(body);
-            const auto& X = context.xup(body);
-            context.articulated_inertia(parent) += composite.transform_symmetric_to_parent(X);
-            add_inertia_rate_to_parent(
-                context.crba_composite_inertia(parent), context.crba_composite_inertia(body), X);
+            if (parent >= 1) {
+                const auto& X = context.xup(body);
+                context.articulated_inertia(parent) += composite.transform_symmetric_to_parent(X);
+                add_inertia_rate_to_parent(context.crba_composite_inertia(parent),
+                    context.crba_composite_inertia(body), X);
+            }
         }
         if (inertia_rate_output != nullptr) {
             set_frame_array_size(context, 6);
-            SpatialInertia<value_type> world { };
-            add_inertia_rate_to_parent(world, context.crba_composite_inertia(0), context.xup(0));
-            const auto& c = center.com;
             const auto& dc = center.rate;
             const value_type twice = center.mass * (c.dot(dc) + c.dot(dc));
             for (int row = 0; row < 6; ++row) {
                 SpatialMotion<value_type> entries { };
                 if (row < 3) {
                     for (int column = 0; column < 3; ++column) {
-                        entries.angular[column] = world.inertia_com(row, column)
+                        entries.angular[column] = total_rate.inertia_com(row, column)
                             + center.mass * (dc[row] * c[column] + c[row] * dc[column])
                             - (row == column ? twice : value_type { });
                     }
@@ -569,15 +607,12 @@ namespace articulus::detail::algorithm_core
         }
         if (inertia_output != nullptr) {
             set_frame_array_size(context, 6);
-            const auto composite
-                = context.articulated_inertia(0).transform_symmetric_to_parent(context.xup(0));
-            const auto& c = center.com;
             const value_type squared = c.dot(c);
             for (int row = 0; row < 6; ++row) {
                 SpatialMotion<value_type> entries { };
                 if (row < 3) {
                     for (int column = 0; column < 3; ++column) {
-                        entries.angular[column] = composite(row, column)
+                        entries.angular[column] = total_inertia(row, column)
                             + center.mass * c[row] * c[column]
                             - (row == column ? center.mass * squared : value_type { });
                     }

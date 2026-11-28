@@ -195,6 +195,104 @@ template <class T> void test_cuda_mimic_derivatives(bool floating = false)
     }
 }
 
+template <class T> void test_cuda_far_from_origin_invariance()
+{
+    articulus::Model<T> model;
+    model.add_root();
+    const auto base_I
+        = articulus::SpatialInertia<T>::from_com(T(6.0), { T(0.02), T(-0.01), T(0.03) },
+            articulus::Mat3<T> { T(0.08), T(0.002), T(-0.001), T(0.002), T(0.12), T(0.003),
+                T(-0.001), T(0.003), T(0.15) });
+    const auto link_I = articulus::SpatialInertia<T>::from_com(T(1.2), { T(0), T(0), T(-0.15) },
+        articulus::Mat3<T> {
+            T(0.015), T(0.001), T(0), T(0.001), T(0.016), T(0.001), T(0), T(0.001), T(0.004) });
+    const int base = model.add_body(
+        "base", 0, articulus::JointModel<T>::se3(), articulus::SE3<T>::identity(), base_I);
+    const int hip = model.add_body("hip", base,
+        articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
+        articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.2), T(0.12), T(-0.05) } }, link_I);
+    model.add_body("knee", hip, articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
+        articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0), T(-0.25) } }, link_I);
+    model = model.with_gravity({ T(0), T(0), T(-9.81) });
+
+    constexpr int batch_size = 8;
+    const int nv = model.nv();
+    const std::size_t nn = static_cast<std::size_t>(nv) * nv;
+    articulus::BatchState<T> state(model, batch_size);
+    const auto quat = articulus::Quaternion<T>::exp({ T(0.3), T(-0.4), T(0.5) });
+    for (int r = 0; r < batch_size; ++r) {
+        T* qr = state.q_of(r);
+        qr[0] = quat.w;
+        qr[1] = quat.x;
+        qr[2] = quat.y;
+        qr[3] = quat.z;
+        qr[4] = r == 0 ? T(0) : T(50) * T(r);
+        qr[5] = r == 0 ? T(0) : T(-80) * T(r);
+        qr[6] = r == 0 ? T(0) : T(120) * T(r);
+        qr[7] = T(0.4);
+        qr[8] = T(-0.7);
+        for (int i = 0; i < nv; ++i) {
+            state.v_of(r)[i] = T(0.3) * std::sin(T(i + 1));
+            state.a_of(r)[i] = T(0.5) * std::cos(T(2 * i + 1));
+            state.tau_of(r)[i] = T(1.2) * std::sin(T(3 * i + 2));
+        }
+    }
+
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    batch.upload_state(state);
+    batch.upload_tau(state);
+
+    std::vector<T> M(nn * batch_size), Minv(nn * batch_size), C(nn * batch_size),
+        dq(nn * batch_size), dv(nn * batch_size), ddq(nn * batch_size), ddv(nn * batch_size),
+        ddtau(nn * batch_size);
+
+    articulus::cuda::crba(device_model, batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA far-origin CRBA sync");
+    batch.download_mass_matrix(M);
+
+    articulus::cuda::inverse_mass_matrix(device_model, batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA far-origin Minv sync");
+    batch.download_inverse_mass_matrix(Minv);
+
+    articulus::cuda::coriolis_matrix(device_model, batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA far-origin Coriolis sync");
+    articulus::cuda::detail::check(
+        cudaMemcpy(C.data(), batch.dtau_dq_device(), C.size() * sizeof(T), cudaMemcpyDeviceToHost),
+        "CUDA far-origin Coriolis download");
+
+    articulus::cuda::rnea_derivatives(device_model, batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA far-origin RNEA-deriv sync");
+    batch.download_rnea_derivatives(dq, dv);
+
+    articulus::cuda::aba_derivatives(device_model, batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA far-origin ABA-deriv sync");
+    batch.download_aba_derivatives(ddq, ddv, ddtau);
+
+    const double tol = std::is_same_v<T, float> ? 1e-5 : 1e-13;
+    const auto check_robot_major = [&](const std::vector<T>& data, const char* label) {
+        double max_ref = 1.0;
+        for (std::size_t entry = 0; entry < nn; ++entry) {
+            max_ref = std::max(max_ref, std::abs(double(data[entry])));
+        }
+        for (int r = 1; r < batch_size; ++r) {
+            for (std::size_t entry = 0; entry < nn; ++entry) {
+                expect_near(data[static_cast<std::size_t>(r) * nn + entry], data[entry],
+                    static_cast<T>(tol * max_ref), label);
+            }
+        }
+    };
+    check_robot_major(M, "CUDA far-from-origin crba");
+    check_robot_major(Minv, "CUDA far-from-origin inverse_mass_matrix");
+    check_robot_major(C, "CUDA far-from-origin coriolis_matrix");
+    check_robot_major(dq, "CUDA far-from-origin rnea_derivatives dtau/dq");
+    check_robot_major(dv, "CUDA far-from-origin rnea_derivatives dtau/dv");
+    check_robot_major(ddq, "CUDA far-from-origin aba_derivatives da/dq");
+    check_robot_major(ddv, "CUDA far-from-origin aba_derivatives da/dv");
+    check_robot_major(ddtau, "CUDA far-from-origin aba_derivatives da/dtau");
+}
+
 articulus_test::TestCases cuda_derivatives_cases()
 {
     return {
@@ -205,5 +303,9 @@ articulus_test::TestCases cuda_derivatives_cases()
         { "mimic<double>", [] { test_cuda_mimic_derivatives<double>(); } },
         { "mimic<float>(floating)", [] { test_cuda_mimic_derivatives<float>(true); } },
         { "mimic<double>(floating)", [] { test_cuda_mimic_derivatives<double>(true); } },
+        { "far_from_origin_invariance<float>",
+            [] { test_cuda_far_from_origin_invariance<float>(); } },
+        { "far_from_origin_invariance<double>",
+            [] { test_cuda_far_from_origin_invariance<double>(); } },
     };
 }
