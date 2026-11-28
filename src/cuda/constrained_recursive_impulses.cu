@@ -1,0 +1,5 @@
+#include "detail/constrained_recursive.hpp"
+
+ARTICULUS_INSTANTIATE_CONSTRAINED_RECURSIVE(constraint_impulses)
+ARTICULUS_INSTANTIATE_CONSTRAINED_RECURSIVE(constraint_impulses_jvp)
+ARTICULUS_INSTANTIATE_CONSTRAINED_RECURSIVE(constraint_impulses_keep)

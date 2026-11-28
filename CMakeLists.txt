@@ -392,6 +392,15 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/step.cu
         src/cuda/contacts.cu
         src/cuda/constrained_dynamics.cu
+        src/cuda/constrained_derivatives.cu
+        src/cuda/constrained_recursive_dynamics.cu
+        src/cuda/constrained_recursive_dynamics_vjp.cu
+        src/cuda/constrained_recursive_impulses.cu
+        src/cuda/constrained_recursive_impulses_vjp.cu
+        src/cuda/constrained_direct_dynamics.cu
+        src/cuda/constrained_direct_dynamics_vjp.cu
+        src/cuda/constrained_direct_impulses.cu
+        src/cuda/constrained_direct_impulses_vjp.cu
         src/cuda/coriolis.cu
         src/cuda/dense_derivatives.cu
         src/cuda/energy.cu

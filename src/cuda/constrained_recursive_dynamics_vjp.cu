@@ -1,0 +1,4 @@
+#include "detail/constrained_recursive.hpp"
+
+ARTICULUS_INSTANTIATE_CONSTRAINED_RECURSIVE_VJP(constraint_dynamics_vjp)
+ARTICULUS_INSTANTIATE_CONSTRAINED_RECURSIVE_VJP(constraint_dynamics_vjp_kept)
