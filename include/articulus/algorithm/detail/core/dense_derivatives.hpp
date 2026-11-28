@@ -117,15 +117,56 @@ namespace articulus::detail::algorithm_core
 
     // rho with Ibar . (w x* I - I (w x)) = w . rho: with P = Ibar I^T and Q = I^T Ibar, the force
     // cross product [[w], [v]; 0, [w]] pairs with P and the motion one [[w], 0; [v], [w]] with Q.
+    // Only the 18 entries of P and 18 entries of Q read by block_axial are computed.
     template <class T>
     ARTICULUS_HD SpatialForce<T> rigid_cotangent(
         const SpatialMatrix6<T>& adjoint, const SpatialMatrix6<T>& inertia)
     {
-        const auto P = matrix_product(adjoint, inertia, false, true);
-        const auto Q = matrix_product(inertia, adjoint, true, false);
-        return { block_axial(P, 0, 0) + block_axial(P, 3, 3) - block_axial(Q, 0, 0)
-                - block_axial(Q, 3, 3),
-            block_axial(P, 0, 3) - block_axial(Q, 3, 0) };
+        const auto p = [&](int row, int column) {
+            T sum { };
+            for (int k = 0; k < 6; ++k) {
+                sum += adjoint(row, k) * inertia(column, k);
+            }
+            return sum;
+        };
+        const auto q = [&](int row, int column) {
+            T sum { };
+            for (int k = 0; k < 6; ++k) {
+                sum += inertia(k, row) * adjoint(k, column);
+            }
+            return sum;
+        };
+        const auto axial_p = [&](int r, int c) {
+            return Vec3<T> { p(r + 2, c + 1) - p(r + 1, c + 2), p(r, c + 2) - p(r + 2, c),
+                p(r + 1, c) - p(r, c + 1) };
+        };
+        const auto axial_q = [&](int r, int c) {
+            return Vec3<T> { q(r + 2, c + 1) - q(r + 1, c + 2), q(r, c + 2) - q(r + 2, c),
+                q(r + 1, c) - q(r, c + 1) };
+        };
+        return { axial_p(0, 0) + axial_p(3, 3) - axial_q(0, 0) - axial_q(3, 3),
+            axial_p(0, 3) - axial_q(3, 0) };
+    }
+
+    // inertia_bar += scale * ((v x*)^T adjoint - adjoint (v x)^T).
+    template <class T>
+    ARTICULUS_HD void add_rigid_inertia_cotangent(const SpatialMatrix6<T>& adjoint,
+        const SpatialMotion<T>& v, const T& scale, SpatialMatrix6<T>& inertia_bar)
+    {
+        for (int column = 0; column < 6; ++column) {
+            const auto turned = cross_motion(v, matrix_column(adjoint, column));
+            for (int row = 0; row < 6; ++row) {
+                inertia_bar(row, column) -= spatial_entry(turned, row) * scale;
+            }
+        }
+        for (int row = 0; row < 6; ++row) {
+            SpatialMotion<T> adjoint_row { { adjoint(row, 0), adjoint(row, 1), adjoint(row, 2) },
+                { adjoint(row, 3), adjoint(row, 4), adjoint(row, 5) } };
+            const auto turned = cross_motion(v, adjoint_row);
+            for (int column = 0; column < 6; ++column) {
+                inertia_bar(row, column) -= spatial_entry(turned, column) * scale;
+            }
+        }
     }
 
     // The gradients of Bbar . B(v, I) in v and I, with B = 1/2 (v x* I - I (v x) + Y(I v)) and
@@ -140,21 +181,7 @@ namespace articulus::detail::algorithm_core
             -block_axial(adjoint, 0, 3) - block_axial(adjoint, 3, 0) };
         v_bar
             += scaled_force(rigid_cotangent(adjoint, inertia) + inertia.transpose_mul(beta), half);
-        // (v x*)^T Bbar - Bbar (v x)^T = -(v x) Bbar - (v x (Bbar^T e_r))_c by rows.
-        for (int column = 0; column < 6; ++column) {
-            const auto turned = cross_motion(v, matrix_column(adjoint, column));
-            for (int row = 0; row < 6; ++row) {
-                inertia_bar(row, column) -= spatial_entry(turned, row) * half;
-            }
-        }
-        for (int row = 0; row < 6; ++row) {
-            SpatialMotion<T> adjoint_row { { adjoint(row, 0), adjoint(row, 1), adjoint(row, 2) },
-                { adjoint(row, 3), adjoint(row, 4), adjoint(row, 5) } };
-            const auto turned = cross_motion(v, adjoint_row);
-            for (int column = 0; column < 6; ++column) {
-                inertia_bar(row, column) -= spatial_entry(turned, column) * half;
-            }
-        }
+        add_rigid_inertia_cotangent(adjoint, v, half, inertia_bar);
         add_outer(inertia_bar, beta, v, half);
     }
 
@@ -164,9 +191,9 @@ namespace articulus::detail::algorithm_core
     // added onto its q_bar and v_bar outputs (either null). Only I_G's angular block I_c moves (see
     // centroidal_map_columns): its cotangent B is one on every body's world inertia about the
     // origin, and M ((B + B^T) c - 2 tr(B) c) one on the center.
-    // Scratch: world_v() = v_i
-    // then vbar_i, world_a() = the subtree sum of vbar, inertia6() and coriolis6() = the
-    // composites then their adjoints, coord_c0() = sbar_k, coord_e() = dsbar_k, force() = Phi.
+    // Scratch: world_v() = v_i, world_a() = the subtree sum of vbar, inertia6() and coriolis6() =
+    // the composites then their adjoints, tangent_inertia6() = per-body world inertia,
+    // coord_c0() = sbar_k, coord_e() = dsbar_k, force() = Phi.
     template <class Context>
     ARTICULUS_HD void dense_vjp(Context& context, const typename Context::scalar_type* v,
         const typename Context::scalar_type* C_bar, const typename Context::scalar_type* map_bar,
@@ -177,18 +204,68 @@ namespace articulus::detail::algorithm_core
         using motion = SpatialMotion<value_type>;
         using force = SpatialForce<value_type>;
         using matrix = SpatialMatrix6<value_type>;
-        const bool coriolis = C_bar != nullptr || rate_bar != nullptr;
-        const bool centroidal = map_bar != nullptr || rate_bar != nullptr || inertia_bar != nullptr;
+        const bool has_coriolis = C_bar != nullptr;
+        const bool has_rate = rate_bar != nullptr;
+        const bool coriolis = has_coriolis || has_rate;
+        const bool rate_only = has_rate && !has_coriolis;
+        const bool centroidal = map_bar != nullptr || has_rate || inertia_bar != nullptr;
         const value_type one { typename Context::scalar_type(1) };
-        CompositeCenter<value_type> center { };
-        if (centroidal) {
-            center = composite_center(context, v);
-        }
         compute_world_frame(context);
-        if (centroidal) {
-            center.com = shifted_center_of_mass(context, center.mass);
+        // Single forward sweep: world_v, world inertia6 (also kept in tangent_inertia6 to avoid
+        // repeating transform_symmetric_to_parent in the second pass), coriolis6 (B^T when C_bar
+        // is present, or symmetric dI = v x* I - I (v x) when only rate_bar is present), coord_dv,
+        // and the composite center / rate directly from the world inertias (no composite_center or
+        // shifted_center_of_mass sweeps).
+        value_type total_mass { };
+        Vec3<value_type> total_moment { }, total_linear_momentum { };
+        for (int body = 0; body < context.body_count(); ++body) {
+            if (!body_moves(context, body)) {
+                if (centroidal && body >= 1) {
+                    const auto in = context.inertia(body);
+                    const auto& w = context.minv_world_transform(body);
+                    total_mass = total_mass + in.mass;
+                    total_moment += (w.r + w.E.transpose() * in.center) * in.mass;
+                }
+                continue;
+            }
+            const int parent = context.parent(body);
+            const motion velocity = v != nullptr
+                ? ((body_moves(context, parent) ? context.world_v(parent) : motion { })
+                      + world_joint_motion(context, body, v))
+                : motion { };
+            const int dimension = context.joint_dimension(body);
+            const int vi = context.velocity_index(body);
+            context.world_v(body) = velocity;
+            const matrix inertia = context.inertia_matrix(body).transform_symmetric_to_parent(
+                context.minv_world_transform(body));
+            context.inertia6(body) = inertia;
+            context.tangent_inertia6(body) = inertia;
+            if (has_coriolis) {
+                context.coriolis6(body) = coriolis_body_matrix_transposed(velocity, inertia);
+            } else if (has_rate) {
+                context.coriolis6(body) = rigid_tangent(inertia, velocity);
+            }
+            if (centroidal && body >= 1) {
+                total_mass = total_mass + inertia(3, 3);
+                total_moment += Vec3<value_type> { inertia(2, 4), inertia(0, 5), inertia(1, 3) };
+                if (has_rate) {
+                    total_linear_momentum += inertia.mul(velocity).force;
+                }
+            }
+            if (coriolis) {
+                for (int column = 0; column < dimension; ++column) {
+                    context.coord_dv(vi + column)
+                        = cross_motion(velocity, context.world_subspace(vi + column));
+                }
+            }
         }
-        dense_world_forward(context, v, coriolis);
+        CompositeCenter<value_type> center { };
+        const value_type inverse_mass = centroidal ? one / total_mass : value_type { };
+        if (centroidal) {
+            center.mass = total_mass;
+            center.com = total_moment * inverse_mass;
+            center.rate = has_rate ? total_linear_momentum * inverse_mass : Vec3<value_type> { };
+        }
         const int nv = context.velocity_dimension();
         for (int k = 0; k < nv; ++k) {
             context.coord_c0(k) = motion { };
@@ -203,7 +280,7 @@ namespace articulus::detail::algorithm_core
                 continue;
             }
             const matrix Ic = context.inertia6(body);
-            const matrix Bt = context.coriolis6(body);
+            const matrix Bt = coriolis ? context.coriolis6(body) : matrix { };
             matrix Ibar { }, Bbar { };
             const int begin = context.ancestor_column_begin(body);
             const int end = context.ancestor_column_end(body);
@@ -213,9 +290,9 @@ namespace articulus::detail::algorithm_core
             for (int column = 0; column < dimension; ++column) {
                 const int k = vi + column;
                 const motion s_k = context.world_subspace(k);
-                const motion ds_k = context.coord_dv(k);
+                const motion ds_k = coriolis ? context.coord_dv(k) : motion { };
                 force sbar { }, dsbar { };
-                if (C_bar != nullptr) {
+                if (has_coriolis) {
                     const force F_k = Ic.mul(ds_k) + Bt.transpose_mul(s_k);
                     motion Fbar { };
                     for (int index = begin; index < end; ++index) {
@@ -246,7 +323,7 @@ namespace articulus::detail::algorithm_core
                     }
                 }
                 if (centroidal) {
-                    const force a = Ic.mul(s_k);
+                    const force a = (map_bar != nullptr || has_rate) ? Ic.mul(s_k) : force { };
                     motion abar { };
                     if (map_bar != nullptr) {
                         const motion cotangent = as_motion(context.load_frame_force(map_bar, k));
@@ -254,22 +331,28 @@ namespace articulus::detail::algorithm_core
                             cotangent.linear + center.com.cross(cotangent.angular) };
                         com_bar += cotangent.angular.cross(a.force);
                     }
-                    if (rate_bar != nullptr) {
-                        const force r = Ic.mul(ds_k) + Bt.transpose_mul(s_k) + Bt.mul(s_k);
+                    if (has_rate) {
+                        const force r = rate_only
+                            ? (Ic.mul(ds_k) + Bt.mul(s_k))
+                            : (Ic.mul(ds_k) + Bt.transpose_mul(s_k) + Bt.mul(s_k));
                         const motion cotangent = as_motion(context.load_frame_force(rate_bar, k));
                         const motion rbar { cotangent.angular,
                             cotangent.linear + center.com.cross(cotangent.angular) };
                         com_bar += cotangent.angular.cross(r.force);
                         com_rate_bar += cotangent.angular.cross(a.force);
                         abar.linear += center.rate.cross(cotangent.angular);
-                        sbar += Bt.mul(rbar) + Bt.transpose_mul(rbar);
+                        sbar += rate_only ? Bt.mul(rbar) : (Bt.mul(rbar) + Bt.transpose_mul(rbar));
                         dsbar += Ic.mul(rbar);
                         add_outer(Ibar, rbar, ds_k, one);
                         add_outer(Bbar, rbar, s_k, one);
-                        add_outer(Bbar, s_k, rbar, one);
+                        if (!rate_only) {
+                            add_outer(Bbar, s_k, rbar, one);
+                        }
                     }
-                    sbar += Ic.mul(abar);
-                    add_outer(Ibar, abar, s_k, one);
+                    if (map_bar != nullptr || has_rate) {
+                        sbar += Ic.mul(abar);
+                        add_outer(Ibar, abar, s_k, one);
+                    }
                 }
                 context.coord_c0(k) += as_motion(sbar);
                 context.coord_e(k) += as_motion(dsbar);
@@ -304,7 +387,6 @@ namespace articulus::detail::algorithm_core
         }
 
         // Root to leaf: the adjoints of every I_i and B_i, then those of v_i and the rigid dual.
-        const value_type inverse_mass = centroidal ? one / center.mass : value_type { };
         const value_type half { typename Context::scalar_type(0.5) };
         const Mat3<value_type> moment_bar = Mat3<value_type>::skew(com_bar * (inverse_mass * half));
         const motion momentum_bar { Vec3<value_type> { }, com_rate_bar * inverse_mass };
@@ -319,13 +401,16 @@ namespace articulus::detail::algorithm_core
                     context.coriolis6(body) += context.coriolis6(parent);
                 }
             }
-            const matrix inertia = context.inertia_matrix(body).transform_symmetric_to_parent(
-                context.minv_world_transform(body));
+            const matrix& inertia = context.tangent_inertia6(body);
             const motion velocity = context.world_v(body);
             matrix Ibar = context.inertia6(body);
             force vbar { };
-            if (coriolis) {
+            if (has_coriolis) {
                 coriolis_body_cotangent(context.coriolis6(body), velocity, inertia, vbar, Ibar);
+            } else if (has_rate) {
+                const matrix& Dbar = context.coriolis6(body);
+                vbar += rigid_cotangent(Dbar, inertia);
+                add_rigid_inertia_cotangent(Dbar, velocity, one, Ibar);
             }
             if (centroidal) {
                 // c M = the first moment, the upper right block [m c]x of each I; l = M dc/dt.
@@ -334,8 +419,10 @@ namespace articulus::detail::algorithm_core
                         Ibar(row, column + 3) += moment_bar(row, column);
                     }
                 }
-                vbar += inertia.mul(momentum_bar);
-                add_outer(Ibar, momentum_bar, velocity, one);
+                if (has_rate) {
+                    vbar += inertia.mul(momentum_bar);
+                    add_outer(Ibar, momentum_bar, velocity, one);
+                }
                 if (inertia_bar != nullptr) {
                     for (int row = 0; row < 3; ++row) {
                         for (int column = 0; column < 3; ++column) {

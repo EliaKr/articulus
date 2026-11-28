@@ -20,8 +20,7 @@ namespace articulus::detail::algorithm_core
         store_wrench(context, h, wrench_at_center(wrench, center.com));
         add_world_momentum_cotangent(context, x, twist_at_origin(f, center.com), q_bar, x_bar);
         const value_type inverse = value_type(typename Context::scalar_type(1)) / center.mass;
-        add_world_map_transpose(
-            context, translation_twist(f.torque.cross(wrench.force) * inverse), q_bar);
+        add_world_translation_transpose(context, f.torque.cross(wrench.force) * inverse, q_bar);
     }
 
     // centroidal_momentum(), also storing (c, l / M), the center of mass and its velocity along
@@ -53,7 +52,7 @@ namespace articulus::detail::algorithm_core
         const SpatialForce<value_type> kept = context.load_frame_force(center, 0);
         const SpatialForce<value_type> f = context.load_frame_force(f_input, 0);
         add_world_momentum_cotangent(context, x, twist_at_origin(f, kept.torque), q_bar, x_bar);
-        add_world_map_transpose(context, translation_twist(f.torque.cross(kept.force)), q_bar);
+        add_world_translation_transpose(context, f.torque.cross(kept.force), q_bar);
     }
 
     // y = dA_G(q, w) x and the gradients of f . y onto q_bar, w_bar and x_bar: the program at the
@@ -69,10 +68,9 @@ namespace articulus::detail::algorithm_core
     {
         using value_type = typename Context::value_type;
         using motion = SpatialMotion<value_type>;
-        const auto center = composite_center(context, nullptr);
+        const auto center = composite_center(context, w);
         const value_type inverse = value_type(typename Context::scalar_type(1)) / center.mass;
         const SpatialForce<value_type> f = context.load_frame_force(f_input, 0);
-        const auto momentum_w = world_momentum(context, w).force;
         for (int body = 0; body < context.body_count(); ++body) {
             const int parent = context.parent(body);
             const auto& X = context.xup(body);
@@ -104,7 +102,7 @@ namespace articulus::detail::algorithm_core
         const auto& root = context.xup(0);
         const auto F = root.apply_force_to_parent(context.force(0));
         const auto K = root.apply_force_to_parent(context.articulated_bias(0));
-        const auto rate = momentum_w * inverse;
+        const auto& rate = center.rate;
         store_wrench(context, y,
             SpatialForce<value_type> {
                 K.torque - center.com.cross(K.force) - rate.cross(F.force), K.force });
@@ -121,10 +119,11 @@ namespace articulus::detail::algorithm_core
             const auto& body_force = context.force(body);
             const auto pushed_K = X.apply_motion(context.acceleration(parent));
             const auto pushed_F = X.apply_motion(context.force_cotangent(parent));
-            add_transport_cotangent(context, body, pushed_K,
-                context.articulated_bias(body) + cross_force(t, body_force), q_bar);
+            const auto q_force = force_negated(
+                cross_force(pushed_K, context.articulated_bias(body) + cross_force(t, body_force))
+                + cross_force(pushed_F, body_force));
+            add_column_products(context, body, q_force, q_bar);
             add_transport_cotangent(context, body, pushed_K, body_force, w_bar);
-            add_transport_cotangent(context, body, pushed_F, body_force, q_bar);
             context.acceleration(body) = pushed_K;
             context.force_cotangent(body) = pushed_F - cross_motion(t, pushed_K);
             const auto inertia = context.inertia(body);
@@ -140,20 +139,57 @@ namespace articulus::detail::algorithm_core
             const auto& Ebar = context.acceleration_cotangent(body);
             const auto& Vbar = context.velocity_cotangent(body);
             const auto through_u = Vbar + cross_force(t, Ebar);
-            add_transport_cotangent(
-                context, body, context.c(body) + cross_motion(t, u), Ebar, q_bar);
+            const auto q_force
+                = force_negated(cross_force(context.c(body) + cross_motion(t, u), Ebar)
+                    + cross_force(u, through_u));
+            add_column_products(context, body, q_force, q_bar);
             add_transport_cotangent(context, body, u, Ebar, w_bar);
-            add_transport_cotangent(context, body, u, through_u, q_bar);
             add_column_products(context, body, Vbar, x_bar);
             context.acceleration_cotangent(parent) += X.apply_force_to_parent(Ebar);
             context.velocity_cotangent(parent) += X.apply_force_to_parent(through_u);
         }
         // The moving center and the moving rate of the center: dc . (f_k x K_l) and
-        // g . l(q, w) with g = (f_k x l(q, x)) / M.
-        add_world_map_transpose(
-            context, translation_twist(f.torque.cross(K.force) * inverse), q_bar);
-        add_world_momentum_cotangent(
-            context, w, translation_twist(f.torque.cross(F.force) * inverse), q_bar, w_bar);
+        // g . l(q, w) with g = (f_k x l(q, x)) / M, fused in one sweep over the tree.
+        const Vec3<value_type> g_K = f.torque.cross(K.force) * inverse;
+        const Vec3<value_type> g_F = f.torque.cross(F.force) * inverse;
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            const auto& X = context.xup(body);
+            context.velocity(body)
+                = (parent >= 0 ? X.apply_motion(context.velocity(parent)) : motion { })
+                + input_motion(context, body, w);
+            const Vec3<value_type> mF_lin
+                = X.E * (parent >= 0 ? context.acceleration(parent).linear : g_F);
+            const Vec3<value_type> mK_lin = X.E * (parent >= 0 ? context.c(parent).linear : g_K);
+            context.acceleration(body).linear = mF_lin;
+            context.c(body).linear = mK_lin;
+            if (body >= 1) {
+                const auto inertia = context.inertia(body);
+                const auto& V_i = context.velocity(body);
+                const Vec3<value_type> fF = mF_lin * inertia.mass;
+                const SpatialForce<value_type> pF { inertia.center.cross(fF), fF };
+                const Vec3<value_type> fK = mK_lin * inertia.mass;
+                const SpatialForce<value_type> pK { inertia.center.cross(fK), fK };
+                const SpatialMotion<value_type> mF { Vec3<value_type> { }, mF_lin };
+                context.force(body) = pF;
+                context.articulated_bias(body) = force_difference(
+                    pK, cross_force(mF, inertia.mul(V_i)) + cross_force(V_i, pF));
+            } else {
+                context.force(0) = SpatialForce<value_type> { };
+                context.articulated_bias(0) = SpatialForce<value_type> { };
+            }
+        }
+        for (int body = context.body_count() - 1; body >= 1; --body) {
+            context.articulated_bias(body)
+                += cross_force(input_motion(context, body, w), context.force(body));
+            add_column_products(context, body, context.articulated_bias(body), q_bar);
+            add_column_products(context, body, context.force(body), w_bar);
+            const int parent = context.parent(body);
+            const auto& X = context.xup(body);
+            context.force(parent) += X.apply_force_to_parent(context.force(body));
+            context.articulated_bias(parent)
+                += X.apply_force_to_parent(context.articulated_bias(body));
+        }
     }
 
     // dh/dt, and the gradients of f . dh/dt onto the context's q_bar, v_bar and a_bar outputs.
@@ -183,8 +219,8 @@ namespace articulus::detail::algorithm_core
         reverse_forward_accelerations(context);
         reverse_forward_velocities(context);
         const value_type inverse = value_type(typename Context::scalar_type(1)) / center.mass;
-        add_world_map_transpose(
-            context, translation_twist(f.torque.cross(rate.force) * inverse), context.q_bar_output);
+        add_world_translation_transpose(
+            context, f.torque.cross(rate.force) * inverse, context.q_bar_output);
     }
 
 } // namespace articulus::detail::algorithm_core

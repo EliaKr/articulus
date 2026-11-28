@@ -63,34 +63,57 @@ namespace articulus::detail::algorithm_core
         Context& context, const typename Context::scalar_type* direction)
     {
         using value_type = typename Context::value_type;
-        for (int body = 0; body < context.body_count(); ++body) {
-            const int parent = context.parent(body);
-            context.acceleration(body)
-                = (parent >= 0 ? context.xup(body).apply_motion(context.acceleration(parent))
-                               : SpatialMotion<value_type> { })
-                + input_motion(context, body, direction);
-        }
-        for (int body = context.body_count() - 1; body >= 0; --body) {
-            if (body == 0) {
-                context.force(0) = SpatialForce<value_type> { };
-                context.acceleration(0).linear = Vec3<value_type> { };
-                continue;
+        if (direction != nullptr) {
+            for (int body = 0; body < context.body_count(); ++body) {
+                const int parent = context.parent(body);
+                context.acceleration(body)
+                    = (parent >= 0 ? context.xup(body).apply_motion(context.acceleration(parent))
+                                   : SpatialMotion<value_type> { })
+                    + input_motion(context, body, direction);
             }
+            for (int body = context.body_count() - 1; body >= 0; --body) {
+                if (body == 0) {
+                    context.force(0) = SpatialForce<value_type> { };
+                    context.acceleration(0).linear = Vec3<value_type> { };
+                    continue;
+                }
+                const auto inertia = context.inertia(body);
+                const auto moment = inertia.center * inertia.mass;
+                const auto& twist = context.acceleration(body);
+                context.force(body) = SpatialForce<value_type> {
+                    twist.linear * inertia.mass + twist.angular.cross(moment), moment
+                };
+                context.acceleration(body).linear
+                    = Vec3<value_type> { inertia.mass, value_type { }, value_type { } };
+            }
+            for (int body = context.body_count() - 1; body >= 1; --body) {
+                const int parent = context.parent(body);
+                const auto pose = context.xup(body).to_pose();
+                const value_type mass = context.acceleration(body).linear.x;
+                context.acceleration(parent).linear.x
+                    = context.acceleration(parent).linear.x + mass;
+                context.force(parent).torque += pose.rotation.act(context.force(body).torque);
+                context.force(parent).force
+                    += pose.rotation.act(context.force(body).force) + pose.translation * mass;
+            }
+            const auto root = context.xup(0).to_pose();
+            const value_type mass = context.acceleration(0).linear.x;
+            const value_type inverse = value_type(typename Context::scalar_type(1)) / mass;
+            return { mass, root.rotation.act(context.force(0).force) * inverse + root.translation,
+                root.rotation.act(context.force(0).torque) * inverse };
+        }
+        context.force(0).force = Vec3<value_type> { };
+        context.acceleration(0).linear.x = value_type { };
+        for (int body = context.body_count() - 1; body >= 1; --body) {
             const auto inertia = context.inertia(body);
-            const auto moment = inertia.center * inertia.mass;
-            const auto& twist = context.acceleration(body);
-            context.force(body) = SpatialForce<value_type> {
-                twist.linear * inertia.mass + twist.angular.cross(moment), moment
-            };
-            context.acceleration(body).linear
-                = Vec3<value_type> { inertia.mass, value_type { }, value_type { } };
+            context.force(body).force = inertia.center * inertia.mass;
+            context.acceleration(body).linear.x = inertia.mass;
         }
         for (int body = context.body_count() - 1; body >= 1; --body) {
             const int parent = context.parent(body);
             const auto pose = context.xup(body).to_pose();
             const value_type mass = context.acceleration(body).linear.x;
             context.acceleration(parent).linear.x = context.acceleration(parent).linear.x + mass;
-            context.force(parent).torque += pose.rotation.act(context.force(body).torque);
             context.force(parent).force
                 += pose.rotation.act(context.force(body).force) + pose.translation * mass;
         }
@@ -98,7 +121,7 @@ namespace articulus::detail::algorithm_core
         const value_type mass = context.acceleration(0).linear.x;
         const value_type inverse = value_type(typename Context::scalar_type(1)) / mass;
         return { mass, root.rotation.act(context.force(0).force) * inverse + root.translation,
-            root.rotation.act(context.force(0).torque) * inverse };
+            Vec3<value_type> { } };
     }
 
     // h from H: a world-origin wrench at the center of mass.
@@ -135,6 +158,35 @@ namespace articulus::detail::algorithm_core
                 += context.xup(body).apply_force_to_parent(context.force(body));
         }
         return context.xup(0).apply_force_to_parent(context.force(0));
+    }
+
+    // output += A_W^T (0, linear), specialized for a pure translation twist (J_com^T * linear):
+    // angular part of the transported twist stays zero, so each body only rotates `linear` and
+    // scales by mass / crosses with its center of mass. Scratch: acceleration().linear and force().
+    template <class Context>
+    ARTICULUS_HD void add_world_translation_transpose(Context& context,
+        const Vec3<typename Context::value_type>& linear, typename Context::scalar_type* output)
+    {
+        using value_type = typename Context::value_type;
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            const Vec3<value_type> g = context.xup(body).E
+                * (parent >= 0 ? context.acceleration(parent).linear : linear);
+            context.acceleration(body).linear = g;
+            if (body >= 1) {
+                const auto inertia = context.inertia(body);
+                const Vec3<value_type> force = g * inertia.mass;
+                context.force(body)
+                    = SpatialForce<value_type> { inertia.center.cross(force), force };
+            } else {
+                context.force(0) = SpatialForce<value_type> { };
+            }
+        }
+        for (int body = context.body_count() - 1; body >= 1; --body) {
+            add_column_products(context, body, context.force(body), output);
+            context.force(context.parent(body))
+                += context.xup(body).apply_force_to_parent(context.force(body));
+        }
     }
 
     // output += A_W^T twist, A_W the map of H: the rigid twist through the subtree inertias, which

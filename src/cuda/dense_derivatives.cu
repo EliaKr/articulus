@@ -48,7 +48,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::dense_jvp(context, v, dq, dv, C, dC, rate, drate);
         }
 
-        template <class T>
+        template <class T, bool HasCoriolis, bool HasRate>
         __global__ void dense_vjp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* C_bar, const T* map_bar, const T* rate_bar,
             const T* inertia_bar, T* q_bar, T* v_bar)
@@ -64,8 +64,19 @@ namespace articulus::cuda
             context.frame_blocks = model.nv;
             context.q_bar_output = q_bar;
             context.v_bar_output = v_bar;
-            articulus::detail::algorithm_core::dense_vjp(
-                context, v, C_bar, map_bar, rate_bar, inertia_bar);
+            articulus::detail::algorithm_core::dense_vjp(context, v,
+                HasCoriolis ? C_bar : static_cast<const T*>(nullptr), map_bar,
+                HasRate ? rate_bar : static_cast<const T*>(nullptr), inertia_bar);
+        }
+
+        template <class T> auto pick_dense_vjp_kernel(const T* C_bar, const T* rate_bar)
+        {
+            if (C_bar != nullptr) {
+                return rate_bar != nullptr ? dense_vjp_kernel<T, true, true>
+                                           : dense_vjp_kernel<T, true, false>;
+            }
+            return rate_bar != nullptr ? dense_vjp_kernel<T, false, true>
+                                       : dense_vjp_kernel<T, false, false>;
         }
 
         // The public side of a mimic model's dense arrays: n x entries per robot (n x n with
@@ -244,10 +255,10 @@ namespace articulus::cuda
                 Access::ensure(batch);
                 clear(q_bar, static_cast<std::size_t>(view.nv) * robots, stream);
                 clear(v_bar, static_cast<std::size_t>(view.nv) * robots, stream);
-                detail::launch_kernel(batch, dense_vjp_kernel<T>, Access::vjp_threads(batch),
-                    stream, "dense VJP kernel launch", view, batch.workspace_view(),
-                    static_cast<const T*>(batch.q_data()), v, C_bar, map_bar, rate_bar, inertia_bar,
-                    q_bar, v_bar);
+                detail::launch_kernel(batch, pick_dense_vjp_kernel(C_bar, rate_bar),
+                    Access::vjp_threads(batch), stream, "dense VJP kernel launch", view,
+                    batch.workspace_view(), static_cast<const T*>(batch.q_data()), v, C_bar,
+                    map_bar, rate_bar, inertia_bar, q_bar, v_bar);
                 Access::invalidate(batch);
                 return;
             }
@@ -278,9 +289,9 @@ namespace articulus::cuda
             T* tree_v_bar = with_v_bar ? tree.rnea_vjp_v_bar_device() : nullptr;
             clear(tree_q_bar, nt * robots, stream);
             clear(tree_v_bar, nt * robots, stream);
-            detail::launch_kernel(tree, dense_vjp_kernel<T>, Access::vjp_threads(tree), stream,
-                "dense VJP kernel launch", tree.model_view(), tree.workspace_view(),
-                static_cast<const T*>(tree.q_data()),
+            detail::launch_kernel(tree, pick_dense_vjp_kernel(lifted[0], lifted[2]),
+                Access::vjp_threads(tree), stream, "dense VJP kernel launch", tree.model_view(),
+                tree.workspace_view(), static_cast<const T*>(tree.q_data()),
                 with_v_bar ? static_cast<const T*>(tree.v_data()) : nullptr, lifted[0], lifted[1],
                 lifted[2], inertia_bar, tree_q_bar, tree_v_bar);
             mimic_dense_project(model.mimic_layout(), batch, 1, false, tree_q_bar, q_bar, stream);

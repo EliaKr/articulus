@@ -166,9 +166,11 @@ namespace articulus::detail::algorithm_core
         const SpatialForce<T> momentum = inertia.mul(v);
         SpatialMatrix6<T> result;
         for (int j = 0; j < 6; ++j) {
+            const SpatialForce<T> col { { inertia(0, j), inertia(1, j), inertia(2, j) },
+                { inertia(3, j), inertia(4, j), inertia(5, j) } };
             const auto basis = unit_motion<T>(j);
-            const SpatialForce<T> column = force_difference(cross_force(v, inertia.mul(basis)),
-                                               inertia.mul(cross_motion(v, basis)))
+            const SpatialForce<T> column
+                = force_difference(cross_force(v, col), inertia.mul(cross_motion(v, basis)))
                 + cross_force(basis, momentum);
             for (int row = 0; row < 3; ++row) {
                 result(j, row) = column.torque[row] * half;
