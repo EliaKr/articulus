@@ -935,6 +935,53 @@ void test_cuda_centroidal_momentum_vjp_from_center(const articulus::Model<T>& mo
     for (std::size_t i = 0; i < wrenches; ++i) {
         expect_near(f_bar[i], f_bar_ref[i], tolerance, "CUDA kept-center A_G^T f f_bar");
     }
+
+    // Also test centroidal_momentum_time_variation keep_state / vjp_from_state.
+    const std::size_t rate_entries = articulus::cuda::detail::centroidal_rate_state_entries(batch);
+    T* rate_buf = nullptr;
+    articulus::cuda::detail::check(cudaMalloc(&rate_buf, (rate_entries + 2 * wrenches) * sizeof(T)),
+        "cudaMalloc kept centroidal rate");
+    T* const rate_kept = rate_buf;
+    T* const dev_dh_bar = rate_buf + rate_entries;
+    T* const dev_dh = dev_dh_bar + wrenches;
+    articulus::cuda::detail::check(
+        cudaMemcpy(dev_dh_bar, h_bar.data(), wrenches * sizeof(T), cudaMemcpyHostToDevice),
+        "cudaMemcpy dh_bar");
+    batch.upload_state(state);
+    articulus::cuda::centroidal_momentum_time_variation_vjp(
+        device_model, batch, dev_dh_bar, dev_dh, nullptr);
+    sync();
+    const std::vector<T> dh_ref = download(dev_dh);
+    std::vector<T> dh_q_ref, dh_v_ref, dh_a_ref;
+    batch.download(batch.rnea_vjp_q_bar_device(), dh_q_ref);
+    batch.download(batch.rnea_vjp_v_bar_device(), dh_v_ref);
+    batch.download(batch.rnea_vjp_a_bar_device(), dh_a_ref);
+
+    articulus::cuda::detail::centroidal_momentum_time_variation_keep_state(
+        device_model, batch, dev_dh, rate_kept, nullptr);
+    sync();
+    const std::vector<T> dh_kept = download(dev_dh);
+    batch.upload_state(other);
+    articulus::cuda::centroidal_momentum_time_variation(
+        device_model, batch, dev_dh, dev_dh, nullptr);
+    batch.upload_state(state);
+    articulus::cuda::detail::centroidal_momentum_time_variation_vjp_from_state(
+        device_model, batch, rate_kept, dev_dh_bar, nullptr);
+    sync();
+    std::vector<T> dh_q, dh_v, dh_a;
+    batch.download(batch.rnea_vjp_q_bar_device(), dh_q);
+    batch.download(batch.rnea_vjp_v_bar_device(), dh_v);
+    batch.download(batch.rnea_vjp_a_bar_device(), dh_a);
+    cudaFree(rate_buf);
+
+    for (std::size_t i = 0; i < wrenches; ++i) {
+        expect_near(dh_kept[i], dh_ref[i], tolerance, "CUDA kept-state dh/dt");
+    }
+    for (std::size_t i = 0; i < dh_q_ref.size(); ++i) {
+        expect_near(dh_q[i], dh_q_ref[i], tolerance, "CUDA kept-state dh/dt q_bar");
+        expect_near(dh_v[i], dh_v_ref[i], tolerance, "CUDA kept-state dh/dt v_bar");
+        expect_near(dh_a[i], dh_a_ref[i], tolerance, "CUDA kept-state dh/dt a_bar");
+    }
 }
 
 template <class T> void test_cuda_centroidal_momentum_vjp_from_center_models()

@@ -73,4 +73,40 @@ namespace articulus::simd::detail
             model, workspace, q, arguments);
     }
 
+    // centroidal_momentum_time_variation() (dh only), also writing (c, dl / M) per robot into
+    // `center` (batch x 6).
+    template <class T, int Width>
+    void centroidal_momentum_time_variation_keep_center(const Model<T>& model,
+        Workspace<T, Width>& workspace, const T* q, const T* v, const T* a, T* dh, T* center)
+    {
+        require_coordinate_arrays(model, workspace, v, a);
+        DynamicsProductArguments<T> arguments;
+        arguments.v = v;
+        arguments.a = a;
+        arguments.dh = dh;
+        arguments.center_output = center;
+        run_dynamics_product<DynamicsProduct::centroidal_momentum_time_variation_keep_center>(
+            model, workspace, q, arguments);
+    }
+
+    // centroidal_momentum_time_variation_vjp()'s cotangents from what
+    // centroidal_momentum_time_variation_keep_center() left in `center`.
+    template <class T, int Width>
+    void centroidal_momentum_time_variation_vjp_from_center(const Model<T>& model,
+        Workspace<T, Width>& workspace, const T* q, const T* v, const T* a, const T* center,
+        const T* dh_bar, T* q_bar, T* v_bar, T* a_bar)
+    {
+        require_coordinate_arrays(model, workspace, v, a, q_bar, v_bar, a_bar);
+        DynamicsProductArguments<T> arguments;
+        arguments.v = v;
+        arguments.a = a;
+        arguments.center = center;
+        arguments.f = dh_bar;
+        arguments.q_bar = q_bar;
+        arguments.v_bar = v_bar;
+        arguments.x_bar = a_bar;
+        run_dynamics_product<DynamicsProduct::centroidal_momentum_time_variation_vjp_from_center>(
+            model, workspace, q, arguments);
+    }
+
 } // namespace articulus::simd::detail

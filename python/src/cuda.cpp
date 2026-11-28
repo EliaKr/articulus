@@ -5748,6 +5748,46 @@ namespace articulus_py
                 },
                 "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none());
+            m.def(
+                "_centroidal_momentum_time_variation_keep_state_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    require(cu::detail::centroidal_rate_state_entries(b.batch) == entries,
+                        "kept state: wrong size for this batch");
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
+                    nb::object dh_out = outputs.tensor(0, 6);
+                    cu::detail::centroidal_momentum_time_variation_keep_state(b.model.device,
+                        b.batch, cuda_tensor_data<T>(dh_out), reinterpret_cast<T*>(kept),
+                        cuda_stream);
+                    return dh_out;
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_centroidal_momentum_time_variation_vjp_from_state_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, const CudaIn2<T>& dh_bar,
+                    std::uintptr_t stream, nb::handle out) {
+                    require(cu::detail::centroidal_rate_state_entries(b.batch) == entries,
+                        "kept state: wrong size for this batch");
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    const Outputs<T> outputs(
+                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
+                    CallArrays<T> arrays(b, outputs, cuda_stream);
+                    arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
+                    arrays.output(1, cu::BatchArray::rnea_vjp_v_bar);
+                    arrays.output(2, cu::BatchArray::rnea_vjp_a_bar);
+                    cu::detail::centroidal_momentum_time_variation_vjp_from_state(b.model.device,
+                        b.batch, reinterpret_cast<const T*>(kept), dh_bar.data(), cuda_stream);
+                    return nb::make_tuple(arrays.result(0), arrays.result(1), arrays.result(2));
+                },
+                "batch"_a, "kept"_a, "entries"_a, "dh_bar"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             simple(
                 "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass,
                 "Mass matrices, (batch, nv, nv).");

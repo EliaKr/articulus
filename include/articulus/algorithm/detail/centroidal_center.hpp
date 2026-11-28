@@ -73,4 +73,39 @@ namespace articulus::detail
             model, workspace, nullptr, nullptr, q, arguments);
     }
 
+    // centroidal_momentum_time_variation() (dh only), also writing (c, dl / M) into `center`.
+    template <class T>
+    void centroidal_momentum_time_variation_keep_center(const ModelView<T>& model,
+        Workspace<T>& workspace, const T* q, const T* v, const T* a, T* dh, T* center)
+    {
+        require_coordinate_arrays(model, v, a);
+        DynamicsProductArguments<T> arguments;
+        arguments.v = v;
+        arguments.a = a;
+        arguments.dh = dh;
+        arguments.center_output = center;
+        run_dynamics_product<DynamicsProduct::centroidal_momentum_time_variation_keep_center>(
+            model, workspace, nullptr, nullptr, q, arguments);
+    }
+
+    // centroidal_momentum_time_variation_vjp()'s cotangents from what
+    // centroidal_momentum_time_variation_keep_center() left in `center`.
+    template <class T>
+    void centroidal_momentum_time_variation_vjp_from_center(const ModelView<T>& model,
+        Workspace<T>& workspace, VjpWorkspace<T>& vjp, const T* q, const T* v, const T* a,
+        const T* center, const T* dh_bar, T* q_bar, T* v_bar, T* a_bar)
+    {
+        require_coordinate_arrays(model, v, a, q_bar, v_bar, a_bar);
+        DynamicsProductArguments<T> arguments;
+        arguments.v = v;
+        arguments.a = a;
+        arguments.center = center;
+        arguments.f = dh_bar;
+        arguments.q_bar = q_bar;
+        arguments.v_bar = v_bar;
+        arguments.x_bar = a_bar;
+        run_dynamics_product<DynamicsProduct::centroidal_momentum_time_variation_vjp_from_center>(
+            model, workspace, nullptr, &vjp, q, arguments);
+    }
+
 } // namespace articulus::detail

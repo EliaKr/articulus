@@ -1,5 +1,6 @@
 #include <articulus/algorithm/cuda/detail/rnea_state.hpp>
 
+#include <articulus/algorithm/detail/core/centroidal.hpp>
 #include <articulus/algorithm/detail/core/product_support.hpp>
 #include <articulus/algorithm/detail/core/rnea.hpp>
 #include <articulus/algorithm/detail/core/rnea_vjp.hpp>
@@ -212,6 +213,78 @@ namespace articulus::cuda
             }
         }
 
+        template <class T, bool HasMimic>
+        __global__ void centroidal_rate_keep_state_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, T* kept, const T* q,
+            const T* v, const T* a, T* dh)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
+            kinematics_context.scratch.Xup = layout.Xup(kept);
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, v, a, env, nullptr,
+                nullptr };
+            context.frame_blocks = 1;
+            use_kept_state(context, layout, kept);
+            // composite_center uses a and f as scratch, so run it before world_momentum_rate
+            // populates the final (v, a, f) in `kept`.
+            const auto center = articulus::detail::algorithm_core::composite_center(
+                context, static_cast<const T*>(nullptr));
+            const auto rate = articulus::detail::algorithm_core::world_momentum_rate(context);
+            articulus::detail::algorithm_core::store_wrench(
+                context, dh, articulus::detail::algorithm_core::wrench_at_center(rate, center.com));
+            const T inverse = T(1) / center.mass;
+            articulus::detail::algorithm_core::store_wrench(context, kept + layout.entries(),
+                SpatialForce<T> { center.com, rate.force * inverse });
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void centroidal_rate_vjp_from_state_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, const T* kept,
+            const T* v, const T* a, const T* dh_bar, T* q_bar, T* v_bar, T* a_bar)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, v, a, env, nullptr,
+                nullptr };
+            context.frame_blocks = 1;
+            use_kept_state(context, layout, const_cast<T*>(kept));
+            context.q_bar_output = q_bar;
+            context.v_bar_output = v_bar;
+            context.a_bar_output = a_bar;
+            const SpatialForce<T> kept_center
+                = context.load_frame_force(kept + layout.entries(), 0);
+            const SpatialForce<T> f = context.load_frame_force(dh_bar, 0);
+            const auto twist
+                = articulus::detail::algorithm_core::twist_at_origin(f, kept_center.torque);
+            for (int body = 0; body < context.body_count(); ++body) {
+                const int parent = context.parent(body);
+                context.velocity_cotangent(body) = SpatialForce<T> { };
+                context.acceleration_cotangent(body) = SpatialForce<T> { };
+                const auto pushed = context.xup(body).apply_motion(
+                    parent >= 0 ? context.force_cotangent(parent) : twist);
+                if (parent >= 0) {
+                    articulus::detail::algorithm_core::add_transport_cotangent(
+                        context, body, pushed, context.force(body), context.q_bar_output);
+                }
+                context.force_cotangent(body) = pushed;
+            }
+            articulus::detail::algorithm_core::reverse_initialize_rnea_forces(context);
+            articulus::detail::algorithm_core::reverse_forward_accelerations(context);
+            articulus::detail::algorithm_core::reverse_forward_velocities(context);
+            // add_world_translation_transpose uses acceleration().linear and force() as scratch;
+            // switch those back to the workspace so `kept` remains read-only.
+            context.scratch.a = workspace.a;
+            context.scratch.f = workspace.f;
+            articulus::detail::algorithm_core::add_world_translation_transpose(
+                context, f.torque.cross(kept_center.force), context.q_bar_output);
+        }
 
     } // namespace
 
@@ -394,6 +467,55 @@ namespace articulus::cuda
             Access::invalidate(batch);
         }
 
+        template <class T>
+        void centroidal_momentum_time_variation_keep_state(
+            const DeviceModel<T>& model, Batch<T>& batch, T* dh, T* kept, cudaStream_t stream)
+        {
+            using Access = RneaStateAccess<T>;
+            Access::validate(model, batch);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto kernel = mimic ? centroidal_rate_keep_state_kernel<T, true>
+                                      : centroidal_rate_keep_state_kernel<T, false>;
+            launch_kernel(batch, kernel, Access::threads(batch, 6), stream,
+                "kept-state centroidal_rate kernel launch", batch.model_view(),
+                batch.workspace_view(), rnea_state_layout(batch), kept, batch.q_data(),
+                batch.v_data(), batch.a_data(), dh);
+            Access::invalidate(batch);
+        }
+
+        template <class T>
+        void centroidal_momentum_time_variation_vjp_from_state(const DeviceModel<T>& model,
+            Batch<T>& batch, const T* kept, const T* dh_bar, cudaStream_t stream)
+        {
+            using Access = RneaStateAccess<T>;
+            Access::validate(model, batch);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            Access::ensure_vjp(batch);
+            const std::size_t bytes
+                = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size() * sizeof(T);
+            T* q_bar = batch.rnea_vjp_q_bar_device();
+            T* v_bar = batch.rnea_vjp_v_bar_device();
+            T* a_bar = batch.rnea_vjp_a_bar_device();
+            check(cudaMemsetAsync(q_bar, 0, bytes, stream),
+                "cudaMemsetAsync kept-state centroidal_rate_vjp q_bar");
+            check(cudaMemsetAsync(v_bar, 0, bytes, stream),
+                "cudaMemsetAsync kept-state centroidal_rate_vjp v_bar");
+            check(cudaMemsetAsync(a_bar, 0, bytes, stream),
+                "cudaMemsetAsync kept-state centroidal_rate_vjp a_bar");
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto kernel = mimic ? centroidal_rate_vjp_from_state_kernel<T, true>
+                                      : centroidal_rate_vjp_from_state_kernel<T, false>;
+            launch_kernel(batch, kernel, Access::threads(batch, 7), stream,
+                "kept-state centroidal_rate-VJP kernel launch", batch.model_view(),
+                batch.workspace_view(), rnea_state_layout(batch), kept, batch.v_data(),
+                batch.a_data(), dh_bar, q_bar, v_bar, a_bar);
+            Access::invalidate(batch);
+        }
 
         template void rnea_keep_state<float>(
             const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
@@ -419,6 +541,14 @@ namespace articulus::cuda
             const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
         template void generalized_gravity_vjp_from_state<double>(
             const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
+        template void centroidal_momentum_time_variation_keep_state<float>(
+            const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
+        template void centroidal_momentum_time_variation_keep_state<double>(
+            const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
+        template void centroidal_momentum_time_variation_vjp_from_state<float>(
+            const DeviceModel<float>&, Batch<float>&, const float*, const float*, cudaStream_t);
+        template void centroidal_momentum_time_variation_vjp_from_state<double>(
+            const DeviceModel<double>&, Batch<double>&, const double*, const double*, cudaStream_t);
 
     } // namespace detail
 

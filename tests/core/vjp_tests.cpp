@@ -558,6 +558,27 @@ namespace articulus_test::scalar_vjp
             for (std::size_t i = 0; i < 6; ++i) {
                 expect_near(f_bar[i], f_bar_ref[i], T(1e-10), "kept-center A_G^T f f_bar");
             }
+
+            std::vector<T> dh_ref(6), q_bar_dh_ref(n), v_bar_dh_ref(n), a_bar_dh_ref(n);
+            articulus::centroidal_momentum_time_variation_vjp(model, workspace, vjp, q.data(),
+                v.data(), v.data(), h_bar.data(), q_bar_dh_ref.data(), v_bar_dh_ref.data(),
+                a_bar_dh_ref.data(), dh_ref.data());
+            std::vector<T> dh(6), dh_other(6), q_bar_dh(n), v_bar_dh(n), a_bar_dh(n);
+            articulus::detail::centroidal_momentum_time_variation_keep_center(
+                model.view(), workspace, q.data(), v.data(), v.data(), dh.data(), center.data());
+            articulus::centroidal_momentum_time_variation(model, workspace, q_other.data(),
+                v.data(), v.data(), h_other.data(), dh_other.data());
+            articulus::detail::centroidal_momentum_time_variation_vjp_from_center(model.view(),
+                workspace, vjp, q.data(), v.data(), v.data(), center.data(), h_bar.data(),
+                q_bar_dh.data(), v_bar_dh.data(), a_bar_dh.data());
+            for (std::size_t i = 0; i < 6; ++i) {
+                expect_near(dh[i], dh_ref[i], T(1e-12), "kept-center dh/dt");
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                expect_near(q_bar_dh[i], q_bar_dh_ref[i], T(1e-10), "kept-center dh/dt q_bar");
+                expect_near(v_bar_dh[i], v_bar_dh_ref[i], T(1e-10), "kept-center dh/dt v_bar");
+                expect_near(a_bar_dh[i], a_bar_dh_ref[i], T(1e-10), "kept-center dh/dt a_bar");
+            }
         };
 
         check(make_scalar_chain());

@@ -454,6 +454,28 @@ namespace articulus_test::simd_vjp
         for (std::size_t i = 0; i < wrenches; ++i) {
             expect_near(f_bar[i], f_bar_ref[i], tolerance, "SIMD kept-center A_G^T f f_bar");
         }
+
+        std::vector<T> dh_ref(wrenches), q_bar_dh_ref(size), v_bar_dh_ref(size), a_bar_dh_ref(size);
+        articulus::simd::centroidal_momentum_time_variation_vjp(model, workspace, in.q.data(),
+            in.v.data(), in.a.data(), h_bar.data(), q_bar_dh_ref.data(), v_bar_dh_ref.data(),
+            a_bar_dh_ref.data(), dh_ref.data());
+        std::vector<T> dh(wrenches), dh_other(wrenches), q_bar_dh(size), v_bar_dh(size),
+            a_bar_dh(size);
+        articulus::simd::detail::centroidal_momentum_time_variation_keep_center(
+            model, workspace, in.q.data(), in.v.data(), in.a.data(), dh.data(), center.data());
+        articulus::simd::centroidal_momentum_time_variation(model, workspace, other.q.data(),
+            other.v.data(), other.a.data(), h_other.data(), dh_other.data());
+        articulus::simd::detail::centroidal_momentum_time_variation_vjp_from_center(model,
+            workspace, in.q.data(), in.v.data(), in.a.data(), center.data(), h_bar.data(),
+            q_bar_dh.data(), v_bar_dh.data(), a_bar_dh.data());
+        for (std::size_t i = 0; i < wrenches; ++i) {
+            expect_near(dh[i], dh_ref[i], tolerance, "SIMD kept-center dh/dt");
+        }
+        for (std::size_t i = 0; i < size; ++i) {
+            expect_near(q_bar_dh[i], q_bar_dh_ref[i], tolerance, "SIMD kept-center dh/dt q_bar");
+            expect_near(v_bar_dh[i], v_bar_dh_ref[i], tolerance, "SIMD kept-center dh/dt v_bar");
+            expect_near(a_bar_dh[i], a_bar_dh_ref[i], tolerance, "SIMD kept-center dh/dt a_bar");
+        }
     }
 
     template <class T, int Width> void test_centroidal_momentum_vjp_from_center_models(int threads)

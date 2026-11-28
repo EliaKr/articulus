@@ -260,4 +260,48 @@ namespace articulus::detail::algorithm_core
             context, f.torque.cross(rate.force) * inverse, context.q_bar_output);
     }
 
+    // dh/dt (without computing h), also storing (c, dl / M) in `center` (one 6-vector).
+    template <class Context>
+    ARTICULUS_HD void centroidal_momentum_time_variation_keep_center(
+        Context& context, typename Context::scalar_type* dh, typename Context::scalar_type* center)
+    {
+        using value_type = typename Context::value_type;
+        const auto composite = composite_center(context, nullptr);
+        const auto rate = world_momentum_rate(context);
+        store_wrench(context, dh, wrench_at_center(rate, composite.com));
+        const value_type inverse = value_type(typename Context::scalar_type(1)) / composite.mass;
+        store_wrench(
+            context, center, SpatialForce<value_type> { composite.com, rate.force * inverse });
+    }
+
+    // centroidal_momentum_time_variation_vjp's cotangents from what
+    // centroidal_momentum_time_variation_keep_center stored in `center` (skips composite_center
+    // and dh store).
+    template <class Context>
+    ARTICULUS_HD void centroidal_momentum_time_variation_vjp_from_center(Context& context,
+        const typename Context::scalar_type* center, const typename Context::scalar_type* f_input)
+    {
+        using value_type = typename Context::value_type;
+        const SpatialForce<value_type> kept = context.load_frame_force(center, 0);
+        const SpatialForce<value_type> f = context.load_frame_force(f_input, 0);
+        world_momentum_rate(context);
+        const auto twist = twist_at_origin(f, kept.torque);
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            context.velocity_cotangent(body) = SpatialForce<value_type> { };
+            context.acceleration_cotangent(body) = SpatialForce<value_type> { };
+            const auto pushed = context.xup(body).apply_motion(
+                parent >= 0 ? context.force_cotangent(parent) : twist);
+            if (parent >= 0) {
+                add_transport_cotangent(
+                    context, body, pushed, context.force(body), context.q_bar_output);
+            }
+            context.force_cotangent(body) = pushed;
+        }
+        reverse_initialize_rnea_forces(context);
+        reverse_forward_accelerations(context);
+        reverse_forward_velocities(context);
+        add_world_translation_transpose(context, f.torque.cross(kept.force), context.q_bar_output);
+    }
+
 } // namespace articulus::detail::algorithm_core

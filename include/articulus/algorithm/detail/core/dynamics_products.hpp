@@ -42,6 +42,8 @@ namespace articulus::detail::algorithm_core
         centroidal_momentum_time_variation,
         centroidal_momentum_time_variation_jvp,
         centroidal_momentum_time_variation_vjp,
+        centroidal_momentum_time_variation_keep_center,
+        centroidal_momentum_time_variation_vjp_from_center,
         centroidal_map_rate_transpose_matvec,
         centroidal_map_rate_matvec_jvp,
         centroidal_map_rate_matvec_vjp,
@@ -72,6 +74,7 @@ namespace articulus::detail::algorithm_core
             || product == DynamicsProduct::coriolis_matvec_vjp
             || product == DynamicsProduct::centroidal_momentum_vjp
             || product == DynamicsProduct::centroidal_momentum_time_variation_vjp
+            || product == DynamicsProduct::centroidal_momentum_time_variation_vjp_from_center
             || product == DynamicsProduct::centroidal_map_rate_matvec_vjp;
     }
 
@@ -173,7 +176,9 @@ namespace articulus::detail::algorithm_core
                 context, arguments.center, arguments.f, arguments.x, arguments.q_bar, arguments.h);
         } else if constexpr (Product == DynamicsProduct::centroidal_momentum_time_variation
             || Product == DynamicsProduct::centroidal_momentum_time_variation_jvp
-            || Product == DynamicsProduct::centroidal_momentum_time_variation_vjp) {
+            || Product == DynamicsProduct::centroidal_momentum_time_variation_vjp
+            || Product == DynamicsProduct::centroidal_momentum_time_variation_keep_center
+            || Product == DynamicsProduct::centroidal_momentum_time_variation_vjp_from_center) {
             context.v_input = arguments.v;
             context.a_input = arguments.a;
             if constexpr (Product == DynamicsProduct::centroidal_momentum_time_variation) {
@@ -186,6 +191,17 @@ namespace articulus::detail::algorithm_core
                 context.da_input = arguments.da;
                 algorithm_core::centroidal_momentum_time_variation_jvp(
                     context, arguments.h, arguments.dh);
+            } else if constexpr (Product
+                == DynamicsProduct::centroidal_momentum_time_variation_keep_center) {
+                algorithm_core::centroidal_momentum_time_variation_keep_center(
+                    context, arguments.dh, arguments.center_output);
+            } else if constexpr (Product
+                == DynamicsProduct::centroidal_momentum_time_variation_vjp_from_center) {
+                context.q_bar_output = arguments.q_bar;
+                context.v_bar_output = arguments.v_bar;
+                context.a_bar_output = arguments.x_bar;
+                algorithm_core::centroidal_momentum_time_variation_vjp_from_center(
+                    context, arguments.center, arguments.f);
             } else {
                 context.q_bar_output = arguments.q_bar;
                 context.v_bar_output = arguments.v_bar;

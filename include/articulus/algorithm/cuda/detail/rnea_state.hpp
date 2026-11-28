@@ -91,6 +91,26 @@ namespace articulus::cuda::detail
     void generalized_gravity_vjp_from_state(
         const DeviceModel<T>& model, Batch<T>& batch, const T* kept, cudaStream_t stream);
 
+    // Entries for centroidal_momentum_time_variation kept state: RneaStateLayout + 6 scalars/robot
+    // for (com, rate.force / mass).
+    template <class T> std::size_t centroidal_rate_state_entries(const Batch<T>& batch)
+    {
+        return rnea_state_layout(batch).entries()
+            + static_cast<std::size_t>(batch.batch_size()) * 6;
+    }
+
+    // centroidal_momentum_time_variation() (dh only), keeping per-body (Xup, v, a, f) and
+    // (com, rate.force / mass) in `kept` (centroidal_rate_state_entries(batch) entries).
+    template <class T>
+    void centroidal_momentum_time_variation_keep_state(
+        const DeviceModel<T>& model, Batch<T>& batch, T* dh, T* kept, cudaStream_t stream);
+
+    // centroidal_momentum_time_variation_vjp()'s q_bar, v_bar and a_bar from what
+    // centroidal_momentum_time_variation_keep_state() left in `kept` for the same q, v, a.
+    template <class T>
+    void centroidal_momentum_time_variation_vjp_from_state(const DeviceModel<T>& model,
+        Batch<T>& batch, const T* kept, const T* dh_bar, cudaStream_t stream);
+
     extern template void rnea_keep_state<float>(
         const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
     extern template void rnea_keep_state<double>(
@@ -115,5 +135,13 @@ namespace articulus::cuda::detail
         const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
     extern template void generalized_gravity_vjp_from_state<double>(
         const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
+    extern template void centroidal_momentum_time_variation_keep_state<float>(
+        const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
+    extern template void centroidal_momentum_time_variation_keep_state<double>(
+        const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
+    extern template void centroidal_momentum_time_variation_vjp_from_state<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, const float*, cudaStream_t);
+    extern template void centroidal_momentum_time_variation_vjp_from_state<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, const double*, cudaStream_t);
 
 } // namespace articulus::cuda::detail

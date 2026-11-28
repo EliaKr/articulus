@@ -1692,6 +1692,12 @@ _KEPT_NATIVES = {
                                   "nonlinear_effects_vjp_kept_cuda"),
     ("generalized_gravity", True): ("generalized_gravity_keep_cuda",
                                     "generalized_gravity_vjp_kept_cuda"),
+    ("centroidal_momentum_time_variation", False): (
+        "centroidal_momentum_time_variation_keep",
+        "centroidal_momentum_time_variation_vjp_kept"),
+    ("centroidal_momentum_time_variation", True): (
+        "centroidal_momentum_time_variation_keep_cuda",
+        "centroidal_momentum_time_variation_vjp_kept_cuda"),
 }
 
 
@@ -5263,6 +5269,69 @@ def _centroidal_map_transpose_matvec_vjp_kept_cuda(q, f, kept, version, y_bar, m
     _upload_state(batch, stream, q, cotangents={"tau_bar": y_bar})
     return _cuda._centroidal_map_transpose_matvec_vjp_from_center_cuda(
         batch, kept.data_ptr(), kept.numel(), f.contiguous(), stream=stream)
+
+
+def _centroidal_rate_keep_shape(q, v, a, model, spec):
+    return v.new_empty((v.shape[0], 6)), v.new_empty((v.shape[0] * 6 + 8 // v.element_size(),))
+
+
+@_native("centroidal_momentum_time_variation_keep(Tensor q, Tensor v, Tensor a, int model, "
+         "int spec) -> (Tensor, Tensor)", _centroidal_rate_keep_shape)
+def _centroidal_rate_keep(q, v, a, model, spec):
+    """`centroidal_momentum_time_variation` (dh only) on the CPU, also returning (c, dl / M) and
+    the parameter version."""
+    dh, kept = _batch._centroidal_momentum_time_variation_keep_center(
+        _call_workspace(model, spec, v), _host_array(q), _host_array(v), _host_array(a))
+    return _from_host(dh, v), _require_torch().from_numpy(kept)
+
+
+@_native("centroidal_momentum_time_variation_vjp_kept(Tensor q, Tensor v, Tensor a, Tensor kept, "
+         "Tensor dh_bar, int model, int spec) -> (Tensor, Tensor, Tensor)",
+         _shaped(_NV, _NV, _NV))
+def _centroidal_rate_vjp_kept(q, v, a, kept, dh_bar, model, spec):
+    """`centroidal_momentum_time_variation_vjp` on the CPU from what
+    `centroidal_momentum_time_variation_keep` returned."""
+    q_bar, v_bar, a_bar = _batch._centroidal_momentum_time_variation_vjp_from_center(
+        _call_workspace(model, spec, v), _host_array(q), _host_array(v), _host_array(a),
+        _host(kept), _host_array(dh_bar))
+    return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(a_bar, v)
+
+
+def _centroidal_rate_keep_cuda_shape(q, v, a, model, spec):
+    torch = _require_torch()
+    per_robot = _cuda._rnea_kept_entries_cuda(_OBJECTS[model], 1) + 6
+    return (v.new_empty((v.shape[0], 6)), v.new_empty((per_robot * v.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("centroidal_momentum_time_variation_keep_cuda(Tensor q, Tensor v, Tensor a, int model, "
+         "int spec) -> (Tensor, Tensor, Tensor)", _centroidal_rate_keep_cuda_shape)
+def _centroidal_rate_keep_cuda(q, v, a, model, spec):
+    """`centroidal_momentum_time_variation` (dh only) on CUDA, also returning its per-body state
+    and (c, dl / M) on the device, and parameter version on the host."""
+    batch = _call_workspace(model, spec, v)
+    stream = _stream(v)
+    entries = _cuda._rnea_kept_entries_cuda(_OBJECTS[model], v.shape[0]) + v.shape[0] * 6
+    kept = v.new_empty((entries,))
+    _upload_state(batch, stream, q, v=v, a=a)
+    dh = _cuda._centroidal_momentum_time_variation_keep_state_cuda(
+        batch, kept.data_ptr(), kept.numel(), stream=stream)
+    return dh, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("centroidal_momentum_time_variation_vjp_kept_cuda(Tensor q, Tensor v, Tensor a, "
+         "Tensor kept, Tensor version, Tensor dh_bar, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _shaped(_NV, _NV, _NV))
+def _centroidal_rate_vjp_kept_cuda(q, v, a, kept, version, dh_bar, model, spec):
+    """`centroidal_momentum_time_variation_vjp` on CUDA from what
+    `centroidal_momentum_time_variation_keep_cuda` returned."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(dh_bar, version, model, spec)
+    batch = _call_workspace(model, spec, v)
+    stream = _stream(v)
+    _upload_state(batch, stream, q, v=v, a=a)
+    return _cuda._centroidal_momentum_time_variation_vjp_from_state_cuda(
+        batch, kept.data_ptr(), kept.numel(), dh_bar.contiguous(), stream=stream)
 
 
 # ---- dense derivatives and the centroidal map ---------------------------------------------------

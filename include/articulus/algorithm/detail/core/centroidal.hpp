@@ -393,14 +393,16 @@ namespace articulus::detail::algorithm_core
         return context.xup(0).apply_force_to_parent(context.tangent_force(0));
     }
 
-    // h and dh/dt from the context's v_input and a_input.
+    // h (when not null) and dh/dt from the context's v_input and a_input.
     template <class Context>
     ARTICULUS_HD void centroidal_momentum_time_variation(
         Context& context, typename Context::scalar_type* h, typename Context::scalar_type* dh)
     {
         const auto center = composite_center(context, nullptr);
-        store_wrench(
-            context, h, wrench_at_center(world_momentum(context, context.v_input), center.com));
+        if (h != nullptr) {
+            store_wrench(
+                context, h, wrench_at_center(world_momentum(context, context.v_input), center.com));
+        }
         store_wrench(context, dh, wrench_at_center(world_momentum_rate(context), center.com));
     }
 
