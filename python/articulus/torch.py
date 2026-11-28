@@ -5642,6 +5642,14 @@ def _centroidal_map_time_variation_vjp(q, v, bar, model, spec):
     return _dense_native(q, model, spec, "centroidal_map_time_variation_vjp", v=v, bar=bar)
 
 
+@_native("centroidal_map_jvp(Tensor q, Tensor dq, int model, int spec) -> (Tensor, Tensor)",
+         _model_shaped(2, _rows("nv", 6), _rows("nv", 6)))
+def _centroidal_map_jvp(q, dq, model, spec):
+    value, tangent = _dense_native(q, model, spec, "centroidal_map_jvp", dq=dq)
+    shape = (q.shape[0], -1, 6)
+    return value.reshape(shape), tangent.reshape(shape)
+
+
 @_native("centroidal_map_time_variation_jvp(Tensor q, Tensor v, Tensor dq, Tensor dv, int model, "
          "int spec) -> (Tensor, Tensor)", _model_shaped(4, _rows("nv", 6), _rows("nv", 6)))
 def _centroidal_map_time_variation_jvp(q, v, dq, dv, model, spec):
@@ -6080,12 +6088,17 @@ def _centroidal_map_rate_fused(run, dq, tangents, v):
     return value.transpose(1, 2).contiguous(), rate.transpose(1, 2).contiguous()
 
 
+def _centroidal_map_fused(run, dq, tangents):
+    value, tangent = run.native("centroidal_map_jvp", dq)
+    return value.transpose(1, 2).contiguous(), tangent.transpose(1, 2).contiguous()
+
+
 _CoriolisMatrixImpl = _product_impl(
     "coriolis_matrix", (("v", 0),), _coriolis_matrix_primal, _coriolis_matrix_cotangent,
     _coriolis_matrix_tangent, _coriolis_matrix_fused)
 _CentroidalMapImpl = _product_impl(
     "centroidal_map", (), lambda run: _map_primal(run, None), _centroidal_map_cotangent,
-    lambda run, dq, tangents: _map_primal(run, dq))
+    lambda run, dq, tangents: _map_primal(run, dq), _centroidal_map_fused)
 _CentroidalMapRateImpl = _product_impl(
     "centroidal_map_time_variation", (("v", 0),), lambda run, v: _map_primal(run, v),
     _centroidal_map_rate_cotangent, _centroidal_map_rate_tangent, _centroidal_map_rate_fused)
