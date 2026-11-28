@@ -13,6 +13,9 @@
 
 #include <articulus/algorithm/detail/core/constrained_aba_jvp.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics.hpp>
+#include <articulus/algorithm/simd/detail/direct_factors.hpp>
+
+#include <cstdint>
 
 namespace articulus::simd
 {
@@ -20,15 +23,39 @@ namespace articulus::simd
     namespace detail
     {
 
-        // The direct solves of a tangent on the batch `d` of the forward's direct solve (which
-        // holds M, J_c and the frames): `rhs(context, block, packed_robot, R, Rc)` writes the
+        // Align a Pack<T, Width> view inside `d.extra + offset`, after reserving enough space.
+        template <class T, int Width>
+        DirectFactors<T, Width> make_direct_factors_in_extra(const Model<T>& model,
+            const ContactSet<T>& set, const Workspace<T, Width>& workspace, ConstraintBatch<T>& d,
+            std::size_t offset)
+        {
+            const std::size_t align_bytes = alignof(Pack<T, Width>);
+            std::uintptr_t raw = reinterpret_cast<std::uintptr_t>(d.extra + offset);
+            raw = (raw + align_bytes - 1) & ~(align_bytes - 1);
+            return DirectFactors<T, Width>(
+                model, set, workspace, reinterpret_cast<Pack<T, Width>*>(raw));
+        }
+
+        template <class T, int Width>
+        std::size_t direct_jvp_extra_entries(const Model<T>& model, const ContactSet<T>& set,
+            const Workspace<T, Width>& workspace, std::size_t base_extra)
+        {
+            const std::size_t align_elems = (alignof(Pack<T, Width>) + sizeof(T) - 1) / sizeof(T);
+            return base_extra + align_elems
+                + DirectFactors<T, Width>::packs(model, set, workspace)
+                * static_cast<std::size_t>(Width);
+        }
+
+        // The direct solves of a tangent reusing the forward pass's compact factors `kept`
+        // (living inside `d.extra`, using `d.workers` as scalar fallback scratch without resizing
+        // `workspace.constraint_dense`): `rhs(context, block, packed_robot, R, Rc)` writes the
         // right-hand side's coordinates into R (batch layout) and its contact rows into Rc; then
         // each robot's x and y go to x_out and y_out.
         template <class T, int Width, class Rhs>
         void direct_tangent(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
             const T* references, const ConstraintExternal<T>& external, ConstraintBatch<T>& d,
-            T* x_out, T* y_out, Rhs&& rhs)
+            const DirectFactors<T, Width>& kept, T* x_out, T* y_out, Rhs&& rhs)
         {
             T* R = d.extra + 2 * d.B;
             T* Rc = workspace.constraint_values(1, set.force_dimension());
@@ -36,7 +63,8 @@ namespace articulus::simd
                 [&](auto& context, auto& block, int packed_robot) {
                     rhs(context, block, packed_robot, R, Rc);
                 });
-            direct_solves(workspace, settings, d, R, Rc, T(1), false, x_out, true, y_out, T(1));
+            direct_solve_from_factors(model, workspace, set, settings, kept, R, Rc, T(1), false,
+                x_out, true, y_out, T(1), d.workers);
         }
 
         template <class T, int Width>
@@ -49,13 +77,28 @@ namespace articulus::simd
             const int nv = model.nv(), m = set.force_dimension();
             if (settings.solver == ConstraintSolver::Direct) {
                 const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
-                auto d = constraint_batch(
-                    model, workspace, set, q, 2 * B + B * static_cast<std::size_t>(nv));
-                const ConstraintResult<T> result = direct_constrained_aba(
-                    model, workspace, set, q, v, tau, settings, a, lambda, references, external, d);
+                if (B == 0) {
+                    return { };
+                }
+                const std::size_t base_extra = 2 * B + B * static_cast<std::size_t>(nv);
+                auto d = constraint_batch(model, workspace, set, q,
+                    direct_jvp_extra_entries(model, set, workspace, base_extra));
+                auto kept = make_direct_factors_in_extra(model, set, workspace, d, base_extra);
+                const ConstraintResult<T> result = direct_run_keep_factors(model, workspace, set,
+                    settings, q, references, external, d, kept, a, true, static_cast<T*>(nullptr),
+                    lambda, [&](auto& context, auto& block, int packed_robot, T* r) {
+                        context.v_input = block.input(v, nv);
+                        context.tau_input = block.input(tau, nv);
+                        T* pack_a = block.output(nv);
+                        context.acceleration_output = pack_a;
+                        articulus::detail::algorithm_core::forward_velocities(context);
+                        articulus::detail::algorithm_core::constraint_free_dynamics(
+                            context, workspace.root_acceleration(packed_robot), settings, r);
+                        block.store(pack_a, a, nv);
+                    });
                 std::fill(da, da + B * static_cast<std::size_t>(nv), T(0));
-                direct_tangent(model, workspace, set, settings, q, references, external, d, da,
-                    dlambda, [&](auto& context, auto& block, int packed_robot, T* R, T* Rc) {
+                direct_tangent(model, workspace, set, settings, q, references, external, d, kept,
+                    da, dlambda, [&](auto& context, auto& block, int packed_robot, T* R, T* Rc) {
                         context.v_input = block.input(v, nv);
                         const T* pack_a = block.input(a, nv);
                         context.dq_input = block.input(dq, nv);
@@ -110,13 +153,27 @@ namespace articulus::simd
             const int nv = model.nv(), m = set.force_dimension();
             if (settings.solver == ConstraintSolver::Direct) {
                 const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
+                if (B == 0) {
+                    return { };
+                }
                 const std::size_t count = B * static_cast<std::size_t>(nv);
-                auto d = constraint_batch(model, workspace, set, q, 2 * B + count);
-                const ConstraintResult<T> result = direct_impulse_dynamics(
-                    model, workspace, set, q, v, restitution, settings, v_plus, impulse, d);
+                const std::size_t base_extra = 2 * B + count;
+                auto d = constraint_batch(model, workspace, set, q,
+                    direct_jvp_extra_entries(model, set, workspace, base_extra));
+                auto kept = make_direct_factors_in_extra(model, set, workspace, d, base_extra);
+                std::copy(v, v + count, v_plus);
+                const ConstraintResult<T> result = direct_run_keep_factors(model, workspace, set,
+                    settings, q, static_cast<const T*>(nullptr), ConstraintExternal<T> { }, d, kept,
+                    v_plus, true, static_cast<T*>(nullptr), impulse,
+                    [&](auto& context, auto& block, int, T* r) {
+                        context.v_input = block.input(v, nv);
+                        articulus::detail::algorithm_core::forward_velocities(context);
+                        articulus::detail::algorithm_core::impulse_free_residual(
+                            context, Pack<T, Width>(restitution), r);
+                    });
                 std::copy(dv, dv + count, dv_plus);
                 direct_tangent(model, workspace, set, settings, q, static_cast<const T*>(nullptr),
-                    ConstraintExternal<T> { }, d, dv_plus, dimpulse,
+                    ConstraintExternal<T> { }, d, kept, dv_plus, dimpulse,
                     [&](auto& context, auto& block, int, T* R, T* Rc) {
                         const T* pack_v = block.input(v, nv);
                         const T* pack_v_plus = block.input(v_plus, nv);
