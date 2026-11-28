@@ -206,6 +206,7 @@ namespace articulus::cuda
 
     template <class T> void aba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void rnea_derivatives(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void rnea_derivatives(const DeviceModel<T>&, Batch<T>&, bool, cudaStream_t);
     /** @cond */
     // Internal: dtau/dq alone at v = 0 and without gravity, into the batch's dtau/dq; the
     // batch's v must be zero and its dtau/dv is left untouched (src/cuda/derivatives.cu).
@@ -887,6 +888,7 @@ namespace articulus::cuda
             automatic_crba_threads_ = 0;
             automatic_crba_staged_threads_ = 0;
             automatic_rnea_derivatives_threads_ = 0;
+            automatic_rnea_derivatives_mass_threads_ = 0;
             automatic_rnea_derivatives_at_rest_threads_ = 0;
             automatic_inverse_mass_matrix_threads_ = 0;
             automatic_aba_derivatives_threads_ = 0;
@@ -2922,6 +2924,7 @@ namespace articulus::cuda
         bool rnea_derivatives_valid_ { false };
         bool aba_derivatives_valid_ { false };
         int automatic_rnea_derivatives_threads_ { };
+        int automatic_rnea_derivatives_mass_threads_ { };
         int automatic_rnea_derivatives_at_rest_threads_ { };
         int automatic_inverse_mass_matrix_threads_ { };
         int automatic_aba_derivatives_threads_ { };
@@ -4356,6 +4359,8 @@ namespace articulus::cuda
         friend void crba_if(const DeviceModel<U>&, Batch<U>&, const int*, cudaStream_t);
         template <class U>
         friend void rnea_derivatives(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void rnea_derivatives(const DeviceModel<U>&, Batch<U>&, bool, cudaStream_t);
         template <class U>
         friend void rnea_derivatives_at_rest(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>

@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
 #include "../support/random_scalar_models.hpp"
 #include "../support/test_runner.hpp"
 
@@ -864,6 +865,54 @@ namespace articulus_test::scalar_derivatives
         expect_relative_near(dhdq0, dhdqf, tol, "far-from-origin centroidal_dynamics_derivatives");
     }
 
+    void test_rnea_derivatives_with_mass_matrix()
+    {
+        using T = double;
+        const auto check_model = [](const articulus::Model<T>& model, const char* label) {
+            const int nv = model.nv();
+            const std::size_t nv2 = static_cast<std::size_t>(nv) * nv;
+            Random random(701);
+            std::mt19937 rng(77);
+            std::vector<T> q(static_cast<std::size_t>(model.nq()));
+            articulus::random_configuration(model, rng, q.data());
+            std::vector<T> v(static_cast<std::size_t>(nv)), a(static_cast<std::size_t>(nv));
+            for (int i = 0; i < nv; ++i) {
+                v[static_cast<std::size_t>(i)] = random.uniform(-1.0, 1.0);
+                a[static_cast<std::size_t>(i)] = random.uniform(-1.0, 1.0);
+            }
+            articulus::Workspace<T> ws(model);
+            articulus::DerivativeWorkspace<T> dws(model);
+            std::vector<T> dq0(nv2), dv0(nv2), dq1(nv2), dv1(nv2), mass_rnea(nv2), mass_crba(nv2);
+            articulus::rnea_derivatives(
+                model, ws, dws, q.data(), v.data(), a.data(), dq0.data(), dv0.data());
+            articulus::rnea_derivatives(model, ws, dws, q.data(), v.data(), a.data(), dq1.data(),
+                dv1.data(), mass_rnea.data());
+            articulus::crba(model, ws, q.data(), mass_crba.data());
+            for (std::size_t i = 0; i < nv2; ++i) {
+                expect_near(dq1[i], dq0[i], 1e-12, label);
+                expect_near(dv1[i], dv0[i], 1e-12, label);
+                expect_near(mass_rnea[i], mass_crba[i], 1e-11, label);
+            }
+        };
+        check_model(models::branching_tree<T>(), "branching rnea_derivatives mass");
+        const auto floating = models::floating_hinge<T>();
+        std::vector<T> arm(static_cast<std::size_t>(floating.nv()), T(0.25));
+        check_model(floating.with_armature(arm), "floating+armature rnea_derivatives mass");
+        articulus::Model<T> mimic;
+        mimic.add_root();
+        const auto inertia = articulus::SpatialInertia<T>::from_com(
+            T(1.5), { T(0.05), T(-0.02), T(0.1) }, articulus::Mat3<T>::identity() * T(0.04));
+        const int b1 = mimic.add_body("b1", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+            articulus::SE3<T>::identity(), inertia);
+        const int b2 = mimic.add_body("b2", b1, articulus::JointModel<T>::revolute({ 0, 1, 0 }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.2), T(0), T(0) } }, inertia);
+        mimic.add_mimic_body("m1", b2, articulus::JointModel<T>::revolute({ 1, 0, 0 }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0.15), T(0) } }, b1,
+            T(-0.7), T(0.1), inertia);
+        std::vector<T> m_arm(static_cast<std::size_t>(mimic.nv()), T(0.15));
+        check_model(mimic.with_armature(m_arm), "mimic+armature rnea_derivatives mass");
+    }
+
     TestCases cases()
     {
         return {
@@ -871,6 +920,8 @@ namespace articulus_test::scalar_derivatives
             { "rnea_derivatives_branching_tree", [] { test_rnea_derivatives_branching_tree(); } },
             { "rnea_derivatives_homogeneity", [] { test_rnea_derivatives_homogeneity(); } },
             { "rnea_derivatives_external_forces", [] { test_rnea_derivatives_external_forces(); } },
+            { "rnea_derivatives_with_mass_matrix",
+                [] { test_rnea_derivatives_with_mass_matrix(); } },
             { "inverse_mass_matrix_inverts_crba", [] { test_inverse_mass_matrix_inverts_crba(); } },
             { "aba_derivatives_chain", [] { test_aba_derivatives_chain(); } },
             { "aba_derivatives_branching_tree", [] { test_aba_derivatives_branching_tree(); } },

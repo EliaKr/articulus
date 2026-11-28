@@ -1,4 +1,5 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/crba.hpp>
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
@@ -102,6 +103,10 @@ namespace articulus_test::simd_derivatives
         std::vector<T> acc(static_cast<std::size_t>(nv) * batch_size);
         articulus::simd::rnea_derivatives(
             model, workspace, q.data(), v.data(), a.data(), dq.data(), dv.data());
+        std::vector<T> dq_m(nv2 * batch_size, T(1e30)), dv_m(nv2 * batch_size, T(-1e30)),
+            mass(nv2 * batch_size, T(1e30));
+        articulus::simd::rnea_derivatives(model, workspace, q.data(), v.data(), a.data(),
+            static_cast<const T*>(nullptr), dq_m.data(), dv_m.data(), mass.data());
         articulus::simd::inverse_mass_matrix(model, workspace, q.data(), minv.data());
         articulus::simd::aba_derivatives(model, workspace, q.data(), v.data(), tau.data(),
             ddq.data(), ddv.data(), ddtau.data(), acc.data());
@@ -111,6 +116,11 @@ namespace articulus_test::simd_derivatives
             return values[(static_cast<std::size_t>(environment) * nv + row) * nv + column];
         };
         for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> q_env(static_cast<std::size_t>(nq)), crba_m(nv2);
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q_env[coordinate] = q[static_cast<std::size_t>(environment) * nq + coordinate];
+            }
+            articulus::crba(model, scalar_workspace, q_env.data(), crba_m.data());
             for (int row = 0; row < nv; ++row) {
                 for (int column = 0; column < nv; ++column) {
                     const std::size_t index = static_cast<std::size_t>(row) * nv + column;
@@ -118,6 +128,12 @@ namespace articulus_test::simd_derivatives
                         tolerance, "SIMD dtau/dq does not match scalar");
                     expect_near(at(dv, row, column, environment), expected_dv[environment][index],
                         tolerance, "SIMD dtau/dv does not match scalar");
+                    expect_near(at(dq_m, row, column, environment), expected_dq[environment][index],
+                        tolerance, "SIMD dtau/dq (with M) does not match scalar");
+                    expect_near(at(dv_m, row, column, environment), expected_dv[environment][index],
+                        tolerance, "SIMD dtau/dv (with M) does not match scalar");
+                    expect_near(at(mass, row, column, environment), crba_m[index], tolerance,
+                        "SIMD rnea_derivatives mass matrix does not match CRBA");
                     expect_near(at(minv, row, column, environment),
                         expected_minv[environment][index], tolerance,
                         "SIMD Minv does not match scalar");
@@ -148,31 +164,32 @@ namespace articulus_test::simd_derivatives
         const std::size_t nv2 = static_cast<std::size_t>(nv) * nv;
         const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
         articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
-        std::vector<T> dq_dense(nv2 * batch_size), dv_dense(dq_dense), ddq(dq_dense), ddv(dq_dense),
-            ddtau(dq_dense);
+        std::vector<T> dq_dense(nv2 * batch_size), dv_dense(dq_dense), mass_dense(dq_dense),
+            ddq(dq_dense), ddv(dq_dense), ddtau(dq_dense);
         std::vector<T> acc(static_cast<std::size_t>(nv) * batch_size);
         articulus::simd::rnea_derivatives(model, workspace, in.q.data(), in.v.data(), in.a.data(),
-            in.external.data(), dq_dense.data(), dv_dense.data());
+            in.external.data(), dq_dense.data(), dv_dense.data(), mass_dense.data());
         articulus::simd::aba_derivatives(model, workspace, in.q.data(), in.v.data(), in.tau.data(),
             in.external.data(), ddq.data(), ddv.data(), ddtau.data(), acc.data());
 
         articulus::Workspace<T> scalar_workspace(model);
         articulus::DerivativeWorkspace<T> scalar_derivatives(model);
-        std::vector<T> e_dq(dq_dense.size()), e_dv(e_dq), e_ddq(e_dq), e_ddv(e_dq), e_ddtau(e_dq),
-            e_acc(acc.size());
+        std::vector<T> e_dq(dq_dense.size()), e_dv(e_dq), e_mass(e_dq), e_ddq(e_dq), e_ddv(e_dq),
+            e_ddtau(e_dq), e_acc(acc.size());
         for (int environment = 0; environment < batch_size; ++environment) {
-            std::vector<T> dq(nv2), dv(nv2), dd_q(nv2), dd_v(nv2), dd_tau(nv2),
+            std::vector<T> dq(nv2), dv(nv2), mass(nv2), dd_q(nv2), dd_v(nv2), dd_tau(nv2),
                 a(static_cast<std::size_t>(nv));
             articulus::rnea_derivatives(model, scalar_workspace, scalar_derivatives,
                 in.q_env[environment].data(), in.v_env[environment].data(),
                 in.a_env[environment].data(), in.external_env[environment].data(), dq.data(),
-                dv.data());
+                dv.data(), mass.data());
             articulus::aba_derivatives(model, scalar_workspace, scalar_derivatives,
                 in.q_env[environment].data(), in.v_env[environment].data(),
                 in.tau_env[environment].data(), in.external_env[environment].data(), dd_q.data(),
                 dd_v.data(), dd_tau.data(), a.data());
             simd_mimic::scatter(e_dq, dq, batch_size, environment);
             simd_mimic::scatter(e_dv, dv, batch_size, environment);
+            simd_mimic::scatter(e_mass, mass, batch_size, environment);
             simd_mimic::scatter(e_ddq, dd_q, batch_size, environment);
             simd_mimic::scatter(e_ddv, dd_v, batch_size, environment);
             simd_mimic::scatter(e_ddtau, dd_tau, batch_size, environment);
@@ -181,6 +198,7 @@ namespace articulus_test::simd_derivatives
         simd_mimic::expect_batched_near(acc, e_acc, "SIMD mimic ABA-derivative primal");
         simd_mimic::expect_batched_near(dq_dense, e_dq, "SIMD mimic dtau/dq");
         simd_mimic::expect_batched_near(dv_dense, e_dv, "SIMD mimic dtau/dv");
+        simd_mimic::expect_batched_near(mass_dense, e_mass, "SIMD mimic rnea_derivatives mass");
         simd_mimic::expect_batched_near(ddq, e_ddq, "SIMD mimic da/dq");
         simd_mimic::expect_batched_near(ddv, e_ddv, "SIMD mimic da/dv");
         simd_mimic::expect_batched_near(ddtau, e_ddtau, "SIMD mimic da/dtau");

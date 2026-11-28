@@ -35,6 +35,17 @@ namespace articulus::cuda
      * v)\,v=2(\mathrm{RNEA}(q,v,a)-\mathrm{RNEA}(q,0,a))@f$ is a handy test.
      */
     // clang-format on
+    template <class T>
+    void rnea_derivatives(
+        const DeviceModel<T>& model, Batch<T>& batch, bool with_mass_matrix, cudaStream_t stream);
+
+    template <class T>
+    inline void rnea_derivatives(
+        const DeviceModel<T>& model, Batch<T>& batch, bool with_mass_matrix)
+    {
+        rnea_derivatives(model, batch, with_mass_matrix, nullptr);
+    }
+
     template <class T> inline void rnea_derivatives(const DeviceModel<T>& model, Batch<T>& batch)
     {
         rnea_derivatives(model, batch, nullptr);
@@ -44,5 +55,9 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void rnea_derivatives<double>(
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    extern template void rnea_derivatives<float>(
+        const DeviceModel<float>&, Batch<float>&, bool, cudaStream_t);
+    extern template void rnea_derivatives<double>(
+        const DeviceModel<double>&, Batch<double>&, bool, cudaStream_t);
 
 } // namespace articulus::cuda

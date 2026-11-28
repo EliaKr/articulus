@@ -45,6 +45,7 @@ namespace articulus::cuda::detail
         // matrix row-major and contiguous.
         T* dtau_dq_output { nullptr };
         T* dtau_dv_output { nullptr };
+        T* mass_matrix_output { nullptr };
 
         // JVP (rnea_jvp/mass_matvec/aba_jvp/inverse_mass_matvec) tangent inputs and
         // scratch; only set by those kernels. dq_input/dv_input/da_input and
@@ -439,6 +440,22 @@ namespace articulus::cuda::detail
         __device__ void store_dtau_dv_entry(int row, int k, T value)
         {
             matrix_element(dtau_dv_output, static_cast<std::size_t>(row) * model.nv + k) = value;
+        }
+
+        __device__ void store_rnea_mass_entry(int row, int k, T value)
+        {
+            matrix_element(mass_matrix_output, static_cast<std::size_t>(row) * model.nv + k)
+                = value;
+            if (k != row) {
+                matrix_element(mass_matrix_output, static_cast<std::size_t>(k) * model.nv + row)
+                    = value;
+            }
+        }
+
+        __device__ void add_rnea_mass_diagonal(int coordinate, T value)
+        {
+            matrix_element(mass_matrix_output,
+                static_cast<std::size_t>(coordinate) * model.nv + coordinate) += value;
         }
 
         __device__ void store_dtau_dq(int body, int column, int k, T value)

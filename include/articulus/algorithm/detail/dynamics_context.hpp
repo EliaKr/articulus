@@ -126,6 +126,7 @@ namespace articulus::detail
         // layout convention as the CRBA mass-matrix output.
         T* dtau_dq_output { nullptr };
         T* dtau_dv_output { nullptr };
+        T* mass_matrix_output { nullptr };
 
         // rnea_jvp() scratch (JvpWorkspace): forward-mode (JVP) tangent inputs
         // and companions, one spatial quantity per body, set only by
@@ -461,6 +462,23 @@ namespace articulus::detail
             } else {
                 dtau_dq_output[row * model.nv + k] = value;
             }
+        }
+
+        ARTICULUS_HD void store_rnea_mass_entry(int row, int k, T value)
+        {
+            if constexpr (HasMimic) {
+                store_mass_matrix_pair(mass_matrix_output, row, k, value);
+            } else {
+                mass_matrix_output[row * model.nv + k] = value;
+                if (k != row) {
+                    mass_matrix_output[k * model.nv + row] = value;
+                }
+            }
+        }
+
+        ARTICULUS_HD void add_rnea_mass_diagonal(int coordinate, T value)
+        {
+            mass_matrix_output[coordinate * model.nv + coordinate] += value;
         }
 
         ARTICULUS_HD void add_dtau_dq_entry(int row, int k, T value)

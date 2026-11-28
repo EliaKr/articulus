@@ -785,7 +785,8 @@ namespace articulus_py
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     const std::optional<In2<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
-                    const std::optional<In1<T>>& contact_forces, W* workspace) {
+                    const std::optional<In1<T>>& contact_forces, W* workspace,
+                    bool mass_matrix) -> nb::object {
                     require_size(q, nq(h), "q");
                     require_size(v, nv(h), "v");
                     require_size(a, nv(h), "a");
@@ -795,17 +796,28 @@ namespace articulus_py
                     auto dv = matrix_output<T>(nb::none(), nv(h), nv(h));
                     ContactArguments<T> contact(
                         contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    if (!mass_matrix) {
+                        contact.call([&](const auto&... forces) {
+                            articulus::rnea_derivatives(h.model, pick_workspace(h, workspace),
+                                pick_derivatives(h, workspace), q.data(), v.data(), a.data(),
+                                external.data, forces..., dq.data, dv.data);
+                        });
+                        return nb::make_tuple(dq.object, dv.object);
+                    }
+                    auto mass = matrix_output<T>(nb::none(), nv(h), nv(h));
                     contact.call([&](const auto&... forces) {
                         articulus::rnea_derivatives(h.model, pick_workspace(h, workspace),
                             pick_derivatives(h, workspace), q.data(), v.data(), a.data(),
-                            external.data, forces..., dq.data, dv.data);
+                            external.data, forces..., dq.data, dv.data, mass.data);
                     });
-                    return nb::make_tuple(dq.object, dv.object);
+                    return nb::make_tuple(dq.object, dv.object, mass.object);
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "external_forces"_a = none,
                 "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
-                "(dtau/dq, dtau/dv), each (nv, nv); dtau/da is the mass matrix. The derivative "
-                "with respect to q is with respect to the tangent (right-trivialized).");
+                "mass_matrix"_a = false,
+                "(dtau/dq, dtau/dv), each (nv, nv), or (dtau/dq, dtau/dv, M) when "
+                "mass_matrix=True. The derivative with respect to q is with respect to the "
+                "tangent (right-trivialized).");
             m.def(
                 "aba_derivatives",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau,

@@ -40,7 +40,8 @@ namespace articulus
         void rnea_derivatives_run(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
             const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv, int public_nv,
-            bool kinematics_ready = false, const ContactForces<T>* contacts = nullptr)
+            bool kinematics_ready = false, const ContactForces<T>* contacts = nullptr,
+            T* mass_matrix = nullptr)
         {
             if (!kinematics_ready) {
                 workspace.invalidate_body_state();
@@ -82,22 +83,31 @@ namespace articulus
             if constexpr (!AtRest) {
                 std::fill(dtau_dv, dtau_dv + nv2, T(0));
             }
+            if (mass_matrix != nullptr) {
+                std::fill(mass_matrix, mass_matrix + nv2, T(0));
+            }
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
+            context.mass_matrix_output = mass_matrix;
             AttachedContacts<T> attached;
             attach_contacts(context, workspace, contacts, attached);
-            algorithm_core::rnea_derivatives<AtRest>(context,
-                AtRest ? SpatialMotion<T> { } : SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+            const SpatialMotion<T> root
+                = AtRest ? SpatialMotion<T> { } : SpatialMotion<T> { Vec3<T> { }, -model.gravity };
+            if (!AtRest && mass_matrix != nullptr) {
+                algorithm_core::rnea_derivatives<false, true>(context, root);
+            } else {
+                algorithm_core::rnea_derivatives<AtRest, false>(context, root);
+            }
         }
 
         template <class T>
         void rnea_derivatives_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
             const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv,
-            const ContactForces<T>* contacts = nullptr)
+            const ContactForces<T>* contacts = nullptr, T* mass_matrix = nullptr)
         {
             rnea_derivatives_run<false>(model, workspace, derivatives, q, v, a, external_forces,
-                dtau_dq, dtau_dv, 0, false, contacts);
+                dtau_dq, dtau_dv, 0, false, contacts, mass_matrix);
         }
 
         // RNEA derivatives of a model with mimic joints:
@@ -106,7 +116,8 @@ namespace articulus
         void rnea_derivatives_mimic(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
             const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv,
-            bool kinematics_ready = false, const ContactForces<T>* contacts = nullptr)
+            bool kinematics_ready = false, const ContactForces<T>* contacts = nullptr,
+            T* mass_matrix = nullptr)
         {
             auto& tree = workspace.mimic_tree;
             mimic_expand_positions(model, q, tree.q.data());
@@ -114,10 +125,15 @@ namespace articulus
             mimic_expand_rates(model, a, tree.a.data());
             rnea_derivatives_run<true, AtRest>(tree_view(model), workspace, derivatives,
                 tree.q.data(), tree.v.data(), tree.a.data(), external_forces, dtau_dq, dtau_dv,
-                model.nv, kinematics_ready, contacts);
+                model.nv, kinematics_ready, contacts, mass_matrix);
             if (!AtRest && (model.damping != nullptr || model.friction != nullptr)) {
                 for (int i = 0; i < model.nv; ++i) {
                     dtau_dv[i * model.nv + i] += model.joint_passive_slope(i, 0, v[i]);
+                }
+            }
+            if (!AtRest && mass_matrix != nullptr && model.armature != nullptr) {
+                for (int i = 0; i < model.nv; ++i) {
+                    mass_matrix[i * model.nv + i] += model.armature[i];
                 }
             }
         }
@@ -126,14 +142,14 @@ namespace articulus
         void rnea_derivatives_entry(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
             const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv,
-            const ContactForces<T>* contacts = nullptr)
+            const ContactForces<T>* contacts = nullptr, T* mass_matrix = nullptr)
         {
             if (model.nmimic > 0) {
                 rnea_derivatives_mimic(model, workspace, derivatives, q, v, a, external_forces,
-                    dtau_dq, dtau_dv, false, contacts);
+                    dtau_dq, dtau_dv, false, contacts, mass_matrix);
             } else {
                 rnea_derivatives_unchecked(model, workspace, derivatives, q, v, a, external_forces,
-                    dtau_dq, dtau_dv, contacts);
+                    dtau_dq, dtau_dv, contacts, mass_matrix);
             }
         }
 
@@ -238,7 +254,7 @@ namespace articulus
     template <class T>
     void rnea_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
-        const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+        const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv, T* mass_matrix = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
@@ -251,8 +267,8 @@ namespace articulus
         detail::require_buffer(dtau_dq, nv2, "dtau_dq output");
         detail::require_buffer(dtau_dv, nv2, "dtau_dv output");
 #endif
-        detail::rnea_derivatives_entry(
-            model, workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv);
+        detail::rnea_derivatives_entry(model, workspace, derivatives, q, v, a, external_forces,
+            dtau_dq, dtau_dv, static_cast<const ContactForces<T>*>(nullptr), mass_matrix);
     }
 
     // clang-format off
@@ -263,7 +279,7 @@ namespace articulus
     template <class T>
     void rnea_derivatives(const Model<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
-        const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+        const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv, T* mass_matrix = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
@@ -276,8 +292,9 @@ namespace articulus
         detail::require_buffer(dtau_dq, nv2, "dtau_dq output");
         detail::require_buffer(dtau_dv, nv2, "dtau_dv output");
 #endif
-        detail::rnea_derivatives_entry(
-            model.view(), workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv);
+        detail::rnea_derivatives_entry(model.view(), workspace, derivatives, q, v, a,
+            external_forces, dtau_dq, dtau_dv, static_cast<const ContactForces<T>*>(nullptr),
+            mass_matrix);
     }
 
     // clang-format off
@@ -289,10 +306,10 @@ namespace articulus
     template <class T>
     void rnea_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a, T* dtau_dq,
-        T* dtau_dv)
+        T* dtau_dv, T* mass_matrix = nullptr)
     {
         rnea_derivatives(model, workspace, derivatives, q, v, a,
-            static_cast<const SpatialForce<T>*>(nullptr), dtau_dq, dtau_dv);
+            static_cast<const SpatialForce<T>*>(nullptr), dtau_dq, dtau_dv, mass_matrix);
     }
 
     // clang-format off
@@ -303,10 +320,10 @@ namespace articulus
     template <class T>
     void rnea_derivatives(const Model<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a, T* dtau_dq,
-        T* dtau_dv)
+        T* dtau_dv, T* mass_matrix = nullptr)
     {
         rnea_derivatives(model, workspace, derivatives, q, v, a,
-            static_cast<const SpatialForce<T>*>(nullptr), dtau_dq, dtau_dv);
+            static_cast<const SpatialForce<T>*>(nullptr), dtau_dq, dtau_dv, mass_matrix);
     }
 
     // clang-format off
@@ -321,7 +338,7 @@ namespace articulus
     void rnea_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
         const SpatialForce<T>* external_forces, const ContactForces<T>& contacts, T* dtau_dq,
-        T* dtau_dv)
+        T* dtau_dv, T* mass_matrix = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
@@ -329,8 +346,8 @@ namespace articulus
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
         detail::validate_contacts(model, contacts);
 #endif
-        detail::rnea_derivatives_entry(
-            model, workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv, &contacts);
+        detail::rnea_derivatives_entry(model, workspace, derivatives, q, v, a, external_forces,
+            dtau_dq, dtau_dv, &contacts, mass_matrix);
     }
 
     /** @overload */
@@ -338,13 +355,13 @@ namespace articulus
     void rnea_derivatives(const Model<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
         const SpatialForce<T>* external_forces, const ContactForces<T>& contacts, T* dtau_dq,
-        T* dtau_dv)
+        T* dtau_dv, T* mass_matrix = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
 #endif
         rnea_derivatives(model.view(), workspace, derivatives, q, v, a, external_forces, contacts,
-            dtau_dq, dtau_dv);
+            dtau_dq, dtau_dv, mass_matrix);
     }
 
 } // namespace articulus

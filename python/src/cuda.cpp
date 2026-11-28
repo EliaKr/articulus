@@ -4697,42 +4697,67 @@ namespace articulus_py
                 "DeviceModel keeps per batch size (shared parameters, no external forces).");
             m.def(
                 "rnea_derivatives_cuda",
-                [](B& b, std::uintptr_t stream, nb::handle out) {
+                [](B& b, bool mass_matrix, std::uintptr_t stream, nb::handle out) -> nb::object {
+                    if (!mass_matrix) {
+                        return run_given<T>(
+                            b, { }, { cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv },
+                            [](auto& device, auto& batch, cudaStream_t s) {
+                                cu::rnea_derivatives(device, batch, s);
+                            },
+                            stream, out);
+                    }
                     return run_given<T>(
-                        b, { }, { cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv },
+                        b, { },
+                        { cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv,
+                            cu::BatchArray::mass_matrix },
                         [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::rnea_derivatives(device, batch, s);
+                            cu::rnea_derivatives(device, batch, true, s);
                         },
                         stream, out);
                 },
-                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "(dtau/dq, dtau/dv) of the uploaded q, v and a, each a fresh CUDA (batch, nv * nv) "
-                "tensor, row-major per robot.");
+                "batch"_a, nb::kw_only(), "mass_matrix"_a = false, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(dtau/dq, dtau/dv), or (dtau/dq, dtau/dv, M) when mass_matrix=True, of the "
+                "uploaded q, v and a, each a fresh CUDA (batch, nv * nv) tensor, row-major per "
+                "robot.");
             m.def(
                 "rnea_derivatives_cuda",
                 [](DM& model, nb::handle q, nb::handle v, nb::handle a, nb::handle external_forces,
-                    std::uintptr_t stream, nb::handle out) {
+                    bool mass_matrix, std::uintptr_t stream, nb::handle out) -> nb::object {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
+                    if (!mass_matrix) {
+                        return run_given<T>(
+                            b,
+                            { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                                { cu::BatchArray::a, a },
+                                { cu::BatchArray::external_forces, external_forces } },
+                            { cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv },
+                            [](auto& device, auto& batch, cudaStream_t s) {
+                                cu::rnea_derivatives(device, batch, s);
+                            },
+                            stream, out);
+                    }
                     return run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
                             { cu::BatchArray::a, a },
                             { cu::BatchArray::external_forces, external_forces } },
-                        { cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv },
+                        { cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv,
+                            cu::BatchArray::mass_matrix },
                         [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::rnea_derivatives(device, batch, s);
+                            cu::rnea_derivatives(device, batch, true, s);
                         },
                         stream, out);
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(),
-                nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
-                nb::arg("out").none() = nb::none(),
-                "(dtau/dq, dtau/dv), each (batch, nv * nv) of the given q, v and a, read in place, "
-                "written into out= or fresh tensors (no copy in or out); computed in a batch the "
-                "DeviceModel keeps per batch size (shared parameters). external_forces, (batch, "
-                "num_bodies * 6) or (batch, num_bodies, 6) body-local wrenches, are read in place "
-                "too.");
+                nb::arg("external_forces").none() = nb::none(), "mass_matrix"_a = false,
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(dtau/dq, dtau/dv), or (dtau/dq, dtau/dv, M) when mass_matrix=True, each (batch, "
+                "nv * nv) of the given q, v and a, read in place, written into out= or fresh "
+                "tensors (no copy in or out); computed in a batch the DeviceModel keeps per batch "
+                "size (shared parameters). external_forces, (batch, num_bodies * 6) or (batch, "
+                "num_bodies, 6) body-local wrenches, are read in place too.");
             m.def(
                 "aba_derivatives_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {

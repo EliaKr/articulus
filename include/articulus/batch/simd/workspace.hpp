@@ -862,6 +862,8 @@ namespace articulus::simd
                     static_cast<std::size_t>(model.tree_nv()) * model.tree_nv() * batch);
                 tree_state_.dense_b.resize(
                     static_cast<std::size_t>(model.tree_nv()) * model.tree_nv() * batch);
+                tree_state_.dense_c.resize(
+                    static_cast<std::size_t>(model.tree_nv()) * model.tree_nv() * batch);
                 tree_state_.reduced_a.resize(
                     static_cast<std::size_t>(model.nv()) * model.nv() * batch);
                 tree_state_.reduced_b.resize(
@@ -1748,7 +1750,7 @@ namespace articulus::simd
         // Tree-layout state of a mimic model (batch layout, like q / v / a).
         struct TreeState
         {
-            std::vector<T> q, v, a, dense_a, dense_b, reduced_a, reduced_b;
+            std::vector<T> q, v, a, dense_a, dense_b, dense_c, reduced_a, reduced_b;
             // The dense derivatives: three nt vectors and two 6 x nt arrays per robot.
             std::vector<T> dense_vectors, dense_frames;
             std::vector<std::int32_t> map;

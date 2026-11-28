@@ -121,6 +121,19 @@ template <class T> void test_cuda_derivatives_match_scalar()
     compare(dv, e_dv, "CUDA dtau/dv differs from CPU");
     compare(minv, e_minv, "CUDA Minv differs from CPU");
 
+    std::vector<T> crba_mass(e_dq.size()), rnea_mass(e_dq.size());
+    articulus::cuda::crba(device_model, batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA CRBA synchronization");
+    batch.download_mass_matrix(crba_mass);
+    articulus::cuda::rnea_derivatives(device_model, batch, true);
+    articulus::cuda::detail::check(
+        cudaDeviceSynchronize(), "CUDA rnea_derivatives(with_mass) synchronization");
+    batch.download_rnea_derivatives(dq, dv);
+    batch.download_mass_matrix(rnea_mass);
+    compare(dq, e_dq, "CUDA dtau/dq (with M) differs from CPU");
+    compare(dv, e_dv, "CUDA dtau/dv (with M) differs from CPU");
+    compare(rnea_mass, crba_mass, "CUDA rnea_derivatives mass matrix differs from CRBA");
+
     articulus::cuda::aba_derivatives(device_model, batch);
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA ABA-derivative synchronization");
     batch.download_aba_derivatives(ddq, ddv, ddtau);
@@ -148,33 +161,37 @@ template <class T> void test_cuda_mimic_derivatives(bool floating = false)
     const std::size_t nv2 = static_cast<std::size_t>(nv) * nv;
     articulus::Workspace<T> workspace(m.model);
     articulus::DerivativeWorkspace<T> derivatives(m.model);
-    std::vector<T> e_dq(nv2 * batch_size), e_dv(e_dq), e_ddq(e_dq), e_ddv(e_dq), e_ddtau(e_dq);
+    std::vector<T> e_dq(nv2 * batch_size), e_dv(e_dq), e_mass(e_dq), e_ddq(e_dq), e_ddv(e_dq),
+        e_ddtau(e_dq);
     std::vector<T> e_acc(static_cast<std::size_t>(nv) * batch_size);
     for (int environment = 0; environment < batch_size; ++environment) {
         const auto& q = m.q[environment];
         const auto& v = m.v[environment];
         const auto& external = m.external_env[environment];
-        std::vector<T> dq(nv2), dv(nv2), ddq(nv2), ddv(nv2), ddtau(nv2),
+        std::vector<T> dq(nv2), dv(nv2), mass(nv2), ddq(nv2), ddv(nv2), ddtau(nv2),
             acc(static_cast<std::size_t>(nv));
         articulus::rnea_derivatives(m.model, workspace, derivatives, q.data(), v.data(),
-            m.a[environment].data(), external.data(), dq.data(), dv.data());
+            m.a[environment].data(), external.data(), dq.data(), dv.data(), mass.data());
         articulus::aba_derivatives(m.model, workspace, derivatives, q.data(), v.data(),
             m.tau[environment].data(), external.data(), ddq.data(), ddv.data(), ddtau.data(),
             acc.data());
         m.scatter(e_dq, dq, environment);
         m.scatter(e_dv, dv, environment);
+        m.scatter(e_mass, mass, environment);
         m.scatter(e_ddq, ddq, environment);
         m.scatter(e_ddv, ddv, environment);
         m.scatter(e_ddtau, ddtau, environment);
         m.scatter(e_acc, acc, environment);
     }
-    std::vector<T> dq(e_dq.size()), dv(e_dv.size()), ddq(e_ddq.size()), ddv(e_ddv.size()),
-        ddtau(e_ddtau.size());
-    articulus::cuda::rnea_derivatives(m.device_model, m.batch);
+    std::vector<T> dq(e_dq.size()), dv(e_dv.size()), mass(e_mass.size()), ddq(e_ddq.size()),
+        ddv(e_ddv.size()), ddtau(e_ddtau.size());
+    articulus::cuda::rnea_derivatives(m.device_model, m.batch, true);
     m.sync();
     m.batch.download_rnea_derivatives(dq, dv);
+    m.batch.download_mass_matrix(mass);
     m.compare(dq, e_dq, "CUDA mimic dtau/dq differs from CPU");
     m.compare(dv, e_dv, "CUDA mimic dtau/dv differs from CPU");
+    m.compare(mass, e_mass, "CUDA mimic rnea_derivatives mass differs from CPU");
 
     m.batch.upload_state(m.state);
     articulus::cuda::aba_derivatives(m.device_model, m.batch);

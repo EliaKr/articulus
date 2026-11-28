@@ -3235,25 +3235,39 @@ namespace articulus_py
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a,
                     const std::optional<In3<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
-                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                    const std::optional<In2<T>>& contact_forces, bool mass_matrix,
+                    bool release_gil) -> nb::object {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
                     MatOut<T> dq(b, b.nv(), b.nv(), true), dv(b, b.nv(), b.nv(), true);
                     ContactArguments<T> contact(
                         contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
+                    if (!mass_matrix) {
+                        run_native(b.mutex, release_gil, [&] {
+                            contact.call([&](const auto&... forces) {
+                                simd::rnea_derivatives(b.model(), b.workspace, pq, pv, pa,
+                                    external_forces_data(b, external_forces, "external_forces"),
+                                    forces..., dq.data(), dv.data());
+                            });
+                        });
+                        return nb::make_tuple(dq.object, dv.object);
+                    }
+                    MatOut<T> mass(b, b.nv(), b.nv(), true);
                     run_native(b.mutex, release_gil, [&] {
                         contact.call([&](const auto&... forces) {
                             simd::rnea_derivatives(b.model(), b.workspace, pq, pv, pa,
                                 external_forces_data(b, external_forces, "external_forces"),
-                                forces..., dq.data(), dv.data());
+                                forces..., dq.data(), dv.data(), mass.data());
                         });
                     });
-                    return nb::make_tuple(dq.object, dv.object);
+                    return nb::make_tuple(dq.object, dv.object, mass.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "external_forces"_a = none,
-                "contacts"_a = none, "contact_forces"_a = none, "release_gil"_a = true,
-                "(dtau/dq, dtau/dv), each (batch, nv, nv).");
+                "contacts"_a = none, "contact_forces"_a = none, "mass_matrix"_a = false,
+                "release_gil"_a = true,
+                "(dtau/dq, dtau/dv), each (batch, nv, nv), or (dtau/dq, dtau/dv, M) when "
+                "mass_matrix=True.");
             sub.def(
                 "aba_derivatives",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau,

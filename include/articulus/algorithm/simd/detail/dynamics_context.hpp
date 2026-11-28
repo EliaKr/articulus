@@ -38,6 +38,7 @@ namespace articulus::simd::detail
         // Minv / derivative scratch (Workspace::minv_storage() or
         // derivative_storage()); only set by the algorithms that need it.
         typename Workspace<T, Width>::DerivativeStorage* storage { nullptr };
+        T* rnea_mass_tile { nullptr };
         // Which of the storage's per-worker scratch slots this job uses.
         int slot { 0 };
         // Where the coordinate arrays above are: the whole batch, or one pack (PackBlock).
@@ -385,6 +386,19 @@ namespace articulus::simd::detail
         value_type* dtau_dv_block()
         {
             return &storage->dtau_dv[0] + static_cast<std::size_t>(slot) * model.nv() * model.nv();
+        }
+
+        void store_rnea_mass_entry(int row, int k, value_type value) const
+        {
+            store_mass_matrix_entry(rnea_mass_tile, row, k, value);
+            if (k != row) {
+                store_mass_matrix_entry(rnea_mass_tile, k, row, value);
+            }
+        }
+
+        void add_rnea_mass_diagonal(int coordinate, value_type value) const
+        {
+            add_mass_matrix_diagonal(rnea_mass_tile, coordinate, value);
         }
 
         void store_dtau_dq_entry(int row, int k, value_type value)
