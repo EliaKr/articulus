@@ -5058,7 +5058,9 @@ _PRODUCT_ARGUMENTS = {
     "generalized_gravity": ((), (), ("nv",)),
     "generalized_gravity_jvp": (("dq",), (), ("nv", "nv")),
     "generalized_gravity_vjp": (("y_bar",), (), ("nv", "nv")),
+    "potential_energy": ((), (), (None,)),
     "potential_energy_vjp": ((), (), (None, "nv")),
+    "kinetic_energy": (("v",), (), (None,)),
     "kinetic_energy_vjp": (("v",), (), (None, "nv", "nv")),
     "coriolis_matvec": (("v", "x"), (), ("nv",)),
     "coriolis_transpose_matvec": (("v", "x"), (), ("nv",)),
@@ -5123,7 +5125,8 @@ def _product_native(name: str) -> None:
                 batch, *[array.contiguous() for array in arrays[len(coordinates):]], stream=stream,
                 out=_take_out() if out else None)
         if outputs[0] is None:   # an energy: (batch,) on either device
-            result = (result[0].reshape(-1), *result[1:])
+            result = (result.reshape(-1) if len(outputs) == 1
+                      else (result[0].reshape(-1), *result[1:]))
         return result
 
     def shape(q, *rest):
@@ -5708,30 +5711,60 @@ _GeneralizedGravityImpl = _matvec_impl(
     "generalized_gravity_jvp", None, (1,), 1, "y_bar")
 
 
-def _energy_impl(name: str, inputs: "tuple[tuple[str, int], ...]"):
-    """A per-robot energy `(batch,)` from the native call that returns it with its gradients in q
-    and in each input: reverse mode scales the gradients, forward mode pairs them with the tangents."""
+def _energy_impl(value_name: str, vjp_name: str, inputs: "tuple[tuple[str, int], ...]"):
+    """A per-robot energy `(batch,)`: value-only when no gradient is needed (or when forward-state
+    saving is off), and a single `*_vjp` call saving its gradients for backward when gradients are
+    requested and `_KEEP_FORWARD_STATE` is enabled."""
+    names = tuple(key for key, _ in inputs)
 
-    def primal(run, **values):
-        return run(name, **values)[0].reshape(-1)
+    @_tracks_parameters
+    class Impl:
+        @staticmethod
+        def forward(ctx, q_value, q_carrier, *rest):
+            values, (model, spec) = rest[:len(names)], rest[len(names):]
+            ctx.nv = _model_layout(model).nv
+            _bind(ctx, model, spec)
+            ctx.save_for_forward(q_value, *values)
+            run = _Runner(ctx, q_value)
+            ctx.saved_grads = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad)
+            if ctx.saved_grads:
+                energy, *parts = run(vjp_name, **dict(zip(names, values)))
+                ctx.save_for_backward(*parts)
+                return energy.reshape(-1)
+            ctx.save_for_backward(q_value, *values)
+            return run(value_name, **dict(zip(names, values))).reshape(-1)
 
-    def cotangent(run, grad, **values):
-        scale = grad.reshape(-1, 1)
-        return [part * scale for part in run(name, **values)[1:]]
+        @staticmethod
+        def backward(ctx, grad):
+            scale = grad.detach().reshape(-1, 1)
+            if ctx.saved_grads:
+                bars = [part * scale for part in ctx.saved_tensors]
+            else:
+                q_value, *saved = ctx.saved_tensors
+                parts = _Runner(ctx, q_value)(vjp_name, **dict(zip(names, saved)))[1:]
+                bars = [part * scale for part in parts]
+            return (None, *bars, None, None)
 
-    def tangent(run, dq, tangents, **values):
-        gradients = run(name, **values)
-        result = (gradients[1] * dq).sum(dim=1)
-        for (key, _), part in zip(inputs, gradients[2:]):
-            if tangents.get(key) is not None:
-                result = result + (part * tangents[key]).sum(dim=1)
-        return result
+        @staticmethod
+        def jvp(ctx, _q_value, dq, *rest):
+            torch = _require_torch()
+            q_value, *saved = ctx.saved_tensors
+            dq = q_value.new_zeros(q_value.shape[0], ctx.nv) if dq is None else dq
+            tangents = {key: torch.zeros_like(value) if given is None else given
+                        for key, value, given in zip(names, saved, rest)}
+            gradients = _Runner(ctx, q_value)(vjp_name, **dict(zip(names, saved)))
+            result = (gradients[1] * dq).sum(dim=1)
+            for key, part in zip(names, gradients[2:]):
+                if tangents.get(key) is not None:
+                    result = result + (part * tangents[key]).sum(dim=1)
+            return result
 
-    return _product_impl(name, inputs, primal, cotangent, tangent)
+    Impl.__name__ = f"_{value_name}_EnergyImpl"
+    return Impl
 
 
-_PotentialEnergyImpl = _energy_impl("potential_energy_vjp", ())
-_KineticEnergyImpl = _energy_impl("kinetic_energy_vjp", (("v", 0),))
+_PotentialEnergyImpl = _energy_impl("potential_energy", "potential_energy_vjp", ())
+_KineticEnergyImpl = _energy_impl("kinetic_energy", "kinetic_energy_vjp", (("v", 0),))
 _CoriolisMatvecImpl = _matvec_impl(
     "coriolis_matvec", (("v", 0), ("x", 0)), "coriolis_matvec", "coriolis_matvec_vjp",
     "coriolis_matvec_jvp", None, (1, 2, 3), 1, "y_bar")
