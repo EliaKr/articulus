@@ -71,7 +71,7 @@ namespace articulus::simd
         {
             const std::size_t B = d.B, K = d.K;
             constraint_maps(model, workspace, set, settings, q, d);
-            workspace.parallel_for(static_cast<int>(B), [&](int index, int worker) {
+            workspace.parallel_for_dynamic(static_cast<int>(B), [&](int index, int worker) {
                 const std::size_t robot = static_cast<std::size_t>(index);
                 T* vectors = nullptr;
                 auto direct = constraint_robot(d, settings, worker, robot, false, vectors);

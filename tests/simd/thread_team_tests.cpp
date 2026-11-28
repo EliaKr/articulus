@@ -273,6 +273,44 @@ namespace articulus_test::simd_thread_team
             "no threads");
     }
 
+    template <class T> void test_pool_static_and_dynamic()
+    {
+        const articulus::Model<T> model = models::branching_tree<T>();
+        constexpr int width = articulus::simd::native_width_v<T>;
+        articulus::simd::Workspace<T, width> workspace(model, width * 8, 4);
+        expect(workspace.thread_count() == 4, "four pool workers");
+        for (const int count : { 0, 1, 2, 3, 4, 5, 17, 64 }) {
+            std::vector<int> seen(static_cast<std::size_t>(count), 0);
+            workspace.parallel_for(count, [&](int job, int worker) {
+                expect(worker >= 0 && worker < 4, "static worker in range");
+                seen[static_cast<std::size_t>(job)] += 1;
+            });
+            for (int job = 0; job < count; ++job) {
+                expect(seen[static_cast<std::size_t>(job)] == 1, "static job ran once");
+            }
+            std::fill(seen.begin(), seen.end(), 0);
+            workspace.parallel_for_dynamic(count, [&](int job, int worker) {
+                expect(worker >= 0 && worker < 4, "dynamic worker in range");
+                seen[static_cast<std::size_t>(job)] += 1;
+            });
+            for (int job = 0; job < count; ++job) {
+                expect(seen[static_cast<std::size_t>(job)] == 1, "dynamic job ran once");
+            }
+        }
+        expect_throws_as<std::runtime_error>(
+            [&] {
+                workspace.parallel_for(
+                    16, [](int job) { job == 7 ? throw std::runtime_error("static") : void(); });
+            },
+            "static job exception");
+        expect_throws_as<std::runtime_error>(
+            [&] {
+                workspace.parallel_for_dynamic(
+                    16, [](int job) { job == 7 ? throw std::runtime_error("dynamic") : void(); });
+            },
+            "dynamic job exception");
+    }
+
     TestCases cases()
     {
         constexpr int float_width = articulus::simd::native_width_v<float>;
@@ -297,6 +335,7 @@ namespace articulus_test::simd_thread_team
             { "exception_reaches_the_caller<double>",
                 [] { test_exception_reaches_the_caller<double>(); } },
             { "invalid_team<double>", [] { test_invalid_team<double>(); } },
+            { "pool_static_and_dynamic<double>", [] { test_pool_static_and_dynamic<double>(); } },
             { "batch_on_a_team<double>", [] { test_batch_on_a_team<double>(); } },
 #if defined(__unix__) || defined(__APPLE__)
             { "pool_survives_fork<double>", [] { test_pool_survives_fork<double>(); } },

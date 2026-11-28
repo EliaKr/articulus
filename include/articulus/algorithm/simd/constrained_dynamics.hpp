@@ -65,7 +65,7 @@ namespace articulus::simd
             auto* jvp_storage = &workspace.jvp_storage();
             auto* vjp_storage = cotangents ? &workspace.vjp_storage() : nullptr;
             auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
-            for_each_block_pack<HasMimic>(
+            for_each_block_pack<HasMimic, true>(
                 model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
                         nullptr, packed_robot, nullptr, nullptr };
@@ -430,35 +430,37 @@ namespace articulus::simd
                 scatter(y_out, K, robot, y);
             };
             Pack<T, Width>* packs = reserve_constraint_packs(d, workspace);
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int pack, int worker) {
-                using P = Pack<T, Width>;
-                const int base = pack * Width;
-                P* vectors = nullptr;
-                auto direct = constraint_pack(d, settings, packs, worker, base, vectors);
-                if (direct.dense.solve.fallback) {
-                    for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
-                        solve_robot(static_cast<std::size_t>(base + lane), worker);
+            workspace.parallel_for_dynamic(
+                workspace.packed_batch_size(), [&](int pack, int worker) {
+                    using P = Pack<T, Width>;
+                    const int base = pack * Width;
+                    P* vectors = nullptr;
+                    auto direct = constraint_pack(d, settings, packs, worker, base, vectors);
+                    if (direct.dense.solve.fallback) {
+                        for (int lane = 0; lane < Width && base + lane < static_cast<int>(B);
+                            ++lane) {
+                            solve_robot(static_cast<std::size_t>(base + lane), worker);
+                        }
+                        return;
                     }
-                    return;
-                }
-                P* v1 = vectors;
-                P* v2 = v1 + N;
-                P* x = v2 + K;
-                P* y = x + N;
-                for (std::size_t i = 0; i < N; ++i) {
-                    v1[i] = gather_pack<T, Width>(b1, i, N, B, base);
-                }
-                for (std::size_t c = 0; c < K; ++c) {
-                    v2[c] = gather_pack<T, Width>(b2, c, K, B, base, scale_b2);
-                }
-                articulus::detail::direct_solve(direct, b1 != nullptr ? v1 : nullptr, v2, x, y);
-                for (std::size_t i = 0; i < N; ++i) {
-                    scatter_pack(x_out, i, N, B, base, x[i], add_x);
-                }
-                for (std::size_t c = 0; c < K; ++c) {
-                    scatter_pack(y_out, c, K, B, base, y[c] * P(scale_y));
-                }
-            });
+                    P* v1 = vectors;
+                    P* v2 = v1 + N;
+                    P* x = v2 + K;
+                    P* y = x + N;
+                    for (std::size_t i = 0; i < N; ++i) {
+                        v1[i] = gather_pack<T, Width>(b1, i, N, B, base);
+                    }
+                    for (std::size_t c = 0; c < K; ++c) {
+                        v2[c] = gather_pack<T, Width>(b2, c, K, B, base, scale_b2);
+                    }
+                    articulus::detail::direct_solve(direct, b1 != nullptr ? v1 : nullptr, v2, x, y);
+                    for (std::size_t i = 0; i < N; ++i) {
+                        scatter_pack(x_out, i, N, B, base, x[i], add_x);
+                    }
+                    for (std::size_t c = 0; c < K; ++c) {
+                        scatter_pack(y_out, c, K, B, base, y[c] * P(scale_y));
+                    }
+                });
         }
 
         // A cotangent solved on the factors of a direct_run: each robot's K (w1, y) = (b1,
@@ -522,55 +524,58 @@ namespace articulus::simd
                 }
             };
             Pack<T, Width>* packs = reserve_constraint_packs(d, workspace);
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int pack, int worker) {
-                using P = Pack<T, Width>;
-                const int base = pack * Width;
-                P* vectors = nullptr;
-                auto direct = constraint_pack(d, settings, packs, worker, base, vectors);
-                if (direct.dense.solve.fallback) {
+            workspace.parallel_for_dynamic(
+                workspace.packed_batch_size(), [&](int pack, int worker) {
+                    using P = Pack<T, Width>;
+                    const int base = pack * Width;
+                    P* vectors = nullptr;
+                    auto direct = constraint_pack(d, settings, packs, worker, base, vectors);
+                    if (direct.dense.solve.fallback) {
+                        for (int lane = 0; lane < Width && base + lane < static_cast<int>(B);
+                            ++lane) {
+                            solve_robot(static_cast<std::size_t>(base + lane), worker);
+                        }
+                        return;
+                    }
+                    P* b2 = vectors;
+                    P* x = b2 + K;
+                    P* y = x + N;
+                    for (std::size_t c = 0; c < K; ++c) {
+                        b2[c] = gather_pack<T, Width>(r, c, K, B, base, T(-1));
+                    }
+                    const int iterations = articulus::detail::direct_solve(
+                        direct, static_cast<const P*>(nullptr), b2, x, y);
+                    articulus::detail::negate_values(b2, static_cast<int>(K));
+                    const P residual = articulus::detail::direct_residual(direct, x, b2);
+                    for (std::size_t i = 0; i < N; ++i) {
+                        scatter_pack(jump, i, N, B, base, x[i], true);
+                    }
+                    for (std::size_t c = 0; c < K; ++c) {
+                        scatter_pack(forces, c, K, B, base, y[c]);
+                    }
                     for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
-                        solve_robot(static_cast<std::size_t>(base + lane), worker);
+                        status[2 * (base + lane)] = T(iterations);
+                        status[2 * (base + lane) + 1] = residual.lane(lane);
                     }
-                    return;
-                }
-                P* b2 = vectors;
-                P* x = b2 + K;
-                P* y = x + N;
-                for (std::size_t c = 0; c < K; ++c) {
-                    b2[c] = gather_pack<T, Width>(r, c, K, B, base, T(-1));
-                }
-                const int iterations = articulus::detail::direct_solve(
-                    direct, static_cast<const P*>(nullptr), b2, x, y);
-                articulus::detail::negate_values(b2, static_cast<int>(K));
-                const P residual = articulus::detail::direct_residual(direct, x, b2);
-                for (std::size_t i = 0; i < N; ++i) {
-                    scatter_pack(jump, i, N, B, base, x[i], true);
-                }
-                for (std::size_t c = 0; c < K; ++c) {
-                    scatter_pack(forces, c, K, B, base, y[c]);
-                }
-                for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
-                    status[2 * (base + lane)] = T(iterations);
-                    status[2 * (base + lane) + 1] = residual.lane(lane);
-                }
-                if (cotangent != nullptr) {
-                    // A pack solves only with exact factors: no projection.
-                    for (std::size_t i = 0; i < N; ++i) {
-                        x[i] = gather_pack<T, Width>(cotangent->b1, i, N, B, base);
+                    if (cotangent != nullptr) {
+                        // A pack solves only with exact factors: no projection.
+                        for (std::size_t i = 0; i < N; ++i) {
+                            x[i] = gather_pack<T, Width>(cotangent->b1, i, N, B, base);
+                        }
+                        for (std::size_t c = 0; c < K; ++c) {
+                            b2[c] = gather_pack<T, Width>(
+                                cotangent->lambda_bar, c, K, B, base, T(-1));
+                        }
+                        articulus::detail::direct_solve(
+                            direct, cotangent->b1 != nullptr ? x : nullptr, b2, x, y);
+                        for (std::size_t i = 0; i < N; ++i) {
+                            scatter_pack(cotangent->w1, i, N, B, base, x[i]);
+                        }
+                        for (std::size_t c = 0; c < K; ++c) {
+                            scatter_pack(cotangent->w2, c, K, B, base, -y[c]);
+                        }
                     }
-                    for (std::size_t c = 0; c < K; ++c) {
-                        b2[c] = gather_pack<T, Width>(cotangent->lambda_bar, c, K, B, base, T(-1));
-                    }
-                    articulus::detail::direct_solve(
-                        direct, cotangent->b1 != nullptr ? x : nullptr, b2, x, y);
-                    for (std::size_t i = 0; i < N; ++i) {
-                        scatter_pack(cotangent->w1, i, N, B, base, x[i]);
-                    }
-                    for (std::size_t c = 0; c < K; ++c) {
-                        scatter_pack(cotangent->w2, c, K, B, base, -y[c]);
-                    }
-                }
-            });
+                });
             ConstraintResult<T> result { };
             for (std::size_t robot = 0; robot < B; ++robot) {
                 result.iterations = std::max(result.iterations, int(status[2 * robot]));
@@ -762,7 +767,7 @@ namespace articulus::simd
             return values;
         };
         Pack<T, Width>* packs = detail::reserve_constraint_packs(d, workspace);
-        workspace.parallel_for(workspace.packed_batch_size(), [&](int pack, int worker) {
+        workspace.parallel_for_dynamic(workspace.packed_batch_size(), [&](int pack, int worker) {
             const int base = pack * Width;
             Pack<T, Width>* pack_vectors = nullptr;
             auto packed = detail::constraint_pack(d, settings, packs, worker, base, pack_vectors);

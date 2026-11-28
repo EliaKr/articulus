@@ -218,6 +218,22 @@ namespace articulus::simd::detail
         // be indexed by it.
         template <class Function> void parallel_for(int count, Function&& function)
         {
+            parallel_for_impl<false>(count, std::forward<Function>(function));
+        }
+
+        // Dynamic 1-job work stealing for uneven per-job work (such as iterative constraint
+        // solves).
+        template <class Function> void parallel_for_dynamic(int count, Function&& function)
+        {
+            parallel_for_impl<true>(count, std::forward<Function>(function));
+        }
+
+        bool uses_external_team() const { return team_.parallel != nullptr; }
+
+    private:
+        template <bool Dynamic, class Function>
+        void parallel_for_impl(int count, Function&& function)
+        {
             using Callable = std::remove_reference_t<Function>;
             if (count <= 1 || thread_count_ <= 1) {
                 for (int job = 0; job < count; ++job) {
@@ -245,7 +261,15 @@ namespace articulus::simd::detail
                 call(*static_cast<Callable*>(object), job, worker);
             };
             job_count_ = count;
-            next_job_.store(0, std::memory_order_relaxed);
+            if constexpr (Dynamic) {
+                static_per_worker_ = 0;
+                next_job_.store(0, std::memory_order_relaxed);
+            } else if (count <= 2 * thread_count_) {
+                static_per_worker_ = -1;
+            } else {
+                static_per_worker_ = (count * 3) / (4 * thread_count_);
+                next_job_.store(static_per_worker_ * thread_count_, std::memory_order_relaxed);
+            }
             cancelled_.store(false, std::memory_order_relaxed);
             failure_ = nullptr;
             remaining_workers_.store(thread_count_ - 1, std::memory_order_relaxed);
@@ -281,9 +305,6 @@ namespace articulus::simd::detail
             }
         }
 
-        bool uses_external_team() const { return team_.parallel != nullptr; }
-
-    private:
         void start_workers()
         {
             fork_count_ = fork_count();
@@ -315,7 +336,11 @@ namespace articulus::simd::detail
             new (&done_condition_) std::condition_variable();
             task_object_ = nullptr;
             task_call_ = nullptr;
+            job_count_ = 0;
+            static_per_worker_ = 0;
             failure_ = nullptr;
+            generation_.store(0, std::memory_order_relaxed);
+            next_job_.store(0, std::memory_order_relaxed);
             cancelled_.store(false, std::memory_order_relaxed);
             remaining_workers_.store(0, std::memory_order_relaxed);
             sleeping_workers_.store(0, std::memory_order_relaxed);
@@ -336,10 +361,10 @@ namespace articulus::simd::detail
                 Callable* function;
                 int job_count;
                 int worker_limit;
-                std::atomic<int> next_job { 0 };
-                std::atomic<int> next_worker { 0 };
-                std::atomic<bool> cancelled { false };
-                std::mutex mutex { };
+                alignas(64) std::atomic<int> next_job { 0 };
+                alignas(64) std::atomic<int> next_worker { 0 };
+                alignas(64) std::atomic<bool> cancelled { false };
+                alignas(64) std::mutex mutex { };
                 std::exception_ptr failure { };
             } shared { std::addressof(function), count, thread_count_ };
 
@@ -418,6 +443,44 @@ namespace articulus::simd::detail
 
         void run_jobs(int worker)
         {
+            const auto run_one = [&](int job) {
+                try {
+                    task_call_(task_object_, job, worker);
+                    return true;
+                } catch (...) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (!failure_) {
+                        failure_ = std::current_exception();
+                    }
+                    cancelled_.store(true, std::memory_order_relaxed);
+                    return false;
+                }
+            };
+
+            if (static_per_worker_ < 0) {
+                const int threads = thread_count_;
+                const int base = job_count_ / threads;
+                const int remainder = job_count_ % threads;
+                const int begin = worker * base + (worker < remainder ? worker : remainder);
+                const int end = begin + base + (worker < remainder ? 1 : 0);
+                for (int job = begin; job < end; ++job) {
+                    if (cancelled_.load(std::memory_order_relaxed) || !run_one(job)) {
+                        return;
+                    }
+                }
+                return;
+            }
+
+            if (static_per_worker_ > 0) {
+                const int begin = worker * static_per_worker_;
+                const int end = begin + static_per_worker_;
+                for (int job = begin; job < end; ++job) {
+                    if (cancelled_.load(std::memory_order_relaxed) || !run_one(job)) {
+                        return;
+                    }
+                }
+            }
+
             for (;;) {
                 if (cancelled_.load(std::memory_order_relaxed)) {
                     break;
@@ -426,14 +489,8 @@ namespace articulus::simd::detail
                 if (job >= job_count_) {
                     break;
                 }
-                try {
-                    task_call_(task_object_, job, worker);
-                } catch (...) {
-                    std::lock_guard<std::mutex> lock(mutex_);
-                    if (!failure_) {
-                        failure_ = std::current_exception();
-                    }
-                    cancelled_.store(true, std::memory_order_relaxed);
+                if (!run_one(job)) {
+                    break;
                 }
             }
         }
@@ -455,27 +512,32 @@ namespace articulus::simd::detail
         int thread_count_ { 1 };
         ExternalThreadTeam team_;
         std::vector<std::thread> workers_;
+        // fork_count() when the workers started.
+        unsigned fork_count_ { 0 };
         std::mutex mutex_;
         std::condition_variable start_condition_;
         std::condition_variable done_condition_;
-        // Written by the caller before generation_ moves and read by the workers after they see
-        // it move (and the reverse for failure_, under the mutex while workers run).
-        void* task_object_ { nullptr };
-        void (*task_call_)(void*, int, int) { nullptr };
-        int job_count_ { };
         std::exception_ptr failure_;
-        std::atomic<int> next_job_ { 0 };
-        std::atomic<bool> cancelled_ { false };
-        std::atomic<int> remaining_workers_ { 0 };
-        std::atomic<std::uint64_t> generation_ { 0 };
-        std::atomic<int> sleeping_workers_ { 0 };
-        std::atomic<bool> caller_sleeping_ { false };
-        std::atomic<bool> stopping_ { false };
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         std::atomic<bool> running_ { false };
 #endif
-        // fork_count() when the workers started.
-        unsigned fork_count_ { 0 };
+        // Read-mostly dispatch line: written by the caller before generation_ moves and read by
+        // every worker after it sees generation_ move, kept off the contended atomic lines below.
+        alignas(64) std::atomic<std::uint64_t> generation_ { 0 };
+        std::atomic<bool> stopping_ { false };
+        std::atomic<bool> cancelled_ { false };
+        // < 0: pure static partition; 0: pure dynamic stealing; > 0: static prefix + dynamic tail.
+        int static_per_worker_ { 0 };
+        int job_count_ { };
+        void* task_object_ { nullptr };
+        void (*task_call_)(void*, int, int) { nullptr };
+        // Contended dynamic-stealing counter, on its own cache line.
+        alignas(64) std::atomic<int> next_job_ { 0 };
+        // Completion counter spun on by the caller and decremented by each worker as it finishes.
+        alignas(64) std::atomic<int> remaining_workers_ { 0 };
+        // Sleep indicators, written only on the slow sleep/wake path.
+        alignas(64) std::atomic<int> sleeping_workers_ { 0 };
+        std::atomic<bool> caller_sleeping_ { false };
     };
 
 } // namespace articulus::simd::detail
@@ -931,6 +993,16 @@ namespace articulus::simd
             }
 #endif
             thread_pool_->parallel_for(count, std::forward<Function>(function));
+        }
+
+        template <class Function> void parallel_for_dynamic(int count, Function&& function) const
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (count < 0) {
+                throw std::invalid_argument("SIMD parallel-for count cannot be negative");
+            }
+#endif
+            thread_pool_->parallel_for_dynamic(count, std::forward<Function>(function));
         }
 
         // Packed state is traversed pack-major: one SIMD pack walks the complete
@@ -1512,10 +1584,8 @@ namespace articulus::simd
             if (constraint_values_.size() < values) {
                 constraint_values_.resize(values);
             }
-            if (constraint_iterations_.size() < static_cast<std::size_t>(packed_batch_size_)) {
-                constraint_iterations_.resize(static_cast<std::size_t>(packed_batch_size_));
-                constraint_residual_.resize(static_cast<std::size_t>(packed_batch_size_));
-                constraint_cotangent_residual_.resize(static_cast<std::size_t>(packed_batch_size_));
+            if (constraint_status_.size() < static_cast<std::size_t>(packed_batch_size_)) {
+                constraint_status_.resize(static_cast<std::size_t>(packed_batch_size_));
             }
         }
 
@@ -1547,18 +1617,18 @@ namespace articulus::simd
 
         int& constraint_iterations(int packed_robot)
         {
-            return constraint_iterations_[static_cast<std::size_t>(packed_robot)];
+            return constraint_status_[static_cast<std::size_t>(packed_robot)].iterations;
         }
 
         T& constraint_residual(int packed_robot)
         {
-            return constraint_residual_[static_cast<std::size_t>(packed_robot)];
+            return constraint_status_[static_cast<std::size_t>(packed_robot)].residual;
         }
 
         // The squared residual of a pack's cotangent solve (the VJPs).
         T& constraint_cotangent_residual(int packed_robot)
         {
-            return constraint_cotangent_residual_[static_cast<std::size_t>(packed_robot)];
+            return constraint_status_[static_cast<std::size_t>(packed_robot)].cotangent_residual;
         }
 
         SpatialForce<pack_type>& constraint_force(int contact, int slot)
@@ -2230,9 +2300,14 @@ namespace articulus::simd
         std::vector<T> constraint_values_;
         std::vector<T> constraint_dense_;
         std::vector<Pack<T, Width>> constraint_packs_;
-        std::vector<int> constraint_iterations_;
-        std::vector<T> constraint_residual_;
-        std::vector<T> constraint_cotangent_residual_;
+        struct alignas(64) ConstraintPackStatus
+        {
+            int iterations { };
+            T residual { };
+            T cotangent_residual { };
+        };
+        std::vector<ConstraintPackStatus, detail::AlignedAllocator<ConstraintPackStatus, 64>>
+            constraint_status_;
         DerivativeStorage derivative_storage_;
         JvpStorage jvp_storage_;
         VjpStorage vjp_storage_;

@@ -65,9 +65,13 @@ namespace articulus::simd::detail
             entries += outputs[i].destination != nullptr ? outputs[i].entries : 0;
         }
         const std::size_t pack_size = entries * Width;
-        T* const staging = workspace.output_tiles(pack_size);
+        // Keep adjacent workers' staging blocks at least two cache lines apart.
+        constexpr std::size_t worker_alignment = 128 / sizeof(T);
+        const std::size_t worker_stride
+            = ((pack_size + worker_alignment - 1) / worker_alignment) * worker_alignment;
+        T* const staging = workspace.output_tiles(worker_stride);
         workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-            T* const block = staging + static_cast<std::size_t>(worker) * pack_size;
+            T* const block = staging + static_cast<std::size_t>(worker) * worker_stride;
             const int robot = packed_robot * Width;
             const int lanes = std::min(Width, batch_size - robot);
             std::array<T*, N> staged { };
