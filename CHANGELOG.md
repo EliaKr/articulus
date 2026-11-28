@@ -3,7 +3,7 @@
 All notable changes to Articulus are recorded here. Versions follow [Semantic Versioning](https://semver.org);
 until 1.0 a minor version may change the API.
 
-## 0.1.0-alpha (unreleased)
+## 0.1.0 (unreleased)
 
 The first public release: a rigid-body dynamics and kinematics library whose algorithms are written once, in a
 header-only template core, and run on one robot (scalar CPU), on SIMD-packed batches (AVX2), and on thousands of

@@ -13,6 +13,7 @@ license = { text = "BSD-3-Clause" }
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.22"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: C++",
     "Programming Language :: Python :: 3",
