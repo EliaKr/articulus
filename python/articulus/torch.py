@@ -1987,6 +1987,38 @@ def _mass_matvec_vjp(q, x, y_bar, model, spec):
     return _from_host(q_bar, x), _from_host(x_bar, x)
 
 
+@_native("mass_matvec_jvp(Tensor q, Tensor x, Tensor dq, Tensor dx, int model, int spec) "
+         "-> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _mass_matvec_jvp(q, x, dq, dx, model, spec):
+    """(M(q) x, d(M(q) x)) in a single gravity-free pass."""
+    batch = _call_workspace(model, spec, x)
+    if x.is_cuda:
+        stream = _stream(x)
+        y, dy = _empty(x, 2)
+        _bound_call(_cuda._mass_matvec_jvp_cuda, batch, stream,
+                    _distinct_storage({"q": q, "a": x, "dq": dq, "da": dx}),
+                    {"tau": y, "rnea_jvp_dtau": dy})
+        return y, dy
+    y, dy = _batch._mass_matvec_jvp(batch, *(_host_array(t) for t in (q, x, dq, dx)))
+    return _from_host(y, x), _from_host(dy, x)
+
+
+@_native("inverse_mass_matvec_jvp(Tensor q, Tensor x, Tensor dq, Tensor dx, int model, int spec) "
+         "-> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _inverse_mass_matvec_jvp(q, x, dq, dx, model, spec):
+    """(M(q)^-1 x, d(M(q)^-1 x)) in a single position-only factorization pass."""
+    batch = _call_workspace(model, spec, x)
+    if x.is_cuda:
+        stream = _stream(x)
+        z, dz = _empty(x, 2)
+        _bound_call(_cuda._inverse_mass_matvec_jvp_cuda, batch, stream,
+                    _distinct_storage({"q": q, "tau": x, "dq": dq, "dtau": dx}),
+                    {"a": z, "aba_jvp_da": dz})
+        return z, dz
+    z, dz = _batch._inverse_mass_matvec_jvp(batch, *(_host_array(t) for t in (q, x, dq, dx)))
+    return _from_host(z, x), _from_host(dz, x)
+
+
 @_native("inverse_mass_matvec(Tensor q, Tensor x, int model, int spec) -> Tensor", _shaped(_NV))
 def _inverse_mass_matvec(q, x, model, spec):
     batch = _call_workspace(model, spec, x)
@@ -2079,13 +2111,9 @@ def _inverse_mass_matvec_vjp(q, x, y_bar, model, spec):
 
 
 def _dynamics_jvp(kind: str):
-    """The hook that lets `torch.autograd.forward_ad` call the analytical JVP of a dynamics op.
-
-    `aba` and `rnea` have the closed-form JVPs. `mass_matvec` and `inverse_mass_matvec` are `rnea`
-    and `aba` at v = 0 minus the same at x = 0, which removes gravity, so their JVPs are too."""
-    native = "aba_jvp" if kind in ("aba", "inverse_mass_matvec") else "rnea_jvp"
-    pair = kind in ("mass_matvec", "inverse_mass_matvec")
-    count = 1 if pair else 2
+    """The hook that lets `torch.autograd.forward_ad` call the analytical JVP of a dynamics op."""
+    native = f"{kind}_jvp"
+    count = 1 if kind in ("mass_matvec", "inverse_mass_matvec") else 2
 
     def hook(ctx, _q_value, dq, *tangents):
         torch = _require_torch()
@@ -2093,13 +2121,7 @@ def _dynamics_jvp(kind: str):
         zero = torch.zeros_like(others[0])
         dq = zero if dq is None else dq
         given = [zero if tangent is None else tangent for tangent in tangents[:count]]
-
-        def evaluate(v, x, dv, dx):
-            return _call(native, q, v, x, dq, dv, dx, *ctx.native)[1]
-
-        if pair:
-            return evaluate(zero, others[0], zero, given[0]) - evaluate(zero, zero, zero, zero)
-        return evaluate(others[0], others[1], given[0], given[1])
+        return _call(native, q, *others[:count], dq, *given, *ctx.native)[1]
     return staticmethod(hook)
 
 
@@ -2164,12 +2186,11 @@ def _apply_dynamics(impl, model, q, values, threads, threads_per_block, workspac
 
 
 # The dynamics ops whose native JVP also returns the value: under forward mode alone, one call
-# (or two for the gravity-free mass_matvec / inverse_mass_matvec pairs) gives both, where the
-# Function would run the op and then its JVP.
-_FUSED_JVP_NATIVES = {"_AbaImpl": ("aba_jvp", ("v", "tau"), False),
-                      "_RneaImpl": ("rnea_jvp", ("v", "a"), False),
-                      "_MassMatvecImpl": ("rnea_jvp", ("x",), True),
-                      "_InverseMassMatvecImpl": ("aba_jvp", ("x",), True)}
+# gives both, where the Function would run the op and then its JVP.
+_FUSED_JVP_NATIVES = {"_AbaImpl": ("aba_jvp", ("v", "tau")),
+                      "_RneaImpl": ("rnea_jvp", ("v", "a")),
+                      "_MassMatvecImpl": ("mass_matvec_jvp", ("x",)),
+                      "_InverseMassMatvecImpl": ("inverse_mass_matvec_jvp", ("x",))}
 
 
 def _forward_only(torch, q_carrier, values):
@@ -2201,21 +2222,13 @@ def _fused_dynamics_jvp(torch, impl, model, spec, q_value, q_carrier, values):
     unpacked = _forward_only(torch, q_carrier, values)
     if unpacked is None:
         return None
-    native, names, pair = fused
+    native, names = fused
     nv = _model_layout(model).nv
     for value, name in zip(values, names):
         _check_state(torch, value, name, nv, q_value)
     q_primal = _forward_ad.unpack_dual(q_value).primal
-    handles = (_handle(model), _handle(spec))
-    if pair:
-        dq, dx = _tangents(torch, unpacked)
-        x_primal = unpacked[1].primal
-        zero = torch.zeros_like(x_primal)
-        v1, t1 = _call(native, q_primal, zero, x_primal, dq, zero, dx, *handles)
-        v0, t0 = _call(native, q_primal, zero, zero, dq, zero, zero, *handles)
-        return _forward_ad.make_dual(v1 - v0, t1 - t0)
     value, tangent = _call(native, q_primal, *(x.primal for x in unpacked[1:]),
-                           *_tangents(torch, unpacked), *handles)
+                           *_tangents(torch, unpacked), _handle(model), _handle(spec))
     return _forward_ad.make_dual(value, tangent)
 
 

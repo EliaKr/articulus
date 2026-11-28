@@ -1,11 +1,14 @@
+#include <articulus/algorithm/cuda/detail/mass_matvec_jvp.hpp>
 #include <articulus/algorithm/cuda/mass_matvec_vjp.hpp>
 
 #include <articulus/algorithm/detail/core/aba_jvp.hpp>
 #include <articulus/algorithm/detail/core/aba_jvp_mimic.hpp>
 #include <articulus/algorithm/detail/core/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/detail/core/rnea_jvp.hpp>
 #include <articulus/algorithm/detail/core/rnea_vjp.hpp>
 
 #include "detail/dynamics_context.hpp"
+#include "detail/dynamics_products.hpp"
 #include "detail/kept_factors_context.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
@@ -318,6 +321,95 @@ namespace articulus::cuda
 #endif
         }
 
+        template <class T, bool HasMimic>
+        __global__ void mass_matvec_jvp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* zero_v, const T* x, const T* dq, const T* dx, T* y, T* dy)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, zero_v, x, env,
+                nullptr, y };
+            context.dq_input = dq;
+            context.dv_input = zero_v;
+            context.da_input = dx;
+            context.dtau_output = dy;
+            articulus::detail::algorithm_core::rnea_jvp(context, SpatialMotion<T> { });
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void inverse_mass_matvec_jvp_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* zero_v, const T* x, const T* dq,
+            const T* dx, T* z, T* dz, T* scratch_tau)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, zero_v, nullptr, env,
+                nullptr, scratch_tau, nullptr, nullptr };
+            articulus::detail::algorithm_core::initialize_aba_position_only(context);
+            bool ok;
+            if constexpr (HasMimic) {
+                articulus::detail::algorithm_core::initialize_mimic_clusters(context);
+                ok = articulus::detail::algorithm_core::backward_aba_clustered<false>(context);
+            } else {
+                ok = articulus::detail::algorithm_core::backward_aba_position_only<
+                    std::is_same_v<T, double>>(context);
+            }
+
+            const int nv = model.nv;
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
+                z[idx] = x[idx];
+            }
+            context.dtau_output = z;
+            context.ddq_output = z;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.tangent_force(body) = SpatialForce<T> { };
+            }
+            if constexpr (HasMimic) {
+                articulus::detail::algorithm_core::solve_mass_clustered_from_aba_factors(context);
+            } else {
+                articulus::detail::algorithm_core::solve_mass_from_aba_factors(context);
+            }
+
+            context.v_input = zero_v;
+            context.a_input = z;
+            context.tau_output = scratch_tau;
+            context.dq_input = dq;
+            context.dv_input = zero_v;
+            context.da_input = nullptr;
+            context.dtau_output = dz;
+            articulus::detail::algorithm_core::rnea_jvp(context, SpatialMotion<T> { });
+
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(env) * nv + dof;
+                dz[idx] = dx[idx] - dz[idx];
+            }
+            context.dtau_output = dz;
+            context.ddq_output = dz;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.tangent_force(body) = SpatialForce<T> { };
+            }
+            if constexpr (HasMimic) {
+                articulus::detail::algorithm_core::solve_mass_clustered_from_aba_factors(context);
+            } else {
+                articulus::detail::algorithm_core::solve_mass_from_aba_factors(context);
+            }
+            if (!ok) {
+                context.poison(z);
+                context.poison(dz);
+            }
+        }
+
     } // namespace
 
     template <class T>
@@ -442,6 +534,49 @@ namespace articulus::cuda
             batch.invalidate_computed_state();
         }
 
+        template <class T>
+        void mass_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+        {
+            if (!begin_dynamics_product(model, batch)) {
+                return;
+            }
+            using Access = DynamicsProductAccess<T>;
+            Access::ensure_jvp(batch);
+            Access::ensure_mass_vjp(batch);
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto kernel
+                = mimic ? mass_matvec_jvp_kernel<T, true> : mass_matvec_jvp_kernel<T, false>;
+            launch_kernel(batch, kernel, Access::extra_threads(batch, 4), stream,
+                "mass-matvec-JVP kernel launch", batch.model_view(), batch.workspace_view(),
+                batch.q_data(), batch.inverse_mass_matvec_vjp_zero_v_device(), batch.a_data(),
+                batch.dq_data(), batch.da_data(), batch.tau_data(), batch.rnea_jvp_dtau_device());
+            Access::invalidate(batch);
+        }
+
+        template <class T>
+        void inverse_mass_matvec_jvp(
+            const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+        {
+            if (!begin_dynamics_product(model, batch)) {
+                return;
+            }
+            using Access = DynamicsProductAccess<T>;
+            Access::ensure_jvp(batch);
+            Access::ensure_mass_vjp(batch);
+            const bool mimic = batch.model_view().nmimic > 0;
+            if (mimic) {
+                Access::ensure_mimic(batch);
+            }
+            const auto kernel = mimic ? inverse_mass_matvec_jvp_kernel<T, true>
+                                      : inverse_mass_matvec_jvp_kernel<T, false>;
+            launch_kernel(batch, kernel, Access::extra_threads(batch, 5), stream,
+                "inverse-mass-matvec-JVP kernel launch", batch.model_view(), batch.workspace_view(),
+                batch.q_data(), batch.inverse_mass_matvec_vjp_zero_v_device(), batch.tau_data(),
+                batch.dq_data(), batch.dtau_data(), batch.a_data(), batch.aba_jvp_da_device(),
+                batch.inverse_mass_matvec_vjp_tau0_device());
+            Access::invalidate(batch);
+        }
+
         template void inverse_mass_matvec_keep_factors<float>(
             const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
         template void inverse_mass_matvec_keep_factors<double>(
@@ -450,6 +585,14 @@ namespace articulus::cuda
             const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
         template void inverse_mass_matvec_vjp_from_factors<double>(
             const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
+        template void mass_matvec_jvp<float>(
+            const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+        template void mass_matvec_jvp<double>(
+            const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+        template void inverse_mass_matvec_jvp<float>(
+            const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+        template void inverse_mass_matvec_jvp<double>(
+            const DeviceModel<double>&, Batch<double>&, cudaStream_t);
 
     } // namespace detail
 

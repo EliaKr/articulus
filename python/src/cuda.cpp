@@ -5,6 +5,7 @@
 #include <articulus/algorithm/cuda/detail/aba_factors.hpp>
 #include <articulus/algorithm/cuda/detail/centroidal_center.hpp>
 #include <articulus/algorithm/cuda/detail/constrained_factors.hpp>
+#include <articulus/algorithm/cuda/detail/mass_matvec_jvp.hpp>
 #include <articulus/algorithm/cuda/detail/rnea_state.hpp>
 #include <articulus/algorithm/cuda/detail/step_factors.hpp>
 
@@ -5639,6 +5640,28 @@ namespace articulus_py
                 },
                 "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none());
+            m.def(
+                "_mass_matvec_jvp_cuda",
+                [](B& b, std::uintptr_t stream, nb::handle out) {
+                    return run_given<T>(
+                        b, { }, { cu::BatchArray::tau, cu::BatchArray::rnea_jvp_dtau },
+                        [](auto& device, auto& batch, cudaStream_t s) {
+                            cu::detail::mass_matvec_jvp(device, batch, s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none());
+            m.def(
+                "_inverse_mass_matvec_jvp_cuda",
+                [](B& b, std::uintptr_t stream, nb::handle out) {
+                    return run_given<T>(
+                        b, { }, { cu::BatchArray::a, cu::BatchArray::aba_jvp_da },
+                        [](auto& device, auto& batch, cudaStream_t s) {
+                            cu::detail::inverse_mass_matvec_jvp(device, batch, s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none());
             // Private (articulus.torch): rnea writing its per-body state into a caller-owned
             // device array (algorithm/cuda/detail/rnea_state.hpp; its entries from
             // _rnea_kept_entries_cuda), and rnea_vjp from it, both on a batch's bound arrays.

@@ -118,9 +118,21 @@ namespace articulus::cuda::detail
             }
         }
 
+        static int& extra_threads(Batch<T>& batch, int slot)
+        {
+            return batch.automatic_dynamics_product_extra_threads_[slot];
+        }
+
         static const T* external_forces(Batch<T>& batch) { return batch.external_forces_device(); }
         static void ensure_jvp(Batch<T>& batch) { batch.ensure_jvp_scratch_storage(); }
         static void ensure_vjp(Batch<T>& batch) { batch.ensure_vjp_scratch_storage(); }
+        static void ensure_mimic(Batch<T>& batch) { batch.ensure_mimic_cluster_storage(); }
+
+        static void ensure_mass_vjp(Batch<T>& batch)
+        {
+            batch.ensure_inverse_mass_matvec_vjp_scratch_storage();
+        }
+
         static void invalidate(Batch<T>& batch) { batch.invalidate_computed_state(); }
     };
 
