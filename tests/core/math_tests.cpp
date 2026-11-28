@@ -154,6 +154,21 @@ namespace articulus_test::scalar_math
     void test_vectors_and_matrices()
     {
         using T = double;
+        constexpr auto check_constexpr_indexing = []() constexpr {
+            articulus::Vec2<T> v2 { 1.0, -2.0 };
+            v2[0] = 3.0;
+            v2[1] = -4.0;
+            const articulus::Vec2<T> cv2 = v2;
+            articulus::Vec3<T> v3 { 1.0, 2.0, 3.0 };
+            v3[0] = 4.0;
+            v3[1] = 5.0;
+            v3[2] = 6.0;
+            const articulus::Vec3<T> cv3 = v3;
+            return cv2[0] == 3.0 && cv2[1] == -4.0 && cv3[0] == 4.0 && cv3[1] == 5.0
+                && cv3[2] == 6.0;
+        };
+        static_assert(check_constexpr_indexing(), "Vec2/Vec3 operator[] must be constexpr");
+
         const articulus::Vec2<T> a2 { 1.0, -2.0 };
         const articulus::Vec2<T> b2 { -3.0, 4.0 };
         expect_vec2_near(a2 + b2, { -2.0, 2.0 }, 1e-14, "Vec2 addition");

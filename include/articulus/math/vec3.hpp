@@ -31,11 +31,14 @@ namespace articulus
         constexpr Vec3() = default;
         ARTICULUS_HD constexpr Vec3(T x_, T y_, T z_) : x(x_), y(y_), z(z_) { }
 
-        ARTICULUS_HD ARTICULUS_FORCEINLINE T& operator[](std::size_t i) { return (&x)[i]; }
-
-        ARTICULUS_HD ARTICULUS_FORCEINLINE const T& operator[](std::size_t i) const
+        ARTICULUS_HD ARTICULUS_FORCEINLINE constexpr T& operator[](std::size_t i)
         {
-            return (&x)[i];
+            return i == 0 ? x : (i == 1 ? y : z);
+        }
+
+        ARTICULUS_HD ARTICULUS_FORCEINLINE constexpr const T& operator[](std::size_t i) const
+        {
+            return i == 0 ? x : (i == 1 ? y : z);
         }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3& operator+=(const Vec3& other)
