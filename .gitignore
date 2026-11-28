@@ -2,6 +2,9 @@
 /build-*/
 /bench-results*/
 /docs/api/
+/docs/reference/cpp/
+/docs/reference/python/
+/docvenv/
 /site/
 .DS_Store
 handoff.md

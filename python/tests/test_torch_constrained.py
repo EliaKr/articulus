@@ -143,3 +143,171 @@ def test_warm_start(device, solver):
         **check)
     with pytest.raises(ValueError, match="lambda_guess"):
         at.constrained_aba(model, contacts, q, v, tau, lambda_guess=guess[:, :-1])
+
+
+@pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda", marks=cuda)])
+@pytest.mark.parametrize("kind", ["chain", "legged"])
+@pytest.mark.parametrize("solver", [S.RECURSIVE, S.DIRECT])
+def test_backward_reuses_the_forward_factors(kind, device, solver, monkeypatch):
+    # constrained_aba keeps its factors for the backward (both recursive and direct solvers), which
+    # then does not solve the dynamics again: its gradients are those of the path that does, also
+    # after another call reused the workspace in between, with Baumgarte terms (references on the
+    # chain), external forces and a force cotangent. cpuN: the CPU on N threads.
+    options = {"threads": int(device[3:])} if device.startswith("cpu") else {}
+    device = "cpu" if device.startswith("cpu") else device
+    model, contacts = chain() if kind == "chain" else legged()
+    n = 5
+    if kind == "chain":
+        q0, _, _ = inputs(model, n, "cpu", seed=7)
+        parts0 = [q0.detach()]
+        refs = stacked_references(model, contacts, q0)
+        s = arti.ConstraintSettings(solver=solver, Kp=4.0, Kd=2.0)
+    else:
+        parts0 = [leaf((n, 6), 1).detach()] + [(0.3 * leaf((n, 1), 2 + i)).detach() for i in range(6)]
+        refs = None
+        s = arti.ConstraintSettings(solver=solver, Kd=2.0)
+    v0, tau0 = leaf((n, model.nv), 20).detach(), leaf((n, model.nv), 21).detach()
+    wrenches = leaf((n, model.num_bodies, 6), 30).detach()
+    a_bar, lambda_bar = leaf((n, model.nv), 31).detach(), leaf((n, contacts.force_dimension), 32).detach()
+    parts0 = [x.to(device) for x in parts0]
+    v0, tau0, wrenches, a_bar, lambda_bar = (x.to(device) for x in (v0, tau0, wrenches, a_bar, lambda_bar))
+    refs = None if refs is None else refs.to(device)
+
+    def gradients(keep):
+        monkeypatch.setattr(at, "_KEEP_FORWARD_STATE", keep)
+        parts = [x.clone().requires_grad_() for x in parts0]
+        v, tau, forces = (x.clone().requires_grad_() for x in (v0, tau0, wrenches))
+        q = parts[0] if kind == "chain" else build_config(model, parts[0], parts[1:])
+        call = lambda q, v, tau, f: at.constrained_aba(  # noqa: E731
+            model, contacts, q, v, tau, settings=s, references=refs, external_forces=f, **options)
+        a, lam = call(q, v, tau, forces)
+        call(q, v.detach() + 1, tau.detach() * 2, None)  # same workspace
+        ((a * a_bar).sum() + (lam * lambda_bar).sum()).backward()
+        return [a.detach(), lam.detach(), v.grad, tau.grad, forces.grad] + [x.grad for x in parts]
+
+    calls = []
+    module, name = ((at._cuda, "_constrained_aba_vjp_from_factors_cuda") if device == "cuda"
+                    else (at._batch, "_constrained_aba_vjp_from_factors"))
+    native = getattr(module, name)
+    monkeypatch.setattr(module, name, lambda *args, **kwargs: calls.append(1) or native(*args, **kwargs))
+    expected = gradients(False)
+    assert not calls
+    actual = gradients(True)
+    assert calls
+    for value, reference in zip(actual, expected):
+        np.testing.assert_allclose(value.cpu().numpy(), reference.cpu().numpy(), atol=1e-8, rtol=1e-8)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("solver", [S.RECURSIVE, S.DIRECT])
+def test_kept_backward_refuses_changed_parameters(device, solver):
+    model, contacts = chain()
+    n = 3
+    workspace = at.make_workspace(model, n, device=device)
+    q, v, tau = inputs(model, n, device, seed=8)
+    s = arti.ConstraintSettings(solver=solver)
+    a, _ = at.constrained_aba(model, contacts, q, v, tau, settings=s, workspace=workspace)
+    at.upload_gravity(workspace, torch.zeros(n, 3, dtype=torch.float64, device=device))
+    with pytest.raises(RuntimeError, match="parameters changed"):
+        a.sum().backward()
+
+
+@pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda", marks=cuda)])
+@pytest.mark.parametrize("kind", ["chain", "legged"])
+@pytest.mark.parametrize("solver", [S.RECURSIVE, S.DIRECT])
+def test_step_backward_reuses_the_forward_factors(kind, device, solver, monkeypatch):
+    # constrained_step keeps its dynamics' factors as constrained_aba does: its gradients are
+    # those of the path that solves again, with applied forces (on the contact set itself),
+    # external forces and the cotangents of q_next, v_next and lambda.
+    options = {"threads": int(device[3:])} if device.startswith("cpu") else {}
+    device = "cpu" if device.startswith("cpu") else device
+    model, contacts = chain() if kind == "chain" else legged()
+    n = 5
+    if kind == "chain":
+        q0, _, _ = inputs(model, n, "cpu", seed=9)
+        parts0 = [q0.detach()]
+    else:
+        parts0 = [leaf((n, 6), 1).detach()] + [(0.3 * leaf((n, 1), 2 + i)).detach() for i in range(6)]
+    s = arti.ConstraintSettings(solver=solver, Kd=2.0)
+    parts0 = [x.to(device) for x in parts0]
+    v0, tau0 = leaf((n, model.nv), 40).detach().to(device), leaf((n, model.nv), 41).detach().to(device)
+    wrenches = leaf((n, model.num_bodies, 6), 42).detach().to(device)
+    forces0 = leaf((n, contacts.force_dimension), 43).detach().to(device)
+    v_bar = leaf((n, model.nv), 44).detach().to(device)
+    lambda_bar = leaf((n, contacts.force_dimension), 45).detach().to(device)
+
+    def gradients(keep):
+        monkeypatch.setattr(at, "_KEEP_FORWARD_STATE", keep)
+        parts = [x.clone().requires_grad_() for x in parts0]
+        v, tau, f, w = (x.clone().requires_grad_() for x in (v0, tau0, forces0, wrenches))
+        q = parts[0] if kind == "chain" else build_config(model, parts[0], parts[1:])
+        call = lambda q, v, tau, f, w: at.constrained_step(  # noqa: E731
+            model, contacts, q, v, tau, 0.01, settings=s, external_forces=w, applied=contacts,
+            applied_forces=f, **options)
+        q_next, v_next, lam = call(q, v, tau, f, w)
+        call(q, v.detach() + 1, tau.detach() * 2, f.detach(), None)  # same workspace
+        joints = q_next if kind == "chain" else q_next.blocks()[1]
+        loss = (joints * joints).sum() + (v_next * v_bar).sum() + (lam * lambda_bar).sum()
+        loss.backward()
+        return [joints.detach(), v_next.detach(), lam.detach(), v.grad, tau.grad, f.grad,
+                w.grad] + [x.grad for x in parts]
+
+    calls = []
+    module, name = ((at._cuda, "_constrained_step_vjp_from_factors_cuda") if device == "cuda"
+                    else (at._batch, "_constrained_step_vjp_from_factors"))
+    native = getattr(module, name, None)
+    if native is None:
+        pytest.skip(f"{name} is not in this build")
+    monkeypatch.setattr(module, name, lambda *args, **kwargs: calls.append(1) or native(*args, **kwargs))
+    expected = gradients(False)
+    assert not calls
+    actual = gradients(True)
+    assert calls
+    for value, reference in zip(actual, expected):
+        np.testing.assert_allclose(value.cpu().numpy(), reference.cpu().numpy(), atol=1e-8, rtol=1e-8)
+
+
+@pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda", marks=cuda)])
+@pytest.mark.parametrize("kind", ["chain", "legged"])
+@pytest.mark.parametrize("solver", [S.RECURSIVE, S.DIRECT])
+def test_impulse_backward_reuses_the_forward_factors(kind, device, solver, monkeypatch):
+    # impulse_dynamics keeps its factors as constrained_aba does: its gradients are those of the
+    # path that solves again, for both outputs' cotangents, the workspace reused in between.
+    options = {"threads": int(device[3:])} if device.startswith("cpu") else {}
+    device = "cpu" if device.startswith("cpu") else device
+    model, contacts = chain() if kind == "chain" else legged()
+    n = 5
+    if kind == "chain":
+        q0, _, _ = inputs(model, n, "cpu", seed=11)
+        parts0 = [q0.detach()]
+    else:
+        parts0 = [leaf((n, 6), 1).detach()] + [(0.3 * leaf((n, 1), 2 + i)).detach() for i in range(6)]
+    s = arti.ConstraintSettings(solver=solver)
+    parts0 = [x.to(device) for x in parts0]
+    v0 = leaf((n, model.nv), 50).detach().to(device)
+    v_bar = leaf((n, model.nv), 51).detach().to(device)
+    impulse_bar = leaf((n, contacts.force_dimension), 52).detach().to(device)
+
+    def gradients(keep):
+        monkeypatch.setattr(at, "_KEEP_FORWARD_STATE", keep)
+        parts = [x.clone().requires_grad_() for x in parts0]
+        v = v0.clone().requires_grad_()
+        q = parts[0] if kind == "chain" else build_config(model, parts[0], parts[1:])
+        call = lambda q, v: at.impulse_dynamics(model, contacts, q, v, restitution=0.4,  # noqa: E731
+                                                 settings=s, **options)
+        v_plus, impulse = call(q, v)
+        call(q, v.detach() + 1)  # same workspace
+        ((v_plus * v_bar).sum() + (impulse * impulse_bar).sum()).backward()
+        return [v_plus.detach(), impulse.detach(), v.grad] + [x.grad for x in parts]
+
+    calls = []
+    module, name = ((at._cuda, "_impulse_dynamics_vjp_from_factors_cuda") if device == "cuda"
+                    else (at._batch, "_impulse_dynamics_vjp_from_factors"))
+    native = getattr(module, name)
+    monkeypatch.setattr(module, name, lambda *args, **kwargs: calls.append(1) or native(*args, **kwargs))
+    expected = gradients(False)
+    assert not calls
+    actual = gradients(True)
+    assert calls
+    for value, reference in zip(actual, expected):
+        np.testing.assert_allclose(value.cpu().numpy(), reference.cpu().numpy(), atol=1e-8, rtol=1e-8)

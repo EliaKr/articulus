@@ -38,7 +38,8 @@ namespace articulus
         template <bool HasMimic, class T>
         void rnea_vjp_impl(const ModelView<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
             const T* v, const T* a, const T* tau_bar, const SpatialForce<T>* external_forces,
-            T* tau, T* q_bar, T* v_bar, T* a_bar, const ContactForces<T>* contacts = nullptr)
+            T* tau, T* q_bar, T* v_bar, T* a_bar, const ContactForces<T>* contacts = nullptr,
+            bool with_gravity = true)
         {
             DynamicsContext<T, HasMimic> context { model, v, a, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
@@ -57,23 +58,25 @@ namespace articulus
             context.a_bar_output = a_bar;
             AttachedContacts<T> attached;
             attach_contacts(context, workspace, contacts, attached);
-            algorithm_core::rnea_vjp(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+            algorithm_core::rnea_vjp(context,
+                with_gravity ? SpatialMotion<T> { Vec3<T> { }, -model.gravity }
+                             : SpatialMotion<T> { });
         }
 
         template <class T>
         void rnea_vjp_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             VjpWorkspace<T>& vjp, const T* q, const T* v, const T* a, const T* tau_bar,
             const SpatialForce<T>* external_forces, T* tau, T* q_bar, T* v_bar, T* a_bar,
-            const ContactForces<T>* contacts = nullptr)
+            const ContactForces<T>* contacts = nullptr, bool with_gravity = true)
         {
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
             if (model.nmimic > 0) {
                 rnea_vjp_impl<true>(model, workspace, vjp, v, a, tau_bar, external_forces, tau,
-                    q_bar, v_bar, a_bar, contacts);
+                    q_bar, v_bar, a_bar, contacts, with_gravity);
             } else {
                 rnea_vjp_impl<false>(model, workspace, vjp, v, a, tau_bar, external_forces, tau,
-                    q_bar, v_bar, a_bar, contacts);
+                    q_bar, v_bar, a_bar, contacts, with_gravity);
             }
         }
 
@@ -219,6 +222,9 @@ namespace articulus
         const T* v, const T* a, const T* tau_bar, const SpatialForce<T>* external_forces,
         const ContactForces<T>& contacts, T* tau, T* q_bar, T* v_bar, T* a_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         rnea_vjp(model.view(), workspace, vjp, q, v, a, tau_bar, external_forces, contacts, tau,
             q_bar, v_bar, a_bar);
     }

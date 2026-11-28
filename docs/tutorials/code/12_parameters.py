@@ -1,4 +1,5 @@
 # Tutorial 12: different parameters for every robot of a batch. Run from the repository root.
+# --8<-- [start:setup]
 import numpy as np
 import articulus as arti
 import articulus.batch as batch
@@ -10,6 +11,7 @@ rng = np.random.default_rng(0)
 Q = np.stack([arti.random_configuration(model, seed=i) for i in range(robots)])
 V = rng.standard_normal((robots, nv))
 TAU = rng.standard_normal((robots, nv))
+# --8<-- [end:setup]
 
 # --8<-- [start:shared]
 # The same values for every robot: a new model
@@ -58,39 +60,41 @@ print(np.allclose(batch.aba(ws, Q, V, TAU)[3], arti.aba(model, Q[3], V[3], TAU[3
 # --8<-- [start:derivatives]
 # The derivatives use each robot's values too
 ws.upload_gravity(gravity)
-dtau_dq, dtau_dv = batch.rnea_derivatives(ws, Q, V, TAU)
-print(np.allclose(dtau_dq[3], arti.rnea_derivatives(model.with_gravity(gravity[3]), Q[3], V[3], TAU[3])[0]))  # True
+A_in = rng.standard_normal((robots, nv))
+dtau_dq, dtau_dv = batch.rnea_derivatives(ws, Q, V, A_in)
+print(np.allclose(dtau_dq[3], arti.rnea_derivatives(model.with_gravity(gravity[3]), Q[3], V[3], A_in[3])[0]))  # True
 ws.clear_parameter_overrides()
 # --8<-- [end:derivatives]
 
+# --8<-- [start:cuda]
 cu = arti.cuda
 if cu is not None and cu.is_available():
     import torch
 
-    # --8<-- [start:cuda]
     f64 = dict(dtype=torch.float64, device="cuda")
     device = cu.DeviceModel(model)
-    gpu = cu.Batch(device, model, batch_size=robots)
+    cuda_batch = cu.Batch(device, model, batch_size=robots)
 
     # From host arrays: checked, derived values computed on the host, then copied to the GPU
-    gpu.upload_gravity(gravity)                                         # (robots, 3), NumPy
+    cuda_batch.upload_gravity(gravity)                                  # (robots, 3), NumPy
 
     # From CUDA tensors: no host transfer, no synchronization, no checks
     g = torch.tensor(gravity, **f64)                                    # e.g. drawn on the GPU
-    gpu.upload_gravity_cuda(g)                                          # (robots, 3)
-    gpu.upload_damping_cuda(torch.tensor(damping, **f64))              # (robots, nv)
-    gpu.upload_inertias_cuda(torch.tensor(mass * scale, **f64),        # (robots, nb)
-                             torch.tensor(np.repeat(com[None], robots, axis=0).reshape(robots, -1), **f64),   # (robots, nb * 3)
-                             torch.tensor((inertia_com * scale[:, :, None, None]).reshape(robots, -1), **f64))  # (robots, nb * 9)
+    cuda_batch.upload_gravity_cuda(g)                                   # (robots, 3)
+    cuda_batch.upload_damping_cuda(torch.tensor(damping, **f64))        # (robots, nv)
+    cuda_batch.upload_inertias_cuda(torch.tensor(mass * scale, **f64),  # (robots, nb)
+                                    torch.tensor(np.repeat(com[None], robots, axis=0).reshape(robots, -1), **f64),   # (robots, nb * 3)
+                                    torch.tensor((inertia_com * scale[:, :, None, None]).reshape(robots, -1), **f64))  # (robots, nb * 9)
 
     done = torch.tensor([2, 7, 11], dtype=torch.int32, device="cuda")  # a reset of some robots
-    gpu.upload_gravity_cuda(g[done.long()] * 1.05, robots=done)
-    # --8<-- [end:cuda]
+    cuda_batch.upload_gravity_cuda(g[done.long()] * 1.05, robots=done)
+# --8<-- [end:cuda]
+if cu is not None and cu.is_available():
     g[done.long()] *= 1.05
-    gpu.upload(q=Q, v=V, tau=TAU)
+    cuda_batch.upload(q=Q, v=V, tau=TAU)
     expected = model.with_inertias(inertias).with_gravity(g[3].cpu().numpy()).with_damping(damping[3])
-    print(np.allclose(cu.aba(gpu)[3], arti.aba(expected, Q[3], V[3], TAU[3])))   # True
-    gpu.clear_parameter_overrides()
+    print(np.allclose(cu.aba(cuda_batch)[3], arti.aba(expected, Q[3], V[3], TAU[3])))   # True
+    cuda_batch.clear_parameter_overrides()
 
 # --8<-- [start:torch]
 try:

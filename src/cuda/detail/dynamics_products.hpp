@@ -67,10 +67,20 @@ namespace articulus::cuda::detail
                 return batch.automatic_centroidal_momentum_jvp_threads_;
             } else if constexpr (Product == DynamicsProduct::centroidal_momentum_vjp) {
                 return batch.automatic_centroidal_momentum_vjp_threads_;
+            } else if constexpr (Product == DynamicsProduct::centroidal_momentum_keep_center) {
+                return batch.automatic_centroidal_momentum_keep_center_threads_;
+            } else if constexpr (Product == DynamicsProduct::centroidal_momentum_vjp_from_center) {
+                return batch.automatic_centroidal_momentum_vjp_from_center_threads_;
             } else if constexpr (Product == DynamicsProduct::centroidal_map_transpose_matvec) {
                 return batch.automatic_centroidal_map_transpose_matvec_threads_;
             } else if constexpr (Product == DynamicsProduct::centroidal_map_transpose_matvec_jvp) {
                 return batch.automatic_centroidal_map_transpose_matvec_jvp_threads_;
+            } else if constexpr (Product
+                == DynamicsProduct::centroidal_map_transpose_matvec_keep_center) {
+                return batch.automatic_dynamics_product_extra_threads_[0];
+            } else if constexpr (Product
+                == DynamicsProduct::centroidal_map_transpose_matvec_vjp_from_center) {
+                return batch.automatic_dynamics_product_extra_threads_[1];
             } else if constexpr (Product == DynamicsProduct::centroidal_momentum_time_variation) {
                 return batch.automatic_centroidal_momentum_time_variation_threads_;
             } else if constexpr (Product
@@ -79,6 +89,12 @@ namespace articulus::cuda::detail
             } else if constexpr (Product
                 == DynamicsProduct::centroidal_momentum_time_variation_vjp) {
                 return batch.automatic_centroidal_momentum_time_variation_vjp_threads_;
+            } else if constexpr (Product
+                == DynamicsProduct::centroidal_momentum_time_variation_keep_center) {
+                return batch.automatic_dynamics_product_extra_threads_[2];
+            } else if constexpr (Product
+                == DynamicsProduct::centroidal_momentum_time_variation_vjp_from_center) {
+                return batch.automatic_dynamics_product_extra_threads_[3];
             } else if constexpr (Product == DynamicsProduct::centroidal_map_rate_transpose_matvec) {
                 return batch.automatic_centroidal_map_rate_transpose_matvec_threads_;
             } else if constexpr (Product == DynamicsProduct::centroidal_map_rate_matvec_jvp) {
@@ -102,9 +118,21 @@ namespace articulus::cuda::detail
             }
         }
 
+        static int& extra_threads(Batch<T>& batch, int slot)
+        {
+            return batch.automatic_dynamics_product_extra_threads_[slot];
+        }
+
         static const T* external_forces(Batch<T>& batch) { return batch.external_forces_device(); }
         static void ensure_jvp(Batch<T>& batch) { batch.ensure_jvp_scratch_storage(); }
         static void ensure_vjp(Batch<T>& batch) { batch.ensure_vjp_scratch_storage(); }
+        static void ensure_mimic(Batch<T>& batch) { batch.ensure_mimic_cluster_storage(); }
+
+        static void ensure_mass_vjp(Batch<T>& batch)
+        {
+            batch.ensure_inverse_mass_matvec_vjp_scratch_storage();
+        }
+
         static void invalidate(Batch<T>& batch) { batch.invalidate_computed_state(); }
     };
 

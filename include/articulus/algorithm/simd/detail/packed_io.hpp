@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstddef>
+#include <stdexcept>
 #include <type_traits>
 
 namespace articulus::simd::detail
@@ -15,10 +16,25 @@ namespace articulus::simd::detail
     // from, and scattered back to, Width rows of the caller's array. A trailing partial pack is
     // handled without allocating: missing lanes are zero on load and never written on store.
 
+    // Value `index` of a pack-local lane-wise block (`block[coordinate * Width + lane]`).
+    template <class T, int Width>
+    ARTICULUS_FORCEINLINE Pack<T, Width> load_pack_coordinate(const T* source, int coordinate)
+    {
+        return Pack<T, Width>::load(source + static_cast<std::size_t>(coordinate) * Width);
+    }
+
+    template <class T, int Width>
+    ARTICULUS_FORCEINLINE void store_pack_coordinate(
+        Pack<T, Width> value, T* destination, int coordinate)
+    {
+        value.store(destination + static_cast<std::size_t>(coordinate) * Width);
+    }
+
     // Value `index` of a lane-wise block or array whose packs are `batch_size` robots apart: the
     // pack-local blocks (batch_size = Width, base = 0) and the workspace's own lane-wise arrays.
     template <class T, int Width>
-    Pack<T, Width> load_coordinate(const T* source, int coordinate, int batch_size, int base)
+    ARTICULUS_FORCEINLINE Pack<T, Width> load_coordinate(
+        const T* source, int coordinate, int batch_size, int base)
     {
         if (base + Width <= batch_size) {
             return Pack<T, Width>::load(
@@ -33,7 +49,7 @@ namespace articulus::simd::detail
     }
 
     template <class T, int Width>
-    void store_coordinate(
+    ARTICULUS_FORCEINLINE void store_coordinate(
         Pack<T, Width> value, T* destination, int coordinate, int batch_size, int base)
     {
         if (base + Width <= batch_size) {
@@ -50,7 +66,8 @@ namespace articulus::simd::detail
 
     // The first `lanes` robots of a pack at array[index], array[index + 1], ...
     template <class T, int Width>
-    void store_lanes(Pack<T, Width> value, T* array, std::size_t index, int lanes)
+    ARTICULUS_FORCEINLINE void store_lanes(
+        Pack<T, Width> value, T* array, std::size_t index, int lanes)
     {
         if (lanes == Width) {
             value.store(array + index);
@@ -64,7 +81,7 @@ namespace articulus::simd::detail
     }
 
     template <class T, int Width>
-    Pack<T, Width> load_lanes(const T* array, std::size_t index, int lanes)
+    ARTICULUS_FORCEINLINE Pack<T, Width> load_lanes(const T* array, std::size_t index, int lanes)
     {
         if (lanes == Width) {
             return Pack<T, Width>::load(array + index);
@@ -203,6 +220,8 @@ namespace articulus::simd::detail
         T* next;
         int base;
         int batch_size;
+        // The end of the worker's block (Workspace::pack_block_end), checked with validation.
+        const T* end { nullptr };
 
         int lanes() const { return batch_size - base < Width ? batch_size - base : Width; }
 
@@ -225,22 +244,27 @@ namespace articulus::simd::detail
             return block;
         }
 
+        // For outputs whose algorithm writes every entry unconditionally before reading or
+        // scattering (RNEA tau, ABA acceleration, JVP dtau).
+        T* output_uninitialized(int dimension) { return allocate(dimension); }
+
         void store(const T* block, T* destination, int dimension) const
         {
             scatter_robots<T, Width>(block, dimension, base, lanes(), destination);
         }
 
-        template <class Context> void attach(Context& context) const
-        {
-            context.io_batch_size = Width;
-            context.io_base = 0;
-        }
+        template <class Context> void attach(Context&) const { }
 
     private:
         T* allocate(int dimension)
         {
             T* block = next;
             next += static_cast<std::size_t>(dimension) * Width;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (end != nullptr && next > end) {
+                throw std::logic_error("SIMD pack block overflow: more arrays than it holds");
+            }
+#endif
             return block;
         }
     };

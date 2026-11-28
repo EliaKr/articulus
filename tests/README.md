@@ -34,13 +34,21 @@ The backend directories use the same family names, so the same algorithm family 
 | `model` | ✓ | | ✓ | | joint collection, layouts, casting, joint manifolds, model metadata |
 | `configuration` | ✓ | ✓ | ✓ | ✓ | neutral/random/valid, integrate/difference/interpolate/distance |
 | `kinematics` | ✓ | ✓ | ✓ | ✓ | FK, frames, velocities, accelerations, World frame, axis specialization |
+| `frame_kinematics` | ✓ | ✓ | ✓ | | multi-frame poses, velocities, accelerations, and their JVPs/VJPs |
 | `jacobian` | ✓ | ✓ | ✓ | | Jacobians and their time derivatives |
 | `center_of_mass` | ✓ | ✓ | ✓ | ✓ | total mass, COM, COM Jacobian and derivative |
+| `energy` | ✓ | | | | kinetic and potential energy and their gradients/VJPs |
+| `joint_dynamics` | ✓ | | | | armature, viscous damping, and Coulomb friction |
 | `coriolis`, `centroidal` | ✓ | | | | nonlinear effects, Coriolis matrix, centroidal dynamics and their products: identities, differences, adjoints |
 | `coriolis_centroidal` | | ✓ | ✓ | ✓ | the same, against the scalar routines per robot, and against Pinocchio |
 | `rnea` / `aba` / `crba` | ✓ | ✓ | ✓ | | inverse/forward dynamics, mass matrix, numerical edge cases |
 | `dynamics` | | | | ✓ | RNEA and ABA (random chain, spherical/free model, Go2) |
+| `contacts` | ✓ | ✓ | ✓ | ✓ | contact sets, contact Jacobians, accelerations, forces in RNEA/ABA, and derivatives |
+| `constrained_dynamics` | ✓ | ✓ | ✓ | ✓ | constrained ABA, impulse dynamics, Delassus matrix, and derivatives |
 | `derivatives` / `jvp` / `vjp` | ✓ | ✓ | ✓ | | analytical, directional, and cotangent derivatives |
+| `parameters` | | ✓ | ✓ | | per-robot inertias, gravity, armature, damping, and friction overrides |
+| `step` | | ✓ | | | semi-implicit Euler `step`, `constrained_step`, and their JVPs/VJPs |
+| `thread_team` | | ✓ | | | SIMD worker pool scheduling and concurrency |
 | `mimic` | ✓ | | | | mimic-joint semantics; SIMD and CUDA run each algorithm family on a mimic model (`mimic<...>` cases) |
 | `batch` | | ✓ | ✓ | | batch facade/views and batch-size boundaries |
 | `allocation` | ✓ | ✓ | | | algorithm calls do not allocate |
@@ -63,7 +71,7 @@ The backend directories use the same family names, so the same algorithm family 
   Pinocchio asset tests are each backend's `asset` family).
 - `../python/tests/` contains the pytest suite of the Python bindings (model building, dynamics identities,
   finite-difference checks of the derivatives, batch-versus-scalar parity on SIMD and, when a device is present, CUDA, validation and `float32`); see
-  `docs/guides/python.md`.
+  [docs/guides/python.md](../docs/guides/python.md).
 - `../examples/cpp/` and `../examples/python/` hold the guided examples ([docs/examples/index.md](../docs/examples/index.md)).
   They verify their own results, so each C++ example is a CTest test (`articulus_example_*`, when examples and
   tests are both enabled) and the Python ones run under `python/tests/test_examples.py`.
@@ -73,7 +81,8 @@ The backend directories use the same family names, so the same algorithm family 
   limits, batch and launch-configuration sizes). Unlike every other suite these
   do not force runtime validation on, so they verify that structural checks
   fire in the shipped default build.
-- `support/` contains test runners, shared assertions, and shared asset fixtures.
+- `install/` contains the `articulus_install` test (label `install`), which installs the build tree to a
+  temporary prefix and builds and runs a consumer CMake project against the installed package.
 
 CTest labels make it possible to select a backend, category, or family:
 

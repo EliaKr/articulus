@@ -77,22 +77,20 @@ namespace articulus::simd
         // helpers, so a trailing partial pack runs through the same packed
         // kernels without any scalar fallback or allocation.
         template <class T, int Width>
-        void load_joint(const T* source, int coordinate, int batch_size, int base,
-            Pack<T, Width>* destination, int count)
+        ARTICULUS_FORCEINLINE void load_joint(
+            const T* source, int coordinate, Pack<T, Width>* destination, int count)
         {
             for (int i = 0; i < count; ++i) {
-                destination[i]
-                    = load_coordinate<T, Width>(source, coordinate + i, batch_size, base);
+                destination[i] = load_pack_coordinate<T, Width>(source, coordinate + i);
             }
         }
 
         template <class T, int Width>
-        void store_joint(T* destination, int coordinate, int batch_size, int base,
-            const Pack<T, Width>* source, int count)
+        ARTICULUS_FORCEINLINE void store_joint(
+            T* destination, int coordinate, const Pack<T, Width>* source, int count)
         {
             for (int i = 0; i < count; ++i) {
-                store_coordinate<T, Width>(
-                    source[i], destination, coordinate + i, batch_size, base);
+                store_pack_coordinate<T, Width>(source[i], destination, coordinate + i);
             }
         }
 

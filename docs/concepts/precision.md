@@ -12,7 +12,7 @@ one runs.
     model32 = model.to_float32()                                   # Model32: float32
 
     a = arti.aba(model32, q, v, tau)        # computed in float32, returns float32
-    ws = batch.BatchWorkspace32(model32, batch_size=1024)
+    ws = arti.batch.BatchWorkspace32(model32, batch_size=1024)
     device = arti.cuda.DeviceModel32(model32)
     ```
 
@@ -33,9 +33,10 @@ one runs.
     - Arrays of the other dtype are converted, which costs a copy. Pass `float32` arrays to a `Model32`.
 - **C++:** `Model<T>`, `Workspace<T>`, `simd::Batch<T>` and `cuda::Batch<T>` are templates over the scalar,
   and `Model::cast<U>()` converts a model.
-- **PyTorch:** `articulus.torch` computes in the model's precision, whatever the tensors' dtype.
-  `float32` tensors with a double-precision `Model` are computed in double and rounded at the end. For
-  single-precision arithmetic, pass a `Model32`.
+- **PyTorch:** `articulus.torch` computes in the model's precision. On the CPU, tensors of the other dtype
+  (such as `float32` tensors with a double-precision `Model`) are converted, computed in the model's
+  precision, and cast back; on CUDA, tensors must match the model's dtype (`float64` for `Model`,
+  `float32` for `Model32`). For single-precision arithmetic, pass a `Model32`.
 
 ## What single precision buys
 

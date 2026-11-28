@@ -3,10 +3,10 @@
 
 \begin{ataglance}
 \textbf{Goal.} Total mass $M$; the world position, velocity and acceleration of the center of
-mass (COM); the COM Jacobian $J_{\mathrm{com}}$ with $\dot p_{\mathrm{com}}=J_{\mathrm{com}}v$;
-and the time derivative $\dot J$ of the COM, body and frame Jacobians, so that
-$\ddot p_{\mathrm{com}}=J_{\mathrm{com}}a+\dot J_{\mathrm{com}}v$ and
-$dV/dt=J\,a+\dot J\,v$.
+mass (COM); the COM Jacobian $\boldsymbol{J}_{\mathrm{com}}$ with $\dot{\boldsymbol{x}}_{\mathrm{com}}=\boldsymbol{J}_{\mathrm{com}}\boldsymbol{v}$;
+and the time derivative $\dot{\boldsymbol{J}}$ of the COM, body and frame Jacobians, so that
+$\ddot{\boldsymbol{x}}_{\mathrm{com}}=\boldsymbol{J}_{\mathrm{com}}\boldsymbol{a}+\dot{\boldsymbol{J}}_{\mathrm{com}}\boldsymbol{v}$ and
+$d\boldsymbol{\mathcal{V}}/dt=\boldsymbol{J}\,\boldsymbol{a}+\dot{\boldsymbol{J}}\,\boldsymbol{v}$.
 
 \textbf{Picture.} A joint column moves its whole \emph{subtree}. Seen from the world, every
 body of the subtree is a point mass, so the COM velocity caused by that joint is the
@@ -20,30 +20,30 @@ acceleration recursions, and the spatial motion cross product.
 
 \textbf{Results to remember.}
 \begin{enumerate}[leftmargin=2em,itemsep=1pt]
-  \item $p_{\mathrm{com}}=\frac1M\sum_i m_i({}^{W}\!t_i+{}^{W}\!R_ic_i)$, and the COM
+  \item $\boldsymbol{x}_{\mathrm{com}}=\frac{1}{M}\sum_i m_i({}^{W}\!\boldsymbol{t}_i+{}^{W}\!\boldsymbol{R}_i\boldsymbol{c}_i)$, and the COM
   \emph{classical} acceleration is the mass-weighted mean of the classical accelerations of the
   link COM points, not of the spatial ones.
-  \item $J_{\mathrm{com},k}=\frac1M\bigl(m_j\,v_0+\omega\times\mu_j\bigr)$ for the joint column
-  $s=(\omega,v_0)$ of body $j$, with subtree mass $m_j$ and moment $\mu_j=\sum m_ip_i$.
-  \item A world-origin column moves as $\dot s=V_j\times s$; a local column as
-  $\dot J^{T}_k=({}^{T}\!V_j-{}^{T}\!V_T)\times J^{T}_k$.
+  \item $\boldsymbol{J}_{\mathrm{com},k}=\frac{1}{M}\bigl(m_j\,\boldsymbol{v}_0+\boldsymbol{\omega}\times\boldsymbol{h}_j\bigr)$ for the joint column
+  $\boldsymbol{\mathcal{S}}=(\boldsymbol{\omega},\boldsymbol{v}_0)$ of body $j$, with subtree mass $m_j$ and moment $\boldsymbol{h}_j=\sum m_i\boldsymbol{x}_i$.
+  \item A world-origin column moves as $\dot{\boldsymbol{\mathcal{S}}}=\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}}$; a local column as
+  $\dot{\boldsymbol{J}}^{T}_k=({}^{T}\!\boldsymbol{\mathcal{V}}_j-{}^{T}\!\boldsymbol{\mathcal{V}}_T)\times \boldsymbol{J}^{T}_k$.
   \item The universe (body~0) is fixed and carries no mass here.
 \end{enumerate}
 
 \textbf{Typical mistakes.} Using the spatial acceleration where the classical one is meant;
-dropping the $\omega\times\dot\mu$ term of $\dot J_{\mathrm{com}}$; expressing a local
-$\dot J$ with the world-origin target velocity instead of the velocity at the target origin;
+dropping the $\boldsymbol{\omega}\times\dot{\boldsymbol{h}}$ term of $\dot{\boldsymbol{J}}_{\mathrm{com}}$; expressing a local
+$\dot{\boldsymbol{J}}$ with the world-origin target velocity instead of the velocity at the target origin;
 counting mass welded to the fixed universe.
 \end{ataglance}
 
 \subsection{Total mass and the center-of-mass state}
 
-With link masses $m_i$, link COMs $c_i$ in the body frames and the body poses
-$({}^{W}\!R_i,{}^{W}\!t_i)$ of Section~\ref{sec:fk}, the total mass and COM position are
+With link masses $m_i$, link COMs $\boldsymbol{c}_i$ in the body frames and the body poses
+$({}^{W}\!\boldsymbol{R}_i,{}^{W}\!\boldsymbol{t}_i)$ of Section~\ref{sec:fk}, the total mass and COM position are
 \begin{equation}
   M=\sum_{i\ge1}m_i,\qquad
-  p_{\mathrm{com}}=\frac1M\sum_{i\ge1}m_i\,p_i,\quad
-  p_i={}^{W}\!t_i+{}^{W}\!R_i\,c_i .
+  \boldsymbol{x}_{\mathrm{com}}=\frac{1}{M}\sum_{i\ge1}m_i\,\boldsymbol{x}_i,\quad
+  \boldsymbol{x}_i={}^{W}\!\boldsymbol{t}_i+{}^{W}\!\boldsymbol{R}_i\,\boldsymbol{c}_i .
   \label{eq:com-position}
 \end{equation}
 The sum starts at body~1: the universe is fixed, so it neither moves nor reacts, and mass
@@ -51,25 +51,25 @@ rigidly attached to it is not part of the moving robot. A fixed-joint body that 
 the universe but has not been merged into it is an ordinary body of the model and is counted.
 
 \paragraph{Velocity and acceleration.} The COM point of body $i$ is a body-fixed point, so
-with the body spatial velocity $(\omega,v)$ and spatial acceleration $(\alpha,A)$ in body
+with the body spatial velocity $(\boldsymbol{\omega},\boldsymbol{\nu})$ and spatial acceleration $(\boldsymbol{\alpha},\boldsymbol{a}_{\mathrm{lin}})$ in body
 axes (Section~\ref{sec:fk}),
 \begin{equation}
-  v_{c}=v+\omega\times c,\qquad
-  a_{c}=A+\omega\times v+\alpha\times c+\omega\times(\omega\times c).
+  \boldsymbol{\nu}_{c}=\boldsymbol{\nu}+\boldsymbol{\omega}\times \boldsymbol{c},\qquad
+  \boldsymbol{a}_{c}=\boldsymbol{a}_{\mathrm{lin}}+\boldsymbol{\omega}\times \boldsymbol{\nu}+\boldsymbol{\alpha}\times \boldsymbol{c}+\boldsymbol{\omega}\times(\boldsymbol{\omega}\times \boldsymbol{c}).
   \label{eq:com-point-motion}
 \end{equation}
-The first is the definition of the linear part of a twist transported to $c$. For the second,
-differentiate the world velocity of the point, $\dot p=R\,v_c$, using
-$\dot R\,x=R(\omega\times x)$ for a vector $x$ in body axes:
+The first is the definition of the linear part of a twist transported to $\boldsymbol{c}$. For the second,
+differentiate the world velocity of the point, $\dot{\boldsymbol{x}}=\boldsymbol{R}\,\boldsymbol{\nu}_c$, using
+$\dot{\boldsymbol{R}}\,\boldsymbol{x}=\boldsymbol{R}(\boldsymbol{\omega}\times \boldsymbol{x})$ for a vector $\boldsymbol{x}$ in body axes:
 \begin{equation}
-  \ddot p=R\bigl(\dot v_c+\omega\times v_c\bigr)
-  =R\bigl(A+\alpha\times c+\omega\times(v+\omega\times c)\bigr),
+  \ddot{\boldsymbol{x}}=\boldsymbol{R}\bigl(\dot{\boldsymbol{\nu}}_c+\boldsymbol{\omega}\times \boldsymbol{\nu}_c\bigr)
+  =\boldsymbol{R}\bigl(\boldsymbol{a}_{\mathrm{lin}}+\boldsymbol{\alpha}\times \boldsymbol{c}+\boldsymbol{\omega}\times(\boldsymbol{\nu}+\boldsymbol{\omega}\times \boldsymbol{c})\bigr),
 \end{equation}
-where $\dot v_c=A+\alpha\times c$ is the derivative of the body components of $v_c$ (the
-spatial acceleration $A$ is the derivative of the body components of $v$), and the extra
-$\omega\times v_c$ accounts for the rotation of the body axes. Expanding gives
-equation~\eqref{eq:com-point-motion}. Rotating by ${}^{W}\!R_i$ and averaging with the
-weights $m_i/M$ gives $\dot p_{\mathrm{com}}$ and $\ddot p_{\mathrm{com}}$. The acceleration is
+where $\dot{\boldsymbol{\nu}}_c=\boldsymbol{a}_{\mathrm{lin}}+\boldsymbol{\alpha}\times \boldsymbol{c}$ is the derivative of the body components of $\boldsymbol{\nu}_c$ (the
+linear component $\boldsymbol{a}_{\mathrm{lin}}$ of spatial acceleration is the derivative of the body components of $\boldsymbol{\nu}$), and the extra
+$\boldsymbol{\omega}\times \boldsymbol{\nu}_c$ accounts for the rotation of the body axes. Expanding gives
+equation~\eqref{eq:com-point-motion}. Rotating by ${}^{W}\!\boldsymbol{R}_i$ and averaging with the
+weights $m_i/M$ gives $\dot{\boldsymbol{x}}_{\mathrm{com}}$ and $\ddot{\boldsymbol{x}}_{\mathrm{com}}$. The acceleration is
 that of the kinematics operation: the universe is at rest and there is no gravity offset.
 Mimic joints need no special treatment here: their motion is already part of the body
 velocities and accelerations.
@@ -77,131 +77,148 @@ velocities and accelerations.
 \subsection{The center-of-mass Jacobian}
 \label{sec:com-jacobian}
 
-\paragraph{Derivation.} Let $s=(\omega,v_0)$ be the world-axes, world-origin column of a
+\paragraph{Derivation.} Let $\boldsymbol{\mathcal{S}}=(\boldsymbol{\omega},\boldsymbol{v}_0)$ be the world-axes, world-origin column of a
 joint coordinate of body $j$ (the world Jacobian column of
-Section~\ref{sec:jacobians}). Moving that coordinate with unit rate moves every point $p$ of
-the subtree of $j$ with velocity $v_0+\omega\times p$, and nothing else. Summing over the
+Section~\ref{sec:jacobians}). Moving that coordinate with unit rate moves every point $\boldsymbol{x}$ of
+the subtree of $j$ with velocity $\boldsymbol{v}_0+\boldsymbol{\omega}\times \boldsymbol{x}$, and nothing else. Summing over the
 bodies of the subtree with the weights $m_i/M$,
 \begin{equation}
-  J_{\mathrm{com},k}=\frac1M\sum_{i\in\mathrm{sub}(j)}m_i\bigl(v_0+\omega\times p_i\bigr)
-  =\frac1M\bigl(m_j\,v_0+\omega\times\mu_j\bigr),
+  \boldsymbol{J}_{\mathrm{com},k}=\frac{1}{M}\sum_{i\in\mathrm{sub}(j)}m_i\bigl(\boldsymbol{v}_0+\boldsymbol{\omega}\times \boldsymbol{x}_i\bigr)
+  =\frac{1}{M}\bigl(m_j\,\boldsymbol{v}_0+\boldsymbol{\omega}\times\boldsymbol{h}_j\bigr),
   \label{eq:com-jacobian}
 \end{equation}
 where
 \begin{equation}
   m_j=\sum_{i\in\mathrm{sub}(j)}m_i,\qquad
-  \mu_j=\sum_{i\in\mathrm{sub}(j)}m_ip_i
+  \boldsymbol{h}_j=\sum_{i\in\mathrm{sub}(j)}m_i\boldsymbol{x}_i
 \end{equation}
 are the subtree mass and moment. Both accumulate in one backward pass,
-$m_{p(i)}\mathrel{+}=m_i$ and $\mu_{p(i)}\mathrel{+}=\mu_i$ (after each body has been
-initialized with its own $m_ip_i$), so the whole Jacobian costs $O(N_b+n_v)$ with no
+$m_{\pi(i)}\mathrel{+}=m_i$ and $\boldsymbol{h}_{\pi(i)}\mathrel{+}=\boldsymbol{h}_i$ (after each body has been
+initialized with its own $m_i\boldsymbol{x}_i$), so the whole Jacobian costs $O(N_b+n_v)$ with no
 per-column tree walk. A joint off the path to a body does not move it, which is why the
 subtree sums appear and not path sums.
 
 \paragraph{Mimic joints.} A mimic body $m$ moves whenever its source $s$ does, with
-$q_m=\kappa q_s+\beta$. Its column is computed exactly as above, scaled by $\kappa$ and
-\emph{added} to the column of the source, so $J_{\mathrm{com}}$ always has the public $n_v$
+$\boldsymbol{q}_m=\kappa \boldsymbol{q}_s+\beta$. Its column is computed exactly as above, scaled by $\kappa$ and
+\emph{added} to the column of the source, so $\boldsymbol{J}_{\mathrm{com}}$ always has the public $n_v$
 columns. This is the same folding as in the body and frame Jacobians, and is the transpose
-of the reduced-dynamics map $G$ of Section~\ref{sec:guide-mimic}.
+of the reduced-dynamics map $\boldsymbol{G}$ of Section~\ref{sec:guide-mimic}.
 
 \subsection{Time derivative of a Jacobian column}
 \label{sec:jacobian-derivative}
 
 \paragraph{The world column.} A world-axes, world-origin column is
-$s={}^{W}\!X_j\,{}^{j}\!S$ with $S$ constant in the body frame. Only ${}^{W}\!X_j$ changes,
-and a motion transform of a body with world-origin velocity $V_j$ evolves as
-$\tfrac{d}{dt}{}^{W}\!X_j=V_j\times{}^{W}\!X_j$ (the transform maps body coordinates to a fixed
+$\boldsymbol{\mathcal{S}}=\Ad{{}^{W}\!\boldsymbol{T}_j}\,{}^{j}\!\boldsymbol{\mathcal{S}}$ with $\boldsymbol{\mathcal{S}}$ constant in the body frame. Only $\Ad{{}^{W}\!\boldsymbol{T}_j}$ changes,
+and a motion transform of a body with world-origin velocity $\boldsymbol{\mathcal{V}}_j$ evolves as
+$\tfrac{d}{dt}\Ad{{}^{W}\!\boldsymbol{T}_j}=\boldsymbol{\mathcal{V}}_j\times\Ad{{}^{W}\!\boldsymbol{T}_j}$ (the transform maps body coordinates to a fixed
 frame, so its rate is the body's velocity acting by the motion cross product). Hence
 \begin{equation}
-  \dot s=V_j\times s
-  =\twist{\omega_j\times\omega}{\omega_j\times v_0+v_j\times\omega},
-  \qquad V_j=(\omega_j,v_j).
+  \dot{\boldsymbol{\mathcal{S}}}=\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}}
+  =\twist{\boldsymbol{\omega}_j\times\boldsymbol{\omega}}{\boldsymbol{\omega}_j\times \boldsymbol{v}_0+v_j\times\boldsymbol{\omega}},
+  \qquad \boldsymbol{\mathcal{V}}_j=(\boldsymbol{\omega}_j,v_j).
   \label{eq:column-rate}
 \end{equation}
-$V_j$ is the \emph{body's} velocity, so it already includes the motion of every ancestor
+$\boldsymbol{\mathcal{V}}_j$ is the \emph{body's} velocity, so it already includes the motion of every ancestor
 joint and of a mimic follower's source; the same equation holds for any joint family
-(including multi-DoF joints, whose $S$ is constant in the body frame).
+(including multi-DoF joints, whose $\boldsymbol{\mathcal{S}}$ is constant in the body frame).
 
-\paragraph{The three conventions.} Let $p_T$ be the target origin in world coordinates,
-$V_T=(\omega_T,v_T)$ the world-origin velocity of the target's body (a frame moves with its
-body, so it has the same $V_T$), and $\dot p_T=v_T+\omega_T\times p_T$ the velocity of the
+\paragraph{The three conventions.} Let $\boldsymbol{x}_T$ be the target origin in world coordinates,
+$\boldsymbol{\mathcal{V}}_T=(\boldsymbol{\omega}_T,\boldsymbol{v}_T)$ the world-origin velocity of the target's body (a frame moves with its
+body, so it has the same $\boldsymbol{\mathcal{V}}_T$), and $\dot{\boldsymbol{x}}_T=\boldsymbol{v}_T+\boldsymbol{\omega}_T\times \boldsymbol{x}_T$ the velocity of the
 target origin. Then:
 \begin{itemize}
-  \item world: the column \emph{is} $s$, so $\dot J_k=\dot s$.
-  \item local-world-aligned: $J_k=(\omega,\;v_0+\omega\times p_T)$ (world axes, target
+  \item world: the column \emph{is} $\boldsymbol{\mathcal{S}}$, so $\dot{\boldsymbol{J}}_k=\dot{\boldsymbol{\mathcal{S}}}$.
+  \item local-world-aligned: $\boldsymbol{J}_k=(\boldsymbol{\omega},\;\boldsymbol{v}_0+\boldsymbol{\omega}\times \boldsymbol{x}_T)$ (world axes, target
   origin), and the product rule gives
   \begin{equation}
-    \dot J_k=\bigl(\dot\omega,\;\dot v_0+\dot\omega\times p_T+\omega\times\dot p_T\bigr).
+    \dot{\boldsymbol{J}}_k=\bigl(\dot{\boldsymbol{\omega}},\;\dot{\boldsymbol{v}}_0+\dot{\boldsymbol{\omega}}\times \boldsymbol{x}_T+\boldsymbol{\omega}\times\dot{\boldsymbol{x}}_T\bigr).
     \label{eq:lwa-rate}
   \end{equation}
-  \item local: $J_k={}^{T}\!X_W\,s$. The transform to a moving frame satisfies
-  ${}^{T}\!\dot X_W\,s=-{}^{T}\!V_T\times({}^{T}\!X_Ws)$, where ${}^{T}\!V_T$ is the target's
-  velocity \emph{at the target origin, in target axes}, and $X(a\times b)=(Xa)\times(Xb)$, so
+  \item local: $\boldsymbol{J}_k=\Ad{{}^{T}\!\boldsymbol{T}_W}\,\boldsymbol{\mathcal{S}}$. The transform to a moving frame satisfies
+  ${}^{T}\!\dot{\Ad{\boldsymbol{T}_W}}\,\boldsymbol{\mathcal{S}}=-{}^{T}\!\boldsymbol{\mathcal{V}}_T\times(\Ad{{}^{T}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{S}})$, where ${}^{T}\!\boldsymbol{\mathcal{V}}_T$ is the target's
+  velocity \emph{at the target origin, in target axes}, and $\Ad{\boldsymbol{T}}(\boldsymbol{a}\times b)=(\Ad{\boldsymbol{T}}\boldsymbol{a})\times(\Ad{\boldsymbol{T}}b)$, so
   \begin{equation}
-    \dot J^{T}_k={}^{T}\!X_W\dot s-{}^{T}\!V_T\times J^{T}_k
-    =\bigl({}^{T}\!V_j-{}^{T}\!V_T\bigr)\times J^{T}_k .
+    \dot{\boldsymbol{J}}^{T}_k=\Ad{{}^{T}\!\boldsymbol{T}_W}\dot{\boldsymbol{\mathcal{S}}}-{}^{T}\!\boldsymbol{\mathcal{V}}_T\times \boldsymbol{J}^{T}_k
+    =\bigl({}^{T}\!\boldsymbol{\mathcal{V}}_j-{}^{T}\!\boldsymbol{\mathcal{V}}_T\bigr)\times \boldsymbol{J}^{T}_k .
     \label{eq:local-rate}
   \end{equation}
   Only the \emph{relative} velocity of the joint's body and the target appears: a column
   does not change in target axes when the joint and the target move rigidly together.
 \end{itemize}
-In every convention $\dot J$ is the total time derivative of the matrix $J(q(t))$ along the
-motion with velocity $v$, so for the velocity $V=Jv$ expressed there
+In every convention $\dot{\boldsymbol{J}}$ is the total time derivative of the matrix $\boldsymbol{J}(\boldsymbol{q}(t))$ along the
+motion with velocity $\boldsymbol{v}$, so for the velocity $\boldsymbol{\mathcal{V}}=\boldsymbol{J}\boldsymbol{v}$ expressed there
 \begin{equation}
-  \frac{dV}{dt}=J\,a+\dot J\,v .
+  \frac{d\boldsymbol{\mathcal{V}}}{dt}=\boldsymbol{J}\,\boldsymbol{a}+\dot{\boldsymbol{J}}\,\boldsymbol{v} .
   \label{eq:jdot-acceleration}
 \end{equation}
 For local the left side is the spatial acceleration of the body or frame from the
 acceleration recursion.
 
 \paragraph{The COM Jacobian.} Differentiate equation~\eqref{eq:com-jacobian}. The subtree
-mass is constant, $\dot s$ is equation~\eqref{eq:column-rate}, and the moment changes because
-every point of the subtree moves, $\dot\mu_j=\sum m_i\dot p_i$, again gathered in the
+mass is constant, $\dot{\boldsymbol{\mathcal{S}}}$ is equation~\eqref{eq:column-rate}, and the moment changes because
+every point of the subtree moves, $\dot{\boldsymbol{h}}_j=\sum m_i\dot{\boldsymbol{x}}_i$, again gathered in the
 backward pass:
 \begin{equation}
-  \dot J_{\mathrm{com},k}=\frac1M\bigl(m_j\,\dot v_0+\dot\omega\times\mu_j
-  +\omega\times\dot\mu_j\bigr),\qquad
-  \ddot p_{\mathrm{com}}=J_{\mathrm{com}}a+\dot J_{\mathrm{com}}v .
+  \dot{\boldsymbol{J}}_{\mathrm{com},k}=\frac{1}{M}\bigl(m_j\,\dot{\boldsymbol{v}}_0+\dot{\boldsymbol{\omega}}\times\boldsymbol{h}_j
+  +\boldsymbol{\omega}\times\dot{\boldsymbol{h}}_j\bigr),\qquad
+  \ddot{\boldsymbol{x}}_{\mathrm{com}}=\boldsymbol{J}_{\mathrm{com}}\boldsymbol{a}+\dot{\boldsymbol{J}}_{\mathrm{com}}\boldsymbol{v} .
 \end{equation}
 The mimic folding is the same as for the Jacobian.
 
+\subsection{Center-of-mass and Jacobian-rate pseudocode}
 
-\begin{workedexample}{center of mass and $\dot J$ of the planar arm}
-Take the arm of Section~\ref{sec:running-example} at $q=(0,\pi/2)$: masses $m=1$, link COMs at
-$(\tfrac12,0)$ in the world for link~1 and $(1,\tfrac12)$ for link~2. Then $M=2$ and
+\begin{lstlisting}[style=pseudocode,caption={Center-of-mass state, COM Jacobian, and Jacobian time derivative}]
+require world poses ${}^{W}\!\boldsymbol{T}_i$ and world velocities $\boldsymbol{\mathcal{V}}_i^W$
+for $i = 1$ to $N_b - 1$:
+    $\boldsymbol{x}_i = {}^{W}\!\boldsymbol{t}_i + {}^{W}\!\boldsymbol{R}_i \boldsymbol{c}_i$,   $\dot{\boldsymbol{x}}_i = \boldsymbol{\nu}_i^W + \boldsymbol{\omega}_i^W \times \boldsymbol{x}_i$
+    $m_i^{\mathrm{sub}} = m_i$,   $\boldsymbol{h}_i = m_i \boldsymbol{x}_i$,   $\dot{\boldsymbol{h}}_i = m_i \dot{\boldsymbol{x}}_i$
+
+for $i = N_b - 1$ down to $1$:                       # accumulate subtree masses and moments
+    if $\pi(i) > 0$:
+        $m_{\pi(i)}^{\mathrm{sub}} \mathrel{+}= m_i^{\mathrm{sub}}$,   $\boldsymbol{h}_{\pi(i)} \mathrel{+}= \boldsymbol{h}_i$,   $\dot{\boldsymbol{h}}_{\pi(i)} \mathrel{+}= \dot{\boldsymbol{h}}_i$
+
+$m_{\mathrm{tot}} = \sum_{i \ge 1} m_i$,   $\boldsymbol{x}_{\mathrm{com}} = \frac{1}{m_{\mathrm{tot}}} \sum_{i \ge 1} m_i \boldsymbol{x}_i$
+for each joint coordinate $k$ on body $j = b(k)$:
+    $\boldsymbol{\mathcal{S}}_k^W = (\boldsymbol{\omega}_k, \boldsymbol{\nu}_{0,k}) = \Ad{{}^{W}\!\boldsymbol{T}_j} \boldsymbol{\mathcal{S}}_k^{\mathrm{loc}}$
+    $\dot{\boldsymbol{\mathcal{S}}}_k^W = (\dot{\boldsymbol{\omega}}_k, \dot{\boldsymbol{\nu}}_{0,k}) = \boldsymbol{\mathcal{V}}_j^W \times \boldsymbol{\mathcal{S}}_k^W$
+    $\boldsymbol{J}_{\mathrm{com},k} = (m_j^{\mathrm{sub}} \boldsymbol{\nu}_{0,k} + \boldsymbol{\omega}_k \times \boldsymbol{h}_j) / m_{\mathrm{tot}}$
+    $\dot{\boldsymbol{J}}_{\mathrm{com},k} = (m_j^{\mathrm{sub}} \dot{\boldsymbol{\nu}}_{0,k} + \dot{\boldsymbol{\omega}}_k \times \boldsymbol{h}_j + \boldsymbol{\omega}_k \times \dot{\boldsymbol{h}}_j) / m_{\mathrm{tot}}$
+\end{lstlisting}
+
+\begin{workedexample}{center of mass and $\dot{\boldsymbol{J}}$ of the planar arm}
+Take the arm of Section~\ref{sec:running-example} at $\boldsymbol{q}=(0,\pi/2)$: masses $m=1$, link COMs at
+$(\tfrac{1}{2},0)$ in the world for link~1 and $(1,\tfrac{1}{2})$ for link~2. Then $M=2$ and
 \begin{equation}
-  p_{\mathrm{com}}=\tfrac12\bigl((\tfrac12,0)+(1,\tfrac12)\bigr)=(\tfrac34,\tfrac14).
+  \boldsymbol{x}_{\mathrm{com}}=\tfrac{1}{2}\bigl((\tfrac{1}{2},0)+(1,\tfrac{1}{2})\bigr)=(\tfrac{3}{4},\tfrac{1}{4}).
 \end{equation}
-\textbf{Jacobian.} Joint~1 moves both links: $m_1=2$, $\mu_1=(\tfrac32,\tfrac12)$, and its
-world column is $(\hat z,0)$, so $J_{\mathrm{com},1}=\tfrac12\,\hat z\times\mu_1
-=(-\tfrac14,\tfrac34)$. Joint~2 moves link~2 only: $m_2=1$, $\mu_2=(1,\tfrac12)$, and its
-world column is $(\hat z,\;\mathbf o_2\times\hat z)=(\hat z,(0,-1,0))$, so
-$J_{\mathrm{com},2}=\tfrac12\bigl((0,-1)+\hat z\times(1,\tfrac12)\bigr)
-=\tfrac12\bigl((0,-1)+(-\tfrac12,1)\bigr)=(-\tfrac14,0)$. Differentiating
-$p_{\mathrm{com}}=\tfrac12\bigl(\ell_1+\ell_2\bigr)$ directly, $\partial p/\partial q_2
-=\tfrac14(-\sin(q_1+q_2),\cos(q_1+q_2))=(-\tfrac14,0)$. \checkmark
+\textbf{Jacobian.} Joint~1 moves both links: $m_1=2$, $\boldsymbol{h}_1=(\tfrac{3}{2},\tfrac{1}{2})$, and its
+world column is $(\hat{\boldsymbol{z}},0)$, so $\boldsymbol{J}_{\mathrm{com},1}=\tfrac{1}{2}\,\hat{\boldsymbol{z}}\times\boldsymbol{h}_1
+=(-\tfrac{1}{4},\tfrac{3}{4})$. Joint~2 moves link~2 only: $m_2=1$, $\boldsymbol{h}_2=(1,\tfrac{1}{2})$, and its
+world column is $(\hat{\boldsymbol{z}},\;\boldsymbol{o}_2\times\hat{\boldsymbol{z}})=(\hat{\boldsymbol{z}},(0,-1,0))$, so
+$\boldsymbol{J}_{\mathrm{com},2}=\tfrac{1}{2}\bigl((0,-1)+\hat{\boldsymbol{z}}\times(1,\tfrac{1}{2})\bigr)
+=\tfrac{1}{2}\bigl((0,-1)+(-\tfrac{1}{2},1)\bigr)=(-\tfrac{1}{4},0)$. Differentiating
+$\boldsymbol{x}_{\mathrm{com}}=\tfrac{1}{2}\bigl(\boldsymbol{\ell}_1+\boldsymbol{\ell}_2\bigr)$ directly, $\partial \boldsymbol{x}/\partial q_2
+=\tfrac{1}{4}(-\sin(q_1+q_2),\cos(q_1+q_2))=(-\tfrac{1}{4},0)$. \checkmark
 
-\textbf{Derivative for $v=(1,0)$} (link~1 turns, joint~2 frozen). Every body rotates about
-the origin with $\omega=1$: $V_1=V_2=(\hat z,0)$. Column~1 is $\hat z\times\dot\mu_1/M=\hat
-z\times\dot p_{\mathrm{com}}$, and $\dot p_{\mathrm{com}}=J_{\mathrm{com}}v=(-\tfrac14,
-\tfrac34)$, so $\dot J_{\mathrm{com},1}=(-\tfrac34,-\tfrac14)$. For column~2,
-$\dot s_2=V_2\times s_2=(0,\;\hat z\times(0,-1,0))=(0,(1,0,0))$ and $\dot\mu_2=m\,\dot
-p_{\mathrm{com},2}=(-\tfrac12,1)$, so
-$\dot J_{\mathrm{com},2}=\tfrac12\bigl((1,0)+\hat z\times(-\tfrac12,1)\bigr)
-=\tfrac12\bigl((1,0)+(-1,-\tfrac12)\bigr)=(0,-\tfrac14)$, which matches
-$\tfrac{d}{dt}\tfrac14(-\sin,\cos)=\tfrac14(-\cos,-\sin)=(0,-\tfrac14)$. \checkmark
-The COM acceleration is $\dot J_{\mathrm{com}}v=(-\tfrac34,-\tfrac14)$: the mean of the
-centripetal accelerations $-\omega^2p_i$, $\tfrac12\bigl((-\tfrac12,0)+(-1,-\tfrac12)\bigr)$.
+\textbf{Derivative for $\boldsymbol{v}=(1,0)$} (link~1 turns, joint~2 frozen). Every body rotates about
+the origin with $\omega=1$: $\boldsymbol{\mathcal{V}}_1=\boldsymbol{\mathcal{V}}_2=(\hat{\boldsymbol{z}},0)$. Column~1 is $\hat{\boldsymbol{z}}\times\dot{\boldsymbol{h}}_1/M=\hat{\boldsymbol{z}}\times\dot{\boldsymbol{x}}_{\mathrm{com}}$, and $\dot{\boldsymbol{x}}_{\mathrm{com}}=\boldsymbol{J}_{\mathrm{com}}\boldsymbol{v}=(-\tfrac{1}{4},
+\tfrac{3}{4})$, so $\dot{\boldsymbol{J}}_{\mathrm{com},1}=(-\tfrac{3}{4},-\tfrac{1}{4})$. For column~2,
+$\dot{\boldsymbol{\mathcal{S}}}_2=\boldsymbol{\mathcal{V}}_2\times \boldsymbol{\mathcal{S}}_2=(0,\;\hat{\boldsymbol{z}}\times(0,-1,0))=(0,(1,0,0))$ and $\dot{\boldsymbol{h}}_2=m\,\dot{\boldsymbol{x}}_{\mathrm{com},2}=(-\tfrac{1}{2},1)$, so
+$\dot{\boldsymbol{J}}_{\mathrm{com},2}=\tfrac{1}{2}\bigl((1,0)+\hat{\boldsymbol{z}}\times(-\tfrac{1}{2},1)\bigr)
+=\tfrac{1}{2}\bigl((1,0)+(-1,-\tfrac{1}{2})\bigr)=(0,-\tfrac{1}{4})$, which matches
+$\tfrac{d}{dt}\tfrac{1}{4}(-\sin,\cos)=\tfrac{1}{4}(-\cos,-\sin)=(0,-\tfrac{1}{4})$. \checkmark
+The COM acceleration is $\dot{\boldsymbol{J}}_{\mathrm{com}}\boldsymbol{v}=(-\tfrac{3}{4},-\tfrac{1}{4})$: the mean of the
+centripetal accelerations $-\omega^2\boldsymbol{x}_i$, $\tfrac{1}{2}\bigl((-\tfrac{1}{2},0)+(-1,-\tfrac{1}{2})\bigr)$.
 \checkmark
 
-\textbf{Tip frame, local, $v=(0,1)$} (joint~2 turns). The tip frame axes rotate by
-$q_2$, and the local column of joint~1 is $(\hat z,\;(\sin q_2,\,1+\cos q_2,\,0))$, whose
-linear part has the derivative $(\cos q_2,-\sin q_2)$ along $\dot q_2=1$, i.e.\ $(0,-1)$ at
+\textbf{Tip frame, local, $\boldsymbol{v}=(0,1)$} (joint~2 turns). The tip frame axes rotate by
+$q_2$, and the local column of joint~1 is $(\hat{\boldsymbol{z}},\;(\sin q_2,\,1+\cos q_2,\,0))$, whose
+linear part has the derivative $(\cos q_2,-\sin q_2)$ along $\dot{q}_2=1$, i.e.\ $(0,-1)$ at
 $q_2=\pi/2$.
-Equation~\eqref{eq:local-rate} gives the same: joint~1's body does not move ($V_1=0$), the
-tip velocity at its origin in tip axes is ${}^{T}\!V_T=(\hat z,(0,1,0))$, and
-$-{}^{T}\!V_T\times J_1=-\bigl(\hat z\times(1,1,0)+(0,1,0)\times\hat z\bigr)=-(-1,1,0)-(1,0,0)
-=(0,-1,0)$. Column~2 gives $({}^{T}\!V_2-{}^{T}\!V_T)\times J_2=0$ because joint~2's body is
+Equation~\eqref{eq:local-rate} gives the same: joint~1's body does not move ($\boldsymbol{\mathcal{V}}_1=0$), the
+tip velocity at its origin in tip axes is ${}^{T}\!\boldsymbol{\mathcal{V}}_T=(\hat{\boldsymbol{z}},(0,1,0))$, and
+$-{}^{T}\!\boldsymbol{\mathcal{V}}_T\times \boldsymbol{J}_1=-\bigl(\hat{\boldsymbol{z}}\times(1,1,0)+(0,1,0)\times\hat{\boldsymbol{z}}\bigr)=-(-1,1,0)-(1,0,0)
+=(0,-1,0)$. Column~2 gives $({}^{T}\!\boldsymbol{\mathcal{V}}_2-{}^{T}\!\boldsymbol{\mathcal{V}}_T)\times \boldsymbol{J}_2=0$ because joint~2's body is
 the target's own body. In the world convention every column is constant here
-($\dot s_1=0$ because $V_1=0$, and $\dot s_2=V_2\times s_2=0$), so $\dot J=0$. \checkmark
+($\dot{\boldsymbol{\mathcal{S}}}_1=0$ because $\boldsymbol{\mathcal{V}}_1=0$, and $\dot{\boldsymbol{\mathcal{S}}}_2=\boldsymbol{\mathcal{V}}_2\times \boldsymbol{\mathcal{S}}_2=0$), so $\dot{\boldsymbol{J}}=0$. \checkmark
 \end{workedexample}

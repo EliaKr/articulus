@@ -190,8 +190,10 @@ namespace articulus::detail::algorithm_core
 
     // Backward pass (leaf -> root): accumulates the subtree sums of I and C,
     // writes every structurally nonzero dtau entry with 6-dot products, and
-    // accumulates the subtree force F into force(parent).
-    template <bool AtRest = false, class Context>
+    // accumulates the subtree force F into force(parent). With WithMass, also
+    // fills the symmetric mass matrix M = dtau/da from the same composite
+    // world inertia and already-computed f_j = I^c s_j.
+    template <bool AtRest = false, bool WithMass = false, class Context>
     ARTICULUS_HD void rnea_derivatives_backward(Context& context)
     {
         using T = typename Context::value_type;
@@ -212,7 +214,8 @@ namespace articulus::detail::algorithm_core
 
                 // k at or above j (the body's own coordinates as j).
                 for (int column = 0; column < dimension; ++column) {
-                    const SpatialMotion<T> s_j = context.world_subspace(vi + column);
+                    const int row = vi + column;
+                    const SpatialMotion<T> s_j = context.world_subspace(row);
                     const SpatialForce<T> f_j = inertia.transpose_mul(s_j);
                     const SpatialForce<T> g_j = coriolis.mul(s_j); // C^T s_j (coriolis holds C^T)
                     for (int idx = begin; idx < end; ++idx) {
@@ -225,6 +228,11 @@ namespace articulus::detail::algorithm_core
                             body, column, k, motion_force_dot(c0, f_j) + motion_force_dot(dv, g_j));
                         context.store_dtau_dv(
                             body, column, k, motion_force_dot(s_k, g_j) - motion_force_dot(e, f_j));
+                        if constexpr (WithMass) {
+                            if (k <= row) {
+                                context.store_rnea_mass_entry(row, k, motion_force_dot(s_k, f_j));
+                            }
+                        }
                     }
                 }
 
@@ -270,19 +278,22 @@ namespace articulus::detail::algorithm_core
     // Everything after the primal recursion (which must have left the
     // local-frame v / a / force in the context): world frame -> derivatives.
     // With AtRest, dtau/dv is not written (its output may be null).
-    template <bool AtRest = false, class Context>
+    template <bool AtRest = false, bool WithMass = false, class Context>
     ARTICULUS_HD void rnea_derivatives_world_passes(Context& context)
     {
         rnea_derivatives_forward<AtRest>(context);
-        rnea_derivatives_backward<AtRest>(context);
+        rnea_derivatives_backward<AtRest, WithMass>(context);
         contact_derivatives_hook(context);
         if constexpr (!AtRest) {
             add_passive_slope_to_dtau_dv(context);
         }
+        if constexpr (WithMass) {
+            add_armature_to_rnea_mass(context);
+        }
     }
 
     // AtRest: the context's v must be zero; only dtau/dq is written.
-    template <bool AtRest = false, class Context>
+    template <bool AtRest = false, bool WithMass = false, class Context>
     ARTICULUS_HD void rnea_derivatives(
         Context& context, const SpatialMotion<typename Context::value_type>& root_acceleration)
     {
@@ -290,7 +301,7 @@ namespace articulus::detail::algorithm_core
         forward_accelerations(context, root_acceleration);
         initialize_rnea_forces(context);
         compute_world_frame(context);
-        rnea_derivatives_world_passes<AtRest>(context);
+        rnea_derivatives_world_passes<AtRest, WithMass>(context);
     }
 
 } // namespace articulus::detail::algorithm_core

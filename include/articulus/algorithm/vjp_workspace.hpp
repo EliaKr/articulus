@@ -57,14 +57,10 @@ namespace articulus
         std::vector<SpatialForce<T>> mass_solve_force;
         std::vector<SpatialMotion<T>> mass_solve_acceleration;
         // mass_matvec_vjp() and inverse_mass_matvec_vjp() only, nv each: the zero velocity and
-        // acceleration of their RNEA evaluations (stays zero), the outputs of the two rnea_vjp()
-        // calls that are combined or discarded, and the outputs of the nested mass_matvec_vjp().
+        // acceleration of their RNEA evaluation (stays zero), the v_bar it discards, and the
+        // outputs of the nested mass_matvec_vjp().
         std::vector<T> mass_zero;
-        std::vector<T> mass_tau;
-        std::vector<T> mass_tau_at_zero;
-        std::vector<T> mass_q_bar_at_zero;
         std::vector<T> mass_v_bar;
-        std::vector<T> mass_a_bar_at_zero;
         std::vector<T> mass_y;
         std::vector<T> mass_x_bar;
 
@@ -77,11 +73,7 @@ namespace articulus
             mass_solve_force(static_cast<std::size_t>(njoints)),
             mass_solve_acceleration(static_cast<std::size_t>(njoints)),
             mass_zero(static_cast<std::size_t>(model.nv()), T(0)),
-            mass_tau(static_cast<std::size_t>(model.nv())),
-            mass_tau_at_zero(static_cast<std::size_t>(model.nv())),
-            mass_q_bar_at_zero(static_cast<std::size_t>(model.nv())),
             mass_v_bar(static_cast<std::size_t>(model.nv())),
-            mass_a_bar_at_zero(static_cast<std::size_t>(model.nv())),
             mass_y(static_cast<std::size_t>(model.nv())),
             mass_x_bar(static_cast<std::size_t>(model.nv())),
             model_(&model)
@@ -106,6 +98,8 @@ namespace articulus
 
         VjpWorkspace(const VjpWorkspace&) = delete;
         VjpWorkspace& operator=(const VjpWorkspace&) = delete;
+        VjpWorkspace(VjpWorkspace&&) noexcept = default;
+        VjpWorkspace& operator=(VjpWorkspace&&) noexcept = default;
 
     private:
         const Model<T>* model_ { };
@@ -119,11 +113,15 @@ namespace articulus
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const std::size_t bodies = static_cast<std::size_t>(model.njoints);
+            const std::size_t coordinates = static_cast<std::size_t>(model.nv);
             const bool dimensions_match = vjp.njoints == model.njoints
                 && vjp.velocity_cotangent.size() == bodies
                 && vjp.acceleration_cotangent.size() == bodies
-                && vjp.force_cotangent.size() == bodies
-                && vjp.discard_a_bar.size() == static_cast<std::size_t>(model.nv);
+                && vjp.force_cotangent.size() == bodies && vjp.discard_a_bar.size() == coordinates
+                && vjp.mass_solve_force.size() == bodies
+                && vjp.mass_solve_acceleration.size() == bodies
+                && vjp.mass_zero.size() == coordinates && vjp.mass_v_bar.size() == coordinates
+                && vjp.mass_y.size() == coordinates && vjp.mass_x_bar.size() == coordinates;
             if (!dimensions_match) {
                 throw std::invalid_argument("VjpWorkspace dimensions do not match the model");
             }

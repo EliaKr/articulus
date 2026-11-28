@@ -17,6 +17,7 @@
  */
 // clang-format on
 
+#include <articulus/math/constants.hpp>
 #include <articulus/model/model.hpp>
 #include <articulus/spatial/reference.hpp>
 
@@ -91,12 +92,12 @@ namespace articulus
     template <class T> struct ConstraintSettings
     {
         ConstraintSolver solver { ConstraintSolver::Recursive };
-        T mu { sizeof(T) < 8 ? T(1e-3) : T(1e-4) };
+        T mu { math::constants<T>::epsilon > T(1e-12) ? T(1e-3) : T(1e-4) };
         int max_iterations { 50 };
-        T tolerance { sizeof(T) < 8 ? T(1e-5) : T(1e-10) };
+        T tolerance { math::constants<T>::epsilon > T(1e-12) ? T(1e-5) : T(1e-10) };
         // Adaptive mu: when a refinement does not shrink the residual's norm by `mu_stall`, mu is
         // multiplied by `mu_decrease`, down to `mu_min` (mu_min = mu keeps it fixed).
-        T mu_min { sizeof(T) < 8 ? T(1e-5) : T(1e-9) };
+        T mu_min { math::constants<T>::epsilon > T(1e-12) ? T(1e-5) : T(1e-9) };
         T mu_decrease { T(0.1) };
         T mu_stall { T(0.5) };
         T Kp { };
@@ -184,6 +185,16 @@ namespace articulus
                     throw std::out_of_range("ContactSet: contact " + std::to_string(index)
                         + " names frame " + std::to_string(contact.frame)
                         + ", which the model does not have");
+                }
+                if (contact.kind != ContactKind::Point && contact.kind != ContactKind::Wrench) {
+                    throw std::invalid_argument(
+                        "ContactSet: contact " + std::to_string(index) + " has an invalid kind");
+                }
+                if (contact.reference != ReferenceFrame::Local
+                    && contact.reference != ReferenceFrame::World
+                    && contact.reference != ReferenceFrame::LocalWorldAligned) {
+                    throw std::invalid_argument("ContactSet: contact " + std::to_string(index)
+                        + " has an invalid reference frame");
                 }
                 const auto& frame = model.frames()[static_cast<std::size_t>(contact.frame)];
                 frame_.push_back(contact.frame);

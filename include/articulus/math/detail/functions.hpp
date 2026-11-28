@@ -40,6 +40,19 @@ namespace articulus::math::detail
         return sqrt(value);
     }
 
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void sincos(const T& value, T& sine, T& cosine)
+    {
+        sine = adl_sin(value);
+        cosine = adl_cos(value);
+    }
+
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void adl_sincos(const T& value, T& sine, T& cosine)
+    {
+        sincos(value, sine, cosine);
+    }
+
 } // namespace articulus::math::detail
 
 namespace articulus::math
@@ -75,8 +88,7 @@ namespace articulus::math
     // sincos overload regardless of T.
     template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE void sincos(T value, T& sine, T& cosine)
     {
-        sine = sin(value);
-        cosine = cos(value);
+        detail::adl_sincos(value, sine, cosine);
     }
 
 } // namespace articulus::math

@@ -69,7 +69,11 @@ shared = model.with_armature(armature).with_damping(damping).with_friction(frict
 | The JVP and the VJP agree | Forward and reverse mode are adjoints |
 | A foot's pose and the center of mass differentiate | `at.Configuration` works with the new operations |
 
-## Try this
+## Options
+
+`--seed`, `--batch`, `--rollout-steps`, `--dt`, `--epochs`, `--lr`, `--device auto|cpu|cuda`.
+
+## Try it
 
 - `--batch 2048 --device cpu`, then the same on the GPU, to compare backends at your scale.
 - Remove `randomize` and put the values on the model, to see the cost of per-robot parameters.

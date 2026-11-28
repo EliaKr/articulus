@@ -96,6 +96,9 @@ namespace articulus
     void nonlinear_effects(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const SpatialForce<T>* external_forces, const ContactForces<T>& contacts, T* h)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         nonlinear_effects(model.view(), workspace, q, v, external_forces, contacts, h);
     }
 

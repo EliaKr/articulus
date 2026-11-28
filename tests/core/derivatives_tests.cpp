@@ -3,6 +3,12 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/centroidal.hpp>
+#include <articulus/algorithm/centroidal_derivatives.hpp>
+#include <articulus/algorithm/centroidal_vjp.hpp>
+#include <articulus/algorithm/coriolis.hpp>
+#include <articulus/algorithm/coriolis_jvp.hpp>
+#include <articulus/algorithm/coriolis_vjp.hpp>
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
@@ -24,6 +30,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
 #include "../support/random_scalar_models.hpp"
 #include "../support/test_runner.hpp"
 
@@ -621,6 +628,291 @@ namespace articulus_test::scalar_derivatives
         }
     }
 
+    template <class T> articulus::Model<T> make_floating_origin_test_model(bool fixed_root_prefix)
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        int base_parent = 0;
+        if (fixed_root_prefix) {
+            const auto tiny_I = articulus::SpatialInertia<T>::from_com(T(0), { T(0), T(0), T(0) },
+                articulus::Mat3<T> { T(0), T(0), T(0), T(0), T(0), T(0), T(0), T(0), T(0) });
+            base_parent = model.add_body("fixed_mount", 0, articulus::JointModel<T>::fixed(),
+                articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.1), T(-0.2), T(0.05) } },
+                tiny_I);
+        }
+        const auto base_I
+            = articulus::SpatialInertia<T>::from_com(T(6.0), { T(0.02), T(-0.01), T(0.03) },
+                articulus::Mat3<T> { T(0.08), T(0.002), T(-0.001), T(0.002), T(0.12), T(0.003),
+                    T(-0.001), T(0.003), T(0.15) });
+        const auto link_I = articulus::SpatialInertia<T>::from_com(T(1.2), { T(0), T(0), T(-0.15) },
+            articulus::Mat3<T> {
+                T(0.015), T(0.001), T(0), T(0.001), T(0.016), T(0.001), T(0), T(0.001), T(0.004) });
+        const int base = model.add_body("base", base_parent, articulus::JointModel<T>::se3(),
+            articulus::SE3<T>::identity(), base_I);
+        const int hip_l = model.add_body("hip_l", base,
+            articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.2), T(0.12), T(-0.05) } },
+            link_I);
+        const int knee_l = model.add_body("knee_l", hip_l,
+            articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0), T(-0.25) } }, link_I);
+        const int hip_r = model.add_body("hip_r", base,
+            articulus::JointModel<T>::revolute({ T(1), T(0), T(0) }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(-0.2), T(-0.12), T(-0.05) } },
+            link_I);
+        const int knee_r = model.add_body("knee_r", hip_r,
+            articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0), T(-0.25) } }, link_I);
+        model.add_frame("foot_l", knee_l,
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0), T(-0.25) } });
+        model.add_frame("foot_r", knee_r,
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0), T(-0.25) } });
+        return model.with_gravity({ T(0), T(0), T(-9.81) });
+    }
+
+    template <class T>
+    void expect_relative_near(const std::vector<T>& reference, const std::vector<T>& actual,
+        double tolerance, const char* label)
+    {
+        double max_diff = 0.0;
+        double max_ref = 0.0;
+        for (std::size_t i = 0; i < reference.size(); ++i) {
+            max_diff = std::max(max_diff, std::abs(double(reference[i]) - double(actual[i])));
+            max_ref = std::max(max_ref, std::abs(double(reference[i])));
+        }
+        const double scale = max_ref > 1.0 ? max_ref : 1.0;
+        expect(max_diff <= tolerance * scale,
+            std::string(label) + ": relative error " + std::to_string(max_diff / scale));
+    }
+
+    template <class T> void test_far_from_origin_invariance(bool fixed_root_prefix)
+    {
+        const articulus::Model<T> model = make_floating_origin_test_model<T>(fixed_root_prefix);
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const std::size_t nn = static_cast<std::size_t>(nv) * nv;
+        std::vector<T> q0(static_cast<std::size_t>(nq), T(0)), v(static_cast<std::size_t>(nv)),
+            a(static_cast<std::size_t>(nv)), tau(static_cast<std::size_t>(nv)),
+            dq_dir(static_cast<std::size_t>(nv)), dv_dir(static_cast<std::size_t>(nv));
+        const auto quat = articulus::Quaternion<T>::exp({ T(0.3), T(-0.4), T(0.5) });
+        q0[0] = quat.w;
+        q0[1] = quat.x;
+        q0[2] = quat.y;
+        q0[3] = quat.z;
+        q0[7] = T(0.4);
+        q0[8] = T(-0.7);
+        q0[9] = T(0.3);
+        q0[10] = T(-0.5);
+        for (int i = 0; i < nv; ++i) {
+            v[static_cast<std::size_t>(i)] = T(0.3) * std::sin(T(i + 1));
+            a[static_cast<std::size_t>(i)] = T(0.5) * std::cos(T(2 * i + 1));
+            tau[static_cast<std::size_t>(i)] = T(1.2) * std::sin(T(3 * i + 2));
+            dq_dir[static_cast<std::size_t>(i)] = T(0.2) * std::cos(T(i + 3));
+            dv_dir[static_cast<std::size_t>(i)] = T(0.4) * std::sin(T(i + 5));
+        }
+        std::vector<T> qfar = q0;
+        qfar[4] = T(50);
+        qfar[5] = T(-80);
+        qfar[6] = T(120);
+
+        articulus::Workspace<T> ws(model);
+        articulus::DerivativeWorkspace<T> dws(model);
+        const double tol = std::is_same_v<T, float> ? 1e-5 : 1e-13;
+
+        std::vector<T> M0(nn), Mf(nn), Minv0(nn), Minvf(nn), C0(nn), Cf(nn);
+        articulus::crba(model, ws, q0.data(), M0.data());
+        articulus::crba(model, ws, qfar.data(), Mf.data());
+        articulus::inverse_mass_matrix(model, ws, q0.data(), Minv0.data());
+        articulus::inverse_mass_matrix(model, ws, qfar.data(), Minvf.data());
+        articulus::coriolis_matrix(model, ws, dws, q0.data(), v.data(), C0.data());
+        articulus::coriolis_matrix(model, ws, dws, qfar.data(), v.data(), Cf.data());
+        expect_relative_near(M0, Mf, tol, "far-from-origin crba");
+        expect_relative_near(Minv0, Minvf, tol, "far-from-origin inverse_mass_matrix");
+        expect_relative_near(C0, Cf, tol, "far-from-origin coriolis_matrix");
+
+        std::vector<T> dq0(nn), dqf(nn), dv0(nn), dvf(nn);
+        articulus::rnea_derivatives(
+            model, ws, dws, q0.data(), v.data(), a.data(), dq0.data(), dv0.data());
+        articulus::rnea_derivatives(
+            model, ws, dws, qfar.data(), v.data(), a.data(), dqf.data(), dvf.data());
+        expect_relative_near(dq0, dqf, tol, "far-from-origin rnea_derivatives dtau/dq");
+        expect_relative_near(dv0, dvf, tol, "far-from-origin rnea_derivatives dtau/dv");
+
+        std::vector<T> adq0(nn), adqf(nn), adv0(nn), advf(nn), adt0(nn), adtf(nn);
+        articulus::aba_derivatives(
+            model, ws, dws, q0.data(), v.data(), tau.data(), adq0.data(), adv0.data(), adt0.data());
+        articulus::aba_derivatives(model, ws, dws, qfar.data(), v.data(), tau.data(), adqf.data(),
+            advf.data(), adtf.data());
+        expect_relative_near(adq0, adqf, tol, "far-from-origin aba_derivatives da/dq");
+        expect_relative_near(adv0, advf, tol, "far-from-origin aba_derivatives da/dv");
+        expect_relative_near(adt0, adtf, tol, "far-from-origin aba_derivatives da/dtau");
+
+        // Contacts in LocalWorldAligned are translation-invariant; contacts in World transform
+        // their world-origin torque by p_shift x f under a translation p_shift.
+        const articulus::SpatialForce<T>* const none = nullptr;
+        articulus::ContactSet<T> lwa_set(model,
+            std::vector<articulus::Contact> {
+                { model.frame_index("foot_l"), articulus::ContactKind::Point,
+                    articulus::ReferenceFrame::LocalWorldAligned },
+                { model.frame_index("foot_r"), articulus::ContactKind::Wrench,
+                    articulus::ReferenceFrame::LocalWorldAligned },
+            });
+        std::vector<T> lam(static_cast<std::size_t>(lwa_set.force_dimension()));
+        for (std::size_t i = 0; i < lam.size(); ++i) {
+            lam[i] = T(2.5) * std::cos(T(i + 1));
+        }
+        const articulus::ContactForces<T> lwa_forces { &lwa_set, lam.data() };
+        std::vector<T> cdq0(nn), cdqf(nn), cdv0(nn), cdvf(nn);
+        articulus::rnea_derivatives(model, ws, dws, q0.data(), v.data(), a.data(), none, lwa_forces,
+            cdq0.data(), cdv0.data());
+        articulus::rnea_derivatives(model, ws, dws, qfar.data(), v.data(), a.data(), none,
+            lwa_forces, cdqf.data(), cdvf.data());
+        expect_relative_near(cdq0, cdqf, tol, "far-from-origin rnea_derivatives+LWA dtau/dq");
+        expect_relative_near(cdv0, cdvf, tol, "far-from-origin rnea_derivatives+LWA dtau/dv");
+
+        std::vector<T> cadq0(nn), cadqf(nn), cadv0(nn), cadvf(nn), cadt0(nn), cadtf(nn);
+        articulus::aba_derivatives(model, ws, dws, q0.data(), v.data(), tau.data(), none,
+            lwa_forces, cadq0.data(), cadv0.data(), cadt0.data());
+        articulus::aba_derivatives(model, ws, dws, qfar.data(), v.data(), tau.data(), none,
+            lwa_forces, cadqf.data(), cadvf.data(), cadtf.data());
+        expect_relative_near(cadq0, cadqf, tol, "far-from-origin aba_derivatives+LWA da/dq");
+        expect_relative_near(cadv0, cadvf, tol, "far-from-origin aba_derivatives+LWA da/dv");
+
+        // World-frame wrench contact: check analytical dtau/dq at qfar against finite differences
+        // in double (verifies add_contact_rotation_derivatives adds back the origin shift).
+        if constexpr (std::is_same_v<T, double>) {
+            articulus::ContactSet<T> world_set(model,
+                std::vector<articulus::Contact> {
+                    { model.frame_index("foot_r"), articulus::ContactKind::Wrench,
+                        articulus::ReferenceFrame::World },
+                });
+            const std::vector<T> world_lam { 1.5, -0.8, 2.2, 3.0, -1.7, 0.9 };
+            const articulus::ContactForces<T> world_forces { &world_set, world_lam.data() };
+            std::vector<T> wdq(nn), wdv(nn);
+            articulus::rnea_derivatives(model, ws, dws, qfar.data(), v.data(), a.data(), none,
+                world_forces, wdq.data(), wdv.data());
+            const double eps = 1e-6;
+            std::vector<T> q_plus(static_cast<std::size_t>(nq)),
+                q_minus(static_cast<std::size_t>(nq)), tau_plus(static_cast<std::size_t>(nv)),
+                tau_minus(static_cast<std::size_t>(nv)), delta(static_cast<std::size_t>(nv), T(0));
+            for (int col = 0; col < nv; ++col) {
+                std::fill(delta.begin(), delta.end(), T(0));
+                delta[static_cast<std::size_t>(col)] = eps;
+                articulus::integrate(model, qfar.data(), delta.data(), T(1), q_plus.data());
+                delta[static_cast<std::size_t>(col)] = -eps;
+                articulus::integrate(model, qfar.data(), delta.data(), T(1), q_minus.data());
+                articulus::rnea(model, ws, q_plus.data(), v.data(), a.data(), none, world_forces,
+                    tau_plus.data());
+                articulus::rnea(model, ws, q_minus.data(), v.data(), a.data(), none, world_forces,
+                    tau_minus.data());
+                for (int row = 0; row < nv; ++row) {
+                    const double fd = (tau_plus[static_cast<std::size_t>(row)]
+                                          - tau_minus[static_cast<std::size_t>(row)])
+                        / (2.0 * eps);
+                    expect_near(wdq[static_cast<std::size_t>(row) * nv + col], fd, 1e-5,
+                        "far-from-origin World contact rnea_derivatives dtau/dq vs FD");
+                }
+            }
+        }
+
+        // Centroidal map, inertia, rates, dynamics derivatives, and dense JVP/VJP.
+        std::vector<T> Ag0(static_cast<std::size_t>(6) * nv), Agf(static_cast<std::size_t>(6) * nv),
+            dAg0(static_cast<std::size_t>(6) * nv), dAgf(static_cast<std::size_t>(6) * nv), Ig0(36),
+            Igf(36), h0(6), hf(6);
+        articulus::centroidal_map(model, ws, q0.data(), Ag0.data());
+        articulus::centroidal_map(model, ws, qfar.data(), Agf.data());
+        expect_relative_near(Ag0, Agf, tol, "far-from-origin centroidal_map");
+        articulus::centroidal_map_time_variation(
+            model, ws, q0.data(), v.data(), Ag0.data(), dAg0.data(), Ig0.data(), h0.data());
+        articulus::centroidal_map_time_variation(
+            model, ws, qfar.data(), v.data(), Agf.data(), dAgf.data(), Igf.data(), hf.data());
+        expect_relative_near(Ig0, Igf, tol, "far-from-origin centroidal I_G");
+        expect_relative_near(dAg0, dAgf, tol, "far-from-origin centroidal dA_G");
+        expect_relative_near(
+            h0, hf, std::is_same_v<T, float> ? 5e-5 : 1e-12, "far-from-origin centroidal momentum");
+
+        std::vector<T> Cj0(nn), Cjf(nn), dCj0(nn), dCjf(nn);
+        articulus::coriolis_matrix_jvp(model, ws, dws, q0.data(), v.data(), dq_dir.data(),
+            dv_dir.data(), Cj0.data(), dCj0.data());
+        articulus::coriolis_matrix_jvp(model, ws, dws, qfar.data(), v.data(), dq_dir.data(),
+            dv_dir.data(), Cjf.data(), dCjf.data());
+        expect_relative_near(dCj0, dCjf, tol, "far-from-origin coriolis_matrix_jvp");
+
+        std::vector<T> Cbar(nn, T(0.1)), qb0(static_cast<std::size_t>(nv)),
+            qbf(static_cast<std::size_t>(nv)), vb0(static_cast<std::size_t>(nv)),
+            vbf(static_cast<std::size_t>(nv));
+        articulus::coriolis_matrix_vjp(
+            model, ws, dws, q0.data(), v.data(), Cbar.data(), qb0.data(), vb0.data());
+        articulus::coriolis_matrix_vjp(
+            model, ws, dws, qfar.data(), v.data(), Cbar.data(), qbf.data(), vbf.data());
+        expect_relative_near(qb0, qbf, tol, "far-from-origin coriolis_matrix_vjp q_bar");
+
+        std::vector<T> Abar(static_cast<std::size_t>(6) * nv, T(0.1)),
+            cqb0(static_cast<std::size_t>(nv)), cqbf(static_cast<std::size_t>(nv));
+        articulus::centroidal_map_vjp(model, ws, dws, q0.data(), Abar.data(), cqb0.data());
+        articulus::centroidal_map_vjp(model, ws, dws, qfar.data(), Abar.data(), cqbf.data());
+        expect_relative_near(cqb0, cqbf, tol, "far-from-origin centroidal_map_vjp");
+
+        std::vector<T> dhq0(static_cast<std::size_t>(6) * nv),
+            dhqf(static_cast<std::size_t>(6) * nv), dhdq0(static_cast<std::size_t>(6) * nv),
+            dhdqf(static_cast<std::size_t>(6) * nv), dhdv0(static_cast<std::size_t>(6) * nv),
+            dhdvf(static_cast<std::size_t>(6) * nv), dhda0(static_cast<std::size_t>(6) * nv),
+            dhdaf(static_cast<std::size_t>(6) * nv);
+        articulus::centroidal_dynamics_derivatives(model, ws, q0.data(), v.data(), a.data(),
+            dhq0.data(), dhdq0.data(), dhdv0.data(), dhda0.data());
+        articulus::centroidal_dynamics_derivatives(model, ws, qfar.data(), v.data(), a.data(),
+            dhqf.data(), dhdqf.data(), dhdvf.data(), dhdaf.data());
+        expect_relative_near(dhdq0, dhdqf, tol, "far-from-origin centroidal_dynamics_derivatives");
+    }
+
+    void test_rnea_derivatives_with_mass_matrix()
+    {
+        using T = double;
+        const auto check_model = [](const articulus::Model<T>& model, const char* label) {
+            const int nv = model.nv();
+            const std::size_t nv2 = static_cast<std::size_t>(nv) * nv;
+            Random random(701);
+            std::mt19937 rng(77);
+            std::vector<T> q(static_cast<std::size_t>(model.nq()));
+            articulus::random_configuration(model, rng, q.data());
+            std::vector<T> v(static_cast<std::size_t>(nv)), a(static_cast<std::size_t>(nv));
+            for (int i = 0; i < nv; ++i) {
+                v[static_cast<std::size_t>(i)] = random.uniform(-1.0, 1.0);
+                a[static_cast<std::size_t>(i)] = random.uniform(-1.0, 1.0);
+            }
+            articulus::Workspace<T> ws(model);
+            articulus::DerivativeWorkspace<T> dws(model);
+            std::vector<T> dq0(nv2), dv0(nv2), dq1(nv2), dv1(nv2), mass_rnea(nv2), mass_crba(nv2);
+            articulus::rnea_derivatives(
+                model, ws, dws, q.data(), v.data(), a.data(), dq0.data(), dv0.data());
+            articulus::rnea_derivatives(model, ws, dws, q.data(), v.data(), a.data(), dq1.data(),
+                dv1.data(), mass_rnea.data());
+            articulus::crba(model, ws, q.data(), mass_crba.data());
+            for (std::size_t i = 0; i < nv2; ++i) {
+                expect_near(dq1[i], dq0[i], 1e-12, label);
+                expect_near(dv1[i], dv0[i], 1e-12, label);
+                expect_near(mass_rnea[i], mass_crba[i], 1e-11, label);
+            }
+        };
+        check_model(models::branching_tree<T>(), "branching rnea_derivatives mass");
+        const auto floating = models::floating_hinge<T>();
+        std::vector<T> arm(static_cast<std::size_t>(floating.nv()), T(0.25));
+        check_model(floating.with_armature(arm), "floating+armature rnea_derivatives mass");
+        articulus::Model<T> mimic;
+        mimic.add_root();
+        const auto inertia = articulus::SpatialInertia<T>::from_com(
+            T(1.5), { T(0.05), T(-0.02), T(0.1) }, articulus::Mat3<T>::identity() * T(0.04));
+        const int b1 = mimic.add_body("b1", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+            articulus::SE3<T>::identity(), inertia);
+        const int b2 = mimic.add_body("b2", b1, articulus::JointModel<T>::revolute({ 0, 1, 0 }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.2), T(0), T(0) } }, inertia);
+        mimic.add_mimic_body("m1", b2, articulus::JointModel<T>::revolute({ 1, 0, 0 }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0.15), T(0) } }, b1,
+            T(-0.7), T(0.1), inertia);
+        std::vector<T> m_arm(static_cast<std::size_t>(mimic.nv()), T(0.15));
+        check_model(mimic.with_armature(m_arm), "mimic+armature rnea_derivatives mass");
+    }
+
     TestCases cases()
     {
         return {
@@ -628,10 +920,18 @@ namespace articulus_test::scalar_derivatives
             { "rnea_derivatives_branching_tree", [] { test_rnea_derivatives_branching_tree(); } },
             { "rnea_derivatives_homogeneity", [] { test_rnea_derivatives_homogeneity(); } },
             { "rnea_derivatives_external_forces", [] { test_rnea_derivatives_external_forces(); } },
+            { "rnea_derivatives_with_mass_matrix",
+                [] { test_rnea_derivatives_with_mass_matrix(); } },
             { "inverse_mass_matrix_inverts_crba", [] { test_inverse_mass_matrix_inverts_crba(); } },
             { "aba_derivatives_chain", [] { test_aba_derivatives_chain(); } },
             { "aba_derivatives_branching_tree", [] { test_aba_derivatives_branching_tree(); } },
             { "aba_derivatives_float_wide_chain", [] { test_aba_derivatives_float_wide_chain(); } },
+            { "far_from_origin_invariance<float>",
+                [] { test_far_from_origin_invariance<float>(false); } },
+            { "far_from_origin_invariance<double>",
+                [] { test_far_from_origin_invariance<double>(false); } },
+            { "far_from_origin_invariance_fixed_prefix<float>",
+                [] { test_far_from_origin_invariance<float>(true); } },
         };
     }
 

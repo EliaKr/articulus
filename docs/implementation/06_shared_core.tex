@@ -35,7 +35,7 @@ column storage\\
 context & velocity storage access\\
 \code{CenterOfMassContext} & link masses, cached accelerations, subtree mass and
 moment scratch & per-body scratch layout\\
-\code{ConfigurationContext} & manifold values in $q$ and $v$ & coordinate
+\code{ConfigurationContext} & manifold values in $\boldsymbol{q}$ and $\boldsymbol{v}$ & coordinate
 offsets and device/packed loads\\
 \bottomrule
 \end{tabular}
@@ -71,13 +71,13 @@ Both batched backends use the same caller-facing layout: robot-major. A batch ar
 single-robot arrays stacked, robot $r$'s block at $r$ times their size and in exactly the scalar
 entry order (row-major dense matrices, column-major Jacobians). The state arrays use
 \begin{equation}
-  q[\text{robot}\cdot n_q+\text{coordinate}],
+  \boldsymbol{q}[\text{robot}\cdot n_q+\text{coordinate}],
   \label{eq:batch-layout}
 \end{equation}
-and likewise $v$, $a$, and $\tau$ with $n_v$. External wrenches use
+and likewise $\boldsymbol{v}$, $\boldsymbol{a}$, and $\boldsymbol{\tau}$ with $n_v$. External wrenches use
 \begin{equation}
-  F_{\mathrm{ext}}[(\text{robot}\cdot n_b+\text{body})\cdot 6+\text{component}],
-  \qquad \text{component}=\text{torque }x,y,z,\text{ then force }x,y,z,
+  \boldsymbol{\mathcal{F}}_{\mathrm{ext}}[(\text{robot}\cdot n_b+\text{body})\cdot 6+\text{component}],
+  \qquad \text{component}=\text{torque }\boldsymbol{x},\boldsymbol{y},\boldsymbol{z},\text{ then force }\boldsymbol{x},\boldsymbol{y},\boldsymbol{z},
   \label{eq:batch-external-force-layout}
 \end{equation}
 the memory of one body-local \code{SpatialForce<T>} per body and robot. This is the

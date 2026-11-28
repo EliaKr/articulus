@@ -20,19 +20,24 @@ namespace articulus::simd::detail
     // job(packed_robot, worker, block), which reads and writes the pack through the block. Doing
     // both in one job, on one block of scratch per worker, keeps everything between them in cache
     // and wakes the thread pool once per call.
-    template <bool HasMimic, class T, int Width, class Job>
+    template <bool HasMimic, bool Dynamic = false, class T, int Width, class Job>
     void for_each_block_pack(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, Job&& job)
     {
-        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+        auto run = [&](int packed_robot, int worker) {
             PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                workspace.batch_size() };
+                workspace.batch_size(), workspace.pack_block_end(worker) };
             KinematicsContext<T, Width, HasMimic, true> context { model, workspace,
                 block.input(q, model.nq()), packed_robot, worker };
             block.attach(context);
             articulus::detail::algorithm_core::compute_transforms(context);
             job(packed_robot, worker, block);
-        });
+        };
+        if constexpr (Dynamic) {
+            workspace.parallel_for_dynamic(workspace.packed_batch_size(), run);
+        } else {
+            workspace.parallel_for(workspace.packed_batch_size(), run);
+        }
     }
 
     // for_each_block_pack with the large outputs written through a tile (OutputTile): the job
@@ -44,7 +49,7 @@ namespace articulus::simd::detail
         for_each_output_tile(
             workspace, outputs, [&](int packed_robot, int worker, const OutputTile<T, N>& tile) {
                 PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                    workspace.batch_size() };
+                    workspace.batch_size(), workspace.pack_block_end(worker) };
                 KinematicsContext<T, Width, HasMimic, true> context { model, workspace,
                     block.input(q, model.nq()), packed_robot, worker };
                 block.attach(context);
@@ -60,7 +65,7 @@ namespace articulus::simd::detail
     {
         workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
             PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                workspace.batch_size() };
+                workspace.batch_size(), workspace.pack_block_end(worker) };
             KinematicsContext<T, Width, HasMimic, true> context { model, workspace,
                 block.input(q, model.nq()), packed_robot, worker };
             block.attach(context);

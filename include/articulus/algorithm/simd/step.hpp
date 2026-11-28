@@ -30,6 +30,7 @@
 #include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/simd/contacts_jvp.hpp>
 #include <articulus/algorithm/simd/contacts_vjp.hpp>
+#include <articulus/algorithm/simd/detail/configuration.hpp>
 
 #include <cstddef>
 
@@ -73,6 +74,68 @@ namespace articulus::simd
             }
         }
 
+        // Parallel per-robot y += x over `nv` coordinates per robot.
+        template <class T, int Width>
+        void step_add_robots(
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* x, T* y)
+        {
+            const int nv = model.nv();
+            for_each_step_robot(workspace, [&](int robot) {
+                const std::size_t base = static_cast<std::size_t>(robot) * nv;
+                for (int i = 0; i < nv; ++i) {
+                    y[base + i] += x[base + i];
+                }
+            });
+        }
+
+        // Vectorized q_next = integrate(q, v, dt) on one lane-wise pack (pack_q_next may alias
+        // pack_q).
+        template <class T, int Width>
+        void step_integrate_pack(
+            const Model<T>& model, const T* pack_q, const T* pack_v, T dt, T* pack_q_next)
+        {
+            using P = Pack<T, Width>;
+            const P dt_pack(dt);
+            const auto& q_index = model.q_index();
+            const auto& v_index = model.v_index();
+            const auto& joints = model.joint_models();
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                const int q_offset = q_index[body];
+                if (q_offset < 0) {
+                    continue;
+                }
+                const int v_offset = v_index[body];
+                const auto& variant = joints[body].model;
+                if (std::holds_alternative<RevoluteJoint<T>>(variant)
+                    || std::holds_alternative<PrismaticJoint<T>>(variant)) {
+                    const std::size_t qo = static_cast<std::size_t>(q_offset) * Width;
+                    const std::size_t vo = static_cast<std::size_t>(v_offset) * Width;
+                    (P::load(pack_q + qo) + P::load(pack_v + vo) * dt_pack).store(pack_q_next + qo);
+                    continue;
+                }
+                std::visit(
+                    [&](const auto& joint) {
+                        P joint_q[7];
+                        P joint_v[6];
+                        P joint_q_next[7];
+                        for (int i = 0; i < joint.nq(); ++i) {
+                            joint_q[i]
+                                = P::load(pack_q + static_cast<std::size_t>(q_offset + i) * Width);
+                        }
+                        for (int i = 0; i < joint.nv(); ++i) {
+                            joint_v[i]
+                                = P::load(pack_v + static_cast<std::size_t>(v_offset + i) * Width);
+                        }
+                        integrate_joint<T, Width>(joint, joint_q, joint_v, dt_pack, joint_q_next);
+                        for (int i = 0; i < joint.nq(); ++i) {
+                            joint_q_next[i].store(
+                                pack_q_next + static_cast<std::size_t>(q_offset + i) * Width);
+                        }
+                    },
+                    variant);
+            }
+        }
+
         // Per robot and joint: gathers the joint's coordinates of each array (`nq` entries of
         // the configurations, `nv` of the tangents), calls `visit(joint, ...)` on them and
         // scatters the outputs. Each joint reads all of its inputs before it writes, so the
@@ -93,27 +156,118 @@ namespace articulus::simd
             });
         }
 
-        // q_next = integrate(q, v, dt).
+        // Vectorized q_next = integrate(q, v, dt) over the batch.
         template <class T, int Width>
         void step_integrate(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, T dt, T* q_next)
         {
             const int nq = model.nq();
             const int nv = model.nv();
-            for_each_step_joint(
-                model, workspace, [&](int robot, const auto& joint, int q_offset, int v_offset) {
-                    T joint_q[7];
-                    T joint_v[6];
-                    T joint_q_next[7];
-                    for (int i = 0; i < joint.nq(); ++i) {
-                        joint_q[i] = q[step_index(robot, q_offset + i, nq)];
+            const int batch_size = workspace.batch_size();
+            workspace.parallel_for(
+                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                    PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
+                        batch_size, workspace.pack_block_end(worker) };
+                    T* pack_q = const_cast<T*>(block.input(q, nq));
+                    const T* pack_v = block.input(v, nv);
+                    step_integrate_pack<T, Width>(model, pack_q, pack_v, dt, pack_q);
+                    block.store(pack_q, q_next, nq);
+                });
+        }
+
+        // Fused v_next = v + dt * a and q_next = integrate(q, v_next, dt) in one vectorized pass.
+        template <class T, int Width>
+        void step_advance(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, const T* a, T dt, T* q_next, T* v_next)
+        {
+            const int nq = model.nq();
+            const int nv = model.nv();
+            const int batch_size = workspace.batch_size();
+            const Pack<T, Width> dt_pack(dt);
+            workspace.parallel_for(
+                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                    PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
+                        batch_size, workspace.pack_block_end(worker) };
+                    T* pack_q = const_cast<T*>(block.input(q, nq));
+                    T* pack_v = const_cast<T*>(block.input(v, nv));
+                    const T* pack_a = block.input(a, nv);
+                    for (int i = 0; i < nv; ++i) {
+                        const std::size_t off = static_cast<std::size_t>(i) * Width;
+                        (Pack<T, Width>::load(pack_v + off)
+                            + dt_pack * Pack<T, Width>::load(pack_a + off))
+                            .store(pack_v + off);
                     }
-                    for (int i = 0; i < joint.nv(); ++i) {
-                        joint_v[i] = v[step_index(robot, v_offset + i, nv)];
+                    block.store(pack_v, v_next, nv);
+                    step_integrate_pack<T, Width>(model, pack_q, pack_v, dt, pack_q);
+                    block.store(pack_q, q_next, nq);
+                });
+        }
+
+        // Fused v_next = v + dt * a, dv_next = dv + dt * da, q_next = integrate(q, v_next, dt),
+        // and dq_next = d integrate(q, v_next, dt) [dq, dv_next] in one parallel pass.
+        template <class T, int Width>
+        void step_advance_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, const T* a, const T* dq, const T* dv, const T* da, T dt, T* q_next,
+            T* v_next, T* dq_next, T* dv_next)
+        {
+            const int nq = model.nq();
+            const int nv = model.nv();
+            const int batch_size = workspace.batch_size();
+            const Pack<T, Width> dt_pack(dt);
+            const auto& q_index = model.q_index();
+            const auto& v_index = model.v_index();
+            const auto& joints = model.joint_models();
+            workspace.parallel_for(
+                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                    const int first = packed_robot * Width;
+                    PackBlock<T, Width> block { workspace.pack_block(worker), first, batch_size,
+                        workspace.pack_block_end(worker) };
+                    T* pack_q = const_cast<T*>(block.input(q, nq));
+                    T* pack_v = const_cast<T*>(block.input(v, nv));
+                    const T* pack_a = block.input(a, nv);
+                    T* pack_dv
+                        = dv != nullptr ? const_cast<T*>(block.input(dv, nv)) : block.output(nv);
+                    const T* pack_da = block.input(da, nv);
+                    for (int i = 0; i < nv; ++i) {
+                        const std::size_t off = static_cast<std::size_t>(i) * Width;
+                        (Pack<T, Width>::load(pack_v + off)
+                            + dt_pack * Pack<T, Width>::load(pack_a + off))
+                            .store(pack_v + off);
+                        (Pack<T, Width>::load(pack_dv + off)
+                            + dt_pack * Pack<T, Width>::load(pack_da + off))
+                            .store(pack_dv + off);
                     }
-                    joint.integrate(joint_q, joint_v, dt, joint_q_next);
-                    for (int i = 0; i < joint.nq(); ++i) {
-                        q_next[step_index(robot, q_offset + i, nq)] = joint_q_next[i];
+                    block.store(pack_v, v_next, nv);
+                    block.store(pack_dv, dv_next, nv);
+                    step_integrate_pack<T, Width>(model, pack_q, pack_v, dt, pack_q);
+                    block.store(pack_q, q_next, nq);
+
+                    const int lanes = block.lanes();
+                    for (int lane = 0; lane < lanes; ++lane) {
+                        const int robot = first + lane;
+                        for (int body = 0; body < model.num_bodies(); ++body) {
+                            if (q_index[body] < 0) {
+                                continue;
+                            }
+                            const auto& joint = joints[body];
+                            const int v_offset = v_index[body];
+                            T joint_v[6];
+                            T joint_dq[6];
+                            T joint_dv[6];
+                            T joint_dq_next[6];
+                            for (int i = 0; i < joint.nv(); ++i) {
+                                const std::size_t entry = step_index(robot, v_offset + i, nv);
+                                joint_v[i]
+                                    = pack_v[static_cast<std::size_t>(v_offset + i) * Width + lane];
+                                joint_dq[i] = dq != nullptr ? dq[entry] : T(0);
+                                joint_dv[i] = pack_dv[static_cast<std::size_t>(v_offset + i) * Width
+                                    + lane];
+                            }
+                            joint.integrate_jvp(joint_v, dt, joint_dq, joint_dv, joint_dq_next);
+                            for (int i = 0; i < joint.nv(); ++i) {
+                                dq_next[step_index(robot, v_offset + i, nv)] = joint_dq_next[i];
+                            }
+                        }
                     }
                 });
         }
@@ -182,15 +336,40 @@ namespace articulus::simd
             const T* v_next, const T* q_next_bar, const T* v_next_bar)
         {
             auto& storage = workspace.step_storage();
-            const std::size_t count = step_size(model, workspace);
-            step_integrate_vjp(model, workspace, v_next, dt, q_next_bar, storage.q_bar.data(),
-                storage.v_bar.data());
-            if (v_next_bar != nullptr) {
-                step_add(v_next_bar, storage.v_bar.data(), count);
-            }
-            for (std::size_t entry = 0; entry < count; ++entry) {
-                storage.a_bar[entry] = dt * storage.v_bar[entry];
-            }
+            T* const q_bar = storage.q_bar.data();
+            T* const v_bar = storage.v_bar.data();
+            T* const a_bar = storage.a_bar.data();
+            const int nv = model.nv();
+            const auto& q_index = model.q_index();
+            const auto& v_index = model.v_index();
+            const auto& joints = model.joint_models();
+            for_each_step_robot(workspace, [&](int robot) {
+                for (int body = 0; body < model.num_bodies(); ++body) {
+                    if (q_index[body] < 0) {
+                        continue;
+                    }
+                    const auto& joint = joints[body];
+                    const int v_offset = v_index[body];
+                    T joint_v[6];
+                    T joint_bar[6];
+                    T joint_q_bar[6];
+                    T joint_v_bar[6];
+                    for (int i = 0; i < joint.nv(); ++i) {
+                        const std::size_t entry = step_index(robot, v_offset + i, nv);
+                        joint_v[i] = v_next[entry];
+                        joint_bar[i] = q_next_bar != nullptr ? q_next_bar[entry] : T(0);
+                    }
+                    joint.integrate_vjp(joint_v, dt, joint_bar, joint_q_bar, joint_v_bar);
+                    for (int i = 0; i < joint.nv(); ++i) {
+                        const std::size_t entry = step_index(robot, v_offset + i, nv);
+                        q_bar[entry] = joint_q_bar[i];
+                        const T vb
+                            = joint_v_bar[i] + (v_next_bar != nullptr ? v_next_bar[entry] : T(0));
+                        v_bar[entry] = vb;
+                        a_bar[entry] = dt * vb;
+                    }
+                }
+            });
         }
 
         // q_bar += the integration's, v_bar += v_bar_total (both in storage).
@@ -199,14 +378,66 @@ namespace articulus::simd
             const Model<T>& model, Workspace<T, Width>& workspace, T* q_bar, T* v_bar)
         {
             auto& storage = workspace.step_storage();
-            const std::size_t count = step_size(model, workspace);
-            step_add(storage.q_bar.data(), q_bar, count);
-            step_add(storage.v_bar.data(), v_bar, count);
+            const T* const dq = storage.q_bar.data();
+            const T* const dv = storage.v_bar.data();
+            const int nv = model.nv();
+            for_each_step_robot(workspace, [&](int robot) {
+                const std::size_t base = static_cast<std::size_t>(robot) * nv;
+                for (int i = 0; i < nv; ++i) {
+                    q_bar[base + i] += dq[base + i];
+                    v_bar[base + i] += dv[base + i];
+                }
+            });
         }
 
         template <class T> void validate_step(T dt)
         {
             articulus::detail::require_finite(dt, "step dt");
+        }
+
+        // Fused ABA + v_next = v + dt * a + q_next = integrate(q, v_next, dt) in one pack pass.
+        template <bool HasMimic, class T, int Width>
+        void step_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, const T* tau, T dt, const T* external_forces,
+            const ContactForces<T>* contacts, T* q_next, T* v_next)
+        {
+            const ContactSetView<T> contact_arrays = contact_view(contacts);
+            const int nq = model.nq();
+            const int nv = model.nv();
+            const Pack<T, Width> dt_pack(dt);
+            auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+                    T* pack_q = workspace.pack_block(worker);
+                    const T* pack_v = block.input(v, nv);
+                    const T* pack_tau = block.input(tau, nv);
+                    T* pack_a = block.output(nv);
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_v,
+                        nullptr, packed_robot, external_forces, nullptr, pack_tau, pack_a };
+                    context.slot = worker;
+                    block.attach(context);
+                    attach_contacts(context, contacts, contact_arrays);
+                    if constexpr (HasMimic) {
+                        context.mimic_storage = clusters;
+                    }
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                    if constexpr (HasMimic) {
+                        articulus::detail::algorithm_core::aba_clustered(
+                            context, workspace.root_acceleration(packed_robot));
+                    } else {
+                        articulus::detail::algorithm_core::aba(
+                            context, workspace.root_acceleration(packed_robot));
+                    }
+                    for (int i = 0; i < nv; ++i) {
+                        const std::size_t off = static_cast<std::size_t>(i) * Width;
+                        (Pack<T, Width>::load(pack_v + off)
+                            + dt_pack * Pack<T, Width>::load(pack_a + off))
+                            .store(pack_a + off);
+                    }
+                    block.store(pack_a, v_next, nv);
+                    step_integrate_pack<T, Width>(model, pack_q, pack_a, dt, pack_q);
+                    block.store(pack_q, q_next, nq);
+                });
         }
 
         template <class T, int Width>
@@ -215,11 +446,24 @@ namespace articulus::simd
             T* q_next, T* v_next)
         {
             validate_step(dt);
-            auto& storage = workspace.step_storage();
-            T* a = storage.a.data();
-            aba_impl<true>(model, workspace, q, v, tau, external_forces, a, contacts);
-            step_axpy(v, dt, a, v_next, step_size(model, workspace));
-            step_integrate(model, workspace, q, v_next, dt, q_next);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            const std::size_t robots = static_cast<std::size_t>(workspace.batch_size());
+            articulus::detail::require_buffer(q, robots * model.nq(), "q input");
+            articulus::detail::require_buffer(v, robots * model.nv(), "v input");
+            articulus::detail::require_buffer(tau, robots * model.nv(), "tau input");
+            articulus::detail::require_buffer(q_next, robots * model.nq(), "q_next output");
+            articulus::detail::require_buffer(v_next, robots * model.nv(), "v_next output");
+#endif
+            validate_contacts(model, workspace, contacts);
+            workspace.invalidate_body_state();
+            if (model.num_mimic_joints() > 0) {
+                step_pass<true>(
+                    model, workspace, q, v, tau, dt, external_forces, contacts, q_next, v_next);
+            } else {
+                step_pass<false>(
+                    model, workspace, q, v, tau, dt, external_forces, contacts, q_next, v_next);
+            }
         }
 
         template <class T, int Width>
@@ -232,13 +476,10 @@ namespace articulus::simd
             auto& storage = workspace.step_storage();
             T* a = storage.a.data();
             T* da = storage.da.data();
-            const std::size_t count = step_size(model, workspace);
             aba_jvp_impl<true>(model, workspace, q, v, tau, dq, dv, dtau, external_forces,
                 external_force_tangents, a, da, contacts);
-            step_axpy(v, dt, a, v_next, count);
-            step_axpy(dv, dt, da, dv_next, count);
-            step_integrate_jvp(model, workspace, v_next, dt, dq, dv_next, dq_next);
-            step_integrate(model, workspace, q, v_next, dt, q_next);
+            step_advance_jvp(
+                model, workspace, q, v, a, dq, dv, da, dt, q_next, v_next, dq_next, dv_next);
         }
 
         template <class T, int Width>
@@ -265,7 +506,7 @@ namespace articulus::simd
             }
             T* effective = workspace.step_storage().tau.data();
             detail::contact_jacobian_transpose_matvec(model, workspace, *applied, q, effective);
-            step_add(tau, effective, step_size(model, workspace));
+            step_add_robots(model, workspace, tau, effective);
             return effective;
         }
 
@@ -281,8 +522,7 @@ namespace articulus::simd
             const ConstraintResult<T> result
                 = simd::detail::constrained_aba(model, workspace, set, q, v, effective, settings, a,
                     lambda, references, ConstraintExternal<T> { external_forces });
-            step_axpy(v, dt, a, v_next, step_size(model, workspace));
-            step_integrate(model, workspace, q, v_next, dt, q_next);
+            step_advance(model, workspace, q, v, a, dt, q_next, v_next);
             return result;
         }
 
@@ -296,7 +536,6 @@ namespace articulus::simd
         {
             validate_step(dt);
             auto& storage = workspace.step_storage();
-            const std::size_t count = step_size(model, workspace);
             const T* effective = tau;
             const T* deffective = dtau;
             if (applied != nullptr) {
@@ -304,9 +543,9 @@ namespace articulus::simd
                 T* dy = storage.dtau.data();
                 detail::contact_jacobian_transpose_matvec_jvp(
                     model, workspace, *applied, q, dq, y, dy);
-                step_add(tau, y, count);
+                step_add_robots(model, workspace, tau, y);
                 if (dtau != nullptr) {
-                    step_add(dtau, dy, count);
+                    step_add_robots(model, workspace, dtau, dy);
                 }
                 effective = y;
                 deffective = dy;
@@ -316,10 +555,8 @@ namespace articulus::simd
             const ConstraintResult<T> result = simd::detail::constrained_aba_jvp(model, workspace,
                 set, q, v, effective, dq, dv, deffective, settings, a, lambda, da, dlambda,
                 references, ConstraintExternal<T> { external_forces, external_force_tangents });
-            step_axpy(v, dt, a, v_next, count);
-            step_axpy(dv, dt, da, dv_next, count);
-            step_integrate_jvp(model, workspace, v_next, dt, dq, dv_next, dq_next);
-            step_integrate(model, workspace, q, v_next, dt, q_next);
+            step_advance_jvp(
+                model, workspace, q, v, a, dq, dv, da, dt, q_next, v_next, dq_next, dv_next);
             return result;
         }
 
@@ -344,7 +581,7 @@ namespace articulus::simd
                 T* applied_q_bar = storage.da.data();
                 detail::contact_jacobian_transpose_matvec_vjp(
                     model, workspace, *applied, q, tau_bar, storage.dtau.data(), applied_q_bar);
-                step_add(applied_q_bar, q_bar, step_size(model, workspace));
+                step_add_robots(model, workspace, applied_q_bar, q_bar);
             }
             step_reverse_finish(model, workspace, q_bar, v_bar);
             return result;
@@ -371,7 +608,10 @@ namespace articulus::simd
     }
 
     // clang-format off
-    /** @overload @brief With given contact forces, as `aba`'s (`contacts.forces[env * force_dimension + entry]`). */
+    /**
+     * @overload
+     * @brief With given contact forces, as `aba`'s (`contacts.forces[env * force_dimension + entry]`).
+     */
     // clang-format on
     template <class T, int Width>
     void step(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
@@ -383,7 +623,8 @@ namespace articulus::simd
 
     // clang-format off
     /**
-     * @overload @brief With body-local wrenches, as `aba`'s
+     * @overload
+     * @brief With body-local wrenches, as `aba`'s
      * (`external_forces[(env * num_bodies + body) * 6 + component]`), and given contact forces;
      * either may be null.
      */
@@ -470,8 +711,8 @@ namespace articulus::simd
     // clang-format off
     /**
      * @overload @brief With body-local wrenches and contacts (either null). The wrenches'
-     * cotangent is @f$J_i(q)ar	au@f$ per body, the bodies' local velocities at
-     * @f$v=ar	au@f$ (`forward_velocities`).
+     * cotangent is @f$J_i(q)\bar\tau@f$ per body, the bodies' local velocities at
+     * @f$v=\bar\tau@f$ (`forward_velocities`).
      */
     // clang-format on
     template <class T, int Width>

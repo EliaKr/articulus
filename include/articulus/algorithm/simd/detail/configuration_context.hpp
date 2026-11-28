@@ -19,9 +19,6 @@ namespace articulus::simd::detail
         T* q_output { };
         T* v_output { };
         int packed_robot { };
-        // Where the arrays above are: the pack's block (PackBlock::attach sets Width and 0).
-        int io_batch_size { workspace.batch_size() };
-        int io_base { packed_robot * Width };
 
         int joint_count() const { return model.num_bodies(); }
         int q_index(int joint) const { return model.q_index()[joint]; }
@@ -34,16 +31,15 @@ namespace articulus::simd::detail
             value_type joint_v[6] { };
             value_type joint_q_next[7] { };
             const auto& joint_model = model.joint_models()[joint];
-            load_joint(q, qi, io_batch_size, io_base, joint_q, joint_model.nq());
-            load_joint(
-                v, model.v_index()[joint], io_batch_size, io_base, joint_v, joint_model.nv());
+            load_joint(q, qi, joint_q, joint_model.nq());
+            load_joint(v, model.v_index()[joint], joint_v, joint_model.nv());
             std::visit(
                 [&](const auto& value) {
                     articulus::simd::detail::integrate_joint(
                         value, joint_q, joint_v, dt, joint_q_next);
                 },
                 joint_model.model);
-            store_joint(q_output, qi, io_batch_size, io_base, joint_q_next, joint_model.nq());
+            store_joint(q_output, qi, joint_q_next, joint_model.nq());
         }
 
         void interpolate_joint(int joint, value_type alpha) const
@@ -54,8 +50,8 @@ namespace articulus::simd::detail
             value_type tangent[6] { };
             value_type interpolated[7] { };
             const auto& joint_model = model.joint_models()[joint];
-            load_joint(q_from, qi, io_batch_size, io_base, from, joint_model.nq());
-            load_joint(q_to, qi, io_batch_size, io_base, to, joint_model.nq());
+            load_joint(q_from, qi, from, joint_model.nq());
+            load_joint(q_to, qi, to, joint_model.nq());
             std::visit(
                 [&](const auto& value) {
                     articulus::simd::detail::difference_joint(value, from, to, tangent);
@@ -63,7 +59,7 @@ namespace articulus::simd::detail
                         value, from, tangent, alpha, interpolated);
                 },
                 joint_model.model);
-            store_joint(q_output, qi, io_batch_size, io_base, interpolated, joint_model.nq());
+            store_joint(q_output, qi, interpolated, joint_model.nq());
         }
 
         void difference_joint(int joint) const
@@ -73,15 +69,14 @@ namespace articulus::simd::detail
             value_type to[7] { };
             value_type tangent[6] { };
             const auto& joint_model = model.joint_models()[joint];
-            load_joint(q_from, qi, io_batch_size, io_base, from, joint_model.nq());
-            load_joint(q_to, qi, io_batch_size, io_base, to, joint_model.nq());
+            load_joint(q_from, qi, from, joint_model.nq());
+            load_joint(q_to, qi, to, joint_model.nq());
             std::visit(
                 [&](const auto& value) {
                     articulus::simd::detail::difference_joint(value, from, to, tangent);
                 },
                 joint_model.model);
-            store_joint(v_output, model.v_index()[joint], io_batch_size, io_base, tangent,
-                joint_model.nv());
+            store_joint(v_output, model.v_index()[joint], tangent, joint_model.nv());
         }
 
         value_type joint_distance_squared(int joint) const
@@ -92,8 +87,8 @@ namespace articulus::simd::detail
             value_type tangent[6] { };
             value_type squared_distance { };
             const auto& joint_model = model.joint_models()[joint];
-            load_joint(q_from, qi, io_batch_size, io_base, from, joint_model.nq());
-            load_joint(q_to, qi, io_batch_size, io_base, to, joint_model.nq());
+            load_joint(q_from, qi, from, joint_model.nq());
+            load_joint(q_to, qi, to, joint_model.nq());
             std::visit(
                 [&](const auto& value) {
                     articulus::simd::detail::difference_joint(value, from, to, tangent);
@@ -115,8 +110,7 @@ namespace articulus::simd::detail
                         static_cast<const T*>(nullptr), false, output);
                 },
                 joint_model.model);
-            store_joint(
-                q_output, model.q_index()[joint], io_batch_size, io_base, output, joint_model.nq());
+            store_joint(q_output, model.q_index()[joint], output, joint_model.nq());
         }
 
         void neutral_joint(int joint) const
@@ -129,8 +123,7 @@ namespace articulus::simd::detail
                         model.upper_q_limits().data() + model.q_index()[joint], true, output);
                 },
                 joint_model.model);
-            store_joint(
-                q_output, model.q_index()[joint], io_batch_size, io_base, output, joint_model.nq());
+            store_joint(q_output, model.q_index()[joint], output, joint_model.nq());
         }
     };
 

@@ -176,6 +176,15 @@ namespace articulus::simd
             external_forces_(static_cast<std::size_t>(6) * model.num_bodies() * batch_size)
         { }
 
+        /** @brief A batch whose workspace runs on `team` (see `ExternalThreadTeam`). */
+        Batch(const Model<T>& model, int batch_size, ExternalThreadTeam team) :
+            model_(&model),
+            state_(model, batch_size),
+            workspace_(model, batch_size, team),
+            jacobian_(static_cast<std::size_t>(6) * model.nv() * batch_size),
+            external_forces_(static_cast<std::size_t>(6) * model.num_bodies() * batch_size)
+        { }
+
         Batch(const Batch&) = delete;
         Batch& operator=(const Batch&) = delete;
 
@@ -209,6 +218,17 @@ namespace articulus::simd
             state_.q = source.q;
             state_.v = source.v;
             state_.a = source.a;
+            workspace_.invalidate_body_state();
+            jacobian_valid_ = false;
+            generalized_accelerations_valid_ = false;
+        }
+
+        /**
+         * @brief Forget every computed result (body state, the Jacobian, the accelerations), after
+         * the state was written in place, e.g. through `q_data()`.
+         */
+        void invalidate_state()
+        {
             workspace_.invalidate_body_state();
             jacobian_valid_ = false;
             generalized_accelerations_valid_ = false;
@@ -270,8 +290,9 @@ namespace articulus::simd
             generalized_accelerations_valid_ = false;
         }
 
-        /** @copydoc Workspace::upload_inertias(const std::vector<int>&, const
-         * std::vector<SpatialInertia<T>>&) */
+        // clang-format off
+        /** @copydoc Workspace::upload_inertias(const std::vector<int>&, const std::vector<SpatialInertia<T>>&) */
+        // clang-format on
         void upload_inertias(
             const std::vector<int>& robots, const std::vector<SpatialInertia<T>>& inertias)
         {
@@ -329,10 +350,9 @@ namespace articulus::simd
             generalized_accelerations_valid_ = false;
         }
 
-        /**
-         * @copydoc Workspace::upload_friction(const std::vector<int>&, const std::vector<T>&, const
-         * std::vector<T>&)
-         */
+        // clang-format off
+        /** @copydoc Workspace::upload_friction(const std::vector<int>&, const std::vector<T>&, const std::vector<T>&) */
+        // clang-format on
         void upload_friction(const std::vector<int>& robots, const std::vector<T>& friction,
             const std::vector<T>& velocity_scale)
         {
@@ -387,10 +407,17 @@ namespace articulus::simd
             }
 #endif
             const int count = model_->num_bodies();
-            workspace_.parallel_for(batch_size(), [&](int robot) {
+            const int total = batch_size();
+            workspace_.parallel_for(workspace_.packed_batch_size(), [&](int packed_robot) {
+                const int base = packed_robot * Width;
+                const int lanes = std::min(Width, total - base);
                 for (int body = 0; body < count; ++body) {
-                    output[static_cast<std::size_t>(robot) * count + body]
-                        = workspace_.body_pose(body, robot);
+                    const auto& packed
+                        = workspace_.pose_data()[workspace_.body_index(body, packed_robot)];
+                    Workspace<T, Width>::unpack_pose_lanes(
+                        packed, lanes, [&](int lane, const SE3<T>& pose) {
+                            output[static_cast<std::size_t>(base + lane) * count + body] = pose;
+                        });
                 }
             });
         }
@@ -408,10 +435,17 @@ namespace articulus::simd
             }
 #endif
             const int count = model_->num_frames();
-            workspace_.parallel_for(batch_size(), [&](int robot) {
+            const int total = batch_size();
+            workspace_.parallel_for(workspace_.packed_batch_size(), [&](int packed_robot) {
+                const int base = packed_robot * Width;
+                const int lanes = std::min(Width, total - base);
                 for (int frame = 0; frame < count; ++frame) {
-                    output[static_cast<std::size_t>(robot) * count + frame]
-                        = workspace_.frame_pose(frame, robot);
+                    const auto& packed
+                        = workspace_.frame_pose_data()[workspace_.frame_index(frame, packed_robot)];
+                    Workspace<T, Width>::unpack_pose_lanes(
+                        packed, lanes, [&](int lane, const SE3<T>& pose) {
+                            output[static_cast<std::size_t>(base + lane) * count + frame] = pose;
+                        });
                 }
             });
         }
@@ -501,11 +535,23 @@ namespace articulus::simd
             }
 #endif
             const int count = model_->num_bodies();
-            workspace_.parallel_for(batch_size(), [&](int robot) {
+            const int total = batch_size();
+            const auto* motions = acceleration ? workspace_.a_data() : workspace_.v_data();
+            workspace_.parallel_for(workspace_.packed_batch_size(), [&](int packed_robot) {
+                const int base = packed_robot * Width;
+                const int lanes = std::min(Width, total - base);
                 for (int body = 0; body < count; ++body) {
-                    output[static_cast<std::size_t>(robot) * count + body] = acceleration
-                        ? workspace_.body_acceleration(body, robot, reference)
-                        : workspace_.body_velocity(body, robot, reference);
+                    SpatialMotion<Pack<T, Width>> value
+                        = motions[workspace_.body_index(body, packed_robot)];
+                    if (reference != ReferenceFrame::Local) {
+                        value = articulus::express_motion(value,
+                            workspace_.pose_data()[workspace_.body_index(body, packed_robot)],
+                            reference);
+                    }
+                    Workspace<T, Width>::unpack_motion_lanes(
+                        value, lanes, [&](int lane, const SpatialMotion<T>& motion) {
+                            output[static_cast<std::size_t>(base + lane) * count + body] = motion;
+                        });
                 }
             });
         }
@@ -535,11 +581,26 @@ namespace articulus::simd
             }
 #endif
             const int count = model_->num_frames();
-            workspace_.parallel_for(batch_size(), [&](int robot) {
+            const int total = batch_size();
+            const auto* motions
+                = acceleration ? workspace_.frame_a_data() : workspace_.frame_v_data();
+            workspace_.parallel_for(workspace_.packed_batch_size(), [&](int packed_robot) {
+                const int base = packed_robot * Width;
+                const int lanes = std::min(Width, total - base);
                 for (int frame = 0; frame < count; ++frame) {
-                    output[static_cast<std::size_t>(robot) * count + frame] = acceleration
-                        ? workspace_.frame_acceleration(frame, robot, reference)
-                        : workspace_.frame_velocity(frame, robot, reference);
+                    SpatialMotion<Pack<T, Width>> value
+                        = motions[workspace_.frame_index(frame, packed_robot)];
+                    if (reference != ReferenceFrame::Local) {
+                        const int body = model_->frames()[frame].parent_body;
+                        const auto& body_pose
+                            = workspace_.pose_data()[workspace_.body_index(body, packed_robot)];
+                        value = articulus::express_motion(
+                            value, body_pose * workspace_.frame_transform_data()[frame], reference);
+                    }
+                    Workspace<T, Width>::unpack_motion_lanes(
+                        value, lanes, [&](int lane, const SpatialMotion<T>& motion) {
+                            output[static_cast<std::size_t>(base + lane) * count + frame] = motion;
+                        });
                 }
             });
         }

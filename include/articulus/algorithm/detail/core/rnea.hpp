@@ -8,18 +8,40 @@
 namespace articulus::detail::algorithm_core
 {
 
+    template <class Context, class = void> struct has_external_forces_query : std::false_type
+    {
+    };
+    template <class Context>
+    struct has_external_forces_query<Context,
+        std::void_t<decltype(std::declval<const Context&>().has_external_forces())>>
+        : std::true_type
+    {
+    };
+
+    template <class Context> ARTICULUS_HD bool context_has_external_forces(const Context& c)
+    {
+        if constexpr (has_external_forces_query<Context>::value) {
+            return c.has_external_forces();
+        }
+        return true;
+    }
+
     template <class Context> ARTICULUS_HD void initialize_rnea_forces(Context& context)
     {
         contact_wrenches_hook(context);
+        const bool has_external = context_has_external_forces(context);
         for (int body = 0; body < context.body_count(); ++body) {
             const auto& velocity = context.velocity(body);
-            const auto momentum = context.inertia(body).momentum(velocity);
-            context.force(body) = context.inertia(body).mul(context.acceleration(body))
-                + cross_force(velocity, momentum);
+            const auto& inertia = context.inertia(body);
+            const auto momentum = inertia.momentum(velocity);
+            context.force(body)
+                = inertia.mul(context.acceleration(body)) + cross_force(velocity, momentum);
 
-            const auto external = context.external_force(body);
-            context.force(body).torque -= external.torque;
-            context.force(body).force -= external.force;
+            if (has_external) {
+                const auto external = context.external_force(body);
+                context.force(body).torque -= external.torque;
+                context.force(body).force -= external.force;
+            }
         }
     }
 
@@ -28,8 +50,8 @@ namespace articulus::detail::algorithm_core
         for (int body = context.body_count() - 1; body >= 0; --body) {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
-                const auto value
-                    = motion_force_dot(context.joint_subspace(body, column), context.force(body));
+                const auto value = motion_force_dot_typed(context.subspace_kind(body, column),
+                    context.joint_subspace(body, column), context.force(body));
                 context.store_torque(body, column, value);
             }
 

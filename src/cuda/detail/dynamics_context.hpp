@@ -45,6 +45,7 @@ namespace articulus::cuda::detail
         // matrix row-major and contiguous.
         T* dtau_dq_output { nullptr };
         T* dtau_dv_output { nullptr };
+        T* mass_matrix_output { nullptr };
 
         // JVP (rnea_jvp/mass_matvec/aba_jvp/inverse_mass_matvec) tangent inputs and
         // scratch; only set by those kernels. dq_input/dv_input/da_input and
@@ -441,6 +442,22 @@ namespace articulus::cuda::detail
             matrix_element(dtau_dv_output, static_cast<std::size_t>(row) * model.nv + k) = value;
         }
 
+        __device__ void store_rnea_mass_entry(int row, int k, T value)
+        {
+            matrix_element(mass_matrix_output, static_cast<std::size_t>(row) * model.nv + k)
+                = value;
+            if (k != row) {
+                matrix_element(mass_matrix_output, static_cast<std::size_t>(k) * model.nv + row)
+                    = value;
+            }
+        }
+
+        __device__ void add_rnea_mass_diagonal(int coordinate, T value)
+        {
+            matrix_element(mass_matrix_output,
+                static_cast<std::size_t>(coordinate) * model.nv + coordinate) += value;
+        }
+
         __device__ void store_dtau_dq(int body, int column, int k, T value)
         {
             store_dtau_dq_entry(model.v_index[body] + column, k, value);
@@ -821,7 +838,19 @@ namespace articulus::cuda::detail
         }
 
         __device__ const int* mimic_minv_start() const { return workspace.mimic_layout.start; }
-        __device__ bool cluster_positive(T value) const { return value > T(0); }
+
+        // With validation off nothing is checked, as valid_joint_inertia(): a pivot that is not
+        // positive then gives a NaN factor rather than a half-factored block.
+        __device__ bool cluster_positive(T value) const
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            return value > T(0);
+#else
+            (void)value;
+            return true;
+#endif
+        }
+
         __device__ T cluster_sqrt(T value) const { return math::sqrt(value); }
 
         __device__ void store_torque(int body, int column, T value)

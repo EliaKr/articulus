@@ -4,11 +4,19 @@
 #include <articulus/algorithm/jacobian_time_derivative.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/rnea.hpp>
+#include <articulus/algorithm/simd/aba_derivatives.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
+#include <articulus/algorithm/simd/crba.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/simd.hpp>
 
+#include <algorithm>
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -139,6 +147,189 @@ namespace articulus_test::simd_errors
         articulus::BatchState<T> accelerations(model, 1);
         expect_throws_as<std::logic_error>([&] { batch.download_accelerations(accelerations); },
             "SIMD generalized acceleration download before ABA is not rejected");
+    }
+
+    // The Batch and BatchView overloads with caller outputs check those outputs and the model,
+    // like the workspace overloads.
+    void test_batch_overload_outputs()
+    {
+        using T = float;
+        constexpr int width = 4;
+        constexpr int batch_size = 3;
+        const auto model = models::revolute_with_tool<T>();
+        const auto other = models::revolute_with_tool<T>();
+        articulus::simd::Batch<T, width> batch(model, batch_size);
+        articulus::BatchState<T> state(model, batch_size);
+        articulus::simd::BatchView<T, width> view(model, state);
+        std::vector<T> matrix(static_cast<std::size_t>(model.nv()) * model.nv() * batch_size);
+        T* none = nullptr;
+        const auto check = [&](auto& target, const char* what) {
+            expect_throws_as<std::invalid_argument>(
+                [&] { articulus::simd::crba(model, target, none); },
+                std::string(what) + " crba accepts a null M");
+            expect_throws_as<std::invalid_argument>(
+                [&] { articulus::simd::crba(other, target, matrix.data()); },
+                std::string(what) + " crba accepts another model");
+            expect_throws_as<std::invalid_argument>(
+                [&] { articulus::simd::inverse_mass_matrix(model, target, none); },
+                std::string(what) + " inverse_mass_matrix accepts a null Minv");
+            expect_throws_as<std::invalid_argument>(
+                [&] { articulus::simd::rnea_derivatives(model, target, matrix.data(), none); },
+                std::string(what) + " rnea_derivatives accepts a null dtau_dv");
+            expect_throws_as<std::invalid_argument>(
+                [&] {
+                    articulus::simd::aba_derivatives(
+                        model, target, matrix.data(), matrix.data(), none);
+                },
+                std::string(what) + " aba_derivatives accepts a null ddq_dtau");
+        };
+        check(batch, "Batch");
+        check(view, "BatchView");
+    }
+
+    // The constrained calls check their coordinate and force arrays before writing anything (the
+    // direct solver would otherwise copy v into v_plus first), the impulse VJP its v_plus_bar.
+    void test_constrained_buffers()
+    {
+        using T = double;
+        constexpr int width = articulus::simd::native_width_v<T>;
+        constexpr int batch = 3;
+        auto model = models::branching_tree<T>();
+        const int tip = model.add_frame("contact", model.num_bodies() - 1);
+        const articulus::ContactSet<T> set(
+            model, { { tip, articulus::ContactKind::Point, articulus::ReferenceFrame::Local } });
+        articulus::simd::Workspace<T, width> workspace(model, batch, 1);
+        const std::size_t nv = static_cast<std::size_t>(model.nv()) * batch;
+        const std::size_t m = static_cast<std::size_t>(set.force_dimension());
+        std::vector<T> q(static_cast<std::size_t>(model.nq()) * batch);
+        for (int robot = 0; robot < batch; ++robot) {
+            articulus::neutral(model, q.data() + static_cast<std::size_t>(robot) * model.nq());
+        }
+        const std::vector<T> x(nv, T(0.1));
+        std::vector<T> out(nv), out2(nv), out3(nv), forces(m * batch), G(m * m * batch);
+        T* none = nullptr;
+        for (const auto solver :
+            { articulus::ConstraintSolver::Recursive, articulus::ConstraintSolver::Direct }) {
+            articulus::ConstraintSettings<T> settings;
+            settings.solver = solver;
+            const std::string where = solver == articulus::ConstraintSolver::Direct
+                ? " (direct solver)"
+                : " (recursive solver)";
+            const auto rejects = [&](auto&& call, const std::string& what) {
+                expect_throws_as<std::invalid_argument>(call, what + where);
+            };
+            rejects(
+                [&] {
+                    articulus::simd::constrained_aba(model, workspace, set, q.data(), none,
+                        x.data(), settings, out.data(), forces.data());
+                },
+                "constrained_aba accepts a null v");
+            rejects(
+                [&] {
+                    articulus::simd::constrained_aba(model, workspace, set, q.data(), x.data(),
+                        none, settings, out.data(), forces.data());
+                },
+                "constrained_aba accepts a null tau");
+            rejects(
+                [&] {
+                    articulus::simd::constrained_aba(model, workspace, set, q.data(), x.data(),
+                        x.data(), settings, none, forces.data());
+                },
+                "constrained_aba accepts a null a");
+            rejects(
+                [&] {
+                    articulus::simd::constrained_aba(model, workspace, set, q.data(), x.data(),
+                        x.data(), settings, out.data(), none);
+                },
+                "constrained_aba accepts a null lambda");
+            std::fill(out.begin(), out.end(), T(7));
+            rejects(
+                [&] {
+                    articulus::simd::impulse_dynamics(model, workspace, set, q.data(), none, T(0),
+                        settings, out.data(), forces.data());
+                },
+                "impulse_dynamics accepts a null v");
+            expect(out[0] == T(7), "impulse_dynamics wrote v_plus before checking v" + where);
+            rejects(
+                [&] {
+                    articulus::simd::impulse_dynamics(model, workspace, set, q.data(), x.data(),
+                        T(0), settings, out.data(), none);
+                },
+                "impulse_dynamics accepts a null impulse");
+            rejects(
+                [&] {
+                    articulus::simd::constrained_aba_vjp(model, workspace, set, q.data(), x.data(),
+                        x.data(), none, static_cast<const T*>(nullptr), settings, out.data(),
+                        forces.data(), out2.data(), out3.data(), out3.data());
+                },
+                "constrained_aba_vjp accepts a null a_bar");
+            rejects(
+                [&] {
+                    articulus::simd::impulse_dynamics_vjp(model, workspace, set, q.data(), x.data(),
+                        T(0), none, static_cast<const T*>(nullptr), settings, out.data(),
+                        forces.data(), out2.data(), out3.data());
+                },
+                "impulse_dynamics_vjp accepts a null v_plus_bar");
+        }
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::simd::delassus(model, workspace, set, q.data(), none); },
+            "delassus accepts a null G");
+    }
+
+    // A pack block refuses arrays beyond its end.
+    void test_pack_block_bound()
+    {
+        constexpr int width = 4;
+        std::vector<double> storage(4 * width); // a block of 3 arrays, then room it must not use
+        articulus::simd::detail::PackBlock<double, width> block { storage.data(), 0, width,
+            storage.data() + 3 * width };
+        block.output(2);
+        block.output(1);
+        expect_throws_as<std::logic_error>([&] { block.output(1); }, "a pack block overflow");
+    }
+
+    // A thread pool needs a thread.
+    void test_thread_pool_size()
+    {
+        expect_throws_as<std::invalid_argument>(
+            [] { articulus::simd::detail::ThreadPool pool(0); }, "a pool of no thread");
+    }
+
+    // The in-place configuration operations of a Batch drop its Jacobian and accelerations.
+    void test_in_place_configuration_invalidates_results()
+    {
+        using T = double;
+        constexpr int width = articulus::simd::native_width_v<T>;
+        constexpr int batch = 3;
+        auto model = models::branching_tree<T>();
+        const int tip = model.add_frame("contact", model.num_bodies() - 1);
+        articulus::simd::Batch<T, width> state(model, batch);
+        articulus::BatchState<T> host(model, batch);
+        std::vector<T> jacobian(static_cast<std::size_t>(6) * model.nv() * batch);
+        const auto computed = [&] {
+            articulus::simd::neutral(model, state);
+            articulus::simd::aba(model, state);
+            articulus::simd::frame_jacobian(model, state, tip);
+        };
+        const auto stale = [&](const char* what) {
+            expect_throws_as<std::logic_error>(
+                [&] { state.download_jacobian(jacobian); }, std::string(what) + ": Jacobian");
+            expect_throws_as<std::logic_error>(
+                [&] { state.download_accelerations(host); }, std::string(what) + ": accelerations");
+        };
+        computed();
+        articulus::simd::integrate(model, state, T(0.01));
+        stale("integrate");
+        computed();
+        articulus::simd::zero(model, state);
+        stale("zero");
+        computed();
+        articulus::simd::neutral(model, state);
+        stale("neutral");
+        computed();
+        std::mt19937 generator(5);
+        articulus::simd::random_configuration(model, state, generator);
+        stale("random_configuration");
     }
 
     // Center of mass, its Jacobian and the Jacobian time derivatives: null inputs and outputs,
@@ -356,6 +547,12 @@ namespace articulus_test::simd_errors
             { "buffers_and_parameters", [] { test_buffers_and_parameters(); } },
             { "batch_validation_and_download_lifecycle",
                 [] { test_batch_validation_and_download_lifecycle(); } },
+            { "batch_overload_outputs", [] { test_batch_overload_outputs(); } },
+            { "constrained_buffers", [] { test_constrained_buffers(); } },
+            { "thread_pool_size", [] { test_thread_pool_size(); } },
+            { "pack_block_bound", [] { test_pack_block_bound(); } },
+            { "in_place_configuration_invalidates_results",
+                [] { test_in_place_configuration_invalidates_results(); } },
             { "center_of_mass_and_derivative_errors",
                 [] { test_center_of_mass_and_derivative_errors(); } },
         };

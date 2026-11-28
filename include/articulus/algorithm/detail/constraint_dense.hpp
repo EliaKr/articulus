@@ -390,6 +390,14 @@ namespace articulus::detail
                     fallback = true;
                     return;
                 }
+            } else if (failed) {
+                if (G != nullptr) {
+                    const T nan = std::numeric_limits<T>::quiet_NaN();
+                    for (int i = 0; i < m * m; ++i) {
+                        G[i] = nan;
+                    }
+                }
+                return;
             }
             const std::size_t count = static_cast<std::size_t>(n) * static_cast<std::size_t>(m);
             for (std::size_t i = 0; i < count; ++i) {
@@ -443,7 +451,10 @@ namespace articulus::detail
                     return;
                 }
                 factor_from_kept(mu);
-                cholesky(T(0));
+                if (!cholesky(T(0))) {
+                    refine = false;
+                    pseudo = true;
+                }
             }
         }
 

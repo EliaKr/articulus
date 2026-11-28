@@ -79,17 +79,12 @@ assert value_cuda.is_cuda and carrier_cuda.is_cuda
 a = at.aba(floating, config_cuda, v_float.cuda(), tau_float.cuda())
 ```
 
-This works because `SE3`/`SO3`/`SE2`'s own `.exp()`/`.from_gram_schmidt()` have a CUDA
-implementation (see [Differentiable SE(3) poses](../guides/pytorch.md#differentiable-se3-poses-pytorch)) -- `xi_cuda` never
-leaves the GPU, from the manifold exponential map through the dynamics call and back through
-`backward()`.
-
-## What is out of scope
-
-Only `at.Configuration`'s `.exp()`/`.from_gram_schmidt()` entry points have a CUDA
-implementation -- `SE3`/`SO3`/`SE2`'s other operations (`compose`/`inverse`/`act`/`log`/
-`adjoint`) remain CPU-only, so a script that needs those on a manifold value built on CUDA must
-still round-trip it through `.cpu()` itself.
+This works because `SE3`/`SO3`/`SE2`'s operations (`.exp()`, `.from_gram_schmidt()`, `compose`, `integrate`,
+`inverse`, `act`, and `log6`/`log3`/`se2_log`) have CUDA implementations (see
+[Poses on CUDA](../guides/pytorch.md#poses-on-cuda)) — `xi_cuda` never leaves the GPU, from the manifold
+exponential map through the dynamics call and back through `backward()`. See [example 18](18_pytorch_randomized_reaching.md),
+[example 19](19_pytorch_cuda_graphs.md), and [example 23](23_pytorch_compile.md) for `compose`, `integrate`,
+and `log6` on CUDA.
 
 ## Options
 

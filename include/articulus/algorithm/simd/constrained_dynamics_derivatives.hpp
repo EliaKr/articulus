@@ -74,37 +74,38 @@ namespace articulus::simd
                 static_cast<int>(N), static_cast<int>(K), static_cast<int>(d.count));
             P* packs = workspace.constraint_packs(
                 size * static_cast<std::size_t>(workspace.thread_count()));
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int pack, int worker) {
-                const int base = pack * Width;
-                auto scratch = articulus::detail::constraint_dense_layout(
-                    packs + static_cast<std::size_t>(worker) * size, d.model, d.set, settings);
-                // The dense arrays robot-major, the frames lane-wise.
-                const auto gather = [&](const T* batch, std::size_t count, P* values) {
-                    for (std::size_t i = 0; i < count; ++i) {
-                        values[i] = load_dense_robots<T, Width>(batch, i, count, B, base);
+            workspace.parallel_for_dynamic(
+                workspace.packed_batch_size(), [&](int pack, int worker) {
+                    const int base = pack * Width;
+                    auto scratch = articulus::detail::constraint_dense_layout(
+                        packs + static_cast<std::size_t>(worker) * size, d.model, d.set, settings);
+                    // The dense arrays robot-major, the frames lane-wise.
+                    const auto gather = [&](const T* batch, std::size_t count, P* values) {
+                        for (std::size_t i = 0; i < count; ++i) {
+                            values[i] = load_dense_robots<T, Width>(batch, i, count, B, base);
+                        }
+                    };
+                    gather(d.M, N * N, scratch.M);
+                    gather(d.Jc, K * N, scratch.Jc);
+                    for (std::size_t i = 0; i < 12 * d.count; ++i) {
+                        scratch.frames[i] = load_dense_lanes<T, Width>(d.frames, i, B, base);
                     }
-                };
-                gather(d.M, N * N, scratch.M);
-                gather(d.Jc, K * N, scratch.Jc);
-                for (std::size_t i = 0; i < 12 * d.count; ++i) {
-                    scratch.frames[i] = load_dense_lanes<T, Width>(d.frames, i, B, base);
-                }
-                gather(d.Dq, N * N, scratch.Dq);
-                gather(d.Dv, N * N, scratch.Dv);
-                gather(d.R2q, K * N, scratch.R2q);
-                gather(d.R2v, K * N, scratch.R2v);
-                scratch.solve.prepare();
-                if (!scratch.solve.fallback) {
-                    pack_solve(scratch, base);
-                    return;
-                }
-                for (int lane = 0; lane < Width && base + lane < B; ++lane) {
-                    const std::size_t robot = static_cast<std::size_t>(base + lane);
-                    T* vectors = nullptr;
-                    auto direct = constraint_robot(d, settings, worker, robot, true, vectors);
-                    robot_solve(direct.dense, robot);
-                }
-            });
+                    gather(d.Dq, N * N, scratch.Dq);
+                    gather(d.Dv, N * N, scratch.Dv);
+                    gather(d.R2q, K * N, scratch.R2q);
+                    gather(d.R2v, K * N, scratch.R2v);
+                    scratch.solve.prepare();
+                    if (!scratch.solve.fallback) {
+                        pack_solve(scratch, base);
+                        return;
+                    }
+                    for (int lane = 0; lane < Width && base + lane < B; ++lane) {
+                        const std::size_t robot = static_cast<std::size_t>(base + lane);
+                        T* vectors = nullptr;
+                        auto direct = constraint_robot(d, settings, worker, robot, true, vectors);
+                        robot_solve(direct.dense, robot);
+                    }
+                });
         }
 
         // A pack's rows of a solve (count each) into a robot-major batch output when given.
@@ -149,18 +150,8 @@ namespace articulus::simd
             model, workspace, set, q, 2 * static_cast<std::size_t>(workspace.batch_size()));
         ConstraintResult<T> result { };
         if (settings.solver == ConstraintSolver::Direct) {
-            const int nv = model.nv();
-            result = detail::direct_run(model, workspace, set, settings, q, references, external, d,
-                a, lambda, [&](auto& context, auto& block, int packed_robot, T* r) {
-                    context.v_input = block.input(v, nv);
-                    context.tau_input = block.input(tau, nv);
-                    T* pack_a = block.output(nv);
-                    context.acceleration_output = pack_a;
-                    articulus::detail::algorithm_core::forward_velocities(context);
-                    articulus::detail::algorithm_core::constraint_free_dynamics(
-                        context, workspace.root_acceleration(packed_robot), settings, r);
-                    block.store(pack_a, a, nv);
-                });
+            result = detail::direct_constrained_aba(
+                model, workspace, set, q, v, tau, settings, a, lambda, references, external, d);
         } else {
             result = constrained_aba(
                 model, workspace, set, q, v, tau, settings, a, lambda, references, external_forces);

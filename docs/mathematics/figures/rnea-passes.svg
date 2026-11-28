@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" role="img" aria-labelledby="title description">
+  <title id="title">RNEA motion and force passes</title>
+  <desc id="description">A branching tree illustrates propagation of known motion from parent to child, computation of body wrenches, and accumulation of child loads toward the root. Each hinge projects the accumulated wrench to its motor torque.</desc>
+  <defs>
+    <style>
+      .sp { font-family: Georgia, "Times New Roman", serif; font-weight: 700; font-style: italic; }
+      .sub { font-size: 72%; }
+      .sup { font-size: 72%; }
+    </style>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M0 0L8 4L0 8Z" fill="context-stroke"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="959" height="429" rx="12" fill="#fafaf8" stroke="#d5dbde" stroke-width="1"/>
+  <g font-family="DejaVu Sans, sans-serif">
+    <text x="30" y="35" font-size="25" fill="#29353d" font-weight="bold">RNEA: known motion &#x2192; required motor torques</text>
+
+    <text x="25" y="85" font-size="21" fill="#246c8a">1. Propagate motion</text>
+    <text x="160" y="130" font-size="18" fill="#687680" text-anchor="middle">fixed world</text>
+    <path d="M160 140L160 185" fill="none" stroke="#687680" stroke-width="2"/>
+    <path d="M160 185L75 290" fill="none" stroke="#687680" stroke-width="2"/>
+    <path d="M160 185L245 290" fill="none" stroke="#687680" stroke-width="2"/>
+    <circle cx="160" cy="185" r="23" fill="white" stroke="#246c8a" stroke-width="3"/>
+    <text x="160" y="192" font-size="20" fill="#246c8a" text-anchor="middle">0</text>
+    <circle cx="75" cy="290" r="23" fill="white" stroke="#246c8a" stroke-width="3"/>
+    <text x="75" y="297" font-size="20" fill="#246c8a" text-anchor="middle">1</text>
+    <circle cx="245" cy="290" r="23" fill="white" stroke="#246c8a" stroke-width="3"/>
+    <text x="245" y="297" font-size="20" fill="#246c8a" text-anchor="middle">2</text>
+    <path d="M160 215L75 260" fill="none" stroke="#246c8a" stroke-width="3" marker-end="url(#arrow)"/>
+    <path d="M160 215L245 260" fill="none" stroke="#246c8a" stroke-width="3" marker-end="url(#arrow)"/>
+    <text x="160" y="360" font-size="18" fill="#246c8a" text-anchor="middle">Velocities <tspan class="sp">V</tspan>, accelerations <tspan class="sp">A</tspan></text>
+    <text x="160" y="391" font-size="18" fill="#246c8a" text-anchor="middle">Use Ad of parent &#x2192; child</text>
+
+    <text x="345" y="85" font-size="21" fill="#ac4b1f">2. Body wrenches</text>
+    <text x="480" y="130" font-size="18" fill="#687680" text-anchor="middle">fixed world</text>
+    <path d="M480 140L480 185" fill="none" stroke="#687680" stroke-width="2"/>
+    <path d="M480 185L395 290" fill="none" stroke="#687680" stroke-width="2"/>
+    <path d="M480 185L565 290" fill="none" stroke="#687680" stroke-width="2"/>
+    <circle cx="480" cy="185" r="23" fill="white" stroke="#ac4b1f" stroke-width="3"/>
+    <text x="480" y="192" font-size="20" fill="#ac4b1f" text-anchor="middle">0</text>
+    <circle cx="395" cy="290" r="23" fill="white" stroke="#ac4b1f" stroke-width="3"/>
+    <text x="395" y="297" font-size="20" fill="#ac4b1f" text-anchor="middle">1</text>
+    <circle cx="565" cy="290" r="23" fill="white" stroke="#ac4b1f" stroke-width="3"/>
+    <text x="565" y="297" font-size="20" fill="#ac4b1f" text-anchor="middle">2</text>
+    <path d="M509 185L538 185" fill="none" stroke="#ac4b1f" stroke-width="3" marker-end="url(#arrow)"/>
+    <path d="M424 290L453 290" fill="none" stroke="#ac4b1f" stroke-width="3" marker-end="url(#arrow)"/>
+    <path d="M594 290L623 290" fill="none" stroke="#ac4b1f" stroke-width="3" marker-end="url(#arrow)"/>
+    <text x="480" y="360" font-size="18" fill="#ac4b1f" text-anchor="middle">Own inertia and momentum</text>
+    <text x="480" y="391" font-size="18" fill="#ac4b1f" text-anchor="middle"><tspan class="sp">F</tspan><tspan class="sup" dy="-6">body</tspan><tspan dy="6"> = </tspan><tspan class="sp">I</tspan><tspan> </tspan><tspan class="sp">A</tspan> + <tspan class="sp">V</tspan> &#xD7;* (<tspan class="sp">I</tspan><tspan> </tspan><tspan class="sp">V</tspan>)</text>
+
+    <text x="665" y="85" font-size="21" fill="#28734f">3. Collect subtree loads</text>
+    <text x="800" y="130" font-size="18" fill="#687680" text-anchor="middle">fixed world</text>
+    <path d="M800 140L800 185" fill="none" stroke="#687680" stroke-width="2"/>
+    <path d="M800 185L715 290" fill="none" stroke="#687680" stroke-width="2"/>
+    <path d="M800 185L885 290" fill="none" stroke="#687680" stroke-width="2"/>
+    <circle cx="800" cy="185" r="23" fill="white" stroke="#28734f" stroke-width="3"/>
+    <text x="800" y="192" font-size="20" fill="#28734f" text-anchor="middle">0</text>
+    <circle cx="715" cy="290" r="23" fill="white" stroke="#28734f" stroke-width="3"/>
+    <text x="715" y="297" font-size="20" fill="#28734f" text-anchor="middle">1</text>
+    <circle cx="885" cy="290" r="23" fill="white" stroke="#28734f" stroke-width="3"/>
+    <text x="885" y="297" font-size="20" fill="#28734f" text-anchor="middle">2</text>
+    <path d="M715 260L800 215" fill="none" stroke="#28734f" stroke-width="3" marker-end="url(#arrow)"/>
+    <path d="M885 260L800 215" fill="none" stroke="#28734f" stroke-width="3" marker-end="url(#arrow)"/>
+    <text x="800" y="360" font-size="18" fill="#28734f" text-anchor="middle">Sum all child contributions</text>
+    <text x="800" y="391" font-size="18" fill="#28734f" text-anchor="middle">Project each <tspan class="sp">F</tspan> onto its hinge</text>
+
+    <path d="M320 65L320 405" fill="none" stroke="#d5dbde" stroke-width="1"/>
+    <path d="M640 65L640 405" fill="none" stroke="#d5dbde" stroke-width="1"/>
+  </g>
+</svg>

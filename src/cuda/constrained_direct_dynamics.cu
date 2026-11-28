@@ -1,0 +1,5 @@
+#include "detail/constrained_direct.hpp"
+
+ARTICULUS_INSTANTIATE_CONSTRAINED_DIRECT(constraint_dynamics)
+ARTICULUS_INSTANTIATE_CONSTRAINED_DIRECT(constraint_dynamics_jvp)
+ARTICULUS_INSTANTIATE_CONSTRAINED_DIRECT(constraint_dynamics_direct_keep)

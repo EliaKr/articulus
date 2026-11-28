@@ -6,20 +6,20 @@
 
 \textbf{Picture.} Forward: propagate motion. Backward: each body reports the wrench needed
 to move it and everything below it; the parent receives it through the force transform and
-each joint keeps only its component along $S$.
+each joint keeps only its component along $\boldsymbol{\mathcal{S}}$.
 
 \textbf{Derived in.} Math.~Sections~\ref{math:sec:rnea-derivation-newton-euler}--\ref{math:sec:rnea-derivation-gravity}
-(spatial Newton--Euler, tree balance and $\tau=S\transpose f$, gravity as a base acceleration).
+(spatial Newton--Euler, tree balance and $\boldsymbol{\tau}=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{f}$, gravity as a base acceleration).
 
 \textbf{Key rules.} External forces are in body coordinates and subtracted; the root
-acceleration is $(0,-g)$; the reverse loop uses the transpose of the local transform; RNEA is
-affine in $a$ with slope $M$, which is the basis of the mass-matrix oracle.
+acceleration is $(0,-\boldsymbol{g})$; the reverse loop uses the transpose of the local transform; RNEA is
+affine in $\boldsymbol{a}$ with slope $\boldsymbol{M}$, which is the basis of the mass-matrix oracle.
 \end{ataglance}
 
 \subsection{Contract and reference mechanics}
 
 The recursion is Math.~equations~\eqref{math:eq:rnea-forward}--\eqref{math:eq:rnea-force-accumulation}, with the root
-acceleration $(0,-g)$ so that gravity needs no separate force term on every body.
+acceleration $(0,-\boldsymbol{g})$ so that gravity needs no separate force term on every body.
 
 \subsection{Call dependency and code path}
 
@@ -27,7 +27,7 @@ The scalar wrapper performs the following sequence:
 
 \begin{enumerate}[leftmargin=2em]
   \item invalidate body-derived outputs;
-  \item compute local joint transforms from $q$;
+  \item compute local joint transforms from $\boldsymbol{q}$;
   \item construct a \code{DynamicsContext};
   \item run \code{forward\_velocities};
   \item run \code{forward\_accelerations};
@@ -35,7 +35,7 @@ The scalar wrapper performs the following sequence:
   \item run the reverse force/torque loop;
   \item run \code{project\_mimic\_torques}, which adds each mimic body's reflected force to its source;
   \item run \code{add\_joint\_dynamics\_torque}, the armature, damping and friction of each coordinate;
-  \item write the generalized $\tau$ array.
+  \item write the generalized $\boldsymbol{\tau}$ array.
 \end{enumerate}
 
 The dynamics-only preparation is crucial. RNEA needs local spatial transforms,
@@ -77,8 +77,8 @@ The hot path relies on four exact reductions:
 External wrenches are stored and accepted in each body's own coordinates. A
 positive applied wrench reduces the internal wrench required from the joint.
 Transforming user forces at the API boundary would be wrong because the body
-orientation is a $q$-dependent quantity and the core must transform the force
-with the same $ {}^{p(i)}\!X_i^*$ used for internal accumulation.
+orientation is a $\boldsymbol{q}$-dependent quantity and the core must transform the force
+with the same $ \Ad{{}^{\pi(i)}\!\boldsymbol{T}_i}^{-\mathsf T}$ used for internal accumulation.
 
 \subsection{Armature, damping and friction}
 
@@ -86,12 +86,12 @@ The three act on the independent coordinates alone (Math.~Section~\ref{math:sec:
 equation~\eqref{math:eq:joint-dynamics}), so every algorithm adds them coordinate by coordinate, from
 \code{core/joint\_dynamics.hpp}, and only when the model or batch has any (\code{has\_joint\_dynamics}):
 \begin{itemize}[leftmargin=2em]
-  \item RNEA adds $Aa+Dv+F\,v/\sqrt{v^2+s^2}$ after the backward pass, and its JVP the tangent of the same; the VJP
-    adds $A\bar\tau$ to $\bar a$ and the slope~\eqref{math:eq:joint-dynamics-slope} times $\bar\tau$ to $\bar v$
+  \item RNEA adds $\boldsymbol{A}\boldsymbol{a}+\boldsymbol{D}\boldsymbol{v}+\boldsymbol{F}\,\boldsymbol{v}/\sqrt{\boldsymbol{v}^2+s^2}$ after the backward pass, and its JVP the tangent of the same; the VJP
+    adds $\boldsymbol{A}\bar{\boldsymbol{\tau}}$ to $\bar{\boldsymbol{a}}$ and the slope~\eqref{math:eq:joint-dynamics-slope} times $\bar{\boldsymbol{\tau}}$ to $\bar{\boldsymbol{v}}$
     (\code{add\_joint\_dynamics\_cotangents});
-  \item CRBA adds $A$ to the diagonal (\code{add\_armature\_to\_mass\_matrix}), ABA adds $A_k$ to the joint inertia
-    $D_i$ and subtracts the damping and friction from its input torque, and the derivatives add the slope to the
-    diagonal of $\partial\tau/\partial v$;
+  \item CRBA adds $\boldsymbol{A}$ to the diagonal (\code{add\_armature\_to\_mass\_matrix}), ABA adds $A_k$ to the joint inertia
+    $\boldsymbol{D}_i$ and subtracts the damping and friction from its input torque, and the derivatives add the slope to the
+    diagonal of $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$;
   \item a mimic model's tree layout has none of the three: they belong to the public coordinates and are added after
     the projection.
 \end{itemize}
@@ -117,16 +117,16 @@ accumulation that a chain-only test can miss.
 
 For a one-DoF joint, the body-local RNEA step can be written without any
 matrix-of-matrices notation. Given parent motion
-$( {}^{P}\!\omega,{}^{P}\!v)$, stored $ {}^{C}\!R_P,{}^{P}\!r_C$, joint axis
-$S=(s_\omega,s_v)$, and scalar velocity $\dot q$:
+$( {}^{P}\!\boldsymbol{\omega},{}^{P}\!\boldsymbol{\nu})$, stored $ {}^{C}\!\boldsymbol{R}_P,{}^{P}\!\boldsymbol{r}_C$, joint axis
+$\boldsymbol{\mathcal{S}}=(\boldsymbol{\mathcal{S}}_\omega,\boldsymbol{\mathcal{S}}_v)$, and scalar velocity $\dot{\boldsymbol{q}}$:
 
 \begin{lstlisting}
 omega_C = E_C_from_P * omega_P + s_omega * qdot;
 v_C     = E_C_from_P * (v_P - cross(r_P_from_C, omega_P)) + s_v * qdot;
 V_J   = (s_omega * qdot, s_v * qdot);
-V_C   = X_C_from_P * V_P + V_J;
+V_C   = Ad * V_P + V_J;
 c     = motion_cross(V) * V_J;
-A_C   = X_C_from_P * A_P + S * a + c;
+A_C   = Ad * A_P + S * a + c;
 h     = inertia * A + force_cross(V) * (inertia * V);
 f     = h - f_external;
 tau   = dot(S, f);
@@ -135,9 +135,9 @@ tau   = dot(S, f);
 The displayed code is pseudocode, not a promise about member names. Its
 purpose is to show the operation graph: fixed-size vector operations, one
 joint scalar, one inertia application, and one force accumulation. The
-``\code{X\_C\_from\_P}'' spelling in the listing is the code-friendly form of
-$ {}^{C}\!X_P$; similarly, \code{E\_C\_from\_P} and
-\code{r\_P\_from\_C} correspond to $ {}^{C}\!R_P$ and
-$ {}^{P}\!r_C$. In a
+``\code{Ad}'' spelling in the listing is the code-friendly form of
+$ \Ad{{}^{C}\!\boldsymbol{T}_P}$; similarly, \code{E\_C\_from\_P} and
+\code{r\_P\_from\_C} correspond to $ {}^{C}\!\boldsymbol{R}_P$ and
+$ {}^{P}\!\boldsymbol{r}_C$. In a
 multi-DoF joint, the scalar products become small blocks over the joint's
 $d_i$ columns; no global dense matrix is required.

@@ -100,7 +100,11 @@ endif()
 
 include(GNUInstallDirs)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusOptimization.cmake")
-articulus_configure_release_optimization_flags()
+# The global release flags belong to the top-level project: as a subproject only Articulus's own
+# targets get the optimization flags (articulus_apply_release_optimization_flags).
+if(PROJECT_IS_TOP_LEVEL)
+    articulus_configure_release_optimization_flags()
+endif()
 
 if(ARTICULUS_BUILD_DOCS)
     find_package(Doxygen REQUIRED)
@@ -148,22 +152,22 @@ if(ARTICULUS_BUILD_DOCS)
     add_custom_target(articulus_docs
         COMMAND "${DOXYGEN_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/docs/Doxyfile"
         COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/doxygen/build_search_index.py"
-            "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/xml" "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/html"
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/doxygen/cpp_reference.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/xml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/docs/reference/cpp"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Generating the Articulus Doxygen API reference and its ranked search index")
+        COMMENT "Generating the Articulus C++ API reference pages from Doxygen XML")
+    add_dependencies(articulus_docs articulus_docs_check)
     if(TARGET articulus_pdfs)
         add_dependencies(articulus_docs articulus_pdfs)
     endif()
 
-    # The documentation site (zensical.toml): the guides from docs/, then the Doxygen reference
-    # copied into site/reference/cpp/. Both site/ and docs/api/ are generated and not tracked.
+    # The documentation site (zensical.toml): includes the generated C++ reference pages in
+    # docs/reference/cpp/. None of site/, docs/api/, or docs/reference/cpp/ is tracked.
     find_program(ARTICULUS_ZENSICAL zensical)
     if(ARTICULUS_ZENSICAL)
         add_custom_target(articulus_site
-            COMMAND "${ARTICULUS_ZENSICAL}" build --clean
-            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/html"
-                "${CMAKE_CURRENT_SOURCE_DIR}/site/reference/cpp"
+            COMMAND "${ARTICULUS_ZENSICAL}" build --clean --strict
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
             COMMENT "Building the documentation site into site/")
         add_dependencies(articulus_site articulus_docs)
@@ -202,7 +206,7 @@ articulus_apply_release_optimization_flags(articulus INTERFACE)
 if(ARTICULUS_ENABLE_NATIVE_ARCHITECTURE AND ARTICULUS_NATIVE_ARCHITECTURE
     AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang|IntelLLVM|Intel|NVHPC")
     target_compile_options(articulus INTERFACE
-        "$<INSTALL_INTERFACE:$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-march=${ARTICULUS_NATIVE_ARCHITECTURE}>>")
+        "$<INSTALL_INTERFACE:$<$<COMPILE_LANGUAGE:CXX>:-march=${ARTICULUS_NATIVE_ARCHITECTURE}>>")
 endif()
 target_include_directories(articulus INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -274,8 +278,8 @@ if(ARTICULUS_SLEEF_TARGET)
     articulus_apply_release_optimization_flags(articulus_private_simd_math PRIVATE)
 
     # The current Pack implementation uses AVX2 as its native x86 storage
-    # type. Compile the wrapper with AVX2 explicitly so it also works in a
-    # Debug build where Articulus' Release-only -march setting is absent.
+    # type. Compile the wrapper with AVX2 explicitly so it also works when
+    # Articulus adds no -march (ARTICULUS_ENABLE_NATIVE_ARCHITECTURE=OFF).
     if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
         target_compile_options(articulus_private_simd_math PRIVATE /arch:AVX2)
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang|IntelLLVM|Intel|NVHPC"
@@ -351,6 +355,9 @@ if(ARTICULUS_BUILD_VIEWER)
         target_compile_features(articulus_viewer PUBLIC cxx_std_17)
         target_link_libraries(articulus_viewer PUBLIC articulus)
         target_link_libraries(articulus_viewer PRIVATE Threads::Threads)
+        # The generated assets source includes src/viz/frontend_assets.hpp.
+        target_include_directories(articulus_viewer PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/viz")
         # Both archives may embed the same TinyXML2 object: a link pulls it from the first one only.
         if(TARGET articulus_private_tinyxml2)
             target_sources(articulus_viewer PRIVATE $<TARGET_OBJECTS:articulus_private_tinyxml2>)
@@ -377,12 +384,23 @@ if(ARTICULUS_BUILD_CUDA)
     set(_articulus_cuda_sources
         src/cuda/batch.cu
         src/cuda/aba.cu
+        src/cuda/aba_factors.cu
+        src/cuda/rnea_state.cu
         src/cuda/center_of_mass.cu
         src/cuda/centroidal.cu
         src/cuda/configuration.cu
         src/cuda/step.cu
         src/cuda/contacts.cu
         src/cuda/constrained_dynamics.cu
+        src/cuda/constrained_derivatives.cu
+        src/cuda/constrained_recursive_dynamics.cu
+        src/cuda/constrained_recursive_dynamics_vjp.cu
+        src/cuda/constrained_recursive_impulses.cu
+        src/cuda/constrained_recursive_impulses_vjp.cu
+        src/cuda/constrained_direct_dynamics.cu
+        src/cuda/constrained_direct_dynamics_vjp.cu
+        src/cuda/constrained_direct_impulses.cu
+        src/cuda/constrained_direct_impulses_vjp.cu
         src/cuda/coriolis.cu
         src/cuda/dense_derivatives.cu
         src/cuda/energy.cu
@@ -414,6 +432,24 @@ endif()
 
 if(ARTICULUS_BUILD_PYTHON)
     add_subdirectory(python)
+    if(ARTICULUS_BUILD_DOCS AND TARGET _core_stub)
+        set(_articulus_python_stub_targets _core_stub)
+        if(TARGET _viz_stub)
+            list(APPEND _articulus_python_stub_targets _viz_stub)
+        endif()
+        if(TARGET _cuda_stub)
+            list(APPEND _articulus_python_stub_targets _cuda_stub)
+        endif()
+        add_custom_target(articulus_python_docs
+            COMMAND "${Python3_EXECUTABLE}" -I
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/prepare_python_docs.py"
+                "${CMAKE_BINARY_DIR}/python"
+                "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/python"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            DEPENDS ${_articulus_python_stub_targets}
+            COMMENT "Preparing the Articulus Python API reference stubs for mkdocstrings")
+        add_dependencies(articulus_docs articulus_python_docs)
+    endif()
 endif()
 
 if(ARTICULUS_INSTALL)
@@ -459,6 +495,11 @@ if(ARTICULUS_INSTALL)
         "${CMAKE_CURRENT_BINARY_DIR}/articulusConfigVersion.cmake"
         DESTINATION "${_articulus_package_dir}")
     install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+    if(TARGET articulus_viewer)
+        # The viewer library embeds three.js (MIT).
+        install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/viz/frontend/vendor/three-0.160.0/LICENSE"
+            DESTINATION "${CMAKE_INSTALL_DOCDIR}" RENAME LICENSE.three.js)
+    endif()
 endif()
 
 if(ARTICULUS_BUILD_BENCHMARKS)
@@ -530,6 +571,20 @@ if(ARTICULUS_BUILD_BENCHMARKS)
                     LABELS "benchmark;benchmark_${_family}")
                 if(ARG_CUDA)
                     set_tests_properties(${target}.${_family}_joint_dynamics PROPERTIES
+                        SKIP_RETURN_CODE 77)
+                endif()
+            endif()
+            # The model variants (enforced mimic joints, where Pinocchio runs only the algorithms
+            # that support them; a free-flyer base) and both poses.
+            if(_urdf)
+                add_test(NAME ${target}.${_family}_variants
+                    COMMAND ${target} --family ${_family} --model panda-mimic,go2-floating
+                        --pose all --precision both --robots 5 --samples 1 --sample-ms 0
+                        --warmup-ms 0 --simulation-steps 3)
+                set_tests_properties(${target}.${_family}_variants PROPERTIES
+                    LABELS "benchmark;benchmark_${_family}")
+                if(ARG_CUDA)
+                    set_tests_properties(${target}.${_family}_variants PROPERTIES
                         SKIP_RETURN_CODE 77)
                 endif()
             endif()

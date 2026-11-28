@@ -14,6 +14,7 @@
 #include <articulus/io/urdf.hpp>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <stdexcept>
@@ -44,23 +45,46 @@ namespace articulus::benchmarks
         return model;
     }
 
+    // panda and talos load the mimic-less copies (scripts/benchmarks/strip_mimic.py) that every
+    // library in the comparisons loads; the -mimic variants load the originals with their mimic
+    // joints enforced. The -floating variants add a free-flyer base (the simulation family
+    // skips them: its scenarios choose their own base).
     struct ModelSpec
     {
-        std::string_view name; // arm, a1, g1, go2, panda, talos
+        std::string_view name;
         std::string_view label;
         std::string_view urdf; // relative to the URDF asset directory; empty for the arm
+        bool mimic { false };
+        bool floating { false };
+        // Pinocchio 4.1 rejects Talos's mimic joints ("The parent joint of the mimic joint is
+        // not in the kinematic tree").
+        bool pinocchio { true };
     };
 
-    inline constexpr std::array<ModelSpec, 6> model_specs = {
+    inline constexpr std::array<ModelSpec, 11> model_specs = {
         ModelSpec { "arm", "7-DoF arm", "" },
         ModelSpec { "a1", "a1", "a1/a1.urdf" },
         ModelSpec { "g1", "g1", "g1/g1_23dof.urdf" },
+        ModelSpec { "g1-floating", "g1 (floating base)", "g1/g1_23dof.urdf", false, true },
         ModelSpec { "go2", "go2", "go2/go2.urdf" },
-        ModelSpec { "panda", "panda", "panda/panda.urdf" },
-        ModelSpec { "talos", "talos", "talos/talos.urdf" },
+        ModelSpec { "go2-floating", "go2 (floating base)", "go2/go2.urdf", false, true },
+        ModelSpec { "panda", "panda", "panda/panda_no_mimic.urdf" },
+        ModelSpec { "panda-mimic", "panda (mimic joints)", "panda/panda.urdf", true },
+        ModelSpec { "talos", "talos", "talos/talos_no_mimic.urdf" },
+        ModelSpec {
+            "talos-floating", "talos (floating base)", "talos/talos_no_mimic.urdf", false, true },
+        ModelSpec { "talos-mimic", "talos (mimic joints)", "talos/talos.urdf", true, false, false },
     };
 
     inline bool is_urdf(const ModelSpec& spec) { return !spec.urdf.empty(); }
+
+    // The robot a model variant is built from (panda for panda-mimic, go2 for go2-floating), for
+    // the per-robot poses, contacts, frames and forces.
+    inline std::string_view robot_name(const ModelSpec& spec)
+    {
+        const std::string_view name = spec.name;
+        return name.substr(0, name.find('-'));
+    }
 
     // The selected models. --model all skips the URDF assets when the build has no URDF
     // loader; naming one of them explicitly is an error instead.
@@ -68,7 +92,9 @@ namespace articulus::benchmarks
     {
         std::vector<ModelSpec> result;
         for (const ModelSpec& spec : model_specs) {
-            if (options.model != "all" && options.model != spec.name) {
+            const bool named = std::find(options.models.begin(), options.models.end(), spec.name)
+                != options.models.end();
+            if (!options.models.empty() && !named) {
                 continue;
             }
             if (urdf_only && !is_urdf(spec)) {
@@ -76,7 +102,7 @@ namespace articulus::benchmarks
             }
 #if !defined(ARTICULUS_BENCHMARK_HAS_URDF)
             if (is_urdf(spec)) {
-                if (options.model == spec.name) {
+                if (named) {
                     throw std::runtime_error(
                         "URDF benchmarks are unavailable; configure with ARTICULUS_BUILD_URDF=ON");
                 }
@@ -122,8 +148,7 @@ namespace articulus::benchmarks
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
         articulus::urdf::UrdfOptions urdf_options;
         urdf_options.merge_fixed_joints = options.merge_fixed_joints;
-        urdf_options.allow_mimic_joints = true;
-        urdf_options.constrain_mimic_joints = options.constrain_mimic;
+        urdf_options.constrain_mimic_joints = spec.mimic;
         urdf_options.free_floating_base = free_floating_base;
         return articulus::urdf::load_file(urdf_path(spec), urdf_options);
 #else
@@ -143,7 +168,7 @@ namespace articulus::benchmarks
 
     inline Model<double> load_model(const ModelSpec& spec, const Options& options)
     {
-        return load_model(spec, options, options.free_floating_base);
+        return load_model(spec, options, spec.floating);
     }
 
     // A model's nv values for every robot, in the layout of the uploads.
@@ -283,24 +308,24 @@ namespace articulus::benchmarks
             return model.add_frame("articulus_benchmark_" + link, model.body_index(link));
         };
         std::vector<Contact> contacts;
-        if (spec.name == "a1" || spec.name == "go2") {
+        if (robot_name(spec) == "a1" || robot_name(spec) == "go2") {
             for (const char* foot : { "FL_foot", "FR_foot", "RL_foot", "RR_foot" }) {
                 contacts.push_back(point(site(foot)));
             }
-        } else if (spec.name == "g1") {
+        } else if (robot_name(spec) == "g1") {
             const SE3<T> sole_pose { SO3<T>::identity(), { T(0.035), T(0), T(-0.03) } };
             for (const char* side : { "left", "right" }) {
                 const std::string prefix(side);
                 contacts.push_back(sole(model.add_frame(prefix + "_sole_link",
                     model.body_index(prefix + "_ankle_roll_link"), sole_pose)));
             }
-        } else if (spec.name == "talos") {
+        } else if (robot_name(spec) == "talos") {
             for (const char* frame : { "left_sole_link", "right_sole_link" }) {
                 contacts.push_back(sole(site(frame)));
             }
-        } else if (spec.name == "panda") {
+        } else if (robot_name(spec) == "panda") {
             contacts.push_back(point(site("panda_ee")));
-        } else if (spec.name == "arm") {
+        } else if (robot_name(spec) == "arm") {
             contacts.push_back(
                 point(model.add_frame("articulus_benchmark_contact", model.num_bodies() - 1,
                     SE3<T> { SO3<T>::identity(), { T(0.05), T(0.04), T(-0.12) } })));
@@ -335,9 +360,6 @@ namespace articulus::benchmarks
     {
         std::string text = std::to_string(model.nv()) + " DoF, "
             + std::to_string(model.num_bodies()) + " bodies";
-        if (state_mode().random) {
-            text += "; state: random (seed " + std::to_string(state_mode().seed) + ")";
-        }
         text += "; runtime validation: ";
         text += ARTICULUS_ENABLE_RUNTIME_VALIDATION ? "on" : "off";
         return text;
@@ -347,7 +369,7 @@ namespace articulus::benchmarks
     void begin_model_section(const ModelSpec& spec, const Model<T>& model, std::string_view pose)
     {
         report().begin_section({ std::string(spec.name), std::string(spec.label), std::string(pose),
-            { }, { }, model_details(model) });
+            { }, { }, model_details(model), spec.mimic, spec.pinocchio });
     }
 
     // Calls function(spec, model, pose) for every selected model and pose, with `model` the
@@ -357,7 +379,8 @@ namespace articulus::benchmarks
         for (const ModelSpec& spec : selected_models(options)) {
             Model<double> model = load_model(spec, options);
             const KinematicsTargets targets = add_benchmark_targets(model);
-            for (const std::string_view pose : selected_poses(options.pose, spec.name == "go2")) {
+            for (const std::string_view pose :
+                selected_poses(options.pose, robot_name(spec) == "go2")) {
                 begin_model_section(spec, model, pose);
                 function(spec, model, targets, pose);
             }

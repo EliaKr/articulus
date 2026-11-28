@@ -45,6 +45,14 @@ def test_batch_matches_scalar(seed, floating, mimic, count):
                                    per_robot(lambda x, y: arti.body_jacobian_time_derivative(model, x, y, last, reference), q, v), **tol)
         np.testing.assert_allclose(batch.frame_jacobian_time_derivative(ws, q, v, 0, reference),
                                    per_robot(lambda x, y: arti.frame_jacobian_time_derivative(model, x, y, 0, reference), q, v), **tol)
+        b_dq, b_dv = batch.body_velocity_derivatives(ws, q, v, last, reference)
+        s_b = [arti.body_velocity_derivatives(model, q[i], v[i], last, reference) for i in range(count)]
+        np.testing.assert_allclose(b_dq, np.stack([s[0] for s in s_b]), **tol)
+        np.testing.assert_allclose(b_dv, np.stack([s[1] for s in s_b]), **tol)
+        f_dq, f_dv = batch.frame_velocity_derivatives(ws, q, v, 0, reference)
+        s_f = [arti.frame_velocity_derivatives(model, q[i], v[i], 0, reference) for i in range(count)]
+        np.testing.assert_allclose(f_dq, np.stack([s[0] for s in s_f]), **tol)
+        np.testing.assert_allclose(f_dv, np.stack([s[1] for s in s_f]), **tol)
 
     np.testing.assert_allclose(batch.center_of_mass(ws, q), per_robot(lambda x: arti.center_of_mass(model, x), q), **tol)
     c, vc, ac = batch.center_of_mass(ws, q, v, a)
@@ -277,3 +285,24 @@ def test_batch_on_a_real_robot(go2_path):
     q, v, a = states(model, 32)
     tau = batch.rnea(ws, q, v, a)
     np.testing.assert_allclose(batch.aba(ws, q, v, tau), a, atol=1e-7)
+
+
+def test_unaligned_kept_factors_are_accepted():
+    """Copying kept factors into less-aligned NumPy storage (e.g. an 8-byte shifted slice) still
+    works in the _*_from_factors backward bindings."""
+    model = make_tree(1, mimic=False)
+    ws = batch.BatchWorkspace(model, 8)
+    q, v, a = states(model, 8)
+    tau = batch.rnea(ws, q, v, a)
+    a_bar = np.ones_like(a)
+
+    _, kept = batch._aba_keep_factors(ws, q, v, tau)
+    ref = batch._aba_vjp_from_factors(ws, q, v, tau, kept, a_bar)
+
+    padded = np.empty(kept.size + 1, dtype=kept.dtype)
+    padded[1:] = kept
+    unaligned = padded[1:]
+    assert unaligned.ctypes.data % 32 != 0 or kept.dtype.itemsize == 32
+    got = batch._aba_vjp_from_factors(ws, q, v, tau, unaligned, a_bar)
+    for g, r in zip(got, ref):
+        np.testing.assert_array_equal(g, r)

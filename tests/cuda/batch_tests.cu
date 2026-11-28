@@ -14,6 +14,8 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -444,6 +446,94 @@ namespace
         }
     }
 
+    // A caller array bound to a zero-size batch array (batch size 0) stays the caller's: the
+    // batch's own storage is null there, and destroying the batch must not free the caller's.
+    template <class T> void test_cuda_bind_zero_size()
+    {
+        using articulus::cuda::BatchArray;
+        const auto model = make_batch_size_model<T>();
+        articulus::cuda::DeviceModel<T> device_model(model);
+        T* caller = nullptr;
+        articulus::cuda::detail::check(cudaMalloc(&caller, 16 * sizeof(T)), "CUDA test allocation");
+        {
+            articulus::cuda::Batch<T> batch(device_model, 0);
+            for (const BatchArray array : { BatchArray::q, BatchArray::tau, BatchArray::dq }) {
+                batch.bind(array, caller);
+                articulus_test::expect(
+                    batch.is_bound(array), "CUDA bind of a zero-size array is not bound");
+                batch.unbind(array);
+                articulus_test::expect(
+                    !batch.is_bound(array), "CUDA unbind of a zero-size array left it bound");
+            }
+            batch.bind(BatchArray::v, caller);
+            articulus_test::expect(batch.v_data() == caller, "CUDA bound zero-size v not used");
+        }
+        cudaPointerAttributes attributes { };
+        articulus_test::expect(cudaPointerGetAttributes(&attributes, caller) == cudaSuccess
+                && attributes.type == cudaMemoryTypeDevice,
+            "~Batch() freed a caller array bound to a zero-size array");
+        articulus_test::expect(cudaFree(caller) == cudaSuccess,
+            "the caller's array bound to a zero-size array was already freed");
+    }
+
+    // A batch that runs out of device memory part-way through its construction frees what it had
+    // allocated: its first array takes an eighth of the free memory, so the first few fit and a
+    // larger one after them does not.
+    template <class T> void test_cuda_failed_construction_frees_its_memory()
+    {
+        const auto model = articulus_test::models::branching_tree<T>();
+        articulus::cuda::DeviceModel<T> device_model(model);
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA test synchronize");
+        std::size_t free_before = 0;
+        std::size_t total = 0;
+        articulus::cuda::detail::check(cudaMemGetInfo(&free_before, &total), "cudaMemGetInfo");
+        const std::size_t robots
+            = free_before / 8 / (static_cast<std::size_t>(model.nq()) * sizeof(T));
+        if (robots > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            return; // more device memory than one batch can address: nothing to exhaust
+        }
+        articulus_test::expect_throws_as<std::runtime_error>(
+            [&] { articulus::cuda::Batch<T> batch(device_model, static_cast<int>(robots)); },
+            "CUDA batch larger than the device memory");
+        static_cast<void>(cudaGetLastError()); // the failed cudaMalloc's error
+        std::size_t free_after = 0;
+        articulus::cuda::detail::check(cudaMemGetInfo(&free_after, &total), "cudaMemGetInfo");
+        // Other processes on the device (ctest runs tests in parallel) move the free memory; the
+        // batch's first array alone takes an eighth of it, so a leak is at least twice the slack.
+        const std::size_t slack = free_before / 16;
+        articulus_test::expect(free_after + slack >= free_before,
+            "a CUDA batch that failed to construct leaked "
+                + std::to_string((free_before - free_after) >> 20) + " MiB of device memory");
+    }
+
+    // The tangent and cotangent uploads check their size (nv per robot) with validation.
+    template <class T> void test_cuda_coordinate_upload_sizes()
+    {
+        const auto model = make_batch_size_model<T>();
+        articulus::cuda::DeviceModel<T> device_model(model);
+        constexpr int batch_size = 3;
+        articulus::cuda::Batch<T> batch(device_model, batch_size);
+        const std::vector<T> right(static_cast<std::size_t>(model.nv()) * batch_size, T(0.5));
+        const std::vector<T> short_values(right.size() - 1, T(0.5));
+        using Upload = void (articulus::cuda::Batch<T>::*)(const std::vector<T>&);
+        const std::pair<Upload, const char*> uploads[] = {
+            { &articulus::cuda::Batch<T>::upload_dq, "upload_dq" },
+            { &articulus::cuda::Batch<T>::upload_dv, "upload_dv" },
+            { &articulus::cuda::Batch<T>::upload_da, "upload_da" },
+            { &articulus::cuda::Batch<T>::upload_dtau, "upload_dtau" },
+            { &articulus::cuda::Batch<T>::upload_tau_bar, "upload_tau_bar" },
+            { &articulus::cuda::Batch<T>::upload_a_bar, "upload_a_bar" },
+            { &articulus::cuda::Batch<T>::upload_inverse_mass_matvec_vjp_y_bar,
+                "upload_inverse_mass_matvec_vjp_y_bar" },
+        };
+        for (const auto& [upload, name] : uploads) {
+            (batch.*upload)(right);
+            articulus_test::expect_throws_as<std::invalid_argument>(
+                [&] { (batch.*upload)(short_values); },
+                std::string("CUDA ") + name + " accepted a short input");
+        }
+    }
+
 } // namespace
 
 articulus_test::TestCases cuda_batch_cases()
@@ -451,6 +541,11 @@ articulus_test::TestCases cuda_batch_cases()
     return {
         { "batch_size_boundaries<float>", [] { test_cuda_batch_size_boundaries<float>(); } },
         { "batch_size_boundaries<double>", [] { test_cuda_batch_size_boundaries<double>(); } },
+        { "bind_zero_size<float>", [] { test_cuda_bind_zero_size<float>(); } },
+        { "bind_zero_size<double>", [] { test_cuda_bind_zero_size<double>(); } },
+        { "coordinate_upload_sizes<double>", [] { test_cuda_coordinate_upload_sizes<double>(); } },
+        { "failed_construction_frees_its_memory<double>",
+            [] { test_cuda_failed_construction_frees_its_memory<double>(); } },
         { "bound_arrays<float>",
             [] {
                 test_cuda_bound_arrays<float>(articulus_test::models::branching_tree<float>());

@@ -57,10 +57,10 @@ namespace articulus::detail::algorithm_core
             g = as_force(constraint_projection(context, contact, as_motion(g)));
             if (settings.Kd != 0) {
                 context.velocity_cotangent(body)
-                    += X.apply_force_to_parent(as_force(as_motion(g) * value_type(settings.Kd)));
+                    += X.apply_force_to_parent(g * value_type(settings.Kd));
             }
             if (position) {
-                const force scaled = as_force(as_motion(g) * value_type(settings.Kp));
+                const force scaled = g * value_type(settings.Kp);
                 if (set.is_point(contact)) {
                     const auto e = constraint_placement_error(context, contact).linear;
                     t_bar.torque += scaled.force.cross(e);

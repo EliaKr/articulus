@@ -44,12 +44,14 @@ namespace articulus::benchmarks
 
     struct Section
     {
-        std::string model; // arm, a1, g1, go2, panda, talos
+        std::string model; // a ModelSpec name
         std::string label; // human-readable model description for the text header
         std::string pose;
         std::string precision; // double or float
         std::string scenario; // simulation scenario, empty otherwise
         std::string details; // extra text-header line(s)
+        bool mimic { false }; // the model enforces URDF mimic joints
+        bool pinocchio { true }; // Pinocchio can load the model
     };
 
     class Report
@@ -59,6 +61,7 @@ namespace articulus::benchmarks
         {
             format_ = options.output;
             filter_ = options.filter;
+            rows_ = options.rows;
             backends_ = options.backends;
             dump_samples_ = options.dump_samples;
             threads_ = options.threads == 0 ? articulus::simd::detail::physical_core_count()
@@ -85,10 +88,12 @@ namespace articulus::benchmarks
             header_printed_ = false;
         }
 
-        // Whether the --filter selects `algorithm`; families skip unselected rows untimed.
+        // Whether --filter and --rows select `algorithm`; families skip unselected rows untimed.
         bool wants(std::string_view algorithm) const
         {
-            return filter_.empty() || algorithm.find(filter_) != std::string_view::npos;
+            return (filter_.empty() || algorithm.find(filter_) != std::string_view::npos)
+                && (rows_.empty()
+                    || std::find(rows_.begin(), rows_.end(), algorithm) != rows_.end());
         }
 
         // Whether `backend` ("CPU", "SIMD", "Pinocchio...", "CUDA-...", or the batched loops
@@ -108,6 +113,21 @@ namespace articulus::benchmarks
             }
             return backends_.empty()
                 || std::find(backends_.begin(), backends_.end(), name) != backends_.end();
+        }
+
+        // Whether Pinocchio can load the current model.
+        bool pinocchio_loads_model() const { return section_.pinocchio; }
+
+        // Whether Pinocchio runs `algorithm` on the current model. With mimic joints only RNEA,
+        // CRBA, the centroidal momentum (CMM) and the centroidal map (AG): its other algorithms
+        // do not support them (they assert in debug builds and compute wrong values otherwise).
+        bool pinocchio_accepts(std::string_view algorithm) const
+        {
+            if (!pinocchio_loads_model()) {
+                return false;
+            }
+            return !section_.mimic || algorithm == "RNEA" || algorithm == "CRBA"
+                || algorithm == "CMM" || algorithm == "AG";
         }
 
         // Whether only the batched backends (SIMD, CUDA) run: the runner sets it for every
@@ -187,6 +207,7 @@ namespace articulus::benchmarks
 
         OutputFormat format_ { OutputFormat::Text };
         std::string filter_;
+        std::vector<std::string> rows_;
         std::vector<std::string> backends_;
         bool dump_samples_ { false };
         int threads_ { 1 };
@@ -279,7 +300,8 @@ namespace articulus::benchmarks
     double host_row(const Options& options, std::string_view backend, int robots,
         std::string_view mode, std::string_view algorithm, Compute&& compute, Checksum&& checksum)
     {
-        if (!report().wants(algorithm) || !report().wants_backend(backend)) {
+        if (!report().wants(algorithm) || !report().wants_backend(backend)
+            || (backend.rfind("Pinocchio", 0) == 0 && !report().pinocchio_accepts(algorithm))) {
             return no_checksum;
         }
         const double ns = time_host(options, compute);

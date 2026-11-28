@@ -4,7 +4,7 @@
 
 ## The big picture
 
-$g(q) = \mathrm{RNEA}(q, 0, 0)$ is exactly the joint torque that holds a fixed-base arm still against
+$\boldsymbol{g}(\boldsymbol{q}) = \mathrm{RNEA}(\boldsymbol{q}, 0, 0)$ is exactly the joint torque that holds a fixed-base arm still against
 gravity at configuration `q` — RNEA's inertia and velocity-dependent terms both vanish at zero
 velocity and acceleration, leaving only the gravity contribution. The example builds three
 increasingly complete controllers on top of that single fact, in order: compensate gravity alone and
@@ -39,8 +39,8 @@ if (t < hold_end) {
 ```
 
 **Push**: a velocity kick on the first three joints, then pure joint viscous damping *on top of*
-gravity compensation. Substituting $\tau = g(q) - cv$ into $M(q)\dot v + h(q,v) = \tau$ and using
-$h(q,v) = C(q,v)v + g(q)$ cancels $g(q)$ from both sides, leaving $M(q)\dot v + C(q,v)v = -cv$ — the
+gravity compensation. Substituting $\boldsymbol{\tau} = \boldsymbol{g}(\boldsymbol{q}) - c\,\boldsymbol{v}$ into $\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) = \boldsymbol{\tau}$ and using
+$\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v} + \boldsymbol{g}(\boldsymbol{q})$ cancels $\boldsymbol{g}(\boldsymbol{q})$ from both sides, leaving $\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v} = -c\,\boldsymbol{v}$ — the
 same damped, gravity-free dynamics as example 02's pendulum, just now embedded in a full arm with no
 particular pose driving it. So it should simply coast to a stop wherever the damping leaves it:
 
@@ -73,15 +73,15 @@ for (int i = 0; i < nv; ++i) {
 > work on any manifold joint. All three phases feed their resulting `tau` into the same unchanged
 > `step_dynamics` call from example 02's walkthrough.
 
-Substituting this `tau` the same way as above leaves $M(q)\dot v + C(q,v)v = k_pe - k_dv$ — unlike
-example 05's inverse-dynamics law, $M(q)$ is never cancelled here (only gravity is), so the closed
-loop is *not* the clean decoupled $\ddot e + k_d\dot e + k_pe = 0$ example 05 achieves; it only
-behaves approximately like one, close to the target and at low speed where $C(q,v)v$ stays small.
+Substituting this `tau` the same way as above leaves $\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v} = k_p\boldsymbol{e} - k_d\boldsymbol{v}$ — unlike
+example 05's inverse-dynamics law, $\boldsymbol{M}(\boldsymbol{q})$ is never cancelled here (only gravity is), so the closed
+loop is *not* the clean decoupled $\ddot{\boldsymbol{e}} + k_d\dot{\boldsymbol{e}} + k_p\boldsymbol{e} = 0$ example 05 achieves; it only
+behaves approximately like one, close to the target and at low speed where $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}$ stays small.
 That gap between the two control architectures is exactly what example 05 exists to make explicit.
 
 ## Options
 
-`--robot panda`, `--kp` (regulation gain; `kd` is set to a damping ratio of ~0.5 on the heavy joints,
+`--robot panda`, `--seconds`, `--kp` (regulation gain; `kd` is set to a damping ratio of ~0.5 on the heavy joints,
 `0.12 * kp`), `--damping` (push-phase joint damping), `--dt`, `--viewer`.
 
 ## Try it

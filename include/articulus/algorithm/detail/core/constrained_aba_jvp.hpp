@@ -135,9 +135,10 @@ namespace articulus::detail::algorithm_core
         const SpatialMotion<typename Context::value_type>& root, const Settings& settings,
         const typename Context::scalar_type* a, const typename Context::scalar_type* lambda,
         const typename Context::scalar_type* dtau, typename Context::scalar_type* tau,
-        typename Context::scalar_type* rhs, typename Context::scalar_type* r,
+        typename Context::scalar_type* rhs, typename Context::scalar_type* /*r*/,
         typename Context::scalar_type* rhs_contacts)
     {
+        using value_type = typename Context::value_type;
         context.a_input = a;
         context.da_input = nullptr;
         context.contact_forces = lambda;
@@ -148,7 +149,32 @@ namespace articulus::detail::algorithm_core
         rnea_jvp_tangent(context);
         context.constraint_subtract_from(rhs, dtau);
         context.contact_forces = nullptr;
-        constraint_residual_jvp(context, settings, r, rhs_contacts);
+        // velocity() and tangent_velocity() are already exact for (q, v, dq, dv), and
+        // acceleration() / tangent_acceleration() differ from the gravity-free contact kinematics
+        // only by the transported pure-linear gravity twist g_i = E_i g_p and its tangent
+        // dg_i = E_i dg_p - s_i.angular x g_i. Store (dg_i, g_i) in c(body) (free after rnea_jvp).
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            const auto& X = context.xup(body);
+            const Vec3<value_type> g_lin
+                = X.E * (parent >= 0 ? context.c(parent).linear : root.linear);
+            const Vec3<value_type> dg_lin
+                = (parent >= 0 ? X.E * context.c(parent).angular : Vec3<value_type> { })
+                - context.joint_motion_tangent(body).angular.cross(g_lin);
+            context.c(body) = SpatialMotion<value_type> { dg_lin, g_lin };
+            context.acceleration(body).linear -= g_lin;
+            context.tangent_acceleration(body).linear -= dg_lin;
+        }
+        if (context.contact_set->has_world_coordinates()) {
+            contact_world_transforms(context);
+        }
+        contact_acceleration_tangent_from_state(context, rhs_contacts);
+        if (settings.Kp != 0 && context.constraint_references != nullptr
+            && !context.contact_set->has_world_coordinates()) {
+            contact_world_transforms(context);
+            contact_pose_tangents(context);
+        }
+        add_baumgarte_jvp(context, settings, rhs_contacts);
         negate_contact_values(context, rhs_contacts);
     }
 

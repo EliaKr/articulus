@@ -14,11 +14,13 @@ threads, and what a call costs. The other guides show the Python API of each top
 | `articulus.torch` | differentiable PyTorch operations ([PyTorch](pytorch.md)) | tensors |
 | `articulus.viz` | the browser viewer ([Viewer](viewer.md)) | NumPy |
 
-- **Precision:** `Model` is `float64`, `Model32` is `float32`. Every function accepts either and works in
-  its model's precision.
+- **Precision:** `Model` is `float64`, `Model32` is `float32`. Every numerical function accepts either and works
+  in its model's precision (the browser viewer `articulus.viz` takes `float64` `Model` only; call
+  `model32.to_float64()` if needed).
 - **CUDA** is present when a CUDA plugin (`articulus[cuda12]`, `articulus[cuda13]`) is installed or the
   package was built with CUDA. Otherwise `articulus.cuda` is `None`.
-- **URDF:** `load_urdf(path, ...)` from a file, `parse_urdf(text, ...)` from a string.
+- **URDF:** `load_urdf(path, ...)` from a file, `parse_urdf(text, ...)` from a string (`arti.has_urdf`
+  reports whether the build includes URDF support).
 
 ## Conventions
 
@@ -27,7 +29,7 @@ threads, and what a call costs. The other guides show the Python API of each top
 | Arrays | NumPy arrays of the model's dtype. Other dtypes and layouts are converted (a copy); lists are rejected with `TypeError`. |
 | Spatial vectors, Jacobian rows | `[angular; linear]` |
 | Accelerations | spatial accelerations, the derivative of the spatial velocity; the center-of-mass acceleration is the classical one |
-| Poses | `(..., 4, 4)` homogeneous matrices; inputs may also be `(3, 4)` |
+| Poses | `(..., 4, 4)` homogeneous matrices for `forward_kinematics` (inputs may also be `(3, 4)`); `frame_kinematics` returns `(..., 12)` (row-major 3x3 rotation followed by translation) |
 | Jacobians | `(6, nv)` or `(3, nv)`, returned in Fortran order (the library's column-major layout) |
 | Reference frames | `ReferenceFrame.LOCAL`, `LOCAL_WORLD_ALIGNED`, `WORLD` ([Frames](../concepts/frames.md)) |
 | Configuration and tangent | `q` has `nq` entries; `v`, `a`, `tau` and every derivative have `nv`. Use `integrate` and `difference`, never `q + dq`. |
@@ -38,14 +40,15 @@ threads, and what a call costs. The other guides show the Python API of each top
 
 | C++ | Python |
 |---|---|
-| `std::invalid_argument` | `ValueError` |
+| `std::invalid_argument`, `std::domain_error` | `ValueError` |
 | `std::out_of_range` | `IndexError` |
-| `std::logic_error`, state errors | `RuntimeError` |
+| `std::logic_error`, `std::runtime_error`, state errors | `RuntimeError` |
 
 - **Sizes and indices** of inputs (`q`, `v`, `external_forces`, a batch's `(robots, dims)`, body and frame
   indices) are checked only in a build with runtime validation (`arti.has_runtime_validation`). The default
   build adds no cost per call.
-- **`out=` shapes** are always checked.
+- **`out=` shapes** and stale workspaces/batches (created before the model changed structure via `add_body`
+  or `add_frame`) are always checked (`ValueError`).
 - [Errors and invalid input](errors.md) has the whole contract.
 
 ## Copies and `out=`
@@ -59,6 +62,7 @@ Every call has an **input side** (is the array read where it is, or converted fi
 | `articulus.batch` (SIMD) | the same | always new arrays: no `out=` |
 | `articulus.cuda`, host functions (`cu.rnea(batch)`) | `upload` copies host to device | each call downloads into a new array; `download=False` leaves it on the device |
 | `articulus.cuda`, `*_cuda` | `upload_cuda` copies device to device; a bound tensor, or a per-call input given the `DeviceModel`, is read in place | a new tensor; `out=` on every `*_cuda` function; a bound output is written in place |
+| `articulus.manifold` | read in place when C-contiguous and matching dtype; otherwise converted | new arrays; `out=` on single-output functions |
 
 **Inputs.**
 
@@ -179,3 +183,5 @@ no runtime validation.
 - **Transfers dominate:** at 4,096 Go2 robots, `rnea` takes 151 µs on the device and 363 µs with the
   download; uploading `q`, `v` and `a` takes 347 µs. Upload once, chain calls with `download=False`, and
   download only what you need ([CUDA](cuda.md#copies-and-how-to-avoid-them)).
+
+**Python API reference:** [`articulus`](../reference/python/index.md).

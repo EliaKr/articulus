@@ -2,9 +2,13 @@
 
 One implementation of each problem's loop (integrator, controller, solver, loss) runs on every
 library; a library supplies only its dynamics and kinematics, in its own layout. Articulus keeps
-its floating base as an `articulus.torch.SE3`, the others as plain tensors in their own
-quaternion order, and all of them integrate with the same map, the SE(3) exponential of the
-body twist (Articulus's and Pinocchio's `integrate`).
+a floating base as an `articulus.torch.SE3` and steps with its fused `step` (aba, then
+integrate, one autograd node); the others keep it as plain tensors in their own quaternion
+order, and every library integrates with the same map, the SE(3) exponential of the body twist
+(Articulus's and Pinocchio's `integrate`). A fixed base integrates as q + dt v.
+
+On CUDA a problem is timed in two modes: compute (inputs resident on the device, results left
+there) and end-to-end (inputs copied from pinned host memory, results copied back).
 """
 
 from __future__ import annotations
@@ -60,6 +64,8 @@ class PlainBase:
     """A floating base stored as plain tensors: q = [p, quat, joints] with the quaternion in
     `order` ("xyzw" for GRiD, "wxyz" for Bard), v = [v, omega, joints] in the body frame."""
 
+    jq, jv = 7, 6
+
     def __init__(self, order: str):
         self.order = order
 
@@ -85,13 +91,25 @@ class PlainBase:
         return q[:, 7:]
 
 
-def pd_torques(kp, kd, q_joints, v_joints, target):
-    joints = kp * (target - q_joints) - kd * v_joints
-    return torch.cat([torch.zeros_like(joints[:, :6]), joints], dim=1)
+class FixedBase:
+    """A fixed base: q and v are the joints (every joint revolute or prismatic)."""
+
+    jq, jv = 0, 0
+
+    @staticmethod
+    def integrate(q, v, dt):
+        return q + dt * v
+
+    @staticmethod
+    def joints(q):
+        return q
 
 
-def open_loop_torques(u):
-    return torch.cat([torch.zeros_like(u[:, :6]), u], dim=1)
+def joint_torques(joints, jv):
+    """tau of the joint torques `joints`, zero on a floating base."""
+    if jv == 0:
+        return joints
+    return torch.cat([torch.zeros_like(joints[:, :jv]), joints], dim=1)
 
 
 def _vee_skew_part(m):
@@ -100,15 +118,20 @@ def _vee_skew_part(m):
                               m[..., 1, 0] - m[..., 0, 1]], dim=-1)
 
 
+def _skew(w):
+    zero = torch.zeros_like(w[..., 0])
+    return torch.stack([torch.stack([zero, -w[..., 2], w[..., 1]], -1),
+                        torch.stack([w[..., 2], zero, -w[..., 0]], -1),
+                        torch.stack([-w[..., 1], w[..., 0], zero], -1)], -2)
+
+
 def _rotation_exp(theta):
     """Rodrigues, (..., 3) -> (..., 3, 3), with the safe-argument guard of _se3_exp_increment."""
     angle2 = (theta * theta).sum(-1, keepdim=True)[..., None]
     small = angle2 < 1e-8
     safe2 = torch.where(small, torch.ones_like(angle2), angle2)
     angle = torch.sqrt(safe2)
-    k = torch.zeros(theta.shape[:-1] + (3, 3), dtype=theta.dtype, device=theta.device)
-    k[..., 0, 1], k[..., 0, 2], k[..., 1, 2] = -theta[..., 2], theta[..., 1], -theta[..., 0]
-    k = k - k.transpose(-1, -2)
+    k = _skew(theta)
     a = torch.where(small, 1.0 - angle2 / 6.0, torch.sin(angle) / angle)
     b = torch.where(small, 0.5 - angle2 / 24.0, (1.0 - torch.cos(angle)) / safe2)
     eye = torch.eye(3, dtype=theta.dtype, device=theta.device)
@@ -119,21 +142,45 @@ def _rotation_exp(theta):
 
 
 class Library:
-    """A library's dynamics and kinematics on its own layout. Subclasses set `base`."""
+    """A library's dynamics and kinematics on its own layout. Subclasses set `base` (PlainBase
+    or FixedBase) and, when their joints are not in Articulus's order, `perm` (perm[i] =
+    Articulus's joint index of the library's joint i)."""
 
     name = ""
-    supports_parameters = False
+    perm = None
+    swaps_base = True   # tangents [linear; angular] instead of Articulus's [angular; linear]
 
-    def __init__(self, model_name: str, robots: int, precision: str, device: str):
+    def __init__(self, model_name: str, robots: int, precision: str, device: str,
+                 floating: bool, info: spec.ModelInfo):
         self.model_name = model_name
         self.robots = robots
+        self.floating = floating
+        self.info = info
         self.dtype = torch.float32 if precision == "float" else torch.float64
         self.device = torch.device(device)
 
     def tensor(self, x):
         return torch.as_tensor(np.ascontiguousarray(x), dtype=self.dtype, device=self.device)
 
-    # q and v from and to the canonical layout (untimed)
+    def set_perm(self, names):
+        perm = spec.joint_order(self.info, names)
+        self.perm = None if np.array_equal(perm, np.arange(len(perm))) else perm
+
+    # joints along the last axis: Articulus's order <-> the library's
+    def joints_in(self, x: np.ndarray) -> np.ndarray:
+        return x if self.perm is None else x[..., self.perm]
+
+    def joints_out(self, x: np.ndarray) -> np.ndarray:
+        return x if self.perm is None else x[..., np.argsort(self.perm)]
+
+    def _tangent_order(self):
+        """index[i] = the canonical tangent coordinate of the library's coordinate i."""
+        jv = self.base.jv
+        perm = self.perm if self.perm is not None else np.arange(self.info.nv - jv)
+        base = (np.r_[3:6, 0:3] if self.swaps_base else np.arange(6)) if jv else []
+        return np.r_[base, jv + perm].astype(int)
+
+    # canonical numpy <-> the library's tensors (untimed)
     def q_in(self, q):
         raise NotImplementedError
 
@@ -141,7 +188,21 @@ class Library:
         raise NotImplementedError
 
     def v_in(self, v):
-        return self.tensor(spec.swap_base(v))
+        return self.tensor(v[..., self._tangent_order()])
+
+    def v_out(self, v) -> np.ndarray:
+        out = np.empty(v.shape, dtype=np.float64)
+        out[..., self._tangent_order()] = v.detach().cpu().double().numpy()
+        return out
+
+    def matrix_out(self, m) -> np.ndarray:
+        """(..., nv, nv) in the library's tangent order -> the canonical one."""
+        index = np.argsort(self._tangent_order())
+        m = m.detach().cpu().double().numpy() if torch.is_tensor(m) else np.asarray(m, np.float64)
+        return m[..., index, :][..., :, index]
+
+    def joint_tensor(self, x):
+        return self.tensor(self.joints_in(x))
 
     # q as a list of tensors and back (CUDA graphs capture tensors only)
     @staticmethod
@@ -150,9 +211,6 @@ class Library:
 
     def unflatten_q(self, tensors):
         return tensors[0]
-
-    def v_out(self, v) -> np.ndarray:
-        return spec.swap_base(v.detach().cpu().double().numpy())
 
     def joints(self, q):
         return self.base.joints(q)
@@ -163,12 +221,18 @@ class Library:
     def forward_dynamics(self, q, v, tau):
         raise NotImplementedError
 
+    def step(self, q, v, tau, dt):
+        """One semi-implicit Euler step: (q_next, v_next)."""
+        v = v + dt * self.forward_dynamics(q, v, tau)
+        return self.integrate(q, v, dt), v
+
     def set_parameters(self, scale: np.ndarray) -> None:
-        raise NotImplementedError
+        raise NotImplementedError(f"{self.name} has one inertia table per model, shared by every "
+                                  "robot of a batch")
 
     def frames(self, q):
         """World rotations (B, F, 3, 3), positions (B, F, 3) and world-aligned Jacobians
-        (B, F, 6, nv), rows [linear; angular], of the IK frames."""
+        (B, F, 6, nv), rows [linear; angular], of the IK sites."""
         raise NotImplementedError
 
     def synchronize(self):
@@ -178,60 +242,85 @@ class Library:
 
 class ArticulusTorch(Library):
     name = "Articulus"
-    supports_parameters = True
+    swaps_base = False
 
-    def __init__(self, model_name, robots, precision, device, ik=False):
-        super().__init__(model_name, robots, precision, device)
+    def __init__(self, model_name, robots, precision, device, floating, info, sites=(),
+                 contacts=False):
+        super().__init__(model_name, robots, precision, device, floating, info)
         import articulus
         import articulus.torch as at
-        self.at = at
-        self.model = spec.load_articulus(articulus, model_name, precision, ik_frames=ik)
+        self.articulus, self.at = articulus, at
+        sites = spec.CONTACT_SITES[model_name] if contacts else sites
+        self.model = spec.load_articulus(articulus, model_name, floating, precision, sites)
+        self.base = PlainBase("wxyz") if floating else FixedBase()
         self.workspace = None
-        if ik:
-            self.frame_ids = spec.ik_frame_indices(self.model)
+        self.frame_ids = spec.site_frames(self.model, sites)
+        if contacts:
+            from .native_impl import contact_kind
+            kind = contact_kind(articulus, model_name)
+            self.contacts = (articulus.ContactSet if precision == "double"
+                             else articulus.ContactSet32)(
+                self.model, [(frame, kind) for frame in self.frame_ids])
+            self.settings = articulus.ConstraintSettings(Kd=spec.CONTACT_KD)
         self._lwa = at.ReferenceFrame.LOCAL_WORLD_ALIGNED
         self._rows = torch.tensor([3, 4, 5, 0, 1, 2], device=self.device)
 
-    # Articulus's own layout is the canonical one; its q is (SE3 base, joints).
+    # Articulus's own layout is the canonical one; a floating q is (SE3 base, joints).
     def q_in(self, q):
         q = self.tensor(q)
+        if not self.floating:
+            return q
         return (self.at.SE3.from_value(q[:, 0:7].contiguous()), q[:, 7:].contiguous())
 
     def q_out(self, q):
-        base, joints = q
-        return torch.cat([base.value, joints], dim=1).detach().cpu().double().numpy()
+        if self.floating:
+            base, joints = q
+            q = torch.cat([base.value, joints], dim=1)
+        return q.detach().cpu().double().numpy()
 
-    @staticmethod
-    def flatten_q(q):
-        return [q[0].value, q[1]]
+    def flatten_q(self, q):
+        return [q[0].value, q[1]] if self.floating else [q]
 
     def unflatten_q(self, tensors):
+        if not self.floating:
+            return tensors[0]
         return (self.at.SE3.from_value(tensors[0]), tensors[1])
 
-    def v_in(self, v):
-        return self.tensor(v)
-
-    def v_out(self, v):
-        return v.detach().cpu().double().numpy()
-
     def joints(self, q):
-        return q[1]
+        return q[1] if self.floating else q
 
     def integrate(self, q, v, dt):
+        if not self.floating:
+            return q + dt * v
         base, joints = q
         return (base.integrate(dt * v[:, 0:6]), joints + dt * v[:, 6:])
 
     def _configuration(self, q):
-        return self.at.Configuration.from_blocks(self.model, *q)
+        return self.at.Configuration.from_blocks(self.model, *q) if self.floating else q
+
+    def _blocks(self, q_next):
+        return tuple(q_next.blocks()) if self.floating else q_next
 
     def forward_dynamics(self, q, v, tau):
         return self.at.aba(self.model, self._configuration(q), v, tau, threads=1,
                            workspace=self.workspace)
 
+    def step(self, q, v, tau, dt):
+        q_next, v_next = self.at.step(self.model, self._configuration(q), v, tau, dt, threads=1,
+                                      workspace=self.workspace)
+        return self._blocks(q_next), v_next
+
+    def constrained_step(self, q, v, tau, dt, guess):
+        q_next, v_next, forces = self.at.constrained_step(
+            self.model, self.contacts, self._configuration(q), v, tau, dt,
+            settings=self.settings, lambda_guess=guess, threads=1)
+        return self._blocks(q_next), v_next, forces
+
     def set_parameters(self, scale):
-        mass = np.array([self.model.inertia(b).mass for b in range(self.model.num_bodies)])
-        com = np.array([self.model.inertia(b).com for b in range(self.model.num_bodies)])
-        rot = np.array([self.model.inertia(b).inertia_com for b in range(self.model.num_bodies)])
+        bodies = range(self.model.num_bodies)
+        mass = np.array([self.model.inertia(b).mass for b in bodies])
+        com = np.array([self.model.inertia(b).com for b in bodies])
+        rot = np.array([self.model.inertia(b).inertia_com for b in bodies])
         full = np.concatenate([np.ones((self.robots, 1)), scale], axis=1)
         self.workspace = self.at.make_workspace(self.model, self.robots, device=self.device,
                                                 threads=1)
@@ -248,43 +337,144 @@ class ArticulusTorch(Library):
         return rotation, position, jacobians.index_select(2, self._rows)
 
 
+def _grid_environment():
+    import os
+    os.environ.setdefault("GRID_RBD_QUIET", "1")
+    # GRiD reads ATen's C++ standard from torch's API include directory only; a system torch
+    # keeps ATen elsewhere, so the detection falls back to C++17 and the build fails.
+    os.environ.setdefault("GRID_RBD_CXX_STD", "c++20")
+    # And a system glog must be told how it is consumed, or torch's headers do not build.
+    os.environ.setdefault("NVCC_APPEND_FLAGS", "-DGLOG_USE_GLOG_EXPORT")
+
+
+GRID_ALGORITHMS = ["inverse_dynamics", "forward_dynamics", "aba", "crba", "minv",
+                   "inverse_dynamics_gradient", "forward_dynamics_gradient"]
+GRID_IK_ALGORITHMS = ["end_effector_pose", "end_effector_pose_gradient",
+                      "end_effector_pose_hessian"]
+
+
+def grid_ik_targets(model_name):
+    """GRiD's IK end effectors for a model's sites: (ee_joint_names, site placements on the
+    end effectors' frames). GRiD's pose kernels take one named fixed joint, or every leaf
+    moving joint; so a single site is its own fixed joint (Panda's flange), and several sites
+    must each ride on a leaf joint's body (Go2's feet, G1's ankles and wrists), their
+    placements applied after GRiD's poses. Talos's hand sites have finger joints below them:
+    no GRiD target."""
+    import xml.etree.ElementTree as ET
+    sites = spec.IK_SITES[model_name]
+    root = ET.parse(spec.URDFS[model_name]).getroot()
+    joints = root.findall("joint")
+    if len(sites) == 1:
+        link = sites[0][0]
+        joint = next(j for j in joints if j.find("child").get("link") == link)
+        if joint.get("type") != "fixed" or sites[0][1] is not None:
+            raise NotImplementedError(f"{model_name}: the IK site is not a fixed joint of its own")
+        return [joint.get("name")], None
+    moving_child = {j.find("child").get("link"): j.get("name") for j in joints
+                    if j.get("type") != "fixed"}
+
+    def has_moving_descendant(link):
+        return any(j.get("type") != "fixed" or has_moving_descendant(j.find("child").get("link"))
+                   for j in joints if j.find("parent").get("link") == link)
+
+    targets, placements = [], []
+    for site in sites:
+        body, placement = spec.site_placement(model_name, site)
+        if body not in moving_child or has_moving_descendant(body):
+            raise NotImplementedError(
+                f"{model_name}: GRiD's end effectors are its leaf joints (or one fixed joint); "
+                f"the site {site[0]} rides on {body}, which has moving joints below it")
+        targets.append(moving_child[body])
+        placements.append(placement)
+    return targets, np.stack(placements)
+
+
+_GRID_HANDLES = {}
+
+
+def release_grid_handles():
+    """Drops the cached handles: each holds a context with device workspaces sized for the
+    largest batch, so a process keeps only the current model's."""
+    _GRID_HANDLES.clear()
+
+
+def grid_handle(model_name, floating, precision, ik=False, backend="torch"):
+    """GRiD's handle of a model, registered (compiled, or loaded from GRiD's cache) once and
+    reused for every batch size until release_grid_handles."""
+    key = (model_name, floating, precision, ik, backend)
+    if key not in _GRID_HANDLES:
+        _GRID_HANDLES[key] = _register_grid(model_name, floating, precision, ik, backend)
+    return _GRID_HANDLES[key]
+
+
+def _register_grid(model_name, floating, precision, ik, backend):
+    import grid_rbd
+    _grid_environment()
+    dtype = "float32" if precision == "float" else "float64"
+    base = "floating" if floating else "fixed"
+    common = dict(backend=backend, floating_base=floating, dtype=dtype,
+                  max_batch_size=max(spec.ROBOTS), enable_mujoco_kernels=False)
+    if ik:
+        targets, _ = grid_ik_targets(model_name)
+        if len(targets) == 1:
+            common["ee_joint_names"] = targets
+        return grid_rbd.register_robot(f"problems-{model_name}-{base}-ik-{dtype}",
+                                       str(spec.URDFS[model_name]),
+                                       algorithm_list=GRID_IK_ALGORITHMS, **common)
+    return grid_rbd.register_robot(f"problems-{model_name}-{base}-{dtype}",
+                                   str(spec.URDFS[model_name]), algorithm_list=GRID_ALGORITHMS,
+                                   **common)
+
+
+def grid_joint_names(handle):
+    joints = [j for j in handle.model_descriptor["joints"]
+              if j["kind"] != "floating" and j["owns_coordinates"]]
+    return [j["name"] for j in sorted(joints, key=lambda j: j["v_start"])]
+
+
 class GridTorch(Library):
     name = "GRiD"
 
-    def __init__(self, model_name, robots, precision, device, ik=False):
-        super().__init__(model_name, robots, precision, device)
-        import grid_rbd
-        dtype = "float32" if precision == "float" else "float64"
+    def __init__(self, model_name, robots, precision, device, floating, info, ik=False):
+        super().__init__(model_name, robots, precision, device, floating, info)
+        self.handle = grid_handle(model_name, floating, precision, ik)
+        self.set_perm(grid_joint_names(self.handle))
         if ik:
-            # Kinematics only, on a URDF whose leaf joints are the IK frames (spec.grid_ik_urdf).
-            self.handle = grid_rbd.register_robot(
-                f"problems-g1-ik-{dtype}", urdf_string=spec.grid_ik_urdf(), backend="torch",
-                floating_base=True, dtype=dtype, max_batch_size=max(spec.ROBOTS),
-                algorithm_list=GRID_IK_ALGORITHMS, enable_mujoco_kernels=False)
-            self._jacobian = _grid_jacobian_function(self.handle)
-        else:
-            self.handle = grid_rbd.register_robot(
-                f"problems-{model_name}-{dtype}", str(spec.URDFS[model_name]), backend="torch",
-                floating_base=True, dtype=dtype, max_batch_size=max(spec.ROBOTS),
-                algorithm_list=GRID_ALGORITHMS, enable_mujoco_kernels=False)
-        self.base = PlainBase("xyzw")
+            self._jacobian = _grid_jacobian_function(self.handle, floating)
+            targets, placements = grid_ik_targets(model_name)
+            self.leaves, self.placements = None, None
+            if placements is not None:
+                meta = self.handle._base._meta   # the numpy handle under the torch one
+                leaves = [meta["joint_names"][j] for j in meta["leaf_jids"]]
+                self.leaves = torch.tensor([leaves.index(t) for t in targets],
+                                           device=self.device)
+                self.placements = self.tensor(placements)
+        self.base = PlainBase("xyzw") if floating else FixedBase()
 
     def q_in(self, q):
-        return self.tensor(spec.q_to_grid(q))
+        q = spec.q_to_grid(q, self.floating)
+        jq = self.base.jq
+        return self.tensor(np.concatenate([q[..., :jq], self.joints_in(q[..., jq:])], axis=-1))
 
     def q_out(self, q):
-        return spec.q_from_grid(q.detach().cpu().double().numpy())
+        q = q.detach().cpu().double().numpy()
+        jq = self.base.jq
+        q = np.concatenate([q[..., :jq], self.joints_out(q[..., jq:])], axis=-1)
+        return spec.q_from_grid(q, self.floating)
 
     def forward_dynamics(self, q, v, tau):
         return self.handle.forward_dynamics(q, v, tau)
 
     def frames(self, q):
         frames = self.handle.num_ees
+        nv = self.info.nv
         pose = self.handle.end_effector_pose(q).reshape(-1, frames, 6)
         # GRiD's pose is [xyz, rpy] with R = Rz(yaw) Ry(pitch) Rx(roll), its Jacobian d/dv of
         # that, columns in its tangent [v, omega, joints]; the rpy rows times the map from rpy
         # rates to the world angular velocity give the world-aligned angular rows.
-        jacobian = self._jacobian(q).reshape(-1, frames, 6, q.shape[1] - 1)
+        jacobian = self._jacobian(q).reshape(-1, frames, 6, nv)
+        if self.leaves is not None:
+            pose, jacobian = pose[:, self.leaves], jacobian[:, self.leaves]
         roll, pitch, yaw = pose[..., 3:].unbind(-1)
         cr, sr, cp, sp, cy, sy = (f(x) for x in (roll, pitch, yaw) for f in (torch.cos, torch.sin))
         zero, one = torch.zeros_like(roll), torch.ones_like(roll)
@@ -294,8 +484,15 @@ class GridTorch(Library):
                                 -sp, cp * sr, cp * cr], dim=-1).reshape(shape)
         rates = torch.stack([cy * cp, -sy, zero, sy * cp, cy, zero, -sp, zero, one],
                             dim=-1).reshape(shape)
-        return rotation, pose[..., :3], torch.cat([jacobian[:, :, :3],
-                                                  rates @ jacobian[:, :, 3:]], dim=2)
+        position, linear, angular = pose[..., :3], jacobian[:, :, :3], rates @ jacobian[:, :, 3:]
+        if self.placements is not None:
+            # The sites on the end effectors' bodies: R R_o, p + R o, and the linear rows of a
+            # point at r = R o from the body origin, J_linear - [r]x J_angular.
+            offset = rotation @ self.placements[:, :3, 3, None]
+            rotation = rotation @ self.placements[:, :3, :3]
+            position = position + offset[..., 0]
+            linear = linear - _skew(offset[..., 0]) @ angular
+        return rotation, position, torch.cat([linear, angular], dim=2)
 
 
 def _se3_ad_basis(dtype, device):
@@ -312,10 +509,10 @@ def _se3_ad_basis(dtype, device):
     return torch.stack(basis).to(dtype=dtype, device=device)
 
 
-def _grid_jacobian_function(handle):
+def _grid_jacobian_function(handle, floating):
     """GRiD's end-effector Jacobian as a differentiable function of q. Its gradient kernel is
     not differentiable, so the backward uses its Hessian H = d^2 f(q (+) v)/dv^2, which is the
-    derivative of the Jacobian along the joints; along the floating base the Jacobian's
+    derivative of the Jacobian along the joints; along a floating base the Jacobian's
     derivative has one more term, from exp(w) exp(v) = exp(w + v + [w, v]/2 + ...):
     d/dw J e_i = H(e_i, w) + J [w, e_i] / 2 on the base columns i."""
     from grid_rbd._vjp_common import _configuration_cotangent
@@ -333,6 +530,8 @@ def _grid_jacobian_function(handle):
             q, jacobian = ctx.saved_tensors
             hessian = handle.end_effector_pose_hessian(q)
             tangent = (grad[..., None] * hessian).sum((1, 2))
+            if not floating:
+                return tangent
             moment = jacobian[:, :, :6].transpose(1, 2) @ grad[:, :, :6]
             ad = _se3_ad_basis(q.dtype, q.device)
             tangent[:, :6] += 0.5 * (moment[:, None] * ad).sum((2, 3))
@@ -341,38 +540,51 @@ def _grid_jacobian_function(handle):
     return Jacobian.apply
 
 
-GRID_IK_ALGORITHMS = ["end_effector_pose", "end_effector_pose_gradient",
-                      "end_effector_pose_hessian"]
-
-GRID_ALGORITHMS = ["inverse_dynamics", "forward_dynamics", "aba", "crba", "minv",
-                   "inverse_dynamics_gradient", "forward_dynamics_gradient", "end_effector_pose",
-                   "end_effector_pose_gradient", "end_effector_pose_hessian"]
-
-
 class BardTorch(Library):
     name = "Bard"
 
-    def __init__(self, model_name, robots, precision, device, ik=False):
-        super().__init__(model_name, robots, precision, device)
+    def __init__(self, model_name, robots, precision, device, floating, info, ik=False):
+        super().__init__(model_name, robots, precision, device, floating, info)
         import bard
         self.bard = bard
         self.model = bard.build_model_from_urdf(str(spec.URDFS[model_name]),
-                                                floating_base=True).to(dtype=self.dtype,
-                                                                       device=self.device)
+                                                floating_base=floating).to(dtype=self.dtype,
+                                                                           device=self.device)
+        # Eager: compiling Bard's kinematics (enable_compilation, which cross_library.py's
+        # adapter uses for single calls) fails under IK's autograd and slowed its forward-mode
+        # trajopt derivatives (Talos: 16.5 s per call for one robot, 10 s for five eager).
         self.data = bard.create_data(self.model, max_batch_size=robots)
-        self.base = PlainBase("wxyz")
+        self.set_perm(self.model.get_joint_names())
+        self.base = PlainBase("wxyz") if floating else FixedBase()
         if ik:
-            self.frame_ids = [self.model.get_frame_id(body) for body in spec.IK_BODIES]
+            # Bard keeps the URDF's fixed links as frames; the IK sites have no offset of their
+            # own.
+            self.frame_ids = [self.model.get_frame_id(site[0]) for site in spec.IK_SITES[model_name]]
 
     def q_in(self, q):
-        return self.tensor(spec.q_to_pwxyz(q))
+        q = spec.q_to_pwxyz(q, self.floating)
+        jq = self.base.jq
+        return self.tensor(np.concatenate([q[..., :jq], self.joints_in(q[..., jq:])], axis=-1))
 
     def q_out(self, q):
-        return spec.q_from_pwxyz(q.detach().cpu().double().numpy())
+        q = q.detach().cpu().double().numpy()
+        jq = self.base.jq
+        q = np.concatenate([q[..., :jq], self.joints_out(q[..., jq:])], axis=-1)
+        return spec.q_from_pwxyz(q, self.floating)
 
-    def forward_dynamics(self, q, v, tau):
-        self.bard.update_kinematics(self.model, self.data, q, v)
-        return self.bard.aba(self.model, self.data, tau)
+    def forward_dynamics(self, q, v, tau, data=None):
+        data = data if data is not None else self.data
+        self.bard.update_kinematics(self.model, data, q, v)
+        return self.bard.aba(self.model, data, tau)
+
+    def inverse_dynamics(self, q, v, a, data=None):
+        data = data if data is not None else self.data
+        self.bard.update_kinematics(self.model, data, q, v)
+        return self.bard.rnea(self.model, data, a)
+
+    def mass_matrix(self, q):
+        self.bard.update_kinematics(self.model, self.data, q, None)
+        return self.bard.crba(self.model, self.data)
 
     def frames(self, q):
         self.bard.update_kinematics(self.model, self.data, q)
@@ -393,6 +605,15 @@ class BardTorch(Library):
 
 
 LIBRARIES = {"articulus": ArticulusTorch, "grid": GridTorch, "bard": BardTorch}
+
+
+def make_library(library, model_name, robots, precision, device, floating, info, problem):
+    if library == "articulus":
+        return ArticulusTorch(model_name, robots, precision, device, floating, info,
+                              sites=spec.IK_SITES[model_name] if problem == "ik" else (),
+                              contacts=problem == "sim_contacts")
+    return LIBRARIES[library](model_name, robots, precision, device, floating, info,
+                              ik=problem == "ik")
 
 
 # ---- problems -------------------------------------------------------------------------------
@@ -419,27 +640,47 @@ class CudaGraph:
 
     def __call__(self, inputs):
         for static, tensor in zip(self.static, inputs):
-            static.copy_(tensor)
+            static.copy_(tensor, non_blocking=True)
         self.graph.replay()
         return self.outputs
 
 
 class Problem:
-    """Inputs on the library's layout, built untimed. `compute(*inputs())` is the work, a pure
-    function of tensors returning a tuple of tensors; `run` is the timed unit, which on CUDA
-    replays `compute` as a CUDA graph (captured in the untimed warmup) unless graphs are off,
-    or capture fails, and then runs it eagerly."""
+    """Inputs on the library's layout, built untimed. `compute(*inputs)` is the work, a pure
+    function of tensors returning a tuple of tensors; `run(mode)` is the timed unit. On CUDA it
+    replays `compute` as a CUDA graph (captured in the untimed warmup) unless graphs are off or
+    capture fails, and then runs it eagerly; mode "end-to-end" copies the inputs in from pinned
+    host tensors and the outputs back to the host, "compute" uses resident inputs and leaves
+    the outputs on the device."""
 
     graphs = True
-    mode = "end-to-end"
 
-    def run(self):
-        inputs = self.inputs()
-        if self.lib.device.type == "cuda" and self.graphs:
+    def __init__(self, library: Library, inputs: spec.Inputs, info: spec.ModelInfo):
+        self.lib = library
+        self.q0 = library.q_in(inputs.q)
+        self.v0 = library.v_in(inputs.v) if inputs.v is not None else None
+        self.kp = library.joint_tensor(info.kp)
+        self.kd = library.joint_tensor(info.kd)
+        self.control_scale = library.joint_tensor(spec.BPTT_CONTROL_SCALE * info.inertia)
+        self.target = (library.joint_tensor(inputs.q_target) if inputs.q_target is not None
+                       else None)
+        self._host = None
+        self.graph_mode = None
+
+    def host_inputs(self):
+        if self._host is None:
+            self._host = [t.cpu().pin_memory() for t in self.inputs()]
+        return self._host
+
+    def run(self, mode: str = "compute"):
+        cuda = self.lib.device.type == "cuda"
+        end_to_end = cuda and mode == "end-to-end"
+        inputs = self.host_inputs() if end_to_end else self.inputs()
+        if cuda and self.graphs:
             if getattr(self, "_graph", None) is None:
                 try:
-                    self._graph = CudaGraph(self.compute, inputs)
-                    self.mode = "cuda-graph"
+                    self._graph = CudaGraph(self.compute, self.inputs())
+                    self.graph_mode = "cuda-graph"
                 except Exception as error:
                     print(f"NOTE {self.lib.name}: CUDA graph capture failed, running eagerly "
                           f"({type(error).__name__}: {str(error)[:200]})", flush=True)
@@ -447,19 +688,17 @@ class Problem:
                     torch.cuda.synchronize()
             if self.graphs:
                 result = self._graph(inputs)
+                if end_to_end:
+                    return tuple(t.cpu() for t in result)
                 self.lib.synchronize()
                 return result
+        if end_to_end:
+            inputs = [t.to(self.lib.device, non_blocking=True) for t in inputs]
         result = self.compute(*inputs)
+        if end_to_end:
+            return tuple(t.cpu() for t in result)
         self.lib.synchronize()
         return result
-
-    def __init__(self, library: Library, inputs: spec.Inputs, info: spec.ModelInfo):
-        self.lib = library
-        self.q0 = library.q_in(inputs.q)
-        self.v0 = library.v_in(inputs.v) if inputs.v is not None else None
-        self.kp = library.tensor(info.kp)
-        self.kd = library.tensor(info.kd)
-        self.target = (library.tensor(inputs.q_target) if inputs.q_target is not None else None)
 
 
 class Simulation(Problem):
@@ -474,10 +713,10 @@ class Simulation(Problem):
     @torch.no_grad()
     def compute(self, *inputs):
         lib, q, v = self.lib, self.lib.unflatten_q(inputs[:-1]), inputs[-1]
+        jv = lib.base.jv
         for _ in range(spec.SIM_STEPS):
-            tau = pd_torques(self.kp, self.kd, lib.joints(q), v[:, 6:], self.target)
-            v = v + spec.DT * lib.forward_dynamics(q, v, tau)
-            q = lib.integrate(q, v, spec.DT)
+            tau = joint_torques(self.kp * (self.target - lib.joints(q)) - self.kd * v[:, jv:], jv)
+            q, v = lib.step(q, v, tau, spec.DT)
         return tuple(lib.flatten_q(q)) + (v,)
 
     def outputs(self, result):
@@ -485,17 +724,39 @@ class Simulation(Problem):
         return {"q": self.lib.q_out(q), "v": self.lib.v_out(v)}
 
 
+class ContactSimulation(Problem):
+    """sim_contacts: Articulus's constrained_step, warm-started from the previous forces."""
+
+    def inputs(self):
+        return self.lib.flatten_q(self.q0) + [self.v0]
+
+    @torch.no_grad()
+    def compute(self, *inputs):
+        lib, q, v = self.lib, self.lib.unflatten_q(inputs[:-1]), inputs[-1]
+        forces = torch.zeros(v.shape[0], lib.contacts.force_dimension, dtype=v.dtype,
+                             device=v.device)
+        for _ in range(spec.SIM_STEPS):
+            tau = joint_torques(self.kp * (self.target - lib.joints(q)) - self.kd * v[:, 6:], 6)
+            q, v, forces = lib.constrained_step(q, v, tau, spec.DT, forces)
+        return tuple(lib.flatten_q(q)) + (v, forces)
+
+    def outputs(self, result):
+        q, v = self.lib.unflatten_q(result[:-2]), result[-2]
+        return {"q": self.lib.q_out(q), "v": self.lib.v_out(v),
+                "lambda": result[-1].cpu().double().numpy()}
+
+
 class Bptt(Problem):
-    """Gradient descent on an open-loop torque sequence that tracks the joint target."""
+    """Gradient descent on an open-loop control sequence (spec.BPTT_CONTROL_SCALE) that tracks
+    the joint target."""
 
     def loss_and_grad(self, q, v, u):
         lib = self.lib
+        jv = lib.base.jv
         u = u.detach().requires_grad_(True)
         loss = 0.0
         for k in range(spec.BPTT_STEPS):
-            tau = open_loop_torques(u[:, k])
-            v = v + spec.DT * lib.forward_dynamics(q, v, tau)
-            q = lib.integrate(q, v, spec.DT)
+            q, v = lib.step(q, v, joint_torques(self.control_scale * u[:, k], jv), spec.DT)
             loss = loss + ((lib.joints(q) - self.target) ** 2).sum()
         loss = loss / spec.BPTT_STEPS + spec.BPTT_EFFORT_WEIGHT * (u * u).sum()
         (grad,) = torch.autograd.grad(loss, u)
@@ -517,7 +778,8 @@ class Bptt(Problem):
 
     def outputs(self, result):
         losses, u = result
-        return {"loss": losses.cpu().double().numpy(), "u": u.detach().cpu().double().numpy()}
+        return {"loss": losses.cpu().double().numpy(),
+                "u": self.lib.joints_out(u.detach().cpu().double().numpy())}
 
 
 def _batched_solve(matrix, rhs):
@@ -536,16 +798,14 @@ class InverseKinematics(Problem):
     """Unrolled damped least squares to the IK targets, then the gradient of the distance of
     the result to the configuration the targets came from, with respect to the targets."""
 
-    backward = True
-
     def __init__(self, library, inputs, info):
         super().__init__(library, inputs, info)
         self.target_p = library.tensor(inputs.target_p)
         # The rotations are parameterized by rotation vectors, R_target = exp(theta) R_goal, at
         # theta = 0, so the gradient with respect to theta is the targets' rotation gradient.
         self.target_r = library.tensor(inputs.target_r)
-        self.goal = library.tensor(inputs.q_goal[:, 7:])
-        rows = 6 * len(spec.IK_BODIES)
+        self.goal = library.joint_tensor(inputs.q_goal[:, info.jq:])
+        rows = 6 * len(spec.IK_SITES[library.model_name])
         self.damping = spec.IK_DAMPING * torch.eye(rows, dtype=library.dtype, device=library.device)
 
     def solve(self, q, target_p, target_r):
@@ -566,9 +826,6 @@ class InverseKinematics(Problem):
     def compute(self, *inputs):
         lib = self.lib
         q0, target_p, target_r = lib.unflatten_q(inputs[:-2]), inputs[-2], inputs[-1]
-        if not self.backward:
-            with torch.no_grad():
-                return tuple(lib.flatten_q(self.solve(q0, target_p, target_r)))
         target_p = target_p.detach().clone().requires_grad_(True)
         theta = torch.zeros_like(target_p).requires_grad_(True)
         q = self.solve(q0, target_p, _rotation_exp(theta) @ target_r)
@@ -577,58 +834,60 @@ class InverseKinematics(Problem):
         return tuple(t.detach() for t in lib.flatten_q(q)) + (grad_p, grad_theta)
 
     def outputs(self, result):
-        count = len(result) - (2 if self.backward else 0)
-        q = self.lib.unflatten_q(result[:count])
-        grad_p, grad_theta = (result[count], result[count + 1]) if self.backward else (None, None)
-        out = {"q": self.lib.q_out(q)}
-        if grad_p is not None:
-            out["grad_p"] = grad_p.cpu().double().numpy()
-            out["grad_theta"] = grad_theta.cpu().double().numpy()
-        return out
+        q = self.lib.unflatten_q(result[:-2])
+        return {"q": self.lib.q_out(q), "grad_p": result[-2].cpu().double().numpy(),
+                "grad_theta": result[-1].cpu().double().numpy()}
 
 
-PROBLEMS = {"sim": Simulation, "sim_dr": Simulation, "bptt": Bptt, "ik": InverseKinematics}
+PROBLEMS = {"sim": Simulation, "sim_dr": Simulation, "sim_contacts": ContactSimulation,
+            "bptt": Bptt, "ik": InverseKinematics}
 
 
 # ---- trajectory optimization ----------------------------------------------------------------
 
 
 class _TorchTrajopt:
-    mode = "end-to-end"
+    """Inputs as pinned host tensors in the library's layout (end-to-end: every call moves them
+    to the device and the results back) or as device tensors (compute: results left there)."""
 
-    def __init__(self, library, problem, inputs):
-        self.lib, self.problem = library, problem
-        host = lambda x: torch.as_tensor(np.ascontiguousarray(x), dtype=library.dtype)
-        # Host tensors in the library's layout; the timed run moves them to the device and back.
-        self.q = host(library.q_in(inputs.q).cpu().numpy())
-        self.v = host(spec.swap_base(inputs.v))
+    def __init__(self, library, problem, inputs, resident):
+        self.lib, self.problem, self.resident = library, problem, resident
+        self.mode = "compute" if resident or library.device.type == "cpu" else "end-to-end"
         other = inputs.tau if problem == "trajopt_fd" else inputs.a
-        self.x = host(spec.swap_base(other))
-        if library.device.type == "cuda":
-            self.q, self.v, self.x = (t.pin_memory() for t in (self.q, self.v, self.x))
+        tensors = (library.q_in(inputs.q), library.v_in(inputs.v), library.v_in(other))
+        if resident or library.device.type == "cpu":
+            self.inputs = tensors
+        else:
+            self.inputs = tuple(t.cpu().pin_memory() for t in tensors)
+
+    def place(self):
+        if self.resident or self.lib.device.type == "cpu":
+            return self.inputs
+        return tuple(t.to(self.lib.device, non_blocking=True) for t in self.inputs)
+
+    def finish(self, result):
+        if self.mode == "end-to-end":
+            return tuple(t.cpu() for t in result)
+        self.lib.synchronize()
+        return result
 
     def outputs(self, result):
-        x, dq, dv, dx = (t.detach().double().cpu().numpy() for t in result)
-        swap = spec.swap_tangent_matrix
-        return {"x": spec.swap_base(x), "dq": swap(dq), "dv": swap(dv), "dx": swap(dx)}
+        x, dq, dv, dx = result
+        lib = self.lib
+        return {"x": lib.v_out(x), "dq": lib.matrix_out(dq), "dv": lib.matrix_out(dv),
+                "dx": lib.matrix_out(dx)}
 
 
 class GridTrajopt(_TorchTrajopt):
     def __init__(self, problem, model_name, robots, precision, device, inputs, resident=False):
-        super().__init__(GridTorch(model_name, robots, precision, device), problem, inputs)
+        floating = spec.floating_base(problem, model_name)
+        info = spec.model_info(_articulus(), model_name, floating)
+        super().__init__(GridTorch(model_name, robots, precision, device, floating, info),
+                         problem, inputs, resident)
         self.h = self.lib.handle
-        self.resident = resident
-        if resident:
-            # Inputs already on the device, results left there.
-            self.mode = "device-resident"
-            self.device_inputs = tuple(t.to(self.lib.device) for t in (self.q, self.v, self.x))
 
     def run(self):
-        dev = self.lib.device
-        if self.resident:
-            q, v, x = self.device_inputs
-        else:
-            q, v, x = (t.to(dev, non_blocking=True) for t in (self.q, self.v, self.x))
+        q, v, x = self.place()
         nv = v.shape[1]
         if self.problem == "trajopt_fd":
             value = self.h.forward_dynamics(q, v, x)
@@ -639,56 +898,52 @@ class GridTrajopt(_TorchTrajopt):
             gradient = self.h.inverse_dynamics_gradient(q, v, x)
             dx = self.h.crba(q)
         dx = dx.reshape(-1, nv, nv)
-        result = (value, gradient[:, :, :nv], gradient[:, :, nv:], dx)
-        if self.resident:
-            torch.cuda.synchronize()
-            return result
-        return tuple(t.cpu() for t in result)
+        if self.problem == "trajopt_fd":
+            # GRiD's minv fills the upper triangle.
+            dx = torch.triu(dx) + torch.triu(dx, 1).transpose(1, 2)
+        return self.finish((value, gradient[:, :, :nv], gradient[:, :, nv:], dx))
 
 
 class BardTrajopt(_TorchTrajopt):
-    """Bard has no analytical derivatives: dense Jacobians by reverse-mode autograd, one
-    backward pass per output row (batched with vmap when Bard's ops allow it), with the
-    configuration perturbed in the tangent space, q (+) delta."""
+    """Bard has no analytical derivatives, and its reverse mode fails on its in-place updates:
+    dense Jacobians by forward-mode autodiff (torch.func.jvp), one batched JVP per input
+    coordinate, with the configuration perturbed in the tangent space, q (+) delta, and a fresh
+    Bard data object per JVP (one captured by a previous call fails)."""
 
-    def __init__(self, problem, model_name, robots, precision, device, inputs):
-        super().__init__(BardTorch(model_name, robots, precision, device), problem, inputs)
-        self.vmap = True
-
-    def _value(self, q, delta, v, x):
-        lib = self.lib
-        q = lib.integrate(q, delta, 1.0)
-        lib.bard.update_kinematics(lib.model, lib.data, q, v)
-        if self.problem == "trajopt_fd":
-            return lib.bard.aba(lib.model, lib.data, x)
-        return lib.bard.rnea(lib.model, lib.data, x)
+    def __init__(self, problem, model_name, robots, precision, device, inputs, resident=False):
+        floating = spec.floating_base(problem, model_name)
+        info = spec.model_info(_articulus(), model_name, floating)
+        super().__init__(BardTorch(model_name, robots, precision, device, floating, info),
+                         problem, inputs, resident)
 
     def run(self):
-        dev, lib = self.lib.device, self.lib
-        q, v, x = (t.to(dev, non_blocking=True) for t in (self.q, self.v, self.x))
-        nv = v.shape[1]
-        delta = torch.zeros_like(v).requires_grad_(True)
-        v, x = v.clone().requires_grad_(True), x.clone().requires_grad_(True)
-        inputs = (delta, v, x) if self.problem == "trajopt_fd" else (delta, v)
-        value = self._value(q, delta, v, x)
-        basis = torch.eye(nv, dtype=value.dtype, device=dev)[:, None, :].expand(nv, *value.shape)
-        grads = None
-        if self.vmap:
-            try:
-                grads = torch.autograd.grad(value, inputs, basis, is_grads_batched=True,
-                                            retain_graph=True)
-            except Exception:
-                self.vmap = False
-        if grads is None:
-            rows = [torch.autograd.grad(value, inputs, basis[i], retain_graph=True)
-                    for i in range(nv)]
-            grads = tuple(torch.stack([r[k] for r in rows]) for k in range(len(inputs)))
-        jac = [g.permute(1, 0, 2) for g in grads]       # (B, rows, cols)
-        if self.problem == "trajopt_fd":
-            dq, dv, dx = jac
-        else:
-            dq, dv = jac
-            with torch.no_grad():
-                lib.bard.update_kinematics(lib.model, lib.data, q)
-                dx = lib.bard.crba(lib.model, lib.data)
-        return tuple(t.detach().cpu() for t in (value, dq, dv, dx))
+        lib = self.lib
+        q, v, x = self.place()
+        robots, nv = v.shape
+        fd = self.problem == "trajopt_fd"
+
+        def value(delta, v_, x_):
+            data = lib.bard.create_data(lib.model, max_batch_size=robots)
+            q_ = lib.integrate(q, delta, 1.0)
+            return (lib.forward_dynamics(q_, v_, x_, data) if fd
+                    else lib.inverse_dynamics(q_, v_, x_, data))
+
+        primals = (torch.zeros_like(v), v, x)
+        blocks = []
+        for index in range(3 if fd else 2):
+            columns = []
+            for k in range(nv):
+                tangents = [torch.zeros_like(p) for p in primals]
+                tangents[index][:, k] = 1
+                columns.append(torch.func.jvp(value, primals, tuple(tangents))[1])
+            blocks.append(torch.stack(columns, dim=-1))
+        with torch.no_grad():
+            out = (lib.forward_dynamics(q, v, x) if fd else lib.inverse_dynamics(q, v, x)).clone()
+            if not fd:
+                blocks.append(lib.mass_matrix(q).clone())
+        return self.finish((out, *blocks))
+
+
+def _articulus():
+    import articulus
+    return articulus

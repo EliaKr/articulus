@@ -2,6 +2,7 @@
 
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/detail/mass_matvec_jvp.hpp>
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
@@ -478,6 +479,38 @@ namespace articulus_test::scalar_jvp
             for (int row = 0; row < nv; ++row) {
                 const std::size_t r = static_cast<std::size_t>(row);
                 expect_near(z[r], da[r], T(1e-9), "inverse_mass_matvec vs aba_jvp(dq=dv=0)");
+            }
+
+            // Single-pass gravity-free mass_matvec_jvp and inverse_mass_matvec_jvp against the
+            // two-call RNEA/ABA difference oracles.
+            std::vector<T> dq(static_cast<std::size_t>(nv)), dx(static_cast<std::size_t>(nv));
+            for (int row = 0; row < nv; ++row) {
+                dq[static_cast<std::size_t>(row)] = random.uniform(-1.0, 1.0);
+                dx[static_cast<std::size_t>(row)] = random.uniform(-1.0, 1.0);
+            }
+            std::vector<T> y(nv), dy(nv), t1(nv), dt1(nv), t0(nv), dt0(nv);
+            articulus::detail::mass_matvec_jvp(model.view(), workspace, jvp, q.data(), x.data(),
+                dq.data(), dx.data(), y.data(), dy.data());
+            articulus::rnea_jvp(model, workspace, jvp, q.data(), zero.data(), x.data(), dq.data(),
+                zero.data(), dx.data(), t1.data(), dt1.data());
+            articulus::rnea_jvp(model, workspace, jvp, q.data(), zero.data(), zero.data(),
+                dq.data(), zero.data(), zero.data(), t0.data(), dt0.data());
+            for (int row = 0; row < nv; ++row) {
+                const std::size_t r = static_cast<std::size_t>(row);
+                expect_near(y[r], t1[r] - t0[r], T(1e-9), "mass_matvec_jvp y");
+                expect_near(dy[r], dt1[r] - dt0[r], T(1e-9), "mass_matvec_jvp dy");
+            }
+            std::vector<T> zj(nv), dzj(nv);
+            articulus::detail::inverse_mass_matvec_jvp(model.view(), workspace, jvp, q.data(),
+                x.data(), dq.data(), dx.data(), zj.data(), dzj.data());
+            articulus::aba_jvp(model, workspace, jvp, q.data(), zero.data(), x.data(), dq.data(),
+                zero.data(), dx.data(), t1.data(), dt1.data());
+            articulus::aba_jvp(model, workspace, jvp, q.data(), zero.data(), zero.data(), dq.data(),
+                zero.data(), zero.data(), t0.data(), dt0.data());
+            for (int row = 0; row < nv; ++row) {
+                const std::size_t r = static_cast<std::size_t>(row);
+                expect_near(zj[r], t1[r] - t0[r], T(1e-9), "inverse_mass_matvec_jvp z");
+                expect_near(dzj[r], dt1[r] - dt0[r], T(1e-9), "inverse_mass_matvec_jvp dz");
             }
         };
 

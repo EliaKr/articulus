@@ -246,7 +246,21 @@ namespace articulus::simd
 
     template <class T, int Width> Pack<T, Width> operator-(const Pack<T, Width>& value)
     {
-        return Pack<T, Width>(T(0)) - value;
+        Pack<T, Width> result;
+#if defined(__AVX2__)
+        if constexpr (Pack<T, Width>::avx_float) {
+            result.value = _mm256_xor_ps(value.value, _mm256_set1_ps(-0.0f));
+            return result;
+        } else if constexpr (Pack<T, Width>::avx_double) {
+            result.value = _mm256_xor_pd(value.value, _mm256_set1_pd(-0.0));
+            return result;
+        }
+#endif
+        for (int lane = 0; lane < Width; ++lane) {
+            result.value[static_cast<std::size_t>(lane)]
+                = -value.value[static_cast<std::size_t>(lane)];
+        }
+        return result;
     }
 
     template <class T, int Width> Pack<T, Width> operator*(Pack<T, Width> lhs, T rhs)
@@ -468,17 +482,22 @@ namespace articulus::simd
 namespace articulus::simd::detail
 {
 
+    template <class PackType> struct SinCosPair
+    {
+        PackType sine;
+        PackType cosine;
+    };
+
     // These declarations deliberately use Articulus' Pack type rather than
     // exposing SLEEF's vector ABI in a public header. The definitions live in
     // the private static SIMD math target.
     Pack<float, 8> sleef_sin(Pack<float, 8> value) noexcept;
     Pack<float, 8> sleef_cos(Pack<float, 8> value) noexcept;
-    void sleef_sincos(Pack<float, 8> value, Pack<float, 8>& sine, Pack<float, 8>& cosine) noexcept;
+    SinCosPair<Pack<float, 8>> sleef_sincos(Pack<float, 8> value) noexcept;
     Pack<float, 8> sleef_atan2(Pack<float, 8> y, Pack<float, 8> x) noexcept;
     Pack<double, 4> sleef_sin(Pack<double, 4> value) noexcept;
     Pack<double, 4> sleef_cos(Pack<double, 4> value) noexcept;
-    void sleef_sincos(
-        Pack<double, 4> value, Pack<double, 4>& sine, Pack<double, 4>& cosine) noexcept;
+    SinCosPair<Pack<double, 4>> sleef_sincos(Pack<double, 4> value) noexcept;
     Pack<double, 4> sleef_atan2(Pack<double, 4> y, Pack<double, 4> x) noexcept;
 
 } // namespace articulus::simd::detail
@@ -549,9 +568,13 @@ namespace articulus::math
     {
 #if defined(ARTICULUS_USE_SLEEF) && defined(__AVX2__)
         if constexpr (std::is_same_v<T, float> && Width == 8) {
-            simd::detail::sleef_sincos(value, sine, cosine);
+            const auto pair = simd::detail::sleef_sincos(value);
+            sine = pair.sine;
+            cosine = pair.cosine;
         } else if constexpr (std::is_same_v<T, double> && Width == 4) {
-            simd::detail::sleef_sincos(value, sine, cosine);
+            const auto pair = simd::detail::sleef_sincos(value);
+            sine = pair.sine;
+            cosine = pair.cosine;
         } else
 #endif
         {
@@ -585,15 +608,20 @@ namespace articulus::math
 namespace articulus::simd
 {
 
-    // ADL-visible forwarders to math::sin/cos/sincos's Pack overloads just above. A formula
-    // shared with the scalar backend (e.g. SO3::from_unit_axis_angle, Mat3::rotation_z) calls
-    // math::sin/math::cos/math::sincos as a *qualified* name, so for a template parsed before
-    // this header exists (anything outside algorithm/simd/*), the candidate set for that
-    // qualified call is fixed to what was visible at that earlier point and never sees the Pack
-    // overloads above. Its generic fallback (math::detail::adl_sin/adl_cos, math::sincos's own
-    // body) calls sin/cos *unqualified*, which is argument-dependent lookup and so is resolved
-    // at instantiation time against Pack's own namespace (this one) instead - these forwarders
-    // are what that lookup finds for a Pack<T, Width> argument, regardless of include order.
+    // ADL-visible forwarders to math::sqrt/sin/cos/sincos/atan2's Pack overloads just above. A
+    // formula shared with the scalar backend (e.g. SO3::from_unit_axis_angle, Mat3::rotation_z)
+    // calls math::* as a *qualified* name, so for a template parsed before this header exists
+    // (anything outside algorithm/simd/*), the candidate set for that qualified call is fixed to
+    // what was visible at that earlier point and never sees the Pack overloads above. Its generic
+    // fallback (math::detail::adl_*) calls the name *unqualified*, which is argument-dependent
+    // lookup and so is resolved at instantiation time against Pack's own namespace (this one)
+    // instead - these forwarders are what that lookup finds for a Pack<T, Width> argument,
+    // regardless of include order.
+    template <class T, int Width> Pack<T, Width> sqrt(const Pack<T, Width>& value)
+    {
+        return math::sqrt(value);
+    }
+
     template <class T, int Width> Pack<T, Width> sin(const Pack<T, Width>& value)
     {
         return math::sin(value);
@@ -608,6 +636,12 @@ namespace articulus::simd
     void sincos(const Pack<T, Width>& value, Pack<T, Width>& sine, Pack<T, Width>& cosine)
     {
         math::sincos(value, sine, cosine);
+    }
+
+    template <class T, int Width>
+    Pack<T, Width> atan2(const Pack<T, Width>& y, const Pack<T, Width>& x)
+    {
+        return math::atan2(y, x);
     }
 
 } // namespace articulus::simd

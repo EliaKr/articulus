@@ -3,6 +3,25 @@
 A robot's configuration `q` and its velocity `v` are not vectors of the same kind, and for a floating
 base they do not even have the same size. Getting this right once saves a lot of debugging later.
 
+Full runnable programs (run from the repository root):
+[`02_configurations.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/02_configurations.py) ·
+[`02_configurations.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/02_configurations.cpp).
+The code blocks below run continuously when copied in order.
+
+## Setup
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/02_configurations.py:setup"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/02_configurations.cpp:setup"
+    ```
+
 ## Two sizes
 
 The free-floating base of Go2 is a rigid-body pose. Articulus stores it in `q` as a unit quaternion

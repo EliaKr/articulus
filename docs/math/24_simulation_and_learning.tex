@@ -1,0 +1,273 @@
+\section{Differentiable simulation and learning}
+\label{sec:simulation-learning}
+
+\begin{ataglance}
+\textbf{Goal.} Compose the dynamics and manifold derivatives into the
+derivative of a time step, a rollout, and a policy-training objective.
+
+\textbf{Assumptions.} The time step, robot parameters, and contact model are
+fixed. Different robots in a batch may have different fixed parameters.
+All derivatives are local to smooth branches of the operations being used.
+
+\textbf{Result.} One dynamics JVP or VJP and the blockwise integration
+derivatives give a step derivative. Applying the step VJP backward through
+time gives the loss differential without storing a dense transition matrix.
+\end{ataglance}
+
+\subsection{One semi-implicit Euler step}
+
+Let $\boldsymbol{x}=(\boldsymbol{q},\boldsymbol{v})$, let $\boldsymbol{u}$ denote the generalized control torque, and write
+$\boldsymbol{a}=F(\boldsymbol{q},\boldsymbol{v},\boldsymbol{u})$ for forward dynamics. For a fixed time step $\Delta t\,$,
+\begin{equation}
+  \boldsymbol{a}=F(\boldsymbol{q},\boldsymbol{v},\boldsymbol{u}),\qquad
+  \boldsymbol{v}^+=\boldsymbol{v}+\Delta t\,\boldsymbol{a},\qquad
+  \boldsymbol{q}^+=\operatorname{integrate}(\boldsymbol{q},\boldsymbol{v}^+,\Delta t\,).
+  \label{eq:learning-primal-step}
+\end{equation}
+The order matters: integration uses the \emph{updated} velocity. For a
+group-valued joint, $\boldsymbol{q}^+=\boldsymbol{q}\Exp(\Delta t\,\boldsymbol{v}^+)$; Euclidean joints use addition.
+A constrained forward-dynamics solve can replace $F$; the same
+composition applies whenever this is the step's specified primal map.
+
+Denote the integration differentials from
+Section~\ref{sec:configuration-derivatives} by $\boldsymbol{G}_q,\boldsymbol{G}_v$. For a group joint,
+\begin{equation}
+  \boldsymbol{G}_q=\operatorname{Ad}_{\Exp(-\Delta t\,\boldsymbol{v}^+)},\qquad
+  \boldsymbol{G}_v=\Delta t\,\boldsymbol{J}_r(\Delta t\,\boldsymbol{v}^+),\qquad
+  \delta \boldsymbol{q}^+=\boldsymbol{G}_q\delta \boldsymbol{q}+\boldsymbol{G}_v\delta \boldsymbol{v}^+.
+  \label{eq:learning-integrate-linearization}
+\end{equation}
+To see the first term, conjugate the initial body perturbation through
+$\Exp(\Delta t\,\boldsymbol{v}^+)$. To see the second, use
+$\Exp(\boldsymbol{\mathcal{X}}+\delta\boldsymbol{\mathcal{X}})=\Exp(\boldsymbol{\mathcal{X}})\Exp(\boldsymbol{J}_r(\boldsymbol{\mathcal{X}})\delta\boldsymbol{\mathcal{X}})+O(\norm{\delta\boldsymbol{\mathcal{X}}}^2)$.
+For the product configuration, $\boldsymbol{G}_q,\boldsymbol{G}_v$ are block diagonal over the joints.
+They map into the body-local tangent at $\boldsymbol{q}^+$, not at $\boldsymbol{q}$.
+
+\subsection{The step JVP, in dependency order}
+
+Given $(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{u})$, differentiate the three assignments in
+equation~\eqref{eq:learning-primal-step}:
+\begin{align}
+  \delta \boldsymbol{a}&=\boldsymbol{F}_q\delta \boldsymbol{q}+\boldsymbol{F}_v\delta \boldsymbol{v}+\boldsymbol{F}_u\delta \boldsymbol{u},\\
+  \delta \boldsymbol{v}^+&=\delta \boldsymbol{v}+\Delta t\,\delta \boldsymbol{a},\\
+  \delta \boldsymbol{q}^+&=\boldsymbol{G}_q\delta \boldsymbol{q}+\boldsymbol{G}_v\delta \boldsymbol{v}^+.
+  \label{eq:learning-step-jvp}
+\end{align}
+The first line is a single dynamics JVP. The other two are a vector update
+and per-joint products; no dense transition matrix is required.
+For comparison, expanding the composition gives the mathematical blocks
+\begin{equation}
+  \boldsymbol{S}_x=\begin{bmatrix}
+     \boldsymbol{G}_q+\Delta t\,\boldsymbol{G}_v\boldsymbol{F}_q&\boldsymbol{G}_v(\boldsymbol{I}_{n_v}+\Delta t\,\boldsymbol{F}_v)\\
+     \Delta t\,\boldsymbol{F}_q&\boldsymbol{I}_{n_v}+\Delta t\,\boldsymbol{F}_v
+  \end{bmatrix},\qquad
+  \boldsymbol{S}_u=\begin{bmatrix}\Delta t\,\boldsymbol{G}_v\boldsymbol{F}_u\\\Delta t\,\boldsymbol{F}_u\end{bmatrix}.
+  \label{eq:learning-transition-blocks}
+\end{equation}
+These are useful for a dense linearization but are unnecessary for a single
+direction. Each state direction has $2n_v$ entries, even when $n_q>n_v$.
+
+\subsection{The step VJP, in reverse dependency order}
+
+Start with output cotangents $(\bar{\boldsymbol{q}}^+,\bar{\boldsymbol{v}}^+)$ and expand the inner-product pairing
+$\bar{\boldsymbol{q}}^+\cdot\delta\boldsymbol{q}^+ + \bar{\boldsymbol{v}}^+\cdot\delta\boldsymbol{v}^+$ by substituting
+the forward tangents~\eqref{eq:learning-step-jvp} from last to first.
+First substitute $\delta\boldsymbol{q}^+ = \boldsymbol{G}_q\delta\boldsymbol{q} + \boldsymbol{G}_v\delta\boldsymbol{v}^+$:
+\[
+  \bar{\boldsymbol{q}}^+\cdot\delta\boldsymbol{q}^+ + \bar{\boldsymbol{v}}^+\cdot\delta\boldsymbol{v}^+
+  = (\boldsymbol{G}_q\transpose\bar{\boldsymbol{q}}^+)\cdot\delta\boldsymbol{q}
+    + (\bar{\boldsymbol{v}}^+ + \boldsymbol{G}_v\transpose\bar{\boldsymbol{q}}^+)\cdot\delta\boldsymbol{v}^+.
+\]
+Naming these two intermediate cotangents reverses integration:
+\begin{equation}
+  \bar{\boldsymbol{q}}_{\mathrm{int}}=\boldsymbol{G}_q\transpose\bar{\boldsymbol{q}}^+,\qquad
+  \boldsymbol{b}=\bar{\boldsymbol{v}}^++\boldsymbol{G}_v\transpose\bar{\boldsymbol{q}}^+.
+  \label{eq:learning-step-integration-vjp}
+\end{equation}
+The sum in $\boldsymbol{b}$ collects both ways $\boldsymbol{v}^+$ affects the next state: directly through
+the velocity output and indirectly through the configuration update $\operatorname{integrate}(\boldsymbol{q},\boldsymbol{v}^+,\Delta t)$.
+Next substitute $\delta\boldsymbol{v}^+ = \delta\boldsymbol{v} + \Delta t\,\delta\boldsymbol{a}$ into $\boldsymbol{b}\cdot\delta\boldsymbol{v}^+$:
+\[
+  \bar{\boldsymbol{q}}_{\mathrm{int}}\cdot\delta\boldsymbol{q} + \boldsymbol{b}\cdot(\delta\boldsymbol{v} + \Delta t\,\delta\boldsymbol{a})
+  = \bar{\boldsymbol{q}}_{\mathrm{int}}\cdot\delta\boldsymbol{q} + \boldsymbol{b}\cdot\delta\boldsymbol{v} + (\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{a}.
+\]
+The last term is a single dynamics VJP seeded with $\bar{\boldsymbol{a}}=\Delta t\,\boldsymbol{b}$; substituting
+$(\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{a} = (\boldsymbol{F}_q\transpose\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{q} + (\boldsymbol{F}_v\transpose\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{v} + (\boldsymbol{F}_u\transpose\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{u}$
+and grouping coefficients yields
+\begin{equation}
+  \bar{\boldsymbol{q}}=\bar{\boldsymbol{q}}_{\mathrm{int}}+\boldsymbol{F}_q\transpose(\Delta t\,\boldsymbol{b}),\qquad
+  \bar{\boldsymbol{v}}=\boldsymbol{b}+\boldsymbol{F}_v\transpose(\Delta t\,\boldsymbol{b}),\qquad
+  \bar{\boldsymbol{u}}=\boldsymbol{F}_u\transpose(\Delta t\,\boldsymbol{b}).
+  \label{eq:learning-step-vjp}
+\end{equation}
+These equations are exactly $\boldsymbol{S}_x\transpose(\bar{\boldsymbol{q}}^+,\bar{\boldsymbol{v}}^+)$ and
+$\boldsymbol{S}_u\transpose(\bar{\boldsymbol{q}}^+,\bar{\boldsymbol{v}}^+)$. The two additions prevent the common
+mistake of retaining only the paths through acceleration.
+
+\begin{workedexample}{A one-dimensional free particle}
+For mass $m>0$, $a=u/m$, $v^+=v+\Delta t\,u/m$ and $q^+=q+\Delta t\,v+(\Delta t)^2u/m$.
+Thus $\delta q^+=\delta q+\Delta t\,\delta v+(\Delta t)^2\delta u/m$ and
+$\delta v^+=\delta v+\Delta t\,\delta u/m$. The reverse rule gives
+$b=\bar{v}^++\Delta t\,\bar{q}^+$, $\bar{q}=\bar{q}^+$, $\bar{v}=b$,
+and $\bar{u}=\Delta t\,b/m$. Expanding the pairing gives
+$\bar{q}^+\delta q^++\bar{v}^+\delta v^+
+=\bar{q}\delta q+\bar{v}\delta v+\bar{u}\delta u$.
+The $(\Delta t)^2$ term in the control's position sensitivity distinguishes this
+semi-implicit update from integration with the old velocity.
+\end{workedexample}
+
+\subsection{Open-loop rollout: forward sensitivities}
+
+Let $\boldsymbol{x}_{t+1}=S_t(\boldsymbol{x}_t,\boldsymbol{u}_t)$ for $t=0,\ldots,N-1$, and define
+\begin{equation}
+  L=\phi(\boldsymbol{x}_N)+\sum_{t=0}^{N-1}\ell_t(\boldsymbol{x}_t,\boldsymbol{u}_t).
+  \label{eq:learning-objective}
+\end{equation}
+For one perturbation of the initial state and the control sequence, propagate
+\begin{equation}
+  \delta \boldsymbol{x}_{t+1}=\boldsymbol{S}_{t,x}\delta \boldsymbol{x}_t+\boldsymbol{S}_{t,u}\delta \boldsymbol{u}_t,\qquad
+  \delta L=\nabla_x\phi\cdot\delta \boldsymbol{x}_N+
+    \sum_t(\nabla_x\ell_t\cdot\delta \boldsymbol{x}_t+\nabla_u\ell_t\cdot\delta \boldsymbol{u}_t).
+  \label{eq:learning-rollout-jvp}
+\end{equation}
+Each transition is a step JVP. Because the integration differential already
+maps between the chosen tangents at consecutive states, a separate transport
+of $\delta \boldsymbol{q}_t$ must not be added to this recurrence.
+
+\subsection{Open-loop rollout: backward adjoints}
+
+Set $\bar{\boldsymbol{x}}_N=\nabla_x\phi$ and work backward. Pair the transition differential with
+$\bar{\boldsymbol{x}}_{t+1}$, then add the current stage loss:
+\begin{equation}
+  \bar{\boldsymbol{x}}_t=\nabla_x\ell_t+\boldsymbol{S}_{t,x}\transpose \bar{\boldsymbol{x}}_{t+1},\qquad
+  \boldsymbol{g}_t=\nabla_u\ell_t+\boldsymbol{S}_{t,u}\transpose \bar{\boldsymbol{x}}_{t+1}.
+  \label{eq:learning-rollout-vjp}
+\end{equation}
+To prove this recurrence, substitute
+$\bar{\boldsymbol{x}}_{t+1}\cdot\delta \boldsymbol{x}_{t+1}
+=(\boldsymbol{S}_{t,x}\transpose \bar{\boldsymbol{x}}_{t+1})\cdot\delta \boldsymbol{x}_t+
+(\boldsymbol{S}_{t,u}\transpose \bar{\boldsymbol{x}}_{t+1})\cdot\delta \boldsymbol{u}_t$
+into the loss differential at each time. All intermediate state variations
+are eliminated, leaving
+\begin{equation}
+  \delta L=\bar{\boldsymbol{x}}_0\cdot\delta \boldsymbol{x}_0+\sum_t\boldsymbol{g}_t\cdot\delta \boldsymbol{u}_t.
+  \label{eq:learning-rollout-gradient}
+\end{equation}
+One step VJP returns both transition terms at each time. These are the
+adjoints computed by backpropagation through time; a dense derivative of
+the entire rollout is unnecessary.
+
+\subsection{Closing the loop with a learned policy}
+
+Suppose $\boldsymbol{u}_t=\pi_\theta(\boldsymbol{o}(\boldsymbol{x}_t))$. Absorb the observation map into the policy
+for notation, and write its derivatives as $\boldsymbol{\pi}_x,\boldsymbol{\pi}_\theta$ in the chosen
+state coordinates. Forward sensitivity in a parameter direction is
+\begin{equation}
+  \delta \boldsymbol{u}_t=\boldsymbol{\pi}_x\delta \boldsymbol{x}_t+\boldsymbol{\pi}_\theta\delta\boldsymbol{\theta},\qquad
+  \delta \boldsymbol{x}_{t+1}=\boldsymbol{S}_{t,x}\delta \boldsymbol{x}_t+\boldsymbol{S}_{t,u}\delta \boldsymbol{u}_t.
+  \label{eq:learning-policy-jvp}
+\end{equation}
+In reverse mode, first compute the step VJP and add the stage-loss
+cotangents as in equation~\eqref{eq:learning-rollout-vjp}. The control
+cotangent $\boldsymbol{g}_t$ then seeds the policy's VJP:
+\begin{equation}
+  \bar{\boldsymbol{x}}_t=\nabla_x\ell_t+\boldsymbol{S}_{t,x}\transpose \bar{\boldsymbol{x}}_{t+1}+\boldsymbol{\pi}_x\transpose \boldsymbol{g}_t,
+  \qquad
+  \bar{\boldsymbol{\theta}}=\sum_t\boldsymbol{\pi}_\theta\transpose \boldsymbol{g}_t.
+  \label{eq:learning-policy-vjp}
+\end{equation}
+Add explicit derivatives of losses with respect to $\theta$ if present.
+The policy-state term is required: treating each computed torque as an
+independent constant gives an open-loop derivative of a different system.
+If the policy consumes stored quaternion coefficients, its observation map
+must convert tangent perturbations to that representation (and pull
+cotangents back) consistently with the configuration convention.
+
+\subsection{Contacts, impulses, and smoothness}
+
+For a fixed set of constraints, replace $F$ by the constrained solve and
+use its implicit-function JVP and VJP from
+Section~\ref{sec:constrained-derivatives}. These derivatives describe the
+converged residual equation under the stated rank conditions. They need
+not equal the derivative of a finite, prematurely terminated iteration.
+The primal and linearized solves must have compatible accuracy.
+
+An impulse map can be composed with a time step by its own chain rule.
+Changing the active contact set, event time, or collision geometry introduces
+additional dependence that a derivative with a fixed supplied contact set
+does not capture. Smooth friction branches, logarithm branches, and
+normalization domains retain the assumptions of their individual chapters.
+
+\subsection{Batches, fixed parameters, and storage}
+
+For independent robots with fixed parameters $\boldsymbol{\mu}_b$, write
+$\boldsymbol{x}_{t+1}^{(b)}=S_t(\boldsymbol{x}_t^{(b)},\boldsymbol{u}_t^{(b)};\boldsymbol{\mu}_b)$ and
+$L=B^{-1}\sum_b L_b$. The dynamics derivative is block diagonal across the
+batch. Apply the same tangent or adjoint recurrence to each robot; shared
+policy-parameter cotangents sum across robots and time, with the loss's
+$1/B$ scaling. Parameter randomization changes $\mu_b$ between rollouts but
+does not introduce a parameter gradient into these state/control operators.
+
+For ordinary trees with bounded joint dimension, one dynamics product and
+the integration products cost $O(N_b+n_v)$ per step. A rollout therefore
+costs $O(T(N_b+n_v))$ per direction or loss pullback, excluding policy and
+loss evaluation. Mimic cluster sizes and constrained-solver work must be
+accounted for separately; contact count and conditioning affect the latter.
+
+Matrix-free derivatives remove dense transition matrices, not the need
+for the primal trajectory. A backward pass needs the states and controls
+at which each local derivative is evaluated. Storing these costs
+$O(T(n_q+n_v))$ state scalars per robot plus controls and any retained
+intermediates. Recomputing each step's dynamics trades work for storage;
+checkpointing also trades repeated trajectory segments for fewer saved
+states. Both choices must reproduce the same primal trajectory.
+
+For a single VJP, the required local primal quantities may be retained or
+recomputed. Reusing a mass factorization within that evaluation does not
+mean factors for every time step are retained across an entire rollout.
+No universal backward/forward timing ratio follows from the algebra.
+
+\subsection{Step and rollout pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Semi-implicit Euler StepJVP, StepVJP, and closed-loop BPTT rollout}]
+# --- StepJVP($\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{u}, \Delta t;\, \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{u}$) ---
+$\delta\boldsymbol{a} \leftarrow \mathrm{ABA\text{-}JVP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{u};\, \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{u})$
+$\delta\boldsymbol{v}^+ \leftarrow \delta\boldsymbol{v} + \Delta t\,\delta\boldsymbol{a}$
+$\delta\boldsymbol{q}^+ \leftarrow \mathrm{IntegrateJVP}(\boldsymbol{q}, \boldsymbol{v}^+, \Delta t;\, \delta\boldsymbol{q}, \delta\boldsymbol{v}^+)$
+return $(\delta\boldsymbol{q}^+, \delta\boldsymbol{v}^+)$
+
+# --- StepVJP($\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{u}, \Delta t;\, \bar{\boldsymbol{q}}^+, \bar{\boldsymbol{v}}^+$) ---
+$(\bar{\boldsymbol{q}}_{\mathrm{int}}, \bar{\boldsymbol{v}}_{\mathrm{int}}) \leftarrow \mathrm{IntegrateVJP}(\boldsymbol{q}, \boldsymbol{v}^+, \Delta t;\, \bar{\boldsymbol{q}}^+)$
+$\boldsymbol{b} \leftarrow \bar{\boldsymbol{v}}^+ + \bar{\boldsymbol{v}}_{\mathrm{int}}$                                # sum direct and configuration paths
+$(\bar{\boldsymbol{q}}^{\mathrm{dyn}}, \bar{\boldsymbol{v}}^{\mathrm{dyn}}, \bar{\boldsymbol{u}}) \leftarrow \mathrm{ABA\text{-}VJP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{u};\, \bar{\boldsymbol{a}} = \Delta t\, \boldsymbol{b})$
+return $\bar{\boldsymbol{q}} \leftarrow \bar{\boldsymbol{q}}_{\mathrm{int}} + \bar{\boldsymbol{q}}^{\mathrm{dyn}}$,   $\bar{\boldsymbol{v}} \leftarrow \boldsymbol{b} + \bar{\boldsymbol{v}}^{\mathrm{dyn}}$,   $\bar{\boldsymbol{u}}$
+
+# --- Closed-loop BPTT for $\boldsymbol{u}_t = \pi_\theta(\boldsymbol{x}_t)$ over $t = 0, \dots, N-1$ ---
+for $t = 0, \dots, N - 1$:                              # forward rollout, saving $(\boldsymbol{q}_t, \boldsymbol{v}_t, \boldsymbol{u}_t, \boldsymbol{v}_{t+1})$
+    $\boldsymbol{u}_t \leftarrow \pi_\theta(\boldsymbol{q}_t, \boldsymbol{v}_t)$,   $\boldsymbol{a}_t \leftarrow \mathrm{ABA}(\boldsymbol{q}_t, \boldsymbol{v}_t, \boldsymbol{u}_t)$
+    $\boldsymbol{v}_{t+1} \leftarrow \boldsymbol{v}_t + \Delta t\, \boldsymbol{a}_t$,   $\boldsymbol{q}_{t+1} \leftarrow \mathrm{integrate}(\boldsymbol{q}_t, \boldsymbol{v}_{t+1}, \Delta t)$
+
+$(\bar{\boldsymbol{q}}, \bar{\boldsymbol{v}}) \leftarrow \nabla_x \phi(\boldsymbol{q}_N, \boldsymbol{v}_N)$,   $\bar{\boldsymbol{\theta}} \leftarrow \boldsymbol{0}$
+for $t = N - 1, \dots, 0$:                              # reverse pass through time
+    $(\bar{\boldsymbol{q}}_t^{\mathrm{step}}, \bar{\boldsymbol{v}}_t^{\mathrm{step}}, \bar{\boldsymbol{u}}_t^{\mathrm{step}}) \leftarrow \mathrm{StepVJP}(\boldsymbol{q}_t, \boldsymbol{v}_t, \boldsymbol{u}_t, \Delta t;\, \bar{\boldsymbol{q}}, \bar{\boldsymbol{v}})$
+    $\boldsymbol{g}_t \leftarrow \nabla_u \ell_t(\boldsymbol{x}_t, \boldsymbol{u}_t) + \bar{\boldsymbol{u}}_t^{\mathrm{step}}$
+    $(\bar{\boldsymbol{q}}_t^{\pi}, \bar{\boldsymbol{v}}_t^{\pi}, \bar{\boldsymbol{\theta}}_t) \leftarrow \mathrm{PolicyVJP}(\boldsymbol{x}_t, \boldsymbol{\theta};\, \boldsymbol{g}_t)$
+    $\bar{\boldsymbol{\theta}} \mathrel{+}= \bar{\boldsymbol{\theta}}_t$
+    $(\bar{\boldsymbol{q}}, \bar{\boldsymbol{v}}) \leftarrow \nabla_x \ell_t(\boldsymbol{x}_t, \boldsymbol{u}_t) + (\bar{\boldsymbol{q}}_t^{\mathrm{step}} + \bar{\boldsymbol{q}}_t^{\pi},\; \bar{\boldsymbol{v}}_t^{\mathrm{step}} + \bar{\boldsymbol{v}}_t^{\pi})$
+\end{lstlisting}
+
+\subsection{Validation of a complete pipeline}
+
+First check one step against equation~\eqref{eq:learning-transition-blocks}
+and its adjoint identity. Then check a short rollout's $\delta L$ from
+equation~\eqref{eq:learning-rollout-jvp} against the pairing in
+equation~\eqref{eq:learning-rollout-gradient} and a directional difference
+of the scalar objective. For a learned policy, perturb $\theta$ and rerun
+the policy at every step; reusing the original torques would omit the
+feedback dependence. Use the same initial state, fixed parameters,
+constraint set, and solver accuracy in every comparison.
+
+For long horizons, unstable dynamics and large products of transition
+derivatives can amplify roundoff and produce large gradients. A locally
+correct derivative does not imply that every long-horizon optimization
+problem is well conditioned.

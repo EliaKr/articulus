@@ -5,7 +5,7 @@
 \textbf{Purpose.} The workspace is reusable scratch shared by many algorithms. This chapter states what it contains, which call
 invalidates what, and how storage is laid out for the scalar, SIMD, and CUDA backends.
 
-\textbf{Picture.} A dependency graph: $q$ feeds transforms and poses; $(v,a)$ feed motions; motions feed forces and derivative scratch. Changing an input
+\textbf{Picture.} A dependency graph: $\boldsymbol{q}$ feeds transforms and poses; $(\boldsymbol{v},\boldsymbol{a})$ feed motions; motions feed forces and derivative scratch. Changing an input
 invalidates everything downstream of it and nothing else.
 
 \textbf{Key rules.} Document what each API invalidates; batched arrays are robot-major (each robot's block the scalar layout) and packed into lanes inside the workspace; a
@@ -29,11 +29,11 @@ kinematics & \code{Xup}, \code{pose}, \code{frame\_pose} & FK, frames, Jacobians
 motion & \code{v}, \code{a}, \code{c} & kinematics, RNEA, ABA\\
 force & \code{f} & RNEA, derivative passes\\
 Jacobian & \code{joint\_jacobian} & full-tree and target Jacobians\\
-ABA & articulated inertia, $U$, bias, factors, $u$ & ABA and fused derivatives\\
+ABA & articulated inertia, $\boldsymbol{\mathcal{U}}$, bias, factors, $\boldsymbol{u}$ & ABA and fused derivatives\\
 world frame & world$\to$body transforms, world joint columns & CRBA, Minv, derivatives\\
-CRBA & origin-referenced composite inertia $(m,h,I_o)$, ancestor lists & CRBA\\
-Minv & subtree column lists and force blocks, $U^W$, $U^WD^{-1}$, dense $N_b\times n_v$ scratch & inverse mass matrix, fused derivatives\\
-derivatives & world $v,a,I,C^{\mathsf T}$ and the tangents of $I,B^{\mathsf T}$ per body; $c_0,\delta v,e$ per coordinate; $\partial\tau$ outputs; mimic tree-layout vectors and $6\times n_v$ arrays & $\partial\tau/\partial q$, $\partial\tau/\partial v$, the dense Coriolis and centroidal derivatives\\
+CRBA & origin-referenced composite inertia $(m,\boldsymbol{h},\boldsymbol{I}_o)$, ancestor lists & CRBA\\
+Minv & subtree column lists and force blocks, $\boldsymbol{\mathcal{U}}^W$, $\boldsymbol{\mathcal{U}}^W\boldsymbol{D}^{-1}$, dense $N_b\times n_v$ scratch & inverse mass matrix, fused derivatives\\
+derivatives & world $\boldsymbol{v},\boldsymbol{a},\boldsymbol{\mathcal{I}},\boldsymbol{C}^{\mathsf T}$ and the tangents of $\boldsymbol{\mathcal{I}},\boldsymbol{B}^{\mathsf T}$ per body; $\boldsymbol{c}_0,\delta \boldsymbol{v},\boldsymbol{e}$ per coordinate; $\partial\boldsymbol{\tau}$ outputs; mimic tree-layout vectors and $6\times n_v$ arrays & $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$, $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$, the dense Coriolis and centroidal derivatives\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -72,15 +72,15 @@ The useful mental model is a dependency graph, not a collection of booleans:
   \node[group label,text=orange!65!black] at (9.75,2.05) {derived workspaces};
 
   \node[input] (model) at (0,1.25) {static model\\topology and\\joint data};
-  \node[input] (q) at (0,0.05) {$q$\\configuration};
-  \node[input] (va) at (0,-1.35) {$v,\ a$\\motion inputs};
+  \node[input] (q) at (0,0.05) {$\boldsymbol{q}$\\configuration};
+  \node[input] (va) at (0,-1.35) {$\boldsymbol{v},\ \boldsymbol{a}$\\motion inputs};
 
-  \node[cache] (x) at (4.0,0.5) {local motion\\transforms\\$ {}^{i}\!X_{p(i)}$};
-  \node[cache] (pose) at (7.45,0.5) {body poses\\$ {}^{W}\!T_i$};
-  \node[cache] (motion) at (4.0,-1.35) {body motion\\$ {}^{i}\!V_i$};
-  \node[cache] (accel) at (7.45,-1.35) {body acceleration\\$ {}^{i}\!A_i$};
+  \node[cache] (x) at (4.0,0.5) {local motion\\transforms\\$ \Ad{\boldsymbol{T}_i}$};
+  \node[cache] (pose) at (7.45,0.5) {body poses\\$ {}^{W}\!\boldsymbol{T}_i$};
+  \node[cache] (motion) at (4.0,-1.35) {body motion\\$ {}^{i}\!\boldsymbol{\mathcal{V}}_i$};
+  \node[cache] (accel) at (7.45,-1.35) {body acceleration\\$ {}^{i}\!\boldsymbol{\mathcal{A}}_i$};
 
-  \node[output] (jac) at (11.4,0.5) {target\\Jacobian\\$ {}^{T}\!J$};
+  \node[output] (jac) at (11.4,0.5) {target\\Jacobian\\$ {}^{T}\!\boldsymbol{J}$};
   \node[output] (dyn) at (11.4,-1.1) {dynamics\\workspace\\forces, ABA,\\CRBA};
 
   \draw[flow] (q) -- (x);
@@ -100,9 +100,9 @@ The useful mental model is a dependency graph, not a collection of booleans:
 \end{tikzpicture}
 \end{center}
 
-Changing $q$ invalidates transforms, poses, motions, accelerations, Jacobians,
-and dynamics values. Changing $v$ leaves poses valid but invalidates velocity,
-acceleration, bias, force, and derivative values. Changing $a$ invalidates
+Changing $\boldsymbol{q}$ invalidates transforms, poses, motions, accelerations, Jacobians,
+and dynamics values. Changing $\boldsymbol{v}$ leaves poses valid but invalidates velocity,
+acceleration, bias, force, and derivative values. Changing $\boldsymbol{a}$ invalidates
 RNEA force and torque results but not geometry. Changing a requested output
 reference frame changes only the representation of the result, not the
 underlying local cache.
@@ -118,10 +118,10 @@ convenience composition that happens to be correct.
 
 Scalar storage is body-major and contiguous. A six-vector is angular-first:
 \begin{equation}
-  V=\twist{\omega}{v},\qquad F=\twist{n}{f}.
+  \boldsymbol{\mathcal{V}}=\twist{\boldsymbol{\omega}}{\boldsymbol{\nu}},\qquad \boldsymbol{\mathcal{F}}=\twist{\boldsymbol{n}}{\boldsymbol{f}}.
 \end{equation}
 Jacobian outputs are $6\times n_v$ column-major because each joint column is
-a spatial motion. Dense matrices such as $M$, $M^{-1}$, and derivative outputs
+a spatial motion. Dense matrices such as $\boldsymbol{M}$, $\boldsymbol{M}^{-1}$, and derivative outputs
 are row-major because row access is used by callers and by the matrix products
 in the derivative chain rule.
 
@@ -131,13 +131,13 @@ is the scalar array, at $r$ times its size. Unpacked body and frame outputs are
 \begin{equation}
   \code{value}[\text{robot}\cdot n_b+\text{body}],
 \end{equation}
-the dense matrix outputs ($M$, $M^{-1}$, $\partial\tau/\partial q$, $\partial\tau/\partial v$,
-$\partial a/\partial q$, $\partial a/\partial v$)
+the dense matrix outputs ($\boldsymbol{M}$, $\boldsymbol{M}^{-1}$, $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$, $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$,
+$\partial \boldsymbol{a}/\partial \boldsymbol{q}$, $\partial \boldsymbol{a}/\partial \boldsymbol{v}$)
 $\code{out}[(\text{robot}\cdot n_v+\text{row})\cdot n_v+\text{column}]$, on both SIMD and
 CUDA (the CUDA batch keeps them on the device until they are explicitly downloaded),
 the state arrays $\code{value}[\text{robot}\cdot n+\text{coordinate}]$, and external
 wrenches $\code{external}[(\text{robot}\cdot n_b+\text{body})\cdot6+\text{component}]$,
-with torque $(x,y,z)$ followed by force $(x,y,z)$.
+with torque $(\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$ followed by force $(\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$.
 
 
 \subsection{Per-robot parameters}
@@ -166,17 +166,20 @@ copy on the device.
 These are off unless a model or a batch sets them, and belong to the independent velocity coordinates. They extend
 inverse dynamics to
 \begin{equation}
-  \tau = M(q)\ddot q + C(q,\dot q) + g(q) + A\ddot q + D\dot q
-    + F\,\dot q\big/\sqrt{\dot q^2+s^2},
+  \boldsymbol{\tau} = \boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}
+    + \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}
+    + \boldsymbol{g}(\boldsymbol{q}) + \boldsymbol{A}\boldsymbol{a}
+    + \boldsymbol{D}\boldsymbol{v}
+    + \boldsymbol{F}\,\boldsymbol{v}\big/\sqrt{\boldsymbol{v}^2+s^2},
 \end{equation}
-with $A$, $D$, $F$ and $s$ diagonal, the last two terms applying per coordinate. The friction term is smooth because a
+with $\boldsymbol{A}$, $\boldsymbol{D}$ and $\boldsymbol{F}$ diagonal and $s$ a scalar velocity scale; the last two terms apply per coordinate. The friction term is smooth because a
 true sign function has no useful gradient and would stop forward dynamics from being a function of the state.
 
-$A$ belongs to the mass matrix, so the ABA and $M^{-1}$ recursions add it to the joint-space inertia they factor,
-including the eliminated variables of a mimic cluster, and every product with $M$ adds it to its result. The velocity
-terms are a torque that depends only on $\dot q$: forward dynamics subtracts it from its input, and its only derivative
-is a diagonal in $\partial\tau/\partial\dot q$. Since ABA's derivatives, JVP and VJP are built from RNEA's and from
-$M^{-1}$, they need nothing further. The tree layout of a mimic model has none of these values, so its paths add them to
+$\boldsymbol{A}$ belongs to the mass matrix, so the ABA and $\boldsymbol{M}^{-1}$ recursions add it to the joint-space inertia they factor,
+including the eliminated variables of a mimic cluster, and every product with $\boldsymbol{M}$ adds it to its result. The velocity
+terms are a torque that depends only on $\boldsymbol{v}$: forward dynamics subtracts it from its input, and its only derivative
+is a diagonal in $\partial\boldsymbol{\tau}/\partial\boldsymbol{v}$. Since ABA's derivatives, JVP and VJP are built from RNEA's and from
+$\boldsymbol{M}^{-1}$, they need nothing further. The tree layout of a mimic model has none of these values, so its paths add them to
 the projected public matrices.
 
 A model's values are shared by all robots at no per-robot cost: an unset array is a null pointer, and a set one has one
@@ -188,7 +191,7 @@ entry per coordinate. Uploads to a batch use the stride of Section~\ref{sec:per-
 Several savings are part of the algorithm design:
 
 \begin{enumerate}[leftmargin=2em]
-  \item RNEA and ABA compute local $ {}^{i}\!X_{p(i)}$ transforms, not world
+  \item RNEA and ABA compute local $ \Ad{\boldsymbol{T}_i}$ transforms, not world
   poses, because their recursions use parent-to-child actions.
   \item \code{update\_frames} computes only frames, assuming body poses are
   current.
@@ -223,9 +226,9 @@ compact way to reason about invalidation is:
   \draw[transition] (body)--node[left]{full Jacobian} (jac);
   \draw[transition] (empty) to[bend right=25] node[below]{RNEA/ABA preparation} (dyn);
   \draw[transition,dashed] (frames) to[bend left=20]
-      node[above]{new $q$} (empty);
+      node[above]{new $\boldsymbol{q}$} (empty);
   \draw[transition,dashed] (jac) to[bend right=20]
-      node[left]{new $q$} (empty);
+      node[left]{new $\boldsymbol{q}$} (empty);
 \end{tikzpicture}
 \end{center}
 

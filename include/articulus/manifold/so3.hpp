@@ -10,6 +10,7 @@
 #include <articulus/manifold/quaternion.hpp>
 #include <articulus/math/detail/functions.hpp>
 
+#include <limits>
 #include <utility>
 
 namespace articulus
@@ -105,12 +106,81 @@ namespace articulus
                     WithQuaternion ? T(0.5) - theta2 / T(48) : T(0) };
             }
             const T theta = math::sqrt(theta2);
-            const T half_sine = math::sin(theta * T(0.5));
-            const T half_cosine = math::cos(theta * T(0.5));
+            T half_sine;
+            T half_cosine;
+            math::sincos(theta * T(0.5), half_sine, half_cosine);
             const T sine = T(2) * half_sine * half_cosine;
             return { sine / theta, T(2) * half_sine * half_sine / theta2,
                 WithJacobianTerm ? (theta - sine) / (theta2 * theta) : T(0),
                 WithQuaternion ? half_cosine : T(0), WithQuaternion ? half_sine / theta : T(0) };
+        }
+
+        // What the SE(3) exponential's Jacobian needs besides exp_coefficients: c = (theta -
+        // sin)/theta^3 accurate at every angle (exp_coefficients' cancels at small angles, which
+        // its other users do not see: they multiply it by theta^2-sized terms), and the
+        // derivatives of b = (1 - cos)/theta^2 and of c with respect to theta^2,
+        //   b_dot = (a - 2 b) / (2 theta^2),   c_dot = (b - 3 c) / (2 theta^2),
+        // entire in theta^2, finite at every angle. Below theta^2 = 4 the three are Taylor
+        // series, with coefficients (-1)^k / (2k+3)!, (-1)^(k+1) (k+1) / (2k+4)! and
+        // (-1)^(k+1) (k+1) / (2k+5)!: 7 terms (float) or 12 (double) truncate below eps there;
+        // above it the closed forms are within a few eps of the terms they multiply.
+        struct ExpJacobianTerms
+        {
+            T c;
+            T b_dot;
+            T c_dot;
+        };
+
+        ARTICULUS_HD static ExpJacobianTerms exp_jacobian_terms(
+            T theta2, const ExpCoefficients& coefficients)
+        {
+            if (theta2 < T(4)) {
+                T c = T(0);
+                T b_dot = T(0);
+                T c_dot = T(0);
+                if constexpr (std::numeric_limits<T>::digits > 24) {
+                    c = T(-6.4469502843844736e-26);
+                    c = T(3.8681701706306841e-23) + theta2 * c;
+                    c = T(-1.9572941063391263e-20) + theta2 * c;
+                    c = T(8.2206352466243295e-18) + theta2 * c;
+                    c = T(-2.8114572543455206e-15) + theta2 * c;
+                    b_dot = T(2.9755155158697568e-26);
+                    b_dot = T(-1.7729113282057301e-23) + theta2 * b_dot;
+                    b_dot = T(8.8967913924505729e-21) + theta2 * b_dot;
+                    b_dot = T(-3.6992858609809485e-18) + theta2 * b_dot;
+                    b_dot = T(1.249536557486898e-15) + theta2 * b_dot;
+                    c_dot = T(1.1020427836554655e-27);
+                    c_dot = T(-7.0916453128229206e-25) + theta2 * c_dot;
+                    c_dot = T(3.8681701706306839e-22) + theta2 * c_dot;
+                    c_dot = T(-1.7615646957052136e-19) + theta2 * c_dot;
+                    c_dot = T(6.5765081972994636e-17) + theta2 * c_dot;
+                }
+                c = T(7.6471637318198164e-13) + theta2 * c;
+                c = T(-1.6059043836821613e-10) + theta2 * c;
+                c = T(2.505210838544172e-08) + theta2 * c;
+                c = T(-2.7557319223985893e-06) + theta2 * c;
+                c = T(0.00019841269841269841) + theta2 * c;
+                c = T(-0.0083333333333333332) + theta2 * c;
+                c = T(0.16666666666666666) + theta2 * c;
+                b_dot = T(-3.3456341326711696e-13) + theta2 * b_dot;
+                b_dot = T(6.882447358637835e-11) + theta2 * b_dot;
+                b_dot = T(-1.043837849393405e-08) + theta2 * b_dot;
+                b_dot = T(1.1022927689594355e-06) + theta2 * b_dot;
+                b_dot = T(-7.4404761904761911e-05) + theta2 * b_dot;
+                b_dot = T(0.0027777777777777779) + theta2 * b_dot;
+                b_dot = T(-0.041666666666666664) + theta2 * b_dot;
+                c_dot = T(-1.9680200780418645e-14) + theta2 * c_dot;
+                c_dot = T(4.5882982390918896e-12) + theta2 * c_dot;
+                c_dot = T(-8.0295219184108074e-10) + theta2 * c_dot;
+                c_dot = T(1.0020843354176688e-07) + theta2 * c_dot;
+                c_dot = T(-8.2671957671957678e-06) + theta2 * c_dot;
+                c_dot = T(0.00039682539682539683) + theta2 * c_dot;
+                c_dot = T(-0.0083333333333333332) + theta2 * c_dot;
+                return { c, b_dot, c_dot };
+            }
+            const T half_over_theta2 = T(0.5) / theta2;
+            return { coefficients.c, (coefficients.a - T(2) * coefficients.b) * half_over_theta2,
+                (coefficients.b - T(3) * coefficients.c) * half_over_theta2 };
         }
 
         // exp(w) from the coefficients a and b of exp_coefficients.
@@ -223,7 +293,6 @@ namespace articulus
                 (rotation(1, 0) - rotation(0, 1)) * T(0.5),
             };
             const T antisymmetric_squared = antisymmetric.squared_norm();
-            const T sine = math::sqrt(antisymmetric_squared);
             const T raw_cosine = (rotation.trace() - T(1)) * T(0.5);
             const T cosine = raw_cosine < T(-1) ? T(-1) : (raw_cosine > T(1) ? T(1) : raw_cosine);
 
@@ -236,6 +305,7 @@ namespace articulus
                 return antisymmetric * scale;
             }
 
+            const T sine = math::sqrt(antisymmetric_squared);
             const T theta = math::atan2(sine, cosine);
             if (cosine < T(0) && antisymmetric_squared < math::constants<T>::near_pi_squared) {
                 // The antisymmetric part vanishes at pi. Recover the axis from
@@ -322,9 +392,13 @@ namespace articulus
         // error grows like eps / theta^2, so float lost about 200 eps near
         // 1.7 degrees. Writing 1 - cos(theta) = 2 sin^2(theta/2) removes the
         // cancellation from alpha at every angle in (0, pi]. beta is still a
-        // difference, but it only ever multiplies terms of size theta^2 (w w^T
-        // or K^2), so its absolute error in the result stays about eps.
-        // Below the small-angle cutoff the Taylor series is used instead.
+        // difference and loses about 12 eps / theta^2 relative; the Jacobian
+        // inverse and the logarithm multiply it by theta^2-sized terms only, but
+        // the SE(3) Jacobians' correction term multiplies it by theta-sized ones.
+        // Below theta^2 = 1 the Taylor series of beta (coefficients
+        // |B_(2k+2)| / (2k+2)!, B the Bernoulli numbers) is used instead, with
+        // alpha = 1 - theta^2 beta: 5 terms (float) or 10 (double) truncate below
+        // eps there, and above it the closed form is within a few eps.
         struct InverseJacobianCoefficients
         {
             T alpha;
@@ -333,12 +407,27 @@ namespace articulus
 
         ARTICULUS_HD static InverseJacobianCoefficients inverse_jacobian_coefficients(T theta2)
         {
-            if (theta2 < math::constants<T>::small_angle_squared) {
-                const T theta4 = theta2 * theta2;
-                return { T(1) - theta2 / T(12) - theta4 / T(720), T(1) / T(12) + theta2 / T(720) };
+            if (theta2 < T(1)) {
+                T beta = T(0);
+                if constexpr (std::numeric_limits<T>::digits > 24) {
+                    beta = T(2.1748686985580619e-16);
+                    beta = T(8.5860620562778446e-15) + theta2 * beta;
+                    beta = T(3.3896802963225829e-13) + theta2 * beta;
+                    beta = T(1.3382536530684679e-11) + theta2 * beta;
+                    beta = T(5.2841901386874932e-10) + theta2 * beta;
+                }
+                beta = T(2.0876756987868099e-8) + theta2 * beta;
+                beta = T(8.2671957671957672e-7) + theta2 * beta;
+                beta = T(3.3068783068783069e-5) + theta2 * beta;
+                beta = T(1.3888888888888889e-3) + theta2 * beta;
+                beta = T(8.3333333333333333e-2) + theta2 * beta;
+                return { T(1) - theta2 * beta, beta };
             }
             const T half_angle = math::sqrt(theta2) * T(0.5);
-            const T alpha = half_angle * math::cos(half_angle) / math::sin(half_angle);
+            T half_sine;
+            T half_cosine;
+            math::sincos(half_angle, half_sine, half_cosine);
+            const T alpha = half_angle * half_cosine / half_sine;
             return { alpha, (T(1) - alpha) / theta2 };
         }
 
@@ -367,19 +456,47 @@ namespace articulus
         // clang-format off
         /**
          * @brief Derivative of `inverse_jacobian_coefficients().beta` with respect to
-         * @f$\theta@f$, divided by @f$\theta@f$. Used only by `SE3::exp_right_jacobian_action`
-         * and its transpose (the SE(3) exponential's Jacobian "Q" block).
+         * @f$\theta@f$, divided by @f$\theta@f$. Used only by `SE3::log_right_jacobian_action`
+         * and its transpose.
          * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static T right_jacobian_beta_dot_over_theta(T theta2)
         {
-            if (theta2 < math::constants<T>::small_angle_squared) {
-                return T(1) / T(360);
+            // The closed form below cancels two terms of size 2/theta^4 against a value near
+            // 1/360, so it loses about 720 eps/theta^4 relative. Up to theta^2 = 4 the Taylor
+            // series in theta^2 is used instead: its coefficients are 2 (k+1) |B_(2k+4)| / (2k+4)!
+            // (B the Bernoulli numbers), it converges below theta = 2 pi, and 9 terms (float) or
+            // 18 (double) truncate below eps there; above it the closed form is within about
+            // 20 eps.
+            if (theta2 < T(4)) {
+                T series = T(0);
+                if constexpr (std::numeric_limits<T>::digits > 24) {
+                    series = T(3.3612243325542161e-29);
+                    series = T(1.2532382798262055e-27) + theta2 * series;
+                    series = T(4.6565519219675677e-26) + theta2 * series;
+                    series = T(1.7234372006616607e-24) + theta2 * series;
+                    series = T(6.3502668665455126e-23) + theta2 * series;
+                    series = T(2.3279145310297622e-21) + theta2 * series;
+                    series = T(8.4832968951107219e-20) + theta2 * series;
+                    series = T(3.0699822308787551e-18) + theta2 * series;
+                    series = T(1.1018005656720459e-16) + theta2 * series;
+                }
+                series = T(3.9147636574045114e-15) + theta2 * series;
+                series = T(1.3737699290044551e-13) + theta2 * series;
+                series = T(4.745552414851616e-12) + theta2 * series;
+                series = T(1.6059043836821615e-10) + theta2 * series;
+                series = T(5.2841901386874932e-9) + theta2 * series;
+                series = T(1.6701405590294479e-7) + theta2 * series;
+                series = T(4.9603174603174603e-6) + theta2 * series;
+                series = T(1.3227513227513228e-4) + theta2 * series;
+                series = T(2.7777777777777778e-3) + theta2 * series;
+                return series;
             }
             const T theta = math::sqrt(theta2);
-            const T half_sine = math::sin(theta * T(0.5));
-            const T half_cosine = math::cos(theta * T(0.5));
+            T half_sine;
+            T half_cosine;
+            math::sincos(theta * T(0.5), half_sine, half_cosine);
             const T sine = T(2) * half_sine * half_cosine;
             const T one_minus_cosine = T(2) * half_sine * half_sine;
             const T theta4 = theta2 * theta2;
@@ -542,12 +659,26 @@ namespace articulus
             return { e_bar, -ad };
         }
 
+        // Whether the Gram-Schmidt decoders have no rotation at (a, b): a is zero, or b is
+        // parallel to it (zero included), so that c = b - (r1 . b) r1 is rounding error,
+        // |c| <= 4 eps |b|, and its direction arbitrary. The decoders (SO3, SE3) and their
+        // derivatives return NaN there, as a failed solve does, rather than a matrix that is not a
+        // rotation.
+        ARTICULUS_HD static bool gram_schmidt_degenerate(
+            const Vec3<T>& a, const Vec3<T>& b, const Vec3<T>& c)
+        {
+            const T limit = T(4) * std::numeric_limits<T>::epsilon();
+            return !(a.squared_norm() > T(0))
+                || !(c.squared_norm() > limit * limit * b.squared_norm());
+        }
+
         // clang-format off
         /**
          * @brief The 6D-rotation Gram-Schmidt decoder: @f$z=(a,b)\in\R^6@f$ to a rotation,
          * @f$R=[r_1\ r_2\ r_3]@f$ with @f$r_1=a/\|a\|@f$, @f$r_2=c/\|c\|@f$,
          * @f$c=b-(r_1\cdot b)r_1@f$, @f$r_3=r_1\times r_2@f$ -- the rotation-only case of
-         * `SE3::from_gram_schmidt` (translation dropped).
+         * `SE3::from_gram_schmidt` (translation dropped). NaN, with its derivatives, where the
+         * rotation is undefined (`gram_schmidt_degenerate`).
          * @guide{math,Section "Differentiating geometric operations"}
          */
         // clang-format on
@@ -555,6 +686,10 @@ namespace articulus
         {
             const Vec3<T> r1 = z.a.normalized();
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            if (gram_schmidt_degenerate(z.a, z.b, c)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return SO3(Mat3<T> { nan, nan, nan, nan, nan, nan, nan, nan, nan });
+            }
             const Vec3<T> r2 = c.normalized();
             const Vec3<T> r3 = r1.cross(r2);
             return SO3(Mat3<T> { r1.x, r2.x, r3.x, r1.y, r2.y, r3.y, r1.z, r2.z, r3.z });
@@ -569,6 +704,10 @@ namespace articulus
             const T a_norm = z.a.norm();
             const Vec3<T> r1 = z.a / a_norm;
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            if (gram_schmidt_degenerate(z.a, z.b, c)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return { nan, nan, nan };
+            }
             const T c_norm = c.norm();
             const Vec3<T> r2 = c / c_norm;
             const Vec3<T> r3 = r1.cross(r2);
@@ -591,6 +730,10 @@ namespace articulus
             const T a_norm = z.a.norm();
             const Vec3<T> r1 = z.a / a_norm;
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            if (gram_schmidt_degenerate(z.a, z.b, c)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return { { nan, nan, nan }, { nan, nan, nan } };
+            }
             const T c_norm = c.norm();
             const Vec3<T> r2 = c / c_norm;
             const Vec3<T> r3 = r1.cross(r2);

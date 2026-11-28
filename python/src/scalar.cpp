@@ -523,6 +523,36 @@ namespace articulus_py
                 nb::kw_only(), "workspace"_a = none, "out"_a = none,
                 "Time derivative of the frame Jacobian.");
             m.def(
+                "body_velocity_derivatives",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, int body, ReferenceFrame reference,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    auto dv_dq = jacobian_output<T>(nb::none(), 6, nv(h));
+                    auto dv_dv = jacobian_output<T>(nb::none(), 6, nv(h));
+                    articulus::body_velocity_derivatives(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), body, dv_dq.data, dv_dv.data, reference);
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "model"_a, "q"_a, "v"_a, "body"_a, "reference"_a = ReferenceFrame::Local,
+                nb::kw_only(), "workspace"_a = none,
+                "Dense velocity derivatives (dV/dq, dV/dv) of a body, each (6, nv).");
+            m.def(
+                "frame_velocity_derivatives",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, int frame, ReferenceFrame reference,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    auto dv_dq = jacobian_output<T>(nb::none(), 6, nv(h));
+                    auto dv_dv = jacobian_output<T>(nb::none(), 6, nv(h));
+                    articulus::frame_velocity_derivatives(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), frame, dv_dq.data, dv_dv.data, reference);
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "model"_a, "q"_a, "v"_a, "frame"_a, "reference"_a = ReferenceFrame::Local,
+                nb::kw_only(), "workspace"_a = none,
+                "Dense velocity derivatives (dV/dq, dV/dv) of a registered frame, each (6, nv).");
+            m.def(
                 "total_mass", [](Handle& h) { return articulus::total_mass(h.model); }, "model"_a,
                 "Total mass of the moving bodies (the fixed universe is excluded).");
             m.def(
@@ -535,7 +565,6 @@ namespace articulus_py
                     require(!a || v, "center_of_mass needs v when a is given");
                     articulus::Workspace<T>& ws = pick_workspace(h, workspace);
                     articulus::Vec3<T> com, vcom, acom;
-                    Owned<T> position(3);
                     const auto vec = [](const articulus::Vec3<T>& x) {
                         Owned<T> buffer(3);
                         buffer.data()[0] = x.x;
@@ -691,6 +720,29 @@ namespace articulus_py
                 "workspace"_a = none, "out"_a = none,
                 "From the cached state (see body_jacobian_time_derivative).");
             m.def(
+                "body_velocity_derivatives",
+                [](Handle& h, int body, ReferenceFrame reference, W* workspace) {
+                    auto dv_dq = jacobian_output<T>(nb::none(), 6, nv(h));
+                    auto dv_dv = jacobian_output<T>(nb::none(), 6, nv(h));
+                    articulus::body_velocity_derivatives(h.model, pick_workspace(h, workspace),
+                        body, dv_dq.data, dv_dv.data, reference);
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "model"_a, "body"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
+                "workspace"_a = none,
+                "From the cached state (needs poses and velocities; reuses cached Jacobians).");
+            m.def(
+                "frame_velocity_derivatives",
+                [](Handle& h, int frame, ReferenceFrame reference, W* workspace) {
+                    auto dv_dq = jacobian_output<T>(nb::none(), 6, nv(h));
+                    auto dv_dv = jacobian_output<T>(nb::none(), 6, nv(h));
+                    articulus::frame_velocity_derivatives(h.model, pick_workspace(h, workspace),
+                        frame, dv_dq.data, dv_dv.data, reference);
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "model"_a, "frame"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
+                "workspace"_a = none, "From the cached state (see body_velocity_derivatives).");
+            m.def(
                 "center_of_mass_jacobian_time_derivative",
                 [](Handle& h, W* workspace, const nb::object& out) {
                     auto jacobian = jacobian_output<T>(out, 3, nv(h));
@@ -786,7 +838,8 @@ namespace articulus_py
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     const std::optional<In2<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
-                    const std::optional<In1<T>>& contact_forces, W* workspace) {
+                    const std::optional<In1<T>>& contact_forces, W* workspace,
+                    bool mass_matrix) -> nb::object {
                     require_size(q, nq(h), "q");
                     require_size(v, nv(h), "v");
                     require_size(a, nv(h), "a");
@@ -796,17 +849,28 @@ namespace articulus_py
                     auto dv = matrix_output<T>(nb::none(), nv(h), nv(h));
                     ContactArguments<T> contact(
                         contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    if (!mass_matrix) {
+                        contact.call([&](const auto&... forces) {
+                            articulus::rnea_derivatives(h.model, pick_workspace(h, workspace),
+                                pick_derivatives(h, workspace), q.data(), v.data(), a.data(),
+                                external.data, forces..., dq.data, dv.data);
+                        });
+                        return nb::make_tuple(dq.object, dv.object);
+                    }
+                    auto mass = matrix_output<T>(nb::none(), nv(h), nv(h));
                     contact.call([&](const auto&... forces) {
                         articulus::rnea_derivatives(h.model, pick_workspace(h, workspace),
                             pick_derivatives(h, workspace), q.data(), v.data(), a.data(),
-                            external.data, forces..., dq.data, dv.data);
+                            external.data, forces..., dq.data, dv.data, mass.data);
                     });
-                    return nb::make_tuple(dq.object, dv.object);
+                    return nb::make_tuple(dq.object, dv.object, mass.object);
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "external_forces"_a = none,
                 "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
-                "(dtau/dq, dtau/dv), each (nv, nv); dtau/da is the mass matrix. The derivative "
-                "with respect to q is with respect to the tangent (right-trivialized).");
+                "mass_matrix"_a = false,
+                "(dtau/dq, dtau/dv), each (nv, nv), or (dtau/dq, dtau/dv, M) when "
+                "mass_matrix=True. The derivative with respect to q is with respect to the "
+                "tangent (right-trivialized).");
             m.def(
                 "aba_derivatives",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau,
@@ -2222,7 +2286,8 @@ namespace articulus_py
                 "lambda = tau with contact_acceleration(a) (plus the Baumgarte terms) zero, and "
                 "the ConstraintResult. lambda (force_dimension,) is in the contacts' coordinates; "
                 "redundant contacts give the forces of least norm in the contacts' frames. "
-                "references (7 per contact: quaternion w, x, y, z, then position, as a free-flyer "
+                "references (7 per contact: unit quaternion w, x, y, z, then position, as a "
+                "free-flyer "
                 "configuration) are the placements of the "
                 "Kp term. lambda_guess (force_dimension,) warm-starts the recursive solver, for "
                 "example with the previous step's lambda; with redundant contacts the forces are "

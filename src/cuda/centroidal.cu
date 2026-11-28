@@ -2,6 +2,7 @@
 #include <articulus/algorithm/cuda/centroidal_derivatives.hpp>
 #include <articulus/algorithm/cuda/centroidal_jvp.hpp>
 #include <articulus/algorithm/cuda/centroidal_vjp.hpp>
+#include <articulus/algorithm/cuda/detail/centroidal_center.hpp>
 #include <articulus/algorithm/detail/core/centroidal_derivatives.hpp>
 
 #include "detail/dynamics_products.hpp"
@@ -232,6 +233,76 @@ namespace articulus::cuda
         detail::launch_dynamics_product<DynamicsProduct::centroidal_momentum_vjp>(
             batch, arguments, static_cast<const T*>(nullptr), stream);
     }
+
+    namespace detail
+    {
+
+        template <class T>
+        void centroidal_momentum_keep_center(
+            const DeviceModel<T>& model, Batch<T>& batch, T* h, T* center, cudaStream_t stream)
+        {
+            if (!begin_dynamics_product(model, batch)) {
+                return;
+            }
+            DynamicsProductArguments<T> arguments;
+            arguments.x = batch.v_data();
+            arguments.h = h;
+            arguments.center_output = center;
+            launch_dynamics_product<DynamicsProduct::centroidal_momentum_keep_center>(
+                batch, arguments, static_cast<const T*>(nullptr), stream);
+        }
+
+        template <class T>
+        void centroidal_momentum_vjp_from_center(const DeviceModel<T>& model, Batch<T>& batch,
+            const T* center, const T* h_bar, cudaStream_t stream)
+        {
+            if (!begin_dynamics_product(model, batch)) {
+                return;
+            }
+            DynamicsProductArguments<T> arguments;
+            arguments.x = batch.v_data();
+            arguments.f = h_bar;
+            arguments.center = center;
+            arguments.q_bar = batch.rnea_vjp_q_bar_device();
+            arguments.x_bar = batch.rnea_vjp_v_bar_device();
+            launch_dynamics_product<DynamicsProduct::centroidal_momentum_vjp_from_center>(
+                batch, arguments, static_cast<const T*>(nullptr), stream);
+        }
+
+        template <class T>
+        void centroidal_map_transpose_matvec_keep_center(const DeviceModel<T>& model,
+            Batch<T>& batch, const T* f, T* center, cudaStream_t stream)
+        {
+            if (!begin_dynamics_product(model, batch)) {
+                return;
+            }
+            DynamicsProductArguments<T> arguments;
+            arguments.f = f;
+            arguments.y = batch.tau_data();
+            arguments.center_output = center;
+            launch_dynamics_product<DynamicsProduct::centroidal_map_transpose_matvec_keep_center>(
+                batch, arguments, static_cast<const T*>(nullptr), stream);
+        }
+
+        template <class T>
+        void centroidal_map_transpose_matvec_vjp_from_center(const DeviceModel<T>& model,
+            Batch<T>& batch, const T* center, const T* f, T* f_bar, cudaStream_t stream)
+        {
+            if (!begin_dynamics_product(model, batch)) {
+                return;
+            }
+            DynamicsProductArguments<T> arguments;
+            arguments.center = center;
+            arguments.f = f;
+            arguments.x = batch.vjp_tau_bar_data();
+            arguments.q_bar = batch.rnea_vjp_q_bar_device();
+            arguments.h = f_bar;
+            launch_dynamics_product<
+                DynamicsProduct::centroidal_map_transpose_matvec_vjp_from_center>(
+                batch, arguments, static_cast<const T*>(nullptr), stream);
+        }
+
+    } // namespace detail
 
     template <class T>
     void centroidal_map_matvec_vjp(
@@ -480,6 +551,23 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     template void centroidal_momentum_vjp<double>(
         const DeviceModel<double>&, Batch<double>&, const double*, double*, cudaStream_t);
+    template void detail::centroidal_momentum_keep_center<float>(
+        const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
+    template void detail::centroidal_momentum_keep_center<double>(
+        const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
+    template void detail::centroidal_momentum_vjp_from_center<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, const float*, cudaStream_t);
+    template void detail::centroidal_momentum_vjp_from_center<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, const double*, cudaStream_t);
+    template void detail::centroidal_map_transpose_matvec_keep_center<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
+    template void detail::centroidal_map_transpose_matvec_keep_center<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, double*, cudaStream_t);
+    template void detail::centroidal_map_transpose_matvec_vjp_from_center<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, const float*, float*, cudaStream_t);
+    template void detail::centroidal_map_transpose_matvec_vjp_from_center<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, const double*, double*,
+        cudaStream_t);
     template void centroidal_map_matvec_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     template void centroidal_map_matvec_vjp<double>(

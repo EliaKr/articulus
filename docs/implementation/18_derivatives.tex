@@ -1,6 +1,36 @@
 \section{Analytical derivatives, JVP, and VJP}
 \label{sec:impl-derivatives}
 
+\begin{ataglance}
+\textbf{Math reference.} Math.~Part~\ref{math:part:derivatives} (RNEA-JVP and ABA-JVP in
+Sections~\ref{math:sec:rnea-jvp}--\ref{math:sec:aba-jvp}, RNEA-VJP and ABA-VJP in
+Sections~\ref{math:sec:rnea-vjp}--\ref{math:sec:aba-vjp}) and Part~\ref{math:part:dense-derivatives}
+(dense Jacobians in Sections~\ref{math:sec:guide-derivatives}--\ref{math:sec:aba-derivatives}).
+
+\textbf{Core headers.} \code{core/rnea\_jvp.hpp}, \code{core/aba\_jvp.hpp},
+\code{core/rnea\_vjp.hpp}, \code{core/aba\_vjp.hpp}, \code{core/rnea\_derivatives.hpp}, and
+\code{core/aba\_derivatives.hpp} (mimic variants in \code{aba\_jvp\_mimic.hpp} and
+\code{aba\_vjp\_mimic.hpp}).
+
+\textbf{Kept-factor VJPs.} For frameworks that split forward and backward calls (\code{articulus.torch}),
+internal helpers (\code{simd/detail/aba\_factors.hpp}, \code{cuda/detail/aba\_factors.hpp},
+\code{simd/detail/rnea\_state.hpp}, \code{src/cuda/aba\_factors.cu}, \code{src/cuda/rnea\_state.cu},
+\code{src/cuda/detail/kept\_factors\_context.hpp}) retain the primal ABA factorization or RNEA
+state from the forward pass so the backward pass skips recomputing the primal factorization.
+\end{ataglance}
+
+\subsection{Matrix-free JVPs, VJPs, and kept-factor reuse}
+
+The public \code{rnea\_jvp}, \code{aba\_jvp}, \code{rnea\_vjp}, and \code{aba\_vjp} calls compute
+both the primal output and the directional tangent or cotangent in a single call, running the
+exact local-frame passes of Math.~Sections~\ref{math:sec:rnea-jvp}--\ref{math:sec:aba-vjp}.
+When a caller invokes forward and backward separately (as in PyTorch autograd), retaining the
+per-body ABA factors $(\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i)$ and primal acceleration via
+\code{aba\_keep\_factors} lets \code{aba\_vjp\_from\_factors} proceed straight to the
+matrix-free $\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}$ solve and RNEA reverse sweep without
+re-running ABA's inertia elimination. Analogous kept-state paths exist for RNEA,
+\code{inverse\_mass\_matvec}, and constrained dynamics.
+
 \subsection{Verification}
 \label{sec:guide-derivative-tests}
 
@@ -8,7 +38,7 @@ Four independent oracles, in increasing strength:
 
 \begin{enumerate}[leftmargin=2em]
   \item \textbf{Central finite differences on the manifold.}
-    $D_k\approx[\operatorname{RNEA}(q\oplus he_k,\dots)-\operatorname{RNEA}(q\oplus(-h)e_k,\dots)]/2h$
+    $\boldsymbol{D}_k\approx[\operatorname{RNEA}(\boldsymbol{q}\oplus h\boldsymbol{e}_k,\dots)-\operatorname{RNEA}(\boldsymbol{q}\oplus(-h)\boldsymbol{e}_k,\dots)]/2h$
     with $\oplus$ the group increment (never coefficient subtraction). Truncation
     error is $O(h^2)$ and round-off $O(\epsilon/h)$~\cite{press2007}, so the best step is
     $h\approx\epsilon^{1/3}\approx6\cdot10^{-6}$ in double, with an attainable
@@ -16,21 +46,21 @@ Four independent oracles, in increasing strength:
     derivative scale; in float $h\approx5\cdot10^{-3}$ and the accuracy is only a few
     $10^{-5}$, so float derivatives are tested against a double reference, not
     against float finite differences.
-  \item \textbf{An exact homogeneity identity.} $h(q,v)-h(q,0)$ is quadratic in
-    $v$, so Euler's theorem gives, with no discretization error,
+  \item \textbf{An exact homogeneity identity.} $h(\boldsymbol{q},\boldsymbol{v})-h(\boldsymbol{q},0)$ is quadratic in
+    $\boldsymbol{v}$, so Euler's theorem gives, with no discretization error,
     \begin{equation}
-      \Bigl(\frac{\partial\tau}{\partial v}\Bigr)v
-      =2\bigl(\operatorname{RNEA}(q,v,a)-\operatorname{RNEA}(q,0,a)\bigr)
-      \quad\text{for every }a,
+      \Bigl(\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{v}}\Bigr)\boldsymbol{v}
+      =2\bigl(\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})-\operatorname{RNEA}(\boldsymbol{q},0,\boldsymbol{a})\bigr)
+      \quad\text{for every }\boldsymbol{a},
     \end{equation}
-    because external forces and $M a$ do not depend on $v$. It holds to about
+    because external forces and $\boldsymbol{M} \boldsymbol{a}$ do not depend on $\boldsymbol{v}$. It holds to about
     $10^{-14}$ relative on all bundled robots, fixed-base and floating-base, and is an
-    independent check of $\partial\tau/\partial v$ that needs no finite-difference step.
+    independent check of $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$ that needs no finite-difference step.
   \item \textbf{Exact zeros.} Every entry outside the structural pattern is exactly
     zero in the dense API output; test with dirty output buffers ($\pm10^{30}$) so a
     missing zero-fill is caught.
   \item \textbf{Chain-rule consistency and an external reference.}
-    $\partial a/\partial\tau\cdot M=\mathbf 1$; $\partial a/\partial q$ against finite
+    $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}\cdot \boldsymbol{M}=\boldsymbol{I}_{n_v}$; $\partial \boldsymbol{a}/\partial \boldsymbol{q}$ against finite
     differences of ABA; and parity with Pinocchio's~\cite{pinocchio} \code{computeRNEADerivatives} and
     \code{computeABADerivatives}, compared through \emph{permutation-invariant}
     whole-output checksums (a sum over every entry of each output does not depend
@@ -47,7 +77,7 @@ fixed link in the middle of a chain.
 
 Per-call work in units of six-term dot products or $6\times6$ products (leading
 order; $\mathrm{nnz}=\sum_j d_j(|\operatorname{anc}(j)|+|\operatorname{subcols}(j)|)$
-is the number of structurally nonzero entries of $\partial\tau/\partial q$):
+is the number of structurally nonzero entries of $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$):
 
 \begin{center}
 \small
@@ -57,9 +87,9 @@ Algorithm & Work & Dominant term on a deep chain\\
 \midrule
 RNEA, ABA & $O(N_b)$ ($6\times6$ transform per body) & linear\\
 CRBA (world) & $O(N_b)+\sum_l|\operatorname{anc}(l)|$ dots & $N_b^2/2$ dots\\
-$M^{-1}$ & $\sum_i|\operatorname{subcols}(i)|$ adds $+\sum_id_i(n_v-v_i)$ dots & $\sim N_bn_v$\\
-$\partial\tau/\partial(q,v)$ & $O(N_b)$ sweeps $+\,4\cdot\mathrm{nnz}$ dots & $O(N_bn_v)$\\
-$\partial a/\partial(q,v)$ & the two rows above $+$ chain rule
+$\boldsymbol{M}^{-1}$ & $\sum_i|\operatorname{subcols}(i)|$ adds $+\sum_id_i(n_v-v_i)$ dots & $\sim N_bn_v$\\
+$\partial\boldsymbol{\tau}/\partial(\boldsymbol{q},\boldsymbol{v})$ & $O(N_b)$ sweeps $+\,4\cdot\mathrm{nnz}$ dots & $O(N_bn_v)$\\
+$\partial \boldsymbol{a}/\partial(\boldsymbol{q},\boldsymbol{v})$ & the two rows above $+$ chain rule
   $n_v\sum_c(|\operatorname{anc}|+|\operatorname{sub}|)$ FMAs & $O(N_bn_v^2)$ (structure-limited)\\
 \bottomrule
 \end{tabular}
@@ -84,7 +114,7 @@ pass is shared with the ABA solve and paid once.
 \subsection{Backends}
 
 \paragraph{SIMD.} The core recursions run unchanged with one robot per lane
-($\operatorname{Pack}(T,W)$ values). The per-robot scratch is large (the Minv
+($\operatorname{Pack}(\boldsymbol{T},\boldsymbol{\mathcal{W}})$ values). The per-robot scratch is large (the Minv
 pass-3 state alone is $N_bn_v$ six-vectors, hundreds of KB per pack for a humanoid),
 so it is indexed by \emph{worker thread}, not by packed robot: a job runs one at a
 time per worker and always writes its scratch before reading it, so one slot per
@@ -97,7 +127,7 @@ user never pays for it). The chain-rule kernel is the register-blocked form abov
 with the accumulators as packed vectors.
 
 \paragraph{CUDA.} One thread per robot, with environment-fastest element-major
-scratch (index $\text{element}\cdot B+\text{env}$) as everywhere else. Pass 3 carries one
+scratch (index $\text{element}\cdot \boldsymbol{B}+\text{env}$) as everywhere else. Pass 3 carries one
 row of $n_v$ forces per body from parent to children, and bodies share rows: a body's row is
 reused once its last child has read it, so a tree needs only as many rows as are live at once
 (three or four for the humanoids, instead of one per body). The footprint is about
@@ -116,45 +146,42 @@ lanes of all outputs, and CUDA poisons all outputs of the failed robot and canno
 throw.
 
 
-\paragraph{Verification.} In addition to Section~\ref{sec:guide-derivative-tests}'s oracles
+\paragraph{Verification of JVPs.} In addition to Section~\ref{sec:guide-derivative-tests}'s oracles
 (the dense Jacobians of Math.~equation~\eqref{math:eq:guide-aba-chain}, and finite differences), the identity
-$\mathrm{RNEA}(q,v,a^*)=\tau$ gives an \emph{exact}, discretization-free round trip with no finite-difference
-step: feeding $(\delta q,\delta v,\delta a=\delta\ddot q)$ back through RNEA-JVP must reproduce
-$\delta\tau$ exactly, since $\delta\tau = M\,\delta\ddot q+g$ by construction of
-Math.~equation~\eqref{math:eq:guide-aba-jvp} and $\delta\ddot q$ is exactly the solution of that equation.
-Two further special cases are exact oracles on their own: $\delta q=\delta v=0$ must give
-$\delta\ddot q=M^{-1}\delta\tau$ (validating the matrix-free solve independently of RNEA-JVP), and
-$\delta\tau=0$ must give $\delta\ddot q=-M^{-1}g$.
+$\mathrm{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*)=\boldsymbol{\tau}$ gives an \emph{exact}, discretization-free round trip with no finite-difference
+step: feeding $(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{a}=\delta\ddot{\boldsymbol{q}})$ back through RNEA-JVP must reproduce
+$\delta\boldsymbol{\tau}$ exactly, since $\delta\boldsymbol{\tau} = \boldsymbol{M}\,\delta\ddot{\boldsymbol{q}}+\boldsymbol{g}$ by construction of
+Math.~equation~\eqref{math:eq:guide-aba-jvp} and $\delta\ddot{\boldsymbol{q}}$ is exactly the solution of that equation.
+Two further special cases are exact oracles on their own: $\delta \boldsymbol{q}=\delta \boldsymbol{v}=0$ must give
+$\delta\ddot{\boldsymbol{q}}=\boldsymbol{M}^{-1}\delta\boldsymbol{\tau}$ (validating the matrix-free solve independently of RNEA-JVP), and
+$\delta\boldsymbol{\tau}=0$ must give $\delta\ddot{\boldsymbol{q}}=-\boldsymbol{M}^{-1}\boldsymbol{g}$.
 
-
-\paragraph{Verification.} Two independent, non-finite-difference oracles: the dense Jacobians
-of \code{rnea\_derivatives}/\code{crba}, contracted with $\bar\tau$
-($\bar q={}^{}\partial\tau/\partial q\transpose\bar\tau$, likewise $\bar v$, and
-$\bar a=M\bar\tau$ since $M$ is symmetric); and the adjoint identity
-$\bar\tau\cdot\delta\tau=\bar q\cdot\delta q+\bar v\cdot\delta v+\bar a\cdot\delta a$ against
-\code{rnea\_jvp}'s own (independently verified) $\delta\tau$, for every tangent direction --
+\paragraph{Verification of RNEA-VJP.} Two independent, non-finite-difference oracles: the dense Jacobians
+of \code{rnea\_derivatives}/\code{crba}, contracted with $\bar{\boldsymbol{\tau}}$
+($\bar{\boldsymbol{q}}=(\partial\boldsymbol{\tau}/\partial \boldsymbol{q})\transpose\bar{\boldsymbol{\tau}}$, likewise $\bar{\boldsymbol{v}}$, and
+$\bar{\boldsymbol{a}}=\boldsymbol{M}\bar{\boldsymbol{\tau}}$ since $\boldsymbol{M}$ is symmetric); and the adjoint identity
+$\bar{\boldsymbol{\tau}}\cdot\delta\boldsymbol{\tau}=\bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\cdot\delta \boldsymbol{v}+\bar{\boldsymbol{a}}\cdot\delta \boldsymbol{a}$ against
+\code{rnea\_jvp}'s own (independently verified) $\delta\boldsymbol{\tau}$, for every tangent direction --
 exact to floating-point precision, not approximate. Both are checked with and without mimic
 joints, and a negative control (sabotaging one sign or one multiplier and confirming the
 specific expected check fails) accompanies every new identity above, on every backend.
 
-
-\paragraph{Verification.} The dense Jacobians of \code{aba\_derivatives} contracted with
-$\bar a$ ($\bar q,\bar v,\bar\tau$ each $\partial(\cdot)/\partial(\cdot)\transpose\bar a$), and
-the adjoint identity $\bar a\cdot\delta\ddot q=\bar\tau\cdot\delta\tau+\bar q\cdot\delta q+\bar
-v\cdot\delta v$ against \code{aba\_jvp}'s own $\delta\ddot q$, for every tangent direction --
-again exact, not approximate, and checked with a negative control on every backend.
+\paragraph{Verification of ABA-VJP.} The dense Jacobians of \code{aba\_derivatives} contracted with
+$\bar{\boldsymbol{a}}$ ($\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}}$ each $\partial(\cdot)/\partial(\cdot)\transpose\bar{\boldsymbol{a}}$), and
+the adjoint identity $\bar{\boldsymbol{a}}\cdot\delta\ddot{\boldsymbol{q}}=\bar{\boldsymbol{\tau}}\cdot\delta\boldsymbol{\tau}+\bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\cdot\delta \boldsymbol{v}$ against \code{aba\_jvp}'s own $\delta\ddot{\boldsymbol{q}}$, for every tangent direction --
+again exact, not approximate, and checked with a negative control on every backend (including kept-factor parity in \code{tests/core/vjp\_tests.cpp}, \code{tests/simd/vjp\_tests.cpp}, and \code{tests/cuda/vjp\_tests.cu}).
 
 \subsubsection{A buffer-aliasing pitfall specific to VJP}
 \label{sec:guide-vjp-pitfalls}
 
 ABA-JVP's own implementation aliases several scratch roles onto one caller-supplied buffer in
-sequence (Math.~Section~\ref{math:sec:guide-jvp}: the primal RNEA recompute's \code{tau\_output}, then $g$,
-then the residual $r$, then the final $\delta\ddot q$ -- each write following only reads
+sequence (Math.~Section~\ref{math:sec:guide-jvp}: the primal RNEA recompute's \code{tau\_output}, then $\boldsymbol{g}$,
+then the residual $\boldsymbol{r}$, then the final $\delta\ddot{\boldsymbol{q}}$ -- each write following only reads
 already done with the one before). ABA-VJP's own composition tempts the same trick for its
-discarded $\bar a$ byproduct, and on the packed CPU SIMD and CUDA batch backends it is
+discarded $\bar{\boldsymbol{a}}$ byproduct, and on the packed CPU SIMD and CUDA batch backends it is
 \emph{not} safe to alias that discard sink with any of the three real outputs
-$(\bar\tau,\bar q,\bar v)$: unlike a JVP's \code{store\_torque\_tangent} (a plain overwrite),
-RNEA-VJP's $\bar q,\bar v,\bar a$ accumulate with \code{+=} across several passes
+$(\bar{\boldsymbol{\tau}},\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})$: unlike a JVP's \code{store\_torque\_tangent} (a plain overwrite),
+RNEA-VJP's $\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{a}}$ accumulate with \code{+=} across several passes
 (Math.~equations~\eqref{math:eq:guide-vjp-force}--\eqref{math:eq:guide-vjp-velocity} each contribute to more
 than one of them), so an aliased discard write silently corrupts whichever real answer still
 occupied that memory -- caught, on both backends, by the same dense-oracle and adjoint-identity

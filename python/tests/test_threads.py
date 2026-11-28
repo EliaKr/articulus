@@ -1,4 +1,5 @@
 import os
+import signal
 import threading
 import time
 import warnings
@@ -201,3 +202,31 @@ def test_torch_explicit_threads_never_warn(monkeypatch):
         warnings.simplefilter("error")
         at.aba(model, q, v, tau, threads=2)
         at.make_workspace(model, 16, threads=2)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork()")
+def test_workspace_threads_survive_fork():
+    """A forked child (multiprocessing, a DataLoader's workers) uses a workspace whose threads ran
+    in the parent: the child starts threads of its own instead of hanging."""
+    model, q, v, a = make_case(256)
+    ws = batch.BatchWorkspace(model, q.shape[0], threads=4)
+    reference = batch.rnea(ws, q, v, a)
+    read_end, write_end = os.pipe()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)  # fork() of a multi-threaded process
+        pid = os.fork()
+    if pid == 0:  # pragma: no cover - the child
+        passed = False
+        try:
+            os.close(read_end)
+            signal.alarm(20)
+            passed = all(np.array_equal(batch.rnea(ws, q, v, a), reference) for _ in range(3))
+        finally:
+            os.write(write_end, b"1" if passed else b"0")
+            os._exit(0)
+    os.close(write_end)
+    with os.fdopen(read_end, "rb") as pipe:
+        answer = pipe.read()
+    _, status = os.waitpid(pid, 0)
+    assert answer == b"1" and os.WIFEXITED(status), (answer, status)
+    np.testing.assert_array_equal(batch.rnea(ws, q, v, a), reference)

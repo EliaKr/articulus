@@ -55,6 +55,37 @@ namespace articulus::cuda
         frame_jacobian_time_derivative(model, batch, frame, reference, nullptr);
     }
 
+    /**
+     * @brief Dense velocity derivatives @f$\partial V/\partial q@f$ and @f$\partial V/\partial v@f$
+     * of a body in `reference`, on device arrays `out[(robot * nv + column) * 6 + row]`. Either
+     * output pointer may be null. Reuses cached poses, velocities and joint Jacobians when valid.
+     */
+    template <class T>
+    void body_velocity_derivatives(const DeviceModel<T>& model, Batch<T>& batch, int body, T* dv_dq,
+        T* dv_dv, ReferenceFrame reference, cudaStream_t stream);
+
+    template <class T>
+    inline void body_velocity_derivatives(const DeviceModel<T>& model, Batch<T>& batch, int body,
+        T* dv_dq, T* dv_dv, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        body_velocity_derivatives(model, batch, body, dv_dq, dv_dv, reference, nullptr);
+    }
+
+    /**
+     * @brief Dense velocity derivatives @f$\partial V/\partial q@f$ and @f$\partial V/\partial v@f$
+     * of a registered frame in `reference`, layout of `body_velocity_derivatives`.
+     */
+    template <class T>
+    void frame_velocity_derivatives(const DeviceModel<T>& model, Batch<T>& batch, int frame,
+        T* dv_dq, T* dv_dv, ReferenceFrame reference, cudaStream_t stream);
+
+    template <class T>
+    inline void frame_velocity_derivatives(const DeviceModel<T>& model, Batch<T>& batch, int frame,
+        T* dv_dq, T* dv_dv, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        frame_velocity_derivatives(model, batch, frame, dv_dq, dv_dv, reference, nullptr);
+    }
+
     extern template void compute_jacobians_time_derivative<float>(
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void compute_jacobians_time_derivative<double>(
@@ -67,5 +98,13 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
     extern template void frame_jacobian_time_derivative<double>(
         const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
+    extern template void body_velocity_derivatives<float>(const DeviceModel<float>&, Batch<float>&,
+        int, float*, float*, ReferenceFrame, cudaStream_t);
+    extern template void body_velocity_derivatives<double>(const DeviceModel<double>&,
+        Batch<double>&, int, double*, double*, ReferenceFrame, cudaStream_t);
+    extern template void frame_velocity_derivatives<float>(const DeviceModel<float>&, Batch<float>&,
+        int, float*, float*, ReferenceFrame, cudaStream_t);
+    extern template void frame_velocity_derivatives<double>(const DeviceModel<double>&,
+        Batch<double>&, int, double*, double*, ReferenceFrame, cudaStream_t);
 
 } // namespace articulus::cuda

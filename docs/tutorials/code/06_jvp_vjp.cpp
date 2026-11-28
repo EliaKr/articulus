@@ -1,4 +1,5 @@
 // Tutorial 6: JVPs and VJPs, derivatives without the matrices. Run from the repository root.
+// --8<-- [start:setup]
 #include "tutorial.hpp"
 
 #include <articulus/algorithm/aba_vjp.hpp>
@@ -36,6 +37,7 @@ int main()
     articulus::rnea_derivatives(model, workspace, derivatives, q.data(), v.data(), a.data(),
         dtau_dq.data(), dtau_dv.data());
     articulus::crba(model, workspace, q.data(), M.data());
+    // --8<-- [end:setup]
 
     // --8<-- [start:jvp]
     const std::vector<double> dq = random_vector(), dv = random_vector(), da = random_vector();

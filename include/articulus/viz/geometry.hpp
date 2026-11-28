@@ -10,74 +10,66 @@
 namespace articulus::viz
 {
 
+    /// Primitive or mesh geometry kind for a `VisualShape`.
     enum class ShapeKind
     {
-        Mesh,
-        Box,
-        Cylinder,
-        Sphere
+        Mesh, ///< Triangle mesh loaded from `VisualShape::mesh_path`.
+        Box, ///< Axis-aligned box with full extents `VisualShape::box_size`.
+        Cylinder, ///< Cylinder along local z with `VisualShape::radius` and `VisualShape::length`.
+        Sphere ///< Sphere with `VisualShape::radius`.
     };
 
-    // One <visual> or <collision> entry from a URDF <link>. `origin` is the
-    // shape's pose relative to its body. Only the fields relevant to `kind`
-    // are populated; the rest keep their defaults.
+    /// One `<visual>` or `<collision>` entry from a URDF `<link>`.
+    ///
+    /// `origin` is the shape's pose relative to its body. Only the fields relevant to `kind`
+    /// are populated; the rest keep their defaults.
     struct VisualShape
     {
-        ShapeKind kind { ShapeKind::Box };
-        SE3<double> origin { };
+        ShapeKind kind { ShapeKind::Box }; ///< Geometry kind.
+        SE3<double> origin { }; ///< Shape pose relative to its body frame.
 
-        // Mesh only: an absolute on-disk path, resolved relative to the URDF
-        // file's directory. package:// URIs are not resolved (none of the
-        // Articulus fixtures use them); such paths are kept as-is and will
-        // simply fail to resolve to a file.
+        /// Mesh only: absolute on-disk path resolved relative to the URDF file's directory.
+        /// `package://` URIs are not resolved and are kept as-is.
         std::string mesh_path;
-        Vec3<double> mesh_scale { 1.0, 1.0, 1.0 };
+        Vec3<double> mesh_scale { 1.0, 1.0, 1.0 }; ///< Per-axis scale factor for `ShapeKind::Mesh`.
 
-        Vec3<double> box_size { }; // Box: full extents (URDF <box size="...">)
-        double radius { 0.0 }; // Cylinder / Sphere
-        double length { 0.0 }; // Cylinder
+        Vec3<double> box_size { }; ///< Full extents `(x, y, z)` for `ShapeKind::Box`.
+        double radius { 0.0 }; ///< Radius for `ShapeKind::Cylinder` and `ShapeKind::Sphere`.
+        double length { 0.0 }; ///< Length along local z for `ShapeKind::Cylinder`.
 
-        // Visual only (URDF <material>, inline <color> or a name resolved
-        // against the <robot>'s top-level <material> declarations).
-        // Collision geometry never carries one - URDF has no <material>
-        // under <collision> - so this stays unset there.
+        /// True when a URDF `<material>` color was resolved (visual geometry only; always
+        /// false for collision geometry).
         bool has_color { false };
-        std::array<double, 4> color { 1.0, 1.0, 1.0, 1.0 }; // rgba, each in [0, 1]
+        std::array<double, 4> color { 1.0, 1.0, 1.0,
+            1.0 }; ///< RGBA color with components in `[0, 1]`.
     };
 
-    // The geometry (visual or collision, depending on which function
-    // produced it) attached to one Model body. `body` indexes the same
-    // Model this was matched against; `name` is the URDF link name (equal
-    // to the body's name, kept here since Model<T> does not expose body
-    // names by index).
+    /// Visual or collision geometry attached to one `Model` body.
     struct BodyVisuals
     {
-        int body { -1 };
-        std::string name;
-        std::vector<VisualShape> shapes;
+        int body { -1 }; ///< Body index in the matched `Model`.
+        std::string name; ///< URDF link name (equal to the body's name).
+        std::vector<VisualShape> shapes; ///< Shapes attached to this body.
     };
 
-    // Re-scans a URDF file directly for <visual> geometry (mesh/box/cylinder/
-    // sphere, each with its <origin>, plus any <material> color) and matches
-    // every <link> it finds to the body index `model` assigned it, by link
-    // name == body name (the convention articulus::urdf::load_file uses).
-    //
-    // This is intentionally independent of articulus::urdf::parse: geometry
-    // payloads are outside the core Model<T> API by design (see
-    // articulus/io/urdf.hpp), so this lives only in the optional viewer
-    // target and re-reads the file itself. `model` should therefore be the
-    // Model produced by loading `urdf_path` with articulus::urdf::load_file;
-    // links that are not present in `model` (e.g. merged into a fixed parent
-    // by MergeFixedJoints) are silently skipped.
+    /// Load `<visual>` geometry from a URDF file and match links to bodies of `model` by name.
+    ///
+    /// Re-scans the URDF for mesh/box/cylinder/sphere elements, their `<origin>` poses, and
+    /// `<material>` colors. Links not present in `model` (for example, those merged into a fixed
+    /// parent when `merge_fixed_joints` is enabled) are skipped.
+    /// @param urdf_path Path to the `.urdf` file.
+    /// @param model Model previously loaded from `urdf_path` with `articulus::urdf::load_file`.
+    /// @return One `BodyVisuals` entry per matched body.
     std::vector<BodyVisuals> load_urdf_visual_geometry(
         const std::string& urdf_path, const Model<double>& model);
 
-    // Same as load_urdf_visual_geometry, but scans each <link>'s <collision>
-    // elements instead of <visual> (URDF <material> does not apply to
-    // <collision>, so every shape's has_color is always false here). Useful
-    // for sanity-checking the simplified proxy geometry a physics/planning
-    // pipeline actually collides against, alongside or instead of the
-    // (often much heavier) visual meshes.
+    /// Load `<collision>` geometry from a URDF file and match links to bodies of `model` by name.
+    ///
+    /// Same as `load_urdf_visual_geometry`, scanning `<collision>` elements instead of `<visual>`
+    /// (every shape's `has_color` is false). Useful for inspecting simplified proxy geometry.
+    /// @param urdf_path Path to the `.urdf` file.
+    /// @param model Model previously loaded from `urdf_path` with `articulus::urdf::load_file`.
+    /// @return One `BodyVisuals` entry per matched body.
     std::vector<BodyVisuals> load_urdf_collision_geometry(
         const std::string& urdf_path, const Model<double>& model);
 

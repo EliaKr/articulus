@@ -1,4 +1,5 @@
 // Tutorial 4: dynamics. Run from the repository root.
+// --8<-- [start:setup]
 #include "tutorial.hpp"
 
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
@@ -23,6 +24,7 @@ int main()
         v[i] = normal(rng);
         a[i] = normal(rng);
     }
+    // --8<-- [end:setup]
 
     // --8<-- [start:rnea_aba]
     articulus::Workspace<double> workspace(model);

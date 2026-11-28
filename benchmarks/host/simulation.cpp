@@ -432,7 +432,7 @@ namespace articulus::benchmarks
             const pinocchio::Model& pinocchio_model, std::string_view pose)
         {
             articulus::BatchState<double> source(model, 1);
-            fill_state(model, source, pose, false);
+            fill_state(model, source, pose);
             Eigen::VectorXd q(pinocchio_model.nq);
             Eigen::VectorXd v(pinocchio_model.nv);
             Eigen::VectorXd a(pinocchio_model.nv);
@@ -450,7 +450,7 @@ namespace articulus::benchmarks
             check_pinocchio_dimensions(articulus_model, pinocchio_model, label);
 
             articulus::BatchState<double> source(articulus_model, 1);
-            fill_state(articulus_model, source, pose, false);
+            fill_state(articulus_model, source, pose);
             Eigen::VectorXd q(pinocchio_model.nq);
             Eigen::VectorXd v(pinocchio_model.nv);
             Eigen::VectorXd initial_acceleration(pinocchio_model.nv);
@@ -540,18 +540,19 @@ namespace articulus::benchmarks
             std::vector<std::string_view> force_links;
             std::vector<std::string> force_frames;
             if (uses_floating_balance(scenario)) {
-                force_links = external_force_frames(spec.name);
+                force_links = external_force_frames(robot_name(spec));
                 for (const std::string_view force_link : force_links) {
-                    force_frames.push_back(
-                        ensure_articulus_force_frame(articulus_model, spec.name, force_link));
+                    force_frames.push_back(ensure_articulus_force_frame(
+                        articulus_model, robot_name(spec), force_link));
                 }
             }
-            for (const std::string_view pose : selected_poses(options.pose, spec.name == "go2")) {
+            for (const std::string_view pose :
+                simulation_poses(options.pose, robot_name(spec) == "go2")) {
                 std::vector<FrameWrench> articulus_wrenches;
                 std::vector<T> initial_q(static_cast<std::size_t>(articulus_model.nq()));
                 {
                     articulus::BatchState<T> source(articulus_model, 1);
-                    fill_state(articulus_model, source, pose, false);
+                    fill_state(articulus_model, source, pose);
                     for (int coordinate = 0; coordinate < articulus_model.nq(); ++coordinate) {
                         initial_q[static_cast<std::size_t>(coordinate)]
                             = source.q_of(0)[coordinate];
@@ -562,8 +563,8 @@ namespace articulus::benchmarks
                     // contact can never balance a full 6-DoF wrench with; start
                     // directly at the full-wrench fallback instead of a doomed
                     // first attempt (same heuristic on both solvers).
-                    articulus_wrenches = solve_static_contact_wrenches(
-                        articulus_model, initial_q.data(), force_frames, spec.name == "panda");
+                    articulus_wrenches = solve_static_contact_wrenches(articulus_model,
+                        initial_q.data(), force_frames, robot_name(spec) == "panda");
                 }
                 const auto articulus_external_forces = combine_frame_external_forces(
                     articulus_model, force_frames, articulus_wrenches);
@@ -574,8 +575,9 @@ namespace articulus::benchmarks
                 details << model_details(articulus_model) << "; semi-implicit Euler, "
                         << options.simulation_steps << " steps of " << timestep << " s; "
                         << scenario.description;
-                report().begin_section({ std::string(spec.name), std::string(spec.label),
-                    std::string(pose), { }, std::string(scenario.name), details.str() });
+                report().begin_section(
+                    { std::string(spec.name), std::string(spec.label), std::string(pose), { },
+                        std::string(scenario.name), details.str(), spec.mimic, spec.pinocchio });
                 const std::string algorithm = "SE-Euler-" + std::string(scenario.name);
                 if (!report().wants(algorithm)) {
                     continue;
@@ -598,7 +600,8 @@ namespace articulus::benchmarks
 
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
                 if constexpr (std::is_same_v<T, double>) {
-                    if (!want_pinocchio_rows<T>(options)) {
+                    if (!want_pinocchio_rows<T>(options)
+                        || !report().pinocchio_accepts(algorithm)) {
                         continue;
                     }
                     const auto pinocchio_model
@@ -609,10 +612,10 @@ namespace articulus::benchmarks
                             articulus_model, pinocchio_model, pose);
                         pinocchio_wrenches
                             = solve_pinocchio_static_contact_wrenches(pinocchio_model,
-                                pinocchio_initial_q, force_links, spec.name == "panda");
+                                pinocchio_initial_q, force_links, robot_name(spec) == "panda");
                     }
                     const double pinocchio_checksum
-                        = benchmark_pinocchio(options, scenario, spec.name, articulus_model,
+                        = benchmark_pinocchio(options, scenario, robot_name(spec), articulus_model,
                             pinocchio_model, pose, force_links, pinocchio_wrenches);
                     if (cpu) {
                         report_checksum_match(
@@ -631,6 +634,9 @@ namespace articulus::benchmarks
             using T = typename decltype(tag)::type;
             for (const auto& scenario : selected_scenarios(options.simulation_scenario)) {
                 for (const ModelSpec& spec : selected_models(options, true)) {
+                    if (spec.floating) {
+                        continue;
+                    }
                     run_scenario<T>(options, spec, scenario);
                 }
             }

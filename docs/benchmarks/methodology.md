@@ -2,72 +2,96 @@
 
 ## What was measured
 
-The benchmark suite was run over the synthetic 7-DoF arm and the repository
-URDF assets A1, G1, Go2, Panda, and Talos (the Panda and TALOS robots are described in
-Haddadin et al., *IEEE RAM* 29(2), 2022, and Stasse et al., Humanoids 2017; full references are in the
-bibliography of `articulus_math.pdf`). The Go2 benchmark used the valid
-`neutral`, `standing`, and `crouched` poses. The other assets use their valid
-neutral pose. The multi-step simulation benchmark used 100 semi-implicit Euler
-steps at `dt=0.001 s` per timed rollout.
+**Robots.** Panda, Go2, G1 and Talos, from the repository's URDF assets (the Panda and TALOS
+robots are described in Haddadin et al., *IEEE RAM* 29(2), 2022, and Stasse et al.,
+Humanoids 2017; full references are in the bibliography of [articulus_math.pdf](../articulus_math.pdf)). Every
+library loads the same file: Panda's and Talos's mimic tags are stripped into
+`panda_no_mimic.urdf` and `talos_no_mimic.urdf` (`scripts/benchmarks/strip_mimic.py`), the
+mimicked joints becoming ordinary joints, and `panda-mimic` is the original Panda with its
+finger mimic enforced (Articulus, Pinocchio for the rows that accept mimic joints, GRiD). The
+individual algorithms run Go2, G1 and Talos with a fixed and with a floating base (the
+`-floating` variants) and Panda fixed, at two poses: the nominal one (Go2 standing, the
+others neutral) and one seeded random configuration with random velocities, accelerations
+and torques.
 
-An optional cross-library benchmark is provided by
-[`scripts/benchmarks/bard_benchmark.py`](https://github.com/upatras-lar/articulus/blob/master/scripts/benchmarks/bard_benchmark.py).
-It compares Bard with Articulus SIMD and CUDA for G1 and Go2, for Jacobians,
-RNEA, ABA, and CRBA. Bard's `update_kinematics()` and all NumPy/Torch and
-host/device layout conversions are performed before timing; each timed region
-contains one algorithm call and does not download outputs. Bard does not support
-the mimic joints present in the Panda and Talos assets, so those models are
-intentionally excluded. With both backends enabled, the script also performs
-untimed checksum and maximum-difference checks, including the necessary
-linear/angular Jacobian row-order conversion.
+**Sizes and precision.** Batches of 1, 16, 64, 128, 200, 512, 1024, 2000 and 4096 robots
+(200 and 2000 are not powers of two on purpose). CPU rows are double precision for every
+library (frax with `jax_enable_x64`); GPU rows are single and double precision.
 
-[`scripts/benchmarks/frax_benchmark.py`](https://github.com/upatras-lar/articulus/blob/master/scripts/benchmarks/frax_benchmark.py) compares
-the JAX library [frax](https://github.com/StanfordASL/frax) with Articulus SIMD and CUDA for
-G1 and Go2, for RNEA, forward dynamics, CRBA, and the VJPs of RNEA and forward dynamics.
-Every frax row is one call of a `jax.jit(jax.vmap(...))` of a frax method, compiled during
-the warmup, with its inputs already on the device; the timed region ends when the result is
-ready. frax computes forward dynamics as CRBA plus a dense solve rather than ABA, and its
-VJPs by reverse-mode autodiff (`jax.vjp`), against Articulus's analytical `aba_vjp` and
-`rnea_vjp`; both sides return the primal with the cotangents, for an all-ones cotangent.
-frax has no public frame Jacobian for an arbitrary frame, so there is no Jacobian row, and,
-like Bard, it does not support the mimic joints of Panda and Talos. Every row is also checked
-against Articulus, untimed, after converting frax's breadth-first joint order and, with
-`--floating-base`, its MuJoCo-style base (position first, `[linear; angular]` velocity, and a
-classical rather than spatial base acceleration).
+**Individual algorithms** (`articulus_benchmarks`, `articulus_cuda_benchmarks`,
+`run_benchmarks.sh --profile publish`): RNEA, ABA, CRBA, the inverse mass matrix, constrained
+ABA and the centroidal map and momentum, with their dense derivatives, JVPs and VJPs (for
+CRBA and the inverse, the matrix-free products `M x` and `M^-1 x` and their VJPs). The other
+libraries are timed by `scripts/benchmarks/cross_library.py` (one process per library,
+device, precision and thread count, `run_cross_library.sh`), each row on the library's own
+fastest path, its output checked against Articulus's before timing:
 
-A second, CUDA-only cross-library benchmark is provided by
-[`scripts/benchmarks/grid_benchmark.py`](https://github.com/upatras-lar/articulus/blob/master/scripts/benchmarks/grid_benchmark.py), comparing
-[GRiD](https://github.com/A2R-Lab/GRiD) with Articulus CUDA for G1 and Go2, for RNEA, ABA, CRBA,
-and Minv. It feeds Articulus's own Go2/G1 URDF assets into GRiD's code generator (not GRiD's
-bundled copies) so both libraries load byte-identical models, with GRiD registered once per
-(model, precision), before any timed region, using an explicit `algorithm_list` restricted to
-the four algorithms compared (GRiD's default registration also builds every second-order-
-derivative/Hessian kernel, which this benchmark does not need and which, for a floating base,
-can take many minutes to compile). There is no Jacobian row: GRiD's analogue is
-end-effector-specific, not an arbitrary-frame `frame_jacobian`, so it is intentionally excluded,
-the same way the Bard comparison excludes Panda and Talos above. GRiD's numpy handle has no
-device-resident/no-download mode, so every GRiD timing is inherently end-to-end; Articulus is
-timed in both its compute-only and end-to-end modes for context, but only the end-to-end row is
-the fair comparison. GRiD/Pinocchio and Articulus disagree on two floating-base layouts, which
-the script converts between outside every timed region: configuration is `[qw,qx,qy,qz,
-px,py,pz, joints...]` in Articulus versus `[px,py,pz, qx,qy,qz,qw, joints...]` in GRiD/Pinocchio
-(quaternion xyzw, position first), and the floating base's first six tangent entries (velocity,
-acceleration, generalized force, and the corresponding rows/columns of `M`/`Minv`) are
-`[angular; linear]` in Articulus versus `[linear; angular]` in GRiD/Pinocchio; the joint portion
-is identical in both and needs no conversion. Install GRiD separately as described by its
-upstream project: https://github.com/A2R-Lab/GRiD. With a system PyTorch whose headers need C++20 and a
-glog that needs its export macro (as on Arch Linux), GRiD's per-robot build needs
-`GRID_RBD_CXX_STD=c++20 NVCC_APPEND_FLAGS=-DGLOG_USE_GLOG_EXPORT` in the environment.
+| Row | frax (JAX; CPU, GPU) | Bard (PyTorch; CPU, GPU) | GRiD (CUDA) |
+|---|---|---|---|
+| RNEA, ABA, CRBA | native (forward dynamics is CRBA and a Cholesky solve) | native | native |
+| Minv | CRBA and frax's Cholesky inverse | - | native |
+| Constrained ABA (all rows) | - | - | - |
+| Centroidal map and momentum | - | - | native (`ccrba`) |
+| RNEA and ABA derivatives | `jax.jacrev` | one batched `torch.func.jvp` per input column | native gradients |
+| RNEA and ABA JVPs | `jax.jvp` | `torch.func.jvp` | - |
+| RNEA and ABA VJPs | `jax.vjp` | - (reverse mode fails on Bard's in-place updates) | GRiD's autograd (RNEA: q, v) |
+| `M x`, `M^-1 x` | the matrix times x | CRBA times x / - | the matrix times x |
+| VJPs of `M x`, `M^-1 x` | `jax.vjp` | - | - |
 
-The main report tables are produced by two scripts (see "Reproducing" at the end),
-run with the scripts' own defaults:
+frax and Bard have no mimic joints, so their `panda-mimic` cells are empty. frax and Bard on
+the CPU also run on 8 and 16 threads: frax splits the batch over that many JAX host devices,
+Bard sets PyTorch's thread count. Bard's floating-base forward-mode derivatives fail on CUDA
+(its TorchScript quaternion code), so those cells are empty. GRiD's GPU compute rows call its
+PyTorch surface on resident tensors, replayed as a CUDA graph where capture works, and its
+end-to-end rows its NumPy handle (host in, host out).
+
+**Whole problems** (`scripts/benchmarks/problem_benchmark.py`, `run_problems.sh`; see
+[Whole problems](problems.md)): every library on its own fastest path, from Python, each
+library's outputs checked against Articulus's in double precision:
+
+| Problem | Articulus | Pinocchio | frax | Bard | GRiD |
+|---|---|---|---|---|---|
+| `sim` | yes | 1, 8, 16 threads (`abaInParallel`) | yes | yes | yes |
+| `sim_contacts` | yes | 1 thread | - | - | - |
+| `sim_dr` | yes | 1 thread (a model per robot) | yes | - | - |
+| `trajopt_fd`, `trajopt_id` | yes | 1 thread | yes | forward mode (GPU: fixed base only) | yes |
+| `bptt` | yes | - | yes | - | yes |
+| `ik` | yes | - | yes | yes | Panda, Go2, G1 |
+
+Pinocchio's Python bindings hold the GIL and its parallel API covers forward dynamics only,
+and its Python API has no autodiff. GRiD and Bard have one inertia table per model, shared by
+every robot. GRiD's pose kernels take one named fixed joint or every leaf joint, and Talos's
+hand frames have finger joints below them. Articulus's CPU problems are Python around its
+batch calls, on `articulus.batch` (SIMD) or on the scalar algorithms looped over the robots
+(`CPU`, the benchmarks' private `_articulus_loops` module), with NumPy for the rest: for IK
+that is the damped least-squares algebra, about 90% of its time on one thread, so its
+threaded rows are no faster than one thread (written in C++ against Articulus's API it would
+scale like the rest; the rows keep NumPy, as every other library's glue is its framework's).
+On CUDA, Articulus runs `articulus.torch` with the rollouts captured as CUDA graphs, and its
+trajectory optimization on the dense `*_cuda` calls.
+
+**Python overhead** (`scripts/benchmarks/python_overhead.py`; see
+[Python and PyTorch overhead](overhead.md)): every published row from the Python bindings
+and from eager `articulus.torch`, in the same run as the C++ rows, at 1, 16, 128 and 1024
+robots.
+
+With a system PyTorch whose headers need C++20 and a glog that needs its export macro (as on
+Arch Linux), GRiD's per-robot build needs
+`GRID_RBD_CXX_STD=c++20 NVCC_APPEND_FLAGS=-DGLOG_USE_GLOG_EXPORT` in the environment; the
+scripts set both.
+
+The report is produced by these scripts (see [Running the benchmarks](running.md)), run
+with their own defaults:
 
 ```sh
-scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results
-scripts/benchmarks/make_tables.py --results bench-results --doc docs/benchmarks/*.md docs/benchmarks/results/*.md \
+scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results --python VENV/bin/python
+scripts/benchmarks/run_cross_library.sh --python VENV/bin/python --articulus build/python --out cross-results
+scripts/benchmarks/run_problems.sh --python VENV/bin/python --articulus build/python --out problem-results
+scripts/benchmarks/make_tables.py --results bench-results --cross cross-results \
+    --problems problem-results --doc docs/benchmarks/*.md \
     --csv docs/benchmarks_data.csv --tex docs/implementation/benchmark_teaser.tex
-scripts/benchmarks/make_figures.py --results bench-results --out docs/figures \
-    --problems PROBLEM_RESULTS
+scripts/benchmarks/make_figures.py --results bench-results --cross cross-results \
+    --problems problem-results --out docs/benchmarks/figures
 ```
 
 **Backends.** Every family runs on every backend:
@@ -88,9 +112,9 @@ scripts/benchmarks/make_figures.py --results bench-results --out docs/figures \
   built in double and cast, so both use the same inertias and geometry up to rounding),
   with automatic launch selection.
 
-The batched backends sweep 1, 16, 32, 64, 128, 256, 512, 1024, 2048 and 4096 robots. The
-family tables show them at the **operating point of 4096 robots**; the figures, the
-batch-size sweeps below and `docs/benchmarks_data.csv` have every batch size.
+The batched backends sweep 1, 16, 64, 128, 200, 512, 1024, 2000 and 4096 robots. The
+algorithm tables show 1, 128 and 4096 robots in tabs, with every batch size in their sweep
+tabs; the figures and `docs/benchmarks_data.csv` have every batch size too.
 
 **Timing.** A cell is the median of 5 samples of about 2 ms each (5 ms for the threaded
 SIMD sweeps), after 10 ms of warmup: a sample repeats the call until it lasts that long (or
@@ -111,7 +135,7 @@ cells that is smaller than their spread is not meaningful.
 processes of `articulus_benchmarks` (the families split into balanced groups), each pinned
 to its own physical core with `taskset`, next to the CUDA sweep on a seventh core (in the
 first two repetitions only). Then the three SIMD sweeps run one after another, alone on
-the machine. All runs use `--model all --pose all --merge-fixed on`. The CPU frequency
+the machine. All runs use `--profile publish` (its models, both poses, `--merge-fixed on`). The CPU frequency
 governor was `powersave` (not fixed), which the variability summary reflects. The whole
 run took 4 hours.
 
@@ -162,19 +186,17 @@ the median range over the processes went from 8.0% to 5.1% at 4096 robots), so
 `run_benchmarks.sh` times the threaded sweeps with 5 ms samples
 (`--threaded-sample-ms`).
 
-**Input states.** By default (`--state fixed`, used for every published number) all robots
-in a batch share one named pose (`neutral`, or `standing`/`crouched` for Go2) as $q$, while
-$v$, $a$ and $\tau$ are deterministic sinusoids whose phase depends on the robot index
-($v=0.2\cos(0.4(i+1)-s)$, $a=0.1\sin(0.3(i+1)+s)$, $\tau=0.15\cos(0.2(i+1)+s)$
-with $s=(\text{robot} \bmod 1024+1)/1025$). `--state random [--seed N]` instead
+**Input states.** Every model runs two poses (`--pose all`). In `nominal` all robots
+in a batch share one named pose (`neutral`, or `standing` for Go2) as $\boldsymbol{q}$, while
+$\boldsymbol{v}$, $\boldsymbol{a}$ and $\boldsymbol{\tau}$ are deterministic sinusoids whose phase depends on the robot index
+($v_i=0.2\cos(0.4(i+1)-s)$, $a_i=0.1\sin(0.3(i+1)+s)$, $\tau_i=0.15\cos(0.2(i+1)+s)$
+with $s=(\text{robot} \bmod 1024+1)/1025$). `random` (`--seed N`) instead
 gives every robot its own random configuration (valid on the manifolds and within joint
-limits) and `v`, `a`, `tau` uniform in `[-1, 1]`. In both modes a robot's state depends
+limits) and `v`, `a`, `tau` uniform in `[-1, 1]`. In both poses a robot's state depends
 only on its index (and the seed), never on the batch size, so robot 0 is identical across
 the single-robot CPU, Pinocchio, SIMD and CUDA rows of every process and every batch size,
-and their checksums are comparable. The multi-step simulation benchmark always starts
-from the fixed pose. Timings do not depend on the values in practice: on Talos, RNEA, ABA,
-CRBA and the three derivatives (scalar and SIMD) in `random` and `fixed` mode agree within
-run-to-run noise (a few percent). `run_benchmarks.sh` forwards `--state` and `--seed`.
+and their checksums are comparable. The multi-step simulation benchmark runs the
+`nominal` pose only. `run_benchmarks.sh` forwards `--seed`.
 
 **Checksums** are taken over the whole output of each algorithm for robot 0 (RNEA torques,
 ABA accelerations, CRBA/`Minv` matrices, the derivative matrices, the target body's or
@@ -198,9 +220,10 @@ API, which the zero-copy `BatchView` avoids).
 ## Important comparison details
 
 Panda and Talos contain URDF mimic joints (gripper fingers, hands). The
-benchmarks accept `--mimic independent|constrain`: `independent` (the default
-used for all tables below) loads them as free coordinates; `constrain`
-enforces the mimic relation. With `constrain` on scalar CPU, ABA costs
+`panda` and `talos` models (used for all tables below) load copies of the URDFs
+without the mimic tags, so the mimicked joints are free coordinates in every
+library; `panda-mimic` and `talos-mimic` enforce the mimic relation. With the mimic
+joints enforced, scalar-CPU ABA costs
 1202 vs 1565 ns (Panda, independent vs constrained) and 5747 vs 6858 ns
 (Talos); CRBA 458/519 and 2383/2771 ns; Minv 1397/1790 and 10917/9577 ns.
 Models without mimic joints are unaffected (within noise) by the mimic support.

@@ -13,6 +13,7 @@
 #include <articulus/math/detail/functions.hpp>
 #include <articulus/math/vec2.hpp>
 
+#include <limits>
 #include <utility>
 
 namespace articulus
@@ -87,8 +88,9 @@ namespace articulus
                 return { T(1) - theta2 / T(6), theta / T(2) - theta * theta2 / T(24) };
             }
             const T half_angle = theta * T(0.5);
-            const T sine = math::sin(half_angle);
-            const T cosine = math::cos(half_angle);
+            T sine;
+            T cosine;
+            math::sincos(half_angle, sine, cosine);
             return { T(2) * sine * cosine / theta, T(2) * sine * sine / theta };
         }
 
@@ -114,8 +116,9 @@ namespace articulus
         ARTICULUS_HD ARTICULUS_FORCEINLINE SE2 inverse() const
         {
             const SO2<T> inverse_rotation = rotation.inverse();
-            const T c = math::cos(inverse_rotation.angle);
-            const T s = math::sin(inverse_rotation.angle);
+            T s;
+            T c;
+            math::sincos(inverse_rotation.angle, s, c);
             return { inverse_rotation,
                 { -(c * translation.x - s * translation.y),
                     -(s * translation.x + c * translation.y) } };
@@ -123,8 +126,9 @@ namespace articulus
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Vec2<T> act(const Vec2<T>& point) const
         {
-            const T c = math::cos(rotation.angle);
-            const T s = math::sin(rotation.angle);
+            T s;
+            T c;
+            math::sincos(rotation.angle, s, c);
             return { c * point.x - s * point.y + translation.x,
                 s * point.x + c * point.y + translation.y };
         }
@@ -136,8 +140,9 @@ namespace articulus
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Twist3<T> adjoint(const Twist3<T>& twist) const
         {
-            const T c = math::cos(rotation.angle);
-            const T s = math::sin(rotation.angle);
+            T s;
+            T c;
+            math::sincos(rotation.angle, s, c);
             const Vec2<T> rotated { c * twist.linear.x - s * twist.linear.y,
                 s * twist.linear.x + c * twist.linear.y };
             return { twist.angular,
@@ -154,7 +159,7 @@ namespace articulus
         // operation that a planar embedding preserves exactly.
         ARTICULUS_HD SE3<T> to_se3() const
         {
-            return { SO3<T>::exp({ T(0), T(0), rotation.angle }),
+            return { SO3<T>(Mat3<T>::rotation_z(rotation.angle)),
                 { translation.x, translation.y, T(0) } };
         }
 
@@ -279,7 +284,7 @@ namespace articulus
         // clang-format on
         ARTICULUS_HD static Twist3<T> log(const SE2& p, const SE2& q)
         {
-            return from_twist6(SE3<T>::log(p.to_se3(), q.to_se3()));
+            return (q.inverse() * p).log();
         }
 
         // clang-format off
@@ -309,12 +314,18 @@ namespace articulus
          * @f$t@f$ directly. Derived directly (not by embedding into @f$\SE(3)@f$, unlike the
          * functions above): planar rotation needs only one direction, so there is no
          * Gram-Schmidt projection step at all, and no @f$Q@f$-style correction term, since
-         * @f$\SO(2)@f$ is abelian.
+         * @f$\SO(2)@f$ is abelian. NaN, with its derivatives, for @f$a=0@f$, which has no
+         * direction.
          * @guide{math,Section "Differentiating geometric operations"}
          */
         // clang-format on
         ARTICULUS_HD static SE2 from_gram_schmidt(const PlanarGramSchmidtTangent<T>& z)
         {
+            // A zero direction has no rotation: NaN, as the 3D decoders and the derivatives give.
+            if (!(z.a.x * z.a.x + z.a.y * z.a.y > T(0))) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return { SO2<T>(nan), { nan, nan } };
+            }
             return { SO2<T>(math::atan2(z.a.y, z.a.x)), z.t };
         }
 

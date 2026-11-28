@@ -47,8 +47,36 @@ namespace
         std::vector<T> rate_packed(static_cast<std::size_t>(6) * nv * batch_size);
 
         articulus::Workspace<T> scalar(model);
-        std::vector<T> packed(static_cast<std::size_t>(6) * nv * batch_size);
+        const std::size_t total_size = static_cast<std::size_t>(6) * nv * batch_size;
+        std::vector<T> packed(total_size);
+        std::vector<T> packed_dq(total_size), packed_dv(total_size);
+        std::vector<T> cached_dq(total_size), cached_dv(total_size);
         std::vector<T> expected(static_cast<std::size_t>(6) * nv);
+        std::vector<T> expected_dq(expected.size()), expected_dv(expected.size());
+        T* dev_dq = nullptr;
+        T* dev_dv = nullptr;
+        T* dev_cached_dq = nullptr;
+        T* dev_cached_dv = nullptr;
+        articulus::cuda::detail::check(cudaMalloc(&dev_dq, total_size * sizeof(T)), "malloc dv_dq");
+        articulus::cuda::detail::check(cudaMalloc(&dev_dv, total_size * sizeof(T)), "malloc dv_dv");
+        articulus::cuda::detail::check(
+            cudaMalloc(&dev_cached_dq, total_size * sizeof(T)), "malloc cached dv_dq");
+        articulus::cuda::detail::check(
+            cudaMalloc(&dev_cached_dv, total_size * sizeof(T)), "malloc cached dv_dv");
+        struct FreeDevice
+        {
+            T* a;
+            T* b;
+            T* c;
+            T* d;
+            ~FreeDevice()
+            {
+                cudaFree(a);
+                cudaFree(b);
+                cudaFree(c);
+                cudaFree(d);
+            }
+        } guard { dev_dq, dev_dv, dev_cached_dq, dev_cached_dv };
         const int bodies = model.num_bodies();
         for (int target = 1; target < bodies + model.num_frames(); ++target) {
             const bool is_frame = target >= bodies;
@@ -58,36 +86,65 @@ namespace
                 if (is_frame) {
                     articulus::cuda::frame_jacobian_time_derivative(
                         device_model, batch, index, reference);
+                    articulus::cuda::frame_jacobian_time_derivative(
+                        device_model, cached_batch, index, reference);
+                    articulus::cuda::frame_velocity_derivatives(
+                        device_model, batch, index, dev_dq, dev_dv, reference);
+                    articulus::cuda::frame_velocity_derivatives(
+                        device_model, cached_batch, index, dev_cached_dq, dev_cached_dv, reference);
                 } else {
                     articulus::cuda::body_jacobian_time_derivative(
                         device_model, batch, index, reference);
-                }
-                if (is_frame) {
-                    articulus::cuda::frame_jacobian_time_derivative(
-                        device_model, cached_batch, index, reference);
-                } else {
                     articulus::cuda::body_jacobian_time_derivative(
                         device_model, cached_batch, index, reference);
+                    articulus::cuda::body_velocity_derivatives(
+                        device_model, batch, index, dev_dq, dev_dv, reference);
+                    articulus::cuda::body_velocity_derivatives(
+                        device_model, cached_batch, index, dev_cached_dq, dev_cached_dv, reference);
                 }
                 articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA Jacobian sync");
                 batch.download_jacobian_time_derivative(packed);
                 cached_batch.download_jacobian_time_derivative(rate_packed);
+                articulus::cuda::detail::check(cudaMemcpy(packed_dq.data(), dev_dq,
+                                                   total_size * sizeof(T), cudaMemcpyDeviceToHost),
+                    "download dv_dq");
+                articulus::cuda::detail::check(cudaMemcpy(packed_dv.data(), dev_dv,
+                                                   total_size * sizeof(T), cudaMemcpyDeviceToHost),
+                    "download dv_dv");
+                articulus::cuda::detail::check(cudaMemcpy(cached_dq.data(), dev_cached_dq,
+                                                   total_size * sizeof(T), cudaMemcpyDeviceToHost),
+                    "download cached dv_dq");
+                articulus::cuda::detail::check(cudaMemcpy(cached_dv.data(), dev_cached_dv,
+                                                   total_size * sizeof(T), cudaMemcpyDeviceToHost),
+                    "download cached dv_dv");
                 for (int robot = 0; robot < batch_size; ++robot) {
                     const auto r = static_cast<std::size_t>(robot);
                     if (is_frame) {
                         articulus::frame_jacobian_time_derivative(model, scalar, data.q[r].data(),
                             data.v[r].data(), index, expected.data(), reference);
+                        articulus::frame_velocity_derivatives(model, scalar, data.q[r].data(),
+                            data.v[r].data(), index, expected_dq.data(), expected_dv.data(),
+                            reference);
                     } else {
                         articulus::body_jacobian_time_derivative(model, scalar, data.q[r].data(),
                             data.v[r].data(), index, expected.data(), reference);
+                        articulus::body_velocity_derivatives(model, scalar, data.q[r].data(),
+                            data.v[r].data(), index, expected_dq.data(), expected_dv.data(),
+                            reference);
                     }
                     for (std::size_t i = 0; i < expected.size(); ++i) {
+                        const std::size_t at = robot * expected.size() + i;
                         const std::string label = name + (is_frame ? " frame " : " body ")
                             + std::to_string(index) + " robot " + std::to_string(robot);
-                        expect_near(packed[robot * expected.size() + i], expected[i], tolerance,
-                            label + " dJ");
-                        expect_near(rate_packed[robot * expected.size() + i], expected[i],
-                            tolerance, label + " rate-cached dJ");
+                        expect_near(packed[at], expected[i], tolerance, label + " dJ");
+                        expect_near(
+                            rate_packed[at], expected[i], tolerance, label + " rate-cached dJ");
+                        expect_near(packed_dq[at], expected_dq[i], tolerance, label + " dV/dq");
+                        expect_near(packed_dv[at], expected_dv[i], tolerance, label + " dV/dv");
+                        expect_near(
+                            cached_dq[at], expected_dq[i], tolerance, label + " cached dV/dq");
+                        expect_near(
+                            cached_dv[at], expected_dv[i], tolerance, label + " cached dV/dv");
                     }
                 }
             }

@@ -3,7 +3,7 @@
 A step advances every robot of a batch by one semi-implicit Euler step, with its JVP and VJP:
 
 $$
-v' = v + \Delta t\, a(q, v, \tau), \qquad q' = \mathrm{integrate}(q, v', \Delta t)
+\boldsymbol{v}' = \boldsymbol{v} + \Delta t\, \boldsymbol{a}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau}), \qquad \boldsymbol{q}' = \mathrm{integrate}(\boldsymbol{q}, \boldsymbol{v}', \Delta t)
 $$
 
 - **`step`** takes `a` from `aba`, with optional given contact forces and body wrenches.
@@ -30,11 +30,11 @@ $$
     ```cpp
     #include <articulus/algorithm/simd/step.hpp>
 
-    simd::step(model, ws, q, v, tau, dt, q_next, v_next);  // the outputs may be q and v
-    simd::step(model, ws, q, v, tau, dt, articulus::ContactForces<double> { &contacts, forces }, q_next, v_next);
-    simd::step(model, ws, q, v, tau, dt, body_wrenches, &given, q_next, v_next); // either may be null
-    simd::step_jvp(model, ws, q, v, tau, dq, dv, dtau, dt, q_next, v_next, dq_next, dv_next);
-    simd::step_vjp(model, ws, q, v, tau, dt, v_next, q_next_bar, v_next_bar, q_bar, v_bar, tau_bar);
+    articulus::simd::step(model, ws, q, v, tau, dt, q_next, v_next); // the outputs may be q and v
+    articulus::simd::step(model, ws, q, v, tau, dt, articulus::ContactForces<double> { &contacts, forces }, q_next, v_next);
+    articulus::simd::step(model, ws, q, v, tau, dt, body_wrenches, &given, q_next, v_next); // either may be null
+    articulus::simd::step_jvp(model, ws, q, v, tau, dq, dv, dtau, dt, q_next, v_next, dq_next, dv_next);
+    articulus::simd::step_vjp(model, ws, q, v, tau, dt, v_next, q_next_bar, v_next_bar, q_bar, v_bar, tau_bar);
     ```
 
 ## A constrained step
@@ -52,13 +52,13 @@ $$
 
     ```cpp
     const articulus::ContactForces<double> applied { &pushes, push_values }; // optional
-    simd::constrained_step(model, ws, contacts, q, v, tau, dt, settings, q_next, v_next, lambda,
+    articulus::simd::constrained_step(model, ws, contacts, q, v, tau, dt, settings, q_next, v_next, lambda,
         references, &applied, body_wrenches);
-    simd::constrained_step_vjp(model, ws, contacts, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
+    articulus::simd::constrained_step_vjp(model, ws, contacts, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
         lambda_bar, settings, lambda, q_bar, v_bar, tau_bar, references, &applied, body_wrenches);
     ```
 
-- **Applied forces** are the forces of a second contact set, added as $\tau + J_a^{\mathsf T} f_a$. Their
+- **Applied forces** are the forces of a second contact set, added as $\boldsymbol{\tau} + \boldsymbol{J}_a^{\mathsf T} \boldsymbol{f}_a$. Their
   cotangent goes into `applied.cotangents` (C++).
 - **Warm start:** with `settings.warm_start`, `lambda` is the solver's first guess. Pass the previous
   step's forces (Python: `lambda_guess=`).
@@ -70,7 +70,7 @@ $$
 - **Given contact forces:** their tangents and cotangents go through `ContactForces::tangents` and
   `::cotangents` (C++), or `contact_force_tangents=` and the extra VJP output (Python), as for `aba`.
 - **Body wrenches:** their tangents are a JVP argument (`external_force_tangents`). Their cotangent is
-  $J_i(q)\,\bar\tau$, the bodies' local velocities at $v = \bar\tau$ (`forward_velocities`), so no VJP returns it.
+  $\boldsymbol{J}_i(\boldsymbol{q})\,\bar{\boldsymbol{\tau}}$, the bodies' local velocities at $\boldsymbol{v} = \bar{\boldsymbol{\tau}}$ (`forward_velocities`), so no VJP returns it.
 
 ## On CUDA
 
@@ -79,7 +79,7 @@ $$
 - **Inputs:** they run on the batch's uploaded state, tangents, body wrenches and contact set.
 - **Outputs:** device arrays of yours, in the batch layout. They may be the batch's own `q_data()` and
   `v_data()`, to step in place.
-- **Applied forces:** a batch holds one contact set, so add $J_a^{\mathsf T} f_a$ to `tau` yourself, with
+- **Applied forces:** a batch holds one contact set, so add $\boldsymbol{J}_a^{\mathsf T} \boldsymbol{f}_a$ to `tau` yourself, with
   `contact_jacobian_transpose_matvec` on a batch holding that set. Its cotangent is the step's `tau_bar`.
 
 ## Copies
@@ -102,3 +102,5 @@ $$
   the model's dtype.
 - **PyTorch:** `at.step` on CUDA copies the state into a cached batch on each step. For a loop of small
   batches, capture it with `at.cuda_graph` ([PyTorch](pytorch.md#cuda-graphs)).
+
+**C++ API reference:** [`articulus::simd` dynamics & steps](../reference/cpp/simd/dynamics.md), [`articulus::cuda` dynamics & steps](../reference/cpp/cuda/dynamics.md).

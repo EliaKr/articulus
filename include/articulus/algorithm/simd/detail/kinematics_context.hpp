@@ -18,8 +18,6 @@ namespace articulus::simd::detail
         const T* q;
         int packed_robot;
         int slot { 0 };
-        int io_batch_size { workspace.batch_size() };
-        int io_base { packed_robot * Width };
 
         int body_count() const { return model.num_bodies(); }
         int frame_count() const { return model.num_frames(); }
@@ -29,8 +27,6 @@ namespace articulus::simd::detail
         ARTICULUS_FORCEINLINE SpatialTransform<Pack<T, Width>> compose_joint_transform(
             int body) const
         {
-            const int batch_size = io_batch_size;
-            const int base = io_base;
             const int qi = model.q_index()[body];
             const auto& xtree = workspace.Xtree_transform_data()[body];
             if constexpr (HasMimic) {
@@ -38,8 +34,7 @@ namespace articulus::simd::detail
                 if (source >= 0) {
                     Pack<T, Width> mimic_q[7] { };
                     mimic_q[0] = Pack<T, Width>(model.mimic_multiplier()[body])
-                            * load_coordinate<T, Width>(
-                                q, model.q_index()[source], batch_size, base)
+                            * load_pack_coordinate<T, Width>(q, model.q_index()[source])
                         + Pack<T, Width>(model.mimic_offset()[body]);
                     return joint_xup(body, xtree, mimic_q);
                 }
@@ -50,8 +45,7 @@ namespace articulus::simd::detail
 
             Pack<T, Width> joint_q[7] { };
             for (int coordinate = 0; coordinate < model.joint_models()[body].nq(); ++coordinate) {
-                joint_q[coordinate]
-                    = load_coordinate<T, Width>(q, qi + coordinate, batch_size, base);
+                joint_q[coordinate] = load_pack_coordinate<T, Width>(q, qi + coordinate);
             }
 
             const auto& joint_model = model.joint_models()[body];

@@ -1,5 +1,9 @@
 // Structural checks for the CPU SIMD batch objects. Like the core structural
 // tests, this target does not force ARTICULUS_ENABLE_RUNTIME_VALIDATION on.
+#include <articulus/algorithm/simd/constrained_dynamics_derivatives.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
+#include <articulus/algorithm/simd/step.hpp>
 #include <articulus/simd.hpp>
 
 #include <iostream>
@@ -8,6 +12,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/no_dof_models.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::structural_simd
@@ -120,9 +125,87 @@ namespace articulus_test::structural_simd
             "state built for a different model accepted");
     }
 
+    // Contacts on a model without degrees of freedom: every constrained entry point rejects them,
+    // also without runtime validation.
+    void test_contacts_without_degrees_of_freedom()
+    {
+        using articulus::ConstraintSettings;
+        const articulus::Model<double> model = no_dof::contact_model<double>();
+        const articulus::ContactSet<double> set(model, no_dof::contacts());
+        const int batch = 3;
+        articulus::simd::Workspace<double> workspace(model, batch);
+        std::vector<double> q(1, 0.0);
+        std::vector<double> forces(static_cast<std::size_t>(set.force_dimension()) * batch, 0.0);
+        std::vector<double> G(forces.size() * static_cast<std::size_t>(set.force_dimension()));
+        double* none = nullptr;
+        const ConstraintSettings<double> settings { };
+        const auto rejects = [](auto&& call, const char* what) {
+            expect_throws_as<std::invalid_argument>(
+                call, std::string("SIMD ") + what + " accepted nv == 0");
+        };
+        rejects(
+            [&] {
+                articulus::simd::constrained_aba(
+                    model, workspace, set, q.data(), none, none, settings, none, forces.data());
+            },
+            "constrained_aba");
+        rejects(
+            [&] {
+                articulus::simd::impulse_dynamics(
+                    model, workspace, set, q.data(), none, 0.0, settings, none, forces.data());
+            },
+            "impulse_dynamics");
+        rejects([&] { articulus::simd::delassus(model, workspace, set, q.data(), G.data()); },
+            "delassus");
+        rejects(
+            [&] {
+                articulus::simd::constrained_aba_jvp(model, workspace, set, q.data(), none, none,
+                    none, none, none, settings, none, forces.data(), none, forces.data());
+            },
+            "constrained_aba_jvp");
+        rejects(
+            [&] {
+                articulus::simd::impulse_dynamics_jvp(model, workspace, set, q.data(), none, 0.0,
+                    none, none, settings, none, forces.data(), none, forces.data());
+            },
+            "impulse_dynamics_jvp");
+        rejects(
+            [&] {
+                articulus::simd::constrained_aba_vjp(model, workspace, set, q.data(), none, none,
+                    none, forces.data(), settings, none, forces.data(), none, none, none);
+            },
+            "constrained_aba_vjp");
+        rejects(
+            [&] {
+                articulus::simd::impulse_dynamics_vjp(model, workspace, set, q.data(), none, 0.0,
+                    none, forces.data(), settings, none, forces.data(), none, none);
+            },
+            "impulse_dynamics_vjp");
+        rejects(
+            [&] {
+                articulus::simd::constrained_aba_derivatives(model, workspace, set, q.data(), none,
+                    none, settings, none, forces.data(), none, none, none, none, none, none);
+            },
+            "constrained_aba_derivatives");
+        rejects(
+            [&] {
+                articulus::simd::impulse_dynamics_derivatives(model, workspace, set, q.data(), none,
+                    0.0, settings, none, forces.data(), none, none, none, none);
+            },
+            "impulse_dynamics_derivatives");
+        rejects(
+            [&] {
+                articulus::simd::constrained_step(model, workspace, set, q.data(), none, none, 0.01,
+                    settings, q.data(), none, forces.data());
+            },
+            "constrained_step");
+    }
+
     TestCases cases()
     {
         return {
+            { "contacts_without_degrees_of_freedom",
+                [] { test_contacts_without_degrees_of_freedom(); } },
             { "sizes", [] { test_sizes(); } },
             { "null_storage", [] { test_null_storage(); } },
             { "mismatched_workspace_and_state", [] { test_mismatched_workspace_and_state(); } },

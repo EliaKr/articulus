@@ -23,9 +23,12 @@ robots on the GPU (CUDA).
 ### Kinematics
 
 - Forward kinematics; frame and body poses, velocities and accelerations in local, local-world-aligned or world
-  axes.
+  axes, with per-evaluation world-origin shifting to preserve single-precision accuracy far from the origin.
 - Frame, body and center-of-mass Jacobians and their time derivatives; center of mass with velocity and
   acceleration.
+- Lie-group operations on `SO(2)`, `SO(3)`, `SE(2)` and `SE(3)`: exponential and logarithm maps, exponential
+  Jacobians, dense `SE(3)` log right Jacobian (`SE3::log_right_jacobian` / `se3_log6_jacobian`), Gram-Schmidt
+  decoders and their derivatives.
 - Configuration-space operations on the joint manifolds: `integrate`, `difference`, `interpolate`, random and
   neutral configurations, validity checks.
 
@@ -51,6 +54,12 @@ robots on the GPU (CUDA).
 
 - Closed-form first-order derivatives of all of the above, as dense matrices, forward-mode JVPs and reverse-mode
   VJPs (matrix-free where possible), on scalar CPU, SIMD and CUDA.
+- Dense body and frame spatial velocity derivatives (`dV/dq`, `dV/dv`) in local, local-world-aligned or world
+  axes on scalar CPU, SIMD, CUDA and Python, reusing cached poses, velocities and joint Jacobians when valid.
+- Optional joint-space mass matrix output (`dtau/da = M`) in `rnea_derivatives` across scalar CPU, SIMD, CUDA
+  and Python, with zero overhead when omitted.
+- Forward-state reuse for reverse-mode VJPs (compact ABA, CRBA, RNEA, centroidal and direct-constraint factors
+  kept across forward and backward passes) and fused single-pass primal+tangent evaluation for forward-mode JVPs.
 - Constrained dynamics derivatives through the implicit function theorem, including redundant contacts.
 - Derivatives of the configuration operations `integrate`, `difference` and `interpolate` (JVPs, VJPs and dense
   Jacobians on every backend, and `at.integrate`, `at.difference`, `at.interpolate` in `articulus.torch`), for
@@ -58,12 +67,14 @@ robots on the GPU (CUDA).
 
 ### Backends
 
-- **Scalar CPU:** the header-only reference path; no mandatory third-party dependencies, C++17.
-- **SIMD CPU:** AVX2 packs of robots (SLEEF built and embedded for vectorized transcendentals), a thread pool for
-  multi-core batches (one worker per physical core by default); a portable non-vectorized fallback on other CPUs.
+- **Scalar CPU:** the header-only reference path; no mandatory third-party dependencies, C++17, movable
+  workspaces.
+- **SIMD CPU:** AVX2 packs of robots (SLEEF built and embedded for vectorized transcendentals), 64-byte aligned
+  pack blocks and a fork-safe thread pool respecting process CPU affinity (one worker per physical core by
+  default); a portable non-vectorized fallback on other CPUs.
 - **CUDA:** one generic kernel per algorithm that reads any model at runtime (no per-robot code generation), float
-  and double; shared-memory scratch for small batches; device-resident uploads and downloads; capturable in CUDA
-  graphs.
+  and double; shared-memory scratch for small batches; RAII device memory, zero-copy device-resident bindings,
+  stream-ordered allocations, per-stream batch isolation and CUDA graph capture.
 - **One batch layout:** every batch array, in C++ (SIMD and CUDA), NumPy and PyTorch, is batch-first
   (robot-major): robot `r`'s block is exactly the single-robot array, so arrays and tensors pass between the
   backends and the frameworks without transposes.
@@ -72,17 +83,19 @@ robots on the GPU (CUDA).
 
 - `articulus`: NumPy bindings for one robot, SIMD batches (`articulus.batch`), manifold operations
   (`articulus.manifold`) and CUDA batches (`articulus.cuda`), with every algorithm and its derivatives on every
-  surface; type stubs.
-- `articulus.torch`: differentiable PyTorch operations on CPU and CUDA tensors, with gradients from the analytical
-  VJPs (forward mode from the JVPs); differentiable SE(3)/SO(3)/SE(2) poses and configurations; contacts,
-  constrained dynamics, simulation steps, frames and per-robot parameters; `out=` buffers, `at.cuda_graph`
-  capture and `torch.compile(fullgraph=True)` support. Data never moves between devices behind the caller's back.
+  surface; zero-copy GPU-tensor overloads (`*_cuda`) on `DeviceModel` and `Batch` with `out=` buffers and
+  explicit streams; type stubs.
+- `articulus.torch`: differentiable PyTorch operations on CPU and CUDA tensors, with reverse-mode gradients from
+  analytical VJPs reusing saved forward factors (`save_for_backward`) and fused forward-mode JVPs; differentiable
+  SE(3)/SO(3)/SE(2) poses and configurations; contacts, constrained dynamics, simulation steps, frames and
+  per-robot parameters; `out=` buffers, `at.cuda_graph` capture and `torch.compile(fullgraph=True)` support. Data
+  never moves between devices behind the caller's back.
 - A browser viewer (`articulus.viz`, and in C++) for single- and multi-robot scenes.
 
 ### Documentation and tooling
 
-- *Mathematics and Algorithms* and *Implementation Guide* (PDF), usage guides for C++ and Python, examples in
-  both languages, and a Doxygen API reference.
+- Documentation website (tutorials, guides, math lessons, C++ and Python API reference), *Mathematics and
+  Algorithms* and *Implementation Guide* (PDF), examples in C++ and Python, and a Doxygen reference.
 - Tests: physics identities, finite-difference and adjoint checks, backend parity, allocation and device-residency
   checks, and comparisons against Pinocchio.
 - Benchmarks of every algorithm on every backend, against Pinocchio, GRiD, frax and Bard, and on whole problems

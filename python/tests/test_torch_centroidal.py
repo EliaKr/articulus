@@ -172,3 +172,60 @@ def test_floating_base_through_a_configuration(device):
         return at.centroidal_momentum(model, config, v)
 
     assert torch.autograd.gradcheck(momentum, (xi, angle, v), eps=1e-6, atol=1e-5, rtol=1e-4)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("op_name", ["centroidal_map_matvec", "centroidal_map_transpose_matvec",
+                                     "centroidal_momentum_time_variation",
+                                     "nonlinear_effects", "generalized_gravity",
+                                     "potential_energy", "kinetic_energy"])
+def test_kept_center_reuse_and_parameter_mutation(device, op_name):
+    """Kept-state product ops match the recomputed path across interleaved workspace calls and
+    raise if per-robot parameters are mutated between forward and backward."""
+    model = fixed_base_model()
+    workspace = at.make_workspace(model, COUNT, device=device)
+    extra_dims = {
+        "centroidal_map_matvec": [model.nv],
+        "centroidal_map_transpose_matvec": [6],
+        "centroidal_momentum_time_variation": [model.nv, model.nv],
+        "nonlinear_effects": [model.nv],
+        "generalized_gravity": [],
+        "potential_energy": [],
+        "kinetic_energy": [model.nv],
+    }[op_name]
+    op = getattr(at, op_name)
+
+    def run_with_flag(keep_state):
+        q = leaf((COUNT, model.nv), device, 31)
+        extras = [leaf((COUNT, d), device, 32 + k) for k, d in enumerate(extra_dims)]
+        q_other = leaf((COUNT, model.nv), device, 35).detach()
+        extras_other = [leaf((COUNT, d), device, 36 + k).detach() for k, d in enumerate(extra_dims)]
+        old = at._KEEP_FORWARD_STATE
+        at._KEEP_FORWARD_STATE = keep_state
+        try:
+            y = op(model, q, *extras, workspace=workspace)
+            # Overwrite workspace scratch with a different call before backward.
+            _ = op(model, q_other, *extras_other, workspace=workspace)
+            weight = leaf(tuple(y.shape), device, 39).detach()
+            (y * weight).sum().backward()
+            return to_numpy(y), to_numpy(q.grad), [to_numpy(e.grad) for e in extras]
+        finally:
+            at._KEEP_FORWARD_STATE = old
+
+    y_ref, qg_ref, eg_ref = run_with_flag(False)
+    y_kept, qg_kept, eg_kept = run_with_flag(True)
+    np.testing.assert_allclose(y_kept, y_ref, atol=1e-12)
+    np.testing.assert_allclose(qg_kept, qg_ref, atol=1e-10)
+    for g_kept, g_ref in zip(eg_kept, eg_ref):
+        np.testing.assert_allclose(g_kept, g_ref, atol=1e-10)
+
+    # Mutating per-robot parameters between forward and backward must raise.
+    q = leaf((COUNT, model.nv), device, 41)
+    extras = [leaf((COUNT, d), device, 42 + k) for k, d in enumerate(extra_dims)]
+    y = op(model, q, *extras, workspace=workspace)
+    masses = np.full((COUNT, model.num_bodies), 1.5)
+    coms = np.stack([[model.inertia(b).com for b in range(model.num_bodies)]] * COUNT)
+    inertias = np.stack([[model.inertia(b).inertia_com for b in range(model.num_bodies)]] * COUNT)
+    at.upload_inertias(workspace, masses, coms, inertias)
+    with pytest.raises(RuntimeError, match="parameters changed"):
+        y.sum().backward()

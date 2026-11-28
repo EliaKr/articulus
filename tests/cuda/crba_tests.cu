@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -114,6 +115,51 @@ template <class T> void test_cuda_mimic_crba(bool floating = false)
     m.compare(minv, e_minv, "CUDA mimic Minv differs from CPU");
 }
 
+// LaunchConfig::matrix_staging: the staged and the direct output paths of CRBA and the inverse
+// mass matrix give the same matrices bit for bit (only the order of the writes differs), below
+// and above the automatic threshold.
+template <class T> void test_cuda_matrix_staging(int batch_size)
+{
+    const articulus::Model<T> model = articulus_test::models::hinge_ball_free_chain<T>();
+    articulus::BatchState<T> state(model, batch_size);
+    std::vector<T> q(static_cast<std::size_t>(model.nq()));
+    for (int environment = 0; environment < batch_size; ++environment) {
+        articulus::neutral(model, q.data());
+        q[0] = T(0.07) * T(environment + 1);
+        q[9] = T(-0.03) * T(environment + 1);
+        for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
+            state.q_of(environment)[coordinate] = q[coordinate];
+        }
+    }
+    articulus::cuda::DeviceModel<T> device_model(model);
+    const auto run = [&](articulus::cuda::MatrixStaging staging) {
+        articulus::cuda::LaunchConfig config = articulus::cuda::LaunchConfig::automatic_config();
+        config.matrix_staging = staging;
+        articulus::cuda::Batch<T> batch(device_model, batch_size, config);
+        batch.upload_state(state);
+        const std::size_t entries = static_cast<std::size_t>(model.nv()) * model.nv() * batch_size;
+        std::vector<T> M(entries), minv(entries);
+        articulus::cuda::crba(device_model, batch);
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA CRBA synchronization");
+        batch.download_mass_matrix(M);
+        articulus::cuda::inverse_mass_matrix(device_model, batch);
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA Minv synchronization");
+        batch.download_inverse_mass_matrix(minv);
+        return std::pair { M, minv };
+    };
+    const auto automatic = run(articulus::cuda::MatrixStaging::automatic);
+    for (const auto staging :
+        { articulus::cuda::MatrixStaging::staged, articulus::cuda::MatrixStaging::direct }) {
+        const auto forced = run(staging);
+        for (std::size_t index = 0; index < automatic.first.size(); ++index) {
+            expect_near(forced.first[index], automatic.first[index], T(0),
+                "CUDA CRBA differs between matrix_staging paths");
+            expect_near(forced.second[index], automatic.second[index], T(0),
+                "CUDA Minv differs between matrix_staging paths");
+        }
+    }
+}
+
 articulus_test::TestCases cuda_crba_cases()
 {
     return {
@@ -123,5 +169,7 @@ articulus_test::TestCases cuda_crba_cases()
         { "mimic<double>", [] { test_cuda_mimic_crba<double>(); } },
         { "mimic<float>(floating)", [] { test_cuda_mimic_crba<float>(true); } },
         { "mimic<double>(floating)", [] { test_cuda_mimic_crba<double>(true); } },
+        { "matrix_staging<float>(5)", [] { test_cuda_matrix_staging<float>(5); } },
+        { "matrix_staging<double>(40)", [] { test_cuda_matrix_staging<double>(40); } },
     };
 }

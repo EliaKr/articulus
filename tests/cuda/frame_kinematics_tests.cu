@@ -153,6 +153,36 @@ namespace
             expect_near(
                 q_bar[i], expected_q_bar[i], tolerance_of<T>(), "device Jacobian cotangent");
         }
+        for (const auto reference :
+            { articulus::ReferenceFrame::LocalWorldAligned, articulus::ReferenceFrame::World }) {
+            for (int robot = 0; robot < batch_size; ++robot) {
+                std::vector<T> q(static_cast<std::size_t>(model.nq())), dq(nv), J1(nv * 6),
+                    dJ1(nv * 6);
+                for (int i = 0; i < model.nq(); ++i) {
+                    q[static_cast<std::size_t>(i)]
+                        = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
+                }
+                for (std::size_t i = 0; i < nv; ++i) {
+                    dq[i] = in.dq[robot * nv + i];
+                }
+                articulus::frame_jacobian_jvp(
+                    model, scalar, q.data(), dq.data(), frame, J1.data(), dJ1.data(), reference);
+                for (std::size_t i = 0; i < nv * 6; ++i) {
+                    expected_J[robot * nv * 6 + i] = J1[i];
+                    expected_dJ[robot * nv * 6 + i] = dJ1[i];
+                }
+            }
+            DeviceArray<T> J_ref(zeros), dJ_ref(zeros);
+            articulus::cuda::frame_jacobian_jvp(
+                device_model, batch, frame, J_ref.data, dJ_ref.data, reference, nullptr);
+            const std::vector<T> J_ref_host = J_ref.download(), dJ_ref_host = dJ_ref.download();
+            for (std::size_t i = 0; i < entries; ++i) {
+                expect_near(
+                    J_ref_host[i], expected_J[i], tolerance_of<T>(), "device expressed Jacobian");
+                expect_near(dJ_ref_host[i], expected_dJ[i], tolerance_of<T>(),
+                    "device expressed Jacobian tangent");
+            }
+        }
     }
 
     // Two bodies on one batch in turn, since the batch keeps the last body's support, and a frame

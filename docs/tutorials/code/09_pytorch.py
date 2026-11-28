@@ -1,10 +1,9 @@
 # Tutorial 9: differentiable dynamics in PyTorch. Run from the repository root.
+# --8<-- [start:aba]
 import numpy as np
 import torch
 import articulus as arti
 import articulus.torch as at
-
-# --8<-- [start:aba]
 model = arti.load_urdf("assets/urdf/panda/panda.urdf", constrain_mimic_joints=True)  # fixed base, nq == nv
 robots, nv = 64, model.nv
 
@@ -48,11 +47,11 @@ if torch.cuda.is_available() and arti.cuda is not None:
 
 # --8<-- [start:cuda_copies]
 if torch.cuda.is_available() and arti.cuda is not None:
-    gpu = dict(dtype=torch.float64, device="cuda")     # the model's dtype: Model -> float64
-    q = q0.to(**gpu)                                   # the one host -> device copy, before the loop
-    v = torch.zeros(robots, nv, **gpu)                 # created on the device: no copy
-    tau = torch.zeros(robots, nv, **gpu)
-    a = torch.empty(robots, nv, **gpu)
+    f64 = dict(dtype=torch.float64, device="cuda")     # the model's dtype: Model -> float64
+    q = q0.to(**f64)                                   # the one host -> device copy, before the loop
+    v = torch.zeros(robots, nv, **f64)                 # created on the device: no copy
+    tau = torch.zeros(robots, nv, **f64)
+    a = torch.empty(robots, nv, **f64)
     with torch.no_grad():                              # out= is for loops that are not differentiated
         for step in range(50):
             at.aba(model, q, v, tau, out=a)            # reads q, v, tau in place, writes into a

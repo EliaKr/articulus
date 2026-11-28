@@ -119,6 +119,30 @@ namespace articulus_test::simd_frame_kinematics
         near(J, expected_J, "batched Jacobian");
         near(dJ, expected_dJ, "batched Jacobian tangent");
         near(q_bar, expected_q_bar, "batched Jacobian cotangent");
+        for (const auto reference :
+            { articulus::ReferenceFrame::LocalWorldAligned, articulus::ReferenceFrame::World }) {
+            for (int robot = 0; robot < batch; ++robot) {
+                std::vector<T> q(static_cast<std::size_t>(model.nq())), dq(nv), J1(nv * 6),
+                    dJ1(nv * 6);
+                for (int i = 0; i < model.nq(); ++i) {
+                    q[static_cast<std::size_t>(i)]
+                        = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
+                }
+                for (std::size_t i = 0; i < nv; ++i) {
+                    dq[i] = in.dq[robot * nv + i];
+                }
+                articulus::frame_jacobian_jvp(
+                    model, scalar, q.data(), dq.data(), frame, J1.data(), dJ1.data(), reference);
+                for (std::size_t i = 0; i < nv * 6; ++i) {
+                    expected_J[robot * nv * 6 + i] = J1[i];
+                    expected_dJ[robot * nv * 6 + i] = dJ1[i];
+                }
+            }
+            articulus::simd::frame_jacobian_jvp(
+                model, workspace, in.q.data(), in.dq.data(), frame, J.data(), dJ.data(), reference);
+            near(J, expected_J, "batched expressed Jacobian");
+            near(dJ, expected_dJ, "batched expressed Jacobian tangent");
+        }
     }
 
     template <class T, int Width> void test_body_jacobian(const articulus::Model<T>& model)

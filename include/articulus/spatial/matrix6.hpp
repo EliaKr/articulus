@@ -126,18 +126,17 @@ namespace articulus
         // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> mul(const SpatialMotion<T>& motion) const
         {
-            SpatialForce<T> result;
+            T out[6];
             for (int row = 0; row < 3; ++row) {
-                result.torque[row] = (*this)(row, 0) * motion.angular.x
-                    + (*this)(row, 1) * motion.angular.y + (*this)(row, 2) * motion.angular.z
-                    + (*this)(row, 3) * motion.linear.x + (*this)(row, 4) * motion.linear.y
-                    + (*this)(row, 5) * motion.linear.z;
-                result.force[row] = (*this)(row + 3, 0) * motion.angular.x
+                out[row] = (*this)(row, 0) * motion.angular.x + (*this)(row, 1) * motion.angular.y
+                    + (*this)(row, 2) * motion.angular.z + (*this)(row, 3) * motion.linear.x
+                    + (*this)(row, 4) * motion.linear.y + (*this)(row, 5) * motion.linear.z;
+                out[row + 3] = (*this)(row + 3, 0) * motion.angular.x
                     + (*this)(row + 3, 1) * motion.angular.y
                     + (*this)(row + 3, 2) * motion.angular.z + (*this)(row + 3, 3) * motion.linear.x
                     + (*this)(row + 3, 4) * motion.linear.y + (*this)(row + 3, 5) * motion.linear.z;
             }
-            return result;
+            return { { out[0], out[1], out[2] }, { out[3], out[4], out[5] } };
         }
 
         // clang-format off
@@ -500,3 +499,5 @@ namespace articulus
     }
 
 } // namespace articulus
+
+#undef ARTICULUS_SPATIAL_MATRIX6_AVX2

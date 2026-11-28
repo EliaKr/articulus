@@ -45,4 +45,5 @@ try:  # the viewer exists only when the package was built with ARTICULUS_BUILD_V
 except ImportError:  # pragma: no cover - depends on the build
     viz = None
 
-__all__ = [name for name in dir(_core) if not name.startswith("_")] + ["batch", "cuda", "viz"]
+__all__ = [name for name in dir(_core) if not name.startswith("_") and name != "batch"] + [
+    "batch", "cuda", "viz"]

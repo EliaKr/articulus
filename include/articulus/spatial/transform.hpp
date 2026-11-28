@@ -99,7 +99,7 @@ namespace articulus
          * `SE3` only to transpose its rotation again.
          */
         // clang-format on
-        ARTICULUS_HD ARTICULUS_FORCEINLINE static SpatialTransform compose(
+        ARTICULUS_HD ARTICULUS_FORCEINLINE static SpatialTransform compose_joint(
             const SpatialTransform& Xtree, const SE3<T>& motion)
         {
             return { motion.rotation.matrix().transpose() * Xtree.E,
@@ -108,7 +108,7 @@ namespace articulus
 
         // clang-format off
         /**
-         * @brief `compose(Xtree, SE3{R, 0})` for a rotation about a principal axis, without building @f$R@f$.
+         * @brief `compose_joint(Xtree, SE3{R, 0})` for a rotation about a principal axis, without building @f$R@f$.
          *
          * @tparam Kind The principal axis (`X`, `Y`, or `Z`).
          * @param Xtree Fixed placement.

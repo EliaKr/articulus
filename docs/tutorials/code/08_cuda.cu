@@ -1,4 +1,5 @@
 // Tutorial 8: many robots on a GPU with CUDA batches. Run from the repository root.
+// --8<-- [start:setup]
 #include "tutorial.hpp"
 
 #include <articulus/algorithm/cuda/rnea_vjp.hpp>
@@ -29,7 +30,6 @@ int main()
         }
     }
 
-    // --8<-- [start:setup]
     articulus::cuda::DeviceModel<double> device_model(model); // the model, copied to the GPU
     articulus::cuda::Batch<double> batch(
         device_model, robots, articulus::cuda::LaunchConfig::automatic_config());

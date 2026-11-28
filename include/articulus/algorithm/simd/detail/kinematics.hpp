@@ -97,7 +97,7 @@ namespace articulus::simd::detail
                 }
             }
         }
-        return SpatialTransform<P>::compose(Xtree, packed_joint_pose<T, Width>(joint, q));
+        return SpatialTransform<P>::compose_joint(Xtree, packed_joint_pose<T, Width>(joint, q));
     }
 
     template <class T, int Width>
@@ -119,7 +119,7 @@ namespace articulus::simd::detail
     {
         workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
             PackBlock<T, Width> block { workspace.pack_block(worker), packed_robot * Width,
-                workspace.batch_size() };
+                workspace.batch_size(), workspace.pack_block_end(worker) };
             KinematicsContext<T, Width, HasMimic> context { model, workspace,
                 block.input(q, model.nq()), packed_robot };
             block.attach(context);

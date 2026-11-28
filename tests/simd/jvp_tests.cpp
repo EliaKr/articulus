@@ -1,8 +1,10 @@
 #include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/detail/mass_matvec_jvp.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
+#include <articulus/algorithm/simd/detail/mass_matvec_jvp.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/simd/mass_matvec.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
@@ -149,6 +151,31 @@ namespace articulus_test::simd_jvp
                     "SIMD mass_matvec Mx does not match scalar");
                 expect_near(z[idx], e.z[static_cast<std::size_t>(dof)], tolerance,
                     "SIMD inverse_mass_matvec z does not match scalar");
+            }
+        }
+
+        // Single-pass mass_matvec_jvp and inverse_mass_matvec_jvp vs scalar.
+        std::vector<T> y_jvp(v), dy_jvp(v), z_jvp(v), dz_jvp(v);
+        articulus::simd::detail::mass_matvec_jvp(model, workspace, q.data(), x.data(), dq.data(),
+            dtau.data(), y_jvp.data(), dy_jvp.data());
+        articulus::simd::detail::inverse_mass_matvec_jvp(model, workspace, q.data(), x.data(),
+            dq.data(), dtau.data(), z_jvp.data(), dz_jvp.data());
+        for (int environment = 0; environment < batch_size; ++environment) {
+            const std::size_t q_off = static_cast<std::size_t>(environment) * nq;
+            const std::size_t v_off = static_cast<std::size_t>(environment) * nv;
+            std::vector<T> ey(nv), edy(nv), ez(nv), edz(nv);
+            articulus::detail::mass_matvec_jvp(model.view(), scalar_workspace, scalar_jvp,
+                q.data() + q_off, x.data() + v_off, dq.data() + v_off, dtau.data() + v_off,
+                ey.data(), edy.data());
+            articulus::detail::inverse_mass_matvec_jvp(model.view(), scalar_workspace, scalar_jvp,
+                q.data() + q_off, x.data() + v_off, dq.data() + v_off, dtau.data() + v_off,
+                ez.data(), edz.data());
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = v_off + static_cast<std::size_t>(dof);
+                expect_near(y_jvp[idx], ey[dof], tolerance, "SIMD mass_matvec_jvp y");
+                expect_near(dy_jvp[idx], edy[dof], tolerance, "SIMD mass_matvec_jvp dy");
+                expect_near(z_jvp[idx], ez[dof], tolerance, "SIMD inverse_mass_matvec_jvp z");
+                expect_near(dz_jvp[idx], edz[dof], tolerance, "SIMD inverse_mass_matvec_jvp dz");
             }
         }
     }

@@ -15,7 +15,7 @@ Before editing a header, write down:
 \begin{itemize}[leftmargin=2em]
   \item input and output dimensions;
   \item frame and origin of every vector;
-  \item whether the operation needs $q$, $v$, $a$, $\tau$, or external forces;
+  \item whether the operation needs $\boldsymbol{q}$, $\boldsymbol{v}$, $\boldsymbol{a}$, $\boldsymbol{\tau}$, or external forces;
   \item whether it is full-tree, support-path, all-frame, or target-only;
   \item output layout and symmetry/zero guarantees;
   \item failure behavior and numerical assumptions.
@@ -63,7 +63,7 @@ translations, zero velocities, and near-singular joint-space factors.
 \subsection{Step 5: benchmark the hot path separately}
 
 Report compute-only and end-to-end measurements. For a target operation,
-report both warm-cache and from-$q$ cases. For CUDA, report kernel time and
+report both warm-cache and from-$\boldsymbol{q}$ cases. For CUDA, report kernel time and
 transfer-inclusive time. For SIMD, state the width and tail policy. Record the
 model topology because CRBA and target-path algorithms depend on depth and
 branching.

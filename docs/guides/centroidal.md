@@ -30,7 +30,7 @@ matrix or a matrix-free product.
 |---|---|---|
 | `nonlinear_effects` | `rnea(q, v, 0)` | Coriolis, gravity, damping, friction, external forces |
 | `generalized_gravity` | `rnea(q, 0, 0)` without external forces | gravity only; the gradient of the potential energy |
-| `coriolis_matrix` | $C$ with $\dot M - 2C$ skew-symmetric | velocity products only: $C v + g$ is `nonlinear_effects` without damping or friction |
+| `coriolis_matrix` | $\boldsymbol{C}$ with $\dot{\boldsymbol{M}} - 2\boldsymbol{C}$ skew-symmetric | velocity products only: $\boldsymbol{C} \boldsymbol{v} + \boldsymbol{g}$ is `nonlinear_effects` without damping or friction |
 
 ## Energies
 
@@ -81,11 +81,11 @@ matrix or a matrix-free product.
     ```
 
 - **At the center of mass, in world axes, angular first.** (Pinocchio stores the linear part first.)
-- **The time variation has no gravity:** its linear part is $m\,a_{com}$, and the wrench at a free root is
-  $m(a_{com} - g)$.
-- **Products:** `centroidal_map_matvec` is $A_G x$, `centroidal_map_time_variation_matvec` and
-  `_transpose_matvec` are $\dot A_G x$ and $\dot A_G^{\mathsf T} f$.
-- **The tangent of $A_G$ along `dq`** is `centroidal_map_time_variation(q, dq)`.
+- **The time variation has no gravity:** its linear part is $m_{\mathrm{tot}}\,\boldsymbol{a}_{\mathrm{com}}$, and the linear force at a free root is
+  $m_{\mathrm{tot}}(\boldsymbol{a}_{\mathrm{com}} - \boldsymbol{g})$.
+- **Products:** `centroidal_map_matvec` is $\boldsymbol{\mathcal{A}}_G \boldsymbol{x}$, `centroidal_map_time_variation_matvec` and
+  `_transpose_matvec` are $\dot{\boldsymbol{\mathcal{A}}}_G \boldsymbol{x}$ and $\dot{\boldsymbol{\mathcal{A}}}_G^{\mathsf T} \boldsymbol{f}$.
+- **The tangent of $\boldsymbol{\mathcal{A}}_G$ along `dq`** is `centroidal_map_time_variation(q, dq)` (or `centroidal_map_jvp`, which also computes the tangent of the composite inertia).
 
 ## Derivatives
 
@@ -96,23 +96,25 @@ second-order tensor:
 
     ```python
     y, q_bar, v_bar, x_bar = arti.coriolis_matvec_vjp(model, q, v, x, y_bar)
-    h, q_bar, v_bar = arti.centroidal_momentum_vjp(model, q, v, h_bar)
+    q_bar, v_bar, h = arti.centroidal_momentum_vjp(model, q, v, h_bar)
     g, dg = arti.generalized_gravity_jvp(model, q, dq)
     ```
 
 === "C++"
 
     ```cpp
+    // Includes: <articulus/algorithm/{coriolis,centroidal,nonlinear_effects}_{jvp,vjp}.hpp>
     articulus::coriolis_matvec_jvp(model, workspace, jvp, q, v, x, dq, dv, dx, y, dy);
     articulus::coriolis_matvec_vjp(model, workspace, vjp, q, v, x, y_bar, y, q_bar, v_bar, x_bar);
     articulus::centroidal_momentum_vjp(model, workspace, vjp, q, v, h_bar, q_bar, v_bar, h);
     articulus::generalized_gravity_jvp(model, workspace, q, dq, g, dg);
     ```
 
-The dense $C$, $A_G$ and $\dot A_G$ have their own derivatives, one forward and one backward pass each. Their
+The dense $\boldsymbol{C}$, $\boldsymbol{\mathcal{A}}_G$ and $\dot{\boldsymbol{\mathcal{A}}}_G$ have their own derivatives, one forward and one backward pass each. Their
 tangents and cotangents have the matrix's layout:
 
 ```cpp
+// Includes: <articulus/algorithm/{coriolis,centroidal}_{jvp,vjp}.hpp>
 articulus::coriolis_matrix_jvp(model, workspace, derivatives, q, v, dq, dv, C, dC); // C may be null
 articulus::coriolis_matrix_vjp(model, workspace, derivatives, q, v, C_bar, q_bar, v_bar);
 articulus::centroidal_map_vjp(model, workspace, derivatives, q, A_bar, q_bar);
@@ -127,4 +129,6 @@ articulus::centroidal_map_time_variation_vjp(model, workspace, derivatives, q, v
 - **CUDA** (`*_cuda` in Python): the state comes from the batch, with `x` in its `a`, `dx` in `da` and
   `y_bar` in `tau_bar` (`upload_cuda`, `upload_tangents_cuda`, `upload_cotangents_cuda`). Coordinate
   results land in the batch's `tau`, `rnea_jvp_dtau` and `rnea_vjp_*_bar` arrays.
-  `cuda::centroidal_map_columns` gives $A_G$, $\dot A_G$ and the inertia together.
+  In C++, `cuda::centroidal_map_columns` gives $\boldsymbol{\mathcal{A}}_G$, $\dot{\boldsymbol{\mathcal{A}}}_G$ and the inertia together (in Python, use `centroidal_map_cuda(batch, velocity=True)`).
+
+**C++ API reference:** [`articulus` dynamics & centroidal](../reference/cpp/articulus/dynamics.md), [`articulus` dynamics derivatives](../reference/cpp/articulus/dynamics-derivatives.md).

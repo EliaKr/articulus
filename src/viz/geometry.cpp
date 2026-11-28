@@ -7,6 +7,7 @@
 #include <locale>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 
@@ -94,9 +95,18 @@ namespace articulus::viz
         // package:// URIs are returned unresolved (their content simply will
         // not be found on disk; the caller downgrades that shape to a
         // placeholder).
+        // package:// and model:// URIs stay as they are (resolved later); a file:// URI is
+        // its path; an absolute path is used as it is, a relative one is relative to the URDF.
         std::string resolve_mesh_path(const std::string& urdf_directory, std::string filename)
         {
             if (filename.rfind("package://", 0) == 0 || filename.rfind("model://", 0) == 0) {
+                return filename;
+            }
+            constexpr const char* file_scheme = "file://";
+            if (filename.rfind(file_scheme, 0) == 0) {
+                filename.erase(0, std::char_traits<char>::length(file_scheme));
+            }
+            if (!filename.empty() && filename.front() == '/') {
                 return filename;
             }
             return urdf_directory + "/" + filename;
@@ -113,9 +123,19 @@ namespace articulus::viz
             }
             std::istringstream stream(rgba);
             stream.imbue(std::locale::classic());
+            // Exactly four finite components in [0, 1]; anything else is not a color.
             std::array<double, 4> value { 1.0, 1.0, 1.0, 1.0 };
             if (!(stream >> value[0] >> value[1] >> value[2] >> value[3])) {
                 return false;
+            }
+            std::string rest;
+            if (stream >> rest) {
+                return false;
+            }
+            for (const double component : value) {
+                if (!std::isfinite(component) || component < 0.0 || component > 1.0) {
+                    return false;
+                }
             }
             out = value;
             return true;

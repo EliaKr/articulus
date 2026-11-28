@@ -3,6 +3,12 @@
 #
 #   scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results [--reps 5]
 #
+# --profile publish (the default) runs the published set: the dynamics, derivatives, jvp, vjp,
+# contacts and centroidal rows of RNEA, ABA, CRBA, Minv, constrained ABA and the centroidal map
+# (--rows below), on panda, panda-mimic and go2, g1, talos with fixed and floating base, in both
+# poses, over 1-4096 robots. --profile all runs every family and row on every model (the
+# regression sweep).
+#
 # A repetition is a fresh set of processes: what one process cannot average out is its own
 # placement in memory (code alignment, cache sets), so the medians are taken over repetitions.
 # Every repetition runs two phases:
@@ -20,6 +26,10 @@
 #      and centroidal rows, so that every batched speed-up has a threaded CPU baseline.
 #      The threaded sets use longer samples (--threaded-sample-ms): their spread between processes
 #      is several times that of one thread, and 5 ms samples reduce it where 2 ms do not.
+#   3. With --python, alone too: scripts/benchmarks/python_overhead.py pinned to the first --cores
+#      core (CPU double; CUDA float and double with a GPU), the same rows from the Python
+#      bindings and articulus.torch at 1, 16, 128 and 1024 robots, so that their overhead over
+#      the C++ rows comes from the same run (OUT/rep<K>/overhead.csv).
 # Phase 1 without CUDA takes well under a minute, so the single-robot rows get more processes:
 # the repetitions after --reps, up to --single-reps, run only them.
 # Each process writes OUT/rep<K>/<name>.csv; scripts/benchmarks/make_tables.py turns the
@@ -37,32 +47,39 @@ single_reps=10
 cuda_reps=2
 cores=(1 2 3 4 5 6 7)
 simd_sets=("1:1" "8:0-7" "16:0-15")
-robots="1,16,32,64,128,256,512,1024,2048,4096"
+profile=publish
+robots=""
 samples=5
 sample_ms=2
 threaded_sample_ms=5
 warmup_ms=10
 sim_steps=100
 state_args=()
+python=""
+python_path=""
 
 usage() {
     sed -n '2,/^set /{/^#/p}' "$0" | sed 's/^# \{0,1\}//'
     echo
-    echo "options: --build-dir DIR --out DIR [--reps N (default $reps)]"
+    echo "options: --build-dir DIR --out DIR [--profile publish|all (default $profile)]"
+    echo "         [--reps N (default $reps)]"
     echo "         [--single-reps N (default $single_reps)] [--cuda-reps N (default $cuda_reps)]"
     echo "         [--cores 'A B C D E F G' (default '${cores[*]}': six host groups + CUDA)]"
     echo "         [--simd-sets 'THREADS:CPULIST ...' (default '${simd_sets[*]}')]"
-    echo "         [--robots N,N,... (default $robots)]"
+    echo "         [--robots N,N,... (default: publish 1,16,64,128,200,512,1024,2000,4096;"
+    echo "          all 1,16,32,64,128,256,512,1024,2048,4096)]"
     echo "         [--samples N (default $samples)] [--sample-ms X (default $sample_ms)]"
     echo "         [--threaded-sample-ms X (default $threaded_sample_ms; the SIMD sets with more than one thread)]"
     echo "         [--warmup-ms X (default $warmup_ms)] [--sim-steps N (default $sim_steps)]"
-    echo "         [--state fixed|random] [--seed N]"
+    echo "         [--seed N (the random pose)]"
+    echo "         [--python PATH [--python-path DIR (default BUILD/python)]: the overhead rows]"
 }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --build-dir) build_dir="$2"; shift 2 ;;
         --out) out_dir="$2"; shift 2 ;;
+        --profile) profile="$2"; shift 2 ;;
         --reps) reps="$2"; shift 2 ;;
         --single-reps) single_reps="$2"; shift 2 ;;
         --cuda-reps) cuda_reps="$2"; shift 2 ;;
@@ -74,13 +91,42 @@ while [[ $# -gt 0 ]]; do
         --threaded-sample-ms) threaded_sample_ms="$2"; shift 2 ;;
         --warmup-ms) warmup_ms="$2"; shift 2 ;;
         --sim-steps) sim_steps="$2"; shift 2 ;;
-        --state) state_args+=(--state "$2"); shift 2 ;;
         --seed) state_args+=(--seed "$2"); shift 2 ;;
+        --python) python="$2"; shift 2 ;;
+        --python-path) python_path="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
 done
 [[ -n "$build_dir" && -n "$out_dir" ]] || { usage >&2; exit 2; }
+case "$profile" in
+    publish)
+        models=panda,panda-mimic,go2,go2-floating,g1,g1-floating,talos,talos-floating
+        families=dynamics,derivatives,jvp,vjp,contacts,centroidal
+        rows=(--rows "RNEA,ABA,CRBA,RNEA-deriv,ABA-deriv,Minv,\
+RNEA-jvp,ABA-jvp,M-matvec,Minv-matvec,RNEA-deriv+CRBA+matvec,ABA-deriv+matvec,\
+RNEA-vjp,ABA-vjp,M-matvec-vjp,Minv-matvec-vjp,RNEA-deriv+CRBA+matvec^T,ABA-deriv+matvec^T,\
+Constrained-ABA,Constrained-ABA-jvp,Constrained-ABA-vjp,Constrained-ABA-deriv,\
+AG,CMM,CMM-jvp,CMM-vjp,Centroidal-deriv")
+        # name:families of the concurrent single-robot processes.
+        host_groups=(dynamics:dynamics derivatives:derivatives jvp:jvp vjp:vjp contacts:contacts
+            centroidal:centroidal)
+        loop_families=$families
+        : "${robots:=1,16,64,128,200,512,1024,2000,4096}"
+        ;;
+    all)
+        models=all
+        families=""
+        rows=()
+        # name:families of the concurrent single-robot processes, balanced by their run time
+        # (centroidal, the longest, takes ~17 s at the default timing).
+        host_groups=(centroidal:centroidal contacts:contacts jacobian:jacobian,simulation
+            products:jvp,vjp kinematics:kinematics,center_of_mass dynamics:dynamics,derivatives)
+        loop_families=dynamics,derivatives,jvp,vjp,kinematics,jacobian,center_of_mass,contacts,centroidal
+        : "${robots:=1,16,32,64,128,256,512,1024,2048,4096}"
+        ;;
+    *) echo "--profile must be publish or all" >&2; exit 2 ;;
+esac
 if (( reps < 5 )); then
     echo "warning: fewer than 5 repetitions give unreliable medians and percentiles" >&2
 fi
@@ -100,27 +146,24 @@ cuda="$build_dir/articulus_cuda_benchmarks"
 have_cuda=0
 [[ -x "$cuda" ]] && have_cuda=1
 
-common=(--model all --pose all --merge-fixed on --output csv --samples "$samples"
+common=(--model "$models" --pose all --merge-fixed on --output csv --samples "$samples"
     --sample-ms "$sample_ms" --warmup-ms "$warmup_ms" --simulation-steps "$sim_steps"
-    "${state_args[@]}")
+    "${rows[@]}" "${state_args[@]}")
+family_args=()
+[[ -n "$families" ]] && family_args=(--family "$families")
 single_args=("${common[@]}" --robots 1 --threads 1 --backends cpu,pinocchio)
-cuda_args=("${common[@]}" --robots "$robots" --precision both)
-simd_args=("${common[@]}" --robots "$robots" --backends simd)
+cuda_args=("${common[@]}" "${family_args[@]}" --robots "$robots" --precision both)
+simd_args=("${common[@]}" "${family_args[@]}" --robots "$robots" --backends simd)
 # The scalar CPU and Pinocchio over a whole batch on the threaded sets' workers (CPU-<N>T,
 # Pinocchio-<N>T) at batches of 16 robots or more, for every family with loop rows.
 loop_robots=$(tr ',' '\n' <<< "$robots" | awk '$1 >= 16' | paste -sd, -)
-loop_families=dynamics,derivatives,vjp,kinematics,jacobian,center_of_mass,contacts,centroidal
 loop_args=("${common[@]}" --family "$loop_families" --robots "$loop_robots"
     --backends cpu,pinocchio)
-
-# name:families of the concurrent single-robot processes, balanced by their run time
-# (centroidal, the longest, takes ~17 s at the default timing).
-host_groups=(centroidal:centroidal contacts:contacts jacobian:jacobian,simulation
-    products:jvp,vjp kinematics:kinematics,center_of_mass dynamics:dynamics,derivatives)
 
 mkdir -p "$out_dir"
 {
     echo "date: $(date -Is)"
+    echo "profile: $profile"
     echo "git: $(git -C "$(dirname "$0")" rev-parse --short HEAD 2>/dev/null || echo unknown)$(git -C "$(dirname "$0")" diff --quiet HEAD 2>/dev/null || echo ' (+ uncommitted changes)')"
     echo "cpu: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //')"
     echo "kernel: $(uname -sr)"
@@ -179,5 +222,14 @@ for rep in $(seq 1 "$total_reps"); do
             echo "rep $rep loops ${threads}t: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
         fi
     done
+    if [[ -n "$python" ]]; then
+        echo "[$(date +%T)] repetition $rep/$reps: Python overhead"
+        start=$(stamp)
+        PYTHONPATH="${python_path:-$build_dir/python}${PYTHONPATH:+:$PYTHONPATH}" \
+            pin "${cores[0]}" "$python" -W ignore "$(dirname "$0")/python_overhead.py" \
+            --csv "$dir/overhead.csv" > "$dir/overhead.log" 2>&1 \
+            || echo "rep $rep overhead: FAILED (see $dir/overhead.log)" | tee -a "$out_dir/meta.txt"
+        echo "rep $rep overhead: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+    fi
 done
 echo "[$(date +%T)] done: $out_dir"

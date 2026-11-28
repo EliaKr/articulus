@@ -62,8 +62,9 @@ namespace articulus::simd
 
     } // namespace detail
 
-    /** @brief See `articulus::center_of_mass_jacobian_jvp`: `array[(column * 3 + component) * batch
-     * + robot]`. */
+    // clang-format off
+    /** @brief See `articulus::center_of_mass_jacobian_jvp`: `array[(column * 3 + component) * batch + robot]`. */
+    // clang-format on
     template <class T, int Width>
     void center_of_mass_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
         const T* q, const T* dq, T* jacobian, T* jacobian_tangent)

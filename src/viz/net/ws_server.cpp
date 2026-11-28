@@ -10,10 +10,12 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <random>
 #include <stdexcept>
 #include <unordered_map>
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -51,6 +53,15 @@ namespace articulus::viz::net
             return text.substr(begin, end - begin + 1);
         }
 
+        // Client sockets block for at most this long on one send or receive, and a request's
+        // headers must arrive within the header deadline.
+        constexpr int socket_timeout_seconds = 5;
+        constexpr int header_deadline_milliseconds = 10000;
+        // Connections served at the same time; more are closed on accept.
+        constexpr std::size_t max_connections = 64;
+        // The largest client frame payload read (and dropped); larger ones end the connection.
+        constexpr std::uint64_t max_client_frame_bytes = 64 * 1024;
+
         bool send_all(int socket, const char* data, std::size_t size)
         {
             std::size_t sent = 0;
@@ -72,14 +83,51 @@ namespace articulus::viz::net
             return send_all(socket, data.data(), data.size());
         }
 
-        // Reads until the end of the HTTP header block ("\r\n\r\n") or the
-        // connection closes/errors/exceeds a sane size for a browser request.
+        // Receives exactly `size` bytes (each recv bounded by SO_RCVTIMEO).
+        bool recv_all(int socket, char* data, std::size_t size)
+        {
+            std::size_t received = 0;
+            while (received < size) {
+                const ssize_t result = ::recv(socket, data + received, size - received, 0);
+                if (result <= 0) {
+                    if (result < 0 && errno == EINTR) {
+                        continue;
+                    }
+                    return false;
+                }
+                received += static_cast<std::size_t>(result);
+            }
+            return true;
+        }
+
+        // Reads until the end of the HTTP header block ("\r\n\r\n"), failing when the
+        // connection closes or errors, the block exceeds a sane size for a browser request, or
+        // it has not arrived within the header deadline.
         bool read_http_headers(int socket, std::string& out)
         {
             constexpr std::size_t max_header_bytes = 16 * 1024;
+            const auto deadline = std::chrono::steady_clock::now()
+                + std::chrono::milliseconds(header_deadline_milliseconds);
             char buffer[4096];
             while (out.find("\r\n\r\n") == std::string::npos) {
+                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    deadline - std::chrono::steady_clock::now())
+                                           .count();
+                if (remaining <= 0) {
+                    return false;
+                }
+                pollfd descriptor { socket, POLLIN, 0 };
+                const int ready = ::poll(&descriptor, 1, static_cast<int>(remaining));
+                if (ready < 0 && errno == EINTR) {
+                    continue;
+                }
+                if (ready <= 0) {
+                    return false;
+                }
                 const ssize_t received = ::recv(socket, buffer, sizeof(buffer), 0);
+                if (received < 0 && errno == EINTR) {
+                    continue;
+                }
                 if (received <= 0) {
                     return false;
                 }
@@ -133,6 +181,91 @@ namespace articulus::viz::net
             return true;
         }
 
+        int hex_value(char c)
+        {
+            if (c >= '0' && c <= '9') {
+                return c - '0';
+            }
+            if (c >= 'a' && c <= 'f') {
+                return c - 'a' + 10;
+            }
+            if (c >= 'A' && c <= 'F') {
+                return c - 'A' + 10;
+            }
+            return -1;
+        }
+
+        // Percent-decodes the path part of a request target (the query, from '?', is kept as
+        // it is). Fails on a malformed escape and on escapes that would change the path's
+        // structure or end it early: NUL, '/', '\', and '?' and '#' (which would start a query
+        // or fragment for the file resolver).
+        bool decode_path(const std::string& target, std::string& out)
+        {
+            const std::size_t query = target.find('?');
+            const std::size_t end = query == std::string::npos ? target.size() : query;
+            out.clear();
+            out.reserve(target.size());
+            for (std::size_t i = 0; i < end; ++i) {
+                if (target[i] != '%') {
+                    out.push_back(target[i]);
+                    continue;
+                }
+                if (i + 2 >= end) {
+                    return false;
+                }
+                const int high = hex_value(target[i + 1]);
+                const int low = hex_value(target[i + 2]);
+                if (high < 0 || low < 0) {
+                    return false;
+                }
+                const char decoded = static_cast<char>(high * 16 + low);
+                if (decoded == '\0' || decoded == '/' || decoded == '\\' || decoded == '?'
+                    || decoded == '#') {
+                    return false;
+                }
+                out.push_back(decoded);
+                i += 2;
+            }
+            out.append(target, end, std::string::npos);
+            return true;
+        }
+
+        // Whether a comma-separated header value lists `token` (case-insensitive).
+        bool has_token(const std::string& value, const std::string& token)
+        {
+            std::size_t begin = 0;
+            while (begin <= value.size()) {
+                std::size_t end = value.find(',', begin);
+                if (end == std::string::npos) {
+                    end = value.size();
+                }
+                if (to_lower(trim(value.substr(begin, end - begin))) == token) {
+                    return true;
+                }
+                begin = end + 1;
+            }
+            return false;
+        }
+
+        // 64 random bits, as 16 hexadecimal digits.
+        std::string random_token()
+        {
+            static std::mutex mutex;
+            static std::random_device device;
+            std::uint64_t value;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                value = (static_cast<std::uint64_t>(device()) << 32) ^ device();
+            }
+            constexpr const char* digits = "0123456789abcdef";
+            std::string token(16, '0');
+            for (int i = 15; i >= 0; --i) {
+                token[static_cast<std::size_t>(i)] = digits[value & 0xF];
+                value >>= 4;
+            }
+            return token;
+        }
+
         void write_http_response(int socket, int status, const char* status_text,
             const std::string& body, const std::string& content_type,
             const char* cache_control = nullptr)
@@ -150,10 +283,15 @@ namespace articulus::viz::net
             send_all(socket, body);
         }
 
-        bool write_ws_text_frame(int socket, const std::string& payload)
+        void write_http_error(int socket, int status, const char* status_text)
+        {
+            write_http_response(socket, status, status_text, status_text, "text/plain");
+        }
+
+        bool write_ws_frame(int socket, unsigned char opcode, const std::string& payload)
         {
             std::string frame;
-            frame.push_back(static_cast<char>(0x81)); // FIN + text opcode
+            frame.push_back(static_cast<char>(0x80 | opcode)); // FIN + opcode
             const std::size_t size = payload.size();
             if (size <= 125) {
                 frame.push_back(static_cast<char>(size));
@@ -172,27 +310,80 @@ namespace articulus::viz::net
             return send_all(socket, frame);
         }
 
-        // The viewer is server-push-only, but a browser still sends a close
-        // frame (or closes its TCP socket) when a tab disappears. Polling
-        // between outgoing frames lets us retire such a connection even if
-        // the simulation has temporarily stopped publishing updates.
-        bool peer_closed(int socket)
+        bool write_ws_text_frame(int socket, const std::string& payload)
         {
-            pollfd descriptor { socket, POLLIN | POLLHUP | POLLERR, 0 };
-            const int result = ::poll(&descriptor, 1, 100);
-            if (result <= 0) {
-                return false;
+            return write_ws_frame(socket, 0x1, payload);
+        }
+
+        // The viewer is server-push-only, but a browser still sends pings and a
+        // close frame (or closes its TCP socket) when a tab disappears. Handles
+        // the client's next frame, if one has arrived: a ping gets its pong, a
+        // close gets its close reply and ends the connection, other frames are
+        // dropped. Returns false when the connection is to end (closed, an
+        // error, an unmasked or oversize frame).
+        bool service_client_frames(int socket)
+        {
+            pollfd descriptor { socket, POLLIN, 0 };
+            const int result = ::poll(&descriptor, 1, 0);
+            if (result < 0) {
+                return errno == EINTR;
             }
-            if ((descriptor.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+            if (result == 0) {
                 return true;
             }
-            if ((descriptor.revents & POLLIN) != 0) {
-                char byte;
-                const ssize_t received = ::recv(socket, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
-                return received == 0
-                    || (received < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK);
+            if ((descriptor.revents & (POLLERR | POLLNVAL)) != 0) {
+                return false;
             }
-            return false;
+            if ((descriptor.revents & (POLLIN | POLLHUP)) == 0) {
+                return true;
+            }
+            unsigned char header[2];
+            if (!recv_all(socket, reinterpret_cast<char*>(header), sizeof(header))) {
+                return false;
+            }
+            const unsigned char opcode = header[0] & 0x0F;
+            const bool masked = (header[1] & 0x80) != 0;
+            std::uint64_t length = header[1] & 0x7F;
+            if (length >= 126) {
+                unsigned char extended[8];
+                const std::size_t bytes = length == 126 ? 2 : 8;
+                if (!recv_all(socket, reinterpret_cast<char*>(extended), bytes)) {
+                    return false;
+                }
+                length = 0;
+                for (std::size_t i = 0; i < bytes; ++i) {
+                    length = (length << 8) | extended[i];
+                }
+            }
+            const bool control = (opcode & 0x8) != 0;
+            if (!masked || length > max_client_frame_bytes || (control && length > 125)) {
+                // A client frame must be masked (RFC 6455 5.1); control frames carry at most
+                // 125 bytes. 1002: protocol error, 1009: too big.
+                const std::uint16_t code = length > max_client_frame_bytes ? 1009 : 1002;
+                write_ws_frame(socket, 0x8,
+                    std::string { static_cast<char>(code >> 8), static_cast<char>(code & 0xFF) });
+                return false;
+            }
+            unsigned char mask[4];
+            if (!recv_all(socket, reinterpret_cast<char*>(mask), sizeof(mask))) {
+                return false;
+            }
+            std::string payload(static_cast<std::size_t>(length), '\0');
+            if (!recv_all(socket, payload.data(), payload.size())) {
+                return false;
+            }
+            for (std::size_t i = 0; i < payload.size(); ++i) {
+                payload[i] = static_cast<char>(payload[i] ^ mask[i % 4]);
+            }
+            if (opcode == 0x8) {
+                // Echo the status code (when there is one) and end the connection.
+                write_ws_frame(socket, 0x8, payload.substr(0, payload.size() >= 2 ? 2 : 0));
+                return false;
+            }
+            if (opcode == 0x9) {
+                return write_ws_frame(socket, 0xA, payload);
+            }
+            return true;
         }
 
     } // namespace
@@ -208,6 +399,7 @@ namespace articulus::viz::net
         if (listen_socket_ < 0) {
             throw std::runtime_error("articulus::viz: could not create the viewer socket");
         }
+        ::fcntl(listen_socket_, F_SETFD, FD_CLOEXEC);
         const int reuse = 1;
         ::setsockopt(listen_socket_, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
 
@@ -236,29 +428,32 @@ namespace articulus::viz::net
     HttpWsServer::~HttpWsServer()
     {
         stopping_ = true;
+        // Wakes the accept loop; the socket is closed only after it has returned, so its
+        // descriptor cannot be reused under a pending accept().
         ::shutdown(listen_socket_, SHUT_RDWR);
-        ::close(listen_socket_);
-
         if (accept_thread_.joinable()) {
             accept_thread_.join();
         }
+        ::close(listen_socket_);
 
         // The accept loop has stopped, so this is the complete set of
-        // connection threads. Stop their sockets before joining them; this
-        // also handles a connection that completed its handshake while the
-        // listening socket was being shut down.
+        // connection threads. Stop their sockets (HTTP and WebSocket) before
+        // joining them; this also handles a connection that completed its
+        // handshake while the listening socket was being shut down.
         {
             std::lock_guard<std::mutex> lock(connections_mutex_);
             for (const auto& connection : connections_) {
                 std::lock_guard<std::mutex> connection_lock(connection->mutex);
                 connection->stop = true;
                 connection->cv.notify_all();
-                ::shutdown(connection->socket, SHUT_RDWR);
+            }
+            for (const int socket : client_sockets_) {
+                ::shutdown(socket, SHUT_RDWR);
             }
         }
-        for (auto& thread : connection_threads_) {
-            if (thread.joinable()) {
-                thread.join();
+        for (Worker& worker : workers_) {
+            if (worker.thread.joinable()) {
+                worker.thread.join();
             }
         }
     }
@@ -310,17 +505,92 @@ namespace articulus::viz::net
                 if (stopping_) {
                     break;
                 }
+                if (errno != EINTR) {
+                    // Out of descriptors or memory: let other connections finish first.
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
                 continue;
             }
-            connection_threads_.emplace_back(&HttpWsServer::handle_connection, this, client_socket);
+            ::fcntl(client_socket, F_SETFD, FD_CLOEXEC);
+            try {
+                reap_workers();
+                if (workers_.size() >= max_connections) {
+                    ::close(client_socket);
+                    continue;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(connections_mutex_);
+                    client_sockets_.insert(client_socket);
+                }
+                auto done = std::make_shared<std::atomic<bool>>(false);
+                try {
+                    workers_.push_back({ std::thread([this, client_socket, done] {
+                                            handle_connection(client_socket);
+                                            *done = true;
+                                        }),
+                        done });
+                } catch (...) {
+                    release_socket(client_socket);
+                    throw;
+                }
+            } catch (...) {
+                // No thread (or no memory) for this connection: it has been closed; keep
+                // serving the others.
+                if (stopping_) {
+                    break;
+                }
+            }
         }
+    }
+
+    void HttpWsServer::reap_workers()
+    {
+        for (auto it = workers_.begin(); it != workers_.end();) {
+            if (*it->done) {
+                it->thread.join();
+                it = workers_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    void HttpWsServer::release_socket(int client_socket)
+    {
+        {
+            std::lock_guard<std::mutex> lock(connections_mutex_);
+            client_sockets_.erase(client_socket);
+        }
+        ::close(client_socket);
+    }
+
+    bool HttpWsServer::valid_host(const std::string& host) const
+    {
+        const std::string port = ':' + std::to_string(port_);
+        const std::string lowered = to_lower(host);
+        return lowered == "127.0.0.1" + port || lowered == "localhost" + port;
+    }
+
+    bool HttpWsServer::valid_origin(const std::string& origin) const
+    {
+        return valid_host(origin.rfind("http://", 0) == 0 ? origin.substr(7) : std::string { });
     }
 
     void HttpWsServer::handle_connection(int client_socket)
     {
-        timeval receive_timeout { 5, 0 };
-        ::setsockopt(
-            client_socket, SOL_SOCKET, SO_RCVTIMEO, &receive_timeout, sizeof(receive_timeout));
+        try {
+            serve_connection(client_socket);
+        } catch (...) {
+            // A thread must not end in an exception (std::terminate); the connection is dropped.
+        }
+        release_socket(client_socket);
+    }
+
+    void HttpWsServer::serve_connection(int client_socket)
+    {
+        timeval timeout { socket_timeout_seconds, 0 };
+        ::setsockopt(client_socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        ::setsockopt(client_socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 #ifndef ARTICULUS_VIZ_NO_SO_NOSIGPIPE
         const int no_sigpipe = 1;
         ::setsockopt(client_socket, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe));
@@ -329,37 +599,61 @@ namespace articulus::viz::net
         std::string raw;
         HttpRequest request;
         if (!read_http_headers(client_socket, raw) || !parse_http_request(raw, request)) {
-            ::close(client_socket);
+            return;
+        }
+        if (request.method != "GET") {
+            write_http_error(client_socket, 405, "Method Not Allowed");
+            return;
+        }
+        const auto host_it = request.headers.find("host");
+        const auto origin_it = request.headers.find("origin");
+        if (host_it == request.headers.end() || !valid_host(host_it->second)
+            || (origin_it != request.headers.end() && !valid_origin(origin_it->second))) {
+            write_http_error(client_socket, 403, "Forbidden");
+            return;
+        }
+        std::string path;
+        if (!decode_path(request.path, path)) {
+            write_http_error(client_socket, 400, "Bad Request");
             return;
         }
 
         const auto upgrade_it = request.headers.find("upgrade");
-        const auto key_it = request.headers.find("sec-websocket-key");
-        const bool is_upgrade = upgrade_it != request.headers.end()
-            && to_lower(upgrade_it->second) == "websocket" && key_it != request.headers.end();
-
-        if (is_upgrade) {
+        if (upgrade_it != request.headers.end() && has_token(upgrade_it->second, "websocket")) {
+            const auto key_it = request.headers.find("sec-websocket-key");
+            const auto connection_it = request.headers.find("connection");
+            const auto version_it = request.headers.find("sec-websocket-version");
+            if (path != "/ws") {
+                write_http_error(client_socket, 404, "Not Found");
+                return;
+            }
+            if (key_it == request.headers.end() || key_it->second.empty()
+                || connection_it == request.headers.end()
+                || !has_token(connection_it->second, "upgrade")
+                || version_it == request.headers.end() || version_it->second != "13") {
+                write_http_error(client_socket, 400, "Bad Request");
+                return;
+            }
             const std::string accepted = key_it->second + websocket_guid;
             const auto digest = sha1(accepted);
             const std::string accept_key = base64_encode(digest.data(), digest.size());
             run_websocket_connection(client_socket, accept_key);
-        } else {
-            constexpr const char* ready_prefix = "/ready?token=";
-            if (request.path.rfind(ready_prefix, 0) == 0) {
-                const std::string token = request.path.substr(std::strlen(ready_prefix));
-                const bool is_numeric
-                    = !token.empty() && token.find_first_not_of("0123456789") == std::string::npos;
-                if (is_numeric && mark_loaded(token)) {
-                    write_http_response(
-                        client_socket, 200, "OK", "ok", "text/plain; charset=utf-8");
-                } else {
-                    write_http_response(client_socket, 404, "Not Found", "Not found", "text/plain");
-                }
-            } else {
-                serve_static(client_socket, request.path);
-            }
-            ::close(client_socket);
+            return;
         }
+
+        constexpr const char* ready_prefix = "/ready?token=";
+        if (path.rfind(ready_prefix, 0) == 0) {
+            const std::string token = path.substr(std::strlen(ready_prefix));
+            const bool is_token = token.size() == 16
+                && token.find_first_not_of("0123456789abcdef") == std::string::npos;
+            if (is_token && mark_loaded(token)) {
+                write_http_response(client_socket, 200, "OK", "ok", "text/plain; charset=utf-8");
+            } else {
+                write_http_error(client_socket, 404, "Not Found");
+            }
+            return;
+        }
+        serve_static(client_socket, path);
     }
 
     void HttpWsServer::serve_static(int client_socket, const std::string& path)
@@ -367,13 +661,16 @@ namespace articulus::viz::net
         std::string body;
         std::string content_type;
         if (files_ && files_(path, body, content_type)) {
+            // The vendored modules carry their version in the path.
+            const bool is_vendor = path.rfind("/vendor/", 0) == 0;
             const bool is_mesh = path.rfind("/mesh/", 0) == 0;
             const bool is_versioned = path.find("?v=") != std::string::npos;
+            const char* immutable = "public, max-age=31536000, immutable";
             write_http_response(client_socket, 200, "OK", body, content_type,
-                is_mesh ? (is_versioned ? "public, max-age=31536000, immutable" : "no-cache")
-                        : nullptr);
+                is_vendor ? immutable
+                          : (is_mesh ? (is_versioned ? immutable : "no-cache") : nullptr));
         } else {
-            write_http_response(client_socket, 404, "Not Found", "Not found", "text/plain");
+            write_http_error(client_socket, 404, "Not Found");
         }
     }
 
@@ -384,27 +681,25 @@ namespace articulus::viz::net
                                      "Connection: Upgrade\r\n"
                                      "Sec-WebSocket-Accept: "
             + accept_key + "\r\n\r\n";
-        if (!send_all(client_socket, response)) {
-            ::close(client_socket);
-            return;
-        }
-
-        if (stopping_) {
-            ::close(client_socket);
+        if (!send_all(client_socket, response) || stopping_) {
             return;
         }
 
         auto connection = std::make_shared<Connection>();
         connection->socket = client_socket;
-        connection->token = std::to_string(next_connection_id_++);
+        connection->token = random_token();
         {
             std::lock_guard<std::mutex> lock(connections_mutex_);
             if (stopping_) {
-                ::close(client_socket);
                 return;
             }
             connections_.push_back(connection);
         }
+        const auto remove_connection = [&] {
+            std::lock_guard<std::mutex> lock(connections_mutex_);
+            connections_.erase(std::remove(connections_.begin(), connections_.end(), connection),
+                connections_.end());
+        };
 
         std::string scene_message;
         {
@@ -412,7 +707,13 @@ namespace articulus::viz::net
             scene_message = scene_message_;
         }
         if (!scene_message.empty() && scene_message.back() == '}') {
-            scene_message.insert(scene_message.size() - 1, ",\"readyToken\":" + connection->token);
+            const std::size_t before = scene_message.size() >= 2
+                ? scene_message.find_last_not_of(" \t\r\n", scene_message.size() - 2)
+                : std::string::npos;
+            const bool empty_object = before != std::string::npos && scene_message[before] == '{';
+            scene_message.insert(scene_message.size() - 1,
+                std::string(empty_object ? "" : ",") + "\"readyToken\":\"" + connection->token
+                    + "\"");
         }
         std::string frame_message;
         {
@@ -421,16 +722,13 @@ namespace articulus::viz::net
         }
         if (!write_ws_text_frame(client_socket, scene_message)
             || (!frame_message.empty() && !write_ws_text_frame(client_socket, frame_message))) {
-            std::lock_guard<std::mutex> lock(connections_mutex_);
-            connections_.erase(std::remove(connections_.begin(), connections_.end(), connection),
-                connections_.end());
-            ::close(client_socket);
+            remove_connection();
             return;
         }
 
         // No application frames are read back from the browser: our protocol
-        // is server-push-only. The short poll between outgoing frames still
-        // observes WebSocket close frames and TCP disconnects.
+        // is server-push-only. Between outgoing frames the client's frames are
+        // served (pings, close) and TCP disconnects observed.
         while (true) {
             std::string message;
             {
@@ -438,7 +736,7 @@ namespace articulus::viz::net
                 if (!connection->cv.wait_for(lock, std::chrono::milliseconds(100),
                         [&] { return connection->stop || connection->has_pending; })) {
                     lock.unlock();
-                    if (peer_closed(client_socket)) {
+                    if (!service_client_frames(client_socket)) {
                         break;
                     }
                     continue;
@@ -450,17 +748,12 @@ namespace articulus::viz::net
                 connection->pending.clear();
                 connection->has_pending = false;
             }
-            if (!write_ws_text_frame(client_socket, message)) {
+            if (!write_ws_text_frame(client_socket, message)
+                || !service_client_frames(client_socket)) {
                 break;
             }
         }
-
-        {
-            std::lock_guard<std::mutex> lock(connections_mutex_);
-            connections_.erase(std::remove(connections_.begin(), connections_.end(), connection),
-                connections_.end());
-        }
-        ::close(client_socket);
+        remove_connection();
     }
 
     bool HttpWsServer::mark_loaded(const std::string& token)

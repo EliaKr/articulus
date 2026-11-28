@@ -1,4 +1,5 @@
 // Tutorial 2: configurations and velocities. Run from the repository root.
+// --8<-- [start:setup]
 #include "tutorial.hpp"
 
 #include <articulus/articulus.hpp>
@@ -14,6 +15,7 @@ int main()
     options.free_floating_base = true;
     const auto model = articulus::urdf::load_file("assets/urdf/go2/go2.urdf", options);
     const int nq = model.nq(), nv = model.nv();
+    // --8<-- [end:setup]
 
     // --8<-- [start:neutral]
     std::vector<double> q(nq); // nq = 19

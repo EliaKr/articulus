@@ -70,10 +70,12 @@ namespace articulus::simd::detail
         const P theta = math::sqrt(theta_squared);
         const P half_angle = theta * T(0.5);
         const P safe_half_angle = select(small, P(T(1)), half_angle);
-        const P sine = math::sin(safe_half_angle);
+        P sine;
+        P cosine;
+        math::sincos(safe_half_angle, sine, cosine);
         const P scale = sine / (P(T(2)) * safe_half_angle);
-        const PackedQuaternion<T, Width> regular { math::cos(half_angle), tangent.x * scale,
-            tangent.y * scale, tangent.z * scale };
+        const PackedQuaternion<T, Width> regular { cosine, tangent.x * scale, tangent.y * scale,
+            tangent.z * scale };
         // Same series as Quaternion::exp: cos(theta/2) = 1 - theta^2/8 +
         // theta^4/384 and sin(theta/2)/theta = 1/2 - theta^2/48 + theta^4/3840.
         // Normalizing (1, tangent/2) instead is only right to O(theta^2)
@@ -183,8 +185,8 @@ namespace articulus::simd::detail
         const P axis_squared = axis.squared_norm();
         const P safe_axis_norm = math::sqrt(select(axis_squared > P(T(0)), axis_squared, P(T(1))));
         const PackedVec3<T, Width> normalized_axis = axis / safe_axis_norm;
-        const PackedVec3<T, Width> near_pi_value
-            = select_vec3(axis_squared > P(T(0)), normalized_axis, PackedVec3<T, Width> { });
+        const PackedVec3<T, Width> near_pi_value = select_vec3(
+            axis_squared > P(T(0)), normalized_axis * theta, PackedVec3<T, Width> { });
         const P safe_sine = select(sine > P(T(0)), sine, P(T(1)));
         const PackedVec3<T, Width> general_value = antisymmetric * (theta / safe_sine);
         const P squared_squared = antisymmetric_squared * antisymmetric_squared;
@@ -280,10 +282,12 @@ namespace articulus::simd::detail
         const P theta_squared = angular.squared_norm();
         const Mask<T, Width> small = theta_squared < P(math::constants<T>::small_angle_squared);
         const P theta = math::sqrt(theta_squared);
-        // Same evaluation as SO3::inverse_jacobian_coefficients:
+        // The closed form of SO3::inverse_jacobian_coefficients:
         // alpha = (theta/2) cot(theta/2) and beta = (1 - alpha) / theta^2, with
-        // no 1 - cos(theta) cancellation. Small lanes use safe values here and
-        // are replaced by the Taylor series below.
+        // no 1 - cos(theta) cancellation. Here beta only multiplies terms of size
+        // theta^2, so its absolute error stays about eps without the scalar
+        // version's longer series. Small lanes use safe values here and are
+        // replaced by the Taylor series below.
         const P half_angle = theta * T(0.5);
         const P safe_half_angle = select(small, P(T(1)), half_angle);
         const P safe_theta_squared = select(small, P(T(1)), theta_squared);

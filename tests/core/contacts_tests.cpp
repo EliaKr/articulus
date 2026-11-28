@@ -3,6 +3,8 @@
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/contacts_jvp.hpp>
 #include <articulus/algorithm/contacts_vjp.hpp>
+#include <articulus/algorithm/detail/aba_factors.hpp>
+#include <articulus/algorithm/detail/rnea_state.hpp>
 #include <articulus/algorithm/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/nonlinear_effects_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
@@ -10,6 +12,7 @@
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/articulus.hpp>
 
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -216,6 +219,24 @@ namespace articulus_test::scalar_contacts
         expect_near(
             dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(a_bar, f.da) + dot(lambda_bar, f.dlambda),
             dot(f.bar, dy), tight, "rnea VJP is the adjoint");
+        {
+            // The kept-state pair (detail/rnea_state.hpp) gives the same cotangents.
+            articulus::detail::RneaState<double> state(ws);
+            Vector kept_tau(f.n), kept_q_bar(f.n), kept_v_bar(f.n), kept_a_bar(f.n),
+                kept_lambda_bar(f.m);
+            const ContactForces<double> kept_cotangents { &f.set, f.lambda.data(), nullptr,
+                kept_lambda_bar.data() };
+            articulus::detail::rnea_keep_state_unchecked(f.model.view(), ws, state, f.q.data(),
+                f.v.data(), f.a.data(), none, kept_tau.data(), &kept_cotangents);
+            articulus::detail::rnea_vjp_from_state_unchecked(f.model.view(), ws, vjp, state,
+                f.v.data(), f.a.data(), f.bar.data(), none, kept_q_bar.data(), kept_v_bar.data(),
+                kept_a_bar.data(), &kept_cotangents);
+            expect_vectors_near(kept_tau, y, tight, "kept-state rnea tau");
+            expect_vectors_near(kept_q_bar, q_bar, tight, "kept-state q_bar");
+            expect_vectors_near(kept_v_bar, v_bar, tight, "kept-state v_bar");
+            expect_vectors_near(kept_a_bar, a_bar, tight, "kept-state a_bar");
+            expect_vectors_near(kept_lambda_bar, lambda_bar, tight, "kept-state lambda_bar");
+        }
 
         // The dense derivatives, with the lambda part from a tangent along dlambda alone.
         Vector Dq(f.n * f.n), Dv(f.n * f.n), M(f.n * f.n), zero(f.n, 0.0), dy_lambda(f.n);
@@ -263,6 +284,24 @@ namespace articulus_test::scalar_contacts
         expect_near(
             dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(tau_bar, f.dtau) + dot(lambda_bar, f.dlambda),
             dot(f.bar, da), tight, "aba VJP is the adjoint");
+        {
+            // The kept-factorization pair (detail/aba_factors.hpp) gives the same cotangents.
+            articulus::detail::AbaFactors<double> factors(ws);
+            Vector kept_a(f.n), kept_tau_bar(f.n), kept_q_bar(f.n), kept_v_bar(f.n),
+                kept_lambda_bar(f.m);
+            const ContactForces<double> kept_cotangents { &f.set, f.lambda.data(), nullptr,
+                kept_lambda_bar.data() };
+            articulus::detail::aba_keep_factors_unchecked(f.model.view(), ws, factors, f.q.data(),
+                f.v.data(), f.tau.data(), none, kept_a.data(), &kept_cotangents);
+            articulus::detail::aba_vjp_from_factors_unchecked(f.model.view(), ws, vjp, factors,
+                f.q.data(), f.v.data(), f.tau.data(), kept_a.data(), f.bar.data(), none,
+                kept_tau_bar.data(), kept_q_bar.data(), kept_v_bar.data(), &kept_cotangents);
+            expect_vectors_near(kept_a, a, tight, "kept-factor aba a");
+            expect_vectors_near(kept_tau_bar, tau_bar, tight, "kept-factor tau_bar");
+            expect_vectors_near(kept_q_bar, q_bar, tight, "kept-factor q_bar");
+            expect_vectors_near(kept_v_bar, v_bar, tight, "kept-factor v_bar");
+            expect_vectors_near(kept_lambda_bar, lambda_bar, tight, "kept-factor lambda_bar");
+        }
         Vector Aq(f.n * f.n), Av(f.n * f.n), Atau(f.n * f.n), da_lambda(f.n);
         articulus::aba_derivatives(f.model, ws, derivatives, f.q.data(), f.v.data(), f.tau.data(),
             none, f.forces(f.lambda), Aq.data(), Av.data(), Atau.data());
@@ -395,6 +434,20 @@ namespace articulus_test::scalar_contacts
             threw = true;
         }
         expect(threw, "a frame the model does not have is rejected");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                const ContactSet<double> bad(
+                    model, { { 0, static_cast<ContactKind>(99), ReferenceFrame::Local } });
+                (void)bad;
+            },
+            "invalid ContactKind is rejected");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                const ContactSet<double> bad(
+                    model, { { 0, ContactKind::Point, static_cast<ReferenceFrame>(99) } });
+                (void)bad;
+            },
+            "invalid ReferenceFrame is rejected");
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         const ContactSet<double> set(model, { { 0, ContactKind::Point, ReferenceFrame::Local } });
         Workspace<double> ws(other);
@@ -409,6 +462,131 @@ namespace articulus_test::scalar_contacts
             threw = true;
         }
         expect(threw, "a set of another model is rejected");
+
+        // A ContactForces without a set is rejected, not dereferenced.
+        Workspace<double> own(model);
+        const std::size_t n = static_cast<std::size_t>(model.nv());
+        const Vector mq = random_configuration(model, 2), mv(n, 0.1), mtau(n, 0.2);
+        Vector out(n), forces(3, 0.0), G(9), r(3), Jc(3 * n);
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::rnea(model, own, mq.data(), mv.data(), mv.data(), none,
+                    ContactForces<double> { nullptr, lambda.data() }, out.data());
+            },
+            "rnea accepted contacts without a set");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::contact_jacobian_transpose_matvec(model, own,
+                    ContactForces<double> { nullptr, lambda.data() }, mq.data(), out.data());
+            },
+            "contact_jacobian_transpose_matvec accepted contacts without a set");
+
+        // The contact aba checks v like the plain one.
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::aba(model, own, mq.data(), static_cast<const double*>(nullptr),
+                    mtau.data(), none, ContactForces<double> { &set, lambda.data() }, out.data());
+            },
+            "contact aba accepted a null v");
+
+        // The Model overloads with contacts check that the workspace belongs to that model, as
+        // the overloads without do; a copy has the same dimensions, so only the identity differs.
+        const Model<double> copy = model;
+        Workspace<double> foreign(copy);
+        const auto foreign_rejected = [](auto&& call, const char* what) {
+            expect_throws_as<std::invalid_argument>(
+                call, std::string(what) + " accepted the workspace of another model");
+        };
+        foreign_rejected(
+            [&] {
+                articulus::aba(model, foreign, mq.data(), mv.data(), mtau.data(), none,
+                    ContactForces<double> { &set, lambda.data() }, out.data());
+            },
+            "contact aba");
+        foreign_rejected(
+            [&] {
+                articulus::rnea(model, foreign, mq.data(), mv.data(), mv.data(), none,
+                    ContactForces<double> { &set, lambda.data() }, out.data());
+            },
+            "contact rnea");
+        foreign_rejected(
+            [&] {
+                articulus::constrained_aba(model, foreign, set, mq.data(), mv.data(), mtau.data(),
+                    articulus::ConstraintSettings<double> { }, out.data(), forces.data());
+            },
+            "constrained_aba");
+        foreign_rejected(
+            [&] {
+                articulus::impulse_dynamics(model, foreign, set, mq.data(), mv.data(), 0.0,
+                    articulus::ConstraintSettings<double> { }, out.data(), forces.data());
+            },
+            "impulse_dynamics");
+        foreign_rejected(
+            [&] { articulus::delassus(model, foreign, set, mq.data(), G.data()); }, "delassus");
+        foreign_rejected(
+            [&] { articulus::contact_jacobian(model, foreign, set, mq.data(), Jc.data()); },
+            "contact_jacobian");
+        foreign_rejected(
+            [&] {
+                articulus::contact_acceleration(
+                    model, foreign, set, mq.data(), mv.data(), mv.data(), r.data());
+            },
+            "contact_acceleration");
+
+        // delassus rejects a null output and negative or non-finite damping.
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::delassus(model, own, set, mq.data(), static_cast<double*>(nullptr)); },
+            "delassus accepted a null G");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::delassus(model, own, set, mq.data(), G.data(), -1.0); },
+            "delassus accepted negative damping");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::delassus(model, own, set, mq.data(), G.data(), inf); },
+            "delassus accepted non-finite damping");
+
+        // Non-finite settings scalars and restitution are rejected.
+        const auto bad_settings
+            = [&](articulus::ConstraintSettings<double> settings, const char* label) {
+                  expect_throws_as<std::invalid_argument>(
+                      [&] {
+                          articulus::constrained_aba(model, own, set, mq.data(), mv.data(),
+                              mtau.data(), settings, out.data(), forces.data());
+                      },
+                      label);
+              };
+        {
+            articulus::ConstraintSettings<double> s;
+            s.mu = inf;
+            bad_settings(s, "non-finite mu accepted");
+        }
+        {
+            articulus::ConstraintSettings<double> s;
+            s.tolerance = nan;
+            bad_settings(s, "NaN tolerance accepted");
+        }
+        {
+            articulus::ConstraintSettings<double> s;
+            s.mu_stall = inf;
+            bad_settings(s, "non-finite mu_stall accepted");
+        }
+        {
+            articulus::ConstraintSettings<double> s;
+            s.Kp = nan;
+            bad_settings(s, "NaN Kp accepted");
+        }
+        {
+            articulus::ConstraintSettings<double> s;
+            s.Kd = inf;
+            bad_settings(s, "non-finite Kd accepted");
+        }
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::impulse_dynamics(model, own, set, mq.data(), mv.data(), nan,
+                    articulus::ConstraintSettings<double> { }, out.data(), forces.data());
+            },
+            "impulse_dynamics accepted NaN restitution");
 #endif
     }
 

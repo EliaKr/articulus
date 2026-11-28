@@ -3,8 +3,11 @@
 #     zensical build        # into site/
 #     zensical serve        # live preview on localhost:8000
 #
-# The C++ API reference is the Doxygen HTML (docs/Doxyfile), built separately and copied into
-# site/reference/cpp/ by the `articulus_docs` CMake target. Neither site/ nor docs/api/ is tracked.
+# The C++ API reference pages are generated into docs/reference/cpp/ from Doxygen's XML
+# (see docs/Doxyfile and scripts/doxygen/cpp_reference.py), and the Python API reference pages and
+# stubs are generated into docs/reference/python/ and docs/api/python/ by
+# scripts/prepare_python_docs.py. None of site/, docs/api/, docs/reference/cpp/, or
+# docs/reference/python/ is tracked.
 
 [project]
 site_name = "Articulus Dynamics"
@@ -15,30 +18,6 @@ repo_name = "upatras-lar/articulus"
 copyright = "Copyright &copy; 2026 Konstantinos Chatzilygeroudis and the Laboratory of Automation and Robotics (LAR), University of Patras"
 docs_dir = "docs"
 site_dir = "site"
-
-# docs/ also holds the LaTeX guides, the Doxygen configuration and generated Doxygen output.
-exclude_docs = """
-api/
-doxygen/
-Doxyfile
-common/
-implementation/
-math/
-*.tex
-*.bib
-*.csv
-*.aux
-*.bbl
-*.bcf
-*.blg
-*.fdb_latexmk
-*.fls
-*.log
-*.out
-*.run.xml
-*.toc
-benchmarks/figures/*.pdf
-"""
 
 extra_css = ["stylesheets/articulus.css"]
 extra_javascript = [
@@ -114,6 +93,29 @@ nav = [
     "concepts/mimic.md",
     "concepts/precision.md",
   ] },
+  { "Mathematics" = [
+    "mathematics/index.md",
+    "mathematics/notation.md",
+    { "The first robot" = [
+      "mathematics/first-robot.md",
+      "mathematics/kinematics.md",
+      "mathematics/jacobians.md",
+    ] },
+    { "Tree algorithms" = [
+      "mathematics/spatial.md",
+      "mathematics/model.md",
+      "mathematics/rnea.md",
+      "mathematics/mass-matrix-products.md",
+      "mathematics/aba.md",
+    ] },
+    { "Derivatives and learning" = [
+      "mathematics/jvp.md",
+      "mathematics/vjp.md",
+      "mathematics/simulation-and-learning.md",
+    ] },
+    "mathematics/extending.md",
+    "mathematics/coverage.md",
+  ] },
   { "Examples" = [
     "examples/index.md",
     { "Single robot" = [
@@ -153,22 +155,11 @@ nav = [
   { "Benchmarks" = [
     "benchmarks/index.md",
     "benchmarks/methodology.md",
-    { "Results by family" = [
-      "benchmarks/results/index.md",
-      "benchmarks/results/dynamics.md",
-      "benchmarks/results/derivatives.md",
-      "benchmarks/results/products.md",
-      "benchmarks/results/kinematics.md",
-      "benchmarks/results/jacobians.md",
-      "benchmarks/results/center-of-mass.md",
-      "benchmarks/results/centroidal.md",
-      "benchmarks/results/contacts.md",
-      "benchmarks/results/simulation.md",
-    ] },
+    "benchmarks/algorithms.md",
+    "benchmarks/problems.md",
+    "benchmarks/overhead.md",
     "benchmarks/scaling.md",
     "benchmarks/parameters.md",
-    "benchmarks/cross-library.md",
-    "benchmarks/problems.md",
     "benchmarks/running.md",
   ] },
   { "FAQ" = "faq.md" },
@@ -184,8 +175,40 @@ nav = [
     "developers/documentation.md",
     "developers/guides.md",
   ] },
-  { "API" = [
-    { "C++ reference" = "reference/index.md" },
+  { "Python API" = "reference/python/" },
+  { "C++ API" = [
+    "reference/index.md",
+    { "articulus" = [
+      "reference/cpp/articulus/index.md",
+      { "Math" = "reference/cpp/articulus/math.md" },
+      { "Spatial algebra" = "reference/cpp/articulus/spatial.md" },
+      { "Manifolds & Lie groups" = "reference/cpp/articulus/manifold.md" },
+      { "Model, joints & contacts" = "reference/cpp/articulus/model.md" },
+      { "Workspaces & checks" = "reference/cpp/articulus/workspaces.md" },
+      { "Kinematics, Jacobians & COM" = "reference/cpp/articulus/kinematics.md" },
+      { "Dynamics & centroidal" = "reference/cpp/articulus/dynamics.md" },
+      { "Dynamics derivatives" = "reference/cpp/articulus/dynamics-derivatives.md" },
+      { "Contacts & constrained dynamics" = "reference/cpp/articulus/contacts.md" },
+      { "Configuration operations" = "reference/cpp/articulus/configuration.md" },
+    ] },
+    { "articulus::simd" = [
+      "reference/cpp/simd/index.md",
+      { "Kinematics, Jacobians & COM" = "reference/cpp/simd/kinematics.md" },
+      { "Dynamics & simulation steps" = "reference/cpp/simd/dynamics.md" },
+      { "Dynamics derivatives" = "reference/cpp/simd/dynamics-derivatives.md" },
+      { "Contacts & constrained dynamics" = "reference/cpp/simd/contacts.md" },
+      { "Configuration operations" = "reference/cpp/simd/configuration.md" },
+    ] },
+    { "articulus::cuda" = [
+      "reference/cpp/cuda/index.md",
+      { "Kinematics, Jacobians & COM" = "reference/cpp/cuda/kinematics.md" },
+      { "Dynamics & simulation steps" = "reference/cpp/cuda/dynamics.md" },
+      { "Dynamics derivatives" = "reference/cpp/cuda/dynamics-derivatives.md" },
+      { "Contacts & constrained dynamics" = "reference/cpp/cuda/contacts.md" },
+      { "Configuration operations" = "reference/cpp/cuda/configuration.md" },
+    ] },
+    { "articulus::urdf" = "reference/cpp/urdf.md" },
+    { "articulus::viz" = "reference/cpp/viz.md" },
   ] },
 ]
 
@@ -248,6 +271,7 @@ footnotes = {}
 md_in_html = {}
 tables = {}
 toc.permalink = true
+toc.toc_depth = 3
 pymdownx.arithmatex.generic = true
 pymdownx.betterem = {}
 pymdownx.caret = {}
@@ -271,3 +295,48 @@ pymdownx.tabbed.alternate_style = true
 pymdownx.tabbed.combine_header_slug = true
 pymdownx.tasklist.custom_checkbox = true
 pymdownx.tilde = {}
+
+# docs/ also holds the LaTeX guides, raw benchmark CSVs, Doxygen configuration, and Doxygen XML.
+[project.plugins.exclude]
+glob = [
+  "api/*",
+  "api/**/*",
+  "Doxyfile",
+  "common/*",
+  "common/**/*",
+  "implementation/*",
+  "implementation/**/*",
+  "math/*",
+  "math/**/*",
+  "*.tex",
+  "*.bib",
+  "*.csv",
+  "*.aux",
+  "*.bbl",
+  "*.bcf",
+  "*.blg",
+  "*.fdb_latexmk",
+  "*.fls",
+  "*.log",
+  "*.out",
+  "*.run.xml",
+  "*.toc",
+  "benchmarks/figures/*.pdf",
+]
+
+[project.plugins.literate-nav]
+nav_file = "SUMMARY.md"
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["docs/api/python"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "google"
+show_source = false
+show_root_heading = false
+show_root_full_path = false
+merge_init_into_class = true
+group_by_category = true
+members_order = "source"
+show_signature_annotations = false
+separate_signature = true

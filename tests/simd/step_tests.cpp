@@ -1,3 +1,4 @@
+#include <articulus/algorithm/simd/detail/step_factors.hpp>
 #include <articulus/algorithm/simd/step.hpp>
 #include <articulus/simd.hpp>
 
@@ -393,12 +394,105 @@ namespace articulus_test::simd_step
         }
     }
 
+    // The kept-factorization pair (simd/detail/step_factors.hpp) must give step()'s q_next and
+    // v_next and step_vjp()'s cotangents, with the workspace overwritten by another step between
+    // the two halves, plain, with given contact forces and with body wrenches.
+    template <class T, int Width>
+    void test_step_from_factors(const articulus::Model<T>& model, int threads)
+    {
+        namespace simd = articulus::simd;
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const T dt = T(0.01);
+        const articulus::ContactSet<T> set(model,
+            { { model.frame_index("contact_middle"), ContactKind::Wrench, ReferenceFrame::Local },
+                { model.frame_index("contact_tip"), ContactKind::Point,
+                    ReferenceFrame::LocalWorldAligned } });
+        for (const int batch : { 1, Width + 1, 3 * Width + 1 }) {
+            const per_robot::Inputs<T> in(model, batch);
+            simd::Workspace<T, Width> ws(model, batch, threads);
+            const std::size_t nq_size = static_cast<std::size_t>(nq) * batch;
+            const std::size_t nv_size = static_cast<std::size_t>(nv) * batch;
+            const std::size_t f_size = static_cast<std::size_t>(set.force_dimension()) * batch;
+            // Another configuration for the step that overwrites the workspace in between.
+            std::vector<T> q_other(nq_size);
+            simd::integrate(model, ws, in.state.q.data(), in.dq.data(), T(0.5), q_other.data());
+            const auto f = random_vector<T>(f_size, 31, T(2));
+            const auto w = random_vector<T>(
+                static_cast<std::size_t>(model.num_bodies()) * 6 * batch, 32, T(2));
+            const auto q_next_bar = random_vector<T>(nv_size, 33, T(1));
+            const auto v_next_bar = random_vector<T>(nv_size, 34, T(1));
+            for (int variant = 0; variant < 3; ++variant) {
+                const std::string label = std::string("kept-factor step ")
+                    + (variant == 0        ? "plain"
+                            : variant == 1 ? "contacts"
+                                           : "wrenches");
+                std::vector<T> f_bar(f_size), kept_f_bar(f_size);
+                const articulus::ContactForces<T> forces { &set, f.data(), nullptr, f_bar.data() };
+                const articulus::ContactForces<T> kept_forces { &set, f.data(), nullptr,
+                    kept_f_bar.data() };
+                const auto* contacts = variant == 1 ? &forces : nullptr;
+                const auto* kept_contacts = variant == 1 ? &kept_forces : nullptr;
+                const T* wrenches = variant == 2 ? w.data() : nullptr;
+
+                std::vector<T> q_next(nq_size), v_next(nv_size), q_bar(nv_size), v_bar(nv_size),
+                    tau_bar(nv_size);
+                simd::detail::step(model, ws, in.state.q.data(), in.state.v.data(),
+                    in.state.tau.data(), dt, wrenches, contacts, q_next.data(), v_next.data());
+                simd::detail::step_vjp(model, ws, in.state.q.data(), in.state.v.data(),
+                    in.state.tau.data(), dt, v_next.data(), q_next_bar.data(), v_next_bar.data(),
+                    wrenches, contacts, q_bar.data(), v_bar.data(), tau_bar.data());
+
+                using Factors = simd::detail::AbaFactors<T, Width>;
+                std::vector<simd::Pack<T, Width>> storage(Factors::packs(model, ws));
+                Factors factors(model, ws, storage.data());
+                std::vector<T> kept_q_next(nq_size), kept_v_next(nv_size), a(nv_size),
+                    kept_q_bar(nv_size), kept_v_bar(nv_size), kept_tau_bar(nv_size),
+                    scratch_q(nq_size), scratch_v(nv_size);
+                simd::detail::step_keep_factors(model, ws, factors, in.state.q.data(),
+                    in.state.v.data(), in.state.tau.data(), dt, wrenches, kept_contacts,
+                    kept_q_next.data(), kept_v_next.data(), a.data());
+                simd::detail::step(model, ws, q_other.data(), in.dv.data(), in.dtau.data(), dt,
+                    static_cast<const T*>(nullptr),
+                    static_cast<const articulus::ContactForces<T>*>(nullptr), scratch_q.data(),
+                    scratch_v.data());
+                simd::detail::step_vjp_from_factors(model, ws, factors, in.state.q.data(),
+                    in.state.v.data(), in.state.tau.data(), a.data(), dt, kept_v_next.data(),
+                    q_next_bar.data(), v_next_bar.data(), wrenches, kept_contacts,
+                    kept_q_bar.data(), kept_v_bar.data(), kept_tau_bar.data());
+                expect_close(label + " q_next", kept_q_next, q_next, relative_tolerance<T>());
+                expect_close(label + " v_next", kept_v_next, v_next, relative_tolerance<T>());
+                expect_close(label + " q_bar", kept_q_bar, q_bar, relative_tolerance<T>());
+                expect_close(label + " v_bar", kept_v_bar, v_bar, relative_tolerance<T>());
+                expect_close(label + " tau_bar", kept_tau_bar, tau_bar, relative_tolerance<T>());
+                expect_close(
+                    label + " contact force bar", kept_f_bar, f_bar, relative_tolerance<T>());
+            }
+        }
+    }
+
+    template <class T, int Width> void test_step_from_factors_models(int threads)
+    {
+        using articulus_test::contact_parity::with_contact_frames;
+        test_step_from_factors<T, Width>(with_contact_frames(make_mixed_joint_model<T>()), threads);
+        test_step_from_factors<T, Width>(
+            with_contact_frames(models::hinge_ball_free_chain<T>()), threads);
+        test_step_from_factors<T, Width>(with_contact_frames(models::branching_tree<T>()), threads);
+        test_step_from_factors<T, Width>(
+            with_contact_frames(simd_mimic::make_model<T>(true)), threads);
+    }
+
     TestCases cases()
     {
         constexpr int float_width = articulus::simd::native_width_v<float>;
         constexpr int double_width = articulus::simd::native_width_v<double>;
         return {
             { "step<double, native>", [] { test_all<double, double_width>(1); } },
+            { "step_from_factors<double, native, 3 threads>",
+                [] { test_step_from_factors_models<double, double_width>(3); } },
+            { "step_from_factors<double, 1>", [] { test_step_from_factors_models<double, 1>(1); } },
+            { "step_from_factors<float, native>",
+                [] { test_step_from_factors_models<float, float_width>(1); } },
             { "step<double, native, 3 threads>", [] { test_all<double, double_width>(3); } },
             { "step<double, 1>", [] { test_all<double, 1>(1); } },
             { "step<float, native>", [] { test_all<float, float_width>(1); } },

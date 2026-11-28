@@ -1,4 +1,5 @@
 // Tutorial 3: kinematics, frames and Jacobians. Run from the repository root.
+// --8<-- [start:setup]
 #include "tutorial.hpp"
 
 #include <articulus/articulus.hpp>
@@ -20,6 +21,7 @@ int main()
     for (double& x : v) {
         x = normal(rng);
     }
+    // --8<-- [end:setup]
 
     // --8<-- [start:poses]
     articulus::Workspace<double> workspace(model); // scratch and cached results, reused

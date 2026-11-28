@@ -9,6 +9,7 @@
 
 #include <articulus/manifold/so3.hpp>
 
+#include <limits>
 #include <utility>
 
 namespace articulus
@@ -150,15 +151,13 @@ namespace articulus
                 inverse_rotation.act(cotangent.linear) };
         }
 
-        // The correction term shared by the exponential's and the logarithm's right Jacobians:
-        // the matrix-free action of
+        // The correction term of the logarithm's right Jacobian: the matrix-free action of
         //   0.5*skew(p) + beta_dot*(w.p)*w*w^T - (theta2*beta_dot+2*beta)*p*w^T
         //   + beta*w*p^T + beta*(w.p)*I,
         // where theta2 = |w|^2 and beta, beta_dot are
         // SO3::inverse_jacobian_coefficients(theta2).beta and
-        // SO3::right_jacobian_beta_dot_over_theta(theta2). `exp_right_jacobian_action` passes w=phi
-        // (the exponential's own tangent) and p=J_l(phi)*rho; `log_right_jacobian_action` passes
-        // w=this->rotation.log() and p=this->translation directly.
+        // SO3::right_jacobian_beta_dot_over_theta(theta2). `log_right_jacobian_action` passes
+        // w=this->rotation.log() (theta <= pi, where beta is finite) and p=this->translation.
         ARTICULUS_HD static Vec3<T> jacobian_correction_action(
             const Vec3<T>& w, const Vec3<T>& p, T beta, T beta_dot, T theta2, const Vec3<T>& u)
         {
@@ -166,6 +165,14 @@ namespace articulus
             return p.cross(u) * T(0.5) + w * (beta_dot * w_dot_p * w.dot(u))
                 - p * ((theta2 * beta_dot + T(2) * beta) * w.dot(u)) + u * (w_dot_p * beta)
                 + w * (beta * p.dot(u));
+        }
+
+        // (I + first K + second K^2) v for K = [w]x, without forming the matrix.
+        ARTICULUS_HD static Vec3<T> quadratic_skew_action(
+            const Vec3<T>& w, T first, T second, const Vec3<T>& v)
+        {
+            const Vec3<T> w_x_v = w.cross(v);
+            return v + w_x_v * first + w.cross(w_x_v) * second;
         }
 
         // Transpose of jacobian_correction_action's matrix.
@@ -184,15 +191,23 @@ namespace articulus
          *
          * @f$\mathrm{Exp}(\xi+\delta\xi)\approx\mathrm{Exp}(\xi)\,\mathrm{Exp}(J_r^{\SE}(\xi)\delta\xi)@f$.
          *
-         * @math With @f$\xi=(\phi,\rho)@f$ (this file's angular-first order) and
-         * @f$p=J_l(\phi)\rho@f$:
+         * @math With @f$\xi=(\phi,\rho)@f$ (this file's angular-first order), @f$R=\mathrm{Exp}(\phi)@f$
+         * and the translation @f$J_l(\phi)\rho@f$:
          * @f[
          *   J_r^{\SE}(\xi)(\delta\phi,\delta\rho)
-         *   =\bigl(J_r(\phi)\delta\phi,\ J_r(\phi)[\delta\rho-Q(\phi,\rho)\delta\phi]\bigr),
+         *   =\bigl(J_r(\phi)\delta\phi,\ J_r(\phi)\delta\rho+R^{\mathsf T}D(\phi,\rho)\delta\phi\bigr),
          * @f]
-         * where @f$Q(\phi,\rho)\delta\phi@f$ is the derivative of @f$\phi\mapsto J_l(\phi)\rho@f$
-         * in direction @f$\delta\phi@f$, evaluated matrix-free by `jacobian_correction_action`
-         * (see `exp_right_jacobian_transpose_action` for its transpose).
+         * where @f$D(\phi,\rho)\delta\phi@f$ is the derivative of @f$\phi\mapsto J_l(\phi)\rho@f$
+         * in direction @f$\delta\phi@f$. With @f$J_l(\phi)\rho=\rho+b\,\phi\times\rho
+         * +c\,\phi\times(\phi\times\rho)@f$ (`SO3::exp_coefficients`),
+         * @f[
+         *   D\delta\phi=b\,\delta\phi\times\rho+c\,\bigl(\delta\phi\times(\phi\times\rho)
+         *   +\phi\times(\delta\phi\times\rho)\bigr)+2(\phi\cdot\delta\phi)\bigl(b'\,\phi\times\rho
+         *   +c'\,\phi\times(\phi\times\rho)\bigr),
+         * @f]
+         * @f$b'@f$, @f$c'@f$ their derivatives with respect to @f$\theta^2@f$
+         * (`SO3::exp_jacobian_terms`). Every term is finite at every angle, including
+         * @f$\theta=2k\pi@f$, where @f$J_l@f$ is singular.
          * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
@@ -202,17 +217,24 @@ namespace articulus
             const Vec3<T>& phi = tangent.angular;
             const Vec3<T>& rho = tangent.linear;
             const T theta2 = phi.squared_norm();
-            const Mat3<T> jr = SO3<T>::right_jacobian(phi);
-            const Vec3<T> p = SO3<T>::left_jacobian(phi) * rho;
-            const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
-            const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
+            const auto coefficients = SO3<T>::template exp_coefficients<true>(theta2);
+            const auto terms = SO3<T>::exp_jacobian_terms(theta2, coefficients);
+            const T a = coefficients.a;
+            const T b = coefficients.b;
+            const T c = coefficients.c;
 
             const Vec3<T>& dphi = direction.angular;
             const Vec3<T>& drho = direction.linear;
-            const Vec3<T> correction
-                = jacobian_correction_action(phi, p, beta, beta_dot, theta2, dphi);
+            const Vec3<T> phi_x_rho = phi.cross(rho);
+            const Vec3<T> derivative = dphi.cross(rho) * b
+                + (dphi.cross(phi_x_rho) + phi.cross(dphi.cross(rho))) * terms.c
+                + (phi_x_rho * terms.b_dot + phi.cross(phi_x_rho) * terms.c_dot)
+                    * (T(2) * phi.dot(dphi));
 
-            return { jr * dphi, jr * (drho - correction) };
+            // J_r = I - b K + c K^2 and R^T = I - a K + b K^2 applied to vectors.
+            return { quadratic_skew_action(phi, -b, c, dphi),
+                quadratic_skew_action(phi, -b, c, drho)
+                    + quadratic_skew_action(phi, -a, b, derivative) };
         }
 
         // clang-format off
@@ -228,18 +250,83 @@ namespace articulus
             const Vec3<T>& phi = tangent.angular;
             const Vec3<T>& rho = tangent.linear;
             const T theta2 = phi.squared_norm();
-            const Mat3<T> jl = SO3<T>::left_jacobian(phi);
-            const Vec3<T> p = jl * rho;
-            const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
-            const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
+            const auto coefficients = SO3<T>::template exp_coefficients<true>(theta2);
+            const auto terms = SO3<T>::exp_jacobian_terms(theta2, coefficients);
+            const T a = coefficients.a;
+            const T b = coefficients.b;
+            const T c = coefficients.c;
 
             const Vec3<T>& dphi_bar = cotangent.angular;
             const Vec3<T>& drho_bar = cotangent.linear;
-            const Vec3<T> u = jl * drho_bar;
-            const Vec3<T> correction
-                = jacobian_correction_transpose_action(phi, p, beta, beta_dot, theta2, u);
+            // (R^T D)^T drho_bar = D^T u with u = R drho_bar, term by term; R = I + a K + b K^2
+            // and J_l = I + b K + c K^2 applied to vectors.
+            const Vec3<T> u = quadratic_skew_action(phi, a, b, drho_bar);
+            const Vec3<T> phi_x_rho = phi.cross(rho);
+            const Vec3<T> gradient = rho.cross(u) * b
+                + (phi_x_rho.cross(u) + rho.cross(u.cross(phi))) * terms.c
+                + phi
+                    * (T(2)
+                        * (terms.b_dot * phi_x_rho.dot(u)
+                            + terms.c_dot * phi.cross(phi_x_rho).dot(u)));
 
-            return { jl * dphi_bar - correction, u };
+            return { quadratic_skew_action(phi, b, c, dphi_bar) + gradient,
+                quadratic_skew_action(phi, b, c, drho_bar) };
+        }
+
+        // clang-format off
+        /**
+         * @brief Dense blocks of this pose's logarithm's right Jacobian @f$J_r^{\log}(M)@f$.
+         *
+         * @math In angular-first @f$(\phi,\rho)@f$ order,
+         * @f[
+         *   J_r^{\log}(M)
+         *   =\begin{bmatrix}J_{\log}(w)&0\\Q(w,p)\,J_{\log}(w)&J_{\log}(w)\end{bmatrix},
+         * @f]
+         * where `diagonal` is @f$J_{\log}(w)=J_r(w)^{-1}@f$ and `coupling` is
+         * @f$Q(w,p)\,J_{\log}(w)@f$. Computes @f$w=\log R@f$ and the @f$\mathrm{SO}(3)@f$
+         * inverse-Jacobian coefficients once.
+         * @see log_right_jacobian_action
+         */
+        // clang-format on
+        ARTICULUS_HD void log_right_jacobian(Mat3<T>& diagonal, Mat3<T>& coupling) const
+        {
+            const Vec3<T> w = rotation.log();
+            const T theta2 = w.squared_norm();
+            diagonal = SO3<T>::right_jacobian_inverse(w);
+            const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
+            const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
+            for (int column = 0; column < 3; ++column) {
+                const Vec3<T> jcol { diagonal(0, column), diagonal(1, column),
+                    diagonal(2, column) };
+                const Vec3<T> c
+                    = jacobian_correction_action(w, translation, beta, beta_dot, theta2, jcol);
+                coupling(0, column) = c.x;
+                coupling(1, column) = c.y;
+                coupling(2, column) = c.z;
+            }
+        }
+
+        // clang-format off
+        /**
+         * @brief Dense @f$6\times6@f$ row-major right Jacobian of this pose's logarithm,
+         * `output[row * 6 + column]` in angular-first @f$(\phi,\rho)@f$ order.
+         * @see log_right_jacobian(Mat3<T>&, Mat3<T>&) const
+         */
+        // clang-format on
+        ARTICULUS_HD void log_right_jacobian(T* output) const
+        {
+            Mat3<T> diagonal;
+            Mat3<T> coupling;
+            log_right_jacobian(diagonal, coupling);
+            for (int row = 0; row < 3; ++row) {
+                for (int column = 0; column < 3; ++column) {
+                    const T entry = diagonal(row, column);
+                    output[row * 6 + column] = entry;
+                    output[row * 6 + (column + 3)] = T(0);
+                    output[(row + 3) * 6 + column] = coupling(row, column);
+                    output[(row + 3) * 6 + (column + 3)] = entry;
+                }
+            }
         }
 
         // clang-format off
@@ -422,7 +509,9 @@ namespace articulus
          * @brief The 6D-rotation-plus-translation decoder: @f$z=(a,b,t)\in\R^9@f$ to a pose,
          * @f$R=[r_1\ r_2\ r_3]@f$ with @f$r_1=a/\|a\|@f$, @f$r_2=c/\|c\|@f$,
          * @f$c=b-(r_1\cdot b)r_1@f$, @f$r_3=r_1\times r_2@f$, and translation @f$t@f$ directly.
-         * Degenerate when @f$a\approx0@f$ or @f$a,b@f$ are nearly collinear (then @f$c\approx0@f$).
+         * Ill-conditioned when @f$a\approx0@f$ or @f$a,b@f$ are nearly collinear (then
+         * @f$c\approx0@f$); where the rotation is undefined (`SO3::gram_schmidt_degenerate`:
+         * @f$a=0@f$, or @f$c@f$ only rounding error) the pose and the derivatives are NaN.
          * @guide{math,Section "Differentiating geometric operations"}
          */
         // clang-format on
@@ -430,6 +519,11 @@ namespace articulus
         {
             const Vec3<T> r1 = z.a.normalized();
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            if (SO3<T>::gram_schmidt_degenerate(z.a, z.b, c)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return { SO3<T>(Mat3<T> { nan, nan, nan, nan, nan, nan, nan, nan, nan }),
+                    { nan, nan, nan } };
+            }
             const Vec3<T> r2 = c.normalized();
             const Vec3<T> r3 = r1.cross(r2);
             return { SO3<T>(Mat3<T> { r1.x, r2.x, r3.x, r1.y, r2.y, r3.y, r1.z, r2.z, r3.z }),
@@ -458,6 +552,10 @@ namespace articulus
             const T a_norm = z.a.norm();
             const Vec3<T> r1 = z.a / a_norm;
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            if (SO3<T>::gram_schmidt_degenerate(z.a, z.b, c)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return { { nan, nan, nan }, { nan, nan, nan } };
+            }
             const T c_norm = c.norm();
             const Vec3<T> r2 = c / c_norm;
             const Vec3<T> r3 = r1.cross(r2);
@@ -488,6 +586,10 @@ namespace articulus
             const T a_norm = z.a.norm();
             const Vec3<T> r1 = z.a / a_norm;
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            if (SO3<T>::gram_schmidt_degenerate(z.a, z.b, c)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                return { { nan, nan, nan }, { nan, nan, nan }, { nan, nan, nan } };
+            }
             const T c_norm = c.norm();
             const Vec3<T> r2 = c / c_norm;
             const Vec3<T> r3 = r1.cross(r2);

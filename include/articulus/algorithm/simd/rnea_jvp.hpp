@@ -42,8 +42,8 @@ namespace articulus::simd
                     const T* pack_dq = block.input(dq, nv);
                     const T* pack_dv = block.input(dv, nv);
                     const T* pack_da = block.input(da, nv);
-                    T* pack_tau = block.output(nv);
-                    T* pack_dtau = block.output(nv);
+                    T* pack_tau = block.output_uninitialized(nv);
+                    T* pack_dtau = block.output_uninitialized(nv);
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_v,
                         pack_a, packed_robot, external_forces, pack_tau };
                     context.slot = worker;

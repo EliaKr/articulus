@@ -294,11 +294,13 @@ def _batch_calls(model, contacts, frames):
         "body_jacobian_cuda": lambda b: cu.body_jacobian_cuda(b, body, reference=lwa),
         "body_jacobian_time_derivative_cuda": lambda b: cu.body_jacobian_time_derivative_cuda(b, body, lwa),
         "body_jacobian_vjp_cuda": lambda b: cu.body_jacobian_vjp_cuda(b, body, like(cu.body_jacobian_cuda(b, body))),
+        "body_velocity_derivatives_cuda": lambda b: cu.body_velocity_derivatives_cuda(b, body, lwa),
         "frame_jacobian_cuda": lambda b: cu.frame_jacobian_cuda(b, frame, reference=lwa),
         "frame_jacobian_jvp_cuda": lambda b: cu.frame_jacobian_jvp_cuda(b, frame),
         "frame_jacobian_time_derivative_cuda": lambda b: cu.frame_jacobian_time_derivative_cuda(b, frame, lwa),
         "frame_jacobian_vjp_cuda": lambda b: cu.frame_jacobian_vjp_cuda(
             b, frame, like(cu.frame_jacobian_cuda(b, frame))),
+        "frame_velocity_derivatives_cuda": lambda b: cu.frame_velocity_derivatives_cuda(b, frame, lwa),
         "frame_kinematics_cuda": lambda b: cu.frame_kinematics_cuda(
             b, frames, velocity=True, acceleration=True, reference=arti.ReferenceFrame.WORLD),
         "frame_kinematics_jvp_cuda": lambda b: cu.frame_kinematics_jvp_cuda(b, frames, velocity=True, acceleration=True),
@@ -426,7 +428,10 @@ def test_every_batch_binding_is_checked():
         pytest.skip("no CUDA build")
     model, contacts, frames = _model()
     checked = {name.split(" ")[0] for name in _batch_calls(model, contacts, frames)}
-    bindings = {name for name in dir(cu) if name.endswith("_cuda") and not name.startswith(("se3_", "so3_", "se2_"))}
+    # The private bindings (a leading underscore) are articulus.torch's kept-state pairs, checked by
+    # its own tests.
+    bindings = {name for name in dir(cu) if name.endswith("_cuda")
+                and not name.startswith(("se3_", "so3_", "se2_", "_"))}
     bindings |= {name for name in dir(cu.Batch) if name.endswith("_cuda")}
     # The state uploads run before every call (_upload); every other one is checked by name.
     state = {"upload_cuda", "upload_tangents_cuda", "upload_cotangents_cuda", "upload_contact_forces_cuda",

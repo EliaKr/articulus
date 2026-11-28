@@ -9,10 +9,14 @@
 //   (dq, dv), (dq, dv) and (dq, dv, 1)   vs their dense Jacobians + matvec
 //
 // Pinocchio has no matrix-free products; its rows are the dense baselines.
+//
+// With several --threads, CPU-<N>T runs the four dynamics products (RNEA-jvp, M-matvec, ABA-jvp,
+// Minv-matvec) over the batch and Pinocchio-<N>T their dense baselines.
 
 #include "families.hpp"
 #include "matvec.hpp"
 #include "products.hpp"
+#include "rows.hpp"
 #include <articulus/algorithm/center_of_mass.hpp>
 #include <articulus/algorithm/frame_kinematics.hpp>
 #include <articulus/algorithm/simd/center_of_mass.hpp>
@@ -48,6 +52,7 @@
 #include <articulus/simd.hpp>
 
 #include <cstddef>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -155,6 +160,61 @@ namespace articulus::benchmarks
                 { { &fast, &dense } });
         }
 
+        template <class T> struct JvpWorker
+        {
+            explicit JvpWorker(const Model<T>& model) : workspace(model), jvp(model) { }
+
+            Workspace<T> workspace;
+            JvpWorkspace<T> jvp;
+        };
+
+        // CPU-<N>T rows of the matrix-free products: the scalar product of every robot, each with
+        // its own inputs and tangent, on --threads workers. A robot's slot holds the product
+        // (the checksum, as on the other backends), then the primal.
+        template <class T>
+        void cpu_loop_rows(
+            const Options& options, const Model<T>& model, const BatchState<T>& state)
+        {
+            if (!report().wants_backend("CPU-loop")) {
+                return;
+            }
+            const int robots = options.robots;
+            const std::size_t nq = static_cast<std::size_t>(model.nq());
+            const std::size_t n = static_cast<std::size_t>(model.nv());
+            const std::size_t slot = 2 * n;
+            const RobotInputs<T> in = pack_robots(model, state, robots);
+            const Tangents<T> t(model.nv(), robots);
+            std::vector<T> out(slot * static_cast<std::size_t>(robots));
+            const auto loop = [&](std::string_view algorithm, auto&& product) {
+                loop_row(
+                    options, "CPU-loop", algorithm,
+                    [&] { return std::make_unique<JvpWorker<T>>(model); },
+                    [&](JvpWorker<T>& w, int robot) {
+                        const std::size_t r = static_cast<std::size_t>(robot);
+                        product(w, r, out.data() + r * slot);
+                    },
+                    [&] { return checksum_entries(out.data(), n); });
+            };
+            loop("RNEA-jvp", [&](JvpWorker<T>& w, std::size_t r, T* o) {
+                articulus::rnea_jvp(model, w.workspace, w.jvp, in.q.data() + r * nq,
+                    in.v.data() + r * n, in.a.data() + r * n, t.dq.data() + r * n,
+                    t.dv.data() + r * n, t.da.data() + r * n, o + n, o);
+            });
+            loop("M-matvec", [&](JvpWorker<T>& w, std::size_t r, T* o) {
+                articulus::mass_matvec(
+                    model, w.workspace, w.jvp, in.q.data() + r * nq, t.da.data() + r * n, o);
+            });
+            loop("ABA-jvp", [&](JvpWorker<T>& w, std::size_t r, T* o) {
+                articulus::aba_jvp(model, w.workspace, w.jvp, in.q.data() + r * nq,
+                    in.v.data() + r * n, in.tau.data() + r * n, t.dq.data() + r * n,
+                    t.dv.data() + r * n, t.dtau.data() + r * n, o + n, o);
+            });
+            loop("Minv-matvec", [&](JvpWorker<T>& w, std::size_t r, T* o) {
+                articulus::inverse_mass_matvec(
+                    model, w.workspace, w.jvp, in.q.data() + r * nq, t.dtau.data() + r * n, o);
+            });
+        }
+
         template <class T>
         void simd_rows(const Options& options, const Model<T>& model, const BatchState<T>& state)
         {
@@ -240,8 +300,7 @@ namespace articulus::benchmarks
         void pinocchio_rows(const Options& options, const ModelSpec& spec,
             const Model<double>& model, const BatchState<double>& state)
         {
-            const pinocchio::Model pin_model
-                = make_pinocchio_model(spec, options.free_floating_base);
+            const pinocchio::Model pin_model = make_pinocchio_model(spec);
             check_pinocchio_dimensions(model, pin_model, spec.name);
             pinocchio::Data data(pin_model);
             const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);
@@ -290,6 +349,65 @@ namespace articulus::benchmarks
                     return out[0];
                 },
                 checksum);
+
+            // The same dense routes over a batch (Pinocchio-<N>T): every robot's dense matrices,
+            // then its product into its slot. Every robot takes robot 0's tangent.
+            using Out = Eigen::Map<Eigen::VectorXd>;
+            const auto product_checksum
+                = [](const Eigen::VectorXd& product) { return checksum_matrix(product); };
+            const std::size_t n = static_cast<std::size_t>(pin_model.nv);
+            pinocchio_loop_row(
+                options, model, pin_model, state, "RNEA-deriv+CRBA+matvec", n,
+                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                    pinocchio::computeRNEADerivatives(pin_model, d, x.q, x.v, x.a);
+                },
+                [&](const pinocchio::Data& d, double* o) {
+                    Out y(o, pin_model.nv);
+                    y.noalias() = d.dtau_dq * dq;
+                    y.noalias() += d.dtau_dv * dv;
+                    y.noalias() += d.M.selfadjointView<Eigen::Upper>() * da;
+                },
+                [&](const pinocchio::Data& d) {
+                    return product_checksum(
+                        d.dtau_dq * dq + d.dtau_dv * dv + d.M.selfadjointView<Eigen::Upper>() * da);
+                });
+            pinocchio_loop_row(
+                options, model, pin_model, state, "CRBA+matvec", n,
+                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                    pinocchio::crba(pin_model, d, x.q);
+                },
+                [&](const pinocchio::Data& d, double* o) {
+                    Out(o, pin_model.nv).noalias() = d.M.selfadjointView<Eigen::Upper>() * da;
+                },
+                [&](const pinocchio::Data& d) {
+                    return product_checksum(d.M.selfadjointView<Eigen::Upper>() * da);
+                });
+            pinocchio_loop_row(
+                options, model, pin_model, state, "ABA-deriv+matvec", n,
+                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                    pinocchio::computeABADerivatives(pin_model, d, x.q, x.v, x.tau);
+                },
+                [&](const pinocchio::Data& d, double* o) {
+                    Out y(o, pin_model.nv);
+                    y.noalias() = d.ddq_dq * dq;
+                    y.noalias() += d.ddq_dv * dv;
+                    y.noalias() += d.Minv.selfadjointView<Eigen::Upper>() * dtau;
+                },
+                [&](const pinocchio::Data& d) {
+                    return product_checksum(d.ddq_dq * dq + d.ddq_dv * dv
+                        + d.Minv.selfadjointView<Eigen::Upper>() * dtau);
+                });
+            pinocchio_loop_row(
+                options, model, pin_model, state, "Minv+matvec", n,
+                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                    pinocchio::computeMinverse(pin_model, d, x.q);
+                },
+                [&](const pinocchio::Data& d, double* o) {
+                    Out(o, pin_model.nv).noalias() = d.Minv.selfadjointView<Eigen::Upper>() * dtau;
+                },
+                [&](const pinocchio::Data& d) {
+                    return product_checksum(d.Minv.selfadjointView<Eigen::Upper>() * dtau);
+                });
         }
 #endif
 
@@ -525,6 +643,7 @@ namespace articulus::benchmarks
             const Model<T> model = model_double.template cast<T>();
             const BatchState<T> state = make_state(model, options.robots, pose);
             cpu_rows(options, model, state);
+            cpu_loop_rows(options, model, state);
             simd_rows(options, model, state);
             frame_rows(options, model, state, targets.frame, targets.body);
             configuration_rows(options, model, state);

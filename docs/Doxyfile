@@ -1,41 +1,33 @@
-# Doxygen configuration for the public Articulus API.
-# Build with the `articulus_docs` CMake target (ARTICULUS_BUILD_DOCS=ON), or from the repository
-# root:
-#   doxygen docs/Doxyfile
-#   python3 scripts/doxygen/build_search_index.py docs/api/xml docs/api/html
-# The second step writes the ranked search index used by docs/doxygen/articulus-search.js.
+# Doxygen configuration for the public Articulus C++ API. Build from the repository root:
+#
+#     doxygen docs/Doxyfile
+#     python3 scripts/doxygen/cpp_reference.py docs/api/xml docs/reference/cpp
+#
+# Doxygen writes XML only; cpp_reference.py turns it into native Zensical Markdown pages
+# under docs/reference/cpp/.
 
 PROJECT_NAME           = "Articulus Dynamics"
 PROJECT_BRIEF          = "Low-latency rigid-body kinematics and dynamics"
-PROJECT_LOGO           = docs/assets/articulus_logo_small.png
-PROJECT_NUMBER         = "0.1.0"
 OUTPUT_DIRECTORY       = docs/api
 CREATE_SUBDIRS         = NO
 OUTPUT_LANGUAGE        = English
 FULL_PATH_NAMES        = YES
 STRIP_FROM_PATH        = .
+STRIP_FROM_INC_PATH    = include
+CASE_SENSE_NAMES       = YES
 
-INPUT                 = include/articulus \
-                        docs/doxygen/mainpage.md
-EXAMPLE_PATH          = examples
-IMAGE_PATH            = docs/assets
-HTML_EXTRA_FILES      = docs/doxygen/awesome/doxygen-awesome-darkmode-toggle.js \
-                        docs/doxygen/awesome/doxygen-awesome-fragment-copy-button.js \
-                        docs/doxygen/awesome/doxygen-awesome-paragraph-link.js \
-                        docs/doxygen/awesome/doxygen-awesome-interactive-toc.js \
-                        docs/doxygen/awesome/doxygen-awesome-tabs.js \
-                        docs/doxygen/articulus-search.js
-FILE_PATTERNS         = *.hpp *.md
-RECURSIVE             = YES
-EXCLUDE               = include/articulus/algorithm/detail
-EXCLUDE_PATTERNS      = */detail/*
+INPUT                  = include/articulus
+FILE_PATTERNS          = *.hpp
+RECURSIVE              = YES
+EXCLUDE                = include/articulus/algorithm/detail
+EXCLUDE_PATTERNS       = */detail/*
 
-USE_MDFILE_AS_MAINPAGE = docs/doxygen/mainpage.md
+# Hides protected and private class sections via @cond/@endcond
+FILTER_PATTERNS        = *.hpp="python3 scripts/doxygen/doxygen_filter.py"
+
 MARKDOWN_SUPPORT       = YES
-MARKDOWN_STRICT        = YES
-# Do not infer links from ordinary prose/code paths. File paths in the Markdown
-# are descriptive unless they are written as explicit Markdown links; this
-# avoids generated links to pages that are not part of this documentation set.
+MARKDOWN_ID_STYLE      = GITHUB
+# Do not infer links from ordinary prose and code paths
 AUTOLINK_SUPPORT       = NO
 BUILTIN_STL_SUPPORT    = YES
 TYPEDEF_HIDES_STRUCT   = YES
@@ -43,6 +35,8 @@ OPTIMIZE_OUTPUT_FOR_C  = NO
 JAVADOC_AUTOBRIEF      = YES
 MULTILINE_CPP_IS_BRIEF = YES
 INHERIT_DOCS           = YES
+
+# The public API, including classes and members without doc comments
 EXTRACT_ALL            = YES
 EXTRACT_PRIVATE        = NO
 EXTRACT_STATIC         = NO
@@ -52,32 +46,24 @@ SHOW_INCLUDE_FILES     = YES
 REFERENCES_RELATION    = NO
 REFERENCES_LINK_SOURCE = NO
 
-GENERATE_HTML          = YES
-HTML_OUTPUT            = html
 GENERATE_XML           = YES
 XML_OUTPUT             = xml
+XML_PROGRAMLISTING     = NO
+GENERATE_HTML          = NO
 GENERATE_LATEX         = NO
 GENERATE_MAN           = NO
 GENERATE_RTF           = NO
-GENERATE_TREEVIEW      = YES
-DISABLE_INDEX          = NO
-FULL_SIDEBAR           = NO
+HAVE_DOT               = NO
 
-# ---- Theme: Doxygen Awesome (sidebar-only variant, vendored in docs/doxygen/awesome) ----
-# articulus_search_index.js is produced by scripts/doxygen/build_search_index.py after doxygen
-# runs (the `docs` CMake target does both) and is copied next to the HTML output.
-HTML_COLORSTYLE        = LIGHT
-HTML_HEADER            = docs/doxygen/header.html
-HTML_EXTRA_STYLESHEET  = docs/doxygen/awesome/doxygen-awesome.css \
-                         docs/doxygen/awesome/doxygen-awesome-sidebar-only.css \
-                         docs/doxygen/articulus-theme.css
-
-QUIET                  = NO
+QUIET                  = YES
 WARN_IF_UNDOCUMENTED   = NO
 WARN_IF_DOC_ERROR      = YES
 WARN_LOGFILE           = docs/api/doxygen-warnings.log
 WARN_AS_ERROR          = NO
 
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
 PREDEFINED             = ARTICULUS_HD= \
                          ARTICULUS_FORCEINLINE= \
                          ARTICULUS_CUDA_CONSTANT= \
@@ -86,37 +72,7 @@ PREDEFINED             = ARTICULUS_HD= \
                          __global__= \
                          __forceinline__=
 
-
-# ---- Markdown math, formulas, and graphs -------------------------------------------
-# The Markdown docs use GitHub-style $...$, $`...`$ and fenced math blocks; the filter turns them into
-# Doxygen formulas. Headers use \f$...\f$ and \f[...\f] directly.
-FILTER_PATTERNS        = *.md=scripts/doxygen/md_math_filter.py
-MARKDOWN_ID_STYLE      = GITHUB
-USE_MATHJAX            = YES
-MATHJAX_VERSION        = MathJax_3
-MATHJAX_FORMAT         = chtml
-MATHJAX_EXTENSIONS     = ams boldsymbol
-FORMULA_MACROFILE      = docs/doxygen/formula_macros.tex
-HAVE_DOT               = YES
-DOT_IMAGE_FORMAT       = svg
-INTERACTIVE_SVG        = NO
-CLASS_GRAPH            = YES
-COLLABORATION_GRAPH    = YES
-UML_LOOK               = YES
-TEMPLATE_RELATIONS     = YES
-INCLUDE_GRAPH          = YES
-INCLUDED_BY_GRAPH      = YES
-GRAPHICAL_HIERARCHY    = YES
-CALL_GRAPH             = NO
-CALLER_GRAPH           = NO
-DOT_GRAPH_MAX_NODES    = 40
-SORT_MEMBER_DOCS       = NO
-SORT_BRIEF_DOCS        = YES
-SHOW_NAMESPACES        = YES
-GENERATE_TODOLIST      = YES
-SEARCHENGINE           = YES
-
-# Structured sections for the API comments (see docs/developers.md, "Documenting the API").
+# Structured sections for the API comments (see docs/developers/documentation.md)
 ALIASES               += "math=\par Mathematical definition^^" \
                          "frames=\par Frames and conventions^^" \
                          "impl=\par Implementation notes^^" \
@@ -124,7 +80,9 @@ ALIASES               += "math=\par Mathematical definition^^" \
                          "hint=\par Hints^^" \
                          "layout=\par Memory layout^^" \
                          "failure=\par Failure behaviour^^" \
-                         "guide{2}=\par Reference^^ \2 of <a href=\"../../articulus_\1.pdf\">articulus_\1.pdf</a>^^"
+                         "guide{2}=\par Reference^^ \2 of <a href=\"articulus_\1.pdf\">articulus_\1.pdf</a>^^"
 
-EXCLUDE_SYMBOLS        = articulus::detail articulus::detail::* articulus::simd::detail \
-                         articulus::simd::detail::* articulus::cuda::detail articulus::cuda::detail::*
+EXCLUDE_SYMBOLS        = articulus::detail articulus::detail::* \
+                         articulus::math::detail articulus::math::detail::* \
+                         articulus::simd::detail articulus::simd::detail::* \
+                         articulus::cuda::detail articulus::cuda::detail::*

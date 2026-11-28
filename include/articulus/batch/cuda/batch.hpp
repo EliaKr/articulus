@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -30,6 +31,23 @@
 
 namespace articulus::cuda
 {
+
+    // clang-format off
+    /**
+     * @brief How CRBA and the inverse mass matrix write their per-robot `nv x nv` outputs.
+     *
+     * `staged`: coordinate-major into the batch's staging array, then transposed into the
+     * robot-major output (coalesced on both sides, one extra pass over the matrices). `direct`:
+     * straight into the output (one thread per robot, uncoalesced). `automatic` stages from a warp
+     * of robots on; the crossover depends on the GPU and the robot, so either can be forced.
+     */
+    // clang-format on
+    enum class MatrixStaging
+    {
+        automatic,
+        staged,
+        direct,
+    };
 
     // clang-format off
     /**
@@ -53,6 +71,8 @@ namespace articulus::cuda
         // one robot per thread, while the whole batch fits on the device at once (threads_per_block
         // does not apply to those launches). False always uses the workspace kernels.
         bool block_scratch { true };
+        // CRBA's and the inverse mass matrix's output path (see MatrixStaging).
+        MatrixStaging matrix_staging { MatrixStaging::automatic };
 
         static constexpr LaunchConfig automatic_config() { return { automatic }; }
     };
@@ -131,6 +151,19 @@ namespace articulus::cuda
         template <class T> struct ConstraintAccess;
         template <class T> struct StepAccess;
         template <class T> struct ConfigurationAccess;
+        template <class T> struct RneaStateAccess;
+        template <class T>
+        void aba_keep_factors(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
+        template <class T>
+        void aba_vjp_from_factors(const DeviceModel<T>&, Batch<T>&, const T*, cudaStream_t);
+        template <class T>
+        void inverse_mass_matvec_keep_factors(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
+        template <class T>
+        void inverse_mass_matvec_vjp_from_factors(
+            const DeviceModel<T>&, Batch<T>&, const T*, cudaStream_t);
+        template <class T> void rnea_keep_state(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
+        template <class T>
+        void rnea_vjp_from_state(const DeviceModel<T>&, Batch<T>&, const T*, cudaStream_t);
     } // namespace detail
 
     template <class T> void forward_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -173,18 +206,23 @@ namespace articulus::cuda
 
     template <class T> void aba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void rnea_derivatives(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void rnea_derivatives(const DeviceModel<T>&, Batch<T>&, bool, cudaStream_t);
+    /** @cond */
     // Internal: dtau/dq alone at v = 0 and without gravity, into the batch's dtau/dq; the
     // batch's v must be zero and its dtau/dv is left untouched (src/cuda/derivatives.cu).
     template <class T>
     void rnea_derivatives_at_rest(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    /** @endcond */
     template <class T> void inverse_mass_matrix(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void aba_derivatives(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T> void crba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    /** @cond */
     // Internal: crba, skipped on the device when *only_if is zero (a flag a kernel set), so the
     // host never waits to decide; the mass matrix is not marked computed (src/cuda/crba.cu).
     template <class T>
     void crba_if(const DeviceModel<T>&, Batch<T>&, const int* only_if, cudaStream_t);
+    /** @endcond */
 
     template <class T> void rnea_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void mass_matvec(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -230,6 +268,71 @@ namespace articulus::cuda
             }
         }
 
+        // Device memory from cudaMalloc, freed with its owner, so a constructor or a reallocation
+        // that throws leaks nothing and leaves nothing dangling. It converts to `get()`, the memory
+        // the kernels use: the owned memory, or memory bound in its place (Batch::bind), which it
+        // never frees.
+        template <class T> class DeviceBuffer
+        {
+        public:
+            DeviceBuffer() = default;
+            explicit DeviceBuffer(T* owned) noexcept : owned_(owned), data_(owned) { }
+            DeviceBuffer(DeviceBuffer&& other) noexcept :
+                owned_(std::exchange(other.owned_, nullptr)),
+                data_(std::exchange(other.data_, nullptr))
+            { }
+
+            DeviceBuffer& operator=(DeviceBuffer&& other) noexcept
+            {
+                if (this != &other) {
+                    reset();
+                    owned_ = std::exchange(other.owned_, nullptr);
+                    data_ = std::exchange(other.data_, nullptr);
+                }
+                return *this;
+            }
+
+            DeviceBuffer& operator=(std::nullptr_t) noexcept
+            {
+                reset();
+                return *this;
+            }
+
+            DeviceBuffer(const DeviceBuffer&) = delete;
+            DeviceBuffer& operator=(const DeviceBuffer&) = delete;
+            ~DeviceBuffer() { reset(); }
+
+            T* get() const noexcept { return data_; }
+            operator T*() const& noexcept { return data_; }
+            // A temporary's memory is freed at the end of the expression: no pointer to it.
+            operator T*() && = delete;
+
+            // Frees the owned memory; the buffer is empty after it, bound or not.
+            void reset() noexcept
+            {
+                if (owned_ != nullptr) {
+                    cudaFree(owned_);
+                }
+                owned_ = nullptr;
+                data_ = nullptr;
+            }
+
+            // The owned memory, handed over to the caller.
+            T* release() noexcept
+            {
+                data_ = nullptr;
+                return std::exchange(owned_, nullptr);
+            }
+
+            void bind(T* data) noexcept { data_ = data; }
+            void unbind() noexcept { data_ = owned_; }
+
+        private:
+            T* owned_ { nullptr };
+            T* data_ { nullptr };
+        };
+
+        // `count` values of device memory the caller frees with cudaFree.
         template <class T> T* allocate(std::size_t count)
         {
             if (count == 0) {
@@ -240,16 +343,29 @@ namespace articulus::cuda
             return result;
         }
 
-        template <class T> T* allocate_zeroed(std::size_t count)
+        template <class T> DeviceBuffer<T> allocate_buffer(std::size_t count)
         {
-            T* result = allocate<T>(count);
+            return DeviceBuffer<T>(allocate<T>(count));
+        }
+
+        template <class T> DeviceBuffer<T> allocate_zeroed_buffer(std::size_t count)
+        {
+            DeviceBuffer<T> result = allocate_buffer<T>(count);
             if (result != nullptr) {
                 check(cudaMemset(result, 0, count * sizeof(T)), "cudaMemset");
             }
             return result;
         }
 
-        template <class T> void copy_to_device(T* destination, const T* source, std::size_t count)
+        // A parameter type that takes no part in deduction: a DeviceBuffer converts to it.
+        template <class T> struct NotDeduced
+        {
+            using type = T;
+        };
+
+        template <class T>
+        void copy_to_device(
+            typename NotDeduced<T>::type* destination, const T* source, std::size_t count)
         {
             if (count == 0) {
                 return;
@@ -351,36 +467,36 @@ namespace articulus::cuda
             host_frames_(model.frames())
         {
             const ModelView<T> host = model.view();
-            d_parent_ = detail::allocate<std::int32_t>(njoints_);
-            d_joint_models_ = detail::allocate<JointModelView<T>>(njoints_);
-            d_Xtree_ = detail::allocate<SpatialTransform<T>>(njoints_);
-            d_inertia_ = detail::allocate<SpatialInertia<T>>(njoints_);
-            d_compact_inertia_ = detail::allocate<CompactInertia<T>>(njoints_);
-            d_q_index_ = detail::allocate<std::int32_t>(njoints_);
-            d_v_index_ = detail::allocate<std::int32_t>(njoints_);
-            d_joint_nq_ = detail::allocate<std::int32_t>(njoints_);
-            d_joint_nv_ = detail::allocate<std::int32_t>(njoints_);
+            d_parent_ = detail::allocate_buffer<std::int32_t>(njoints_);
+            d_joint_models_ = detail::allocate_buffer<JointModelView<T>>(njoints_);
+            d_Xtree_ = detail::allocate_buffer<SpatialTransform<T>>(njoints_);
+            d_inertia_ = detail::allocate_buffer<SpatialInertia<T>>(njoints_);
+            d_compact_inertia_ = detail::allocate_buffer<CompactInertia<T>>(njoints_);
+            d_q_index_ = detail::allocate_buffer<std::int32_t>(njoints_);
+            d_v_index_ = detail::allocate_buffer<std::int32_t>(njoints_);
+            d_joint_nq_ = detail::allocate_buffer<std::int32_t>(njoints_);
+            d_joint_nv_ = detail::allocate_buffer<std::int32_t>(njoints_);
             d_joint_subspaces_
-                = detail::allocate<SpatialMotion<T>>(static_cast<std::size_t>(njoints_) * 6);
-            d_inertia_matrix_ = detail::allocate<SpatialMatrix6<T>>(njoints_);
-            d_joint_inertia_tolerance_ = detail::allocate<T>(njoints_);
-            d_parent_v_index_ = detail::allocate<std::int32_t>(njoints_);
-            d_parent_dimension_ = detail::allocate<std::int32_t>(njoints_);
-            d_coordinate_parent_ = detail::allocate<std::int32_t>(host.nv);
+                = detail::allocate_buffer<SpatialMotion<T>>(static_cast<std::size_t>(njoints_) * 6);
+            d_inertia_matrix_ = detail::allocate_buffer<SpatialMatrix6<T>>(njoints_);
+            d_joint_inertia_tolerance_ = detail::allocate_buffer<T>(njoints_);
+            d_parent_v_index_ = detail::allocate_buffer<std::int32_t>(njoints_);
+            d_parent_dimension_ = detail::allocate_buffer<std::int32_t>(njoints_);
+            d_coordinate_parent_ = detail::allocate_buffer<std::int32_t>(host.nv);
             d_joint_subspace_kind_
-                = detail::allocate<SubspaceKind>(static_cast<std::size_t>(njoints_) * 6);
-            d_joint_info_ = detail::allocate<JointInfoView<T>>(njoints_);
+                = detail::allocate_buffer<SubspaceKind>(static_cast<std::size_t>(njoints_) * 6);
+            d_joint_info_ = detail::allocate_buffer<JointInfoView<T>>(njoints_);
             const articulus::detail::SubtreeColumns subtree
                 = articulus::detail::build_subtree_columns(model);
             subtree_total_ = subtree.offset.back();
             const std::size_t ancestor_total
                 = static_cast<std::size_t>(host.ancestor_column_offset[njoints_]);
-            d_ancestor_column_offset_ = detail::allocate<std::int32_t>(njoints_ + 1);
-            d_ancestor_columns_ = detail::allocate<std::int32_t>(ancestor_total);
-            d_subtree_column_offset_ = detail::allocate<std::int32_t>(njoints_ + 1);
-            d_subtree_columns_ = detail::allocate<std::int32_t>(subtree.columns.size());
-            d_subtree_child_offset_ = detail::allocate<std::int32_t>(njoints_);
-            d_minv_carry_slot_ = detail::allocate<std::int32_t>(njoints_);
+            d_ancestor_column_offset_ = detail::allocate_buffer<std::int32_t>(njoints_ + 1);
+            d_ancestor_columns_ = detail::allocate_buffer<std::int32_t>(ancestor_total);
+            d_subtree_column_offset_ = detail::allocate_buffer<std::int32_t>(njoints_ + 1);
+            d_subtree_columns_ = detail::allocate_buffer<std::int32_t>(subtree.columns.size());
+            d_subtree_child_offset_ = detail::allocate_buffer<std::int32_t>(njoints_);
+            d_minv_carry_slot_ = detail::allocate_buffer<std::int32_t>(njoints_);
             minv_carry_slots_ = subtree.carry_slots;
             detail::copy_to_device(d_ancestor_column_offset_, host.ancestor_column_offset,
                 static_cast<std::size_t>(njoints_) + 1);
@@ -393,11 +509,11 @@ namespace articulus::cuda
                 static_cast<std::size_t>(njoints_));
             detail::copy_to_device(
                 d_minv_carry_slot_, subtree.carry_slot.data(), static_cast<std::size_t>(njoints_));
-            d_lower_q_limits_ = detail::allocate<T>(host.nq);
-            d_upper_q_limits_ = detail::allocate<T>(host.nq);
-            d_velocity_limits_ = detail::allocate<T>(host.nv);
-            d_effort_limits_ = detail::allocate<T>(host.nv);
-            d_frames_ = detail::allocate<FrameModelView<T>>(nframes_);
+            d_lower_q_limits_ = detail::allocate_buffer<T>(host.nq);
+            d_upper_q_limits_ = detail::allocate_buffer<T>(host.nq);
+            d_velocity_limits_ = detail::allocate_buffer<T>(host.nv);
+            d_effort_limits_ = detail::allocate_buffer<T>(host.nv);
+            d_frames_ = detail::allocate_buffer<FrameModelView<T>>(nframes_);
             detail::copy_to_device(d_parent_, host.parent, njoints_);
             detail::copy_to_device(d_joint_models_, host.joint_models, njoints_);
             detail::copy_to_device(d_Xtree_, host.Xtree, njoints_);
@@ -455,41 +571,6 @@ namespace articulus::cuda
         DeviceModel(const DeviceModel&) = delete;
         DeviceModel& operator=(const DeviceModel&) = delete;
 
-        ~DeviceModel()
-        {
-            cudaFree(d_parent_);
-            cudaFree(d_joint_models_);
-            cudaFree(d_Xtree_);
-            cudaFree(d_inertia_);
-            cudaFree(d_compact_inertia_);
-            cudaFree(d_q_index_);
-            cudaFree(d_v_index_);
-            cudaFree(d_joint_nq_);
-            cudaFree(d_joint_nv_);
-            cudaFree(d_joint_subspaces_);
-            cudaFree(d_inertia_matrix_);
-            cudaFree(d_joint_inertia_tolerance_);
-            cudaFree(d_parent_v_index_);
-            cudaFree(d_parent_dimension_);
-            cudaFree(d_coordinate_parent_);
-            cudaFree(d_joint_subspace_kind_);
-            cudaFree(d_ancestor_column_offset_);
-            cudaFree(d_ancestor_columns_);
-            cudaFree(d_subtree_column_offset_);
-            cudaFree(d_subtree_columns_);
-            cudaFree(d_subtree_child_offset_);
-            cudaFree(d_minv_carry_slot_);
-            cudaFree(d_joint_info_);
-            cudaFree(d_lower_q_limits_);
-            cudaFree(d_upper_q_limits_);
-            cudaFree(d_velocity_limits_);
-            cudaFree(d_effort_limits_);
-            cudaFree(d_frames_);
-            for (void* pointer : extra_allocations_) {
-                cudaFree(pointer);
-            }
-        }
-
         ModelView<T> view() const { return view_; }
         bool has_mimic() const { return view_.nmimic > 0; }
         const MimicLayout<T>& mimic_layout() const { return layout_; }
@@ -514,11 +595,13 @@ namespace articulus::cuda
 
         template <class Element> Element* upload_extra(const std::vector<Element>& host)
         {
-            Element* device = detail::allocate<Element>(host.size());
-            extra_allocations_.push_back(device);
+            detail::DeviceBuffer<Element> buffer = detail::allocate_buffer<Element>(host.size());
             if (!host.empty()) {
-                detail::copy_to_device(device, host.data(), host.size());
+                detail::copy_to_device(buffer.get(), host.data(), host.size());
             }
+            Element* device = buffer.get();
+            extra_allocations_.emplace_back(); // may throw: before the buffer is handed over
+            extra_allocations_.back() = detail::DeviceBuffer<void>(buffer.release());
             return device;
         }
 
@@ -593,7 +676,7 @@ namespace articulus::cuda
             tree_ = std::make_unique<DeviceModel>(model.independent_copy());
         }
 
-        std::vector<void*> extra_allocations_;
+        std::vector<detail::DeviceBuffer<void>> extra_allocations_;
         MimicLayout<T> layout_ { };
         std::unique_ptr<DeviceModel> tree_;
         int tree_nv_ { };
@@ -602,34 +685,34 @@ namespace articulus::cuda
         int njoints_ { };
         int nframes_ { };
         std::vector<FrameModelView<T>> host_frames_;
-        std::int32_t* d_parent_ { };
-        JointModelView<T>* d_joint_models_ { };
-        SpatialTransform<T>* d_Xtree_ { };
-        SpatialInertia<T>* d_inertia_ { };
-        CompactInertia<T>* d_compact_inertia_ { };
-        std::int32_t* d_q_index_ { };
-        std::int32_t* d_v_index_ { };
-        std::int32_t* d_joint_nq_ { };
-        std::int32_t* d_joint_nv_ { };
-        SpatialMotion<T>* d_joint_subspaces_ { };
-        SpatialMatrix6<T>* d_inertia_matrix_ { };
-        T* d_joint_inertia_tolerance_ { };
-        std::int32_t* d_parent_v_index_ { };
-        std::int32_t* d_parent_dimension_ { };
-        std::int32_t* d_coordinate_parent_ { };
-        SubspaceKind* d_joint_subspace_kind_ { };
-        std::int32_t* d_ancestor_column_offset_ { };
-        std::int32_t* d_ancestor_columns_ { };
-        std::int32_t* d_subtree_column_offset_ { };
-        std::int32_t* d_minv_carry_slot_ { };
-        std::int32_t* d_subtree_columns_ { };
-        std::int32_t* d_subtree_child_offset_ { };
-        JointInfoView<T>* d_joint_info_ { };
-        T* d_lower_q_limits_ { };
-        T* d_upper_q_limits_ { };
-        T* d_velocity_limits_ { };
-        T* d_effort_limits_ { };
-        FrameModelView<T>* d_frames_ { };
+        detail::DeviceBuffer<std::int32_t> d_parent_;
+        detail::DeviceBuffer<JointModelView<T>> d_joint_models_;
+        detail::DeviceBuffer<SpatialTransform<T>> d_Xtree_;
+        detail::DeviceBuffer<SpatialInertia<T>> d_inertia_;
+        detail::DeviceBuffer<CompactInertia<T>> d_compact_inertia_;
+        detail::DeviceBuffer<std::int32_t> d_q_index_;
+        detail::DeviceBuffer<std::int32_t> d_v_index_;
+        detail::DeviceBuffer<std::int32_t> d_joint_nq_;
+        detail::DeviceBuffer<std::int32_t> d_joint_nv_;
+        detail::DeviceBuffer<SpatialMotion<T>> d_joint_subspaces_;
+        detail::DeviceBuffer<SpatialMatrix6<T>> d_inertia_matrix_;
+        detail::DeviceBuffer<T> d_joint_inertia_tolerance_;
+        detail::DeviceBuffer<std::int32_t> d_parent_v_index_;
+        detail::DeviceBuffer<std::int32_t> d_parent_dimension_;
+        detail::DeviceBuffer<std::int32_t> d_coordinate_parent_;
+        detail::DeviceBuffer<SubspaceKind> d_joint_subspace_kind_;
+        detail::DeviceBuffer<std::int32_t> d_ancestor_column_offset_;
+        detail::DeviceBuffer<std::int32_t> d_ancestor_columns_;
+        detail::DeviceBuffer<std::int32_t> d_subtree_column_offset_;
+        detail::DeviceBuffer<std::int32_t> d_minv_carry_slot_;
+        detail::DeviceBuffer<std::int32_t> d_subtree_columns_;
+        detail::DeviceBuffer<std::int32_t> d_subtree_child_offset_;
+        detail::DeviceBuffer<JointInfoView<T>> d_joint_info_;
+        detail::DeviceBuffer<T> d_lower_q_limits_;
+        detail::DeviceBuffer<T> d_upper_q_limits_;
+        detail::DeviceBuffer<T> d_velocity_limits_;
+        detail::DeviceBuffer<T> d_effort_limits_;
+        detail::DeviceBuffer<FrameModelView<T>> d_frames_;
         ModelView<T> view_ { };
     };
 
@@ -651,160 +734,46 @@ namespace articulus::cuda
             batch_size_(checked_batch_size(batch_size)),
             frame_descriptors_(model.host_frames()),
             launch_config_(detail::validate_launch_config(launch_config)),
-            q_(detail::allocate<T>(static_cast<std::size_t>(model_.nq) * batch_size_)),
-            v_device_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
-            a_device_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
-            tau_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
-            Xup_(detail::allocate<SpatialTransform<T>>(
+            q_(detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nq) * batch_size_)),
+            v_device_(
+                detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
+            a_device_(
+                detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
+            tau_(detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
+            Xup_(detail::allocate_buffer<SpatialTransform<T>>(
                 static_cast<std::size_t>(model_.njoints) * batch_size_)),
-            v_(detail::allocate<SpatialMotion<T>>(
+            v_(detail::allocate_buffer<SpatialMotion<T>>(
                 static_cast<std::size_t>(model_.njoints) * batch_size_)),
-            a_(detail::allocate<SpatialMotion<T>>(
+            a_(detail::allocate_buffer<SpatialMotion<T>>(
                 static_cast<std::size_t>(model_.njoints) * batch_size_)),
-            c_(detail::allocate<SpatialMotion<T>>(
+            c_(detail::allocate_buffer<SpatialMotion<T>>(
                 static_cast<std::size_t>(model_.njoints) * batch_size_)),
-            f_(detail::allocate<SpatialForce<T>>(
+            f_(detail::allocate_buffer<SpatialForce<T>>(
                 static_cast<std::size_t>(model_.njoints) * batch_size_)),
-            pose_(detail::allocate<SE3<T>>(static_cast<std::size_t>(model_.njoints) * batch_size_)),
-            frame_v_(detail::allocate<SpatialMotion<T>>(
+            pose_(detail::allocate_buffer<SE3<T>>(
+                static_cast<std::size_t>(model_.njoints) * batch_size_)),
+            frame_v_(detail::allocate_buffer<SpatialMotion<T>>(
                 static_cast<std::size_t>(model_.nframes) * batch_size_)),
-            frame_a_(detail::allocate<SpatialMotion<T>>(
+            frame_a_(detail::allocate_buffer<SpatialMotion<T>>(
                 static_cast<std::size_t>(model_.nframes) * batch_size_)),
-            articulated_inertia_(detail::allocate<SpatialMatrix6<T>>(
+            articulated_inertia_(detail::allocate_buffer<SpatialMatrix6<T>>(
                 static_cast<std::size_t>(model_.njoints) * batch_size_)),
-            articulated_U_(detail::allocate<SpatialForce<T>>(
+            articulated_U_(detail::allocate_buffer<SpatialForce<T>>(
                 static_cast<std::size_t>(model_.njoints) * 6 * batch_size_)),
-            articulated_bias_(detail::allocate<SpatialForce<T>>(
+            articulated_bias_(detail::allocate_buffer<SpatialForce<T>>(
                 static_cast<std::size_t>(model_.njoints) * batch_size_)),
-            articulated_D_factor_(
-                detail::allocate<T>(static_cast<std::size_t>(model_.njoints) * 36 * batch_size_)),
+            articulated_D_factor_(detail::allocate_buffer<T>(
+                static_cast<std::size_t>(model_.njoints) * 36 * batch_size_)),
             articulated_D_inverse_scalar_(
-                detail::allocate<T>(static_cast<std::size_t>(model_.njoints) * batch_size_)),
-            articulated_u_(
-                detail::allocate<T>(static_cast<std::size_t>(model_.njoints) * 6 * batch_size_)),
-            crba_composite_inertia_(detail::allocate<SpatialInertia<T>>(
+                detail::allocate_buffer<T>(static_cast<std::size_t>(model_.njoints) * batch_size_)),
+            articulated_u_(detail::allocate_buffer<T>(
+                static_cast<std::size_t>(model_.njoints) * 6 * batch_size_)),
+            crba_composite_inertia_(detail::allocate_buffer<SpatialInertia<T>>(
                 static_cast<std::size_t>(model_.njoints) * batch_size_))
         { }
 
         Batch(const Batch&) = delete;
         Batch& operator=(const Batch&) = delete;
-
-        ~Batch()
-        {
-            for (std::size_t index = 0; index < own_arrays_.size(); ++index) {
-                if (own_arrays_[index] != nullptr) {
-                    array_member(static_cast<BatchArray>(index)) = own_arrays_[index];
-                }
-            }
-            cudaFree(tolerance_geometry_);
-            cudaFree(robot_inertia_);
-            cudaFree(robot_joint_inertia_tolerance_);
-            cudaFree(robot_gravity_);
-            cudaFree(q_);
-            cudaFree(v_device_);
-            cudaFree(a_device_);
-            cudaFree(tau_);
-            cudaFree(Xup_);
-            cudaFree(v_);
-            cudaFree(a_);
-            cudaFree(c_);
-            cudaFree(f_);
-            cudaFree(pose_);
-            cudaFree(frame_v_);
-            cudaFree(frame_a_);
-            cudaFree(articulated_inertia_);
-            cudaFree(articulated_U_);
-            cudaFree(articulated_bias_);
-            cudaFree(articulated_D_factor_);
-            cudaFree(articulated_D_inverse_scalar_);
-            cudaFree(articulated_u_);
-            cudaFree(crba_composite_inertia_);
-            cudaFree(external_forces_);
-            cudaFree(frame_pose_);
-            cudaFree(joint_jacobian_);
-            cudaFree(joint_jacobian_rate_);
-            cudaFree(jacobian_);
-            cudaFree(jacobian_derivative_);
-            cudaFree(com_subtree_mass_);
-            cudaFree(com_subtree_moment_);
-            cudaFree(com_subtree_moment_rate_);
-            cudaFree(com_);
-            cudaFree(com_velocity_);
-            cudaFree(com_acceleration_);
-            cudaFree(com_jacobian_);
-            cudaFree(com_jacobian_derivative_);
-            cudaFree(mass_matrix_);
-            cudaFree(world_transform_);
-            cudaFree(world_subspace_);
-            cudaFree(subtree_force_);
-            cudaFree(minv_fcrb_);
-            cudaFree(minv_u_);
-            cudaFree(minv_udinv_);
-            cudaFree(world_v_);
-            cudaFree(world_a_);
-            cudaFree(inertia6_);
-            cudaFree(coriolis6_);
-            cudaFree(tangent_inertia6_);
-            cudaFree(tangent_coriolis6_);
-            cudaFree(dense_frames_);
-            cudaFree(coord_c0_);
-            cudaFree(coord_dv_);
-            cudaFree(coord_e_);
-            cudaFree(minv_);
-            cudaFree(mimic_force_);
-            cudaFree(mimic_scalar_);
-            cudaFree(dtau_dq_);
-            cudaFree(dtau_dv_);
-            cudaFree(ddq_dq_);
-            cudaFree(ddq_dv_);
-            cudaFree(matrix_stage_);
-            cudaFree(jvp_tangent_velocity_);
-            cudaFree(jvp_tangent_acceleration_);
-            cudaFree(jvp_tangent_force_);
-            cudaFree(dq_);
-            cudaFree(dv_);
-            cudaFree(da_);
-            cudaFree(dtau_);
-            cudaFree(external_force_tangent_);
-            free_contact_storage();
-            cudaFree(staging_);
-            release_constraint_storage();
-            cudaFree(constraint_dense_);
-            cudaFree(constraint_matrices_);
-            cudaFree(contact_wrench_);
-            cudaFree(contact_tangent_);
-            cudaFree(contact_motion_);
-            cudaFree(rnea_jvp_dtau_);
-            cudaFree(mass_matvec_Mx_);
-            cudaFree(aba_jvp_da_);
-            cudaFree(inverse_mass_matvec_z_);
-            cudaFree(vjp_velocity_cotangent_);
-            cudaFree(vjp_acceleration_cotangent_);
-            cudaFree(vjp_force_cotangent_);
-            cudaFree(vjp_tau_bar_);
-            cudaFree(vjp_a_bar_);
-            for (const auto& entry : frame_lists_) {
-                cudaFree(entry.second.device);
-            }
-            for (const auto& entry : body_supports_) {
-                cudaFree(entry.second.device);
-            }
-            cudaFree(rnea_vjp_q_bar_);
-            cudaFree(rnea_vjp_v_bar_);
-            cudaFree(rnea_vjp_a_bar_);
-            cudaFree(aba_vjp_tau_bar_);
-            cudaFree(aba_vjp_q_bar_);
-            cudaFree(aba_vjp_v_bar_);
-            cudaFree(vjp_discard_);
-            cudaFree(inverse_mass_matvec_vjp_zero_v_);
-            cudaFree(inverse_mass_matvec_vjp_y_bar_);
-            cudaFree(mass_matvec_vjp_q_bar_);
-            cudaFree(mass_matvec_vjp_x_bar_);
-            cudaFree(inverse_mass_matvec_vjp_q_bar_);
-            cudaFree(inverse_mass_matvec_vjp_x_bar_);
-            cudaFree(inverse_mass_matvec_vjp_q_bar0_);
-            cudaFree(inverse_mass_matvec_vjp_tau0_);
-        }
 
         int batch_size() const { return batch_size_; }
         int num_bodies() const { return model_.njoints; }
@@ -848,9 +817,14 @@ namespace articulus::cuda
         void set_launch_config(LaunchConfig launch_config)
         {
             launch_config_ = detail::validate_launch_config(launch_config);
-            block_scratch_aba_robots_ = -1;
+            block_scratch_aba_robots_[0] = -1;
+            block_scratch_aba_robots_[1] = -1;
             block_scratch_aba_jvp_robots_ = -1;
             block_scratch_aba_vjp_robots_ = -1;
+            for (auto& robots : block_scratch_aba_factor_robots_) {
+                robots[0] = -1;
+                robots[1] = -1;
+            }
             automatic_forward_kinematics_threads_ = 0;
             automatic_update_frames_threads_ = 0;
             automatic_jacobian_threads_ = 0;
@@ -872,6 +846,8 @@ namespace articulus::cuda
                 std::begin(automatic_contact_threads_), std::end(automatic_contact_threads_), 0);
             std::fill(std::begin(automatic_constraint_threads_),
                 std::end(automatic_constraint_threads_), 0);
+            std::fill(std::begin(automatic_dynamics_product_extra_threads_),
+                std::end(automatic_dynamics_product_extra_threads_), 0);
             automatic_coriolis_matvec_threads_ = 0;
             automatic_coriolis_transpose_matvec_threads_ = 0;
             automatic_coriolis_matvec_jvp_threads_ = 0;
@@ -880,6 +856,8 @@ namespace articulus::cuda
             automatic_centroidal_momentum_threads_ = 0;
             automatic_centroidal_momentum_jvp_threads_ = 0;
             automatic_centroidal_momentum_vjp_threads_ = 0;
+            automatic_centroidal_momentum_keep_center_threads_ = 0;
+            automatic_centroidal_momentum_vjp_from_center_threads_ = 0;
             automatic_centroidal_map_transpose_matvec_threads_ = 0;
             automatic_centroidal_map_transpose_matvec_jvp_threads_ = 0;
             automatic_centroidal_momentum_time_variation_threads_ = 0;
@@ -900,6 +878,7 @@ namespace articulus::cuda
             automatic_potential_energy_threads_ = 0;
             automatic_kinetic_energy_threads_ = 0;
             automatic_jacobian_time_derivative_threads_ = 0;
+            automatic_velocity_derivatives_threads_ = 0;
             automatic_rnea_threads_ = 0;
             automatic_forward_velocities_threads_ = 0;
             automatic_update_frame_velocities_threads_ = 0;
@@ -908,7 +887,10 @@ namespace articulus::cuda
             automatic_aba_threads_ = 0;
             automatic_aba_shared_threads_ = 0;
             automatic_crba_threads_ = 0;
+            automatic_crba_staged_threads_ = 0;
             automatic_rnea_derivatives_threads_ = 0;
+            automatic_rnea_derivatives_mass_threads_ = 0;
+            automatic_rnea_derivatives_at_rest_threads_ = 0;
             automatic_inverse_mass_matrix_threads_ = 0;
             automatic_aba_derivatives_threads_ = 0;
             automatic_rnea_jvp_threads_ = 0;
@@ -926,6 +908,17 @@ namespace articulus::cuda
             automatic_mass_matvec_vjp_threads_ = 0;
             automatic_inverse_mass_matvec_vjp_threads_ = 0;
             automatic_configuration_integrate_threads_ = 0;
+            for (auto& row : automatic_aba_factor_threads_) {
+                for (int& threads : row) {
+                    threads = 0;
+                }
+            }
+            for (int& threads : automatic_rnea_state_threads_) {
+                threads = 0;
+            }
+            for (int& threads : automatic_inverse_mass_factor_threads_) {
+                threads = 0;
+            }
             for (int& threads : automatic_step_threads_) {
                 threads = 0;
             }
@@ -1017,15 +1010,15 @@ namespace articulus::cuda
             constraint_dimension_ = contact_dimension_;
             const std::size_t batch = static_cast<std::size_t>(batch_size_);
             const std::size_t contacts = static_cast<std::size_t>(constraint_count_) * batch;
-            constraint_force_ = detail::allocate_zeroed<SpatialForce<T>>(contacts);
-            constraint_base_force_ = detail::allocate_zeroed<SpatialForce<T>>(contacts);
-            constraint_offset_ = detail::allocate_zeroed<SpatialMotion<T>>(contacts);
+            constraint_force_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(contacts);
+            constraint_base_force_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(contacts);
+            constraint_offset_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(contacts);
             const std::size_t coordinates = static_cast<std::size_t>(model_.nv) * batch;
             constraint_scalars_
-                = detail::allocate_zeroed<T>((2 + constraint_vector_count) * coordinates
+                = detail::allocate_zeroed_buffer<T>((2 + constraint_vector_count) * coordinates
                     + 3 * static_cast<std::size_t>(constraint_dimension_) * batch + 2 * batch);
             // One more int: the flag of an unconverged cotangent solve.
-            constraint_iterations_ = detail::allocate_zeroed<int>(batch + 1);
+            constraint_iterations_ = detail::allocate_zeroed_buffer<int>(batch + 1);
         }
 
         // The dense scratch of the direct solver, the dense derivatives and the projections,
@@ -1035,18 +1028,20 @@ namespace articulus::cuda
             if (constraint_dense_ != nullptr && constraint_dense_size_ >= size) {
                 return;
             }
-            cudaFree(constraint_dense_);
+            constraint_dense_.reset();
+            constraint_dense_ = nullptr; // not dangling if the allocation below throws
             constraint_dense_size_ = size;
-            constraint_dense_ = detail::allocate_zeroed<T>(size * batch_size_);
+            constraint_dense_ = detail::allocate_zeroed_buffer<T>(size * batch_size_);
         }
 
         // Batch-layout matrices of the direct solver and the dense derivatives, `size` values.
         T* ensure_constraint_matrices_storage(std::size_t size)
         {
             if (constraint_matrices_ == nullptr || constraint_matrices_size_ < size) {
-                cudaFree(constraint_matrices_);
+                constraint_matrices_.reset();
+                constraint_matrices_ = nullptr; // not dangling if the allocation below throws
                 constraint_matrices_size_ = size;
-                constraint_matrices_ = detail::allocate_zeroed<T>(size);
+                constraint_matrices_ = detail::allocate_zeroed_buffer<T>(size);
             }
             return constraint_matrices_;
         }
@@ -1142,6 +1137,9 @@ namespace articulus::cuda
          * writes to a bound input: after writing one, call `invalidate_body_state()` before the
          * next algorithm. A result written to a bound output is not in the batch's own array:
          * after `unbind`, that array still holds what it held before the binding.
+         *
+         * An algorithm may use an array that is not its output as scratch, bound or not:
+         * `aba_derivatives` overwrites `dtau_dq` and `dtau_dv`.
          */
         // clang-format on
         void bind(BatchArray array, T* data)
@@ -1152,26 +1150,28 @@ namespace articulus::cuda
             }
             const std::size_t index = static_cast<std::size_t>(array);
             const std::size_t size = array_size(array);
-            for (std::size_t other = 0; other < own_arrays_.size(); ++other) {
-                if (other == index || own_arrays_[other] == nullptr || size == 0) {
+            for (std::size_t other = 0; other < bound_.size(); ++other) {
+                if (other == index || !bound_[other] || size == 0) {
                     continue;
                 }
                 const BatchArray bound = static_cast<BatchArray>(other);
                 const T* begin = array_member(bound);
-                if (data < begin + array_size(bound) && begin < data + size) {
+                const std::less<const T*> pointer_less { };
+                if (pointer_less(data, begin + array_size(bound))
+                    && pointer_less(begin, data + size)) {
                     throw std::invalid_argument(
                         "CUDA batch: a bound array overlaps another bound array");
                 }
             }
             // The batch's own storage first: the lazy allocations test these pointers.
             ensure_array_storage(array);
-            T*& member = array_member(array);
+            detail::DeviceBuffer<T>& member = array_member(array);
             bool* present = presence_flag(array);
-            if (own_arrays_[index] == nullptr) {
-                own_arrays_[index] = member;
+            if (!bound_[index]) {
                 own_presence_[index] = present != nullptr && *present;
+                bound_[index] = true;
             }
-            member = data;
+            member.bind(data);
             if (present != nullptr) {
                 *present = true;
             }
@@ -1182,11 +1182,11 @@ namespace articulus::cuda
         void unbind(BatchArray array)
         {
             const std::size_t index = static_cast<std::size_t>(array);
-            if (own_arrays_[index] == nullptr) {
+            if (!bound_[index]) {
                 return;
             }
-            array_member(array) = own_arrays_[index];
-            own_arrays_[index] = nullptr;
+            array_member(array).unbind();
+            bound_[index] = false;
             if (bool* present = presence_flag(array)) {
                 *present = own_presence_[index];
             }
@@ -1196,7 +1196,7 @@ namespace articulus::cuda
         /** @brief Restore every bound array. */
         void unbind_all()
         {
-            for (std::size_t index = 0; index < own_arrays_.size(); ++index) {
+            for (std::size_t index = 0; index < bound_.size(); ++index) {
                 unbind(static_cast<BatchArray>(index));
             }
         }
@@ -1208,10 +1208,7 @@ namespace articulus::cuda
             return array_member(array);
         }
 
-        bool is_bound(BatchArray array) const
-        {
-            return own_arrays_[static_cast<std::size_t>(array)] != nullptr;
-        }
+        bool is_bound(BatchArray array) const { return bound_[static_cast<std::size_t>(array)]; }
 
         /** @brief The number of values of `array`, over the whole batch. */
         std::size_t array_size(BatchArray array) const
@@ -1296,7 +1293,6 @@ namespace articulus::cuda
         // clang-format off
         /**
          * @brief `upload_inertias` for some robots only; the others keep their values.
-         * @param robots The robots to change.
          *
          * Makes one transfer of the changed values, however many robots change, and returns once
          * they are in place on every stream.
@@ -1334,7 +1330,7 @@ namespace articulus::cuda
                 }
             }
             staging.scatter(staging_device(),
-                { { reinterpret_cast<T*>(robot_inertia_), inertia_words },
+                { { reinterpret_cast<T*>(robot_inertia_.get()), inertia_words },
                     { robot_joint_inertia_tolerance_, bodies } });
             invalidate_computed_state();
         }
@@ -1382,8 +1378,8 @@ namespace articulus::cuda
             static_assert(sizeof(Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
             RobotStaging staging(robots, 3);
             std::memcpy(staging.values(), gravity.data(), gravity.size() * sizeof(Vec3<T>));
-            staging.scatter(
-                staging_device(), { { reinterpret_cast<T*>(robot_gravity_), std::size_t { 3 } } });
+            staging.scatter(staging_device(),
+                { { reinterpret_cast<T*>(robot_gravity_.get()), std::size_t { 3 } } });
             invalidate_computed_state();
         }
 
@@ -1422,7 +1418,13 @@ namespace articulus::cuda
                 model_.armature_stride);
         }
 
-        /** @copydoc upload_armature(const std::vector<T>&) */
+        // clang-format off
+        /**
+         * @brief Give every robot its own joint damping, without changing the model.
+         * @param damping `damping[robot * nv + coordinate]`.
+         * @throws std::invalid_argument When the size is wrong or a value is negative or not finite.
+         */
+        // clang-format on
         void upload_damping(const std::vector<T>& damping)
         {
             upload_joint_values(all_robots(),
@@ -1431,7 +1433,18 @@ namespace articulus::cuda
                 model_.damping_stride);
         }
 
-        /** @copydoc upload_armature(const std::vector<int>&, const std::vector<T>&) */
+        // clang-format off
+        /**
+         * @brief `upload_damping` for some robots only; the others keep their values.
+         *
+         * Makes one transfer of the changed values, however many robots change, and returns once
+         * they are in place on every stream.
+         *
+         * @param robots The robots to change, each at most once.
+         * @param damping `damping[i * nv + coordinate]` for `robots[i]`.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
+         */
+        // clang-format on
         void upload_damping(const std::vector<int>& robots, const std::vector<T>& damping)
         {
             upload_joint_values(robots,
@@ -1501,9 +1514,9 @@ namespace articulus::cuda
                 return;
             }
             static_assert(sizeof(CompactInertia<T>) == 10 * sizeof(T), "CompactInertia layout");
-            detail::upload_inertia_rows(reinterpret_cast<T*>(robot_inertia_),
-                robot_joint_inertia_tolerance_, mass, com, inertia_com, robots, count, batch_size_,
-                model_.njoints, tolerance_geometry_, stream);
+            detail::upload_inertia_rows(reinterpret_cast<T*>(robot_inertia_.get()),
+                robot_joint_inertia_tolerance_.get(), mass, com, inertia_com, robots, count,
+                batch_size_, model_.njoints, tolerance_geometry_.get(), stream);
             invalidate_computed_state();
         }
 
@@ -1517,8 +1530,8 @@ namespace articulus::cuda
             check_device_rows(robots, count);
             ensure_gravity_override();
             static_assert(sizeof(Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
-            detail::scatter_robot_rows(reinterpret_cast<T*>(robot_gravity_), gravity, robots, count,
-                3, batch_size_, stream);
+            detail::scatter_robot_rows(reinterpret_cast<T*>(robot_gravity_.get()), gravity, robots,
+                count, 3, batch_size_, stream);
             invalidate_computed_state();
         }
 
@@ -1561,13 +1574,13 @@ namespace articulus::cuda
         /** @brief Back to the model's values for all robots; frees the uploads. */
         void clear_parameter_overrides()
         {
-            cudaFree(robot_inertia_);
-            cudaFree(robot_joint_inertia_tolerance_);
-            cudaFree(robot_gravity_);
-            cudaFree(robot_armature_);
-            cudaFree(robot_damping_);
-            cudaFree(robot_friction_);
-            cudaFree(robot_friction_velocity_);
+            robot_inertia_.reset();
+            robot_joint_inertia_tolerance_.reset();
+            robot_gravity_.reset();
+            robot_armature_.reset();
+            robot_damping_.reset();
+            robot_friction_.reset();
+            robot_friction_velocity_.reset();
             robot_inertia_ = nullptr;
             robot_joint_inertia_tolerance_ = nullptr;
             robot_gravity_ = nullptr;
@@ -1738,6 +1751,7 @@ namespace articulus::cuda
         // v_data()/tau_data().
         void upload_dq(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "dq");
             ensure_jvp_input_storage();
             detail::copy_to_device(
                 dq_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -1745,6 +1759,7 @@ namespace articulus::cuda
 
         void upload_dv(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "dv");
             ensure_jvp_input_storage();
             detail::copy_to_device(
                 dv_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -1752,6 +1767,7 @@ namespace articulus::cuda
 
         void upload_da(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "da");
             ensure_jvp_input_storage();
             detail::copy_to_device(
                 da_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -1759,6 +1775,7 @@ namespace articulus::cuda
 
         void upload_dtau(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "dtau");
             ensure_jvp_input_storage();
             detail::copy_to_device(
                 dtau_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -1819,7 +1836,7 @@ namespace articulus::cuda
         {
             if (rnea_jvp_dtau_ == nullptr) {
                 rnea_jvp_dtau_
-                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+                    = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return rnea_jvp_dtau_;
         }
@@ -1828,7 +1845,7 @@ namespace articulus::cuda
         {
             if (mass_matvec_Mx_ == nullptr) {
                 mass_matvec_Mx_
-                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+                    = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return mass_matvec_Mx_;
         }
@@ -1837,7 +1854,7 @@ namespace articulus::cuda
         {
             if (aba_jvp_da_ == nullptr) {
                 aba_jvp_da_
-                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+                    = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return aba_jvp_da_;
         }
@@ -1846,7 +1863,7 @@ namespace articulus::cuda
         {
             if (inverse_mass_matvec_z_ == nullptr) {
                 inverse_mass_matvec_z_
-                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+                    = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return inverse_mass_matvec_z_;
         }
@@ -1856,6 +1873,7 @@ namespace articulus::cuda
         // as tau_data()/a_data().
         void upload_tau_bar(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "tau_bar");
             ensure_vjp_input_storage();
             detail::copy_to_device(
                 vjp_tau_bar_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -1863,6 +1881,7 @@ namespace articulus::cuda
 
         void upload_a_bar(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "a_bar");
             ensure_vjp_input_storage();
             detail::copy_to_device(
                 vjp_a_bar_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -1900,9 +1919,10 @@ namespace articulus::cuda
                     [&](int body) { return view.parent[body]; },
                     [&](int frame) { return view.frames[frame].parent_body; },
                     list.data() + frames.size());
-                int* device = detail::allocate<int>(list.size());
-                detail::copy_to_device(device, list.data(), list.size());
-                found = frame_lists_.emplace(frames, SupportList { device, count }).first;
+                detail::DeviceBuffer<int> device = detail::allocate_buffer<int>(list.size());
+                detail::copy_to_device(device.get(), list.data(), list.size());
+                found
+                    = frame_lists_.emplace(frames, SupportList { std::move(device), count }).first;
             }
             frame_support_count_ = found->second.count;
             return found->second.device;
@@ -1924,9 +1944,10 @@ namespace articulus::cuda
                 const int count = articulus::detail::algorithm_core::frame_support(
                     &body, 1, model_.njoints, [&](int index) { return view.parent[index]; },
                     [](int index) { return index; }, list.data());
-                int* device = detail::allocate<int>(list.size());
-                detail::copy_to_device(device, list.data(), list.size());
-                found = body_supports_.emplace(body, SupportList { device, count }).first;
+                detail::DeviceBuffer<int> device = detail::allocate_buffer<int>(list.size());
+                detail::copy_to_device(device.get(), list.data(), list.size());
+                found
+                    = body_supports_.emplace(body, SupportList { std::move(device), count }).first;
             }
             body_support_count_ = found->second.count;
             return found->second.device;
@@ -1951,7 +1972,7 @@ namespace articulus::cuda
         {
             if (rnea_vjp_q_bar_ == nullptr) {
                 rnea_vjp_q_bar_
-                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+                    = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return rnea_vjp_q_bar_;
         }
@@ -1960,7 +1981,7 @@ namespace articulus::cuda
         {
             if (rnea_vjp_v_bar_ == nullptr) {
                 rnea_vjp_v_bar_
-                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+                    = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return rnea_vjp_v_bar_;
         }
@@ -1969,7 +1990,7 @@ namespace articulus::cuda
         {
             if (rnea_vjp_a_bar_ == nullptr) {
                 rnea_vjp_a_bar_
-                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+                    = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return rnea_vjp_a_bar_;
         }
@@ -1978,7 +1999,7 @@ namespace articulus::cuda
         {
             if (aba_vjp_tau_bar_ == nullptr) {
                 aba_vjp_tau_bar_
-                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+                    = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return aba_vjp_tau_bar_;
         }
@@ -1987,7 +2008,7 @@ namespace articulus::cuda
         {
             if (aba_vjp_q_bar_ == nullptr) {
                 aba_vjp_q_bar_
-                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+                    = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return aba_vjp_q_bar_;
         }
@@ -1996,7 +2017,7 @@ namespace articulus::cuda
         {
             if (aba_vjp_v_bar_ == nullptr) {
                 aba_vjp_v_bar_
-                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+                    = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return aba_vjp_v_bar_;
         }
@@ -2011,7 +2032,7 @@ namespace articulus::cuda
         {
             if (vjp_discard_ == nullptr) {
                 vjp_discard_
-                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+                    = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return vjp_discard_;
         }
@@ -2024,14 +2045,13 @@ namespace articulus::cuda
                 return;
             }
             const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
-            inverse_mass_matvec_vjp_zero_v_ = detail::allocate_zeroed<T>(count);
-            inverse_mass_matvec_vjp_y_bar_ = detail::allocate<T>(count);
-            mass_matvec_vjp_q_bar_ = detail::allocate<T>(count);
-            mass_matvec_vjp_x_bar_ = detail::allocate<T>(count);
-            inverse_mass_matvec_vjp_q_bar_ = detail::allocate<T>(count);
-            inverse_mass_matvec_vjp_x_bar_ = detail::allocate<T>(count);
-            inverse_mass_matvec_vjp_q_bar0_ = detail::allocate<T>(count);
-            inverse_mass_matvec_vjp_tau0_ = detail::allocate<T>(count);
+            inverse_mass_matvec_vjp_zero_v_ = detail::allocate_zeroed_buffer<T>(count);
+            inverse_mass_matvec_vjp_y_bar_ = detail::allocate_buffer<T>(count);
+            mass_matvec_vjp_q_bar_ = detail::allocate_buffer<T>(count);
+            mass_matvec_vjp_x_bar_ = detail::allocate_buffer<T>(count);
+            inverse_mass_matvec_vjp_q_bar_ = detail::allocate_buffer<T>(count);
+            inverse_mass_matvec_vjp_x_bar_ = detail::allocate_buffer<T>(count);
+            inverse_mass_matvec_vjp_tau0_ = detail::allocate_buffer<T>(count);
         }
 
         // Cotangent input shared by both entry points: mass_matvec_vjp's own y_bar
@@ -2039,6 +2059,7 @@ namespace articulus::cuda
         // on inverse_mass_matvec_z_device()). Same robot-major layout.
         void upload_inverse_mass_matvec_vjp_y_bar(const std::vector<T>& values)
         {
+            require_coordinate_values(values, "inverse_mass_matvec_vjp y_bar");
             ensure_inverse_mass_matvec_vjp_scratch_storage();
             detail::copy_to_device(inverse_mass_matvec_vjp_y_bar_, values.data(),
                 static_cast<std::size_t>(model_.nv) * batch_size_);
@@ -2078,12 +2099,6 @@ namespace articulus::cuda
         {
             ensure_inverse_mass_matvec_vjp_scratch_storage();
             return inverse_mass_matvec_vjp_x_bar_;
-        }
-
-        T* inverse_mass_matvec_vjp_q_bar0_device()
-        {
-            ensure_inverse_mass_matvec_vjp_scratch_storage();
-            return inverse_mass_matvec_vjp_q_bar0_;
         }
 
         T* inverse_mass_matvec_vjp_tau0_device()
@@ -2139,8 +2154,10 @@ namespace articulus::cuda
             }
             const auto index = static_cast<std::size_t>(slot);
             if (count > scratch_capacity_[index]) {
-                cudaFree(scratch_[index]);
-                scratch_[index] = detail::allocate<T>(count);
+                scratch_[index].reset();
+                scratch_[index] = nullptr; // not dangling if the allocation below throws
+                scratch_capacity_[index] = 0;
+                scratch_[index] = detail::allocate_buffer<T>(count);
                 scratch_capacity_[index] = count;
             }
             return scratch_[index];
@@ -2643,6 +2660,7 @@ namespace articulus::cuda
         int automatic_nonlinear_effects_vjp_threads_ { };
         // contact_jacobian, J_c^T lambda and the contact accelerations, with their JVPs and VJPs.
         int automatic_contact_threads_[7] { };
+        int automatic_dynamics_product_extra_threads_[16] { };
         int automatic_coriolis_matvec_threads_ { };
         int automatic_coriolis_transpose_matvec_threads_ { };
         int automatic_coriolis_matvec_jvp_threads_ { };
@@ -2651,6 +2669,8 @@ namespace articulus::cuda
         int automatic_centroidal_momentum_threads_ { };
         int automatic_centroidal_momentum_jvp_threads_ { };
         int automatic_centroidal_momentum_vjp_threads_ { };
+        int automatic_centroidal_momentum_keep_center_threads_ { };
+        int automatic_centroidal_momentum_vjp_from_center_threads_ { };
         int automatic_centroidal_map_transpose_matvec_threads_ { };
         int automatic_centroidal_map_transpose_matvec_jvp_threads_ { };
         int automatic_centroidal_momentum_time_variation_threads_ { };
@@ -2661,6 +2681,7 @@ namespace articulus::cuda
         int automatic_centroidal_map_rate_matvec_vjp_threads_ { };
         int automatic_centroidal_map_rate_transpose_matvec_jvp_threads_ { };
         int automatic_coriolis_matrix_threads_ { };
+        int compute_capability_ { -1 };
         int automatic_centroidal_map_threads_ { };
         int automatic_centroidal_dynamics_derivatives_threads_ { };
         int automatic_dense_jvp_threads_ { };
@@ -2671,6 +2692,7 @@ namespace articulus::cuda
         int automatic_potential_energy_threads_ { };
         int automatic_kinetic_energy_threads_ { };
         int automatic_jacobian_time_derivative_threads_ { };
+        int automatic_velocity_derivatives_threads_ { };
         int automatic_rnea_threads_ { };
         int automatic_forward_velocities_threads_ { };
         int automatic_update_frame_velocities_threads_ { };
@@ -2679,14 +2701,27 @@ namespace articulus::cuda
         int automatic_aba_threads_ { };
         int automatic_aba_shared_threads_ { };
         // Robots per block of the block-scratch ABA/JVP/VJP launches (0: workspace kernels), -1
-        // until the first launch decides (src/cuda/detail/block_scratch.hpp).
-        int block_scratch_aba_robots_ { -1 };
+        // until the first launch decides (src/cuda/detail/block_scratch.hpp). ABA's, indexed by
+        // whether the inertias are shared: each kernel instantiation raises its own shared memory
+        // limit, so a cached count is valid only for the kernel it was decided with.
+        int block_scratch_aba_robots_[2] { -1, -1 };
         int block_scratch_aba_jvp_robots_ { -1 };
         int block_scratch_aba_vjp_robots_ { -1 };
+        // One cache per kernel instantiation: their register use, and so their best block size,
+        // differ (the staged CRBA, the derivatives at rest, the factor kernels' shared variant).
         int automatic_crba_threads_ { };
+        int automatic_crba_staged_threads_ { };
         int automatic_configuration_integrate_threads_ { };
         // The step kernels (src/cuda/step.cu): update, its tangent and cotangent, and the finish.
         int automatic_step_threads_[4] { };
+        // The kept-factor ABA and its VJP (algorithm/cuda/detail/aba_factors.hpp), and their
+        // block-scratch robots per block (as block_scratch_aba_robots_, [kernel][shared]).
+        int automatic_aba_factor_threads_[2][2] { }; // [forward, VJP][per-robot, shared]
+        int block_scratch_aba_factor_robots_[2][2] { { -1, -1 }, { -1, -1 } };
+        // The kept-state RNEA and its VJP (algorithm/cuda/detail/rnea_state.hpp).
+        int automatic_rnea_state_threads_[8] { };
+        // The kept-factor inverse_mass_matvec and its VJP (algorithm/cuda/detail/aba_factors.hpp).
+        int automatic_inverse_mass_factor_threads_[2] { };
         // The configuration derivative kernels (src/cuda/configuration_derivatives.cu): the JVP,
         // VJP and dense Jacobians of integrate, difference and interpolate.
         int automatic_configuration_derivative_threads_[9] { };
@@ -2697,110 +2732,111 @@ namespace articulus::cuda
         int automatic_configuration_neutral_threads_ { };
         int automatic_configuration_random_threads_ { };
         int automatic_configuration_valid_threads_ { };
-        // The batch's own allocation of each bound array, by BatchArray; nullptr: not bound.
-        std::array<T*, static_cast<std::size_t>(BatchArray::contact_force_bar) + 1> own_arrays_ { };
+        // Whether each array, by BatchArray, is bound to caller memory, and the batch's own
+        // allocation of each bound one (null for zero-size storage, so not the binding's flag).
+        std::array<bool, static_cast<std::size_t>(BatchArray::contact_force_bar) + 1> bound_ { };
         // Whether each bound array was present (presence_flag) before its binding.
         std::array<bool, static_cast<std::size_t>(BatchArray::contact_force_bar) + 1>
             own_presence_ { };
-        T* q_ { };
-        T* v_device_ { };
-        T* a_device_ { };
-        T* tau_ { };
-        SpatialTransform<T>* Xup_ { };
-        SpatialMotion<T>* v_ { };
-        SpatialMotion<T>* a_ { };
-        SpatialMotion<T>* c_ { };
-        SpatialForce<T>* f_ { };
-        SE3<T>* pose_ { };
-        SpatialMotion<T>* frame_v_ { };
-        SpatialMotion<T>* frame_a_ { };
-        SpatialMatrix6<T>* articulated_inertia_ { };
-        SpatialForce<T>* articulated_U_ { };
-        SpatialForce<T>* articulated_bias_ { };
-        T* articulated_D_factor_ { };
-        T* articulated_D_inverse_scalar_ { };
-        T* articulated_u_ { };
-        SpatialInertia<T>* crba_composite_inertia_ { };
-        T* external_forces_ { };
-        CompactInertia<T>* robot_inertia_ { };
-        T* robot_joint_inertia_tolerance_ { };
+        detail::DeviceBuffer<T> q_;
+        detail::DeviceBuffer<T> v_device_;
+        detail::DeviceBuffer<T> a_device_;
+        detail::DeviceBuffer<T> tau_;
+        detail::DeviceBuffer<SpatialTransform<T>> Xup_;
+        detail::DeviceBuffer<SpatialMotion<T>> v_;
+        detail::DeviceBuffer<SpatialMotion<T>> a_;
+        detail::DeviceBuffer<SpatialMotion<T>> c_;
+        detail::DeviceBuffer<SpatialForce<T>> f_;
+        detail::DeviceBuffer<SE3<T>> pose_;
+        detail::DeviceBuffer<SpatialMotion<T>> frame_v_;
+        detail::DeviceBuffer<SpatialMotion<T>> frame_a_;
+        detail::DeviceBuffer<SpatialMatrix6<T>> articulated_inertia_;
+        detail::DeviceBuffer<SpatialForce<T>> articulated_U_;
+        detail::DeviceBuffer<SpatialForce<T>> articulated_bias_;
+        detail::DeviceBuffer<T> articulated_D_factor_;
+        detail::DeviceBuffer<T> articulated_D_inverse_scalar_;
+        detail::DeviceBuffer<T> articulated_u_;
+        detail::DeviceBuffer<SpatialInertia<T>> crba_composite_inertia_;
+        detail::DeviceBuffer<T> external_forces_;
+        detail::DeviceBuffer<CompactInertia<T>> robot_inertia_;
+        detail::DeviceBuffer<T> robot_joint_inertia_tolerance_;
         // Model::joint_inertia_tolerance_geometry, for the device-side inertia uploads.
-        T* tolerance_geometry_ { };
-        Vec3<T>* robot_gravity_ { };
+        detail::DeviceBuffer<T> tolerance_geometry_;
+        detail::DeviceBuffer<Vec3<T>> robot_gravity_;
         struct SupportList
         {
-            int* device;
+            detail::DeviceBuffer<int> device;
             int count;
         };
         std::map<std::vector<int>, SupportList> frame_lists_;
         int frame_support_count_ { };
         std::map<int, SupportList> body_supports_;
         int body_support_count_ { };
-        T* robot_armature_ { };
-        T* robot_damping_ { };
-        T* robot_friction_ { };
-        T* robot_friction_velocity_ { };
+        detail::DeviceBuffer<T> robot_armature_;
+        detail::DeviceBuffer<T> robot_damping_;
+        detail::DeviceBuffer<T> robot_friction_;
+        detail::DeviceBuffer<T> robot_friction_velocity_;
         bool has_external_forces_ { false };
-        SE3<T>* frame_pose_ { };
-        SpatialMotion<T>* joint_jacobian_ { };
-        SpatialMotion<T>* joint_jacobian_rate_ { };
-        T* jacobian_ { };
+        detail::DeviceBuffer<SE3<T>> frame_pose_;
+        detail::DeviceBuffer<SpatialMotion<T>> joint_jacobian_;
+        detail::DeviceBuffer<SpatialMotion<T>> joint_jacobian_rate_;
+        detail::DeviceBuffer<T> jacobian_;
         // Time derivative of the last body/frame Jacobian, 6 x nv, like jacobian_.
-        T* jacobian_derivative_ { };
+        detail::DeviceBuffer<T> jacobian_derivative_;
         // Center of mass (allocated on first use), robot-major: vectors out[environment * 3 +
         // component]; the 3 x nv Jacobians column-major, out[(environment * nv + column) * 3 +
         // row].
-        T* com_subtree_mass_ { };
-        Vec3<T>* com_subtree_moment_ { };
-        Vec3<T>* com_subtree_moment_rate_ { };
-        T* com_ { };
-        T* com_velocity_ { };
-        T* com_acceleration_ { };
-        T* com_jacobian_ { };
-        T* com_jacobian_derivative_ { };
-        T* mass_matrix_ { };
+        detail::DeviceBuffer<T> com_subtree_mass_;
+        detail::DeviceBuffer<Vec3<T>> com_subtree_moment_;
+        detail::DeviceBuffer<Vec3<T>> com_subtree_moment_rate_;
+        detail::DeviceBuffer<T> com_;
+        detail::DeviceBuffer<T> com_velocity_;
+        detail::DeviceBuffer<T> com_acceleration_;
+        detail::DeviceBuffer<T> com_jacobian_;
+        detail::DeviceBuffer<T> com_jacobian_derivative_;
+        detail::DeviceBuffer<T> mass_matrix_;
         // Analytical-derivative scratch and outputs (allocated on first use).
-        SpatialTransform<T>* world_transform_ { };
-        SpatialMotion<T>* world_subspace_ { };
-        SpatialForce<T>* subtree_force_ { };
-        SpatialForce<T>* minv_fcrb_ { };
-        SpatialForce<T>* minv_u_ { };
-        SpatialForce<T>* minv_udinv_ { };
-        SpatialMotion<T>* world_v_ { };
-        SpatialMotion<T>* world_a_ { };
-        SpatialMatrix6<T>* inertia6_ { };
+        detail::DeviceBuffer<SpatialTransform<T>> world_transform_;
+        detail::DeviceBuffer<SpatialMotion<T>> world_subspace_;
+        detail::DeviceBuffer<SpatialForce<T>> subtree_force_;
+        detail::DeviceBuffer<SpatialForce<T>> minv_fcrb_;
+        detail::DeviceBuffer<SpatialForce<T>> minv_u_;
+        detail::DeviceBuffer<SpatialForce<T>> minv_udinv_;
+        detail::DeviceBuffer<SpatialMotion<T>> world_v_;
+        detail::DeviceBuffer<SpatialMotion<T>> world_a_;
+        detail::DeviceBuffer<SpatialMatrix6<T>> inertia6_;
         // The dense JVPs and VJPs (ensure_dense_derivative_storage): tangent composites, and two
         // 6 x nv arrays per robot for a mimic model's tree layout.
-        SpatialMatrix6<T>* tangent_inertia6_ { };
-        SpatialMatrix6<T>* tangent_coriolis6_ { };
-        T* dense_frames_ { };
-        SpatialMatrix6<T>* coriolis6_ { };
-        SpatialMotion<T>* coord_c0_ { };
-        SpatialMotion<T>* coord_dv_ { };
-        SpatialMotion<T>* coord_e_ { };
-        T* minv_ { };
-        SpatialForce<T>* mimic_force_ { };
-        T* mimic_scalar_ { };
+        detail::DeviceBuffer<SpatialMatrix6<T>> tangent_inertia6_;
+        detail::DeviceBuffer<SpatialMatrix6<T>> tangent_coriolis6_;
+        detail::DeviceBuffer<T> dense_frames_;
+        detail::DeviceBuffer<SpatialMatrix6<T>> coriolis6_;
+        detail::DeviceBuffer<SpatialMotion<T>> coord_c0_;
+        detail::DeviceBuffer<SpatialMotion<T>> coord_dv_;
+        detail::DeviceBuffer<SpatialMotion<T>> coord_e_;
+        detail::DeviceBuffer<T> minv_;
+        detail::DeviceBuffer<SpatialForce<T>> mimic_force_;
+        detail::DeviceBuffer<T> mimic_scalar_;
         std::unique_ptr<Batch> tree_batch_;
-        T* dtau_dq_ { };
-        T* dtau_dv_ { };
-        T* ddq_dq_ { };
-        T* ddq_dv_ { };
+        detail::DeviceBuffer<T> dtau_dq_;
+        detail::DeviceBuffer<T> dtau_dv_;
+        detail::DeviceBuffer<T> ddq_dq_;
+        detail::DeviceBuffer<T> ddq_dv_;
         // One nv x nv matrix per robot of coordinate-major staging for the dense derivative
         // kernels (src/cuda/detail/staged_matrices.hpp).
-        T* matrix_stage_ { };
+        detail::DeviceBuffer<T> matrix_stage_;
         // JVP tangent scratch (allocated on first use): one spatial quantity per body,
         // like v_/a_/f_ above.
-        SpatialMotion<T>* jvp_tangent_velocity_ { };
-        SpatialMotion<T>* jvp_tangent_acceleration_ { };
-        SpatialForce<T>* jvp_tangent_force_ { };
+        detail::DeviceBuffer<SpatialMotion<T>> jvp_tangent_velocity_;
+        detail::DeviceBuffer<SpatialMotion<T>> jvp_tangent_acceleration_;
+        detail::DeviceBuffer<SpatialForce<T>> jvp_tangent_force_;
         // JVP tangent inputs (allocated together on first use). da_ doubles as
         // mass_matvec's input direction x; dtau_ doubles as inverse_mass_matvec's x.
-        T* dq_ { };
-        T* dv_ { };
-        T* da_ { };
-        T* dtau_ { };
-        T* external_force_tangent_ { };
+        detail::DeviceBuffer<T> dq_;
+        detail::DeviceBuffer<T> dv_;
+        detail::DeviceBuffer<T> da_;
+        detail::DeviceBuffer<T> dtau_;
+        detail::DeviceBuffer<T> external_force_tangent_;
         bool has_external_force_tangent_ { false };
         // The attached contact set (upload_contacts): its host arrays, kept for the tree batch,
         // and their device copies; the forces, their tangents and the VJPs' cotangents,
@@ -2809,88 +2845,89 @@ namespace articulus::cuda
         int contact_dimension_ { };
         // What the contact arrays hold room for: the largest set since the last reallocation.
         int contact_capacity_count_ { };
-        T* staging_ { };
-        std::array<T*, scratch_slots> scratch_ { };
+        detail::DeviceBuffer<T> staging_;
+        std::array<detail::DeviceBuffer<T>, scratch_slots> scratch_;
         std::array<std::size_t, scratch_slots> scratch_capacity_ { };
         int contact_capacity_dimension_ { };
         std::vector<std::int32_t> contact_host_index_;
         std::vector<std::uint8_t> contact_host_flags_;
         std::vector<SpatialTransform<T>> contact_host_placement_;
-        std::int32_t* contact_index_ { };
-        std::uint8_t* contact_flags_ { };
-        SpatialTransform<T>* contact_placement_ { };
+        detail::DeviceBuffer<std::int32_t> contact_index_;
+        detail::DeviceBuffer<std::uint8_t> contact_flags_;
+        detail::DeviceBuffer<SpatialTransform<T>> contact_placement_;
         // contact_view() in device memory, for BatchWorkspaceView::contact_set_device.
-        ContactSetView<T>* contact_view_device_ { };
-        T* contact_forces_ { };
-        T* contact_force_tangent_ { };
+        detail::DeviceBuffer<ContactSetView<T>> contact_view_device_;
+        detail::DeviceBuffer<T> contact_forces_;
+        detail::DeviceBuffer<T> contact_force_tangent_;
         bool has_contact_force_tangent_ { false };
-        T* contact_force_bar_ { };
-        SpatialForce<T>* contact_wrench_ { };
-        SpatialForce<T>* contact_tangent_ { };
-        SpatialMotion<T>* contact_motion_ { };
+        detail::DeviceBuffer<T> contact_force_bar_;
+        detail::DeviceBuffer<SpatialForce<T>> contact_wrench_;
+        detail::DeviceBuffer<SpatialForce<T>> contact_tangent_;
+        detail::DeviceBuffer<SpatialMotion<T>> contact_motion_;
         // The constrained dynamics' scratch (ensure_constraint_storage): its frame forces, bases
         // and offsets, and in one array the step, base, coordinate vectors, contact values and
         // residuals; and the dense scratch (ensure_constraint_dense_storage).
         int constraint_count_ { };
         int constraint_dimension_ { };
-        SpatialForce<T>* constraint_force_ { };
-        SpatialForce<T>* constraint_base_force_ { };
-        SpatialMotion<T>* constraint_offset_ { };
-        T* constraint_scalars_ { };
-        int* constraint_iterations_ { }; // batch_size_ + 1: the last is a flag of the VJPs
-        T* constraint_dense_ { };
+        detail::DeviceBuffer<SpatialForce<T>> constraint_force_;
+        detail::DeviceBuffer<SpatialForce<T>> constraint_base_force_;
+        detail::DeviceBuffer<SpatialMotion<T>> constraint_offset_;
+        detail::DeviceBuffer<T> constraint_scalars_;
+        detail::DeviceBuffer<int>
+            constraint_iterations_; // batch_size_ + 1: the last is a flag of the VJPs
+        detail::DeviceBuffer<T> constraint_dense_;
         std::size_t constraint_dense_size_ { };
         // Batch-layout matrices of the direct solver and the dense derivatives
         // (ensure_constraint_matrices_storage), and the kernels' thread counts.
-        T* constraint_matrices_ { };
+        detail::DeviceBuffer<T> constraint_matrices_;
         std::size_t constraint_matrices_size_ { };
-        int automatic_constraint_threads_[16] { };
+        int automatic_constraint_threads_[32] { };
         // JVP outputs (each allocated independently on first use, nv x batch).
-        T* rnea_jvp_dtau_ { };
-        T* mass_matvec_Mx_ { };
-        T* aba_jvp_da_ { };
-        T* inverse_mass_matvec_z_ { };
+        detail::DeviceBuffer<T> rnea_jvp_dtau_;
+        detail::DeviceBuffer<T> mass_matvec_Mx_;
+        detail::DeviceBuffer<T> aba_jvp_da_;
+        detail::DeviceBuffer<T> inverse_mass_matvec_z_;
         // VJP cotangent scratch (allocated on first use): one spatial quantity per
         // body, like jvp_tangent_*_ above. aba_vjp()'s own matrix-free mass solve
         // reuses jvp_tangent_force_/jvp_tangent_acceleration_ (same scratch role
         // aba_jvp()'s identical solve already plays them), not a separate buffer.
-        SpatialForce<T>* vjp_velocity_cotangent_ { };
-        SpatialForce<T>* vjp_acceleration_cotangent_ { };
-        SpatialMotion<T>* vjp_force_cotangent_ { };
+        detail::DeviceBuffer<SpatialForce<T>> vjp_velocity_cotangent_;
+        detail::DeviceBuffer<SpatialForce<T>> vjp_acceleration_cotangent_;
+        detail::DeviceBuffer<SpatialMotion<T>> vjp_force_cotangent_;
         // VJP cotangent inputs (allocated together on first use).
-        T* vjp_tau_bar_ { };
-        T* vjp_a_bar_ { };
+        detail::DeviceBuffer<T> vjp_tau_bar_;
+        detail::DeviceBuffer<T> vjp_a_bar_;
         // VJP outputs (each allocated independently on first use, nv x batch).
-        T* rnea_vjp_q_bar_ { };
-        T* rnea_vjp_v_bar_ { };
-        T* rnea_vjp_a_bar_ { };
-        T* aba_vjp_tau_bar_ { };
-        T* aba_vjp_q_bar_ { };
-        T* aba_vjp_v_bar_ { };
-        T* vjp_discard_ { };
+        detail::DeviceBuffer<T> rnea_vjp_q_bar_;
+        detail::DeviceBuffer<T> rnea_vjp_v_bar_;
+        detail::DeviceBuffer<T> rnea_vjp_a_bar_;
+        detail::DeviceBuffer<T> aba_vjp_tau_bar_;
+        detail::DeviceBuffer<T> aba_vjp_q_bar_;
+        detail::DeviceBuffer<T> aba_vjp_v_bar_;
+        detail::DeviceBuffer<T> vjp_discard_;
         // mass_matvec_vjp()/inverse_mass_matvec_vjp() scratch and I/O, allocated together on first
         // use (nv x batch each). inverse_mass_matvec_vjp_zero_v_ is a persistent zero buffer (never
         // written again after allocation): mass_matvec_vjp has no v of its own, but its
         // internal rnea() primal pass still dereferences a real v pointer.
         // inverse_mass_matvec_vjp_y_bar_ is shared by both entry points (same role: a cotangent on
         // the respective function's own nv output).
-        // inverse_mass_matvec_vjp_q_bar0_/inverse_mass_matvec_vjp_tau0_ are the second internal
-        // rnea_vjp pass's own q_bar/tau outputs (see articulus::mass_matvec_vjp's own derivation),
-        // combined into the first pass's buffers by the host wrapper.
-        T* inverse_mass_matvec_vjp_zero_v_ { };
-        T* inverse_mass_matvec_vjp_y_bar_ { };
-        T* mass_matvec_vjp_q_bar_ { };
-        T* mass_matvec_vjp_x_bar_ { };
-        T* inverse_mass_matvec_vjp_q_bar_ { };
-        T* inverse_mass_matvec_vjp_x_bar_ { };
-        T* inverse_mass_matvec_vjp_q_bar0_ { };
-        T* inverse_mass_matvec_vjp_tau0_ { };
+        // inverse_mass_matvec_vjp_tau0_ takes the M z that inverse_mass_matvec_vjp's internal
+        // mass_matvec_vjp computes and discards.
+        detail::DeviceBuffer<T> inverse_mass_matvec_vjp_zero_v_;
+        detail::DeviceBuffer<T> inverse_mass_matvec_vjp_y_bar_;
+        detail::DeviceBuffer<T> mass_matvec_vjp_q_bar_;
+        detail::DeviceBuffer<T> mass_matvec_vjp_x_bar_;
+        detail::DeviceBuffer<T> inverse_mass_matvec_vjp_q_bar_;
+        detail::DeviceBuffer<T> inverse_mass_matvec_vjp_x_bar_;
+        detail::DeviceBuffer<T> inverse_mass_matvec_vjp_tau0_;
         int automatic_mass_matvec_vjp_threads_ { };
         int automatic_inverse_mass_matvec_vjp_threads_ { };
         bool minv_valid_ { false };
         bool rnea_derivatives_valid_ { false };
         bool aba_derivatives_valid_ { false };
         int automatic_rnea_derivatives_threads_ { };
+        int automatic_rnea_derivatives_mass_threads_ { };
+        int automatic_rnea_derivatives_at_rest_threads_ { };
         int automatic_inverse_mass_matrix_threads_ { };
         int automatic_aba_derivatives_threads_ { };
         int automatic_rnea_jvp_threads_ { };
@@ -2953,7 +2990,7 @@ namespace articulus::cuda
         void ensure_frame_pose_storage()
         {
             if (frame_pose_ == nullptr) {
-                frame_pose_ = detail::allocate<SE3<T>>(
+                frame_pose_ = detail::allocate_buffer<SE3<T>>(
                     static_cast<std::size_t>(model_.nframes) * batch_size_);
             }
         }
@@ -3043,7 +3080,7 @@ namespace articulus::cuda
                 const std::size_t batch = static_cast<std::size_t>(batch_size_);
                 const std::size_t words = std::max({ static_cast<std::size_t>(model_.njoints) * 11,
                     std::size_t { 3 }, static_cast<std::size_t>(model_.nv) * 2 });
-                staging_ = detail::allocate<T>(
+                staging_ = detail::allocate_buffer<T>(
                     batch * words + (batch * sizeof(int) + sizeof(T) - 1) / sizeof(T));
             }
             return staging_;
@@ -3068,13 +3105,13 @@ namespace articulus::cuda
                 std::copy_n(
                     view.joint_inertia_tolerance, bodies, tolerances.begin() + robot * bodies);
             }
-            robot_inertia_ = detail::allocate<CompactInertia<T>>(entries);
-            robot_joint_inertia_tolerance_ = detail::allocate<T>(entries);
+            robot_inertia_ = detail::allocate_buffer<CompactInertia<T>>(entries);
+            robot_joint_inertia_tolerance_ = detail::allocate_buffer<T>(entries);
             detail::copy_to_device(robot_inertia_, inertias.data(), entries);
             detail::copy_to_device(robot_joint_inertia_tolerance_, tolerances.data(), entries);
             if (tolerance_geometry_ == nullptr) {
                 const std::vector<T> geometry = host.joint_inertia_tolerance_geometry();
-                tolerance_geometry_ = detail::allocate<T>(geometry.size());
+                tolerance_geometry_ = detail::allocate_buffer<T>(geometry.size());
                 detail::copy_to_device(tolerance_geometry_, geometry.data(), geometry.size());
             }
             model_.compact_inertia = robot_inertia_;
@@ -3106,7 +3143,7 @@ namespace articulus::cuda
             bool positive;
             const char* name;
             T unset;
-            T** robot_array;
+            detail::DeviceBuffer<T>* robot_array;
             const T** view;
             const T* shared;
         };
@@ -3166,7 +3203,7 @@ namespace articulus::cuda
                     continue;
                 }
                 const std::size_t entries = nv * batch_size_;
-                *array.robot_array = detail::allocate<T>(entries);
+                *array.robot_array = detail::allocate_buffer<T>(entries);
                 std::vector<T> initial(entries, array.unset);
                 if (array.shared != nullptr) {
                     const std::vector<T>& model_values = joint_values_of(array.shared);
@@ -3194,8 +3231,8 @@ namespace articulus::cuda
             ensure_joint_values(arrays, stride);
             const T* const* source = sources.begin();
             for (const JointValues& array : arrays) {
-                detail::scatter_robot_rows(
-                    *array.robot_array, *source++, robots, count, model_.nv, batch_size_, stream);
+                detail::scatter_robot_rows(array.robot_array->get(), *source++, robots, count,
+                    model_.nv, batch_size_, stream);
             }
             invalidate_computed_state();
         }
@@ -3226,7 +3263,7 @@ namespace articulus::cuda
             }
             const std::vector<Vec3<T>> nominal(
                 static_cast<std::size_t>(batch_size_), model_.gravity);
-            robot_gravity_ = detail::allocate<Vec3<T>>(nominal.size());
+            robot_gravity_ = detail::allocate_buffer<Vec3<T>>(nominal.size());
             detail::copy_to_device(robot_gravity_, nominal.data(), nominal.size());
             model_.robot_gravity = robot_gravity_;
             share_parameters_with_tree_batch();
@@ -3241,22 +3278,31 @@ namespace articulus::cuda
                 return;
             }
             if (count > contact_capacity_count_) {
-                cudaFree(contact_index_);
-                cudaFree(contact_flags_);
-                cudaFree(contact_placement_);
-                contact_index_ = detail::allocate<std::int32_t>(index.size());
-                contact_flags_ = detail::allocate<std::uint8_t>(flags.size());
-                contact_placement_ = detail::allocate<SpatialTransform<T>>(placement.size());
+                contact_index_.reset();
+                contact_flags_.reset();
+                contact_placement_.reset();
+                // Not dangling, and reallocated next time, if an allocation below throws.
+                contact_index_ = nullptr;
+                contact_flags_ = nullptr;
+                contact_placement_ = nullptr;
+                contact_capacity_count_ = 0;
+                contact_index_ = detail::allocate_buffer<std::int32_t>(index.size());
+                contact_flags_ = detail::allocate_buffer<std::uint8_t>(flags.size());
+                contact_placement_ = detail::allocate_buffer<SpatialTransform<T>>(placement.size());
                 contact_capacity_count_ = count;
             }
             const std::size_t values = static_cast<std::size_t>(dimension) * batch_size_;
             if (dimension > contact_capacity_dimension_) {
-                cudaFree(contact_forces_);
-                cudaFree(contact_force_tangent_);
-                cudaFree(contact_force_bar_);
-                contact_forces_ = detail::allocate<T>(values);
-                contact_force_tangent_ = detail::allocate<T>(values);
-                contact_force_bar_ = detail::allocate<T>(values);
+                contact_forces_.reset();
+                contact_force_tangent_.reset();
+                contact_force_bar_.reset();
+                contact_forces_ = nullptr;
+                contact_force_tangent_ = nullptr;
+                contact_force_bar_ = nullptr;
+                contact_capacity_dimension_ = 0;
+                contact_forces_ = detail::allocate_buffer<T>(values);
+                contact_force_tangent_ = detail::allocate_buffer<T>(values);
+                contact_force_bar_ = detail::allocate_buffer<T>(values);
                 contact_capacity_dimension_ = dimension;
             }
             contact_count_ = count;
@@ -3268,19 +3314,20 @@ namespace articulus::cuda
             detail::copy_to_device(contact_flags_, flags.data(), flags.size());
             detail::copy_to_device(contact_placement_, placement.data(), placement.size());
             if (contact_view_device_ == nullptr) {
-                contact_view_device_ = detail::allocate<ContactSetView<T>>(1);
+                contact_view_device_ = detail::allocate_buffer<ContactSetView<T>>(1);
             }
             const ContactSetView<T> view = contact_view();
             detail::copy_to_device(contact_view_device_, &view, 1);
-            for (T* array : { contact_forces_, contact_force_tangent_, contact_force_bar_ }) {
+            for (T* array :
+                { contact_forces_.get(), contact_force_tangent_.get(), contact_force_bar_.get() }) {
                 detail::check(
                     cudaMemset(array, 0, values * sizeof(T)), "cudaMemset contact values");
             }
             if (contact_wrench_ == nullptr) {
                 const std::size_t bodies = static_cast<std::size_t>(model_.njoints) * batch_size_;
-                contact_wrench_ = detail::allocate<SpatialForce<T>>(bodies);
-                contact_tangent_ = detail::allocate<SpatialForce<T>>(bodies);
-                contact_motion_ = detail::allocate<SpatialMotion<T>>(bodies);
+                contact_wrench_ = detail::allocate_buffer<SpatialForce<T>>(bodies);
+                contact_tangent_ = detail::allocate_buffer<SpatialForce<T>>(bodies);
+                contact_motion_ = detail::allocate_buffer<SpatialMotion<T>>(bodies);
             }
             // Forces in world coordinates read the bodies' transforms from the world.
             ensure_world_transform_storage();
@@ -3289,11 +3336,11 @@ namespace articulus::cuda
 
         void release_constraint_storage()
         {
-            cudaFree(constraint_force_);
-            cudaFree(constraint_base_force_);
-            cudaFree(constraint_offset_);
-            cudaFree(constraint_scalars_);
-            cudaFree(constraint_iterations_);
+            constraint_force_.reset();
+            constraint_base_force_.reset();
+            constraint_offset_.reset();
+            constraint_scalars_.reset();
+            constraint_iterations_.reset();
             constraint_force_ = nullptr;
             constraint_base_force_ = nullptr;
             constraint_offset_ = nullptr;
@@ -3308,13 +3355,13 @@ namespace articulus::cuda
         void free_contact_storage()
         {
             detach_contacts();
-            cudaFree(contact_index_);
-            cudaFree(contact_flags_);
-            cudaFree(contact_placement_);
-            cudaFree(contact_forces_);
-            cudaFree(contact_force_tangent_);
-            cudaFree(contact_force_bar_);
-            cudaFree(contact_view_device_);
+            contact_index_.reset();
+            contact_flags_.reset();
+            contact_placement_.reset();
+            contact_forces_.reset();
+            contact_force_tangent_.reset();
+            contact_force_bar_.reset();
+            contact_view_device_.reset();
             contact_index_ = nullptr;
             contact_flags_ = nullptr;
             contact_placement_ = nullptr;
@@ -3325,13 +3372,13 @@ namespace articulus::cuda
             contact_capacity_count_ = 0;
             contact_capacity_dimension_ = 0;
             for (std::size_t slot = 0; slot < scratch_.size(); ++slot) {
-                cudaFree(scratch_[slot]);
+                scratch_[slot].reset();
                 scratch_[slot] = nullptr;
                 scratch_capacity_[slot] = 0;
             }
             release_constraint_storage();
-            cudaFree(constraint_dense_);
-            cudaFree(constraint_matrices_);
+            constraint_dense_.reset();
+            constraint_matrices_.reset();
             constraint_dense_ = nullptr;
             constraint_matrices_ = nullptr;
             constraint_dense_size_ = 0;
@@ -3347,6 +3394,20 @@ namespace articulus::cuda
             contact_host_index_.clear();
             contact_host_flags_.clear();
             contact_host_placement_.clear();
+        }
+
+        // nv values per robot, robot-major.
+        void require_coordinate_values(const std::vector<T>& values, const char* what) const
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (values.size() != static_cast<std::size_t>(model_.nv) * batch_size_) {
+                throw std::invalid_argument(
+                    std::string("CUDA ") + what + " input has an incorrect size");
+            }
+#else
+            (void)values;
+            (void)what;
+#endif
         }
 
         void require_contact_values(const std::vector<T>& values, const char* what) const
@@ -3367,7 +3428,7 @@ namespace articulus::cuda
         void ensure_external_force_storage()
         {
             if (external_forces_ == nullptr) {
-                external_forces_ = detail::allocate<T>(
+                external_forces_ = detail::allocate_buffer<T>(
                     static_cast<std::size_t>(6) * model_.njoints * batch_size_);
             }
         }
@@ -3385,9 +3446,9 @@ namespace articulus::cuda
                 return;
             }
             const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
-            jvp_tangent_velocity_ = detail::allocate<SpatialMotion<T>>(count);
-            jvp_tangent_acceleration_ = detail::allocate<SpatialMotion<T>>(count);
-            jvp_tangent_force_ = detail::allocate<SpatialForce<T>>(count);
+            jvp_tangent_velocity_ = detail::allocate_buffer<SpatialMotion<T>>(count);
+            jvp_tangent_acceleration_ = detail::allocate_buffer<SpatialMotion<T>>(count);
+            jvp_tangent_force_ = detail::allocate_buffer<SpatialForce<T>>(count);
         }
 
         // JVP tangent inputs (dq, dv, da, dtau), allocated together on first use.
@@ -3397,10 +3458,10 @@ namespace articulus::cuda
                 return;
             }
             const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
-            dq_ = detail::allocate<T>(count);
-            dv_ = detail::allocate<T>(count);
-            da_ = detail::allocate<T>(count);
-            dtau_ = detail::allocate<T>(count);
+            dq_ = detail::allocate_buffer<T>(count);
+            dv_ = detail::allocate_buffer<T>(count);
+            da_ = detail::allocate_buffer<T>(count);
+            dtau_ = detail::allocate_buffer<T>(count);
         }
 
         // VJP cotangent scratch: one spatial quantity per body, allocated on first use
@@ -3411,9 +3472,9 @@ namespace articulus::cuda
                 return;
             }
             const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
-            vjp_velocity_cotangent_ = detail::allocate<SpatialForce<T>>(count);
-            vjp_acceleration_cotangent_ = detail::allocate<SpatialForce<T>>(count);
-            vjp_force_cotangent_ = detail::allocate<SpatialMotion<T>>(count);
+            vjp_velocity_cotangent_ = detail::allocate_buffer<SpatialForce<T>>(count);
+            vjp_acceleration_cotangent_ = detail::allocate_buffer<SpatialForce<T>>(count);
+            vjp_force_cotangent_ = detail::allocate_buffer<SpatialMotion<T>>(count);
         }
 
         // VJP cotangent inputs (tau_bar, a_bar), allocated together on first use.
@@ -3423,14 +3484,14 @@ namespace articulus::cuda
                 return;
             }
             const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
-            vjp_tau_bar_ = detail::allocate<T>(count);
-            vjp_a_bar_ = detail::allocate<T>(count);
+            vjp_tau_bar_ = detail::allocate_buffer<T>(count);
+            vjp_a_bar_ = detail::allocate_buffer<T>(count);
         }
 
         void ensure_external_force_tangent_storage()
         {
             if (external_force_tangent_ == nullptr) {
-                external_force_tangent_ = detail::allocate<T>(
+                external_force_tangent_ = detail::allocate_buffer<T>(
                     static_cast<std::size_t>(6) * model_.njoints * batch_size_);
             }
         }
@@ -3634,14 +3695,14 @@ namespace articulus::cuda
             const std::size_t scalars = 2 * static_cast<std::size_t>(layout.k2) + 2 * slots
                 + static_cast<std::size_t>(model_.ncluster) + static_cast<std::size_t>(layout.tmp)
                 + static_cast<std::size_t>(layout.e) + static_cast<std::size_t>(layout.y);
-            mimic_force_ = detail::allocate_zeroed<SpatialForce<T>>(2 * slots * batch);
-            mimic_scalar_ = detail::allocate_zeroed<T>(scalars * batch);
+            mimic_force_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(2 * slots * batch);
+            mimic_scalar_ = detail::allocate_zeroed_buffer<T>(scalars * batch);
         }
 
         void ensure_world_transform_storage()
         {
             if (world_transform_ == nullptr) {
-                world_transform_ = detail::allocate_zeroed<SpatialTransform<T>>(
+                world_transform_ = detail::allocate_zeroed_buffer<SpatialTransform<T>>(
                     static_cast<std::size_t>(model_.njoints) * batch_size_);
             }
         }
@@ -3660,13 +3721,13 @@ namespace articulus::cuda
             const int subtree_total = model_owner_->subtree_column_total();
             const std::size_t carry_slots
                 = static_cast<std::size_t>(model_owner_->minv_carry_slot_count());
-            world_subspace_ = detail::allocate_zeroed<SpatialMotion<T>>(nv * batch);
-            subtree_force_ = detail::allocate_zeroed<SpatialForce<T>>(
+            world_subspace_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
+            subtree_force_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(
                 static_cast<std::size_t>(subtree_total) * batch);
-            minv_fcrb_ = detail::allocate_zeroed<SpatialForce<T>>(carry_slots * nv * batch);
-            minv_u_ = detail::allocate_zeroed<SpatialForce<T>>(nv * batch);
-            minv_udinv_ = detail::allocate_zeroed<SpatialForce<T>>(nv * batch);
-            minv_ = detail::allocate_zeroed<T>(matrix_count());
+            minv_fcrb_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(carry_slots * nv * batch);
+            minv_u_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(nv * batch);
+            minv_udinv_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(nv * batch);
+            minv_ = detail::allocate_zeroed_buffer<T>(matrix_count());
         }
 
         // The RNEA-derivative scratch, the dense JVPs' tangent composites and their frame arrays.
@@ -3678,9 +3739,9 @@ namespace articulus::cuda
             }
             const std::size_t batch = static_cast<std::size_t>(batch_size_);
             const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
-            tangent_inertia6_ = detail::allocate_zeroed<SpatialMatrix6<T>>(bodies * batch);
-            tangent_coriolis6_ = detail::allocate_zeroed<SpatialMatrix6<T>>(bodies * batch);
-            dense_frames_ = detail::allocate_zeroed<T>(
+            tangent_inertia6_ = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
+            tangent_coriolis6_ = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
+            dense_frames_ = detail::allocate_zeroed_buffer<T>(
                 (static_cast<std::size_t>(model_.nv) * 12 + 36) * batch);
         }
 
@@ -3694,24 +3755,24 @@ namespace articulus::cuda
             const std::size_t batch = static_cast<std::size_t>(batch_size_);
             const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
             const std::size_t nv = static_cast<std::size_t>(model_.nv);
-            world_v_ = detail::allocate_zeroed<SpatialMotion<T>>(bodies * batch);
-            world_a_ = detail::allocate_zeroed<SpatialMotion<T>>(bodies * batch);
-            inertia6_ = detail::allocate_zeroed<SpatialMatrix6<T>>(bodies * batch);
-            coriolis6_ = detail::allocate_zeroed<SpatialMatrix6<T>>(bodies * batch);
-            coord_c0_ = detail::allocate_zeroed<SpatialMotion<T>>(nv * batch);
-            coord_dv_ = detail::allocate_zeroed<SpatialMotion<T>>(nv * batch);
-            coord_e_ = detail::allocate_zeroed<SpatialMotion<T>>(nv * batch);
-            dtau_dq_ = detail::allocate_zeroed<T>(matrix_count());
-            dtau_dv_ = detail::allocate_zeroed<T>(matrix_count());
-            ddq_dq_ = detail::allocate_zeroed<T>(matrix_count());
-            ddq_dv_ = detail::allocate_zeroed<T>(matrix_count());
+            world_v_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(bodies * batch);
+            world_a_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(bodies * batch);
+            inertia6_ = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
+            coriolis6_ = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
+            coord_c0_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
+            coord_dv_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
+            coord_e_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
+            dtau_dq_ = detail::allocate_zeroed_buffer<T>(matrix_count());
+            dtau_dv_ = detail::allocate_zeroed_buffer<T>(matrix_count());
+            ddq_dq_ = detail::allocate_zeroed_buffer<T>(matrix_count());
+            ddq_dv_ = detail::allocate_zeroed_buffer<T>(matrix_count());
         }
 
         // Allocated once, never resized: captured CUDA graphs keep the pointer.
         T* ensure_matrix_stage()
         {
             if (matrix_stage_ == nullptr) {
-                matrix_stage_ = detail::allocate<T>(matrix_count());
+                matrix_stage_ = detail::allocate_buffer<T>(matrix_count());
             }
             return matrix_stage_;
         }
@@ -3719,13 +3780,13 @@ namespace articulus::cuda
         void ensure_mass_matrix_storage()
         {
             if (mass_matrix_ == nullptr) {
-                mass_matrix_ = detail::allocate<T>(
+                mass_matrix_ = detail::allocate_buffer<T>(
                     static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_);
             }
         }
 
         // The member holding `array` (the batch's own allocation, or the bound memory).
-        T*& array_member(BatchArray array)
+        detail::DeviceBuffer<T>& array_member(BatchArray array)
         {
             switch (array) {
             case BatchArray::q:
@@ -3938,21 +3999,21 @@ namespace articulus::cuda
             const std::size_t vectors = static_cast<std::size_t>(3) * batch_size_;
             const std::size_t matrices = static_cast<std::size_t>(3) * model_.nv * batch_size_;
             if (com_subtree_mass_ == nullptr) {
-                com_subtree_mass_ = detail::allocate<T>(bodies);
-                com_subtree_moment_ = detail::allocate<Vec3<T>>(bodies);
-                com_subtree_moment_rate_ = detail::allocate<Vec3<T>>(bodies);
-                com_ = detail::allocate<T>(vectors);
-                com_velocity_ = detail::allocate<T>(vectors);
-                com_acceleration_ = detail::allocate<T>(vectors);
-                com_jacobian_ = detail::allocate<T>(matrices);
-                com_jacobian_derivative_ = detail::allocate<T>(matrices);
+                com_subtree_mass_ = detail::allocate_buffer<T>(bodies);
+                com_subtree_moment_ = detail::allocate_buffer<Vec3<T>>(bodies);
+                com_subtree_moment_rate_ = detail::allocate_buffer<Vec3<T>>(bodies);
+                com_ = detail::allocate_buffer<T>(vectors);
+                com_velocity_ = detail::allocate_buffer<T>(vectors);
+                com_acceleration_ = detail::allocate_buffer<T>(vectors);
+                com_jacobian_ = detail::allocate_buffer<T>(matrices);
+                com_jacobian_derivative_ = detail::allocate_buffer<T>(matrices);
             }
         }
 
         void ensure_jacobian_rate_storage()
         {
             if (joint_jacobian_rate_ == nullptr) {
-                joint_jacobian_rate_ = detail::allocate<SpatialMotion<T>>(
+                joint_jacobian_rate_ = detail::allocate_buffer<SpatialMotion<T>>(
                     static_cast<std::size_t>(model_.njoints) * 6 * batch_size_);
             }
         }
@@ -3960,20 +4021,20 @@ namespace articulus::cuda
         void ensure_jacobian_derivative_storage()
         {
             if (jacobian_derivative_ == nullptr) {
-                jacobian_derivative_
-                    = detail::allocate<T>(static_cast<std::size_t>(6) * model_.nv * batch_size_);
+                jacobian_derivative_ = detail::allocate_buffer<T>(
+                    static_cast<std::size_t>(6) * model_.nv * batch_size_);
             }
         }
 
         void ensure_jacobian_storage()
         {
             if (joint_jacobian_ == nullptr) {
-                joint_jacobian_ = detail::allocate<SpatialMotion<T>>(
+                joint_jacobian_ = detail::allocate_buffer<SpatialMotion<T>>(
                     static_cast<std::size_t>(model_.njoints) * 6 * batch_size_);
             }
             if (jacobian_ == nullptr) {
-                jacobian_
-                    = detail::allocate<T>(static_cast<std::size_t>(6) * model_.nv * batch_size_);
+                jacobian_ = detail::allocate_buffer<T>(
+                    static_cast<std::size_t>(6) * model_.nv * batch_size_);
             }
         }
 
@@ -4175,12 +4236,14 @@ namespace articulus::cuda
         }
 
         template <class U>
-        friend void body_jacobian_jvp(const DeviceModel<U>&, Batch<U>&, int, U*, U*, cudaStream_t);
+        friend void body_jacobian_jvp(
+            const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void body_jacobian_vjp(
             const DeviceModel<U>&, Batch<U>&, int, const U*, cudaStream_t);
         template <class U>
-        friend void frame_jacobian_jvp(const DeviceModel<U>&, Batch<U>&, int, U*, U*, cudaStream_t);
+        friend void frame_jacobian_jvp(
+            const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void frame_jacobian_vjp(
             const DeviceModel<U>&, Batch<U>&, int, const U*, cudaStream_t);
@@ -4196,6 +4259,23 @@ namespace articulus::cuda
         template <class U> friend struct detail::ConstraintAccess;
         template <class U> friend struct detail::StepAccess;
         template <class U> friend struct detail::ConfigurationAccess;
+        template <class U> friend struct detail::RneaStateAccess;
+        template <class U>
+        friend void detail::aba_keep_factors(const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
+        template <class U>
+        friend void detail::aba_vjp_from_factors(
+            const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
+        template <class U>
+        friend void detail::inverse_mass_matvec_keep_factors(
+            const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
+        template <class U>
+        friend void detail::inverse_mass_matvec_vjp_from_factors(
+            const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
+        template <class U>
+        friend void detail::rnea_keep_state(const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
+        template <class U>
+        friend void detail::rnea_vjp_from_state(
+            const DeviceModel<U>&, Batch<U>&, const U*, cudaStream_t);
         template <class U>
         friend void coriolis_matrix(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
@@ -4216,8 +4296,8 @@ namespace articulus::cuda
         friend void body_states(
             const DeviceModel<U>&, Batch<U>&, U*, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
-        friend void frame_kinematics_jvp(
-            const DeviceModel<U>&, Batch<U>&, const std::vector<int>&, U*, U*, U*, cudaStream_t);
+        friend void frame_kinematics_jvp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
+            U*, U*, U*, U*, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void frame_kinematics_vjp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
             const U*, const U*, const U*, cudaStream_t);
@@ -4246,6 +4326,9 @@ namespace articulus::cuda
         friend void target_jacobian_derivative_launch(
             const DeviceModel<U>&, Batch<U>&, int, int, ReferenceFrame, cudaStream_t);
         template <class U>
+        friend void target_velocity_derivatives_launch(
+            const DeviceModel<U>&, Batch<U>&, int, int, U*, U*, ReferenceFrame, cudaStream_t);
+        template <class U>
         friend void center_of_mass_jacobian(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void center_of_mass_jacobian_time_derivative(
@@ -4256,6 +4339,12 @@ namespace articulus::cuda
         template <class U>
         friend void frame_jacobian_time_derivative(
             const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
+        template <class U>
+        friend void body_velocity_derivatives(
+            const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);
+        template <class U>
+        friend void frame_velocity_derivatives(
+            const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U> friend void rnea(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void forward_velocities(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
@@ -4281,6 +4370,8 @@ namespace articulus::cuda
         friend void crba_if(const DeviceModel<U>&, Batch<U>&, const int*, cudaStream_t);
         template <class U>
         friend void rnea_derivatives(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void rnea_derivatives(const DeviceModel<U>&, Batch<U>&, bool, cudaStream_t);
         template <class U>
         friend void rnea_derivatives_at_rest(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>

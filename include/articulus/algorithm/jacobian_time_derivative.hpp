@@ -98,6 +98,30 @@ namespace articulus
             }
         }
 
+        template <bool HasMimic, class T>
+        void target_velocity_derivatives_impl(const ModelView<T>& model, Workspace<T>& workspace,
+            int target_body, int target_frame, T* dv_dq, T* dv_dv, ReferenceFrame reference)
+        {
+            JacobianDerivativeContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
+                workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians(),
+                workspace.v.data(), workspace.joint_jacobian_rate.data(), false };
+            algorithm_core::compute_target_velocity_derivatives(
+                context, target_body, target_frame, dv_dq, dv_dv, reference);
+        }
+
+        template <class T>
+        void compute_target_velocity_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
+            int target_body, int target_frame, T* dv_dq, T* dv_dv, ReferenceFrame reference)
+        {
+            if (model.nmimic > 0) {
+                target_velocity_derivatives_impl<true>(
+                    model, workspace, target_body, target_frame, dv_dq, dv_dv, reference);
+            } else {
+                target_velocity_derivatives_impl<false>(
+                    model, workspace, target_body, target_frame, dv_dq, dv_dv, reference);
+            }
+        }
+
     } // namespace detail
 
     // clang-format off
@@ -348,6 +372,166 @@ namespace articulus
         detail::validate_workspace(model, workspace);
 #endif
         frame_jacobian_time_derivative(model.view(), workspace, q, v, frame, output, reference);
+    }
+
+    // clang-format off
+    /**
+     * @brief Dense velocity derivatives @f$\partial V/\partial q@f$ and @f$\partial V/\partial v@f$
+     * of a body from cached poses and velocities.
+     *
+     * Both outputs are @f$6\times n_v@f$ column-major with angular rows first (`output[6 * k + r]`);
+     * either may be `nullptr`. Configuration derivatives use the right-trivialized tangent.
+     */
+    // clang-format on
+    template <class T>
+    void body_velocity_derivatives(const ModelView<T>& model, Workspace<T>& workspace, int body,
+        T* dv_dq, T* dv_dv, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_valid_reference_frame(reference);
+        detail::validate_workspace(model, workspace);
+        if (body < 0 || body >= model.njoints) {
+            throw std::out_of_range("Articulus body index is out of range");
+        }
+        detail::require_body_velocities(workspace, 1);
+        if (dv_dq != nullptr) {
+            detail::require_buffer(dv_dq, static_cast<std::size_t>(6) * model.nv, "dv_dq output");
+        }
+        if (dv_dv != nullptr) {
+            detail::require_buffer(dv_dv, static_cast<std::size_t>(6) * model.nv, "dv_dv output");
+        }
+#endif
+        detail::compute_target_velocity_derivatives(
+            model, workspace, body, -1, dv_dq, dv_dv, reference);
+    }
+
+    /** @overload Computes poses and velocities for `(q, v)` first. */
+    template <class T>
+    void body_velocity_derivatives(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, int body, T* dv_dq, T* dv_dv, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_valid_reference_frame(reference);
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        if (body < 0 || body >= model.njoints) {
+            throw std::out_of_range("Articulus body index is out of range");
+        }
+        if (dv_dq != nullptr) {
+            detail::require_buffer(dv_dq, static_cast<std::size_t>(6) * model.nv, "dv_dq output");
+        }
+        if (dv_dv != nullptr) {
+            detail::require_buffer(dv_dv, static_cast<std::size_t>(6) * model.nv, "dv_dv output");
+        }
+#endif
+        detail::compute_kinematics(model, q, workspace);
+        detail::compute_velocities(model, workspace, v);
+        workspace.mark_body_velocities();
+        detail::compute_target_velocity_derivatives(
+            model, workspace, body, -1, dv_dq, dv_dv, reference);
+    }
+
+    // clang-format off
+    /**
+     * @brief Dense velocity derivatives @f$\partial V/\partial q@f$ and @f$\partial V/\partial v@f$
+     * of a registered frame from cached poses and velocities.
+     *
+     * Both outputs are @f$6\times n_v@f$ column-major with angular rows first (`output[6 * k + r]`);
+     * either may be `nullptr`. Configuration derivatives use the right-trivialized tangent.
+     */
+    // clang-format on
+    template <class T>
+    void frame_velocity_derivatives(const ModelView<T>& model, Workspace<T>& workspace, int frame,
+        T* dv_dq, T* dv_dv, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_valid_reference_frame(reference);
+        detail::validate_workspace(model, workspace);
+        if (frame < 0 || frame >= model.nframes) {
+            throw std::out_of_range("Articulus frame index is out of range");
+        }
+        detail::require_body_velocities(workspace, 1);
+        if (dv_dq != nullptr) {
+            detail::require_buffer(dv_dq, static_cast<std::size_t>(6) * model.nv, "dv_dq output");
+        }
+        if (dv_dv != nullptr) {
+            detail::require_buffer(dv_dv, static_cast<std::size_t>(6) * model.nv, "dv_dv output");
+        }
+#endif
+        detail::compute_target_velocity_derivatives(
+            model, workspace, -1, frame, dv_dq, dv_dv, reference);
+    }
+
+    /** @overload Computes poses and velocities for `(q, v)` first. */
+    template <class T>
+    void frame_velocity_derivatives(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, int frame, T* dv_dq, T* dv_dv, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_valid_reference_frame(reference);
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        if (frame < 0 || frame >= model.nframes) {
+            throw std::out_of_range("Articulus frame index is out of range");
+        }
+        if (dv_dq != nullptr) {
+            detail::require_buffer(dv_dq, static_cast<std::size_t>(6) * model.nv, "dv_dq output");
+        }
+        if (dv_dv != nullptr) {
+            detail::require_buffer(dv_dv, static_cast<std::size_t>(6) * model.nv, "dv_dv output");
+        }
+#endif
+        detail::compute_kinematics(model, q, workspace);
+        detail::compute_velocities(model, workspace, v);
+        workspace.mark_body_velocities();
+        detail::compute_target_velocity_derivatives(
+            model, workspace, -1, frame, dv_dq, dv_dv, reference);
+    }
+
+    /** @overload */
+    template <class T>
+    void body_velocity_derivatives(const Model<T>& model, Workspace<T>& workspace, int body,
+        T* dv_dq, T* dv_dv, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        body_velocity_derivatives(model.view(), workspace, body, dv_dq, dv_dv, reference);
+    }
+
+    /** @overload */
+    template <class T>
+    void body_velocity_derivatives(const Model<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, int body, T* dv_dq, T* dv_dv, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        body_velocity_derivatives(model.view(), workspace, q, v, body, dv_dq, dv_dv, reference);
+    }
+
+    /** @overload */
+    template <class T>
+    void frame_velocity_derivatives(const Model<T>& model, Workspace<T>& workspace, int frame,
+        T* dv_dq, T* dv_dv, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        frame_velocity_derivatives(model.view(), workspace, frame, dv_dq, dv_dv, reference);
+    }
+
+    /** @overload */
+    template <class T>
+    void frame_velocity_derivatives(const Model<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, int frame, T* dv_dq, T* dv_dv, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        frame_velocity_derivatives(model.view(), workspace, q, v, frame, dv_dq, dv_dv, reference);
     }
 
 } // namespace articulus

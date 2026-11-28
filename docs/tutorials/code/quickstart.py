@@ -6,7 +6,7 @@ model = arti.load_urdf("assets/urdf/go2/go2.urdf", free_floating_base=True)
 q = arti.random_configuration(model, seed=0)
 v, a = np.zeros(model.nv), np.zeros(model.nv)
 
-# Kinematics: where is the front-left foot, and its Jacobian
+# Kinematics: the front-left foot's Jacobian, (6, nv)
 foot = model.frame_index("FL_foot")
 J = arti.frame_jacobian(model, q, foot, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)   # (6, nv)
 

@@ -1,7 +1,7 @@
 # Examples
 
-Fourteen guided examples, each in C++ (`cpp/`) and Python (`python/`) with the same structure and the same numbers,
-plus five Python-only examples (15-19, PyTorch):
+Sixteen guided examples in both C++ (`cpp/`) and Python (`python/`) (01-14, 20 and 21), plus seven Python-only
+examples (15-19, 22 and 23, PyTorch):
 
 | # | Example | Topic |
 |---|---|---|
@@ -24,6 +24,10 @@ plus five Python-only examples (15-19, PyTorch):
 | 17 | `pytorch_cuda_dynamics` (Python only) | the CUDA path of `at.aba`/`at.rnea`: identical call signature, entirely device-resident, checked against the CPU path, `torch.autograd.gradcheck`ed on CUDA tensors, and timed per robot at a large batch size |
 | 18 | `pytorch_randomized_reaching` (Python only) | Backpropagation through time on robots with their own parameters, using frames, forward mode and a floating base |
 | 19 | `pytorch_cuda_graphs` (Python only) | `at.cuda_graph`: a rollout, a whole BPTT step and inverse dynamics captured once as CUDA graphs and replayed, bit-identical to eager and timed both ways |
+| 20 | `zero_copy_simd` | a CPU batch control loop from copying state each step to `BatchView` and in-place `simd::step`, timed |
+| 21 | `zero_copy_cuda` | the same control loop on the GPU: host round trips, device copies, bound arrays, and ping-pong buffers with zero copies |
+| 22 | `pytorch_zero_copy` (Python only) | what `articulus.torch` copies and allocates: contiguous inputs, slices, `out=`, and mixed dtypes |
+| 23 | `pytorch_compile` (Python only) | `torch.compile(fullgraph=True)` around a floating-base BPTT rollout through `at.Configuration`, forward and backward |
 
 Every example runs headless, checks its own results (non-zero exit on failure) and, where it makes sense, takes
 `--viewer`. How to build and run them, the common options and the design notes are in

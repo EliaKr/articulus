@@ -20,7 +20,8 @@ namespace articulus::simd
         void frame_kinematics_jvp_pass(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, const T* v, const T* a, const T* dq, const T* dv, const T* da,
             const int* frames, int frame_count, T* pose_tangent, T* velocity_tangent,
-            T* acceleration_tangent)
+            T* acceleration_tangent, T* pose, T* velocity, T* acceleration,
+            ReferenceFrame reference)
         {
             auto& jvp_storage = workspace.jvp_storage();
             const int nv = model.nv();
@@ -44,13 +45,14 @@ namespace articulus::simd
                     context.jvp_storage = &jvp_storage;
                     articulus::detail::algorithm_core::frame_kinematics_jvp(context, frames,
                         frame_count, support, support_count, pose_tangent, velocity_tangent,
-                        acceleration_tangent);
+                        acceleration_tangent, pose, velocity, acceleration, reference);
                 });
         }
 
         template <bool HasMimic, class T, int Width, class Target>
         void target_jacobian_jvp_pass(const Model<T>& model, Workspace<T, Width>& workspace,
-            const T* q, const T* dq, const Target& target, T* jacobian, T* jacobian_tangent)
+            const T* q, const T* dq, const Target& target, T* jacobian, T* jacobian_tangent,
+            ReferenceFrame reference)
         {
             const int nv = model.nv();
             const int support_count = compute_target_support(model, workspace, target);
@@ -64,14 +66,15 @@ namespace articulus::simd
                     block.attach(context);
                     context.frame_blocks = nv;
                     context.dq_input = pack_dq;
-                    articulus::detail::algorithm_core::target_jacobian_columns(
-                        context, target, support, support_count, jacobian, jacobian_tangent);
+                    articulus::detail::algorithm_core::target_jacobian_columns(context, target,
+                        support, support_count, jacobian, jacobian_tangent, reference);
                 });
         }
 
         template <class T, int Width, class Target>
         void target_jacobian_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
-            const T* q, const T* dq, const Target& target, T* jacobian, T* jacobian_tangent)
+            const T* q, const T* dq, const Target& target, T* jacobian, T* jacobian_tangent,
+            ReferenceFrame reference)
         {
             workspace.invalidate_body_state();
             const std::size_t entries
@@ -84,47 +87,52 @@ namespace articulus::simd
             }
             if (model.num_mimic_joints() > 0) {
                 target_jacobian_jvp_pass<true>(
-                    model, workspace, q, dq, target, jacobian, jacobian_tangent);
+                    model, workspace, q, dq, target, jacobian, jacobian_tangent, reference);
             } else {
                 target_jacobian_jvp_pass<false>(
-                    model, workspace, q, dq, target, jacobian, jacobian_tangent);
+                    model, workspace, q, dq, target, jacobian, jacobian_tangent, reference);
             }
         }
 
         template <class T, int Width>
         void frame_jacobian_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
-            const T* q, const T* dq, int frame, T* jacobian, T* jacobian_tangent)
+            const T* q, const T* dq, int frame, T* jacobian, T* jacobian_tangent,
+            ReferenceFrame reference)
         {
             validate_frame_kinematics(model, workspace, &frame, 1);
             target_jacobian_jvp_impl(model, workspace, q, dq,
                 articulus::detail::algorithm_core::JacobianFrameTarget { frame }, jacobian,
-                jacobian_tangent);
+                jacobian_tangent, reference);
         }
 
         template <class T, int Width>
         void body_jacobian_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
-            const T* q, const T* dq, int body, T* jacobian, T* jacobian_tangent)
+            const T* q, const T* dq, int body, T* jacobian, T* jacobian_tangent,
+            ReferenceFrame reference)
         {
             validate_body_target(model, workspace, body);
             target_jacobian_jvp_impl(model, workspace, q, dq,
                 articulus::detail::algorithm_core::JacobianBodyTarget { body }, jacobian,
-                jacobian_tangent);
+                jacobian_tangent, reference);
         }
 
         template <class T, int Width>
         void frame_kinematics_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, const T* v, const T* a, const T* dq, const T* dv, const T* da,
             const int* frames, int frame_count, T* pose_tangent, T* velocity_tangent,
-            T* acceleration_tangent)
+            T* acceleration_tangent, T* pose, T* velocity, T* acceleration,
+            ReferenceFrame reference)
         {
             validate_frame_kinematics(model, workspace, frames, frame_count);
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
                 frame_kinematics_jvp_pass<true>(model, workspace, q, v, a, dq, dv, da, frames,
-                    frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
+                    frame_count, pose_tangent, velocity_tangent, acceleration_tangent, pose,
+                    velocity, acceleration, reference);
             } else {
                 frame_kinematics_jvp_pass<false>(model, workspace, q, v, a, dq, dv, da, frames,
-                    frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
+                    frame_count, pose_tangent, velocity_tangent, acceleration_tangent, pose,
+                    velocity, acceleration, reference);
             }
         }
 
@@ -134,10 +142,13 @@ namespace articulus::simd
     template <class T, int Width>
     void frame_kinematics_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const T* dq, const T* dv, const T* da, const int* frames,
-        int frame_count, T* pose_tangent, T* velocity_tangent, T* acceleration_tangent)
+        int frame_count, T* pose_tangent, T* velocity_tangent, T* acceleration_tangent,
+        T* pose = nullptr, T* velocity = nullptr, T* acceleration = nullptr,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::frame_kinematics_jvp_impl(model, workspace, q, v, a, dq, dv, da, frames,
-            frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
+            frame_count, pose_tangent, velocity_tangent, acceleration_tangent, pose, velocity,
+            acceleration, reference);
     }
 
     // clang-format off
@@ -145,20 +156,22 @@ namespace articulus::simd
      * robot]`. */
     template <class T, int Width>
     void frame_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* dq, int frame, T* jacobian, T* jacobian_tangent)
+        const T* dq, int frame, T* jacobian, T* jacobian_tangent,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::frame_jacobian_jvp_impl(
-            model, workspace, q, dq, frame, jacobian, jacobian_tangent);
+            model, workspace, q, dq, frame, jacobian, jacobian_tangent, reference);
     }
 
     /** @brief See `articulus::body_jacobian_jvp`: `array[(column * 6 + component) * batch +
      * robot]`. */
     template <class T, int Width>
     void body_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* dq, int body, T* jacobian, T* jacobian_tangent)
+        const T* dq, int body, T* jacobian, T* jacobian_tangent,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::body_jacobian_jvp_impl(
-            model, workspace, q, dq, body, jacobian, jacobian_tangent);
+            model, workspace, q, dq, body, jacobian, jacobian_tangent, reference);
     }
 
 

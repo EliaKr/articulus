@@ -94,6 +94,8 @@ Copies between host and device usually cost more than the algorithms. From most 
 | given a `DeviceModel` | a new tensor, written in place | written straight into `out=` |
 | contacts, constrained dynamics, steps, configuration functions | a new tensor, written in place | written straight into `out=` |
 
+- **Scratch arrays.** A call may use a batch array that is not its output as scratch, bound or not:
+  `aba_derivatives` overwrites `dtau_dq` and `dtau_dv` (a bound tensor there included).
 - **Aliasing falls back to a copy.** An `out=` tensor that overlaps an input, or two inputs that share
   memory (one tensor for `v` and `a`), make the call compute in the batch's own arrays and copy, rather than
   read and write the same memory.
@@ -146,11 +148,22 @@ batch's own arrays and bound arrays, in C++ and Python, and times them.
     ```
 
 - **Every compute function** has a `*_cuda` form on CUDA PyTorch tensors that never goes through the host.
+  Host-NumPy wrappers (without `_cuda`) exist for core dynamics (`rnea`, `aba`, `crba`, `inverse_mass_matrix`,
+  `mass_matvec`, `inverse_mass_matvec`, and their dense derivatives, JVPs and VJPs), primal kinematics/Jacobians/COM,
+  and contact products; extended families (constrained dynamics, steps, configuration ops, nonlinear effects,
+  energies, Coriolis, centroidal, and `frame_kinematics`) are `*_cuda`-only in Python.
 - **`stream=`** takes a raw stream handle; pass PyTorch's current stream to order the call with PyTorch's
   own work. The default is the default stream.
 - **`out=`** is a tensor, or a tuple with an entry per output (`None` to allocate that one). Each must be
   contiguous, on the batch's device and dtype, with the batch first: `(batch, nv, nv)` serves a matrix.
   With `out=`, a call allocates nothing, so a loop of them can be captured in a CUDA graph.
+- **Capturing a CUDA graph yourself** (C++, or raw `*_cuda` calls): run every call once first, on the
+  capture stream. A batch's first call of an algorithm allocates its scratch and sets its kernels'
+  attributes, and attaching a contact set (or a different one) copies it synchronously; none of these can
+  happen inside a capture. `articulus.torch.cuda_graph` does this warm-up itself.
+- **Outputs the call allocates** come from PyTorch's caching allocator on the call's `stream=`, as if that
+  stream were current: PyTorch's stream rules apply to them as to any tensor made there, so using one on
+  another stream needs `wait_stream` and `record_stream`.
 - **Output shapes:** matrices `(batch, nv * nv)`, row-major per robot; Jacobians `(batch, nv * rows)`,
   columns contiguous; body poses `(batch, num_bodies * 12)`, each rotation row-major then the translation;
   motions `(batch, num_bodies * 6)`, angular first.
@@ -176,7 +189,10 @@ batch's own arrays and bound arrays, in C++ and Python, and times them.
   and its transpose, `kinetic_energy_cuda(dm, q, v)`, `potential_energy_cuda(dm, q)`,
   `center_of_mass_cuda(dm, q, v=None, a=None)`, `frame_jacobian_cuda(dm, q, frame)`,
   `body_jacobian_cuda(dm, q, body)` and their time derivatives `(dm, q, v, frame)`, the configuration
-  functions, and the JVPs and VJPs of all of these (tangents and cotangents after the primal inputs).
+  functions (`integrate_cuda`, `difference_cuda`, `interpolate_cuda` and their `*_derivatives_cuda`), and the
+  JVPs and VJPs of all of these (tangents and cotangents after the primal inputs, except
+  `frame_jacobian_jvp_cuda(dm, q, dq, frame)` and `body_jacobian_jvp_cuda(dm, q, dq, body)` which take `dq`
+  before `frame`/`body`).
 - **External forces:** RNEA, ABA, `nonlinear_effects_cuda`, their derivatives, JVPs and VJPs take
   `external_forces=`, and the JVPs `external_force_tangents=`: body-local wrenches, `(batch, num_bodies * 6)`
   or `(batch, num_bodies, 6)`, read in place.
@@ -299,10 +315,15 @@ batch.set_launch_config({ 256 });                                         // a f
 batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config()); // by occupancy
 ```
 
-- **Automatic** chooses the block size by occupancy, cached per kernel family. In Python it is
-  `Batch(..., threads_per_block=0)`, the default.
+- **Default vs automatic.** In C++, a default-constructed `LaunchConfig{}` uses 64 threads per block;
+  `LaunchConfig::automatic_config()` chooses the block size by occupancy, cached per kernel family. In Python,
+  `Batch(..., threads_per_block=0)` is automatic and is the default.
 - **Small batches.** ABA and its JVP and VJP keep each robot's per-body scratch in shared memory
   (`LaunchConfig::block_scratch`); `{ 256, false }` turns it off.
+- **Mass matrices.** CRBA and the inverse mass matrix write each robot's `nv x nv` matrix through a
+  coordinate-major stage and a transpose from 32 robots on, which coalesces the writes
+  (`LaunchConfig::matrix_staging`, `MatrixStaging::automatic`). Where the stage pays off depends on
+  the GPU and the robot: `MatrixStaging::staged` or `MatrixStaging::direct` forces one path.
 
 ## Parameters and joint effects
 
@@ -311,16 +332,19 @@ batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config()); // b
 - **Armature, damping and friction for every robot** go on the model ([Armature, damping and
   friction](joint-dynamics.md)).
 
-## Not on CUDA
+## Not in the Python `articulus.cuda` bindings
 
-- `random_configuration`, `neutral`, `distance` and `is_configuration_valid`: use `articulus.batch` or the
-  scalar functions.
+- `random_configuration`, `distance`, and `is_configuration_valid` (use `articulus.batch` or the scalar
+  functions) and `neutral`/`zero` (use the scalar `articulus` functions). All five are implemented in C++
+  under `<articulus/algorithm/cuda/configuration.hpp>`.
 - Host downloads of frame motions in Python: `frame_kinematics_cuda` gives them as tensors.
 
 ## Pose algebra on CUDA
 
-`cu.se3_exp_cuda`, `se3_exp_jvp_cuda`, `se3_exp_vjp_cuda`, `se3_gram_schmidt_cuda` (with its JVP and VJP)
-and the `so3_`/`se2_` versions take and return CUDA tensors, with no batch:
+The full set of `SE(3)`, `SO(3)`, and `SE(2)` operations (`exp`, `gram_schmidt`, `compose`, `inverse`,
+`act`, `log6`/`log3`/`log`, `adjoint`, `adjoint_transpose`, and all of their `*_jvp_cuda` and `*_vjp_cuda`
+counterparts) take and return CUDA tensors, with no batch (note that the CUDA `log` functions take two pose
+tensors):
 
 ```python
 value = cu.se3_exp_cuda(xi)                     # (batch, 6) -> (batch, 7)
@@ -329,3 +353,5 @@ cotangent = cu.se3_exp_vjp_cuda(xi, tau_bar)    # (batch, 6), (batch, 6) -> (bat
 
 They are what `articulus.torch`'s `SE3`/`SO3`/`SE2` use on CUDA, without autograd
 ([PyTorch](pytorch.md#differentiable-se3-poses-pytorch)).
+
+**C++ API reference:** [`articulus::cuda`](../reference/cpp/cuda/index.md).

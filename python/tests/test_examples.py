@@ -151,7 +151,7 @@ def test_viewer_batched_update_matches_individual_updates(go2_path):
     def connect(viewer):
         key = base64.b64encode(os.urandom(16)).decode()
         tab = socket.create_connection(("127.0.0.1", viewer.port))
-        tab.sendall((f"GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        tab.sendall((f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{viewer.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                      f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
         reader = tab.makefile("rb")
         while reader.readline() != b"\r\n":
@@ -246,7 +246,7 @@ def test_viewer_waits_until_a_tab_reports_its_meshes_loaded(go2_path):
     viewer.update_model_pose(0, shifted)
     key = base64.b64encode(os.urandom(16)).decode()
     tab = socket.create_connection(("127.0.0.1", viewer.port))
-    tab.sendall((f"GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+    tab.sendall((f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{viewer.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                  f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
     reader = tab.makefile("rb")
     while reader.readline() != b"\r\n":

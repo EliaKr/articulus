@@ -5,7 +5,7 @@ SIMD parallelizes independent robots, not coordinates within one robot. A
 packed scalar $P=\operatorname{Pack}(T,W)$ represents one quantity for $W$
 robots. The same body index and same joint type are evaluated in all lanes:
 \begin{equation}
-  \texttt{Vec3<P>}=(x_0,\ldots,x_{W-1})
+  \texttt{Vec3<P>}=(\boldsymbol{x}_0,\ldots,\boldsymbol{x}_{W-1})
 \end{equation}
 conceptually stores the same vector component for $W$ environments.
 

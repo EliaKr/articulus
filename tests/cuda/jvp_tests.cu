@@ -2,6 +2,8 @@
 
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/configuration.hpp>
+#include <articulus/algorithm/cuda/detail/mass_matvec_jvp.hpp>
+#include <articulus/algorithm/detail/mass_matvec_jvp.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
@@ -236,6 +238,42 @@ template <class T> void test_cuda_mimic_jvp(bool floating = false)
     m.compare(mass_matvec_Mx_batch, e_mass_matvec_Mx, "CUDA mimic mass_matvec Mx differs from CPU");
     m.compare(inverse_mass_matvec_z_batch, e_inverse_mass_matvec_z,
         "CUDA mimic inverse_mass_matvec z differs from CPU");
+
+    // Single-pass mass_matvec_jvp and inverse_mass_matvec_jvp on mimic models (plain & floating).
+    std::vector<T> e_mj_y(e_mass_matvec_Mx.size()), e_mj_dy(e_mass_matvec_Mx.size()),
+        e_imj_z(e_mass_matvec_Mx.size()), e_imj_dz(e_mass_matvec_Mx.size());
+    for (int environment = 0; environment < batch_size; ++environment) {
+        std::vector<T> y(nv), dy(nv), z(nv), dz(nv);
+        articulus::detail::mass_matvec_jvp(m.model.view(), workspace, jvp, m.q[environment].data(),
+            m.a[environment].data(), m.dq[environment].data(), m.x[environment].data(), y.data(),
+            dy.data());
+        articulus::detail::inverse_mass_matvec_jvp(m.model.view(), workspace, jvp,
+            m.q[environment].data(), m.tau[environment].data(), m.dq[environment].data(),
+            m.dtau[environment].data(), z.data(), dz.data());
+        m.scatter(e_mj_y, y, environment);
+        m.scatter(e_mj_dy, dy, environment);
+        m.scatter(e_imj_z, z, environment);
+        m.scatter(e_imj_dz, dz, environment);
+    }
+    m.batch.upload_state(m.state);
+    m.batch.upload_tau(m.state);
+    articulus::cuda::detail::mass_matvec_jvp(m.device_model, m.batch, nullptr);
+    m.sync();
+    std::vector<T> mj_y, mj_dy;
+    m.batch.download(m.batch.tau_data(), mj_y);
+    m.batch.download(m.batch.rnea_jvp_dtau_device(), mj_dy);
+    m.compare(mj_y, e_mj_y, "CUDA mimic mass_matvec_jvp y differs from CPU");
+    m.compare(mj_dy, e_mj_dy, "CUDA mimic mass_matvec_jvp dy differs from CPU");
+
+    m.batch.upload_state(m.state);
+    m.batch.upload_tau(m.state);
+    articulus::cuda::detail::inverse_mass_matvec_jvp(m.device_model, m.batch, nullptr);
+    m.sync();
+    std::vector<T> imj_z, imj_dz;
+    m.batch.download(m.batch.a_data(), imj_z);
+    m.batch.download(m.batch.aba_jvp_da_device(), imj_dz);
+    m.compare(imj_z, e_imj_z, "CUDA mimic inverse_mass_matvec_jvp z differs from CPU");
+    m.compare(imj_dz, e_imj_dz, "CUDA mimic inverse_mass_matvec_jvp dz differs from CPU");
 }
 
 articulus_test::TestCases cuda_jvp_cases()

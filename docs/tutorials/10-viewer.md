@@ -2,11 +2,17 @@
 
 Articulus has a small browser viewer for checking that a URDF loads as intended, watching a simulation,
 or debugging a controller. It is a web server inside your program: open the printed address in any
-browser, on the same machine or over the network.
+browser on the same machine, or from another one through an SSH tunnel that keeps the port number
+([Viewer](../guides/viewer.md)).
 
 ![The viewer showing the Go2 quadruped](../assets/viewer/go2.webp)
 
 The viewer is optional: Python wheels include it, and C++ builds need `-DARTICULUS_BUILD_VIEWER=ON`.
+
+Full runnable programs (run from the repository root):
+[`10_viewer.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/10_viewer.py) ·
+[`10_viewer.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/10_viewer.cpp).
+The code blocks below run continuously when copied in order.
 
 ## Open a viewer
 

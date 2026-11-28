@@ -26,7 +26,7 @@ namespace articulus::cuda
      *
      * @math @f$U=I^AS@f$, @f$D=S^{\mathsf T}U@f$, @f$a=D^{-1}(\tau-S^{\mathsf T}p^A-U^{\mathsf
      * T}(XA_p+c))@f$ per joint (see `articulus::aba` for the full recursion).
-     * @layout Robot-major: robot `r`\'s vector at `x + r * nv`.
+     * @layout Robot-major: robot `r`'s vector at `x + r * nv`.
      * @impl One thread per robot, asynchronous on the batch stream.
      * @complexity @f$O(N_b)@f$ per robot plus @f$O(n_{v,j}^3)@f$ per joint block.
      */

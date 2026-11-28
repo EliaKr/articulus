@@ -7,8 +7,12 @@
 #include "net/ws_server.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -22,6 +26,13 @@
 #include <thread>
 #include <unordered_map>
 #include <utility>
+
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
 
 namespace articulus::viz
 {
@@ -47,7 +58,8 @@ namespace articulus::viz
                 default:
                     if (static_cast<unsigned char>(c) < 0x20) {
                         char buffer[8];
-                        std::snprintf(buffer, sizeof(buffer), "\\u%04x", c);
+                        std::snprintf(buffer, sizeof(buffer), "\\u%04x",
+                            static_cast<unsigned int>(static_cast<unsigned char>(c)));
                         out += buffer;
                     } else {
                         out.push_back(c);
@@ -57,11 +69,13 @@ namespace articulus::viz
             out.push_back('"');
         }
 
+        // Locale-independent (always a '.' decimal point), 9 significant digits.
         void json_append_number(std::string& out, double value)
         {
             char buffer[64];
-            std::snprintf(buffer, sizeof(buffer), "%.9g", value);
-            out += buffer;
+            const std::to_chars_result result = std::to_chars(
+                buffer, buffer + sizeof(buffer), value, std::chars_format::general, 9);
+            out.append(buffer, result.ptr);
         }
 
         bool finite(const Vec3<double>& value)
@@ -177,12 +191,15 @@ namespace articulus::viz
             return buffer.str();
         }
 
-        // Serves anything under `root` at "/mesh/<relative path>". Relative
-        // dependencies are allowed only inside one of the original asset
-        // directories, while escaping `root` via ".." is rejected; this keeps
-        // the embedded server from exposing unrelated filesystem content.
+        // Serves the regular files under `root` at "/mesh/<relative path>" whose
+        // type the frontend's loaders read (meshes, glTF buffers, textures).
+        // Relative dependencies are allowed only inside one of the original
+        // asset directories, while escaping `root` via ".." is rejected; this
+        // keeps the embedded server from exposing unrelated filesystem content.
         struct MeshRoot
         {
+            static constexpr std::uintmax_t max_file_bytes = std::uintmax_t(256) << 20;
+
             fs::path root;
             std::vector<fs::path> allowed_roots;
 
@@ -225,27 +242,40 @@ namespace articulus::viz
                 if (!allowed) {
                     return false;
                 }
+                std::string extension = candidate.extension().string();
+                std::transform(extension.begin(), extension.end(), extension.begin(),
+                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                const char* type = nullptr;
+                if (extension == ".glb") {
+                    type = "model/gltf-binary";
+                } else if (extension == ".gltf") {
+                    type = "model/gltf+json";
+                } else if (extension == ".bin") {
+                    type = "application/octet-stream";
+                } else if (extension == ".stl") {
+                    type = "model/stl";
+                } else if (extension == ".dae") {
+                    type = "model/vnd.collada+xml";
+                } else if (extension == ".png") {
+                    type = "image/png";
+                } else if (extension == ".jpg" || extension == ".jpeg") {
+                    type = "image/jpeg";
+                } else {
+                    return false;
+                }
+                if (!fs::is_regular_file(candidate, error) || error) {
+                    return false;
+                }
+                const std::uintmax_t size = fs::file_size(candidate, error);
+                if (error || size > max_file_bytes) {
+                    return false;
+                }
                 const auto contents = read_file(candidate);
                 if (!contents) {
                     return false;
                 }
                 body = *contents;
-                const std::string extension = candidate.extension().string();
-                if (extension == ".glb") {
-                    content_type = "model/gltf-binary";
-                } else if (extension == ".gltf") {
-                    content_type = "model/gltf+json";
-                } else if (extension == ".stl" || extension == ".STL") {
-                    content_type = "model/stl";
-                } else if (extension == ".dae") {
-                    content_type = "model/vnd.collada+xml";
-                } else if (extension == ".png") {
-                    content_type = "image/png";
-                } else if (extension == ".jpg" || extension == ".jpeg") {
-                    content_type = "image/jpeg";
-                } else {
-                    content_type = "application/octet-stream";
-                }
+                content_type = type;
                 return true;
             }
         };
@@ -394,6 +424,15 @@ namespace articulus::viz
                     content_type = "text/html; charset=utf-8";
                     return true;
                 }
+                // three.js always comes from the library, also for a page read from disk.
+                for (std::size_t i = 0; i < detail::vendor_file_count; ++i) {
+                    const detail::FrontendFile& file = detail::vendor_files[i];
+                    if (path == file.path) {
+                        body.assign(reinterpret_cast<const char*>(file.data), file.size);
+                        content_type = "text/javascript; charset=utf-8";
+                        return true;
+                    }
+                }
                 constexpr const char* prefix = "/mesh/";
                 if (path.rfind(prefix, 0) == 0) {
                     return root->resolve(
@@ -414,7 +453,20 @@ namespace articulus::viz
             if (error || relative.empty() || *relative.begin() == "..") {
                 return { };
             }
-            std::string url = "/mesh/" + relative.generic_string();
+            // Percent-encoded, as the server decodes the request path.
+            std::string url = "/mesh/";
+            for (const char c : relative.generic_string()) {
+                const unsigned char byte = static_cast<unsigned char>(c);
+                if (std::isalnum(byte) || c == '/' || c == '-' || c == '_' || c == '.'
+                    || c == '~') {
+                    url.push_back(c);
+                } else {
+                    constexpr const char* digits = "0123456789ABCDEF";
+                    url.push_back('%');
+                    url.push_back(digits[byte >> 4]);
+                    url.push_back(digits[byte & 0xF]);
+                }
+            }
             const auto size = fs::file_size(absolute, error);
             const auto stamp = fs::last_write_time(absolute, error);
             if (!error) {
@@ -627,17 +679,34 @@ namespace articulus::viz
         validate_scene(scene);
         impl_ = std::make_unique<Impl>(std::move(scene), options);
         if (options.open_browser) {
-            const std::string command =
+            std::string target_url = url();
 #if defined(__APPLE__)
-                "open "
+            char program[] = "open";
 #else
-                "xdg-open "
+            char program[] = "xdg-open";
 #endif
-                + url();
-            if (std::system((command + " > /dev/null 2>&1").c_str()) != 0) {
+            char* argv[] = { program, target_url.data(), nullptr };
+            posix_spawn_file_actions_t actions;
+            bool spawned = false;
+            if (posix_spawn_file_actions_init(&actions) == 0) {
+                posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+                posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+                posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+                pid_t pid = 0;
+                if (posix_spawnp(&pid, program, &actions, nullptr, argv, environ) == 0) {
+                    spawned = true;
+                    std::thread([pid] {
+                        int status = 0;
+                        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+                        }
+                    }).detach();
+                }
+                posix_spawn_file_actions_destroy(&actions);
+            }
+            if (!spawned) {
                 std::cerr << "articulus::viz::Viewer: could not launch a browser automatically; "
                              "open "
-                          << url() << " manually.\n";
+                          << target_url << " manually.\n";
             }
         }
     }
@@ -658,7 +727,12 @@ namespace articulus::viz
             throw std::out_of_range("articulus::viz::Viewer: model index out of range");
         }
         auto& state = *impl_->models[model];
-        forward_kinematics(state.scene.model, *state.workspace, q, state.pose_buffer.data());
+        std::vector<SE3<double>> next_poses(state.pose_buffer.size());
+        forward_kinematics(state.scene.model, *state.workspace, q, next_poses.data());
+        for (const SE3<double>& pose : next_poses) {
+            validate_pose(pose, "body pose");
+        }
+        state.pose_buffer = std::move(next_poses);
         impl_->publish_frame_locked();
     }
 
@@ -730,6 +804,9 @@ namespace articulus::viz
     void Viewer::apply(const Update& update)
     {
         std::lock_guard<std::mutex> lock(impl_->state_mutex);
+        // Validate every entry and compute kinematics into staging buffers before mutating state.
+        std::vector<std::vector<SE3<double>>> staged_poses;
+        staged_poses.reserve(update.configurations_.size());
         for (const Update::Configuration& entry : update.configurations_) {
             if (entry.model >= impl_->models.size()) {
                 throw std::out_of_range("articulus::viz::Viewer: model index out of range");
@@ -739,14 +816,18 @@ namespace articulus::viz
                 throw std::invalid_argument(
                     "articulus::viz::Viewer: configuration size does not match the model");
             }
-            forward_kinematics(
-                state.scene.model, *state.workspace, entry.q.data(), state.pose_buffer.data());
+            std::vector<SE3<double>> poses(state.pose_buffer.size());
+            forward_kinematics(state.scene.model, *state.workspace, entry.q.data(), poses.data());
+            for (const SE3<double>& pose : poses) {
+                validate_pose(pose, "body pose");
+            }
+            staged_poses.push_back(std::move(poses));
         }
         for (const Update::BodyPoses& entry : update.body_poses_) {
             if (entry.model >= impl_->models.size()) {
                 throw std::out_of_range("articulus::viz::Viewer: model index out of range");
             }
-            auto& state = *impl_->models[entry.model];
+            const auto& state = *impl_->models[entry.model];
             if (entry.body_poses.size() != state.pose_buffer.size()) {
                 throw std::invalid_argument(
                     "articulus::viz::Viewer: body pose count does not match the model");
@@ -754,20 +835,31 @@ namespace articulus::viz
             for (const SE3<double>& pose : entry.body_poses) {
                 validate_pose(pose, "body pose");
             }
-            state.pose_buffer = entry.body_poses;
         }
         for (const Update::IndexedPose& entry : update.model_poses_) {
             if (entry.index >= impl_->models.size()) {
                 throw std::out_of_range("articulus::viz::Viewer: model index out of range");
             }
             validate_pose(entry.pose, "model pose");
-            impl_->models[entry.index]->scene.pose = entry.pose;
         }
         for (const Update::IndexedPose& entry : update.object_poses_) {
             if (entry.index >= impl_->objects.size()) {
                 throw std::out_of_range("articulus::viz::Viewer: object index out of range");
             }
             validate_pose(entry.pose, "object pose");
+        }
+
+        for (std::size_t i = 0; i < update.configurations_.size(); ++i) {
+            impl_->models[update.configurations_[i].model]->pose_buffer
+                = std::move(staged_poses[i]);
+        }
+        for (const Update::BodyPoses& entry : update.body_poses_) {
+            impl_->models[entry.model]->pose_buffer = entry.body_poses;
+        }
+        for (const Update::IndexedPose& entry : update.model_poses_) {
+            impl_->models[entry.index]->scene.pose = entry.pose;
+        }
+        for (const Update::IndexedPose& entry : update.object_poses_) {
             impl_->objects[entry.index].pose = entry.pose;
         }
         impl_->publish_frame_locked();

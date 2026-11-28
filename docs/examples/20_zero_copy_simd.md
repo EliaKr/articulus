@@ -5,7 +5,7 @@
 ## The big picture
 
 A control loop on many robots: every step, the application computes the torques (a damping controller,
-$\tau = -k_d v$), the library computes the accelerations with ABA, and the state advances by one
+$\boldsymbol{\tau} = -k_d \boldsymbol{v}$), the library computes the accelerations with ABA, and the state advances by one
 semi-implicit Euler step. The example runs that loop several ways, from copying the state into and out of
 a batch at every step to copying nothing, checks that every way gives the same trajectory, and times them.
 

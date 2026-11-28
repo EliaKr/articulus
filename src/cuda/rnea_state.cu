@@ -1,0 +1,555 @@
+#include <articulus/algorithm/cuda/detail/rnea_state.hpp>
+
+#include <articulus/algorithm/detail/core/centroidal.hpp>
+#include <articulus/algorithm/detail/core/product_support.hpp>
+#include <articulus/algorithm/detail/core/rnea.hpp>
+#include <articulus/algorithm/detail/core/rnea_vjp.hpp>
+
+#include "detail/dynamics_context.hpp"
+#include "detail/kinematics_context.hpp"
+#include "detail/launch.hpp"
+
+#include <cstddef>
+
+namespace articulus::cuda
+{
+    namespace
+    {
+
+        static_assert(sizeof(SpatialTransform<float>) == 12 * sizeof(float));
+        static_assert(sizeof(SpatialTransform<double>) == 12 * sizeof(double));
+
+        // The per-body state of `context` in `kept` instead of the workspace (same layout).
+        template <class Context, class T>
+        __device__ void use_kept_state(
+            Context& context, const detail::RneaStateLayout<T>& layout, T* kept)
+        {
+            context.scratch.Xup = layout.Xup(kept);
+            context.scratch.v = layout.v(kept);
+            context.scratch.a = layout.a(kept);
+            context.scratch.f = layout.f(kept);
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void rnea_keep_state_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            detail::RneaStateLayout<T> layout, T* kept, const T* q, const T* v, const T* a,
+            const T* external_forces, T* tau)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
+            kinematics_context.scratch.Xup = layout.Xup(kept);
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, v, a, env,
+                external_forces, tau };
+            use_kept_state(context, layout, kept);
+            detail::attach_contacts(context);
+            articulus::detail::algorithm_core::rnea(
+                context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void rnea_vjp_from_state_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, const T* kept,
+            const T* v, const T* a, const T* tau_bar, const T* external_forces, T* q_bar, T* v_bar,
+            T* a_bar)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, v, a, env,
+                external_forces, nullptr };
+            // The reverse pass only reads the state.
+            use_kept_state(context, layout, const_cast<T*>(kept));
+            detail::attach_contacts(context);
+            articulus::detail::algorithm_core::contact_wrenches_hook(context);
+            context.tau_bar_input = tau_bar;
+            context.q_bar_output = q_bar;
+            context.v_bar_output = v_bar;
+            context.a_bar_output = a_bar;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.velocity_cotangent(body) = SpatialForce<T> { };
+                context.acceleration_cotangent(body) = SpatialForce<T> { };
+                context.force_cotangent(body) = SpatialMotion<T> { };
+            }
+            articulus::detail::algorithm_core::rnea_vjp_reverse(context);
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void nonlinear_effects_keep_state_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, T* kept, const T* q,
+            const T* v, const T* external_forces, T* tau)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
+            kinematics_context.scratch.Xup = layout.Xup(kept);
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, HasMimic> base { model, workspace, v, nullptr, env,
+                external_forces, tau };
+            use_kept_state(base, layout, kept);
+            detail::attach_contacts(base);
+            articulus::detail::algorithm_core::ZeroAccelerationContext<
+                detail::DynamicsContext<T, HasMimic>>
+                context(base);
+            articulus::detail::algorithm_core::rnea(
+                context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void nonlinear_effects_vjp_from_state_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, const T* kept,
+            const T* v, const T* tau_bar, const T* external_forces, T* q_bar, T* v_bar)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::DynamicsContext<T, HasMimic> base { model, workspace, v, nullptr, env,
+                external_forces, nullptr };
+            use_kept_state(base, layout, const_cast<T*>(kept));
+            detail::attach_contacts(base);
+            articulus::detail::algorithm_core::ZeroAccelerationContext<
+                detail::DynamicsContext<T, HasMimic>>
+                context(base);
+            articulus::detail::algorithm_core::contact_wrenches_hook(context);
+            context.tau_bar_input = tau_bar;
+            context.q_bar_output = q_bar;
+            context.v_bar_output = v_bar;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.velocity_cotangent(body) = SpatialForce<T> { };
+                context.acceleration_cotangent(body) = SpatialForce<T> { };
+                context.force_cotangent(body) = SpatialMotion<T> { };
+            }
+            articulus::detail::algorithm_core::rnea_vjp_reverse(context);
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void generalized_gravity_keep_state_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, T* kept, const T* q,
+            T* y)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
+            kinematics_context.scratch.Xup = layout.Xup(kept);
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr };
+            use_kept_state(context, layout, kept);
+            const SpatialMotion<T> root { Vec3<T> { }, -model.gravity_of(env) };
+            for (int body = 0; body < context.body_count(); ++body) {
+                const int parent = context.parent(body);
+                const auto m = context.xup(body).apply_motion(
+                    parent >= 0 ? context.acceleration(parent) : root);
+                context.acceleration(body) = m;
+                const auto p = body >= 1 ? context.inertia(body).mul(m) : SpatialForce<T> { };
+                context.velocity(body) = articulus::detail::algorithm_core::as_motion(p);
+                context.force(body) = p;
+            }
+            for (int body = context.body_count() - 1; body >= 1; --body) {
+                articulus::detail::algorithm_core::add_column_products(
+                    context, body, context.force(body), y);
+                context.force(context.parent(body))
+                    += context.xup(body).apply_force_to_parent(context.force(body));
+            }
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void generalized_gravity_vjp_from_state_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, const T* kept,
+            const T* g_bar, T* q_bar)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr };
+            T* const kept_mut = const_cast<T*>(kept);
+            context.scratch.Xup = layout.Xup(kept_mut);
+            const SpatialMotion<T>* const kept_m = layout.a(kept_mut);
+            const SpatialMotion<T>* const kept_p = layout.v(kept_mut);
+            const SpatialForce<T>* const kept_P = layout.f(kept_mut);
+            for (int body = 0; body < context.body_count(); ++body) {
+                const int parent = context.parent(body);
+                const auto& X = context.xup(body);
+                context.velocity(body) = (parent >= 0 ? X.apply_motion(context.velocity(parent))
+                                                      : SpatialMotion<T> { })
+                    + articulus::detail::algorithm_core::input_motion(context, body, g_bar);
+                if (body >= 1) {
+                    const auto inertia = context.inertia(body);
+                    const auto& V_i = context.velocity(body);
+                    const std::size_t idx = context.scratch.index(static_cast<std::size_t>(body));
+                    const auto& m_i = kept_m[idx];
+                    const auto p_i = articulus::detail::algorithm_core::as_force(kept_p[idx]);
+                    context.articulated_bias(body)
+                        = articulus::detail::algorithm_core::force_negated(
+                            cross_force(m_i, inertia.mul(V_i)) + cross_force(V_i, p_i));
+                } else {
+                    context.articulated_bias(body) = SpatialForce<T> { };
+                }
+            }
+            for (int body = context.body_count() - 1; body >= 1; --body) {
+                const std::size_t idx = context.scratch.index(static_cast<std::size_t>(body));
+                context.articulated_bias(body) += cross_force(
+                    articulus::detail::algorithm_core::input_motion(context, body, g_bar),
+                    kept_P[idx]);
+                articulus::detail::algorithm_core::add_column_products(
+                    context, body, context.articulated_bias(body), q_bar);
+                const int parent = context.parent(body);
+                context.articulated_bias(parent)
+                    += context.xup(body).apply_force_to_parent(context.articulated_bias(body));
+            }
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void centroidal_rate_keep_state_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, T* kept, const T* q,
+            const T* v, const T* a, T* dh)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
+            kinematics_context.scratch.Xup = layout.Xup(kept);
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, v, a, env, nullptr,
+                nullptr };
+            context.frame_blocks = 1;
+            use_kept_state(context, layout, kept);
+            // composite_center uses a and f as scratch, so run it before world_momentum_rate
+            // populates the final (v, a, f) in `kept`.
+            const auto center = articulus::detail::algorithm_core::composite_center(
+                context, static_cast<const T*>(nullptr));
+            const auto rate = articulus::detail::algorithm_core::world_momentum_rate(context);
+            articulus::detail::algorithm_core::store_wrench(
+                context, dh, articulus::detail::algorithm_core::wrench_at_center(rate, center.com));
+            const T inverse = T(1) / center.mass;
+            articulus::detail::algorithm_core::store_wrench(context, kept + layout.entries(),
+                SpatialForce<T> { center.com, rate.force * inverse });
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void centroidal_rate_vjp_from_state_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, const T* kept,
+            const T* v, const T* a, const T* dh_bar, T* q_bar, T* v_bar, T* a_bar)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, v, a, env, nullptr,
+                nullptr };
+            context.frame_blocks = 1;
+            use_kept_state(context, layout, const_cast<T*>(kept));
+            context.q_bar_output = q_bar;
+            context.v_bar_output = v_bar;
+            context.a_bar_output = a_bar;
+            const SpatialForce<T> kept_center
+                = context.load_frame_force(kept + layout.entries(), 0);
+            const SpatialForce<T> f = context.load_frame_force(dh_bar, 0);
+            const auto twist
+                = articulus::detail::algorithm_core::twist_at_origin(f, kept_center.torque);
+            for (int body = 0; body < context.body_count(); ++body) {
+                const int parent = context.parent(body);
+                context.velocity_cotangent(body) = SpatialForce<T> { };
+                context.acceleration_cotangent(body) = SpatialForce<T> { };
+                const auto pushed = context.xup(body).apply_motion(
+                    parent >= 0 ? context.force_cotangent(parent) : twist);
+                if (parent >= 0) {
+                    articulus::detail::algorithm_core::add_transport_cotangent(
+                        context, body, pushed, context.force(body), context.q_bar_output);
+                }
+                context.force_cotangent(body) = pushed;
+            }
+            articulus::detail::algorithm_core::reverse_initialize_rnea_forces(context);
+            articulus::detail::algorithm_core::reverse_forward_accelerations(context);
+            articulus::detail::algorithm_core::reverse_forward_velocities(context);
+            // add_world_translation_transpose uses acceleration().linear and force() as scratch;
+            // switch those back to the workspace so `kept` remains read-only.
+            context.scratch.a = workspace.a;
+            context.scratch.f = workspace.f;
+            articulus::detail::algorithm_core::add_world_translation_transpose(
+                context, f.torque.cross(kept_center.force), context.q_bar_output);
+        }
+
+    } // namespace
+
+    namespace detail
+    {
+
+        template <class T> struct RneaStateAccess
+        {
+            static int& threads(Batch<T>& batch, int slot)
+            {
+                return batch.automatic_rnea_state_threads_[slot];
+            }
+
+            static const T* external_forces(Batch<T>& batch)
+            {
+                return batch.external_forces_device();
+            }
+
+            static void validate(const DeviceModel<T>& model, Batch<T>& batch)
+            {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+                batch.validate_model(model);
+#else
+                (void)model;
+                (void)batch;
+#endif
+            }
+
+            static void ensure_vjp(Batch<T>& batch) { batch.ensure_vjp_scratch_storage(); }
+            static void invalidate(Batch<T>& batch) { batch.invalidate_computed_state(); }
+        };
+
+        template <class T>
+        void rnea_keep_state(
+            const DeviceModel<T>& model, Batch<T>& batch, T* kept, cudaStream_t stream)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            batch.validate_model(model);
+#else
+            (void)model;
+#endif
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto kernel
+                = mimic ? rnea_keep_state_kernel<T, true> : rnea_keep_state_kernel<T, false>;
+            launch_kernel(batch, kernel, batch.automatic_rnea_state_threads_[0], stream,
+                "kept-state rnea kernel launch", batch.model_view(), batch.workspace_view(),
+                rnea_state_layout(batch), kept, batch.q_data(), batch.v_data(), batch.a_data(),
+                batch.external_forces_device(), batch.tau_data());
+            batch.invalidate_computed_state();
+        }
+
+        template <class T>
+        void rnea_vjp_from_state(
+            const DeviceModel<T>& model, Batch<T>& batch, const T* kept, cudaStream_t stream)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            batch.validate_model(model);
+#else
+            (void)model;
+#endif
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            batch.ensure_vjp_scratch_storage();
+            const std::size_t n
+                = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size();
+            T* q_bar = batch.rnea_vjp_q_bar_device();
+            T* v_bar = batch.rnea_vjp_v_bar_device();
+            T* a_bar = batch.rnea_vjp_a_bar_device();
+            check(cudaMemsetAsync(q_bar, 0, n * sizeof(T), stream),
+                "cudaMemsetAsync kept-state rnea_vjp q_bar");
+            check(cudaMemsetAsync(v_bar, 0, n * sizeof(T), stream),
+                "cudaMemsetAsync kept-state rnea_vjp v_bar");
+            check(cudaMemsetAsync(a_bar, 0, n * sizeof(T), stream),
+                "cudaMemsetAsync kept-state rnea_vjp a_bar");
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto kernel = mimic ? rnea_vjp_from_state_kernel<T, true>
+                                      : rnea_vjp_from_state_kernel<T, false>;
+            launch_kernel(batch, kernel, batch.automatic_rnea_state_threads_[1], stream,
+                "kept-state rnea-VJP kernel launch", batch.model_view(), batch.workspace_view(),
+                rnea_state_layout(batch), kept, batch.v_data(), batch.a_data(),
+                batch.vjp_tau_bar_data(), batch.external_forces_device(), q_bar, v_bar, a_bar);
+            batch.invalidate_computed_state();
+        }
+
+        template <class T>
+        void nonlinear_effects_keep_state(
+            const DeviceModel<T>& model, Batch<T>& batch, T* kept, cudaStream_t stream)
+        {
+            using Access = RneaStateAccess<T>;
+            Access::validate(model, batch);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto kernel = mimic ? nonlinear_effects_keep_state_kernel<T, true>
+                                      : nonlinear_effects_keep_state_kernel<T, false>;
+            launch_kernel(batch, kernel, Access::threads(batch, 2), stream,
+                "kept-state nonlinear_effects kernel launch", batch.model_view(),
+                batch.workspace_view(), rnea_state_layout(batch), kept, batch.q_data(),
+                batch.v_data(), Access::external_forces(batch), batch.tau_data());
+            Access::invalidate(batch);
+        }
+
+        template <class T>
+        void nonlinear_effects_vjp_from_state(
+            const DeviceModel<T>& model, Batch<T>& batch, const T* kept, cudaStream_t stream)
+        {
+            using Access = RneaStateAccess<T>;
+            Access::validate(model, batch);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            Access::ensure_vjp(batch);
+            const std::size_t bytes
+                = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size() * sizeof(T);
+            T* q_bar = batch.rnea_vjp_q_bar_device();
+            T* v_bar = batch.rnea_vjp_v_bar_device();
+            check(cudaMemsetAsync(q_bar, 0, bytes, stream),
+                "cudaMemsetAsync kept-state nonlinear_effects_vjp q_bar");
+            check(cudaMemsetAsync(v_bar, 0, bytes, stream),
+                "cudaMemsetAsync kept-state nonlinear_effects_vjp v_bar");
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto kernel = mimic ? nonlinear_effects_vjp_from_state_kernel<T, true>
+                                      : nonlinear_effects_vjp_from_state_kernel<T, false>;
+            launch_kernel(batch, kernel, Access::threads(batch, 3), stream,
+                "kept-state nonlinear_effects-VJP kernel launch", batch.model_view(),
+                batch.workspace_view(), rnea_state_layout(batch), kept, batch.v_data(),
+                batch.vjp_tau_bar_data(), Access::external_forces(batch), q_bar, v_bar);
+            Access::invalidate(batch);
+        }
+
+        template <class T>
+        void generalized_gravity_keep_state(
+            const DeviceModel<T>& model, Batch<T>& batch, T* kept, cudaStream_t stream)
+        {
+            using Access = RneaStateAccess<T>;
+            Access::validate(model, batch);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            const std::size_t bytes
+                = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size() * sizeof(T);
+            check(cudaMemsetAsync(batch.tau_data(), 0, bytes, stream),
+                "cudaMemsetAsync kept-state generalized_gravity y");
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto kernel = mimic ? generalized_gravity_keep_state_kernel<T, true>
+                                      : generalized_gravity_keep_state_kernel<T, false>;
+            launch_kernel(batch, kernel, Access::threads(batch, 4), stream,
+                "kept-state generalized_gravity kernel launch", batch.model_view(),
+                batch.workspace_view(), rnea_state_layout(batch), kept, batch.q_data(),
+                batch.tau_data());
+            Access::invalidate(batch);
+        }
+
+        template <class T>
+        void generalized_gravity_vjp_from_state(
+            const DeviceModel<T>& model, Batch<T>& batch, const T* kept, cudaStream_t stream)
+        {
+            using Access = RneaStateAccess<T>;
+            Access::validate(model, batch);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            const std::size_t bytes
+                = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size() * sizeof(T);
+            T* q_bar = batch.rnea_vjp_q_bar_device();
+            check(cudaMemsetAsync(q_bar, 0, bytes, stream),
+                "cudaMemsetAsync kept-state generalized_gravity_vjp q_bar");
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto kernel = mimic ? generalized_gravity_vjp_from_state_kernel<T, true>
+                                      : generalized_gravity_vjp_from_state_kernel<T, false>;
+            launch_kernel(batch, kernel, Access::threads(batch, 5), stream,
+                "kept-state generalized_gravity-VJP kernel launch", batch.model_view(),
+                batch.workspace_view(), rnea_state_layout(batch), kept, batch.vjp_tau_bar_data(),
+                q_bar);
+            Access::invalidate(batch);
+        }
+
+        template <class T>
+        void centroidal_momentum_time_variation_keep_state(
+            const DeviceModel<T>& model, Batch<T>& batch, T* dh, T* kept, cudaStream_t stream)
+        {
+            using Access = RneaStateAccess<T>;
+            Access::validate(model, batch);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto kernel = mimic ? centroidal_rate_keep_state_kernel<T, true>
+                                      : centroidal_rate_keep_state_kernel<T, false>;
+            launch_kernel(batch, kernel, Access::threads(batch, 6), stream,
+                "kept-state centroidal_rate kernel launch", batch.model_view(),
+                batch.workspace_view(), rnea_state_layout(batch), kept, batch.q_data(),
+                batch.v_data(), batch.a_data(), dh);
+            Access::invalidate(batch);
+        }
+
+        template <class T>
+        void centroidal_momentum_time_variation_vjp_from_state(const DeviceModel<T>& model,
+            Batch<T>& batch, const T* kept, const T* dh_bar, cudaStream_t stream)
+        {
+            using Access = RneaStateAccess<T>;
+            Access::validate(model, batch);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            Access::ensure_vjp(batch);
+            const std::size_t bytes
+                = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size() * sizeof(T);
+            T* q_bar = batch.rnea_vjp_q_bar_device();
+            T* v_bar = batch.rnea_vjp_v_bar_device();
+            T* a_bar = batch.rnea_vjp_a_bar_device();
+            check(cudaMemsetAsync(q_bar, 0, bytes, stream),
+                "cudaMemsetAsync kept-state centroidal_rate_vjp q_bar");
+            check(cudaMemsetAsync(v_bar, 0, bytes, stream),
+                "cudaMemsetAsync kept-state centroidal_rate_vjp v_bar");
+            check(cudaMemsetAsync(a_bar, 0, bytes, stream),
+                "cudaMemsetAsync kept-state centroidal_rate_vjp a_bar");
+            const bool mimic = batch.model_view().nmimic > 0;
+            const auto kernel = mimic ? centroidal_rate_vjp_from_state_kernel<T, true>
+                                      : centroidal_rate_vjp_from_state_kernel<T, false>;
+            launch_kernel(batch, kernel, Access::threads(batch, 7), stream,
+                "kept-state centroidal_rate-VJP kernel launch", batch.model_view(),
+                batch.workspace_view(), rnea_state_layout(batch), kept, batch.v_data(),
+                batch.a_data(), dh_bar, q_bar, v_bar, a_bar);
+            Access::invalidate(batch);
+        }
+
+        template void rnea_keep_state<float>(
+            const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
+        template void rnea_keep_state<double>(
+            const DeviceModel<double>&, Batch<double>&, double*, cudaStream_t);
+        template void rnea_vjp_from_state<float>(
+            const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
+        template void rnea_vjp_from_state<double>(
+            const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
+        template void nonlinear_effects_keep_state<float>(
+            const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
+        template void nonlinear_effects_keep_state<double>(
+            const DeviceModel<double>&, Batch<double>&, double*, cudaStream_t);
+        template void nonlinear_effects_vjp_from_state<float>(
+            const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
+        template void nonlinear_effects_vjp_from_state<double>(
+            const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
+        template void generalized_gravity_keep_state<float>(
+            const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
+        template void generalized_gravity_keep_state<double>(
+            const DeviceModel<double>&, Batch<double>&, double*, cudaStream_t);
+        template void generalized_gravity_vjp_from_state<float>(
+            const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
+        template void generalized_gravity_vjp_from_state<double>(
+            const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
+        template void centroidal_momentum_time_variation_keep_state<float>(
+            const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
+        template void centroidal_momentum_time_variation_keep_state<double>(
+            const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
+        template void centroidal_momentum_time_variation_vjp_from_state<float>(
+            const DeviceModel<float>&, Batch<float>&, const float*, const float*, cudaStream_t);
+        template void centroidal_momentum_time_variation_vjp_from_state<double>(
+            const DeviceModel<double>&, Batch<double>&, const double*, const double*, cudaStream_t);
+
+    } // namespace detail
+
+} // namespace articulus::cuda

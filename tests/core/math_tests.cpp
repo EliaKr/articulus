@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <numeric>
@@ -153,6 +154,21 @@ namespace articulus_test::scalar_math
     void test_vectors_and_matrices()
     {
         using T = double;
+        constexpr auto check_constexpr_indexing = []() constexpr {
+            articulus::Vec2<T> v2 { 1.0, -2.0 };
+            v2[0] = 3.0;
+            v2[1] = -4.0;
+            const articulus::Vec2<T> cv2 = v2;
+            articulus::Vec3<T> v3 { 1.0, 2.0, 3.0 };
+            v3[0] = 4.0;
+            v3[1] = 5.0;
+            v3[2] = 6.0;
+            const articulus::Vec3<T> cv3 = v3;
+            return cv2[0] == 3.0 && cv2[1] == -4.0 && cv3[0] == 4.0 && cv3[1] == 5.0
+                && cv3[2] == 6.0;
+        };
+        static_assert(check_constexpr_indexing(), "Vec2/Vec3 operator[] must be constexpr");
+
         const articulus::Vec2<T> a2 { 1.0, -2.0 };
         const articulus::Vec2<T> b2 { -3.0, 4.0 };
         expect_vec2_near(a2 + b2, { -2.0, 2.0 }, 1e-14, "Vec2 addition");
@@ -216,6 +232,21 @@ namespace articulus_test::scalar_math
                 -motion_force_dot(other_motion, articulus::cross_force(motion, force)), 2e-12,
                 "spatial cross duality");
 
+            const articulus::SpatialForce<T> other_force { random.vector(-2.0, 2.0),
+                random.vector(-2.0, 2.0) };
+            const articulus::SpatialForce<T> diff = force - other_force;
+            articulus::SpatialForce<T> acc = force;
+            acc -= other_force;
+            expect_vec_near(diff.torque, acc.torque, 1e-13, "spatial force -= torque");
+            expect_vec_near(diff.force, acc.force, 1e-13, "spatial force -= force");
+            expect_vec_near(
+                (-force).torque, (-1.0 * force).torque, 1e-13, "spatial force negation torque");
+            expect_vec_near(
+                (-force).force, (force * -1.0).force, 1e-13, "spatial force negation force");
+            acc *= 2.5;
+            expect_vec_near(acc.torque, (diff * 2.5).torque, 1e-13, "spatial force *= torque");
+            expect_vec_near(acc.force, (2.5 * diff).force, 1e-13, "spatial force *= force");
+
             const articulus::SpatialInertia<T> inertia
                 = articulus::SpatialInertia<T>::from_com(1.5, random.vector(-0.5, 0.5),
                     articulus::Mat3<T> { 1.4, 0.1, -0.05, 0.1, 1.8, 0.08, -0.05, 0.08, 2.1 });
@@ -233,10 +264,30 @@ namespace articulus_test::scalar_math
         }
     }
 
+    // The compile-time square root, from 0 to far above 1, within an ulp of std::sqrt; sqrt_epsilon
+    // exactly.
+    template <class T> void test_constexpr_sqrt()
+    {
+        static_assert(articulus::math::detail::constexpr_sqrt(T(0)) == T(0));
+        expect(articulus::math::constants<T>::sqrt_epsilon
+                == std::sqrt(std::numeric_limits<T>::epsilon()),
+            "sqrt_epsilon");
+        for (const T value : { T(1e-30), T(1e-12), T(0.25), T(1), T(2), T(10), T(12345.678),
+                 T(1e20), std::numeric_limits<T>::max() }) {
+            const T root = articulus::math::detail::constexpr_sqrt(value);
+            const T reference = std::sqrt(value);
+            expect(root == reference || root == std::nextafter(reference, T(0))
+                    || root == std::nextafter(reference, std::numeric_limits<T>::infinity()),
+                "constexpr_sqrt(" + std::to_string(static_cast<double>(value)) + ")");
+        }
+    }
+
     TestCases cases()
     {
         return {
             { "math_constants", [] { test_math_constants(); } },
+            { "constexpr_sqrt<float>", [] { test_constexpr_sqrt<float>(); } },
+            { "constexpr_sqrt<double>", [] { test_constexpr_sqrt<double>(); } },
             { "spatial_math", [] { test_spatial_math(); } },
             { "symmetric_inertia_kernels", [] { test_symmetric_inertia_kernels(); } },
             { "vectors_and_matrices", [] { test_vectors_and_matrices(); } },

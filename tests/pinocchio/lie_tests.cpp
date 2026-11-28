@@ -234,6 +234,18 @@ namespace articulus_test::pinocchio_lie
 
             const articulus::Twist6<T> actual = pose.log_right_jacobian_action(direction);
 
+            // Dense 6x6 log right Jacobian matches Pinocchio's Jlog6 (permuted angular/linear).
+            T dense[36] { };
+            pose.log_right_jacobian(dense);
+            for (int r = 0; r < 6; ++r) {
+                const int pin_r = r < 3 ? r + 3 : r - 3;
+                for (int c = 0; c < 6; ++c) {
+                    const int pin_c = c < 3 ? c + 3 : c - 3;
+                    expect_near(dense[r * 6 + c], jacobian(pin_r, pin_c), 1e-8,
+                        "dense SE(3) log right-Jacobian differs from Pinocchio");
+                }
+            }
+
             expect_near(actual.linear.x, expected_pin[0], 1e-8,
                 "SE(3) log right-Jacobian linear part differs from Pinocchio");
             expect_near(actual.linear.y, expected_pin[1], 1e-8,

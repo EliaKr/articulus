@@ -158,6 +158,9 @@ namespace articulus
         T* lambda, T* da_dq, T* da_dv, T* da_dtau, T* dlambda_dq, T* dlambda_dv, T* dlambda_dtau,
         const T* references = nullptr, const SpatialForce<T>* external_forces = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         return constrained_aba_derivatives(model.view(), workspace, derivatives, jvp, set, q, v,
             tau, settings, a, lambda, da_dq, da_dv, da_dtau, dlambda_dq, dlambda_dv, dlambda_dtau,
             references, external_forces);
@@ -284,6 +287,9 @@ namespace articulus
         const T* q, const T* v, T restitution, const ConstraintSettings<T>& settings, T* v_plus,
         T* impulse, T* dv_plus_dq, T* dv_plus_dv, T* dimpulse_dq, T* dimpulse_dv)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         return impulse_dynamics_derivatives(model.view(), workspace, derivatives, jvp, set, q, v,
             restitution, settings, v_plus, impulse, dv_plus_dq, dv_plus_dv, dimpulse_dq,
             dimpulse_dv);

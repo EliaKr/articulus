@@ -25,34 +25,75 @@ namespace articulus::benchmarks
                 auto& device_model = setup.device_model;
                 auto& batch = setup.batch;
                 const int nv = static_cast<int>(setup.nv);
-                batch.upload_dq(make_direction<T>(direction_dq, nv, setup.robots));
-                batch.upload_dv(make_direction<T>(direction_dv, nv, setup.robots));
-                batch.upload_da(make_direction<T>(direction_da, nv, setup.robots));
-                batch.upload_dtau(make_direction<T>(direction_dtau, nv, setup.robots));
+                const std::vector<T> dq = make_direction<T>(direction_dq, nv, setup.robots),
+                                     dv = make_direction<T>(direction_dv, nv, setup.robots),
+                                     da = make_direction<T>(direction_da, nv, setup.robots),
+                                     dtau = make_direction<T>(direction_dtau, nv, setup.robots);
+                batch.upload_dq(dq);
+                batch.upload_dv(dv);
+                batch.upload_da(da);
+                batch.upload_dtau(dtau);
                 std::vector<T> output(setup.nv * static_cast<std::size_t>(setup.robots));
+                const auto& state = setup.state;
 
                 // Each product reads the uploaded state; rnea_jvp() overwrites tau and
                 // aba_jvp() a, as rnea() and aba() do, so the state is restored before each.
-                const auto row = [&](const char* algorithm, auto&& compute, auto&& result) {
+                // "end-to-end" uploads the state and tangents the product reads, then downloads
+                // the product.
+                const auto row = [&](const char* algorithm, auto&& compute, auto&& result,
+                                     auto&& upload_inputs) {
                     setup.upload();
-                    cuda_compute_row<T>(options, algorithm, compute, [&] {
+                    const auto checksum = [&] {
                         batch.download(result(), output);
                         return setup.robot0(output, setup.nv);
-                    });
+                    };
+                    cuda_compute_row<T>(options, algorithm, compute, checksum);
+                    cuda_end_to_end_row<T>(
+                        options, algorithm,
+                        [&] {
+                            upload_inputs();
+                            compute();
+                            batch.download(result(), output);
+                        },
+                        checksum);
                 };
                 row(
                     "RNEA-jvp", [&] { articulus::cuda::rnea_jvp(device_model, batch); },
-                    [&] { return batch.rnea_jvp_dtau_device(); });
+                    [&] { return batch.rnea_jvp_dtau_device(); },
+                    [&] {
+                        batch.upload_q(state.q.data());
+                        batch.upload_v(state.v.data());
+                        batch.upload_a(state.a.data());
+                        batch.upload_dq(dq);
+                        batch.upload_dv(dv);
+                        batch.upload_da(da);
+                    });
                 row(
                     "M-matvec", [&] { articulus::cuda::mass_matvec(device_model, batch); },
-                    [&] { return batch.mass_matvec_Mx_device(); });
+                    [&] { return batch.mass_matvec_Mx_device(); },
+                    [&] {
+                        batch.upload_q(state.q.data());
+                        batch.upload_da(da);
+                    });
                 row(
                     "ABA-jvp", [&] { articulus::cuda::aba_jvp(device_model, batch); },
-                    [&] { return batch.aba_jvp_da_device(); });
+                    [&] { return batch.aba_jvp_da_device(); },
+                    [&] {
+                        batch.upload_q(state.q.data());
+                        batch.upload_v(state.v.data());
+                        batch.upload_tau(state.tau.data());
+                        batch.upload_dq(dq);
+                        batch.upload_dv(dv);
+                        batch.upload_dtau(dtau);
+                    });
                 row(
                     "Minv-matvec",
                     [&] { articulus::cuda::inverse_mass_matvec(device_model, batch); },
-                    [&] { return batch.inverse_mass_matvec_z_device(); });
+                    [&] { return batch.inverse_mass_matvec_z_device(); },
+                    [&] {
+                        batch.upload_q(state.q.data());
+                        batch.upload_dtau(dtau);
+                    });
 
                 const std::vector<int> frames { targets.frame };
                 const std::size_t entries = static_cast<std::size_t>(6) * setup.robots;
@@ -150,8 +191,6 @@ namespace articulus::benchmarks
                     = static_cast<std::size_t>(setup.model.nq()) * setup.robots;
                 const std::size_t nv_entries = setup.nv * setup.robots;
                 const std::vector<T> moved = moved_configuration(setup.model, setup.state);
-                const std::vector<T> dq = make_direction<T>(direction_dq, nv, setup.robots);
-                const std::vector<T> dv = make_direction<T>(direction_dv, nv, setup.robots);
                 T* device_q = articulus::cuda::detail::allocate<T>(nq_entries);
                 T* device_moved = articulus::cuda::detail::allocate<T>(nq_entries);
                 T* device_v = articulus::cuda::detail::allocate<T>(nv_entries);

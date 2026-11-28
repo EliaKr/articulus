@@ -100,14 +100,15 @@ namespace articulus::detail::algorithm_core
         for (int body = 0; body < context.body_count(); ++body) {
             const auto& force_bar = context.force_cotangent(body);
             contact_cotangent_hook(context, body, force_bar);
-            context.acceleration_cotangent(body) += context.inertia(body).mul(force_bar);
+            const auto& inertia = context.inertia(body);
+            context.acceleration_cotangent(body) += inertia.mul(force_bar);
 
             const auto& velocity = context.velocity(body);
-            const auto momentum = context.inertia(body).momentum(velocity);
+            const auto momentum = inertia.momentum(velocity);
             auto contribution = cross_force(force_bar, momentum);
             contribution.torque = -contribution.torque;
             contribution.force = -contribution.force;
-            const auto second = context.inertia(body).mul(cross_motion(velocity, force_bar));
+            const auto second = inertia.mul(cross_motion(velocity, force_bar));
             contribution.torque -= second.torque;
             contribution.force -= second.force;
             context.velocity_cotangent(body) += contribution;

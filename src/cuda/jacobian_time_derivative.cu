@@ -34,6 +34,24 @@ namespace articulus::cuda
         }
 
         template <class T, bool HasMimic>
+        __global__ void target_velocity_derivatives_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, int target_body,
+            int target_frame, ReferenceFrame reference, bool poses, bool velocities, bool cached,
+            T* dv_dq, T* dv_dv)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::prepare_motion_state<T, HasMimic>(model, workspace, q, v,
+                static_cast<const T*>(nullptr), env, poses, velocities, false);
+            detail::JacobianDerivativeContext<T, HasMimic> context { model, workspace, q, env,
+                cached && !poses, false };
+            articulus::detail::algorithm_core::compute_target_velocity_derivatives(
+                context, target_body, target_frame, dv_dq, dv_dv, reference);
+        }
+
+        template <class T, bool HasMimic>
         __global__ void joint_jacobian_rates_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* v, bool poses, bool velocities,
             bool cached)
@@ -69,7 +87,7 @@ namespace articulus::cuda
         detail::launch_kernel(batch, kernel, batch.automatic_jacobian_time_derivative_threads_,
             stream, "Jacobian time derivative kernel launch", model.view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), target_body, target_frame, reference, poses, velocities,
-            batch.has_jacobians(), batch.has_jacobian_rates(), batch.jacobian_derivative_);
+            batch.has_jacobians(), batch.has_jacobian_rates(), batch.jacobian_derivative_.get());
         if (velocities) {
             batch.mark_body_velocities();
         }
@@ -137,6 +155,63 @@ namespace articulus::cuda
         target_jacobian_derivative_launch(model, batch, -1, frame, reference, stream);
     }
 
+    template <class T>
+    void target_velocity_derivatives_launch(const DeviceModel<T>& model, Batch<T>& batch,
+        int target_body, int target_frame, T* dv_dq, T* dv_dv, ReferenceFrame reference,
+        cudaStream_t stream)
+    {
+        if (dv_dq == nullptr && dv_dv == nullptr) {
+            return;
+        }
+        const bool poses = !batch.has_body_poses();
+        const bool velocities = poses || !batch.body_velocities_valid_;
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel = mimic ? target_velocity_derivatives_kernel<T, true>
+                                  : target_velocity_derivatives_kernel<T, false>;
+        detail::launch_kernel(batch, kernel, batch.automatic_velocity_derivatives_threads_, stream,
+            "velocity derivatives kernel launch", model.view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), target_body, target_frame, reference, poses, velocities,
+            batch.has_jacobians(), dv_dq, dv_dv);
+        if (velocities) {
+            batch.mark_body_velocities();
+        }
+    }
+
+    template <class T>
+    void body_velocity_derivatives(const DeviceModel<T>& model, Batch<T>& batch, int body, T* dv_dq,
+        T* dv_dv, ReferenceFrame reference, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+        batch.validate_model(model);
+        if (body < 0 || body >= model.view().njoints) {
+            throw std::out_of_range("Articulus body index is out of range");
+        }
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        target_velocity_derivatives_launch(model, batch, body, -1, dv_dq, dv_dv, reference, stream);
+    }
+
+    template <class T>
+    void frame_velocity_derivatives(const DeviceModel<T>& model, Batch<T>& batch, int frame,
+        T* dv_dq, T* dv_dv, ReferenceFrame reference, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+        batch.validate_model(model);
+        if (frame < 0 || frame >= model.view().nframes) {
+            throw std::out_of_range("Articulus frame index is out of range");
+        }
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        target_velocity_derivatives_launch(
+            model, batch, -1, frame, dv_dq, dv_dv, reference, stream);
+    }
+
     template void compute_jacobians_time_derivative<float>(
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void compute_jacobians_time_derivative<double>(
@@ -149,5 +224,13 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
     template void frame_jacobian_time_derivative<double>(
         const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
+    template void body_velocity_derivatives<float>(const DeviceModel<float>&, Batch<float>&, int,
+        float*, float*, ReferenceFrame, cudaStream_t);
+    template void body_velocity_derivatives<double>(const DeviceModel<double>&, Batch<double>&, int,
+        double*, double*, ReferenceFrame, cudaStream_t);
+    template void frame_velocity_derivatives<float>(const DeviceModel<float>&, Batch<float>&, int,
+        float*, float*, ReferenceFrame, cudaStream_t);
+    template void frame_velocity_derivatives<double>(const DeviceModel<double>&, Batch<double>&,
+        int, double*, double*, ReferenceFrame, cudaStream_t);
 
 } // namespace articulus::cuda

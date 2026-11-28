@@ -179,6 +179,9 @@ namespace articulus
     void rnea(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* a,
         const SpatialForce<T>* external_forces, const ContactForces<T>& contacts, T* tau)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         rnea(model.view(), workspace, q, v, a, external_forces, contacts, tau);
     }
 

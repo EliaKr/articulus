@@ -8,19 +8,19 @@ Examples 12 and 13 moved *forward*: a direction on the inputs produced a directi
 outputs. VJPs run the other way — a cotangent on an *output* produces the cotangent on every
 *input*, which is exactly what backpropagating a scalar loss through the dynamics needs (the
 "differentiable simulator" use case: a trajectory optimizer or a learned controller wants
-$\partial L/\partial(q,v,\tau)$, not $\partial(\text{output})/\partial(\text{input})$). This example
+$\partial L/\partial(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$, not $\partial(\text{output})/\partial(\text{input})$). This example
 builds two real scalar losses — a tracking loss through `aba_vjp` and an effort loss through
 `rnea_vjp` — and checks each gradient the way a machine-learning framework's gradient check works:
 against a central finite difference of the loss itself. `mass_matvec_vjp`/`inverse_mass_matvec_vjp` have no natural
 scalar loss (they're linear maps, not something you'd minimize), so those two are checked instead
-against the adjoint identity $\bar y\cdot\delta y=\bar q\cdot\delta q+\bar x\cdot\delta x$, with
+against the adjoint identity $\bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y}=\bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{x}}\cdot\delta \boldsymbol{x}$, with
 `δy` itself obtained from a finite difference — the same methodology the test suite already uses
 for these two functions, now shown directly in example code.
 
 ## Walkthrough
 
-**`aba_vjp`**: a tracking loss, $L(q, v, \tau) = \tfrac12|\mathrm{ABA}(q,v,\tau) - \dot v_{\mathrm{target}}|^2$
-(a "come to rest" objective, target zero). The cotangent seed is $\partial L/\partial\dot v$,
+**`aba_vjp`**: a tracking loss, $L(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau}) = \tfrac{1}{2}|\mathrm{ABA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau}) - \dot{\boldsymbol{v}}_{\mathrm{target}}|^2$
+(a "come to rest" objective, target zero). The cotangent seed is $\partial L/\partial\dot{\boldsymbol{v}}$,
 computed by hand since `L`'s only output-side dependence is through `aba_a`:
 
 ```cpp
@@ -40,9 +40,9 @@ aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar.data(),
 > **`aba_vjp(model, workspace, vjp, q, v, tau, a_bar, a, tau_bar, q_bar, v_bar)`** — given a
 > cotangent `a_bar` on `aba`'s output, returns the cotangents on all three inputs,
 > `(tau_bar, q_bar, v_bar) = dL/d(tau, q, v)` for whatever scalar `L` `a_bar` came from, in one
-> extra $O(N_b)$ reverse pass; `a` (the primal output, named `aba_a` in the snippet above only to
-> avoid shadowing the file's own `a`) comes back too, at no extra cost, same as the
-> primal-for-free pattern in `rnea_jvp`.
+> extra $O(N_b)$ reverse pass; `a` (the primal output, named `a_out` in the snippet above to avoid
+> shadowing the file's own `a`) comes back too, at no extra cost, same as the primal-for-free pattern in
+> `rnea_jvp`.
 
 `(tau_bar, q_bar, v_bar)` is checked against a per-component central finite difference of `L`
 itself — `tau`/`v` perturbed with plain `±h` (both already live in `Rⁿᵛ`), `q` perturbed with
@@ -65,8 +65,8 @@ grad_q_fd[i] = (tracking_loss(q_plus, v, tau) - tracking_loss(q_minus, v, tau)) 
 Three independent `report.small` calls (one per gradient component `tau_bar`/`v_bar`/`q_bar`)
 confirm `aba_vjp`'s analytical gradient matches this finite-difference one to within `1e-5`/`1e-4`.
 
-**`rnea_vjp`**: an effort loss, $L(q, v, a) = \tfrac12|\mathrm{RNEA}(q,v,a)|^2$. Since
-$\partial L/\partial\tau = \tau$ for this particular `L` (the gradient of $\tfrac12|\tau|^2$ with
+**`rnea_vjp`**: an effort loss, $L(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}) = \tfrac{1}{2}|\mathrm{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})|^2$. Since
+$\partial L/\partial\boldsymbol{\tau} = \boldsymbol{\tau}$ for this particular `L` (the gradient of $\tfrac{1}{2}|\boldsymbol{\tau}|^2$ with
 respect to `tau` is `tau` itself), the cotangent seed needs no extra computation — it's just `tau`:
 
 ```cpp
@@ -85,15 +85,15 @@ Same finite-difference check as above, this time perturbing `(q, v, a)` and comp
 
 **`mass_matvec_vjp`/`inverse_mass_matvec_vjp`**: for `y = M(q) @ x`, there's no scalar loss to differentiate — `y` is
 a vector, not a number — so instead of a loss gradient check, the adjoint identity itself is
-verified directly. A VJP's defining property, for any map $y=f(q,x)$ with Jacobian
-$J=[\partial y/\partial q\ \ \partial y/\partial x]$, is that it returns $(\bar q,\bar x)=J^\mathsf{T}\bar y$;
-substituting $\delta y = J(\delta q,\delta x)$ (the first-order Taylor expansion) into
-$\bar y\cdot\delta y$ and using $\bar y^\mathsf{T}J=(J^\mathsf{T}\bar y)^\mathsf{T}$ gives
-$\bar y\cdot\delta y = \bar q\cdot\delta q+\bar x\cdot\delta x$ for *every* $(\delta q,\delta x)$ —
+verified directly. A VJP's defining property, for any map $\boldsymbol{y}=\boldsymbol{f}(\boldsymbol{q},\boldsymbol{x})$ with Jacobian
+$\boldsymbol{J}=[\partial \boldsymbol{y}/\partial \boldsymbol{q}\ \ \partial \boldsymbol{y}/\partial \boldsymbol{x}]$, is that it returns $(\bar{\boldsymbol{q}},\bar{\boldsymbol{x}})=\boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}}$;
+substituting $\delta \boldsymbol{y} = \boldsymbol{J}(\delta \boldsymbol{q},\delta \boldsymbol{x})$ (the first-order Taylor expansion) into
+$\bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y}$ and using $\bar{\boldsymbol{y}}^{\mathsf T}\boldsymbol{J}=(\boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}})^{\mathsf T}$ gives
+$\bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y} = \bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{x}}\cdot\delta \boldsymbol{x}$ for *every* $(\delta \boldsymbol{q},\delta \boldsymbol{x})$ —
 not an approximation, an algebraic identity that must hold exactly. That is what's checked below,
-with $\delta y$ obtained from a central finite difference of the same dense-`M`-plus-matvec
-computation examples 12/13 already used, rather than from $J(\delta q,\delta x)$ directly, since no
-dense $J$ is ever formed:
+with $\delta \boldsymbol{y}$ obtained from a central finite difference of the same dense-`M`-plus-matvec
+computation examples 12/13 already used, rather than from $\boldsymbol{J}(\delta \boldsymbol{q},\delta \boldsymbol{x})$ directly, since no
+dense $\boldsymbol{J}$ is ever formed:
 
 ```cpp
 Vec y(nv), q_bar3(nv), x_bar3(nv);
@@ -118,8 +118,8 @@ dy_fd[i] = (y_plus[i] - y_minus[i]) / (2 * h);
 
 > **`mass_matvec_vjp(model, workspace, vjp, q, x, y_bar, y, q_bar, x_bar)`** — given a cotangent `y_bar`
 > on `M(q) @ x`, returns `(q_bar, x_bar)` such that the adjoint identity above holds for every
-> tangent direction; `y` (the primal `M(q) @ x`) comes back too. Declared in `mass_matvec_vjp.hpp` despite
-> the `mvp` name, alongside `inverse_mass_matvec_vjp` itself.
+> tangent direction; `y` (the primal `M(q) @ x`) comes back too. Declared in `mass_matvec_vjp.hpp`
+> alongside `inverse_mass_matvec_vjp`.
 >
 > **`inverse_mass_matvec_vjp(model, workspace, vjp, q, x, z_bar, z, q_bar, x_bar)`** — the same adjoint relationship
 > for `z = M(q)^{-1} @ x` instead of `M(q) @ x`; checked the identical way below against a finite

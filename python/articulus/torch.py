@@ -76,6 +76,7 @@ import inspect
 import itertools
 import math
 import sys
+import threading
 import warnings
 import weakref
 from dataclasses import dataclass
@@ -84,7 +85,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from . import ReferenceFrame
+from . import ConstraintSolver, ReferenceFrame, has_runtime_validation
 from . import batch as _batch
 from . import cuda as _cuda
 from . import manifold as _manifold
@@ -185,14 +186,20 @@ def _host(tensor) -> np.ndarray:
     the tensor, so that the next native call that reads it -- the backward pass reading a saved
     input, or the next op reading a native result (see `_from_host`) -- does not convert it again;
     it shares the tensor's memory, and is checked against its data pointer and shape, which
-    `.data =` or a resize changes."""
-    cached = tensor.__dict__.get("_articulus_host")
-    if cached is not None and cached[0] == tensor.data_ptr() and cached[1].shape == tensor.shape:
+    `.data =` or a resize changes, and against its contiguity, which an in-place transpose of a
+    square tensor (`t_()`) changes alone. A tensor subclass without `__dict__` keeps nothing."""
+    try:
+        cached = tensor.__dict__.get("_articulus_host")
+    except AttributeError:
+        cached = False
+    if (cached and cached[0] == tensor.data_ptr() and cached[1].shape == tensor.shape
+            and tensor.is_contiguous()):
         return cached[1]
     array = tensor.detach().numpy()
     if not array.flags.c_contiguous:
         return np.ascontiguousarray(array)   # a copy: not kept
-    tensor._articulus_host = (tensor.data_ptr(), array)
+    if cached is not False:
+        tensor._articulus_host = (tensor.data_ptr(), array)
     return array
 
 
@@ -220,6 +227,21 @@ def _check_manifold_value(torch, tensor: Any, name: str, last_dim: int) -> None:
     check(torch, tensor, name, last_dim)
 
 
+def _check_same_batch(a: Any, b: Any, names: str) -> None:
+    """The two operands of a binary manifold op share their batch shape, dtype and device (the
+    native call pairs their rows one to one; there is no broadcasting). Checked only in a build
+    with ARTICULUS_ENABLE_RUNTIME_VALIDATION, like the library's other per-call input checks."""
+    if not has_runtime_validation:
+        return
+    if tuple(a.shape[:-1]) != tuple(b.shape[:-1]):
+        raise ValueError(f"{names} must have the same batch shape; got {tuple(a.shape[:-1])} "
+                         f"and {tuple(b.shape[:-1])}")
+    if a.dtype != b.dtype:
+        raise ValueError(f"{names} must have the same dtype; got {a.dtype} and {b.dtype}")
+    if a.device != b.device:
+        raise ValueError(f"{names} must be on the same device; got {a.device} and {b.device}")
+
+
 # ---- native calls and torch.compile ------------------------------------------------------------
 # Every native call of the differentiable ops goes through `_call(name, *args)`. In eager mode that
 # is the plain function registered under `name` by `@_native`; while `torch.compile` traces, it is
@@ -229,7 +251,24 @@ def _check_manifold_value(torch, tensor: Any, name: str, last_dim: int) -> None:
 # from its inputs), contiguous outputs that alias nothing; non-tensor arguments (a model, a
 # workspace, a contact set, ...) travel as `_handle`s.
 _NATIVES: dict[str, tuple] = {}
-_EAGER: dict[str, Any] = {}   # name -> the function, for `_call` in eager mode
+_EAGER: dict[str, tuple] = {}   # name -> (the function, its first tensor argument), for `_call`
+
+
+# A CUDA native uploads into its stream's cached batch, launches, and reads back or releases what it
+# attached: one thread at a time, or another thread's uploads would land in between. Held only while
+# the host enqueues the work; reentrant, as a native may call another.
+_CUDA_CALL_LOCK = threading.RLock()
+
+
+def _serialized_on_cuda(function, tensor_index: int):
+    """`function`, holding `_CUDA_CALL_LOCK` when its argument `tensor_index` is a CUDA tensor."""
+    @functools.wraps(function)
+    def call(*args):
+        if args[tensor_index].is_cuda:
+            with _CUDA_CALL_LOCK:
+                return function(*args)
+        return function(*args)
+    return call
 
 
 def _native(schema: str, shape, kernel=None):
@@ -237,9 +276,12 @@ def _native(schema: str, shape, kernel=None):
     first). `shape(*args)` gives its outputs' shapes, dtypes and devices without computing them;
     `kernel`, when given, is what the registered op runs instead of the function itself."""
     def register(function):
-        name = schema.split("(", 1)[0]
-        _NATIVES[name] = (function, schema, shape, kernel or function)
-        _EAGER[name] = function
+        name, parameters = schema.split("(", 1)
+        types = [parameter.split()[0] for parameter in parameters.split(")", 1)[0].split(",")]
+        tensor_index = types.index("Tensor")   # the first argument that is never None
+        _NATIVES[name] = (function, schema, shape,
+                          _serialized_on_cuda(kernel or function, tensor_index))
+        _EAGER[name] = (function, tensor_index)
         return function
     return register
 
@@ -249,31 +291,48 @@ def _compiling() -> bool:
     return False
 
 
+_forward_ad: Any = None   # torch.autograd.forward_ad, once torch is imported
+
+
 def _call(name: str, *args: Any) -> Any:
     if _compiling():
         return getattr(_require_torch().ops.articulus, name)(*args)
-    return _EAGER[name](*args)
+    function, tensor_index = _EAGER[name]
+    if args[tensor_index].is_cuda:   # as _serialized_on_cuda, without its frame
+        with _CUDA_CALL_LOCK:
+            return function(*args)
+    return function(*args)
 
 
 # id -> object for `_handle`; entries nothing else holds are dropped with the unused workspaces.
 _OBJECTS: dict[int, Any] = {}
 atexit.register(_OBJECTS.clear)
+# The objects of handles a torch.compile trace took. The compiled graph keeps the handle, a
+# constant, and not the object, so they stay for the process: never dropped from _OBJECTS, and
+# their ids never reused by an object another call of the graph would then pass the guards with.
+# Only the objects: the workspaces of a model nothing else holds are still released, and built
+# again by the graph's next call.
+_TRACED_OBJECTS: dict[int, Any] = {}
+atexit.register(_TRACED_OBJECTS.clear)
 
 
 def _handle(value: Any) -> int:
     """`value` as an int a native op can take (a constant to `torch.compile`)."""
     _OBJECTS[id(value)] = value
+    if _compiling():
+        _TRACED_OBJECTS[id(value)] = value
     return id(value)
 
 
 def _register_natives() -> None:
     """Defines every `@_native` as an op of the `articulus` library, once torch can be imported."""
-    global _compiling, _handle, _model_layout, _contact_layout, _LIBRARY
+    global _compiling, _forward_ad, _handle, _model_layout, _contact_layout, _LIBRARY
     try:
         import torch
     except ImportError:
         return
     _compiling = torch.compiler.is_compiling
+    _forward_ad = torch.autograd.forward_ad
     _handle = torch.compiler.assume_constant_result(_handle)
     _model_layout = torch.compiler.assume_constant_result(_model_layout)
     _contact_layout = torch.compiler.assume_constant_result(_contact_layout)
@@ -363,9 +422,13 @@ def _make_manifold_impl(group: str, operation: str):
     (pv, pc, qv, qc) -> r, and `integrate` (av, ac, xi) -> (value, carrier), `p @ exp(xi)` in one
     node. Carriers' contents are never read: the outputs' carriers are uninitialized, and only
     the gradient that reaches them matters (see the module docstring). The inputs the derivatives
-    need are kept on ctx (`ctx.inputs`), which costs less than saving them."""
+    need are saved (`save`), so an in-place change to one before the backward is an error."""
     V, D, P, log_name = _MANIFOLD_DIMS[group]
     name = f"{group}_{log_name if operation == 'log' else operation}"
+
+    def save(ctx, *tensors):
+        ctx.save_for_backward(*tensors)
+        ctx.save_for_forward(*tensors)
 
     def zeros_or(tangent, like, dims):
         return like.new_zeros(*like.shape[:-1], dims) if tangent is None else tangent
@@ -376,62 +439,64 @@ def _make_manifold_impl(group: str, operation: str):
         def forward(ctx, z):
             torch = _require_torch()
             _check_manifold_value(torch, z, argument, dims)
-            ctx.inputs = (z,)
+            save(ctx, z)
             value = _call(name, z)
             ctx.mark_non_differentiable(value)
             return value, torch.empty_like(z) if dims == D else z.new_empty(*z.shape[:-1], D)
 
         def backward(ctx, _grad_value, grad_carrier):
-            return _call(f"{name}_vjp", ctx.inputs[0], grad_carrier)
+            return _call(f"{name}_vjp", ctx.saved_tensors[0], grad_carrier)
 
         def jvp(ctx, dz):
-            return None, _call(f"{name}_jvp", ctx.inputs[0], dz)
+            return None, _call(f"{name}_jvp", ctx.saved_tensors[0], dz)
     elif operation == "compose":
         def forward(ctx, av, ac, bv, bc):
             torch = _require_torch()
             _check_manifold_value(torch, av, "a.value", V)
             _check_manifold_value(torch, bv, "b.value", V)
-            ctx.inputs = (bv,)
+            _check_same_batch(av, bv, "a and b")
+            save(ctx, bv)
             value = _call(name, av, bv)
             ctx.mark_non_differentiable(value)
             return value, torch.empty_like(ac)
 
         def backward(ctx, _grad_value, grad_carrier):
-            da, db = _call(f"{name}_vjp", ctx.inputs[0], grad_carrier)
+            da, db = _call(f"{name}_vjp", ctx.saved_tensors[0], grad_carrier)
             return None, da, None, db
 
         def jvp(ctx, _av, dac, _bv, dbc):
-            bv, = ctx.inputs
+            bv, = ctx.saved_tensors
             return None, _call(f"{name}_jvp", bv, zeros_or(dac, bv, D), zeros_or(dbc, bv, D))
     elif operation == "inverse":
         def forward(ctx, value_in, carrier):
             torch = _require_torch()
             _check_manifold_value(torch, value_in, "value", V)
-            ctx.inputs = (value_in,)
+            save(ctx, value_in)
             value = _call(name, value_in)
             ctx.mark_non_differentiable(value)
             return value, torch.empty_like(carrier)
 
         def backward(ctx, _grad_value, grad_carrier):
-            return None, _call(f"{name}_vjp", ctx.inputs[0], grad_carrier)
+            return None, _call(f"{name}_vjp", ctx.saved_tensors[0], grad_carrier)
 
         def jvp(ctx, _value, dc):
-            value_in, = ctx.inputs
+            value_in, = ctx.saved_tensors
             return None, _call(f"{name}_jvp", value_in, zeros_or(dc, value_in, D))
     elif operation == "act":
         def forward(ctx, value_in, carrier, point):
             torch = _require_torch()
             _check_manifold_value(torch, value_in, "pose.value", V)
             _check_manifold_value(torch, point, "point", P)
-            ctx.inputs = (value_in, point)
+            _check_same_batch(value_in, point, "pose and point")
+            save(ctx, value_in, point)
             return _call(name, value_in, point)
 
         def backward(ctx, grad_out):
-            tau_bar, point_bar = _call(f"{name}_vjp", *ctx.inputs, grad_out)
+            tau_bar, point_bar = _call(f"{name}_vjp", *ctx.saved_tensors, grad_out)
             return None, tau_bar, point_bar
 
         def jvp(ctx, _value, dc, dp):
-            value_in, point = ctx.inputs
+            value_in, point = ctx.saved_tensors
             return _call(f"{name}_jvp", value_in, point, zeros_or(dc, value_in, D),
                          zeros_or(dp, value_in, P))
     elif operation == "log":
@@ -439,15 +504,16 @@ def _make_manifold_impl(group: str, operation: str):
             torch = _require_torch()
             _check_manifold_value(torch, pv, "p.value", V)
             _check_manifold_value(torch, qv, "q.value", V)
-            ctx.inputs = (pv, qv)
+            _check_same_batch(pv, qv, "p and q")
+            save(ctx, pv, qv)
             return _call(name, pv, qv)
 
         def backward(ctx, grad_r):
-            dp, dq = _call(f"{name}_vjp", *ctx.inputs, grad_r)
+            dp, dq = _call(f"{name}_vjp", *ctx.saved_tensors, grad_r)
             return None, dp, None, dq
 
         def jvp(ctx, _pv, dpc, _qv, dqc):
-            pv, qv = ctx.inputs
+            pv, qv = ctx.saved_tensors
             return _call(f"{name}_jvp", pv, qv, zeros_or(dpc, pv, D), zeros_or(dqc, pv, D))
     else:
         exp, compose = f"{group}_exp", f"{group}_compose"
@@ -459,19 +525,20 @@ def _make_manifold_impl(group: str, operation: str):
             if tuple(av.shape[:-1]) != tuple(xi.shape[:-1]):
                 raise ValueError(f"p and xi must have the same batch shape; got "
                                  f"{tuple(av.shape[:-1])} and {tuple(xi.shape[:-1])}")
+            _check_same_batch(av, xi, "p and xi")
             step = _call(exp, xi)
-            ctx.inputs = (xi.detach(), step)
+            save(ctx, xi, step)
             value = _call(compose, av, step)
             ctx.mark_non_differentiable(value)
             return value, torch.empty_like(ac)
 
         def backward(ctx, _grad_value, grad_carrier):
-            xi, step = ctx.inputs
+            xi, step = ctx.saved_tensors
             da, db = _call(f"{compose}_vjp", step, grad_carrier)
             return None, da, _call(f"{exp}_vjp", xi, db)
 
         def jvp(ctx, _av, dac, dxi):
-            xi, step = ctx.inputs
+            xi, step = ctx.saved_tensors
             db = zeros_or(None, xi, D) if dxi is None else _call(f"{exp}_jvp", xi, dxi)
             return None, _call(f"{compose}_jvp", step, zeros_or(dac, xi, D), db)
 
@@ -568,8 +635,10 @@ class SE3:
     @staticmethod
     def from_gram_schmidt(z) -> "SE3":
         """The 6D-rotation-plus-translation decoder: `z` is `(..., 9)`, the concatenated raw
-        coordinates `(a, b, t)` a single `nn.Linear(in, 9)` head would emit. Degenerate when `a`
-        is near zero, or `a` and `b` are nearly collinear (see `SE3::from_gram_schmidt`)."""
+        coordinates `(a, b, t)` a single `nn.Linear(in, 9)` head would emit. Ill-conditioned when
+        `a` is near zero, or `a` and `b` are nearly collinear; NaN (the pose and its gradients)
+        where the rotation is undefined: `a` zero, or `b` parallel to it (see
+        `SE3::from_gram_schmidt`)."""
         value, carrier = _manifold_apply("se3", "gram_schmidt", z)
         return SE3(value, carrier)
 
@@ -646,8 +715,9 @@ class SO3:
     @staticmethod
     def from_gram_schmidt(z) -> "SO3":
         """The 6D-rotation decoder: `z` is `(..., 6)`, the concatenated raw coordinates `(a, b)`
-        a single `nn.Linear(in, 6)` head would emit. Degenerate when `a` is near zero, or `a` and
-        `b` are nearly collinear (see `SO3::from_gram_schmidt`)."""
+        a single `nn.Linear(in, 6)` head would emit. Ill-conditioned when `a` is near zero, or
+        `a` and `b` are nearly collinear; NaN where the rotation is undefined: `a` zero, or `b`
+        parallel to it (see `SO3::from_gram_schmidt`)."""
         value, carrier = _manifold_apply("so3", "gram_schmidt", z)
         return SO3(value, carrier)
 
@@ -722,8 +792,8 @@ class SE2:
     @staticmethod
     def from_gram_schmidt(z) -> "SE2":
         """The direction-plus-translation decoder: `z` is `(..., 4)`, the concatenated raw
-        coordinates `(a, t)` a single `nn.Linear(in, 4)` head would emit. Degenerate only when
-        `a` is near zero (see `SE2::from_gram_schmidt`)."""
+        coordinates `(a, t)` a single `nn.Linear(in, 4)` head would emit. Ill-conditioned only when
+        `a` is near zero; NaN for `a` zero (see `SE2::from_gram_schmidt`)."""
         value, carrier = _manifold_apply("se2", "gram_schmidt", z)
         return SE2(value, carrier)
 
@@ -769,7 +839,7 @@ def se2_log(p: SE2, other: "SE2 | None" = None):
 # removes the ambient-vs-tangent bookkeeping from q.
 # ============================================================================================
 
-_WORKSPACE_CACHE: dict[tuple[int, int, int], tuple[Any, Any]] = {}
+_WORKSPACE_CACHE: dict[tuple[int, int, int], tuple[Any, Any, int]] = {}
 
 
 # The context of every dynamics call whose graph is alive. A result tensor still alive at exit, such
@@ -806,11 +876,11 @@ def _workspace(model: Any, batch_size: int, threads: Any):
     # A team of N and a pool of N are different workspaces, so a team's key is negative.
     key = (id(model), batch_size, threads if team is None else -team[1])
     cached = _WORKSPACE_CACHE.get(key)
-    if cached is not None and cached[0] is model:
+    if cached is not None and cached[0] is model and cached[2] == model._topology:
         return cached[1]
     _release_unused_workspaces()
     workspace = _new_workspace(model, batch_size, threads, team)
-    _WORKSPACE_CACHE[key] = (model, workspace)
+    _WORKSPACE_CACHE[key] = (model, workspace, model._topology)
     return workspace
 
 
@@ -865,8 +935,10 @@ def _thread_team(torch) -> "tuple[int, int] | None":
 # pattern already hit once at script scope (see examples/python/16_pytorch_policy_training.py's
 # main()-wrapping fix). Keyed by device index too, in addition to the CPU key's (model,
 # batch_size, threads): a `cu.Batch` is built against one CUDA device and must not be reused
-# across devices.
-_CUDA_WORKSPACE_CACHE: dict[tuple[int, int, int, int], tuple[Any, Any, Any]] = {}
+# across devices. And by PyTorch's current stream: a batch is the scratch of the calls in flight on
+# one stream, which a call on another stream would overwrite while the first one's kernels still
+# run. Threads share a stream's batch, one native call at a time (`_CUDA_CALL_LOCK`).
+_CUDA_WORKSPACE_CACHE: dict[tuple[int, int, int, int, int], tuple[Any, Any, Any, int]] = {}
 
 
 def _clear_cuda_workspace_cache() -> None:
@@ -898,12 +970,13 @@ def _cuda_workspace(model: Any, batch_size: int, threads_per_block: Any, device_
             raise ValueError(f"workspace is on CUDA device {threads_per_block.device_index}, "
                              f"but the tensors are on {device_index}")
         return None, threads_per_block
-    key = (id(model), batch_size, threads_per_block, device_index)
+    torch = _require_torch()
+    key = (id(model), batch_size, threads_per_block, device_index,
+           _current_stream_handle(torch, device_index))
     cached = _CUDA_WORKSPACE_CACHE.get(key)
-    if cached is not None and cached[0] is model:
+    if cached is not None and cached[0] is model and cached[3] == model._topology:
         return cached[1], cached[2]
     _release_unused_workspaces()
-    torch = _require_torch()
     device_model_type = _cuda.DeviceModel32 if _is_float32(model) else _cuda.DeviceModel
     batch_type = _cuda.Batch32 if _is_float32(model) else _cuda.Batch
     # DeviceModel/Batch each record whatever CUDA's "current device" is at construction time
@@ -913,7 +986,7 @@ def _cuda_workspace(model: Any, batch_size: int, threads_per_block: Any, device_
     with torch.cuda.device(device_index):
         device_model = device_model_type(model)
         cuda_batch = batch_type(device_model, model, batch_size, threads_per_block)
-    _CUDA_WORKSPACE_CACHE[key] = (model, device_model, cuda_batch)
+    _CUDA_WORKSPACE_CACHE[key] = (model, device_model, cuda_batch, model._topology)
     return device_model, cuda_batch
 
 
@@ -948,13 +1021,15 @@ def _release_unused_workspaces() -> None:
          for entry in cache.values()),
         ((entry[0], 1) for entry in _LAYOUT_CACHE.values()),
         ((entry[1], 1) for entry in _CUDA_CONTACT_CACHE.values()),
-        ((value, 1) for value in _OBJECTS.values())))
+        ((value, 1) for value in _OBJECTS.values()),
+        ((value, 1) for value in _TRACED_OBJECTS.values())))
     for cache in (_WORKSPACE_CACHE, _CUDA_WORKSPACE_CACHE):
         for key in [key for key in cache if key[0] in unused]:
             del cache[key]
-    for cache in (_LAYOUT_CACHE, _OBJECTS):
-        for key in [key for key in cache if key in unused]:
-            del cache[key]
+    for key in [key for key in _LAYOUT_CACHE if key in unused]:
+        del _LAYOUT_CACHE[key]
+    for key in [key for key in _OBJECTS if key in unused and key not in _TRACED_OBJECTS]:
+        del _OBJECTS[key]
     for key in [key for key in _CUDA_CONTACT_CACHE if key[0] in unused or key[1] in unused]:
         del _CUDA_CONTACT_CACHE[key]
 
@@ -1007,13 +1082,13 @@ class _Layout:
 
 # id(model) -> (model, layout); entries are released with the model's workspaces (see
 # _release_unused_workspaces).
-_LAYOUT_CACHE: dict[int, tuple[Any, _Layout]] = {}
+_LAYOUT_CACHE: dict[int, tuple[Any, _Layout, int]] = {}
 atexit.register(_LAYOUT_CACHE.clear)
 
 
 def _model_layout(model: Any) -> _Layout:
     cached = _LAYOUT_CACHE.get(id(model))
-    if cached is not None and cached[0] is model:
+    if cached is not None and cached[0] is model and cached[2] == model._topology:
         return cached[1]
     kinds = list(model.joint_kinds)
     q_index = [int(index) for index in model.q_index]
@@ -1037,7 +1112,7 @@ def _model_layout(model: Any) -> _Layout:
     layout = _Layout(tuple(bodies), tuple(segments), tuple(model.body_names),
                      any(kind in _MANIFOLD_JOINT_KINDS for kind in kinds), int(model.nq),
                      int(model.nv), int(model.num_bodies), int(model.num_frames))
-    _LAYOUT_CACHE[id(model)] = (model, layout)
+    _LAYOUT_CACHE[id(model)] = (model, layout, model._topology)
     return layout
 
 
@@ -1049,8 +1124,8 @@ class Configuration:
 
     ```python
     config = Configuration(model)
-    config[0] = at.SE3.exp(xi)          # body 0: an se3 (floating-base) joint
-    config[1] = angle                   # body 1: a revolute joint, plain (batch, 1) tensor
+    config[1] = at.SE3.exp(xi)          # body 1 (e.g. "base"): an se3 (floating-base) joint
+    config[2] = angle                   # body 2: a revolute joint, plain (batch, 1) tensor
     a = at.aba(model, config, v, tau)
     ```
 
@@ -1359,11 +1434,13 @@ def _one_device(function):
     return checked
 
 
-def _bind(ctx: Any, model: Any, spec: Any) -> None:
+def _bind(ctx: Any, model: Any, spec: Any, *kept: Any) -> None:
     """Sets `ctx.native`, the handles of `model` and `spec` (`threads`, `threads_per_block` or the
-    caller's workspace) for the native calls, and keeps both alive with the graph."""
+    caller's workspace) for the native calls, and keeps both alive with the graph, with `kept`:
+    the other objects whose handles the backward passes (a contact set, its settings), which
+    `_release_unused_workspaces` would otherwise drop once the caller no longer holds them."""
     ctx.native = (_handle(model), _handle(spec))
-    ctx.objects = (model, spec)
+    ctx.objects = (model, spec, *kept)
     if not _compiling():
         _LIVE_CONTEXTS.add(ctx)
 
@@ -1463,7 +1540,8 @@ def _tracks_parameters(impl):
 
     def tracked_forward(ctx, *args):
         result = forward(ctx, *args)
-        if isinstance(ctx.objects[1], int):
+        # A kept-factor forward keeps the version with its factors, and its backward checks it.
+        if isinstance(ctx.objects[1], int) or getattr(ctx, "kept", False):
             ctx.parameter_version = None
             return result
         like = result[0] if isinstance(result, tuple) else result
@@ -1487,7 +1565,9 @@ def _tracks_parameters(impl):
 
 
 def _check_state(torch, tensor: Any, name: str, last_dim: int, like: Any) -> None:
-    """`tensor` is a (batch, last_dim) float tensor on `like`'s device."""
+    """`tensor` is a (batch, last_dim) float tensor on `like`'s device; in a build with
+    ARTICULUS_ENABLE_RUNTIME_VALIDATION also with `like`'s batch and dtype (the native call reads
+    `like`'s batch of rows from every input)."""
     if like.is_cuda:
         _check_cuda_tensor(torch, tensor, name, last_dim)
         if tensor.get_device() != like.get_device():
@@ -1496,6 +1576,13 @@ def _check_state(torch, tensor: Any, name: str, last_dim: int, like: Any) -> Non
         _check_tensor(torch, tensor, name, last_dim)
         if tensor.ndim != 2:
             raise ValueError(f"{name} must be (batch, {last_dim}); got shape {tuple(tensor.shape)}")
+    if not has_runtime_validation:
+        return
+    if tensor.shape[0] != like.shape[0]:
+        raise ValueError(f"{name} has a batch of {tensor.shape[0]}; the rest of this call has "
+                         f"{like.shape[0]}")
+    if tensor.dtype != like.dtype:
+        raise ValueError(f"{name} is {tensor.dtype}; the rest of this call is {like.dtype}")
 
 
 # ---- aba, rnea, mass_matvec, inverse_mass_matvec ---------------------------------------------------
@@ -1521,6 +1608,18 @@ def _bound_call(call, batch, stream, inputs, outputs):
         return call(batch, stream=stream)
     finally:
         batch.unbind()
+
+
+def _distinct_storage(inputs: dict) -> dict:
+    """`inputs` with a copy of each tensor whose storage an earlier one uses, so that `_bound_call`
+    binds them all, writing every output it binds, rather than uploading them."""
+    seen = set()
+    for key, value in inputs.items():
+        storage = value.untyped_storage().data_ptr()
+        if storage in seen:
+            inputs[key] = value.clone()
+        seen.add(storage)
+    return inputs
 
 
 def _empty(like, count=1):
@@ -1568,18 +1667,132 @@ def _aba_vjp(q, v, tau, a_bar, model, spec):
     return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(tau_bar, v)
 
 
+# Whether the backwards of the ops in _KEPT_NATIVES start from what their forwards kept (False:
+# they run the op again, the memory-light path).
+_KEEP_FORWARD_STATE = True
+# (op, on CUDA) -> (the forward that also returns what its backward needs, that backward).
+_KEPT_NATIVES = {
+    ("aba", False): ("aba_keep", "aba_vjp_kept"),
+    ("aba", True): ("aba_keep_cuda", "aba_vjp_kept_cuda"),
+    ("rnea", True): ("rnea_keep_cuda", "rnea_vjp_kept_cuda"),
+    ("inverse_mass_matvec", False): ("inverse_mass_matvec_keep", "inverse_mass_matvec_vjp_kept"),
+    ("inverse_mass_matvec", True): ("inverse_mass_matvec_keep_cuda",
+                                    "inverse_mass_matvec_vjp_kept_cuda"),
+    ("centroidal_momentum", False): ("centroidal_momentum_keep", "centroidal_momentum_vjp_kept"),
+    ("centroidal_momentum", True): ("centroidal_momentum_keep_cuda",
+                                    "centroidal_momentum_vjp_kept_cuda"),
+    ("centroidal_map_matvec", False): ("centroidal_momentum_keep", "centroidal_momentum_vjp_kept"),
+    ("centroidal_map_matvec", True): ("centroidal_momentum_keep_cuda",
+                                      "centroidal_momentum_vjp_kept_cuda"),
+    ("centroidal_map_transpose_matvec", False): ("centroidal_map_transpose_matvec_keep",
+                                                 "centroidal_map_transpose_matvec_vjp_kept"),
+    ("centroidal_map_transpose_matvec", True): ("centroidal_map_transpose_matvec_keep_cuda",
+                                                "centroidal_map_transpose_matvec_vjp_kept_cuda"),
+    ("nonlinear_effects", True): ("nonlinear_effects_keep_cuda",
+                                  "nonlinear_effects_vjp_kept_cuda"),
+    ("generalized_gravity", True): ("generalized_gravity_keep_cuda",
+                                    "generalized_gravity_vjp_kept_cuda"),
+    ("centroidal_momentum_time_variation", False): (
+        "centroidal_momentum_time_variation_keep",
+        "centroidal_momentum_time_variation_vjp_kept"),
+    ("centroidal_momentum_time_variation", True): (
+        "centroidal_momentum_time_variation_keep_cuda",
+        "centroidal_momentum_time_variation_vjp_kept_cuda"),
+}
+
+
+def _aba_keep_shape(q, v, tau, model, spec):
+    """`aba_keep`'s outputs. Its kept array holds the factors (a whole number of groups of the
+    SIMD width, from the model's layout: the batch may be symbolic here), the batch's a, and the
+    parameter version (8 bytes)."""
+    model, spec = _OBJECTS[model], _OBJECTS[spec]
+    per_group, width = _batch._aba_factors_layout(spec if not isinstance(spec, int) else model)
+    batch, nv = v.shape
+    entries = per_group * ((batch + width - 1) // width) + batch * nv + 8 // v.element_size()
+    return v.new_empty(v.shape), v.new_empty((entries,))
+
+
+@_native("aba_keep(Tensor q, Tensor v, Tensor tau, int model, int spec) -> (Tensor, Tensor)",
+         _aba_keep_shape)
+def _aba_keep(q, v, tau, model, spec):
+    """`aba` on the CPU, also returning what `aba_vjp_kept` needs: its factorization of M(q), a,
+    and the workspace's parameter version, which is read in this op so that it is the forward's
+    (a version op of its own would be free to move to the backward under torch.compile, as
+    nothing in the forward uses it; see `_tracks_parameters`)."""
+    a, kept = _batch._aba_keep_factors(_call_workspace(model, spec, v), _host_array(q),
+                                       _host_array(v), _host_array(tau))
+    return _from_host(a, v), _require_torch().from_numpy(kept)
+
+
+@_native("aba_vjp_kept(Tensor q, Tensor v, Tensor tau, Tensor kept, Tensor a_bar, int model, "
+         "int spec) -> (Tensor, Tensor, Tensor)", _shaped(_NV, _NV, _NV))
+def _aba_vjp_kept(q, v, tau, kept, a_bar, model, spec):
+    """`aba_vjp` on the CPU from what `aba_keep` returned for the same inputs (no second ABA)."""
+    tau_bar, q_bar, v_bar = _batch._aba_vjp_from_factors(
+        _call_workspace(model, spec, v), _host_array(q), _host_array(v), _host_array(tau),
+        _host(kept), _host_array(a_bar))
+    return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(tau_bar, v)
+
+
+def _aba_keep_cuda_shape(q, v, tau, model, spec):
+    """`aba_keep_cuda`'s outputs; the kept array grows linearly with the batch, which may be
+    symbolic here."""
+    torch = _require_torch()
+    per_robot = _cuda._aba_kept_entries_cuda(_OBJECTS[model], 1)
+    return (v.new_empty(v.shape), v.new_empty((per_robot * v.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("aba_keep_cuda(Tensor q, Tensor v, Tensor tau, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _aba_keep_cuda_shape)
+def _aba_keep_cuda(q, v, tau, model, spec):
+    """`aba` on CUDA, also returning what `aba_vjp_kept_cuda` needs: its factorization of M(q)
+    and a on the device, and the workspace's parameter version on the host (no synchronization to
+    read it back; an output of this op, so that it is the forward's: see `_aba_keep`)."""
+    batch = _call_workspace(model, spec, v)
+    kept = v.new_empty((_cuda._aba_kept_entries_cuda(_OBJECTS[model], v.shape[0]),))
+
+    def keep(batch, stream, out=None):
+        return _cuda._aba_keep_factors_cuda(batch, kept.data_ptr(), kept.numel(), stream=stream,
+                                            out=out)
+
+    a = _bound_call(keep, batch, _stream(v), {"q": q, "v": v, "tau": tau}, {"a": _empty(v)[0]})
+    return a, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("aba_vjp_kept_cuda(Tensor q, Tensor v, Tensor tau, Tensor kept, Tensor version, "
+         "Tensor a_bar, int model, int spec) -> (Tensor, Tensor, Tensor)", _shaped(_NV, _NV, _NV))
+def _aba_vjp_kept_cuda(q, v, tau, kept, version, a_bar, model, spec):
+    """`aba_vjp` on CUDA from what `aba_keep_cuda` returned for the same inputs (no second ABA)."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(a_bar, version, model, spec)
+
+    def vjp(batch, stream, out=None):
+        return _cuda._aba_vjp_from_factors_cuda(batch, kept.data_ptr(), kept.numel(),
+                                                stream=stream, out=out)
+
+    tau_bar, q_bar, v_bar = _bound_call(
+        vjp, _call_workspace(model, spec, v), _stream(v),
+        {"q": q, "v": v, "tau": tau, "a_bar": a_bar},
+        dict(zip(("aba_vjp_tau_bar", "aba_vjp_q_bar", "aba_vjp_v_bar"), _empty(v, 3))))
+    return q_bar, v_bar, tau_bar
+
+
 @_native("aba_jvp(Tensor q, Tensor v, Tensor tau, Tensor dq, Tensor dv, Tensor dtau, int model, "
-         "int spec) -> Tensor", _shaped(_NV))
+         "int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
 def _aba_jvp(q, v, tau, dq, dv, dtau, model, spec):
+    """(aba, its tangent)."""
     batch = _call_workspace(model, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        return _bound_call(
-            _cuda.aba_jvp_cuda, batch, stream,
-            {"q": q, "v": v, "tau": tau, "dq": dq, "dv": dv, "dtau": dtau},
-            {"aba_jvp_da": _empty(v)[0]})
-    return _from_host(_batch.aba_jvp(
-        batch, *(_host_array(x) for x in (q, v, tau, dq, dv, dtau)))[1], v)
+        a, da = _empty(v, 2)
+        _bound_call(_cuda.aba_jvp_cuda, batch, stream,
+                    _distinct_storage(
+                        {"q": q, "v": v, "tau": tau, "dq": dq, "dv": dv, "dtau": dtau}),
+                    {"a": a, "aba_jvp_da": da})
+        return a, da
+    a, da = _batch.aba_jvp(batch, *(_host_array(x) for x in (q, v, tau, dq, dv, dtau)))
+    return _from_host(a, v), _from_host(da, v)
 
 
 @_native("rnea(Tensor q, Tensor v, Tensor a, int model, int spec) -> Tensor", _shaped(_NV))
@@ -1609,18 +1822,146 @@ def _rnea_vjp(q, v, a, tau_bar, model, spec):
     return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(a_bar, v)
 
 
+def _rnea_keep_cuda_shape(q, v, a, model, spec):
+    """`rnea_keep_cuda`'s outputs; the kept array grows linearly with the batch, which may be
+    symbolic here."""
+    torch = _require_torch()
+    per_robot = _cuda._rnea_kept_entries_cuda(_OBJECTS[model], 1)
+    return (v.new_empty(v.shape), v.new_empty((per_robot * v.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("rnea_keep_cuda(Tensor q, Tensor v, Tensor a, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _rnea_keep_cuda_shape)
+def _rnea_keep_cuda(q, v, a, model, spec):
+    """`rnea` on CUDA, also returning what `rnea_vjp_kept_cuda` needs: its per-body state on the
+    device, and the workspace's parameter version on the host (see `_aba_keep_cuda`)."""
+    batch = _call_workspace(model, spec, v)
+    kept = v.new_empty((_cuda._rnea_kept_entries_cuda(_OBJECTS[model], v.shape[0]),))
+
+    def keep(batch, stream, out=None):
+        return _cuda._rnea_keep_state_cuda(batch, kept.data_ptr(), kept.numel(), stream=stream,
+                                           out=out)
+
+    tau = _bound_call(keep, batch, _stream(v), {"q": q, "v": v, "a": a}, {"tau": _empty(v)[0]})
+    return tau, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("rnea_vjp_kept_cuda(Tensor q, Tensor v, Tensor a, Tensor kept, Tensor version, "
+         "Tensor tau_bar, int model, int spec) -> (Tensor, Tensor, Tensor)",
+         _shaped(_NV, _NV, _NV))
+def _rnea_vjp_kept_cuda(q, v, a, kept, version, tau_bar, model, spec):
+    """`rnea_vjp` on CUDA from what `rnea_keep_cuda` returned for the same inputs (no second
+    RNEA)."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(tau_bar, version, model, spec)
+
+    def vjp(batch, stream, out=None):
+        return _cuda._rnea_vjp_from_state_cuda(batch, kept.data_ptr(), kept.numel(),
+                                               stream=stream, out=out)
+
+    return _bound_call(
+        vjp, _call_workspace(model, spec, v), _stream(v),
+        {"q": q, "v": v, "a": a, "tau_bar": tau_bar},
+        dict(zip(("rnea_vjp_q_bar", "rnea_vjp_v_bar", "rnea_vjp_a_bar"), _empty(v, 3))))
+
+
+def _nonlinear_effects_keep_cuda_shape(q, v, model, spec):
+    torch = _require_torch()
+    per_robot = _cuda._rnea_kept_entries_cuda(_OBJECTS[model], 1)
+    return (v.new_empty(v.shape), v.new_empty((per_robot * v.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("nonlinear_effects_keep_cuda(Tensor q, Tensor v, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _nonlinear_effects_keep_cuda_shape)
+def _nonlinear_effects_keep_cuda(q, v, model, spec):
+    """`nonlinear_effects` on CUDA, also returning its per-body state on the device and parameter
+    version on the host (as `_rnea_keep_cuda`)."""
+    batch = _call_workspace(model, spec, v)
+    kept = v.new_empty((_cuda._rnea_kept_entries_cuda(_OBJECTS[model], v.shape[0]),))
+
+    def keep(batch, stream, out=None):
+        return _cuda._nonlinear_effects_keep_state_cuda(
+            batch, kept.data_ptr(), kept.numel(), stream=stream, out=out)
+
+    tau = _bound_call(keep, batch, _stream(v), {"q": q, "v": v}, {"tau": _empty(v)[0]})
+    return tau, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("nonlinear_effects_vjp_kept_cuda(Tensor q, Tensor v, Tensor kept, Tensor version, "
+         "Tensor y_bar, int model, int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _nonlinear_effects_vjp_kept_cuda(q, v, kept, version, y_bar, model, spec):
+    """`nonlinear_effects_vjp` on CUDA from what `nonlinear_effects_keep_cuda` returned."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(y_bar, version, model, spec)
+
+    def vjp(batch, stream, out=None):
+        return _cuda._nonlinear_effects_vjp_from_state_cuda(
+            batch, kept.data_ptr(), kept.numel(), stream=stream, out=out)
+
+    return _bound_call(
+        vjp, _call_workspace(model, spec, v), _stream(v),
+        {"q": q, "v": v, "tau_bar": y_bar},
+        dict(zip(("rnea_vjp_q_bar", "rnea_vjp_v_bar"), _empty(v, 2))))
+
+
+def _generalized_gravity_keep_cuda_shape(q, model, spec):
+    torch = _require_torch()
+    nv = _OBJECTS[model].nv
+    per_robot = _cuda._rnea_kept_entries_cuda(_OBJECTS[model], 1)
+    return (q.new_empty((q.shape[0], nv)), q.new_empty((per_robot * q.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("generalized_gravity_keep_cuda(Tensor q, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _generalized_gravity_keep_cuda_shape)
+def _generalized_gravity_keep_cuda(q, model, spec):
+    """`generalized_gravity` on CUDA, also returning its per-body transforms and forces on the
+    device and parameter version on the host."""
+    batch = _call_workspace(model, spec, q)
+    nv = _OBJECTS[model].nv
+    kept = q.new_empty((_cuda._rnea_kept_entries_cuda(_OBJECTS[model], q.shape[0]),))
+
+    def keep(batch, stream, out=None):
+        return _cuda._generalized_gravity_keep_state_cuda(
+            batch, kept.data_ptr(), kept.numel(), stream=stream, out=out)
+
+    y = _bound_call(keep, batch, _stream(q), {"q": q}, {"tau": q.new_empty((q.shape[0], nv))})
+    return y, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("generalized_gravity_vjp_kept_cuda(Tensor q, Tensor kept, Tensor version, "
+         "Tensor y_bar, int model, int spec) -> Tensor",
+         lambda q, kept, version, y_bar, model, spec: y_bar.new_empty(y_bar.shape))
+def _generalized_gravity_vjp_kept_cuda(q, kept, version, y_bar, model, spec):
+    """`generalized_gravity_vjp` on CUDA from what `generalized_gravity_keep_cuda` returned."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(y_bar, version, model, spec)
+
+    def vjp(batch, stream, out=None):
+        return _cuda._generalized_gravity_vjp_from_state_cuda(
+            batch, kept.data_ptr(), kept.numel(), stream=stream, out=out)
+
+    return _bound_call(
+        vjp, _call_workspace(model, spec, y_bar), _stream(y_bar),
+        {"q": q, "tau_bar": y_bar}, {"rnea_vjp_q_bar": y_bar.new_empty(y_bar.shape)})
+
+
 @_native("rnea_jvp(Tensor q, Tensor v, Tensor a, Tensor dq, Tensor dv, Tensor da, int model, "
-         "int spec) -> Tensor", _shaped(_NV))
+         "int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
 def _rnea_jvp(q, v, a, dq, dv, da, model, spec):
+    """(rnea, its tangent)."""
     batch = _call_workspace(model, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        return _bound_call(
-            _cuda.rnea_jvp_cuda, batch, stream,
-            {"q": q, "v": v, "a": a, "dq": dq, "dv": dv, "da": da},
-            {"rnea_jvp_dtau": _empty(v)[0]})
-    return _from_host(_batch.rnea_jvp(
-        batch, *(_host_array(x) for x in (q, v, a, dq, dv, da)))[1], v)
+        tau, dtau = _empty(v, 2)
+        _bound_call(_cuda.rnea_jvp_cuda, batch, stream,
+                    _distinct_storage({"q": q, "v": v, "a": a, "dq": dq, "dv": dv, "da": da}),
+                    {"tau": tau, "rnea_jvp_dtau": dtau})
+        return tau, dtau
+    tau, dtau = _batch.rnea_jvp(batch, *(_host_array(x) for x in (q, v, a, dq, dv, da)))
+    return _from_host(tau, v), _from_host(dtau, v)
 
 
 @_native("mass_matvec(Tensor q, Tensor x, int model, int spec) -> Tensor", _shaped(_NV))
@@ -1646,6 +1987,38 @@ def _mass_matvec_vjp(q, x, y_bar, model, spec):
     return _from_host(q_bar, x), _from_host(x_bar, x)
 
 
+@_native("mass_matvec_jvp(Tensor q, Tensor x, Tensor dq, Tensor dx, int model, int spec) "
+         "-> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _mass_matvec_jvp(q, x, dq, dx, model, spec):
+    """(M(q) x, d(M(q) x)) in a single gravity-free pass."""
+    batch = _call_workspace(model, spec, x)
+    if x.is_cuda:
+        stream = _stream(x)
+        y, dy = _empty(x, 2)
+        _bound_call(_cuda._mass_matvec_jvp_cuda, batch, stream,
+                    _distinct_storage({"q": q, "a": x, "dq": dq, "da": dx}),
+                    {"tau": y, "rnea_jvp_dtau": dy})
+        return y, dy
+    y, dy = _batch._mass_matvec_jvp(batch, *(_host_array(t) for t in (q, x, dq, dx)))
+    return _from_host(y, x), _from_host(dy, x)
+
+
+@_native("inverse_mass_matvec_jvp(Tensor q, Tensor x, Tensor dq, Tensor dx, int model, int spec) "
+         "-> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _inverse_mass_matvec_jvp(q, x, dq, dx, model, spec):
+    """(M(q)^-1 x, d(M(q)^-1 x)) in a single position-only factorization pass."""
+    batch = _call_workspace(model, spec, x)
+    if x.is_cuda:
+        stream = _stream(x)
+        z, dz = _empty(x, 2)
+        _bound_call(_cuda._inverse_mass_matvec_jvp_cuda, batch, stream,
+                    _distinct_storage({"q": q, "tau": x, "dq": dq, "dtau": dx}),
+                    {"a": z, "aba_jvp_da": dz})
+        return z, dz
+    z, dz = _batch._inverse_mass_matvec_jvp(batch, *(_host_array(t) for t in (q, x, dq, dx)))
+    return _from_host(z, x), _from_host(dz, x)
+
+
 @_native("inverse_mass_matvec(Tensor q, Tensor x, int model, int spec) -> Tensor", _shaped(_NV))
 def _inverse_mass_matvec(q, x, model, spec):
     batch = _call_workspace(model, spec, x)
@@ -1655,6 +2028,73 @@ def _inverse_mass_matvec(q, x, model, spec):
         return _cuda.inverse_mass_matvec_cuda(batch, stream=stream, out=_take_out())
     return _from_host(_batch.inverse_mass_matvec(batch, _host_array(q),
                                                               _host_array(x)), x)
+
+
+def _inverse_mass_matvec_keep_shape(q, x, model, spec):
+    """`inverse_mass_matvec_keep`'s outputs; its kept array as `aba_keep`'s, with z for a."""
+    model, spec = _OBJECTS[model], _OBJECTS[spec]
+    per_group, width = _batch._aba_factors_layout(spec if not isinstance(spec, int) else model)
+    batch, nv = x.shape
+    entries = per_group * ((batch + width - 1) // width) + batch * nv + 8 // x.element_size()
+    return x.new_empty(x.shape), x.new_empty((entries,))
+
+
+@_native("inverse_mass_matvec_keep(Tensor q, Tensor x, int model, int spec) -> (Tensor, Tensor)",
+         _inverse_mass_matvec_keep_shape)
+def _inverse_mass_matvec_keep(q, x, model, spec):
+    """`inverse_mass_matvec` on the CPU, also returning what `inverse_mass_matvec_vjp_kept` needs:
+    its factorization of M(q), z, and the workspace's parameter version (see `_aba_keep`)."""
+    z, kept = _batch._inverse_mass_matvec_keep_factors(_call_workspace(model, spec, x),
+                                                       _host_array(q), _host_array(x))
+    return _from_host(z, x), _require_torch().from_numpy(kept)
+
+
+@_native("inverse_mass_matvec_vjp_kept(Tensor q, Tensor x, Tensor kept, Tensor z_bar, int model, "
+         "int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _inverse_mass_matvec_vjp_kept(q, x, kept, z_bar, model, spec):
+    """`inverse_mass_matvec_vjp` on the CPU from what `inverse_mass_matvec_keep` returned for the
+    same inputs: no factorization (the plain one runs two)."""
+    q_bar, x_bar = _batch._inverse_mass_matvec_vjp_from_factors(
+        _call_workspace(model, spec, x), _host_array(q), _host(kept), _host_array(z_bar))
+    return _from_host(q_bar, x), _from_host(x_bar, x)
+
+
+def _inverse_mass_matvec_keep_cuda_shape(q, x, model, spec):
+    """`inverse_mass_matvec_keep_cuda`'s outputs; the kept array as `aba_keep_cuda`'s."""
+    torch = _require_torch()
+    per_robot = _cuda._aba_kept_entries_cuda(_OBJECTS[model], 1)
+    return (x.new_empty(x.shape), x.new_empty((per_robot * x.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("inverse_mass_matvec_keep_cuda(Tensor q, Tensor x, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _inverse_mass_matvec_keep_cuda_shape)
+def _inverse_mass_matvec_keep_cuda(q, x, model, spec):
+    """`inverse_mass_matvec` on CUDA, also returning what `inverse_mass_matvec_vjp_kept_cuda`
+    needs: its factorization and z on the device, and the workspace's parameter version on the
+    host (see `_aba_keep_cuda`)."""
+    batch = _call_workspace(model, spec, x)
+    stream = _stream(x)
+    kept = x.new_empty((_cuda._aba_kept_entries_cuda(_OBJECTS[model], x.shape[0]),))
+    _upload_state(batch, stream, q, tangents={"dtau": x})
+    z = _cuda._inverse_mass_matvec_keep_factors_cuda(batch, kept.data_ptr(), kept.numel(),
+                                                     stream=stream)
+    return z, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("inverse_mass_matvec_vjp_kept_cuda(Tensor q, Tensor x, Tensor kept, Tensor version, "
+         "Tensor z_bar, int model, int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _inverse_mass_matvec_vjp_kept_cuda(q, x, kept, version, z_bar, model, spec):
+    """`inverse_mass_matvec_vjp` on CUDA from what `inverse_mass_matvec_keep_cuda` returned for the
+    same inputs: no factorization."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(z_bar, version, model, spec)
+    batch = _call_workspace(model, spec, x)
+    stream = _stream(x)
+    _upload_state(batch, stream, q, cotangents={"y_bar": z_bar})
+    q_bar, x_bar = _cuda._inverse_mass_matvec_vjp_from_factors_cuda(
+        batch, kept.data_ptr(), kept.numel(), stream=stream)
+    return q_bar, x_bar
 
 
 @_native("inverse_mass_matvec_vjp(Tensor q, Tensor x, Tensor y_bar, int model, int spec) "
@@ -1671,13 +2111,9 @@ def _inverse_mass_matvec_vjp(q, x, y_bar, model, spec):
 
 
 def _dynamics_jvp(kind: str):
-    """The hook that lets `torch.autograd.forward_ad` call the analytical JVP of a dynamics op.
-
-    `aba` and `rnea` have the closed-form JVPs. `mass_matvec` and `inverse_mass_matvec` are `rnea`
-    and `aba` at v = 0 minus the same at x = 0, which removes gravity, so their JVPs are too."""
-    native = "aba_jvp" if kind in ("aba", "inverse_mass_matvec") else "rnea_jvp"
-    pair = kind in ("mass_matvec", "inverse_mass_matvec")
-    count = 1 if pair else 2
+    """The hook that lets `torch.autograd.forward_ad` call the analytical JVP of a dynamics op."""
+    native = f"{kind}_jvp"
+    count = 1 if kind in ("mass_matvec", "inverse_mass_matvec") else 2
 
     def hook(ctx, _q_value, dq, *tangents):
         torch = _require_torch()
@@ -1685,13 +2121,7 @@ def _dynamics_jvp(kind: str):
         zero = torch.zeros_like(others[0])
         dq = zero if dq is None else dq
         given = [zero if tangent is None else tangent for tangent in tangents[:count]]
-
-        def evaluate(v, x, dv, dx):
-            return _call(native, q, v, x, dq, dv, dx, *ctx.native)
-
-        if pair:
-            return evaluate(zero, others[0], zero, given[0]) - evaluate(zero, zero, zero, zero)
-        return evaluate(others[0], others[1], given[0], given[1])
+        return _call(native, q, *others[:count], dq, *given, *ctx.native)[1]
     return staticmethod(hook)
 
 
@@ -1711,13 +2141,22 @@ def _make_dynamics_impl(kind: str, names: tuple) -> type:
             for value, name in zip(values, names):
                 _check_state(torch, value, name, nv, q_value)
             _bind(ctx, model, spec)
-            ctx.save_for_backward(q_value, *values)
             ctx.save_for_forward(q_value, *values)
+            # Where it has one, the op keeps what its backward needs, which then does not run the
+            # op again (see _KEPT_NATIVES).
+            ctx.kept = (_KEPT_NATIVES.get((kind, q_value.is_cuda))
+                        if _KEEP_FORWARD_STATE and any(ctx.needs_input_grad) else None)
+            if ctx.kept:
+                result, *kept = _call(ctx.kept[0], q_value, *values, *ctx.native)
+                ctx.save_for_backward(q_value, *values, *kept)
+                return result
+            ctx.save_for_backward(q_value, *values)
             return _call(kind, q_value, *values, *ctx.native)
 
         @staticmethod
         def backward(ctx, grad):
-            bars = _call(f"{kind}_vjp", *ctx.saved_tensors, grad, *ctx.native)
+            native = ctx.kept[1] if ctx.kept else f"{kind}_vjp"
+            bars = _call(native, *ctx.saved_tensors, grad, *ctx.native)
             return (None, *bars, None, None)
 
     Impl.jvp = _dynamics_jvp(kind)
@@ -1740,7 +2179,57 @@ def _apply_dynamics(impl, model, q, values, threads, threads_per_block, workspac
         spec = workspace
     else:
         spec = threads_per_block if q_value.is_cuda else threads
+    fused = _fused_dynamics_jvp(torch, impl, model, spec, q_value, q_carrier, values)
+    if fused is not None:
+        return fused
     return _get_function(torch, impl).apply(q_value, q_carrier, *values, model, spec)
+
+
+# The dynamics ops whose native JVP also returns the value: under forward mode alone, one call
+# gives both, where the Function would run the op and then its JVP.
+_FUSED_JVP_NATIVES = {"_AbaImpl": ("aba_jvp", ("v", "tau")),
+                      "_RneaImpl": ("rnea_jvp", ("v", "a")),
+                      "_MassMatvecImpl": ("mass_matvec_jvp", ("x",)),
+                      "_InverseMassMatvecImpl": ("inverse_mass_matvec_jvp", ("x",))}
+
+
+def _forward_only(torch, q_carrier, values):
+    """The unpacked duals of (q_carrier, *values) when only forward mode needs this call: inside a
+    forward-mode level, not compiling, some input with a tangent and none that reverse mode
+    differentiates. None otherwise, when the op's Function runs."""
+    if _forward_ad._current_level < 0 or _compiling():
+        return None
+    inputs = (q_carrier, *values)
+    if torch.is_grad_enabled() and any(x.requires_grad for x in inputs):
+        return None
+    unpacked = [_forward_ad.unpack_dual(x) for x in inputs]
+    if all(x.tangent is None for x in unpacked):
+        return None
+    return unpacked
+
+
+def _tangents(torch, unpacked):
+    """The tangents of unpacked duals, zero where an input has none."""
+    return [torch.zeros_like(x.primal) if x.tangent is None else x.tangent for x in unpacked]
+
+
+def _fused_dynamics_jvp(torch, impl, model, spec, q_value, q_carrier, values):
+    """The dual output of `impl` on dual inputs from one native JVP call (see `_forward_only`),
+    or None."""
+    fused = _FUSED_JVP_NATIVES.get(impl.__name__)
+    if fused is None:
+        return None
+    unpacked = _forward_only(torch, q_carrier, values)
+    if unpacked is None:
+        return None
+    native, names = fused
+    nv = _model_layout(model).nv
+    for value, name in zip(values, names):
+        _check_state(torch, value, name, nv, q_value)
+    q_primal = _forward_ad.unpack_dual(q_value).primal
+    value, tangent = _call(native, q_primal, *(x.primal for x in unpacked[1:]),
+                           *_tangents(torch, unpacked), _handle(model), _handle(spec))
+    return _forward_ad.make_dual(value, tangent)
 
 
 def _rotation_to_quaternion(torch, rotation):
@@ -1775,6 +2264,15 @@ def _rotate(rotation, vector):
 def _cross(torch, a, b):
     a, b = torch.broadcast_tensors(a, b)
     return torch.cross(a, b, dim=-1)
+
+
+def _express_motion(torch, reference, rotation, translation, local):
+    """The local motion expressed in `reference`."""
+    angular = _rotate(rotation, local[..., :3])
+    linear = _rotate(rotation, local[..., 3:])
+    if reference == ReferenceFrame.WORLD:
+        linear = linear + _cross(torch, translation, angular)
+    return torch.cat([angular, linear], dim=-1)
 
 
 def _local_motion(torch, reference, rotation, translation, motion):
@@ -1838,7 +2336,6 @@ def _frame_outputs(torch, ctx, outputs, batch, count, pose, velocity, accelerati
     if "se3" in outputs or "placement" in outputs:
         entries = pose.reshape(batch, count, 12)
         rotation, translation = entries[..., :9].reshape(batch, count, 3, 3), entries[..., 9:]
-        ctx.rotation = rotation
     if "se3" in outputs:
         value = torch.cat([_rotation_to_quaternion(torch, rotation), translation], dim=-1)
         ctx.mark_non_differentiable(value)
@@ -1918,17 +2415,31 @@ def _frame_tangents(torch, ctx, outputs, pose_tangent, velocity_tangent, acceler
     return tuple(results)
 
 
-def _keep_reference(torch, ctx, reference, batch, count, pose, velocity, acceleration):
-    """For a reference other than LOCAL, keep what the derivatives need: the frames' placements
-    and the native (expressed) motions, whose local ones _local_motions recovers when asked."""
+def _frame_kept(ctx, outputs, reference, pose, velocity, acceleration):
+    """What the derivatives of a frame call need besides its inputs, to save with them: the
+    frames' placements for an SE(3) or placement output or a reference other than LOCAL, and in
+    such a reference the native (expressed) motions, whose local ones _local_motions recovers."""
     ctx.reference = reference
-    if reference == ReferenceFrame.LOCAL:
+    ctx.keeps_pose = "se3" in outputs or "placement" in outputs or reference != ReferenceFrame.LOCAL
+    kept = [pose] if ctx.keeps_pose else []
+    if reference != ReferenceFrame.LOCAL:
+        kept += [motion for motion in (velocity, acceleration) if motion is not None]
+    return kept
+
+
+def _restore_frame_kept(ctx, kept):
+    """The views of a frame call's saved placements and motions (see _frame_kept) its derivatives
+    read."""
+    if not ctx.keeps_pose:
         return
-    entries = pose.reshape(batch, count, 12)
-    ctx.reference_rotation = entries[..., :9].reshape(batch, count, 3, 3)
+    batch, count = ctx.frame_batch, len(ctx.frames)
+    kept = list(kept)
+    entries = kept.pop(0).reshape(batch, count, 12)
+    ctx.rotation = ctx.reference_rotation = entries[..., :9].reshape(batch, count, 3, 3)
     ctx.reference_translation = entries[..., 9:]
-    ctx.expressed = [None if motion is None else motion.reshape(batch, count, 6)
-                     for motion in (velocity, acceleration)]
+    if ctx.reference != ReferenceFrame.LOCAL:
+        ctx.expressed = [kept.pop(0).reshape(batch, count, 6) if present else None
+                         for present in (ctx.has_v, ctx.has_a)]
 
 
 def _local_motions(torch, ctx):
@@ -2023,10 +2534,12 @@ def _frame_kinematics_jvp(q, dq, v, dv, a, da, frames, model, spec):
     batch = _call_workspace(model, spec, q)
     if q.is_cuda:
         stream = _stream(q)
-        zero = dq.new_zeros(dq.shape)
-        _upload_state(batch, stream, q,
-                      tangents={"dq": dq, "dv": zero if dv is None else dv,
-                                "da": zero if da is None else da},
+        tangents = {"dq": dq}
+        if dv is not None:
+            tangents["dv"] = dv
+        if da is not None:
+            tangents["da"] = da
+        _upload_state(batch, stream, q, tangents=tangents,
                       **{key: value for key, value in (("v", v), ("a", a)) if value is not None})
         pose, velocity, acceleration = _cuda.frame_kinematics_jvp_cuda(
             batch, frames, velocity=v is not None, acceleration=a is not None, stream=stream)
@@ -2037,6 +2550,49 @@ def _frame_kinematics_jvp(q, dq, v, dv, a, da, frames, model, spec):
                 batch, _host_array(q), frames, _host_array(dq), v=_as_array(v), dv=_as_array(dv),
                 a=_as_array(a), da=_as_array(da)))
     return pose, _optional(velocity, q), _optional(acceleration, q)
+
+
+@_native("frame_kinematics_fused_jvp(Tensor q, Tensor dq, Tensor? v, Tensor? dv, Tensor? a, "
+         "Tensor? da, int[] frames, int reference, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor)",
+         lambda q, dq, v, dv, a, da, frames, reference, model, spec: (
+             q.new_empty(q.shape[0], 12 * len(frames)),
+             q.new_empty(q.shape[0], _width(v, 6 * len(frames))),
+             q.new_empty(q.shape[0], _width(a, 6 * len(frames))),
+             q.new_empty(q.shape[0], 6 * len(frames)),
+             q.new_empty(q.shape[0], _width(v, 6 * len(frames))),
+             q.new_empty(q.shape[0], _width(a, 6 * len(frames)))))
+def _frame_kinematics_fused_jvp(q, dq, v, dv, a, da, frames, reference, model, spec):
+    """Primal poses/velocities/accelerations and their tangents in `reference`, in one pass."""
+    batch = _call_workspace(model, spec, q)
+    reference = _OBJECTS[reference]
+    if q.is_cuda:
+        stream = _stream(q)
+        tangents = {"dq": dq}
+        if v is not None:
+            tangents["dv"] = dq.new_zeros(dq.shape) if dv is None else dv
+        if a is not None:
+            tangents["da"] = dq.new_zeros(dq.shape) if da is None else da
+        _upload_state(batch, stream, q, tangents=tangents,
+                      **{key: value for key, value in (("v", v), ("a", a)) if value is not None})
+        (pose, velocity, acceleration), (pose_t, velocity_t, acceleration_t) = (
+            _cuda.frame_kinematics_jvp_cuda(
+                batch, frames, velocity=v is not None, acceleration=a is not None, primals=True,
+                reference=reference, stream=stream))
+    else:
+        dv_in = dq.new_zeros(dq.shape) if (v is not None and dv is None) else dv
+        da_in = dq.new_zeros(dq.shape) if (a is not None and da is None) else da
+        primals, tangents = _batch.frame_kinematics_jvp(
+            batch, _host_array(q), frames, _host_array(dq), v=_as_array(v), dv=_as_array(dv_in),
+            a=_as_array(a), da=_as_array(da_in), reference=reference, primals=True)
+        pose, velocity, acceleration = (
+            None if array is None else _from_host(array.reshape(array.shape[0], -1), q)
+            for array in primals)
+        pose_t, velocity_t, acceleration_t = (
+            None if array is None else _from_host(array.reshape(array.shape[0], -1), q)
+            for array in tangents)
+    return (pose, _optional(velocity, q), _optional(acceleration, q),
+            pose_t, _optional(velocity_t, q), _optional(acceleration_t, q))
 
 
 @_native("frame_jacobian(Tensor q, int frame, int reference, int model, int spec) -> Tensor",
@@ -2054,21 +2610,24 @@ def _frame_jacobian(q, frame, reference, model, spec):
     return jacobian.reshape(q.shape[0], -1, 6)
 
 
-@_native("frame_jacobian_jvp(Tensor q, Tensor dq, int frame, bool jacobian, int model, int spec) "
-         "-> (Tensor, Tensor)",
-         lambda q, dq, frame, jacobian, model, spec: (
+@_native("frame_jacobian_jvp(Tensor q, Tensor dq, int frame, bool jacobian, int reference, "
+         "int model, int spec) -> (Tensor, Tensor)",
+         lambda q, dq, frame, jacobian, reference, model, spec: (
              q.new_empty(q.shape[0], _OBJECTS[model].nv if jacobian else 0, 6),
              q.new_empty(q.shape[0], _OBJECTS[model].nv, 6)))
-def _frame_jacobian_jvp(q, dq, frame, jacobian, model, spec):
-    """(J, dJ) of a frame in its own axes along dq, (batch, nv, 6) each; J empty without
+def _frame_jacobian_jvp(q, dq, frame, jacobian, reference, model, spec):
+    """(J, dJ) of a frame in `reference` along dq, (batch, nv, 6) each; J empty without
     `jacobian`."""
     batch = _call_workspace(model, spec, q)
+    reference = _OBJECTS[reference]
     if q.is_cuda:
         stream = _stream(q)
         _upload_state(batch, stream, q, tangents={"dq": dq})
-        values, tangent = _cuda.frame_jacobian_jvp_cuda(batch, frame, stream=stream)
+        values, tangent = _cuda.frame_jacobian_jvp_cuda(
+            batch, frame, reference=reference, stream=stream)
     else:
-        values, tangent = _batch.frame_jacobian_jvp(batch, _host_array(q), _host_array(dq), frame)
+        values, tangent = _batch.frame_jacobian_jvp(
+            batch, _host_array(q), _host_array(dq), frame, reference=reference)
         values = _from_host(values, q)
         tangent = _from_host(tangent, q)
     shape = (q.shape[0], -1, 6)
@@ -2088,26 +2647,34 @@ def _frame_jacobian_vjp(q, bar, frame, model, spec):
         batch, _host_array(q), frame, _columns_bar(_host_array(bar), 6)), q)
 
 
-@_native("body_jacobian(Tensor q, Tensor? dq, int body, int model, int spec) -> Tensor",
-         _model_shaped(3, _rows("nv", 6)))
-def _body_jacobian(q, dq, body, model, spec):
-    """A body's Jacobian in its own axes as (batch, nv, 6), the native columns, or with `dq` its
-    tangent."""
+@_native("body_jacobian(Tensor q, int body, int model, int spec) -> Tensor",
+         _model_shaped(2, _rows("nv", 6)))
+def _body_jacobian(q, body, model, spec):
+    """A body's Jacobian in its own axes as (batch, nv, 6), the native columns."""
     batch = _call_workspace(model, spec, q)
     if q.is_cuda:
         stream = _stream(q)
-        if dq is None:
-            _upload_state(batch, stream, q)
-            result = _cuda.body_jacobian_cuda(batch, body, stream=stream)
-        else:
-            _upload_state(batch, stream, q, tangents={"dq": dq})
-            result = _cuda.body_jacobian_jvp_cuda(batch, body, stream=stream)[1]
-    elif dq is None:
-        result = _from_host(_batch.body_jacobian(batch, _host_array(q), body), q)
+        _upload_state(batch, stream, q)
+        result = _cuda.body_jacobian_cuda(batch, body, stream=stream)
     else:
-        result = _from_host(_batch.body_jacobian_jvp(
-            batch, _host_array(q), _host_array(dq), body)[1], q)
+        result = _from_host(_batch.body_jacobian(batch, _host_array(q), body), q)
     return result.reshape(q.shape[0], -1, 6)
+
+
+@_native("body_jacobian_jvp(Tensor q, Tensor dq, int body, int model, int spec) -> (Tensor, Tensor)",
+         _model_shaped(3, _rows("nv", 6), _rows("nv", 6)))
+def _body_jacobian_jvp(q, dq, body, model, spec):
+    """(J, dJ) of a body in its own axes along dq, (batch, nv, 6) each."""
+    batch = _call_workspace(model, spec, q)
+    if q.is_cuda:
+        stream = _stream(q)
+        _upload_state(batch, stream, q, tangents={"dq": dq})
+        values, tangent = _cuda.body_jacobian_jvp_cuda(batch, body, stream=stream)
+    else:
+        values, tangent = _batch.body_jacobian_jvp(batch, _host_array(q), _host_array(dq), body)
+        values, tangent = _from_host(values, q), _from_host(tangent, q)
+    shape = (q.shape[0], -1, 6)
+    return values.reshape(shape), tangent.reshape(shape)
 
 
 @_native("body_jacobian_vjp(Tensor q, Tensor bar, int body, int model, int spec) -> Tensor",
@@ -2136,15 +2703,15 @@ class _FrameKinematicsImpl:
         ctx.frames, ctx.outputs, ctx.frame_batch = frames, outputs, batch
         ctx.has_v, ctx.has_a = v is not None, a is not None
         ctx.set_materialize_grads(False)
-        ctx.save_for_backward(*[x for x in (q_value, v, a) if x is not None])
-        ctx.save_for_forward(*[x for x in (q_value, v, a) if x is not None])
         pose, velocity, acceleration = _call("frame_kinematics", q_value, v, a, frames,
                                              _handle(reference), *ctx.native)
         velocity = velocity if ctx.has_v else None
         acceleration = acceleration if ctx.has_a else None
-        torch = _require_torch()
-        _keep_reference(torch, ctx, reference, batch, len(frames), pose, velocity, acceleration)
-        return _frame_outputs(torch, ctx, outputs, batch, len(frames), pose, velocity,
+        saved = [x for x in (q_value, v, a) if x is not None]
+        saved += _frame_kept(ctx, outputs, reference, pose, velocity, acceleration)
+        ctx.save_for_backward(*saved)
+        ctx.save_for_forward(*saved)
+        return _frame_outputs(_require_torch(), ctx, outputs, batch, len(frames), pose, velocity,
                               acceleration)
 
     @staticmethod
@@ -2153,6 +2720,7 @@ class _FrameKinematicsImpl:
         q_value = saved.pop(0)
         v = saved.pop(0) if ctx.has_v else None
         a = saved.pop(0) if ctx.has_a else None
+        _restore_frame_kept(ctx, saved)
         return q_value, v, a
 
     @staticmethod
@@ -2189,6 +2757,35 @@ def _q_and_spec(model, q, threads, threads_per_block, workspace):
     return q_value, q_carrier, threads_per_block if q_value.is_cuda else threads
 
 
+def _frame_fused_outputs(torch, outputs, batch, count, pose, velocity, acceleration,
+                         pose_tangent, velocity_tangent, acceleration_tangent):
+    """Dual outputs of a fused forward-mode frame call, from the native flat arrays."""
+    results = []
+    if "se3" in outputs or "placement" in outputs:
+        entries = pose.reshape(batch, count, 12)
+        rotation, translation = entries[..., :9].reshape(batch, count, 3, 3), entries[..., 9:]
+        twist = pose_tangent.reshape(batch, count, 6)
+    if "se3" in outputs:
+        value = torch.cat([_rotation_to_quaternion(torch, rotation), translation], dim=-1)
+        results += [value, _forward_ad.make_dual(torch.empty_like(twist), twist)]
+    if "placement" in outputs:
+        angular, linear = twist[..., :3], twist[..., 3:]
+        x, y, z = angular[..., 0], angular[..., 1], angular[..., 2]
+        zero = torch.zeros_like(x)
+        skew = torch.stack([zero, -z, y, z, zero, -x, -y, x, zero], dim=-1).reshape(
+            batch, count, 3, 3)
+        results += [_forward_ad.make_dual(rotation.contiguous(), rotation @ skew),
+                    _forward_ad.make_dual(translation.contiguous(),
+                                          (rotation @ linear[..., None])[..., 0])]
+    if "velocity" in outputs:
+        results.append(_forward_ad.make_dual(
+            velocity.reshape(batch, count, 6), velocity_tangent.reshape(batch, count, 6)))
+    if "acceleration" in outputs:
+        results.append(_forward_ad.make_dual(
+            acceleration.reshape(batch, count, 6), acceleration_tangent.reshape(batch, count, 6)))
+    return tuple(results)
+
+
 def _frame_call(model, q, v, a, frames, outputs, threads, threads_per_block, workspace,
                 reference=ReferenceFrame.LOCAL):
     torch = _require_torch()
@@ -2201,8 +2798,27 @@ def _frame_call(model, q, v, a, frames, outputs, threads, threads_per_block, wor
     for tensor, name in ((v, "v"), (a, "a")):
         if tensor is not None:
             _check_state(torch, tensor, name, layout.nv, q_value)
-    result = _get_function(torch, _FrameKinematicsImpl).apply(
-        q_value, q_carrier, v, a, model, spec, frame_list, outputs, reference)
+    present = [tensor for tensor in (v, a) if tensor is not None]
+    unpacked = _forward_only(torch, q_carrier, present)
+    if unpacked:
+        dq, *tangents = _tangents(torch, unpacked)
+        q_primal = _forward_ad.unpack_dual(q_value).primal
+        v_primal = dv = a_primal = da = None
+        index = 0
+        if v is not None:
+            v_primal, dv = unpacked[1 + index].primal, tangents[index]
+            index += 1
+        if a is not None:
+            a_primal, da = unpacked[1 + index].primal, tangents[index]
+        pose, velocity, acceleration, pose_t, velocity_t, acceleration_t = _call(
+            "frame_kinematics_fused_jvp", q_primal, dq, v_primal, dv, a_primal, da,
+            frame_list, _handle(reference), _handle(model), _handle(spec))
+        result = _frame_fused_outputs(torch, outputs, q_primal.shape[0], len(frame_list),
+                                      pose, velocity, acceleration,
+                                      pose_t, velocity_t, acceleration_t)
+    else:
+        result = _get_function(torch, _FrameKinematicsImpl).apply(
+            q_value, q_carrier, v, a, model, spec, frame_list, outputs, reference)
     if single:
         result = tuple(tensor.squeeze(1) for tensor in result)
     return result
@@ -2265,16 +2881,6 @@ def frame_kinematics(model: Any, q: Any, v: Any, a: Any, frames: Any, *,
 # ---- frame Jacobians in a reference frame --------------------------------------------------------
 # J_ref's columns are the expressions of J's (see "motions in a reference frame"), all with the
 # frame's placement, whose twist along dq is J dq.
-def _reference_jacobian_jvp(torch, reference, rotation, translation, jacobian, jacobian_tangent,
-                            dq):
-    """The tangent of J_ref along dq, from J, its local tangent dJ and (R, p), all (batch, ...)."""
-    twist = torch.einsum("bij,bj->bi", jacobian, dq)
-    tangent = _expressed_tangent(torch, reference, rotation[:, None], translation[:, None],
-                                 jacobian.transpose(1, 2), jacobian_tangent.transpose(1, 2),
-                                 twist[:, None])
-    return tangent.transpose(1, 2).contiguous()
-
-
 def _reference_jacobian_vjp(torch, reference, rotation, translation, jacobian, grad):
     """(J_bar, J^T xi_bar): the local Jacobian's cotangent, for the native VJP, and the q
     cotangent of the placement, for the cotangent `grad` of J_ref."""
@@ -2306,19 +2912,14 @@ class _FrameJacobianImpl:
         return jacobian if reference == ReferenceFrame.LOCAL else jacobian.contiguous()
 
     @staticmethod
-    def _local(ctx, q, dq=None):
-        """(J, dJ, R, p) at q: the local Jacobian, its tangent along dq and the placement."""
-        if dq is None:
-            jacobian = _call("frame_jacobian", q, ctx.frame, _handle(ReferenceFrame.LOCAL),
-                             *ctx.native)
-            tangent = None
-        else:
-            jacobian, tangent = _call("frame_jacobian_jvp", q, dq, ctx.frame, True, *ctx.native)
+    def _local(ctx, q):
+        """(J, R, p) at q: the local Jacobian and the placement."""
+        jacobian = _call("frame_jacobian", q, ctx.frame, _handle(ReferenceFrame.LOCAL),
+                         *ctx.native)
         pose, _, _ = _call("frame_kinematics", q, None, None, [ctx.frame],
                            _handle(ReferenceFrame.LOCAL), *ctx.native)
         rotation, translation = _placement_of(pose)
-        return (jacobian.transpose(1, 2), None if tangent is None else tangent.transpose(1, 2),
-                rotation, translation)
+        return jacobian.transpose(1, 2), rotation, translation
 
     @staticmethod
     def backward(ctx, grad):
@@ -2326,7 +2927,7 @@ class _FrameJacobianImpl:
         q_value, = ctx.saved_tensors
         placement_q_bar = None
         if ctx.reference != ReferenceFrame.LOCAL:
-            jacobian, _, rotation, translation = _FrameJacobianImpl._local(ctx, q_value)
+            jacobian, rotation, translation = _FrameJacobianImpl._local(ctx, q_value)
             grad, placement_q_bar = _reference_jacobian_vjp(
                 torch, ctx.reference, rotation, translation, jacobian, grad)
         q_bar = _call("frame_jacobian_vjp", q_value, grad.transpose(1, 2).reshape(grad.shape[0], -1),
@@ -2337,14 +2938,11 @@ class _FrameJacobianImpl:
 
     @staticmethod
     def jvp(ctx, _q_value, dq, *_):
-        torch = _require_torch()
         q_value, = ctx.saved_tensors
-        if ctx.reference != ReferenceFrame.LOCAL:
-            jacobian, tangent, rotation, translation = _FrameJacobianImpl._local(ctx, q_value, dq)
-            return _reference_jacobian_jvp(torch, ctx.reference, rotation, translation, jacobian,
-                                           tangent, dq.to(dtype=q_value.dtype))
-        _, tangent = _call("frame_jacobian_jvp", q_value, dq, ctx.frame, False, *ctx.native)
-        return tangent.transpose(1, 2)
+        _, tangent = _call("frame_jacobian_jvp", q_value, dq, ctx.frame, False,
+                           _handle(ctx.reference), *ctx.native)
+        tangent = tangent.transpose(1, 2)
+        return tangent if ctx.reference == ReferenceFrame.LOCAL else tangent.contiguous()
 
 
 def frame_jacobian(model: Any, q: Any, frame: int, *, reference: ReferenceFrame = ReferenceFrame.LOCAL,
@@ -2357,6 +2955,16 @@ def frame_jacobian(model: Any, q: Any, frame: int, *, reference: ReferenceFrame 
     if frame < 0 or frame >= num_frames:
         raise IndexError(f"frame index out of range for a model with {num_frames} frames")
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+    unpacked = _forward_only(torch, q_carrier, ())
+    if unpacked:
+        dq, = _tangents(torch, unpacked)
+        q_primal = _forward_ad.unpack_dual(q_value).primal
+        jacobian, tangent = _call("frame_jacobian_jvp", q_primal, dq, frame, True,
+                                  _handle(reference), _handle(model), _handle(spec))
+        jacobian, tangent = jacobian.transpose(1, 2), tangent.transpose(1, 2)
+        if reference != ReferenceFrame.LOCAL:
+            jacobian, tangent = jacobian.contiguous(), tangent.contiguous()
+        return _forward_ad.make_dual(jacobian, tangent)
     return _get_function(torch, _FrameJacobianImpl).apply(
         q_value, q_carrier, model, spec, frame, reference)
 
@@ -2369,7 +2977,7 @@ class _BodyJacobianImpl:
         ctx.body = body
         ctx.save_for_backward(q_value)
         ctx.save_for_forward(q_value)
-        return _call("body_jacobian", q_value, None, body, *ctx.native).transpose(1, 2)
+        return _call("body_jacobian", q_value, body, *ctx.native).transpose(1, 2)
 
     @staticmethod
     def backward(ctx, grad):
@@ -2381,7 +2989,7 @@ class _BodyJacobianImpl:
     @staticmethod
     def jvp(ctx, _q_value, dq, *_):
         q_value, = ctx.saved_tensors
-        return _call("body_jacobian", q_value, dq, ctx.body, *ctx.native).transpose(1, 2)
+        return _call("body_jacobian_jvp", q_value, dq, ctx.body, *ctx.native)[1].transpose(1, 2)
 
 
 def body_jacobian(model: Any, q: Any, body: int, *, threads: int = 0, threads_per_block: int = 0,
@@ -2395,6 +3003,13 @@ def body_jacobian(model: Any, q: Any, body: int, *, threads: int = 0, threads_pe
     if body < 0 or body >= num_bodies:
         raise IndexError(f"body index out of range for a model with {num_bodies} bodies")
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+    unpacked = _forward_only(torch, q_carrier, ())
+    if unpacked:
+        dq, = _tangents(torch, unpacked)
+        q_primal = _forward_ad.unpack_dual(q_value).primal
+        jacobian, tangent = _call("body_jacobian_jvp", q_primal, dq, body,
+                                  _handle(model), _handle(spec))
+        return _forward_ad.make_dual(jacobian.transpose(1, 2), tangent.transpose(1, 2))
     return _get_function(torch, _BodyJacobianImpl).apply(q_value, q_carrier, model, spec, body)
 
 
@@ -2416,7 +3031,7 @@ class _CenterOfMassImpl:
     def jvp(ctx, _q_value, dq, _model, _spec):
         # J_com dq is the center-of-mass velocity at v = dq.
         q_value, = ctx.saved_tensors
-        return _call("center_of_mass_jvp", q_value, dq, *ctx.native)
+        return _call("center_of_mass_jvp", q_value, dq, *ctx.native)[1]
 
 
 def _center_motion_impl(inputs):
@@ -2454,7 +3069,7 @@ def _center_motion_impl(inputs):
 
     def tangent(run, dq, tangents, **values):
         ctx = run.ctx
-        dcom = run.native("center_of_mass_jvp", dq)
+        dcom = run.native("center_of_mass_jvp", dq)[1]
         _, momentum = run("centroidal_momentum_jvp", v=values["v"], dq=dq, dv=tangents["v"])
         result = [dcom, momentum[:, 3:] / ctx.mass]
         if "a" in names:
@@ -2463,7 +3078,22 @@ def _center_motion_impl(inputs):
             result.append(rate[:, 3:] / ctx.mass)
         return tuple(result)
 
-    return _product_impl("center_of_mass_" + "_".join(names), inputs, primal, cotangent, tangent)
+    def fused(run, dq, tangents, **values):
+        com, dcom = run.native("center_of_mass_jvp", dq)
+        _, inertia, momentum, _, _, dmomentum = run.native(
+            "centroidal_map_state_jvp", values["v"], dq, tangents["v"])
+        mass = inertia[:, 3, 3:4]
+        primals = [com, momentum[:, 3:] / mass]
+        diffs = [dcom, dmomentum[:, 3:] / mass]
+        if "a" in names:
+            rate, drate = run("centroidal_momentum_time_variation_jvp", v=values["v"],
+                              a=values["a"], dq=dq, dv=tangents["v"], da=tangents["a"])
+            primals.append(rate[:, 3:] / mass)
+            diffs.append(drate[:, 3:] / mass)
+        return tuple(primals), tuple(diffs)
+
+    return _product_impl("center_of_mass_" + "_".join(names), inputs, primal, cotangent, tangent,
+                         fused)
 
 
 def center_of_mass(model: Any, q: Any, v: Any = None, a: Any = None, *, threads: int = 0,
@@ -2482,6 +3112,12 @@ def center_of_mass(model: Any, q: Any, v: Any = None, a: Any = None, *, threads:
         impl = _CenterOfMassAccelerationImpl if a is not None else _CenterOfMassVelocityImpl
         return _apply_product(impl, model, q, inputs, threads, threads_per_block, workspace)
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+    unpacked = _forward_only(torch, q_carrier, ())
+    if unpacked:
+        dq, = _tangents(torch, unpacked)
+        com, dcom = _call("center_of_mass_jvp", _forward_ad.unpack_dual(q_value).primal, dq,
+                          _handle(model), _handle(spec))
+        return _forward_ad.make_dual(com, dcom)
     return _get_function(torch, _CenterOfMassImpl).apply(q_value, q_carrier, model, spec)
 
 
@@ -2492,7 +3128,7 @@ class _CenterOfMassJacobianImpl:
         _bind(ctx, model, spec)
         ctx.save_for_backward(q_value)
         ctx.save_for_forward(q_value)
-        return _call("center_of_mass_jacobian", q_value, None, *ctx.native).transpose(1, 2)
+        return _call("center_of_mass_jacobian", q_value, *ctx.native).transpose(1, 2)
 
     @staticmethod
     def backward(ctx, grad):
@@ -2504,7 +3140,7 @@ class _CenterOfMassJacobianImpl:
     @staticmethod
     def jvp(ctx, _q_value, dq, _model, _spec):
         q_value, = ctx.saved_tensors
-        return _call("center_of_mass_jacobian", q_value, dq, *ctx.native).transpose(1, 2)
+        return _call("center_of_mass_jacobian_jvp", q_value, dq, *ctx.native)[1].transpose(1, 2)
 
 
 def center_of_mass_jacobian(model: Any, q: Any, *, threads: int = 0, threads_per_block: int = 0,
@@ -2514,6 +3150,13 @@ def center_of_mass_jacobian(model: Any, q: Any, *, threads: int = 0, threads_per
     `workspace` that has them."""
     torch = _require_torch()
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+    unpacked = _forward_only(torch, q_carrier, ())
+    if unpacked:
+        dq, = _tangents(torch, unpacked)
+        jacobian, tangent = _call("center_of_mass_jacobian_jvp",
+                                  _forward_ad.unpack_dual(q_value).primal, dq,
+                                  _handle(model), _handle(spec))
+        return _forward_ad.make_dual(jacobian.transpose(1, 2), tangent.transpose(1, 2))
     return _get_function(torch, _CenterOfMassJacobianImpl).apply(q_value, q_carrier, model, spec)
 
 
@@ -2667,23 +3310,24 @@ def rnea(model: Any, q: Any, v: Any, a: Any, *, external_forces: Any = None, con
 # differentiable as the others are. On CUDA the set is batch state, so the contact calls run on
 # batches of their own, one per set, and the plain dynamics' batches never carry one; a caller's
 # own `workspace=` gets the set for the call only.
-_CUDA_CONTACT_CACHE: dict[tuple, tuple[Any, Any, Any, Any]] = {}
+_CUDA_CONTACT_CACHE: dict[tuple, tuple[Any, Any, Any, Any, int]] = {}
 atexit.register(_CUDA_CONTACT_CACHE.clear)
 
 
 def _cuda_contact_workspace(model: Any, contacts: Any, batch_size: int, threads_per_block: Any,
                             device_index: int) -> tuple[Any, bool]:
-    """(batch, owned): a CUDA batch with `contacts` attached; `owned` is False for the caller's own
-    workspace, which `_detach_contacts` detaches again."""
+    """(batch, owned): a CUDA batch with `contacts` attached, or (`owned` False) the caller's own
+    workspace, to which the caller attaches them for the call (and `_detach_contacts` detaches
+    them again)."""
     torch = _require_torch()
     if not isinstance(threads_per_block, int):
         _, batch = _cuda_workspace(model, batch_size, threads_per_block, device_index)
-        with torch.cuda.device(device_index):
-            batch.upload_contacts(contacts)
         return batch, False
-    key = (id(model), id(contacts), batch_size, threads_per_block, device_index)
+    key = (id(model), id(contacts), batch_size, threads_per_block, device_index,
+           _current_stream_handle(torch, device_index))
     cached = _CUDA_CONTACT_CACHE.get(key)
-    if cached is not None and cached[0] is model and cached[1] is contacts:
+    if (cached is not None and cached[0] is model and cached[1] is contacts
+            and cached[4] == model._topology):
         return cached[3], True
     _release_unused_workspaces()
     device_model_type = _cuda.DeviceModel32 if _is_float32(model) else _cuda.DeviceModel
@@ -2692,7 +3336,7 @@ def _cuda_contact_workspace(model: Any, contacts: Any, batch_size: int, threads_
         device_model = device_model_type(model)
         batch = batch_type(device_model, model, batch_size, threads_per_block)
         batch.upload_contacts(contacts)
-    _CUDA_CONTACT_CACHE[key] = (model, contacts, device_model, batch)
+    _CUDA_CONTACT_CACHE[key] = (model, contacts, device_model, batch, model._topology)
     return batch, True
 
 
@@ -2785,9 +3429,11 @@ def _contact_dynamics_native(q, v, x, forces, wrenches, contacts, first, model, 
     batch, attached = _contact_call_batch(model, contacts, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_contact_state(batch, stream, q, v, x, forces, wrenches, first, contacts)
-        result = (_cuda.aba_cuda if first else _cuda.rnea_cuda)(batch, stream=stream)
-        _release_contact_state(batch, attached, stream, wrenches)
+        try:
+            _upload_contact_state(batch, stream, q, v, x, forces, wrenches, first, contacts)
+            result = (_cuda.aba_cuda if first else _cuda.rnea_cuda)(batch, stream=stream)
+        finally:
+            _release_contact_state(batch, attached, stream, wrenches)
         return result
     native = _batch.aba if first else _batch.rnea
     return _from_host(native(batch, _host_array(q), _host_array(v), _host_array(x),
@@ -2807,15 +3453,17 @@ def _contact_dynamics_vjp(q, v, x, forces, wrenches, grad, contacts, first, mode
     with_contacts = _OBJECTS[contacts] is not None
     if v.is_cuda:
         stream = _stream(v)
-        _upload_contact_state(batch, stream, q, v, x, forces, wrenches, first, contacts)
-        if first:
-            batch.upload_cotangents_cuda(a_bar=grad.contiguous(), stream=stream)
-            _, x_bar, q_bar, v_bar = _cuda.aba_vjp_cuda(batch, stream=stream)
-        else:
-            batch.upload_cotangents_cuda(tau_bar=grad.contiguous(), stream=stream)
-            _, q_bar, v_bar, x_bar = _cuda.rnea_vjp_cuda(batch, stream=stream)
-        lambda_bar = batch.contact_force_bar_cuda(stream=stream) if with_contacts else None
-        _release_contact_state(batch, attached, stream, wrenches)
+        try:
+            _upload_contact_state(batch, stream, q, v, x, forces, wrenches, first, contacts)
+            if first:
+                batch.upload_cotangents_cuda(a_bar=grad.contiguous(), stream=stream)
+                _, x_bar, q_bar, v_bar = _cuda.aba_vjp_cuda(batch, stream=stream)
+            else:
+                batch.upload_cotangents_cuda(tau_bar=grad.contiguous(), stream=stream)
+                _, q_bar, v_bar, x_bar = _cuda.rnea_vjp_cuda(batch, stream=stream)
+            lambda_bar = batch.contact_force_bar_cuda(stream=stream) if with_contacts else None
+        finally:
+            _release_contact_state(batch, attached, stream, wrenches)
         return q_bar, v_bar, x_bar, _optional(lambda_bar, v)
     arrays = (_host_array(q), _host_array(v), _host_array(x), _host_array(grad))
     options = dict(contacts=_OBJECTS[contacts], contact_forces=_optional_host(forces),
@@ -2833,27 +3481,33 @@ def _contact_dynamics_vjp(q, v, x, forces, wrenches, grad, contacts, first, mode
 
 @_native("contact_dynamics_jvp(Tensor q, Tensor v, Tensor x, Tensor? forces, Tensor? wrenches, "
          "Tensor dq, Tensor dv, Tensor dx, Tensor? dforces, Tensor? dwrenches, int contacts, "
-         "bool first, int model, int spec) -> Tensor", _shaped(_NV))
+         "bool first, int model, int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
 def _contact_dynamics_jvp(q, v, x, forces, wrenches, dq, dv, dx, dforces, dwrenches, contacts,
                           first, model, spec):
     batch, attached = _contact_call_batch(model, contacts, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_contact_state(batch, stream, q, v, x, forces, wrenches, first, contacts,
-                              force_tangents=dforces, wrench_tangents=dwrenches, dq=dq, dv=dv,
-                              **{"dtau" if first else "da": dx})
-        result = (_cuda.aba_jvp_cuda if first else _cuda.rnea_jvp_cuda)(batch, stream=stream)
-        if forces is not None:
-            batch.clear_contact_force_tangents()
-        _release_contact_state(batch, attached, stream, wrenches)
-        return result
+        y = v.new_empty(v.shape)
+        try:
+            _upload_contact_state(batch, stream, q, v, x, forces, wrenches, first, contacts,
+                                  force_tangents=dforces, wrench_tangents=dwrenches, dq=dq, dv=dv,
+                                  **{"dtau" if first else "da": dx})
+            batch.bind(**{"a" if first else "tau": y})
+            dy = (_cuda.aba_jvp_cuda if first else _cuda.rnea_jvp_cuda)(batch, stream=stream)
+        finally:
+            batch.unbind()
+            if forces is not None:
+                batch.clear_contact_force_tangents()
+            _release_contact_state(batch, attached, stream, wrenches)
+        return y, dy
     native = _batch.aba_jvp if first else _batch.rnea_jvp
-    return _from_host(native(
+    y, dy = native(
         batch, *(_host_array(tensor) for tensor in (q, v, x, dq, dv, dx)),
         contacts=_OBJECTS[contacts], contact_forces=_optional_host(forces),
         contact_force_tangents=_optional_host(dforces),
         external_forces=_native_wrenches(wrenches),
-        external_force_tangents=_native_wrenches(dwrenches))[1], v)
+        external_force_tangents=_native_wrenches(dwrenches))
+    return _from_host(y, v), _from_host(dy, v)
 
 
 # ---- the contact accelerations and Jc^T lambda -----------------------------------------------------
@@ -2866,9 +3520,11 @@ def _contact_acceleration(q, v, a, contacts, model, spec):
     batch, attached = _contact_call_batch(model, contacts, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_state(batch, stream, q, v=v, a=a)
-        result = _cuda.contact_acceleration_cuda(batch, stream=stream)
-        _detach_contacts(batch, attached)
+        try:
+            _upload_state(batch, stream, q, v=v, a=a)
+            result = _cuda.contact_acceleration_cuda(batch, stream=stream)
+        finally:
+            _detach_contacts(batch, attached)
         return result
     return _from_host(_batch.contact_acceleration(
         batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host_array(a)), v)
@@ -2880,9 +3536,11 @@ def _contact_acceleration_vjp(q, v, a, grad, contacts, model, spec):
     batch, attached = _contact_call_batch(model, contacts, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_state(batch, stream, q, v=v, a=a)
-        result = _cuda.contact_acceleration_vjp_cuda(batch, grad.contiguous(), stream=stream)[1:]
-        _detach_contacts(batch, attached)
+        try:
+            _upload_state(batch, stream, q, v=v, a=a)
+            result = _cuda.contact_acceleration_vjp_cuda(batch, grad.contiguous(), stream=stream)[1:]
+        finally:
+            _detach_contacts(batch, attached)
         return result
     _, q_bar, v_bar, a_bar = _batch.contact_acceleration_vjp(
         batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host_array(a),
@@ -2891,26 +3549,35 @@ def _contact_acceleration_vjp(q, v, a, grad, contacts, model, spec):
 
 
 @_native("contact_acceleration_jvp(Tensor q, Tensor v, Tensor a, Tensor dq, Tensor dv, Tensor da, "
-         "int contacts, int model, int spec) -> Tensor", _shaped(_FORCES))
+         "int contacts, int model, int spec) -> (Tensor, Tensor)", _shaped(_FORCES, _FORCES))
 def _contact_acceleration_jvp(q, v, a, dq, dv, da, contacts, model, spec):
     batch, attached = _contact_call_batch(model, contacts, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_state(batch, stream, q, v=v, a=a, tangents={"dq": dq, "dv": dv, "da": da})
-        result = _cuda.contact_acceleration_jvp_cuda(batch, stream=stream)[1]
-        _detach_contacts(batch, attached)
-        return result
-    return _from_host(_batch.contact_acceleration_jvp(
-        batch, _OBJECTS[contacts], *(_host_array(tensor) for tensor in (q, v, a, dq, dv, da)))[1],
-        v)
+        try:
+            _upload_state(batch, stream, q, v=v, a=a, tangents={"dq": dq, "dv": dv, "da": da})
+            result = _cuda.contact_acceleration_jvp_cuda(batch, stream=stream)
+        finally:
+            _detach_contacts(batch, attached)
+        return result[0], result[1]
+    val, tan = _batch.contact_acceleration_jvp(
+        batch, _OBJECTS[contacts], *(_host_array(tensor) for tensor in (q, v, a, dq, dv, da)))
+    return _from_host(val, v), _from_host(tan, v)
 
 
 def _transpose_matvec_batch(q, forces, contacts, model, spec, tangents=None):
     """The CUDA batch of Jc^T lambda with q and the forces uploaded, and the set to detach."""
     batch, attached = _contact_call_batch(model, contacts, spec, forces)
     stream = _stream(forces)
-    _upload_state(batch, stream, q)
-    batch.upload_contact_forces_cuda(forces=forces.contiguous(), tangents=tangents, stream=stream)
+    try:
+        _upload_state(batch, stream, q)
+        batch.upload_contact_forces_cuda(forces=forces.contiguous(), tangents=tangents,
+                                         stream=stream)
+    except BaseException:
+        if tangents is not None:
+            batch.clear_contact_force_tangents()
+        _detach_contacts(batch, attached)
+        raise
     return batch, attached, stream
 
 
@@ -2920,8 +3587,10 @@ def _transpose_matvec_batch(q, forces, contacts, model, spec, tangents=None):
 def _contact_jacobian_transpose_matvec(q, forces, contacts, model, spec):
     if forces.is_cuda:
         batch, attached, stream = _transpose_matvec_batch(q, forces, contacts, model, spec)
-        result = _cuda.contact_jacobian_transpose_matvec_cuda(batch, stream=stream)
-        _detach_contacts(batch, attached)
+        try:
+            result = _cuda.contact_jacobian_transpose_matvec_cuda(batch, stream=stream)
+        finally:
+            _detach_contacts(batch, attached)
         return result
     batch = _call_workspace(model, spec, forces)
     return _from_host(_batch.contact_jacobian_transpose_matvec(
@@ -2936,9 +3605,11 @@ def _contact_jacobian_transpose_matvec_vjp(q, forces, grad, contacts, model, spe
     """(q_bar, lambda_bar)."""
     if forces.is_cuda:
         batch, attached, stream = _transpose_matvec_batch(q, forces, contacts, model, spec)
-        _, q_bar, lambda_bar = _cuda.contact_jacobian_transpose_matvec_vjp_cuda(
-            batch, grad.contiguous(), stream=stream)
-        _detach_contacts(batch, attached)
+        try:
+            _, q_bar, lambda_bar = _cuda.contact_jacobian_transpose_matvec_vjp_cuda(
+                batch, grad.contiguous(), stream=stream)
+        finally:
+            _detach_contacts(batch, attached)
         return q_bar, lambda_bar
     batch = _call_workspace(model, spec, forces)
     _, q_bar, lambda_bar = _batch.contact_jacobian_transpose_matvec_vjp(
@@ -2948,23 +3619,25 @@ def _contact_jacobian_transpose_matvec_vjp(q, forces, grad, contacts, model, spe
 
 
 @_native("contact_jacobian_transpose_matvec_jvp(Tensor q, Tensor forces, Tensor dq, Tensor dforces, "
-         "int contacts, int model, int spec) -> Tensor",
-         lambda q, forces, dq, dforces, contacts, model, spec: q.new_empty(q.shape[0],
-                                                                           _nv_of(model)))
+         "int contacts, int model, int spec) -> (Tensor, Tensor)",
+         lambda q, forces, dq, dforces, contacts, model, spec: (
+             q.new_empty(q.shape[0], _nv_of(model)), q.new_empty(q.shape[0], _nv_of(model))))
 def _contact_jacobian_transpose_matvec_jvp(q, forces, dq, dforces, contacts, model, spec):
     if forces.is_cuda:
         batch, attached, stream = _transpose_matvec_batch(q, forces, contacts, model, spec,
                                                           tangents=dforces.contiguous())
-        batch.upload_tangents_cuda(dq=dq.contiguous(), stream=stream)
-        _, dy = _cuda.contact_jacobian_transpose_matvec_jvp_cuda(batch, stream=stream)
-        batch.clear_contact_force_tangents()
-        _detach_contacts(batch, attached)
-        return dy
+        try:
+            batch.upload_tangents_cuda(dq=dq.contiguous(), stream=stream)
+            y, dy = _cuda.contact_jacobian_transpose_matvec_jvp_cuda(batch, stream=stream)
+        finally:
+            batch.clear_contact_force_tangents()
+            _detach_contacts(batch, attached)
+        return y, dy
     batch = _call_workspace(model, spec, forces)
-    _, dy = _batch.contact_jacobian_transpose_matvec_jvp(
+    y, dy = _batch.contact_jacobian_transpose_matvec_jvp(
         batch, _OBJECTS[contacts], _host_array(q), _host_array(dq.contiguous()),
         _host_array(forces), contact_force_tangents=_host_array(dforces.contiguous()))
-    return _from_host(dy, forces)
+    return _from_host(y, forces), _from_host(dy, forces)
 
 
 # ---- constrained dynamics ----------------------------------------------------------------------
@@ -2992,15 +3665,17 @@ def _constrained_dynamics_native(q, v, x, wrenches, references, guess, contacts,
     settings = _OBJECTS[settings]
     if v.is_cuda:
         stream = _stream(v)
-        _upload_constrained_state(batch, stream, q, v, x, wrenches, first)
-        if first:
-            result = _cuda.constrained_aba_cuda(batch, settings=settings, references=references,
-                                                lambda_guess=guess, stream=stream)
-        else:
-            result = _cuda.impulse_dynamics_cuda(batch, restitution=restitution,
-                                                 settings=settings, impulse_guess=guess,
-                                                 stream=stream)
-        _release_contact_state(batch, attached, stream, wrenches)
+        try:
+            _upload_constrained_state(batch, stream, q, v, x, wrenches, first)
+            if first:
+                result = _cuda.constrained_aba_cuda(batch, settings=settings, references=references,
+                                                    lambda_guess=guess, stream=stream)
+            else:
+                result = _cuda.impulse_dynamics_cuda(batch, restitution=restitution,
+                                                     settings=settings, impulse_guess=guess,
+                                                     stream=stream)
+        finally:
+            _release_contact_state(batch, attached, stream, wrenches)
         return result[0], result[1]
     arrays = (_host_array(q), _host_array(v))
     if first:
@@ -3030,18 +3705,20 @@ def _constrained_dynamics_vjp(q, v, x, wrenches, references, forces, y_bar, lamb
     settings = _OBJECTS[settings]
     if v.is_cuda:
         stream = _stream(v)
-        _upload_constrained_state(batch, stream, q, v, x, wrenches, first)
-        lambda_bar = None if lambda_bar is None else lambda_bar.contiguous()
-        if first:
-            _, _, q_bar, v_bar, x_bar = _cuda.constrained_aba_vjp_cuda(
-                batch, y_bar.contiguous(), lambda_bar=lambda_bar, settings=settings,
-                references=references, lambda_guess=forces, stream=stream)
-        else:
-            _, _, q_bar, v_bar = _cuda.impulse_dynamics_vjp_cuda(
-                batch, y_bar.contiguous(), impulse_bar=lambda_bar, restitution=restitution,
-                settings=settings, impulse_guess=forces, stream=stream)
-            x_bar = None
-        _release_contact_state(batch, attached, stream, wrenches)
+        try:
+            _upload_constrained_state(batch, stream, q, v, x, wrenches, first)
+            lambda_bar = None if lambda_bar is None else lambda_bar.contiguous()
+            if first:
+                _, _, q_bar, v_bar, x_bar = _cuda.constrained_aba_vjp_cuda(
+                    batch, y_bar.contiguous(), lambda_bar=lambda_bar, settings=settings,
+                    references=references, lambda_guess=forces, stream=stream)
+            else:
+                _, _, q_bar, v_bar = _cuda.impulse_dynamics_vjp_cuda(
+                    batch, y_bar.contiguous(), impulse_bar=lambda_bar, restitution=restitution,
+                    settings=settings, impulse_guess=forces, stream=stream)
+                x_bar = None
+        finally:
+            _release_contact_state(batch, attached, stream, wrenches)
         return q_bar, v_bar, _optional(x_bar, v)
     arrays = (_host_array(q), _host_array(v))
     if first:
@@ -3060,44 +3737,242 @@ def _constrained_dynamics_vjp(q, v, x, wrenches, references, forces, y_bar, lamb
     return _from_host(q_bar, v), _from_host(v_bar, v), _optional(x_bar, v)
 
 
+def _constrained_dynamics_keep_shape(q, v, x, wrenches, references, guess, contacts, settings,
+                                     model, spec):
+    """`constrained_dynamics_keep`'s outputs. The kept array holds the factors (recursive: ABA
+    factors and each group's mu; direct: compact tree-sparse M factor, Jc, frames, Delassus
+    factor and G_kept tail, a whole number of groups of the SIMD width), the batch's a, and the
+    parameter version (8 bytes)."""
+    model_object, spec_object = _OBJECTS[model], _OBJECTS[spec]
+    target = spec_object if not isinstance(spec_object, int) else model_object
+    if _recursive(_OBJECTS[settings]):
+        per_group, width = _batch._aba_factors_layout(target)
+        group_entries = per_group + width
+    else:
+        group_entries, width = _batch._direct_factors_layout(target, _OBJECTS[contacts])
+    batch, nv = v.shape
+    entries = (group_entries * ((batch + width - 1) // width) + batch * nv
+               + 8 // v.element_size())
+    return (v.new_empty(v.shape), v.new_empty(v.shape[0], _force_dimension(contacts)),
+            v.new_empty((entries,)))
+
+
+@_native("constrained_dynamics_keep(Tensor q, Tensor v, Tensor x, Tensor? wrenches, "
+         "Tensor? references, Tensor? guess, int contacts, int settings, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _constrained_dynamics_keep_shape)
+def _constrained_dynamics_keep(q, v, x, wrenches, references, guess, contacts, settings, model,
+                               spec):
+    """`constrained_aba` on the CPU with the recursive solver, also returning what
+    `constrained_dynamics_vjp_kept` needs: its factors of M + k J^T J and their mu, a, and the
+    parameter version (as `_aba_keep`)."""
+    batch, _ = _contact_call_batch(model, contacts, spec, v)
+    y, lam, kept, _ = _batch._constrained_aba_keep_factors(
+        batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host_array(x),
+        settings=_OBJECTS[settings], references=_as_array(references),
+        lambda_guess=_as_array(guess), external_forces=_native_wrenches(wrenches))
+    return _from_host(y, v), _from_host(lam, v), _require_torch().from_numpy(kept)
+
+
+@_native("constrained_dynamics_vjp_kept(Tensor q, Tensor v, Tensor? wrenches, Tensor? references, "
+         "Tensor kept, Tensor forces, Tensor y_bar, Tensor? lambda_bar, int contacts, "
+         "int settings, int model, int spec) -> (Tensor, Tensor, Tensor)", _shaped(_NV, _NV, _NV))
+def _constrained_dynamics_vjp_kept(q, v, wrenches, references, kept, forces, y_bar, lambda_bar,
+                                   contacts, settings, model, spec):
+    """`constrained_dynamics_vjp` for constrained_aba on the CPU from what
+    `constrained_dynamics_keep` returned for the same inputs (no second solve of the dynamics)."""
+    batch, _ = _contact_call_batch(model, contacts, spec, v)
+    q_bar, v_bar, x_bar = _batch._constrained_aba_vjp_from_factors(
+        batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host(kept),
+        _host_array(forces), _host_array(y_bar.contiguous()),
+        lambda_bar=_optional_host(lambda_bar), settings=_OBJECTS[settings],
+        references=_as_array(references), external_forces=_native_wrenches(wrenches))
+    return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(x_bar, v)
+
+
+def _constrained_kept_entries_cuda(model, contacts, settings, robots):
+    if _recursive(_OBJECTS[settings]):
+        return _cuda._aba_kept_entries_cuda(_OBJECTS[model], robots) + robots
+    return _cuda._direct_kept_entries_cuda(_OBJECTS[model], _OBJECTS[contacts], robots)
+
+
+def _constrained_dynamics_keep_cuda_shape(q, v, x, wrenches, references, guess, contacts,
+                                          settings, model, spec):
+    """`constrained_dynamics_keep_cuda`'s outputs; the kept array grows linearly with the batch,
+    which may be symbolic here."""
+    torch = _require_torch()
+    per_robot = _constrained_kept_entries_cuda(model, contacts, settings, 1)
+    return (v.new_empty(v.shape), v.new_empty(v.shape[0], _force_dimension(contacts)),
+            v.new_empty((per_robot * v.shape[0],)), torch.empty((), dtype=torch.int64))
+
+
+@_native("constrained_dynamics_keep_cuda(Tensor q, Tensor v, Tensor x, Tensor? wrenches, "
+         "Tensor? references, Tensor? guess, int contacts, int settings, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor, Tensor)", _constrained_dynamics_keep_cuda_shape)
+def _constrained_dynamics_keep_cuda(q, v, x, wrenches, references, guess, contacts, settings,
+                                    model, spec):
+    """`constrained_aba` on CUDA (recursive or direct), also returning its kept factors and a on
+    the device, and the workspace's parameter version on the host (as `_aba_keep_cuda`)."""
+    batch, attached = _contact_call_batch(model, contacts, spec, v)
+    stream = _stream(v)
+    try:
+        entries = _constrained_kept_entries_cuda(model, contacts, settings, v.shape[0])
+        kept = v.new_empty((entries,))
+        _upload_constrained_state(batch, stream, q, v, x, wrenches, True)
+        y, lam = _cuda._constrained_aba_keep_factors_cuda(
+            batch, kept.data_ptr(), kept.numel(), settings=_OBJECTS[settings], references=references,
+            lambda_guess=guess, stream=stream)
+    finally:
+        _release_contact_state(batch, attached, stream, wrenches)
+    return y, lam, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("constrained_dynamics_vjp_kept_cuda(Tensor q, Tensor v, Tensor x, Tensor? wrenches, "
+         "Tensor? references, Tensor kept, Tensor version, Tensor forces, Tensor y_bar, "
+         "Tensor? lambda_bar, int contacts, int settings, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _shaped(_NV, _NV, _NV))
+def _constrained_dynamics_vjp_kept_cuda(q, v, x, wrenches, references, kept, version, forces,
+                                        y_bar, lambda_bar, contacts, settings, model, spec):
+    """`constrained_dynamics_vjp` for constrained_aba on CUDA from what
+    `constrained_dynamics_keep_cuda` returned for the same inputs."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(y_bar, version, model, spec)
+    batch, attached = _contact_call_batch(model, contacts, spec, v)
+    stream = _stream(v)
+    try:
+        _upload_constrained_state(batch, stream, q, v, x, wrenches, True)
+        q_bar, v_bar, x_bar = _cuda._constrained_aba_vjp_from_factors_cuda(
+            batch, kept.data_ptr(), kept.numel(), forces.contiguous(), y_bar.contiguous(),
+            lambda_bar=None if lambda_bar is None else lambda_bar.contiguous(),
+            settings=_OBJECTS[settings], references=references, stream=stream)
+    finally:
+        _release_contact_state(batch, attached, stream, wrenches)
+    return q_bar, v_bar, x_bar
+
+
+def _impulse_dynamics_keep_shape(q, v, guess, contacts, settings, restitution, model, spec):
+    """`impulse_dynamics_keep`'s outputs (the kept array as `constrained_dynamics_keep`'s, the
+    velocity jump in a's place)."""
+    _, _, kept = _constrained_dynamics_keep_shape(q, v, v, None, None, guess, contacts, settings,
+                                                  model, spec)
+    return v.new_empty(v.shape), v.new_empty(v.shape[0], _force_dimension(contacts)), kept
+
+
+@_native("impulse_dynamics_keep(Tensor q, Tensor v, Tensor? guess, int contacts, int settings, "
+         "float restitution, int model, int spec) -> (Tensor, Tensor, Tensor)",
+         _impulse_dynamics_keep_shape)
+def _impulse_dynamics_keep(q, v, guess, contacts, settings, restitution, model, spec):
+    """`impulse_dynamics` on the CPU with the recursive solver, also returning what
+    `impulse_dynamics_vjp_kept` needs (as `constrained_dynamics_keep`)."""
+    batch, _ = _contact_call_batch(model, contacts, spec, v)
+    v_plus, impulse, kept, _ = _batch._impulse_dynamics_keep_factors(
+        batch, _OBJECTS[contacts], _host_array(q), _host_array(v), restitution=restitution,
+        settings=_OBJECTS[settings], impulse_guess=_as_array(guess))
+    return _from_host(v_plus, v), _from_host(impulse, v), _require_torch().from_numpy(kept)
+
+
+@_native("impulse_dynamics_vjp_kept(Tensor q, Tensor v, Tensor kept, Tensor forces, "
+         "Tensor y_bar, Tensor? lambda_bar, int contacts, int settings, float restitution, "
+         "int model, int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _impulse_dynamics_vjp_kept(q, v, kept, forces, y_bar, lambda_bar, contacts, settings,
+                               restitution, model, spec):
+    """`impulse_dynamics_vjp` on the CPU from what `impulse_dynamics_keep` returned."""
+    batch, _ = _contact_call_batch(model, contacts, spec, v)
+    q_bar, v_bar = _batch._impulse_dynamics_vjp_from_factors(
+        batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host(kept),
+        _host_array(forces), _host_array(y_bar.contiguous()),
+        impulse_bar=_optional_host(lambda_bar), restitution=restitution,
+        settings=_OBJECTS[settings])
+    return _from_host(q_bar, v), _from_host(v_bar, v)
+
+
+def _impulse_dynamics_keep_cuda_shape(q, v, guess, contacts, settings, restitution, model, spec):
+    _, _, kept, version = _constrained_dynamics_keep_cuda_shape(
+        q, v, v, None, None, guess, contacts, settings, model, spec)
+    return (v.new_empty(v.shape), v.new_empty(v.shape[0], _force_dimension(contacts)), kept,
+            version)
+
+
+@_native("impulse_dynamics_keep_cuda(Tensor q, Tensor v, Tensor? guess, int contacts, "
+         "int settings, float restitution, int model, int spec) -> (Tensor, Tensor, Tensor, Tensor)",
+         _impulse_dynamics_keep_cuda_shape)
+def _impulse_dynamics_keep_cuda(q, v, guess, contacts, settings, restitution, model, spec):
+    """`impulse_dynamics` on CUDA with the recursive solver, also returning its kept factors,
+    mu and velocity jump on the device, and the parameter version on the host."""
+    batch, attached = _contact_call_batch(model, contacts, spec, v)
+    stream = _stream(v)
+    try:
+        kept = v.new_empty((_constrained_kept_entries_cuda(model, contacts, settings, v.shape[0]),))
+        _upload_constrained_state(batch, stream, q, v, None, None, False)
+        v_plus, impulse = _cuda._impulse_dynamics_keep_factors_cuda(
+            batch, kept.data_ptr(), kept.numel(), restitution=restitution,
+            settings=_OBJECTS[settings], impulse_guess=guess, stream=stream)
+    finally:
+        _release_contact_state(batch, attached, stream, None)
+    return v_plus, impulse, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("impulse_dynamics_vjp_kept_cuda(Tensor q, Tensor v, Tensor kept, Tensor version, "
+         "Tensor forces, Tensor y_bar, Tensor? lambda_bar, int contacts, int settings, "
+         "float restitution, int model, int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _impulse_dynamics_vjp_kept_cuda(q, v, kept, version, forces, y_bar, lambda_bar, contacts,
+                                    settings, restitution, model, spec):
+    """`impulse_dynamics_vjp` on CUDA from what `impulse_dynamics_keep_cuda` returned."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(y_bar, version, model, spec)
+    batch, attached = _contact_call_batch(model, contacts, spec, v)
+    stream = _stream(v)
+    try:
+        _upload_constrained_state(batch, stream, q, v, None, None, False)
+        q_bar, v_bar = _cuda._impulse_dynamics_vjp_from_factors_cuda(
+            batch, kept.data_ptr(), kept.numel(), forces.contiguous(), y_bar.contiguous(),
+            impulse_bar=None if lambda_bar is None else lambda_bar.contiguous(),
+            restitution=restitution, settings=_OBJECTS[settings], stream=stream)
+    finally:
+        _release_contact_state(batch, attached, stream, None)
+    return q_bar, v_bar
+
+
 @_native("constrained_dynamics_jvp(Tensor q, Tensor v, Tensor x, Tensor? wrenches, "
-         "Tensor? references, Tensor forces, Tensor dq, Tensor dv, Tensor dx, Tensor? dwrenches, "
+         "Tensor? references, Tensor? forces, Tensor dq, Tensor dv, Tensor dx, Tensor? dwrenches, "
          "int contacts, int settings, float restitution, bool first, int model, int spec) "
-         "-> (Tensor, Tensor)",
-         lambda q, v, x, wrenches, references, forces, *rest: (v.new_empty(v.shape),
-                                                              forces.new_empty(forces.shape)))
+         "-> (Tensor, Tensor, Tensor, Tensor)",
+         lambda q, v, x, wrenches, references, forces, dq, dv, dx, dwrenches, contacts, *rest: (
+             v.new_empty(v.shape), v.new_empty(v.shape[0], _force_dimension(contacts)),
+             v.new_empty(v.shape), v.new_empty(v.shape[0], _force_dimension(contacts))))
 def _constrained_dynamics_jvp(q, v, x, wrenches, references, forces, dq, dv, dx, dwrenches,
                               contacts, settings, restitution, first, model, spec):
     batch, attached = _contact_call_batch(model, contacts, spec, v)
     settings = _OBJECTS[settings]
     if v.is_cuda:
         stream = _stream(v)
-        tangents = {"dq": dq, "dv": dv, **({"dtau": dx} if first else {})}
-        _upload_constrained_state(batch, stream, q, v, x, wrenches, first,
-                                  wrench_tangents=dwrenches, **tangents)
-        if first:
-            result = _cuda.constrained_aba_jvp_cuda(batch, settings=settings,
-                                                    references=references, lambda_guess=forces,
-                                                    stream=stream)
-        else:
-            result = _cuda.impulse_dynamics_jvp_cuda(batch, restitution=restitution,
-                                                     settings=settings, impulse_guess=forces,
-                                                     stream=stream)
-        _release_contact_state(batch, attached, stream, wrenches)
-        return result[2], result[3]
+        try:
+            tangents = {"dq": dq, "dv": dv, **({"dtau": dx} if first else {})}
+            _upload_constrained_state(batch, stream, q, v, x, wrenches, first,
+                                      wrench_tangents=dwrenches, **tangents)
+            if first:
+                result = _cuda.constrained_aba_jvp_cuda(batch, settings=settings,
+                                                        references=references, lambda_guess=forces,
+                                                        stream=stream)
+            else:
+                result = _cuda.impulse_dynamics_jvp_cuda(batch, restitution=restitution,
+                                                         settings=settings, impulse_guess=forces,
+                                                         stream=stream)
+        finally:
+            _release_contact_state(batch, attached, stream, wrenches)
+        return result[0], result[1], result[2], result[3]
     arrays = (_host_array(q), _host_array(v))
     tangents = (_host_array(dq), _host_array(dv))
     if first:
-        _, _, dy, dlam, _ = _batch.constrained_aba_jvp(
+        y, lam, dy, dlam, _ = _batch.constrained_aba_jvp(
             batch, _OBJECTS[contacts], *arrays, _host_array(x), *tangents, _host_array(dx),
-            settings=settings, references=_as_array(references), lambda_guess=_host_array(forces),
+            settings=settings, references=_as_array(references), lambda_guess=_as_array(forces),
             external_forces=_native_wrenches(wrenches),
             external_force_tangents=_native_wrenches(dwrenches))
     else:
-        _, _, dy, dlam, _ = _batch.impulse_dynamics_jvp(
+        y, lam, dy, dlam, _ = _batch.impulse_dynamics_jvp(
             batch, _OBJECTS[contacts], *arrays, *tangents, restitution=restitution,
-            settings=settings, impulse_guess=_host_array(forces))
-    return _from_host(dy, v), _from_host(dlam, v)
+            settings=settings, impulse_guess=_as_array(forces))
+    return _from_host(y, v), _from_host(lam, v), _from_host(dy, v), _from_host(dlam, v)
 
 
 # ---- semi-implicit Euler steps -------------------------------------------------------------------
@@ -3111,9 +3986,11 @@ def _step_native(q, v, tau, forces, wrenches, contacts, dt, model, spec):
     batch, attached = _contact_call_batch(model, contacts, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_contact_state(batch, stream, q, v, tau, forces, wrenches, True, contacts)
-        q_next, v_next = _cuda.step_cuda(batch, dt, stream=stream)
-        _release_contact_state(batch, attached, stream, wrenches)
+        try:
+            _upload_contact_state(batch, stream, q, v, tau, forces, wrenches, True, contacts)
+            q_next, v_next = _cuda.step_cuda(batch, dt, stream=stream)
+        finally:
+            _release_contact_state(batch, attached, stream, wrenches)
         return q_next, v_next
     q_next, v_next = _batch.step(
         batch, _host_array(q), _host_array(v), _host_array(tau), dt,
@@ -3135,13 +4012,15 @@ def _step_vjp(q, v, tau, forces, wrenches, v_next, q_next_bar, v_next_bar, conta
     with_contacts = _OBJECTS[contacts] is not None
     if v.is_cuda:
         stream = _stream(v)
-        _upload_contact_state(batch, stream, q, v, tau, forces, wrenches, True, contacts)
-        q_bar, v_bar, tau_bar = _cuda.step_vjp_cuda(
-            batch, dt, v_next,
-            q_next_bar=None if q_next_bar is None else q_next_bar.contiguous(),
-            v_next_bar=None if v_next_bar is None else v_next_bar.contiguous(), stream=stream)
-        forces_bar = batch.contact_force_bar_cuda(stream=stream) if with_contacts else None
-        _release_contact_state(batch, attached, stream, wrenches)
+        try:
+            _upload_contact_state(batch, stream, q, v, tau, forces, wrenches, True, contacts)
+            q_bar, v_bar, tau_bar = _cuda.step_vjp_cuda(
+                batch, dt, v_next,
+                q_next_bar=None if q_next_bar is None else q_next_bar.contiguous(),
+                v_next_bar=None if v_next_bar is None else v_next_bar.contiguous(), stream=stream)
+            forces_bar = batch.contact_force_bar_cuda(stream=stream) if with_contacts else None
+        finally:
+            _release_contact_state(batch, attached, stream, wrenches)
         return q_bar, v_bar, tau_bar, _optional(forces_bar, v)
     result = _batch.step_vjp(
         batch, _host_array(q), _host_array(v), _host_array(tau), dt, _host_array(v_next),
@@ -3152,30 +4031,128 @@ def _step_vjp(q, v, tau, forces, wrenches, v_next, q_next_bar, v_next_bar, conta
     return (*(_from_host(array, v) for array in result[:3]), _optional(forces_bar, v))
 
 
+def _step_keep_shape(q, v, tau, forces, wrenches, contacts, dt, model, spec):
+    """`step_keep`'s outputs; its kept array as `aba_keep`'s."""
+    model, spec = _OBJECTS[model], _OBJECTS[spec]
+    per_group, width = _batch._aba_factors_layout(spec if not isinstance(spec, int) else model)
+    batch, nv = v.shape
+    entries = per_group * ((batch + width - 1) // width) + batch * nv + 8 // v.element_size()
+    return q.new_empty(q.shape), v.new_empty(v.shape), v.new_empty((entries,))
+
+
+@_native("step_keep(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, int contacts, "
+         "float dt, int model, int spec) -> (Tensor, Tensor, Tensor)", _step_keep_shape)
+def _step_keep(q, v, tau, forces, wrenches, contacts, dt, model, spec):
+    """`step` on the CPU, also returning what `step_vjp_kept` needs: the factorization of its ABA,
+    a, and the workspace's parameter version (read in this op: see `_aba_keep`)."""
+    batch, _ = _contact_call_batch(model, contacts, spec, v)
+    q_next, v_next, kept = _batch._step_keep_factors(
+        batch, _host_array(q), _host_array(v), _host_array(tau), dt,
+        external_forces=_native_wrenches(wrenches), contacts=_OBJECTS[contacts],
+        contact_forces=_as_array(forces))
+    return _from_host(q_next, v), _from_host(v_next, v), _require_torch().from_numpy(kept)
+
+
+@_native("step_vjp_kept(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, "
+         "Tensor kept, Tensor v_next, Tensor? q_next_bar, Tensor? v_next_bar, int contacts, "
+         "float dt, int model, int spec) -> (Tensor, Tensor, Tensor, Tensor)",
+         lambda q, v, tau, forces, wrenches, kept, v_next, q_next_bar, v_next_bar, contacts, *rest: (
+             *(v.new_empty(v.shape) for _ in range(3)),
+             v.new_empty(v.shape[0], _force_dimension(contacts))))
+def _step_vjp_kept(q, v, tau, forces, wrenches, kept, v_next, q_next_bar, v_next_bar, contacts, dt,
+                   model, spec):
+    """`step_vjp` on the CPU from what `step_keep` returned for the same inputs (no second ABA)."""
+    batch, _ = _contact_call_batch(model, contacts, spec, v)
+    result = _batch._step_vjp_from_factors(
+        batch, _host_array(q), _host_array(v), _host_array(tau), _host(kept), dt,
+        _host_array(v_next), q_next_bar=_optional_host(q_next_bar),
+        v_next_bar=_optional_host(v_next_bar), external_forces=_native_wrenches(wrenches),
+        contacts=_OBJECTS[contacts], contact_forces=_as_array(forces))
+    forces_bar = _from_host(result[3], v) if _OBJECTS[contacts] is not None else None
+    return (*(_from_host(array, v) for array in result[:3]), _optional(forces_bar, v))
+
+
+def _step_keep_cuda_shape(q, v, tau, forces, wrenches, contacts, dt, model, spec):
+    """`step_keep_cuda`'s outputs; its kept array as `aba_keep_cuda`'s."""
+    torch = _require_torch()
+    per_robot = _cuda._aba_kept_entries_cuda(_OBJECTS[model], 1)
+    return (q.new_empty(q.shape), v.new_empty(v.shape), v.new_empty((per_robot * v.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("step_keep_cuda(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, "
+         "int contacts, float dt, int model, int spec) -> (Tensor, Tensor, Tensor, Tensor)",
+         _step_keep_cuda_shape)
+def _step_keep_cuda(q, v, tau, forces, wrenches, contacts, dt, model, spec):
+    """`step` on CUDA, also returning what `step_vjp_kept_cuda` needs: its ABA's factorization and
+    a on the device, and the workspace's parameter version on the host (see `_aba_keep_cuda`)."""
+    batch, attached = _contact_call_batch(model, contacts, spec, v)
+    stream = _stream(v)
+    try:
+        kept = v.new_empty((_cuda._aba_kept_entries_cuda(_OBJECTS[model], v.shape[0]),))
+        _upload_contact_state(batch, stream, q, v, tau, forces, wrenches, True, contacts)
+        q_next, v_next = _cuda._step_keep_factors_cuda(batch, dt, kept.data_ptr(), kept.numel(),
+                                                       stream=stream)
+        version = _require_torch().tensor(batch.parameter_version)
+    finally:
+        _release_contact_state(batch, attached, stream, wrenches)
+    return q_next, v_next, kept, version
+
+
+@_native("step_vjp_kept_cuda(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, "
+         "Tensor kept, Tensor version, Tensor v_next, Tensor? q_next_bar, Tensor? v_next_bar, "
+         "int contacts, float dt, int model, int spec) -> (Tensor, Tensor, Tensor, Tensor)",
+         lambda q, v, tau, forces, wrenches, kept, version, v_next, q_next_bar, v_next_bar,
+         contacts, *rest: (*(v.new_empty(v.shape) for _ in range(3)),
+                           v.new_empty(v.shape[0], _force_dimension(contacts))))
+def _step_vjp_kept_cuda(q, v, tau, forces, wrenches, kept, version, v_next, q_next_bar,
+                        v_next_bar, contacts, dt, model, spec):
+    """`step_vjp` on CUDA from what `step_keep_cuda` returned for the same inputs (no second
+    ABA)."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(v, version, model, spec)
+    batch, attached = _contact_call_batch(model, contacts, spec, v)
+    stream = _stream(v)
+    try:
+        _upload_contact_state(batch, stream, q, v, tau, forces, wrenches, True, contacts)
+        q_bar, v_bar, tau_bar = _cuda._step_vjp_from_factors_cuda(
+            batch, dt, v_next, q_next_bar=None if q_next_bar is None else q_next_bar.contiguous(),
+            v_next_bar=None if v_next_bar is None else v_next_bar.contiguous(), kept=kept.data_ptr(),
+            entries=kept.numel(), stream=stream)
+        forces_bar = (batch.contact_force_bar_cuda(stream=stream) if _OBJECTS[contacts] is not None
+                      else None)
+    finally:
+        _release_contact_state(batch, attached, stream, wrenches)
+    return q_bar, v_bar, tau_bar, _optional(forces_bar, v)
+
+
 @_native("step_jvp(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, Tensor dq, "
          "Tensor dv, Tensor dtau, Tensor? dforces, Tensor? dwrenches, int contacts, float dt, "
-         "int model, int spec) -> (Tensor, Tensor)",
-         lambda q, v, *rest: (v.new_empty(v.shape), v.new_empty(v.shape)))
+         "int model, int spec) -> (Tensor, Tensor, Tensor, Tensor)",
+         lambda q, v, *rest: (q.new_empty(q.shape), v.new_empty(v.shape),
+                              v.new_empty(v.shape), v.new_empty(v.shape)))
 def _step_jvp(q, v, tau, forces, wrenches, dq, dv, dtau, dforces, dwrenches, contacts, dt, model,
               spec):
-    """(dq_next, dv_next), dq_next tangent-shaped (batch, nv)."""
+    """(q_next, v_next, dq_next, dv_next), dq_next tangent-shaped (batch, nv)."""
     batch, attached = _contact_call_batch(model, contacts, spec, v)
     if v.is_cuda:
         stream = _stream(v)
-        _upload_contact_state(batch, stream, q, v, tau, forces, wrenches, True, contacts,
-                              force_tangents=dforces, wrench_tangents=dwrenches, dq=dq, dv=dv,
-                              dtau=dtau)
-        _, _, dq_next, dv_next = _cuda.step_jvp_cuda(batch, dt, stream=stream)
-        if forces is not None:
-            batch.clear_contact_force_tangents()
-        _release_contact_state(batch, attached, stream, wrenches)
-        return dq_next, dv_next
-    _, _, dq_next, dv_next = _batch.step_jvp(
+        try:
+            _upload_contact_state(batch, stream, q, v, tau, forces, wrenches, True, contacts,
+                                  force_tangents=dforces, wrench_tangents=dwrenches, dq=dq, dv=dv,
+                                  dtau=dtau)
+            q_next, v_next, dq_next, dv_next = _cuda.step_jvp_cuda(batch, dt, stream=stream)
+        finally:
+            if forces is not None:
+                batch.clear_contact_force_tangents()
+            _release_contact_state(batch, attached, stream, wrenches)
+        return q_next, v_next, dq_next, dv_next
+    q_next, v_next, dq_next, dv_next = _batch.step_jvp(
         batch, *(_host_array(tensor) for tensor in (q, v, tau, dq, dv, dtau)), dt,
         external_forces=_native_wrenches(wrenches),
         external_force_tangents=_native_wrenches(dwrenches), contacts=_OBJECTS[contacts],
         contact_forces=_as_array(forces), contact_force_tangents=_optional_host(dforces))
-    return _from_host(dq_next, v), _from_host(dv_next, v)
+    return _from_host(q_next, v), _from_host(v_next, v), _from_host(dq_next, v), _from_host(dv_next, v)
 
 
 def _applied_torque(q, tau, forces, applied, model, spec, dq=None, dforces=None):
@@ -3187,10 +4164,12 @@ def _applied_torque(q, tau, forces, applied, model, spec, dq=None, dforces=None)
         return tau + _contact_jacobian_transpose_matvec(q, forces, applied, model, spec)
     batch, attached, stream = _transpose_matvec_batch(q, forces, applied, model, spec,
                                                       tangents=dforces.contiguous())
-    batch.upload_tangents_cuda(dq=dq.contiguous(), stream=stream)
-    y, dy = _cuda.contact_jacobian_transpose_matvec_jvp_cuda(batch, stream=stream)
-    batch.clear_contact_force_tangents()
-    _detach_contacts(batch, attached)
+    try:
+        batch.upload_tangents_cuda(dq=dq.contiguous(), stream=stream)
+        y, dy = _cuda.contact_jacobian_transpose_matvec_jvp_cuda(batch, stream=stream)
+    finally:
+        batch.clear_contact_force_tangents()
+        _detach_contacts(batch, attached)
     return tau + y, dy
 
 
@@ -3208,11 +4187,13 @@ def _constrained_step_native(q, v, tau, forces, wrenches, references, guess, con
         effective = _applied_torque(q, tau, forces, applied, model, spec)
         batch, attached = _contact_call_batch(model, contacts, spec, v)
         stream = _stream(v)
-        _upload_constrained_state(batch, stream, q, v, effective, wrenches, True)
-        q_next, v_next, lam = _cuda.constrained_step_cuda(
-            batch, dt, settings=settings, references=references, lambda_guess=guess,
-            stream=stream)
-        _release_contact_state(batch, attached, stream, wrenches)
+        try:
+            _upload_constrained_state(batch, stream, q, v, effective, wrenches, True)
+            q_next, v_next, lam = _cuda.constrained_step_cuda(
+                batch, dt, settings=settings, references=references, lambda_guess=guess,
+                stream=stream)
+        finally:
+            _release_contact_state(batch, attached, stream, wrenches)
         return q_next, v_next, lam
     batch = _call_workspace(model, spec, v)
     q_next, v_next, lam, _ = _batch.constrained_step(
@@ -3240,14 +4221,16 @@ def _constrained_step_vjp(q, v, tau, forces, wrenches, references, lam, v_next, 
         effective = _applied_torque(q, tau, forces, applied, model, spec)
         batch, attached = _contact_call_batch(model, contacts, spec, v)
         stream = _stream(v)
-        _upload_constrained_state(batch, stream, q, v, effective, wrenches, True)
-        _, q_bar, v_bar, tau_bar = _cuda.constrained_step_vjp_cuda(
-            batch, dt, v_next,
-            q_next_bar=None if q_next_bar is None else q_next_bar.contiguous(),
-            v_next_bar=None if v_next_bar is None else v_next_bar.contiguous(),
-            lambda_bar=None if lambda_bar is None else lambda_bar.contiguous(),
-            settings=settings, references=references, lambda_guess=lam, stream=stream)
-        _release_contact_state(batch, attached, stream, wrenches)
+        try:
+            _upload_constrained_state(batch, stream, q, v, effective, wrenches, True)
+            _, q_bar, v_bar, tau_bar = _cuda.constrained_step_vjp_cuda(
+                batch, dt, v_next,
+                q_next_bar=None if q_next_bar is None else q_next_bar.contiguous(),
+                v_next_bar=None if v_next_bar is None else v_next_bar.contiguous(),
+                lambda_bar=None if lambda_bar is None else lambda_bar.contiguous(),
+                settings=settings, references=references, lambda_guess=lam, stream=stream)
+        finally:
+            _release_contact_state(batch, attached, stream, wrenches)
         forces_bar = None
         if with_applied:
             # tau_bar is also the cotangent of J_a^T f_a: its q_bar and f_bar.
@@ -3267,15 +4250,136 @@ def _constrained_step_vjp(q, v, tau, forces, wrenches, references, lam, v_next, 
     return (*(_from_host(array, v) for array in result[1:4]), _optional(forces_bar, v))
 
 
+def _constrained_step_keep_shape(q, v, tau, forces, wrenches, references, guess, contacts, settings,
+                                 applied, dt, model, spec):
+    """`constrained_step_keep`'s outputs (the kept array as `constrained_dynamics_keep`'s)."""
+    _, _, kept = _constrained_dynamics_keep_shape(q, v, tau, wrenches, references, guess, contacts,
+                                                  settings, model, spec)
+    return (q.new_empty(q.shape), v.new_empty(v.shape),
+            v.new_empty(v.shape[0], _force_dimension(contacts)), kept)
+
+
+@_native("constrained_step_keep(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, "
+         "Tensor? references, Tensor? guess, int contacts, int settings, int applied, float dt, "
+         "int model, int spec) -> (Tensor, Tensor, Tensor, Tensor)", _constrained_step_keep_shape)
+def _constrained_step_keep(q, v, tau, forces, wrenches, references, guess, contacts, settings,
+                           applied, dt, model, spec):
+    """`constrained_step` on the CPU with the recursive solver, also returning what
+    `constrained_step_vjp_kept` needs (as `constrained_dynamics_keep`)."""
+    q_next, v_next, lam, kept, _ = _batch._constrained_step_keep_factors(
+        _call_workspace(model, spec, v), _OBJECTS[contacts], _host_array(q), _host_array(v),
+        _host_array(tau), dt, settings=_OBJECTS[settings], references=_as_array(references),
+        lambda_guess=_as_array(guess), external_forces=_native_wrenches(wrenches),
+        applied=_OBJECTS[applied], applied_forces=_as_array(forces))
+    return (_from_host(q_next, v), _from_host(v_next, v), _from_host(lam, v),
+            _require_torch().from_numpy(kept))
+
+
+@_native("constrained_step_vjp_kept(Tensor q, Tensor v, Tensor? forces, Tensor? wrenches, "
+         "Tensor? references, Tensor kept, Tensor lam, Tensor v_next, Tensor? q_next_bar, "
+         "Tensor? v_next_bar, Tensor? lambda_bar, int contacts, int settings, int applied, "
+         "float dt, int model, int spec) -> (Tensor, Tensor, Tensor, Tensor)",
+         lambda q, v, forces, wrenches, references, kept, lam, v_next, q_next_bar, v_next_bar,
+         lambda_bar, contacts, settings, applied, *rest: (
+             *(v.new_empty(v.shape) for _ in range(3)),
+             v.new_empty(v.shape[0], _force_dimension(applied))))
+def _constrained_step_vjp_kept(q, v, forces, wrenches, references, kept, lam, v_next, q_next_bar,
+                               v_next_bar, lambda_bar, contacts, settings, applied, dt, model,
+                               spec):
+    """`constrained_step_vjp` on the CPU from what `constrained_step_keep` returned for the same
+    inputs (no second solve of the dynamics)."""
+    with_applied = _OBJECTS[applied] is not None
+    result = _batch._constrained_step_vjp_from_factors(
+        _call_workspace(model, spec, v), _OBJECTS[contacts], _host_array(q), _host_array(v),
+        _host(kept), _host_array(lam), dt, _host_array(v_next),
+        q_next_bar=_optional_host(q_next_bar), v_next_bar=_optional_host(v_next_bar),
+        lambda_bar=_optional_host(lambda_bar), settings=_OBJECTS[settings],
+        references=_as_array(references), external_forces=_native_wrenches(wrenches),
+        applied=_OBJECTS[applied], applied_forces=_as_array(forces))
+    forces_bar = _from_host(result[3], v) if with_applied else None
+    return (*(_from_host(array, v) for array in result[:3]), _optional(forces_bar, v))
+
+
+def _constrained_step_keep_cuda_shape(q, v, tau, forces, wrenches, references, guess, contacts,
+                                      settings, applied, dt, model, spec):
+    _, _, kept, version = _constrained_dynamics_keep_cuda_shape(
+        q, v, tau, wrenches, references, guess, contacts, settings, model, spec)
+    return (q.new_empty(q.shape), v.new_empty(v.shape),
+            v.new_empty(v.shape[0], _force_dimension(contacts)), kept, version)
+
+
+@_native("constrained_step_keep_cuda(Tensor q, Tensor v, Tensor tau, Tensor? forces, "
+         "Tensor? wrenches, Tensor? references, Tensor? guess, int contacts, int settings, "
+         "int applied, float dt, int model, int spec) -> (Tensor, Tensor, Tensor, Tensor, Tensor)",
+         _constrained_step_keep_cuda_shape)
+def _constrained_step_keep_cuda(q, v, tau, forces, wrenches, references, guess, contacts, settings,
+                                applied, dt, model, spec):
+    """`constrained_step` on CUDA with the recursive solver, also returning its dynamics' kept
+    factors, mu and a on the device, and the parameter version on the host."""
+    effective = _applied_torque(q, tau, forces, applied, model, spec)
+    batch, attached = _contact_call_batch(model, contacts, spec, v)
+    stream = _stream(v)
+    try:
+        kept = v.new_empty((_constrained_kept_entries_cuda(model, contacts, settings, v.shape[0]),))
+        _upload_constrained_state(batch, stream, q, v, effective, wrenches, True)
+        q_next, v_next, lam = _cuda._constrained_step_keep_factors_cuda(
+            batch, kept.data_ptr(), kept.numel(), dt, settings=_OBJECTS[settings],
+            references=references, lambda_guess=guess, stream=stream)
+    finally:
+        _release_contact_state(batch, attached, stream, wrenches)
+    return q_next, v_next, lam, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("constrained_step_vjp_kept_cuda(Tensor q, Tensor v, Tensor tau, Tensor? forces, "
+         "Tensor? wrenches, Tensor? references, Tensor kept, Tensor version, Tensor lam, "
+         "Tensor v_next, Tensor? q_next_bar, Tensor? v_next_bar, Tensor? lambda_bar, int contacts, "
+         "int settings, int applied, float dt, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor, Tensor)",
+         lambda q, v, tau, forces, wrenches, references, kept, version, lam, v_next, q_next_bar,
+         v_next_bar, lambda_bar, contacts, settings, applied, *rest: (
+             *(v.new_empty(v.shape) for _ in range(3)),
+             v.new_empty(v.shape[0], _force_dimension(applied))))
+def _constrained_step_vjp_kept_cuda(q, v, tau, forces, wrenches, references, kept, version, lam,
+                                    v_next, q_next_bar, v_next_bar, lambda_bar, contacts,
+                                    settings, applied, dt, model, spec):
+    """`constrained_step_vjp` on CUDA from what `constrained_step_keep_cuda` returned."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(v_next, version, model, spec)
+    effective = _applied_torque(q, tau, forces, applied, model, spec)
+    batch, attached = _contact_call_batch(model, contacts, spec, v)
+    stream = _stream(v)
+    try:
+        _upload_constrained_state(batch, stream, q, v, effective, wrenches, True)
+        q_bar, v_bar, tau_bar = _cuda._constrained_step_vjp_from_factors_cuda(
+            batch, kept.data_ptr(), kept.numel(), dt, v_next, lam.contiguous(),
+            q_next_bar=None if q_next_bar is None else q_next_bar.contiguous(),
+            v_next_bar=None if v_next_bar is None else v_next_bar.contiguous(),
+            lambda_bar=None if lambda_bar is None else lambda_bar.contiguous(),
+            settings=_OBJECTS[settings], references=references, stream=stream)
+    finally:
+        _release_contact_state(batch, attached, stream, wrenches)
+    forces_bar = None
+    if _OBJECTS[applied] is not None:
+        # tau_bar is also the cotangent of J_a^T f_a: its q_bar and f_bar.
+        applied_q_bar, forces_bar = _contact_jacobian_transpose_matvec_vjp(
+            q, forces, tau_bar, applied, model, spec)
+        q_bar = q_bar + applied_q_bar
+    return q_bar, v_bar, tau_bar, _optional(forces_bar, v)
+
+
 @_native("constrained_step_jvp(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, "
-         "Tensor? references, Tensor lam, Tensor dq, Tensor dv, Tensor dtau, Tensor? dforces, "
+         "Tensor? references, Tensor? lam, Tensor dq, Tensor dv, Tensor dtau, Tensor? dforces, "
          "Tensor? dwrenches, int contacts, int settings, int applied, float dt, int model, "
-         "int spec) -> (Tensor, Tensor, Tensor)",
-         lambda q, v, tau, forces, wrenches, references, lam, *rest: (
-             v.new_empty(v.shape), v.new_empty(v.shape), lam.new_empty(lam.shape)))
+         "int spec) -> (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor)",
+         lambda q, v, tau, forces, wrenches, references, lam, dq, dv, dtau, dforces, dwrenches,
+         contacts, *rest: (
+             q.new_empty(q.shape), v.new_empty(v.shape),
+             v.new_empty(v.shape[0], _force_dimension(contacts)),
+             v.new_empty(v.shape), v.new_empty(v.shape),
+             v.new_empty(v.shape[0], _force_dimension(contacts))))
 def _constrained_step_jvp(q, v, tau, forces, wrenches, references, lam, dq, dv, dtau, dforces,
                           dwrenches, contacts, settings, applied, dt, model, spec):
-    """(dq_next, dv_next, dlambda)."""
+    """(q_next, v_next, lam, dq_next, dv_next, dlambda)."""
     settings = _OBJECTS[settings]
     if v.is_cuda:
         effective, dy = _applied_torque(q, tau, forces, applied, model, spec, dq=dq,
@@ -3284,21 +4388,23 @@ def _constrained_step_jvp(q, v, tau, forces, wrenches, references, lam, dq, dv, 
             dtau = dtau + dy
         batch, attached = _contact_call_batch(model, contacts, spec, v)
         stream = _stream(v)
-        _upload_constrained_state(batch, stream, q, v, effective, wrenches, True,
-                                  wrench_tangents=dwrenches, dq=dq, dv=dv, dtau=dtau)
-        result = _cuda.constrained_step_jvp_cuda(batch, dt, settings=settings,
-                                                 references=references, lambda_guess=lam,
-                                                 stream=stream)
-        _release_contact_state(batch, attached, stream, wrenches)
-        return result[3], result[4], result[5]
+        try:
+            _upload_constrained_state(batch, stream, q, v, effective, wrenches, True,
+                                      wrench_tangents=dwrenches, dq=dq, dv=dv, dtau=dtau)
+            result = _cuda.constrained_step_jvp_cuda(batch, dt, settings=settings,
+                                                     references=references, lambda_guess=lam,
+                                                     stream=stream)
+        finally:
+            _release_contact_state(batch, attached, stream, wrenches)
+        return result[0], result[1], result[2], result[3], result[4], result[5]
     batch = _call_workspace(model, spec, v)
     result = _batch.constrained_step_jvp(
         batch, _OBJECTS[contacts], *(_host_array(tensor) for tensor in (q, v, tau, dq, dv, dtau)),
-        dt, settings=settings, references=_as_array(references), lambda_guess=_host_array(lam),
+        dt, settings=settings, references=_as_array(references), lambda_guess=_as_array(lam),
         external_forces=_native_wrenches(wrenches),
         external_force_tangents=_native_wrenches(dwrenches), applied=_OBJECTS[applied],
         applied_forces=_as_array(forces), applied_force_tangents=_optional_host(dforces))
-    return tuple(_from_host(array, v) for array in result[3:6])
+    return tuple(_from_host(array, v) for array in result[:6])
 
 
 def _contact_layout(contacts: Any) -> tuple[int, int]:
@@ -3365,7 +4471,7 @@ class _ContactDynamicsImpl:
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, x, forces, wrenches, model, contacts, spec, first):
-        _bind(ctx, model, spec)
+        _bind(ctx, model, spec, contacts)
         ctx.contacts, ctx.first = _handle(contacts), first
         ctx.save_for_backward(q_value, v, x, forces, wrenches)
         ctx.save_for_forward(q_value, v, x, forces, wrenches)
@@ -3393,7 +4499,7 @@ class _ContactDynamicsImpl:
                      _tangent(torch, dv, v), _tangent(torch, dx, x),
                      _optional_tangent(torch, dforces, forces),
                      _optional_tangent(torch, dwrenches, wrenches), ctx.contacts, ctx.first,
-                     *ctx.native)
+                     *ctx.native)[1]
 
 
 def _contact_dynamics(model, q, v, x, contacts, forces, first, threads, threads_per_block,
@@ -3404,6 +4510,22 @@ def _contact_dynamics(model, q, v, x, contacts, forces, first, threads, threads_
                                                "tau" if first else "a")
     forces = None if contacts is None else _contact_forces(torch, contacts, forces, v)
     wrenches = _external_wrenches(torch, model, wrenches, v)
+    extra = [t for t in (forces, wrenches) if t is not None]
+    unpacked = _forward_only(torch, q_carrier, (v, x, *extra))
+    if unpacked:
+        dq, dv, dx, *rest = _tangents(torch, unpacked)
+        q_primal = _forward_ad.unpack_dual(q_value).primal
+        v_primal, x_primal = unpacked[1].primal, unpacked[2].primal
+        idx = 0
+        f_primal = unpacked[3 + idx].primal if forces is not None else None
+        df = rest[idx] if forces is not None else None
+        if forces is not None:
+            idx += 1
+        w_primal = unpacked[3 + idx].primal if wrenches is not None else None
+        dw = rest[idx] if wrenches is not None else None
+        y, dy = _call("contact_dynamics_jvp", q_primal, v_primal, x_primal, f_primal, w_primal,
+                      dq, dv, dx, df, dw, _handle(contacts), first, _handle(model), _handle(spec))
+        return _forward_ad.make_dual(y, dy)
     return _get_function(torch, _ContactDynamicsImpl).apply(
         q_value, q_carrier, v, x, forces, wrenches, model, contacts, spec, first)
 
@@ -3414,7 +4536,7 @@ class _ContactAccelerationImpl:
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, a, model, contacts, spec):
-        _bind(ctx, model, spec)
+        _bind(ctx, model, spec, contacts)
         ctx.contacts = _handle(contacts)
         ctx.save_for_backward(q_value, v, a)
         ctx.save_for_forward(q_value, v, a)
@@ -3431,7 +4553,7 @@ class _ContactAccelerationImpl:
         torch = _require_torch()
         q_value, v, a = ctx.saved_tensors
         return _call("contact_acceleration_jvp", q_value, v, a, _tangent(torch, dq, v),
-                     _tangent(torch, dv, v), _tangent(torch, da, a), ctx.contacts, *ctx.native)
+                     _tangent(torch, dv, v), _tangent(torch, da, a), ctx.contacts, *ctx.native)[1]
 
 
 @_tracks_parameters
@@ -3440,7 +4562,7 @@ class _ContactTransposeImpl:
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, forces, model, contacts, spec):
-        _bind(ctx, model, spec)
+        _bind(ctx, model, spec, contacts)
         ctx.contacts, ctx.nv = _handle(contacts), _model_layout(model).nv
         ctx.save_for_backward(q_value, forces)
         ctx.save_for_forward(q_value, forces)
@@ -3460,7 +4582,7 @@ class _ContactTransposeImpl:
         q_value, forces = ctx.saved_tensors
         dq = forces.new_zeros(forces.shape[0], ctx.nv) if dq is None else dq
         return _call("contact_jacobian_transpose_matvec_jvp", q_value, forces, dq,
-                     _tangent(torch, dforces, forces), ctx.contacts, *ctx.native)
+                     _tangent(torch, dforces, forces), ctx.contacts, *ctx.native)[1]
 
 
 def contact_acceleration(model: Any, contacts: Any, q: Any, v: Any, a: Any, *, threads: int = 0,
@@ -3473,6 +4595,14 @@ def contact_acceleration(model: Any, contacts: Any, q: Any, v: Any, a: Any, *, t
     torch = _require_torch()
     q_value, q_carrier, spec = _contact_inputs(torch, model, q, v, a, contacts, threads,
                                                threads_per_block, workspace, "a")
+    unpacked = _forward_only(torch, q_carrier, (v, a))
+    if unpacked:
+        dq, dv, da = _tangents(torch, unpacked)
+        q_primal = _forward_ad.unpack_dual(q_value).primal
+        val, tan = _call("contact_acceleration_jvp", q_primal, unpacked[1].primal,
+                         unpacked[2].primal, dq, dv, da, _handle(contacts),
+                         _handle(model), _handle(spec))
+        return _forward_ad.make_dual(val, tan)
     return _get_function(torch, _ContactAccelerationImpl).apply(
         q_value, q_carrier, v, a, model, contacts, spec)
 
@@ -3487,6 +4617,13 @@ def contact_jacobian_transpose_matvec(model: Any, contacts: Any, q: Any, contact
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
     forces = _contact_forces(torch, contacts, contact_forces, contact_forces)
     _check_state(torch, forces, "contact_forces", _contact_layout(contacts)[0], q_value)
+    unpacked = _forward_only(torch, q_carrier, (forces,))
+    if unpacked:
+        dq, df = _tangents(torch, unpacked)
+        q_primal = _forward_ad.unpack_dual(q_value).primal
+        y, dy = _call("contact_jacobian_transpose_matvec_jvp", q_primal, unpacked[1].primal,
+                      dq, df, _handle(contacts), _handle(model), _handle(spec))
+        return _forward_ad.make_dual(y, dy)
     return _get_function(torch, _ContactTransposeImpl).apply(
         q_value, q_carrier, forces, model, contacts, spec)
 
@@ -3501,6 +4638,12 @@ def _constraint_references(torch, contacts: Any, references: Any, like: Any) -> 
     return references.detach().to(dtype=like.dtype, device=like.device).contiguous()
 
 
+def _recursive(settings) -> bool:
+    """Whether a call's constraint settings (None: the defaults) use the recursive solver."""
+    settings = _OBJECTS[settings] if isinstance(settings, int) else settings
+    return settings is None or settings.solver == ConstraintSolver.RECURSIVE
+
+
 @_tracks_parameters
 class _ConstrainedDynamicsImpl:
     """constrained_aba (first) or impulse_dynamics; wrenches are constrained_aba's body-local
@@ -3509,25 +4652,55 @@ class _ConstrainedDynamicsImpl:
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, x, wrenches, model, contacts, settings, references,
                 restitution, spec, first, guess):
-        _bind(ctx, model, spec)
+        _bind(ctx, model, spec, contacts, settings)
         ctx.contacts, ctx.settings = _handle(contacts), _handle(settings)
-        ctx.restitution, ctx.first, ctx.references = restitution, first, references
-        ctx.save_for_backward(q_value, v, x, wrenches)
-        ctx.save_for_forward(q_value, v, x, wrenches)
-        y, lam = _call("constrained_dynamics", q_value, v, x, wrenches, references, guess,
-                       ctx.contacts, ctx.settings, restitution, first, *ctx.native)
-        # The derivatives start from these forces: the same solution, without refinements.
-        ctx.forces = lam.detach()
+        ctx.restitution, ctx.first = restitution, first
+        # Both solvers (recursive and direct) keep their factors for the backward
+        # (constrained_aba's and the impulses'), which then does not solve the dynamics again.
+        ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad)
+        if ctx.kept:
+            suffix = "_cuda" if q_value.is_cuda else ""
+            if first:
+                y, lam, *kept = _call("constrained_dynamics_keep" + suffix, q_value, v, x,
+                                      wrenches, references, guess, ctx.contacts, ctx.settings,
+                                      *ctx.native)
+            else:
+                y, lam, *kept = _call("impulse_dynamics_keep" + suffix, q_value, v, guess,
+                                      ctx.contacts, ctx.settings, restitution, *ctx.native)
+        else:
+            kept = []
+            y, lam = _call("constrained_dynamics", q_value, v, x, wrenches, references, guess,
+                           ctx.contacts, ctx.settings, restitution, first, *ctx.native)
+        # The derivatives start from the forces lam: the same solution, without refinements.
+        ctx.save_for_backward(q_value, v, x, wrenches, references, lam, *kept)
+        ctx.save_for_forward(q_value, v, x, wrenches, references, lam)
         return y, lam
 
     @staticmethod
     def backward(ctx, grad_y, grad_lambda):
         torch = _require_torch()
-        q_value, v, x, wrenches = ctx.saved_tensors
-        q_bar, v_bar, x_bar = _call("constrained_dynamics_vjp", q_value, v, x, wrenches,
-                                    ctx.references, ctx.forces, _tangent(torch, grad_y, v),
-                                    grad_lambda, ctx.contacts, ctx.settings, ctx.restitution,
-                                    ctx.first, *ctx.native)
+        q_value, v, x, wrenches, references, forces, *kept = ctx.saved_tensors
+        if ctx.kept and not ctx.first:
+            name = "impulse_dynamics_vjp_kept" + ("_cuda" if q_value.is_cuda else "")
+            q_bar, v_bar = _call(name, q_value, v, *kept, forces, _tangent(torch, grad_y, v),
+                                 grad_lambda, ctx.contacts, ctx.settings, ctx.restitution,
+                                 *ctx.native)
+            x_bar = None
+        elif ctx.kept:
+            y_bar = _tangent(torch, grad_y, v)
+            if q_value.is_cuda:
+                q_bar, v_bar, x_bar = _call("constrained_dynamics_vjp_kept_cuda", q_value, v, x,
+                                            wrenches, references, *kept, forces, y_bar,
+                                            grad_lambda, ctx.contacts, ctx.settings, *ctx.native)
+            else:
+                q_bar, v_bar, x_bar = _call("constrained_dynamics_vjp_kept", q_value, v, wrenches,
+                                            references, *kept, forces, y_bar,
+                                            grad_lambda, ctx.contacts, ctx.settings, *ctx.native)
+        else:
+            q_bar, v_bar, x_bar = _call("constrained_dynamics_vjp", q_value, v, x, wrenches,
+                                        references, forces, _tangent(torch, grad_y, v),
+                                        grad_lambda, ctx.contacts, ctx.settings, ctx.restitution,
+                                        ctx.first, *ctx.native)
         wrench_bar = None
         if ctx.first and wrenches is not None and ctx.needs_input_grad[4]:
             wrench_bar = _wrench_cotangent(ctx, q_value, x_bar, 1.0)
@@ -3537,11 +4710,12 @@ class _ConstrainedDynamicsImpl:
     @staticmethod
     def jvp(ctx, _q_value, dq, dv, dx, dwrenches, *_):
         torch = _require_torch()
-        q_value, v, x, wrenches = ctx.saved_tensors
-        return _call("constrained_dynamics_jvp", q_value, v, x, wrenches, ctx.references,
-                     ctx.forces, _tangent(torch, dq, v), _tangent(torch, dv, v),
-                     _tangent(torch, dx, x), _optional_tangent(torch, dwrenches, wrenches),
-                     ctx.contacts, ctx.settings, ctx.restitution, ctx.first, *ctx.native)
+        q_value, v, x, wrenches, references, forces = ctx.saved_tensors
+        _, _, dy, dlam = _call("constrained_dynamics_jvp", q_value, v, x, wrenches, references,
+                               forces, _tangent(torch, dq, v), _tangent(torch, dv, v),
+                               _tangent(torch, dx, x), _optional_tangent(torch, dwrenches, wrenches),
+                               ctx.contacts, ctx.settings, ctx.restitution, ctx.first, *ctx.native)
+        return dy, dlam
 
 
 def _constraint_guess(torch, contacts, guess, like, name):
@@ -3566,6 +4740,23 @@ def _constrained_dynamics(model, q, v, x, contacts, settings, references, restit
     guess = _constraint_guess(torch, contacts, guess, v,
                               "lambda_guess" if first else "impulse_guess")
     wrenches = _external_wrenches(torch, model, wrenches, v)
+    tracked = (v, x, *(() if wrenches is None else (wrenches,))) if first else (v,)
+    unpacked = _forward_only(torch, q_carrier, tracked)
+    if unpacked:
+        tans = _tangents(torch, unpacked)
+        q_primal = _forward_ad.unpack_dual(q_value).primal
+        v_primal, dq, dv = unpacked[1].primal, tans[0], tans[1]
+        if first:
+            x_primal, dx = unpacked[2].primal, tans[2]
+            w_primal = unpacked[3].primal if wrenches is not None else None
+            dw = tans[3] if wrenches is not None else None
+        else:
+            x_primal, dx, w_primal, dw = v_primal, dv, None, None
+        y, lam, dy, dlam = _call("constrained_dynamics_jvp", q_primal, v_primal, x_primal, w_primal,
+                                 references, guess, dq, dv, dx, dw, _handle(contacts),
+                                 _handle(settings), restitution, first, _handle(model),
+                                 _handle(spec))
+        return _forward_ad.make_dual(y, dy), _forward_ad.make_dual(lam, dlam)
     return _get_function(torch, _ConstrainedDynamicsImpl).apply(
         q_value, q_carrier, v, x, wrenches, model, contacts, settings, references, restitution,
         spec, first, guess)
@@ -3629,23 +4820,36 @@ class _StepImpl:
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, tau, forces, wrenches, model, contacts, dt, spec):
-        _bind(ctx, model, spec)
+        _bind(ctx, model, spec, contacts)
         ctx.contacts, ctx.dt = _handle(contacts), dt
-        q_next, v_next = _call("step", q_value, v, tau, forces, wrenches, ctx.contacts, dt,
-                               *ctx.native)
-        # Detached: an output kept on ctx would close a cycle through its grad_fn.
-        ctx.v_next = v_next.detach()
-        ctx.save_for_backward(q_value, v, tau, forces, wrenches)
+        # The step keeps its ABA's factorization for the backward (see _step_keep and
+        # _step_keep_cuda).
+        ctx.kept = ((("step_keep_cuda", "step_vjp_kept_cuda") if q_value.is_cuda
+                     else ("step_keep", "step_vjp_kept"))
+                    if _KEEP_FORWARD_STATE and any(ctx.needs_input_grad) else None)
+        if ctx.kept:
+            q_next, v_next, *kept = _call(ctx.kept[0], q_value, v, tau, forces, wrenches,
+                                          ctx.contacts, dt, *ctx.native)
+        else:
+            kept = []
+            q_next, v_next = _call("step", q_value, v, tau, forces, wrenches, ctx.contacts, dt,
+                                   *ctx.native)
+        ctx.save_for_backward(q_value, v, tau, forces, wrenches, v_next, *kept)
         ctx.save_for_forward(q_value, v, tau, forces, wrenches)
         ctx.mark_non_differentiable(q_next)
         return q_next, _step_carrier(_require_torch(), model, q_next), v_next
 
     @staticmethod
     def backward(ctx, _grad_value, grad_carrier, grad_v):
-        q_value, v, tau, forces, wrenches = ctx.saved_tensors
-        q_bar, v_bar, tau_bar, forces_bar = _call(
-            "step_vjp", q_value, v, tau, forces, wrenches, ctx.v_next, grad_carrier, grad_v,
-            ctx.contacts, ctx.dt, *ctx.native)
+        q_value, v, tau, forces, wrenches, v_next, *kept = ctx.saved_tensors
+        if ctx.kept:
+            q_bar, v_bar, tau_bar, forces_bar = _call(
+                ctx.kept[1], q_value, v, tau, forces, wrenches, *kept, v_next, grad_carrier,
+                grad_v, ctx.contacts, ctx.dt, *ctx.native)
+        else:
+            q_bar, v_bar, tau_bar, forces_bar = _call(
+                "step_vjp", q_value, v, tau, forces, wrenches, v_next, grad_carrier, grad_v,
+                ctx.contacts, ctx.dt, *ctx.native)
         wrench_bar = None
         if wrenches is not None and ctx.needs_input_grad[5]:
             wrench_bar = _wrench_cotangent(ctx, q_value, tau_bar, 1.0)
@@ -3656,7 +4860,7 @@ class _StepImpl:
     def jvp(ctx, _q_value, dq, dv, dtau, dforces, dwrenches, *_):
         torch = _require_torch()
         q_value, v, tau, forces, wrenches = ctx.saved_tensors
-        dq_next, dv_next = _call(
+        _, _, dq_next, dv_next = _call(
             "step_jvp", q_value, v, tau, forces, wrenches, _tangent(torch, dq, v),
             _tangent(torch, dv, v), _tangent(torch, dtau, tau),
             _optional_tangent(torch, dforces, forces),
@@ -3672,27 +4876,45 @@ class _ConstrainedStepImpl:
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, tau, forces, wrenches, model, contacts, settings,
                 references, guess, applied, dt, spec):
-        _bind(ctx, model, spec)
+        _bind(ctx, model, spec, contacts, settings, applied)
         ctx.contacts, ctx.settings, ctx.applied = _handle(contacts), _handle(settings), _handle(applied)
-        ctx.references, ctx.dt = references, dt
-        q_next, v_next, lam = _call("constrained_step", q_value, v, tau, forces, wrenches,
-                                    references, guess, ctx.contacts, ctx.settings, ctx.applied,
-                                    dt, *ctx.native)
-        # The derivatives start from these forces, as constrained_aba's (detached: an output kept
-        # on ctx would close a cycle through its grad_fn).
-        ctx.forces, ctx.v_next = lam.detach(), v_next.detach()
-        ctx.save_for_backward(q_value, v, tau, forces, wrenches)
-        ctx.save_for_forward(q_value, v, tau, forces, wrenches)
+        ctx.dt = dt
+        # As constrained_aba's: both solvers keep their factors for the backward.
+        ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad)
+        kept = []
+        if ctx.kept:
+            suffix = "_cuda" if q_value.is_cuda else ""
+            q_next, v_next, lam, *kept = _call(
+                "constrained_step_keep" + suffix, q_value, v, tau, forces, wrenches, references,
+                guess, ctx.contacts, ctx.settings, ctx.applied, dt, *ctx.native)
+        else:
+            q_next, v_next, lam = _call("constrained_step", q_value, v, tau, forces, wrenches,
+                                        references, guess, ctx.contacts, ctx.settings,
+                                        ctx.applied, dt, *ctx.native)
+        # The derivatives start from the forces lam, as constrained_aba's.
+        ctx.save_for_backward(q_value, v, tau, forces, wrenches, references, lam, v_next, *kept)
+        ctx.save_for_forward(q_value, v, tau, forces, wrenches, references, lam)
         ctx.mark_non_differentiable(q_next)
         return q_next, _step_carrier(_require_torch(), model, q_next), v_next, lam
 
     @staticmethod
     def backward(ctx, _grad_value, grad_carrier, grad_v, grad_lambda):
-        q_value, v, tau, forces, wrenches = ctx.saved_tensors
-        q_bar, v_bar, tau_bar, forces_bar = _call(
-            "constrained_step_vjp", q_value, v, tau, forces, wrenches, ctx.references, ctx.forces,
-            ctx.v_next, grad_carrier, grad_v, grad_lambda, ctx.contacts, ctx.settings,
-            ctx.applied, ctx.dt, *ctx.native)
+        q_value, v, tau, forces, wrenches, references, lam, v_next, *kept = ctx.saved_tensors
+        if ctx.kept and q_value.is_cuda:
+            q_bar, v_bar, tau_bar, forces_bar = _call(
+                "constrained_step_vjp_kept_cuda", q_value, v, tau, forces, wrenches,
+                references, *kept, lam, v_next, grad_carrier, grad_v, grad_lambda,
+                ctx.contacts, ctx.settings, ctx.applied, ctx.dt, *ctx.native)
+        elif ctx.kept:
+            q_bar, v_bar, tau_bar, forces_bar = _call(
+                "constrained_step_vjp_kept", q_value, v, forces, wrenches, references, *kept,
+                lam, v_next, grad_carrier, grad_v, grad_lambda, ctx.contacts,
+                ctx.settings, ctx.applied, ctx.dt, *ctx.native)
+        else:
+            q_bar, v_bar, tau_bar, forces_bar = _call(
+                "constrained_step_vjp", q_value, v, tau, forces, wrenches, references,
+                lam, v_next, grad_carrier, grad_v, grad_lambda, ctx.contacts,
+                ctx.settings, ctx.applied, ctx.dt, *ctx.native)
         wrench_bar = None
         if wrenches is not None and ctx.needs_input_grad[5]:
             wrench_bar = _wrench_cotangent(ctx, q_value, tau_bar, 1.0)
@@ -3702,9 +4924,9 @@ class _ConstrainedStepImpl:
     @staticmethod
     def jvp(ctx, _q_value, dq, dv, dtau, dforces, dwrenches, *_):
         torch = _require_torch()
-        q_value, v, tau, forces, wrenches = ctx.saved_tensors
-        dq_next, dv_next, dlam = _call(
-            "constrained_step_jvp", q_value, v, tau, forces, wrenches, ctx.references, ctx.forces,
+        q_value, v, tau, forces, wrenches, references, lam = ctx.saved_tensors
+        _, _, _, dq_next, dv_next, dlam = _call(
+            "constrained_step_jvp", q_value, v, tau, forces, wrenches, references, lam,
             _tangent(torch, dq, v), _tangent(torch, dv, v), _tangent(torch, dtau, tau),
             _optional_tangent(torch, dforces, forces),
             _optional_tangent(torch, dwrenches, wrenches), ctx.contacts, ctx.settings,
@@ -3737,6 +4959,24 @@ def step(model: Any, q: Any, v: Any, tau: Any, dt: float, *, external_forces: An
                                                threads_per_block, workspace)
     forces = None if contacts is None else _contact_forces(torch, contacts, contact_forces, v)
     wrenches = _external_wrenches(torch, model, external_forces, v)
+    extra = [t for t in (forces, wrenches) if t is not None]
+    unpacked = _forward_only(torch, q_carrier, (v, tau, *extra))
+    if unpacked:
+        dq, dv, dtau, *rest = _tangents(torch, unpacked)
+        q_primal = _forward_ad.unpack_dual(q_value).primal
+        v_primal, tau_primal = unpacked[1].primal, unpacked[2].primal
+        idx = 0
+        f_primal = unpacked[3 + idx].primal if forces is not None else None
+        df = rest[idx] if forces is not None else None
+        if forces is not None:
+            idx += 1
+        w_primal = unpacked[3 + idx].primal if wrenches is not None else None
+        dw = rest[idx] if wrenches is not None else None
+        q_next, v_next, dq_next, dv_next = _call(
+            "step_jvp", q_primal, v_primal, tau_primal, f_primal, w_primal, dq, dv, dtau, df, dw,
+            _handle(contacts), dt, _handle(model), _handle(spec))
+        carrier = _forward_ad.make_dual(_step_carrier(torch, model, q_next), dq_next)
+        return _step_result(model, q, q_next, carrier), _forward_ad.make_dual(v_next, dv_next)
     value, carrier, v_next = _get_function(torch, _StepImpl).apply(
         q_value, q_carrier, v, tau, forces, wrenches, model, contacts, dt, spec)
     return _step_result(model, q, value, carrier), v_next
@@ -3765,6 +5005,26 @@ def constrained_step(model: Any, contacts: Any, q: Any, v: Any, tau: Any, dt: fl
     guess = _constraint_guess(torch, contacts, lambda_guess, v, "lambda_guess")
     forces = None if applied is None else _contact_forces(torch, applied, applied_forces, v)
     wrenches = _external_wrenches(torch, model, external_forces, v)
+    extra = [t for t in (forces, wrenches) if t is not None]
+    unpacked = _forward_only(torch, q_carrier, (v, tau, *extra))
+    if unpacked:
+        dq, dv, dtau, *rest = _tangents(torch, unpacked)
+        q_primal = _forward_ad.unpack_dual(q_value).primal
+        v_primal, tau_primal = unpacked[1].primal, unpacked[2].primal
+        idx = 0
+        f_primal = unpacked[3 + idx].primal if forces is not None else None
+        df = rest[idx] if forces is not None else None
+        if forces is not None:
+            idx += 1
+        w_primal = unpacked[3 + idx].primal if wrenches is not None else None
+        dw = rest[idx] if wrenches is not None else None
+        q_next, v_next, lam, dq_next, dv_next, dlam = _call(
+            "constrained_step_jvp", q_primal, v_primal, tau_primal, f_primal, w_primal,
+            references, guess, dq, dv, dtau, df, dw, _handle(contacts), _handle(settings),
+            _handle(applied), dt, _handle(model), _handle(spec))
+        carrier = _forward_ad.make_dual(_step_carrier(torch, model, q_next), dq_next)
+        return (_step_result(model, q, q_next, carrier), _forward_ad.make_dual(v_next, dv_next),
+                _forward_ad.make_dual(lam, dlam))
     value, carrier, v_next, lam = _get_function(torch, _ConstrainedStepImpl).apply(
         q_value, q_carrier, v, tau, forces, wrenches, model, contacts, settings, references,
         guess, applied, dt, spec)
@@ -3787,15 +5047,16 @@ def _integrate(q, v, dt, model, spec):
 
 
 @_native("integrate_jvp(Tensor q, Tensor v, Tensor dq, Tensor dv, float dt, int model, int spec) "
-         "-> Tensor", _shaped(_like(1)))
+         "-> (Tensor, Tensor)", _shaped(_Q, _like(1)))
 def _integrate_jvp(q, v, dq, dv, dt, model, spec):
-    """dq_next, tangent-shaped (batch, nv)."""
+    """(q_next, dq_next), dq_next tangent-shaped (batch, nv)."""
     batch = _call_workspace(model, spec, v)
     if v.is_cuda:
         return _cuda.integrate_jvp_cuda(batch, q.contiguous(), v.contiguous(), dt,
-                                        dq.contiguous(), dv.contiguous(), stream=_stream(v))[1]
-    return _from_host(_batch.integrate_jvp(
-        batch, _host_array(q), _host_array(v), dt, _host_array(dq), _host_array(dv))[1], v)
+                                        dq.contiguous(), dv.contiguous(), stream=_stream(v))
+    q_next, dq_next = _batch.integrate_jvp(
+        batch, _host_array(q), _host_array(v), dt, _host_array(dq), _host_array(dv))
+    return _from_host(q_next, v), _from_host(dq_next, v)
 
 
 @_native("integrate_vjp(Tensor q, Tensor v, Tensor q_next_bar, float dt, int model, int spec) "
@@ -3821,15 +5082,16 @@ def _difference(q0, q1, model, spec):
 
 
 @_native("difference_jvp(Tensor q0, Tensor q1, Tensor dq0, Tensor dq1, int model, int spec) "
-         "-> Tensor", _shaped(_like(2)))
+         "-> (Tensor, Tensor)", _shaped(_like(2), _like(2)))
 def _difference_jvp(q0, q1, dq0, dq1, model, spec):
     batch = _call_workspace(model, spec, q0)
     if q0.is_cuda:
         return _cuda.difference_jvp_cuda(batch, q0.contiguous(), q1.contiguous(),
                                          dq0.contiguous(), dq1.contiguous(),
-                                         stream=_stream(q0))[1]
-    return _from_host(_batch.difference_jvp(
-        batch, _host_array(q0), _host_array(q1), _host_array(dq0), _host_array(dq1))[1], q0)
+                                         stream=_stream(q0))
+    val, tan = _batch.difference_jvp(
+        batch, _host_array(q0), _host_array(q1), _host_array(dq0), _host_array(dq1))
+    return _from_host(val, q0), _from_host(tan, q0)
 
 
 @_native("difference_vjp(Tensor q0, Tensor q1, Tensor v_bar, int model, int spec) "
@@ -3859,17 +5121,18 @@ def _interpolate(q0, q1, alpha, model, spec):
 
 
 @_native("interpolate_jvp(Tensor q0, Tensor q1, Tensor alpha, Tensor dq0, Tensor dq1, "
-         "Tensor dalpha, int model, int spec) -> Tensor", _shaped(_like(3)))
+         "Tensor dalpha, int model, int spec) -> (Tensor, Tensor)", _shaped(_Q, _like(3)))
 def _interpolate_jvp(q0, q1, alpha, dq0, dq1, dalpha, model, spec):
-    """dq, tangent-shaped (batch, nv)."""
+    """(q, dq), dq tangent-shaped (batch, nv)."""
     batch = _call_workspace(model, spec, q0)
     if q0.is_cuda:
         return _cuda.interpolate_jvp_cuda(batch, q0.contiguous(), q1.contiguous(), float(alpha),
                                           dq0.contiguous(), dq1.contiguous(), float(dalpha),
-                                          stream=_stream(q0))[1]
-    return _from_host(_batch.interpolate_jvp(
+                                          stream=_stream(q0))
+    val, tan = _batch.interpolate_jvp(
         batch, _host_array(q0), _host_array(q1), float(alpha), _host_array(dq0),
-        _host_array(dq1), float(dalpha))[1], q0)
+        _host_array(dq1), float(dalpha))
+    return _from_host(val, q0), _from_host(tan, q0)
 
 
 @_native("interpolate_vjp(Tensor q0, Tensor q1, Tensor alpha, Tensor q_bar, int model, int spec) "
@@ -3915,7 +5178,7 @@ class _IntegrateImpl:
         torch = _require_torch()
         q_value, v = ctx.saved_tensors
         return None, _call("integrate_jvp", q_value, v, _tangent(torch, dq, v),
-                           _tangent(torch, dv, v), ctx.dt, *ctx.native)
+                           _tangent(torch, dv, v), ctx.dt, *ctx.native)[1]
 
 
 class _DifferenceImpl:
@@ -3940,7 +5203,7 @@ class _DifferenceImpl:
         q0_value, q1_value = ctx.saved_tensors
         like = q0_value.new_empty(q0_value.shape[0], _model_layout(ctx.objects[0]).nv)
         return _call("difference_jvp", q0_value, q1_value, _tangent(torch, dq0, like),
-                     _tangent(torch, dq1, like), *ctx.native)
+                     _tangent(torch, dq1, like), *ctx.native)[1]
 
 
 class _InterpolateImpl:
@@ -3970,7 +5233,7 @@ class _InterpolateImpl:
         like = q0_value.new_empty(q0_value.shape[0], _model_layout(ctx.objects[0]).nv)
         return None, _call("interpolate_jvp", q0_value, q1_value, alpha,
                            _tangent(torch, dq0, like), _tangent(torch, dq1, like),
-                           _tangent(torch, dalpha, alpha), *ctx.native)
+                           _tangent(torch, dalpha, alpha), *ctx.native)[1]
 
 
 def _configuration_pair(model, q0, q1, threads, threads_per_block, workspace):
@@ -3993,6 +5256,13 @@ def integrate(model: Any, q: Any, v: Any, dt: float = 1.0, *, threads: int = 0,
     dt = _step_dt(dt)
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
     _check_state(torch, v, "v", _model_layout(model).nv, q_value)
+    unpacked = _forward_only(torch, q_carrier, (v,))
+    if unpacked:
+        dq, dv = _tangents(torch, unpacked)
+        q_next, dq_next = _call("integrate_jvp", _forward_ad.unpack_dual(q_value).primal,
+                                unpacked[1].primal, dq, dv, dt, _handle(model), _handle(spec))
+        carrier = _forward_ad.make_dual(_step_carrier(torch, model, q_next), dq_next)
+        return _step_result(model, q, q_next, carrier)
     value, carrier = _get_function(torch, _IntegrateImpl).apply(q_value, q_carrier, v, model, dt,
                                                                 spec)
     return _step_result(model, q, value, carrier)
@@ -4007,6 +5277,13 @@ def difference(model: Any, q0: Any, q1: Any, *, threads: int = 0, threads_per_bl
     torch = _require_torch()
     q0_value, q0_carrier, q1_value, q1_carrier, spec = _configuration_pair(
         model, q0, q1, threads, threads_per_block, workspace)
+    unpacked = _forward_only(torch, q0_carrier, (q1_carrier,))
+    if unpacked:
+        dq0, dq1 = _tangents(torch, unpacked)
+        val, tan = _call("difference_jvp", _forward_ad.unpack_dual(q0_value).primal,
+                         _forward_ad.unpack_dual(q1_value).primal, dq0, dq1,
+                         _handle(model), _handle(spec))
+        return _forward_ad.make_dual(val, tan)
     return _get_function(torch, _DifferenceImpl).apply(q0_value, q0_carrier, q1_value,
                                                        q1_carrier, model, spec)
 
@@ -4026,8 +5303,17 @@ def interpolate(model: Any, q0: Any, q1: Any, alpha: Any, *, threads: int = 0,
     if alpha.numel() != 1:
         raise ValueError(f"alpha must be a number or a 0-dim tensor; got shape "
                          f"{tuple(alpha.shape)}")
+    alpha = alpha.reshape(())
+    unpacked = _forward_only(torch, q0_carrier, (q1_carrier, alpha))
+    if unpacked:
+        dq0, dq1, dalpha = _tangents(torch, unpacked)
+        q_out, dq_out = _call("interpolate_jvp", _forward_ad.unpack_dual(q0_value).primal,
+                              _forward_ad.unpack_dual(q1_value).primal, unpacked[2].primal,
+                              dq0, dq1, dalpha, _handle(model), _handle(spec))
+        carrier = _forward_ad.make_dual(_step_carrier(torch, model, q_out), dq_out)
+        return _step_result(model, q0, q_out, carrier)
     value, carrier = _get_function(torch, _InterpolateImpl).apply(
-        q0_value, q0_carrier, q1_value, q1_carrier, alpha.reshape(()), model, spec)
+        q0_value, q0_carrier, q1_value, q1_carrier, alpha, model, spec)
     return _step_result(model, q0, value, carrier)
 
 
@@ -4059,7 +5345,9 @@ _PRODUCT_ARGUMENTS = {
     "generalized_gravity": ((), (), ("nv",)),
     "generalized_gravity_jvp": (("dq",), (), ("nv", "nv")),
     "generalized_gravity_vjp": (("y_bar",), (), ("nv", "nv")),
+    "potential_energy": ((), (), (None,)),
     "potential_energy_vjp": ((), (), (None, "nv")),
+    "kinetic_energy": (("v",), (), (None,)),
     "kinetic_energy_vjp": (("v",), (), (None, "nv", "nv")),
     "coriolis_matvec": (("v", "x"), (), ("nv",)),
     "coriolis_transpose_matvec": (("v", "x"), (), ("nv",)),
@@ -4124,7 +5412,8 @@ def _product_native(name: str) -> None:
                 batch, *[array.contiguous() for array in arrays[len(coordinates):]], stream=stream,
                 out=_take_out() if out else None)
         if outputs[0] is None:   # an energy: (batch,) on either device
-            result = (result[0].reshape(-1), *result[1:])
+            result = (result.reshape(-1) if len(outputs) == 1
+                      else (result[0].reshape(-1), *result[1:]))
         return result
 
     def shape(q, *rest):
@@ -4141,6 +5430,198 @@ def _product_native(name: str) -> None:
 for _name in _PRODUCT_ARGUMENTS:
     _product_native(_name)
 del _name
+
+
+def _centroidal_momentum_keep_shape(q, v, model, spec):
+    """`centroidal_momentum_keep`'s outputs: h, and the kept array of 6 entries per robot and the
+    parameter version (8 bytes)."""
+    return v.new_empty((v.shape[0], 6)), v.new_empty((v.shape[0] * 6 + 8 // v.element_size(),))
+
+
+@_native("centroidal_momentum_keep(Tensor q, Tensor v, int model, int spec) -> (Tensor, Tensor)",
+         _centroidal_momentum_keep_shape)
+def _centroidal_momentum_keep(q, v, model, spec):
+    """`centroidal_momentum` on the CPU, also returning what `centroidal_momentum_vjp_kept` needs:
+    the center of mass and its velocity, and the parameter version (as `_aba_keep`)."""
+    h, kept = _batch._centroidal_momentum_keep_center(_call_workspace(model, spec, v),
+                                                      _host_array(q), _host_array(v))
+    return _from_host(h, v), _require_torch().from_numpy(kept)
+
+
+@_native("centroidal_momentum_vjp_kept(Tensor q, Tensor v, Tensor kept, Tensor h_bar, int model, "
+         "int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _centroidal_momentum_vjp_kept(q, v, kept, h_bar, model, spec):
+    """`centroidal_momentum_vjp` on the CPU from what `centroidal_momentum_keep` returned for the
+    same inputs (no composite center or momentum sweeps)."""
+    q_bar, v_bar = _batch._centroidal_momentum_vjp_from_center(
+        _call_workspace(model, spec, v), _host_array(q), _host_array(v), _host(kept),
+        _host_array(h_bar))
+    return _from_host(q_bar, v), _from_host(v_bar, v)
+
+
+def _centroidal_momentum_keep_cuda_shape(q, v, model, spec):
+    torch = _require_torch()
+    return (v.new_empty((v.shape[0], 6)), v.new_empty((v.shape[0] * 6,)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("centroidal_momentum_keep_cuda(Tensor q, Tensor v, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _centroidal_momentum_keep_cuda_shape)
+def _centroidal_momentum_keep_cuda(q, v, model, spec):
+    """`centroidal_momentum` on CUDA, also returning the center of mass and its velocity on the
+    device, and the parameter version on the host (as `_aba_keep_cuda`)."""
+    batch = _call_workspace(model, spec, v)
+    stream = _stream(v)
+    kept = v.new_empty((v.shape[0] * 6,))
+    _upload_state(batch, stream, q, v=v)
+    h = _cuda._centroidal_momentum_keep_center_cuda(batch, kept.data_ptr(), kept.numel(),
+                                                    stream=stream)
+    return h, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("centroidal_momentum_vjp_kept_cuda(Tensor q, Tensor v, Tensor kept, Tensor version, "
+         "Tensor h_bar, int model, int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _centroidal_momentum_vjp_kept_cuda(q, v, kept, version, h_bar, model, spec):
+    """`centroidal_momentum_vjp` on CUDA from what `centroidal_momentum_keep_cuda` returned for the
+    same inputs."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(h_bar, version, model, spec)
+    batch = _call_workspace(model, spec, v)
+    stream = _stream(v)
+    _upload_state(batch, stream, q, v=v)
+    return _cuda._centroidal_momentum_vjp_from_center_cuda(
+        batch, kept.data_ptr(), kept.numel(), h_bar.contiguous(), stream=stream)
+
+
+def _centroidal_map_transpose_matvec_keep_shape(q, f, model, spec):
+    nv = _OBJECTS[model].nv
+    return f.new_empty((f.shape[0], nv)), f.new_empty((f.shape[0] * 6 + 8 // f.element_size(),))
+
+
+def _centroidal_map_transpose_matvec_vjp_shape(q, f, *rest):
+    nv = _OBJECTS[rest[-2]].nv
+    return f.new_empty((f.shape[0], nv)), f.new_empty((f.shape[0], 6))
+
+
+@_native("centroidal_map_transpose_matvec_keep(Tensor q, Tensor f, int model, int spec) "
+         "-> (Tensor, Tensor)", _centroidal_map_transpose_matvec_keep_shape)
+def _centroidal_map_transpose_matvec_keep(q, f, model, spec):
+    """`centroidal_map_transpose_matvec` on the CPU, also returning the center of mass, inverse
+    mass, and parameter version."""
+    y, kept = _batch._centroidal_map_transpose_matvec_keep_center(
+        _call_workspace(model, spec, f), _host_array(q),
+        np.ascontiguousarray(_host_array(f)))
+    return _from_host(y, f), _require_torch().from_numpy(kept)
+
+
+@_native("centroidal_map_transpose_matvec_vjp_kept(Tensor q, Tensor f, Tensor kept, Tensor y_bar, "
+         "int model, int spec) -> (Tensor, Tensor)", _centroidal_map_transpose_matvec_vjp_shape)
+def _centroidal_map_transpose_matvec_vjp_kept(q, f, kept, y_bar, model, spec):
+    """`centroidal_map_transpose_matvec_vjp` on the CPU from what
+    `centroidal_map_transpose_matvec_keep` returned for the same inputs."""
+    q_bar, f_bar = _batch._centroidal_map_transpose_matvec_vjp_from_center(
+        _call_workspace(model, spec, f), _host_array(q),
+        np.ascontiguousarray(_host_array(f)), _host(kept), _host_array(y_bar))
+    return _from_host(q_bar, f), _from_host(f_bar, f)
+
+
+def _centroidal_map_transpose_matvec_keep_cuda_shape(q, f, model, spec):
+    torch = _require_torch()
+    nv = _OBJECTS[model].nv
+    return (f.new_empty((f.shape[0], nv)), f.new_empty((f.shape[0] * 6,)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("centroidal_map_transpose_matvec_keep_cuda(Tensor q, Tensor f, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _centroidal_map_transpose_matvec_keep_cuda_shape)
+def _centroidal_map_transpose_matvec_keep_cuda(q, f, model, spec):
+    """`centroidal_map_transpose_matvec` on CUDA, also returning the center of mass and inverse
+    mass on the device, and the parameter version on the host."""
+    batch = _call_workspace(model, spec, f)
+    stream = _stream(f)
+    kept = f.new_empty((f.shape[0] * 6,))
+    _upload_state(batch, stream, q)
+    y = _cuda._centroidal_map_transpose_matvec_keep_center_cuda(
+        batch, f.contiguous(), kept.data_ptr(), kept.numel(), stream=stream)
+    return y, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("centroidal_map_transpose_matvec_vjp_kept_cuda(Tensor q, Tensor f, Tensor kept, "
+         "Tensor version, Tensor y_bar, int model, int spec) -> (Tensor, Tensor)",
+         _centroidal_map_transpose_matvec_vjp_shape)
+def _centroidal_map_transpose_matvec_vjp_kept_cuda(q, f, kept, version, y_bar, model, spec):
+    """`centroidal_map_transpose_matvec_vjp` on CUDA from what
+    `centroidal_map_transpose_matvec_keep_cuda` returned for the same inputs."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(y_bar, version, model, spec)
+    batch = _call_workspace(model, spec, f)
+    stream = _stream(f)
+    _upload_state(batch, stream, q, cotangents={"tau_bar": y_bar})
+    return _cuda._centroidal_map_transpose_matvec_vjp_from_center_cuda(
+        batch, kept.data_ptr(), kept.numel(), f.contiguous(), stream=stream)
+
+
+def _centroidal_rate_keep_shape(q, v, a, model, spec):
+    return v.new_empty((v.shape[0], 6)), v.new_empty((v.shape[0] * 6 + 8 // v.element_size(),))
+
+
+@_native("centroidal_momentum_time_variation_keep(Tensor q, Tensor v, Tensor a, int model, "
+         "int spec) -> (Tensor, Tensor)", _centroidal_rate_keep_shape)
+def _centroidal_rate_keep(q, v, a, model, spec):
+    """`centroidal_momentum_time_variation` (dh only) on the CPU, also returning (c, dl / M) and
+    the parameter version."""
+    dh, kept = _batch._centroidal_momentum_time_variation_keep_center(
+        _call_workspace(model, spec, v), _host_array(q), _host_array(v), _host_array(a))
+    return _from_host(dh, v), _require_torch().from_numpy(kept)
+
+
+@_native("centroidal_momentum_time_variation_vjp_kept(Tensor q, Tensor v, Tensor a, Tensor kept, "
+         "Tensor dh_bar, int model, int spec) -> (Tensor, Tensor, Tensor)",
+         _shaped(_NV, _NV, _NV))
+def _centroidal_rate_vjp_kept(q, v, a, kept, dh_bar, model, spec):
+    """`centroidal_momentum_time_variation_vjp` on the CPU from what
+    `centroidal_momentum_time_variation_keep` returned."""
+    q_bar, v_bar, a_bar = _batch._centroidal_momentum_time_variation_vjp_from_center(
+        _call_workspace(model, spec, v), _host_array(q), _host_array(v), _host_array(a),
+        _host(kept), _host_array(dh_bar))
+    return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(a_bar, v)
+
+
+def _centroidal_rate_keep_cuda_shape(q, v, a, model, spec):
+    torch = _require_torch()
+    per_robot = _cuda._rnea_kept_entries_cuda(_OBJECTS[model], 1) + 6
+    return (v.new_empty((v.shape[0], 6)), v.new_empty((per_robot * v.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("centroidal_momentum_time_variation_keep_cuda(Tensor q, Tensor v, Tensor a, int model, "
+         "int spec) -> (Tensor, Tensor, Tensor)", _centroidal_rate_keep_cuda_shape)
+def _centroidal_rate_keep_cuda(q, v, a, model, spec):
+    """`centroidal_momentum_time_variation` (dh only) on CUDA, also returning its per-body state
+    and (c, dl / M) on the device, and parameter version on the host."""
+    batch = _call_workspace(model, spec, v)
+    stream = _stream(v)
+    entries = _cuda._rnea_kept_entries_cuda(_OBJECTS[model], v.shape[0]) + v.shape[0] * 6
+    kept = v.new_empty((entries,))
+    _upload_state(batch, stream, q, v=v, a=a)
+    dh = _cuda._centroidal_momentum_time_variation_keep_state_cuda(
+        batch, kept.data_ptr(), kept.numel(), stream=stream)
+    return dh, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("centroidal_momentum_time_variation_vjp_kept_cuda(Tensor q, Tensor v, Tensor a, "
+         "Tensor kept, Tensor version, Tensor dh_bar, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _shaped(_NV, _NV, _NV))
+def _centroidal_rate_vjp_kept_cuda(q, v, a, kept, version, dh_bar, model, spec):
+    """`centroidal_momentum_time_variation_vjp` on CUDA from what
+    `centroidal_momentum_time_variation_keep_cuda` returned."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(dh_bar, version, model, spec)
+    batch = _call_workspace(model, spec, v)
+    stream = _stream(v)
+    _upload_state(batch, stream, q, v=v, a=a)
+    return _cuda._centroidal_momentum_time_variation_vjp_from_state_cuda(
+        batch, kept.data_ptr(), kept.numel(), dh_bar.contiguous(), stream=stream)
 
 
 # ---- dense derivatives and the centroidal map ---------------------------------------------------
@@ -4165,10 +5646,11 @@ def _coriolis_matrix_vjp(q, v, bar, model, spec):
 
 
 @_native("coriolis_matrix_jvp(Tensor q, Tensor v, Tensor dq, Tensor dv, int model, int spec) "
-         "-> Tensor", _model_shaped(4, _rows("nv", "nv")))
+         "-> (Tensor, Tensor)", _model_shaped(4, _rows("nv", "nv"), _rows("nv", "nv")))
 def _coriolis_matrix_jvp(q, v, dq, dv, model, spec):
-    tangent = _tangent_of(_dense_native(q, model, spec, "coriolis_matrix_jvp", v=v, dq=dq, dv=dv))
-    return tangent.reshape(q.shape[0], v.shape[1], v.shape[1])
+    value, tangent = _dense_native(q, model, spec, "coriolis_matrix_jvp", v=v, dq=dq, dv=dv)
+    shape = (q.shape[0], v.shape[1], v.shape[1])
+    return value.reshape(shape), tangent.reshape(shape)
 
 
 def _dense_native(q, model, spec, name, *, v=None, dq=None, dv=None, bar=None):
@@ -4232,12 +5714,21 @@ def _centroidal_map_time_variation_vjp(q, v, bar, model, spec):
     return _dense_native(q, model, spec, "centroidal_map_time_variation_vjp", v=v, bar=bar)
 
 
+@_native("centroidal_map_jvp(Tensor q, Tensor dq, int model, int spec) -> (Tensor, Tensor)",
+         _model_shaped(2, _rows("nv", 6), _rows("nv", 6)))
+def _centroidal_map_jvp(q, dq, model, spec):
+    value, tangent = _dense_native(q, model, spec, "centroidal_map_jvp", dq=dq)
+    shape = (q.shape[0], -1, 6)
+    return value.reshape(shape), tangent.reshape(shape)
+
+
 @_native("centroidal_map_time_variation_jvp(Tensor q, Tensor v, Tensor dq, Tensor dv, int model, "
-         "int spec) -> Tensor", _model_shaped(4, _rows("nv", 6)))
+         "int spec) -> (Tensor, Tensor)", _model_shaped(4, _rows("nv", 6), _rows("nv", 6)))
 def _centroidal_map_time_variation_jvp(q, v, dq, dv, model, spec):
-    rate = _tangent_of(_dense_native(q, model, spec, "centroidal_map_time_variation_jvp", v=v,
-                                     dq=dq, dv=dv))
-    return rate.reshape(q.shape[0], -1, 6)
+    value, rate = _dense_native(q, model, spec, "centroidal_map_time_variation_jvp", v=v,
+                                dq=dq, dv=dv)
+    shape = (q.shape[0], -1, 6)
+    return value.reshape(shape), rate.reshape(shape)
 
 
 _MAP_STATE = (_rows("nv", 6), _rows(6, 6), _rows(6))
@@ -4282,18 +5773,19 @@ def _centroidal_map_state_vjp(q, v, map_bar, inertia_bar, momentum_bar, model, s
 
 
 @_native("centroidal_map_state_jvp(Tensor q, Tensor v, Tensor dq, Tensor dv, int model, int spec) "
-         "-> (Tensor, Tensor, Tensor)", _model_shaped(4, *_MAP_STATE))
+         "-> (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor)",
+         _model_shaped(4, *_MAP_STATE, *_MAP_STATE))
 def _centroidal_map_state_jvp(q, v, dq, dv, model, spec):
     batch = _call_workspace(model, spec, q)
     if not q.is_cuda:
-        _, tangent = _batch.centroidal_map_jvp(
+        primal, tangent = _batch.centroidal_map_jvp(
             batch, _host_array(q), *[np.ascontiguousarray(_host_array(value))
                                      for value in (dq, v, dv)])
-        return _map_state(q, tangent)
+        return (*_map_state(q, primal), *_map_state(q, tangent))
     stream = _stream(q)
     _upload_state(batch, stream, q, v=v, tangents={"dq": dq, "dv": dv})
-    _, tangent = _cuda.centroidal_map_jvp_cuda(batch, velocity=True, stream=stream)
-    return _map_state(q, tangent)
+    primal, tangent = _cuda.centroidal_map_jvp_cuda(batch, velocity=True, stream=stream)
+    return (*_map_state(q, primal), *_map_state(q, tangent))
 
 
 # ---- the center of mass ----------------------------------------------------------------------------
@@ -4319,37 +5811,47 @@ def _center_of_mass_vjp(q, com_bar, model, spec):
                                                              _host_array(com_bar)), q)
 
 
-@_native("center_of_mass_jvp(Tensor q, Tensor dq, int model, int spec) -> Tensor",
-         _model_shaped(2, _rows(3)))
+@_native("center_of_mass_jvp(Tensor q, Tensor dq, int model, int spec) -> (Tensor, Tensor)",
+         _model_shaped(2, _rows(3), _rows(3)))
 def _center_of_mass_jvp(q, dq, model, spec):
-    """J_com dq: the center-of-mass velocity at v = dq."""
+    """(com, J_com dq): the center of mass and its velocity at v = dq."""
     batch = _call_workspace(model, spec, q)
     if q.is_cuda:
         stream = _stream(q)
         _upload_state(batch, stream, q, tangents={"dq": dq})
-        return _cuda.center_of_mass_jvp_cuda(batch, stream=stream)[1]
-    return _from_host(_batch.center_of_mass_jvp(batch, _host_array(q), _host_array(dq))[1], q)
+        return _cuda.center_of_mass_jvp_cuda(batch, stream=stream)
+    com, dcom = _batch.center_of_mass_jvp(batch, _host_array(q), _host_array(dq))
+    return _from_host(com, q), _from_host(dcom, q)
 
 
-@_native("center_of_mass_jacobian(Tensor q, Tensor? dq, int model, int spec) -> Tensor",
-         _model_shaped(2, _rows("nv", 3)))
-def _center_of_mass_jacobian(q, dq, model, spec):
-    """J_com as (batch, nv, 3), the native columns, or with `dq` its tangent."""
+@_native("center_of_mass_jacobian(Tensor q, int model, int spec) -> Tensor",
+         _model_shaped(1, _rows("nv", 3)))
+def _center_of_mass_jacobian(q, model, spec):
+    """J_com as (batch, nv, 3), the native columns."""
     batch = _call_workspace(model, spec, q)
     if q.is_cuda:
         stream = _stream(q)
-        if dq is None:
-            _upload_state(batch, stream, q)
-            result = _cuda.center_of_mass_jacobian_cuda(batch, stream=stream)
-        else:
-            _upload_state(batch, stream, q, tangents={"dq": dq})
-            result = _cuda.center_of_mass_jacobian_jvp_cuda(batch, stream=stream)[1]
-    elif dq is None:
-        result = _from_host(_batch.center_of_mass_jacobian(batch, _host_array(q)), q)
+        _upload_state(batch, stream, q)
+        result = _cuda.center_of_mass_jacobian_cuda(batch, stream=stream)
     else:
-        result = _from_host(_batch.center_of_mass_jacobian_jvp(
-            batch, _host_array(q), _host_array(dq))[1], q)
+        result = _from_host(_batch.center_of_mass_jacobian(batch, _host_array(q)), q)
     return result.reshape(q.shape[0], -1, 3)
+
+
+@_native("center_of_mass_jacobian_jvp(Tensor q, Tensor dq, int model, int spec) -> (Tensor, Tensor)",
+         _model_shaped(2, _rows("nv", 3), _rows("nv", 3)))
+def _center_of_mass_jacobian_jvp(q, dq, model, spec):
+    """(J_com, dJ_com) as (batch, nv, 3) each."""
+    batch = _call_workspace(model, spec, q)
+    if q.is_cuda:
+        stream = _stream(q)
+        _upload_state(batch, stream, q, tangents={"dq": dq})
+        values, tangent = _cuda.center_of_mass_jacobian_jvp_cuda(batch, stream=stream)
+    else:
+        values, tangent = _batch.center_of_mass_jacobian_jvp(batch, _host_array(q), _host_array(dq))
+        values, tangent = _from_host(values, q), _from_host(tangent, q)
+    shape = (q.shape[0], -1, 3)
+    return values.reshape(shape), tangent.reshape(shape)
 
 
 @_native("center_of_mass_jacobian_vjp(Tensor q, Tensor bar, int model, int spec) -> Tensor",
@@ -4383,13 +5885,16 @@ class _Runner:
         return _call(name, self.q, *args, *self.ctx.native)
 
 
-def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cotangent, tangent):
+def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cotangent, tangent,
+                  fused=None):
     """A differentiable op from its closed forms. `apply` takes (q_value, q_carrier, *inputs, model,
     spec), on either device; q_value is what the algorithms read and q_carrier what the gradient
     goes to, as for the other dynamics ops. `primal(run, **inputs)`, `cotangent(run, grad,
     **inputs)` and `tangent(run, dq, tangents, **inputs)` call the native products through
     `run(name, **arrays)` (a `_Runner`), which already holds the configuration. A primal that
-    returns a tuple gets a tuple of gradients in `cotangent`, and `tangent` returns one too."""
+    returns a tuple gets a tuple of gradients in `cotangent`, and `tangent` returns one too.
+    `fused(run, dq, tangents, **inputs)`, when given, is (primal, tangent) from one native call,
+    which forward mode alone runs instead of the Function (see `_apply_product`)."""
     names = tuple(key for key, _ in inputs)
 
     @_tracks_parameters
@@ -4399,12 +5904,24 @@ def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cota
             values, (model, spec) = rest[:len(names)], rest[len(names):]
             ctx.nv = _model_layout(model).nv
             _bind(ctx, model, spec)
-            ctx.save_for_backward(q_value, *values)
             ctx.save_for_forward(q_value, *values)
+            # As for the dynamics ops: where the product has one, its forward keeps what its
+            # backward needs (see _KEPT_NATIVES).
+            ctx.kept = (_KEPT_NATIVES.get((name, q_value.is_cuda))
+                        if _KEEP_FORWARD_STATE and any(ctx.needs_input_grad) else None)
+            if ctx.kept:
+                result, *kept = _call(ctx.kept[0], q_value, *values, *ctx.native)
+                ctx.save_for_backward(q_value, *values, *kept)
+                return result
+            ctx.save_for_backward(q_value, *values)
             return primal(_Runner(ctx, q_value), **dict(zip(names, values)))
 
         @staticmethod
         def backward(ctx, *grads):
+            if ctx.kept:
+                bars = _call(ctx.kept[1], *ctx.saved_tensors, grads[0].detach(), *ctx.native)
+                bars = bars if isinstance(bars, tuple) else (bars,)
+                return (None, *bars, None, None)
             q_value, *saved = ctx.saved_tensors
             grad = grads[0].detach() if len(grads) == 1 else tuple(g.detach() for g in grads)
             bars = cotangent(_Runner(ctx, q_value), grad, **dict(zip(names, saved)))
@@ -4419,6 +5936,8 @@ def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cota
                         for key, value, given in zip(names, saved, rest)}
             return tangent(_Runner(ctx, q_value), dq, tangents, **dict(zip(names, saved)))
 
+    if fused is not None:
+        Impl.fused_jvp = staticmethod(fused)
     Impl.__name__ = f"_{name}_ProductImpl"
     return Impl
 
@@ -4435,8 +5954,29 @@ def _apply_product(impl, model, q, inputs, threads, threads_per_block, workspace
         spec = workspace
     else:
         spec = threads_per_block if q_value.is_cuda else threads
-    return _get_function(torch, impl).apply(q_value, q_carrier, *(value for value, _, _ in inputs),
-                                            model, spec)
+    values = [value for value, _, _ in inputs]
+    fused = getattr(impl, "fused_jvp", None)
+    unpacked = fused and _forward_only(torch, q_carrier, values)
+    if unpacked:
+        dq, *tangents = _tangents(torch, unpacked)
+        run = _Runner(_Handles((_handle(model), _handle(spec))),
+                      _forward_ad.unpack_dual(q_value).primal)
+        names = [name for _, name, _ in inputs]
+        value, tangent = fused(run, dq, dict(zip(names, tangents)),
+                               **{name: x.primal for name, x in zip(names, unpacked[1:])})
+        if isinstance(value, tuple):
+            return tuple(_forward_ad.make_dual(v, t) for v, t in zip(value, tangent))
+        return _forward_ad.make_dual(value, tangent)
+    return _get_function(torch, impl).apply(q_value, q_carrier, *values, model, spec)
+
+
+class _Handles:
+    """A `_Runner`'s context outside a Function: only the call's handles."""
+
+    __slots__ = ("native",)
+
+    def __init__(self, native: tuple):
+        self.native = native
 
 
 def _matvec_impl(name, inputs, primal_name, vjp_name, jvp_name, primal_index, vjp_indices, jvp_index,
@@ -4462,7 +6002,16 @@ def _matvec_impl(name, inputs, primal_name, vjp_name, jvp_name, primal_index, vj
         directions = {tangent_of[renames.get(key, key)]: given for key, given in tangents.items()}
         return run(jvp_name, **rename(values), dq=dq, **directions)[jvp_index]
 
-    return _product_impl(name, inputs, primal, cotangent, tangent)
+    # A JVP native returning (primal, tangent) gives forward mode both at once.
+    fused = None
+    if ((primal_index is None or jvp_name == "centroidal_momentum_time_variation_jvp")
+            and jvp_index == 1 and len(_PRODUCT_ARGUMENTS[jvp_name][2]) == 2):
+        def fused(run, dq, tangents, **values):
+            directions = {tangent_of[renames.get(key, key)]: given
+                          for key, given in tangents.items()}
+            return tuple(run(jvp_name, **rename(values), dq=dq, **directions))
+
+    return _product_impl(name, inputs, primal, cotangent, tangent, fused)
 
 
 _NonlinearEffectsImpl = _matvec_impl(
@@ -4473,30 +6022,69 @@ _GeneralizedGravityImpl = _matvec_impl(
     "generalized_gravity_jvp", None, (1,), 1, "y_bar")
 
 
-def _energy_impl(name: str, inputs: "tuple[tuple[str, int], ...]"):
-    """A per-robot energy `(batch,)` from the native call that returns it with its gradients in q
-    and in each input: reverse mode scales the gradients, forward mode pairs them with the tangents."""
+def _energy_impl(value_name: str, vjp_name: str, inputs: "tuple[tuple[str, int], ...]"):
+    """A per-robot energy `(batch,)`: value-only when no gradient is needed (or when forward-state
+    saving is off), and a single `*_vjp` call saving its gradients for backward when gradients are
+    requested and `_KEEP_FORWARD_STATE` is enabled."""
+    names = tuple(key for key, _ in inputs)
 
-    def primal(run, **values):
-        return run(name, **values)[0].reshape(-1)
+    @_tracks_parameters
+    class Impl:
+        @staticmethod
+        def forward(ctx, q_value, q_carrier, *rest):
+            values, (model, spec) = rest[:len(names)], rest[len(names):]
+            ctx.nv = _model_layout(model).nv
+            _bind(ctx, model, spec)
+            ctx.save_for_forward(q_value, *values)
+            run = _Runner(ctx, q_value)
+            ctx.saved_grads = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad)
+            if ctx.saved_grads:
+                energy, *parts = run(vjp_name, **dict(zip(names, values)))
+                ctx.save_for_backward(*parts)
+                return energy.reshape(-1)
+            ctx.save_for_backward(q_value, *values)
+            return run(value_name, **dict(zip(names, values))).reshape(-1)
 
-    def cotangent(run, grad, **values):
-        scale = grad.reshape(-1, 1)
-        return [part * scale for part in run(name, **values)[1:]]
+        @staticmethod
+        def backward(ctx, grad):
+            scale = grad.detach().reshape(-1, 1)
+            if ctx.saved_grads:
+                bars = [part * scale for part in ctx.saved_tensors]
+            else:
+                q_value, *saved = ctx.saved_tensors
+                parts = _Runner(ctx, q_value)(vjp_name, **dict(zip(names, saved)))[1:]
+                bars = [part * scale for part in parts]
+            return (None, *bars, None, None)
 
-    def tangent(run, dq, tangents, **values):
-        gradients = run(name, **values)
-        result = (gradients[1] * dq).sum(dim=1)
-        for (key, _), part in zip(inputs, gradients[2:]):
-            if tangents.get(key) is not None:
-                result = result + (part * tangents[key]).sum(dim=1)
-        return result
+        @staticmethod
+        def jvp(ctx, _q_value, dq, *rest):
+            torch = _require_torch()
+            q_value, *saved = ctx.saved_tensors
+            dq = q_value.new_zeros(q_value.shape[0], ctx.nv) if dq is None else dq
+            tangents = {key: torch.zeros_like(value) if given is None else given
+                        for key, value, given in zip(names, saved, rest)}
+            gradients = _Runner(ctx, q_value)(vjp_name, **dict(zip(names, saved)))
+            result = (gradients[1] * dq).sum(dim=1)
+            for key, part in zip(names, gradients[2:]):
+                if tangents.get(key) is not None:
+                    result = result + (part * tangents[key]).sum(dim=1)
+            return result
 
-    return _product_impl(name, inputs, primal, cotangent, tangent)
+        @staticmethod
+        def fused_jvp(run, dq, tangents, **values):
+            gradients = run(vjp_name, **values)
+            result = (gradients[1] * dq).sum(dim=1)
+            for key, part in zip(names, gradients[2:]):
+                if tangents.get(key) is not None:
+                    result = result + (part * tangents[key]).sum(dim=1)
+            return gradients[0].reshape(-1), result
+
+    Impl.__name__ = f"_{value_name}_EnergyImpl"
+    return Impl
 
 
-_PotentialEnergyImpl = _energy_impl("potential_energy_vjp", ())
-_KineticEnergyImpl = _energy_impl("kinetic_energy_vjp", (("v", 0),))
+_PotentialEnergyImpl = _energy_impl("potential_energy", "potential_energy_vjp", ())
+_KineticEnergyImpl = _energy_impl("kinetic_energy", "kinetic_energy_vjp", (("v", 0),))
 _CoriolisMatvecImpl = _matvec_impl(
     "coriolis_matvec", (("v", 0), ("x", 0)), "coriolis_matvec", "coriolis_matvec_vjp",
     "coriolis_matvec_jvp", None, (1, 2, 3), 1, "y_bar")
@@ -4537,6 +6125,10 @@ def _coriolis_matrix_cotangent(run, grad, v):
 
 
 def _coriolis_matrix_tangent(run, dq, tangents, v):
+    return run.native("coriolis_matrix_jvp", v, dq, tangents["v"])[1]
+
+
+def _coriolis_matrix_fused(run, dq, tangents, v):
     return run.native("coriolis_matrix_jvp", v, dq, tangents["v"])
 
 
@@ -4559,19 +6151,29 @@ def _centroidal_map_rate_cotangent(run, grad, v):
 
 
 def _centroidal_map_rate_tangent(run, dq, tangents, v):
-    rate = run.native("centroidal_map_time_variation_jvp", v, dq, tangents["v"])
+    rate = run.native("centroidal_map_time_variation_jvp", v, dq, tangents["v"])[1]
     return rate.transpose(1, 2).contiguous()
+
+
+def _centroidal_map_rate_fused(run, dq, tangents, v):
+    value, rate = run.native("centroidal_map_time_variation_jvp", v, dq, tangents["v"])
+    return value.transpose(1, 2).contiguous(), rate.transpose(1, 2).contiguous()
+
+
+def _centroidal_map_fused(run, dq, tangents):
+    value, tangent = run.native("centroidal_map_jvp", dq)
+    return value.transpose(1, 2).contiguous(), tangent.transpose(1, 2).contiguous()
 
 
 _CoriolisMatrixImpl = _product_impl(
     "coriolis_matrix", (("v", 0),), _coriolis_matrix_primal, _coriolis_matrix_cotangent,
-    _coriolis_matrix_tangent)
+    _coriolis_matrix_tangent, _coriolis_matrix_fused)
 _CentroidalMapImpl = _product_impl(
     "centroidal_map", (), lambda run: _map_primal(run, None), _centroidal_map_cotangent,
-    lambda run, dq, tangents: _map_primal(run, dq))
+    lambda run, dq, tangents: _map_primal(run, dq), _centroidal_map_fused)
 _CentroidalMapRateImpl = _product_impl(
     "centroidal_map_time_variation", (("v", 0),), lambda run, v: _map_primal(run, v),
-    _centroidal_map_rate_cotangent, _centroidal_map_rate_tangent)
+    _centroidal_map_rate_cotangent, _centroidal_map_rate_tangent, _centroidal_map_rate_fused)
 
 
 def _centroidal_state_primal(run, v):
@@ -4586,13 +6188,20 @@ def _centroidal_state_cotangent(run, grads, v):
 
 
 def _centroidal_state_tangent(run, dq, tangents, v):
-    A, inertia, momentum = run.native("centroidal_map_state_jvp", v, dq, tangents["v"])
-    return A.transpose(1, 2).contiguous(), inertia, momentum
+    _, _, _, dA, dinertia, dmomentum = run.native("centroidal_map_state_jvp", v, dq, tangents["v"])
+    return dA.transpose(1, 2).contiguous(), dinertia, dmomentum
+
+
+def _centroidal_state_fused(run, dq, tangents, v):
+    A, inertia, momentum, dA, dinertia, dmomentum = run.native(
+        "centroidal_map_state_jvp", v, dq, tangents["v"])
+    return ((A.transpose(1, 2).contiguous(), inertia, momentum),
+            (dA.transpose(1, 2).contiguous(), dinertia, dmomentum))
 
 
 _CentroidalMapStateImpl = _product_impl(
     "centroidal_map_state", (("v", 0),), _centroidal_state_primal, _centroidal_state_cotangent,
-    _centroidal_state_tangent)
+    _centroidal_state_tangent, _centroidal_state_fused)
 _CenterOfMassVelocityImpl = _center_motion_impl((("v", 0),))
 _CenterOfMassAccelerationImpl = _center_motion_impl((("v", 0), ("a", 0)))
 
@@ -4732,8 +6341,8 @@ def centroidal_map_time_variation_transpose_matvec(model: Any, q: Any, v: Any, f
 
 def _graph_flatten(torch, item, leaves):
     """`item`'s tensors appended to `leaves`, and a function rebuilding `item` from a list of
-    tensors in that order: tensors, SE3/SO3/SE2 (their value and carrier), and tuples, lists and
-    dicts of these; anything else is a constant."""
+    tensors in that order: tensors, SE3/SO3/SE2 (their value and carrier), Configurations (their
+    blocks), and tuples, lists and dicts of these; anything else is a constant."""
     if isinstance(item, torch.Tensor):
         index = len(leaves)
         leaves.append(item)
@@ -4742,6 +6351,9 @@ def _graph_flatten(torch, item, leaves):
         kind, value, carrier = type(item), len(leaves), len(leaves) + 1
         leaves.extend([item.value, item.carrier])
         return lambda tensors: kind(tensors[value], tensors[carrier])
+    if isinstance(item, Configuration):
+        model, blocks = item.model, _graph_flatten(torch, item.blocks(), leaves)
+        return lambda tensors: Configuration.from_blocks(model, *blocks(tensors))
     if isinstance(item, (tuple, list)):
         parts = [_graph_flatten(torch, part, leaves) for part in item]
         kind = type(item)
@@ -4764,20 +6376,33 @@ class CudaGraph:
             if not leaf.is_cuda:
                 raise ValueError("cuda_graph: every tensor argument must be a CUDA tensor; got one on "
                                  f"{leaf.device}")
-        self._static = [leaf.detach().clone() for leaf in leaves]
+        devices = {leaf.device for leaf in leaves}
+        if len(devices) > 1:
+            raise ValueError("cuda_graph: every tensor argument must be on one CUDA device; got "
+                             f"{', '.join(sorted(map(str, devices)))}")
+        device = devices.pop() if devices else torch.device("cuda", torch.cuda.current_device())
+        # The graph's own inputs, which require grad where the arguments do, so that a
+        # torch.autograd.grad inside fn can differentiate with respect to them.
+        self._static = [leaf.detach().clone().requires_grad_(leaf.requires_grad)
+                        for leaf in leaves]
         static_args = rebuild(self._static)
-        # The warm-up runs on a side stream, as PyTorch's capture requires; it also builds every
-        # workspace, frame list and cuSOLVER/cuBLAS handle the calls need, none of which may be
-        # allocated during the capture itself.
-        stream = torch.cuda.Stream()
-        stream.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(stream):
-            for _ in range(warmup):
-                fn(*static_args)
-        torch.cuda.current_stream().wait_stream(stream)
+        # The warm-up runs on a side stream of the arguments' device, as PyTorch's capture
+        # requires; it also builds every workspace, frame list and cuSOLVER/cuBLAS handle the
+        # calls need, none of which may be allocated during the capture itself.
+        with torch.cuda.device(device):
+            stream = torch.cuda.Stream()
+            stream.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(stream):
+                for _ in range(warmup):
+                    fn(*static_args)
+            torch.cuda.current_stream().wait_stream(stream)
+            self._capture(torch, fn, static_args, stream)
+
+    def _capture(self, torch, fn, static_args, stream):
         self.graph = torch.cuda.CUDAGraph()
         try:
-            with torch.cuda.graph(self.graph):
+            # On the warm-up's stream: the calls' cached workspaces are per stream.
+            with torch.cuda.graph(self.graph, stream=stream):
                 self._outputs = fn(*static_args)
         except Exception as error:
             raise RuntimeError(
@@ -4798,9 +6423,11 @@ class CudaGraph:
                              f"{len(leaves)}")
         with torch.no_grad():
             for static, leaf in zip(self._static, leaves):
-                if leaf.shape != static.shape or leaf.dtype != static.dtype:
+                if (leaf.shape != static.shape or leaf.dtype != static.dtype
+                        or leaf.device != static.device):
                     raise ValueError(f"cuda_graph: captured a {tuple(static.shape)} {static.dtype} "
-                                     f"tensor, called with {tuple(leaf.shape)} {leaf.dtype}")
+                                     f"tensor on {static.device}, called with "
+                                     f"{tuple(leaf.shape)} {leaf.dtype} on {leaf.device}")
                 static.copy_(leaf)
         self.graph.replay()
         return self._outputs
@@ -4811,11 +6438,12 @@ def cuda_graph(fn: Any, *example_args: Any, warmup: int = 3) -> CudaGraph:
     a BPTT step, an IK solve) whose cost on the GPU is launching them, not running them.
 
     The returned `CudaGraph` is called with arguments of the same structure, shapes and dtypes:
-    tensors, `SE3`/`SO3`/`SE2` poses, and tuples, lists and dicts of these (other arguments are
-    constants, fixed at capture). Each call copies them into the graph's own inputs and replays
+    tensors, `SE3`/`SO3`/`SE2` poses, `Configuration`s, and tuples, lists and dicts of these
+    (other arguments are constants, fixed at capture), all on one CUDA device. Each call copies them into the graph's own inputs and replays
     every kernel `fn` launched, with no Python or dispatch cost. Everything `fn` does is captured,
-    a `torch.autograd.grad` inside it included, so a whole training step can be one graph; the
-    graph itself has no autograd connection to its arguments. Its outputs are the graph's own
+    a `torch.autograd.grad` inside it included, so a whole training step can be one graph: the
+    graph's inputs require grad where the example arguments do, so `fn` may differentiate with
+    respect to them. The graph itself has no autograd connection to its arguments. Its outputs are the graph's own
     tensors, overwritten by the next call: `.clone()` what must outlive it.
 
     `fn` runs `warmup` times first (untimed, on a side stream) and must then run the same
@@ -4842,8 +6470,8 @@ _PENDING_OUT: "contextvars.ContextVar[Any]" = contextvars.ContextVar("articulus_
 def _take_out():
     """The pending out= tensor, once, when it can be a native (batch, dims) output; else None."""
     out = _PENDING_OUT.get()
-    if out is None or out.dim() != 2:
-        return None
+    if out is None or out.dim() != 2 or not out.is_contiguous():
+        return None   # computed into a new tensor, then copied into out= (_write_out)
     _PENDING_OUT.set(None)
     return out
 

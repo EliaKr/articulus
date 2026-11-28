@@ -2,6 +2,10 @@
 
 Two documents ship with the code and are kept in sync with it:
 
+The [Robot dynamics from scratch course](../mathematics/index.md) teaches readers to implement the basic algorithms
+in Python/NumPy. It is written independently of the advanced PDF; the
+[coverage map](../mathematics/coverage.md) connects the lessons to the full reference.
+
 <div class="grid cards" markdown>
 
 -   :material-sigma: **[Mathematics and algorithms](../articulus_math.pdf)**
@@ -22,5 +26,6 @@ Two documents ship with the code and are kept in sync with it:
 </div>
 
 Their LaTeX sources are in `docs/math/` and `docs/implementation/`; they are built by the
-`articulus_docs` CMake target ([Developer guide](documentation.md)), and
-`scripts/check_docs.py` checks that every name the implementation guide cites still exists in the code.
+`articulus_pdfs` CMake target (which `articulus_docs` depends on when `latexmk` is available; see
+[Documentation](documentation.md)), and `scripts/check_docs.py` checks that every name the
+implementation guide cites still exists in the code.

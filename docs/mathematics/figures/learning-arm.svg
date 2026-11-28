@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 380" role="img" aria-labelledby="title description">
+  <title id="title">A two-link arm</title>
+  <desc id="description">A one-metre first link points right from the fixed base. A one-metre second link points up from the elbow. The hand is at world coordinates one, one.</desc>
+  <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6" fill="none" stroke="#52616b"/></marker></defs>
+  <rect x="0.5" y="0.5" width="639" height="379" rx="12" fill="#fafaf8" stroke="#d5dbde" stroke-width="1"/>
+  <g font-family="sans-serif" font-size="17" fill="#2c2e32">
+    <path d="M80 300H565M100 325V35" stroke="#aeb6bb" fill="none" marker-end="url(#arrow)"/>
+    <text x="570" y="308">x</text><text x="86" y="28">y</text>
+    <path d="M100 300H340" stroke="#c45f27" stroke-width="9" stroke-linecap="round"/>
+    <path d="M340 300V60" stroke="#337d9d" stroke-width="9" stroke-linecap="round"/>
+    <path d="M340 300H418M340 300V215" stroke="#aeb6bb" stroke-dasharray="5 5"/>
+    <path d="M397 300A57 57 0 0 0 340 243" stroke="#52616b" fill="none" marker-end="url(#arrow)"/>
+    <circle cx="100" cy="300" r="9" fill="#2c2e32"/><circle cx="340" cy="300" r="9" fill="#2c2e32"/>
+    <circle cx="340" cy="60" r="8" fill="#337d9d"/>
+    <text x="72" y="350">fixed base</text><text x="264" y="350">elbow (1, 0)</text>
+    <text x="162" y="280" fill="#a34e20">link 1: 1 m</text>
+    <text x="363" y="162" fill="#25647f">link 2: 1 m</text>
+    <text x="363" y="65">hand (1, 1)</text>
+    <text x="415" y="270">q₂ = 90°</text><text x="150" y="327">q₁ = 0°</text>
+  </g>
+</svg>

@@ -275,14 +275,16 @@ def test_contact_dynamics(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_constrained_dynamics(device):
+@pytest.mark.parametrize("solver", [arti.ConstraintSolver.RECURSIVE, arti.ConstraintSolver.DIRECT])
+def test_constrained_dynamics(device, solver):
     model, contacts = legged_set()
+    s = arti.ConstraintSettings(solver=solver)
 
     def constrained(xi, joints, v, tau, wrenches):
         q = floating_q(model, xi, joints)
-        a, lam = at.constrained_aba(model, contacts, q, v, tau, external_forces=wrenches)
-        warm, _ = at.constrained_aba(model, contacts, q, v, tau, lambda_guess=lam.detach())
-        v_plus, impulse = at.impulse_dynamics(model, contacts, q, v, restitution=0.2)
+        a, lam = at.constrained_aba(model, contacts, q, v, tau, settings=s, external_forces=wrenches)
+        warm, _ = at.constrained_aba(model, contacts, q, v, tau, settings=s, lambda_guess=lam.detach())
+        v_plus, impulse = at.impulse_dynamics(model, contacts, q, v, restitution=0.2, settings=s)
         return a, lam, warm, v_plus, impulse
 
     inputs = floating_inputs(model, device, 14, extra=2) + [wrench_leaf(model, device, 15)]
@@ -290,16 +292,18 @@ def test_constrained_dynamics(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_steps(device):
+@pytest.mark.parametrize("solver", [arti.ConstraintSolver.RECURSIVE, arti.ConstraintSolver.DIRECT])
+def test_steps(device, solver):
     model, contacts = legged_set()
     applied = arti.ContactSet(model, [("foot+1", arti.ContactKind.WRENCH, R.LOCAL)])
+    s = arti.ConstraintSettings(solver=solver)
 
     def steps(xi, joints, v, tau, forces, applied_forces, wrenches):
         q = floating_q(model, xi, joints)
         q_next, v_next = at.step(model, q, v, tau, 0.01, contacts=contacts, contact_forces=forces,
                                  external_forces=wrenches)
         base, joints_next = q_next.blocks()
-        q_c, v_c, lam = at.constrained_step(model, contacts, q, v, tau, 0.01,
+        q_c, v_c, lam = at.constrained_step(model, contacts, q, v, tau, 0.01, settings=s,
                                             external_forces=wrenches, applied=applied,
                                             applied_forces=applied_forces)
         base_c, joints_c = q_c.blocks()
@@ -432,10 +436,26 @@ def recorded_natives(device):
                   + [wrench_leaf(model, device, 24, batch=3)])
         outputs = every_op(model, contacts, applied, *inputs)
         sum((output * (k + 1)).sum() for k, output in enumerate(outputs)).backward()
+        # On the CPU the backward of aba starts from its forward's factorization; the backward
+        # that runs ABA again (aba_vjp) is the one without it.
+        keep = at._KEEP_FORWARD_STATE
+        at._KEEP_FORWARD_STATE = False
+        try:
+            outputs = every_op(model, contacts, applied, *inputs)
+            sum((output * (k + 1)).sum() for k, output in enumerate(outputs)).backward()
+        finally:
+            at._KEEP_FORWARD_STATE = keep
         with fwad.dual_level():
             duals = [fwad.make_dual(x.detach(), torch.ones_like(x)) for x in inputs]
-            for output in every_op(model, contacts, applied, *duals):
-                assert fwad.unpack_dual(output).tangent is not None
+            fused_outputs = every_op(model, contacts, applied, *duals)
+            unfused_duals = [fwad.make_dual(x, torch.ones_like(x)) for x in inputs]
+            unfused_outputs = every_op(model, contacts, applied, *unfused_duals)
+            for fused, unfused in zip(fused_outputs, unfused_outputs):
+                fp, ft = fwad.unpack_dual(fused)
+                up, ut = fwad.unpack_dual(unfused)
+                assert ft is not None
+                torch.testing.assert_close(fp, up.detach(), atol=1e-10, rtol=1e-9)
+                torch.testing.assert_close(ft, ut.detach(), atol=1e-9, rtol=1e-8)
     finally:
         at._call = call
     return calls
@@ -446,7 +466,36 @@ def test_native_ops_pass_opcheck(device):
     """Every native op the representative calls reach agrees with its registered shape function,
     schema and dispatch (torch.library.opcheck), on the arguments it was called with."""
     calls = recorded_natives(device)
-    assert set(calls) == set(at._NATIVES)
+    other_device = ({"aba_keep_cuda", "aba_vjp_kept_cuda", "rnea_keep_cuda", "rnea_vjp_kept_cuda",
+                     "nonlinear_effects_keep_cuda", "nonlinear_effects_vjp_kept_cuda",
+                     "generalized_gravity_keep_cuda", "generalized_gravity_vjp_kept_cuda",
+                     "step_keep_cuda", "step_vjp_kept_cuda", "inverse_mass_matvec_keep_cuda",
+                     "inverse_mass_matvec_vjp_kept_cuda", "centroidal_momentum_keep_cuda",
+                     "centroidal_momentum_vjp_kept_cuda",
+                     "centroidal_map_transpose_matvec_keep_cuda",
+                     "centroidal_map_transpose_matvec_vjp_kept_cuda",
+                     "centroidal_momentum_time_variation_keep_cuda",
+                     "centroidal_momentum_time_variation_vjp_kept_cuda",
+                     "constrained_dynamics_keep_cuda",
+                     "constrained_dynamics_vjp_kept_cuda", "constrained_step_keep_cuda",
+                     "constrained_step_vjp_kept_cuda", "impulse_dynamics_keep_cuda",
+                     "impulse_dynamics_vjp_kept_cuda"}
+                    if device == "cpu" else {"aba_keep", "aba_vjp_kept", "step_keep",
+                                             "step_vjp_kept", "inverse_mass_matvec_keep",
+                                             "inverse_mass_matvec_vjp_kept",
+                                             "centroidal_momentum_keep",
+                                             "centroidal_momentum_vjp_kept",
+                                             "centroidal_map_transpose_matvec_keep",
+                                             "centroidal_map_transpose_matvec_vjp_kept",
+                                             "centroidal_momentum_time_variation_keep",
+                                             "centroidal_momentum_time_variation_vjp_kept",
+                                             "constrained_dynamics_keep",
+                                             "constrained_dynamics_vjp_kept",
+                                             "constrained_step_keep",
+                                             "constrained_step_vjp_kept",
+                                             "impulse_dynamics_keep",
+                                             "impulse_dynamics_vjp_kept"})
+    assert set(calls) == set(at._NATIVES) - other_device
     for name, args in sorted(calls.items()):
         args = tuple(arg.detach().clone() if isinstance(arg, torch.Tensor) else arg for arg in args)
         if name == "checked_parameters":   # eager mode passes the version as an int
@@ -483,3 +532,23 @@ def test_identity_log_traces_no_cpu_constant(group):
                              backend=aot_autograd(fw_compiler=collect, bw_compiler=collect))
     compiled(xi).backward()
     assert "cpu" not in constants
+
+
+def test_compiled_graphs_keep_the_objects_they_traced():
+    """A compiled graph keeps an object's handle, not the object: a temporary contact set it traced
+    stays valid after the caches drop what nothing else holds (a call of another batch size)."""
+    import gc
+
+    from test_constrained_dynamics import chain
+
+    model, _ = chain()
+    rng = np.random.default_rng(0)
+    q, v, tau = (torch.tensor(rng.uniform(-1, 1, (4, n))) for n in (model.nq, model.nv, model.nv))
+    point = [("tip", arti.ContactKind.POINT, arti.ReferenceFrame.LOCAL)]
+    compiled = torch.compile(
+        lambda q, v, tau, contacts: at.constrained_aba(model, contacts, q, v, tau)[0])
+    expected = compiled(q, v, tau, arti.ContactSet(model, point))
+    for robots in range(1, 6):
+        gc.collect()
+        at.aba(model, q[:robots], v[:robots], tau[:robots])   # a cache miss: drops unused objects
+        torch.testing.assert_close(compiled(q, v, tau, arti.ContactSet(model, point)), expected)

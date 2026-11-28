@@ -157,7 +157,8 @@ namespace articulus::cuda
         detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_threads_, stream,
             "center_of_mass kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), static_cast<const T*>(batch.dq_data()), static_cast<const T*>(nullptr),
-            1, true, true, false, batch.com_, batch.com_velocity_, batch.com_acceleration_);
+            1, true, true, false, batch.com_.get(), batch.com_velocity_.get(),
+            batch.com_acceleration_.get());
         // The body velocities and the center's velocity are those along dq, not v.
         batch.invalidate_computed_state();
     }
@@ -187,7 +188,7 @@ namespace articulus::cuda
         detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_threads_, stream,
             "center_of_mass kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), batch.a_data(), level, poses, velocities, accelerations,
-            batch.com_, batch.com_velocity_, batch.com_acceleration_);
+            batch.com_.get(), batch.com_velocity_.get(), batch.com_acceleration_.get());
         if (accelerations) {
             batch.mark_body_accelerations();
         } else if (velocities) {
@@ -223,7 +224,7 @@ namespace articulus::cuda
         detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_jacobian_threads_,
             stream, "center_of_mass_jacobian kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), poses, false,
-            batch.has_jacobians(), false, false, batch.com_jacobian_);
+            batch.has_jacobians(), false, false, batch.com_jacobian_.get());
         if (poses) {
             batch.mark_body_poses();
         }
@@ -252,7 +253,7 @@ namespace articulus::cuda
             stream, "center_of_mass_jacobian_time_derivative kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
             batch.has_jacobians(), batch.has_jacobian_rates(), true,
-            batch.com_jacobian_derivative_);
+            batch.com_jacobian_derivative_.get());
         if (velocities) {
             batch.mark_body_velocities();
         }

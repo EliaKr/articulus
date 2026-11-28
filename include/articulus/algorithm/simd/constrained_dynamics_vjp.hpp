@@ -71,7 +71,7 @@ namespace articulus::simd
         {
             const std::size_t B = d.B, K = d.K;
             constraint_maps(model, workspace, set, settings, q, d);
-            workspace.parallel_for(static_cast<int>(B), [&](int index, int worker) {
+            workspace.parallel_for_dynamic(static_cast<int>(B), [&](int index, int worker) {
                 const std::size_t robot = static_cast<std::size_t>(index);
                 T* vectors = nullptr;
                 auto direct = constraint_robot(d, settings, worker, robot, false, vectors);
@@ -81,16 +81,6 @@ namespace articulus::simd
                 }
                 scatter(projected, K, robot, vectors);
             });
-        }
-
-        // The direct solves of a cotangent: each robot's K (w1, y) = (b1, -lambda_bar), with
-        // lambda_bar projected for redundant contacts; w1 into `w1_out` and w2 = -y into `w2_out`.
-        template <class T, int Width>
-        void direct_cotangent(Workspace<T, Width>& workspace, const ConstraintSettings<T>& settings,
-            ConstraintBatch<T>& d, const T* b1_in, const T* lambda_bar, T* w1_out, T* w2_out)
-        {
-            direct_solves(workspace, settings, d, b1_in, lambda_bar, T(-1), true, w1_out, false,
-                w2_out, T(-1));
         }
 
         template <class T, int Width>
@@ -103,12 +93,13 @@ namespace articulus::simd
             const int nv = model.nv(), m = set.force_dimension();
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
             if (settings.solver == ConstraintSolver::Direct) {
-                const ConstraintResult<T> result = constrained_aba(
-                    model, workspace, set, q, v, tau, settings, a, lambda, references, external);
+                // The cotangent on the forward's own factors: K (tau_bar, y) = (a_bar,
+                // -lambda_bar), w2 = -y.
                 auto d = constraint_batch(model, workspace, set, q, 2 * B);
                 T* w2 = workspace.constraint_values(1, m);
-                constraint_maps(model, workspace, set, settings, q, d);
-                direct_cotangent(workspace, settings, d, a_bar, lambda_bar, tau_bar, w2);
+                const DirectCotangent<T> cotangent { a_bar, lambda_bar, tau_bar, w2 };
+                const ConstraintResult<T> result = direct_constrained_aba(model, workspace, set, q,
+                    v, tau, settings, a, lambda, references, external, d, &cotangent);
                 constraint_run(model, workspace, set, settings, q, references, true, external,
                     [&](auto& context, auto& block, int packed_robot) {
                         context.v_input = block.input(v, nv);
@@ -192,13 +183,12 @@ namespace articulus::simd
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
             const std::size_t count = B * static_cast<std::size_t>(nv);
             if (settings.solver == ConstraintSolver::Direct) {
-                const ConstraintResult<T> result = detail::impulse_dynamics(
-                    model, workspace, set, q, v, restitution, settings, v_plus, impulse);
                 auto d = constraint_batch(model, workspace, set, q, 2 * B + count);
                 T* W1 = d.extra + 2 * B;
                 T* w2 = workspace.constraint_values(1, m);
-                constraint_maps(model, workspace, set, settings, q, d);
-                direct_cotangent(workspace, settings, d, v_plus_bar, impulse_bar, W1, w2);
+                const DirectCotangent<T> cotangent { v_plus_bar, impulse_bar, W1, w2 };
+                const ConstraintResult<T> result = direct_impulse_dynamics(model, workspace, set, q,
+                    v, restitution, settings, v_plus, impulse, d, &cotangent);
                 constraint_run(model, workspace, set, settings, q, static_cast<const T*>(nullptr),
                     true, ConstraintExternal<T> { }, [&](auto& context, auto& block, int) {
                         const T* pack_v = block.input(v, nv);
@@ -301,6 +291,14 @@ namespace articulus::simd
         const T* lambda_bar, const ConstraintSettings<T>& settings, T* a, T* lambda, T* q_bar,
         T* v_bar, T* tau_bar, const T* references = nullptr, const T* external_forces = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_constraint_settings(settings);
+        detail::require_constraint_buffers(model, workspace, set,
+            { { v, "v input" }, { tau, "tau input" }, { a_bar, "a_bar input" }, { a, "a output" },
+                { q_bar, "q_bar output" }, { v_bar, "v_bar output" },
+                { tau_bar, "tau_bar output" } },
+            { { lambda, "lambda output" } });
+#endif
         return detail::constrained_aba_vjp(model, workspace, set, q, v, tau, a_bar, lambda_bar,
             settings, a, lambda, q_bar, v_bar, tau_bar, references,
             detail::ConstraintExternal<T> { external_forces });
@@ -315,6 +313,13 @@ namespace articulus::simd
         const T* impulse_bar, const ConstraintSettings<T>& settings, T* v_plus, T* impulse,
         T* q_bar, T* v_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_constraint_settings(settings);
+        detail::require_constraint_buffers(model, workspace, set,
+            { { v, "v input" }, { v_plus_bar, "v_plus_bar input" }, { v_plus, "v_plus output" },
+                { q_bar, "q_bar output" }, { v_bar, "v_bar output" } },
+            { { impulse, "impulse output" } });
+#endif
         return detail::impulse_dynamics_vjp(model, workspace, set, q, v, restitution, v_plus_bar,
             impulse_bar, settings, v_plus, impulse, q_bar, v_bar);
     }

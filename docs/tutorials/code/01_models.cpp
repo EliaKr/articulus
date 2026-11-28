@@ -39,8 +39,8 @@ int main()
     }
     std::printf("\n");
     const int foot = model.frame_index("FL_foot");
-    // --8<-- [end:frames]
     std::printf("FL_foot is frame %d\n", foot);
+    // --8<-- [end:frames]
 
     // --8<-- [start:build]
     articulus::Model<double> pendulum;

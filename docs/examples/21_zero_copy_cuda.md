@@ -42,18 +42,18 @@ cuda::step(device_model, bound, dt, q_device, v_device);
 memory, so it computes into its scratch and copies the result back:
 
 ```python
-gpu.bind(q=q, v=v, tau=tau)
+cuda_batch.bind(q=q, v=v, tau=tau)
 torch.mul(v, -kd, out=tau)                   # the controller writes the bound tau
-cu.step_cuda(gpu, dt, out=(q, v))
+cu.step_cuda(cuda_batch, dt, out=(q, v))
 ```
 
 **Python, way 4:** read one pair of tensors and write the other, then swap. Rebinding only changes pointers
 on the host, so nothing is copied or allocated:
 
 ```python
-gpu.bind(q=q[now], v=v[now])
+cuda_batch.bind(q=q[now], v=v[now])
 torch.mul(v[now], -kd, out=tau)
-cu.step_cuda(gpu, dt, out=(q[after], v[after]))
+cu.step_cuda(cuda_batch, dt, out=(q[after], v[after]))
 ```
 
 ## What to keep in mind

@@ -99,8 +99,7 @@ namespace articulus::benchmarks
                 if (!want_pinocchio_rows<T>(options)) {
                     return;
                 }
-                const pinocchio::Model pin_model
-                    = make_pinocchio_model(spec, options.free_floating_base);
+                const pinocchio::Model pin_model = make_pinocchio_model(spec);
                 check_pinocchio_dimensions(model, pin_model, spec.name);
                 pinocchio::Data data(pin_model);
                 const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);

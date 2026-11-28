@@ -26,4 +26,16 @@ namespace articulus::cuda
         const ConstraintSettings<T>& settings, T* v_plus, T* impulse, T* dv_plus, T* dimpulse,
         cudaStream_t stream = nullptr);
 
+    extern template void constrained_aba_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const ConstraintSettings<float>&, float*, float*, float*, float*, const float*,
+        cudaStream_t);
+    extern template void constrained_aba_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const ConstraintSettings<double>&, double*, double*, double*, double*, const double*,
+        cudaStream_t);
+    extern template void impulse_dynamics_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        float, const ConstraintSettings<float>&, float*, float*, float*, float*, cudaStream_t);
+    extern template void impulse_dynamics_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        double, const ConstraintSettings<double>&, double*, double*, double*, double*,
+        cudaStream_t);
+
 } // namespace articulus::cuda

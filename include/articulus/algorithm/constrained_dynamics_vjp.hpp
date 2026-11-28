@@ -137,6 +137,9 @@ namespace articulus
         T* q_bar, T* v_bar, T* tau_bar, const T* references = nullptr,
         const SpatialForce<T>* external_forces = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         return constrained_aba_vjp(model.view(), workspace, vjp, set, q, v, tau, a_bar, lambda_bar,
             settings, a, lambda, q_bar, v_bar, tau_bar, references, external_forces);
     }
@@ -275,6 +278,9 @@ namespace articulus
         const T* v_plus_bar, const T* impulse_bar, const ConstraintSettings<T>& settings, T* v_plus,
         T* impulse, T* q_bar, T* v_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         return impulse_dynamics_vjp(model.view(), workspace, vjp, set, q, v, restitution,
             v_plus_bar, impulse_bar, settings, v_plus, impulse, q_bar, v_bar);
     }

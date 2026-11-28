@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Curated benchmark figures for the docs and the paper, from a run_benchmarks.sh result directory.
+"""Curated benchmark figures for the docs and the paper, from the result directories of
+run_benchmarks.sh, run_cross_library.sh and run_problems.sh.
 
-    scripts/benchmarks/make_figures.py --results bench-results --out docs/benchmarks/figures \\
-        [--problems ~/articulus-problems/results-2026-11-11]
+    scripts/benchmarks/make_figures.py --results bench-results --cross cross-results \
+        --problems problem-results --out docs/benchmarks/figures
 
 Every figure is written three times: <name>-light.svg and <name>-dark.svg for the docs (a
 <picture> with prefers-color-scheme picks one) and <name>.pdf (light) for the paper. The picks
@@ -15,16 +16,16 @@ swap them. Cells are medians over the repetitions, exactly as in make_tables.py.
   speedup    speed-up over Pinocchio per (robot, algorithm) and batch size, a heatmap per
              backend, compute only
   products   matrix-free JVP/VJP speed-up over the dense-Jacobian route, per robot
-  problems   whole problems against other libraries (their time / Articulus's), per problem,
-             robot and batch size, from the problem_benchmark.py CSVs (--problems)
+  libraries  frax, Bard and GRiD against Articulus on the individual algorithms (their time /
+             Articulus's), per algorithm, robot and batch size
+  problems   whole problems against the other libraries, per problem, robot and batch size
   problems-best  the same, the fastest other library against the fastest Articulus scheme
+  overhead   what the Python bindings and PyTorch add to the C++ call
 """
 import argparse
-import collections
-import csv
-import glob
 import math
 import os
+import statistics
 import sys
 
 import matplotlib
@@ -38,10 +39,11 @@ import make_tables  # noqa: E402
 
 # ---------------------------------------------------------------------------- picks
 PICKS = {
-    # Robots of figures 1 and 2 (columns of figure 1, row groups of figure 2) and their batches.
-    "robots": [("Go2", "neutral"), ("G1", "neutral"), ("Talos", "neutral")],
+    # Robots of figures 1 and 2 (columns of figure 1, row groups of figure 2), at their
+    # nominal pose, and their batches.
+    "robots": ["go2-floating", "g1-floating", "talos-floating"],
     # Batch sizes of figures 1 and 2 (the threaded Pinocchio and CPU loops start at 16).
-    "batches": [16, 64, 256, 1024, 4096],
+    "batches": [16, 128, 512, 1024, 4096],
     # Figure 1: one row of panels per (label, algorithm, Pinocchio's algorithm); bars in the order
     # of BATCH_BARS. Pinocchio has no VJP: its bars there are its dense route (the ABA
     # derivatives, then the products with the cotangent).
@@ -55,7 +57,8 @@ PICKS = {
                            ("∇RNEA", "RNEA-deriv", "RNEA-deriv"),
                            ("∇ABA", "ABA-deriv", "ABA-deriv"),
                            ("RNEA VJP", "RNEA-vjp", "RNEA-deriv+CRBA+matvec^T"),
-                           ("ABA VJP", "ABA-vjp", "ABA-deriv+matvec^T")],
+                           ("ABA VJP", "ABA-vjp", "ABA-deriv+matvec^T"),
+                           ("A_G", "AG", "AG"), ("CMM", "CMM", "CMM")],
     "speedup_backends": ("CPU-16T", "SIMD-16T", "CUDA-f64", "CUDA-f32"),
     # Figure 3: (label, product, dense route), one panel per backend.
     "products": [("RNEA JVP", "RNEA-jvp", "RNEA-deriv+CRBA+matvec"),
@@ -63,16 +66,36 @@ PICKS = {
                  ("RNEA VJP", "RNEA-vjp", "RNEA-deriv+CRBA+matvec^T"),
                  ("ABA VJP", "ABA-vjp", "ABA-deriv+matvec^T")],
     "products_backends": ("CPU", "SIMD-16T"),
-    # Figure 4: rows = problem x robot, one panel per (other library, Articulus backend, title).
+    "products_robots": 4096,
+    # Figure 4: rows = algorithm x robot; panels (other backend, Articulus backend, title), each
+    # pair on the same thread count or the same GPU precision.
+    "libraries_algorithms": [("RNEA", "RNEA"), ("ABA", "ABA"), ("CRBA", "CRBA"),
+                             ("∇ABA", "ABA-deriv"), ("ABA VJP", "ABA-vjp")],
+    "libraries_robots": ["go2-floating", "g1-floating", "talos-floating"],
+    "libraries_batches": [1, 16, 128, 1024, 4096],
+    "libraries_panels": [("frax-CPU", "SIMD", "frax CPU vs SIMD, 1 thread"),
+                         ("Bard-CPU", "SIMD", "Bard CPU vs SIMD, 1 thread"),
+                         ("frax-CUDA-f32", "CUDA-f32", "frax vs Articulus, CUDA f32"),
+                         ("Bard-CUDA-f32", "CUDA-f32", "Bard vs Articulus, CUDA f32"),
+                         ("GRiD-CUDA-f32", "CUDA-f32", "GRiD vs Articulus, CUDA f32")],
+    # Figures 5 and 6: rows = problem x robot. No sim_contacts: of the other libraries only
+    # Pinocchio has contact dynamics, on one thread; the problem tables have it.
     "problems": ("sim", "sim_dr", "trajopt_fd", "trajopt_id", "bptt", "ik"),
-    "problems_robots": ("go2", "g1"),
-    "problems_precision": "float",
-    "problems_batches": [1, 16, 64, 256, 1024, 4096],
-    "problems_panels": [("GRiD-CUDA", "Articulus-CUDA", "GRiD CUDA vs Articulus CUDA"),
-                        ("frax-CUDA", "Articulus-CUDA", "frax CUDA vs Articulus CUDA"),
-                        ("Bard-CUDA", "Articulus-CUDA", "Bard CUDA vs Articulus CUDA"),
-                        ("frax-CPU", "Articulus-CPU", "frax CPU vs Articulus CPU"),
-                        ("Bard-CPU", "Articulus-CPU", "Bard CPU vs Articulus CPU")],
+    "problems_robots": ("panda", "go2", "g1", "talos"),
+    "problems_batches": [1, 16, 128, 1024, 4096],
+    "problems_panels": [("Pinocchio-16T", "SIMD-16T", "Pinocchio 16T vs SIMD 16T"),
+                        ("frax-CPU-16T", "SIMD-16T", "frax 16T vs SIMD 16T"),
+                        ("frax-CUDA-f32", "CUDA-f32", "frax vs Articulus, CUDA f32"),
+                        ("Bard-CUDA-f32", "CUDA-f32", "Bard vs Articulus, CUDA f32"),
+                        ("GRiD-CUDA-f32", "CUDA-f32", "GRiD vs Articulus, CUDA f32")],
+    # Figure 7: the model of the overhead bars, and its panels: (title, robots, [(label, Python
+    # backend)]).
+    "overhead_model": "g1-floating",
+    "overhead_panels": [("1 robot", 1, [("bindings", "Python-CPU"), ("batch", "Python-SIMD"),
+                                        ("torch CPU", "torch-CPU"),
+                                        ("torch CUDA f32", "torch-CUDA-f32")]),
+                        ("1,024 robots", 1024, [("batch", "Python-SIMD"), ("torch CPU", "torch-CPU"),
+                                                ("torch CUDA f32", "torch-CUDA-f32")])],
 }
 
 # Figure 1's bars: (backend, implementation, threads), one hue per implementation, lighter for
@@ -93,12 +116,13 @@ PINOCCHIO_BASELINE = {"CPU-8T": ("Pinocchio-8T",), "CPU-16T": ("Pinocchio-16T",)
 # Heatmap colors saturate at this ratio (and its inverse).
 CLIP = 100.0
 
-ROBOTS = [("Arm", "neutral"), ("Panda", "neutral"), ("A1", "neutral"), ("Go2", "neutral"),
-          ("G1", "neutral"), ("Talos", "neutral")]
-DOF = {"Arm": 7, "Panda": 9, "A1": 12, "Go2": 12, "G1": 23, "Talos": 44}
+NAMES = dict(make_tables.MODELS)
+DOF = {"panda": 9, "panda-mimic": 8, "go2": 12, "go2-floating": 18, "g1": 23,
+       "g1-floating": 29, "talos": 44, "talos-floating": 50}
 LABELS = {"CPU": "CPU", "CPU-16T": "CPU 16T", "Pinocchio": "Pinocchio", "SIMD": "SIMD 1T", "SIMD-8T": "SIMD 8T",
           "SIMD-16T": "SIMD 16T", "CUDA-f64": "CUDA f64", "CUDA-f32": "CUDA f32"}
-PROBLEM_TITLES = {"bptt": "BPTT", "ik": "IK", "sim": "Simulation", "sim_dr": "Sim., randomized",
+PROBLEM_TITLES = {"bptt": "BPTT", "ik": "IK", "sim": "Simulation",
+                  "sim_contacts": "Sim., contacts", "sim_dr": "Sim., randomized",
                   "trajopt_fd": "Trajopt (FD)", "trajopt_id": "Trajopt (ID)"}
 
 # ---------------------------------------------------------------------------- themes
@@ -163,19 +187,22 @@ def robots_label(value, _=None):
 
 # ---------------------------------------------------------------------------- data
 class Run:
-    """Medians of a run_benchmarks.sh directory (see make_tables.parse_results)."""
+    """Medians of the result directories (see make_tables.Store and make_tables.Cells). A row
+    is a model variant at its nominal pose."""
 
-    def __init__(self, results, operating_point):
-        data, self.reps, self.algorithms, _ = make_tables.parse_results(results)
-        self.cells = make_tables.Cells(data, operating_point)
+    def __init__(self, results, cross=None, problems=None):
+        store = make_tables.Store()
+        if results:
+            store.read(results, "C++")
+        if cross:
+            store.read(cross, "cross-library")
+        if problems:
+            store.read(problems, "problem")
+        self.cells = make_tables.Cells(store)
 
-    def get(self, row, backend, algo, mode="compute", robots=None):
-        return self.cells.get(row, backend, algo, mode, robots=robots)
-
-    def sweep(self, row, backend, algo):
-        points = sorted((k[3], s["median"]) for k, s in self.cells.stats.items()
-                        if k[:3] == row + (backend,) and k[4] == algo and k[5] == "compute")
-        return [n for n, _ in points], [v for _, v in points]
+    def get(self, model, backend, algo, mode="compute", robots=1):
+        return self.cells.algo(model, make_tables.nominal_pose(model), backend, robots, algo,
+                               mode)
 
 
 # ---------------------------------------------------------------------------- shared
@@ -259,8 +286,7 @@ def pinocchio_per_robot(run, row, backend, algo, robots):
     the measured candidates, or None."""
     values = []
     for candidate in PINOCCHIO_BASELINE.get(backend, ()):
-        single = candidate in make_tables.SINGLE_ROBOT
-        value = run.get(row, candidate, algo, robots=None if single else robots)
+        value = run.get(row, candidate, algo, robots=robots)
         if value:
             values.append(value)
     return min(values) if values else None
@@ -280,7 +306,7 @@ def figure_batch(run, theme):
     labelled with its speed-up over Pinocchio (PINOCCHIO_BASELINE)."""
     algorithms, robots, batches = PICKS["batch_algorithms"], PICKS["robots"], PICKS["batches"]
     bars = [b for b in BATCH_BARS
-            if any(run.get(r, b[0], a, robots=None if b[0] in make_tables.SINGLE_ROBOT else n)
+            if any(run.get(r, b[0], a, robots=n)
                    for r in robots for _, a, _ in algorithms for n in batches)]
     height = 2.9 * len(algorithms) + 0.95
     fig, grid = plt.subplots(len(algorithms), len(robots), squeeze=False,
@@ -298,14 +324,13 @@ def figure_batch(run, theme):
             group_tops = {}
             bottom = None
             for k, (backend, implementation, threads) in enumerate(bars):
-                single = backend in make_tables.SINGLE_ROBOT
                 color = bar_color(theme, implementation, threads)
                 own = pin_algo if implementation == "Pinocchio" else algo
                 for g, n in enumerate(batches):
-                    compute = run.get(row, backend, own, robots=None if single else n)
+                    compute = run.get(row, backend, own, robots=n)
                     if compute is None:
                         continue
-                    end = run.get(row, backend, own, "end-to-end", robots=None if single else n)
+                    end = run.get(row, backend, own, "end-to-end", robots=n)
                     x = g + (k - (len(bars) - 1) / 2) * width
                     base = compute * n / 1e3
                     ax.bar(x, base, width * 0.92, color=color, linewidth=0)
@@ -335,7 +360,7 @@ def figure_batch(run, theme):
                 ax.text(x, group_tops[g] * 1.25, text, rotation=90, ha="center", va="bottom",
                         fontsize=7, color=theme["text"])
             ax.yaxis.set_major_formatter(plt.FuncFormatter(compact))
-            ax.set_title(f"{row[0]} · {label}", fontsize=9, pad=5)
+            ax.set_title(f"{NAMES[row]} · {label}", fontsize=9, pad=5)
             if c == 0:
                 ax.set_ylabel("µs per batch (log scale)", fontsize=8)
             if r == len(algorithms) - 1:
@@ -387,7 +412,7 @@ def figure_speedup(run, theme):
                 line.append(pin / value if pin and value else None)
             values.append(line)
         ax = grid[0][c]
-        heatmap(ax, theme, [f"{row[0]} · {label}" for row, label, _, _ in rows], batches,
+        heatmap(ax, theme, [f"{NAMES[row]} · {label}" for row, label, _, _ in rows], batches,
                 values, f"{LABELS[backend]}, compute")
         if c:
             ax.set_yticklabels([])
@@ -404,19 +429,23 @@ def figure_speedup(run, theme):
 def figure_products(run, theme):
     """Matrix-free JVP/VJP over the dense-Jacobian route, per robot, one panel per backend."""
     products, backends = PICKS["products"], PICKS["products_backends"]
-    width = 2.9 * len(backends) + 1.2
-    fig, axes = new_figure(theme, width, 2.9, len(backends))
-    fig.subplots_adjust(left=1.15 / width, right=0.99, top=0.86, bottom=0.24, wspace=0.06)
+    robots_per_batch = PICKS["products_robots"]
+    models = [m for m, _ in make_tables.MODELS]
+    width = 2.9 * len(backends) + 1.4
+    fig, axes = new_figure(theme, width, 3.4, len(backends))
+    fig.subplots_adjust(left=1.45 / width, right=0.99, top=0.88, bottom=0.2, wspace=0.06)
     for c, (ax, backend) in enumerate(zip(axes, backends)):
         values = []
-        for r in ROBOTS:
+        for model in models:
             line = []
             for _, product, dense in products:
-                p, d = run.get(r, backend, product), run.get(r, backend, dense)
+                p = run.get(model, backend, product, robots=robots_per_batch)
+                d = run.get(model, backend, dense, robots=robots_per_batch)
                 line.append(d / p if p and d else None)
             values.append(line)
-        where = "" if backend in make_tables.SINGLE_ROBOT else f", {run.cells.operating_point} robots"
-        heatmap(ax, theme, [f"{r[0]} ({DOF[r[0]]} DoF)" for r in ROBOTS], [0] * len(products),
+        where = ("" if backend in make_tables.SINGLE_ROBOT
+                 else f", {robots_per_batch} robots")
+        heatmap(ax, theme, [f"{NAMES[m]} ({DOF[m]} DoF)" for m in models], [0] * len(products),
                 values, f"{LABELS[backend]}{where}")
         ax.set_xticklabels([p[0] for p in products], fontsize=7.5, rotation=0)
         ax.set_xlabel("")
@@ -426,122 +455,212 @@ def figure_products(run, theme):
     return fig
 
 
-# ---------------------------------------------------------------------------- figure 4
-def figure_problems(directory, theme):
-    """Whole problems: another library's time per batch over Articulus's, per problem, robot and
-    batch size, one panel per library (end-to-end on both sides)."""
-    times, oom = read_problems(directory)
-    precision, batches = PICKS["problems_precision"], PICKS["problems_batches"]
-    rows = [(problem, model) for problem in PICKS["problems"] for model in PICKS["problems_robots"]]
-    panels = [p for p in PICKS["problems_panels"]
-              if any(times.get((pr, mo, precision, p[0], "end-to-end")) for pr, mo in rows)]
-
-    def cell(problem, model, other, ours, n):
-        first_oom = min((k[4] for k in oom if k[:4] == (problem, model, precision, other)),
-                        default=None)
-        if first_oom is not None and n >= first_oom:
-            return "OOM"
-        theirs = times.get((problem, model, precision, other, "end-to-end"), {})
-        mine = times.get((problem, model, precision, ours, "end-to-end"), {})
-        return theirs[n] / mine[n] if n in theirs and n in mine else None
-
-    rows = [r for r in rows if any(cell(*r, o, a, n) is not None
+def ratio_heatmaps(run, theme, rows, row_label, panels, batches, value, footer):
+    """One heatmap per panel (other backend, Articulus backend, title): value(row, other,
+    ours, n) is the other's time over Articulus's, a marker string or None."""
+    keep = [r for r in rows if any(value(r, o, a, n) is not None
                                    for o, a, _ in panels for n in batches)]
-    width = 2.25 * len(panels) + 1.5
-    height = 0.24 * len(rows) + 1.5
+    panels = [p for p in panels if any(value(r, p[0], p[1], n) is not None
+                                       for r in keep for n in batches)]
+    if not keep or not panels:
+        return None
+    width = 2.3 * len(panels) + 1.6
+    height = 0.24 * len(keep) + 1.5
     fig, axes = new_figure(theme, width, height, len(panels))
-    fig.subplots_adjust(left=1.35 / width, right=0.995, top=1 - 0.5 / height,
+    fig.subplots_adjust(left=1.45 / width, right=0.995, top=1 - 0.5 / height,
                         bottom=0.85 / height, wspace=0.06)
-    for c, (ax, (other, ours, label)) in enumerate(zip(axes, panels)):
-        values = [[cell(problem, model, other, ours, n) for n in batches]
-                  for problem, model in rows]
-        heatmap(ax, theme, [f"{PROBLEM_TITLES.get(p, p)} · {m.upper() if m == 'g1' else m.capitalize()}"
-                            for p, m in rows], batches, values, label)
+    for c, (ax, (other, ours, title)) in enumerate(zip(axes, panels)):
+        heatmap(ax, theme, [row_label(r) for r in keep], batches,
+                [[value(r, other, ours, n) for n in batches] for r in keep], title)
         if c:
             ax.set_yticklabels([])
-    heat_footer(fig, theme, "Other library",
-                f"{precision}, end-to-end on both sides; OOM: the other library ran out of memory.")
+    heat_footer(fig, theme, "Other library", footer)
     return fig
 
 
+def figure_libraries(run, theme):
+    """frax, Bard and GRiD against Articulus on the individual algorithms, compute, per robot."""
+    rows = [(label, algo, model) for label, algo in PICKS["libraries_algorithms"]
+            for model in PICKS["libraries_robots"]]
 
-# ---------------------------------------------------------------------------- figure 5
-# Which Articulus scheme a problem backend is: the CPU rows run on articulus.batch (SIMD, one
-# thread), natively or through articulus.torch.
-SCHEMES = {"Articulus-CPU": "SIMD", "Articulus torch-CPU": "SIMD", "Articulus-CUDA": "CUDA"}
+    def value(row, other, ours, n):
+        _, algo, model = row
+        theirs, mine = run.get(model, other, algo, robots=n), run.get(model, ours, algo, robots=n)
+        return theirs / mine if theirs and mine else None
+
+    return ratio_heatmaps(run, theme, rows, lambda r: f"{NAMES[r[2]]} · {r[0]}",
+                          PICKS["libraries_panels"], PICKS["libraries_batches"], value,
+                          "Compute, per robot, nominal pose; CPU on one thread each, GPU in "
+                          "single precision.")
+
+
+# ---------------------------------------------------------------------------- problems
+def figure_problems(run, theme):
+    """Whole problems: another library's time per batch over Articulus's on the matching
+    backend (the same thread count, the same GPU precision), compute, per problem, robot and
+    batch size."""
+    cells = run.cells
+    rows = [(problem, model) for problem in PICKS["problems"]
+            for model in PICKS["problems_robots"]]
+
+    def value(row, other, ours, n):
+        problem, model = row
+        theirs, mine = cells.problem(model, other, n, problem), cells.problem(model, ours, n, problem)
+        if theirs == "OOM":
+            return "OOM"
+        return theirs / mine if isinstance(theirs, float) and isinstance(mine, float) else None
+
+    return ratio_heatmaps(run, theme, rows,
+                          lambda r: f"{PROBLEM_TITLES.get(r[0], r[0])} · {NAMES[r[1]]}",
+                          PICKS["problems_panels"], PICKS["problems_batches"], value,
+                          "Compute (inputs and results where each library computes); OOM: the "
+                          "other library ran out of device memory.")
+
+
+# Which Articulus scheme a problem backend is.
 SCHEME_EDGES = {"CPU": "#1baf7a", "SIMD": "#8a4fd8", "CUDA": "#eda100"}
 
 
-def figure_problems_best(directory, theme):
+def scheme(backend):
+    return "CUDA" if backend.startswith("CUDA") else backend.split("-")[0]
+
+
+def articulus_backend(backend):
+    """Articulus's problem backends: SIMD, its scalar loops (CPU) and CUDA, any thread count."""
+    return backend.split("-")[0] in ("SIMD", "CPU", "CUDA")
+
+
+def figure_problems_best(run, theme):
     """Whole problems, best against best: per problem, robot and batch size, the fastest other
-    library over the fastest Articulus scheme (every backend and timing mode of each side), the
-    cell border naming the Articulus scheme and the note the other library."""
-    times, _ = read_problems(directory)
-    precision, batches = PICKS["problems_precision"], PICKS["problems_batches"]
-    rows = [(problem, model) for problem in PICKS["problems"] for model in PICKS["problems_robots"]]
+    library over the fastest Articulus scheme (every backend, thread count, precision and
+    timing mode of each side), the cell border naming the Articulus scheme and the note the
+    other library."""
+    cells = run.cells
+    batches = PICKS["problems_batches"]
+    backends = sorted({k[3] for k in cells.batch if k[0] == "problems"})
 
     def fastest(problem, model, n, ours):
         best = None
-        for (pr, mo, pc, backend, _), cells in times.items():
-            if (pr, mo, pc) != (problem, model, precision) or n not in cells:
+        for backend in backends:
+            if articulus_backend(backend) != ours:
                 continue
-            if (backend.startswith("Articulus")) == ours and (best is None or cells[n] < best[0]):
-                best = (cells[n], backend)
+            for mode in ("compute", "end-to-end"):
+                t = cells.problem(model, backend, n, problem, mode)
+                if isinstance(t, float) and (best is None or t < best[0]):
+                    best = (t, backend)
         return best
 
     values, notes, edges, kept = [], [], [], []
-    for problem, model in rows:
-        line, note, edge = [], [], []
-        for n in batches:
-            mine, theirs = fastest(problem, model, n, True), fastest(problem, model, n, False)
-            if not (mine and theirs):
-                line.append(None), note.append(None), edge.append(None)
-                continue
-            line.append(theirs[0] / mine[0])
-            note.append(theirs[1].replace("-", " "))
-            edge.append(SCHEME_EDGES[SCHEMES[mine[1]]])
-        if any(v is not None for v in line):
-            values.append(line), notes.append(note), edges.append(edge)
-            kept.append((problem, model))
+    for problem in PICKS["problems"]:
+        for model in PICKS["problems_robots"]:
+            line, note, edge = [], [], []
+            for n in batches:
+                mine, theirs = fastest(problem, model, n, True), fastest(problem, model, n, False)
+                if not (mine and theirs):
+                    line.append(None), note.append(None), edge.append(None)
+                    continue
+                line.append(theirs[0] / mine[0])
+                note.append(theirs[1].replace("-CUDA", "").replace("-", " "))
+                edge.append(SCHEME_EDGES[scheme(mine[1])])
+            if any(v is not None for v in line):
+                values.append(line), notes.append(note), edges.append(edge)
+                kept.append((problem, model))
+    if not kept:
+        return None
     height = 0.36 * len(kept) + 1.7
     width = 7.6
     fig, axes = new_figure(theme, width, height)
-    fig.subplots_adjust(left=1.45 / width, right=0.98, top=1 - 0.75 / height, bottom=0.9 / height)
-    heatmap(axes[0], theme, [f"{PROBLEM_TITLES.get(p, p)} · {m.upper() if m == 'g1' else m.capitalize()}"
-                             for p, m in kept], batches, values,
-            "Fastest other library vs fastest Articulus", notes, edges)
-    used = sorted({SCHEMES[b] for b in SCHEMES}, key=list(SCHEME_EDGES).index)
-    handles = [matplotlib.patches.Patch(facecolor=theme["surface"], edgecolor=SCHEME_EDGES[k],
-                                        linewidth=1.8, label=f"Articulus {k}") for k in used]
+    fig.subplots_adjust(left=1.55 / width, right=0.98, top=1 - 0.75 / height, bottom=0.9 / height)
+    heatmap(axes[0], theme, [f"{PROBLEM_TITLES.get(p, p)} · {NAMES[m]}" for p, m in kept],
+            batches, values, "Fastest other library vs fastest Articulus", notes, edges)
+    handles = [matplotlib.patches.Patch(facecolor=theme["surface"], edgecolor=color,
+                                        linewidth=1.8, label=f"Articulus {name}")
+               for name, color in SCHEME_EDGES.items()]
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1 - 0.05 / height),
                ncol=len(handles), frameon=False, fontsize=7.5, labelcolor=theme["text"])
     heat_footer(fig, theme, "Other library",
-                f"{precision}; each side's fastest backend and timing mode (end-to-end, "
-                "device-resident, CUDA graph).\nBorder: Articulus's fastest scheme; small line: "
-                "the fastest other library.")
+                "Each side's fastest backend, thread count, precision and timing mode.\nBorder: "
+                "Articulus's fastest scheme; small line: the fastest other library.")
     return fig
 
 
-# ---------------------------------------------------------------------------- problems data
-def read_problems(directory):
-    """{(problem, model, precision, backend, mode): {robots: ms per batch}} and the OOM set."""
-    times = collections.defaultdict(dict)
-    oom = set()
-    for path in sorted(glob.glob(os.path.join(directory, "*.csv"))):
-        with open(path, newline="") as handle:
-            for row in csv.DictReader(handle):
-                if row["family"] != "problems":
+# ---------------------------------------------------------------------------- overhead
+OVERHEAD_KINDS = [("Value", lambda r: not r.endswith(("-jvp", "-vjp", "-deriv"))
+                   and r not in ("Minv", "M-matvec", "Minv-matvec")),
+                  ("JVP", lambda r: r.endswith("-jvp") or r in ("M-matvec", "Minv-matvec")),
+                  ("VJP", lambda r: r.endswith("-vjp")),
+                  ("Dense derivatives", lambda r: r.endswith("-deriv") or r == "Minv")]
+
+
+def figure_overhead(run, theme):
+    """The excess of the Python call over the C++ call on one model, per surface and batch size:
+    one bar per kind of row, its height the median excess relative to the C++ call (log scale),
+    its label the median excess in us."""
+    cells, model = run.cells, PICKS["overhead_model"]
+    pose = make_tables.nominal_pose(model)
+    cpp_of = {python: cpp for _, _, pairs in make_tables.OVERHEAD_SURFACES for python, cpp in pairs}
+
+    def excess(python, n, kind):
+        relative, absolute = [], []
+        for row in make_tables.ROWS:
+            if not kind(row):
+                continue
+            value = cells.overhead(model, pose, python, n, row)
+            reference = cells.cpp_batch(model, pose, cpp_of[python], n, row)
+            if value is not None and reference is not None and value > reference:
+                relative.append(100 * (value - reference) / reference)
+                absolute.append((value - reference) / 1e3)
+        if not relative:
+            return None
+        return statistics.median(relative), statistics.median(absolute)
+
+    panels = [(title, [[excess(python, n, kind) for _, kind in OVERHEAD_KINDS]
+                       for _, python in groups], groups)
+              for title, n, groups in PICKS["overhead_panels"]]
+    if not any(bar for _, data, _ in panels for line in data for bar in line):
+        return None
+    width_ratios = [len(groups) for _, _, groups in panels]
+    fig, axes = new_figure(theme, 7.6, 3.4, ncols=len(panels), sharey=True,
+                           gridspec_kw={"width_ratios": width_ratios, "wspace": 0.06})
+    fig.subplots_adjust(left=0.1, right=0.99, top=0.78, bottom=0.2)
+    width = 0.8 / len(OVERHEAD_KINDS)
+    for ax, (title, data, groups) in zip(axes, panels):
+        style_axes(ax, theme, logx=False, logy=True)
+        ax.grid(False, axis="x")
+        for k, (name, _) in enumerate(OVERHEAD_KINDS):
+            for g, line in enumerate(data):
+                if line[k] is None:
                     continue
-                key = (row["algorithm"], row["model"], row["precision"], row["backend"])
-                if row["mode"] == "oom":
-                    oom.add(key + (int(row["robots"]),))
-                    continue
-                times[key + (row["mode"],)][int(row["robots"])] = float(row["ns_per_batch"]) / 1e6
-    return times, oom
+                x = g + (k - (len(OVERHEAD_KINDS) - 1) / 2) * width
+                relative, absolute = line[k]
+                ax.bar(x, relative, width * 0.92, color=theme["series"][k], linewidth=0,
+                       label=name if g == 0 else None)
+                ax.annotate(f"{absolute:.0f}" if absolute >= 10 else f"{absolute:.1f}",
+                            (x, relative), xytext=(0, 2), textcoords="offset points",
+                            ha="center", va="bottom", fontsize=5.5, color=theme["muted"])
+        ax.set_xticks(range(len(groups)))
+        ax.set_xticklabels([label for label, _ in groups], fontsize=7.5, color=theme["text"])
+        ax.set_xlim(-0.5, len(groups) - 0.5)
+        ax.set_title(title, fontsize=8.5, pad=4)
+    axes[0].yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:,.4g}%"))
+    axes[0].set_ylabel("Excess over C++ (log)", fontsize=8)
+    axes[0].set_ylim(top=axes[0].get_ylim()[1] * 2.5)
+    handles = [matplotlib.patches.Patch(facecolor=theme["series"][k], label=name)
+               for k, (name, _) in enumerate(OVERHEAD_KINDS)]
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.54, 0.93),
+               ncol=len(handles), frameon=False, fontsize=7.5, labelcolor=theme["text"])
+    fig.suptitle(f"Python overhead over the C++ call, {NAMES[model]}", fontsize=9,
+                 color=theme["text"], y=0.985)
+    fig.text(0.54, 0.02, "Bar: the median, over each kind of row, of the Python call's excess "
+             "in % of the C++ call; label: that excess in µs.", ha="center", fontsize=6.5,
+             color=theme["muted"])
+    return fig
 
 
 # ---------------------------------------------------------------------------- main
-FIGURES = [("batch", figure_batch), ("speedup", figure_speedup), ("products", figure_products)]
+FIGURES = [("batch", figure_batch), ("speedup", figure_speedup), ("products", figure_products),
+           ("libraries", figure_libraries), ("problems", figure_problems),
+           ("problems-best", figure_problems_best), ("overhead", figure_overhead)]
 
 
 def save(fig, out, name, theme_name, png):
@@ -558,10 +677,10 @@ def save(fig, out, name, theme_name, png):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--results", help="directory written by run_benchmarks.sh")
-    parser.add_argument("--problems", help="directory of problem_benchmark.py CSVs (figure 5)")
+    parser.add_argument("--results", required=True, help="run_benchmarks.sh's directory")
+    parser.add_argument("--cross", help="run_cross_library.sh's directory")
+    parser.add_argument("--problems", help="run_problems.sh's directory")
     parser.add_argument("--out", required=True, help="output directory")
-    parser.add_argument("--operating-point", type=int, default=make_tables.OPERATING_POINT)
     parser.add_argument("--only", help="comma-separated figure names")
     parser.add_argument("--png", action="store_true", help="also write PNG previews")
     args = parser.parse_args()
@@ -569,21 +688,19 @@ def main():
     plt.rcParams.update({"font.family": "DejaVu Sans", "svg.fonttype": "none",
                          "pdf.fonttype": 42, "axes.titleweight": "normal"})
     only = set(args.only.split(",")) if args.only else None
-    run = Run(args.results, args.operating_point) if args.results else None
-    jobs = []
-    if run:
-        jobs += [(name, lambda theme, f=f: f(run, theme)) for name, f in FIGURES]
-    if args.problems:
-        jobs.append(("problems", lambda theme: figure_problems(args.problems, theme)))
-        jobs.append(("problems-best", lambda theme: figure_problems_best(args.problems, theme)))
-    for name, build in jobs:
+    run = Run(args.results, args.cross, args.problems)
+    for name, build in FIGURES:
         if only and name not in only:
             continue
+        written = False
         for theme_name, theme in THEMES.items():
             with plt.rc_context({"axes.titlecolor": theme["text"], "text.color": theme["text"]}):
-                fig = build(theme)
+                fig = build(run, theme)
+            if fig is None:
+                break
             save(fig, args.out, name, theme_name, args.png)
-        print(f"{name}: written")
+            written = True
+        print(f"{name}: {'written' if written else 'no data, skipped'}")
 
 
 if __name__ == "__main__":

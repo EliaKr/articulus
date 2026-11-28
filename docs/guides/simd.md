@@ -99,15 +99,20 @@ On the CPU every copy is a plain memory copy, but at a few hundred nanoseconds o
   Anything else is converted with a copy.
 - **Outputs** are always new arrays: the batch functions take no `out=`. Matrices and Jacobians are views of
   the freshly allocated memory, with no transpose; poses are converted to 4x4 matrices.
-- **The state is not kept** between calls: each call takes its arrays as arguments, so there is nothing to
-  upload or download.
+- **Input state is not kept** between calls: each call takes its arrays as arguments, so there is nothing to
+  upload or download (kinematic and Jacobian caches still live on the `BatchWorkspace`).
 
 ## Threads
 
-- **`threads`:** `1` runs serially, `n` uses `n` threads, `0` one per physical core (at most one per pack).
+- **`threads`:** `1` runs serially, `n` uses `n` threads, `0` one per physical core the process may run on
+  (its CPU affinity and a cgroup's CPU quota, as `taskset`, SLURM or Docker's `--cpus` set them), at most one
+  per pack.
 - **The workers** start with the workspace and process whole packs; the recursion inside a pack follows
   the model's order.
 - **One call at a time** per workspace. Reuse it from the calling thread across the loop.
+- **After `fork()`** (`multiprocessing`, a `DataLoader`'s workers), a workspace inherited from the parent
+  starts threads of its own in the child at its first threaded call. The parent's thread handles are
+  left behind, a few bytes per thread.
 - **Inside PyTorch,** `articulus.torch` can run on PyTorch's own OpenMP threads instead
   ([PyTorch](pytorch.md#pytorchs-threads)).
 
@@ -123,7 +128,7 @@ On the CPU every copy is a plain memory copy, but at a few hundred nanoseconds o
   (23 KB per robot), plus about 0.8 KB per pack for each frame. The scratch of the dynamics passes is held
   once per worker, so it grows with the threads, not the batch.
 - **Batch sizes.** The SIMD backend targets batches up to about 2,000 robots. For more, prefer CUDA
-  ([benchmarks](../benchmarks/parameters.md)).
+  ([scaling benchmarks](../benchmarks/scaling.md)).
 
 ## External forces
 
@@ -170,8 +175,8 @@ On the CPU every copy is a plain memory copy, but at a few hundred nanoseconds o
     articulus::simd::center_of_mass(model, batch, com.data(), vcom.data(), acom.data());
     ```
 
-- **The same three-step pattern** as one robot: `forward_*` for the bodies, `update_frame*` for every
-  frame, or `frame_velocity`/`frame_acceleration` for one frame.
+- **The same three-step pattern** as one robot in C++: `forward_*` for the bodies, `update_frame*` for every
+  frame, or `frame_velocity`/`frame_acceleration` for one frame (in Python, `articulus.batch` exposes `frame_kinematics`).
 - **Output layout:** all-frame outputs hold every frame of robot 0, then of robot 1, and so on. One-frame
   outputs hold one value per robot.
 - **Jacobians** are robot-major and column-major per robot. `compute_jacobians` and
@@ -189,8 +194,11 @@ The batch has the same algorithms as one robot, with the same names, on `articul
   ([Centroidal dynamics](centroidal.md)).
 - **Contacts and constraints:** [Contacts](contacts.md), [Constrained dynamics](constrained-dynamics.md),
   [Simulation steps](simulation.md).
-- **Configurations:** `integrate`, `difference`, `interpolate`, `distance`, `neutral`,
-  `random_configuration`, `is_configuration_valid`. `random_configuration` samples robots in order from
+- **Configurations:** `integrate`, `difference`, `interpolate`, `distance`,
+  `random_configuration`, `is_configuration_valid` (plus `neutral` and `zero` in C++ `articulus::simd`; in
+  Python, use `arti.neutral(model)` / `arti.zero(model)`). `random_configuration` samples robots in order from
   the generator, so a seed gives the scalar sampler's configurations.
 - **Derivatives:** the dense derivatives, JVPs and VJPs of all of these ([Differentiation](../differentiation/index.md)).
 - **Precision:** `BatchWorkspace32` (Python) or `simd::Workspace<float>` (C++) for single precision.
+
+**C++ API reference:** [`articulus::simd`](../reference/cpp/simd/index.md).

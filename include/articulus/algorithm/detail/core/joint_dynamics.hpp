@@ -91,4 +91,18 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    template <class Context> ARTICULUS_HD void add_armature_to_rnea_mass(Context& context)
+    {
+        if (!context.has_armature()) {
+            return;
+        }
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int dimension = context.joint_dimension(body);
+            for (int column = 0; column < dimension; ++column) {
+                context.add_rnea_mass_diagonal(
+                    context.velocity_index(body) + column, context.joint_armature(body, column));
+            }
+        }
+    }
+
 } // namespace articulus::detail::algorithm_core

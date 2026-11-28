@@ -230,7 +230,9 @@ namespace articulus_py
                 },
                 "z"_a, nb::kw_only(), "out"_a = nb::none(),
                 "The 6D-rotation-plus-translation decoder: (batch, 9) z=(a,b,t) -> (batch, 7) "
-                "poses. Degenerate when a is near zero, or a and b are nearly collinear.");
+                "poses. Ill-conditioned when a is near zero, or a and b are nearly collinear; NaN "
+                "where the "
+                "rotation is undefined (a zero, or b parallel to a).");
             m.def(
                 "se3_gram_schmidt_jvp",
                 [](const In2<T>& z, const In2<T>& dz, const nb::object& out) {
@@ -518,6 +520,19 @@ namespace articulus_py
                 "p"_a, "q"_a, "r_bar"_a,
                 "VJP of se3_log6: (batch, 7), (batch, 7), (batch, 6) cotangent -> (p_bar, q_bar), "
                 "each (batch, 6).");
+            m.def(
+                "se3_log6_jacobian",
+                [](const In2<T>& pose) {
+                    const std::size_t n = batch_size(pose, 7, "pose");
+                    Owned<T> result(n * 36);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        unpack_pose(pose.data() + 7 * i).log_right_jacobian(result.data() + 36 * i);
+                    }
+                    return make_tensor(result, n, 6, 6);
+                },
+                "pose"_a,
+                "Dense 6x6 right Jacobian of the SE(3) logarithm, row-major angular-first: "
+                "(batch, 7) -> (batch, 6, 6).");
 
             // ================================================================================
             // SO(3): pose = quaternion[w,x,y,z] (batch, 4); tangent/cotangent = (batch, 3).

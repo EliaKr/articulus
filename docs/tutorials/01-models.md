@@ -4,6 +4,11 @@ A `Model` holds everything about a robot that does not change while it moves: it
 they form, the joints between them, their inertias, the frames attached to them, and gravity. Every
 algorithm takes the model as its first argument.
 
+Full runnable programs (run from the repository root):
+[`01_models.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/01_models.py) ·
+[`01_models.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/01_models.cpp).
+The code blocks below run continuously when copied in order.
+
 ## Load a URDF
 
 === "Python"

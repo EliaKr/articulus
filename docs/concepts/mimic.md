@@ -4,7 +4,7 @@ A mimic joint copies another joint's motion: the two fingers of a parallel gripp
 phalanges, a geared linkage. Articulus treats it as what it is, one degree of freedom, in every algorithm.
 
 $$
-q_m = \kappa\,q_s + \beta, \qquad \dot q_m = \kappa\,\dot q_s, \qquad \ddot q_m = \kappa\,\ddot q_s
+q_m = \kappa\,q_s + \beta, \qquad \dot{q}_m = \kappa\,\dot{q}_s, \qquad \ddot{q}_m = \kappa\,\ddot{q}_s
 $$
 
 $q_s$ is the **source** (leader) joint, $\kappa$ the multiplier and $\beta$ the offset.
@@ -49,31 +49,31 @@ $q_s$ is the **source** (leader) joint, $\kappa$ the multiplier and $\beta$ the 
 
 ## The reduced coordinates
 
-Write the full tree's coordinates (every joint, mimic joints included) in terms of the independent ones $y$:
+Write the full tree's coordinates (every joint, mimic joints included) in terms of the independent ones $\boldsymbol{y}$:
 
 $$
-q_{\text{tree}} = G\,y + b
+\boldsymbol{q}_{\text{tree}} = \boldsymbol{G}\,\boldsymbol{y} + \boldsymbol{b}
 $$
 
-$G$ is the identity, with a $\kappa$ in each mimic joint's row at its source's column. For the Panda's
-gripper, with $y = (q_1, \dots, q_7, q_{\text{left}})$:
+$\boldsymbol{G}$ is the identity, with a $\kappa$ in each mimic joint's row at its source's column. For the Panda's
+gripper, with $\boldsymbol{y} = (q_1, \dots, q_7, q_{\text{left}})$:
 
 $$
 \begin{pmatrix} q_1 \\ \vdots \\ q_7 \\ q_{\text{left}} \\ q_{\text{right}} \end{pmatrix}
-= \begin{pmatrix} I_7 & 0 \\ 0 & 1 \\ 0 & 1 \end{pmatrix}
+= \begin{pmatrix} \boldsymbol{I}_7 & 0 \\ 0 & 1 \\ 0 & 1 \end{pmatrix}
 \begin{pmatrix} q_1 \\ \vdots \\ q_7 \\ q_{\text{left}} \end{pmatrix}
 $$
 
-Every algorithm is the tree's algorithm **projected onto $y$**. Articulus never forms $G$: each algorithm
+Every algorithm is the tree's algorithm **projected onto $\boldsymbol{y}$**. Articulus never forms $\boldsymbol{G}$: each algorithm
 applies it in its own way.
 
 | Algorithm | How it handles mimic joints | Equals |
 |---|---|---|
-| kinematics, velocities, accelerations | evaluates the mimic body at $\kappa q_s + \beta$, $\kappa\dot q_s$, $\kappa\ddot q_s$ | the tree's, at the implied state |
-| Jacobians, COM Jacobian, their time derivatives | adds the mimic's column, times $\kappa$, to its source's column | $J_{\text{tree}}\,G$ |
-| RNEA | adds the mimic's torque, times $\kappa$, to its source's, in the same backward pass | $G^{\mathsf T}\,\mathrm{RNEA}_{\text{tree}}(Gy + b, G\dot y, G\ddot y)$ |
-| CRBA, dense derivatives | runs on the tree, then adds each entry onto the independent coordinates | $G^{\mathsf T} M_{\text{tree}}\, G$ |
-| ABA, inverse mass matrix | a cluster recursion (below) | $(G^{\mathsf T} M_{\text{tree}} G)^{-1}(\dots)$ |
+| kinematics, velocities, accelerations | evaluates the mimic body at $\kappa q_s + \beta$, $\kappa\dot{q}_s$, $\kappa\ddot{q}_s$ | the tree's, at the implied state |
+| Jacobians, COM Jacobian, their time derivatives | adds the mimic's column, times $\kappa$, to its source's column | $\boldsymbol{J}_{\text{tree}}\,\boldsymbol{G}$ |
+| RNEA | adds the mimic's torque, times $\kappa$, to its source's, in the same backward pass | $\boldsymbol{G}^{\mathsf T}\,\mathrm{RNEA}_{\text{tree}}(\boldsymbol{G}\boldsymbol{y} + \boldsymbol{b}, \boldsymbol{G}\dot{\boldsymbol{y}}, \boldsymbol{G}\ddot{\boldsymbol{y}})$ |
+| CRBA, dense derivatives | runs on the tree, then adds each entry onto the independent coordinates | $\boldsymbol{G}^{\mathsf T} \boldsymbol{M}_{\text{tree}}\, \boldsymbol{G}$ |
+| ABA, inverse mass matrix | a cluster recursion (below) | $(\boldsymbol{G}^{\mathsf T} \boldsymbol{M}_{\text{tree}} \boldsymbol{G})^{-1}(\dots)$ |
 
 ## ABA: clusters
 
@@ -81,12 +81,12 @@ ABA cannot just fold a mimic joint into its source: it eliminates one joint at a
 and a mimic joint is not independent of its source. Articulus uses **constraint embedding** (Chignoli et
 al., 2024, for the special case of mimic joints):
 
-- **A cluster** is a source joint and its mimic joints. Its acceleration, $y = \ddot q_s$, is one unknown
+- **A cluster** is a source joint and its mimic joints. Its acceleration, $\boldsymbol{y} = \ddot{q}_s$, is one unknown
   shared by all of them.
-- **The open variable.** $y$ is not eliminated at the source's body, as an ordinary coordinate would be.
-  Every body on the paths from the cluster's bodies up to their **lowest common ancestor** $L$ carries $y$
+- **The open variable.** $\boldsymbol{y}$ is not eliminated at the source's body, as an ordinary coordinate would be.
+  Every body on the paths from the cluster's bodies up to their **lowest common ancestor** $L$ carries $\boldsymbol{y}$
   along, as extra columns of its articulated-body quantities.
-- **At $L$**, every body that moves with $y$ has contributed, so $y$ is eliminated there like an ordinary
+- **At $L$**, every body that moves with $\boldsymbol{y}$ has contributed, so $\boldsymbol{y}$ is eliminated there like an ordinary
   coordinate.
 - **Bodies off those paths** run the plain ABA code.
 
@@ -103,35 +103,35 @@ flowchart TB
     class root,other plain
 ```
 
-The orange bodies carry $y$; the dashed ones run plain ABA. The two passes:
+The orange bodies carry $\boldsymbol{y}$; the dashed ones run plain ABA. The two passes:
 
 1. **Backward pass (leaves to root).** Each body on a cluster's path:
-    - adds its own column $c = \kappa\,S$ (its joint's motion times its multiplier) to the open variable's
+    - adds its own column $\boldsymbol{\mathcal{C}} = \kappa\,\boldsymbol{\mathcal{S}}$ (its joint's motion times its multiplier) to the open variable's
       terms;
     - eliminates its regular coordinates, as plain ABA does, with the open variable as an extra border;
     - passes the open variable's terms on to its parent.
-2. **At $L$:** solves for $y$, a small dense solve of the size of the open variables.
+2. **At $L$:** solves for $\boldsymbol{y}$, a small dense solve of the size of the open variables.
 3. **Forward pass (root to leaves).** Recovers each body's acceleration as plain ABA does, and the mimic
-   joints' accelerations as $\kappa_i\,y$.
+   joints' accelerations as $\kappa_i\,\boldsymbol{y}$.
 
 ??? note "The equations"
 
-    With $A$ the acceleration before a body's own joint acts, each body on a cluster's path satisfies, in its
+    With $\boldsymbol{\mathcal{A}}$ the acceleration before a body's own joint acts, each body on a cluster's path satisfies, in its
     own frame,
 
     $$
-    f = I^A A + p^A + U_y\,y, \qquad U_y^{\mathsf T}A + D_y\,y = e
+    \boldsymbol{\mathcal{F}} = \boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{A}} + \boldsymbol{\mathcal{B}}^A + \boldsymbol{\mathcal{U}}_y\,\boldsymbol{y}, \qquad \boldsymbol{\mathcal{U}}_y^{\mathsf T}\boldsymbol{\mathcal{A}} + \boldsymbol{D}_y\,\boldsymbol{y} = \boldsymbol{e}
     $$
 
-    where $f$ is the force from the parent, and the second relation collects the equations of $y$,
-    $\sum_b c_b^{\mathsf T} f_b = \tau_y$, with $c_b = \kappa_b s_b$ the column body $b$ contributes.
+    where $\boldsymbol{\mathcal{F}}$ is the spatial force from the parent, and the second relation collects the equations of $\boldsymbol{y}$,
+    $\sum_b \boldsymbol{\mathcal{C}}_b^{\mathsf T} \boldsymbol{\mathcal{F}}_b = \boldsymbol{\tau}_y$, with $\boldsymbol{\mathcal{C}}_b = \kappa_b \boldsymbol{\mathcal{S}}_b$ the column body $b$ contributes.
 
-    - **A body's own column:** $U_y \mathrel{+}= I^A c$, $D_y \mathrel{+}= c^{\mathsf T}U_y^{\text{children}} +
-      U_y^{\text{children}\,\mathsf T}c + c^{\mathsf T}I^A c$, $e \mathrel{+}= \tau_y - c^{\mathsf T}p^A$.
-    - **Eliminating a regular coordinate** with the bordered system $D\ddot q = u - U^{\mathsf T}A -
-      S^{\mathsf T}U_y\,y$: $U_y \mathrel{-}= U D^{-1} S^{\mathsf T} U_y$, $D_y \mathrel{-}= U_y^{\mathsf T} S D^{-1}
-      S^{\mathsf T} U_y$, $e \mathrel{-}= U_y^{\mathsf T} S D^{-1} u$.
-    - **At $L$:** $y = D_y^{-1}(e - U_y^{\mathsf T}A)$.
+    - **A body's own column:** $\boldsymbol{\mathcal{U}}_y \mathrel{+}= \boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{C}}$, $\boldsymbol{D}_y \mathrel{+}= \boldsymbol{\mathcal{C}}^{\mathsf T}\boldsymbol{\mathcal{U}}_y^{\text{children}} +
+      \boldsymbol{\mathcal{U}}_y^{\text{children}\,\mathsf T}\boldsymbol{\mathcal{C}} + \boldsymbol{\mathcal{C}}^{\mathsf T}\boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{C}}$, $\boldsymbol{e} \mathrel{+}= \boldsymbol{\tau}_y - \boldsymbol{\mathcal{C}}^{\mathsf T}\boldsymbol{\mathcal{B}}^A$.
+    - **Eliminating a regular coordinate** with the bordered system $\boldsymbol{D}\ddot{\boldsymbol{q}} = \boldsymbol{u} - \boldsymbol{\mathcal{U}}^{\mathsf T}\boldsymbol{\mathcal{A}} -
+      \boldsymbol{\mathcal{S}}^{\mathsf T}\boldsymbol{\mathcal{U}}_y\,\boldsymbol{y}$: $\boldsymbol{\mathcal{U}}_y \mathrel{-}= \boldsymbol{\mathcal{U}} \boldsymbol{D}^{-1} \boldsymbol{\mathcal{S}}^{\mathsf T} \boldsymbol{\mathcal{U}}_y$, $\boldsymbol{D}_y \mathrel{-}= \boldsymbol{\mathcal{U}}_y^{\mathsf T} \boldsymbol{\mathcal{S}} \boldsymbol{D}^{-1}
+      \boldsymbol{\mathcal{S}}^{\mathsf T} \boldsymbol{\mathcal{U}}_y$, $\boldsymbol{e} \mathrel{-}= \boldsymbol{\mathcal{U}}_y^{\mathsf T} \boldsymbol{\mathcal{S}} \boldsymbol{D}^{-1} \boldsymbol{u}$.
+    - **At $L$:** $\boldsymbol{y} = \boldsymbol{D}_y^{-1}(\boldsymbol{e} - \boldsymbol{\mathcal{U}}_y^{\mathsf T}\boldsymbol{\mathcal{A}})$.
 
 ## The inverse mass matrix
 
@@ -142,15 +142,15 @@ and in the world frame like the plain one:
   right-hand side of each open variable. A body adds its own open column, eliminates its regular
   coordinate, and eliminates the variables whose lowest common ancestor it is.
 - **Pass 3 (root to leaves)** recovers the eliminated variables, then the regular coordinates, and adds
-  $c\,y$ to the motion of the bodies that carry an open column. The source's row of $M^{-1}$ is $y$.
+  $\boldsymbol{\mathcal{C}}\,\boldsymbol{y}$ to the motion of the bodies that carry an open column. The source's row of $\boldsymbol{M}^{-1}$ is $\boldsymbol{y}$.
 
 ??? note "The equations"
 
-    Pass 2: $e_j \mathrel{+}= \delta_j - c^{\mathsf T}P_j$ for a body's own open column; $D^{-1}u$ with
-    $u = \delta - S^{\mathsf T}P$ and $e_j \mathrel{-}= W^{\mathsf T}D^{-1}u$ for its regular coordinate; and for
-    the variables $E$ it eliminates, $z = D_{EE}^{-1}e_E$, $P_j \mathrel{+}= U_E z$, $e_O \mathrel{-}= D_{OE}z$.
+    Pass 2: $\boldsymbol{e}_j \mathrel{+}= \delta_j - \boldsymbol{\mathcal{C}}^{\mathsf T}\boldsymbol{\mathcal{P}}_j$ for a body's own open column; $\boldsymbol{D}^{-1}\boldsymbol{u}$ with
+    $\boldsymbol{u} = \delta - \boldsymbol{\mathcal{S}}^{\mathsf T}\boldsymbol{\mathcal{P}}$ and $\boldsymbol{e}_j \mathrel{-}= \boldsymbol{W}^{\mathsf T}\boldsymbol{D}^{-1}\boldsymbol{u}$ for its regular coordinate; and for
+    the variables $E$ it eliminates, $\boldsymbol{z} = \boldsymbol{D}_{EE}^{-1}\boldsymbol{e}_E$, $\boldsymbol{\mathcal{P}}_j \mathrel{+}= \boldsymbol{\mathcal{U}}_E \boldsymbol{z}$, $\boldsymbol{e}_O \mathrel{-}= \boldsymbol{D}_{OE}\boldsymbol{z}$.
 
-    Pass 3: $y_E = z - D_{EE}^{-1}(U_E^{\mathsf T}A + D_{EO}y_O)$, then $D^{-1}(U^{\mathsf T}A + Wy)$ is
+    Pass 3: $\boldsymbol{y}_E = \boldsymbol{z} - \boldsymbol{D}_{EE}^{-1}(\boldsymbol{\mathcal{U}}_E^{\mathsf T}\boldsymbol{\mathcal{A}} + \boldsymbol{D}_{EO}\boldsymbol{y}_O)$, then $\boldsymbol{D}^{-1}(\boldsymbol{\mathcal{U}}^{\mathsf T}\boldsymbol{\mathcal{A}} + \boldsymbol{W}\boldsymbol{y})$ is
     subtracted from the regular coordinates.
 
 ## CRBA and the derivatives
@@ -160,10 +160,10 @@ There is no elimination to embed, so these use the projection directly:
 - **The tree layout:** the plain algorithm runs on the tree with every mimic joint promoted to a coordinate
   (`Model::tree_nv()`).
 - **The projection:** each entry is added onto the independent coordinates,
-  $M_r[\pi(i)][\pi(j)] \mathrel{+}= w_i w_j M[i][j]$, with $\pi$ the tree-to-public map and $w = \kappa$ for
-  mimic coordinates (else 1). No $G$ and no dense tree-sized matrix is formed.
-- **`aba_derivatives`** combines the cluster ABA, the cluster $M^{-1}$ and the projected RNEA derivatives:
-  $\partial a/\partial x = -M_r^{-1}\,\partial\tau_r/\partial x$ (Carpentier and Mansard, RSS 2018, on the
+  $\boldsymbol{M}_r[\pi(i)][\pi(j)] \mathrel{+}= w_i w_j \boldsymbol{M}[i][j]$, with $\pi$ the tree-to-public map and $w = \kappa$ for
+  mimic coordinates (else 1). No $\boldsymbol{G}$ and no dense tree-sized matrix is formed.
+- **`aba_derivatives`** combines the cluster ABA, the cluster $\boldsymbol{M}^{-1}$ and the projected RNEA derivatives:
+  $\partial \boldsymbol{a}/\partial \boldsymbol{x} = -\boldsymbol{M}_r^{-1}\,\partial\boldsymbol{\tau}_r/\partial \boldsymbol{x}$ (Carpentier and Mansard, RSS 2018, on the
   reduced dynamics).
 
 ## Cost

@@ -16,13 +16,21 @@ namespace articulus::math
     namespace detail
     {
 
+        // Newton's iteration for sqrt(value), value >= 0, from max(value, 1), which is above the
+        // root: the iterates fall until rounding stops them, and the last one is the result.
         template <class T> constexpr T constexpr_sqrt(T value)
         {
-            T estimate = T(1);
-            for (int iteration = 0; iteration < 32; ++iteration) {
-                estimate = (estimate + value / estimate) * T(0.5);
+            if (!(value > T(0))) {
+                return T(0);
             }
-            return estimate;
+            T estimate = value > T(1) ? value : T(1);
+            for (;;) {
+                const T next = (estimate + value / estimate) * T(0.5);
+                if (!(next < estimate)) {
+                    return estimate;
+                }
+                estimate = next;
+            }
         }
 
     } // namespace detail
@@ -46,13 +54,13 @@ namespace articulus::math
      * | `finite_difference_step` | @f$\sqrt\epsilon@f$ | default step for numerical checks |
      *
      * @hint The small-angle cutoff is on @f$\theta^2@f$, so the Taylor branch is used for
- * @f$\theta<\epsilon^{1/4}@f$ (about @f$1.2\cdot10^{-4}@f$ in double and @f$1.9\cdot10^{-2}@f$ in
- * float), where the truncated series is far more accurate than @f$\epsilon@f$ while the direct
- * formulas would lose about @f$\epsilon/\theta^2@f$. `finite_difference_step` is the optimal step
- * for a *one-sided* difference; a central difference is more accurate with
- * @f$h\approx\epsilon^{1/3}@f$ (about @f$6\cdot10^{-6}@f$ in double), while the derivative tests use
- * the default step with a correspondingly loose tolerance (@f$\sim10^{-5}@f$).
-  */
+     * @f$\theta<\epsilon^{1/4}@f$ (about @f$1.2\cdot10^{-4}@f$ in double and @f$1.9\cdot10^{-2}@f$ in
+     * float), where the truncated series is far more accurate than @f$\epsilon@f$ while the direct
+     * formulas would lose about @f$\epsilon/\theta^2@f$. `finite_difference_step` is the optimal step
+     * for a *one-sided* difference; a central difference is more accurate with
+     * @f$h\approx\epsilon^{1/3}@f$ (about @f$6\cdot10^{-6}@f$ in double), while the derivative tests use
+     * the default step with a correspondingly loose tolerance (@f$\sim10^{-5}@f$).
+     */
     // clang-format on
     template <class T> struct constants
     {

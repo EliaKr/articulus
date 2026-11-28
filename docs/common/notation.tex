@@ -1,0 +1,60 @@
+\subsection{Notation used in both guides}
+
+The following conventions also apply to the implementation course on the website.
+Ordinary vectors use bold lowercase symbols, such as $\boldsymbol{x}$ and
+$\boldsymbol{\tau}$; matrices use bold uppercase symbols, such as $\boldsymbol{R}$
+and $\boldsymbol{M}$. Both are typeset with \verb|\boldsymbol|, including Greek
+letters. Spatial motions, wrenches, momenta, inertias, and their subspaces use
+bold calligraphic symbols, such as $\boldsymbol{\mathcal{V}}$ and
+$\boldsymbol{\mathcal{I}}$. Their three-dimensional components remain ordinary
+bold lowercase vectors. Scalars, individual coordinates, counts, and frame
+labels are not bold. A joint block is bold when it can contain several coordinates;
+a scalar hinge coordinate such as $q_k$ is not.
+
+A left frame label names the destination: ${}^{B}\boldsymbol{T}_A=\boldsymbol{T}_{B\leftarrow A}$ maps point
+coordinates from $A$ into $B$. Write $\boldsymbol{T}=(\boldsymbol{R},\boldsymbol{r})$, so $\boldsymbol{x}_B=\boldsymbol{R}\boldsymbol{x}_A+\boldsymbol{r}$. Its six-dimensional
+motion action is
+\begin{equation}
+  \Ad{\boldsymbol{T}}=\begin{bmatrix}\boldsymbol{R}&0\\\skewmat{\boldsymbol{r}}\boldsymbol{R}&\boldsymbol{R}\end{bmatrix}.
+\end{equation}
+The parent of body $i$ is $\pi(i)$, and the local recursion uses
+$\boldsymbol{T}_i:={}^{i}\boldsymbol{T}_{\pi(i)}$. Thus $\Ad{\boldsymbol{T}_i}$ carries parent motion into child coordinates;
+$\Ad{\boldsymbol{T}_i}\transpose$ carries a child wrench back to its parent. The stored placement
+pose has the opposite direction, ${}^{\pi(i)}\boldsymbol{T}_i$, so the recursion uses its inverse.
+For a force carried in the \emph{same} direction as a motion, the action is instead
+$\Ad{\boldsymbol{T}}^{-\mathsf T}$. These two descriptions agree because $\Ad{\boldsymbol{T}^{-1}}=\Ad{\boldsymbol{T}}^{-1}$.
+
+\begin{center}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Symbol & Role\\
+\midrule
+$\boldsymbol{x}$, $\boldsymbol{r}$ & Point coordinates; translation between frame origins\\
+$\pi(i)$ & Parent body index\\
+$\boldsymbol{q},\boldsymbol{v},\boldsymbol{a},\boldsymbol{\tau}$ & Joint configuration, velocity, acceleration, force\\
+$\boldsymbol{\mathcal{V}}=(\boldsymbol{\omega},\boldsymbol{\nu})$ & Spatial motion: angular and linear components\\
+$\boldsymbol{\mathcal{A}}=(\boldsymbol{\alpha},\boldsymbol{a}_{\mathrm{lin}})$ & Spatial acceleration: angular and linear components\\
+$\boldsymbol{\mathcal{F}}=(\boldsymbol{n},\boldsymbol{f})$ & Wrench: torque about the chosen origin and force\\
+$\boldsymbol{\mathcal{H}}=(\boldsymbol{\ell},\boldsymbol{p})$ & Spatial momentum: angular and linear momentum\\
+$\boldsymbol{\mathcal{I}}$, $\boldsymbol{\mathcal{S}}$ & Spatial inertia; joint motion subspace\\
+$\boldsymbol{c}$, $\boldsymbol{I}_C$ & Center of mass; rotational inertia about that center\\
+$\boldsymbol{\mathcal{C}}_i$ & Kinematic acceleration bias, $\boldsymbol{\mathcal{V}}_i\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)$\\
+$\boldsymbol{\mathcal{B}}_i$, $\boldsymbol{\mathcal{B}}_i^A$ & Body bias wrench; articulated bias wrench\\
+$\boldsymbol{\mathcal{I}}_i^r$, $\boldsymbol{\mathcal{B}}_i^r$ & Reduced inertia and bias after eliminating the current joint\\
+$\boldsymbol{I}_d$ & Identity matrix with $d$ rows and columns\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+In particular, $\boldsymbol{I}_3$ acts on a three-vector, $\boldsymbol{I}_6$ on a spatial vector, and
+$\boldsymbol{I}_{n_v}$ on joint velocities. The unindexed $\boldsymbol{\mathcal{I}}$ in dynamics denotes an inertia,
+not an identity. The Greek letter $\boldsymbol{\nu}$ (nu) distinguishes a spatial vector's
+linear part from joint velocity $\boldsymbol{v}$. A frame specifies the origin used for its
+linear velocity and torque; no additional origin subscript is needed.
+For manifold joints, $\boldsymbol{v}$ is the tangent velocity and need not equal the derivative
+of the stored configuration coefficients.
+Linear momentum is $\boldsymbol{p}$. In inertia formulas, $\boldsymbol{h}=m\boldsymbol{c}$ is a first
+mass moment, distinct from the joint bias $\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$. The scalar $\mu$ is reserved for uses such as solver
+regularization. The scalar energies $T$ and $V$ are distinguished from the pose
+$\boldsymbol{T}$ and spatial velocity $\boldsymbol{\mathcal{V}}$ by their typeface.

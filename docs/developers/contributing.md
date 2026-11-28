@@ -51,7 +51,7 @@ scalar algorithm](extending.md#adding-a-new-scalar-algorithm), [SIMD](extending.
    invariants, layouts and frame conventions an algorithm must keep, and hot paths do not allocate.
 
 4. **Format.** `scripts/format.sh` formats the C, C++ and CUDA sources with the repository's `.clangformat`;
-   `scripts/format.sh --check` is what CI runs.
+   `scripts/format.sh --check` verifies formatting without modifying files.
 
 5. **Update the documentation in the same change.** Update the API comments, the site pages (guides,
    concepts, tutorials and their programs) and, when the mathematics or the implementation changes, the PDF

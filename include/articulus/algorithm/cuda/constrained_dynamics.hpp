@@ -12,7 +12,8 @@
  * are the batch's state (`upload_state`, `upload_tau`); the outputs are robot-major device arrays of the caller:
  * coordinates `a[robot * nv + coordinate]`, contact values `lambda[robot * force_dimension + entry]`, dense matrices
  * `G[(robot * force_dimension + column) * force_dimension + row]`. The references, when given, are a device array
- * `references[(robot * contacts + contact) * 7 + entry]`.
+ * `references[(robot * contacts + contact) * 7 + entry]`, each a unit quaternion @f$(w,x,y,z)@f$ and a position, as
+ * the scalar `constrained_aba`'s. The outputs must not alias the inputs or each other.
  *
  * Each robot refines (with its own adaptive mu) until it converges; its refinements and final residual are kept
  * in the batch (`Batch::constraint_iterations_device`, `constraint_residual_device`,
@@ -52,5 +53,18 @@ namespace articulus::cuda
     template <class T>
     void delassus(const DeviceModel<T>& model, Batch<T>& batch, T* G, T damping = T(0),
         cudaStream_t stream = nullptr);
+
+    extern template void constrained_aba<float>(const DeviceModel<float>&, Batch<float>&,
+        const ConstraintSettings<float>&, float*, float*, const float*, cudaStream_t);
+    extern template void constrained_aba<double>(const DeviceModel<double>&, Batch<double>&,
+        const ConstraintSettings<double>&, double*, double*, const double*, cudaStream_t);
+    extern template void impulse_dynamics<float>(const DeviceModel<float>&, Batch<float>&, float,
+        const ConstraintSettings<float>&, float*, float*, cudaStream_t);
+    extern template void impulse_dynamics<double>(const DeviceModel<double>&, Batch<double>&,
+        double, const ConstraintSettings<double>&, double*, double*, cudaStream_t);
+    extern template void delassus<float>(
+        const DeviceModel<float>&, Batch<float>&, float*, float, cudaStream_t);
+    extern template void delassus<double>(
+        const DeviceModel<double>&, Batch<double>&, double*, double, cudaStream_t);
 
 } // namespace articulus::cuda

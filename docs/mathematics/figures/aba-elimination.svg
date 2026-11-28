@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" role="img" aria-labelledby="title description">
+  <title id="title">Three passes of ABA</title>
+  <desc id="description">The first pass computes motion. The second replaces each child subtree by an affine force law and stores hinge factors. The third inserts known parent accelerations into those saved laws to recover every joint acceleration.</desc>
+  <defs>
+    <style>
+      .sp { font-family: Georgia, "Times New Roman", serif; font-weight: 700; font-style: italic; }
+      .sup { font-size: 72%; }
+    </style>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M0 0L8 4L0 8Z" fill="context-stroke"/>
+    </marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="959" height="459" rx="12" fill="#fafaf8" stroke="#d5dbde" stroke-width="1"/>
+  <g font-family="DejaVu Sans, sans-serif">
+    <text x="30" y="35" font-size="24" fill="#29353d" font-weight="bold">ABA: solve a subtree while its parent acceleration is unknown</text>
+
+    <text x="22" y="83" font-size="21" fill="#246c8a">1. Measure motion</text>
+    <rect x="70" y="115" width="180" height="52" rx="9" fill="white" stroke="#246c8a" stroke-width="2"/>
+    <text x="160" y="148" font-size="20" fill="#246c8a" text-anchor="middle">parent</text>
+    <rect x="70" y="250" width="180" height="52" rx="9" fill="white" stroke="#246c8a" stroke-width="2"/>
+    <text x="160" y="283" font-size="20" fill="#246c8a" text-anchor="middle">child</text>
+    <path d="M160 174L160 240" fill="none" stroke="#246c8a" stroke-width="3" marker-end="url(#arrow)"/>
+    <text x="175" y="212" font-size="18" fill="#246c8a"><tspan class="sp">V</tspan> and <tspan class="sp">C</tspan></text>
+    <text x="160" y="352" font-size="17" fill="#246c8a" text-anchor="middle">Find each <tspan class="sp">V</tspan> and <tspan class="sp">C</tspan>.</text>
+    <text x="160" y="380" font-size="17" fill="#246c8a" text-anchor="middle">Initialize own <tspan class="sp">I</tspan> and bias.</text>
+
+    <text x="342" y="83" font-size="21" fill="#ac4b1f">2. Eliminate upward</text>
+    <rect x="390" y="115" width="180" height="52" rx="9" fill="white" stroke="#ac4b1f" stroke-width="2"/>
+    <text x="480" y="148" font-size="20" fill="#ac4b1f" text-anchor="middle">parent</text>
+    <rect x="390" y="250" width="180" height="52" rx="9" fill="white" stroke="#ac4b1f" stroke-width="2"/>
+    <text x="480" y="283" font-size="20" fill="#ac4b1f" text-anchor="middle">child</text>
+    <path d="M480 242L480 176" fill="none" stroke="#ac4b1f" stroke-width="3" marker-end="url(#arrow)"/>
+    <text x="495" y="212" font-size="19" fill="#ac4b1f"><tspan class="sp">I</tspan><tspan class="sup" dy="-6">r</tspan><tspan dy="6">, </tspan><tspan class="sp">B</tspan><tspan class="sup" dy="-6">r</tspan></text>
+    <text x="480" y="352" font-size="17" fill="#ac4b1f" text-anchor="middle">Save <tspan class="sp">U</tspan>, <tspan font-style="italic">d</tspan>, <tspan font-style="italic">u</tspan>.</text>
+    <text x="480" y="380" font-size="17" fill="#ac4b1f" text-anchor="middle">Remove the child acceleration.</text>
+    <text x="480" y="408" font-size="17" fill="#ac4b1f" text-anchor="middle">Report a law for the parent.</text>
+
+    <text x="662" y="83" font-size="21" fill="#28734f">3. Recover downward</text>
+    <rect x="710" y="115" width="180" height="52" rx="9" fill="white" stroke="#28734f" stroke-width="2"/>
+    <text x="800" y="148" font-size="20" fill="#28734f" text-anchor="middle">parent</text>
+    <rect x="710" y="250" width="180" height="52" rx="9" fill="white" stroke="#28734f" stroke-width="2"/>
+    <text x="800" y="283" font-size="20" fill="#28734f" text-anchor="middle">child</text>
+    <path d="M800 174L800 240" fill="none" stroke="#28734f" stroke-width="3" marker-end="url(#arrow)"/>
+    <text x="815" y="212" font-size="18" fill="#28734f">known <tspan class="sp">A</tspan></text>
+    <text x="800" y="352" font-size="17" fill="#28734f" text-anchor="middle">Start with world acceleration.</text>
+    <text x="800" y="380" font-size="17" fill="#28734f" text-anchor="middle">Insert the saved <tspan class="sp">U</tspan>, <tspan font-style="italic">d</tspan>, <tspan font-style="italic">u</tspan>.</text>
+    <text x="800" y="408" font-size="17" fill="#28734f" text-anchor="middle">Solve one hinge at a time.</text>
+
+    <path d="M320 65L320 435" fill="none" stroke="#d5dbde" stroke-width="1"/>
+    <path d="M640 65L640 435" fill="none" stroke="#d5dbde" stroke-width="1"/>
+  </g>
+</svg>

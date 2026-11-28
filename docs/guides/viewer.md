@@ -1,7 +1,7 @@
 # Viewer
 
-A small web server inside your program: open the address it prints in any browser, on the same machine or
-over the network, and every update shows the new configuration. It shows one robot, or a scene of robots
+A small web server inside your program: open the address it prints in a browser on the same machine, and
+every update shows the new configuration. It shows one robot, or a scene of robots
 and simple shapes, and never simulates anything itself. [Lesson 10](../tutorials/10-viewer.md) is a
 gentler start.
 
@@ -9,6 +9,12 @@ gentler start.
 
 - **Python:** `articulus.viz`, in the wheels. It is `None` in a build without the viewer.
 - **C++:** `articulus::viewer`, built with `-DARTICULUS_BUILD_VIEWER=ON`.
+- **Precision:** the viewer takes a `float64` `Model` (call `model32.to_float64()` if you are working with a `Model32`).
+- **No network needed:** the page and three.js 0.160.0 (MIT, installed as `LICENSE.three.js`) are
+  embedded in the library.
+- **Local only:** the server listens on `127.0.0.1` and answers only requests addressed to
+  `127.0.0.1:<port>` or `localhost:<port>`. From another machine, forward the same port number:
+  `ssh -L 8765:localhost:8765 robot-pc`.
 
 ## One robot
 
@@ -76,13 +82,15 @@ gentler start.
 | Update | Python | C++ |
 |---|---|---|
 | a model's configuration | `update_model(index, q)` | `update_model(index, q)` |
+| a model's body poses | `update_model_poses(index, poses)` | `update_model_poses(index, poses)` |
 | a model's placement | `update_model_pose(index, pose)` | `update_model_pose(index, pose)` |
 | an object's pose | `update_object(index, pose)` | `update_object_pose(index, pose)` |
 | several at once | `apply(Update().model(...).object_pose(...))` | `apply(update)` |
 
 - **Indices** follow the order of the models and of the objects.
 - **Shapes:** `box` (`size`), `cylinder` (`radius`, `length`), `sphere` (`radius`), and `mesh` (a `mesh`
-  path and an optional `scale`). Each object holds shapes in its own frame.
+  path and an optional `scale`). In C++ each `ViewerObject` holds a vector of shapes in its own frame; in
+  Python each `SceneObject` holds one shape.
 - **A scene of objects only** is valid: `arti.viz.Viewer([], objects=[...])`.
 
 ## Tabs and timing
@@ -111,3 +119,5 @@ gentler start.
 - **Colors:** glTF assets with only vertex colors (Talos) use the URDF material color instead.
 - **Mimic joints:** robots with them (Panda, Talos) need `constrain_mimic_joints` or `allow_mimic_joints`
   to load ([Mimic joints](../concepts/mimic.md)).
+
+**API reference:** [Python API](../reference/python/index.md), [`articulus::viz`](../reference/cpp/viz.md) (C++).

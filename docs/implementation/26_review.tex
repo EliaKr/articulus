@@ -11,7 +11,7 @@
 
 \begin{enumerate}[leftmargin=2em]
   \item Never infer transform direction from a variable name alone. Expand the
-    mapping: $ {}^{C}\!X_P$ maps a motion from $P$ to $C$.
+    mapping: $ \Ad{{}^{C}\!\boldsymbol{T}_P}$ maps a motion from $P$ to $C$.
   \item Keep point poses, motion transforms, and force duals distinct.
   \item A world-axis output may retain a target origin
     (\code{LocalWorldAligned}). Do not add a lever arm unless the API explicitly
@@ -35,7 +35,7 @@
 \subsection{Numerical traps}
 
 \begin{enumerate}[leftmargin=2em]
-  \item Test $D$ before reciprocal or Cholesky solve.
+  \item Test $\boldsymbol{D}$ before reciprocal or Cholesky solve.
   \item Use the type-specific constants for small angles and tolerances.
   \item Keep quaternion sign canonicalization consistent in scalar and SIMD.
   \item Compare identities with scale-aware tolerances, especially when a

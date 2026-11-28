@@ -30,8 +30,9 @@ cmake --build build-bench
 | `simulation` | multi-step semi-implicit Euler rollouts (URDF robots only) |
 
 Without `--family` every family runs; `--family dynamics,jvp` selects several,
-and `--filter TEXT` keeps only the algorithms whose name contains `TEXT`
-(`--filter RNEA`). `--backends cpu,simd,pinocchio` selects the host backends.
+`--filter TEXT` keeps only the algorithms whose name contains `TEXT`
+(`--filter RNEA`) and `--rows NAME,...` only those with exactly these names
+(`--rows RNEA,ABA`). `--backends cpu,simd,pinocchio` selects the host backends.
 `--help` lists every option.
 
 `--robots` takes one batch size or a list (`--robots 1,16,256,4096`): the
@@ -43,7 +44,7 @@ one call), and the row reports the median sample. `--dump-samples on` adds
 every sample to the CSV.
 
 Unlike RNEA/ABA, CRBA's cost also depends on tree depth, not only on body
-count; see the [CRBA section](results/dynamics.md) of the benchmarks for the
+count; see the [CRBA section](algorithms.md#crba) of the benchmarks for the
 measurements and what is still open.
 
 ### Rows and modes
@@ -91,29 +92,35 @@ frame rows are comparable across assets.
 
 ### Models, states and precision
 
-`--model arm|a1|g1|go2|panda|talos|all` selects the models (`chain` is an alias
-of `arm`). The arm is a small synthetic 7-DoF model; the others load the
-URDF assets in `assets/urdf/` and need `ARTICULUS_BUILD_URDF=ON` (the default).
-Go2 accepts `--pose neutral|standing|crouched|all` (`standing` is the default);
-the other models use their neutral configuration. Fixed-joint components are
+`--model NAME[,NAME...]|all` selects the models: `arm`, `a1`, `g1`, `g1-floating`, `go2`,
+`go2-floating`, `panda`, `panda-mimic`, `talos`, `talos-floating`, `talos-mimic` (`chain` is
+an alias of `arm`). The arm is a
+small synthetic 7-DoF model; the others load the URDF assets in `assets/urdf/` and
+need `ARTICULUS_BUILD_URDF=ON` (the default). `panda` and `talos` load the
+mimic-less copies of the URDFs (written by `scripts/benchmarks/strip_mimic.py`) that
+every library of the cross-library comparisons loads: the mimicked joints are
+ordinary joints. The `-mimic` variants load the original URDFs with the mimic joints
+enforced; Pinocchio then runs only RNEA, CRBA and the centroidal map, the algorithms
+it supports mimic joints in. The `-floating` variants add an `SE(3)` root to the URDF
+(seven configuration values `w,x,y,z,tx,ty,tz` and six tangent values
+`angular[3],linear[3]`), and the Pinocchio rows then use a free-flyer; the
+simulation family skips them, since its scenarios choose their own base.
+`--pose nominal|random|all` selects the input states (see below; `nominal` is the
+default, `all` runs both); `neutral`, and Go2's `standing` and `crouched`, remain
+available by name. Fixed-joint components are
 merged by default (`--merge-fixed on`), which matches Pinocchio's URDF loader;
 `--merge-fixed off` benchmarks the original unmerged body topology.
-`--free-floating-base on` synthesizes an `SE(3)` root for URDFs that do not
-declare one (seven configuration values `w,x,y,z,tx,ty,tz` and six tangent
-values `angular[3],linear[3]`); the Pinocchio rows then use a free-flyer.
 `--parameters per-robot` runs the model's own inertias and gravity through the per-robot read path, so
 the checksums stay the same (see [Per-robot parameters](parameters.md)).
-
-`--mimic constrain` loads URDF mimic joints as enforced constraints; Pinocchio
-has no mimic constraints, so its rows are skipped in that mode.
 
 `--joint-dynamics on` adds armature, damping and friction to every scalar joint, on
 the model; with `--parameters per-robot` they also go through the per-robot read path.
 Pinocchio's algorithms do not apply them, so its rows are skipped in that mode.
 
-`--state fixed` (the default) gives every robot the selected pose and
-deterministic velocities, accelerations and torques; `--state random --seed N`
-gives every robot its own random valid configuration. `--precision
+The `nominal` pose (the neutral configuration, or Go2's `standing` pose) gives every
+robot that configuration and deterministic velocities, accelerations and torques;
+`random` (with `--seed N`) gives every robot its own random valid configuration and
+random velocities, accelerations and torques. `--precision
 float|double|both` selects the scalar type; host rows of a float run carry the
 same backend names, with `float` in the section header and CSV.
 
@@ -172,7 +179,7 @@ joint-space PID tracking for fixed bases (`fixed-pid-sine`), and floating-base
 gravity compensation with model-solved balanced contact forces
 (`floating-gravity-comp`). The floating-base contact wrench is solved once, at
 the rollout's initial configuration, and held fixed for the whole rollout (see
-[Multi-step simulation](results/simulation.md) for that
+`benchmarks/support/simulation.hpp` for that
 modeling limit and the dependency-free contact solver in
 `benchmarks/support/contact.hpp` that computes it). A rollout's checksum is the
 sum of the final acceleration, velocity and tau over every degree of freedom of
@@ -185,7 +192,7 @@ CPU row against SIMD and Pinocchio.
 scenario, backend, robots, algorithm, mode, ns_per_batch, ns_per_robot,
 checksum`, plus `samples` with `--dump-samples on`). To reproduce the published
 report rather than a single run, use the scripts in `scripts/benchmarks/`:
-`run_benchmarks.sh` runs every family in fresh, pinned processes (the
+`run_benchmarks.sh` runs the published rows in fresh, pinned processes (the
 single-robot rows in 10 processes, the SIMD sweeps in 5, CUDA in 2, by default),
 `make_tables.py` checks the checksums across every backend and batch size and
 turns the processes into the medians and tables of
@@ -195,136 +202,127 @@ See [Reproducing the reported comparison](#reproducing-the-reported-comparison).
 Each family is also a quick CTest smoke run (`ctest -L benchmark`), so a broken
 benchmark fails the test suite.
 
-## Running the benchmark executables directly
+## Cross-library script
 
-The optional benchmarks are two executables, `articulus_benchmarks` (host) and
-`articulus_cuda_benchmarks`, that run the same benchmark families (`--list`
-prints them; `--family` and `--filter` select; see
-[`benchmarks/README.md`](https://github.com/upatras-lar/articulus/blob/master/benchmarks/README.md) for the layout). They support a
-synthetic 7-DoF arm plus the A1, G1, Go2, Panda, and Talos URDFs through
-`--model arm|a1|g1|go2|panda|talos|all` (`chain` remains accepted as an alias).
-Pinocchio, when enabled with
-`-DARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`, contributes only single-robot
-scalar CPU reference rows for every selected model; it is not linked into the
-CUDA executable. All URDF assets use a valid neutral configuration; Go2 also
-has valid `standing` and `crouched` poses. Select one with `--pose` or run all
-available poses with `--pose all`. Use `--merge-fixed on` for the standard
-comparison against Pinocchio: both loaders collapse fixed joints into the
-articulated model while retaining fixed-link frames. Use `--merge-fixed off`
-only to study the unmerged Articulus topology. For floating-root benchmarks,
-add `--free-floating-base on`; the host Pinocchio row then uses a free-flyer
-too.
-
-`--robots 1,16,256,4096` runs the batched rows once per batch size (the single-robot rows
-once); `--samples`, `--sample-ms` and `--warmup-ms` set the timing (5 samples of 2 ms after
-10 ms of warmup by default) and `--backends cpu,simd,pinocchio` the host backends. Both
-executables accept `--precision float|double|both`; the host one also takes `--threads N`
-(`0` means automatic worker selection; any value but 1 runs only the SIMD rows, as
-`SIMD-<N>T`) and the CUDA one `--threads-per-block N` for explicit launch geometry.
-[The benchmark executables](#the-benchmark-executables) lists every option.
-
-### Bard comparison script
-
-For an optional comparison with the PyTorch-native
-[Bard](https://github.com/YueWang996/bard-pytorch-dynamics) library, install
-Bard in a separate Python environment and run
-`scripts/benchmarks/bard_benchmark.py`:
+`scripts/benchmarks/cross_library.py` times frax, Bard and GRiD on the published algorithm
+rows (see the capability table in [Methodology](methodology.md)), one library, device,
+precision and thread count per process; `scripts/benchmarks/run_cross_library.sh` runs the
+published set, each process pinned like the matching C++ set (CPU double on 1, 8 and 16
+threads; CUDA in float and double):
 
 ```sh
-PYTHONPATH=build-prebuilt-pinocchio/python \
-  python3 scripts/benchmarks/bard_benchmark.py \
-  --precision float --device both --backend all
+scripts/benchmarks/run_cross_library.sh --python VENV/bin/python \
+  --articulus build-prebuilt-pinocchio/python --out cross-results
 ```
 
-The script reports batch and per-robot times for Jacobian, RNEA, ABA, and
-CRBA. It prepares Bard's tensors and Articulus' arrays (both batch-first)
-before timing; Bard's `update_kinematics()` and all
-transfers/conversions are also outside the timed regions. `--floating-base`
-enables the same floating-base model in both libraries, `--threads` controls
-Articulus SIMD workers, and `--torch-threads` controls Bard's CPU PyTorch
-thread count. CUDA rows use automatic Articulus launch selection and keep
-results on the device. With `--backend all`, each row also performs an
-untimed checksum/max-difference check against Bard; the Jacobian's
-spatial-row ordering is normalized before comparison. As noted above, the
-comparison is restricted to G1 and Go2, whose URDFs have no mimic joints.
-
-The Bard, frax and GRiD scripts share `scripts/benchmarks/common.py` and accept
-`--csv PATH` to also write their rows in the C++ executables' CSV schema (with
-an empty checksum column: their random states differ from the C++ ones).
-
-### frax comparison script
-
-For an optional comparison with the JAX library [frax](https://github.com/StanfordASL/frax),
-install frax and a JAX with the backends you want (`jax[cuda12]` for the GPU rows) in a
-separate Python environment and run `scripts/benchmarks/frax_benchmark.py`:
+or one process:
 
 ```sh
-PYTHONPATH=build-prebuilt-pinocchio/python \
-  python3 scripts/benchmarks/frax_benchmark.py \
-  --precision both --device both --backend all
+PYTHONPATH=build-prebuilt-pinocchio/python taskset -c 0-7 python3 \
+  scripts/benchmarks/cross_library.py --library frax --device cpu --precision double \
+  --threads 8 --csv frax-cpu-8t.csv
 ```
 
-The script reports batch and per-robot times for RNEA, forward dynamics (`ABA`), CRBA and
-the two VJPs (`RNEA-VJP`, `ABA-VJP`). Before importing JAX it applies frax's recommended
-single-threaded CPU settings (`XLA_FLAGS`, `OPENBLAS_NUM_THREADS`) and turns off JAX's GPU
-memory preallocation, which would otherwise starve the Articulus CUDA rows of the same
-process; values already set in the environment are kept. Double precision turns on
-`jax_enable_x64` and single precision turns it off, so that frax's internal constants
-follow the run's precision. `--floating-base` builds both models with a floating base
-(frax's quaternion base), and `--threads` controls the Articulus SIMD workers. With
-`--backend all`, every row is also checked against frax, untimed, in Articulus's
-coordinates, with a tolerance scaled by the output's largest entry: G1's accelerations reach
-`1e4`, and its mass matrix is poorly conditioned.
+Each library's code lives in `scripts/benchmarks/adapters/`. Every row's output is checked
+against Articulus's before it is timed (the nominal pose; values on every model, derivatives
+and products on the fixed-base ones). A mismatch stops the run in double; in float it is
+logged as `status=mismatch`, the row is still timed and the job's line in `meta.txt` counts
+them. The timing is the C++
+rows': the first call (which compiles) untimed, then the median of `--samples` samples of
+`--sample-ms`; a row slower than `--max-call-s` per call is timed once and its larger
+batches skipped. The rows are written in the C++ CSV schema (backends `frax-CPU`,
+`frax-CPU-8T`, `frax-CUDA-f32`, `Bard-...`, `GRiD-CUDA-...`; modes `compute` and, on the GPU,
+`end-to-end`). The environment needs frax and JAX (with its CUDA plugin), Bard, and GRiD's
+`grid-rbd` (registered once per model, precision and base; the first fp64 registration takes
+minutes).
 
-### Problem benchmark script
+## Problem benchmark script
 
-`scripts/benchmarks/problem_benchmark.py` times the whole problems of "Whole problems" above,
-one library per process (each needs its own environment: frax and JAX, GRiD's `grid-rbd`,
-Bard):
+`scripts/benchmarks/problem_benchmark.py` times the whole problems (sim, sim_contacts, sim_dr,
+trajopt_fd, trajopt_id, bptt, ik; `scripts/benchmarks/problems/spec.py` holds every constant)
+on Panda, Go2, G1 and Talos, one library, device, precision and thread count per process.
+`scripts/benchmarks/run_problems.sh` runs the published set, each process pinned like the
+matching C++ set, and checks the outputs:
 
 ```sh
-for library in articulus grid frax; do
-  for precision in float double; do
-    PYTHONPATH=build-prebuilt-pinocchio/python python3 scripts/benchmarks/problem_benchmark.py \
-      --library $library --precision $precision --device both --out problem-results
-  done
-done
-for precision in float double; do    # the "Articulus torch CPU" rows
-  PYTHONPATH=build-prebuilt-pinocchio/python python3 scripts/benchmarks/problem_benchmark.py \
-    --library articulus --articulus-cpu torch --device cpu --problems bptt ik \
-    --precision $precision --out problem-results
-done
+scripts/benchmarks/run_problems.sh --python VENV/bin/python \
+  --articulus build-prebuilt-pinocchio/python --out problem-results
+```
+
+or one process at a time:
+
+```sh
+PYTHONPATH=build-prebuilt-pinocchio/python taskset -c 0-7 python3 \
+  scripts/benchmarks/problem_benchmark.py --library articulus --device cpu --threads 8 \
+  --scheme loop --out problem-results
 python3 scripts/benchmarks/problem_benchmark.py --check problem-results
-scripts/benchmarks/make_tables.py --compare problem-results --doc docs/benchmarks/*.md docs/benchmarks/results/*.md
 ```
 
-Every cell appends a row to `<library>-<precision>.csv` and saves its outputs next to it;
-`--check` compares every library's outputs with Articulus's. `--problems`, `--models` and
-`--robots` restrict a run, `--trajopt-io device` times the trajopt problems on CUDA with their
-inputs and outputs on the device (mode `device-resident`), `--cuda-graphs off` times the torch
-libraries' CUDA cells eagerly (the CSV's `mode` column says which, and the tables show both), and
-`--articulus-cpu torch` runs Articulus's CPU `bptt` and `ik` on `articulus.torch` instead of the
-native loops (the backend `Articulus torch-CPU`). A cell that runs out of device
-memory ends that model and device's batch sweep with a mode `oom` row. Before importing its
-framework the script sets one CPU thread for every library, and for frax its single-threaded
-`XLA_FLAGS`, no preallocation, a 95% memory cap and float32 matmuls on the GPU (JAX's default
-there is TF32); for GRiD it sets `GRID_RBD_CXX_STD=c++20` and
+`--library` is `articulus`, `pinocchio` (the `pin` wheel), `frax`, `bard` or `grid`;
+`--device cpu|cuda`, `--precision float|double` (CPU runs are double), `--threads N` (CPU) and,
+for Articulus on the CPU, `--scheme simd` (`articulus.batch`, backends `SIMD`, `SIMD-<N>T`) or
+`--scheme loop` (the scalar algorithms looped over the robots on N threads, backends `CPU`,
+`CPU-<N>T`, as the C++ loop rows). The loops come from `_articulus_loops`, a module of the
+benchmarks only (`benchmarks/python/loops.cpp`, built next to the package with
+`ARTICULUS_BUILD_BENCHMARKS=ON` and never installed). Pinocchio's bindings hold the GIL, and
+its parallel API is forward dynamics only, so its threaded rows are the sim problem's (with
+`abaInParallel`); its other problems loop over the robots on one thread, and it has no bptt or
+ik (no autodiff in its Python API). CUDA cells are timed twice: `compute` (inputs resident on
+the device, results left there) and `end-to-end` (host inputs to host outputs); CPU cells are
+`compute`. Each cell is timed like `cross_library.py`'s rows: the first call (which compiles)
+untimed, then the median of `--samples` samples of about `--sample-ms`; a call slower than
+`--max-call-s` is timed once and ends that model's batch sweep, and so does a cell that runs
+out of device memory (a mode `oom` row). A problem a library cannot run prints a `SKIP` line
+with the reason.
+
+Articulus's CPU problems are Python around the library's batch calls: the library computes the
+dynamics, kinematics, Jacobians and their VJPs, and NumPy does the rest, batched over the
+robots on one thread. For the simulations and BPTT that rest is a few vector operations per
+step. For IK it is the damped least-squares linear algebra (the world-aligned Jacobians,
+`J J^T`, two solves and the backward pass through them), which takes about 90% of the time
+(G1, 512 robots: 350 ms, of which the Articulus calls take 30-40 ms). So the IK's
+`SIMD-<N>T` and `CPU-<N>T` rows are no faster than one thread: they time NumPy. Written in C++
+next to the library calls, for example one robot per thread as in the loop scheme, that
+algebra would scale with the threads like the rest; that is not difficult with Articulus's
+C++ API, but the published rows keep NumPy, since every other library's glue is its own
+framework's too.
+
+Every process writes `<library>-<device>-<precision>-<threads>t[-loop].csv` in the C++ CSV
+schema (family `problems`, the problem as scenario and algorithm), and the outputs of the
+batch sizes in `--save-robots` to `outputs/`; `--check DIR` compares every backend's outputs
+with Articulus's double ones. Before importing its framework the script sets the thread count
+for every library, and for frax its `XLA_FLAGS` (with several CPU threads the batch is split
+over that many JAX host devices), no preallocation, a 95% memory cap and float32 matmuls on the
+GPU (JAX's default there is TF32); for GRiD, `GRID_RBD_CXX_STD=c++20` and
 `NVCC_APPEND_FLAGS=-DGLOG_USE_GLOG_EXPORT`, without which GRiD's per-robot build fails against
-a system PyTorch. Every cell loads its own model; `articulus.torch` releases the cached
-workspaces of a model once nothing else holds it, so a library's whole run fits in one process.
+a system PyTorch.
 
-### Python overhead
+## Python overhead
 
-`scripts/benchmarks/python_overhead.py` times RNEA and ABA through the Python
-bindings (one robot, and a SIMD batch), through `articulus.torch` (forward, and
-forward plus the analytic backward pass) and through the Python CUDA batch, and,
-given `--build-dir`, runs the C++ executables for the same model, batch size and
-precision to print the matching C++ compute time and the difference:
+`scripts/benchmarks/python_overhead.py` times every published C++ row of the six algorithms
+(values, dense derivatives, JVPs, VJPs) from Python, on the C++ nominal states and at 1, 16,
+128 and 1024 robots: through the scalar bindings (one robot, backend `Python-CPU`, compared
+with the C++ `CPU` row), `articulus.batch` on one thread (`Python-SIMD`, against `SIMD`),
+`articulus.cuda` on a `Batch` bound to resident CUDA tensors (`Python-CUDA-f32/f64`, against
+the CUDA `compute` rows), and `articulus.torch` on CPU and CUDA tensors (`torch-CPU`,
+`torch-CUDA-f32/f64`): the value rows under `no_grad`, the VJP rows as the forward call plus
+`torch.autograd.grad` with the C++ rows' cotangents (against the C++ `-vjp` rows, which also
+compute the value), and the JVP rows on forward-mode dual tensors (`torch.autograd.forward_ad`;
+against the `-jvp` rows). `articulus.torch` has no dense derivatives, so those rows are the
+bindings' only. Every row is timed like the C++ rows (warmup, then the median of 5 samples of
+2 ms), the GPU kept busy for 0.2 s before each CUDA row. `run_benchmarks.sh --python PATH`
+runs it in every repetition, after the C++ rows and alone on the machine, pinned to the first
+core, writing `rep<K>/overhead.csv`; by hand:
 
 ```sh
-PYTHONPATH=build/python python3 scripts/benchmarks/python_overhead.py \
-  --build-dir build --models go2 g1 --robots 32 --precision both --cpu 3
+PYTHONPATH=build/python taskset -c 1 python3 scripts/benchmarks/python_overhead.py \
+  --csv overhead.csv --cpp-csv bench-results/
 ```
+
+The rows are in the C++ CSV schema (family `overhead`, the C++ row name as algorithm), and
+`--cpp-csv` reads the C++ rows of the same machine to print the overhead per call (Python
+minus C++). On CUDA, the Python dispatch overlaps the kernels, so the bindings' overhead is
+within the noise of the GPU's own time at these batch sizes.
 
 ## Reproducing the reported comparison
 
@@ -333,37 +331,47 @@ Build the benchmarks (`-DARTICULUS_BUILD_BENCHMARKS=ON`, plus
 CUDA and Pinocchio rows), then:
 
 ```sh
-scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results
-scripts/benchmarks/make_tables.py --results bench-results --doc docs/benchmarks/*.md docs/benchmarks/results/*.md \
-    --csv docs/benchmarks_data.csv --tex docs/implementation/benchmark_teaser.tex
-scripts/benchmarks/make_figures.py --results bench-results --out docs/figures \
-    --problems PROBLEM_RESULTS
+scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results \
+  --python VENV/bin/python
+scripts/benchmarks/run_cross_library.sh --python VENV/bin/python --articulus build/python \
+  --out cross-results
+scripts/benchmarks/run_problems.sh --python VENV/bin/python --articulus build/python \
+  --out problem-results
+scripts/benchmarks/make_tables.py --results bench-results --cross cross-results \
+  --problems problem-results --doc docs/benchmarks/*.md \
+  --csv docs/benchmarks_data.csv --tex docs/implementation/benchmark_teaser.tex
+scripts/benchmarks/make_figures.py --results bench-results --cross cross-results \
+  --problems problem-results --out docs/benchmarks/figures
 ```
 
 `run_benchmarks.sh` writes the `--output csv` rows of every process to
 `bench-results/rep<K>/<name>.csv` (the six single-robot groups, `cuda.csv` and
 `simd-<N>t.csv`) and a `meta.txt` with the git revision, CPU, GPU, compiler, the exact
 arguments, the load average before each repetition and the wall time of every phase. Its
-options set the repetitions (`--reps`, `--single-reps`, `--cuda-reps`), the cores
+options set what runs (`--profile publish`, the default: the published families, rows and
+models over 1, 16, 64, 128, 200, 512, 1024, 2000 and 4096 robots; `--profile all`: every
+family, row and model, the regression sweep), the repetitions (`--reps`, `--single-reps`,
+`--cuda-reps`), the cores
 (`--cores`, `--simd-sets`), the batch sizes (`--robots`) and the timing (`--samples`,
 `--sample-ms`, `--warmup-ms`); `--help` lists them. It refuses nothing about the machine's
 state, so check `meta.txt`: an idle machine, a fixed frequency governor and stable GPU
 clocks matter more than the number of repetitions. A full run takes about 3 hours and peaks
 at about 1.3 GB of host memory (a SIMD process at 4096 robots).
 
-`make_tables.py` first cross-checks every row's checksum across backends and batch sizes
-(see "Important comparison details"; `--check-only` does only that), then rewrites only
-the blocks between `<!-- bench:begin ID -->` and `<!-- bench:end ID -->` in this document,
-so the prose is never touched, and it refuses to run on fewer than five repetitions
-(`--min-reps` overrides that). `--preview DIR` writes every block into a standalone
-document instead, for reviewing a run without touching the docs, and
-`--operating-point N` changes the batch size of the family tables. `make_figures.py` draws
-the figures at the top of this document from the same directory (and the whole-problem
-CSVs of `problem_benchmark.py` with `--problems`); its `PICKS` list chooses the robots,
+`make_tables.py` first cross-checks every C++ row's checksum across backends and batch
+sizes (see "Important comparison details"; `--check-only` does only that; the cross-library
+and problem scripts check their outputs themselves), then rewrites only the blocks between
+`<!-- bench:begin ID -->` and `<!-- bench:end ID -->` in the documents, so the prose is never
+touched, and it refuses to run on fewer than five C++ repetitions (`--min-reps` overrides
+that). It reads the three result directories: the C++ rows and the Python overhead rows of
+`run_benchmarks.sh` (`--results`), the individual algorithms of frax, Bard and GRiD
+(`--cross`) and the whole problems (`--problems`); every cell is the median over the
+repetitions that measured it. `--preview DIR` writes every block into a standalone document
+instead, for reviewing a run without touching the docs. `--tex` also writes the
+implementation guide's generated LaTeX (`benchmark_teaser.tex`, `benchmark_figures.tex`,
+`benchmark_cross_library.tex`). `make_figures.py` draws the figures of the
+[benchmark pages](index.md) from the same directories; its `PICKS` list chooses the robots,
 algorithms and batch sizes.
-
-The whole-problem tables come from `problem_benchmark.py` (see "Problem benchmark script"
-above), one run per library, and `make_tables.py --compare` on its output directory.
 
 To measure the cost and behavior of retaining the original URDF body graph, run the
 executables directly with `--merge-fixed off`; those results should be labeled as an

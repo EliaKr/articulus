@@ -2,6 +2,25 @@
 
 Kinematics answers where everything is and how fast it moves, given `q` and `v`.
 
+Full runnable programs (run from the repository root):
+[`03_kinematics.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/03_kinematics.py) ·
+[`03_kinematics.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/03_kinematics.cpp).
+The code blocks below run continuously when copied in order.
+
+## Setup
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/03_kinematics.py:setup"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/03_kinematics.cpp:setup"
+    ```
+
 ## Poses
 
 === "Python"
@@ -25,11 +44,11 @@ Kinematics answers where everything is and how fast it moves, given `q` and `v`.
 A spatial velocity has an angular and a linear part, in that order everywhere in Articulus. It can be
 expressed in three ways (`ReferenceFrame`):
 
-| | axes | linear velocity of |
-|---|---|---|
-| `LOCAL` | the frame's own | the frame's origin |
-| `LOCAL_WORLD_ALIGNED` | the world's | the frame's origin |
-| `WORLD` | the world's | the point at the world origin |
+| Python (`ReferenceFrame`) | C++ (`ReferenceFrame`) | axes | linear velocity of |
+|---|---|---|---|
+| `LOCAL` | `Local` | the frame's own | the frame's origin |
+| `LOCAL_WORLD_ALIGNED` | `LocalWorldAligned` | the world's | the frame's origin |
+| `WORLD` | `World` | the world's | the point at the world origin |
 
 `LOCAL_WORLD_ALIGNED` is usually what you want for a foot or an end effector: "how fast does the foot
 move, in world coordinates".

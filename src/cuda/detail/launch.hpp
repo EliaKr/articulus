@@ -56,6 +56,9 @@ namespace articulus::cuda::detail
         int& automatic_threads_cache, cudaStream_t stream, const char* error_message,
         Args&&... args)
     {
+        if (batch.batch_size() <= 0) {
+            return; // a grid of zero blocks is an invalid configuration
+        }
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (automatic_threads_cache == 0) {
@@ -71,18 +74,21 @@ namespace articulus::cuda::detail
         check(cudaGetLastError(), error_message);
     }
 
-    // True on a device of compute capability major.minor (the current device).
-    inline bool device_is(int major, int minor)
+    // Compute capability (major * 10 + minor) of the current device, cached per Batch.
+    inline int cached_compute_capability(int& cache)
     {
-        int device = 0;
-        check(cudaGetDevice(&device), "cudaGetDevice");
-        int device_major = 0;
-        int device_minor = 0;
-        check(cudaDeviceGetAttribute(&device_major, cudaDevAttrComputeCapabilityMajor, device),
-            "cudaDeviceGetAttribute compute capability");
-        check(cudaDeviceGetAttribute(&device_minor, cudaDevAttrComputeCapabilityMinor, device),
-            "cudaDeviceGetAttribute compute capability");
-        return device_major == major && device_minor == minor;
+        if (cache < 0) {
+            int device = 0;
+            check(cudaGetDevice(&device), "cudaGetDevice");
+            int major = 0;
+            int minor = 0;
+            check(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, device),
+                "cudaDeviceGetAttribute compute capability");
+            check(cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, device),
+                "cudaDeviceGetAttribute compute capability");
+            cache = major * 10 + minor;
+        }
+        return cache;
     }
 
     // Block size (batch.launch_config(), falling back to automatic_threads_per_block and
@@ -105,6 +111,9 @@ namespace articulus::cuda::detail
     void launch_kernel(int batch_size, int block_size, Kernel kernel, cudaStream_t stream,
         const char* error_message, Args&&... args)
     {
+        if (batch_size <= 0) {
+            return; // a grid of zero blocks is an invalid configuration
+        }
         kernel<<<blocks_for(batch_size, block_size), block_size, 0, stream>>>(
             std::forward<Args>(args)...);
         check(cudaGetLastError(), error_message);

@@ -347,6 +347,44 @@ namespace articulus
             }
         }
 
+        // A fixed placement (a joint's child-to-parent transform at zero, a frame's): finite,
+        // with a proper rotation (orthonormal to a loose tolerance, determinant +1).
+        template <class T> void check_placement(const SpatialTransform<T>& X, const char* what)
+        {
+            bool finite = std::isfinite(X.r.x) && std::isfinite(X.r.y) && std::isfinite(X.r.z);
+            for (int entry = 0; entry < 9; ++entry) {
+                finite = finite && std::isfinite(X.E.v[entry]);
+            }
+            if (!finite) {
+                throw std::invalid_argument(std::string(what) + " must be finite");
+            }
+            const Mat3<T> gram = X.E.transpose() * X.E;
+            const T tolerance = T(64) * math::constants<T>::sqrt_epsilon;
+            bool orthonormal = X.E.determinant() > T(0);
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) {
+                    const T expected = row == col ? T(1) : T(0);
+                    orthonormal = orthonormal && std::abs(gram(row, col) - expected) <= tolerance;
+                }
+            }
+            if (!orthonormal) {
+                throw std::invalid_argument(std::string(what) + " must have a proper rotation");
+            }
+        }
+
+        // Every column of a joint's motion subspace is nonzero: a zero axis normalizes to zero
+        // (Vec3::normalized) and would leave the joint without motion.
+        template <class T> void check_joint_axes(const JointModelView<T>& joint)
+        {
+            for (int column = 0; column < joint.nv(); ++column) {
+                const SpatialMotion<T> subspace = joint.motion_subspace(column);
+                if (subspace.angular.squared_norm() == T(0)
+                    && subspace.linear.squared_norm() == T(0)) {
+                    throw std::invalid_argument("Articulus joint axis must not be zero");
+                }
+            }
+        }
+
         // The tree-layout view of `model` (mimic joints as ordinary joints,
         // nmimic == 0). Returns `model` itself when it has no mimic joints.
         template <class T> ModelView<T> tree_view(ModelView<T> model)
@@ -472,6 +510,14 @@ namespace articulus
             if (!parent_.empty()) {
                 throw std::logic_error("Articulus models may only have one root");
             }
+            // Everything add_body checks, before the universe goes in: a rejected call leaves the
+            // model unchanged.
+            if (name.empty() || name == "universe") {
+                throw std::invalid_argument(name.empty() ? "Articulus body name must not be empty"
+                                                         : "Duplicate Articulus body: " + name);
+            }
+            detail::check_body_inertia(base_inertia);
+            validate_joint_info(JointModel<T>::se3().view(), joint_info);
             const int universe = add_root();
             return add_body(std::move(name), universe, JointModel<T>::se3(), SE3<T>::identity(),
                 base_inertia, std::move(joint_info));
@@ -926,10 +972,19 @@ namespace articulus
         }
 
         // clang-format off
-        /** @brief The same model with every mimic joint replaced by an ordinary joint (its tree layout); a copy when there are none. */
+        /**
+         * @brief The same model with every mimic joint replaced by an ordinary joint (its tree layout); a copy when there are none.
+         *
+         * With mimic joints, the copy has no armature, damping or friction: those are per public
+         * coordinate, and the tree layout has more coordinates (the mimic backends add them to the
+         * public result instead).
+         */
         // clang-format on
         Model<T> independent_copy() const
         {
+            if (mimic_joints_.empty()) {
+                return *this;
+            }
             Model<T> result;
             result.gravity_ = gravity_;
             for (int i = 0; i < num_bodies(); ++i) {
@@ -1006,8 +1061,10 @@ namespace articulus
                 || frame_name_to_index_.find(name) != frame_name_to_index_.end()) {
                 throw std::invalid_argument("Duplicate Articulus frame: " + name);
             }
+            const SpatialTransform<T> placement = SpatialTransform<T>::from_pose(frame_to_body);
+            detail::check_placement(placement, "Articulus frame placement");
             const int index = num_frames();
-            frames_.push_back({ parent_body, SpatialTransform<T>::from_pose(frame_to_body) });
+            frames_.push_back({ parent_body, placement });
             frame_names_.push_back(std::move(name));
             frame_name_to_index_[frame_names_.back()] = index;
             return index;
@@ -1144,64 +1201,60 @@ namespace articulus
         // clang-format on
         ModelView<T> view() const
         {
-            ModelView<T> result {
-                num_bodies(),
-                nq_,
-                nv_,
-                parent_.data(),
-                joint_models_.data(),
-                Xtree_.data(),
-                inertia_.data(),
-                q_index_.data(),
-                v_index_.data(),
-                joint_info_views_.data(),
-                lower_q_limits_.data(),
-                upper_q_limits_.data(),
-                velocity_limits_.data(),
-                effort_limits_.data(),
-                num_frames(),
-                frames_.data(),
-                gravity_,
-                joint_nq_.data(),
-                joint_nv_.data(),
-                joint_subspaces_.data(),
-                inertia_matrix_.data(),
-                joint_inertia_tolerance_.data(),
-                parent_v_index_.data(),
-                parent_dimension_.data(),
-                joint_subspace_kind_.data(),
-                ancestor_column_offset_.data(),
-                ancestor_columns_.data(),
-                nullptr,
-                nullptr,
-                nullptr,
-                static_cast<int>(mimic_joints_.size()),
-                mimic_source_.data(),
-                mimic_multiplier_.data(),
-                mimic_offset_.data(),
-                mimic_bodies_.data(),
-                tree_nq_,
-                tree_nv_,
-                tree_q_index_.data(),
-                tree_v_index_.data(),
-                tree_joint_nq_.data(),
-                tree_joint_nv_.data(),
-                tree_parent_v_index_.data(),
-                tree_parent_dimension_.data(),
-                tree_ancestor_column_offset_.data(),
-                tree_ancestor_columns_.data(),
-                public_to_tree_q_.data(),
-                public_to_tree_v_.data(),
-                static_cast<int>(cluster_leader_.size()),
-                max_alive_,
-                cluster_leader_.data(),
-                cluster_lca_.data(),
-                body_cluster_.data(),
-                body_cluster_coeff_.data(),
-                alive_offset_.data(),
-                alive_vars_.data(),
-                alive_parent_slot_.data(),
-            };
+            ModelView<T> result { };
+            result.njoints = num_bodies();
+            result.nq = nq_;
+            result.nv = nv_;
+            result.parent = parent_.data();
+            result.joint_models = joint_models_.data();
+            result.Xtree = Xtree_.data();
+            result.inertia = inertia_.data();
+            result.q_index = q_index_.data();
+            result.v_index = v_index_.data();
+            result.joint_info = joint_info_views_.data();
+            result.lower_q_limits = lower_q_limits_.data();
+            result.upper_q_limits = upper_q_limits_.data();
+            result.velocity_limits = velocity_limits_.data();
+            result.effort_limits = effort_limits_.data();
+            result.nframes = num_frames();
+            result.frames = frames_.data();
+            result.gravity = gravity_;
+            result.joint_nq = joint_nq_.data();
+            result.joint_nv = joint_nv_.data();
+            result.joint_subspaces = joint_subspaces_.data();
+            result.inertia_matrix = inertia_matrix_.data();
+            result.joint_inertia_tolerance = joint_inertia_tolerance_.data();
+            result.parent_v_index = parent_v_index_.data();
+            result.parent_dimension = parent_dimension_.data();
+            result.joint_subspace_kind = joint_subspace_kind_.data();
+            result.ancestor_column_offset = ancestor_column_offset_.data();
+            result.ancestor_columns = ancestor_columns_.data();
+            result.nmimic = static_cast<int>(mimic_joints_.size());
+            result.mimic_source = mimic_source_.data();
+            result.mimic_multiplier = mimic_multiplier_.data();
+            result.mimic_offset = mimic_offset_.data();
+            result.mimic_bodies = mimic_bodies_.data();
+            result.tree_nq = tree_nq_;
+            result.tree_nv = tree_nv_;
+            result.tree_q_index = tree_q_index_.data();
+            result.tree_v_index = tree_v_index_.data();
+            result.tree_joint_nq = tree_joint_nq_.data();
+            result.tree_joint_nv = tree_joint_nv_.data();
+            result.tree_parent_v_index = tree_parent_v_index_.data();
+            result.tree_parent_dimension = tree_parent_dimension_.data();
+            result.tree_ancestor_column_offset = tree_ancestor_column_offset_.data();
+            result.tree_ancestor_columns = tree_ancestor_columns_.data();
+            result.public_to_tree_q = public_to_tree_q_.data();
+            result.public_to_tree_v = public_to_tree_v_.data();
+            result.ncluster = static_cast<int>(cluster_leader_.size());
+            result.max_alive = max_alive_;
+            result.cluster_leader = cluster_leader_.data();
+            result.cluster_lca = cluster_lca_.data();
+            result.body_cluster = body_cluster_.data();
+            result.body_cluster_coeff = body_cluster_coeff_.data();
+            result.alive_offset = alive_offset_.data();
+            result.alive_vars = alive_vars_.data();
+            result.alive_parent_slot = alive_parent_slot_.data();
             result.coordinate_parent
                 = mimic_joints_.empty() ? coordinate_parent_.data() : coordinate_chain_.data();
             result.armature = armature_.empty() ? nullptr : armature_.data();
@@ -1460,6 +1513,7 @@ namespace articulus
                             u < alive_offset_[static_cast<std::size_t>(parent) + 1]; ++u) {
                             if (alive_vars_[static_cast<std::size_t>(u)] == cluster) {
                                 slot = u - alive_offset_[static_cast<std::size_t>(parent)];
+                                break;
                             }
                         }
                     }
@@ -1481,6 +1535,9 @@ namespace articulus
                 throw std::invalid_argument("Duplicate Articulus body: " + name);
             }
             validate_joint_info(joint, joint_info);
+            detail::check_joint_axes(joint);
+            detail::check_placement(xtree, "Articulus joint placement");
+            detail::check_body_inertia(inertia);
             const int index = num_bodies();
             const bool is_mimic = mimic_source >= 0;
             const int tree_nq = joint.nq();
@@ -1492,7 +1549,7 @@ namespace articulus
             parent_.push_back(parent);
             joint_models_.push_back(joint);
             joint_info_.push_back(std::move(joint_info));
-            joint_info_views_.push_back(joint_info_[index].view());
+            joint_info_views_.push_back(joint_info_[static_cast<std::size_t>(index)].view());
             Xtree_.push_back(xtree);
             inertia_.push_back(inertia);
             joint_nq_.push_back(nq);
@@ -1509,9 +1566,11 @@ namespace articulus
                 tree_ancestor_column_offset_.push_back(0);
             }
             if (parent >= 0) {
+                const std::size_t parent_index = static_cast<std::size_t>(parent);
                 const std::vector<std::int32_t> path(
-                    tree_ancestor_columns_.begin() + tree_ancestor_column_offset_[parent],
-                    tree_ancestor_columns_.begin() + tree_ancestor_column_offset_[parent + 1]);
+                    tree_ancestor_columns_.begin() + tree_ancestor_column_offset_[parent_index],
+                    tree_ancestor_columns_.begin()
+                        + tree_ancestor_column_offset_[parent_index + 1]);
                 tree_ancestor_columns_.insert(
                     tree_ancestor_columns_.end(), path.begin(), path.end());
             }
@@ -1559,17 +1618,22 @@ namespace articulus
                 ancestor_column_offset_.push_back(0);
             }
             if (parent >= 0) {
+                const std::size_t parent_index = static_cast<std::size_t>(parent);
                 const std::vector<std::int32_t> path(
-                    ancestor_columns_.begin() + ancestor_column_offset_[parent],
-                    ancestor_columns_.begin() + ancestor_column_offset_[parent + 1]);
+                    ancestor_columns_.begin() + ancestor_column_offset_[parent_index],
+                    ancestor_columns_.begin() + ancestor_column_offset_[parent_index + 1]);
                 ancestor_columns_.insert(ancestor_columns_.end(), path.begin(), path.end());
             }
             for (int column = 0; column < nv; ++column) {
                 // The parent's path ends with the last coordinate above this body.
                 std::int32_t before = column > 0 ? nv_ + column - 1 : -1;
-                if (column == 0 && parent >= 0
-                    && ancestor_column_offset_[parent + 1] > ancestor_column_offset_[parent]) {
-                    before = ancestor_columns_[ancestor_column_offset_[parent + 1] - 1];
+                if (column == 0 && parent >= 0) {
+                    const std::size_t parent_index = static_cast<std::size_t>(parent);
+                    if (ancestor_column_offset_[parent_index + 1]
+                        > ancestor_column_offset_[parent_index]) {
+                        before = ancestor_columns_[static_cast<std::size_t>(
+                            ancestor_column_offset_[parent_index + 1] - 1)];
+                    }
                 }
                 coordinate_parent_.push_back(before);
                 coordinate_chain_.push_back(nv_ + column - 1);

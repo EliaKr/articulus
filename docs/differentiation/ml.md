@@ -3,6 +3,8 @@
 Articulus is built for the inner loop of learning and optimization: many robots, differentiated with
 respect to their state and controls, on the CPU or the GPU, inside PyTorch. This page puts together the
 pieces that matter for that use; the [PyTorch guide](../guides/pytorch.md) has the details.
+The [simulation and learning chapter](../mathematics/simulation-and-learning.md) derives the
+step products, rollout sensitivities, backward adjoints, and policy chain rule.
 
 ## Differentiable operations
 

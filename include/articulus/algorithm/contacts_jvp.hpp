@@ -41,6 +41,9 @@ namespace articulus
     void contact_jacobian_transpose_matvec_jvp(const Model<T>& model, Workspace<T>& workspace,
         const ContactForces<T>& contacts, const T* q, const T* dq, T* y, T* dy)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         contact_jacobian_transpose_matvec_jvp(model.view(), workspace, contacts, q, dq, y, dy);
     }
 
@@ -70,6 +73,9 @@ namespace articulus
         JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, const T* a,
         const T* dq, const T* dv, const T* da, T* r, T* dr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         contact_acceleration_jvp(model.view(), workspace, jvp, set, q, v, a, dq, dv, da, r, dr);
     }
 

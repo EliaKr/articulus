@@ -1,0 +1,112 @@
+\section{ABA-VJP: reverse-mode forward dynamics}
+\label{sec:aba-vjp}
+
+\begin{ataglance}
+\textbf{Goal.} Given one cotangent $\bar{\boldsymbol{a}}$ on ABA's output acceleration, compute
+$(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}})$ directly in $O(N_b)$, without
+assembling $\boldsymbol{M}$, $\boldsymbol{M}^{-1}$, or any dense Jacobian.
+
+\textbf{Picture.} Solve $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{z}=\bar{\boldsymbol{a}}$ using
+the exact matrix-free $\boldsymbol{M}^{-1}$ sweep of Section~\ref{sec:aba-jvp} (reusing ABA's
+retained factors $(\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i)$), set $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$,
+and feed $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$ into RNEA-VJP (Section~\ref{sec:rnea-vjp}) at the
+ABA-consistent acceleration $\boldsymbol{a}^*$, negating $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})$.
+
+\textbf{You need.} ABA (Section~\ref{sec:aba}), the matrix-free mass solve (Section~\ref{sec:aba-jvp}),
+and RNEA-VJP (Section~\ref{sec:rnea-vjp}).
+
+\textbf{Remember.} $\bar{\boldsymbol{\tau}}=\boldsymbol{z}=\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}$,
+$(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})=-\mathrm{RNEA\text{-}VJP}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*;\,\boldsymbol{z})$,
+and primal ABA's articulated bias force is \emph{not} interchangeable with RNEA's accumulated subtree force.
+\end{ataglance}
+
+\subsection{Implicit-function dualization}
+
+To obtain the reverse-mode pullback of $\boldsymbol{a}^*=\operatorname{ABA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ for a
+given output cotangent $\bar{\boldsymbol{a}}$, we want $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}})$
+satisfying the adjoint identity
+$\bar{\boldsymbol{a}}\cdot\delta\boldsymbol{a} = \bar{\boldsymbol{q}}\cdot\delta\boldsymbol{q} + \bar{\boldsymbol{v}}\cdot\delta\boldsymbol{v} + \bar{\boldsymbol{\tau}}\cdot\delta\boldsymbol{\tau}$
+for every input direction $(\delta\boldsymbol{q},\delta\boldsymbol{v},\delta\boldsymbol{\tau})$.
+Start from the ABA-JVP tangent relation derived in Section~\ref{sec:aba-jvp},
+$\delta\boldsymbol{a} = \boldsymbol{M}(\boldsymbol{q})^{-1}(\delta\boldsymbol{\tau}-\boldsymbol{g})$,
+where $\boldsymbol{g} = \boldsymbol{R}_q\delta\boldsymbol{q} + \boldsymbol{R}_v\delta\boldsymbol{v}$ is RNEA's directional
+derivative at the fixed acceleration $\boldsymbol{a}^*$ (with $\boldsymbol{R}_q=\partial\boldsymbol{\tau}/\partial\boldsymbol{q}|_{\boldsymbol{a}^*}$ and
+$\boldsymbol{R}_v=\partial\boldsymbol{\tau}/\partial\boldsymbol{v}|_{\boldsymbol{a}^*}$).
+Pair both sides with $\bar{\boldsymbol{a}}$ and move $\boldsymbol{M}(\boldsymbol{q})^{-1}$ across the inner product using the
+symmetry $\boldsymbol{M}(\boldsymbol{q})\transpose=\boldsymbol{M}(\boldsymbol{q})$:
+\begin{equation}
+  \bar{\boldsymbol{a}}\cdot\delta\boldsymbol{a}
+  = \bar{\boldsymbol{a}}\cdot \boldsymbol{M}(\boldsymbol{q})^{-1}(\delta\boldsymbol{\tau}-\boldsymbol{g})
+  = \underbrace{\bigl(\boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{a}}\bigr)}_{\displaystyle\boldsymbol{z}}\cdot(\delta\boldsymbol{\tau}-\boldsymbol{g}).
+  \label{eq:aba-vjp-pairing}
+\end{equation}
+Defining the adjoint vector $\boldsymbol{z} := \boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{a}}$ and expanding $\boldsymbol{g}$
+immediately separates the three independent input directions:
+\begin{equation}
+  \bar{\boldsymbol{a}}\cdot\delta\boldsymbol{a}
+  = \boldsymbol{z}\cdot\delta\boldsymbol{\tau}
+    - (\boldsymbol{R}_q\transpose\boldsymbol{z})\cdot\delta\boldsymbol{q}
+    - (\boldsymbol{R}_v\transpose\boldsymbol{z})\cdot\delta\boldsymbol{v}.
+\end{equation}
+Reading off the coefficients of $\delta\boldsymbol{\tau}$, $\delta\boldsymbol{q}$, and $\delta\boldsymbol{v}$ gives the ABA-VJP rules:
+\begin{equation}
+  \bar{\boldsymbol{\tau}} = \boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{a}} =: \boldsymbol{z},
+  \qquad
+  \bar{\boldsymbol{q}} = -\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{q}}\Big|_{\boldsymbol{a}^*}\!\!^{\mathsf T}\,\boldsymbol{z},
+  \qquad
+  \bar{\boldsymbol{v}} = -\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{v}}\Big|_{\boldsymbol{a}^*}\!\!^{\mathsf T}\,\boldsymbol{z}.
+  \label{eq:guide-aba-vjp}
+\end{equation}
+The two right-hand products are
+exactly RNEA-VJP's own $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})$ outputs seeded with $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$
+(equations~\eqref{eq:guide-vjp-force}--\eqref{eq:guide-vjp-velocity}, evaluated at $\boldsymbol{a}^*$), negated; $\boldsymbol{z}$ itself is
+computed first by the \emph{same} matrix-free solve Section~\ref{sec:aba-jvp} uses
+(equations~\eqref{eq:jvp-mass-elimination}--\eqref{eq:jvp-mass-recovery} against the cached $\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i$), with
+the residual $\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$ there replaced by $\bar{\boldsymbol{a}}$ here --- both are ``solve
+$\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}=\mathrm{rhs}$ against the same cached factorization,'' nothing about the solve itself
+differs between JVP and VJP. RNEA-VJP's own $\bar{\boldsymbol{a}}$ output is a byproduct with no meaning
+here (ABA has no acceleration input of its own --- that differentiation already happened via the
+$\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve) and is discarded. Body-local external wrenches receive the positive cotangent
+$\boldsymbol{J}_B\boldsymbol{z}$, consistent with the negative RNEA wrench derivative in Section~\ref{sec:rnea-jvp}. Models with mimic joints are supported the same way ABA-JVP
+is: the matrix-free solve reuses the constraint-embedding factorization through the same
+RHS-only pass (Section~\ref{sec:guide-mimic-aba-vjp}), and RNEA-VJP's own mimic handling (equation~\eqref{eq:guide-vjp-mimic-expand})
+needs no cluster-specific variant, since it already works per body, independent of whether the
+mass solve that produced its $\bar{\boldsymbol{\tau}}$ seed was clustered or not.
+
+\subsection{Preparation, reuse, and complexity}
+
+A complete RNEA VJP needs the primal placements, velocities, accelerations,
+and accumulated subtree forces. A complete ABA VJP additionally uses
+the articulated-body factors from its primal ABA. It reconstructs the
+RNEA subtree forces at $\boldsymbol{a}^*$, applies the retained mass factorization to
+$\bar{\boldsymbol{a}}$, and reverses RNEA at that same state. A primal ABA's articulated
+bias force is not interchangeable with the accumulated Newton--Euler force.
+
+For ordinary trees with bounded joint dimension, preparation and each of
+these sweeps are $O(N_b)$ in time and storage. No $n_v\times n_v$ mass or
+derivative matrix is needed. The clustered solve for mimic joints retains
+the cluster-size costs discussed in Part~\ref{part:mimic}. Retaining primal
+quantities inside a derivative evaluation should be distinguished from
+retaining them across an external framework's separate forward and
+backward calls; recomputation is also possible and changes the timing.
+
+\subsection{ABA-VJP pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Matrix-free ABA-VJP in $O(N_b)$ reusing ABA factors}]
+# ABA-VJP($\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau};\, \bar{\boldsymbol{a}}$)
+run primal ABA $\to \boldsymbol{a}^*$ and retained factors $(\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$  (or reuse kept factors)
+$\boldsymbol{z} \leftarrow \mathrm{MassSolve}(\boldsymbol{r} = \bar{\boldsymbol{a}};\, \boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$          # equations~\eqref{eq:jvp-mass-elimination}--\eqref{eq:jvp-mass-recovery}
+$(\bar{\boldsymbol{q}}^{\mathrm{RNEA}}, \bar{\boldsymbol{v}}^{\mathrm{RNEA}}, \_) \leftarrow \mathrm{RNEA\text{-}VJP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}^*;\, \bar{\boldsymbol{\tau}} = \boldsymbol{z})$
+return $\bar{\boldsymbol{\tau}} \leftarrow \boldsymbol{z}$,   $\bar{\boldsymbol{q}} \leftarrow -\bar{\boldsymbol{q}}^{\mathrm{RNEA}}$,   $\bar{\boldsymbol{v}} \leftarrow -\bar{\boldsymbol{v}}^{\mathrm{RNEA}}$
+\end{lstlisting}
+
+\begin{workedexample}{One ABA pullback for the planar arm}
+On the same planar-arm release state ($\boldsymbol{q}=(0,\pi/2)$, $\boldsymbol{v}=0$, $\boldsymbol{\tau}=0$)
+seed $\bar{\boldsymbol{a}}=(0,1)$. Solving gives $\boldsymbol{z}=\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}=(-0.75,3.75)$.
+RNEA-VJP at $\boldsymbol{a}^*$ followed by negation gives
+$\bar{\boldsymbol{q}}=(14.715,-1.839375)$, $\bar{\boldsymbol{v}}=0$, and $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$.
+For the direction $\delta \boldsymbol{q}=(0,1)$ with the other inputs fixed,
+ABA-JVP gives $\delta \boldsymbol{a}=(0,-1.839375)$, so both pairings are
+$-1.839375$. This checks the tangent/adjoint relation for the worked
+example without choosing a finite-difference step.
+\end{workedexample}

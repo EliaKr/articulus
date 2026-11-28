@@ -30,11 +30,22 @@ namespace articulus::cuda
      * @f$\partial\tau_j/\partial v_k=(C^c_j)^{\mathsf T}s_j\cdot s_k-I^c_js_j\cdot e_k@f$ for
      * @f$k@f$ on the root path of
      * @f$j@f$'s subtree relation; zero otherwise.
-     * @layout Robot-major, dense: robot `r`\'s row-major `nv x nv` block at `r * nv * nv`.
+     * @layout Robot-major, dense: robot `r`'s row-major `nv x nv` block at `r * nv * nv`.
      * @hint The exact identity @f$(\partial\tau/\partial
      * v)\,v=2(\mathrm{RNEA}(q,v,a)-\mathrm{RNEA}(q,0,a))@f$ is a handy test.
      */
     // clang-format on
+    template <class T>
+    void rnea_derivatives(
+        const DeviceModel<T>& model, Batch<T>& batch, bool with_mass_matrix, cudaStream_t stream);
+
+    template <class T>
+    inline void rnea_derivatives(
+        const DeviceModel<T>& model, Batch<T>& batch, bool with_mass_matrix)
+    {
+        rnea_derivatives(model, batch, with_mass_matrix, nullptr);
+    }
+
     template <class T> inline void rnea_derivatives(const DeviceModel<T>& model, Batch<T>& batch)
     {
         rnea_derivatives(model, batch, nullptr);
@@ -44,5 +55,9 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void rnea_derivatives<double>(
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    extern template void rnea_derivatives<float>(
+        const DeviceModel<float>&, Batch<float>&, bool, cudaStream_t);
+    extern template void rnea_derivatives<double>(
+        const DeviceModel<double>&, Batch<double>&, bool, cudaStream_t);
 
 } // namespace articulus::cuda

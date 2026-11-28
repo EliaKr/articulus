@@ -265,6 +265,118 @@ namespace articulus_test::urdf_parser
         expect(articulus::urdf::parse(universal).nv() == 2, "a universal joint loads");
     }
 
+    // The full inertia tensor must be positive semi-definite, not only its diagonal; a
+    // tensor that is so up to the file's printed rounding still loads.
+    // <dynamics> belongs to joints that move: a fixed joint's is not read (a negative damping
+    // there no longer fails), a revolute joint's still is.
+    void test_fixed_joint_dynamics_are_ignored()
+    {
+        const auto robot = [](const std::string& type) {
+            return std::string("<robot name=\"d\"><link name=\"base\"/><link name=\"tip\">")
+                + "<inertial><mass value=\"1\"/><inertia ixx=\"0.1\" ixy=\"0\" ixz=\"0\" "
+                + "iyy=\"0.1\" iyz=\"0\" izz=\"0.1\"/></inertial></link>"
+                + "<joint name=\"j\" type=\"" + type + "\"><parent link=\"base\"/>"
+                + "<child link=\"tip\"/><axis xyz=\"0 0 1\"/>"
+                + (type == "fixed"
+                        ? ""
+                        : "<limit lower=\"-1\" upper=\"1\" effort=\"1\" velocity=\"1\"/>")
+                + "<dynamics damping=\"-1\" friction=\"-1\"/></joint></robot>";
+        };
+        articulus::urdf::parse(robot("fixed"));
+        expect_throws_as<std::invalid_argument>([&] { articulus::urdf::parse(robot("revolute")); },
+            "a revolute joint's negative damping must fail");
+    }
+
+    // A mimic joint whose source is its own descendant names both joints.
+    void test_mimic_source_after_its_joint()
+    {
+        const std::string inertial = "<inertial><mass value=\"1\"/><inertia ixx=\"0.1\" "
+                                     "ixy=\"0\" ixz=\"0\" iyy=\"0.1\" iyz=\"0\" "
+                                     "izz=\"0.1\"/></inertial>";
+        const auto joint = [](const char* name, const char* parent, const char* child,
+                               const char* extra) {
+            return std::string("<joint name=\"") + name + "\" type=\"revolute\"><parent link=\""
+                + parent + "\"/><child link=\"" + child
+                + "\"/><axis xyz=\"0 0 1\"/><limit lower=\"-1\" upper=\"1\" effort=\"1\" "
+                  "velocity=\"1\"/>"
+                + extra + "</joint>";
+        };
+        const std::string xml = "<robot name=\"m\"><link name=\"base\"/><link name=\"a\">"
+            + inertial + "</link><link name=\"b\">" + inertial + "</link>"
+            + joint("first", "base", "a", "<mimic joint=\"second\"/>")
+            + joint("second", "a", "b", "") + "</robot>";
+        articulus::urdf::UrdfOptions options;
+        options.constrain_mimic_joints = true;
+        std::string message;
+        try {
+            articulus::urdf::parse(xml, options);
+        } catch (const std::invalid_argument& error) {
+            message = error.what();
+        }
+        expect(message.find("mimic joint first follows joint second") != std::string::npos,
+            "a mimic joint behind its source names both joints, got: " + message);
+    }
+
+    void test_inertia_tensor_definiteness()
+    {
+        const auto link_with = [](const char* inertia) {
+            return std::string(
+                       "<robot name=\"i\"><link name=\"base\"><inertial><mass value=\"1\"/>")
+                + "<inertia " + inertia + "/></inertial></link></robot>";
+        };
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::urdf::parse(
+                    link_with("ixx=\"1\" ixy=\"2\" ixz=\"0\" iyy=\"1\" iyz=\"0\" izz=\"1\""));
+            },
+            "an indefinite inertia with a non-negative diagonal must fail");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::urdf::parse(link_with(
+                    "ixx=\"1\" ixy=\"0.6\" ixz=\"0.6\" iyy=\"1\" iyz=\"-0.6\" izz=\"1\""));
+            },
+            "an inertia with positive 2x2 minors but a negative determinant must fail");
+        articulus::urdf::parse(
+            link_with("ixx=\"1\" ixy=\"1\" ixz=\"0\" iyy=\"1\" iyz=\"0\" izz=\"0.5\""));
+        articulus::urdf::parse(
+            link_with("ixx=\"0.25\" ixy=\"0.5000001\" ixz=\"0\" iyy=\"1\" iyz=\"0\" izz=\"0.5\""));
+        articulus::urdf::parse(
+            link_with("ixx=\"0\" ixy=\"0\" ixz=\"0\" iyy=\"0\" iyz=\"0\" izz=\"0\""));
+    }
+
+    // An explicit floating joint behind a fixed joint from the root frees the base: with merged
+    // fixed joints and free_floating_base no second free joint is added.
+    void test_floating_joint_behind_a_fixed_root()
+    {
+        const char* text = R"xml(
+<robot name="f">
+  <link name="world"/><link name="base_frame"/>
+  <link name="torso"><inertial><mass value="2"/><inertia ixx="0.1" ixy="0" ixz="0" iyy="0.1" iyz="0" izz="0.1"/></inertial></link>
+  <joint name="mount" type="fixed"><parent link="world"/><child link="base_frame"/></joint>
+  <joint name="free" type="floating"><parent link="base_frame"/><child link="torso"/></joint>
+</robot>)xml";
+        articulus::urdf::UrdfOptions options;
+        options.merge_fixed_joints = true;
+        options.free_floating_base = true;
+        const auto model = articulus::urdf::parse(text, options);
+        expect(model.nq() == 7 && model.nv() == 6, "one free joint, not two");
+        options.free_floating_base = false;
+        const auto fixed = articulus::urdf::parse(text, options);
+        expect(fixed.nq() == 7 && fixed.nv() == 6, "the explicit floating joint alone");
+    }
+
+    // load_file rejects what is not a regular file.
+    void test_load_file_inputs()
+    {
+        expect_throws_as<std::runtime_error>(
+            [] { articulus::urdf::load_file(ARTICULUS_ASSET_URDF_DIR); }, "a directory must fail");
+        expect_throws_as<std::runtime_error>(
+            [] {
+                articulus::urdf::load_file(std::string(ARTICULUS_ASSET_URDF_DIR) + "/missing.urdf");
+            },
+            "a missing file must fail");
+    }
+
     TestCases cases()
     {
         return {
@@ -272,6 +384,12 @@ namespace articulus_test::urdf_parser
             { "mimic_joints", [] { test_mimic_joints(); } },
             { "numeric_attributes", [] { test_numeric_attributes(); } },
             { "joint_space_inertia_check", [] { test_joint_space_inertia_check(); } },
+            { "inertia_tensor_definiteness", [] { test_inertia_tensor_definiteness(); } },
+            { "floating_joint_behind_a_fixed_root",
+                [] { test_floating_joint_behind_a_fixed_root(); } },
+            { "load_file_inputs", [] { test_load_file_inputs(); } },
+            { "fixed_joint_dynamics_are_ignored", [] { test_fixed_joint_dynamics_are_ignored(); } },
+            { "mimic_source_after_its_joint", [] { test_mimic_source_after_its_joint(); } },
         };
     }
 

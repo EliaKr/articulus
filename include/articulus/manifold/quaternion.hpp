@@ -67,9 +67,11 @@ namespace articulus
                     tangent.y * scale, tangent.z * scale };
             }
             const T half_angle = math::sqrt(theta2) * T(0.5);
-            const T scale = math::sin(half_angle) / (T(2) * half_angle);
-            return { math::cos(half_angle), tangent.x * scale, tangent.y * scale,
-                tangent.z * scale };
+            T sine;
+            T cosine;
+            math::sincos(half_angle, sine, cosine);
+            const T scale = sine / (T(2) * half_angle);
+            return { cosine, tangent.x * scale, tangent.y * scale, tangent.z * scale };
         }
 
         // clang-format off
@@ -143,7 +145,6 @@ namespace articulus
             }
 
             const T vector_squared = value.x * value.x + value.y * value.y + value.z * value.z;
-            const T vector_norm = math::sqrt(vector_squared);
             if (vector_squared < math::constants<T>::small_angle_squared) {
                 // 2 * asin(s) / s = 2 * (1 + s^2/6 + 3s^4/40 + ...),
                 // where s is the norm of the vector part.
@@ -155,6 +156,7 @@ namespace articulus
 
             // atan2 remains well-conditioned both when the rotation is close
             // to identity and when it is close to pi.
+            const T vector_norm = math::sqrt(vector_squared);
             const T half_angle = math::atan2(vector_norm, value.w);
             const T scale = T(2) * half_angle / vector_norm;
             return { value.x * scale, value.y * scale, value.z * scale };
