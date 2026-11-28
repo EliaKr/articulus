@@ -409,6 +409,33 @@ namespace articulus::cuda
             finish(batch, dynamics_q_bar, dynamics_v_bar, q_bar, v_bar, stream);
         }
 
+        template <class T>
+        void direct_constrained_step_vjp_from_solution(const DeviceModel<T>& model, Batch<T>& batch,
+            const ConstraintSettings<T>& settings, T dt, const T* a, const T* v_next,
+            const T* q_next_bar, const T* v_next_bar, const T* lambda_bar, const T* lambda,
+            T* q_bar, T* v_bar, T* tau_bar, const T* references, cudaStream_t stream)
+        {
+            validate_step(model, batch, dt);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            update_vjp(model, batch, dt, v_next, q_next_bar, v_next_bar, q_bar, v_bar, stream);
+            T* dynamics_q_bar = batch.aba_vjp_q_bar_device();
+            T* dynamics_v_bar = batch.aba_vjp_v_bar_device();
+            direct_constrained_aba_vjp_from_solution(model, batch, settings, batch.vjp_a_bar_data(),
+                lambda_bar, a, lambda, dynamics_q_bar, dynamics_v_bar, tau_bar, references, stream);
+            finish(batch, dynamics_q_bar, dynamics_v_bar, q_bar, v_bar, stream);
+        }
+
+        template void direct_constrained_step_vjp_from_solution<float>(const DeviceModel<float>&,
+            Batch<float>&, const ConstraintSettings<float>&, float, const float*, const float*,
+            const float*, const float*, const float*, const float*, float*, float*, float*,
+            const float*, cudaStream_t);
+        template void direct_constrained_step_vjp_from_solution<double>(const DeviceModel<double>&,
+            Batch<double>&, const ConstraintSettings<double>&, double, const double*, const double*,
+            const double*, const double*, const double*, const double*, double*, double*, double*,
+            const double*, cudaStream_t);
+
         template void constrained_step_keep_factors<float>(const DeviceModel<float>&, Batch<float>&,
             const ConstraintSettings<float>&, float, float*, float*, float*, const float*, float*,
             cudaStream_t);

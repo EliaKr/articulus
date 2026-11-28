@@ -28,16 +28,106 @@ namespace articulus::cuda::detail
             const auto& settings = arguments.settings;
             const auto root = constraint_root_of(model, env);
             constexpr bool impulse = Kind == constraint_impulses || Kind == constraint_impulses_jvp
-                || Kind == constraint_impulses_vjp;
+                || Kind == constraint_impulses_vjp || Kind == constraint_impulses_vjp_solution
+                || Kind == constraint_impulses_direct_keep
+                || Kind == constraint_impulses_direct_vjp_kept;
+            constexpr bool is_solution_vjp = Kind == constraint_dynamics_vjp_solution
+                || Kind == constraint_impulses_vjp_solution;
+            constexpr bool is_direct_keep = Kind == constraint_dynamics_direct_keep
+                || Kind == constraint_impulses_direct_keep;
+            constexpr bool is_direct_vjp_kept = Kind == constraint_dynamics_direct_vjp_kept
+                || Kind == constraint_impulses_direct_vjp_kept;
+            constexpr bool is_vjp = Kind == constraint_dynamics_vjp
+                || Kind == constraint_impulses_vjp || is_solution_vjp || is_direct_vjp_kept;
+
+            if constexpr (is_direct_vjp_kept) {
+                // Kept dense factors: load directly into per-robot scratch (kept stays immutable),
+                // run the cotangent solve, then build the kinematics context for the pullback.
+                T* own = workspace.constraint_dense
+                    + static_cast<std::size_t>(env) * workspace.constraint_dense_size;
+                auto scratch
+                    = dense::constraint_dense_layout(own, model, workspace.contact_set, settings);
+                dense::copy_direct_factors_soa<false>(
+                    scratch, arguments.direct_layout, arguments.kept, env);
+                dense::ConstraintDirect<T> direct { scratch, nv, m };
+                T* vectors
+                    = own + dense::constraint_dense_size<T>(nv, m, workspace.contact_set.count);
+                T* b1 = vectors;
+                T* b2 = b1 + N;
+                T* x = b2 + K;
+                T* y = x + N;
+                constraint_gather(arguments.a_bar, N, B, env, b1);
+                constraint_gather(arguments.lambda_bar, K, B, env, b2, T(-1));
+                if (dense::direct_singular(direct)) {
+                    dense::direct_project_cotangent(direct, b2, b2);
+                }
+                dense::direct_solve(direct, arguments.a_bar != nullptr ? b1 : nullptr, b2, x, y);
+                dense::negate_values(y, m);
+                T* w2 = constraint_values_of(workspace, m, 1);
+                constraint_scatter(w2, K, B, env, y, false);
+                if constexpr (impulse) {
+                    constraint_scatter(constraint_vector_of(workspace, nv, 5), N, B, env, x, false);
+                } else {
+                    constraint_scatter(arguments.tau_bar, N, B, env, x, false);
+                }
+                auto context = make_constraint_context<T, HasMimic>(model, workspace, q, env, v,
+                    impulse ? nullptr : arguments.tau, impulse ? nullptr : arguments.a,
+                    impulse ? nullptr : arguments.references, impulse ? nullptr : &arguments);
+                core::contact_world_transforms(context);
+                for (int i = 0; i < nv; ++i) {
+                    context.coordinate(arguments.q_bar, i) = T(0);
+                    context.coordinate(arguments.v_bar, i) = T(0);
+                }
+                context.q_bar_output = arguments.q_bar;
+                context.v_bar_output = arguments.v_bar;
+                if constexpr (!impulse) {
+                    context.a_bar_output = constraint_vector_of(workspace, nv, 1);
+                    core::constrained_aba_pullback(context, root, settings, arguments.a,
+                        arguments.lambda, constraint_vector_of(workspace, nv, 0), w2,
+                        constraint_values_of(workspace, m, 0), arguments.tau_bar);
+                } else {
+                    // arguments.a holds the forward's jump (from direct_layout.a(kept)).
+                    T* jump = arguments.a;
+                    T* w1 = constraint_vector_of(workspace, nv, 5);
+                    T* w = constraint_vector_of(workspace, nv, 2);
+                    T* zero = constraint_vector_of(workspace, nv, 3);
+                    T* through = constraint_vector_of(workspace, nv, 4);
+                    const T scale = T(1) + arguments.restitution;
+                    for (int i = 0; i < nv; ++i) {
+                        context.coordinate(w, i) = context.coordinate(jump, i)
+                            + scale * context.coordinate(const_cast<T*>(v), i);
+                        context.coordinate(zero, i) = T(0);
+                        context.coordinate(through, i) = T(0);
+                    }
+                    context.v_input = zero;
+                    context.dv_input = zero;
+                    context.a_bar_output = through;
+                    core::impulse_dynamics_pullback(context, jump, arguments.lambda, w, w1,
+                        constraint_vector_of(workspace, nv, 0),
+                        constraint_vector_of(workspace, nv, 1), w2,
+                        constraint_values_of(workspace, m, 0));
+                    for (int i = 0; i < nv; ++i) {
+                        context.coordinate(arguments.v_bar, i)
+                            = context.coordinate(const_cast<T*>(arguments.a_bar), i)
+                            + scale * context.coordinate(through, i);
+                    }
+                }
+                return;
+            }
+
             auto context = make_constraint_context<T, HasMimic>(model, workspace, q, env, v,
                 impulse ? nullptr : arguments.tau, impulse ? nullptr : arguments.a,
                 impulse ? nullptr : arguments.references, impulse ? nullptr : &arguments);
-            core::forward_velocities(context);
             T* free = constraint_values_of(workspace, m, 2);
-            if constexpr (impulse) {
-                core::impulse_free_residual(context, arguments.restitution, free);
+            if constexpr (is_solution_vjp) {
+                core::contact_world_transforms(context);
             } else {
-                core::constraint_free_dynamics(context, root, settings, free);
+                core::forward_velocities(context);
+                if constexpr (impulse) {
+                    core::impulse_free_residual(context, arguments.restitution, free);
+                } else {
+                    core::constraint_free_dynamics(context, root, settings, free);
+                }
             }
             constraint_frame_pass(context, arguments, env, nv, m);
             T* vectors = nullptr;
@@ -47,21 +137,32 @@ namespace articulus::cuda::detail
             T* b2 = b1 + N;
             T* x = b2 + K;
             T* y = x + N;
-            // The solution: x = the change of a (or the jump of v), y = the forces.
-            constraint_gather(free, K, B, env, b2, T(-1));
-            const int iterations
-                = dense::direct_solve(direct, static_cast<const T*>(nullptr), b2, x, y);
-            dense::negate_values(b2, m);
-            record_constraint_status(workspace, env, iterations, [&] {
-                const T residual = dense::direct_residual(direct, x, b2);
-                return residual * residual;
-            }());
-            if constexpr (impulse) {
-                constraint_scatter(arguments.a, N, B, env, x, false);
-            } else {
-                constraint_scatter(arguments.a, N, B, env, x, true);
+            if constexpr (!is_solution_vjp) {
+                // The solution: x = the change of a (or the jump of v), y = the forces.
+                constraint_gather(free, K, B, env, b2, T(-1));
+                const int iterations
+                    = dense::direct_solve(direct, static_cast<const T*>(nullptr), b2, x, y);
+                dense::negate_values(b2, m);
+                record_constraint_status(workspace, env, iterations, [&] {
+                    const T residual = dense::direct_residual(direct, x, b2);
+                    return residual * residual;
+                }());
+                if constexpr (impulse) {
+                    constraint_scatter(arguments.a, N, B, env, x, false);
+                } else {
+                    constraint_scatter(arguments.a, N, B, env, x, true);
+                }
+                constraint_scatter(arguments.lambda, K, B, env, y, false);
+                if constexpr (is_direct_keep) {
+                    dense::copy_direct_factors_soa<true>(
+                        direct.dense, arguments.direct_layout, arguments.kept, env);
+                    T* kept_a = arguments.direct_layout.a(arguments.kept);
+                    for (int i = 0; i < nv; ++i) {
+                        const std::size_t index = static_cast<std::size_t>(env) * nv + i;
+                        kept_a[index] = arguments.a[index];
+                    }
+                }
             }
-            constraint_scatter(arguments.lambda, K, B, env, y, false);
             T* jump = arguments.a;
             if constexpr (Kind == constraint_dynamics_jvp) {
                 context.dq_input = arguments.dq;
@@ -75,15 +176,14 @@ namespace articulus::cuda::detail
                 dense::direct_solve(direct, b1, b2, x, y);
                 constraint_scatter(arguments.da, N, B, env, x, false);
                 constraint_scatter(arguments.dlambda, K, B, env, y, false);
-            } else if constexpr (Kind == constraint_dynamics_vjp
-                || Kind == constraint_impulses_vjp) {
+            } else if constexpr (is_vjp) {
                 // K (w1, y) = (b1, -lambda_bar), w2 = -y, lambda_bar projected when redundant.
                 constraint_gather(arguments.a_bar, N, B, env, b1);
                 constraint_gather(arguments.lambda_bar, K, B, env, b2, T(-1));
                 if (dense::direct_singular(direct)) {
                     dense::direct_project_cotangent(direct, b2, b2);
                 }
-                dense::direct_solve(direct, b1, b2, x, y);
+                dense::direct_solve(direct, arguments.a_bar != nullptr ? b1 : nullptr, b2, x, y);
                 dense::negate_values(y, m);
                 T* w2 = constraint_values_of(workspace, m, 1);
                 constraint_scatter(w2, K, B, env, y, false);
@@ -93,13 +193,21 @@ namespace articulus::cuda::detail
                 }
                 context.q_bar_output = arguments.q_bar;
                 context.v_bar_output = arguments.v_bar;
-                if constexpr (Kind == constraint_dynamics_vjp) {
+                if constexpr (!impulse) {
                     constraint_scatter(arguments.tau_bar, N, B, env, x, false);
                     context.a_bar_output = constraint_vector_of(workspace, nv, 1);
                     core::constrained_aba_pullback(context, root, settings, arguments.a,
                         arguments.lambda, constraint_vector_of(workspace, nv, 0), w2,
                         constraint_values_of(workspace, m, 0), arguments.tau_bar);
                 } else {
+                    if constexpr (is_solution_vjp) {
+                        // arguments.a is v_plus (read-only): derive jump = v_plus - v in scratch.
+                        jump = workspace.constraint_step;
+                        for (int i = 0; i < nv; ++i) {
+                            context.coordinate(jump, i) = context.coordinate(arguments.a, i)
+                                - context.coordinate(const_cast<T*>(v), i);
+                        }
+                    }
                     T* w1 = constraint_vector_of(workspace, nv, 5);
                     constraint_scatter(w1, N, B, env, x, false);
                     T* w = constraint_vector_of(workspace, nv, 2);
@@ -153,7 +261,7 @@ namespace articulus::cuda::detail
                 constraint_scatter(arguments.da, N, B, env, x, false);
                 constraint_scatter(arguments.dlambda, K, B, env, y, false);
             }
-            if constexpr (impulse) {
+            if constexpr (impulse && !is_solution_vjp) {
                 for (int i = 0; i < nv; ++i) {
                     context.coordinate(jump, i) += context.coordinate(const_cast<T*>(v), i);
                 }
@@ -168,7 +276,8 @@ namespace articulus::cuda::detail
     {
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? direct_kernel<T, true, Kind> : direct_kernel<T, false, Kind>;
-        launch_kernel(batch, kernel, ConstraintAccess<T>::threads(batch, 9 + Kind), stream, name,
+        launch_kernel(batch, kernel,
+            ConstraintAccess<T>::threads(batch, direct_constraint_slot(Kind)), stream, name,
             batch.model_view(), batch.workspace_view(), batch.q_data(), v, arguments);
     }
 

@@ -147,11 +147,12 @@ def test_warm_start(device, solver):
 
 @pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda", marks=cuda)])
 @pytest.mark.parametrize("kind", ["chain", "legged"])
-def test_backward_reuses_the_forward_factors(kind, device, monkeypatch):
-    # constrained_aba's recursive solver keeps its factors for the backward, which then does not
-    # solve the dynamics again: its gradients are those of the path that does, also after another
-    # call reused the workspace in between, with Baumgarte terms (references on the chain),
-    # external forces and a force cotangent. cpuN: the CPU on N threads.
+@pytest.mark.parametrize("solver", [S.RECURSIVE, S.DIRECT])
+def test_backward_reuses_the_forward_factors(kind, device, solver, monkeypatch):
+    # constrained_aba keeps its factors for the backward (both recursive and direct solvers), which
+    # then does not solve the dynamics again: its gradients are those of the path that does, also
+    # after another call reused the workspace in between, with Baumgarte terms (references on the
+    # chain), external forces and a force cotangent. cpuN: the CPU on N threads.
     options = {"threads": int(device[3:])} if device.startswith("cpu") else {}
     device = "cpu" if device.startswith("cpu") else device
     model, contacts = chain() if kind == "chain" else legged()
@@ -160,11 +161,11 @@ def test_backward_reuses_the_forward_factors(kind, device, monkeypatch):
         q0, _, _ = inputs(model, n, "cpu", seed=7)
         parts0 = [q0.detach()]
         refs = stacked_references(model, contacts, q0)
-        s = arti.ConstraintSettings(Kp=4.0, Kd=2.0)
+        s = arti.ConstraintSettings(solver=solver, Kp=4.0, Kd=2.0)
     else:
         parts0 = [leaf((n, 6), 1).detach()] + [(0.3 * leaf((n, 1), 2 + i)).detach() for i in range(6)]
         refs = None
-        s = arti.ConstraintSettings(Kd=2.0)
+        s = arti.ConstraintSettings(solver=solver, Kd=2.0)
     v0, tau0 = leaf((n, model.nv), 20).detach(), leaf((n, model.nv), 21).detach()
     wrenches = leaf((n, model.num_bodies, 6), 30).detach()
     a_bar, lambda_bar = leaf((n, model.nv), 31).detach(), leaf((n, contacts.force_dimension), 32).detach()
@@ -198,12 +199,14 @@ def test_backward_reuses_the_forward_factors(kind, device, monkeypatch):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_kept_backward_refuses_changed_parameters(device):
+@pytest.mark.parametrize("solver", [S.RECURSIVE, S.DIRECT])
+def test_kept_backward_refuses_changed_parameters(device, solver):
     model, contacts = chain()
     n = 3
     workspace = at.make_workspace(model, n, device=device)
     q, v, tau = inputs(model, n, device, seed=8)
-    a, _ = at.constrained_aba(model, contacts, q, v, tau, workspace=workspace)
+    s = arti.ConstraintSettings(solver=solver)
+    a, _ = at.constrained_aba(model, contacts, q, v, tau, settings=s, workspace=workspace)
     at.upload_gravity(workspace, torch.zeros(n, 3, dtype=torch.float64, device=device))
     with pytest.raises(RuntimeError, match="parameters changed"):
         a.sum().backward()
@@ -211,7 +214,8 @@ def test_kept_backward_refuses_changed_parameters(device):
 
 @pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda", marks=cuda)])
 @pytest.mark.parametrize("kind", ["chain", "legged"])
-def test_step_backward_reuses_the_forward_factors(kind, device, monkeypatch):
+@pytest.mark.parametrize("solver", [S.RECURSIVE, S.DIRECT])
+def test_step_backward_reuses_the_forward_factors(kind, device, solver, monkeypatch):
     # constrained_step keeps its dynamics' factors as constrained_aba does: its gradients are
     # those of the path that solves again, with applied forces (on the contact set itself),
     # external forces and the cotangents of q_next, v_next and lambda.
@@ -224,7 +228,7 @@ def test_step_backward_reuses_the_forward_factors(kind, device, monkeypatch):
         parts0 = [q0.detach()]
     else:
         parts0 = [leaf((n, 6), 1).detach()] + [(0.3 * leaf((n, 1), 2 + i)).detach() for i in range(6)]
-    s = arti.ConstraintSettings(Kd=2.0)
+    s = arti.ConstraintSettings(solver=solver, Kd=2.0)
     parts0 = [x.to(device) for x in parts0]
     v0, tau0 = leaf((n, model.nv), 40).detach().to(device), leaf((n, model.nv), 41).detach().to(device)
     wrenches = leaf((n, model.num_bodies, 6), 42).detach().to(device)
@@ -265,7 +269,8 @@ def test_step_backward_reuses_the_forward_factors(kind, device, monkeypatch):
 
 @pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda", marks=cuda)])
 @pytest.mark.parametrize("kind", ["chain", "legged"])
-def test_impulse_backward_reuses_the_forward_factors(kind, device, monkeypatch):
+@pytest.mark.parametrize("solver", [S.RECURSIVE, S.DIRECT])
+def test_impulse_backward_reuses_the_forward_factors(kind, device, solver, monkeypatch):
     # impulse_dynamics keeps its factors as constrained_aba does: its gradients are those of the
     # path that solves again, for both outputs' cotangents, the workspace reused in between.
     options = {"threads": int(device[3:])} if device.startswith("cpu") else {}
@@ -277,6 +282,7 @@ def test_impulse_backward_reuses_the_forward_factors(kind, device, monkeypatch):
         parts0 = [q0.detach()]
     else:
         parts0 = [leaf((n, 6), 1).detach()] + [(0.3 * leaf((n, 1), 2 + i)).detach() for i in range(6)]
+    s = arti.ConstraintSettings(solver=solver)
     parts0 = [x.to(device) for x in parts0]
     v0 = leaf((n, model.nv), 50).detach().to(device)
     v_bar = leaf((n, model.nv), 51).detach().to(device)
@@ -288,7 +294,7 @@ def test_impulse_backward_reuses_the_forward_factors(kind, device, monkeypatch):
         v = v0.clone().requires_grad_()
         q = parts[0] if kind == "chain" else build_config(model, parts[0], parts[1:])
         call = lambda q, v: at.impulse_dynamics(model, contacts, q, v, restitution=0.4,  # noqa: E731
-                                                 **options)
+                                                 settings=s, **options)
         v_plus, impulse = call(q, v)
         call(q, v.detach() + 1)  # same workspace
         ((v_plus * v_bar).sum() + (impulse * impulse_bar).sum()).backward()

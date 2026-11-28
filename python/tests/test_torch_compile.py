@@ -275,14 +275,16 @@ def test_contact_dynamics(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_constrained_dynamics(device):
+@pytest.mark.parametrize("solver", [arti.ConstraintSolver.RECURSIVE, arti.ConstraintSolver.DIRECT])
+def test_constrained_dynamics(device, solver):
     model, contacts = legged_set()
+    s = arti.ConstraintSettings(solver=solver)
 
     def constrained(xi, joints, v, tau, wrenches):
         q = floating_q(model, xi, joints)
-        a, lam = at.constrained_aba(model, contacts, q, v, tau, external_forces=wrenches)
-        warm, _ = at.constrained_aba(model, contacts, q, v, tau, lambda_guess=lam.detach())
-        v_plus, impulse = at.impulse_dynamics(model, contacts, q, v, restitution=0.2)
+        a, lam = at.constrained_aba(model, contacts, q, v, tau, settings=s, external_forces=wrenches)
+        warm, _ = at.constrained_aba(model, contacts, q, v, tau, settings=s, lambda_guess=lam.detach())
+        v_plus, impulse = at.impulse_dynamics(model, contacts, q, v, restitution=0.2, settings=s)
         return a, lam, warm, v_plus, impulse
 
     inputs = floating_inputs(model, device, 14, extra=2) + [wrench_leaf(model, device, 15)]
@@ -290,16 +292,18 @@ def test_constrained_dynamics(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_steps(device):
+@pytest.mark.parametrize("solver", [arti.ConstraintSolver.RECURSIVE, arti.ConstraintSolver.DIRECT])
+def test_steps(device, solver):
     model, contacts = legged_set()
     applied = arti.ContactSet(model, [("foot+1", arti.ContactKind.WRENCH, R.LOCAL)])
+    s = arti.ConstraintSettings(solver=solver)
 
     def steps(xi, joints, v, tau, forces, applied_forces, wrenches):
         q = floating_q(model, xi, joints)
         q_next, v_next = at.step(model, q, v, tau, 0.01, contacts=contacts, contact_forces=forces,
                                  external_forces=wrenches)
         base, joints_next = q_next.blocks()
-        q_c, v_c, lam = at.constrained_step(model, contacts, q, v, tau, 0.01,
+        q_c, v_c, lam = at.constrained_step(model, contacts, q, v, tau, 0.01, settings=s,
                                             external_forces=wrenches, applied=applied,
                                             applied_forces=applied_forces)
         base_c, joints_c = q_c.blocks()

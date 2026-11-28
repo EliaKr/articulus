@@ -11,6 +11,7 @@
 // mu and refactor there), so the kept array stays as the forward left it.
 
 #include <articulus/algorithm/cuda/detail/aba_factors.hpp>
+#include <articulus/algorithm/detail/direct_kept.hpp>
 #include <articulus/model/contacts.hpp>
 
 #include <cstddef>
@@ -18,11 +19,30 @@
 namespace articulus::cuda::detail
 {
 
-    // Each robot's mu, after a.
+    // Each robot's mu, after a (recursive solver).
     template <class T>
     ARTICULUS_HD T* constrained_kept_mu(const AbaFactorLayout<T>& layout, T* kept)
     {
         return layout.a(kept) + static_cast<std::size_t>(layout.nv) * layout.batch;
+    }
+
+    // Kept dense-factor layout for a CUDA batch with attached contacts (direct solver).
+    template <class T>
+    inline articulus::detail::DirectFactorLayout<T> direct_factor_layout(
+        const DeviceModel<T>& model, const Batch<T>& batch)
+    {
+        const auto& host = model.host_model();
+        return articulus::detail::make_direct_factor_layout<T>(host.coordinate_parent().data(),
+            host.nv(), batch.contact_force_dimension(), batch.contact_count(), batch.batch_size());
+    }
+
+    template <class T>
+    inline std::size_t direct_factor_entries(
+        const Model<T>& model, const ContactSet<T>& contacts, std::size_t robots)
+    {
+        return articulus::detail::make_direct_factor_layout<T>(model.coordinate_parent().data(),
+            model.nv(), contacts.force_dimension(), contacts.size(), static_cast<int>(robots))
+            .entries();
     }
 
     // constrained_aba() with the recursive solver, also writing its factors, mu and a into
@@ -67,6 +87,47 @@ namespace articulus::cuda::detail
         T restitution, const ConstraintSettings<T>& settings, const T* v_plus_bar,
         const T* impulse_bar, const T* impulse, T* q_bar, T* v_bar, const T* kept,
         cudaStream_t stream);
+
+    // Direct solver VJP from the forward's solution (skips free dynamics and forward solve, no
+    // kept factor array).
+    template <class T>
+    void direct_constrained_aba_vjp_from_solution(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, const T* a_bar, const T* lambda_bar, const T* a,
+        const T* lambda, T* q_bar, T* v_bar, T* tau_bar, const T* references, cudaStream_t stream);
+
+    template <class T>
+    void direct_constrained_step_vjp_from_solution(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, T dt, const T* a, const T* v_next,
+        const T* q_next_bar, const T* v_next_bar, const T* lambda_bar, const T* lambda, T* q_bar,
+        T* v_bar, T* tau_bar, const T* references, cudaStream_t stream);
+
+    template <class T>
+    void direct_impulse_dynamics_vjp_from_solution(const DeviceModel<T>& model, Batch<T>& batch,
+        T restitution, const ConstraintSettings<T>& settings, const T* v_plus_bar,
+        const T* impulse_bar, const T* v_plus, const T* impulse, T* q_bar, T* v_bar,
+        cudaStream_t stream);
+
+    extern template void direct_constrained_aba_vjp_from_solution<float>(const DeviceModel<float>&,
+        Batch<float>&, const ConstraintSettings<float>&, const float*, const float*, const float*,
+        const float*, float*, float*, float*, const float*, cudaStream_t);
+    extern template void direct_constrained_aba_vjp_from_solution<double>(
+        const DeviceModel<double>&, Batch<double>&, const ConstraintSettings<double>&,
+        const double*, const double*, const double*, const double*, double*, double*, double*,
+        const double*, cudaStream_t);
+    extern template void direct_constrained_step_vjp_from_solution<float>(const DeviceModel<float>&,
+        Batch<float>&, const ConstraintSettings<float>&, float, const float*, const float*,
+        const float*, const float*, const float*, const float*, float*, float*, float*,
+        const float*, cudaStream_t);
+    extern template void direct_constrained_step_vjp_from_solution<double>(
+        const DeviceModel<double>&, Batch<double>&, const ConstraintSettings<double>&, double,
+        const double*, const double*, const double*, const double*, const double*, const double*,
+        double*, double*, double*, const double*, cudaStream_t);
+    extern template void direct_impulse_dynamics_vjp_from_solution<float>(const DeviceModel<float>&,
+        Batch<float>&, float, const ConstraintSettings<float>&, const float*, const float*,
+        const float*, const float*, float*, float*, cudaStream_t);
+    extern template void direct_impulse_dynamics_vjp_from_solution<double>(
+        const DeviceModel<double>&, Batch<double>&, double, const ConstraintSettings<double>&,
+        const double*, const double*, const double*, const double*, double*, double*, cudaStream_t);
 
     extern template void impulse_dynamics_keep_factors<float>(const DeviceModel<float>&,
         Batch<float>&, float, const ConstraintSettings<float>&, float*, float*, float*,

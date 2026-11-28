@@ -3472,14 +3472,19 @@ def _constrained_dynamics_vjp(q, v, x, wrenches, references, forces, y_bar, lamb
 
 def _constrained_dynamics_keep_shape(q, v, x, wrenches, references, guess, contacts, settings,
                                      model, spec):
-    """`constrained_dynamics_keep`'s outputs. The kept array holds the factors and each group's mu
-    (a whole number of groups of the SIMD width, from the model's layout: the batch may be
-    symbolic here), the batch's a, and the parameter version (8 bytes)."""
+    """`constrained_dynamics_keep`'s outputs. The kept array holds the factors (recursive: ABA
+    factors and each group's mu; direct: compact tree-sparse M factor, Jc, frames, Delassus
+    factor and G_kept tail, a whole number of groups of the SIMD width), the batch's a, and the
+    parameter version (8 bytes)."""
     model_object, spec_object = _OBJECTS[model], _OBJECTS[spec]
-    per_group, width = _batch._aba_factors_layout(
-        spec_object if not isinstance(spec_object, int) else model_object)
+    target = spec_object if not isinstance(spec_object, int) else model_object
+    if _recursive(_OBJECTS[settings]):
+        per_group, width = _batch._aba_factors_layout(target)
+        group_entries = per_group + width
+    else:
+        group_entries, width = _batch._direct_factors_layout(target, _OBJECTS[contacts])
     batch, nv = v.shape
-    entries = ((per_group + width) * ((batch + width - 1) // width) + batch * nv
+    entries = (group_entries * ((batch + width - 1) // width) + batch * nv
                + 8 // v.element_size())
     return (v.new_empty(v.shape), v.new_empty(v.shape[0], _force_dimension(contacts)),
             v.new_empty((entries,)))
@@ -3517,12 +3522,18 @@ def _constrained_dynamics_vjp_kept(q, v, wrenches, references, kept, forces, y_b
     return _from_host(q_bar, v), _from_host(v_bar, v), _from_host(x_bar, v)
 
 
+def _constrained_kept_entries_cuda(model, contacts, settings, robots):
+    if _recursive(_OBJECTS[settings]):
+        return _cuda._aba_kept_entries_cuda(_OBJECTS[model], robots) + robots
+    return _cuda._direct_kept_entries_cuda(_OBJECTS[model], _OBJECTS[contacts], robots)
+
+
 def _constrained_dynamics_keep_cuda_shape(q, v, x, wrenches, references, guess, contacts,
                                           settings, model, spec):
     """`constrained_dynamics_keep_cuda`'s outputs; the kept array grows linearly with the batch,
     which may be symbolic here."""
     torch = _require_torch()
-    per_robot = _cuda._aba_kept_entries_cuda(_OBJECTS[model], 1) + 1
+    per_robot = _constrained_kept_entries_cuda(model, contacts, settings, 1)
     return (v.new_empty(v.shape), v.new_empty(v.shape[0], _force_dimension(contacts)),
             v.new_empty((per_robot * v.shape[0],)), torch.empty((), dtype=torch.int64))
 
@@ -3532,12 +3543,12 @@ def _constrained_dynamics_keep_cuda_shape(q, v, x, wrenches, references, guess, 
          "-> (Tensor, Tensor, Tensor, Tensor)", _constrained_dynamics_keep_cuda_shape)
 def _constrained_dynamics_keep_cuda(q, v, x, wrenches, references, guess, contacts, settings,
                                     model, spec):
-    """`constrained_aba` on CUDA with the recursive solver, also returning its factors, mu and a
-    on the device, and the workspace's parameter version on the host (as `_aba_keep_cuda`)."""
+    """`constrained_aba` on CUDA (recursive or direct), also returning its kept factors and a on
+    the device, and the workspace's parameter version on the host (as `_aba_keep_cuda`)."""
     batch, attached = _contact_call_batch(model, contacts, spec, v)
     stream = _stream(v)
     try:
-        entries = (_cuda._aba_kept_entries_cuda(_OBJECTS[model], v.shape[0]) + v.shape[0])
+        entries = _constrained_kept_entries_cuda(model, contacts, settings, v.shape[0])
         kept = v.new_empty((entries,))
         _upload_constrained_state(batch, stream, q, v, x, wrenches, True)
         y, lam = _cuda._constrained_aba_keep_factors_cuda(
@@ -3623,7 +3634,7 @@ def _impulse_dynamics_keep_cuda(q, v, guess, contacts, settings, restitution, mo
     batch, attached = _contact_call_batch(model, contacts, spec, v)
     stream = _stream(v)
     try:
-        kept = v.new_empty((_cuda._aba_kept_entries_cuda(_OBJECTS[model], v.shape[0]) + v.shape[0],))
+        kept = v.new_empty((_constrained_kept_entries_cuda(model, contacts, settings, v.shape[0]),))
         _upload_constrained_state(batch, stream, q, v, None, None, False)
         v_plus, impulse = _cuda._impulse_dynamics_keep_factors_cuda(
             batch, kept.data_ptr(), kept.numel(), restitution=restitution,
@@ -4040,7 +4051,7 @@ def _constrained_step_keep_cuda(q, v, tau, forces, wrenches, references, guess, 
     batch, attached = _contact_call_batch(model, contacts, spec, v)
     stream = _stream(v)
     try:
-        kept = v.new_empty((_cuda._aba_kept_entries_cuda(_OBJECTS[model], v.shape[0]) + v.shape[0],))
+        kept = v.new_empty((_constrained_kept_entries_cuda(model, contacts, settings, v.shape[0]),))
         _upload_constrained_state(batch, stream, q, v, effective, wrenches, True)
         q_next, v_next, lam = _cuda._constrained_step_keep_factors_cuda(
             batch, kept.data_ptr(), kept.numel(), dt, settings=_OBJECTS[settings],
@@ -4340,9 +4351,9 @@ class _ConstrainedDynamicsImpl:
         _bind(ctx, model, spec, contacts, settings)
         ctx.contacts, ctx.settings = _handle(contacts), _handle(settings)
         ctx.restitution, ctx.first = restitution, first
-        # The recursive solver keeps its factors for the backward (constrained_aba's and the
-        # impulses'), which then does not solve the dynamics again (see _KEPT_NATIVES).
-        ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad) and _recursive(settings)
+        # Both solvers (recursive and direct) keep their factors for the backward
+        # (constrained_aba's and the impulses'), which then does not solve the dynamics again.
+        ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad)
         if ctx.kept:
             suffix = "_cuda" if q_value.is_cuda else ""
             if first:
@@ -4546,8 +4557,8 @@ class _ConstrainedStepImpl:
         _bind(ctx, model, spec, contacts, settings, applied)
         ctx.contacts, ctx.settings, ctx.applied = _handle(contacts), _handle(settings), _handle(applied)
         ctx.dt = dt
-        # As constrained_aba's: the recursive solver keeps its factors for the backward.
-        ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad) and _recursive(settings)
+        # As constrained_aba's: both solvers keep their factors for the backward.
+        ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad)
         kept = []
         if ctx.kept:
             suffix = "_cuda" if q_value.is_cuda else ""

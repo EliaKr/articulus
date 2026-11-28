@@ -480,6 +480,227 @@ namespace
             model, batch, device, plain, ConstraintSettings<T> { }, adaptive, "adaptive mu");
     }
 
+    // Direct solver: kept dense factors (DirectFactorLayout) AND VJP-from-solution against the
+    // plain direct VJPs for constrained_aba, constrained_step and impulse_dynamics, with the batch
+    // overwritten in between, kept-buffer immutability check, and mutation check.
+    template <class T>
+    void check_direct_kept_and_solution(const articulus::Model<T>& model, cu::Batch<T>& batch,
+        const cu::DeviceModel<T>& device, const Case& c, const ConstraintSettings<T>& settings,
+        T tolerance, const std::string& label, bool check_mutation = false)
+    {
+        const articulus::ContactSet<T> set(model, c.contacts);
+        const int size = batch.batch_size(), nv = model.nv(), nq = model.nq();
+        const int dim = set.force_dimension();
+        const ContactInputs<T> in(model, size, dim, 101);
+        const ContactInputs<T> other(model, size, dim, 102);
+        const auto upload = [&](const ContactInputs<T>& values) {
+            articulus::BatchState<T> state(model, size);
+            state.q = values.base.q;
+            state.v = values.base.v;
+            state.tau = values.tau;
+            batch.upload_state(state);
+            batch.upload_tau(state);
+        };
+        batch.upload_contacts(set);
+        const std::vector<T> references
+            = references_of<T>(size, static_cast<int>(c.contacts.size()), 72);
+        DeviceArray<T> refs(references), a_bar(in.dtau), lambda_bar(in.r_bar);
+        const T* refs_data = c.baumgarte ? refs.data : nullptr;
+        const std::size_t n = static_cast<std::size_t>(nv) * size;
+        const std::size_t m = static_cast<std::size_t>(dim) * size;
+        const std::size_t kept_size = cu::detail::direct_factor_layout(device, batch).entries();
+        const auto close
+            = [&](const DeviceArray<T>& actual, const DeviceArray<T>& expected, const char* name) {
+                  const std::vector<T> x = actual.download(), y = expected.download();
+                  for (std::size_t i = 0; i < x.size(); ++i) {
+                      const T scale = T(1) + std::abs(y[i]);
+                      expect_near(x[i], y[i], tolerance * scale,
+                          label + " CUDA direct " + name + "[" + std::to_string(i) + "]");
+                  }
+              };
+
+        // 1. constrained_aba
+        DeviceArray<T> a(n), lambda(m), q_bar(n), v_bar(n), tau_bar(n);
+        upload(in);
+        cu::constrained_aba_vjp(device, batch, settings, a_bar.data, lambda_bar.data, a.data,
+            lambda.data, q_bar.data, v_bar.data, tau_bar.data, refs_data);
+        // 1a. From solution (A1)
+        DeviceArray<T> q_sol(n), v_sol(n), tau_sol(n);
+        cu::detail::direct_constrained_aba_vjp_from_solution(device, batch, settings, a_bar.data,
+            lambda_bar.data, a.data, lambda.data, q_sol.data, v_sol.data, tau_sol.data, refs_data,
+            nullptr);
+        close(q_sol, q_bar, "sol q_bar");
+        close(v_sol, v_bar, "sol v_bar");
+        close(tau_sol, tau_bar, "sol tau_bar");
+        // 1b. From kept dense factors (A2)
+        DeviceArray<T> kept(kept_size);
+        DeviceArray<T> a_kept(n), lambda_kept(m), a_other(n), lambda_other(m);
+        DeviceArray<T> q_kept(n), v_kept(n), tau_kept(n);
+        upload(in);
+        cu::detail::constrained_aba_keep_factors(
+            device, batch, settings, a_kept.data, lambda_kept.data, refs_data, kept.data, nullptr);
+        const std::vector<T> snapshot = kept.download();
+        upload(other);
+        cu::constrained_aba(device, batch, settings, a_other.data, lambda_other.data, refs_data);
+        upload(in);
+        cu::detail::constrained_aba_vjp_from_factors(device, batch, settings, a_bar.data,
+            lambda_bar.data, lambda_kept.data, q_kept.data, v_kept.data, tau_kept.data, refs_data,
+            kept.data, nullptr);
+        close(a_kept, a, "kept a");
+        close(lambda_kept, lambda, "kept lambda");
+        close(q_kept, q_bar, "kept q_bar");
+        close(v_kept, v_bar, "kept v_bar");
+        close(tau_kept, tau_bar, "kept tau_bar");
+        const std::vector<T> after = kept.download();
+        expect(std::memcmp(snapshot.data(), after.data(), snapshot.size() * sizeof(T)) == 0,
+            label + " CUDA direct kept buffer was mutated by backward");
+        if (check_mutation && kept_size > static_cast<std::size_t>(size) * 2) {
+            std::vector<T> corrupted = snapshot;
+            for (int r = 0; r < size; ++r) {
+                corrupted[static_cast<std::size_t>(size) + r] = T(1000);
+            }
+            DeviceArray<T> kept_bad(corrupted);
+            DeviceArray<T> q_mut(n), v_mut(n), tau_mut(n);
+            cu::detail::constrained_aba_vjp_from_factors(device, batch, settings, a_bar.data,
+                lambda_bar.data, lambda_kept.data, q_mut.data, v_mut.data, tau_mut.data, refs_data,
+                kept_bad.data, nullptr);
+            const std::vector<T> ref_t = tau_kept.download(), mut_t = tau_mut.download();
+            T max_delta { };
+            for (std::size_t i = 0; i < n; ++i) {
+                max_delta = std::max(max_delta, std::abs(mut_t[i] - ref_t[i]));
+            }
+            expect(max_delta > T(1e-4), label + " CUDA direct kept mutation did not change output");
+        }
+
+        // 2. constrained_step
+        const T dt = T(0.01);
+        DeviceArray<T> q_next_bar(in.base.dq), v_next_bar(in.base.dv);
+        DeviceArray<T> q_next(static_cast<std::size_t>(nq) * size), v_next(n), lam_step(m);
+        DeviceArray<T> lam_step_out(m), qs_bar(n), vs_bar(n), ts_bar(n);
+        upload(in);
+        cu::constrained_step(
+            device, batch, settings, dt, q_next.data, v_next.data, lam_step.data, refs_data);
+        upload(in);
+        cu::constrained_step_vjp(device, batch, settings, dt, v_next.data, q_next_bar.data,
+            v_next_bar.data, lambda_bar.data, lam_step_out.data, qs_bar.data, vs_bar.data,
+            ts_bar.data, refs_data);
+        // 2a. Step from solution
+        DeviceArray<T> qs_sol(n), vs_sol(n), ts_sol(n);
+        upload(in);
+        cu::detail::direct_constrained_step_vjp_from_solution(device, batch, settings, dt, a.data,
+            v_next.data, q_next_bar.data, v_next_bar.data, lambda_bar.data, lam_step.data,
+            qs_sol.data, vs_sol.data, ts_sol.data, refs_data, nullptr);
+        close(qs_sol, qs_bar, "step sol q_bar");
+        close(vs_sol, vs_bar, "step sol v_bar");
+        close(ts_sol, ts_bar, "step sol tau_bar");
+        // 2b. Step from kept dense factors
+        DeviceArray<T> qn_k(static_cast<std::size_t>(nq) * size), vn_k(n), lam_k(m);
+        DeviceArray<T> qs_k(n), vs_k(n), ts_k(n);
+        upload(in);
+        cu::detail::constrained_step_keep_factors(device, batch, settings, dt, qn_k.data, vn_k.data,
+            lam_k.data, refs_data, kept.data, nullptr);
+        upload(other);
+        cu::constrained_aba(device, batch, settings, a_other.data, lambda_other.data, refs_data);
+        upload(in);
+        cu::detail::constrained_step_vjp_from_factors(device, batch, settings, dt, vn_k.data,
+            q_next_bar.data, v_next_bar.data, lambda_bar.data, lam_k.data, qs_k.data, vs_k.data,
+            ts_k.data, refs_data, kept.data, nullptr);
+        close(qn_k, q_next, "step kept q_next");
+        close(vn_k, v_next, "step kept v_next");
+        close(lam_k, lam_step, "step kept lambda");
+        close(qs_k, qs_bar, "step kept q_bar");
+        close(vs_k, vs_bar, "step kept v_bar");
+        close(ts_k, ts_bar, "step kept tau_bar");
+
+        // 3. impulse_dynamics
+        const T e = T(0.3);
+        DeviceArray<T> vp(n), imp(m), qi_bar(n), vi_bar(n);
+        upload(in);
+        cu::impulse_dynamics_vjp(device, batch, e, settings, a_bar.data, lambda_bar.data, vp.data,
+            imp.data, qi_bar.data, vi_bar.data);
+        // 3a. Impulses from solution
+        DeviceArray<T> qi_sol(n), vi_sol(n);
+        cu::detail::direct_impulse_dynamics_vjp_from_solution(device, batch, e, settings,
+            a_bar.data, lambda_bar.data, vp.data, imp.data, qi_sol.data, vi_sol.data, nullptr);
+        close(qi_sol, qi_bar, "impulse sol q_bar");
+        close(vi_sol, vi_bar, "impulse sol v_bar");
+        // 3b. Impulses from kept dense factors
+        DeviceArray<T> vp_k(n), imp_k(m), qi_k(n), vi_k(n);
+        upload(in);
+        cu::detail::impulse_dynamics_keep_factors(
+            device, batch, e, settings, vp_k.data, imp_k.data, kept.data, nullptr);
+        upload(other);
+        cu::impulse_dynamics(device, batch, e, settings, a_other.data, lambda_other.data);
+        upload(in);
+        cu::detail::impulse_dynamics_vjp_from_factors(device, batch, e, settings, a_bar.data,
+            lambda_bar.data, imp_k.data, qi_k.data, vi_k.data, kept.data, nullptr);
+        close(vp_k, vp, "impulse kept v_plus");
+        close(imp_k, imp, "impulse kept impulse");
+        close(qi_k, qi_bar, "impulse kept q_bar");
+        close(vi_k, vi_bar, "impulse kept v_bar");
+        batch.clear_contacts();
+    }
+
+    template <class T>
+    void test_direct_kept_factors(const articulus::Model<T>& base, int floating, int size)
+    {
+        const articulus::Model<T> model = with_contact_frames(base);
+        cu::DeviceModel<T> device(model);
+        cu::Batch<T> batch(device, size);
+        const T tol = sizeof(T) == 8 ? T(1e-11) : T(5e-4);
+        const Case plain = case_of(
+            model, floating, ReferenceFrame::LocalWorldAligned, ReferenceFrame::World, false);
+        const Case baumgarte = case_of(
+            model, floating, ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned, true);
+        ConstraintSettings<T> direct_default { };
+        direct_default.solver = articulus::ConstraintSolver::Direct;
+        ConstraintSettings<T> direct_fixed = settings_of<T>(false);
+        direct_fixed.solver = articulus::ConstraintSolver::Direct;
+        ConstraintSettings<T> direct_baumgarte = settings_of<T>(true);
+        direct_baumgarte.solver = articulus::ConstraintSolver::Direct;
+        check_direct_kept_and_solution(
+            model, batch, device, plain, direct_default, tol, "default", true);
+        check_direct_kept_and_solution(model, batch, device, plain, direct_fixed, tol, "fixed");
+        check_direct_kept_and_solution(
+            model, batch, device, baumgarte, direct_baumgarte, tol, "Baumgarte");
+    }
+
+    template <class T>
+    void test_direct_kept_factors_redundant(const articulus::Model<T>& base, int size)
+    {
+        const articulus::Model<T> model = with_contact_frames(base);
+        cu::DeviceModel<T> device(model);
+        cu::Batch<T> batch(device, size);
+        const int middle = model.frame_index("contact_middle");
+        const Case c { { { middle, ContactKind::Wrench, ReferenceFrame::LocalWorldAligned },
+                           { middle, ContactKind::Point, ReferenceFrame::LocalWorldAligned } },
+            false };
+        const T tol = sizeof(T) == 8 ? T(1e-9) : T(5e-3);
+        ConstraintSettings<T> refine_s = settings_of<T>(false);
+        refine_s.solver = articulus::ConstraintSolver::Direct;
+        check_direct_kept_and_solution(model, batch, device, c, refine_s, tol, "redundant refine");
+        ConstraintSettings<T> pseudo_s { };
+        pseudo_s.solver = articulus::ConstraintSolver::Direct;
+        pseudo_s.mu = T(0);
+        check_direct_kept_and_solution(model, batch, device, c, pseudo_s, tol, "redundant pseudo");
+    }
+
+    template <class T>
+    void test_direct_kept_factors_per_robot(const articulus::Model<T>& base, int size)
+    {
+        const articulus::Model<T> model = with_contact_frames(base);
+        const auto parameters = per_robot::make_parameters(model, size);
+        cu::DeviceModel<T> device(model);
+        cu::Batch<T> batch(device, size);
+        batch.upload_inertias(parameters.inertias);
+        batch.upload_gravity(parameters.gravity);
+        ConstraintSettings<T> s = settings_of<T>(true);
+        s.solver = articulus::ConstraintSolver::Direct;
+        check_direct_kept_and_solution(model, batch, device,
+            case_of(model, 0, ReferenceFrame::World, ReferenceFrame::Local, true), s,
+            sizeof(T) == 8 ? T(1e-11) : T(5e-4), "per-robot");
+    }
+
     template <class T> void test_kept_factors_redundant(const articulus::Model<T>& base, int size)
     {
         const articulus::Model<T> model = with_contact_frames(base);
@@ -601,6 +822,32 @@ namespace
                          } });
         cases.push_back({ "kept_factors_per_robot" + suffix, [] {
                              test_kept_factors_per_robot<T>(
+                                 models::branching_tree<double>().template cast<T>(), 7);
+                         } });
+        cases.push_back({ "direct_kept_branching" + suffix, [] {
+                             test_direct_kept_factors<T>(
+                                 models::branching_tree<double>().template cast<T>(), 0, 7);
+                         } });
+        cases.push_back({ "direct_kept_floating" + suffix, [] {
+                             test_direct_kept_factors<T>(
+                                 models::floating_hinge<double>().template cast<T>(), 1, 33);
+                         } });
+        cases.push_back(
+            { "direct_kept_mimic" + suffix, [] {
+                 test_direct_kept_factors<T>(
+                     cuda_mimic::make_mimic_model<double>(false).template cast<T>(), 0, 7);
+             } });
+        cases.push_back(
+            { "direct_kept_mimic_floating" + suffix, [] {
+                 test_direct_kept_factors<T>(
+                     cuda_mimic::make_mimic_model<double>(true).template cast<T>(), 2, 5);
+             } });
+        cases.push_back({ "direct_kept_redundant" + suffix, [] {
+                             test_direct_kept_factors_redundant<T>(
+                                 models::floating_hinge<double>().template cast<T>(), 9);
+                         } });
+        cases.push_back({ "direct_kept_per_robot" + suffix, [] {
+                             test_direct_kept_factors_per_robot<T>(
                                  models::branching_tree<double>().template cast<T>(), 7);
                          } });
     }

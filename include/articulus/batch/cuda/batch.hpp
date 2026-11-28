@@ -2873,7 +2873,7 @@ namespace articulus::cuda
         // (ensure_constraint_matrices_storage), and the kernels' thread counts.
         detail::DeviceBuffer<T> constraint_matrices_;
         std::size_t constraint_matrices_size_ { };
-        int automatic_constraint_threads_[20] { };
+        int automatic_constraint_threads_[32] { };
         // JVP outputs (each allocated independently on first use, nv x batch).
         detail::DeviceBuffer<T> rnea_jvp_dtau_;
         detail::DeviceBuffer<T> mass_matvec_Mx_;

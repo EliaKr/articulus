@@ -74,12 +74,27 @@ namespace articulus::cuda::detail
         constraint_dynamics_vjp_kept,
         constraint_impulses_keep,
         constraint_impulses_vjp_kept,
+        // The direct solver: VJPs from the forward's solution, and kept dense factors.
+        constraint_dynamics_vjp_solution,
+        constraint_impulses_vjp_solution,
+        constraint_dynamics_direct_keep,
+        constraint_dynamics_direct_vjp_kept,
+        constraint_impulses_direct_keep,
+        constraint_impulses_direct_vjp_kept,
     };
 
     // A recursive kernel's occupancy cache: the kept-factor kinds after the direct ones.
     constexpr int recursive_constraint_slot(ConstraintOperation kind)
     {
         return kind >= constraint_dynamics_keep ? 16 + (kind - constraint_dynamics_keep) : kind;
+    }
+
+    // A direct kernel's occupancy cache: slots 9..14 for the base ops, 20..25 for solution/kept.
+    constexpr int direct_constraint_slot(ConstraintOperation kind)
+    {
+        return kind >= constraint_dynamics_vjp_solution
+            ? 20 + (kind - constraint_dynamics_vjp_solution)
+            : 9 + kind;
     }
 
     // Every array a kernel may need; the coordinate and contact ones are batch-layout.
@@ -126,6 +141,7 @@ namespace articulus::cuda::detail
         // The kept factors, mu and a (algorithm/cuda/detail/constrained_factors.hpp).
         T* kept { };
         AbaFactorLayout<T> layout { };
+        articulus::detail::DirectFactorLayout<T> direct_layout { };
     };
 
     template <class T>
@@ -449,6 +465,19 @@ namespace articulus::cuda::detail
                 static_cast<int>(N), static_cast<int>(K), static_cast<int>(count))
             + 2 * N + 2 * K);
         return result;
+    }
+
+    // Dense scratch only (no CRBA and no batch-layout Jc/frames): used when the direct backward
+    // loads kept dense factors straight into each robot's scratch.
+    template <class T> inline void prepare_constraint_dense_only(Batch<T>& batch)
+    {
+        const std::size_t N = static_cast<std::size_t>(batch.model_view().nv);
+        const std::size_t K = static_cast<std::size_t>(batch.contact_force_dimension());
+        const std::size_t count = static_cast<std::size_t>(batch.contact_count());
+        batch.ensure_constraint_dense_storage(
+            articulus::detail::constraint_dense_size<T>(
+                static_cast<int>(N), static_cast<int>(K), static_cast<int>(count))
+            + 2 * N + 2 * K);
     }
 
     template <class T>

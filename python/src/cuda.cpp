@@ -2613,10 +2613,15 @@ namespace articulus_py
                 nb::arg("out").none() = nb::none(),
                 "(a, lambda, q_bar, v_bar, tau_bar) for the CUDA (batch, nv) cotangent a_bar and "
                 "(batch, force_dimension) lambda_bar.");
-            // Private (articulus.torch): constrained_aba_cuda with the recursive solver also
-            // writing its factors, a and mu into a caller-owned device array
-            // (algorithm/cuda/detail/constrained_factors.hpp; _aba_kept_entries_cuda + robots
-            // entries), and constrained_aba_vjp_cuda's cotangents from it.
+            const auto constrained_kept_entries
+                = [](B& b, const articulus::ConstraintSettings<T>& s) -> std::size_t {
+                return s.solver == articulus::ConstraintSolver::Direct
+                    ? cu::detail::direct_factor_layout(b.model.device, b.batch).entries()
+                    : cu::detail::aba_factor_layout(b.batch).entries() + b.robots();
+            };
+            // Private (articulus.torch): constrained_aba_cuda (recursive or direct) also writing
+            // its kept factors and a into a caller-owned device array, and
+            // constrained_aba_vjp_cuda's cotangents from it.
             m.def(
                 "_constrained_aba_keep_factors_cuda",
                 [=](B& b, std::uintptr_t kept, std::size_t entries,
@@ -2628,14 +2633,13 @@ namespace articulus_py
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    require(
-                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                    auto s = constraint_settings<T>(settings);
+                    require(constrained_kept_entries(b, s) == entries,
                         "kept factors: wrong size for this batch");
                     const Outputs<T> outputs(
                         out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
-                    auto s = constraint_settings<T>(settings);
                     T* a = direct.output(0, 1, n);
                     T* lambda = direct.guessed(1, 2, s, lambda_guess, rows);
                     cu::detail::constrained_aba_keep_factors(b.model.device, b.batch, s, a, lambda,
@@ -2656,8 +2660,8 @@ namespace articulus_py
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    require(
-                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                    auto s = constraint_settings<T>(settings);
+                    require(constrained_kept_entries(b, s) == entries,
                         "kept factors: wrong size for this batch");
                     const Outputs<T> outputs(
                         out, 3, b.robots(), b.model.device_id, to_stream(stream));
@@ -2666,7 +2670,6 @@ namespace articulus_py
                     const T* abar = direct.input(1, a_bar, n);
                     const T* lbar = lambda_bar ? direct.input(2, *lambda_bar, rows) : nullptr;
                     const T* lam = direct.input(3, lambda, rows);
-                    auto s = constraint_settings<T>(settings);
                     T* q_bar = direct.output(0, 5, n);
                     T* v_bar = direct.output(1, 6, n);
                     T* tau_bar = direct.output(2, 7, n);
@@ -2678,9 +2681,8 @@ namespace articulus_py
                 "batch"_a, "kept"_a, "entries"_a, "lambda"_a, "a_bar"_a, nb::kw_only(),
                 "lambda_bar"_a = none, "settings"_a = none, "references"_a = none, "stream"_a = 0,
                 nb::arg("out").none() = nb::none());
-            // Private (articulus.torch): impulse_dynamics_cuda with the recursive solver also
-            // keeping its factors, the velocity jump (in a's place) and mu (as
-            // _constrained_aba_keep_factors_cuda), and impulse_dynamics_vjp_cuda from it.
+            // Private (articulus.torch): impulse_dynamics_cuda (recursive or direct) also keeping
+            // its factors and velocity jump, and impulse_dynamics_vjp_cuda from it.
             m.def(
                 "_impulse_dynamics_keep_factors_cuda",
                 [=](B& b, std::uintptr_t kept, std::size_t entries, T restitution,
@@ -2691,13 +2693,12 @@ namespace articulus_py
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    require(
-                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                    auto s = constraint_settings<T>(settings);
+                    require(constrained_kept_entries(b, s) == entries,
                         "kept factors: wrong size for this batch");
                     const Outputs<T> outputs(
                         out, 2, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
-                    auto s = constraint_settings<T>(settings);
                     T* v_plus = direct.output(0, 1, n);
                     T* impulse = direct.guessed(1, 2, s, impulse_guess, rows);
                     cu::detail::impulse_dynamics_keep_factors(b.model.device, b.batch, restitution,
@@ -2717,8 +2718,8 @@ namespace articulus_py
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    require(
-                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                    auto s = constraint_settings<T>(settings);
+                    require(constrained_kept_entries(b, s) == entries,
                         "kept factors: wrong size for this batch");
                     const Outputs<T> outputs(
                         out, 2, b.robots(), b.model.device_id, to_stream(stream));
@@ -2726,7 +2727,6 @@ namespace articulus_py
                     const T* vbar = direct.input(1, v_plus_bar, n);
                     const T* ibar = impulse_bar ? direct.input(2, *impulse_bar, rows) : nullptr;
                     const T* imp = direct.input(3, impulse, rows);
-                    auto s = constraint_settings<T>(settings);
                     T* q_bar = direct.output(0, 5, n);
                     T* v_bar = direct.output(1, 6, n);
                     cu::detail::impulse_dynamics_vjp_from_factors(b.model.device, b.batch,
@@ -3351,9 +3351,9 @@ namespace articulus_py
                 "(lambda, q_bar, v_bar, tau_bar) for the CUDA cotangents of q_next (tangent "
                 "layout), v_next and lambda; tau_bar is also the cotangent of any external J_e^T "
                 "f_e added to tau.");
-            // Private (articulus.torch): constrained_step_cuda with the recursive solver also
-            // keeping its dynamics' factors, a and mu in a caller-owned device array (as
-            // _constrained_aba_keep_factors_cuda), and constrained_step_vjp_cuda from it.
+            // Private (articulus.torch): constrained_step_cuda (recursive or direct) also keeping
+            // its dynamics' factors and a in a caller-owned device array, and
+            // constrained_step_vjp_cuda from it.
             m.def(
                 "_constrained_step_keep_factors_cuda",
                 [=](B& b, std::uintptr_t kept, std::size_t entries, T dt,
@@ -3365,14 +3365,13 @@ namespace articulus_py
                     const std::size_t rows = contact_dimension(b);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    require(
-                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                    auto s = constraint_settings<T>(settings);
+                    require(constrained_kept_entries(b, s) == entries,
                         "kept factors: wrong size for this batch");
                     const Outputs<T> outputs(
                         out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* refs = direct.references(0, references);
-                    auto s = constraint_settings<T>(settings);
                     T* q_next = direct.output(0, 1, b.nq());
                     T* v_next = direct.output(1, 2, b.nv());
                     T* lambda = direct.guessed(2, 3, s, lambda_guess, rows);
@@ -3396,8 +3395,8 @@ namespace articulus_py
                     const std::size_t rows = contact_dimension(b);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    require(
-                        cu::detail::aba_factor_layout(b.batch).entries() + b.robots() == entries,
+                    auto s = constraint_settings<T>(settings);
+                    require(constrained_kept_entries(b, s) == entries,
                         "kept factors: wrong size for this batch");
                     const Outputs<T> outputs(
                         out, 3, b.robots(), b.model.device_id, to_stream(stream));
@@ -3408,7 +3407,6 @@ namespace articulus_py
                     const T* pv = direct.optional_input(3, v_next_bar, b.nv());
                     const T* pl = direct.optional_input(4, lambda_bar, rows);
                     const T* lam = direct.input(5, lambda, rows);
-                    auto s = constraint_settings<T>(settings);
                     T* q_bar = direct.output(0, 6, b.nv());
                     T* v_bar = direct.output(1, 7, b.nv());
                     T* tau_bar = direct.output(2, 8, b.nv());
@@ -5508,6 +5506,13 @@ namespace articulus_py
             // Private (articulus.torch): aba also writing its factorization and a into a
             // caller-owned device array (algorithm/cuda/detail/aba_factors.hpp; its entries from
             // _aba_kept_entries_cuda), and aba_vjp from it, both on a batch's bound arrays.
+            m.def(
+                "_direct_kept_entries_cuda",
+                [](const PyModel<T>& model, const articulus::ContactSet<T>& contacts,
+                    std::size_t robots) {
+                    return cu::detail::direct_factor_entries(model.model, contacts, robots);
+                },
+                "model"_a, "contacts"_a, "robots"_a);
             m.def(
                 "_aba_kept_entries_cuda",
                 [](const PyModel<T>& model, std::size_t robots) {

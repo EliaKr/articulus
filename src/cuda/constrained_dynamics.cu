@@ -169,9 +169,6 @@ namespace articulus::cuda
         {
             require_constrained_contacts(model, batch, "CUDA constrained_aba (kept factors)");
             validate_constrained_settings(settings);
-            if (settings.solver != ConstraintSolver::Recursive) {
-                throw std::invalid_argument("kept factors need the recursive solver");
-            }
             if (batch.batch_size() == 0) {
                 return;
             }
@@ -184,9 +181,18 @@ namespace articulus::cuda
             arguments.references = references;
             arguments.external_forces = ConstraintAccess<T>::external_forces(batch);
             arguments.kept = kept;
-            arguments.layout = aba_factor_layout(batch);
-            launch_constrained_recursive<constraint_dynamics_keep>(model, batch, batch.v_data(),
-                arguments, stream, "CUDA constrained_aba (kept factors)");
+            if (settings.solver == ConstraintSolver::Direct) {
+                arguments.direct_layout = direct_factor_layout(model, batch);
+                attach_constraint_matrices(
+                    arguments, prepare_constraint_matrices(model, batch, stream, true));
+                launch_constrained_direct<constraint_dynamics_direct_keep>(model, batch,
+                    batch.v_data(), arguments, stream,
+                    "CUDA constrained_aba (direct kept factors)");
+            } else {
+                arguments.layout = aba_factor_layout(batch);
+                launch_constrained_recursive<constraint_dynamics_keep>(model, batch, batch.v_data(),
+                    arguments, stream, "CUDA constrained_aba (kept factors)");
+            }
             ConstraintAccess<T>::invalidate(batch);
         }
 
@@ -209,16 +215,25 @@ namespace articulus::cuda
             arguments.lambda_bar = lambda_bar;
             // Only the factor loads read through kept, and only the forward writes a and lambda.
             arguments.kept = const_cast<T*>(kept);
-            arguments.layout = aba_factor_layout(batch);
-            arguments.a = arguments.layout.a(arguments.kept);
             arguments.lambda = const_cast<T*>(lambda);
             arguments.q_bar = q_bar;
             arguments.v_bar = v_bar;
             arguments.tau_bar = tau_bar;
             arguments.references = references;
             arguments.external_forces = ConstraintAccess<T>::external_forces(batch);
-            launch_constrained_recursive_vjp<constraint_dynamics_vjp_kept>(
-                model, batch, arguments, stream, "CUDA constrained_aba_vjp (kept factors)");
+            if (settings.solver == ConstraintSolver::Direct) {
+                prepare_constraint_dense_only(batch);
+                arguments.direct_layout = direct_factor_layout(model, batch);
+                arguments.a = arguments.direct_layout.a(arguments.kept);
+                launch_constrained_direct<constraint_dynamics_direct_vjp_kept>(model, batch,
+                    batch.v_data(), arguments, stream,
+                    "CUDA constrained_aba_vjp (direct kept factors)");
+            } else {
+                arguments.layout = aba_factor_layout(batch);
+                arguments.a = arguments.layout.a(arguments.kept);
+                launch_constrained_recursive_vjp<constraint_dynamics_vjp_kept>(
+                    model, batch, arguments, stream, "CUDA constrained_aba_vjp (kept factors)");
+            }
             ConstraintAccess<T>::invalidate(batch);
         }
 
@@ -229,9 +244,6 @@ namespace articulus::cuda
         {
             require_constrained_contacts(model, batch, "CUDA impulse_dynamics (kept factors)");
             validate_constrained_settings(settings);
-            if (settings.solver != ConstraintSolver::Recursive) {
-                throw std::invalid_argument("kept factors need the recursive solver");
-            }
             if (batch.batch_size() == 0) {
                 return;
             }
@@ -242,9 +254,18 @@ namespace articulus::cuda
             arguments.a = v_plus;
             arguments.lambda = impulse;
             arguments.kept = kept;
-            arguments.layout = aba_factor_layout(batch);
-            launch_constrained_recursive<constraint_impulses_keep>(model, batch, batch.v_data(),
-                arguments, stream, "CUDA impulse_dynamics (kept factors)");
+            if (settings.solver == ConstraintSolver::Direct) {
+                arguments.direct_layout = direct_factor_layout(model, batch);
+                attach_constraint_matrices(
+                    arguments, prepare_constraint_matrices(model, batch, stream, true));
+                launch_constrained_direct<constraint_impulses_direct_keep>(model, batch,
+                    batch.v_data(), arguments, stream,
+                    "CUDA impulse_dynamics (direct kept factors)");
+            } else {
+                arguments.layout = aba_factor_layout(batch);
+                launch_constrained_recursive<constraint_impulses_keep>(model, batch, batch.v_data(),
+                    arguments, stream, "CUDA impulse_dynamics (kept factors)");
+            }
             ConstraintAccess<T>::invalidate(batch);
         }
 
@@ -267,15 +288,98 @@ namespace articulus::cuda
             arguments.lambda_bar = impulse_bar;
             // The kept array is only read: the jump and the factors.
             arguments.kept = const_cast<T*>(kept);
-            arguments.layout = aba_factor_layout(batch);
-            arguments.a = arguments.layout.a(arguments.kept);
             arguments.lambda = const_cast<T*>(impulse);
             arguments.q_bar = q_bar;
             arguments.v_bar = v_bar;
-            launch_constrained_recursive_vjp<constraint_impulses_vjp_kept>(
-                model, batch, arguments, stream, "CUDA impulse_dynamics_vjp (kept factors)");
+            if (settings.solver == ConstraintSolver::Direct) {
+                prepare_constraint_dense_only(batch);
+                arguments.direct_layout = direct_factor_layout(model, batch);
+                arguments.a = arguments.direct_layout.a(arguments.kept);
+                launch_constrained_direct<constraint_impulses_direct_vjp_kept>(model, batch,
+                    batch.v_data(), arguments, stream,
+                    "CUDA impulse_dynamics_vjp (direct kept factors)");
+            } else {
+                arguments.layout = aba_factor_layout(batch);
+                arguments.a = arguments.layout.a(arguments.kept);
+                launch_constrained_recursive_vjp<constraint_impulses_vjp_kept>(
+                    model, batch, arguments, stream, "CUDA impulse_dynamics_vjp (kept factors)");
+            }
             ConstraintAccess<T>::invalidate(batch);
         }
+
+        template <class T>
+        void direct_constrained_aba_vjp_from_solution(const DeviceModel<T>& model, Batch<T>& batch,
+            const ConstraintSettings<T>& settings, const T* a_bar, const T* lambda_bar, const T* a,
+            const T* lambda, T* q_bar, T* v_bar, T* tau_bar, const T* references,
+            cudaStream_t stream)
+        {
+            require_constrained_contacts(
+                model, batch, "CUDA constrained_aba_vjp (direct from solution)");
+            validate_constrained_settings(settings);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            ConstraintAccess<T>::prepare(batch, true);
+            ConstraintArguments<T> arguments;
+            arguments.settings = settings;
+            arguments.tau = batch.tau_data();
+            arguments.a_bar = a_bar;
+            arguments.lambda_bar = lambda_bar;
+            arguments.a = const_cast<T*>(a);
+            arguments.lambda = const_cast<T*>(lambda);
+            arguments.q_bar = q_bar;
+            arguments.v_bar = v_bar;
+            arguments.tau_bar = tau_bar;
+            arguments.references = references;
+            arguments.external_forces = ConstraintAccess<T>::external_forces(batch);
+            attach_constraint_matrices(
+                arguments, prepare_constraint_matrices(model, batch, stream, true));
+            launch_constrained_direct<constraint_dynamics_vjp_solution>(model, batch,
+                batch.v_data(), arguments, stream, "CUDA constrained_aba_vjp (direct solution)");
+            ConstraintAccess<T>::invalidate(batch);
+        }
+
+        template <class T>
+        void direct_impulse_dynamics_vjp_from_solution(const DeviceModel<T>& model, Batch<T>& batch,
+            T restitution, const ConstraintSettings<T>& settings, const T* v_plus_bar,
+            const T* impulse_bar, const T* v_plus, const T* impulse, T* q_bar, T* v_bar,
+            cudaStream_t stream)
+        {
+            require_constrained_contacts(
+                model, batch, "CUDA impulse_dynamics_vjp (direct from solution)");
+            validate_constrained_settings(settings);
+            if (batch.batch_size() == 0) {
+                return;
+            }
+            ConstraintAccess<T>::prepare(batch, true);
+            ConstraintArguments<T> arguments;
+            arguments.settings = settings;
+            arguments.restitution = restitution;
+            arguments.a_bar = v_plus_bar;
+            arguments.lambda_bar = impulse_bar;
+            arguments.a = const_cast<T*>(v_plus);
+            arguments.lambda = const_cast<T*>(impulse);
+            arguments.q_bar = q_bar;
+            arguments.v_bar = v_bar;
+            attach_constraint_matrices(
+                arguments, prepare_constraint_matrices(model, batch, stream, true));
+            launch_constrained_direct<constraint_impulses_vjp_solution>(model, batch,
+                batch.v_data(), arguments, stream, "CUDA impulse_dynamics_vjp (direct solution)");
+            ConstraintAccess<T>::invalidate(batch);
+        }
+
+        template void direct_constrained_aba_vjp_from_solution<float>(const DeviceModel<float>&,
+            Batch<float>&, const ConstraintSettings<float>&, const float*, const float*,
+            const float*, const float*, float*, float*, float*, const float*, cudaStream_t);
+        template void direct_constrained_aba_vjp_from_solution<double>(const DeviceModel<double>&,
+            Batch<double>&, const ConstraintSettings<double>&, const double*, const double*,
+            const double*, const double*, double*, double*, double*, const double*, cudaStream_t);
+        template void direct_impulse_dynamics_vjp_from_solution<float>(const DeviceModel<float>&,
+            Batch<float>&, float, const ConstraintSettings<float>&, const float*, const float*,
+            const float*, const float*, float*, float*, cudaStream_t);
+        template void direct_impulse_dynamics_vjp_from_solution<double>(const DeviceModel<double>&,
+            Batch<double>&, double, const ConstraintSettings<double>&, const double*, const double*,
+            const double*, const double*, double*, double*, cudaStream_t);
 
         template void impulse_dynamics_keep_factors<float>(const DeviceModel<float>&, Batch<float>&,
             float, const ConstraintSettings<float>&, float*, float*, float*, cudaStream_t);
