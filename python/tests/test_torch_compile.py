@@ -447,8 +447,15 @@ def recorded_natives(device):
             at._KEEP_FORWARD_STATE = keep
         with fwad.dual_level():
             duals = [fwad.make_dual(x.detach(), torch.ones_like(x)) for x in inputs]
-            for output in every_op(model, contacts, applied, *duals):
-                assert fwad.unpack_dual(output).tangent is not None
+            fused_outputs = every_op(model, contacts, applied, *duals)
+            unfused_duals = [fwad.make_dual(x, torch.ones_like(x)) for x in inputs]
+            unfused_outputs = every_op(model, contacts, applied, *unfused_duals)
+            for fused, unfused in zip(fused_outputs, unfused_outputs):
+                fp, ft = fwad.unpack_dual(fused)
+                up, ut = fwad.unpack_dual(unfused)
+                assert ft is not None
+                torch.testing.assert_close(fp, up.detach(), atol=1e-10, rtol=1e-9)
+                torch.testing.assert_close(ft, ut.detach(), atol=1e-9, rtol=1e-8)
     finally:
         at._call = call
     return calls
