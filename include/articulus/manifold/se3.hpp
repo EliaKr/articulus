@@ -275,6 +275,62 @@ namespace articulus
 
         // clang-format off
         /**
+         * @brief Dense blocks of this pose's logarithm's right Jacobian @f$J_r^{\log}(M)@f$.
+         *
+         * @math In angular-first @f$(\phi,\rho)@f$ order,
+         * @f[
+         *   J_r^{\log}(M)
+         *   =\begin{bmatrix}J_{\log}(w)&0\\Q(w,p)\,J_{\log}(w)&J_{\log}(w)\end{bmatrix},
+         * @f]
+         * where `diagonal` is @f$J_{\log}(w)=J_r(w)^{-1}@f$ and `coupling` is
+         * @f$Q(w,p)\,J_{\log}(w)@f$. Computes @f$w=\log R@f$ and the @f$\mathrm{SO}(3)@f$
+         * inverse-Jacobian coefficients once.
+         * @see log_right_jacobian_action
+         */
+        // clang-format on
+        ARTICULUS_HD void log_right_jacobian(Mat3<T>& diagonal, Mat3<T>& coupling) const
+        {
+            const Vec3<T> w = rotation.log();
+            const T theta2 = w.squared_norm();
+            diagonal = SO3<T>::right_jacobian_inverse(w);
+            const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
+            const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
+            for (int column = 0; column < 3; ++column) {
+                const Vec3<T> jcol { diagonal(0, column), diagonal(1, column),
+                    diagonal(2, column) };
+                const Vec3<T> c
+                    = jacobian_correction_action(w, translation, beta, beta_dot, theta2, jcol);
+                coupling(0, column) = c.x;
+                coupling(1, column) = c.y;
+                coupling(2, column) = c.z;
+            }
+        }
+
+        // clang-format off
+        /**
+         * @brief Dense @f$6\times6@f$ row-major right Jacobian of this pose's logarithm,
+         * `output[row * 6 + column]` in angular-first @f$(\phi,\rho)@f$ order.
+         * @see log_right_jacobian(Mat3<T>&, Mat3<T>&) const
+         */
+        // clang-format on
+        ARTICULUS_HD void log_right_jacobian(T* output) const
+        {
+            Mat3<T> diagonal;
+            Mat3<T> coupling;
+            log_right_jacobian(diagonal, coupling);
+            for (int row = 0; row < 3; ++row) {
+                for (int column = 0; column < 3; ++column) {
+                    const T entry = diagonal(row, column);
+                    output[row * 6 + column] = entry;
+                    output[row * 6 + (column + 3)] = T(0);
+                    output[(row + 3) * 6 + column] = coupling(row, column);
+                    output[(row + 3) * 6 + (column + 3)] = entry;
+                }
+            }
+        }
+
+        // clang-format off
+        /**
          * @brief Matrix-free action of this pose's own logarithm's right Jacobian,
          * @f$J_r^{\log}(M)\delta m@f$, where @f$M=@f$ `*this` and @f$\delta m@f$ is @f$M@f$'s own
          * body tangent.

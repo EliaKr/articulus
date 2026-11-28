@@ -716,12 +716,62 @@ namespace articulus_test::scalar_lie
         expect_integrate_result(next, reference, "scalar integrate()");
     }
 
+    template <class T> void test_se3_log_right_jacobian()
+    {
+        const T pi = articulus::math::constants<T>::pi;
+        const T tol = std::is_same_v<T, float> ? T(5e-5) : T(1e-12);
+        const std::array<T, 7> angles { T(0), T(1e-12), T(1e-7), T(1e-4), T(0.8), T(-2.3),
+            pi - T(1e-3) };
+        Random random(0x51a7c321ULL);
+        for (const T angle : angles) {
+            const auto axis = random.axis();
+            const articulus::Vec3<T> w { static_cast<T>(axis.x) * angle,
+                static_cast<T>(axis.y) * angle, static_cast<T>(axis.z) * angle };
+            const auto p_d = random.vector(-2.0, 2.0);
+            const articulus::Vec3<T> p { static_cast<T>(p_d.x), static_cast<T>(p_d.y),
+                static_cast<T>(p_d.z) };
+            const articulus::SE3<T> pose { articulus::SO3<T>::exp(w), p };
+
+            T dense[36] { };
+            pose.log_right_jacobian(dense);
+            articulus::Mat3<T> diag, coupling;
+            pose.log_right_jacobian(diag, coupling);
+
+            // Check block structure and agreement with the two-block overload.
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    expect_near(dense[r * 6 + c], diag(r, c), tol, "Jlog6 top-left block");
+                    expect_near(dense[r * 6 + (c + 3)], T(0), tol, "Jlog6 top-right block zero");
+                    expect_near(
+                        dense[(r + 3) * 6 + c], coupling(r, c), tol, "Jlog6 bottom-left block");
+                    expect_near(
+                        dense[(r + 3) * 6 + (c + 3)], diag(r, c), tol, "Jlog6 bottom-right block");
+                }
+            }
+            // Check every column against matrix-free log_right_jacobian_action.
+            for (int col = 0; col < 6; ++col) {
+                T u[6] { };
+                u[col] = T(1);
+                const articulus::Twist6<T> dir { { u[0], u[1], u[2] }, { u[3], u[4], u[5] } };
+                const articulus::Twist6<T> action = pose.log_right_jacobian_action(dir);
+                const T expected[6] { action.angular.x, action.angular.y, action.angular.z,
+                    action.linear.x, action.linear.y, action.linear.z };
+                for (int row = 0; row < 6; ++row) {
+                    expect_near(dense[row * 6 + col], expected[row], tol,
+                        "dense Jlog6 column vs matrix-free action");
+                }
+            }
+        }
+    }
+
     TestCases cases()
     {
         return {
             { "so2_so3_and_quaternion_edges", [] { test_so2_so3_and_quaternion_edges(); } },
             { "se2_and_se3_manifolds", [] { test_se2_and_se3_manifolds(); } },
             { "se3_float_log_edges", [] { test_se3_float_log_edges(); } },
+            { "se3_log_right_jacobian<float>", [] { test_se3_log_right_jacobian<float>(); } },
+            { "se3_log_right_jacobian<double>", [] { test_se3_log_right_jacobian<double>(); } },
             { "small_angle_accuracy<float>", [] { test_small_angle_accuracy<float>(); } },
             { "small_angle_accuracy<double>", [] { test_small_angle_accuracy<double>(); } },
             { "small_rotation_difference_accuracy<float>",
