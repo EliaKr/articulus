@@ -245,6 +245,9 @@ namespace articulus_test::simd_jacobian
             model, rates, state.packed_q.data(), state.packed_v.data());
         expect(rates.has_jacobians() && rates.has_jacobian_rates(), name + " SIMD rate cache");
         std::vector<T> rate_cached(packed.size());
+        std::vector<T> packed_dq(packed.size()), packed_dv(packed.size()), cached_dq(packed.size()),
+            cached_dv(packed.size()), only_dq(packed.size());
+        std::vector<T> expected_dq(expected.size()), expected_dv(expected.size());
 
         const int bodies = model.num_bodies();
         for (int target = 1; target < bodies + model.num_frames(); ++target) {
@@ -260,6 +263,13 @@ namespace articulus_test::simd_jacobian
                         model, workspace, index, cached.data(), reference);
                     articulus::simd::frame_jacobian_time_derivative(
                         model, rates, index, rate_cached.data(), reference);
+                    articulus::simd::frame_velocity_derivatives(model, workspace,
+                        state.packed_q.data(), state.packed_v.data(), index, packed_dq.data(),
+                        packed_dv.data(), reference);
+                    articulus::simd::frame_velocity_derivatives(
+                        model, rates, index, cached_dq.data(), cached_dv.data(), reference);
+                    articulus::simd::frame_velocity_derivatives(model, workspace, index,
+                        only_dq.data(), static_cast<T*>(nullptr), reference);
                 } else {
                     articulus::simd::body_jacobian_time_derivative(model, workspace,
                         state.packed_q.data(), state.packed_v.data(), index, packed.data(),
@@ -268,15 +278,28 @@ namespace articulus_test::simd_jacobian
                         model, workspace, index, cached.data(), reference);
                     articulus::simd::body_jacobian_time_derivative(
                         model, rates, index, rate_cached.data(), reference);
+                    articulus::simd::body_velocity_derivatives(model, workspace,
+                        state.packed_q.data(), state.packed_v.data(), index, packed_dq.data(),
+                        packed_dv.data(), reference);
+                    articulus::simd::body_velocity_derivatives(
+                        model, rates, index, cached_dq.data(), cached_dv.data(), reference);
+                    articulus::simd::body_velocity_derivatives(model, workspace, index,
+                        only_dq.data(), static_cast<T*>(nullptr), reference);
                 }
                 for (int robot = 0; robot < batch_size; ++robot) {
                     const auto r = static_cast<std::size_t>(robot);
                     if (is_frame) {
                         articulus::frame_jacobian_time_derivative(model, scalar, state.q[r].data(),
                             state.v[r].data(), index, expected.data(), reference);
+                        articulus::frame_velocity_derivatives(model, scalar, state.q[r].data(),
+                            state.v[r].data(), index, expected_dq.data(), expected_dv.data(),
+                            reference);
                     } else {
                         articulus::body_jacobian_time_derivative(model, scalar, state.q[r].data(),
                             state.v[r].data(), index, expected.data(), reference);
+                        articulus::body_velocity_derivatives(model, scalar, state.q[r].data(),
+                            state.v[r].data(), index, expected_dq.data(), expected_dv.data(),
+                            reference);
                     }
                     for (std::size_t i = 0; i < expected.size(); ++i) {
                         const std::size_t at = robot * expected.size() + i;
@@ -286,6 +309,13 @@ namespace articulus_test::simd_jacobian
                         expect_near(cached[at], expected[i], tolerance, label + " cached dJ");
                         expect_near(
                             rate_cached[at], expected[i], tolerance, label + " rate-cached dJ");
+                        expect_near(packed_dq[at], expected_dq[i], tolerance, label + " dV/dq");
+                        expect_near(packed_dv[at], expected_dv[i], tolerance, label + " dV/dv");
+                        expect_near(
+                            cached_dq[at], expected_dq[i], tolerance, label + " cached dV/dq");
+                        expect_near(
+                            cached_dv[at], expected_dv[i], tolerance, label + " cached dV/dv");
+                        expect_near(only_dq[at], expected_dq[i], tolerance, label + " only dV/dq");
                     }
                 }
             }

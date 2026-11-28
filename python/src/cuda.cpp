@@ -4871,6 +4871,74 @@ namespace articulus_py
                 "(batch, nv * 6) tensor with columns contiguous. "
                 "Given a DeviceModel and the tensors q, v (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
+            const auto body_velocity_derivatives_impl = [](B& b, int body, ReferenceFrame reference,
+                                                            std::uintptr_t stream, nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, cuda_stream);
+                const std::size_t dims = b.nv() * 6;
+                nb::object dv_dq = outputs.tensor(0, dims);
+                nb::object dv_dv = outputs.tensor(1, dims);
+                cu::body_velocity_derivatives(b.model.device, b.batch, body,
+                    cuda_tensor_data<T>(dv_dq), cuda_tensor_data<T>(dv_dv), reference, cuda_stream);
+                return nb::make_tuple(dv_dq, dv_dv);
+            };
+            m.def("body_velocity_derivatives_cuda", body_velocity_derivatives_impl, "batch"_a,
+                "body"_a, "reference"_a = local, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "Dense velocity derivatives (dV/dq, dV/dv) of a body at the uploaded q and v, each "
+                "(batch, nv * 6) with columns contiguous.");
+            m.def(
+                "body_velocity_derivatives_cuda",
+                [=](DM& model, nb::handle q, nb::handle v, int body, ReferenceFrame reference,
+                    std::uintptr_t stream, nb::handle out) {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const ScratchCall<T> call(b,
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } }, { }, out, stream);
+                    return body_velocity_derivatives_impl(b, body, reference, stream, call.out());
+                },
+                "model"_a, "q"_a, "v"_a, "body"_a, "reference"_a = local, nb::kw_only(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Dense velocity derivatives (dV/dq, dV/dv) of a body, each (batch, nv * 6) with "
+                "columns contiguous. Given a DeviceModel and the tensors q, v (read in place), "
+                "with no copy in or out; computed in a batch the DeviceModel keeps per batch "
+                "size.");
+            const auto frame_velocity_derivatives_impl
+                = [](B& b, int frame, ReferenceFrame reference, std::uintptr_t stream,
+                      nb::handle out) {
+                      const cudaStream_t cuda_stream = to_stream(stream);
+                      const DeviceGuard device_guard(b.model.device_id);
+                      const auto lock = b.lock_call();
+                      const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, cuda_stream);
+                      const std::size_t dims = b.nv() * 6;
+                      nb::object dv_dq = outputs.tensor(0, dims);
+                      nb::object dv_dv = outputs.tensor(1, dims);
+                      cu::frame_velocity_derivatives(b.model.device, b.batch, frame,
+                          cuda_tensor_data<T>(dv_dq), cuda_tensor_data<T>(dv_dv), reference,
+                          cuda_stream);
+                      return nb::make_tuple(dv_dq, dv_dv);
+                  };
+            m.def("frame_velocity_derivatives_cuda", frame_velocity_derivatives_impl, "batch"_a,
+                "frame"_a, "reference"_a = local, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "Dense velocity derivatives (dV/dq, dV/dv) of a registered frame at the uploaded q "
+                "and v, each (batch, nv * 6) with columns contiguous.");
+            m.def(
+                "frame_velocity_derivatives_cuda",
+                [=](DM& model, nb::handle q, nb::handle v, int frame, ReferenceFrame reference,
+                    std::uintptr_t stream, nb::handle out) {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const ScratchCall<T> call(b,
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } }, { }, out, stream);
+                    return frame_velocity_derivatives_impl(b, frame, reference, stream, call.out());
+                },
+                "model"_a, "q"_a, "v"_a, "frame"_a, "reference"_a = local, nb::kw_only(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Dense velocity derivatives (dV/dq, dV/dv) of a registered frame, each (batch, "
+                "nv * 6) with columns contiguous. Given a DeviceModel and the tensors q, v (read "
+                "in place), with no copy in or out; computed in a batch the DeviceModel keeps per "
+                "batch size.");
             m.def(
                 "center_of_mass_jacobian_time_derivative_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {

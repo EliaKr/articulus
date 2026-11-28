@@ -138,6 +138,12 @@ def test_kinematics_jacobians_and_com(seed, floating, mimic):
         fdf = (arti.frame_jacobian(model, arti.integrate(model, q, v, h), 0, reference)
                - arti.frame_jacobian(model, arti.integrate(model, q, v, -h), 0, reference)) / (2 * h)
         np.testing.assert_allclose(fdj, fdf, atol=1e-5)
+        b_dv_dq, b_dv_dv = arti.body_velocity_derivatives(model, q, v, last, reference)
+        f_dv_dq, f_dv_dv = arti.frame_velocity_derivatives(model, q, v, 0, reference)
+        np.testing.assert_allclose(b_dv_dv, jacobian, atol=1e-12)
+        np.testing.assert_allclose(f_dv_dv, arti.frame_jacobian(model, q, 0, reference), atol=1e-12)
+        np.testing.assert_allclose(b_dv_dq @ v, dj @ v, atol=1e-10)
+        np.testing.assert_allclose(f_dv_dq @ v, fdj @ v, atol=1e-10)
     acceleration_out = np.empty((model.num_bodies, 6))
     assert arti.forward_accelerations(model, q, v, a, out=acceleration_out) is acceleration_out
     acceleration = acceleration_out[last]

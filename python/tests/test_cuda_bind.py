@@ -272,6 +272,8 @@ SUBSET = {
     "body_jacobian_vjp_cuda": ("q", lambda model, inputs: (model.num_bodies - 1, inputs["J_bar"])),
     "frame_jacobian_time_derivative_cuda": ("q v", FRAME),
     "body_jacobian_time_derivative_cuda": ("q v", BODY),
+    "frame_velocity_derivatives_cuda": ("q v", FRAME),
+    "body_velocity_derivatives_cuda": ("q v", BODY),
 }
 
 

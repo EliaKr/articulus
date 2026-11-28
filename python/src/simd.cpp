@@ -841,6 +841,67 @@ namespace articulus_py
                 "release_gil"_a = true,
                 "From the cached state (see body_jacobian_time_derivative).");
             sub.def(
+                "body_velocity_derivatives",
+                [](B& b, const In2<T>& q, const In2<T>& v, int body, ReferenceFrame reference,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    MatOut<T> dv_dq(b, 6, b.nv(), false);
+                    MatOut<T> dv_dv(b, 6, b.nv(), false);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::body_velocity_derivatives(b.model(), b.workspace, pq, pv, body,
+                            dv_dq.data(), dv_dv.data(), reference);
+                    });
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "body"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
+                "Dense body velocity derivatives (dV/dq, dV/dv), each shape (batch, 6, nv).");
+            sub.def(
+                "body_velocity_derivatives",
+                [](B& b, int body, ReferenceFrame reference, bool release_gil) {
+                    MatOut<T> dv_dq(b, 6, b.nv(), false);
+                    MatOut<T> dv_dv(b, 6, b.nv(), false);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::body_velocity_derivatives(
+                            b.model(), b.workspace, body, dv_dq.data(), dv_dv.data(), reference);
+                    });
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "workspace"_a, "body"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
+                "From the cached state (needs poses and velocities; reuses cached Jacobians).");
+            sub.def(
+                "frame_velocity_derivatives",
+                [](B& b, const In2<T>& q, const In2<T>& v, int frame, ReferenceFrame reference,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    MatOut<T> dv_dq(b, 6, b.nv(), false);
+                    MatOut<T> dv_dv(b, 6, b.nv(), false);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_velocity_derivatives(b.model(), b.workspace, pq, pv, frame,
+                            dv_dq.data(), dv_dv.data(), reference);
+                    });
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "frame"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
+                "Dense frame velocity derivatives (dV/dq, dV/dv), each shape (batch, 6, nv).");
+            sub.def(
+                "frame_velocity_derivatives",
+                [](B& b, int frame, ReferenceFrame reference, bool release_gil) {
+                    MatOut<T> dv_dq(b, 6, b.nv(), false);
+                    MatOut<T> dv_dv(b, 6, b.nv(), false);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_velocity_derivatives(
+                            b.model(), b.workspace, frame, dv_dq.data(), dv_dv.data(), reference);
+                    });
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "workspace"_a, "frame"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true, "From the cached state (see body_velocity_derivatives).");
+            sub.def(
                 "center_of_mass_jacobian_time_derivative",
                 [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");

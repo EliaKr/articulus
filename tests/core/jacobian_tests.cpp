@@ -279,6 +279,160 @@ namespace articulus_test::scalar_jacobian
             }
         }
 
+        void check_velocity_derivatives(
+            const articulus::Model<double>& model, unsigned seed, const std::string& name)
+        {
+            using T = double;
+            using articulus::ReferenceFrame;
+            using articulus::SpatialMotion;
+            using articulus::Workspace;
+            const int nq = model.nq();
+            const int nv = model.nv();
+            std::vector<T> q(static_cast<std::size_t>(nq));
+            std::vector<T> v(static_cast<std::size_t>(nv));
+            std::mt19937_64 rng(0x91e10da5c79a7b1dULL ^ (static_cast<std::uint64_t>(seed) << 11));
+            articulus::random_configuration(model, rng, q.data());
+            std::uniform_real_distribution<T> vel_dist(-1.2, 1.2);
+            for (T& value : v) {
+                value = vel_dist(rng);
+            }
+
+            Workspace<T> workspace(model), cached(model), with_jac(model), fd_ws(model);
+            articulus::forward_velocities(model, cached, q.data(), v.data());
+            articulus::forward_velocities(model, with_jac, q.data(), v.data());
+            articulus::compute_jacobians(model, with_jac);
+
+            const T h = 1e-6;
+            const T fd_tol = 2e-6;
+            const std::size_t size = 6 * static_cast<std::size_t>(nv);
+            std::vector<T> dv_dq(size), dv_dv(size), cached_dq(size), cached_dv(size), jac_dq(size),
+                jac_dv(size), only_dq(size), only_dv(size), expected_J(size);
+            std::vector<T> dq_step(static_cast<std::size_t>(nv), T(0));
+            std::vector<T> q_plus(static_cast<std::size_t>(nq)),
+                q_minus(static_cast<std::size_t>(nq));
+            std::vector<SpatialMotion<T>> body_vel_plus(
+                static_cast<std::size_t>(model.num_bodies()));
+            std::vector<SpatialMotion<T>> body_vel_minus(body_vel_plus.size());
+            std::vector<SpatialMotion<T>> frame_vel_plus(
+                static_cast<std::size_t>(model.num_frames()));
+            std::vector<SpatialMotion<T>> frame_vel_minus(frame_vel_plus.size());
+
+            const std::array<ReferenceFrame, 3> references = { ReferenceFrame::Local,
+                ReferenceFrame::LocalWorldAligned, ReferenceFrame::World };
+            const int bodies = model.num_bodies();
+            const int frames = model.num_frames();
+
+            for (const ReferenceFrame reference : references) {
+                for (int target = 1; target < bodies + frames; ++target) {
+                    const bool is_frame = target >= bodies;
+                    const int index = is_frame ? target - bodies : target;
+                    const std::string label = name + (is_frame ? " frame " : " body ")
+                        + std::to_string(index) + " " + reference_name(reference);
+
+                    if (is_frame) {
+                        articulus::frame_velocity_derivatives(model, workspace, q.data(), v.data(),
+                            index, dv_dq.data(), dv_dv.data(), reference);
+                        articulus::frame_velocity_derivatives(
+                            model, cached, index, cached_dq.data(), cached_dv.data(), reference);
+                        articulus::frame_velocity_derivatives(
+                            model, with_jac, index, jac_dq.data(), jac_dv.data(), reference);
+                        articulus::frame_velocity_derivatives(model, cached, index, only_dq.data(),
+                            static_cast<T*>(nullptr), reference);
+                        articulus::frame_velocity_derivatives(model, cached, index,
+                            static_cast<T*>(nullptr), only_dv.data(), reference);
+                        articulus::frame_jacobian(
+                            model, workspace, q.data(), index, expected_J.data(), reference);
+                    } else {
+                        articulus::body_velocity_derivatives(model, workspace, q.data(), v.data(),
+                            index, dv_dq.data(), dv_dv.data(), reference);
+                        articulus::body_velocity_derivatives(
+                            model, cached, index, cached_dq.data(), cached_dv.data(), reference);
+                        articulus::body_velocity_derivatives(
+                            model, with_jac, index, jac_dq.data(), jac_dv.data(), reference);
+                        articulus::body_velocity_derivatives(model, cached, index, only_dq.data(),
+                            static_cast<T*>(nullptr), reference);
+                        articulus::body_velocity_derivatives(model, cached, index,
+                            static_cast<T*>(nullptr), only_dv.data(), reference);
+                        articulus::body_jacobian(
+                            model, workspace, q.data(), index, expected_J.data(), reference);
+                    }
+
+                    for (std::size_t i = 0; i < size; ++i) {
+                        expect_near(dv_dv[i], expected_J[i], 1e-12, label + " dV/dv == J");
+                        expect_near(cached_dq[i], dv_dq[i], 1e-13, label + " cached dV/dq");
+                        expect_near(cached_dv[i], dv_dv[i], 1e-13, label + " cached dV/dv");
+                        expect_near(jac_dq[i], dv_dq[i], 1e-13, label + " jac-cached dV/dq");
+                        expect_near(jac_dv[i], dv_dv[i], 1e-13, label + " jac-cached dV/dv");
+                        expect_near(only_dq[i], dv_dq[i], 1e-13, label + " only dV/dq");
+                        expect_near(only_dv[i], dv_dv[i], 1e-13, label + " only dV/dv");
+                    }
+                }
+
+                // Central finite differences along every tangent column.
+                for (int col = 0; col < nv; ++col) {
+                    std::fill(dq_step.begin(), dq_step.end(), T(0));
+                    dq_step[static_cast<std::size_t>(col)] = h;
+                    articulus::integrate(model, q.data(), dq_step.data(), T(1), q_plus.data());
+                    dq_step[static_cast<std::size_t>(col)] = -h;
+                    articulus::integrate(model, q.data(), dq_step.data(), T(1), q_minus.data());
+
+                    articulus::forward_frame_velocities(model, fd_ws, q_plus.data(), v.data(),
+                        body_vel_plus.data(), frames > 0 ? frame_vel_plus.data() : nullptr,
+                        reference);
+                    articulus::forward_frame_velocities(model, fd_ws, q_minus.data(), v.data(),
+                        body_vel_minus.data(), frames > 0 ? frame_vel_minus.data() : nullptr,
+                        reference);
+
+                    for (int target = 1; target < bodies + frames; ++target) {
+                        const bool is_frame = target >= bodies;
+                        const int index = is_frame ? target - bodies : target;
+                        if (is_frame) {
+                            articulus::frame_velocity_derivatives(model, cached, index,
+                                dv_dq.data(), static_cast<T*>(nullptr), reference);
+                        } else {
+                            articulus::body_velocity_derivatives(model, cached, index, dv_dq.data(),
+                                static_cast<T*>(nullptr), reference);
+                        }
+                        const SpatialMotion<T>& vp = is_frame
+                            ? frame_vel_plus[static_cast<std::size_t>(index)]
+                            : body_vel_plus[static_cast<std::size_t>(index)];
+                        const SpatialMotion<T>& vm = is_frame
+                            ? frame_vel_minus[static_cast<std::size_t>(index)]
+                            : body_vel_minus[static_cast<std::size_t>(index)];
+                        const T fd[6] = { (vp.angular.x - vm.angular.x) / (2 * h),
+                            (vp.angular.y - vm.angular.y) / (2 * h),
+                            (vp.angular.z - vm.angular.z) / (2 * h),
+                            (vp.linear.x - vm.linear.x) / (2 * h),
+                            (vp.linear.y - vm.linear.y) / (2 * h),
+                            (vp.linear.z - vm.linear.z) / (2 * h) };
+                        const std::string label = name + (is_frame ? " frame " : " body ")
+                            + std::to_string(index) + " " + reference_name(reference) + " col "
+                            + std::to_string(col);
+                        for (int r = 0; r < 6; ++r) {
+                            expect_near(dv_dq[static_cast<std::size_t>(6 * col + r)], fd[r], fd_tol,
+                                label + " dV/dq vs FD");
+                        }
+                    }
+                }
+            }
+        }
+
+        void test_velocity_derivatives()
+        {
+            for (const bool floating : { false, true }) {
+                for (unsigned seed = 1; seed <= 4; ++seed) {
+                    const auto tree = random_tree::make_random_tree(
+                        50 * seed + (floating ? 3 : 0), floating, 8);
+                    for (const bool constrained : { false, true }) {
+                        check_velocity_derivatives(random_tree::build_random(tree, constrained),
+                            seed,
+                            std::string("random ") + (floating ? "floating " : "fixed ")
+                                + (constrained ? "mimic " : "free ") + std::to_string(seed));
+                    }
+                }
+            }
+        }
+
     } // namespace
 
     // J v equals the body and frame velocities, for the Local Jacobians of the floating body and
@@ -439,6 +593,7 @@ namespace articulus_test::scalar_jacobian
         return {
             { "frames_and_jacobians", [] { test_frames_and_jacobians(); } },
             { "time_derivatives", [] { test_time_derivatives(); } },
+            { "velocity_derivatives", [] { test_velocity_derivatives(); } },
             { "velocity_jacobian_consistency", [] { test_velocity_jacobian_consistency(); } },
             { "scalar_chain_jacobians_finite_difference",
                 [] { test_scalar_chain_jacobians_finite_difference(); } },

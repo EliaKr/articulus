@@ -878,6 +878,7 @@ namespace articulus::cuda
             automatic_potential_energy_threads_ = 0;
             automatic_kinetic_energy_threads_ = 0;
             automatic_jacobian_time_derivative_threads_ = 0;
+            automatic_velocity_derivatives_threads_ = 0;
             automatic_rnea_threads_ = 0;
             automatic_forward_velocities_threads_ = 0;
             automatic_update_frame_velocities_threads_ = 0;
@@ -2691,6 +2692,7 @@ namespace articulus::cuda
         int automatic_potential_energy_threads_ { };
         int automatic_kinetic_energy_threads_ { };
         int automatic_jacobian_time_derivative_threads_ { };
+        int automatic_velocity_derivatives_threads_ { };
         int automatic_rnea_threads_ { };
         int automatic_forward_velocities_threads_ { };
         int automatic_update_frame_velocities_threads_ { };
@@ -4324,6 +4326,9 @@ namespace articulus::cuda
         friend void target_jacobian_derivative_launch(
             const DeviceModel<U>&, Batch<U>&, int, int, ReferenceFrame, cudaStream_t);
         template <class U>
+        friend void target_velocity_derivatives_launch(
+            const DeviceModel<U>&, Batch<U>&, int, int, U*, U*, ReferenceFrame, cudaStream_t);
+        template <class U>
         friend void center_of_mass_jacobian(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void center_of_mass_jacobian_time_derivative(
@@ -4334,6 +4339,12 @@ namespace articulus::cuda
         template <class U>
         friend void frame_jacobian_time_derivative(
             const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
+        template <class U>
+        friend void body_velocity_derivatives(
+            const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);
+        template <class U>
+        friend void frame_velocity_derivatives(
+            const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U> friend void rnea(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void forward_velocities(const DeviceModel<U>&, Batch<U>&, cudaStream_t);

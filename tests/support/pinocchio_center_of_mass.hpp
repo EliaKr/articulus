@@ -7,8 +7,10 @@
 
 #include <pinocchio/algorithm/center-of-mass.hpp>
 #include <pinocchio/algorithm/centroidal.hpp>
+#include <pinocchio/algorithm/frames-derivatives.hpp>
 #include <pinocchio/algorithm/frames.hpp>
 #include <pinocchio/algorithm/jacobian.hpp>
+#include <pinocchio/algorithm/kinematics-derivatives.hpp>
 #include <pinocchio/algorithm/kinematics.hpp>
 #include <pinocchio/multibody.hpp>
 
@@ -164,8 +166,12 @@ namespace articulus_test::pinocchio_com
                 "local-world-aligned" },
             { ReferenceFrame::World, pinocchio::WORLD, "world" } } };
         pinocchio::computeJointJacobiansTimeVariation(c.pin_model, data, pin_q, pin_v);
+        pinocchio::computeForwardKinematicsDerivatives(
+            c.pin_model, data, pin_q, pin_v, Eigen::VectorXd::Zero(c.pin_model.nv));
         pinocchio::updateFramePlacements(c.pin_model, data);
         std::vector<double> block(6 * static_cast<std::size_t>(nv));
+        std::vector<double> dv_dq(6 * static_cast<std::size_t>(nv));
+        std::vector<double> dv_dv(6 * static_cast<std::size_t>(nv));
         for (const Pair& pair : pairs) {
             for (const BodyPair& body : c.bodies) {
                 Eigen::MatrixXd expected = Eigen::MatrixXd::Zero(6, c.pin_model.nv);
@@ -175,6 +181,27 @@ namespace articulus_test::pinocchio_com
                     body.body, block.data(), pair.reference);
                 expect_matrix_near(c, block, expected,
                     label + " " + pair.name + " body Jacobian derivative differs from Pinocchio");
+
+                Eigen::MatrixXd pin_dv_dq = Eigen::MatrixXd::Zero(6, c.pin_model.nv);
+                Eigen::MatrixXd pin_dv_dv = Eigen::MatrixXd::Zero(6, c.pin_model.nv);
+                pinocchio::getJointVelocityDerivatives(
+                    c.pin_model, data, body.pin_joint, pair.pin_reference, pin_dv_dq, pin_dv_dv);
+                // Pinocchio's LOCAL_WORLD_ALIGNED velocity derivative holds the frame origin fixed
+                // in space; the total derivative of the moving frame's world-aligned linear
+                // velocity adds omega x (dp/dq) = omega x J_lin.
+                if (pair.reference == ReferenceFrame::LocalWorldAligned) {
+                    const Eigen::Vector3d omega = data.ov[body.pin_joint].angular();
+                    for (Eigen::Index col = 0; col < pin_dv_dq.cols(); ++col) {
+                        pin_dv_dq.template block<3, 1>(0, col)
+                            += omega.cross(pin_dv_dv.template block<3, 1>(0, col));
+                    }
+                }
+                articulus::body_velocity_derivatives(c.model, workspace, q.data(), v.data(),
+                    body.body, dv_dq.data(), dv_dv.data(), pair.reference);
+                expect_matrix_near(c, dv_dq, pin_dv_dq,
+                    label + " " + pair.name + " body dV/dq differs from Pinocchio");
+                expect_matrix_near(c, dv_dv, pin_dv_dv,
+                    label + " " + pair.name + " body dV/dv differs from Pinocchio");
             }
             for (const FramePair& frame : c.frames) {
                 Eigen::MatrixXd expected = Eigen::MatrixXd::Zero(6, c.pin_model.nv);
@@ -184,6 +211,25 @@ namespace articulus_test::pinocchio_com
                     frame.frame, block.data(), pair.reference);
                 expect_matrix_near(c, block, expected,
                     label + " " + pair.name + " frame Jacobian derivative differs from Pinocchio");
+
+                Eigen::MatrixXd pin_dv_dq = Eigen::MatrixXd::Zero(6, c.pin_model.nv);
+                Eigen::MatrixXd pin_dv_dv = Eigen::MatrixXd::Zero(6, c.pin_model.nv);
+                pinocchio::getFrameVelocityDerivatives(
+                    c.pin_model, data, frame.pin_frame, pair.pin_reference, pin_dv_dq, pin_dv_dv);
+                if (pair.reference == ReferenceFrame::LocalWorldAligned) {
+                    const Eigen::Vector3d omega
+                        = data.ov[c.pin_model.frames[frame.pin_frame].parentJoint].angular();
+                    for (Eigen::Index col = 0; col < pin_dv_dq.cols(); ++col) {
+                        pin_dv_dq.template block<3, 1>(0, col)
+                            += omega.cross(pin_dv_dv.template block<3, 1>(0, col));
+                    }
+                }
+                articulus::frame_velocity_derivatives(c.model, workspace, q.data(), v.data(),
+                    frame.frame, dv_dq.data(), dv_dv.data(), pair.reference);
+                expect_matrix_near(c, dv_dq, pin_dv_dq,
+                    label + " " + pair.name + " frame dV/dq differs from Pinocchio");
+                expect_matrix_near(c, dv_dv, pin_dv_dv,
+                    label + " " + pair.name + " frame dV/dv differs from Pinocchio");
             }
         }
     }

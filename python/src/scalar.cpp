@@ -523,6 +523,36 @@ namespace articulus_py
                 nb::kw_only(), "workspace"_a = none, "out"_a = none,
                 "Time derivative of the frame Jacobian.");
             m.def(
+                "body_velocity_derivatives",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, int body, ReferenceFrame reference,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    auto dv_dq = jacobian_output<T>(nb::none(), 6, nv(h));
+                    auto dv_dv = jacobian_output<T>(nb::none(), 6, nv(h));
+                    articulus::body_velocity_derivatives(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), body, dv_dq.data, dv_dv.data, reference);
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "model"_a, "q"_a, "v"_a, "body"_a, "reference"_a = ReferenceFrame::Local,
+                nb::kw_only(), "workspace"_a = none,
+                "Dense velocity derivatives (dV/dq, dV/dv) of a body, each (6, nv).");
+            m.def(
+                "frame_velocity_derivatives",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, int frame, ReferenceFrame reference,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    auto dv_dq = jacobian_output<T>(nb::none(), 6, nv(h));
+                    auto dv_dv = jacobian_output<T>(nb::none(), 6, nv(h));
+                    articulus::frame_velocity_derivatives(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), frame, dv_dq.data, dv_dv.data, reference);
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "model"_a, "q"_a, "v"_a, "frame"_a, "reference"_a = ReferenceFrame::Local,
+                nb::kw_only(), "workspace"_a = none,
+                "Dense velocity derivatives (dV/dq, dV/dv) of a registered frame, each (6, nv).");
+            m.def(
                 "total_mass", [](Handle& h) { return articulus::total_mass(h.model); }, "model"_a,
                 "Total mass of the moving bodies (the fixed universe is excluded).");
             m.def(
@@ -689,6 +719,29 @@ namespace articulus_py
                 "model"_a, "frame"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
                 "workspace"_a = none, "out"_a = none,
                 "From the cached state (see body_jacobian_time_derivative).");
+            m.def(
+                "body_velocity_derivatives",
+                [](Handle& h, int body, ReferenceFrame reference, W* workspace) {
+                    auto dv_dq = jacobian_output<T>(nb::none(), 6, nv(h));
+                    auto dv_dv = jacobian_output<T>(nb::none(), 6, nv(h));
+                    articulus::body_velocity_derivatives(h.model, pick_workspace(h, workspace),
+                        body, dv_dq.data, dv_dv.data, reference);
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "model"_a, "body"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
+                "workspace"_a = none,
+                "From the cached state (needs poses and velocities; reuses cached Jacobians).");
+            m.def(
+                "frame_velocity_derivatives",
+                [](Handle& h, int frame, ReferenceFrame reference, W* workspace) {
+                    auto dv_dq = jacobian_output<T>(nb::none(), 6, nv(h));
+                    auto dv_dv = jacobian_output<T>(nb::none(), 6, nv(h));
+                    articulus::frame_velocity_derivatives(h.model, pick_workspace(h, workspace),
+                        frame, dv_dq.data, dv_dv.data, reference);
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "model"_a, "frame"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
+                "workspace"_a = none, "From the cached state (see body_velocity_derivatives).");
             m.def(
                 "center_of_mass_jacobian_time_derivative",
                 [](Handle& h, W* workspace, const nb::object& out) {

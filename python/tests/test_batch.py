@@ -45,6 +45,14 @@ def test_batch_matches_scalar(seed, floating, mimic, count):
                                    per_robot(lambda x, y: arti.body_jacobian_time_derivative(model, x, y, last, reference), q, v), **tol)
         np.testing.assert_allclose(batch.frame_jacobian_time_derivative(ws, q, v, 0, reference),
                                    per_robot(lambda x, y: arti.frame_jacobian_time_derivative(model, x, y, 0, reference), q, v), **tol)
+        b_dq, b_dv = batch.body_velocity_derivatives(ws, q, v, last, reference)
+        s_b = [arti.body_velocity_derivatives(model, q[i], v[i], last, reference) for i in range(count)]
+        np.testing.assert_allclose(b_dq, np.stack([s[0] for s in s_b]), **tol)
+        np.testing.assert_allclose(b_dv, np.stack([s[1] for s in s_b]), **tol)
+        f_dq, f_dv = batch.frame_velocity_derivatives(ws, q, v, 0, reference)
+        s_f = [arti.frame_velocity_derivatives(model, q[i], v[i], 0, reference) for i in range(count)]
+        np.testing.assert_allclose(f_dq, np.stack([s[0] for s in s_f]), **tol)
+        np.testing.assert_allclose(f_dv, np.stack([s[1] for s in s_f]), **tol)
 
     np.testing.assert_allclose(batch.center_of_mass(ws, q), per_robot(lambda x: arti.center_of_mass(model, x), q), **tol)
     c, vc, ac = batch.center_of_mass(ws, q, v, a)

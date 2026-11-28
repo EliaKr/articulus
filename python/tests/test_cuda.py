@@ -273,6 +273,16 @@ def test_cuda_tensor_jacobians_and_center_of_mass_match_host(seed, floating, mim
         np.testing.assert_allclose(as_host(J), cu.frame_jacobian(b, 0, reference), **tol)
         J = cu.body_jacobian_cuda(b, last, reference=reference)
         np.testing.assert_allclose(as_host(J), cu.body_jacobian(b, last, reference), **tol)
+        fdq, fdv = cu.frame_velocity_derivatives_cuda(b, 0, reference)
+        assert fdq.is_cuda and fdv.is_cuda
+        sf = [arti.frame_velocity_derivatives(model, q[i], v[i], 0, reference) for i in range(count)]
+        np.testing.assert_allclose(as_host(fdq), np.stack([s[0] for s in sf]), **tol)
+        np.testing.assert_allclose(as_host(fdv), np.stack([s[1] for s in sf]), **tol)
+        bdq, bdv = cu.body_velocity_derivatives_cuda(b, last, reference)
+        assert bdq.is_cuda and bdv.is_cuda
+        sb = [arti.body_velocity_derivatives(model, q[i], v[i], last, reference) for i in range(count)]
+        np.testing.assert_allclose(as_host(bdq), np.stack([s[0] for s in sb]), **tol)
+        np.testing.assert_allclose(as_host(bdv), np.stack([s[1] for s in sb]), **tol)
 
     b.upload_cuda(q=tensor(q), v=tensor(v), a=tensor(a))
     c, vc, ac = cu.center_of_mass_cuda(b, velocity=True, acceleration=True)

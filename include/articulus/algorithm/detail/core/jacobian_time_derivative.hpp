@@ -142,4 +142,115 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // Dense spatial velocity derivatives dV/dq and dV/dv of a body or frame in `reference`, in
+    // the same 6 x nv column-major layout as the Jacobian (angular rows first). Either output may
+    // be null.
+    //
+    // dV/dv is the target Jacobian J in `reference`. Under a right-trivialized configuration
+    // perturbation dq_k on joint k (world column s_k, parent body world velocity V_{p(k)}):
+    //   World:              (dV/dq)_k = s_k x (V_T - V_{p(k)})
+    //   Local:              (dV/dq)_k = X_{T<-W} (V_{p(k)} x s_k)
+    //   LocalWorldAligned:  with dV_W = s_k x (V_T - V_{p(k)}) and dp_T = s_k.lin + s_k.ang x p_T,
+    //                       (dV/dq)_k = (dV_W.ang, dV_W.lin + dV_W.ang x p_T + V_T.ang x dp_T)
+    // A mimic joint adds its column, scaled by the multiplier, to its source's column.
+    template <class Context>
+    ARTICULUS_HD void compute_target_velocity_derivatives(Context& context, int target_body,
+        int target_frame, typename Context::scalar_type* dv_dq,
+        typename Context::scalar_type* dv_dv, ReferenceFrame reference)
+    {
+        using value_type = typename Context::value_type;
+        using motion_type = typename Context::motion_type;
+
+        if (dv_dq != nullptr) {
+            clear_jacobian(context, dv_dq);
+        }
+        if (dv_dv != nullptr) {
+            clear_jacobian(context, dv_dv);
+        }
+        if (dv_dq == nullptr && dv_dv == nullptr) {
+            return;
+        }
+
+        const int body = target_frame >= 0 ? context.frame_parent(target_frame) : target_body;
+        const auto body_pose = context.pose(body);
+        const auto body_from_world = SpatialTransform<value_type>::from_pose(body_pose);
+        const auto target_from_world = target_frame >= 0
+            ? SpatialTransform<value_type>::compose(
+                  context.frame_transform(target_frame), body_from_world)
+            : body_from_world;
+        const auto target_pose = target_frame >= 0
+            ? body_pose * context.frame_transform(target_frame).to_pose()
+            : body_pose;
+        const auto target_velocity = (dv_dq != nullptr && reference != ReferenceFrame::Local)
+            ? world_body_velocity(context, body)
+            : motion_type { };
+        const auto point = target_pose.translation;
+
+        const auto dv_column = [&](const motion_type& s) -> motion_type {
+            if (reference == ReferenceFrame::World) {
+                return s;
+            }
+            if (reference == ReferenceFrame::LocalWorldAligned) {
+                return motion_type { s.angular, s.linear + s.angular.cross(point) };
+            }
+            return target_from_world.apply_motion(s);
+        };
+
+        const auto dq_column
+            = [&](const motion_type& s, const motion_type& parent_velocity) -> motion_type {
+            if (reference == ReferenceFrame::Local) {
+                return target_from_world.apply_motion(cross_motion(parent_velocity, s));
+            }
+            const motion_type relative { target_velocity.angular - parent_velocity.angular,
+                target_velocity.linear - parent_velocity.linear };
+            const motion_type dv_world = cross_motion(s, relative);
+            if (reference == ReferenceFrame::World) {
+                return dv_world;
+            }
+            const auto dp = s.linear + s.angular.cross(point);
+            return motion_type { dv_world.angular,
+                dv_world.linear + dv_world.angular.cross(point)
+                    + target_velocity.angular.cross(dp) };
+        };
+
+        for (int current = body; current >= 0; current = context.parent(current)) {
+            const int dimension = context.joint_dimension(current);
+            bool mimic = false;
+            if constexpr (context_supports_mimic<Context>::value) {
+                mimic = context.body_is_mimic(current);
+            }
+            if (dimension == 0 && !mimic) {
+                continue;
+            }
+            const int parent = context.parent(current);
+            const motion_type parent_velocity = (dv_dq != nullptr && parent >= 0)
+                ? world_body_velocity(context, parent)
+                : motion_type { };
+            for (int column = 0; column < dimension; ++column) {
+                const auto s = world_column(context, current, column);
+                const int coordinate = context.velocity_index(current) + column;
+                if (dv_dq != nullptr) {
+                    context.add_jacobian(dv_dq, coordinate, dq_column(s, parent_velocity));
+                }
+                if (dv_dv != nullptr) {
+                    context.add_jacobian(dv_dv, coordinate, dv_column(s));
+                }
+            }
+            if constexpr (context_supports_mimic<Context>::value) {
+                if (mimic) {
+                    const auto s = world_column(context, current, 0);
+                    const int coordinate = context.mimic_source_velocity_index(current);
+                    const auto weight = context.mimic_multiplier(current);
+                    if (dv_dq != nullptr) {
+                        context.add_jacobian(
+                            dv_dq, coordinate, dq_column(s, parent_velocity) * weight);
+                    }
+                    if (dv_dv != nullptr) {
+                        context.add_jacobian(dv_dv, coordinate, dv_column(s) * weight);
+                    }
+                }
+            }
+        }
+    }
+
 } // namespace articulus::detail::algorithm_core
