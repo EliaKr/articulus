@@ -66,6 +66,31 @@ namespace articulus::cuda::detail
     void rnea_vjp_from_state(
         const DeviceModel<T>& model, Batch<T>& batch, const T* kept, cudaStream_t stream);
 
+    // nonlinear_effects() writing its per-body state into `kept`
+    // (rnea_state_layout(batch).entries() entries on the device) and torques into batch.tau_data().
+    template <class T>
+    void nonlinear_effects_keep_state(
+        const DeviceModel<T>& model, Batch<T>& batch, T* kept, cudaStream_t stream);
+
+    // nonlinear_effects_vjp()'s q_bar and v_bar from what nonlinear_effects_keep_state() left in
+    // `kept` for the same q, v and external forces, with the batch's uploaded tau_bar.
+    template <class T>
+    void nonlinear_effects_vjp_from_state(
+        const DeviceModel<T>& model, Batch<T>& batch, const T* kept, cudaStream_t stream);
+
+    // generalized_gravity() writing its per-body transforms, rigid gravity twists, local and
+    // subtree forces into `kept` (rnea_state_layout(batch).entries()) and g(q) into
+    // batch.tau_data().
+    template <class T>
+    void generalized_gravity_keep_state(
+        const DeviceModel<T>& model, Batch<T>& batch, T* kept, cudaStream_t stream);
+
+    // generalized_gravity_vjp()'s q_bar from what generalized_gravity_keep_state() left in `kept`
+    // for the same q, with the batch's uploaded tau_bar (g_bar).
+    template <class T>
+    void generalized_gravity_vjp_from_state(
+        const DeviceModel<T>& model, Batch<T>& batch, const T* kept, cudaStream_t stream);
+
     extern template void rnea_keep_state<float>(
         const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
     extern template void rnea_keep_state<double>(
@@ -73,6 +98,22 @@ namespace articulus::cuda::detail
     extern template void rnea_vjp_from_state<float>(
         const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
     extern template void rnea_vjp_from_state<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
+    extern template void nonlinear_effects_keep_state<float>(
+        const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
+    extern template void nonlinear_effects_keep_state<double>(
+        const DeviceModel<double>&, Batch<double>&, double*, cudaStream_t);
+    extern template void nonlinear_effects_vjp_from_state<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
+    extern template void nonlinear_effects_vjp_from_state<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
+    extern template void generalized_gravity_keep_state<float>(
+        const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
+    extern template void generalized_gravity_keep_state<double>(
+        const DeviceModel<double>&, Batch<double>&, double*, cudaStream_t);
+    extern template void generalized_gravity_vjp_from_state<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
+    extern template void generalized_gravity_vjp_from_state<double>(
         const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
 
 } // namespace articulus::cuda::detail

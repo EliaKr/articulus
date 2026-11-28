@@ -175,7 +175,8 @@ def test_floating_base_through_a_configuration(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("op_name", ["centroidal_map_matvec", "centroidal_map_transpose_matvec"])
+@pytest.mark.parametrize("op_name", ["centroidal_map_matvec", "centroidal_map_transpose_matvec",
+                                     "nonlinear_effects", "generalized_gravity"])
 def test_kept_center_reuse_and_parameter_mutation(device, op_name):
     """Kept-state product ops match the recomputed path across interleaved workspace calls and
     raise if per-robot parameters are mutated between forward and backward."""
@@ -184,6 +185,8 @@ def test_kept_center_reuse_and_parameter_mutation(device, op_name):
     extra_dims = {
         "centroidal_map_matvec": [model.nv],
         "centroidal_map_transpose_matvec": [6],
+        "nonlinear_effects": [model.nv],
+        "generalized_gravity": [],
     }[op_name]
     op = getattr(at, op_name)
 

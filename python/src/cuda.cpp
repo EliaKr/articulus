@@ -5684,6 +5684,70 @@ namespace articulus_py
                 },
                 "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none());
+            m.def(
+                "_nonlinear_effects_keep_state_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { }, { cu::BatchArray::tau },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::rnea_state_layout(batch).entries() == entries,
+                                "kept state: wrong size for this batch");
+                            cu::detail::nonlinear_effects_keep_state(
+                                device, batch, reinterpret_cast<T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_nonlinear_effects_vjp_from_state_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { }, { cu::BatchArray::rnea_vjp_q_bar, cu::BatchArray::rnea_vjp_v_bar },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::rnea_state_layout(batch).entries() == entries,
+                                "kept state: wrong size for this batch");
+                            cu::detail::nonlinear_effects_vjp_from_state(
+                                device, batch, reinterpret_cast<const T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_generalized_gravity_keep_state_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { }, { cu::BatchArray::tau },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::rnea_state_layout(batch).entries() == entries,
+                                "kept state: wrong size for this batch");
+                            cu::detail::generalized_gravity_keep_state(
+                                device, batch, reinterpret_cast<T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_generalized_gravity_vjp_from_state_cuda",
+                [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
+                    nb::handle out) {
+                    return run_given<T>(
+                        b, { }, { cu::BatchArray::rnea_vjp_q_bar },
+                        [kept, entries](auto& device, auto& batch, cudaStream_t s) {
+                            require(cu::detail::rnea_state_layout(batch).entries() == entries,
+                                "kept state: wrong size for this batch");
+                            cu::detail::generalized_gravity_vjp_from_state(
+                                device, batch, reinterpret_cast<const T*>(kept), s);
+                        },
+                        stream, out);
+                },
+                "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
             simple(
                 "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass,
                 "Mass matrices, (batch, nv, nv).");

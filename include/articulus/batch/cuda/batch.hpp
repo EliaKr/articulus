@@ -151,6 +151,7 @@ namespace articulus::cuda
         template <class T> struct ConstraintAccess;
         template <class T> struct StepAccess;
         template <class T> struct ConfigurationAccess;
+        template <class T> struct RneaStateAccess;
         template <class T>
         void aba_keep_factors(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
         template <class T>
@@ -2714,7 +2715,7 @@ namespace articulus::cuda
         int automatic_aba_factor_threads_[2][2] { }; // [forward, VJP][per-robot, shared]
         int block_scratch_aba_factor_robots_[2][2] { { -1, -1 }, { -1, -1 } };
         // The kept-state RNEA and its VJP (algorithm/cuda/detail/rnea_state.hpp).
-        int automatic_rnea_state_threads_[2] { };
+        int automatic_rnea_state_threads_[8] { };
         // The kept-factor inverse_mass_matvec and its VJP (algorithm/cuda/detail/aba_factors.hpp).
         int automatic_inverse_mass_factor_threads_[2] { };
         // The configuration derivative kernels (src/cuda/configuration_derivatives.cu): the JVP,
@@ -4251,6 +4252,7 @@ namespace articulus::cuda
         template <class U> friend struct detail::ConstraintAccess;
         template <class U> friend struct detail::StepAccess;
         template <class U> friend struct detail::ConfigurationAccess;
+        template <class U> friend struct detail::RneaStateAccess;
         template <class U>
         friend void detail::aba_keep_factors(const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
         template <class U>

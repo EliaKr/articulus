@@ -1688,6 +1688,10 @@ _KEPT_NATIVES = {
                                                  "centroidal_map_transpose_matvec_vjp_kept"),
     ("centroidal_map_transpose_matvec", True): ("centroidal_map_transpose_matvec_keep_cuda",
                                                 "centroidal_map_transpose_matvec_vjp_kept_cuda"),
+    ("nonlinear_effects", True): ("nonlinear_effects_keep_cuda",
+                                  "nonlinear_effects_vjp_kept_cuda"),
+    ("generalized_gravity", True): ("generalized_gravity_keep_cuda",
+                                    "generalized_gravity_vjp_kept_cuda"),
 }
 
 
@@ -1854,6 +1858,88 @@ def _rnea_vjp_kept_cuda(q, v, a, kept, version, tau_bar, model, spec):
         vjp, _call_workspace(model, spec, v), _stream(v),
         {"q": q, "v": v, "a": a, "tau_bar": tau_bar},
         dict(zip(("rnea_vjp_q_bar", "rnea_vjp_v_bar", "rnea_vjp_a_bar"), _empty(v, 3))))
+
+
+def _nonlinear_effects_keep_cuda_shape(q, v, model, spec):
+    torch = _require_torch()
+    per_robot = _cuda._rnea_kept_entries_cuda(_OBJECTS[model], 1)
+    return (v.new_empty(v.shape), v.new_empty((per_robot * v.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("nonlinear_effects_keep_cuda(Tensor q, Tensor v, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _nonlinear_effects_keep_cuda_shape)
+def _nonlinear_effects_keep_cuda(q, v, model, spec):
+    """`nonlinear_effects` on CUDA, also returning its per-body state on the device and parameter
+    version on the host (as `_rnea_keep_cuda`)."""
+    batch = _call_workspace(model, spec, v)
+    kept = v.new_empty((_cuda._rnea_kept_entries_cuda(_OBJECTS[model], v.shape[0]),))
+
+    def keep(batch, stream, out=None):
+        return _cuda._nonlinear_effects_keep_state_cuda(
+            batch, kept.data_ptr(), kept.numel(), stream=stream, out=out)
+
+    tau = _bound_call(keep, batch, _stream(v), {"q": q, "v": v}, {"tau": _empty(v)[0]})
+    return tau, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("nonlinear_effects_vjp_kept_cuda(Tensor q, Tensor v, Tensor kept, Tensor version, "
+         "Tensor y_bar, int model, int spec) -> (Tensor, Tensor)", _shaped(_NV, _NV))
+def _nonlinear_effects_vjp_kept_cuda(q, v, kept, version, y_bar, model, spec):
+    """`nonlinear_effects_vjp` on CUDA from what `nonlinear_effects_keep_cuda` returned."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(y_bar, version, model, spec)
+
+    def vjp(batch, stream, out=None):
+        return _cuda._nonlinear_effects_vjp_from_state_cuda(
+            batch, kept.data_ptr(), kept.numel(), stream=stream, out=out)
+
+    return _bound_call(
+        vjp, _call_workspace(model, spec, v), _stream(v),
+        {"q": q, "v": v, "tau_bar": y_bar},
+        dict(zip(("rnea_vjp_q_bar", "rnea_vjp_v_bar"), _empty(v, 2))))
+
+
+def _generalized_gravity_keep_cuda_shape(q, model, spec):
+    torch = _require_torch()
+    nv = _OBJECTS[model].nv
+    per_robot = _cuda._rnea_kept_entries_cuda(_OBJECTS[model], 1)
+    return (q.new_empty((q.shape[0], nv)), q.new_empty((per_robot * q.shape[0],)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("generalized_gravity_keep_cuda(Tensor q, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _generalized_gravity_keep_cuda_shape)
+def _generalized_gravity_keep_cuda(q, model, spec):
+    """`generalized_gravity` on CUDA, also returning its per-body transforms and forces on the
+    device and parameter version on the host."""
+    batch = _call_workspace(model, spec, q)
+    nv = _OBJECTS[model].nv
+    kept = q.new_empty((_cuda._rnea_kept_entries_cuda(_OBJECTS[model], q.shape[0]),))
+
+    def keep(batch, stream, out=None):
+        return _cuda._generalized_gravity_keep_state_cuda(
+            batch, kept.data_ptr(), kept.numel(), stream=stream, out=out)
+
+    y = _bound_call(keep, batch, _stream(q), {"q": q}, {"tau": q.new_empty((q.shape[0], nv))})
+    return y, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("generalized_gravity_vjp_kept_cuda(Tensor q, Tensor kept, Tensor version, "
+         "Tensor y_bar, int model, int spec) -> Tensor",
+         lambda q, kept, version, y_bar, model, spec: y_bar.new_empty(y_bar.shape))
+def _generalized_gravity_vjp_kept_cuda(q, kept, version, y_bar, model, spec):
+    """`generalized_gravity_vjp` on CUDA from what `generalized_gravity_keep_cuda` returned."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(y_bar, version, model, spec)
+
+    def vjp(batch, stream, out=None):
+        return _cuda._generalized_gravity_vjp_from_state_cuda(
+            batch, kept.data_ptr(), kept.numel(), stream=stream, out=out)
+
+    return _bound_call(
+        vjp, _call_workspace(model, spec, y_bar), _stream(y_bar),
+        {"q": q, "tau_bar": y_bar}, {"rnea_vjp_q_bar": y_bar.new_empty(y_bar.shape)})
 
 
 @_native("rnea_jvp(Tensor q, Tensor v, Tensor a, Tensor dq, Tensor dv, Tensor da, int model, "
@@ -5454,6 +5540,7 @@ def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cota
         def backward(ctx, *grads):
             if ctx.kept:
                 bars = _call(ctx.kept[1], *ctx.saved_tensors, grads[0].detach(), *ctx.native)
+                bars = bars if isinstance(bars, tuple) else (bars,)
                 return (None, *bars, None, None)
             q_value, *saved = ctx.saved_tensors
             grad = grads[0].detach() if len(grads) == 1 else tuple(g.detach() for g in grads)

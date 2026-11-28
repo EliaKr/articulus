@@ -460,6 +460,8 @@ def test_native_ops_pass_opcheck(device):
     schema and dispatch (torch.library.opcheck), on the arguments it was called with."""
     calls = recorded_natives(device)
     other_device = ({"aba_keep_cuda", "aba_vjp_kept_cuda", "rnea_keep_cuda", "rnea_vjp_kept_cuda",
+                     "nonlinear_effects_keep_cuda", "nonlinear_effects_vjp_kept_cuda",
+                     "generalized_gravity_keep_cuda", "generalized_gravity_vjp_kept_cuda",
                      "step_keep_cuda", "step_vjp_kept_cuda", "inverse_mass_matvec_keep_cuda",
                      "inverse_mass_matvec_vjp_kept_cuda", "centroidal_momentum_keep_cuda",
                      "centroidal_momentum_vjp_kept_cuda",

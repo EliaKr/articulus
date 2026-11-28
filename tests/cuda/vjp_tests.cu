@@ -500,6 +500,58 @@ template <class T> void test_cuda_rnea_vjp_from_state(const articulus::Model<T>&
         expect_near(v_bar[i], v_bar_reference[i], tolerance, "CUDA kept-state v_bar");
         expect_near(a_bar[i], a_bar_reference[i], tolerance, "CUDA kept-state a_bar");
     }
+
+    // nonlinear_effects kept state
+    articulus::cuda::detail::check(
+        cudaMalloc(&kept, layout.entries() * sizeof(T)), "cudaMalloc kept nle state");
+    upload(state);
+    articulus::cuda::nonlinear_effects_vjp(device_model, batch);
+    sync();
+    std::vector<T> nle_ref, nle_q_ref, nle_v_ref;
+    batch.download(batch.tau_data(), nle_ref);
+    batch.download(batch.rnea_vjp_q_bar_device(), nle_q_ref);
+    batch.download(batch.rnea_vjp_v_bar_device(), nle_v_ref);
+    articulus::cuda::detail::nonlinear_effects_keep_state(device_model, batch, kept, nullptr);
+    sync();
+    std::vector<T> nle_kept;
+    batch.download(batch.tau_data(), nle_kept);
+    upload(other);
+    articulus::cuda::nonlinear_effects(device_model, batch);
+    upload(state);
+    articulus::cuda::detail::nonlinear_effects_vjp_from_state(device_model, batch, kept, nullptr);
+    sync();
+    std::vector<T> nle_q, nle_v;
+    batch.download(batch.rnea_vjp_q_bar_device(), nle_q);
+    batch.download(batch.rnea_vjp_v_bar_device(), nle_v);
+    for (std::size_t i = 0; i < nle_ref.size(); ++i) {
+        expect_near(nle_kept[i], nle_ref[i], tolerance, "CUDA kept-state nle y");
+        expect_near(nle_q[i], nle_q_ref[i], tolerance, "CUDA kept-state nle q_bar");
+        expect_near(nle_v[i], nle_v_ref[i], tolerance, "CUDA kept-state nle v_bar");
+    }
+
+    // generalized_gravity kept state
+    upload(state);
+    articulus::cuda::generalized_gravity_vjp(device_model, batch);
+    sync();
+    std::vector<T> g_ref, g_q_ref;
+    batch.download(batch.tau_data(), g_ref);
+    batch.download(batch.rnea_vjp_q_bar_device(), g_q_ref);
+    articulus::cuda::detail::generalized_gravity_keep_state(device_model, batch, kept, nullptr);
+    sync();
+    std::vector<T> g_kept;
+    batch.download(batch.tau_data(), g_kept);
+    upload(other);
+    articulus::cuda::generalized_gravity(device_model, batch);
+    upload(state);
+    articulus::cuda::detail::generalized_gravity_vjp_from_state(device_model, batch, kept, nullptr);
+    sync();
+    std::vector<T> g_q;
+    batch.download(batch.rnea_vjp_q_bar_device(), g_q);
+    cudaFree(kept);
+    for (std::size_t i = 0; i < g_ref.size(); ++i) {
+        expect_near(g_kept[i], g_ref[i], tolerance, "CUDA kept-state gravity y");
+        expect_near(g_q[i], g_q_ref[i], tolerance, "CUDA kept-state gravity q_bar");
+    }
 }
 
 template <class T> void test_cuda_rnea_vjp_from_state_models()
