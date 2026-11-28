@@ -20,7 +20,8 @@ namespace articulus
         void frame_kinematics_jvp_impl(const ModelView<T>& model, Workspace<T>& workspace,
             JvpWorkspace<T>& jvp, const T* q, const T* v, const T* a, const T* dq, const T* dv,
             const T* da, const int* frames, int frame_count, T* pose_tangent, T* velocity_tangent,
-            T* acceleration_tangent)
+            T* acceleration_tangent, T* pose, T* velocity, T* acceleration,
+            ReferenceFrame reference)
         {
             const int support
                 = compute_frame_support<HasMimic>(model, q, workspace, frames, frame_count);
@@ -33,12 +34,13 @@ namespace articulus
             context.tangent_force_data = jvp.tangent_force_data();
             algorithm_core::frame_kinematics_jvp(context, frames, frame_count,
                 workspace.frame_support.data(), support, pose_tangent, velocity_tangent,
-                acceleration_tangent);
+                acceleration_tangent, pose, velocity, acceleration, reference);
         }
 
         template <class T, class Target>
         void target_jacobian_jvp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
-            const T* dq, const Target& target, T* jacobian, T* jacobian_tangent)
+            const T* dq, const Target& target, T* jacobian, T* jacobian_tangent,
+            ReferenceFrame reference)
         {
             const std::size_t entries = static_cast<std::size_t>(model.nv) * 6;
             if (jacobian != nullptr) {
@@ -54,7 +56,7 @@ namespace articulus
                     static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
                 context.dq_input = dq;
                 algorithm_core::target_jacobian_columns(context, target,
-                    workspace.frame_support.data(), support, jacobian, jacobian_tangent);
+                    workspace.frame_support.data(), support, jacobian, jacobian_tangent, reference);
             };
             if (model.nmimic > 0) {
                 run(std::true_type { });
@@ -67,7 +69,7 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief A frame's local Jacobian and, optionally, its analytical tangent along `dq`.
+     * @brief A frame's Jacobian in `reference` and, optionally, its analytical tangent along `dq`.
      *
      * Both are `array[column * 6 + component]`, angular first, a layout chosen so that the columns
      * are contiguous; pass `nullptr` for what is not needed.
@@ -77,69 +79,84 @@ namespace articulus
     // clang-format on
     template <class T>
     void frame_jacobian_jvp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
-        const T* dq, int frame, T* jacobian, T* jacobian_tangent)
+        const T* dq, int frame, T* jacobian, T* jacobian_tangent,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::check_frame_list(model, &frame, 1);
         detail::target_jacobian_jvp(model, workspace, q, dq,
-            detail::algorithm_core::JacobianFrameTarget { frame }, jacobian, jacobian_tangent);
+            detail::algorithm_core::JacobianFrameTarget { frame }, jacobian, jacobian_tangent,
+            reference);
     }
 
     /** @brief Overload taking an owning `Model`. */
     template <class T>
     void frame_jacobian_jvp(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* dq,
-        int frame, T* jacobian, T* jacobian_tangent)
+        int frame, T* jacobian, T* jacobian_tangent,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
-        frame_jacobian_jvp(model.view(), workspace, q, dq, frame, jacobian, jacobian_tangent);
+        frame_jacobian_jvp(
+            model.view(), workspace, q, dq, frame, jacobian, jacobian_tangent, reference);
     }
 
     // clang-format off
     /**
-     * @brief A body's local Jacobian and, optionally, its analytical tangent along `dq`, with the
-     * layout of `frame_jacobian_jvp`. Only the body's ancestors are visited.
+     * @brief A body's Jacobian in `reference` and, optionally, its analytical tangent along `dq`,
+     * with the layout of `frame_jacobian_jvp`. Only the body's ancestors are visited.
      */
     // clang-format on
     template <class T>
     void body_jacobian_jvp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
-        const T* dq, int body, T* jacobian, T* jacobian_tangent)
+        const T* dq, int body, T* jacobian, T* jacobian_tangent,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::check_body_target(model, body);
         detail::target_jacobian_jvp(model, workspace, q, dq,
-            detail::algorithm_core::JacobianBodyTarget { body }, jacobian, jacobian_tangent);
+            detail::algorithm_core::JacobianBodyTarget { body }, jacobian, jacobian_tangent,
+            reference);
     }
 
     /** @brief Overload taking an owning `Model`. */
     template <class T>
     void body_jacobian_jvp(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* dq,
-        int body, T* jacobian, T* jacobian_tangent)
+        int body, T* jacobian, T* jacobian_tangent,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
-        body_jacobian_jvp(model.view(), workspace, q, dq, body, jacobian, jacobian_tangent);
+        body_jacobian_jvp(
+            model.view(), workspace, q, dq, body, jacobian, jacobian_tangent, reference);
     }
 
     // clang-format off
     /**
-     * @brief Directional derivatives of `frame_kinematics` along `(dq, dv, da)`.
+     * @brief Directional derivatives of `frame_kinematics` along `(dq, dv, da)`, with optional
+     * primal outputs computed in the same support pass.
      *
      * @param dq Tangent of `q`, `nv` values. A pose's tangent is the frame's local twist `J(q) dq`.
      * @param dv Tangent of `v`, `nv` values; needed for the velocity and acceleration tangents.
      * @param da Tangent of `a`, `nv` values, or `nullptr` for zero.
      * @param pose_tangent Output or `nullptr`: `pose_tangent[index * 6 + component]`, angular first.
-     * @param velocity_tangent Output or `nullptr`: same layout.
-     * @param acceleration_tangent Output or `nullptr`: same layout.
+     * @param velocity_tangent Output or `nullptr`: same layout, expressed in `reference`.
+     * @param acceleration_tangent Output or `nullptr`: same layout, expressed in `reference`.
+     * @param pose Optional primal output, layout of `frame_kinematics`.
+     * @param velocity Optional primal output in `reference`, layout of `frame_kinematics`.
+     * @param acceleration Optional primal output in `reference`, layout of `frame_kinematics`.
      */
     // clang-format on
     template <class T>
     void frame_kinematics_jvp(const ModelView<T>& model, Workspace<T>& workspace,
         JvpWorkspace<T>& jvp, const T* q, const T* v, const T* a, const T* dq, const T* dv,
         const T* da, const int* frames, int frame_count, T* pose_tangent, T* velocity_tangent,
-        T* acceleration_tangent)
+        T* acceleration_tangent, T* pose = nullptr, T* velocity = nullptr,
+        T* acceleration = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::check_frame_list(model, frames, frame_count);
         if (model.nmimic > 0) {
             detail::frame_kinematics_jvp_impl<true>(model, workspace, jvp, q, v, a, dq, dv, da,
-                frames, frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
+                frames, frame_count, pose_tangent, velocity_tangent, acceleration_tangent, pose,
+                velocity, acceleration, reference);
         } else {
             detail::frame_kinematics_jvp_impl<false>(model, workspace, jvp, q, v, a, dq, dv, da,
-                frames, frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
+                frames, frame_count, pose_tangent, velocity_tangent, acceleration_tangent, pose,
+                velocity, acceleration, reference);
         }
     }
 
@@ -148,10 +165,12 @@ namespace articulus
     void frame_kinematics_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
         const T* q, const T* v, const T* a, const T* dq, const T* dv, const T* da,
         const int* frames, int frame_count, T* pose_tangent, T* velocity_tangent,
-        T* acceleration_tangent)
+        T* acceleration_tangent, T* pose = nullptr, T* velocity = nullptr,
+        T* acceleration = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
         frame_kinematics_jvp(model.view(), workspace, jvp, q, v, a, dq, dv, da, frames, frame_count,
-            pose_tangent, velocity_tangent, acceleration_tangent);
+            pose_tangent, velocity_tangent, acceleration_tangent, pose, velocity, acceleration,
+            reference);
     }
 
 } // namespace articulus

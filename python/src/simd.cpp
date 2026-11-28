@@ -936,7 +936,7 @@ namespace articulus_py
                 [](B& b, const In2<T>& q, const std::vector<int>& frames, const In2<T>& dq,
                     const std::optional<In2<T>>& v, const std::optional<In2<T>>& dv,
                     const std::optional<In2<T>>& a, const std::optional<In2<T>>& da,
-                    bool release_gil) {
+                    ReferenceFrame reference, bool primals, bool release_gil) -> nb::object {
                     require_shape(v, b.robots(), b.nv(), "v");
                     require_shape(dv, b.robots(), b.nv(), "dv");
                     require_shape(a, b.robots(), b.nv(), "a");
@@ -946,23 +946,40 @@ namespace articulus_py
                     require(!dv || v, "frame_kinematics_jvp needs v when dv is given");
                     require(!a || (v && dv), "frame_kinematics_jvp needs v and dv when a is given");
                     const std::size_t count = frames.size();
-                    Owned<T> pose(count * 6 * b.robots()), velocity(count * 6 * b.robots()),
-                        acceleration(count * 6 * b.robots());
+                    Owned<T> pose_t(count * 6 * b.robots()),
+                        velocity_t(dv ? count * 6 * b.robots() : 0),
+                        acceleration_t(a ? count * 6 * b.robots() : 0);
+                    Owned<T> pose(primals ? count * 12 * b.robots() : 0),
+                        velocity(primals && v ? count * 6 * b.robots() : 0),
+                        acceleration(primals && a ? count * 6 * b.robots() : 0);
                     run_native(b.mutex, release_gil, [&] {
                         simd::frame_kinematics_jvp(b.model(), b.workspace, q.data(),
                             v ? v->data() : nullptr, a ? a->data() : nullptr, dq.data(),
                             dv ? dv->data() : nullptr, da ? da->data() : nullptr, frames.data(),
-                            static_cast<int>(count), pose.data(), dv ? velocity.data() : nullptr,
-                            a ? acceleration.data() : nullptr);
+                            static_cast<int>(count), pose_t.data(),
+                            dv ? velocity_t.data() : nullptr, a ? acceleration_t.data() : nullptr,
+                            primals ? pose.data() : nullptr,
+                            primals && v ? velocity.data() : nullptr,
+                            primals && a ? acceleration.data() : nullptr, reference);
                     });
-                    return nb::make_tuple(make_tensor(pose, b.robots(), count, 6),
-                        dv ? make_tensor(velocity, b.robots(), count, 6) : nb::none(),
+                    nb::tuple tangents = nb::make_tuple(make_tensor(pose_t, b.robots(), count, 6),
+                        dv ? make_tensor(velocity_t, b.robots(), count, 6) : nb::none(),
+                        a ? make_tensor(acceleration_t, b.robots(), count, 6) : nb::none());
+                    if (!primals) {
+                        return tangents;
+                    }
+                    nb::tuple values = nb::make_tuple(make_tensor(pose, b.robots(), count, 12),
+                        v ? make_tensor(velocity, b.robots(), count, 6) : nb::none(),
                         a ? make_tensor(acceleration, b.robots(), count, 6) : nb::none());
+                    return nb::make_tuple(values, tangents);
                 },
                 "workspace"_a, "q"_a, "frames"_a, "dq"_a, "v"_a = none, "dv"_a = none, "a"_a = none,
-                "da"_a = none, nb::kw_only(), "release_gil"_a = true,
+                "da"_a = none, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
+                "primals"_a = false, "release_gil"_a = true,
                 "Analytical tangents of frame_kinematics, each (batch, frames, 6) or None. A "
-                "pose's tangent is the frame's local twist.");
+                "pose's tangent is the frame's local twist; motions are expressed in `reference`. "
+                "With primals=True, returns ((pose, velocity, acceleration), tangents) in one "
+                "pass.");
             sub.def(
                 "frame_kinematics_vjp",
                 [](B& b, const In2<T>& q, const std::vector<int>& frames,
@@ -1039,32 +1056,38 @@ namespace articulus_py
                 "(batch, 6, nv) on it, without any second-order tensor.");
             sub.def(
                 "frame_jacobian_jvp",
-                [](B& b, const In2<T>& q, const In2<T>& dq, int frame, bool release_gil) {
+                [](B& b, const In2<T>& q, const In2<T>& dq, int frame, ReferenceFrame reference,
+                    bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pdq = input(b, dq, b.nv(), "dq");
                     MatOut<T> J(b, 6, b.nv(), false), dJ(b, 6, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
                         simd::frame_jacobian_jvp(
-                            b.model(), b.workspace, pq, pdq, frame, J.data(), dJ.data());
+                            b.model(), b.workspace, pq, pdq, frame, J.data(), dJ.data(), reference);
                     });
                     return nb::make_tuple(J.object, dJ.object);
                 },
-                "workspace"_a, "q"_a, "dq"_a, "frame"_a, nb::kw_only(), "release_gil"_a = true,
-                "A frame's local Jacobians and their tangents along dq, each (batch, 6, nv).");
+                "workspace"_a, "q"_a, "dq"_a, "frame"_a, nb::kw_only(),
+                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "A frame's Jacobians in `reference` and their tangents along dq, each (batch, 6, "
+                "nv).");
             sub.def(
                 "body_jacobian_jvp",
-                [](B& b, const In2<T>& q, const In2<T>& dq, int body, bool release_gil) {
+                [](B& b, const In2<T>& q, const In2<T>& dq, int body, ReferenceFrame reference,
+                    bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pdq = input(b, dq, b.nv(), "dq");
                     MatOut<T> J(b, 6, b.nv(), false), dJ(b, 6, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
                         simd::body_jacobian_jvp(
-                            b.model(), b.workspace, pq, pdq, body, J.data(), dJ.data());
+                            b.model(), b.workspace, pq, pdq, body, J.data(), dJ.data(), reference);
                     });
                     return nb::make_tuple(J.object, dJ.object);
                 },
-                "workspace"_a, "q"_a, "dq"_a, "body"_a, nb::kw_only(), "release_gil"_a = true,
-                "A body's local Jacobians and their tangents along dq, each (batch, 6, nv).");
+                "workspace"_a, "q"_a, "dq"_a, "body"_a, nb::kw_only(),
+                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "A body's Jacobians in `reference` and their tangents along dq, each (batch, 6, "
+                "nv).");
             sub.def(
                 "center_of_mass_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& dq, bool release_gil) {

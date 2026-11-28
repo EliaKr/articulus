@@ -3616,27 +3616,58 @@ namespace articulus_py
             m.def(
                 "frame_kinematics_jvp_cuda",
                 [](B& b, const std::vector<int>& frames, bool velocity, bool acceleration,
-                    std::uintptr_t stream, nb::handle out) {
+                    bool primals, ReferenceFrame reference, std::uintptr_t stream,
+                    nb::handle out) -> nb::object {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    const Outputs<T> outputs(
-                        out, 3, b.robots(), b.model.device_id, to_stream(stream));
                     const std::size_t count = frames.size();
-                    nb::object pose_out = outputs.tensor(0, count * 6);
-                    nb::object velocity_out = velocity ? outputs.tensor(1, count * 6) : nb::none();
-                    nb::object acceleration_out
+                    if (!primals) {
+                        const Outputs<T> outputs(
+                            out, 3, b.robots(), b.model.device_id, to_stream(stream));
+                        nb::object pose_out = outputs.tensor(0, count * 6);
+                        nb::object velocity_out
+                            = velocity ? outputs.tensor(1, count * 6) : nb::none();
+                        nb::object acceleration_out
+                            = acceleration ? outputs.tensor(2, count * 6) : nb::none();
+                        cu::frame_kinematics_jvp(b.model.device, b.batch, frames,
+                            cuda_tensor_data<T>(pose_out),
+                            velocity ? cuda_tensor_data<T>(velocity_out) : nullptr,
+                            acceleration ? cuda_tensor_data<T>(acceleration_out) : nullptr,
+                            static_cast<T*>(nullptr), static_cast<T*>(nullptr),
+                            static_cast<T*>(nullptr), reference, cuda_stream);
+                        return nb::make_tuple(pose_out, velocity_out, acceleration_out);
+                    }
+                    const Outputs<T> outputs(
+                        out, 6, b.robots(), b.model.device_id, to_stream(stream));
+                    nb::object pose = outputs.tensor(0, count * 12);
+                    nb::object velocity_primal
+                        = velocity ? outputs.tensor(1, count * 6) : nb::none();
+                    nb::object acceleration_primal
                         = acceleration ? outputs.tensor(2, count * 6) : nb::none();
+                    nb::object pose_t = outputs.tensor(3, count * 6);
+                    nb::object velocity_t = velocity ? outputs.tensor(4, count * 6) : nb::none();
+                    nb::object acceleration_t
+                        = acceleration ? outputs.tensor(5, count * 6) : nb::none();
                     cu::frame_kinematics_jvp(b.model.device, b.batch, frames,
-                        cuda_tensor_data<T>(pose_out),
-                        velocity ? cuda_tensor_data<T>(velocity_out) : nullptr,
-                        acceleration ? cuda_tensor_data<T>(acceleration_out) : nullptr,
-                        cuda_stream);
-                    return nb::make_tuple(pose_out, velocity_out, acceleration_out);
+                        cuda_tensor_data<T>(pose_t),
+                        velocity ? cuda_tensor_data<T>(velocity_t) : nullptr,
+                        acceleration ? cuda_tensor_data<T>(acceleration_t) : nullptr,
+                        cuda_tensor_data<T>(pose),
+                        velocity ? cuda_tensor_data<T>(velocity_primal) : nullptr,
+                        acceleration ? cuda_tensor_data<T>(acceleration_primal) : nullptr,
+                        reference, cuda_stream);
+                    return nb::make_tuple(
+                        nb::make_tuple(pose, velocity_primal, acceleration_primal),
+                        nb::make_tuple(pose_t, velocity_t, acceleration_t));
                 },
                 "batch"_a, "frames"_a, nb::kw_only(), "velocity"_a = false,
-                "acceleration"_a = false, "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "Analytical tangents of frame_kinematics_cuda along dq, dv and da.");
+                "acceleration"_a = false, "primals"_a = false,
+                "reference"_a = ReferenceFrame::Local, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "Analytical tangents of frame_kinematics_cuda along dq, dv and da, expressed in "
+                "`reference`; with primals=True, ((pose, velocity, acceleration), tangents) in "
+                "one pass.");
             m.def(
                 "frame_kinematics_vjp_cuda",
                 [](B& b, const std::vector<int>& frames, const std::optional<CudaIn2<T>>& pose_bar,
@@ -3706,8 +3737,8 @@ namespace articulus_py
                 "(batch, nv * 6) tensor with columns contiguous, computed and kept on the device. "
                 "Given a DeviceModel and the tensors q (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
-            const auto frame_jacobian_jvp_impl = [](B& b, int frame, std::uintptr_t stream,
-                                                     nb::handle out) {
+            const auto frame_jacobian_jvp_impl = [](B& b, int frame, ReferenceFrame reference,
+                                                     std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
                 const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
@@ -3718,26 +3749,28 @@ namespace articulus_py
                 J.attr("zero_")();
                 dJ.attr("zero_")();
                 cu::frame_jacobian_jvp(b.model.device, b.batch, frame, cuda_tensor_data<T>(J),
-                    cuda_tensor_data<T>(dJ), cuda_stream);
+                    cuda_tensor_data<T>(dJ), reference, cuda_stream);
                 return nb::make_tuple(J, dJ);
             };
             m.def("frame_jacobian_jvp_cuda", frame_jacobian_jvp_impl, "batch"_a, "frame"_a,
-                nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "A frame's local Jacobian and its tangent along the uploaded dq, each (batch, "
-                "nv * 6) with columns contiguous.");
+                nb::kw_only(), "reference"_a = ReferenceFrame::Local, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "A frame's Jacobian in `reference` and its tangent along the uploaded dq, each "
+                "(batch, nv * 6) with columns contiguous.");
             m.def(
                 "frame_jacobian_jvp_cuda",
-                [=](DM& model, nb::handle q, nb::handle dq, int frame, std::uintptr_t stream,
-                    nb::handle out) {
+                [=](DM& model, nb::handle q, nb::handle dq, int frame, ReferenceFrame reference,
+                    std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::dq, dq } }, { }, out, stream);
-                    return frame_jacobian_jvp_impl(b, frame, stream, call.out());
+                    return frame_jacobian_jvp_impl(b, frame, reference, stream, call.out());
                 },
-                "model"_a, "q"_a, "dq"_a, "frame"_a, nb::kw_only(), "stream"_a = 0,
+                "model"_a, "q"_a, "dq"_a, "frame"_a, nb::kw_only(),
+                "reference"_a = ReferenceFrame::Local, "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "A frame's local Jacobian and its tangent along the uploaded dq, each (batch, "
-                "nv * 6) with columns contiguous. "
+                "A frame's Jacobian in `reference` and its tangent along the uploaded dq, each "
+                "(batch, nv * 6) with columns contiguous. "
                 "Given a DeviceModel and the tensors q, dq (read in place), with no copy in or "
                 "out; computed in a batch the DeviceModel keeps per batch size.");
             const auto frame_jacobian_vjp_impl = [](B& b, int frame, const CudaIn2<T>& jacobian_bar,

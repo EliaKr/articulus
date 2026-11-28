@@ -40,7 +40,8 @@ namespace articulus::cuda
         __global__ void frame_kinematics_jvp_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a, const T* dq,
             const T* dv, const T* da, const int* frames, int frame_count, const int* support,
-            int support_count, T* pose_tangent, T* velocity_tangent, T* acceleration_tangent)
+            int support_count, T* pose_tangent, T* velocity_tangent, T* acceleration_tangent,
+            T* pose, T* velocity, T* acceleration, ReferenceFrame reference)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -56,7 +57,8 @@ namespace articulus::cuda
             context.dv_input = dv;
             context.da_input = da;
             articulus::detail::algorithm_core::frame_kinematics_jvp(context, frames, frame_count,
-                support, support_count, pose_tangent, velocity_tangent, acceleration_tangent);
+                support, support_count, pose_tangent, velocity_tangent, acceleration_tangent, pose,
+                velocity, acceleration, reference);
         }
 
         template <class T, bool HasMimic>
@@ -85,7 +87,8 @@ namespace articulus::cuda
         template <class T, bool HasMimic, class Target>
         __global__ void target_jacobian_jvp_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* dq, Target target,
-            const int* support, int support_count, T* jacobian, T* jacobian_tangent)
+            const int* support, int support_count, T* jacobian, T* jacobian_tangent,
+            ReferenceFrame reference)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -99,7 +102,7 @@ namespace articulus::cuda
             context.frame_blocks = model.nv;
             context.dq_input = dq;
             articulus::detail::algorithm_core::target_jacobian_columns(
-                context, target, support, support_count, jacobian, jacobian_tangent);
+                context, target, support, support_count, jacobian, jacobian_tangent, reference);
         }
 
         template <class T, bool HasMimic, class Target>
@@ -126,7 +129,7 @@ namespace articulus::cuda
 
     template <class T>
     void frame_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch, int frame, T* jacobian,
-        T* jacobian_tangent, cudaStream_t stream)
+        T* jacobian_tangent, ReferenceFrame reference, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -145,7 +148,7 @@ namespace articulus::cuda
         detail::launch_kernel(batch, kernel, batch.automatic_frame_jacobian_jvp_threads_, stream,
             "frame Jacobian JVP kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.dq_data(), Target { frame }, list + 1,
-            batch.frame_support_count(), jacobian, jacobian_tangent);
+            batch.frame_support_count(), jacobian, jacobian_tangent, reference);
         batch.invalidate_computed_state();
     }
 
@@ -180,7 +183,7 @@ namespace articulus::cuda
 
     template <class T>
     void body_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch, int body, T* jacobian,
-        T* jacobian_tangent, cudaStream_t stream)
+        T* jacobian_tangent, ReferenceFrame reference, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -198,7 +201,7 @@ namespace articulus::cuda
         detail::launch_kernel(batch, kernel, batch.automatic_body_jacobian_jvp_threads_, stream,
             "body Jacobian JVP kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.dq_data(), Target { body }, support, batch.body_support_count(),
-            jacobian, jacobian_tangent);
+            jacobian, jacobian_tangent, reference);
         batch.invalidate_computed_state();
     }
 
@@ -230,19 +233,19 @@ namespace articulus::cuda
         batch.invalidate_computed_state();
     }
 
-    template void body_jacobian_jvp<float>(
-        const DeviceModel<float>&, Batch<float>&, int, float*, float*, cudaStream_t);
-    template void body_jacobian_jvp<double>(
-        const DeviceModel<double>&, Batch<double>&, int, double*, double*, cudaStream_t);
+    template void body_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&, int, float*,
+        float*, ReferenceFrame, cudaStream_t);
+    template void body_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&, int,
+        double*, double*, ReferenceFrame, cudaStream_t);
     template void body_jacobian_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, int, const float*, cudaStream_t);
     template void body_jacobian_vjp<double>(
         const DeviceModel<double>&, Batch<double>&, int, const double*, cudaStream_t);
 
-    template void frame_jacobian_jvp<float>(
-        const DeviceModel<float>&, Batch<float>&, int, float*, float*, cudaStream_t);
-    template void frame_jacobian_jvp<double>(
-        const DeviceModel<double>&, Batch<double>&, int, double*, double*, cudaStream_t);
+    template void frame_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&, int, float*,
+        float*, ReferenceFrame, cudaStream_t);
+    template void frame_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&, int,
+        double*, double*, ReferenceFrame, cudaStream_t);
     template void frame_jacobian_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, int, const float*, cudaStream_t);
     template void frame_jacobian_vjp<double>(
@@ -276,7 +279,8 @@ namespace articulus::cuda
     template <class T>
     void frame_kinematics_jvp(const DeviceModel<T>& model, Batch<T>& batch,
         const std::vector<int>& frames, T* pose_tangent, T* velocity_tangent,
-        T* acceleration_tangent, cudaStream_t stream)
+        T* acceleration_tangent, T* pose, T* velocity, T* acceleration, ReferenceFrame reference,
+        cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -296,7 +300,7 @@ namespace articulus::cuda
             "frame kinematics JVP kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), batch.a_data(), batch.dq_data(), batch.dv_data(),
             batch.da_data(), list, count, list + count, batch.frame_support_count(), pose_tangent,
-            velocity_tangent, acceleration_tangent);
+            velocity_tangent, acceleration_tangent, pose, velocity, acceleration, reference);
         batch.invalidate_computed_state();
     }
 
@@ -339,9 +343,11 @@ namespace articulus::cuda
     template void frame_kinematics<double>(const DeviceModel<double>&, Batch<double>&,
         const std::vector<int>&, double*, double*, double*, ReferenceFrame, cudaStream_t);
     template void frame_kinematics_jvp<float>(const DeviceModel<float>&, Batch<float>&,
-        const std::vector<int>&, float*, float*, float*, cudaStream_t);
+        const std::vector<int>&, float*, float*, float*, float*, float*, float*, ReferenceFrame,
+        cudaStream_t);
     template void frame_kinematics_jvp<double>(const DeviceModel<double>&, Batch<double>&,
-        const std::vector<int>&, double*, double*, double*, cudaStream_t);
+        const std::vector<int>&, double*, double*, double*, double*, double*, double*,
+        ReferenceFrame, cudaStream_t);
     template void frame_kinematics_vjp<float>(const DeviceModel<float>&, Batch<float>&,
         const std::vector<int>&, const float*, const float*, const float*, cudaStream_t);
     template void frame_kinematics_vjp<double>(const DeviceModel<double>&, Batch<double>&,

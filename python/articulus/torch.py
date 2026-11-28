@@ -2534,10 +2534,12 @@ def _frame_kinematics_jvp(q, dq, v, dv, a, da, frames, model, spec):
     batch = _call_workspace(model, spec, q)
     if q.is_cuda:
         stream = _stream(q)
-        zero = dq.new_zeros(dq.shape)
-        _upload_state(batch, stream, q,
-                      tangents={"dq": dq, "dv": zero if dv is None else dv,
-                                "da": zero if da is None else da},
+        tangents = {"dq": dq}
+        if dv is not None:
+            tangents["dv"] = dv
+        if da is not None:
+            tangents["da"] = da
+        _upload_state(batch, stream, q, tangents=tangents,
                       **{key: value for key, value in (("v", v), ("a", a)) if value is not None})
         pose, velocity, acceleration = _cuda.frame_kinematics_jvp_cuda(
             batch, frames, velocity=v is not None, acceleration=a is not None, stream=stream)
@@ -2548,6 +2550,49 @@ def _frame_kinematics_jvp(q, dq, v, dv, a, da, frames, model, spec):
                 batch, _host_array(q), frames, _host_array(dq), v=_as_array(v), dv=_as_array(dv),
                 a=_as_array(a), da=_as_array(da)))
     return pose, _optional(velocity, q), _optional(acceleration, q)
+
+
+@_native("frame_kinematics_fused_jvp(Tensor q, Tensor dq, Tensor? v, Tensor? dv, Tensor? a, "
+         "Tensor? da, int[] frames, int reference, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor)",
+         lambda q, dq, v, dv, a, da, frames, reference, model, spec: (
+             q.new_empty(q.shape[0], 12 * len(frames)),
+             q.new_empty(q.shape[0], _width(v, 6 * len(frames))),
+             q.new_empty(q.shape[0], _width(a, 6 * len(frames))),
+             q.new_empty(q.shape[0], 6 * len(frames)),
+             q.new_empty(q.shape[0], _width(v, 6 * len(frames))),
+             q.new_empty(q.shape[0], _width(a, 6 * len(frames)))))
+def _frame_kinematics_fused_jvp(q, dq, v, dv, a, da, frames, reference, model, spec):
+    """Primal poses/velocities/accelerations and their tangents in `reference`, in one pass."""
+    batch = _call_workspace(model, spec, q)
+    reference = _OBJECTS[reference]
+    if q.is_cuda:
+        stream = _stream(q)
+        tangents = {"dq": dq}
+        if v is not None:
+            tangents["dv"] = dq.new_zeros(dq.shape) if dv is None else dv
+        if a is not None:
+            tangents["da"] = dq.new_zeros(dq.shape) if da is None else da
+        _upload_state(batch, stream, q, tangents=tangents,
+                      **{key: value for key, value in (("v", v), ("a", a)) if value is not None})
+        (pose, velocity, acceleration), (pose_t, velocity_t, acceleration_t) = (
+            _cuda.frame_kinematics_jvp_cuda(
+                batch, frames, velocity=v is not None, acceleration=a is not None, primals=True,
+                reference=reference, stream=stream))
+    else:
+        dv_in = dq.new_zeros(dq.shape) if (v is not None and dv is None) else dv
+        da_in = dq.new_zeros(dq.shape) if (a is not None and da is None) else da
+        primals, tangents = _batch.frame_kinematics_jvp(
+            batch, _host_array(q), frames, _host_array(dq), v=_as_array(v), dv=_as_array(dv_in),
+            a=_as_array(a), da=_as_array(da_in), reference=reference, primals=True)
+        pose, velocity, acceleration = (
+            None if array is None else _from_host(array.reshape(array.shape[0], -1), q)
+            for array in primals)
+        pose_t, velocity_t, acceleration_t = (
+            None if array is None else _from_host(array.reshape(array.shape[0], -1), q)
+            for array in tangents)
+    return (pose, _optional(velocity, q), _optional(acceleration, q),
+            pose_t, _optional(velocity_t, q), _optional(acceleration_t, q))
 
 
 @_native("frame_jacobian(Tensor q, int frame, int reference, int model, int spec) -> Tensor",
@@ -2565,21 +2610,24 @@ def _frame_jacobian(q, frame, reference, model, spec):
     return jacobian.reshape(q.shape[0], -1, 6)
 
 
-@_native("frame_jacobian_jvp(Tensor q, Tensor dq, int frame, bool jacobian, int model, int spec) "
-         "-> (Tensor, Tensor)",
-         lambda q, dq, frame, jacobian, model, spec: (
+@_native("frame_jacobian_jvp(Tensor q, Tensor dq, int frame, bool jacobian, int reference, "
+         "int model, int spec) -> (Tensor, Tensor)",
+         lambda q, dq, frame, jacobian, reference, model, spec: (
              q.new_empty(q.shape[0], _OBJECTS[model].nv if jacobian else 0, 6),
              q.new_empty(q.shape[0], _OBJECTS[model].nv, 6)))
-def _frame_jacobian_jvp(q, dq, frame, jacobian, model, spec):
-    """(J, dJ) of a frame in its own axes along dq, (batch, nv, 6) each; J empty without
+def _frame_jacobian_jvp(q, dq, frame, jacobian, reference, model, spec):
+    """(J, dJ) of a frame in `reference` along dq, (batch, nv, 6) each; J empty without
     `jacobian`."""
     batch = _call_workspace(model, spec, q)
+    reference = _OBJECTS[reference]
     if q.is_cuda:
         stream = _stream(q)
         _upload_state(batch, stream, q, tangents={"dq": dq})
-        values, tangent = _cuda.frame_jacobian_jvp_cuda(batch, frame, stream=stream)
+        values, tangent = _cuda.frame_jacobian_jvp_cuda(
+            batch, frame, reference=reference, stream=stream)
     else:
-        values, tangent = _batch.frame_jacobian_jvp(batch, _host_array(q), _host_array(dq), frame)
+        values, tangent = _batch.frame_jacobian_jvp(
+            batch, _host_array(q), _host_array(dq), frame, reference=reference)
         values = _from_host(values, q)
         tangent = _from_host(tangent, q)
     shape = (q.shape[0], -1, 6)
@@ -2709,6 +2757,35 @@ def _q_and_spec(model, q, threads, threads_per_block, workspace):
     return q_value, q_carrier, threads_per_block if q_value.is_cuda else threads
 
 
+def _frame_fused_outputs(torch, outputs, batch, count, pose, velocity, acceleration,
+                         pose_tangent, velocity_tangent, acceleration_tangent):
+    """Dual outputs of a fused forward-mode frame call, from the native flat arrays."""
+    results = []
+    if "se3" in outputs or "placement" in outputs:
+        entries = pose.reshape(batch, count, 12)
+        rotation, translation = entries[..., :9].reshape(batch, count, 3, 3), entries[..., 9:]
+        twist = pose_tangent.reshape(batch, count, 6)
+    if "se3" in outputs:
+        value = torch.cat([_rotation_to_quaternion(torch, rotation), translation], dim=-1)
+        results += [value, _forward_ad.make_dual(torch.empty_like(twist), twist)]
+    if "placement" in outputs:
+        angular, linear = twist[..., :3], twist[..., 3:]
+        x, y, z = angular[..., 0], angular[..., 1], angular[..., 2]
+        zero = torch.zeros_like(x)
+        skew = torch.stack([zero, -z, y, z, zero, -x, -y, x, zero], dim=-1).reshape(
+            batch, count, 3, 3)
+        results += [_forward_ad.make_dual(rotation.contiguous(), rotation @ skew),
+                    _forward_ad.make_dual(translation.contiguous(),
+                                          (rotation @ linear[..., None])[..., 0])]
+    if "velocity" in outputs:
+        results.append(_forward_ad.make_dual(
+            velocity.reshape(batch, count, 6), velocity_tangent.reshape(batch, count, 6)))
+    if "acceleration" in outputs:
+        results.append(_forward_ad.make_dual(
+            acceleration.reshape(batch, count, 6), acceleration_tangent.reshape(batch, count, 6)))
+    return tuple(results)
+
+
 def _frame_call(model, q, v, a, frames, outputs, threads, threads_per_block, workspace,
                 reference=ReferenceFrame.LOCAL):
     torch = _require_torch()
@@ -2721,8 +2798,27 @@ def _frame_call(model, q, v, a, frames, outputs, threads, threads_per_block, wor
     for tensor, name in ((v, "v"), (a, "a")):
         if tensor is not None:
             _check_state(torch, tensor, name, layout.nv, q_value)
-    result = _get_function(torch, _FrameKinematicsImpl).apply(
-        q_value, q_carrier, v, a, model, spec, frame_list, outputs, reference)
+    present = [tensor for tensor in (v, a) if tensor is not None]
+    unpacked = _forward_only(torch, q_carrier, present)
+    if unpacked:
+        dq, *tangents = _tangents(torch, unpacked)
+        q_primal = _forward_ad.unpack_dual(q_value).primal
+        v_primal = dv = a_primal = da = None
+        index = 0
+        if v is not None:
+            v_primal, dv = unpacked[1 + index].primal, tangents[index]
+            index += 1
+        if a is not None:
+            a_primal, da = unpacked[1 + index].primal, tangents[index]
+        pose, velocity, acceleration, pose_t, velocity_t, acceleration_t = _call(
+            "frame_kinematics_fused_jvp", q_primal, dq, v_primal, dv, a_primal, da,
+            frame_list, _handle(reference), _handle(model), _handle(spec))
+        result = _frame_fused_outputs(torch, outputs, q_primal.shape[0], len(frame_list),
+                                      pose, velocity, acceleration,
+                                      pose_t, velocity_t, acceleration_t)
+    else:
+        result = _get_function(torch, _FrameKinematicsImpl).apply(
+            q_value, q_carrier, v, a, model, spec, frame_list, outputs, reference)
     if single:
         result = tuple(tensor.squeeze(1) for tensor in result)
     return result
@@ -2785,16 +2881,6 @@ def frame_kinematics(model: Any, q: Any, v: Any, a: Any, frames: Any, *,
 # ---- frame Jacobians in a reference frame --------------------------------------------------------
 # J_ref's columns are the expressions of J's (see "motions in a reference frame"), all with the
 # frame's placement, whose twist along dq is J dq.
-def _reference_jacobian_jvp(torch, reference, rotation, translation, jacobian, jacobian_tangent,
-                            dq):
-    """The tangent of J_ref along dq, from J, its local tangent dJ and (R, p), all (batch, ...)."""
-    twist = torch.einsum("bij,bj->bi", jacobian, dq)
-    tangent = _expressed_tangent(torch, reference, rotation[:, None], translation[:, None],
-                                 jacobian.transpose(1, 2), jacobian_tangent.transpose(1, 2),
-                                 twist[:, None])
-    return tangent.transpose(1, 2).contiguous()
-
-
 def _reference_jacobian_vjp(torch, reference, rotation, translation, jacobian, grad):
     """(J_bar, J^T xi_bar): the local Jacobian's cotangent, for the native VJP, and the q
     cotangent of the placement, for the cotangent `grad` of J_ref."""
@@ -2826,19 +2912,14 @@ class _FrameJacobianImpl:
         return jacobian if reference == ReferenceFrame.LOCAL else jacobian.contiguous()
 
     @staticmethod
-    def _local(ctx, q, dq=None):
-        """(J, dJ, R, p) at q: the local Jacobian, its tangent along dq and the placement."""
-        if dq is None:
-            jacobian = _call("frame_jacobian", q, ctx.frame, _handle(ReferenceFrame.LOCAL),
-                             *ctx.native)
-            tangent = None
-        else:
-            jacobian, tangent = _call("frame_jacobian_jvp", q, dq, ctx.frame, True, *ctx.native)
+    def _local(ctx, q):
+        """(J, R, p) at q: the local Jacobian and the placement."""
+        jacobian = _call("frame_jacobian", q, ctx.frame, _handle(ReferenceFrame.LOCAL),
+                         *ctx.native)
         pose, _, _ = _call("frame_kinematics", q, None, None, [ctx.frame],
                            _handle(ReferenceFrame.LOCAL), *ctx.native)
         rotation, translation = _placement_of(pose)
-        return (jacobian.transpose(1, 2), None if tangent is None else tangent.transpose(1, 2),
-                rotation, translation)
+        return jacobian.transpose(1, 2), rotation, translation
 
     @staticmethod
     def backward(ctx, grad):
@@ -2846,7 +2927,7 @@ class _FrameJacobianImpl:
         q_value, = ctx.saved_tensors
         placement_q_bar = None
         if ctx.reference != ReferenceFrame.LOCAL:
-            jacobian, _, rotation, translation = _FrameJacobianImpl._local(ctx, q_value)
+            jacobian, rotation, translation = _FrameJacobianImpl._local(ctx, q_value)
             grad, placement_q_bar = _reference_jacobian_vjp(
                 torch, ctx.reference, rotation, translation, jacobian, grad)
         q_bar = _call("frame_jacobian_vjp", q_value, grad.transpose(1, 2).reshape(grad.shape[0], -1),
@@ -2857,14 +2938,11 @@ class _FrameJacobianImpl:
 
     @staticmethod
     def jvp(ctx, _q_value, dq, *_):
-        torch = _require_torch()
         q_value, = ctx.saved_tensors
-        if ctx.reference != ReferenceFrame.LOCAL:
-            jacobian, tangent, rotation, translation = _FrameJacobianImpl._local(ctx, q_value, dq)
-            return _reference_jacobian_jvp(torch, ctx.reference, rotation, translation, jacobian,
-                                           tangent, dq.to(dtype=q_value.dtype))
-        _, tangent = _call("frame_jacobian_jvp", q_value, dq, ctx.frame, False, *ctx.native)
-        return tangent.transpose(1, 2)
+        _, tangent = _call("frame_jacobian_jvp", q_value, dq, ctx.frame, False,
+                           _handle(ctx.reference), *ctx.native)
+        tangent = tangent.transpose(1, 2)
+        return tangent if ctx.reference == ReferenceFrame.LOCAL else tangent.contiguous()
 
 
 def frame_jacobian(model: Any, q: Any, frame: int, *, reference: ReferenceFrame = ReferenceFrame.LOCAL,
@@ -2881,17 +2959,11 @@ def frame_jacobian(model: Any, q: Any, frame: int, *, reference: ReferenceFrame 
     if unpacked:
         dq, = _tangents(torch, unpacked)
         q_primal = _forward_ad.unpack_dual(q_value).primal
-        handles = (_handle(model), _handle(spec))
-        jacobian, tangent = _call("frame_jacobian_jvp", q_primal, dq, frame, True, *handles)
+        jacobian, tangent = _call("frame_jacobian_jvp", q_primal, dq, frame, True,
+                                  _handle(reference), _handle(model), _handle(spec))
         jacobian, tangent = jacobian.transpose(1, 2), tangent.transpose(1, 2)
         if reference != ReferenceFrame.LOCAL:
-            pose, _, _ = _call("frame_kinematics", q_primal, None, None, [frame],
-                               _handle(ReferenceFrame.LOCAL), *handles)
-            rotation, translation = _placement_of(pose)
-            tangent = _reference_jacobian_jvp(torch, reference, rotation, translation, jacobian,
-                                              tangent, dq.to(dtype=q_primal.dtype))
-            jacobian = _express_motion(torch, reference, rotation[:, None], translation[:, None],
-                                       jacobian.transpose(1, 2)).transpose(1, 2).contiguous()
+            jacobian, tangent = jacobian.contiguous(), tangent.contiguous()
         return _forward_ad.make_dual(jacobian, tangent)
     return _get_function(torch, _FrameJacobianImpl).apply(
         q_value, q_carrier, model, spec, frame, reference)

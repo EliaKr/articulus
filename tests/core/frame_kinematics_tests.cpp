@@ -165,6 +165,52 @@ namespace articulus_test::frame_kinematics
                 "acceleration JVP");
         }
 
+        // Fused primal+tangent JVP across all reference frames matches frame_kinematics and
+        // central differences.
+        for (const auto reference : { articulus::ReferenceFrame::Local,
+                 articulus::ReferenceFrame::LocalWorldAligned, articulus::ReferenceFrame::World }) {
+            std::vector<double> fused_pose(pose.size()), fused_vel(motions), fused_acc(motions),
+                fused_dpose(motions), fused_dvel(motions), fused_dacc(motions),
+                ref_pose(pose.size()), ref_vel(motions), ref_acc(motions);
+            articulus::frame_kinematics(model, workspace, point.q.data(), point.v.data(),
+                point.a.data(), frames.data(), count, ref_pose.data(), ref_vel.data(),
+                ref_acc.data(), reference);
+            articulus::frame_kinematics_jvp(model, workspace, jvp, point.q.data(), point.v.data(),
+                point.a.data(), dq.data(), dv.data(), da.data(), frames.data(), count,
+                fused_dpose.data(), fused_dvel.data(), fused_dacc.data(), fused_pose.data(),
+                fused_vel.data(), fused_acc.data(), reference);
+            for (std::size_t i = 0; i < pose.size(); ++i) {
+                expect_near(fused_pose[i], ref_pose[i], tolerance, "fused pose");
+            }
+            for (std::size_t i = 0; i < motions; ++i) {
+                expect_near(fused_vel[i], ref_vel[i], tolerance, "fused velocity");
+                expect_near(fused_acc[i], ref_acc[i], tolerance, "fused acceleration");
+                expect_near(fused_dpose[i], pose_tangent[i], tolerance, "fused pose tangent");
+            }
+            const auto eval_ref
+                = [&](double h, std::vector<double>& out_v, std::vector<double>& out_a) {
+                      std::vector<double> direction(n), q(point.q.size()), v(n), a(n);
+                      for (std::size_t i = 0; i < n; ++i) {
+                          direction[i] = h * dq[i];
+                          v[i] = point.v[i] + h * dv[i];
+                          a[i] = point.a[i] + h * da[i];
+                      }
+                      articulus::integrate(model, point.q.data(), direction.data(), 1.0, q.data());
+                      articulus::frame_kinematics(model, workspace, q.data(), v.data(), a.data(),
+                          frames.data(), count, static_cast<double*>(nullptr), out_v.data(),
+                          out_a.data(), reference);
+                  };
+            std::vector<double> vp(motions), vm(motions), ap(motions), am(motions);
+            eval_ref(step, vp, ap);
+            eval_ref(-step, vm, am);
+            for (std::size_t i = 0; i < motions; ++i) {
+                expect_near(fused_dvel[i], (vp[i] - vm[i]) / (2 * step), fd_tolerance,
+                    "fused expressed velocity JVP");
+                expect_near(fused_dacc[i], (ap[i] - am[i]) / (2 * step), fd_tolerance,
+                    "fused expressed acceleration JVP");
+            }
+        }
+
         // A JVP of the pose is the velocity at v = dq.
         std::vector<double> twist(motions);
         articulus::frame_kinematics(model, workspace, point.q.data(), dq.data(),
@@ -215,39 +261,47 @@ namespace articulus_test::frame_kinematics
         const Point point = make_point(model, 13);
         const std::vector<double> dq = random_vector(n, 1);
         for (const int frame : { model.num_frames() - 1, model.num_frames() - 2 }) {
-            std::vector<double> J(n * 6), dJ(n * 6), expected(n * 6);
-            articulus::frame_jacobian_jvp(
-                model, workspace, point.q.data(), dq.data(), frame, J.data(), dJ.data());
-            articulus::frame_jacobian(model, workspace, point.q.data(), frame, expected.data());
-            for (std::size_t column = 0; column < n; ++column) {
-                for (std::size_t row = 0; row < 6; ++row) {
-                    expect_near(J[column * 6 + row], expected[column * 6 + row], tolerance,
-                        "the columns match frame_jacobian");
+            for (const auto reference :
+                { articulus::ReferenceFrame::Local, articulus::ReferenceFrame::LocalWorldAligned,
+                    articulus::ReferenceFrame::World }) {
+                std::vector<double> J(n * 6), dJ(n * 6), expected(n * 6);
+                articulus::frame_jacobian_jvp(model, workspace, point.q.data(), dq.data(), frame,
+                    J.data(), dJ.data(), reference);
+                articulus::frame_jacobian(
+                    model, workspace, point.q.data(), frame, expected.data(), reference);
+                for (std::size_t column = 0; column < n; ++column) {
+                    for (std::size_t row = 0; row < 6; ++row) {
+                        expect_near(J[column * 6 + row], expected[column * 6 + row], tolerance,
+                            "the columns match frame_jacobian");
+                    }
+                }
+                std::vector<double> direction(n), q(point.q.size()), plus(n * 6), minus(n * 6);
+                for (std::size_t i = 0; i < n; ++i) {
+                    direction[i] = step * dq[i];
+                }
+                articulus::integrate(model, point.q.data(), direction.data(), 1.0, q.data());
+                articulus::frame_jacobian_jvp(model, workspace, q.data(),
+                    static_cast<const double*>(nullptr), frame, plus.data(),
+                    static_cast<double*>(nullptr), reference);
+                for (std::size_t i = 0; i < n; ++i) {
+                    direction[i] = -step * dq[i];
+                }
+                articulus::integrate(model, point.q.data(), direction.data(), 1.0, q.data());
+                articulus::frame_jacobian_jvp(model, workspace, q.data(),
+                    static_cast<const double*>(nullptr), frame, minus.data(),
+                    static_cast<double*>(nullptr), reference);
+                for (std::size_t i = 0; i < n * 6; ++i) {
+                    expect_near(
+                        dJ[i], (plus[i] - minus[i]) / (2 * step), fd_tolerance, "J tangent");
+                }
+                if (reference == articulus::ReferenceFrame::Local) {
+                    const std::vector<double> bar = random_vector(n * 6, 2);
+                    std::vector<double> q_bar(n);
+                    articulus::frame_jacobian_vjp(
+                        model, workspace, point.q.data(), frame, bar.data(), q_bar.data());
+                    expect_near(dot(q_bar, dq), dot(bar, dJ), tolerance, "J VJP is the adjoint");
                 }
             }
-            std::vector<double> direction(n), q(point.q.size()), plus(n * 6), minus(n * 6);
-            for (std::size_t i = 0; i < n; ++i) {
-                direction[i] = step * dq[i];
-            }
-            articulus::integrate(model, point.q.data(), direction.data(), 1.0, q.data());
-            articulus::frame_jacobian_jvp(model, workspace, q.data(),
-                static_cast<const double*>(nullptr), frame, plus.data(),
-                static_cast<double*>(nullptr));
-            for (std::size_t i = 0; i < n; ++i) {
-                direction[i] = -step * dq[i];
-            }
-            articulus::integrate(model, point.q.data(), direction.data(), 1.0, q.data());
-            articulus::frame_jacobian_jvp(model, workspace, q.data(),
-                static_cast<const double*>(nullptr), frame, minus.data(),
-                static_cast<double*>(nullptr));
-            for (std::size_t i = 0; i < n * 6; ++i) {
-                expect_near(dJ[i], (plus[i] - minus[i]) / (2 * step), fd_tolerance, "J tangent");
-            }
-            const std::vector<double> bar = random_vector(n * 6, 2);
-            std::vector<double> q_bar(n);
-            articulus::frame_jacobian_vjp(
-                model, workspace, point.q.data(), frame, bar.data(), q_bar.data());
-            expect_near(dot(q_bar, dq), dot(bar, dJ), tolerance, "J VJP is the adjoint");
         }
     }
 
