@@ -40,4 +40,37 @@ namespace articulus::simd::detail
             model, workspace, q, arguments);
     }
 
+    // centroidal_map_transpose_matvec(), also writing (c, (1 / M, 0, 0)) per robot into `center`
+    // (batch x 6).
+    template <class T, int Width>
+    void centroidal_map_transpose_matvec_keep_center(const Model<T>& model,
+        Workspace<T, Width>& workspace, const T* q, const T* f, T* y, T* center)
+    {
+        require_coordinate_arrays(model, workspace, y);
+        DynamicsProductArguments<T> arguments;
+        arguments.f = f;
+        arguments.y = y;
+        arguments.center_output = center;
+        run_dynamics_product<DynamicsProduct::centroidal_map_transpose_matvec_keep_center>(
+            model, workspace, q, arguments);
+    }
+
+    // centroidal_map_transpose_matvec_vjp()'s q_bar and f_bar from what
+    // centroidal_map_transpose_matvec_keep_center() left in `center` for the same q.
+    template <class T, int Width>
+    void centroidal_map_transpose_matvec_vjp_from_center(const Model<T>& model,
+        Workspace<T, Width>& workspace, const T* q, const T* center, const T* f, const T* y_bar,
+        T* q_bar, T* f_bar)
+    {
+        require_coordinate_arrays(model, workspace, y_bar, q_bar);
+        DynamicsProductArguments<T> arguments;
+        arguments.center = center;
+        arguments.f = f;
+        arguments.x = y_bar;
+        arguments.q_bar = q_bar;
+        arguments.h = f_bar;
+        run_dynamics_product<DynamicsProduct::centroidal_map_transpose_matvec_vjp_from_center>(
+            model, workspace, q, arguments);
+    }
+
 } // namespace articulus::simd::detail

@@ -1681,6 +1681,13 @@ _KEPT_NATIVES = {
     ("centroidal_momentum", False): ("centroidal_momentum_keep", "centroidal_momentum_vjp_kept"),
     ("centroidal_momentum", True): ("centroidal_momentum_keep_cuda",
                                     "centroidal_momentum_vjp_kept_cuda"),
+    ("centroidal_map_matvec", False): ("centroidal_momentum_keep", "centroidal_momentum_vjp_kept"),
+    ("centroidal_map_matvec", True): ("centroidal_momentum_keep_cuda",
+                                      "centroidal_momentum_vjp_kept_cuda"),
+    ("centroidal_map_transpose_matvec", False): ("centroidal_map_transpose_matvec_keep",
+                                                 "centroidal_map_transpose_matvec_vjp_kept"),
+    ("centroidal_map_transpose_matvec", True): ("centroidal_map_transpose_matvec_keep_cuda",
+                                                "centroidal_map_transpose_matvec_vjp_kept_cuda"),
 }
 
 
@@ -5102,6 +5109,74 @@ def _centroidal_momentum_vjp_kept_cuda(q, v, kept, version, h_bar, model, spec):
     _upload_state(batch, stream, q, v=v)
     return _cuda._centroidal_momentum_vjp_from_center_cuda(
         batch, kept.data_ptr(), kept.numel(), h_bar.contiguous(), stream=stream)
+
+
+def _centroidal_map_transpose_matvec_keep_shape(q, f, model, spec):
+    nv = _OBJECTS[model].nv
+    return f.new_empty((f.shape[0], nv)), f.new_empty((f.shape[0] * 6 + 8 // f.element_size(),))
+
+
+def _centroidal_map_transpose_matvec_vjp_shape(q, f, *rest):
+    nv = _OBJECTS[rest[-2]].nv
+    return f.new_empty((f.shape[0], nv)), f.new_empty((f.shape[0], 6))
+
+
+@_native("centroidal_map_transpose_matvec_keep(Tensor q, Tensor f, int model, int spec) "
+         "-> (Tensor, Tensor)", _centroidal_map_transpose_matvec_keep_shape)
+def _centroidal_map_transpose_matvec_keep(q, f, model, spec):
+    """`centroidal_map_transpose_matvec` on the CPU, also returning the center of mass, inverse
+    mass, and parameter version."""
+    y, kept = _batch._centroidal_map_transpose_matvec_keep_center(
+        _call_workspace(model, spec, f), _host_array(q),
+        np.ascontiguousarray(_host_array(f)))
+    return _from_host(y, f), _require_torch().from_numpy(kept)
+
+
+@_native("centroidal_map_transpose_matvec_vjp_kept(Tensor q, Tensor f, Tensor kept, Tensor y_bar, "
+         "int model, int spec) -> (Tensor, Tensor)", _centroidal_map_transpose_matvec_vjp_shape)
+def _centroidal_map_transpose_matvec_vjp_kept(q, f, kept, y_bar, model, spec):
+    """`centroidal_map_transpose_matvec_vjp` on the CPU from what
+    `centroidal_map_transpose_matvec_keep` returned for the same inputs."""
+    q_bar, f_bar = _batch._centroidal_map_transpose_matvec_vjp_from_center(
+        _call_workspace(model, spec, f), _host_array(q),
+        np.ascontiguousarray(_host_array(f)), _host(kept), _host_array(y_bar))
+    return _from_host(q_bar, f), _from_host(f_bar, f)
+
+
+def _centroidal_map_transpose_matvec_keep_cuda_shape(q, f, model, spec):
+    torch = _require_torch()
+    nv = _OBJECTS[model].nv
+    return (f.new_empty((f.shape[0], nv)), f.new_empty((f.shape[0] * 6,)),
+            torch.empty((), dtype=torch.int64))
+
+
+@_native("centroidal_map_transpose_matvec_keep_cuda(Tensor q, Tensor f, int model, int spec) "
+         "-> (Tensor, Tensor, Tensor)", _centroidal_map_transpose_matvec_keep_cuda_shape)
+def _centroidal_map_transpose_matvec_keep_cuda(q, f, model, spec):
+    """`centroidal_map_transpose_matvec` on CUDA, also returning the center of mass and inverse
+    mass on the device, and the parameter version on the host."""
+    batch = _call_workspace(model, spec, f)
+    stream = _stream(f)
+    kept = f.new_empty((f.shape[0] * 6,))
+    _upload_state(batch, stream, q)
+    y = _cuda._centroidal_map_transpose_matvec_keep_center_cuda(
+        batch, f.contiguous(), kept.data_ptr(), kept.numel(), stream=stream)
+    return y, kept, _require_torch().tensor(batch.parameter_version)
+
+
+@_native("centroidal_map_transpose_matvec_vjp_kept_cuda(Tensor q, Tensor f, Tensor kept, "
+         "Tensor version, Tensor y_bar, int model, int spec) -> (Tensor, Tensor)",
+         _centroidal_map_transpose_matvec_vjp_shape)
+def _centroidal_map_transpose_matvec_vjp_kept_cuda(q, f, kept, version, y_bar, model, spec):
+    """`centroidal_map_transpose_matvec_vjp` on CUDA from what
+    `centroidal_map_transpose_matvec_keep_cuda` returned for the same inputs."""
+    if not isinstance(_OBJECTS[spec], int):
+        _checked_parameters(y_bar, version, model, spec)
+    batch = _call_workspace(model, spec, f)
+    stream = _stream(f)
+    _upload_state(batch, stream, q, cotangents={"tau_bar": y_bar})
+    return _cuda._centroidal_map_transpose_matvec_vjp_from_center_cuda(
+        batch, kept.data_ptr(), kept.numel(), f.contiguous(), stream=stream)
 
 
 # ---- dense derivatives and the centroidal map ---------------------------------------------------

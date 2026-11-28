@@ -436,6 +436,24 @@ namespace articulus_test::simd_vjp
             expect_near(q_bar[i], q_bar_reference[i], tolerance, "SIMD kept-center CMM q_bar");
             expect_near(v_bar[i], v_bar_reference[i], tolerance, "SIMD kept-center CMM v_bar");
         }
+
+        std::vector<T> y_ref(size), q_bar_t_ref(size), f_bar_ref(wrenches);
+        articulus::simd::centroidal_map_transpose_matvec_vjp(model, workspace, in.q.data(),
+            in.v.data(), h_bar.data(), y_ref.data(), q_bar_t_ref.data(), f_bar_ref.data());
+        std::vector<T> y(size), y_other(size), q_bar_t(size), f_bar(wrenches);
+        articulus::simd::detail::centroidal_map_transpose_matvec_keep_center(
+            model, workspace, in.q.data(), h_bar.data(), y.data(), center.data());
+        articulus::simd::centroidal_map_transpose_matvec(
+            model, workspace, other.q.data(), h_bar.data(), y_other.data());
+        articulus::simd::detail::centroidal_map_transpose_matvec_vjp_from_center(model, workspace,
+            in.q.data(), center.data(), h_bar.data(), in.v.data(), q_bar_t.data(), f_bar.data());
+        for (std::size_t i = 0; i < size; ++i) {
+            expect_near(y[i], y_ref[i], tolerance, "SIMD kept-center A_G^T f y");
+            expect_near(q_bar_t[i], q_bar_t_ref[i], tolerance, "SIMD kept-center A_G^T f q_bar");
+        }
+        for (std::size_t i = 0; i < wrenches; ++i) {
+            expect_near(f_bar[i], f_bar_ref[i], tolerance, "SIMD kept-center A_G^T f f_bar");
+        }
     }
 
     template <class T, int Width> void test_centroidal_momentum_vjp_from_center_models(int threads)

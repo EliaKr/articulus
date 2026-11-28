@@ -37,6 +37,8 @@ namespace articulus::detail::algorithm_core
         centroidal_momentum_vjp_from_center,
         centroidal_map_transpose_matvec,
         centroidal_map_transpose_matvec_jvp,
+        centroidal_map_transpose_matvec_keep_center,
+        centroidal_map_transpose_matvec_vjp_from_center,
         centroidal_momentum_time_variation,
         centroidal_momentum_time_variation_jvp,
         centroidal_momentum_time_variation_vjp,
@@ -161,6 +163,14 @@ namespace articulus::detail::algorithm_core
         } else if constexpr (Product == DynamicsProduct::centroidal_map_transpose_matvec_jvp) {
             algorithm_core::centroidal_map_transpose_matvec_jvp(
                 context, arguments.f, arguments.dq, arguments.df, arguments.y, arguments.dy);
+        } else if constexpr (Product
+            == DynamicsProduct::centroidal_map_transpose_matvec_keep_center) {
+            algorithm_core::centroidal_map_transpose_matvec_keep_center(
+                context, arguments.f, arguments.y, arguments.center_output);
+        } else if constexpr (Product
+            == DynamicsProduct::centroidal_map_transpose_matvec_vjp_from_center) {
+            algorithm_core::centroidal_map_transpose_matvec_vjp_from_center(
+                context, arguments.center, arguments.f, arguments.x, arguments.q_bar, arguments.h);
         } else if constexpr (Product == DynamicsProduct::centroidal_momentum_time_variation
             || Product == DynamicsProduct::centroidal_momentum_time_variation_jvp
             || Product == DynamicsProduct::centroidal_momentum_time_variation_vjp) {

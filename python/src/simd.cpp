@@ -3610,6 +3610,48 @@ namespace articulus_py
                 },
                 "workspace"_a, "q"_a, "v"_a, "center"_a, "h_bar"_a, nb::kw_only(),
                 "release_gil"_a = true);
+            sub.def(
+                "_centroidal_map_transpose_matvec_keep_center",
+                [](B& b, const In2<T>& q, const In2<T>& f, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pf = input(b, f, 6, "f");
+                    VecOut<T> y(b, b.nv());
+                    const std::size_t entries = b.robots() * 6 + version_entries<T>;
+                    auto kept = std::make_unique<KeptBuffer<T>>(entries);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::detail::centroidal_map_transpose_matvec_keep_center(
+                            b.model(), b.workspace, pq, pf, y.data(), kept->values);
+                        const std::uint64_t version = b.parameter_version;
+                        std::memcpy(kept->values + b.robots() * 6, &version, sizeof(version));
+                    });
+                    return nb::make_tuple(y.object,
+                        nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(
+                            kept->values, { entries }, kept->owner)));
+                },
+                "workspace"_a, "q"_a, "f"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_centroidal_map_transpose_matvec_vjp_from_center",
+                [](B& b, const In2<T>& q, const In2<T>& f, const FactorStorage<T>& kept,
+                    const In2<T>& y_bar, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pf = input(b, f, 6, "f");
+                    const T* py_bar = input(b, y_bar, b.nv(), "y_bar");
+                    require(kept.shape(0) == b.robots() * 6 + version_entries<T>,
+                        "center: wrong size for this workspace");
+                    VecOut<T> q_bar(b, b.nv()), f_bar(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        if (stored_version(kept.data() + b.robots() * 6) != b.parameter_version) {
+                            throw std::runtime_error(
+                                "the workspace's per-robot parameters changed between forward "
+                                "and backward; run backward before uploading new ones");
+                        }
+                        simd::detail::centroidal_map_transpose_matvec_vjp_from_center(b.model(),
+                            b.workspace, pq, kept.data(), pf, py_bar, q_bar.data(), f_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, f_bar.object);
+                },
+                "workspace"_a, "q"_a, "f"_a, "center"_a, "y_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
             // Private (articulus.torch): rnea also returning its kept state and the parameter
             // version in one array (the state's packs, then the version, as for aba above), and
             // rnea_vjp from it.

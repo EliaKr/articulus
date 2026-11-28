@@ -16,9 +16,9 @@ namespace articulus::detail::algorithm_core
         using value_type = typename Context::value_type;
         const auto center = composite_center(context, nullptr);
         const SpatialForce<value_type> f = context.load_frame_force(f_input, 0);
-        const auto wrench = world_momentum(context, x);
+        const auto wrench = add_world_momentum_cotangent<true>(
+            context, x, twist_at_origin(f, center.com), q_bar, x_bar);
         store_wrench(context, h, wrench_at_center(wrench, center.com));
-        add_world_momentum_cotangent(context, x, twist_at_origin(f, center.com), q_bar, x_bar);
         const value_type inverse = value_type(typename Context::scalar_type(1)) / center.mass;
         add_world_translation_transpose(context, f.torque.cross(wrench.force) * inverse, q_bar);
     }
@@ -53,6 +53,43 @@ namespace articulus::detail::algorithm_core
         const SpatialForce<value_type> f = context.load_frame_force(f_input, 0);
         add_world_momentum_cotangent(context, x, twist_at_origin(f, kept.torque), q_bar, x_bar);
         add_world_translation_transpose(context, f.torque.cross(kept.force), q_bar);
+    }
+
+    // y += A_G(q)^T f, also storing (c, (1 / M, 0, 0)) in `center` (one 6-vector in the frame
+    // arrays' layout): all that centroidal_map_transpose_matvec_vjp_from_center needs of the
+    // forward.
+    template <class Context>
+    ARTICULUS_HD void centroidal_map_transpose_matvec_keep_center(Context& context,
+        const typename Context::scalar_type* f_input, typename Context::scalar_type* y,
+        typename Context::scalar_type* center)
+    {
+        using value_type = typename Context::value_type;
+        const auto composite = composite_center(context, nullptr);
+        add_world_map_transpose(
+            context, twist_at_origin(context.load_frame_force(f_input, 0), composite.com), y);
+        const value_type inverse = value_type(typename Context::scalar_type(1)) / composite.mass;
+        store_wrench(context, center,
+            SpatialForce<value_type> {
+                composite.com, Vec3<value_type> { inverse, value_type { }, value_type { } } });
+    }
+
+    // The cotangents (q_bar, f_bar = A_G y_bar) of y = A_G(q)^T f from what
+    // centroidal_map_transpose_matvec_keep_center stored for the same q: no composite center sweep
+    // and no recomputation of y.
+    template <class Context>
+    ARTICULUS_HD void centroidal_map_transpose_matvec_vjp_from_center(Context& context,
+        const typename Context::scalar_type* center, const typename Context::scalar_type* f_input,
+        const typename Context::scalar_type* y_bar, typename Context::scalar_type* q_bar,
+        typename Context::scalar_type* f_bar)
+    {
+        using value_type = typename Context::value_type;
+        const SpatialForce<value_type> kept = context.load_frame_force(center, 0);
+        const SpatialForce<value_type> f = context.load_frame_force(f_input, 0);
+        const auto wrench = add_world_momentum_cotangent<true>(
+            context, y_bar, twist_at_origin(f, kept.torque), q_bar, nullptr);
+        store_wrench(context, f_bar, wrench_at_center(wrench, kept.torque));
+        add_world_translation_transpose(
+            context, f.torque.cross(wrench.force) * kept.force.x, q_bar);
     }
 
     // y = dA_G(q, w) x and the gradients of f . y onto q_bar, w_bar and x_bar: the program at the

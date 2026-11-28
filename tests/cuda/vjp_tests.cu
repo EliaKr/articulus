@@ -839,6 +839,50 @@ void test_cuda_centroidal_momentum_vjp_from_center(const articulus::Model<T>& mo
         expect_near(q_bar[i], q_bar_reference[i], tolerance, "CUDA kept-center CMM q_bar");
         expect_near(v_bar[i], v_bar_reference[i], tolerance, "CUDA kept-center CMM v_bar");
     }
+
+    // Also test centroidal_map_transpose_matvec keep_center / vjp_from_center.
+    articulus::cuda::detail::check(
+        cudaMalloc(&device, 3 * wrenches * sizeof(T)), "cudaMalloc kept center transpose");
+    T* const device_f = device;
+    T* const device_f_bar = device + wrenches;
+    T* const center_t = device + 2 * wrenches;
+    articulus::cuda::detail::check(
+        cudaMemcpy(device_f, h_bar.data(), wrenches * sizeof(T), cudaMemcpyHostToDevice),
+        "cudaMemcpy f");
+    batch.upload_state(state);
+    batch.upload_tau_bar(state.v);
+    articulus::cuda::centroidal_map_transpose_matvec_vjp(
+        device_model, batch, device_f, device_f_bar, nullptr);
+    sync();
+    std::vector<T> y_ref, q_bar_t_ref;
+    batch.download(batch.tau_data(), y_ref);
+    batch.download(batch.rnea_vjp_q_bar_device(), q_bar_t_ref);
+    const std::vector<T> f_bar_ref = download(device_f_bar);
+
+    articulus::cuda::detail::centroidal_map_transpose_matvec_keep_center(
+        device_model, batch, device_f, center_t, nullptr);
+    sync();
+    std::vector<T> y_kept;
+    batch.download(batch.tau_data(), y_kept);
+    batch.upload_state(other);
+    articulus::cuda::centroidal_map_transpose_matvec(device_model, batch, device_f, nullptr);
+    batch.upload_state(state);
+    batch.upload_tau_bar(state.v);
+    articulus::cuda::detail::centroidal_map_transpose_matvec_vjp_from_center(
+        device_model, batch, center_t, device_f, device_f_bar, nullptr);
+    sync();
+    std::vector<T> q_bar_t;
+    batch.download(batch.rnea_vjp_q_bar_device(), q_bar_t);
+    const std::vector<T> f_bar = download(device_f_bar);
+    cudaFree(device);
+
+    for (std::size_t i = 0; i < y_ref.size(); ++i) {
+        expect_near(y_kept[i], y_ref[i], tolerance, "CUDA kept-center A_G^T f y");
+        expect_near(q_bar_t[i], q_bar_t_ref[i], tolerance, "CUDA kept-center A_G^T f q_bar");
+    }
+    for (std::size_t i = 0; i < wrenches; ++i) {
+        expect_near(f_bar[i], f_bar_ref[i], tolerance, "CUDA kept-center A_G^T f f_bar");
+    }
 }
 
 template <class T> void test_cuda_centroidal_momentum_vjp_from_center_models()

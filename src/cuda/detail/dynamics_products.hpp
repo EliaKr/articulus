@@ -75,6 +75,12 @@ namespace articulus::cuda::detail
                 return batch.automatic_centroidal_map_transpose_matvec_threads_;
             } else if constexpr (Product == DynamicsProduct::centroidal_map_transpose_matvec_jvp) {
                 return batch.automatic_centroidal_map_transpose_matvec_jvp_threads_;
+            } else if constexpr (Product
+                == DynamicsProduct::centroidal_map_transpose_matvec_keep_center) {
+                return batch.automatic_dynamics_product_extra_threads_[0];
+            } else if constexpr (Product
+                == DynamicsProduct::centroidal_map_transpose_matvec_vjp_from_center) {
+                return batch.automatic_dynamics_product_extra_threads_[1];
             } else if constexpr (Product == DynamicsProduct::centroidal_momentum_time_variation) {
                 return batch.automatic_centroidal_momentum_time_variation_threads_;
             } else if constexpr (Product

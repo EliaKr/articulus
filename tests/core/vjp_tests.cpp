@@ -539,6 +539,25 @@ namespace articulus_test::scalar_vjp
                 expect_near(q_bar[i], q_bar_reference[i], T(1e-10), "kept-center CMM q_bar");
                 expect_near(v_bar[i], v_bar_reference[i], T(1e-10), "kept-center CMM v_bar");
             }
+
+            std::vector<T> y_ref(n), q_bar_t_ref(n), f_bar_ref(6);
+            articulus::centroidal_map_transpose_matvec_vjp(model, workspace, vjp, q.data(),
+                v.data(), h_bar.data(), y_ref.data(), q_bar_t_ref.data(), f_bar_ref.data());
+            std::vector<T> y(n), y_other(n), q_bar_t(n), f_bar(6);
+            articulus::detail::centroidal_map_transpose_matvec_keep_center(
+                model.view(), workspace, q.data(), h_bar.data(), y.data(), center.data());
+            articulus::centroidal_map_transpose_matvec(
+                model, workspace, q_other.data(), h_bar.data(), y_other.data());
+            articulus::detail::centroidal_map_transpose_matvec_vjp_from_center(model.view(),
+                workspace, q.data(), center.data(), h_bar.data(), v.data(), q_bar_t.data(),
+                f_bar.data());
+            for (std::size_t i = 0; i < n; ++i) {
+                expect_near(y[i], y_ref[i], T(1e-12), "kept-center A_G^T f y");
+                expect_near(q_bar_t[i], q_bar_t_ref[i], T(1e-10), "kept-center A_G^T f q_bar");
+            }
+            for (std::size_t i = 0; i < 6; ++i) {
+                expect_near(f_bar[i], f_bar_ref[i], T(1e-10), "kept-center A_G^T f f_bar");
+            }
         };
 
         check(make_scalar_chain());

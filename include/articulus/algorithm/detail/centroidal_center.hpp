@@ -41,4 +41,36 @@ namespace articulus::detail
             model, workspace, nullptr, nullptr, q, arguments);
     }
 
+    // centroidal_map_transpose_matvec(), also writing (c, (1 / M, 0, 0)) into `center` (6 values).
+    template <class T>
+    void centroidal_map_transpose_matvec_keep_center(
+        const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* f, T* y, T* center)
+    {
+        require_coordinate_arrays(model, y);
+        DynamicsProductArguments<T> arguments;
+        arguments.f = f;
+        arguments.y = y;
+        arguments.center_output = center;
+        run_dynamics_product<DynamicsProduct::centroidal_map_transpose_matvec_keep_center>(
+            model, workspace, nullptr, nullptr, q, arguments);
+    }
+
+    // centroidal_map_transpose_matvec_vjp()'s q_bar and f_bar from what
+    // centroidal_map_transpose_matvec_keep_center() left in `center` for the same q.
+    template <class T>
+    void centroidal_map_transpose_matvec_vjp_from_center(const ModelView<T>& model,
+        Workspace<T>& workspace, const T* q, const T* center, const T* f, const T* y_bar, T* q_bar,
+        T* f_bar)
+    {
+        require_coordinate_arrays(model, y_bar, q_bar);
+        DynamicsProductArguments<T> arguments;
+        arguments.center = center;
+        arguments.f = f;
+        arguments.x = y_bar;
+        arguments.q_bar = q_bar;
+        arguments.h = f_bar;
+        run_dynamics_product<DynamicsProduct::centroidal_map_transpose_matvec_vjp_from_center>(
+            model, workspace, nullptr, nullptr, q, arguments);
+    }
+
 } // namespace articulus::detail

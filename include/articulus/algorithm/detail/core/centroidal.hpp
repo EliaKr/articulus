@@ -255,10 +255,11 @@ namespace articulus::detail::algorithm_core
     }
 
     // q_bar += the gradient in q of twist . H(q, input), and, when not null, x_bar += A_W^T twist.
-    // velocity() = V_i, acceleration() = m_i, force() = P_i, articulated_bias() = G_i.
-    template <class Context>
-    ARTICULUS_HD void add_world_momentum_cotangent(Context& context,
-        const typename Context::scalar_type* input,
+    // With ReturnWorldMomentum, also returns H(q, input) from the same sweep (using c() to sum
+    // I_i V_i). velocity() = V_i, acceleration() = m_i, force() = P_i, articulated_bias() = G_i.
+    template <bool ReturnWorldMomentum = false, class Context>
+    ARTICULUS_HD SpatialForce<typename Context::value_type> add_world_momentum_cotangent(
+        Context& context, const typename Context::scalar_type* input,
         const SpatialMotion<typename Context::value_type>& twist,
         typename Context::scalar_type* q_bar, typename Context::scalar_type* x_bar)
     {
@@ -276,12 +277,19 @@ namespace articulus::detail::algorithm_core
                 const auto& V_i = context.velocity(body);
                 const auto& m_i = context.acceleration(body);
                 const auto p = inertia.mul(m_i);
+                const auto hv = inertia.mul(V_i);
                 context.force(body) = p;
                 context.articulated_bias(body)
-                    = force_negated(cross_force(m_i, inertia.mul(V_i)) + cross_force(V_i, p));
+                    = force_negated(cross_force(m_i, hv) + cross_force(V_i, p));
+                if constexpr (ReturnWorldMomentum) {
+                    context.c(body) = as_motion(hv);
+                }
             } else {
                 context.force(body) = SpatialForce<value_type> { };
                 context.articulated_bias(body) = SpatialForce<value_type> { };
+                if constexpr (ReturnWorldMomentum) {
+                    context.c(body) = SpatialMotion<value_type> { };
+                }
             }
         }
         for (int body = context.body_count() - 1; body >= 1; --body) {
@@ -294,6 +302,15 @@ namespace articulus::detail::algorithm_core
             context.force(parent) += X.apply_force_to_parent(context.force(body));
             context.articulated_bias(parent)
                 += X.apply_force_to_parent(context.articulated_bias(body));
+            if constexpr (ReturnWorldMomentum) {
+                context.c(parent) = as_motion(as_force(context.c(parent))
+                    + X.apply_force_to_parent(as_force(context.c(body))));
+            }
+        }
+        if constexpr (ReturnWorldMomentum) {
+            return context.xup(0).apply_force_to_parent(as_force(context.c(0)));
+        } else {
+            return SpatialForce<value_type> { };
         }
     }
 

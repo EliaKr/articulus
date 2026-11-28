@@ -844,6 +844,8 @@ namespace articulus::cuda
                 std::begin(automatic_contact_threads_), std::end(automatic_contact_threads_), 0);
             std::fill(std::begin(automatic_constraint_threads_),
                 std::end(automatic_constraint_threads_), 0);
+            std::fill(std::begin(automatic_dynamics_product_extra_threads_),
+                std::end(automatic_dynamics_product_extra_threads_), 0);
             automatic_coriolis_matvec_threads_ = 0;
             automatic_coriolis_transpose_matvec_threads_ = 0;
             automatic_coriolis_matvec_jvp_threads_ = 0;
@@ -2654,6 +2656,7 @@ namespace articulus::cuda
         int automatic_nonlinear_effects_vjp_threads_ { };
         // contact_jacobian, J_c^T lambda and the contact accelerations, with their JVPs and VJPs.
         int automatic_contact_threads_[7] { };
+        int automatic_dynamics_product_extra_threads_[16] { };
         int automatic_coriolis_matvec_threads_ { };
         int automatic_coriolis_transpose_matvec_threads_ { };
         int automatic_coriolis_matvec_jvp_threads_ { };

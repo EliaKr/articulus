@@ -4322,6 +4322,44 @@ namespace articulus_py
                 "batch"_a, "center"_a, "entries"_a, "h_bar"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none());
             m.def(
+                "_centroidal_map_transpose_matvec_keep_center_cuda",
+                [](B& b, const CudaIn2<T>& f, std::uintptr_t center, std::size_t entries,
+                    std::uintptr_t stream, nb::handle out) {
+                    require(entries == b.robots() * 6, "kept center: wrong size for this batch");
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    const Outputs<T> outputs(
+                        out, 1, b.robots(), b.model.device_id, to_stream(stream));
+                    CallArrays<T> arrays(b, outputs, cuda_stream);
+                    arrays.output(0, cu::BatchArray::tau);
+                    cu::detail::centroidal_map_transpose_matvec_keep_center(b.model.device, b.batch,
+                        f.data(), reinterpret_cast<T*>(center), cuda_stream);
+                    return arrays.result(0);
+                },
+                "batch"_a, "f"_a, "center"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
+                "_centroidal_map_transpose_matvec_vjp_from_center_cuda",
+                [](B& b, std::uintptr_t center, std::size_t entries, const CudaIn2<T>& f,
+                    std::uintptr_t stream, nb::handle out) {
+                    require(entries == b.robots() * 6, "kept center: wrong size for this batch");
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    const Outputs<T> outputs(
+                        out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                    CallArrays<T> arrays(b, outputs, cuda_stream);
+                    arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
+                    nb::object f_bar_out = outputs.tensor(1, 6);
+                    cu::detail::centroidal_map_transpose_matvec_vjp_from_center(b.model.device,
+                        b.batch, reinterpret_cast<const T*>(center), f.data(),
+                        cuda_tensor_data<T>(f_bar_out), cuda_stream);
+                    return nb::make_tuple(arrays.result(0), f_bar_out);
+                },
+                "batch"_a, "center"_a, "entries"_a, "f"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none());
+            m.def(
                 "centroidal_map_matvec_vjp_cuda",
                 [](B& b, const CudaIn2<T>& h_bar, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
