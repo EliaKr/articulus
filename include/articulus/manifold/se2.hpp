@@ -159,7 +159,7 @@ namespace articulus
         // operation that a planar embedding preserves exactly.
         ARTICULUS_HD SE3<T> to_se3() const
         {
-            return { SO3<T>::exp({ T(0), T(0), rotation.angle }),
+            return { SO3<T>(Mat3<T>::rotation_z(rotation.angle)),
                 { translation.x, translation.y, T(0) } };
         }
 
@@ -284,7 +284,7 @@ namespace articulus
         // clang-format on
         ARTICULUS_HD static Twist3<T> log(const SE2& p, const SE2& q)
         {
-            return from_twist6(SE3<T>::log(p.to_se3(), q.to_se3()));
+            return (q.inverse() * p).log();
         }
 
         // clang-format off

@@ -272,30 +272,25 @@ namespace articulus::detail::algorithm_core
             for (int row = 0; row < dimension; ++row) {
                 // F_j = Ic_w(j) * S_w(j): force = m lin - h x w,
                 // torque = I_o w + h x lin. M[i, j] = <S_w(i), F_j> for every
-                // ancestor-or-self column i.
-                const SpatialMotion<value_type>& s = context.world_subspace(velocity_index + row);
+                // ancestor-or-self column i <= j (own columns are last in ancestor_column).
+                const int row_column = velocity_index + row;
+                const SpatialMotion<value_type>& s = context.world_subspace(row_column);
                 const Vec3<value_type> force
                     = s.linear * composite.mass - composite.center.cross(s.angular);
                 const Vec3<value_type> torque
                     = composite.inertia_com * s.angular + composite.center.cross(s.linear);
-                for (int index = column_begin; index < column_end; ++index) {
+                const int row_end = column_end - dimension + row + 1;
+                for (int index = column_begin; index < row_end; ++index) {
                     const int global_column = context.ancestor_column(index);
-                    if constexpr (context_maps_pairs<Context>::value) {
-                        // Each unordered pair once (accumulated, see store_mass_matrix_pair).
-                        if (global_column > velocity_index + row) {
-                            continue;
-                        }
-                    }
                     const SpatialMotion<value_type>& t = context.world_subspace(global_column);
                     const value_type value = t.angular.dot(torque) + t.linear.dot(force);
                     if constexpr (context_maps_pairs<Context>::value) {
-                        context.store_mass_matrix_pair(
-                            M, velocity_index + row, global_column, value);
+                        context.store_mass_matrix_pair(M, row_column, global_column, value);
                     } else {
-                        context.store_mass_matrix_entry(
-                            M, velocity_index + row, global_column, value);
-                        context.store_mass_matrix_entry(
-                            M, global_column, velocity_index + row, value);
+                        context.store_mass_matrix_entry(M, row_column, global_column, value);
+                        if (global_column != row_column) {
+                            context.store_mass_matrix_entry(M, global_column, row_column, value);
+                        }
                     }
                 }
             }

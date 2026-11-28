@@ -293,7 +293,6 @@ namespace articulus
                 (rotation(1, 0) - rotation(0, 1)) * T(0.5),
             };
             const T antisymmetric_squared = antisymmetric.squared_norm();
-            const T sine = math::sqrt(antisymmetric_squared);
             const T raw_cosine = (rotation.trace() - T(1)) * T(0.5);
             const T cosine = raw_cosine < T(-1) ? T(-1) : (raw_cosine > T(1) ? T(1) : raw_cosine);
 
@@ -306,6 +305,7 @@ namespace articulus
                 return antisymmetric * scale;
             }
 
+            const T sine = math::sqrt(antisymmetric_squared);
             const T theta = math::atan2(sine, cosine);
             if (cosine < T(0) && antisymmetric_squared < math::constants<T>::near_pi_squared) {
                 // The antisymmetric part vanishes at pi. Recover the axis from

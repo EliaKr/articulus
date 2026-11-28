@@ -482,17 +482,22 @@ namespace articulus::simd
 namespace articulus::simd::detail
 {
 
+    template <class PackType> struct SinCosPair
+    {
+        PackType sine;
+        PackType cosine;
+    };
+
     // These declarations deliberately use Articulus' Pack type rather than
     // exposing SLEEF's vector ABI in a public header. The definitions live in
     // the private static SIMD math target.
     Pack<float, 8> sleef_sin(Pack<float, 8> value) noexcept;
     Pack<float, 8> sleef_cos(Pack<float, 8> value) noexcept;
-    void sleef_sincos(Pack<float, 8> value, Pack<float, 8>& sine, Pack<float, 8>& cosine) noexcept;
+    SinCosPair<Pack<float, 8>> sleef_sincos(Pack<float, 8> value) noexcept;
     Pack<float, 8> sleef_atan2(Pack<float, 8> y, Pack<float, 8> x) noexcept;
     Pack<double, 4> sleef_sin(Pack<double, 4> value) noexcept;
     Pack<double, 4> sleef_cos(Pack<double, 4> value) noexcept;
-    void sleef_sincos(
-        Pack<double, 4> value, Pack<double, 4>& sine, Pack<double, 4>& cosine) noexcept;
+    SinCosPair<Pack<double, 4>> sleef_sincos(Pack<double, 4> value) noexcept;
     Pack<double, 4> sleef_atan2(Pack<double, 4> y, Pack<double, 4> x) noexcept;
 
 } // namespace articulus::simd::detail
@@ -563,9 +568,13 @@ namespace articulus::math
     {
 #if defined(ARTICULUS_USE_SLEEF) && defined(__AVX2__)
         if constexpr (std::is_same_v<T, float> && Width == 8) {
-            simd::detail::sleef_sincos(value, sine, cosine);
+            const auto pair = simd::detail::sleef_sincos(value);
+            sine = pair.sine;
+            cosine = pair.cosine;
         } else if constexpr (std::is_same_v<T, double> && Width == 4) {
-            simd::detail::sleef_sincos(value, sine, cosine);
+            const auto pair = simd::detail::sleef_sincos(value);
+            sine = pair.sine;
+            cosine = pair.cosine;
         } else
 #endif
         {

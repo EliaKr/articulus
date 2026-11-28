@@ -22,11 +22,13 @@ namespace articulus::simd::detail
         return result;
     }
 
-    void sleef_sincos(Pack<float, 8> value, Pack<float, 8>& sine, Pack<float, 8>& cosine) noexcept
+    SinCosPair<Pack<float, 8>> sleef_sincos(Pack<float, 8> value) noexcept
     {
         const Sleef___m256_2 result = Sleef_sincosf8_u10(value.value);
-        sine.value = result.x;
-        cosine.value = result.y;
+        SinCosPair<Pack<float, 8>> pair;
+        pair.sine.value = result.x;
+        pair.cosine.value = result.y;
+        return pair;
     }
 
     Pack<float, 8> sleef_atan2(Pack<float, 8> y, Pack<float, 8> x) noexcept
@@ -50,12 +52,13 @@ namespace articulus::simd::detail
         return result;
     }
 
-    void sleef_sincos(
-        Pack<double, 4> value, Pack<double, 4>& sine, Pack<double, 4>& cosine) noexcept
+    SinCosPair<Pack<double, 4>> sleef_sincos(Pack<double, 4> value) noexcept
     {
         const Sleef___m256d_2 result = Sleef_sincosd4_u10(value.value);
-        sine.value = result.x;
-        cosine.value = result.y;
+        SinCosPair<Pack<double, 4>> pair;
+        pair.sine.value = result.x;
+        pair.cosine.value = result.y;
+        return pair;
     }
 
     Pack<double, 4> sleef_atan2(Pack<double, 4> y, Pack<double, 4> x) noexcept
