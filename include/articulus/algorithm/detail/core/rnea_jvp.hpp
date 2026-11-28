@@ -131,12 +131,8 @@ namespace articulus::detail::algorithm_core
             const int parent = context.parent(body);
             if (parent >= 0) {
                 const auto generator = context.joint_motion_tangent(body);
-                const auto defect = context.xup(body).apply_force_to_parent(
-                    cross_force(generator, context.force(body)));
-                context.tangent_force(parent)
-                    += context.xup(body).apply_force_to_parent(context.tangent_force(body));
-                context.tangent_force(parent).torque += defect.torque;
-                context.tangent_force(parent).force += defect.force;
+                context.tangent_force(parent) += context.xup(body).apply_force_to_parent(
+                    context.tangent_force(body) + cross_force(generator, context.force(body)));
             }
         }
     }

@@ -489,17 +489,19 @@ namespace articulus::detail::algorithm_core
         using matrix = SpatialMatrix6<value_type>;
         const bool coriolis = C != nullptr || dC != nullptr;
         const bool centroidal = rate != nullptr || drate != nullptr;
-        CompositeCenter<value_type> center { };
-        if (centroidal) {
-            center = composite_center(context, v);
-        }
+        const bool rate_only = centroidal && !coriolis;
         compute_world_frame(context);
-        if (centroidal) {
-            center.com = shifted_center_of_mass(context, center.mass);
-        }
+        value_type total_mass { };
+        Vec3<value_type> total_moment { }, total_linear_momentum { };
         Vec3<value_type> moment_tangent { }, momentum_tangent { };
         for (int body = 0; body < context.body_count(); ++body) {
             if (!body_moves(context, body)) {
+                if (centroidal && body >= 1) {
+                    const auto in = context.inertia(body);
+                    const auto& wt = context.minv_world_transform(body);
+                    total_mass = total_mass + in.mass;
+                    total_moment += (wt.r + wt.E.transpose() * in.center) * in.mass;
+                }
                 continue;
             }
             const int parent = context.parent(body);
@@ -524,10 +526,16 @@ namespace articulus::detail::algorithm_core
             const matrix inertia_tangent = rigid_tangent(inertia, w);
             context.inertia6(body) = inertia;
             context.tangent_inertia6(body) = inertia_tangent;
-            context.coriolis6(body) = coriolis_body_matrix_transposed(velocity, inertia);
-            context.tangent_coriolis6(body)
-                = coriolis_body_matrix_transposed(velocity_tangent, inertia)
-                + coriolis_body_matrix_transposed(velocity, inertia_tangent);
+            if (rate_only) {
+                context.coriolis6(body) = rigid_tangent(inertia, velocity);
+                context.tangent_coriolis6(body) = rigid_tangent(inertia, velocity_tangent)
+                    + rigid_tangent(inertia_tangent, velocity);
+            } else {
+                context.coriolis6(body) = coriolis_body_matrix_transposed(velocity, inertia);
+                context.tangent_coriolis6(body)
+                    = coriolis_body_matrix_transposed(velocity_tangent, inertia)
+                    + coriolis_body_matrix_transposed(velocity, inertia_tangent);
+            }
             for (int column = 0; column < dimension; ++column) {
                 const int k = vi + column;
                 const motion s_k = context.world_subspace(k);
@@ -535,16 +543,25 @@ namespace articulus::detail::algorithm_core
                 context.coord_e(k) = cross_motion(velocity_tangent, s_k)
                     + cross_motion(velocity, context.coord_c0(k));
             }
-            if (centroidal) {
+            if (centroidal && body >= 1) {
+                total_mass = total_mass + inertia(3, 3);
+                total_moment += Vec3<value_type> { inertia(2, 4), inertia(0, 5), inertia(1, 3) };
+                total_linear_momentum += inertia.mul(velocity).force;
                 moment_tangent += Vec3<value_type> { inertia_tangent(2, 4), inertia_tangent(0, 5),
                     inertia_tangent(1, 3) };
                 momentum_tangent
                     += (inertia_tangent.mul(velocity) + inertia.mul(velocity_tangent)).force;
             }
         }
+        CompositeCenter<value_type> center { };
         const value_type inverse_mass = centroidal
-            ? value_type(typename Context::scalar_type(1)) / center.mass
+            ? value_type(typename Context::scalar_type(1)) / total_mass
             : value_type { };
+        if (centroidal) {
+            center.mass = total_mass;
+            center.com = total_moment * inverse_mass;
+            center.rate = total_linear_momentum * inverse_mass;
+        }
         const Vec3<value_type> com_tangent = moment_tangent * inverse_mass;
         const Vec3<value_type> com_rate_tangent = momentum_tangent * inverse_mass;
         const int nv = context.velocity_dimension();
@@ -568,13 +585,32 @@ namespace articulus::detail::algorithm_core
                 const motion ds_k = context.coord_dv(k);
                 const motion turned_k = context.coord_c0(k);
                 const motion dds_k = context.coord_e(k);
+                if (rate_only) {
+                    const force r = Ic.mul(ds_k) + Bt.mul(s_k);
+                    const force G = Ic.mul(s_k);
+                    if (rate != nullptr) {
+                        context.add_frame_motion(rate, k,
+                            motion {
+                                r.torque - center.com.cross(r.force) - center.rate.cross(G.force),
+                                r.force });
+                    }
+                    if (drate != nullptr) {
+                        const force dr
+                            = dIc.mul(ds_k) + Ic.mul(dds_k) + dBt.mul(s_k) + Bt.mul(turned_k);
+                        const force dG = dIc.mul(s_k) + Ic.mul(turned_k);
+                        context.add_frame_motion(drate, k,
+                            motion { dr.torque - com_tangent.cross(r.force)
+                                    - center.com.cross(dr.force) - com_rate_tangent.cross(G.force)
+                                    - center.rate.cross(dG.force),
+                                dr.force });
+                    }
+                    continue;
+                }
                 const force F = Ic.mul(ds_k) + Bt.transpose_mul(s_k);
-                const force dF = dIc.mul(ds_k) + Ic.mul(dds_k) + dBt.transpose_mul(s_k)
-                    + Bt.transpose_mul(turned_k);
-                const force G = Ic.mul(s_k);
-                const force H = Bt.mul(s_k);
-                const force dG = dIc.mul(s_k) + Ic.mul(turned_k);
-                const force dH = dBt.mul(s_k) + Bt.mul(turned_k);
+                const force dF = (dC != nullptr || drate != nullptr)
+                    ? (dIc.mul(ds_k) + Ic.mul(dds_k) + dBt.transpose_mul(s_k)
+                          + Bt.transpose_mul(turned_k))
+                    : force { };
                 if (coriolis) {
                     for (int index = begin; index < end; ++index) {
                         const int j = context.ancestor_column(index);
@@ -588,37 +624,51 @@ namespace articulus::detail::algorithm_core
                                     + motion_force_dot(s_j, dF));
                         }
                     }
-                    for (int index = begin; index < above_end; ++index) {
-                        const int j = context.ancestor_column(index);
-                        const motion s_j = context.world_subspace(j);
-                        const motion ds_j = context.coord_dv(j);
-                        if (C != nullptr) {
-                            context.add_frame_entry(
-                                C, k, nv, j, motion_force_dot(ds_j, G) + motion_force_dot(s_j, H));
-                        }
-                        if (dC != nullptr) {
-                            context.add_frame_entry(dC, k, nv, j,
-                                motion_force_dot(context.coord_e(j), G) + motion_force_dot(ds_j, dG)
-                                    + motion_force_dot(context.coord_c0(j), H)
-                                    + motion_force_dot(s_j, dH));
-                        }
-                    }
                 }
-                if (centroidal) {
-                    const force r = F + H;
-                    const force dr = dF + dH;
-                    if (rate != nullptr) {
-                        context.add_frame_motion(rate, k,
-                            motion {
-                                r.torque - center.com.cross(r.force) - center.rate.cross(G.force),
-                                r.force });
+                if (above_end > begin || centroidal) {
+                    const force G = Ic.mul(s_k);
+                    const force H = Bt.mul(s_k);
+                    const force dG = (dC != nullptr || drate != nullptr)
+                        ? (dIc.mul(s_k) + Ic.mul(turned_k))
+                        : force { };
+                    const force dH = (dC != nullptr || drate != nullptr)
+                        ? (dBt.mul(s_k) + Bt.mul(turned_k))
+                        : force { };
+                    if (coriolis) {
+                        for (int index = begin; index < above_end; ++index) {
+                            const int j = context.ancestor_column(index);
+                            const motion s_j = context.world_subspace(j);
+                            const motion ds_j = context.coord_dv(j);
+                            if (C != nullptr) {
+                                context.add_frame_entry(C, k, nv, j,
+                                    motion_force_dot(ds_j, G) + motion_force_dot(s_j, H));
+                            }
+                            if (dC != nullptr) {
+                                context.add_frame_entry(dC, k, nv, j,
+                                    motion_force_dot(context.coord_e(j), G)
+                                        + motion_force_dot(ds_j, dG)
+                                        + motion_force_dot(context.coord_c0(j), H)
+                                        + motion_force_dot(s_j, dH));
+                            }
+                        }
                     }
-                    if (drate != nullptr) {
-                        context.add_frame_motion(drate, k,
-                            motion { dr.torque - com_tangent.cross(r.force)
-                                    - center.com.cross(dr.force) - com_rate_tangent.cross(G.force)
-                                    - center.rate.cross(dG.force),
-                                dr.force });
+                    if (centroidal) {
+                        const force r = F + H;
+                        const force dr = dF + dH;
+                        if (rate != nullptr) {
+                            context.add_frame_motion(rate, k,
+                                motion { r.torque - center.com.cross(r.force)
+                                        - center.rate.cross(G.force),
+                                    r.force });
+                        }
+                        if (drate != nullptr) {
+                            context.add_frame_motion(drate, k,
+                                motion { dr.torque - com_tangent.cross(r.force)
+                                        - center.com.cross(dr.force)
+                                        - com_rate_tangent.cross(G.force)
+                                        - center.rate.cross(dG.force),
+                                    dr.force });
+                        }
                     }
                 }
             }

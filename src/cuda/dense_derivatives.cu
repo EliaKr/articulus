@@ -32,7 +32,7 @@ namespace articulus::cuda
     namespace
     {
 
-        template <class T>
+        template <class T, bool HasCoriolis, bool HasRate>
         __global__ void dense_jvp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* dq, const T* dv, T* C, T* dC, T* rate, T* drate)
         {
@@ -45,7 +45,21 @@ namespace articulus::cuda
             detail::DynamicsContext<T, false> context { model, workspace, nullptr, nullptr, env,
                 nullptr, nullptr };
             context.frame_blocks = model.nv;
-            articulus::detail::algorithm_core::dense_jvp(context, v, dq, dv, C, dC, rate, drate);
+            articulus::detail::algorithm_core::dense_jvp(context, v, dq, dv,
+                HasCoriolis ? C : static_cast<T*>(nullptr),
+                HasCoriolis ? dC : static_cast<T*>(nullptr),
+                HasRate ? rate : static_cast<T*>(nullptr),
+                HasRate ? drate : static_cast<T*>(nullptr));
+        }
+
+        template <class T> auto pick_dense_jvp_kernel(T* C, T* dC, T* rate, T* drate)
+        {
+            const bool has_c = C != nullptr || dC != nullptr;
+            const bool has_r = rate != nullptr || drate != nullptr;
+            if (has_c) {
+                return has_r ? dense_jvp_kernel<T, true, true> : dense_jvp_kernel<T, true, false>;
+            }
+            return has_r ? dense_jvp_kernel<T, false, true> : dense_jvp_kernel<T, false, false>;
         }
 
         template <class T, bool HasCoriolis, bool HasRate>
@@ -191,11 +205,11 @@ namespace articulus::cuda
                 clear(dC, n * n * robots, stream);
                 clear(rate, n * 6 * robots, stream);
                 clear(drate, n * 6 * robots, stream);
-                detail::launch_kernel(batch, dense_jvp_kernel<T>, Access::jvp_threads(batch),
-                    stream, "dense JVP kernel launch", view, batch.workspace_view(),
-                    static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
-                    static_cast<const T*>(batch.dq_data()), static_cast<const T*>(batch.dv_data()),
-                    C, dC, rate, drate);
+                detail::launch_kernel(batch, pick_dense_jvp_kernel(C, dC, rate, drate),
+                    Access::jvp_threads(batch), stream, "dense JVP kernel launch", view,
+                    batch.workspace_view(), static_cast<const T*>(batch.q_data()),
+                    static_cast<const T*>(batch.v_data()), static_cast<const T*>(batch.dq_data()),
+                    static_cast<const T*>(batch.dv_data()), C, dC, rate, drate);
                 Access::invalidate(batch);
                 return;
             }
@@ -216,11 +230,13 @@ namespace articulus::cuda
             clear(outputs[1], nt * nt * robots, stream);
             clear(outputs[2], nt * 6 * robots, stream);
             clear(outputs[3], nt * 6 * robots, stream);
-            detail::launch_kernel(tree, dense_jvp_kernel<T>, Access::jvp_threads(tree), stream,
-                "dense JVP kernel launch", tree.model_view(), tree.workspace_view(),
-                static_cast<const T*>(tree.q_data()), static_cast<const T*>(tree.v_data()),
-                static_cast<const T*>(tree.dq_data()), static_cast<const T*>(tree.dv_data()),
-                outputs[0], outputs[1], outputs[2], outputs[3]);
+            detail::launch_kernel(tree,
+                pick_dense_jvp_kernel(outputs[0], outputs[1], outputs[2], outputs[3]),
+                Access::jvp_threads(tree), stream, "dense JVP kernel launch", tree.model_view(),
+                tree.workspace_view(), static_cast<const T*>(tree.q_data()),
+                static_cast<const T*>(tree.v_data()), static_cast<const T*>(tree.dq_data()),
+                static_cast<const T*>(tree.dv_data()), outputs[0], outputs[1], outputs[2],
+                outputs[3]);
             T* const destinations[4] = { C, dC, rate, drate };
             for (int index = 0; index < 4; ++index) {
                 if (destinations[index] != nullptr) {

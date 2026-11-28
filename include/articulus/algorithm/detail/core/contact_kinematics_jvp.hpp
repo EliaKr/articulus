@@ -33,15 +33,14 @@ namespace articulus::detail::algorithm_core
         }
     }
 
-    // dr along the context's dq, dv and da, after the gravity-free primal passes (and, with world
-    // coordinates, contact_world_transforms).
+    // dr along the context's dq, dv and da, assuming velocity(), gravity-free acceleration(),
+    // tangent_velocity() and gravity-free tangent_acceleration() are already populated (and, with
+    // world coordinates, contact_world_transforms).
     template <class Context>
-    ARTICULUS_HD void contact_acceleration_tangent(
+    ARTICULUS_HD void contact_acceleration_tangent_from_state(
         Context& context, typename Context::scalar_type* dr)
     {
         using value_type = typename Context::value_type;
-        forward_velocities_jvp(context);
-        forward_accelerations_jvp(context);
         const auto& set = *context.contact_set;
         if (set.has_world_coordinates()) {
             contact_pose_tangents(context);
@@ -75,6 +74,17 @@ namespace articulus::detail::algorithm_core
             }
             store_contact_motion(context, dr, contact, value);
         }
+    }
+
+    // dr along the context's dq, dv and da, after the gravity-free primal passes (and, with world
+    // coordinates, contact_world_transforms).
+    template <class Context>
+    ARTICULUS_HD void contact_acceleration_tangent(
+        Context& context, typename Context::scalar_type* dr)
+    {
+        forward_velocities_jvp(context);
+        forward_accelerations_jvp(context);
+        contact_acceleration_tangent_from_state(context, dr);
     }
 
     // r and dr along the context's dq, dv and da.

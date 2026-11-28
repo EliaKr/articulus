@@ -67,6 +67,103 @@ namespace articulus::detail::algorithm_core
                 tangent.force });
     }
 
+    // Fused y += A_W^T twist and dy += dA_W(q, dq)^T twist + A_W^T twist_tangent in one forward
+    // and one backward sweep. velocity() = T_i, acceleration() = m_i, c() = dm_i, force() = P_i,
+    // articulated_bias() = W_i + dP_i.
+    template <class Context>
+    ARTICULUS_HD void add_world_map_transpose_jvp(Context& context,
+        const typename Context::scalar_type* dq,
+        const SpatialMotion<typename Context::value_type>& twist,
+        const SpatialMotion<typename Context::value_type>& twist_tangent,
+        typename Context::scalar_type* y, typename Context::scalar_type* dy)
+    {
+        using value_type = typename Context::value_type;
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            const auto& X = context.xup(body);
+            context.velocity(body) = (parent >= 0 ? X.apply_motion(context.velocity(parent))
+                                                  : SpatialMotion<value_type> { })
+                + input_motion(context, body, dq);
+            context.acceleration(body)
+                = X.apply_motion(parent >= 0 ? context.acceleration(parent) : twist);
+            context.c(body) = X.apply_motion(parent >= 0 ? context.c(parent) : twist_tangent);
+            if (body >= 1) {
+                const auto inertia = context.inertia(body);
+                const auto& T_i = context.velocity(body);
+                const auto& m_i = context.acceleration(body);
+                const auto p = inertia.mul(m_i);
+                context.force(body) = p;
+                context.articulated_bias(body)
+                    = cross_force(T_i, p) + inertia.mul(context.c(body) - cross_motion(T_i, m_i));
+            } else {
+                context.force(body) = SpatialForce<value_type> { };
+                context.articulated_bias(body) = SpatialForce<value_type> { };
+            }
+        }
+        for (int body = context.body_count() - 1; body >= 1; --body) {
+            const auto& P = context.force(body);
+            add_column_products(context, body, P, y);
+            add_column_products(context, body,
+                force_difference(
+                    context.articulated_bias(body), cross_force(context.velocity(body), P)),
+                dy);
+            const int parent = context.parent(body);
+            const auto& X = context.xup(body);
+            context.force(parent) += X.apply_force_to_parent(P);
+            context.articulated_bias(parent)
+                += X.apply_force_to_parent(context.articulated_bias(body));
+        }
+    }
+
+    // Specialized version of add_world_map_transpose_jvp for pure-translation twists
+    // (0, linear) and (0, dlinear): transports only 3D linear vectors and avoids inertia.mul.
+    template <class Context>
+    ARTICULUS_HD void add_world_translation_transpose_jvp(Context& context,
+        const typename Context::scalar_type* dq, const Vec3<typename Context::value_type>& linear,
+        const Vec3<typename Context::value_type>& dlinear, typename Context::scalar_type* y,
+        typename Context::scalar_type* dy)
+    {
+        using value_type = typename Context::value_type;
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            const auto& X = context.xup(body);
+            context.velocity(body) = (parent >= 0 ? X.apply_motion(context.velocity(parent))
+                                                  : SpatialMotion<value_type> { })
+                + input_motion(context, body, dq);
+            const Vec3<value_type> g
+                = X.E * (parent >= 0 ? context.acceleration(parent).linear : linear);
+            const Vec3<value_type> dg = X.E * (parent >= 0 ? context.c(parent).linear : dlinear);
+            context.acceleration(body).linear = g;
+            context.c(body).linear = dg;
+            if (body >= 1) {
+                const auto inertia = context.inertia(body);
+                const auto& T_i = context.velocity(body);
+                const Vec3<value_type> f_g = g * inertia.mass;
+                const SpatialForce<value_type> p { inertia.center.cross(f_g), f_g };
+                const Vec3<value_type> f_u = (dg - T_i.angular.cross(g)) * inertia.mass;
+                const SpatialForce<value_type> pu { inertia.center.cross(f_u), f_u };
+                context.force(body) = p;
+                context.articulated_bias(body) = cross_force(T_i, p) + pu;
+            } else {
+                context.force(body) = SpatialForce<value_type> { };
+                context.articulated_bias(body) = SpatialForce<value_type> { };
+            }
+        }
+        for (int body = context.body_count() - 1; body >= 1; --body) {
+            const auto& P = context.force(body);
+            add_column_products(context, body, P, y);
+            add_column_products(context, body,
+                force_difference(
+                    context.articulated_bias(body), cross_force(context.velocity(body), P)),
+                dy);
+            const int parent = context.parent(body);
+            const auto& X = context.xup(body);
+            context.force(parent) += X.apply_force_to_parent(P);
+            context.articulated_bias(parent)
+                += X.apply_force_to_parent(context.articulated_bias(body));
+        }
+    }
+
     // y += A_G^T f, and dy += its tangent along (dq, df): dA_G(q, dq)^T f + A_G^T df.
     template <class Context>
     ARTICULUS_HD void centroidal_map_transpose_matvec_jvp(Context& context,
@@ -78,13 +175,10 @@ namespace articulus::detail::algorithm_core
         const auto center = composite_center(context, dq);
         const SpatialForce<value_type> f = context.load_frame_force(f_input, 0);
         const SpatialForce<value_type> df = context.load_frame_force(df_input, 0);
-        const auto twist = twist_at_origin(f, center.com);
-        add_world_map_transpose(context, twist, y);
-        add_world_rate_transpose(context, dq, twist, dy);
-        add_world_map_transpose(context,
+        add_world_map_transpose_jvp(context, dq, twist_at_origin(f, center.com),
             SpatialMotion<value_type> {
                 df.torque, df.force + center.rate.cross(f.torque) + center.com.cross(df.torque) },
-            dy);
+            y, dy);
     }
 
     // y = dA_G(q, w) x and dy its tangent along (dq, dw, dx), which is second order in q: the
@@ -248,11 +342,8 @@ namespace articulus::detail::algorithm_core
             context.tangent_force(parent) += X.apply_force_to_parent(dP + cross_force(s, P));
             context.force(parent) += X.apply_force_to_parent(P);
         }
-        const auto rate_twist = translation_twist(rate.cross(f.torque));
-        add_world_map_transpose(context, rate_twist, y);
-        add_world_rate_transpose(context, dq, rate_twist, dy);
-        add_world_map_transpose(
-            context, translation_twist(rate_tangent.cross(f.torque) + rate.cross(df.torque)), dy);
+        add_world_translation_transpose_jvp(context, dq, rate.cross(f.torque),
+            rate_tangent.cross(f.torque) + rate.cross(df.torque), y, dy);
     }
 
     // dh/dt and its tangent along the context's (dq, dv, da).
