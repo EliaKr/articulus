@@ -145,9 +145,9 @@ precision).
 
 | Algorithm | vs Pinocchio (`P`) | SIMD vs best Pinocchio | SIMD vs best CPU | CUDA f64 vs best Pinocchio | CUDA f64 vs best CPU | CUDA f32 vs best Pinocchio | CUDA f32 vs best CPU |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| RNEA | 1.94x – 2.31x | 3.01x – 3.50x | 1.88x – 2.04x | 3.17x – 3.52x | 1.86x – 2.22x | 7.49x – 10.34x | 4.16x – 6.75x |
-| ABA | 1.44x – 1.64x | 2.37x – 2.57x | 1.64x – 1.86x | 2.56x – 2.87x | 1.80x – 2.12x | 3.81x – 13.26x | 2.46x – 9.23x |
-| CRBA | 0.89x – 1.26x | 1.32x – 1.99x | 1.08x – 1.74x | 1.82x – 3.14x | 1.47x – 2.58x | 3.81x – 7.23x | 2.75x – 5.95x |
+| RNEA | 1.94x – 2.31x | 3.01x – 3.50x | 1.88x – 2.02x | 3.17x – 3.51x | 1.85x – 2.06x | 7.48x – 9.88x | 4.16x – 6.36x |
+| ABA | 1.44x – 1.64x | 2.37x – 2.57x | 1.64x – 1.78x | 2.56x – 3.02x | 1.85x – 1.94x | 4.14x – 15.27x | 2.71x – 10.63x |
+| CRBA | 0.89x – 1.22x | 1.32x – 1.99x | 1.08x – 1.74x | 1.80x – 3.12x | 1.62x – 2.57x | 4.37x – 7.10x | 3.82x – 5.84x |
 
 - **vs Pinocchio:** scalar RNEA/ABA are 1.44x–2.31x faster ($M^{-1}$ 1.01x–1.21x, CRBA 0.89x–1.26x);
   SIMD leads at both 128 and 4,096 robots, and CUDA extends the lead further at large batches.

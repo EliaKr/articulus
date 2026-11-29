@@ -204,7 +204,7 @@ def collect_joint_dynamics(args, output):
                     for r in res:
                         if r["mode"] != "compute":
                             continue
-                        if label == "SIMD" and r["backend"] != "SIMD":
+                        if label == "SIMD" and not r["backend"].startswith("SIMD"):
                             continue
                         rk = (label, r["model"], r["robots"], r["algorithm"])
                         times[vname][rk].append(float(r["ns_per_robot"]))
@@ -306,7 +306,7 @@ def main():
                       "--pose", "nominal", "--merge-fixed", "on", "--precision", "both",
                       "--samples", "3", "--warmup-ms", "5"]
         times, checksums = collect(args, "articulus_benchmarks", host_extra,
-                                   lambda row: row["backend"] in ("SIMD", "CPU")
+                                   lambda row: row["backend"].startswith(("SIMD", "CPU"))
                                    and row["mode"] == "compute",
                                    cpulist=args.host_cpus)
         m, text = summarize("host", times, checksums, args.output_dir, has_baseline)

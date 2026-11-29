@@ -7,7 +7,7 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 ## Snapshot
 
 - Date: 2026-11-29
-- Articulus revision: `8221a8c`
+- Articulus revision: `9db71ae`
 - Build type: `Release`
 - Runtime validation: disabled (`ARTICULUS_ENABLE_RUNTIME_VALIDATION=OFF`)
 - Compiler: GCC 16.2.1 (`-O3 -march=native`)
@@ -28,46 +28,46 @@ G1 (floating), neutral pose, compute: the fastest scheme of each library, ns per
 
     | Row | Articulus CPU | Pinocchio | frax CPU | Bard CPU | Articulus GPU | frax GPU | Bard GPU | GRiD |
     |---|---:|---:|---:|---:|---:|---:|---:|---:|
-    | RNEA | 1,211 (CPU) | 2,636 (Pinocchio) | 28,191 (frax) | 1,663,333 (Bard) | 55,555 (Articulus f32) | 111,613 (frax f32) | 4,958,202 (Bard f32) | 35,287 (GRiD f32) |
-    | ABA | 3,439 (CPU) | 5,167 (Pinocchio) | 39,891 (frax) | 3,636,615 (Bard) | 75,528 (Articulus f32) | 166,503 (frax f32) | 12,450,033 (Bard f32) | 73,594 (GRiD f32) |
-    | CRBA | 1,424 (CPU) | 1,516 (Pinocchio) | 26,097 (frax) | 2,377,565 (Bard) | 79,544 (Articulus f32) | 112,259 (frax f32) | 8,908,221 (Bard f32) | 22,457 (GRiD f32) |
-    | Minv | 4,005 (CPU) | 4,186 (Pinocchio) | 50,184 (frax) | - | 188,921 (Articulus f32) | 155,333 (frax f32) | - | 47,394 (GRiD f32) |
-    | Constrained-ABA | 5,759 (CPU) | - | - | - | 233,054 (Articulus f32) | - | - | - |
-    | AG | 987 (CPU) | 1,538 (Pinocchio) | - | - | 47,466 (Articulus f32) | - | - | 234,345 (GRiD f32) |
-    | RNEA-deriv | 8,624 (CPU) | 10,444 (Pinocchio) | 515,397 (frax) | 887,003,825 (Bard) | 250,628 (Articulus f32) | 311,401 (frax f32) | - | 73,777 (GRiD f32) |
-    | ABA-deriv | 15,735 (CPU) | 18,642 (Pinocchio) | 717,032 (frax) | 2,657,393,566 (Bard) | 835,272 (Articulus f32) | 393,672 (frax f32) | - | 105,683 (GRiD f32) |
-    | RNEA-vjp | 2,994 (CPU) | - | 76,159 (frax) | - | 108,660 (Articulus f32) | 218,121 (frax f32) | - | 969,845 (GRiD f32) |
-    | ABA-vjp | 6,746 (CPU) | - | 97,991 (frax) | - | 159,218 (Articulus f32) | 286,475 (frax f32) | - | 1,099,632 (GRiD f32) |
+    | RNEA | 1,211 (CPU) | 2,636 (Pinocchio) | 28,191 (frax) | 1,663,333 (Bard) | 56,023 (Articulus f32) | 111,613 (frax f32) | 4,958,202 (Bard f32) | 35,287 (GRiD f32) |
+    | ABA | 3,439 (CPU) | 5,167 (Pinocchio) | 39,891 (frax) | 3,636,615 (Bard) | 70,850 (Articulus f32) | 166,503 (frax f32) | 12,450,033 (Bard f32) | 73,594 (GRiD f32) |
+    | CRBA | 1,424 (CPU) | 1,516 (Pinocchio) | 26,097 (frax) | 2,377,565 (Bard) | 80,118 (Articulus f32) | 112,259 (frax f32) | 8,908,221 (Bard f32) | 22,457 (GRiD f32) |
+    | Minv | 4,005 (CPU) | 4,186 (Pinocchio) | 50,184 (frax) | - | 189,746 (Articulus f32) | 155,333 (frax f32) | - | 47,394 (GRiD f32) |
+    | Constrained-ABA | 5,759 (CPU) | - | - | - | 234,660 (Articulus f32) | - | - | - |
+    | AG | 987 (CPU) | 1,538 (Pinocchio) | - | - | 47,531 (Articulus f32) | - | - | 234,345 (GRiD f32) |
+    | RNEA-deriv | 8,624 (CPU) | 10,444 (Pinocchio) | 515,397 (frax) | 887,003,825 (Bard) | 247,800 (Articulus f32) | 311,401 (frax f32) | - | 73,777 (GRiD f32) |
+    | ABA-deriv | 15,735 (CPU) | 18,642 (Pinocchio) | 717,032 (frax) | 2,657,393,566 (Bard) | 838,832 (Articulus f32) | 393,672 (frax f32) | - | 105,683 (GRiD f32) |
+    | RNEA-vjp | 2,994 (CPU) | - | 76,159 (frax) | - | 108,927 (Articulus f32) | 218,121 (frax f32) | - | 969,845 (GRiD f32) |
+    | ABA-vjp | 6,746 (CPU) | - | 97,991 (frax) | - | 160,701 (Articulus f32) | 286,475 (frax f32) | - | 1,099,632 (GRiD f32) |
 
 === "128 robots"
 
     | Row | Articulus CPU | Pinocchio | frax CPU | Bard CPU | Articulus GPU | frax GPU | Bard GPU | GRiD |
     |---|---:|---:|---:|---:|---:|---:|---:|---:|
-    | RNEA | 70.3 (SIMD 16T) | 220 (Pinocchio 16T) | 1,631 (frax 16T) | 35,450 (Bard 8T) | 508 (Articulus f32) | 1,089 (frax f32) | 40,746 (Bard f32) | 290 (GRiD f32) |
-    | ABA | 197 (SIMD 16T) | 489 (Pinocchio 16T) | 3,673 (frax 16T) | 77,214 (Bard 8T) | 603 (Articulus f32) | 1,737 (frax f32) | 101,611 (Bard f32) | 584 (GRiD f32) |
-    | CRBA | 135 (SIMD 16T) | 199 (Pinocchio 16T) | 2,491 (frax 16T) | 53,591 (Bard 8T) | 728 (Articulus f32) | 967 (frax f32) | 71,778 (Bard f32) | 195 (GRiD f32) |
-    | Minv | 326 (SIMD 16T) | 460 (Pinocchio 16T) | 5,588 (frax 16T) | - | 3,081 (Articulus f32) | 1,586 (frax f32) | - | 380 (GRiD f32) |
-    | Constrained-ABA | 320 (SIMD 16T) | - | - | - | 3,131 (Articulus f32) | - | - | - |
-    | AG | 65.8 (SIMD 16T) | 167 (Pinocchio 16T) | - | - | 718 (Articulus f32) | - | - | 1,883 (GRiD f32) |
-    | RNEA-deriv | 560 (SIMD 16T) | 1,048 (Pinocchio 16T) | 679,426 (frax 8T) | 11,083,055 (Bard 8T) | 4,006 (Articulus f32) | 11,782 (frax f32) | - | 1,372 (GRiD f32) |
-    | ABA-deriv | 1,099 (SIMD 16T) | 2,046 (Pinocchio 16T) | 859,777 (frax 8T) | - | 11,962 (Articulus f32) | 14,419 (frax f32) | - | 1,648 (GRiD f32) |
-    | RNEA-vjp | 162 (SIMD 16T) | - | 7,022 (frax 16T) | - | 1,224 (Articulus f32) | 2,564 (frax f32) | - | 8,099 (GRiD f64) |
-    | ABA-vjp | 360 (SIMD 16T) | - | 9,220 (frax 16T) | - | 1,239 (Articulus f32) | 3,558 (frax f32) | - | 10,053 (GRiD f32) |
+    | RNEA | 70.3 (SIMD 16T) | 220 (Pinocchio 16T) | 1,631 (frax 16T) | 35,450 (Bard 8T) | 506 (Articulus f32) | 1,089 (frax f32) | 40,746 (Bard f32) | 290 (GRiD f32) |
+    | ABA | 197 (SIMD 16T) | 489 (Pinocchio 16T) | 3,673 (frax 16T) | 77,214 (Bard 8T) | 557 (Articulus f32) | 1,737 (frax f32) | 101,611 (Bard f32) | 584 (GRiD f32) |
+    | CRBA | 135 (SIMD 16T) | 199 (Pinocchio 16T) | 2,491 (frax 16T) | 53,591 (Bard 8T) | 725 (Articulus f32) | 967 (frax f32) | 71,778 (Bard f32) | 195 (GRiD f32) |
+    | Minv | 326 (SIMD 16T) | 460 (Pinocchio 16T) | 5,588 (frax 16T) | - | 3,073 (Articulus f32) | 1,586 (frax f32) | - | 380 (GRiD f32) |
+    | Constrained-ABA | 320 (SIMD 16T) | - | - | - | 3,144 (Articulus f32) | - | - | - |
+    | AG | 65.8 (SIMD 16T) | 167 (Pinocchio 16T) | - | - | 716 (Articulus f32) | - | - | 1,883 (GRiD f32) |
+    | RNEA-deriv | 560 (SIMD 16T) | 1,048 (Pinocchio 16T) | 679,426 (frax 8T) | 11,083,055 (Bard 8T) | 3,991 (Articulus f32) | 11,782 (frax f32) | - | 1,372 (GRiD f32) |
+    | ABA-deriv | 1,099 (SIMD 16T) | 2,046 (Pinocchio 16T) | 859,777 (frax 8T) | - | 11,904 (Articulus f32) | 14,419 (frax f32) | - | 1,648 (GRiD f32) |
+    | RNEA-vjp | 162 (SIMD 16T) | - | 7,022 (frax 16T) | - | 1,216 (Articulus f32) | 2,564 (frax f32) | - | 8,099 (GRiD f64) |
+    | ABA-vjp | 360 (SIMD 16T) | - | 9,220 (frax 16T) | - | 1,236 (Articulus f32) | 3,558 (frax f32) | - | 10,053 (GRiD f32) |
 
 === "4,096 robots"
 
     | Row | Articulus CPU | Pinocchio | frax CPU | Bard CPU | Articulus GPU | frax GPU | Bard GPU | GRiD |
     |---|---:|---:|---:|---:|---:|---:|---:|---:|
     | RNEA | 63.9 (SIMD 16T) | 216 (Pinocchio 16T) | 6,816 (frax 16T) | 20,421 (Bard 8T) | 28.9 (Articulus f32) | 194 (frax f32) | 1,297 (Bard f32) | 138 (GRiD f32) |
-    | ABA | 192 (SIMD 16T) | 479 (Pinocchio 16T) | 12,402 (frax 8T) | 28,320 (Bard 8T) | 93.8 (Articulus f32) | 376 (frax f32) | 3,178 (Bard f32) | 303 (GRiD f32) |
-    | CRBA | 200 (SIMD 16T) | 304 (Pinocchio 8T) | 8,035 (frax 8T) | 18,753 (Bard 8T) | 47.6 (Articulus f32) | 198 (frax f32) | 2,220 (Bard f32) | 85.5 (GRiD f32) |
+    | ABA | 192 (SIMD 16T) | 479 (Pinocchio 16T) | 12,402 (frax 8T) | 28,320 (Bard 8T) | 69.7 (Articulus f32) | 376 (frax f32) | 3,178 (Bard f32) | 303 (GRiD f32) |
+    | CRBA | 200 (SIMD 16T) | 304 (Pinocchio 8T) | 8,035 (frax 8T) | 18,753 (Bard 8T) | 48.1 (Articulus f32) | 198 (frax f32) | 2,220 (Bard f32) | 85.5 (GRiD f32) |
     | Minv | 367 (SIMD 16T) | 491 (Pinocchio 16T) | 12,764 (frax 16T) | - | 235 (Articulus f32) | 466 (frax f32) | - | 316 (GRiD f32) |
     | Constrained-ABA | 305 (SIMD 16T) | - | - | - | 205 (Articulus f32) | - | - | - |
-    | AG | 61.3 (SIMD 16T) | 158 (Pinocchio 16T) | - | - | 64.0 (Articulus f32) | - | - | 1,279 (GRiD f32) |
-    | RNEA-deriv | 656 (SIMD 8T) | 1,174 (Pinocchio 16T) | 818,848 (frax 8T) | - | 460 (Articulus f32) | 6,270 (frax f32) | - | 874 (GRiD f32) |
-    | ABA-deriv | 1,307 (SIMD 16T) | 2,245 (Pinocchio 16T) | 966,530 (frax 8T) | - | 1,055 (Articulus f32) | 9,055 (frax f32) | - | 1,540 (GRiD f32) |
-    | RNEA-vjp | 153 (SIMD 16T) | - | 30,735 (frax 8T) | - | 75.5 (Articulus f32) | 628 (frax f32) | - | 1,110 (GRiD f32) |
-    | ABA-vjp | 345 (SIMD 16T) | - | 40,417 (frax 8T) | - | 199 (Articulus f32) | 872 (frax f32) | - | 2,281 (GRiD f32) |
+    | AG | 61.3 (SIMD 16T) | 158 (Pinocchio 16T) | - | - | 64.3 (Articulus f32) | - | - | 1,279 (GRiD f32) |
+    | RNEA-deriv | 656 (SIMD 8T) | 1,174 (Pinocchio 16T) | 818,848 (frax 8T) | - | 462 (Articulus f32) | 6,270 (frax f32) | - | 874 (GRiD f32) |
+    | ABA-deriv | 1,307 (SIMD 16T) | 2,245 (Pinocchio 16T) | 966,530 (frax 8T) | - | 1,056 (Articulus f32) | 9,055 (frax f32) | - | 1,540 (GRiD f32) |
+    | RNEA-vjp | 153 (SIMD 16T) | - | 30,735 (frax 8T) | - | 75.3 (Articulus f32) | 628 (frax f32) | - | 1,110 (GRiD f32) |
+    | ABA-vjp | 345 (SIMD 16T) | - | 40,417 (frax 8T) | - | 200 (Articulus f32) | 872 (frax f32) | - | 2,281 (GRiD f32) |
 <!-- bench:end headline -->
 
 ![Time per complete batch of RNEA, ABA, the ABA derivatives and the ABA VJP on Go2, G1 and Talos with a floating base, for 16 to 4096 robots, on every Articulus backend and Pinocchio](figures/batch-light.svg#only-light)

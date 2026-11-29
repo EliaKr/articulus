@@ -151,23 +151,23 @@ Spread of a cell = (p90 - p10) / median over the repetitions (processes) that me
 | CPU | compute | 10 | 432 | 1.5% | 3.7% | 6.6% |
 | CPU-16T | compute | 5 | 2944 | 1.2% | 17.1% | 297.3% |
 | CPU-8T | compute | 5 | 2944 | 2.6% | 14.0% | 158.7% |
-| CUDA-f32 | compute | 2 | 3312 | 0.2% | 1.1% | 2.1% |
-| CUDA-f32 | end-to-end | 2 | 3312 | 0.2% | 1.2% | 10.0% |
-| CUDA-f64 | compute | 2 | 3312 | 0.2% | 1.1% | 10.3% |
-| CUDA-f64 | end-to-end | 2 | 3312 | 0.2% | 1.1% | 11.4% |
+| CUDA-f32 | compute | 2 | 3312 | 0.2% | 1.2% | 1.8% |
+| CUDA-f32 | end-to-end | 2 | 3312 | 0.3% | 1.6% | 9.3% |
+| CUDA-f64 | compute | 2 | 3312 | 0.3% | 1.2% | 9.9% |
+| CUDA-f64 | end-to-end | 2 | 3312 | 0.3% | 1.5% | 17.6% |
 | Pinocchio | compute | 10 | 190 | 1.6% | 2.7% | 4.0% |
 | Pinocchio-16T | compute | 5 | 1520 | 1.3% | 13.3% | 309.6% |
 | Pinocchio-8T | compute | 5 | 1520 | 2.0% | 6.5% | 183.4% |
 | Python-CPU | compute | 5 | 184 | 2.7% | 5.2% | 16.5% |
-| Python-CUDA-f32 | compute | 5 | 736 | 0.5% | 1.1% | 14.5% |
-| Python-CUDA-f64 | compute | 5 | 736 | 0.4% | 0.6% | 2.0% |
+| Python-CUDA-f32 | compute | 3 | 736 | 0.3% | 1.1% | 7.8% |
+| Python-CUDA-f64 | compute | 3 | 736 | 0.1% | 0.6% | 2.3% |
 | Python-SIMD | compute | 5 | 736 | 2.5% | 4.6% | 14.5% |
 | SIMD | compute | 5 | 3888 | 1.9% | 4.2% | 14.6% |
 | SIMD-16T | compute | 5 | 3888 | 3.0% | 8.0% | 394.0% |
 | SIMD-8T | compute | 5 | 3888 | 3.6% | 9.5% | 151.4% |
 | torch-CPU | compute | 5 | 544 | 3.3% | 5.3% | 9.5% |
-| torch-CUDA-f32 | compute | 5 | 544 | 2.0% | 4.7% | 8.4% |
-| torch-CUDA-f64 | compute | 5 | 544 | 0.7% | 3.3% | 7.6% |
+| torch-CUDA-f32 | compute | 3 | 544 | 1.0% | 3.4% | 9.8% |
+| torch-CUDA-f64 | compute | 3 | 544 | 0.3% | 2.1% | 6.3% |
 <!-- bench:end variability -->
 
 The threaded SIMD sweeps are the noisiest cells, most of all at 32-512 robots, where a call
