@@ -148,26 +148,26 @@ Spread of a cell = (p90 - p10) / median over the repetitions (processes) that me
 
 | Backend | Mode | Reps | Cells | Median spread | p90 of spread | Worst spread |
 |---|---|---:|---:|---:|---:|---:|
-| CPU | compute | 10 | 432 | 1.6% | 3.2% | 6.4% |
-| CPU-16T | compute | 5 | 2944 | 1.2% | 12.3% | 332.8% |
-| CPU-8T | compute | 5 | 2944 | 2.3% | 12.7% | 117.0% |
-| CUDA-f32 | compute | 2 | 3312 | 0.6% | 1.5% | 3.7% |
-| CUDA-f32 | end-to-end | 2 | 3312 | 0.3% | 1.8% | 10.1% |
-| CUDA-f64 | compute | 2 | 3312 | 0.6% | 1.5% | 9.7% |
-| CUDA-f64 | end-to-end | 2 | 3312 | 0.4% | 1.8% | 9.8% |
-| Pinocchio | compute | 10 | 190 | 1.7% | 2.9% | 5.9% |
-| Pinocchio-16T | compute | 5 | 1520 | 1.2% | 7.5% | 323.5% |
-| Pinocchio-8T | compute | 5 | 1520 | 1.7% | 5.2% | 113.7% |
-| Python-CPU | compute | 5 | 184 | 3.2% | 5.7% | 70.6% |
-| Python-CUDA-f32 | compute | 5 | 736 | 0.3% | 1.0% | 11.6% |
-| Python-CUDA-f64 | compute | 5 | 736 | 0.2% | 0.5% | 2.3% |
-| Python-SIMD | compute | 5 | 736 | 2.2% | 4.4% | 12.6% |
-| SIMD | compute | 5 | 3888 | 1.8% | 3.7% | 23.7% |
-| SIMD-16T | compute | 5 | 3888 | 2.9% | 7.1% | 315.3% |
-| SIMD-8T | compute | 5 | 3888 | 3.8% | 9.4% | 34.3% |
-| torch-CPU | compute | 5 | 544 | 3.1% | 4.8% | 7.7% |
-| torch-CUDA-f32 | compute | 5 | 544 | 2.8% | 4.8% | 9.3% |
-| torch-CUDA-f64 | compute | 5 | 544 | 0.4% | 4.3% | 9.1% |
+| CPU | compute | 10 | 432 | 1.5% | 3.7% | 6.6% |
+| CPU-16T | compute | 5 | 2944 | 1.2% | 17.1% | 297.3% |
+| CPU-8T | compute | 5 | 2944 | 2.6% | 14.0% | 158.7% |
+| CUDA-f32 | compute | 2 | 3312 | 0.2% | 1.1% | 2.1% |
+| CUDA-f32 | end-to-end | 2 | 3312 | 0.2% | 1.2% | 10.0% |
+| CUDA-f64 | compute | 2 | 3312 | 0.2% | 1.1% | 10.3% |
+| CUDA-f64 | end-to-end | 2 | 3312 | 0.2% | 1.1% | 11.4% |
+| Pinocchio | compute | 10 | 190 | 1.6% | 2.7% | 4.0% |
+| Pinocchio-16T | compute | 5 | 1520 | 1.3% | 13.3% | 309.6% |
+| Pinocchio-8T | compute | 5 | 1520 | 2.0% | 6.5% | 183.4% |
+| Python-CPU | compute | 5 | 184 | 2.7% | 5.2% | 16.5% |
+| Python-CUDA-f32 | compute | 5 | 736 | 0.5% | 1.1% | 14.5% |
+| Python-CUDA-f64 | compute | 5 | 736 | 0.4% | 0.6% | 2.0% |
+| Python-SIMD | compute | 5 | 736 | 2.5% | 4.6% | 14.5% |
+| SIMD | compute | 5 | 3888 | 1.9% | 4.2% | 14.6% |
+| SIMD-16T | compute | 5 | 3888 | 3.0% | 8.0% | 394.0% |
+| SIMD-8T | compute | 5 | 3888 | 3.6% | 9.5% | 151.4% |
+| torch-CPU | compute | 5 | 544 | 3.3% | 5.3% | 9.5% |
+| torch-CUDA-f32 | compute | 5 | 544 | 2.0% | 4.7% | 8.4% |
+| torch-CUDA-f64 | compute | 5 | 544 | 0.7% | 3.3% | 7.6% |
 <!-- bench:end variability -->
 
 The threaded SIMD sweeps are the noisiest cells, most of all at 32-512 robots, where a call
@@ -214,8 +214,8 @@ Panda and Talos contain URDF mimic joints (gripper fingers, hands). The
 `panda` and `talos` models load copies of the URDFs
 without the mimic tags, so the mimicked joints are free coordinates in every
 library; `panda-mimic` enforces the mimic relation. On Panda (scalar CPU, neutral pose), enforcing
-the mimic joint changes RNEA from 474 to 487 ns, ABA from 1,152 to 1,579 ns, CRBA from 434 to
-519 ns, and `Minv` from 1,028 to 1,764 ns.
+the mimic joint changes RNEA from 473 to 487 ns, ABA from 1,158 to 1,580 ns, CRBA from 435 to
+528 ns, and `Minv` from 1,033 to 1,765 ns.
 Models without mimic joints are unaffected (within noise) by the mimic support.
 
 The benchmark commands explicitly use `--merge-fixed on`. This matches the

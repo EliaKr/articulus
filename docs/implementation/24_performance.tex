@@ -121,17 +121,15 @@ library versions are in \code{docs/benchmarks/index.md}, from which this summary
 
 Three structural differences explain the shape of these numbers. Bard pays PyTorch's per-op
 dispatch overhead, which narrows at large batches but leaves Articulus ahead across all measured
-cells ($17$--$146\times$ on dynamics at 4096 robots). GRiD generates and compiles one kernel per
-robot model and parallelizes within each robot, so it leads on small and medium GPU batches
-($1$--$128$ robots) and on dense derivatives for autotuned models; Articulus runs one robot per
-thread in a single generic kernel, overtaking GRiD on RNEA, ABA, and CRBA at 4096 robots
-($1.0$--$41.6\times$) and leading on VJPs ($2.7$--$46.4\times$ at 4096 robots), where GRiD's
-autograd forms dense Jacobians. frax compiles one XLA program per model and batch shape from dense,
-mask-based matrix products and solves forward dynamics through the mass matrix: on the CPU this
-costs it $3.2$--$31.9\times$ on dynamics, $18$--$62\times$ on VJPs, and $55$--$220\times$ on dense
-derivatives at 4096 robots; on the GPU its dense matrix products can lead on small batches
+cells. GRiD generates and compiles one kernel per robot model and parallelizes within each robot,
+so it leads on small and medium GPU batches ($1$--$128$ robots) and on dense derivatives for
+autotuned models; Articulus runs one robot per thread in a single generic kernel, overtaking GRiD
+on RNEA, ABA, and CRBA at 4096 robots and leading on VJPs, where GRiD's autograd forms dense
+Jacobians. frax compiles one XLA program per model and batch shape from dense, mask-based matrix
+products and solves forward dynamics through the mass matrix: this keeps Articulus ahead across
+CPU batch sizes, while on the GPU frax's dense matrix products can lead on small batches
 ($1$--$128$ robots) for CRBA, $M^{-1}$, and dense derivatives before Articulus pulls ahead at
-4096 robots ($1.2$--$42.3\times$).
+4096 robots.
 
 \subsection{Benchmark controls}
 

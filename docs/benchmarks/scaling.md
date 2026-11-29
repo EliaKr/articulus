@@ -12,29 +12,29 @@ Per-robot time over the whole sweep for G1 (floating), neutral pose, ABA and the
 <!-- bench:begin sweep-g1-aba -->
 | Robots | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|
-| 1 | 6,146 | 6,098 | 6,263 | 243,218 | 73,940 |
-| 16 | 1,530 | 503 | 495 | 15,324 | 4,670 |
-| 64 | 1,543 | 253 | 206 | 3,834 | 1,169 |
-| 128 | 1,539 | 247 | 196 | 1,901 | 591 |
-| 200 | 1,539 | 253 | 223 | 1,947 | 374 |
-| 512 | 1,561 | 237 | 195 | 846 | 414 |
-| 1024 | 1,561 | 232 | 194 | 432 | 244 |
-| 2000 | 1,552 | 232 | 190 | 266 | 167 |
-| 4096 | 1,545 | 231 | 191 | 178 | 131 |
+| 1 | 6,184 | 6,099 | 6,069 | 239,530 | 75,528 |
+| 16 | 1,522 | 498 | 511 | 15,052 | 4,773 |
+| 64 | 1,522 | 252 | 206 | 3,782 | 1,195 |
+| 128 | 1,534 | 240 | 197 | 1,903 | 603 |
+| 200 | 1,524 | 250 | 222 | 1,211 | 393 |
+| 512 | 1,552 | 235 | 198 | 839 | 150 |
+| 1024 | 1,532 | 230 | 193 | 431 | 144 |
+| 2000 | 1,533 | 229 | 191 | 263 | 110 |
+| 4096 | 1,540 | 229 | 192 | 177 | 93.8 |
 <!-- bench:end sweep-g1-aba -->
 
 <!-- bench:begin sweep-g1-aba-deriv -->
 | Robots | SIMD 1T | SIMD 8T | SIMD 16T | CUDA f64 | CUDA f32 |
 |---|---:|---:|---:|---:|---:|
-| 1 | 35,976 | 35,676 | 35,607 | 1,997,088 | 842,240 |
-| 16 | 9,008 | 2,719 | 2,720 | 148,929 | 70,778 |
-| 64 | 9,008 | 1,324 | 1,224 | 46,070 | 23,269 |
-| 128 | 8,986 | 1,310 | 1,212 | 23,792 | 11,992 |
-| 200 | 8,966 | 1,382 | 1,322 | 16,351 | 8,785 |
-| 512 | 9,074 | 1,301 | 1,294 | 6,776 | 3,424 |
-| 1024 | 9,154 | 1,370 | 1,485 | 4,248 | 1,978 |
-| 2000 | 9,416 | 1,469 | 1,553 | 2,738 | 1,498 |
-| 4096 | 9,484 | 1,557 | 1,497 | 2,010 | 1,058 |
+| 1 | 30,442 | 30,190 | 29,782 | 1,997,776 | 835,272 |
+| 16 | 7,980 | 2,446 | 2,478 | 147,360 | 70,104 |
+| 64 | 8,024 | 1,205 | 1,112 | 45,604 | 23,072 |
+| 128 | 8,009 | 1,184 | 1,099 | 23,692 | 11,962 |
+| 200 | 8,003 | 1,244 | 1,194 | 16,292 | 8,794 |
+| 512 | 8,007 | 1,160 | 1,131 | 6,739 | 3,414 |
+| 1024 | 8,081 | 1,234 | 1,348 | 4,234 | 1,970 |
+| 2000 | 7,878 | 1,362 | 1,347 | 2,755 | 1,496 |
+| 4096 | 7,912 | 1,332 | 1,307 | 2,013 | 1,055 |
 <!-- bench:end sweep-g1-aba-deriv -->
 
 A CUDA call costs a fixed kernel launch whatever the batch, so at small batches it is far slower per
@@ -42,12 +42,13 @@ robot than the CPU; SIMD's per-robot cost is flat from 16 robots on one thread a
 the worker threads up to 64–128 robots, except for algorithms with large outputs (the ABA derivatives
 above), whose threaded cost rises again past 128–512 robots once the outputs spill out of cache.
 Where CUDA in double precision passes SIMD on 16 threads depends on the algorithm: ABA, the RNEA and
-ABA JVPs, ABA VJP, and centroidal derivatives at 4,096 robots (Talos floating centroidal derivatives
-at 2,000); CRBA at 1,024–4,096 robots (except Panda); `A_G` at 2,000–4,096; `Minv` on G1 floating
-and Talos at 4,096; and the dense RNEA and ABA derivatives only on Talos (2,000–4,096 robots). On
-RNEA and RNEA VJP, CUDA f64 passes SIMD 16T at 4,096 robots on the smaller fixed-base models while
-SIMD 16T remains level or slightly ahead on the humanoids and floating models; CUDA f32 passes
-SIMD 16T well before 4,096 robots on every algorithm.
+ABA JVPs, ABA VJP, and centroidal derivatives at 4,096 robots; CRBA at 1,024–4,096 robots (except
+Panda); and `Minv` only on fixed-base Talos at 4,096 robots. On RNEA and RNEA VJP, CUDA f64 passes
+SIMD 16T at 4,096 robots on the smaller fixed-base models while SIMD 16T stays ahead on the humanoids
+and floating models; on `A_G` and the dense RNEA and ABA derivatives, SIMD 16T remains ahead of
+CUDA f64 through 4,096 robots. CUDA f32 passes SIMD 16T by 512–2,000 robots on dynamics, JVPs, VJPs,
+constrained ABA, and centroidal derivatives, and by 2,000–4,096 robots on `Minv` and dense RNEA/ABA
+derivatives (while SIMD 16T stays ahead of CUDA f32 on `A_G` for fixed-base G1 and Talos).
 
 ## Speed-ups
 
@@ -78,41 +79,41 @@ Speed-up ranges over the model variants (nominal pose), compute, per robot. P: o
 
 | Row | P: Articulus vs Pinocchio | SIMD vs best Pinocchio | SIMD vs best CPU |
 |---|---:|---:|---:|
-| RNEA | 1.95x - 2.32x | 2.30x - 3.36x | 1.53x - 1.90x |
-| ABA | 1.44x - 1.64x | 2.07x - 2.54x | 1.44x - 1.71x |
-| CRBA | 0.90x - 1.29x | 1.13x - 1.78x | 0.85x - 1.62x |
-| Minv | 1.00x - 1.22x | 1.11x - 1.54x | 1.07x - 1.53x |
-| RNEA-deriv | 1.18x - 1.27x | 1.26x - 1.94x | 1.13x - 1.91x |
-| ABA-deriv | 1.11x - 1.25x | 1.47x - 1.80x | 1.22x - 1.75x |
-| RNEA-jvp | - | - | 1.65x - 1.94x |
-| ABA-jvp | - | - | 1.66x - 1.92x |
-| RNEA-vjp | - | - | 1.66x - 2.04x |
-| ABA-vjp | - | - | 1.72x - 1.96x |
-| Constrained-ABA | - | - | 1.59x - 1.85x |
-| Constrained-ABA-deriv | - | - | 0.62x - 1.72x |
-| AG | 1.43x - 1.67x | 0.89x - 1.27x | 0.72x - 0.87x |
-| CMM | 1.56x - 1.87x | 2.27x - 3.16x | 1.62x - 1.95x |
-| Centroidal-deriv | 1.34x - 1.45x | 1.66x - 1.84x | 1.50x - 1.65x |
+| RNEA | 1.94x - 2.31x | 2.39x - 3.33x | 1.60x - 1.87x |
+| ABA | 1.44x - 1.64x | 2.06x - 2.53x | 1.46x - 1.72x |
+| CRBA | 0.89x - 1.26x | 1.10x - 1.74x | 0.84x - 1.57x |
+| Minv | 1.01x - 1.21x | 1.30x - 1.61x | 1.24x - 1.55x |
+| RNEA-deriv | 1.18x - 1.26x | 1.69x - 2.02x | 1.40x - 2.02x |
+| ABA-deriv | 1.12x - 1.24x | 1.75x - 1.97x | 1.24x - 1.79x |
+| RNEA-jvp | - | - | 1.69x - 1.92x |
+| ABA-jvp | - | - | 1.66x - 1.95x |
+| RNEA-vjp | - | - | 1.75x - 2.05x |
+| ABA-vjp | - | - | 1.71x - 1.92x |
+| Constrained-ABA | - | - | 1.56x - 1.90x |
+| Constrained-ABA-deriv | - | - | 0.64x - 1.68x |
+| AG | 1.43x - 1.70x | 1.67x - 2.66x | 1.37x - 1.83x |
+| CMM | 1.57x - 1.86x | 2.20x - 3.24x | 1.59x - 1.96x |
+| Centroidal-deriv | 1.34x - 1.46x | 1.88x - 2.07x | 1.74x - 2.20x |
 
 **4,096 robots**
 
 | Row | P: Articulus vs Pinocchio | SIMD vs best Pinocchio | SIMD vs best CPU | CUDA f64 vs best Pinocchio | CUDA f64 vs best CPU | CUDA f32 vs best Pinocchio | CUDA f32 vs best CPU |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| RNEA | 1.95x - 2.32x | 2.92x - 3.45x | 1.87x - 2.04x | 3.17x - 3.49x | 1.86x - 2.22x | 7.44x - 10.18x | 4.13x - 6.66x |
-| ABA | 1.44x - 1.64x | 2.33x - 2.57x | 1.61x - 1.86x | 2.55x - 2.86x | 1.78x - 2.11x | 3.54x - 3.82x | 2.41x - 2.91x |
-| CRBA | 0.90x - 1.29x | 0.73x - 2.03x | 0.61x - 1.78x | 1.80x - 3.11x | 1.44x - 2.57x | 3.83x - 7.08x | 2.69x - 5.86x |
-| Minv | 1.00x - 1.22x | 0.95x - 1.63x | 0.88x - 1.67x | 1.09x - 1.38x | 1.10x - 1.55x | 1.82x - 2.13x | 1.71x - 2.50x |
-| RNEA-deriv | 1.18x - 1.27x | 0.97x - 2.16x | 0.85x - 2.10x | 1.02x - 1.20x | 0.99x - 1.15x | 2.23x - 2.56x | 2.02x - 2.47x |
-| ABA-deriv | 1.11x - 1.25x | 1.24x - 1.89x | 1.13x - 1.86x | 0.99x - 1.31x | 0.90x - 1.23x | 1.74x - 2.34x | 1.58x - 2.25x |
-| RNEA-jvp | - | - | 1.89x - 2.10x | - | 1.98x - 2.43x | - | 4.31x - 7.19x |
-| ABA-jvp | - | - | 1.77x - 2.11x | - | 1.99x - 2.50x | - | 3.30x - 3.91x |
-| RNEA-vjp | - | - | 1.85x - 2.15x | - | 1.98x - 2.23x | - | 4.18x - 6.29x |
-| ABA-vjp | - | - | 1.83x - 2.13x | - | 2.00x - 2.21x | - | 3.22x - 3.84x |
-| Constrained-ABA | - | - | 1.77x - 2.05x | - | 1.76x - 2.10x | - | 2.73x - 3.58x |
-| Constrained-ABA-deriv | - | - | 0.69x - 1.78x | - | 0.29x - 1.29x | - | 0.44x - 1.97x |
-| AG | 1.43x - 1.67x | 1.23x - 1.62x | 0.85x - 1.17x | 1.71x - 1.83x | 1.22x - 1.47x | 2.30x - 4.34x | 1.54x - 3.49x |
-| CMM | 1.56x - 1.87x | 2.78x - 3.26x | 1.90x - 2.04x | 2.63x - 2.99x | 1.64x - 2.05x | 5.56x - 8.82x | 3.34x - 6.26x |
-| Centroidal-deriv | 1.34x - 1.45x | 1.56x - 1.78x | 1.38x - 1.70x | 2.18x - 2.40x | 2.01x - 2.18x | 4.11x - 4.25x | 3.69x - 4.16x |
+| RNEA | 1.94x - 2.31x | 3.01x - 3.50x | 1.88x - 2.04x | 3.17x - 3.52x | 1.86x - 2.22x | 7.49x - 10.34x | 4.16x - 6.75x |
+| ABA | 1.44x - 1.64x | 2.37x - 2.57x | 1.64x - 1.86x | 2.56x - 2.87x | 1.80x - 2.12x | 3.81x - 13.26x | 2.46x - 9.23x |
+| CRBA | 0.89x - 1.26x | 1.32x - 1.99x | 1.08x - 1.74x | 1.82x - 3.14x | 1.47x - 2.58x | 3.81x - 7.23x | 2.75x - 5.95x |
+| Minv | 1.01x - 1.21x | 1.21x - 1.76x | 1.11x - 1.71x | 1.09x - 1.39x | 1.10x - 1.54x | 1.83x - 2.14x | 1.71x - 2.48x |
+| RNEA-deriv | 1.18x - 1.26x | 1.53x - 2.23x | 1.35x - 2.18x | 1.02x - 1.20x | 0.98x - 1.16x | 2.24x - 2.59x | 2.01x - 2.49x |
+| ABA-deriv | 1.12x - 1.24x | 1.58x - 1.96x | 1.39x - 1.92x | 1.00x - 1.33x | 0.90x - 1.24x | 1.76x - 2.34x | 1.58x - 2.26x |
+| RNEA-jvp | - | - | 1.90x - 2.07x | - | 2.00x - 2.45x | - | 4.36x - 7.30x |
+| ABA-jvp | - | - | 1.76x - 2.11x | - | 2.04x - 2.50x | - | 3.32x - 8.85x |
+| RNEA-vjp | - | - | 1.79x - 2.13x | - | 1.97x - 2.24x | - | 4.18x - 6.31x |
+| ABA-vjp | - | - | 1.84x - 2.12x | - | 2.04x - 2.19x | - | 3.24x - 8.69x |
+| Constrained-ABA | - | - | 1.80x - 2.05x | - | 1.76x - 2.11x | - | 2.73x - 3.59x |
+| Constrained-ABA-deriv | - | - | 0.77x - 1.78x | - | 0.29x - 1.29x | - | 0.44x - 1.97x |
+| AG | 1.43x - 1.70x | 2.17x - 2.65x | 1.78x - 1.92x | 1.72x - 1.82x | 1.22x - 1.48x | 2.31x - 4.35x | 1.56x - 3.54x |
+| CMM | 1.57x - 1.86x | 2.72x - 3.30x | 1.88x - 2.06x | 2.67x - 2.96x | 1.64x - 2.10x | 5.58x - 8.99x | 3.34x - 6.37x |
+| Centroidal-deriv | 1.34x - 1.46x | 2.01x - 2.17x | 1.77x - 2.03x | 2.23x - 2.51x | 2.08x - 2.24x | 4.32x - 4.61x | 3.86x - 4.23x |
 <!-- bench:end speedup-ranges -->
 
 How many times faster the float kernels are than the double kernels on the GPU (same model,
@@ -121,19 +122,19 @@ same inputs; the range is over the robots):
 <!-- bench:begin cuda-precision-gain -->
 | Row (4,096 robots) | Compute: f64 time / f32 time | End-to-end: f64 time / f32 time |
 |---|---:|---:|
-| RNEA | 2.23x - 3.12x | 1.90x - 2.11x |
-| ABA | 1.34x - 1.41x | 1.52x - 1.65x |
-| CRBA | 1.86x - 2.61x | 1.71x - 2.01x |
-| Minv | 1.52x - 1.67x | 1.64x - 1.89x |
-| RNEA-deriv | 2.00x - 2.18x | 1.89x - 2.03x |
-| ABA-deriv | 1.75x - 1.98x | 1.80x - 1.94x |
-| RNEA-jvp | 2.09x - 3.18x | 1.92x - 2.17x |
-| ABA-jvp | 1.42x - 1.84x | 1.56x - 1.86x |
-| RNEA-vjp | 2.07x - 2.92x | 1.84x - 2.12x |
-| ABA-vjp | 1.56x - 1.81x | 1.65x - 1.88x |
-| Constrained-ABA | 1.55x - 1.83x | 1.67x - 1.85x |
-| Constrained-ABA-deriv | 1.31x - 1.63x | 1.37x - 1.67x |
-| AG | 1.26x - 2.40x | 1.69x - 1.88x |
-| CMM | 2.02x - 3.22x | 1.91x - 2.07x |
-| Centroidal-deriv | 1.77x - 1.91x | 1.78x - 1.85x |
+| RNEA | 2.23x - 3.10x | 1.90x - 2.13x |
+| ABA | 1.34x - 5.13x | 1.52x - 2.70x |
+| CRBA | 1.87x - 2.60x | 1.70x - 2.01x |
+| Minv | 1.52x - 1.68x | 1.63x - 1.89x |
+| RNEA-deriv | 1.99x - 2.19x | 1.88x - 2.02x |
+| ABA-deriv | 1.75x - 1.96x | 1.79x - 1.94x |
+| RNEA-jvp | 2.09x - 3.21x | 1.91x - 2.19x |
+| ABA-jvp | 1.42x - 4.09x | 1.56x - 2.56x |
+| RNEA-vjp | 2.06x - 2.93x | 1.84x - 2.15x |
+| ABA-vjp | 1.55x - 4.06x | 1.64x - 2.55x |
+| Constrained-ABA | 1.55x - 1.83x | 1.68x - 1.85x |
+| Constrained-ABA-deriv | 1.31x - 1.64x | 1.38x - 1.68x |
+| AG | 1.27x - 2.48x | 1.70x - 1.88x |
+| CMM | 2.03x - 3.28x | 1.92x - 2.11x |
+| Centroidal-deriv | 1.83x - 1.94x | 1.77x - 1.89x |
 <!-- bench:end cuda-precision-gain -->

@@ -145,22 +145,21 @@ precision).
 
 | Algorithm | vs Pinocchio (`P`) | SIMD vs best Pinocchio | SIMD vs best CPU | CUDA f64 vs best Pinocchio | CUDA f64 vs best CPU | CUDA f32 vs best Pinocchio | CUDA f32 vs best CPU |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| RNEA | 1.95x – 2.32x | 2.92x – 3.45x | 1.87x – 2.04x | 3.17x – 3.49x | 1.86x – 2.22x | 7.44x – 10.18x | 4.13x – 6.66x |
-| ABA | 1.44x – 1.64x | 2.33x – 2.57x | 1.61x – 1.86x | 2.55x – 2.86x | 1.78x – 2.11x | 3.54x – 3.82x | 2.41x – 2.91x |
-| CRBA | 0.90x – 1.29x | 0.73x – 2.03x | 0.61x – 1.78x | 1.80x – 3.11x | 1.44x – 2.57x | 3.83x – 7.08x | 2.69x – 5.86x |
+| RNEA | 1.94x – 2.31x | 3.01x – 3.50x | 1.88x – 2.04x | 3.17x – 3.52x | 1.86x – 2.22x | 7.49x – 10.34x | 4.16x – 6.75x |
+| ABA | 1.44x – 1.64x | 2.37x – 2.57x | 1.64x – 1.86x | 2.56x – 2.87x | 1.80x – 2.12x | 3.81x – 13.26x | 2.46x – 9.23x |
+| CRBA | 0.89x – 1.26x | 1.32x – 1.99x | 1.08x – 1.74x | 1.82x – 3.14x | 1.47x – 2.58x | 3.81x – 7.23x | 2.75x – 5.95x |
 
-- **vs Pinocchio:** scalar RNEA/ABA are 1.44x–2.32x faster ($M^{-1}$ 1.00x–1.22x, CRBA 0.90x–1.29x);
-  SIMD leads at both 128 and 4,096 robots, and CUDA reaches up to 10.18x in float32.
-- **vs frax, Bard & GRiD (single calls):** faster than frax across every CPU config (10.8x–31.9x on
-  dynamics, 18.3x–62.0x on VJPs at 4,096 robots) and on GPU at large batches (889/992 cells overall),
-  faster than Bard across all 496/496 cells, and faster than GRiD on RNEA/ABA/CRBA at 4,096 robots
-  (1.0x–41.6x) and on VJPs (2.7x–46.4x), while GRiD leads on small/medium GPU batches with per-robot
-  codegen.
+- **vs Pinocchio:** scalar RNEA/ABA are 1.44x–2.31x faster ($M^{-1}$ 1.01x–1.21x, CRBA 0.89x–1.26x);
+  SIMD leads at both 128 and 4,096 robots, and CUDA extends the lead further at large batches.
+- **vs frax, Bard & GRiD (single calls):** faster than frax across CPU configurations and on large
+  GPU batches (894/992 cells overall), ahead of Bard across all measured cells, and faster than GRiD
+  on RNEA/ABA/CRBA at large GPU batches and on VJPs, while GRiD leads on small and medium GPU batches
+  with per-robot codegen.
 - **Whole problems** (rollouts, constrained contact sim, domain randomization, trajectory optimization,
-  BPTT, differentiable IK): Articulus's fastest scheme leads in 109/120 multi-library cells (SIMD at
-  small/medium CPU batches, CUDA-graph-captured `articulus.torch` and device-resident `*_cuda` at
-  large GPU batches) and reaches 73x–120x over single-threaded Pinocchio on floating-base contact
-  simulation at 4,096 robots.
+  BPTT, differentiable IK): SIMD leads at small and medium CPU batches, while CUDA-graph-captured
+  `articulus.torch` and device-resident `*_cuda` lead at large GPU batches (112/120 multi-library
+  cells overall; floating-base contact simulation is reported separately because Pinocchio's Python
+  API is single-threaded there).
 
 Full tables, 128-robot results, Python/PyTorch overhead, per-robot parameter overhead, and
 reproduction commands:
