@@ -88,12 +88,13 @@ models.
 
 \subsection{A benchmark snapshot}
 
-The following is a compute-only benchmark snapshot. It uses the valid Go2 neutral
-pose: one scalar CPU robot, 32 robots in the SIMD batch, 4096 robots on CUDA (in
-double and in single precision), and one scalar Pinocchio~\cite{carpentier2019,pinocchio} reference robot. Values
+The following is a compute-only benchmark snapshot on G1 (floating), neutral pose:
+one scalar CPU robot (\code{1T}) and the fastest of 1, 8, and 16 threads (\code{best},
+at 4096 robots) for Articulus scalar CPU, Articulus SIMD, and Pinocchio~\cite{carpentier2019,pinocchio},
+alongside Articulus CUDA at 4096 robots in double and single precision. Values
 are nanoseconds per robot; they are not universal constants and will vary with the
 compiler, processor, GPU, clock state, and build options. The tables and the
-paragraph between them are generated from the raw benchmark repetitions by
+paragraphs around them are generated from the raw benchmark repetitions by
 \code{scripts/benchmarks/make\_tables.py}, so they always agree with the full report
 in \code{docs/benchmarks/index.md}.
 
@@ -103,39 +104,34 @@ in \code{docs/benchmarks/index.md}.
 \label{sec:impl-cross-library}
 
 Bard~\cite{bard}, frax~\cite{frax} and GRiD~\cite{plancher2022} target batches rather than a
-single robot, so
-they are compared across batch sizes by the Python scripts in \code{scripts/benchmarks/}. These
-numbers do not compare directly with the tables above, for four reasons. Every cell, Articulus
-included, is timed from Python and crosses a binding. Each cell is a single run, not a median of
-repetitions. The states are the scripts' own: every robot at the neutral configuration with
-random velocity, acceleration and torque, on G1 and Go2 only. And the modes differ by library:
-Bard, frax and Articulus are timed compute-only, with the results left on the device, while GRiD's
-NumPy handle always returns host arrays, so it is compared with the end-to-end Articulus time.
-Each run also checks the two libraries' outputs against each other.
+single robot, so they are compared across batch sizes by \code{scripts/benchmarks/cross\_library.py}
+on the published model variants (Panda, Go2, G1 and Talos with fixed and floating bases, in
+nominal and random poses; \code{panda-mimic} additionally for GRiD). Each cell is a single
+repetition, timed from Python, with outputs checked against Articulus in double precision before
+timing. CPU rows run in double precision on one thread each (Articulus SIMD against \code{frax-CPU}
+and \code{Bard-CPU}); GPU rows are compute-only in matched precision (both float32 and float64),
+with GRiD's PyTorch surface replayed as a CUDA graph where capture succeeds.
 
-The tables give the ratio of the other library's time to Articulus's, as a range over G1 and Go2
-in both precisions; above $1$ means Articulus is faster. Column headings give the backend, where
-it varies, and the number of robots. Against Bard, the CPU columns use the Articulus SIMD batch on
-one thread and PyTorch on one thread, and the CUDA columns use the Articulus CUDA batch; the frax
-tables do the same, with JAX's CPU backend on one thread, and compare frax's \code{jax.vjp} with
-the analytical Articulus VJPs. The GRiD
-tables use CUDA on both sides, and the last one times GRiD-torch's autograd backward pass against
-the matrix-free Articulus VJP. The full tables and the library versions are in
-\code{docs/benchmarks/index.md}, from which this summary is generated.
+The tables give the ratio of the other library's time to Articulus's per robot, as a range over
+the model variants, poses, and (on the GPU) both precisions; above $1$ means Articulus is faster.
+The full tables, multi-threaded CPU rows, GPU end-to-end timings, whole-problem benchmarks, and
+library versions are in \code{docs/benchmarks/index.md}, from which this summary is generated.
 
 \input{implementation/benchmark_cross_library.tex}
 
-Two structural differences explain the shape of these numbers. Bard pays a PyTorch dispatch cost
-per call, which a large batch amortizes, so the gap to it narrows as the batch grows. GRiD
-generates and compiles one kernel per robot model, and those kernels parallelize inside each robot,
-so GRiD uses the GPU well on small batches; Articulus runs one robot per thread with a single
-generic kernel, and so needs a large batch to fill the GPU.
-frax compiles one XLA program per robot model and batch shape, built from dense, mask-based
-matrix products, and solves forward dynamics through the mass matrix: on the CPU this costs it
-a factor of $3$ to $14$ against the Articulus SIMD batch, and more on the VJPs, which reverse-mode
-autodiff takes back through that dense primal; on the GPU its batched matrix products spread
-each robot over many threads, which puts it level with or ahead of Articulus on forward dynamics
-at small batches, until a large batch fills the GPU for both.
+Three structural differences explain the shape of these numbers. Bard pays PyTorch's per-op
+dispatch overhead, which narrows at large batches but leaves Articulus ahead across all measured
+cells ($17$--$146\times$ on dynamics at 4096 robots). GRiD generates and compiles one kernel per
+robot model and parallelizes within each robot, so it leads on small and medium GPU batches
+($1$--$128$ robots) and on dense derivatives for autotuned models; Articulus runs one robot per
+thread in a single generic kernel, overtaking GRiD on RNEA, ABA, and CRBA at 4096 robots
+($1.0$--$41.6\times$) and leading on VJPs ($2.7$--$46.4\times$ at 4096 robots), where GRiD's
+autograd forms dense Jacobians. frax compiles one XLA program per model and batch shape from dense,
+mask-based matrix products and solves forward dynamics through the mass matrix: on the CPU this
+costs it $3.2$--$31.9\times$ on dynamics, $18$--$62\times$ on VJPs, and $55$--$220\times$ on dense
+derivatives at 4096 robots; on the GPU its dense matrix products can lead on small batches
+($1$--$128$ robots) for CRBA, $M^{-1}$, and dense derivatives before Articulus pulls ahead at
+4096 robots ($1.2$--$42.3\times$).
 
 \subsection{Benchmark controls}
 

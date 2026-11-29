@@ -687,7 +687,7 @@ def write_macros(path, cells):
             if model.startswith("go2")]
     macros = [("benchPinRneaDerivFaster", ratio_span("RNEA-deriv")),
               ("benchPinAbaDerivFaster", ratio_span("ABA-deriv")),
-              ("benchPinMinvSlower", ratio_span("Minv", invert=True)),
+              ("benchPinMinvFaster", ratio_span("Minv")),
               ("benchPinCrbaQuadrupedBehind",
                f"{min(crba):.0f}--{max(crba):.0f}" if crba else "--")]
     with open(path, "w") as handle:

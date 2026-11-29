@@ -104,12 +104,9 @@ piece of the ABA-derivative call on the deepest robots, and it is arithmetic-bou
 lever left is to reduce work by structure, as above.
 
 The measured picture (\code{docs/benchmarks/index.md}, scalar CPU against Pinocchio's~\cite{pinocchio}
-single-robot code): RNEA derivatives are \benchPinRneaDerivFaster{}$\times$ faster and the fused ABA
-derivatives \benchPinAbaDerivFaster{}$\times$ faster; the standalone inverse is \benchPinMinvSlower{}$\times$
-\emph{slower}. Profiles attribute the remaining gap of the standalone inverse to the
-position-only articulated-inertia backward pass and the kinematics that precede the
-three inverse passes, not to the passes themselves; in the fused ABA path that backward
-pass is shared with the ABA solve and paid once.
+single-robot code): RNEA derivatives are \benchPinRneaDerivFaster{}$\times$ faster, the fused ABA
+derivatives \benchPinAbaDerivFaster{}$\times$ faster, and the standalone inverse \benchPinMinvFaster{}$\times$
+faster.
 
 \subsection{Backends}
 

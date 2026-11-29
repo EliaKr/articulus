@@ -68,7 +68,11 @@ that is the damped least-squares algebra, about 90% of its time on one thread, s
 threaded rows are no faster than one thread (written in C++ against Articulus's API it would
 scale like the rest; the rows keep NumPy, as every other library's glue is its framework's).
 On CUDA, Articulus runs `articulus.torch` with the rollouts captured as CUDA graphs, and its
-trajectory optimization on the dense `*_cuda` calls.
+trajectory optimization on the dense `*_cuda` calls. GRiD's problem loops run eagerly (not
+CUDA-graph capturable), and its PyTorch handle pre-allocates a large per-model device arena from
+PyTorch's allocator, so the harness creates and releases one GRiD handle per model; on this RTX 3080
+only floating-base Go2 and G1 have autotuned GRiD launch configs, and all other robot/base pairs use
+GRiD's fallback.
 
 **Python overhead** (`scripts/benchmarks/python_overhead.py`; see
 [Python and PyTorch overhead](overhead.md)): every published row from the Python bindings
@@ -140,43 +144,30 @@ governor was `powersave` (not fixed), which the variability summary reflects. Th
 run took 4 hours.
 
 <!-- bench:begin variability -->
-Spread of a cell = (p90 - p10) / median over the repetitions (processes) that measured it (10 repetition directories; the Reps column gives how many measured each backend's cells). Every batch size counts as its own cell.
+Spread of a cell = (p90 - p10) / median over the repetitions (processes) that measured it (10 C++, 1 cross-library, 1 problem repetition directories; Reps is how many measured each backend's cells). Every batch size counts as its own cell.
 
 | Backend | Mode | Reps | Cells | Median spread | p90 of spread | Worst spread |
 |---|---|---:|---:|---:|---:|---:|
-| CPU | compute | 10 | 1064 | 2.0% | 4.3% | 78.8% |
-| CPU | rollout | 10 | 21 | 2.0% | 3.6% | 3.9% |
-| Pinocchio | compute | 10 | 368 | 2.0% | 3.9% | 12.9% |
-| Pinocchio | rollout | 10 | 21 | 2.2% | 3.1% | 3.5% |
-| CPU-8T | compute | 5 | 1944 | 4.5% | 59.1% | 484.6% |
-| CPU-16T | compute | 5 | 1944 | 1.6% | 4.2% | 583.9% |
-| Pinocchio-8T | compute | 5 | 1656 | 3.8% | 20.9% | 71.2% |
-| Pinocchio-16T | compute | 5 | 1656 | 1.8% | 4.0% | 13.9% |
-| SIMD | compute | 5 | 10640 | 1.8% | 4.0% | 36.0% |
-| SIMD | rollout | 5 | 210 | 1.4% | 2.7% | 6.4% |
-| SIMD-8T | compute | 5 | 10640 | 6.4% | 16.1% | 52.8% |
-| SIMD-8T | rollout | 5 | 210 | 8.9% | 15.6% | 22.4% |
-| SIMD-16T | compute | 5 | 10640 | 3.7% | 11.9% | 292.8% |
-| SIMD-16T | rollout | 5 | 210 | 2.5% | 5.7% | 28.3% |
-| CUDA-f64 | compute | 2 | 9730 | 0.1% | 0.6% | 10.9% |
-| CUDA-f64 | end-to-end | 2 | 7570 | 0.1% | 0.8% | 11.0% |
-| CUDA-f32 | compute | 2 | 9730 | 0.2% | 0.6% | 3.1% |
-| CUDA-f32 | end-to-end | 2 | 7570 | 0.2% | 1.0% | 8.3% |
-
-Noisiest cells:
-
-| Cell | Median (ns/robot) | p10 | p90 | Spread |
-|---|---:|---:|---:|---:|
-| Arm / neutral, CPU-16T x16 CRBA (compute) | 922 | 902 | 6,287 | 584% |
-| Arm / neutral, CPU-8T x4096 FramePose (compute) | 12.4 | 11.1 | 71.3 | 485% |
-| Arm / neutral, CPU-8T x2048 FramePose (compute) | 14.4 | 13.5 | 79.3 | 457% |
-| Arm / neutral, CPU-8T x1024 FramePose (compute) | 18.1 | 17.3 | 81.9 | 357% |
-| Go2 / crouched, SIMD-16T x1024 COM-JacDot (compute) | 123 | 121 | 483 | 293% |
-| Arm / neutral, CPU-8T x512 FramePose (compute) | 25.0 | 24.4 | 89.9 | 262% |
-| Arm / neutral, CPU-8T x4096 FK (compute) | 25.3 | 25.1 | 79.1 | 214% |
-| Arm / neutral, CPU-8T x2048 FK (compute) | 27.4 | 27.1 | 84.7 | 210% |
-| A1 / neutral, SIMD-16T x512 RNEA-contacts-deriv (compute) | 243 | 240 | 702 | 190% |
-| Arm / neutral, CPU-8T x2048 FK+Frames (compute) | 34.3 | 32.9 | 92.5 | 174% |
+| CPU | compute | 10 | 432 | 1.6% | 3.2% | 6.4% |
+| CPU-16T | compute | 5 | 2944 | 1.2% | 12.3% | 332.8% |
+| CPU-8T | compute | 5 | 2944 | 2.3% | 12.7% | 117.0% |
+| CUDA-f32 | compute | 2 | 3312 | 0.6% | 1.5% | 3.7% |
+| CUDA-f32 | end-to-end | 2 | 3312 | 0.3% | 1.8% | 10.1% |
+| CUDA-f64 | compute | 2 | 3312 | 0.6% | 1.5% | 9.7% |
+| CUDA-f64 | end-to-end | 2 | 3312 | 0.4% | 1.8% | 9.8% |
+| Pinocchio | compute | 10 | 190 | 1.7% | 2.9% | 5.9% |
+| Pinocchio-16T | compute | 5 | 1520 | 1.2% | 7.5% | 323.5% |
+| Pinocchio-8T | compute | 5 | 1520 | 1.7% | 5.2% | 113.7% |
+| Python-CPU | compute | 5 | 184 | 3.2% | 5.7% | 70.6% |
+| Python-CUDA-f32 | compute | 5 | 736 | 0.3% | 1.0% | 11.6% |
+| Python-CUDA-f64 | compute | 5 | 736 | 0.2% | 0.5% | 2.3% |
+| Python-SIMD | compute | 5 | 736 | 2.2% | 4.4% | 12.6% |
+| SIMD | compute | 5 | 3888 | 1.8% | 3.7% | 23.7% |
+| SIMD-16T | compute | 5 | 3888 | 2.9% | 7.1% | 315.3% |
+| SIMD-8T | compute | 5 | 3888 | 3.8% | 9.4% | 34.3% |
+| torch-CPU | compute | 5 | 544 | 3.1% | 4.8% | 7.7% |
+| torch-CUDA-f32 | compute | 5 | 544 | 2.8% | 4.8% | 9.3% |
+| torch-CUDA-f64 | compute | 5 | 544 | 0.4% | 4.3% | 9.1% |
 <!-- bench:end variability -->
 
 The threaded SIMD sweeps are the noisiest cells, most of all at 32-512 robots, where a call
@@ -220,12 +211,11 @@ API, which the zero-copy `BatchView` avoids).
 ## Important comparison details
 
 Panda and Talos contain URDF mimic joints (gripper fingers, hands). The
-`panda` and `talos` models (used for all tables below) load copies of the URDFs
+`panda` and `talos` models load copies of the URDFs
 without the mimic tags, so the mimicked joints are free coordinates in every
-library; `panda-mimic` and `talos-mimic` enforce the mimic relation. With the mimic
-joints enforced, scalar-CPU ABA costs
-1202 vs 1565 ns (Panda, independent vs constrained) and 5747 vs 6858 ns
-(Talos); CRBA 458/519 and 2383/2771 ns; Minv 1397/1790 and 10917/9577 ns.
+library; `panda-mimic` enforces the mimic relation. On Panda (scalar CPU, neutral pose), enforcing
+the mimic joint changes RNEA from 474 to 487 ns, ABA from 1,152 to 1,579 ns, CRBA from 434 to
+519 ns, and `Minv` from 1,028 to 1,764 ns.
 Models without mimic joints are unaffected (within noise) by the mimic support.
 
 The benchmark commands explicitly use `--merge-fixed on`. This matches the
