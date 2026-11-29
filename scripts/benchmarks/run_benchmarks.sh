@@ -30,6 +30,9 @@
 #      core (CPU double; CUDA float and double with a GPU), the same rows from the Python
 #      bindings and articulus.torch at 1, 16, 128 and 1024 robots, so that their overhead over
 #      the C++ rows comes from the same run (OUT/rep<K>/overhead.csv).
+#   4. Once at the end (unless --skip-parameters), alone too: scripts/benchmarks/parameter_overhead.py
+#      interleaving shared vs per-robot parameters on SIMD and CUDA, joint-dynamics overhead
+#      (armature, damping, friction), and memory/upload cost into OUT/parameters/.
 # Phase 1 without CUDA takes well under a minute, so the single-robot rows get more processes:
 # the repetitions after --reps, up to --single-reps, run only them.
 # Each process writes OUT/rep<K>/<name>.csv; scripts/benchmarks/make_tables.py turns the
@@ -57,6 +60,7 @@ sim_steps=100
 state_args=()
 python=""
 python_path=""
+run_parameters=1
 
 usage() {
     sed -n '2,/^set /{/^#/p}' "$0" | sed 's/^# \{0,1\}//'
@@ -73,6 +77,7 @@ usage() {
     echo "         [--warmup-ms X (default $warmup_ms)] [--sim-steps N (default $sim_steps)]"
     echo "         [--seed N (the random pose)]"
     echo "         [--python PATH [--python-path DIR (default BUILD/python)]: the overhead rows]"
+    echo "         [--skip-parameters: skip the end-of-run per-robot parameter overhead sweep]"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -94,6 +99,7 @@ while [[ $# -gt 0 ]]; do
         --seed) state_args+=(--seed "$2"); shift 2 ;;
         --python) python="$2"; shift 2 ;;
         --python-path) python_path="$2"; shift 2 ;;
+        --skip-parameters) run_parameters=0; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -232,4 +238,21 @@ for rep in $(seq 1 "$total_reps"); do
         echo "rep $rep overhead: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
     fi
 done
+if (( run_parameters )); then
+    echo "[$(date +%T)] per-robot parameters overhead"
+    start=$(stamp)
+    param_threads=8
+    param_cpus="0-7"
+    for set in "${simd_sets[@]}"; do
+        if [[ "${set%%:*}" == "8" ]]; then
+            param_cpus="${set#*:}"
+        fi
+    done
+    python3 "$(dirname "$0")/parameter_overhead.py" --build "$build_dir" \
+        --output-dir "$out_dir/parameters" --host-threads "$param_threads" \
+        --host-cpus "$param_cpus" --cuda-cpu "${cores[6]}" \
+        > "$out_dir/parameters.log" 2>&1 \
+        || echo "parameters overhead: FAILED (see $out_dir/parameters.log)" | tee -a "$out_dir/meta.txt"
+    echo "parameters overhead: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+fi
 echo "[$(date +%T)] done: $out_dir"
