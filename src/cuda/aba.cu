@@ -17,7 +17,7 @@ namespace articulus::cuda
         // 10% slower in double precision at large batches, for no known reason; without per-robot
         // inertias it keeps reading the model's own arrays. BlockScratch: the per-body scratch in
         // shared memory (detail/block_scratch.hpp).
-        template <class T, bool PrecomputedInertia, bool BlockScratch>
+        template <class T, bool PrecomputedInertia, bool BlockScratch, bool HasMultiDof = true>
         __global__ void aba_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
             const T* v, const T* tau, const T* external_forces, T* a)
         {
@@ -37,7 +37,8 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T, false, PrecomputedInertia, false, false, BlockScratch>
+            detail::DynamicsContext<T, false, PrecomputedInertia, false, false, BlockScratch,
+                HasMultiDof>
                 dynamics_context { model, workspace, v, nullptr, env, external_forces, nullptr, tau,
                     a };
             if constexpr (BlockScratch) {
@@ -88,9 +89,11 @@ namespace articulus::cuda
             batch.ensure_mimic_cluster_storage();
         }
         const bool shared = batch.model_view().inertia_stride == 0;
+        const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
         if (!mimic && batch.launch_config().block_scratch) {
-            const auto scratch_kernel
-                = shared ? aba_kernel<T, true, true> : aba_kernel<T, false, true>;
+            const auto scratch_kernel = multi_dof
+                ? (shared ? aba_kernel<T, true, true, true> : aba_kernel<T, false, true, true>)
+                : (shared ? aba_kernel<T, true, true, false> : aba_kernel<T, false, true, false>);
             const detail::BlockScratch<T> layout { };
             int& robots = batch.block_scratch_aba_robots_[shared ? 1 : 0];
             if (robots < 0) {
@@ -107,9 +110,11 @@ namespace articulus::cuda
                 return;
             }
         }
-        const auto kernel = mimic
-            ? aba_mimic_kernel<T>
-            : (shared ? aba_kernel<T, true, false> : aba_kernel<T, false, false>);
+        const auto kernel = mimic ? aba_mimic_kernel<T>
+                                  : (multi_dof ? (shared ? aba_kernel<T, true, false, true>
+                                                         : aba_kernel<T, false, false, true>)
+                                               : (shared ? aba_kernel<T, true, false, false>
+                                                         : aba_kernel<T, false, false, false>));
         detail::launch_kernel(batch, kernel,
             !mimic && shared ? batch.automatic_aba_shared_threads_ : batch.automatic_aba_threads_,
             stream, "ABA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),

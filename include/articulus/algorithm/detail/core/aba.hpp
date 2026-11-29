@@ -174,12 +174,14 @@ namespace articulus::detail::algorithm_core
                     add_scaled_force(reduced_bias, U, inverse * bias);
                 }
             } else if (dimension > 1) {
-                const bool reduced = detail::with_joint_dimension(dimension, [&](auto fixed) {
-                    return backward_aba_joint<decltype(fixed)::value>(
-                        context, body, reduced_inertia, reduced_bias, propagate);
-                });
-                if (!reduced) {
-                    return false;
+                if constexpr (detail::context_has_multi_dof<Context>::value) {
+                    const bool reduced = detail::with_joint_dimension(dimension, [&](auto fixed) {
+                        return backward_aba_joint<decltype(fixed)::value>(
+                            context, body, reduced_inertia, reduced_bias, propagate);
+                    });
+                    if (!reduced) {
+                        return false;
+                    }
                 }
             } else if (propagate) {
                 reduced_bias
@@ -237,19 +239,29 @@ namespace articulus::detail::algorithm_core
             if (dimension == 0) {
                 continue;
             }
-            value_type solved[6] { };
-            if (dimension == 1) {
+            if constexpr (!detail::context_has_multi_dof<Context>::value) {
                 const value_type rhs = context.articulated_u(body, 0)
                     - motion_force_dot(context.acceleration(body), context.articulated_U(body, 0));
-                solved[0] = context.articulated_D_inverse_scalar(body) * rhs;
+                const value_type solved = context.articulated_D_inverse_scalar(body) * rhs;
+                context.store_acceleration(body, 0, solved);
+                context.acceleration(body) += context.joint_subspace(body, 0) * solved;
             } else {
-                detail::with_joint_dimension(dimension, [&](auto fixed) {
-                    forward_aba_joint<decltype(fixed)::value>(context, body, solved);
-                });
-            }
-            for (int column = 0; column < dimension; ++column) {
-                context.store_acceleration(body, column, solved[column]);
-                context.acceleration(body) += context.joint_subspace(body, column) * solved[column];
+                value_type solved[6] { };
+                if (dimension == 1) {
+                    const value_type rhs = context.articulated_u(body, 0)
+                        - motion_force_dot(
+                            context.acceleration(body), context.articulated_U(body, 0));
+                    solved[0] = context.articulated_D_inverse_scalar(body) * rhs;
+                } else {
+                    detail::with_joint_dimension(dimension, [&](auto fixed) {
+                        forward_aba_joint<decltype(fixed)::value>(context, body, solved);
+                    });
+                }
+                for (int column = 0; column < dimension; ++column) {
+                    context.store_acceleration(body, column, solved[column]);
+                    context.acceleration(body)
+                        += context.joint_subspace(body, column) * solved[column];
+                }
             }
         }
     }

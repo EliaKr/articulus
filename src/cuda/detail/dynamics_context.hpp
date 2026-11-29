@@ -25,12 +25,15 @@ namespace articulus::cuda::detail
     // CompactBlockScratch indexes articulated_U and articulated_u by velocity coordinate (nv
     // entries instead of 6 * njoints) and articulated_D_factor by multi_dof_d_factor_offset
     // (0 entries for 1-DoF-only models, 6 * dim per multi-DoF body), matching BlockScratch.
+    // HasMultiDof == false compiles multi-DoF Cholesky/reduction branches away for 1-DoF-only
+    // models, dropping the 36-element local stack arrays from the ABA / Minv / JVP / VJP kernels.
     template <class T, bool HasMimic = false, bool PrecomputedInertia = false,
         bool WorkspaceScratch = false, bool CoordinateMajorMatrices = false,
-        bool CompactBlockScratch = false>
+        bool CompactBlockScratch = false, bool HasMultiDof = true>
     struct DynamicsContext
     {
         static constexpr bool has_mimic = HasMimic;
+        static constexpr bool has_multi_dof = HasMultiDof;
         using value_type = T;
         using scalar_type = T;
 

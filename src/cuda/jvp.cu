@@ -131,7 +131,7 @@ namespace articulus::cuda
         // than relying on that propagation, since forward_aba() having been skipped
         // leaves some primal workspace entries at whatever was there before this call).
         // BlockScratch: the per-body scratch in shared memory (detail/block_scratch.hpp).
-        template <class T, bool BlockScratch>
+        template <class T, bool BlockScratch, bool HasMultiDof = true>
         __global__ void aba_jvp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
             const T* external_forces, const T* external_force_tangents, T* a, T* da)
@@ -153,8 +153,8 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T, false, false, false, false, BlockScratch> context { model,
-                workspace, v, nullptr, env, external_forces, nullptr, tau, a };
+            detail::DynamicsContext<T, false, false, false, false, BlockScratch, HasMultiDof>
+                context { model, workspace, v, nullptr, env, external_forces, nullptr, tau, a };
             if constexpr (BlockScratch) {
                 context.scratch = scratch;
             }
@@ -236,7 +236,7 @@ namespace articulus::cuda
         // against the position-only articulated-inertia factorization
         // inverse_mass_matrix() itself builds, with dq = dv = 0 so no primal aba()/rnea()
         // pass runs at all (see detail/core/{inverse_mass_matrix,aba_jvp}.hpp).
-        template <class T>
+        template <class T, bool HasMultiDof = true>
         __global__ void inverse_mass_matvec_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* z)
         {
@@ -248,8 +248,9 @@ namespace articulus::cuda
             detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T, false> context { model, workspace, nullptr, nullptr, env,
-                nullptr, nullptr, nullptr, nullptr };
+            detail::DynamicsContext<T, false, false, false, false, false, HasMultiDof> context {
+                model, workspace, nullptr, nullptr, env, nullptr, nullptr, nullptr, nullptr
+            };
             articulus::detail::algorithm_core::initialize_aba_position_only(context);
             const bool ok = articulus::detail::algorithm_core::backward_aba_position_only(context);
 
@@ -369,8 +370,10 @@ namespace articulus::cuda
         if (mimic) {
             batch.ensure_mimic_cluster_storage();
         }
+        const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
         if (!mimic && batch.launch_config().block_scratch) {
-            const auto scratch_kernel = aba_jvp_kernel<T, true>;
+            const auto scratch_kernel
+                = multi_dof ? aba_jvp_kernel<T, true, true> : aba_jvp_kernel<T, true, false>;
             const detail::BlockScratch<T> layout { true, false };
             if (batch.block_scratch_aba_jvp_robots_ < 0) {
                 batch.block_scratch_aba_jvp_robots_ = detail::block_scratch_robots(
@@ -389,7 +392,9 @@ namespace articulus::cuda
                 return;
             }
         }
-        const auto kernel = mimic ? aba_jvp_mimic_kernel<T> : aba_jvp_kernel<T, false>;
+        const auto kernel = mimic
+            ? aba_jvp_mimic_kernel<T>
+            : (multi_dof ? aba_jvp_kernel<T, false, true> : aba_jvp_kernel<T, false, false>);
         detail::launch_kernel(batch, kernel, batch.automatic_aba_jvp_threads_, stream,
             "ABA-JVP kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.tau_data(), batch.dq_data(), batch.dv_data(), batch.dtau_data(),
@@ -415,8 +420,10 @@ namespace articulus::cuda
         if (mimic) {
             batch.ensure_mimic_cluster_storage();
         }
-        const auto kernel
-            = mimic ? inverse_mass_matvec_mimic_kernel<T> : inverse_mass_matvec_kernel<T>;
+        const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
+        const auto kernel = mimic ? inverse_mass_matvec_mimic_kernel<T>
+                                  : (multi_dof ? inverse_mass_matvec_kernel<T, true>
+                                               : inverse_mass_matvec_kernel<T, false>);
         detail::launch_kernel(batch, kernel, batch.automatic_inverse_mass_matvec_threads_, stream,
             "inverse-mass-matvec kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.dtau_data(), batch.inverse_mass_matvec_z_device());

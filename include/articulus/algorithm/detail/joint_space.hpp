@@ -4,9 +4,19 @@
 #include <articulus/math/detail/functions.hpp>
 
 #include <type_traits>
+#include <utility>
 
 namespace articulus::detail
 {
+
+    template <class Context, class = void> struct context_has_multi_dof : std::true_type
+    {
+    };
+    template <class Context>
+    struct context_has_multi_dof<Context, std::void_t<decltype(Context::has_multi_dof)>>
+        : std::bool_constant<Context::has_multi_dof>
+    {
+    };
 
     // Calls function(std::integral_constant<int, N> { }) with N the joint dimension when it is 1 or
     // 6 (a floating base), and N = 0 otherwise: the callee then reads the dimension at run time. A
@@ -25,6 +35,20 @@ namespace articulus::detail
             return function(std::integral_constant<int, 6> { });
         }
         return function(std::integral_constant<int, 0> { });
+    }
+
+    // Same as with_joint_dimension, collapsing to N == 1 when HasMultiDof is false (every
+    // non-fixed joint is 1-DoF).
+    template <bool HasMultiDof, class Function>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE decltype(auto) with_joint_dimension_for(
+        int dimension, Function&& function)
+    {
+        if constexpr (!HasMultiDof) {
+            (void)dimension;
+            return function(std::integral_constant<int, 1> { });
+        } else {
+            return with_joint_dimension(dimension, std::forward<Function>(function));
+        }
     }
 
     // Joint-space inertia blocks are symmetric positive definite for valid

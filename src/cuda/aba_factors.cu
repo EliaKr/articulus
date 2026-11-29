@@ -26,7 +26,8 @@ namespace articulus::cuda
 
         // BlockScratch: the per-body scratch other than the kept factors in shared memory, as in
         // aba_kernel / aba_vjp_kernel (detail/block_scratch.hpp).
-        template <class T, bool HasMimic, bool PrecomputedInertia, bool BlockScratch>
+        template <class T, bool HasMimic, bool PrecomputedInertia, bool BlockScratch,
+            bool HasMultiDof = true>
         __global__ void aba_keep_factors_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             detail::AbaFactorLayout<T> layout, T* kept, const T* q, const T* v, const T* tau,
             const T* external_forces, T* a)
@@ -47,9 +48,8 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::KeptFactorsContext<T, HasMimic, PrecomputedInertia, BlockScratch> context {
-                { model, workspace, v, nullptr, env, external_forces, nullptr, tau, a }
-            };
+            detail::KeptFactorsContext<T, HasMimic, PrecomputedInertia, BlockScratch, HasMultiDof>
+                context { { model, workspace, v, nullptr, env, external_forces, nullptr, tau, a } };
             if constexpr (BlockScratch) {
                 context.scratch = scratch;
             }
@@ -70,7 +70,8 @@ namespace articulus::cuda
             }
         }
 
-        template <class T, bool HasMimic, bool PrecomputedInertia, bool BlockScratch>
+        template <class T, bool HasMimic, bool PrecomputedInertia, bool BlockScratch,
+            bool HasMultiDof = true>
         __global__ void aba_vjp_from_factors_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, detail::AbaFactorLayout<T> layout, const T* kept,
             const T* q, const T* v, const T* tau, const T* a_bar, const T* external_forces,
@@ -95,9 +96,8 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::KeptFactorsContext<T, HasMimic, PrecomputedInertia, BlockScratch> context {
-                { model, workspace, v, a, env, external_forces, nullptr, tau, nullptr }
-            };
+            detail::KeptFactorsContext<T, HasMimic, PrecomputedInertia, BlockScratch, HasMultiDof>
+                context { { model, workspace, v, a, env, external_forces, nullptr, tau, nullptr } };
             if constexpr (BlockScratch) {
                 context.scratch = scratch;
             }
@@ -176,9 +176,13 @@ namespace articulus::cuda
                 batch.ensure_mimic_cluster_storage();
             }
             const bool shared = batch.model_view().inertia_stride == 0;
+            const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
             if (!mimic && batch.launch_config().block_scratch) {
-                const auto scratch_kernel = shared ? aba_keep_factors_kernel<T, false, true, true>
-                                                   : aba_keep_factors_kernel<T, false, false, true>;
+                const auto scratch_kernel = multi_dof
+                    ? (shared ? aba_keep_factors_kernel<T, false, true, true, true>
+                              : aba_keep_factors_kernel<T, false, false, true, true>)
+                    : (shared ? aba_keep_factors_kernel<T, false, true, true, false>
+                              : aba_keep_factors_kernel<T, false, false, true, false>);
                 const BlockScratch<T> layout { false, false, true, false };
                 int& robots = batch.block_scratch_aba_factor_robots_[0][shared ? 1 : 0];
                 if (robots < 0) {
@@ -196,9 +200,12 @@ namespace articulus::cuda
                     return;
                 }
             }
-            const auto kernel = mimic ? aba_keep_factors_kernel<T, true, false, false>
-                                      : (shared ? aba_keep_factors_kernel<T, false, true, false>
-                                                : aba_keep_factors_kernel<T, false, false, false>);
+            const auto kernel = mimic
+                ? aba_keep_factors_kernel<T, true, false, false, true>
+                : (multi_dof ? (shared ? aba_keep_factors_kernel<T, false, true, false, true>
+                                       : aba_keep_factors_kernel<T, false, false, false, true>)
+                             : (shared ? aba_keep_factors_kernel<T, false, true, false, false>
+                                       : aba_keep_factors_kernel<T, false, false, false, false>));
             launch_kernel(batch, kernel,
                 batch.automatic_aba_factor_threads_[0][!mimic && shared ? 1 : 0], stream,
                 "kept-factor ABA kernel launch", batch.model_view(), batch.workspace_view(),
@@ -235,10 +242,13 @@ namespace articulus::cuda
             check(cudaMemsetAsync(v_bar, 0, n * sizeof(T), stream),
                 "cudaMemsetAsync kept-factor aba_vjp v_bar");
             const bool shared = batch.model_view().inertia_stride == 0;
+            const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
             if (!mimic && batch.launch_config().block_scratch) {
-                const auto scratch_kernel = shared
-                    ? aba_vjp_from_factors_kernel<T, false, true, true>
-                    : aba_vjp_from_factors_kernel<T, false, false, true>;
+                const auto scratch_kernel = multi_dof
+                    ? (shared ? aba_vjp_from_factors_kernel<T, false, true, true, true>
+                              : aba_vjp_from_factors_kernel<T, false, false, true, true>)
+                    : (shared ? aba_vjp_from_factors_kernel<T, false, true, true, false>
+                              : aba_vjp_from_factors_kernel<T, false, false, true, false>);
                 const BlockScratch<T> layout { true, true, true, true };
                 int& robots = batch.block_scratch_aba_factor_robots_[1][shared ? 1 : 0];
                 if (robots < 0) {
@@ -258,9 +268,12 @@ namespace articulus::cuda
                 }
             }
             const auto kernel = mimic
-                ? aba_vjp_from_factors_kernel<T, true, false, false>
-                : (shared ? aba_vjp_from_factors_kernel<T, false, true, false>
-                          : aba_vjp_from_factors_kernel<T, false, false, false>);
+                ? aba_vjp_from_factors_kernel<T, true, false, false, true>
+                : (multi_dof
+                          ? (shared ? aba_vjp_from_factors_kernel<T, false, true, false, true>
+                                    : aba_vjp_from_factors_kernel<T, false, false, false, true>)
+                          : (shared ? aba_vjp_from_factors_kernel<T, false, true, false, false>
+                                    : aba_vjp_from_factors_kernel<T, false, false, false, false>));
             launch_kernel(batch, kernel,
                 batch.automatic_aba_factor_threads_[1][!mimic && shared ? 1 : 0], stream,
                 "kept-factor ABA-VJP kernel launch", batch.model_view(), batch.workspace_view(),

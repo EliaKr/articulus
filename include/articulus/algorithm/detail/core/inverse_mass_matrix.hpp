@@ -70,23 +70,25 @@ namespace articulus::detail::algorithm_core
                     reduced_inertia.subtract_rank_one(U, inverse);
                 }
             } else if (dimension > 1) {
-                bool reduced;
+                if constexpr (detail::context_has_multi_dof<Context>::value) {
+                    bool reduced;
 #if defined(__CUDA_ARCH__)
-                if constexpr (FixedDimensions) {
-                    reduced = detail::with_joint_dimension(dimension, [&](auto fixed) {
-                        value_type factor[36] { };
-                        return reduce_joint_inertia<decltype(fixed)::value>(
-                            context, body, reduced_inertia, factor, reduce);
-                    });
-                } else
+                    if constexpr (FixedDimensions) {
+                        reduced = detail::with_joint_dimension(dimension, [&](auto fixed) {
+                            value_type factor[36] { };
+                            return reduce_joint_inertia<decltype(fixed)::value>(
+                                context, body, reduced_inertia, factor, reduce);
+                        });
+                    } else
 #endif
-                {
-                    value_type factor[36] { };
-                    reduced
-                        = reduce_joint_inertia<0>(context, body, reduced_inertia, factor, reduce);
-                }
-                if (!reduced) {
-                    return false;
+                    {
+                        value_type factor[36] { };
+                        reduced = reduce_joint_inertia<0>(
+                            context, body, reduced_inertia, factor, reduce);
+                    }
+                    if (!reduced) {
+                        return false;
+                    }
                 }
             }
             // dimension == 0: reduced_inertia is already the body's own raw
@@ -175,36 +177,37 @@ namespace articulus::detail::algorithm_core
             if (joint_dimension == 0) {
                 continue;
             }
-            detail::with_joint_dimension(joint_dimension, [&](auto fixed) {
-                constexpr int N = decltype(fixed)::value;
-                const int dimension = N > 0 ? N : joint_dimension;
-                const int vi = context.velocity_index(body);
-                T Dinv[6][6] { };
-                joint_space_inverse<N>(context, body, dimension, Dinv);
-                for (int row = 0; row < dimension; ++row) {
-                    for (int column = 0; column < dimension; ++column) {
-                        context.minv_entry(Minv, vi + row, vi + column) = Dinv[row][column];
+            detail::with_joint_dimension_for<detail::context_has_multi_dof<Context>::value>(
+                joint_dimension, [&](auto fixed) {
+                    constexpr int N = decltype(fixed)::value;
+                    const int dimension = N > 0 ? N : joint_dimension;
+                    const int vi = context.velocity_index(body);
+                    T Dinv[6][6] { };
+                    joint_space_inverse<N>(context, body, dimension, Dinv);
+                    for (int row = 0; row < dimension; ++row) {
+                        for (int column = 0; column < dimension; ++column) {
+                            context.minv_entry(Minv, vi + row, vi + column) = Dinv[row][column];
+                        }
                     }
-                }
-                // U_w and U_w Dinv serve the parent (pass 2) and the descendants' ancestor
-                // correction (pass 3), both only below a real joint: not on the universe.
-                if (context.parent(body) <= 0) {
-                    return;
-                }
-                const auto& world = context.minv_world_transform(body);
-                for (int row = 0; row < dimension; ++row) {
-                    context.minv_world_u(vi + row)
-                        = world.apply_force_to_parent(context.articulated_U(body, row));
-                }
-                for (int row = 0; row < dimension; ++row) {
-                    SpatialForce<T> udinv { };
-                    for (int column = 0; column < dimension; ++column) {
-                        add_scaled_force(
-                            udinv, context.minv_world_u(vi + column), Dinv[column][row]);
+                    // U_w and U_w Dinv serve the parent (pass 2) and the descendants' ancestor
+                    // correction (pass 3), both only below a real joint: not on the universe.
+                    if (context.parent(body) <= 0) {
+                        return;
                     }
-                    context.minv_world_udinv(vi + row) = udinv;
-                }
-            });
+                    const auto& world = context.minv_world_transform(body);
+                    for (int row = 0; row < dimension; ++row) {
+                        context.minv_world_u(vi + row)
+                            = world.apply_force_to_parent(context.articulated_U(body, row));
+                    }
+                    for (int row = 0; row < dimension; ++row) {
+                        SpatialForce<T> udinv { };
+                        for (int column = 0; column < dimension; ++column) {
+                            add_scaled_force(
+                                udinv, context.minv_world_u(vi + column), Dinv[column][row]);
+                        }
+                        context.minv_world_udinv(vi + row) = udinv;
+                    }
+                });
         }
     }
 
@@ -221,55 +224,59 @@ namespace articulus::detail::algorithm_core
             const int vi = context.velocity_index(body);
 
             if (joint_dimension > 0) {
-                detail::with_joint_dimension(joint_dimension, [&](auto fixed) {
-                    constexpr int N = decltype(fixed)::value;
-                    const int dimension = N > 0 ? N : joint_dimension;
-                    // Only the parent reads the forces: on the universe (body 0) they are
-                    // not needed.
-                    const bool propagate = context.parent(body) > 0;
+                detail::with_joint_dimension_for<detail::context_has_multi_dof<Context>::value>(
+                    joint_dimension, [&](auto fixed) {
+                        constexpr int N = decltype(fixed)::value;
+                        const int dimension = N > 0 ? N : joint_dimension;
+                        // Only the parent reads the forces: on the universe (body 0) they are
+                        // not needed.
+                        const bool propagate = context.parent(body) > 0;
 
-                    // Own columns occupy the first `dimension` local slots of the
-                    // body's subtree range: F_c = U_w Dinv[:, c] (plain assignment).
-                    const int column_begin = context.crba_subtree_column_begin(body);
-                    const int column_end = context.crba_subtree_column_end(body);
-                    for (int column = 0; propagate && column < dimension; ++column) {
-                        context.crba_subtree_force(body, column)
-                            = context.minv_world_udinv(vi + column);
-                    }
-
-                    // Off-diagonal: Minv[own row, d] = -<sdinv[row], F[d]> where
-                    // F[d] already holds the children's accumulated total; the
-                    // body's own contribution U_w * Minv[own rows, d] is then
-                    // folded in. Leaves have no descendant columns, so skip sdinv.
-                    if (column_begin + dimension < column_end) {
-                        // S_w * Dinv: sdinv[row] = sum_c S_w,c * Dinv[c][row], Dinv being the
-                        // diagonal block minv_prepare_world wrote.
-                        SpatialMotion<T> sdinv[6] { };
-                        for (int row = 0; row < dimension; ++row) {
-                            for (int column = 0; column < dimension; ++column) {
-                                sdinv[row] += context.world_subspace(vi + column)
-                                    * context.minv_entry(Minv, vi + column, vi + row);
-                            }
+                        // Own columns occupy the first `dimension` local slots of the
+                        // body's subtree range: F_c = U_w Dinv[:, c] (plain assignment).
+                        const int column_begin = context.crba_subtree_column_begin(body);
+                        const int column_end = context.crba_subtree_column_end(body);
+                        for (int column = 0; propagate && column < dimension; ++column) {
+                            context.crba_subtree_force(body, column)
+                                = context.minv_world_udinv(vi + column);
                         }
-                        for (int column_index = column_begin + dimension; column_index < column_end;
-                            ++column_index) {
-                            const int global_column = context.crba_subtree_column(column_index);
-                            const int local = column_index - column_begin;
-                            const auto fcrb_from_children = context.crba_subtree_force(body, local);
-                            SpatialForce<T> update { };
+
+                        // Off-diagonal: Minv[own row, d] = -<sdinv[row], F[d]> where
+                        // F[d] already holds the children's accumulated total; the
+                        // body's own contribution U_w * Minv[own rows, d] is then
+                        // folded in. Leaves have no descendant columns, so skip sdinv.
+                        if (column_begin + dimension < column_end) {
+                            // S_w * Dinv: sdinv[row] = sum_c S_w,c * Dinv[c][row], Dinv being the
+                            // diagonal block minv_prepare_world wrote.
+                            SpatialMotion<T> sdinv[6] { };
                             for (int row = 0; row < dimension; ++row) {
-                                const T value = -motion_force_dot(sdinv[row], fcrb_from_children);
-                                context.minv_entry(Minv, vi + row, global_column) = value;
-                                if (propagate) {
-                                    add_scaled_force(update, context.minv_world_u(vi + row), value);
+                                for (int column = 0; column < dimension; ++column) {
+                                    sdinv[row] += context.world_subspace(vi + column)
+                                        * context.minv_entry(Minv, vi + column, vi + row);
                                 }
                             }
-                            if (propagate) {
-                                context.crba_subtree_force(body, local) += update;
+                            for (int column_index = column_begin + dimension;
+                                column_index < column_end; ++column_index) {
+                                const int global_column = context.crba_subtree_column(column_index);
+                                const int local = column_index - column_begin;
+                                const auto fcrb_from_children
+                                    = context.crba_subtree_force(body, local);
+                                SpatialForce<T> update { };
+                                for (int row = 0; row < dimension; ++row) {
+                                    const T value
+                                        = -motion_force_dot(sdinv[row], fcrb_from_children);
+                                    context.minv_entry(Minv, vi + row, global_column) = value;
+                                    if (propagate) {
+                                        add_scaled_force(
+                                            update, context.minv_world_u(vi + row), value);
+                                    }
+                                }
+                                if (propagate) {
+                                    context.crba_subtree_force(body, local) += update;
+                                }
                             }
                         }
-                    }
-                });
+                    });
             }
 
             // World-frame propagation: body's whole subtree block lands
@@ -339,30 +346,32 @@ namespace articulus::detail::algorithm_core
 
             // F is a MOTION-type combination (world S * Minv row), stored in
             // the same {3,3}-layout SpatialForce scratch as everything else.
-            detail::with_joint_dimension(dimension, [&](auto fixed) {
-                constexpr int N = decltype(fixed)::value;
-                const int rows = N > 0 ? N : dimension;
-                for (int global_column = vi; global_column < nv; ++global_column) {
-                    SpatialForce<T> carried { };
-                    if (has_ancestor) {
-                        carried = context.minv_fcrb(parent, global_column);
-                        const SpatialMotion<T> parent_motion { carried.torque, carried.force };
-                        for (int row = 0; row < rows; ++row) {
-                            context.minv_entry(Minv, vi + row, global_column) -= motion_force_dot(
-                                parent_motion, context.minv_world_udinv(vi + row));
+            detail::with_joint_dimension_for<detail::context_has_multi_dof<Context>::value>(
+                dimension, [&](auto fixed) {
+                    constexpr int N = decltype(fixed)::value;
+                    const int rows = N > 0 ? N : dimension;
+                    for (int global_column = vi; global_column < nv; ++global_column) {
+                        SpatialForce<T> carried { };
+                        if (has_ancestor) {
+                            carried = context.minv_fcrb(parent, global_column);
+                            const SpatialMotion<T> parent_motion { carried.torque, carried.force };
+                            for (int row = 0; row < rows; ++row) {
+                                context.minv_entry(Minv, vi + row, global_column)
+                                    -= motion_force_dot(
+                                        parent_motion, context.minv_world_udinv(vi + row));
+                            }
+                        }
+                        if (has_descendant_dofs) {
+                            SpatialMotion<T> value { carried.torque, carried.force };
+                            for (int row = 0; row < rows; ++row) {
+                                value += context.world_subspace(vi + row)
+                                    * context.minv_entry(Minv, vi + row, global_column);
+                            }
+                            context.minv_fcrb(body, global_column)
+                                = SpatialForce<T> { value.angular, value.linear };
                         }
                     }
-                    if (has_descendant_dofs) {
-                        SpatialMotion<T> value { carried.torque, carried.force };
-                        for (int row = 0; row < rows; ++row) {
-                            value += context.world_subspace(vi + row)
-                                * context.minv_entry(Minv, vi + row, global_column);
-                        }
-                        context.minv_fcrb(body, global_column)
-                            = SpatialForce<T> { value.angular, value.linear };
-                    }
-                }
-            });
+                });
         }
     }
 

@@ -88,7 +88,7 @@ namespace articulus::cuda
         // own backward_aba() result is captured directly and used to re-poison the VJP
         // outputs below, rather than relying on propagation through already-NaN data.
         // BlockScratch: the per-body scratch in shared memory (detail/block_scratch.hpp).
-        template <class T, bool BlockScratch>
+        template <class T, bool BlockScratch, bool HasMultiDof = true>
         __global__ void aba_vjp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* tau, const T* a_bar, const T* external_forces, T* a,
             T* tau_bar, T* q_bar, T* v_bar, T* discard)
@@ -110,8 +110,8 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T, false, false, false, false, BlockScratch> context { model,
-                workspace, v, nullptr, env, external_forces, nullptr, tau, a };
+            detail::DynamicsContext<T, false, false, false, false, BlockScratch, HasMultiDof>
+                context { model, workspace, v, nullptr, env, external_forces, nullptr, tau, a };
             if constexpr (BlockScratch) {
                 context.scratch = scratch;
             }
@@ -261,8 +261,10 @@ namespace articulus::cuda
             cudaMemsetAsync(q_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync aba_vjp q_bar");
         detail::check(
             cudaMemsetAsync(v_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync aba_vjp v_bar");
+        const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
         if (!mimic && batch.launch_config().block_scratch) {
-            const auto scratch_kernel = aba_vjp_kernel<T, true>;
+            const auto scratch_kernel
+                = multi_dof ? aba_vjp_kernel<T, true, true> : aba_vjp_kernel<T, true, false>;
             const detail::BlockScratch<T> layout { true, true };
             if (batch.block_scratch_aba_vjp_robots_ < 0) {
                 batch.block_scratch_aba_vjp_robots_ = detail::block_scratch_robots(
@@ -280,7 +282,9 @@ namespace articulus::cuda
                 return;
             }
         }
-        const auto kernel = mimic ? aba_vjp_mimic_kernel<T> : aba_vjp_kernel<T, false>;
+        const auto kernel = mimic
+            ? aba_vjp_mimic_kernel<T>
+            : (multi_dof ? aba_vjp_kernel<T, false, true> : aba_vjp_kernel<T, false, false>);
         detail::launch_kernel(batch, kernel, batch.automatic_aba_vjp_threads_, stream,
             "ABA-VJP kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),
