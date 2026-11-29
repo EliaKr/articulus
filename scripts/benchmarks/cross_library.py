@@ -198,12 +198,17 @@ def articulus_reference(articulus, model, states: States, row: str) -> np.ndarra
 # ---- timing and output ------------------------------------------------------------------------
 
 
+GPU_WARM_SECONDS = 0.2
+
+
 def time_samples(call: Callable[[], object], sync: Callable[[], None], samples: int,
-                 sample_ms: float, warmup_ms: float, max_call_s: float = float("inf")) -> float:
-    """Seconds per call: `warmup_ms` of untimed calls, then the median of `samples` samples of
-    about `sample_ms` each (the C++ benchmarks' timing). `sync` waits for the last call. The
-    first call (which compiles) is untimed; a second call longer than `max_call_s` is the
-    measurement."""
+                 sample_ms: float, warmup_ms: float, max_call_s: float = float("inf"),
+                 min_warmup_s: float = 0.0) -> float:
+    """Seconds per call: at least `max(warmup_ms * 1e-3, min_warmup_s)` of untimed calls
+    (ramping idle GPU clocks when `min_warmup_s > 0`), then the median of `samples` samples
+    of about `sample_ms` each (matching the C++ benchmarks' timing). `sync` waits for the last
+    call. The first call (which compiles) is untimed; a second call longer than `max_call_s`
+    is the measurement."""
     import time
 
     def run(calls: int) -> float:
@@ -217,9 +222,18 @@ def time_samples(call: Callable[[], object], sync: Callable[[], None], samples: 
     first = run(1)
     if first > max_call_s:
         return first
-    calls = max(1, int(warmup_ms * 1e-3 / max(first, 1e-9)))
-    per_call = run(calls) / calls
-    calls = max(1, int(sample_ms * 1e-3 / max(per_call, 1e-9)))
+    warmup_target = max(warmup_ms * 1e-3, min_warmup_s)
+    warm_elapsed = 0.0
+    per_call = first
+    while warm_elapsed < warmup_target:
+        remaining = warmup_target - warm_elapsed
+        step = max(1, int(remaining / max(per_call, 1e-9) + 0.5))
+        # Cap each warmup step so a slow call cannot overshoot wildly if clocks ramp mid-step.
+        step = min(step, max(1, int(0.05 / max(per_call, 1e-9))))
+        dt = run(step)
+        warm_elapsed += dt
+        per_call = dt / step
+    calls = max(1, int(sample_ms * 1e-3 / max(per_call, 1e-9) + 0.5))
     return float(np.median([run(calls) / calls for _ in range(samples)]))
 
 
@@ -349,8 +363,10 @@ def main() -> None:
                         if not args.no_check and checkable and operation.result is not None:
                             compare(label, articulus_reference(articulus, model, states, row),
                                     operation.result(), args.precision)
+                        gpu_warm = GPU_WARM_SECONDS if args.device == "cuda" else 0.0
                         seconds = time_samples(operation.compute, operation.sync, args.samples,
-                                               args.sample_ms, args.warmup_ms, args.max_call_s)
+                                               args.sample_ms, args.warmup_ms, args.max_call_s,
+                                               min_warmup_s=gpu_warm)
                         rows_out.record(variant, pose_name, args.precision, backend, robots, row,
                                         "compute", seconds)
                         if seconds > args.max_call_s:
@@ -360,7 +376,7 @@ def main() -> None:
                         if operation.end_to_end is not None:
                             seconds = time_samples(operation.end_to_end, operation.sync,
                                                    args.samples, args.sample_ms, args.warmup_ms,
-                                                   args.max_call_s)
+                                                   args.max_call_s, min_warmup_s=0.0)
                             rows_out.record(variant, pose_name, args.precision, backend, robots,
                                             row, "end-to-end", seconds)
                     except Exception as error:

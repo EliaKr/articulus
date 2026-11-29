@@ -161,9 +161,17 @@ def time_samples(call, samples: int, sample_ms: float, warmup_ms: float,
     first = run(1)
     if first > max_call_s:
         return first
-    calls = max(1, int(warmup_ms * 1e-3 / max(first, 1e-9)))
-    per_call = run(calls) / calls
-    calls = max(1, int(sample_ms * 1e-3 / max(per_call, 1e-9)))
+    warmup_target = warmup_ms * 1e-3
+    warm_elapsed = 0.0
+    per_call = first
+    while warm_elapsed < warmup_target:
+        remaining = warmup_target - warm_elapsed
+        step = max(1, int(remaining / max(per_call, 1e-9) + 0.5))
+        step = min(step, max(1, int(0.05 / max(per_call, 1e-9))))
+        dt = run(step)
+        warm_elapsed += dt
+        per_call = dt / step
+    calls = max(1, int(sample_ms * 1e-3 / max(per_call, 1e-9) + 0.5))
     return float(np.median([run(calls) / calls for _ in range(samples)]))
 
 
