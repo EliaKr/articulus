@@ -141,7 +141,9 @@ class Loaded:
         torch, h, host = self.adapter.torch, self.handle, self.host
         robots = states.q.shape[0]
         arrays = self.to_grid(states)
-        device = {k: torch.as_tensor(v, device="cuda") for k, v in arrays.items()}
+        pinned = {k: torch.from_numpy(v).pin_memory() for k, v in arrays.items()}
+        device = {k: v.to("cuda", non_blocking=True) for k, v in pinned.items()}
+        torch.cuda.synchronize()
 
         def bmm(m, x):
             return torch.bmm(m, x.unsqueeze(-1)).squeeze(-1)
@@ -199,9 +201,13 @@ class Loaded:
                 def end_to_end(numpy_call=numpy_call):
                     return numpy_call(arrays)
             else:
-                def end_to_end(function=function, letters=letters):
-                    placed = [torch.as_tensor(arrays[k]).cuda() for k in letters]
+                is_vjp = row.endswith("-vjp")
+
+                def end_to_end(function=function, letters=letters, is_vjp=is_vjp):
+                    placed = [pinned[k].to("cuda", non_blocking=True) for k in letters]
                     out = function(*placed)
+                    if is_vjp:
+                        out = out[1:]
                     return [o.detach().cpu().numpy()
                             for o in (out if isinstance(out, tuple) else (out,))]
             operations[row] = Operation(compute, sync, end_to_end, result)

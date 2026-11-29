@@ -132,7 +132,8 @@ class Frax:
     def put(self, x):
         """A host array (robots first) on the device(s), padded and sharded over the CPU
         devices if any."""
-        x = np.ascontiguousarray(x, dtype=self.dtype)
+        if not (isinstance(x, np.ndarray) and x.dtype == self.dtype and x.flags.c_contiguous):
+            x = np.ascontiguousarray(x, dtype=self.dtype)
         if self.shards == 1:
             return jax.device_put(x, self.devices[0])
         padded = -(-self.robots // self.shards) * self.shards
@@ -223,8 +224,9 @@ class _Cell:
     mode = "compute"
 
     def __init__(self, lib, fn, host):
-        self.lib, self.fn, self.host_args = lib, jax.jit(jax.vmap(fn)), host
-        self.args = [lib.put(x) for x in host]
+        self.lib, self.fn = lib, jax.jit(jax.vmap(fn))
+        self.host_args = [np.ascontiguousarray(x, dtype=lib.dtype) for x in host]
+        self.args = [lib.put(x) for x in self.host_args]
 
     def run(self, mode="compute"):
         if mode == "end-to-end":
@@ -244,9 +246,7 @@ class Simulation(_Cell):
         kp, kd = jnp.asarray(info.kp, lib.dtype), jnp.asarray(info.kd, lib.dtype)
         scaled = inputs.scale is not None
 
-        def rollout(q, v, target, scale):
-            robot = lib.with_scale(scale) if scaled else None
-
+        def _step_rollout(q, v, target, robot):
             def step(carry, _):
                 q, v = carry
                 tau = lib.with_joints(kp * (target - lib.joints(q)) - kd * lib.joints(v, True))
@@ -255,13 +255,19 @@ class Simulation(_Cell):
             (q, v), _ = jax.lax.scan(step, (q, v), None, length=spec.SIM_STEPS)
             return q, v
 
-        scale = np.ones((lib.robots, lib.nv))
         if scaled:
+            def rollout(q, v, target, scale):
+                return _step_rollout(q, v, target, lib.with_scale(scale))
+            scale = np.ones((lib.robots, lib.nv))
             # frax's links: (with a floating base, five massless virtual base links, then) the
             # moving bodies in Articulus's order.
             scale[:, lib.nv - inputs.scale.shape[1]:] = inputs.scale
-        super().__init__(lib, rollout, (lib.q_in(inputs.q), lib.v_in(inputs.v),
-                                        inputs.q_target, scale))
+            host_args = (lib.q_in(inputs.q), lib.v_in(inputs.v), inputs.q_target, scale)
+        else:
+            def rollout(q, v, target):
+                return _step_rollout(q, v, target, None)
+            host_args = (lib.q_in(inputs.q), lib.v_in(inputs.v), inputs.q_target)
+        super().__init__(lib, rollout, host_args)
 
     def outputs(self, result):
         q, v = self.numpy(result)

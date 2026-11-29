@@ -98,6 +98,9 @@ class Loaded:
         host = self.to_bard(states)
         device = {key: self.tensor(value) for key, value in host.items()}
         cuda = self.adapter.args.device == "cuda"
+        pinned = ({key: torch.as_tensor(np.ascontiguousarray(value),
+                                        dtype=self.adapter.dtype).pin_memory()
+                   for key, value in host.items()} if cuda else {})
 
         def sync():
             if cuda:
@@ -154,10 +157,16 @@ class Loaded:
                 with torch.inference_mode(mode=not row.endswith(("-deriv", "-jvp"))):
                     return function()
 
-            def end_to_end(row=row):
-                placed = {k: self.tensor(host[k]) for k in letters[row]}
+            is_jvp = row.endswith("-jvp")
+            row_letters = letters[row]
+
+            def end_to_end(row=row, row_letters=row_letters, is_jvp=is_jvp):
+                placed = {k: pinned[k].to(self.adapter.device, non_blocking=True)
+                          for k in row_letters}
                 with torch.inference_mode(mode=not row.endswith(("-deriv", "-jvp"))):
                     out = self.call_with(row, placed, rnea, aba, crba, jvp, dense)
+                if is_jvp:
+                    out = (out[1],)
                 return [o.cpu().numpy() for o in (out if isinstance(out, (list, tuple)) else [out])]
 
             operations[row] = Operation(compute, sync, end_to_end if cuda else None,

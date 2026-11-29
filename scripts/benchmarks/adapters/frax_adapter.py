@@ -118,12 +118,16 @@ class Loaded:
             linear = a[:, 3:6] + np.cross(v[:, 0:3], v[:, 3:6])
             a = np.concatenate([linear, a[:, 0:3], a[:, 6:]], axis=1)
             v, tau = swap_base(v), swap_base(tau)
-        return {"q": q, "v": v, "a": a, "t": tau, "d": d, "Q": dq}
+        cast = lambda x: np.ascontiguousarray(x, dtype=self.adapter.dtype)
+        return {"q": cast(q), "v": cast(v), "a": cast(a), "t": cast(tau),
+                "d": cast(d), "Q": cast(dq)}
 
     def place(self, x, robots: int):
         """Host array -> the device(s), padded and sharded over the CPU devices if any."""
         jax = self.adapter.jax
-        x = np.ascontiguousarray(x, dtype=self.adapter.dtype)
+        if not (isinstance(x, np.ndarray) and x.dtype == self.adapter.dtype
+                and x.flags.c_contiguous):
+            x = np.ascontiguousarray(x, dtype=self.adapter.dtype)
         shards = self.adapter.shards
         if shards == 1:
             return jax.device_put(x, self.adapter.devices[0])
@@ -156,9 +160,19 @@ class Loaded:
             def sync(last=last):
                 jax.block_until_ready(last[0])
 
-            def end_to_end(function=function, host_inputs=host_inputs, last=last):
+            is_jvp = row.endswith("-jvp")
+            is_vjp = row.endswith("-vjp")
+
+            def end_to_end(function=function, host_inputs=host_inputs, last=last,
+                           is_jvp=is_jvp, is_vjp=is_vjp):
                 placed = [self.place(x, robots) for x in host_inputs]
-                last[0] = jax.tree_util.tree_map(np.asarray, function(*placed))
+                out = function(*placed)
+                # Match Articulus end-to-end: JVP downloads only the tangent, VJP only cotangents.
+                if is_jvp:
+                    out = out[1]
+                elif is_vjp:
+                    out = out[1:]
+                last[0] = jax.tree_util.tree_map(np.asarray, out)
 
             operations[row] = Operation(
                 compute, sync, None if cpu else end_to_end,
