@@ -12,6 +12,8 @@ outputs (end-to-end) or on device-resident inputs with the results left there (c
 
 from __future__ import annotations
 
+import concurrent.futures
+
 import numpy as np
 
 from . import spec
@@ -208,7 +210,16 @@ class ArticulusSimdInverseKinematics(_ArticulusSimdProblem):
 
     def __init__(self, problem, model_name, robots, precision, threads, scheme, inputs,
                  info):
-        super().__init__(problem, model_name, robots, precision, threads, scheme,
+        rows = 6 * len(spec.IK_SITES[model_name])
+        # NumPy's batched linalg.solve / matmul loop serially over the batch axis on one thread,
+        # so for larger threaded batches we split the batch across worker threads that each run
+        # the full forward+backward IK loop on their own 1-thread workspace in a single barrier.
+        # Below ~4096 (robots * rows) per worker, Python GIL contention outweighs parallelism.
+        width = 4 if precision == "double" else 8
+        n_packs = (robots + width - 1) // width
+        eff_workers = min(threads, n_packs, max(1, (robots * rows) // 4096)) if threads > 1 else 1
+        super().__init__(problem, model_name, robots, precision,
+                         1 if eff_workers > 1 else threads, scheme,
                          sites=spec.IK_SITES[model_name])
         self.frames = spec.site_frames(self.model, spec.IK_SITES[model_name])
         cast = lambda x: np.ascontiguousarray(x, dtype=self.dtype)
@@ -216,12 +227,31 @@ class ArticulusSimdInverseKinematics(_ArticulusSimdProblem):
         self.target_p, self.target_r = cast(inputs.target_p), cast(inputs.target_r)
         self.jq, self.jv = info.jq, info.jv
         self.goal = self.rows(inputs.q_goal[:, info.jq:])
-        rows = 6 * len(self.frames)
         self.damping = (spec.IK_DAMPING * np.eye(rows)).astype(self.dtype)
+        self._chunks = None
+        self._pool = None
+        if eff_workers > 1:
+            _, ws_type = batch_namespace(self.articulus, scheme, precision)
+            bounds = [min(robots, int(b) * width)
+                      for b in np.linspace(0, n_packs, eff_workers + 1, dtype=int)]
+            bounds[-1] = robots
+            self._chunks = []
+            for a, b in zip(bounds[:-1], bounds[1:]):
+                if b > a:
+                    s = slice(a, b)
+                    self._chunks.append((
+                        s,
+                        ws_type(self.model, b - a, 1),
+                        np.ascontiguousarray(self.q0[s]),
+                        np.ascontiguousarray(self.target_p[s]),
+                        np.ascontiguousarray(self.target_r[s]),
+                        np.ascontiguousarray(self.goal[s]),
+                    ))
+            self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(self._chunks))
 
-    def _frames(self, q):
+    def _frames(self, ws, q):
         """World rotations and positions, and local Jacobians, rows angular first."""
-        batch, ws = self.batch, self.workspace
+        batch = self.batch
         if self.scheme == "loop":
             pose, local = batch.frame_poses_and_jacobians(ws, q, self.frames)
         else:
@@ -229,23 +259,23 @@ class ArticulusSimdInverseKinematics(_ArticulusSimdProblem):
             batch.compute_jacobians(ws, q)
             local = np.stack([np.asarray(batch.frame_jacobian(ws, frame))
                               for frame in self.frames], 1)
-        rotation = pose[..., :9].reshape(self.robots, -1, 3, 3)       # pose (robots, frames, 12)
+        rotation = pose[..., :9].reshape(q.shape[0], -1, 3, 3)        # pose (robots, frames, 12)
         return rotation, pose[..., 9:], local
 
-    def run(self):
-        robots, nv, batch, ws = self.robots, self.model.nv, self.batch, self.workspace
+    def _run_slice(self, ws, q0, target_p, target_r, goal):
+        robots, nv, batch = q0.shape[0], self.model.nv, self.batch
         frames = len(self.frames)
-        q, history = self.q0, []
+        q, history = q0, []
         for _ in range(spec.IK_ITERATIONS):
-            rotation, position, local = self._frames(q)
+            rotation, position, local = self._frames(ws, q)
             # World-aligned rows [linear; angular], the error's order.
             jac = np.empty((robots, frames, 6, nv), self.dtype)
             np.matmul(rotation, local[:, :, 3:], out=jac[:, :, :3])
             np.matmul(rotation, local[:, :, :3], out=jac[:, :, 3:])
             jac = jac.reshape(robots, -1, nv)
             error = np.empty((robots, frames, 6), self.dtype)
-            np.subtract(self.target_p, position, out=error[..., :3])
-            error[..., 3:] = 0.5 * _vee_antisymmetric(self.target_r @ _t(rotation))
+            np.subtract(target_p, position, out=error[..., :3])
+            error[..., 3:] = 0.5 * _vee_antisymmetric(target_r @ _t(rotation))
             # Two solves with A = J J^T + damping (here and in the backward pass) cost less than
             # NumPy's batched inverse, or a Cholesky factor and SciPy's triangular solves.
             system = jac @ _t(jac) + self.damping
@@ -255,9 +285,9 @@ class ArticulusSimdInverseKinematics(_ArticulusSimdProblem):
             q = np.asarray(batch.integrate(ws, q, dq, 1.0))
         # Backward from loss = |q_joints - goal|^2.
         q_bar = np.zeros((robots, nv), self.dtype)
-        q_bar[:, self.jv:] = 2.0 * (q[:, self.jq:] - self.goal)
-        target_p_bar = np.zeros_like(self.target_p)
-        target_r_bar = np.zeros_like(self.target_r)
+        q_bar[:, self.jv:] = 2.0 * (q[:, self.jq:] - goal)
+        target_p_bar = np.zeros_like(target_p)
+        target_r_bar = np.zeros_like(target_r)
         for q_k, rotation, local, jac, system, step, dq in reversed(history):
             q_bar, dq_bar = (np.asarray(x) for x in batch.integrate_vjp(
                 ws, q_k, dq, 1.0, self.rows(q_bar)))
@@ -288,7 +318,7 @@ class ArticulusSimdInverseKinematics(_ArticulusSimdProblem):
                 q_bar += batch.frame_jacobian_vjp(ws, q_k, frame, local_bar[:, index])
             moved = local @ _t(vectors)[:, None]                         # (r, f, 6, 2)
             moved = moved.reshape(robots, frames, 2, 3, 2)[:, :, ::-1]   # [linear; angular]
-            rotation_bar = (relative_bar @ self.target_r).__neg__() + np.einsum(
+            rotation_bar = (relative_bar @ target_r).__neg__() + np.einsum(
                 "rfbik,rfbjk->rfij", blocks, moved)
             # The poses: a local twist (theta, u) moves R by R [theta]x and p by R u.
             rotation_t = _t(rotation)
@@ -297,8 +327,28 @@ class ArticulusSimdInverseKinematics(_ArticulusSimdProblem):
             q_bar += batch.frame_kinematics_vjp(ws, q_k, self.frames,
                                                 pose_bar=self.rows(pose_bar))[0]
         # R_target = exp(theta) R_goal at theta = 0.
-        grad_theta = _vee_antisymmetric(target_r_bar @ _t(self.target_r))
+        grad_theta = _vee_antisymmetric(target_r_bar @ _t(target_r))
         return q, target_p_bar, grad_theta
+
+    def run(self):
+        if self._pool is None:
+            return self._run_slice(self.workspace, self.q0, self.target_p, self.target_r,
+                                   self.goal)
+        q_out = np.empty_like(self.q0)
+        p_bar_out = np.empty_like(self.target_p)
+        theta_out = np.empty_like(self.target_p)
+
+        def work(chunk):
+            s, ws, q0, tp, tr, goal = chunk
+            q_out[s], p_bar_out[s], theta_out[s] = self._run_slice(ws, q0, tp, tr, goal)
+
+        list(self._pool.map(work, self._chunks))
+        return q_out, p_bar_out, theta_out
+
+    def __del__(self):
+        pool = getattr(self, "_pool", None)
+        if pool is not None:
+            pool.shutdown(wait=False)
 
     def outputs(self, result):
         q, grad_p, grad_theta = result
