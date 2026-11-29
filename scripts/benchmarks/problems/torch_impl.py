@@ -71,11 +71,11 @@ class PlainBase:
 
     def quat(self, q):
         quat = q[:, 3:7]
-        return quat[:, [3, 0, 1, 2]] if self.order == "xyzw" else quat
+        return torch.roll(quat, 1, dims=-1) if self.order == "xyzw" else quat
 
     def assemble(self, p, quat, joints):
         if self.order == "xyzw":
-            quat = quat[:, [1, 2, 3, 0]]
+            quat = torch.roll(quat, -1, dims=-1)
         return torch.cat([p, quat, joints], dim=1)
 
     def integrate(self, q, v, dt):
@@ -474,7 +474,8 @@ class GridTorch(Library):
         # rates to the world angular velocity give the world-aligned angular rows.
         jacobian = self._jacobian(q).reshape(-1, frames, 6, nv)
         if self.leaves is not None:
-            pose, jacobian = pose[:, self.leaves], jacobian[:, self.leaves]
+            pose = pose.index_select(1, self.leaves)
+            jacobian = jacobian.index_select(1, self.leaves)
         roll, pitch, yaw = pose[..., 3:].unbind(-1)
         cr, sr, cp, sp, cy, sy = (f(x) for x in (roll, pitch, yaw) for f in (torch.cos, torch.sin))
         zero, one = torch.zeros_like(roll), torch.ones_like(roll)
@@ -495,8 +496,15 @@ class GridTorch(Library):
         return rotation, position, torch.cat([linear, angular], dim=2)
 
 
+_SE3_AD_BASIS_CACHE = {}
+
+
 def _se3_ad_basis(dtype, device):
-    """ad(e_k) for the basis of GRiD's base tangent [v, omega], (6, 6, 6)."""
+    """ad(e_k) for the basis of GRiD's base tangent [v, omega], (6, 6, 6), cached per (dtype, device)."""
+    key = (dtype, device)
+    cached = _SE3_AD_BASIS_CACHE.get(key)
+    if cached is not None:
+        return cached
     def skew(a):
         return torch.tensor([[0.0, -a[2], a[1]], [a[2], 0.0, -a[0]], [-a[1], a[0], 0.0]])
     basis = []
@@ -506,7 +514,9 @@ def _se3_ad_basis(dtype, device):
         ad = torch.zeros(6, 6)
         ad[:3, :3], ad[:3, 3:], ad[3:, 3:] = skew(w[3:]), skew(w[:3]), skew(w[3:])
         basis.append(ad)
-    return torch.stack(basis).to(dtype=dtype, device=device)
+    result = torch.stack(basis).to(dtype=dtype, device=device)
+    _SE3_AD_BASIS_CACHE[key] = result
+    return result
 
 
 def _grid_jacobian_function(handle, floating):
@@ -522,16 +532,20 @@ def _grid_jacobian_function(handle, floating):
         @staticmethod
         def forward(ctx, q):
             jacobian = handle.end_effector_pose_gradient(q)
-            ctx.save_for_backward(q, jacobian)
+            if floating:
+                ctx.save_for_backward(q, jacobian)
+            else:
+                ctx.save_for_backward(q)
             return jacobian
 
         @staticmethod
         def backward(ctx, grad):
-            q, jacobian = ctx.saved_tensors
+            q = ctx.saved_tensors[0]
             hessian = handle.end_effector_pose_hessian(q)
             tangent = (grad[..., None] * hessian).sum((1, 2))
             if not floating:
                 return tangent
+            jacobian = ctx.saved_tensors[1]
             moment = jacobian[:, :, :6].transpose(1, 2) @ grad[:, :, :6]
             ad = _se3_ad_basis(q.dtype, q.device)
             tangent[:, :6] += 0.5 * (moment[:, None] * ad).sum((2, 3))
