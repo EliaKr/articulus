@@ -45,8 +45,7 @@ namespace articulus::cuda::detail
             const bool post_phase = tangents || cotangents;
 
             std::size_t total = aligned(n * r * sizeof(SpatialTransform<T>)) // Xup
-                + aligned(n * r * sizeof(SpatialMotion<T>)) // v
-                + (post_phase ? aligned(n * r * sizeof(SpatialMotion<T>)) : 0) // a (else == v)
+                + (post_phase ? 2 * aligned(n * r * sizeof(SpatialMotion<T>)) : 0) // v, a
                 + aligned(n * r * sizeof(SpatialMotion<T>)) // c
                 + aligned(nv * r * sizeof(T)); // articulated_u
             if (!kept_factors) {
@@ -55,10 +54,18 @@ namespace articulus::cuda::detail
                     + aligned(n * r * sizeof(T)); // articulated_D_inverse_scalar
             }
 
+            // Disjoint-lifetime overlay:
+            // - Plain ABA (!post_phase): articulated_bias sits first, followed by
+            //   articulated_inertia_sym (21 scalars/body). v (dead once initialize_aba finishes
+            //   writing articulated_bias) and a (written only after backward_aba finishes) both
+            //   overlay the start of articulated_inertia_sym (6 <= 21 scalars/body).
+            // - JVP/VJP (post_phase): v and a stay live past backward_aba; post-primal f and
+            //   tangent/cotangent arrays overlay the spent primal articulated_bias +
+            //   articulated_inertia_sym region.
             std::size_t phase_a = 0;
             if (!forward_only_factors) {
-                phase_a = aligned(n * r * sizeof(SpatialMatrix6<T>)) // articulated_inertia
-                    + aligned(n * r * sizeof(SpatialForce<T>)); // articulated_bias
+                phase_a = aligned(n * r * sizeof(SpatialForce<T>)) // articulated_bias
+                    + aligned(n * r * sizeof(SymmetricMatrix6<T>)); // articulated_inertia_sym
             }
             std::size_t phase_b = 0;
             if (post_phase) {
@@ -96,11 +103,9 @@ namespace articulus::cuda::detail
                 cursor += aligned(count * sizeof(Element));
             };
             take(base, scratch.Xup, n * r);
-            take(base, scratch.v, n * r);
             if (post_phase) {
+                take(base, scratch.v, n * r);
                 take(base, scratch.a, n * r);
-            } else {
-                scratch.a = scratch.v;
             }
             take(base, scratch.c, n * r);
             take(base, scratch.articulated_u, nv * r);
@@ -112,13 +117,18 @@ namespace articulus::cuda::detail
                 take(base, scratch.articulated_D_inverse_scalar, n * r);
             }
 
-            // Disjoint-lifetime overlay: primal backward_aba (articulated_inertia/bias) vs
-            // post-primal JVP/VJP passes (f, tangents, cotangents).
+            // Disjoint-lifetime overlay (see bytes_for_block).
             unsigned char* overlay = base;
             if (!forward_only_factors) {
                 unsigned char* cursor = overlay;
-                take(cursor, scratch.articulated_inertia, n * r);
                 take(cursor, scratch.articulated_bias, n * r);
+                if (!post_phase) {
+                    scratch.v = reinterpret_cast<SpatialMotion<T>*>(cursor);
+                    scratch.a = scratch.v;
+                }
+                SymmetricMatrix6<T>* sym = nullptr;
+                take(cursor, sym, n * r);
+                scratch.articulated_inertia = reinterpret_cast<SpatialMatrix6<T>*>(sym);
             }
             if (post_phase) {
                 unsigned char* cursor = overlay;

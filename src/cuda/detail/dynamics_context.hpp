@@ -34,6 +34,7 @@ namespace articulus::cuda::detail
     {
         static constexpr bool has_mimic = HasMimic;
         static constexpr bool has_multi_dof = HasMultiDof;
+        static constexpr bool compact_block_scratch = CompactBlockScratch;
         using value_type = T;
         using scalar_type = T;
 
@@ -170,19 +171,38 @@ namespace articulus::cuda::detail
             }
         }
 
-        __device__ SpatialMatrix6<T>& articulated_inertia(int body)
+        __device__ decltype(auto) articulated_inertia(int body)
         {
             if constexpr (WorkspaceScratch) {
-                return workspace
-                    .articulated_inertia[workspace_entry(static_cast<std::size_t>(body))];
+                return (
+                    workspace.articulated_inertia[workspace_entry(static_cast<std::size_t>(body))]);
+            } else if constexpr (CompactBlockScratch) {
+                return scratch
+                    .articulated_inertia_sym()[scratch.index(static_cast<std::size_t>(body))]
+                    .to_matrix();
             } else {
-                return scratch.articulated_inertia[scratch.index(static_cast<std::size_t>(body))];
+                return (scratch.articulated_inertia[scratch.index(static_cast<std::size_t>(body))]);
             }
         }
 
         __device__ void set_articulated_inertia(int body, const SpatialMatrix6<T>& value)
         {
-            articulated_inertia(body) = value;
+            if constexpr (CompactBlockScratch) {
+                scratch.articulated_inertia_sym()[scratch.index(static_cast<std::size_t>(body))]
+                    = SymmetricMatrix6<T>::from_matrix(value);
+            } else {
+                articulated_inertia(body) = value;
+            }
+        }
+
+        __device__ void add_articulated_inertia(int body, const SpatialMatrix6<T>& delta)
+        {
+            if constexpr (CompactBlockScratch) {
+                scratch.articulated_inertia_sym()[scratch.index(static_cast<std::size_t>(body))]
+                    .add_matrix(delta);
+            } else {
+                articulated_inertia(body) += delta;
+            }
         }
 
         __device__ SpatialInertia<T>& crba_composite_inertia(int body)

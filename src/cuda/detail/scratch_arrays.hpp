@@ -7,6 +7,56 @@
 namespace articulus::cuda::detail
 {
 
+    // Upper-triangle storage of a symmetric 6x6 articulated inertia (21 scalars instead of 36),
+    // used in BlockScratch to shrink per-robot shared memory and cut shared loads/stores.
+    template <class T> struct SymmetricMatrix6
+    {
+        T v[21];
+
+        __device__ static SymmetricMatrix6 from_matrix(const SpatialMatrix6<T>& m)
+        {
+            SymmetricMatrix6 out;
+            int k = 0;
+#pragma unroll
+            for (int r = 0; r < 6; ++r) {
+#pragma unroll
+                for (int c = r; c < 6; ++c) {
+                    out.v[k++] = m(r, c);
+                }
+            }
+            return out;
+        }
+
+        __device__ SpatialMatrix6<T> to_matrix() const
+        {
+            SpatialMatrix6<T> m;
+            int k = 0;
+#pragma unroll
+            for (int r = 0; r < 6; ++r) {
+                m(r, r) = v[k++];
+#pragma unroll
+                for (int c = r + 1; c < 6; ++c) {
+                    const T entry = v[k++];
+                    m(r, c) = entry;
+                    m(c, r) = entry;
+                }
+            }
+            return m;
+        }
+
+        __device__ void add_matrix(const SpatialMatrix6<T>& delta)
+        {
+            int k = 0;
+#pragma unroll
+            for (int r = 0; r < 6; ++r) {
+#pragma unroll
+                for (int c = r; c < 6; ++c) {
+                    v[k++] += delta(r, c);
+                }
+            }
+        }
+    };
+
     // Where a robot's per-body scratch lives (transforms, motions and forces, the articulated-body
     // quantities, the per-body JVP tangents and VJP cotangents): entry i of each array at
     // i * stride + lane. The workspace's own arrays by default (of()); the small-batch kernels
@@ -45,6 +95,11 @@ namespace articulus::cuda::detail
                 workspace.jvp_tangent_acceleration, workspace.jvp_tangent_force,
                 workspace.vjp_force_cotangent, workspace.vjp_velocity_cotangent,
                 workspace.vjp_acceleration_cotangent, workspace.batch_size, environment };
+        }
+
+        __device__ SymmetricMatrix6<T>* articulated_inertia_sym() const
+        {
+            return reinterpret_cast<SymmetricMatrix6<T>*>(articulated_inertia);
         }
 
         __device__ std::size_t index(std::size_t entry) const

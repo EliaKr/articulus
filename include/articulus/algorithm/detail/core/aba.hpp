@@ -22,18 +22,46 @@ namespace articulus::detail::algorithm_core
         target.force += value.force * scale;
     }
 
+    template <class Context, class = void>
+    struct context_compact_articulated_scratch : std::false_type
+    {
+    };
+    template <class Context>
+    struct context_compact_articulated_scratch<Context,
+        std::void_t<decltype(Context::compact_block_scratch)>>
+        : std::bool_constant<Context::compact_block_scratch>
+    {
+    };
+
     template <class Context> ARTICULUS_HD void initialize_aba(Context& context)
     {
         contact_wrenches_hook(context);
-        for (int body = 0; body < context.body_count(); ++body) {
-            const auto velocity = context.velocity(body);
-            auto bias = cross_force(velocity, context.inertia(body).momentum(velocity));
-            const auto external = context.external_force(body);
-            bias.torque -= external.torque;
-            bias.force -= external.force;
-            context.set_articulated_inertia(body, context.inertia_matrix(body));
-            context.set_articulated_bias(body, bias);
-            context.reset_aba_joint(body);
+        if constexpr (context_compact_articulated_scratch<Context>::value) {
+            // Consume v for every body before writing articulated_inertia so plain-ABA shared
+            // scratch can overlay articulated_inertia onto v once v is dead.
+            for (int body = 0; body < context.body_count(); ++body) {
+                const auto velocity = context.velocity(body);
+                auto bias = cross_force(velocity, context.inertia(body).momentum(velocity));
+                const auto external = context.external_force(body);
+                bias.torque -= external.torque;
+                bias.force -= external.force;
+                context.set_articulated_bias(body, bias);
+                context.reset_aba_joint(body);
+            }
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.set_articulated_inertia(body, context.inertia_matrix(body));
+            }
+        } else {
+            for (int body = 0; body < context.body_count(); ++body) {
+                const auto velocity = context.velocity(body);
+                auto bias = cross_force(velocity, context.inertia(body).momentum(velocity));
+                const auto external = context.external_force(body);
+                bias.torque -= external.torque;
+                bias.force -= external.force;
+                context.set_articulated_inertia(body, context.inertia_matrix(body));
+                context.set_articulated_bias(body, bias);
+                context.reset_aba_joint(body);
+            }
         }
     }
 
@@ -50,8 +78,15 @@ namespace articulus::detail::algorithm_core
         value_type joint_inertia[36] { };
         // Typed products: a free-flyer's or a spherical joint's columns are angular or linear only.
         for (int column = 0; column < dimension; ++column) {
-            const auto U = inertia_mul_typed(context.subspace_kind(body, column),
-                context.articulated_inertia(body), context.joint_subspace(body, column));
+            const auto U = [&]() {
+                if constexpr (context_compact_articulated_scratch<Context>::value) {
+                    return inertia_mul_typed(context.subspace_kind(body, column), reduced_inertia,
+                        context.joint_subspace(body, column));
+                } else {
+                    return inertia_mul_typed(context.subspace_kind(body, column),
+                        context.articulated_inertia(body), context.joint_subspace(body, column));
+                }
+            }();
             context.set_articulated_U(body, column, U);
             for (int row = 0; row < dimension; ++row) {
                 joint_inertia[row * 6 + column] = motion_force_dot_typed(
@@ -154,7 +189,13 @@ namespace articulus::detail::algorithm_core
             if (dimension == 1) {
                 const auto subspace = context.joint_subspace(body, 0);
                 const SubspaceKind kind = context.subspace_kind(body, 0);
-                const auto U = inertia_mul_typed(kind, context.articulated_inertia(body), subspace);
+                const auto U = [&]() {
+                    if constexpr (context_compact_articulated_scratch<Context>::value) {
+                        return inertia_mul_typed(kind, reduced_inertia, subspace);
+                    } else {
+                        return inertia_mul_typed(kind, context.articulated_inertia(body), subspace);
+                    }
+                }();
                 context.set_articulated_U(body, 0, U);
                 const value_type joint_inertia_scalar
                     = motion_force_dot_typed(kind, subspace, U) + context.joint_armature(body, 0);
@@ -189,10 +230,17 @@ namespace articulus::detail::algorithm_core
             }
 
             if (propagate) {
-                context.set_articulated_inertia(body, reduced_inertia);
-                context.set_articulated_bias(body, reduced_bias);
-                context.articulated_inertia(parent)
-                    += reduced_inertia.transform_symmetric_to_parent(context.xup(body));
+                if constexpr (context_compact_articulated_scratch<Context>::value) {
+                    // Compact shared-memory scratch is ephemeral to ABA and overlaid right after
+                    // backward_aba, so only the parent accumulation is live.
+                    context.add_articulated_inertia(
+                        parent, reduced_inertia.transform_symmetric_to_parent(context.xup(body)));
+                } else {
+                    context.set_articulated_inertia(body, reduced_inertia);
+                    context.set_articulated_bias(body, reduced_bias);
+                    context.articulated_inertia(parent)
+                        += reduced_inertia.transform_symmetric_to_parent(context.xup(body));
+                }
                 context.articulated_bias(parent)
                     += context.xup(body).apply_force_to_parent(reduced_bias);
             }
