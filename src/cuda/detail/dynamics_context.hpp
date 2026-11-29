@@ -22,8 +22,12 @@ namespace articulus::cuda::detail
     // forward/inverse dynamics and their derivatives, not the JVP/VJP tangents and cotangents.
     // CoordinateMajorMatrices makes every matrix_element() array coordinate-major staging instead
     // of the caller's robot-major array (detail/staged_matrices.hpp).
+    // CompactBlockScratch indexes articulated_U and articulated_u by velocity coordinate (nv
+    // entries instead of 6 * njoints) and articulated_D_factor by multi_dof_d_factor_offset
+    // (0 entries for 1-DoF-only models, 6 * dim per multi-DoF body), matching BlockScratch.
     template <class T, bool HasMimic = false, bool PrecomputedInertia = false,
-        bool WorkspaceScratch = false, bool CoordinateMajorMatrices = false>
+        bool WorkspaceScratch = false, bool CoordinateMajorMatrices = false,
+        bool CompactBlockScratch = false>
     struct DynamicsContext
     {
         static constexpr bool has_mimic = HasMimic;
@@ -209,6 +213,9 @@ namespace articulus::cuda::detail
             if constexpr (WorkspaceScratch) {
                 return workspace
                     .articulated_U[workspace_entry(static_cast<std::size_t>(body) * 6 + column)];
+            } else if constexpr (CompactBlockScratch) {
+                return scratch.articulated_U[scratch.index(
+                    static_cast<std::size_t>(__ldg(&model.v_index[body]) + column))];
             } else {
                 return scratch
                     .articulated_U[scratch.index(static_cast<std::size_t>(body) * 6 + column)];
@@ -225,6 +232,9 @@ namespace articulus::cuda::detail
             if constexpr (WorkspaceScratch) {
                 return workspace
                     .articulated_u[workspace_entry(static_cast<std::size_t>(body) * 6 + column)];
+            } else if constexpr (CompactBlockScratch) {
+                return scratch.articulated_u[scratch.index(
+                    static_cast<std::size_t>(__ldg(&model.v_index[body]) + column))];
             } else {
                 return scratch
                     .articulated_u[scratch.index(static_cast<std::size_t>(body) * 6 + column)];
@@ -237,6 +247,9 @@ namespace articulus::cuda::detail
                 workspace
                     .articulated_u[workspace_entry(static_cast<std::size_t>(body) * 6 + column)]
                     = value;
+            } else if constexpr (CompactBlockScratch) {
+                scratch.articulated_u[scratch.index(
+                    static_cast<std::size_t>(__ldg(&model.v_index[body]) + column))] = value;
             } else {
                 scratch.articulated_u[scratch.index(static_cast<std::size_t>(body) * 6 + column)]
                     = value;
@@ -248,6 +261,10 @@ namespace articulus::cuda::detail
             if constexpr (WorkspaceScratch) {
                 return workspace.articulated_D_factor[workspace_entry(
                     static_cast<std::size_t>(body) * 36 + row * 6 + column)];
+            } else if constexpr (CompactBlockScratch) {
+                return scratch.articulated_D_factor[scratch.index(
+                    static_cast<std::size_t>(__ldg(&model.multi_dof_d_factor_offset[body]))
+                    + row * 6 + column)];
             } else {
                 return scratch.articulated_D_factor[scratch.index(
                     static_cast<std::size_t>(body) * 36 + row * 6 + column)];
@@ -259,6 +276,10 @@ namespace articulus::cuda::detail
             if constexpr (WorkspaceScratch) {
                 workspace.articulated_D_factor[workspace_entry(
                     static_cast<std::size_t>(body) * 36 + row * 6 + column)] = value;
+            } else if constexpr (CompactBlockScratch) {
+                scratch.articulated_D_factor[scratch.index(
+                    static_cast<std::size_t>(__ldg(&model.multi_dof_d_factor_offset[body]))
+                    + row * 6 + column)] = value;
             } else {
                 scratch.articulated_D_factor[scratch.index(
                     static_cast<std::size_t>(body) * 36 + row * 6 + column)] = value;
@@ -510,10 +531,14 @@ namespace articulus::cuda::detail
         __device__ void reset_aba_joint(int body)
         {
             const int dimension = joint_dimension(body);
-            for (int row = 0; row < dimension; ++row) {
-                for (int column = 0; column < dimension; ++column) {
-                    set_articulated_D_factor(body, row, column, T(0));
+            if (dimension > 1) {
+                for (int row = 0; row < dimension; ++row) {
+                    for (int column = 0; column < dimension; ++column) {
+                        set_articulated_D_factor(body, row, column, T(0));
+                    }
                 }
+            }
+            for (int row = 0; row < dimension; ++row) {
                 set_articulated_U(body, row, SpatialForce<T> { });
                 set_articulated_u(body, row, T(0));
             }

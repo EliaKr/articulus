@@ -38,8 +38,8 @@ namespace articulus::cuda
             }
             detail::ScratchArrays<T> scratch { };
             if constexpr (BlockScratch) {
-                scratch
-                    = detail::BlockScratch<T> { }.carve(workspace, block_scratch, model.njoints);
+                scratch = detail::BlockScratch<T> { false, false, true, false }.carve(
+                    workspace, block_scratch, model);
             }
             detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
             if constexpr (BlockScratch) {
@@ -47,8 +47,9 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::KeptFactorsContext<T, HasMimic, PrecomputedInertia> context { { model,
-                workspace, v, nullptr, env, external_forces, nullptr, tau, a } };
+            detail::KeptFactorsContext<T, HasMimic, PrecomputedInertia, BlockScratch> context {
+                { model, workspace, v, nullptr, env, external_forces, nullptr, tau, a }
+            };
             if constexpr (BlockScratch) {
                 context.scratch = scratch;
             }
@@ -82,8 +83,8 @@ namespace articulus::cuda
             }
             detail::ScratchArrays<T> scratch { };
             if constexpr (BlockScratch) {
-                scratch = detail::BlockScratch<T> { true, true }.carve(
-                    workspace, block_scratch, model.njoints);
+                scratch = detail::BlockScratch<T> { true, true, true, true }.carve(
+                    workspace, block_scratch, model);
             }
             // Only the factor accessors' setters write through it, and the backward calls none.
             T* factors = const_cast<T*>(kept);
@@ -94,8 +95,9 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::KeptFactorsContext<T, HasMimic, PrecomputedInertia> context { { model,
-                workspace, v, a, env, external_forces, nullptr, tau, nullptr } };
+            detail::KeptFactorsContext<T, HasMimic, PrecomputedInertia, BlockScratch> context {
+                { model, workspace, v, a, env, external_forces, nullptr, tau, nullptr }
+            };
             if constexpr (BlockScratch) {
                 context.scratch = scratch;
             }
@@ -177,18 +179,18 @@ namespace articulus::cuda
             if (!mimic && batch.launch_config().block_scratch) {
                 const auto scratch_kernel = shared ? aba_keep_factors_kernel<T, false, true, true>
                                                    : aba_keep_factors_kernel<T, false, false, true>;
-                const std::size_t bytes
-                    = BlockScratch<T> { }.bytes_per_robot(batch.model_view().njoints);
+                const BlockScratch<T> layout { false, false, true, false };
                 int& robots = batch.block_scratch_aba_factor_robots_[0][shared ? 1 : 0];
                 if (robots < 0) {
-                    robots = block_scratch_robots(scratch_kernel, batch.batch_size(), bytes);
+                    robots = block_scratch_robots(
+                        scratch_kernel, batch.batch_size(), layout, batch.model_view());
                 }
                 if (robots > 0) {
-                    launch_block_scratch_kernel(batch.batch_size(), robots, bytes, scratch_kernel,
-                        stream, "kept-factor ABA kernel launch", batch.model_view(),
-                        batch.workspace_view(), aba_factor_layout(batch), kept, batch.q_data(),
-                        batch.v_data(), batch.tau_data(), batch.external_forces_device(),
-                        batch.a_data());
+                    launch_block_scratch_kernel(batch.batch_size(), robots, layout,
+                        batch.model_view(), scratch_kernel, stream, "kept-factor ABA kernel launch",
+                        batch.model_view(), batch.workspace_view(), aba_factor_layout(batch), kept,
+                        batch.q_data(), batch.v_data(), batch.tau_data(),
+                        batch.external_forces_device(), batch.a_data());
                     batch.invalidate_computed_state();
                     batch.mark_generalized_accelerations();
                     return;
@@ -237,15 +239,16 @@ namespace articulus::cuda
                 const auto scratch_kernel = shared
                     ? aba_vjp_from_factors_kernel<T, false, true, true>
                     : aba_vjp_from_factors_kernel<T, false, false, true>;
-                const std::size_t bytes
-                    = BlockScratch<T> { true, true }.bytes_per_robot(batch.model_view().njoints);
+                const BlockScratch<T> layout { true, true, true, true };
                 int& robots = batch.block_scratch_aba_factor_robots_[1][shared ? 1 : 0];
                 if (robots < 0) {
-                    robots = block_scratch_robots(scratch_kernel, batch.batch_size(), bytes);
+                    robots = block_scratch_robots(
+                        scratch_kernel, batch.batch_size(), layout, batch.model_view());
                 }
                 if (robots > 0) {
-                    launch_block_scratch_kernel(batch.batch_size(), robots, bytes, scratch_kernel,
-                        stream, "kept-factor ABA-VJP kernel launch", batch.model_view(),
+                    launch_block_scratch_kernel(batch.batch_size(), robots, layout,
+                        batch.model_view(), scratch_kernel, stream,
+                        "kept-factor ABA-VJP kernel launch", batch.model_view(),
                         batch.workspace_view(), aba_factor_layout(batch), kept, batch.q_data(),
                         batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),
                         batch.external_forces_device(), batch.aba_vjp_tau_bar_device(), q_bar,

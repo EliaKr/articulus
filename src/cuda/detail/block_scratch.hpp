@@ -13,94 +13,141 @@
 namespace articulus::cuda::detail
 {
 
-    // Small-batch kernels keep each robot's per-body scratch in its block's shared memory instead
-    // of the workspace: one robot per thread, robot r of the block at lane r of every array (the
-    // contexts' ScratchArrays). One thread walking its tree through global memory waits on every
-    // access; the batch is small, so shared memory only has to hold a few robots per block.
+    // Per-block shared-memory scratch for ABA, ABA-JVP, and ABA-VJP kernels: one robot per thread,
+    // robot r of the block at lane r of every array (the contexts' ScratchArrays). Compactly
+    // indexes articulated_U and articulated_u by velocity coordinate (nv instead of 6 * njoints)
+    // and articulated_D_factor only across multi-DoF joints (0 for 1-DoF-only models), omits arrays
+    // a kernel never touches, aliases `a` onto `v` when their lifetimes do not overlap (ABA), and
+    // overlays post-primal tangent/cotangent arrays onto the spent primal articulated_inertia and
+    // articulated_bias region.
     //
-    // The arrays are the transforms (Xup), the motions and forces (v, a, c, f), the
-    // articulated-body quantities (inertia, bias, U, u, D factor, D^-1), and optionally the JVP
-    // tangents and VJP cotangents. A kernel may use them only if no later kernel reads them from
-    // the workspace: ABA and its JVP/VJP leave nothing behind (their wrappers invalidate the
-    // computed state).
+    // A kernel may use BlockScratch only if no later kernel reads these arrays from the workspace:
+    // ABA and its JVP/VJP leave nothing behind (their wrappers invalidate the computed state).
     template <class T> struct BlockScratch
     {
-        bool tangents { false }; // jvp_tangent_velocity/acceleration/force
-        bool cotangents { false }; // vjp_force/velocity/acceleration_cotangent
+        bool tangents { false }; // aba_jvp: f + jvp_tangent_velocity/acceleration/force
+        bool cotangents { false }; // aba_vjp: f + jvp_tangent_{a,f} + vjp_*_cotangent
+        bool kept_factors { false }; // U, D_factor, D_inverse_scalar live in kept[], not here
+        bool forward_only_factors { false }; // skips backward_aba: no articulated_inertia/bias
 
         __host__ __device__ static constexpr std::size_t aligned(std::size_t bytes)
         {
             return (bytes + 15) / 16 * 16;
         }
 
-        // Shared memory per robot of the block, in bytes.
-        __host__ __device__ std::size_t bytes_per_robot(int bodies) const
+        // Exact dynamic shared memory for a block of `robots` threads, in bytes.
+        __host__ __device__ std::size_t bytes_for_block(const ModelView<T>& model, int robots) const
         {
-            const std::size_t n = static_cast<std::size_t>(bodies);
-            std::size_t total = aligned(n * sizeof(SpatialTransform<T>))
-                + 3 * aligned(n * sizeof(SpatialMotion<T>)) + aligned(n * sizeof(SpatialForce<T>))
-                + aligned(n * sizeof(SpatialMatrix6<T>)) + aligned(n * sizeof(SpatialForce<T>))
-                + aligned(6 * n * sizeof(SpatialForce<T>)) + aligned(6 * n * sizeof(T))
-                + aligned(36 * n * sizeof(T)) + aligned(n * sizeof(T));
-            if (tangents) {
-                total += 2 * aligned(n * sizeof(SpatialMotion<T>))
-                    + aligned(n * sizeof(SpatialForce<T>));
+            const std::size_t n = static_cast<std::size_t>(model.njoints);
+            const std::size_t nv = static_cast<std::size_t>(model.nv);
+            const std::size_t d_size = static_cast<std::size_t>(model.multi_dof_d_factor_size);
+            const std::size_t r = static_cast<std::size_t>(robots);
+            const bool post_phase = tangents || cotangents;
+
+            std::size_t total = aligned(n * r * sizeof(SpatialTransform<T>)) // Xup
+                + aligned(n * r * sizeof(SpatialMotion<T>)) // v
+                + (post_phase ? aligned(n * r * sizeof(SpatialMotion<T>)) : 0) // a (else == v)
+                + aligned(n * r * sizeof(SpatialMotion<T>)) // c
+                + aligned(nv * r * sizeof(T)); // articulated_u
+            if (!kept_factors) {
+                total += aligned(nv * r * sizeof(SpatialForce<T>)) // articulated_U
+                    + (d_size > 0 ? aligned(d_size * r * sizeof(T)) : 0) // articulated_D_factor
+                    + aligned(n * r * sizeof(T)); // articulated_D_inverse_scalar
             }
-            if (cotangents) {
-                total += aligned(n * sizeof(SpatialMotion<T>))
-                    + 2 * aligned(n * sizeof(SpatialForce<T>));
+
+            std::size_t phase_a = 0;
+            if (!forward_only_factors) {
+                phase_a = aligned(n * r * sizeof(SpatialMatrix6<T>)) // articulated_inertia
+                    + aligned(n * r * sizeof(SpatialForce<T>)); // articulated_bias
             }
+            std::size_t phase_b = 0;
+            if (post_phase) {
+                phase_b += aligned(n * r * sizeof(SpatialForce<T>)); // f
+                if (tangents && !cotangents) {
+                    phase_b += 2 * aligned(n * r * sizeof(SpatialMotion<T>))
+                        + aligned(n * r * sizeof(SpatialForce<T>));
+                }
+                if (cotangents) {
+                    phase_b += 2 * aligned(n * r * sizeof(SpatialMotion<T>))
+                        + 3 * aligned(n * r * sizeof(SpatialForce<T>));
+                }
+            }
+            total += phase_a >= phase_b ? phase_a : phase_b;
             return total;
         }
 
-        // The block's arrays, carved from `base` (bytes_per_robot(bodies) for every thread of the
-        // block), this thread at lane threadIdx.x; the other arrays stay the workspace's.
-        __device__ ScratchArrays<T> carve(
-            const BatchWorkspaceView<T>& workspace, unsigned char* base, int bodies) const
+        // The block's arrays, carved from `base` (bytes_for_block(model, blockDim.x) bytes), this
+        // thread at lane threadIdx.x; untouched arrays stay pointed at the workspace.
+        __device__ ScratchArrays<T> carve(const BatchWorkspaceView<T>& workspace,
+            unsigned char* base, const ModelView<T>& model) const
         {
             ScratchArrays<T> scratch = ScratchArrays<T>::of(workspace, 0);
             scratch.stride = static_cast<int>(blockDim.x);
             scratch.lane = static_cast<int>(threadIdx.x);
-            const std::size_t entries = static_cast<std::size_t>(bodies) * blockDim.x;
-            const auto take = [&](auto*& array, std::size_t count) {
+            const std::size_t r = static_cast<std::size_t>(blockDim.x);
+            const std::size_t n = static_cast<std::size_t>(model.njoints);
+            const std::size_t nv = static_cast<std::size_t>(model.nv);
+            const std::size_t d_size = static_cast<std::size_t>(model.multi_dof_d_factor_size);
+            const bool post_phase = tangents || cotangents;
+
+            const auto take = [](unsigned char*& cursor, auto*& array, std::size_t count) {
                 using Element = std::remove_reference_t<decltype(*array)>;
-                array = reinterpret_cast<Element*>(base);
-                base += aligned(count * entries * sizeof(Element));
+                array = reinterpret_cast<Element*>(cursor);
+                cursor += aligned(count * sizeof(Element));
             };
-            take(scratch.Xup, 1);
-            take(scratch.v, 1);
-            take(scratch.a, 1);
-            take(scratch.c, 1);
-            take(scratch.f, 1);
-            take(scratch.articulated_inertia, 1);
-            take(scratch.articulated_bias, 1);
-            take(scratch.articulated_U, 6);
-            take(scratch.articulated_u, 6);
-            take(scratch.articulated_D_factor, 36);
-            take(scratch.articulated_D_inverse_scalar, 1);
-            if (tangents) {
-                take(scratch.jvp_tangent_velocity, 1);
-                take(scratch.jvp_tangent_acceleration, 1);
-                take(scratch.jvp_tangent_force, 1);
+            take(base, scratch.Xup, n * r);
+            take(base, scratch.v, n * r);
+            if (post_phase) {
+                take(base, scratch.a, n * r);
+            } else {
+                scratch.a = scratch.v;
             }
-            if (cotangents) {
-                take(scratch.vjp_force_cotangent, 1);
-                take(scratch.vjp_velocity_cotangent, 1);
-                take(scratch.vjp_acceleration_cotangent, 1);
+            take(base, scratch.c, n * r);
+            take(base, scratch.articulated_u, nv * r);
+            if (!kept_factors) {
+                take(base, scratch.articulated_U, nv * r);
+                if (d_size > 0) {
+                    take(base, scratch.articulated_D_factor, d_size * r);
+                }
+                take(base, scratch.articulated_D_inverse_scalar, n * r);
+            }
+
+            // Disjoint-lifetime overlay: primal backward_aba (articulated_inertia/bias) vs
+            // post-primal JVP/VJP passes (f, tangents, cotangents).
+            unsigned char* overlay = base;
+            if (!forward_only_factors) {
+                unsigned char* cursor = overlay;
+                take(cursor, scratch.articulated_inertia, n * r);
+                take(cursor, scratch.articulated_bias, n * r);
+            }
+            if (post_phase) {
+                unsigned char* cursor = overlay;
+                take(cursor, scratch.f, n * r);
+                if (tangents && !cotangents) {
+                    take(cursor, scratch.jvp_tangent_velocity, n * r);
+                    take(cursor, scratch.jvp_tangent_acceleration, n * r);
+                    take(cursor, scratch.jvp_tangent_force, n * r);
+                }
+                if (cotangents) {
+                    take(cursor, scratch.jvp_tangent_acceleration, n * r);
+                    take(cursor, scratch.jvp_tangent_force, n * r);
+                    take(cursor, scratch.vjp_force_cotangent, n * r);
+                    take(cursor, scratch.vjp_velocity_cotangent, n * r);
+                    take(cursor, scratch.vjp_acceleration_cotangent, n * r);
+                }
             }
             return scratch;
         }
     };
 
-    // Robots per block for `kernel`'s block-scratch launch, or 0 for the workspace kernel. The
-    // batch is spread one block per SM (robots per block: the next power of two of batch / SMs, so
-    // robots share warps once there are more of them than SMs), as large as the device's opt-in
-    // shared memory per block allows. Shared memory only pays while the whole batch is resident at
-    // once: a second wave of blocks costs a whole second pass, where the workspace kernel keeps
-    // many more robots in flight. Raises the kernel's dynamic shared memory limit to the device's
-    // (once per Batch).
-    template <class Kernel>
-    int block_scratch_robots(Kernel kernel, int batch_size, std::size_t bytes_per_robot)
+    // Robots per block for `kernel`'s block-scratch launch, or 0 for the workspace kernel.
+    // Small batches fit in a single wave across the SMs; larger batches stay in shared memory
+    // across multiple waves whenever each SM can keep enough robots resident (>= 16) that
+    // avoiding global workspace L2/DRAM traffic outweighs lower occupancy than the workspace
+    // kernel. Raises the kernel's dynamic shared memory limit to the device's (once per Batch).
+    template <class T, class Kernel>
+    int block_scratch_robots(
+        Kernel kernel, int batch_size, const BlockScratch<T>& layout, const ModelView<T>& model)
     {
         int device = 0;
         check(cudaGetDevice(&device), "cudaGetDevice");
@@ -110,18 +157,20 @@ namespace articulus::cuda::detail
         int block_limit = 0;
         check(cudaDeviceGetAttribute(&block_limit, cudaDevAttrMaxSharedMemoryPerBlockOptin, device),
             "cudaDeviceGetAttribute shared memory per block");
-        int robots = 1;
-        while (robots < 32 && robots * multiprocessors < batch_size) {
-            robots *= 2;
-        }
-        while (robots > 1 && robots * bytes_per_robot > static_cast<std::size_t>(block_limit)) {
-            robots /= 2;
-        }
-        robots = std::min(robots, batch_size);
-        const std::size_t bytes = robots * bytes_per_robot;
-        if (bytes > static_cast<std::size_t>(block_limit)) {
+        const std::size_t limit = static_cast<std::size_t>(block_limit);
+        if (layout.bytes_for_block(model, 1) > limit) {
             return 0;
         }
+        int max_fit = std::min(32, batch_size);
+        while (max_fit > 1 && layout.bytes_for_block(model, max_fit) > limit) {
+            --max_fit;
+        }
+        int robots = 1;
+        while (robots < max_fit && robots * multiprocessors < batch_size) {
+            robots *= 2;
+        }
+        robots = std::min(robots, max_fit);
+        const std::size_t bytes = layout.bytes_for_block(model, robots);
         // The device's whole limit, not this block's bytes: the attribute belongs to the kernel,
         // and other batches (other models) launch it with other sizes.
         check(
@@ -131,18 +180,29 @@ namespace articulus::cuda::detail
         check(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
                   &blocks_per_multiprocessor, kernel, robots, bytes),
             "cudaOccupancyMaxActiveBlocksPerMultiprocessor");
-        return static_cast<long long>(blocks_per_multiprocessor) * multiprocessors * robots
-                >= batch_size
-            ? robots
-            : 0;
+        const int active_per_sm = blocks_per_multiprocessor * robots;
+        // FP32 ABA/JVP/VJP is memory-traffic-bound at large batches (workspace scratch spills
+        // L2), so multi-wave shared-memory execution pays whenever enough robots fit per SM
+        // (>= 10 for ABA; >= 16 for the heavier JVP/VJP kernels). FP64 is compute-bound on
+        // consumer GPUs and needs full-warp occupancy unless the whole batch fits in one wave.
+        const int min_multi_wave
+            = std::is_same_v<T, float> ? ((layout.tangents || layout.cotangents) ? 16 : 10) : 32;
+        if (static_cast<long long>(active_per_sm) * multiprocessors >= batch_size
+            || active_per_sm >= min_multi_wave) {
+            return robots;
+        }
+        return 0;
     }
 
-    // Launches kernel<<<blocks, robots, robots * bytes_per_robot>>>, one robot per thread.
-    template <class Kernel, class... Args>
-    void launch_block_scratch_kernel(int batch_size, int robots, std::size_t bytes_per_robot,
-        Kernel kernel, cudaStream_t stream, const char* error_message, Args&&... args)
+    // Launches kernel<<<blocks, robots, layout.bytes_for_block(model, robots)>>>, one robot per
+    // thread.
+    template <class T, class Kernel, class... Args>
+    void launch_block_scratch_kernel(int batch_size, int robots, const BlockScratch<T>& layout,
+        const ModelView<T>& model, Kernel kernel, cudaStream_t stream, const char* error_message,
+        Args&&... args)
     {
-        kernel<<<blocks_for(batch_size, robots), robots, robots * bytes_per_robot, stream>>>(
+        const std::size_t bytes = layout.bytes_for_block(model, robots);
+        kernel<<<blocks_for(batch_size, robots), robots, bytes, stream>>>(
             std::forward<Args>(args)...);
         check(cudaGetLastError(), error_message);
     }

@@ -28,8 +28,7 @@ namespace articulus::cuda
             }
             detail::ScratchArrays<T> scratch { };
             if constexpr (BlockScratch) {
-                scratch
-                    = detail::BlockScratch<T> { }.carve(workspace, block_scratch, model.njoints);
+                scratch = detail::BlockScratch<T> { }.carve(workspace, block_scratch, model);
             }
 
             detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
@@ -38,8 +37,9 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T, false, PrecomputedInertia> dynamics_context { model,
-                workspace, v, nullptr, env, external_forces, nullptr, tau, a };
+            detail::DynamicsContext<T, false, PrecomputedInertia, false, false, BlockScratch>
+                dynamics_context { model, workspace, v, nullptr, env, external_forces, nullptr, tau,
+                    a };
             if constexpr (BlockScratch) {
                 dynamics_context.scratch = scratch;
             }
@@ -91,17 +91,17 @@ namespace articulus::cuda
         if (!mimic && batch.launch_config().block_scratch) {
             const auto scratch_kernel
                 = shared ? aba_kernel<T, true, true> : aba_kernel<T, false, true>;
-            const std::size_t bytes
-                = detail::BlockScratch<T> { }.bytes_per_robot(batch.model_view().njoints);
+            const detail::BlockScratch<T> layout { };
             int& robots = batch.block_scratch_aba_robots_[shared ? 1 : 0];
             if (robots < 0) {
-                robots = detail::block_scratch_robots(scratch_kernel, batch.batch_size(), bytes);
+                robots = detail::block_scratch_robots(
+                    scratch_kernel, batch.batch_size(), layout, batch.model_view());
             }
             if (robots > 0) {
-                detail::launch_block_scratch_kernel(batch.batch_size(), robots, bytes,
-                    scratch_kernel, stream, "ABA kernel launch", batch.model_view(),
-                    batch.workspace_view(), batch.q_data(), batch.v_data(), batch.tau_data(),
-                    batch.external_forces_device(), batch.a_data());
+                detail::launch_block_scratch_kernel(batch.batch_size(), robots, layout,
+                    batch.model_view(), scratch_kernel, stream, "ABA kernel launch",
+                    batch.model_view(), batch.workspace_view(), batch.q_data(), batch.v_data(),
+                    batch.tau_data(), batch.external_forces_device(), batch.a_data());
                 batch.invalidate_computed_state();
                 batch.mark_generalized_accelerations();
                 return;

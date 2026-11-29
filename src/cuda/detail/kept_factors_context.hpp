@@ -15,10 +15,12 @@ namespace articulus::cuda::detail
 
     // The dynamics context with only the factors (and the factor accessors' own reset) in the
     // kept array.
-    template <class T, bool HasMimic, bool PrecomputedInertia>
-    struct KeptFactorsContext : DynamicsContext<T, HasMimic, PrecomputedInertia>
+    template <class T, bool HasMimic, bool PrecomputedInertia, bool CompactBlockScratch = false>
+    struct KeptFactorsContext
+        : DynamicsContext<T, HasMimic, PrecomputedInertia, false, false, CompactBlockScratch>
     {
-        using Base = DynamicsContext<T, HasMimic, PrecomputedInertia>;
+        using Base
+            = DynamicsContext<T, HasMimic, PrecomputedInertia, false, false, CompactBlockScratch>;
 
         AbaFactorLayout<T> layout { };
         T* kept { nullptr };

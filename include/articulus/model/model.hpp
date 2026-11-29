@@ -257,6 +257,11 @@ namespace articulus
         // only device models fill these; host algorithms keep their own copies.
         const std::int32_t* minv_carry_slot { };
         int minv_carry_slots { };
+        // Compact per-body offset into multi-DoF Cholesky factors (6 * joint_nv entries per body
+        // with joint_nv > 1; -1 for 0/1-DoF bodies), and the total scalar count across all
+        // multi-DoF bodies. Filled by DeviceModel for compact shared-memory scratch.
+        const std::int32_t* multi_dof_d_factor_offset { };
+        int multi_dof_d_factor_size { };
 
         ARTICULUS_HD bool has_joint_dynamics() const
         {

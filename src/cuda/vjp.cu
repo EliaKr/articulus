@@ -100,8 +100,8 @@ namespace articulus::cuda
             }
             detail::ScratchArrays<T> scratch { };
             if constexpr (BlockScratch) {
-                scratch = detail::BlockScratch<T> { true, true }.carve(
-                    workspace, block_scratch, model.njoints);
+                scratch
+                    = detail::BlockScratch<T> { true, true }.carve(workspace, block_scratch, model);
             }
 
             detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
@@ -110,8 +110,8 @@ namespace articulus::cuda
             }
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T, false> context { model, workspace, v, nullptr, env,
-                external_forces, nullptr, tau, a };
+            detail::DynamicsContext<T, false, false, false, false, BlockScratch> context { model,
+                workspace, v, nullptr, env, external_forces, nullptr, tau, a };
             if constexpr (BlockScratch) {
                 context.scratch = scratch;
             }
@@ -263,16 +263,15 @@ namespace articulus::cuda
             cudaMemsetAsync(v_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync aba_vjp v_bar");
         if (!mimic && batch.launch_config().block_scratch) {
             const auto scratch_kernel = aba_vjp_kernel<T, true>;
-            const std::size_t bytes = detail::BlockScratch<T> { true, true }.bytes_per_robot(
-                batch.model_view().njoints);
+            const detail::BlockScratch<T> layout { true, true };
             if (batch.block_scratch_aba_vjp_robots_ < 0) {
-                batch.block_scratch_aba_vjp_robots_
-                    = detail::block_scratch_robots(scratch_kernel, batch.batch_size(), bytes);
+                batch.block_scratch_aba_vjp_robots_ = detail::block_scratch_robots(
+                    scratch_kernel, batch.batch_size(), layout, batch.model_view());
             }
             if (batch.block_scratch_aba_vjp_robots_ > 0) {
                 detail::launch_block_scratch_kernel(batch.batch_size(),
-                    batch.block_scratch_aba_vjp_robots_, bytes, scratch_kernel, stream,
-                    "ABA-VJP kernel launch", batch.model_view(), batch.workspace_view(),
+                    batch.block_scratch_aba_vjp_robots_, layout, batch.model_view(), scratch_kernel,
+                    stream, "ABA-VJP kernel launch", batch.model_view(), batch.workspace_view(),
                     batch.q_data(), batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),
                     batch.external_forces_device(), batch.a_data(), batch.aba_vjp_tau_bar_device(),
                     q_bar, v_bar, batch.vjp_discard_device());

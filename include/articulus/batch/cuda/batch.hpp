@@ -553,6 +553,21 @@ namespace articulus::cuda
             view_.coordinate_parent = d_coordinate_parent_;
             view_.minv_carry_slot = d_minv_carry_slot_;
             view_.minv_carry_slots = minv_carry_slots_;
+            {
+                std::vector<std::int32_t> d_factor_offset(static_cast<std::size_t>(njoints_), -1);
+                int d_factor_size = 0;
+                for (int body = 0; body < njoints_; ++body) {
+                    const int dim = host.joint_nv[body];
+                    if (dim > 1) {
+                        d_factor_offset[static_cast<std::size_t>(body)] = d_factor_size;
+                        d_factor_size += dim * 6;
+                    }
+                }
+                view_.multi_dof_d_factor_size = d_factor_size;
+                if (d_factor_size > 0) {
+                    view_.multi_dof_d_factor_offset = upload_extra(d_factor_offset);
+                }
+            }
             if (!model.armature().empty()) {
                 view_.armature = upload_extra(model.armature());
             }
