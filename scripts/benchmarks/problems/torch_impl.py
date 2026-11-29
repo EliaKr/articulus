@@ -635,7 +635,8 @@ class CudaGraph:
                 fn(*self.static)
         torch.cuda.current_stream().wait_stream(stream)
         self.graph = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(self.graph, capture_error_mode=CAPTURE_MODE):
+        # Capture on the warm-up stream: Articulus caches CUDA workspaces per stream.
+        with torch.cuda.graph(self.graph, stream=stream, capture_error_mode=CAPTURE_MODE):
             self.outputs = fn(*self.static)
 
     def __call__(self, inputs):
