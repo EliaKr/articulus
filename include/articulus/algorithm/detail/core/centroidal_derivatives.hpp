@@ -92,18 +92,25 @@ namespace articulus::detail::algorithm_core
                     + inertia_rate_mul(composite_rate, dv) + cross_force(dv, P));
                 const auto dF_dv = world.apply_force_to_parent(inertia_rate_mul(composite_rate, S)
                     + cross_force(S, P) + composite.mul(cross_motion(u + velocity, S)));
-                context.add_frame_motion(dh_dq, coordinate,
-                    SpatialMotion<value_type> {
-                        dP.torque - dc.cross(momentum) - c.cross(dP.force), dP.force }
-                        * weight);
-                context.add_frame_motion(dhdot_dq, coordinate,
-                    SpatialMotion<value_type> {
-                        dF_dq.torque - dc.cross(rate.force) - c.cross(dF_dq.force), dF_dq.force }
-                        * weight);
-                context.add_frame_motion(
-                    dhdot_dv, coordinate, as_motion(wrench_at_center(dF_dv, c)) * weight);
-                context.add_frame_motion(
-                    dhdot_da, coordinate, as_motion(wrench_at_center(map, c)) * weight);
+                const auto dh_dq_entry = SpatialMotion<value_type> {
+                    dP.torque - dc.cross(momentum) - c.cross(dP.force), dP.force
+                } * weight;
+                const auto dhdot_dq_entry = SpatialMotion<value_type> {
+                    dF_dq.torque - dc.cross(rate.force) - c.cross(dF_dq.force), dF_dq.force
+                } * weight;
+                const auto dhdot_dv_entry = as_motion(wrench_at_center(dF_dv, c)) * weight;
+                const auto dhdot_da_entry = as_motion(wrench_at_center(map, c)) * weight;
+                if constexpr (Context::has_mimic) {
+                    context.add_frame_motion(dh_dq, coordinate, dh_dq_entry);
+                    context.add_frame_motion(dhdot_dq, coordinate, dhdot_dq_entry);
+                    context.add_frame_motion(dhdot_dv, coordinate, dhdot_dv_entry);
+                    context.add_frame_motion(dhdot_da, coordinate, dhdot_da_entry);
+                } else {
+                    context.store_frame_motion(dh_dq, coordinate, dh_dq_entry);
+                    context.store_frame_motion(dhdot_dq, coordinate, dhdot_dq_entry);
+                    context.store_frame_motion(dhdot_dv, coordinate, dhdot_dv_entry);
+                    context.store_frame_motion(dhdot_da, coordinate, dhdot_da_entry);
+                }
             }
             context.articulated_inertia(parent) += composite.transform_symmetric_to_parent(X);
             add_inertia_rate_to_parent(context.crba_composite_inertia(parent), composite_rate, X);

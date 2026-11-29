@@ -13,7 +13,8 @@ namespace articulus::simd::detail
     // algorithms, which run for_each_dynamics_pack and read nothing back after the job. Without it,
     // transforms, velocities and accelerations stay in the pack's block, for the kinematics
     // queries.
-    template <class T, int Width, bool HasMimic = false, bool WorkerScratch = false>
+    template <class T, int Width, bool HasMimic = false, bool WorkerScratch = false,
+        bool FrameTiled = false>
     struct DynamicsContext
     {
         static constexpr bool has_mimic = HasMimic;
@@ -987,13 +988,18 @@ namespace articulus::simd::detail
 
         value_type load_frame_entry(const T* array, int index, int entries, int entry) const
         {
-            std::array<T, Width> values { };
-            const int base = packed_robot * Width;
-            for (int lane = 0; lane < Width && base + lane < workspace.batch_size(); ++lane) {
-                values[static_cast<std::size_t>(lane)]
-                    = array[frame_array_index(index, entries, entry, base + lane)];
+            if constexpr (FrameTiled) {
+                return value_type::load(
+                    array + (static_cast<std::size_t>(index) * entries + entry) * Width);
+            } else {
+                std::array<T, Width> values { };
+                const int base = packed_robot * Width;
+                for (int lane = 0; lane < Width && base + lane < workspace.batch_size(); ++lane) {
+                    values[static_cast<std::size_t>(lane)]
+                        = array[frame_array_index(index, entries, entry, base + lane)];
+                }
+                return value_type::load(values.data());
             }
-            return value_type::load(values.data());
         }
 
         int jacobian_coordinate(int body, int column) const
@@ -1057,12 +1063,16 @@ namespace articulus::simd::detail
 
         void store_frame_entry(T* array, int index, int entries, int entry, value_type value) const
         {
-            std::array<T, Width> values { };
-            value.store(values.data());
-            const int base = packed_robot * Width;
-            for (int lane = 0; lane < Width && base + lane < workspace.batch_size(); ++lane) {
-                array[frame_array_index(index, entries, entry, base + lane)]
-                    = values[static_cast<std::size_t>(lane)];
+            if constexpr (FrameTiled) {
+                value.store(array + (static_cast<std::size_t>(index) * entries + entry) * Width);
+            } else {
+                std::array<T, Width> values { };
+                value.store(values.data());
+                const int base = packed_robot * Width;
+                for (int lane = 0; lane < Width && base + lane < workspace.batch_size(); ++lane) {
+                    array[frame_array_index(index, entries, entry, base + lane)]
+                        = values[static_cast<std::size_t>(lane)];
+                }
             }
         }
 
@@ -1344,5 +1354,8 @@ namespace articulus::simd::detail
 
     template <class T, int Width, bool HasMimic = false>
     using DynamicsPassContext = DynamicsContext<T, Width, HasMimic, true>;
+
+    template <class T, int Width, bool HasMimic = false>
+    using TiledDynamicsPassContext = DynamicsContext<T, Width, HasMimic, true, true>;
 
 } // namespace articulus::simd::detail

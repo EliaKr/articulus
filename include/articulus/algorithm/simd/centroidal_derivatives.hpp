@@ -21,17 +21,24 @@ namespace articulus::simd
             const T* q, const T* v, const T* a, T* dh_dq, T* dhdot_dq, T* dhdot_dv, T* dhdot_da)
         {
             const int nv = model.nv();
-            for_each_block_pack<HasMimic>(
-                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            const std::size_t entries = static_cast<std::size_t>(nv) * 6;
+            const std::array<TileOutput<T>, 4> outputs { { { dh_dq, entries, TileStart::overwrite },
+                { dhdot_dq, entries, TileStart::overwrite },
+                { dhdot_dv, entries, TileStart::overwrite },
+                { dhdot_da, entries, TileStart::overwrite } } };
+            for_each_block_tile<HasMimic>(model, workspace, q, outputs,
+                [&](int packed_robot, int worker, PackBlock<T, Width>& block,
+                    const OutputTile<T, 4>& tile) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_a = block.input(a, nv);
-                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
-                        nullptr, packed_robot, nullptr, nullptr };
+                    TiledDynamicsPassContext<T, Width, HasMimic> context { model, workspace,
+                        nullptr, nullptr, packed_robot, nullptr, nullptr };
                     context.slot = worker;
                     block.attach(context);
-                    context.frame_blocks = 1;
-                    articulus::detail::algorithm_core::centroidal_dynamics_derivatives(
-                        context, pack_v, pack_a, dh_dq, dhdot_dq, dhdot_dv, dhdot_da);
+                    tile.attach(context);
+                    articulus::detail::algorithm_core::centroidal_dynamics_derivatives(context,
+                        pack_v, pack_a, tile.output(0), tile.output(1), tile.output(2),
+                        tile.output(3));
                 });
         }
 

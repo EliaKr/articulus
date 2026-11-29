@@ -550,8 +550,14 @@ namespace articulus::detail::algorithm_core
                         = s.linear * composite.mass - composite.center.cross(s.angular);
                     const Vec3<value_type> torque = composite.inertia_com * s.angular
                         + composite.center.cross(s.linear) - c.cross(force);
-                    context.add_frame_motion(map_output, context.jacobian_coordinate(body, column),
-                        SpatialMotion<value_type> { torque, force } * weight);
+                    const auto entry = SpatialMotion<value_type> { torque, force } * weight;
+                    if constexpr (Context::has_mimic) {
+                        context.add_frame_motion(
+                            map_output, context.jacobian_coordinate(body, column), entry);
+                    } else {
+                        context.store_frame_motion(
+                            map_output, context.jacobian_coordinate(body, column), entry);
+                    }
                 }
             }
         }
@@ -645,18 +651,26 @@ namespace articulus::detail::algorithm_core
                 const int coordinate = context.jacobian_coordinate(body, column);
                 const auto wrench = world.apply_force_to_parent(composite.mul(S));
                 if (map_output != nullptr) {
-                    context.add_frame_motion(
-                        map_output, coordinate, as_motion(wrench_at_center(wrench, c)) * weight);
+                    const auto entry = as_motion(wrench_at_center(wrench, c)) * weight;
+                    if constexpr (Context::has_mimic) {
+                        context.add_frame_motion(map_output, coordinate, entry);
+                    } else {
+                        context.store_frame_motion(map_output, coordinate, entry);
+                    }
                 }
                 if (rate_output != nullptr) {
                     const auto local = composite.mul(cross_motion(context.velocity(body), S))
                         + inertia_rate_mul(context.crba_composite_inertia(body), S);
                     const auto rate = world.apply_force_to_parent(local);
-                    context.add_frame_motion(rate_output, coordinate,
-                        SpatialMotion<value_type> {
-                            rate.torque - c.cross(rate.force) - center.rate.cross(wrench.force),
-                            rate.force }
-                            * weight);
+                    const auto entry = SpatialMotion<value_type> {
+                        rate.torque - c.cross(rate.force) - center.rate.cross(wrench.force),
+                        rate.force
+                    } * weight;
+                    if constexpr (Context::has_mimic) {
+                        context.add_frame_motion(rate_output, coordinate, entry);
+                    } else {
+                        context.store_frame_motion(rate_output, coordinate, entry);
+                    }
                 }
             }
             const int parent = context.parent(body);

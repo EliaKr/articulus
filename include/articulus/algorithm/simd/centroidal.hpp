@@ -28,16 +28,21 @@ namespace articulus::simd
             const T* v, T* map, T* map_rate, T* inertia, T* inertia_rate)
         {
             const int nv = model.nv();
-            for_each_block_pack<HasMimic>(
-                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+            const std::size_t map_entries = static_cast<std::size_t>(nv) * 6;
+            const std::array<TileOutput<T>, 4> outputs { { { map, map_entries, TileStart::zero },
+                { map_rate, map_entries, TileStart::zero }, { inertia, 36, TileStart::overwrite },
+                { inertia_rate, 36, TileStart::overwrite } } };
+            for_each_block_tile<HasMimic>(model, workspace, q, outputs,
+                [&](int packed_robot, int worker, PackBlock<T, Width>& block,
+                    const OutputTile<T, 4>& tile) {
                     const T* pack_v = block.input(v, nv);
-                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
-                        nullptr, packed_robot, nullptr, nullptr };
+                    TiledDynamicsPassContext<T, Width, HasMimic> context { model, workspace,
+                        nullptr, nullptr, packed_robot, nullptr, nullptr };
                     context.slot = worker;
                     block.attach(context);
-                    context.frame_blocks = 1;
-                    articulus::detail::algorithm_core::centroidal_map_columns(
-                        context, pack_v, map, map_rate, inertia, inertia_rate);
+                    tile.attach(context);
+                    articulus::detail::algorithm_core::centroidal_map_columns(context, pack_v,
+                        tile.output(0), tile.output(1), tile.output(2), tile.output(3));
                 });
         }
 
@@ -49,14 +54,6 @@ namespace articulus::simd
             validate_workspace(model, workspace);
 #endif
             workspace.invalidate_body_state();
-            const std::size_t entries
-                = static_cast<std::size_t>(model.nv()) * 6 * workspace.batch_size();
-            if (map != nullptr) {
-                std::fill_n(map, entries, T(0));
-            }
-            if (map_rate != nullptr) {
-                std::fill_n(map_rate, entries, T(0));
-            }
             if (model.num_mimic_joints() > 0) {
                 centroidal_map_pass<true>(
                     model, workspace, q, v, map, map_rate, inertia, inertia_rate);
