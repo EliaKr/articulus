@@ -294,6 +294,16 @@ namespace articulus::simd::detail
                 + static_cast<std::size_t>(row) * model.nv() + column];
         }
 
+        value_type* minv_block()
+        {
+            return &storage->minv[0] + static_cast<std::size_t>(slot) * model.nv() * model.nv();
+        }
+
+        const value_type* minv_block() const
+        {
+            return &storage->minv[0] + static_cast<std::size_t>(slot) * model.nv() * model.nv();
+        }
+
         // Write a packed nv x nv block out in the batch layout.
         void write_matrix(T* output, const value_type* block) const
         {
@@ -307,8 +317,42 @@ namespace articulus::simd::detail
 
         void minv_finish(T* Minv)
         {
-            write_matrix(
-                Minv, &storage->minv[0] + static_cast<std::size_t>(slot) * model.nv() * model.nv());
+            if (Minv != nullptr) {
+                write_matrix(Minv, minv_block());
+            }
+        }
+
+        // Overwrite the lanes whose joint-space inertia failed with NaN in a
+        // packed nv x nv block (Width contiguous lanes per entry).
+        void poison_packed_matrix(value_type* block) const
+        {
+            if (!any_mask(aba_failed)) {
+                return;
+            }
+            const value_type nan(std::numeric_limits<T>::quiet_NaN());
+            const std::size_t count = static_cast<std::size_t>(model.nv()) * model.nv();
+            for (std::size_t index = 0; index < count; ++index) {
+                block[index] = select(aba_failed, nan, block[index]);
+            }
+        }
+
+        // Scatter a packed nv x nv block straight to the caller's robot-major
+        // output array, skipping an intermediate OutputTile copy. `output_count`
+        // is the number of dense nv x nv matrices written by the calling pass so
+        // the streaming threshold accounts for the full output footprint.
+        void scatter_packed_matrix(
+            const value_type* block, T* destination, int output_count = 1) const
+        {
+            static_assert(sizeof(value_type) == static_cast<std::size_t>(Width) * sizeof(T),
+                "Pack<T, Width> must store Width contiguous scalars");
+            const int robot = packed_robot * Width;
+            const int entries = model.nv() * model.nv();
+            const int lanes = std::min(Width, workspace.batch_size() - robot);
+            const std::size_t total_bytes = static_cast<std::size_t>(workspace.batch_size())
+                * static_cast<std::size_t>(entries) * static_cast<std::size_t>(output_count)
+                * sizeof(T);
+            scatter_robots<T, Width>(reinterpret_cast<const T*>(block), entries, robot, lanes,
+                destination, total_bytes >= scatter_stream_threshold_bytes());
         }
 
         // Overwrite the lanes whose joint-space inertia failed with NaN in a

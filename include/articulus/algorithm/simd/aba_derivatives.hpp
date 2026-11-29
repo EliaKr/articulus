@@ -27,6 +27,7 @@
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 
 #include <type_traits>
+#include <vector>
 
 namespace articulus::simd
 {
@@ -37,7 +38,11 @@ namespace articulus::simd
         // ddq_dq = -Minv * dtau_dq and ddq_dv = -Minv * dtau_dv for one packed
         // robot, exploiting the same structure as the scalar backend: column c
         // of dtau is nonzero only on the ancestor and subtree rows of its
-        // body, and Minv is symmetric so its column k is its row k.
+        // body, and Minv is symmetric so its column k is its row k. Columns
+        // are independent, so each column's sparse nonzeros are gathered into a
+        // small contiguous buffer once and the finished column is written back
+        // in place into dtau_dq/dtau_dv, avoiding a second pair of dense
+        // staging matrices per worker.
         //
         // This is intentionally not shared with the scalar (algorithm/aba_derivatives.hpp) or
         // CUDA (src/cuda/derivatives.cu) versions of the same accumulation: each backend spends
@@ -47,17 +52,35 @@ namespace articulus::simd
         // scalar backend, which has a free axis across one robot's nv row dimension and uses it
         // with raw AVX2/FMA intrinsics instead.
         template <class T, int Width>
-        void negated_sparse_products(DynamicsPassContext<T, Width>& context, T* ddq_dq, T* ddq_dv)
+        void negated_sparse_products_in_place(DynamicsPassContext<T, Width>& context)
         {
             using P = Pack<T, Width>;
             const auto& model = context.model;
             const int nv = model.nv();
-            const P* minv
-                = &context.storage->minv[0] + static_cast<std::size_t>(context.slot) * nv * nv;
-            const P* dtau_q = context.dtau_dq_block();
-            const P* dtau_v = context.dtau_dv_block();
+            const P* minv = context.minv_block();
+            P* dtau_q = context.dtau_dq_block();
+            P* dtau_v = context.dtau_dv_block();
             const int* ancestor_offset = model.ancestor_column_offset().data();
             const int* ancestor_columns = model.ancestor_columns().data();
+
+            constexpr int kStackLimit = 128;
+            int stack_k[kStackLimit];
+            P stack_q[kStackLimit];
+            P stack_v[kStackLimit];
+            std::vector<int> heap_k;
+            std::vector<P> heap_q;
+            std::vector<P> heap_v;
+            int* ks = stack_k;
+            P* col_q = stack_q;
+            P* col_v = stack_v;
+            if (nv > kStackLimit) {
+                heap_k.resize(static_cast<std::size_t>(nv));
+                heap_q.resize(static_cast<std::size_t>(nv));
+                heap_v.resize(static_cast<std::size_t>(nv));
+                ks = heap_k.data();
+                col_q = heap_q.data();
+                col_v = heap_v.data();
+            }
 
             for (int body = 0; body < model.num_bodies(); ++body) {
                 const int dimension = context.joint_dimension(body);
@@ -65,8 +88,20 @@ namespace articulus::simd
                 const int ancestor_end = ancestor_offset[body + 1];
                 const int subtree_begin = context.crba_subtree_column_begin(body) + dimension;
                 const int subtree_end = context.crba_subtree_column_end(body);
+                int nnz = 0;
+                for (int index = ancestor_begin; index < ancestor_end; ++index) {
+                    ks[nnz++] = ancestor_columns[index];
+                }
+                for (int index = subtree_begin; index < subtree_end; ++index) {
+                    ks[nnz++] = context.crba_subtree_column(index);
+                }
                 for (int c = 0; c < dimension; ++c) {
                     const int column = model.v_index()[body] + c;
+                    for (int m = 0; m < nnz; ++m) {
+                        const int offset = ks[m] * nv + column;
+                        col_q[m] = dtau_q[offset];
+                        col_v[m] = dtau_v[offset];
+                    }
                     // `Rows` result rows at a time, so the 2 * Rows
                     // accumulators stay in vector registers across the whole
                     // k loop instead of round-tripping through memory.
@@ -74,24 +109,18 @@ namespace articulus::simd
                         constexpr int Rows = decltype(rows_tag)::value;
                         P acc_q[Rows] { };
                         P acc_v[Rows] { };
-                        const auto accumulate = [&](int k) {
-                            const P value_q = dtau_q[k * nv + column];
-                            const P value_v = dtau_v[k * nv + column];
-                            const P* row = minv + k * nv + start;
+                        for (int m = 0; m < nnz; ++m) {
+                            const P value_q = col_q[m];
+                            const P value_v = col_v[m];
+                            const P* row = minv + ks[m] * nv + start;
                             for (int i = 0; i < Rows; ++i) {
                                 acc_q[i] += value_q * row[i];
                                 acc_v[i] += value_v * row[i];
                             }
-                        };
-                        for (int index = ancestor_begin; index < ancestor_end; ++index) {
-                            accumulate(ancestor_columns[index]);
-                        }
-                        for (int index = subtree_begin; index < subtree_end; ++index) {
-                            accumulate(context.crba_subtree_column(index));
                         }
                         for (int i = 0; i < Rows; ++i) {
-                            context.store_mass_matrix_entry(ddq_dq, start + i, column, -acc_q[i]);
-                            context.store_mass_matrix_entry(ddq_dv, start + i, column, -acc_v[i]);
+                            dtau_q[(start + i) * nv + column] = -acc_q[i];
+                            dtau_v[(start + i) * nv + column] = -acc_v[i];
                         }
                     };
                     int start = 0;
@@ -208,16 +237,9 @@ namespace articulus::simd
             a = storage.acceleration.data();
         }
 
-        const std::size_t entries = static_cast<std::size_t>(model.nv()) * model.nv();
-        const std::array<detail::TileOutput<T>, 3> outputs {
-            { { ddq_dq, entries, detail::TileStart::overwrite },
-                { ddq_dv, entries, detail::TileStart::overwrite },
-                { ddq_dtau, entries, detail::TileStart::overwrite } }
-        };
         const int nv = model.nv();
-        detail::for_each_block_tile<false>(model, workspace, q, outputs,
-            [&](int packed_robot, int worker, detail::PackBlock<T, Width>& block,
-                const detail::OutputTile<T, 3>& tile) {
+        detail::for_each_block_pack<false>(model, workspace, q,
+            [&](int packed_robot, int worker, detail::PackBlock<T, Width>& block) {
                 const T* pack_v = block.input(v, nv);
                 const T* pack_tau = block.input(tau, nv);
                 T* pack_a = block.output(nv);
@@ -226,14 +248,16 @@ namespace articulus::simd
                 context.slot = worker;
                 context.storage = &storage;
                 block.attach(context);
-                tile.attach(context);
                 detail::attach_contacts(context, contacts, contact_arrays);
                 articulus::detail::algorithm_core::aba_derivatives(
-                    context, workspace.root_acceleration(packed_robot), tile.output(2));
-                detail::negated_sparse_products(context, tile.output(0), tile.output(1));
-                context.poison_matrix(tile.output(2));
-                context.poison_matrix(tile.output(0));
-                context.poison_matrix(tile.output(1));
+                    context, workspace.root_acceleration(packed_robot), static_cast<T*>(nullptr));
+                detail::negated_sparse_products_in_place(context);
+                context.poison_packed_matrix(context.minv_block());
+                context.poison_packed_matrix(context.dtau_dq_block());
+                context.poison_packed_matrix(context.dtau_dv_block());
+                context.scatter_packed_matrix(context.minv_block(), ddq_dtau, 3);
+                context.scatter_packed_matrix(context.dtau_dq_block(), ddq_dq, 3);
+                context.scatter_packed_matrix(context.dtau_dv_block(), ddq_dv, 3);
                 block.store(pack_a, a, nv);
             });
     }

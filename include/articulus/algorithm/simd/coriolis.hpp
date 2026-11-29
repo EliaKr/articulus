@@ -36,23 +36,18 @@ namespace articulus::simd
             auto& storage = workspace.derivative_storage();
             using P = Pack<T, Width>;
             const int nv = model.nv();
-            const std::array<TileOutput<T>, 1> outputs {
-                { { C, static_cast<std::size_t>(nv) * nv, TileStart::overwrite } }
-            };
-            for_each_block_tile<false>(model, workspace, q, outputs,
-                [&](int packed_robot, int worker, PackBlock<T, Width>& block,
-                    const OutputTile<T, 1>& tile) {
+            for_each_block_pack<false>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     DynamicsPassContext<T, Width> context { model, workspace, pack_v, nullptr,
                         packed_robot, nullptr, nullptr };
                     context.slot = worker;
                     block.attach(context);
-                    tile.attach(context);
                     context.storage = &storage;
                     const std::size_t count = static_cast<std::size_t>(nv) * nv;
                     std::fill(context.dtau_dq_block(), context.dtau_dq_block() + count, P { });
                     articulus::detail::algorithm_core::coriolis_matrix(context);
-                    context.write_matrix(tile.output(0), context.dtau_dq_block());
+                    context.scatter_packed_matrix(context.dtau_dq_block(), C);
                 });
         }
 

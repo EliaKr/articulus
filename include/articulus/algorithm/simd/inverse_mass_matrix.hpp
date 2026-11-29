@@ -35,35 +35,31 @@ namespace articulus::simd
         void inverse_mass_matrix_pass(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, T* Minv, Storage& storage)
         {
-            const std::array<TileOutput<T>, 1> outputs { { { Minv,
-                static_cast<std::size_t>(model.nv()) * model.nv(), TileStart::overwrite } } };
             if constexpr (HasMimic) {
                 auto& clusters = workspace.mimic_storage();
-                for_each_block_tile<HasMimic>(model, workspace, q, outputs,
-                    [&](int packed_robot, int worker, PackBlock<T, Width>&,
-                        const OutputTile<T, 1>& tile) {
+                for_each_block_pack<HasMimic>(
+                    model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>&) {
                         DynamicsPassContext<T, Width> context { model, workspace, nullptr, nullptr,
                             packed_robot, nullptr, nullptr, nullptr, nullptr };
                         context.slot = worker;
                         context.storage = &storage;
                         context.mimic_storage = &clusters;
-                        tile.attach(context);
                         articulus::detail::algorithm_core::inverse_mass_matrix_clustered(
-                            context, tile.output(0));
-                        context.poison_matrix(tile.output(0));
+                            context, static_cast<T*>(nullptr));
+                        context.poison_packed_matrix(context.minv_block());
+                        context.scatter_packed_matrix(context.minv_block(), Minv);
                     });
             } else {
-                for_each_block_tile<HasMimic>(model, workspace, q, outputs,
-                    [&](int packed_robot, int worker, PackBlock<T, Width>&,
-                        const OutputTile<T, 1>& tile) {
+                for_each_block_pack<HasMimic>(
+                    model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>&) {
                         DynamicsPassContext<T, Width> context { model, workspace, nullptr, nullptr,
                             packed_robot, nullptr, nullptr, nullptr, nullptr };
                         context.slot = worker;
                         context.storage = &storage;
-                        tile.attach(context);
                         articulus::detail::algorithm_core::inverse_mass_matrix(
-                            context, tile.output(0));
-                        context.poison_matrix(tile.output(0));
+                            context, static_cast<T*>(nullptr));
+                        context.poison_packed_matrix(context.minv_block());
+                        context.scatter_packed_matrix(context.minv_block(), Minv);
                     });
             }
         }

@@ -70,6 +70,8 @@ namespace articulus::simd::detail
         const std::size_t worker_stride
             = ((pack_size + worker_alignment - 1) / worker_alignment) * worker_alignment;
         T* const staging = workspace.output_tiles(worker_stride);
+        const bool stream_outputs = static_cast<std::size_t>(batch_size) * entries * sizeof(T)
+            >= scatter_stream_threshold_bytes();
         workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
             T* const block = staging + static_cast<std::size_t>(worker) * worker_stride;
             const int robot = packed_robot * Width;
@@ -93,7 +95,7 @@ namespace articulus::simd::detail
             for (std::size_t i = 0; i < N; ++i) {
                 if (outputs[i].destination != nullptr) {
                     scatter_robots<T, Width>(staged[i], static_cast<int>(outputs[i].entries), robot,
-                        lanes, outputs[i].destination);
+                        lanes, outputs[i].destination, stream_outputs);
                 }
             }
         });

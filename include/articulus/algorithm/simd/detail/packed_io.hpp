@@ -2,10 +2,17 @@
 
 #include <articulus/simd/pack.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <stdexcept>
 #include <type_traits>
+
+#if defined(__linux__)
+#include <unistd.h>
+#endif
 
 namespace articulus::simd::detail
 {
@@ -194,9 +201,105 @@ namespace articulus::simd::detail
         }
     }
 
-    template <class T, int Width>
-    void scatter_robots(const T* block, int entries, int base, int lanes, T* destination)
+    template <class T>
+    ARTICULUS_FORCEINLINE void copy_linear_stream(const T* src, T* dst, int count)
     {
+#if defined(__AVX2__)
+        if constexpr (std::is_same_v<T, double> || std::is_same_v<T, float>) {
+            constexpr std::size_t line_bytes = 64;
+            constexpr int per_line = static_cast<int>(line_bytes / sizeof(T));
+            constexpr int per_vec = static_cast<int>(32 / sizeof(T));
+            const std::uintptr_t address = reinterpret_cast<std::uintptr_t>(dst);
+            const std::size_t misalign = address & (line_bytes - 1);
+            int i = 0;
+            if (misalign != 0) {
+                if (misalign % sizeof(T) != 0) {
+                    std::memcpy(dst, src, static_cast<std::size_t>(count) * sizeof(T));
+                    return;
+                }
+                const int head
+                    = std::min(count, static_cast<int>((line_bytes - misalign) / sizeof(T)));
+                for (; i < head; ++i) {
+                    dst[i] = src[i];
+                }
+            }
+            for (; i + per_line <= count; i += per_line) {
+                if constexpr (std::is_same_v<T, double>) {
+                    const __m256d v0 = _mm256_loadu_pd(src + i);
+                    const __m256d v1 = _mm256_loadu_pd(src + i + per_vec);
+                    _mm256_stream_pd(dst + i, v0);
+                    _mm256_stream_pd(dst + i + per_vec, v1);
+                } else {
+                    const __m256 v0 = _mm256_loadu_ps(src + i);
+                    const __m256 v1 = _mm256_loadu_ps(src + i + per_vec);
+                    _mm256_stream_ps(dst + i, v0);
+                    _mm256_stream_ps(dst + i + per_vec, v1);
+                }
+            }
+            for (; i < count; ++i) {
+                dst[i] = src[i];
+            }
+            return;
+        }
+#endif
+        std::memcpy(dst, src, static_cast<std::size_t>(count) * sizeof(T));
+    }
+
+    // Output byte threshold above which a batched scatter clearly exceeds L3
+    // capacity (1.5x detected L3 size, fallback 24 MB) and switches to
+    // single-stream non-temporal stores to avoid DRAM RFO reads and L2/L3 eviction.
+    inline std::size_t scatter_stream_threshold_bytes()
+    {
+        static const std::size_t threshold = []() -> std::size_t {
+            std::size_t l3 = std::size_t(16) * 1024 * 1024;
+#if defined(__linux__) && defined(_SC_LEVEL3_CACHE_SIZE)
+            const long queried = ::sysconf(_SC_LEVEL3_CACHE_SIZE);
+            if (queried > 0) {
+                l3 = static_cast<std::size_t>(queried);
+            }
+#endif
+            return l3 + l3 / 2;
+        }();
+        return threshold;
+    }
+
+    template <class T, int Width>
+    void scatter_robots(
+        const T* block, int entries, int base, int lanes, T* destination, bool non_temporal = false)
+    {
+        if constexpr (Width > 1) {
+            // When the batched output exceeds L3, transpose in L1-sized chunks and
+            // stream one robot's contiguous run at a time so each worker issues a
+            // single sequential write-combining stream without DRAM RFO reads.
+            constexpr int chunk_entries = 256;
+            if (non_temporal && entries >= 64) {
+                alignas(64) T scratch[Width][chunk_entries];
+                for (int chunk = 0; chunk < entries; chunk += chunk_entries) {
+                    const int count = std::min(chunk_entries, entries - chunk);
+                    int j = 0;
+                    for (; j + Width <= count; j += Width) {
+                        transpose_square<T, Width>(
+                            block + static_cast<std::size_t>(chunk + j) * Width, Width,
+                            &scratch[0][j], chunk_entries);
+                    }
+                    for (; j < count; ++j) {
+                        for (int lane = 0; lane < lanes; ++lane) {
+                            scratch[lane][j]
+                                = block[static_cast<std::size_t>(chunk + j) * Width + lane];
+                        }
+                    }
+                    for (int lane = 0; lane < lanes; ++lane) {
+                        T* dst
+                            = destination + static_cast<std::size_t>(base + lane) * entries + chunk;
+                        copy_linear_stream(scratch[lane], dst, count);
+                    }
+                }
+#if defined(__AVX2__)
+                _mm_sfence();
+#endif
+                return;
+            }
+        }
         int entry = 0;
         if (lanes == Width) {
             T* robots = destination + static_cast<std::size_t>(base) * entries;

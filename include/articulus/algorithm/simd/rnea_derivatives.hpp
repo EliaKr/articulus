@@ -64,21 +64,19 @@ namespace articulus::simd
         const std::size_t entries = static_cast<std::size_t>(model.nv()) * model.nv();
         const int nv = model.nv();
         if (!AtRest && mass_matrix != nullptr) {
-            const std::array<detail::TileOutput<T>, 3> outputs {
-                { { dtau_dq, entries, detail::TileStart::overwrite },
-                    { dtau_dv, entries, detail::TileStart::overwrite },
-                    { mass_matrix, entries, detail::TileStart::zero } }
+            const std::array<detail::TileOutput<T>, 1> outputs {
+                { { mass_matrix, entries, detail::TileStart::zero } }
             };
             detail::for_each_block_tile<false>(model, workspace, q, outputs,
                 [&](int packed_robot, int worker, detail::PackBlock<T, Width>& block,
-                    const detail::OutputTile<T, 3>& tile) {
+                    const detail::OutputTile<T, 1>& tile) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_a = block.input(a, nv);
                     detail::DynamicsPassContext<T, Width> context { model, workspace, pack_v,
                         pack_a, packed_robot, external_forces, nullptr };
                     context.slot = worker;
                     context.storage = &storage;
-                    context.rnea_mass_tile = tile.output(2);
+                    context.rnea_mass_tile = tile.output(0);
                     block.attach(context);
                     tile.attach(context);
                     detail::attach_contacts(context, contacts, contact_arrays);
@@ -86,18 +84,13 @@ namespace articulus::simd
                     std::fill(context.dtau_dv_block(), context.dtau_dv_block() + entries, P { });
                     articulus::detail::algorithm_core::rnea_derivatives<false, true>(
                         context, workspace.root_acceleration(packed_robot));
-                    context.write_matrix(tile.output(1), context.dtau_dv_block());
-                    context.write_matrix(tile.output(0), context.dtau_dq_block());
+                    context.scatter_packed_matrix(context.dtau_dv_block(), dtau_dv, 3);
+                    context.scatter_packed_matrix(context.dtau_dq_block(), dtau_dq, 3);
                 });
             return;
         }
-        const std::array<detail::TileOutput<T>, 2> outputs {
-            { { dtau_dq, entries, detail::TileStart::overwrite },
-                { AtRest ? nullptr : dtau_dv, entries, detail::TileStart::overwrite } }
-        };
-        detail::for_each_block_tile<false>(model, workspace, q, outputs,
-            [&](int packed_robot, int worker, detail::PackBlock<T, Width>& block,
-                const detail::OutputTile<T, 2>& tile) {
+        detail::for_each_block_pack<false>(model, workspace, q,
+            [&](int packed_robot, int worker, detail::PackBlock<T, Width>& block) {
                 const T* pack_v = block.input(v, nv);
                 const T* pack_a = block.input(a, nv);
                 detail::DynamicsPassContext<T, Width> context { model, workspace, pack_v, pack_a,
@@ -105,7 +98,6 @@ namespace articulus::simd
                 context.slot = worker;
                 context.storage = &storage;
                 block.attach(context);
-                tile.attach(context);
                 detail::attach_contacts(context, contacts, contact_arrays);
                 // The recursion only writes structurally nonzero entries; the
                 // outputs are dense.
@@ -113,13 +105,14 @@ namespace articulus::simd
                 if constexpr (AtRest) {
                     articulus::detail::algorithm_core::rnea_derivatives<true>(
                         context, SpatialMotion<P> { });
+                    context.scatter_packed_matrix(context.dtau_dq_block(), dtau_dq, 1);
                 } else {
                     std::fill(context.dtau_dv_block(), context.dtau_dv_block() + entries, P { });
                     articulus::detail::algorithm_core::rnea_derivatives<false, false>(
                         context, workspace.root_acceleration(packed_robot));
-                    context.write_matrix(tile.output(1), context.dtau_dv_block());
+                    context.scatter_packed_matrix(context.dtau_dv_block(), dtau_dv, 2);
+                    context.scatter_packed_matrix(context.dtau_dq_block(), dtau_dq, 2);
                 }
-                context.write_matrix(tile.output(0), context.dtau_dq_block());
             });
     }
 
