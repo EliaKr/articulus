@@ -5,7 +5,7 @@ hide:
 
 # Python and PyTorch overhead
 
-What calling Articulus from Python adds to the C++ call: every published row of the six algorithms, timed from the Python bindings and from `articulus.torch` (eager), on the C++ benchmarks' states and in the same run as the C++ rows (`scripts/benchmarks/python_overhead.py`). Each cell is the Python time per call and, in parentheses, its excess over the matching C++ row, in microseconds; tabs select the model.
+What calling Articulus from Python adds to the C++ call: every published row of the six algorithms, timed from the direct Python nanobind bindings (`articulus`, `articulus.batch`, `articulus.cuda`) and from `articulus.torch` (eager), on the C++ benchmarks' states. Each shared row is measured once (via `run_cross_library.sh`, paired with `python_overhead.py --extra-only` for the scalar `Python-CPU` and Articulus-only rows) and reused across both the cross-library tables and the overhead tables below. Each cell is the Python time per call and, in parentheses, its excess over the matching C++ row, in microseconds; tabs select the model.
 
 - `Python-CPU`: the scalar bindings on one robot, against the C++ `CPU` row.
 - `Python-SIMD`: `articulus.batch` on one thread, against `SIMD`.

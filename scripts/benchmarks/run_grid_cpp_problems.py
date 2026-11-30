@@ -36,7 +36,8 @@ from problems.torch_impl import (  # noqa: E402
     grid_joint_names,
 )
 
-CSV_FIELDS = ["problem", "model", "backend", "precision", "robots", "mode", "ms", "us_per_robot"]
+CSV_FIELDS = ("family", "model", "pose", "precision", "scenario", "backend", "robots",
+              "algorithm", "mode", "ns_per_batch", "ns_per_robot", "checksum")
 GRID_PROBLEMS = ("sim", "trajopt_fd", "trajopt_id", "bptt", "ik")
 SOURCE = ROOT / "benchmarks" / "problems" / "grid_problems.cu"
 PROBLEM_IO_DIR = ROOT / "benchmarks" / "problems"
@@ -333,12 +334,15 @@ def main() -> None:
                             parts = dict(tok.split("=", 1) for tok in line.split()[1:])
                             mode = parts["mode"]
                             ms = float(parts["ms"])
+                            ns_batch = ms * 1e6
+                            ns_robot = ns_batch / robots
                             us_r = ms * 1e3 / robots
                             print(f"RESULT problem={problem} model={model_name} backend={backend} "
                                   f"precision={args.precision} robots={robots} mode={mode} "
                                   f"ms={ms:.4f} us_per_robot={us_r:.4f}", flush=True)
-                            writer.writerow([problem, model_name, backend, args.precision, robots,
-                                             mode, f"{ms:.10g}", f"{us_r:.10g}"])
+                            writer.writerow(["problems", model_name, "random", args.precision,
+                                             problem, backend, robots, problem, mode,
+                                             f"{ns_batch:.10g}", f"{ns_robot:.10g}", ""])
                             handle_csv.flush()
                             if mode == "compute" and ms * 1e-3 > args.max_call_s:
                                 over_budget = True

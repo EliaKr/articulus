@@ -7,8 +7,8 @@ hide:
 
 Every published row of the six algorithms (RNEA, ABA, CRBA, the inverse mass matrix, constrained ABA and the centroidal map and momentum), with their dense derivatives, JVPs and VJPs, on every library that has them. Each row has a tab per batch size (1, 128 and 4,096 robots) and one with the whole batch sweep of every model.
 
-- **CPU tables** are double precision, nanoseconds per robot, compute only (inputs and outputs in host memory). `CPU` and `Pinocchio` are one robot on one thread (a batch through them costs the same per robot); `CPU <N>T` and `Pinocchio <N>T` loop over the batch on N threads, one robot per call; `SIMD` is Articulus's packed batch on 1, 8 or 16 threads; frax and Bard run on 1, 8 or 16 threads of their framework.
-- **GPU tables** are compute (inputs resident on the device, results left there), in single and double precision; the end-to-end times (host inputs to host outputs) are in the collapsible below each.
+- **CPU tables** are double precision, nanoseconds per robot, compute only (inputs and outputs in host memory). Libraries with both C++ and Python/PyTorch APIs (Articulus and Pinocchio) report both surfaces when measured: `CPU (C++)`, `SIMD (C++)`, and `Pin (C++)` are pure C++; `SIMD (Py)` (`articulus.batch`), `Torch` (`articulus.torch`), and `Pin (Py)` are the Python/PyTorch bindings; `frax` and `Bard` run on their Python frameworks (1, 8 or 16 threads).
+- **GPU tables** are compute (inputs resident on the device, results left there), in single and double precision; the end-to-end times (host inputs to host outputs) are in the collapsible below each. Articulus and GRiD report both pure C++/CUDA and Python/PyTorch surfaces when measured; `frax` and `Bard` report their Python paths.
 - Rows are the model variants at their nominal pose (Go2 standing, the others neutral); the same tables at one random configuration are in a collapsible. Empty columns are schemes the library does not have (see [Methodology](methodology.md)).
 
 ## RNEA

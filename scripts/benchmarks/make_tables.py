@@ -89,21 +89,56 @@ PROBLEMS = [("sim", "Fixed-base simulation"),
 
 # Columns: (backend, header). CPU and Pinocchio (one robot on one thread) are single-robot rows,
 # read at one robot whatever the batch: a batch through them costs the same per robot.
-CPU_COLUMNS = [("CPU", "CPU"), ("SIMD", "SIMD"), ("CPU-8T", "CPU 8T"), ("CPU-16T", "CPU 16T"),
-               ("SIMD-8T", "SIMD 8T"), ("SIMD-16T", "SIMD 16T"), ("Pinocchio", "Pinocchio"),
-               ("Pinocchio-8T", "Pinocchio 8T"), ("Pinocchio-16T", "Pinocchio 16T"),
-               ("frax-CPU", "frax"), ("frax-CPU-8T", "frax 8T"), ("frax-CPU-16T", "frax 16T"),
-               ("Bard-CPU", "Bard"), ("Bard-CPU-8T", "Bard 8T"), ("Bard-CPU-16T", "Bard 16T")]
-GPU_COLUMNS = [("CUDA-f32", "Articulus f32"), ("CUDA-f64", "Articulus f64"),
-               ("frax-CUDA-f32", "frax f32"), ("frax-CUDA-f64", "frax f64"),
-               ("Bard-CUDA-f32", "Bard f32"), ("Bard-CUDA-f64", "Bard f64"),
-               ("GRiD-CUDA-f32", "GRiD f32"), ("GRiD-CUDA-f64", "GRiD f64")]
+# Dual-surface policy: libraries with both C++/CUDA and Python/PyTorch APIs (Articulus, Pinocchio,
+# GRiD) appear on BOTH surfaces; Python-only libraries (frax, Bard) appear on their Python path.
+# `grid()` keeps only columns present in the loaded CSVs, so older single-surface runs still work.
+CPU_COLUMNS = [
+    ("CPU", "CPU (C++)"), ("SIMD", "SIMD (C++)"),
+    ("CPU-8T", "CPU 8T (C++)"), ("CPU-16T", "CPU 16T (C++)"),
+    ("SIMD-8T", "SIMD 8T (C++)"), ("SIMD-16T", "SIMD 16T (C++)"),
+    ("Python-SIMD", "SIMD (Py)"), ("Python-SIMD-8T", "SIMD 8T (Py)"),
+    ("Python-SIMD-16T", "SIMD 16T (Py)"),
+    ("torch-CPU", "Torch"), ("torch-CPU-8T", "Torch 8T"), ("torch-CPU-16T", "Torch 16T"),
+    ("Pinocchio", "Pin (C++)"), ("Pinocchio-8T", "Pin 8T (C++)"),
+    ("Pinocchio-16T", "Pin 16T (C++)"),
+    ("Pinocchio-Python", "Pin (Py)"), ("Pinocchio-Python-8T", "Pin 8T (Py)"),
+    ("Pinocchio-Python-16T", "Pin 16T (Py)"),
+    ("frax-CPU", "frax"), ("frax-CPU-8T", "frax 8T"), ("frax-CPU-16T", "frax 16T"),
+    ("Bard-CPU", "Bard"), ("Bard-CPU-8T", "Bard 8T"), ("Bard-CPU-16T", "Bard 16T"),
+]
+GPU_COLUMNS = [
+    ("CUDA-f32", "Articulus C++ f32"), ("CUDA-f64", "Articulus C++ f64"),
+    ("Python-CUDA-f32", "Articulus Py f32"), ("Python-CUDA-f64", "Articulus Py f64"),
+    ("torch-CUDA-f32", "Articulus Torch f32"), ("torch-CUDA-f64", "Articulus Torch f64"),
+    ("GRiD-C++-CUDA-f32", "GRiD C++ f32"), ("GRiD-C++-CUDA-f64", "GRiD C++ f64"),
+    ("GRiD-CUDA-f32", "GRiD Torch f32"), ("GRiD-CUDA-f64", "GRiD Torch f64"),
+    ("frax-CUDA-f32", "frax f32"), ("frax-CUDA-f64", "frax f64"),
+    ("Bard-CUDA-f32", "Bard f32"), ("Bard-CUDA-f64", "Bard f64"),
+]
 SINGLE_ROBOT = ("CPU", "Pinocchio")
-# The problems' CPU columns: Articulus SIMD and its scalar loops at every thread count (CPU is
-# the loop on one thread there, timed over the batch).
-PROBLEM_CPU_COLUMNS = [("SIMD", "SIMD"), ("SIMD-8T", "SIMD 8T"), ("SIMD-16T", "SIMD 16T"),
-                       ("CPU", "CPU"), ("CPU-8T", "CPU 8T"), ("CPU-16T", "CPU 16T")] \
-    + CPU_COLUMNS[6:]
+# Whole-problem CPU columns: pure C++ and Python/PyTorch side by side.
+PROBLEM_CPU_COLUMNS = [
+    ("SIMD-C++", "SIMD (C++)"), ("SIMD-C++-8T", "SIMD 8T (C++)"),
+    ("SIMD-C++-16T", "SIMD 16T (C++)"),
+    ("CPU-C++", "CPU (C++)"), ("CPU-C++-8T", "CPU 8T (C++)"),
+    ("CPU-C++-16T", "CPU 16T (C++)"),
+    ("SIMD", "SIMD (Py)"), ("SIMD-8T", "SIMD 8T (Py)"), ("SIMD-16T", "SIMD 16T (Py)"),
+    ("CPU", "CPU (Py)"), ("CPU-8T", "CPU 8T (Py)"), ("CPU-16T", "CPU 16T (Py)"),
+    ("Pinocchio-C++", "Pin (C++)"), ("Pinocchio-C++-8T", "Pin 8T (C++)"),
+    ("Pinocchio-C++-16T", "Pin 16T (C++)"),
+    ("Pinocchio", "Pin (Py)"), ("Pinocchio-8T", "Pin 8T (Py)"),
+    ("Pinocchio-16T", "Pin 16T (Py)"),
+    ("frax-CPU", "frax"), ("frax-CPU-8T", "frax 8T"), ("frax-CPU-16T", "frax 16T"),
+    ("Bard-CPU", "Bard"), ("Bard-CPU-8T", "Bard 8T"), ("Bard-CPU-16T", "Bard 16T"),
+]
+PROBLEM_GPU_COLUMNS = [
+    ("CUDA-C++-f32", "Articulus C++ f32"), ("CUDA-C++-f64", "Articulus C++ f64"),
+    ("CUDA-f32", "Articulus Torch f32"), ("CUDA-f64", "Articulus Torch f64"),
+    ("GRiD-C++-CUDA-f32", "GRiD C++ f32"), ("GRiD-C++-CUDA-f64", "GRiD C++ f64"),
+    ("GRiD-CUDA-f32", "GRiD Torch f32"), ("GRiD-CUDA-f64", "GRiD Torch f64"),
+    ("frax-CUDA-f32", "frax f32"), ("frax-CUDA-f64", "frax f64"),
+    ("Bard-CUDA-f32", "Bard f32"), ("Bard-CUDA-f64", "Bard f64"),
+]
 # A backend's thread counts: speed-ups compare against the fastest of them.
 THREAD_COUNTS = {"CPU": ("CPU", "CPU-8T", "CPU-16T"),
                  "Pinocchio": ("Pinocchio", "Pinocchio-8T", "Pinocchio-16T"),
@@ -251,9 +286,16 @@ class Cells:
         return None
 
     def overhead(self, model, pose, backend, robots, algorithm):
-        """ns per call of a Python row."""
+        """ns per call of a Python row (prefers dedicated overhead CSV, falls back to the
+        cross-library CSV when Articulus Python/PyTorch rows were measured once there)."""
         key = ("overhead", model, pose, backend, robots, algorithm, "compute")
-        return self.batch.get(key)
+        value = self.batch.get(key)
+        if value is not None:
+            return value
+        family = self.family_of.get((model, pose, backend, robots, algorithm, "compute"))
+        if family is None:
+            return None
+        return self.batch.get((family, model, pose, backend, robots, algorithm, "compute"))
 
     def cpp_batch(self, model, pose, backend, robots, algorithm):
         """ns per call of a C++ row."""
@@ -392,7 +434,7 @@ def problem_block(cells, problem):
             return grid(lambda m, b: cells.problem(m, b, robots, problem, mode), models,
                         columns, fmt_ms)
 
-        cpu, gpu = table(PROBLEM_CPU_COLUMNS, "compute"), table(GPU_COLUMNS, "compute")
+        cpu, gpu = table(PROBLEM_CPU_COLUMNS, "compute"), table(PROBLEM_GPU_COLUMNS, "compute")
         lines = []
         if cpu:
             lines += ["CPU, double, ms per batch:", ""] + cpu + [""]
@@ -400,11 +442,11 @@ def problem_block(cells, problem):
             lines += ["GPU, compute (inputs and results on the device), ms per batch:", ""] \
                 + gpu + [""]
         lines += collapsible("GPU end-to-end (host inputs and outputs), ms per batch",
-                             table(GPU_COLUMNS, "end-to-end"))
+                             table(PROBLEM_GPU_COLUMNS, "end-to-end"))
         return lines
 
     sweep = []
-    columns_all = PROBLEM_CPU_COLUMNS + GPU_COLUMNS
+    columns_all = PROBLEM_CPU_COLUMNS + PROBLEM_GPU_COLUMNS
     for model, label in models:
         robots = sorted({k[4] for k in cells.stats if k[0] == "problems" and k[1] == model
                          and k[5] == problem})
@@ -544,24 +586,37 @@ def cuda_precision_gain(cells):
 def headline(cells, model=SNAPSHOT_MODEL):
     """index.md: every library's fastest scheme per value row, on one model, at each batch."""
     pose = nominal_pose(model)
-    libraries = [("Articulus CPU", ["CPU", "SIMD", "CPU-8T", "CPU-16T", "SIMD-8T", "SIMD-16T"]),
-                 ("Pinocchio", list(THREAD_COUNTS["Pinocchio"])),
-                 ("frax CPU", list(THREAD_COUNTS["frax-CPU"])),
-                 ("Bard CPU", list(THREAD_COUNTS["Bard-CPU"])),
-                 ("Articulus GPU", ["CUDA-f32", "CUDA-f64"]),
-                 ("frax GPU", ["frax-CUDA-f32", "frax-CUDA-f64"]),
-                 ("Bard GPU", ["Bard-CUDA-f32", "Bard-CUDA-f64"]),
-                 ("GRiD", ["GRiD-CUDA-f32", "GRiD-CUDA-f64"])]
+    libraries = [
+        ("Articulus CPU (C++)", ["CPU", "SIMD", "CPU-8T", "CPU-16T", "SIMD-8T", "SIMD-16T"]),
+        ("Articulus CPU (Py)", ["Python-SIMD", "Python-SIMD-8T", "Python-SIMD-16T"]),
+        ("Articulus CPU (Torch)", ["torch-CPU", "torch-CPU-8T", "torch-CPU-16T"]),
+        ("Pinocchio (C++)", list(THREAD_COUNTS["Pinocchio"])),
+        ("Pinocchio (Py)", ["Pinocchio-Python", "Pinocchio-Python-8T", "Pinocchio-Python-16T"]),
+        ("frax CPU", list(THREAD_COUNTS["frax-CPU"])),
+        ("Bard CPU", list(THREAD_COUNTS["Bard-CPU"])),
+        ("Articulus GPU (C++)", ["CUDA-f32", "CUDA-f64"]),
+        ("Articulus GPU (Py)", ["Python-CUDA-f32", "Python-CUDA-f64"]),
+        ("Articulus GPU (Torch)", ["torch-CUDA-f32", "torch-CUDA-f64"]),
+        ("GRiD (C++)", ["GRiD-C++-CUDA-f32", "GRiD-C++-CUDA-f64"]),
+        ("GRiD (Torch)", ["GRiD-CUDA-f32", "GRiD-CUDA-f64"]),
+        ("frax GPU", ["frax-CUDA-f32", "frax-CUDA-f64"]),
+        ("Bard GPU", ["Bard-CUDA-f32", "Bard-CUDA-f64"]),
+    ]
     names = dict(CPU_COLUMNS + GPU_COLUMNS)
-    lines = [f"{dict(MODELS)[model]}, {pose} pose, compute: the fastest scheme of each library, "
-             "ns per robot (the scheme in parentheses; GPU columns in either precision).", ""]
+    headline_rows = ("RNEA", "ABA", "CRBA", "Minv", "Constrained-ABA", "AG", "RNEA-deriv",
+                     "ABA-deriv", "RNEA-vjp", "ABA-vjp")
+    active = [(name, backends) for name, backends in libraries
+              if any(cells.algo(model, pose, b, robots, row) is not None
+                     for b in backends for robots in BATCHES for row in headline_rows)]
+    lines = [f"{dict(MODELS)[model]}, {pose} pose, compute: the fastest scheme of each library "
+             "and surface, ns per robot (the scheme in parentheses; GPU columns in either "
+             "precision).", ""]
 
     def tables_at(robots):
         rows = []
-        for row in ("RNEA", "ABA", "CRBA", "Minv", "Constrained-ABA", "AG", "RNEA-deriv",
-                    "ABA-deriv", "RNEA-vjp", "ABA-vjp"):
+        for row in headline_rows:
             cells_ = []
-            for _, backends in libraries:
+            for _, backends in active:
                 found = [(cells.algo(model, pose, b, robots, row), b) for b in backends]
                 found = [(v, b) for v, b in found if v is not None]
                 if not found:
@@ -570,7 +625,7 @@ def headline(cells, model=SNAPSHOT_MODEL):
                 value, backend = min(found)
                 cells_.append(f"{fmt(value)} ({names[backend]})")
             rows.append((row, cells_))
-        return markdown_table("Row", [name for name, _ in libraries], rows)
+        return markdown_table("Row", [name for name, _ in active], rows)
 
     return lines + batch_tabs(tables_at, None)
 
@@ -704,7 +759,10 @@ def write_cross_library(path, cells):
                                             ("frax-CUDA-f64", "CUDA-f64")]),
              "Bard": (("Bard-CPU", "SIMD"), [("Bard-CUDA-f32", "CUDA-f32"),
                                             ("Bard-CUDA-f64", "CUDA-f64")]),
-             "GRiD": (None, [("GRiD-CUDA-f32", "CUDA-f32"), ("GRiD-CUDA-f64", "CUDA-f64")])}
+             "GRiD (C++)": (None, [("GRiD-C++-CUDA-f32", "CUDA-f32"),
+                                   ("GRiD-C++-CUDA-f64", "CUDA-f64")]),
+             "GRiD (Torch)": (None, [("GRiD-CUDA-f32", "CUDA-f32"),
+                                     ("GRiD-CUDA-f64", "CUDA-f64")])}
     rows = ["RNEA", "ABA", "CRBA", "Minv", "RNEA-deriv", "ABA-deriv", "RNEA-vjp", "ABA-vjp"]
     lines = [TEX_HEADER]
     counts = {}

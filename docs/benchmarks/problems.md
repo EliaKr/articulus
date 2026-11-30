@@ -5,7 +5,7 @@ hide:
 
 # Whole problems
 
-Seven problems, each solved by every library that can on its own fastest path, from Python (`scripts/benchmarks/problem_benchmark.py`; every constant is in `scripts/benchmarks/problems/spec.py`), on Panda, Go2, G1 and Talos:
+Seven problems, each solved by every library that can on its own fastest path — across **both** pure C++/CUDA (`articulus_problem_benchmarks`, `articulus_cuda_problem_benchmarks`, `benchmarks/problems/grid_problems.cu`) and Python/PyTorch (`scripts/benchmarks/problem_benchmark.py`) for libraries that expose C++/CUDA APIs (Articulus, Pinocchio, GRiD), and on Python for Python-only libraries (`frax`, `Bard`). Every constant is in `scripts/benchmarks/problems/spec.py`, on Panda, Go2, G1 and Talos:
 
 | Problem | What is timed |
 |---|---|
