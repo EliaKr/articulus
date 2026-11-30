@@ -69,7 +69,10 @@ TOLERANCES = {"float": (2.0e-3, 2.0e-3), "double": (1.0e-7, 1.0e-8)}
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--library", choices=("frax", "bard", "grid"), required=True)
+    parser.add_argument(
+        "--library",
+        choices=("articulus", "articulus-torch", "pinocchio", "frax", "bard", "grid"),
+        required=True)
     parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
     parser.add_argument("--precision", choices=("float", "double"), required=True)
     parser.add_argument("--threads", type=int, default=1,
@@ -310,6 +313,16 @@ def configure_threads(args) -> None:
 
 
 def backend_name(args) -> str:
+    if args.library == "articulus":
+        if args.device == "cuda":
+            return f"Python-CUDA-{'f32' if args.precision == 'float' else 'f64'}"
+        return "Python-SIMD" if args.threads == 1 else f"Python-SIMD-{args.threads}T"
+    if args.library == "articulus-torch":
+        if args.device == "cuda":
+            return f"Torch-CUDA-{'f32' if args.precision == 'float' else 'f64'}"
+        return "Torch-CPU" if args.threads == 1 else f"Torch-CPU-{args.threads}T"
+    if args.library == "pinocchio":
+        return "Pinocchio-Python" if args.threads == 1 else f"Pinocchio-Python-{args.threads}T"
     library = {"frax": "frax", "bard": "Bard", "grid": "GRiD"}[args.library]
     if args.device == "cuda":
         return f"{library}-CUDA-{'f32' if args.precision == 'float' else 'f64'}"
@@ -320,7 +333,11 @@ def main() -> None:
     args = parse_args()
     configure_threads(args)
     articulus = import_articulus()
-    if args.library == "frax":
+    if args.library in ("articulus", "articulus-torch"):
+        from adapters.articulus_adapter import Adapter
+    elif args.library == "pinocchio":
+        from adapters.pinocchio_adapter import Adapter
+    elif args.library == "frax":
         from adapters.frax_adapter import Adapter
     elif args.library == "bard":
         from adapters.bard_adapter import Adapter
