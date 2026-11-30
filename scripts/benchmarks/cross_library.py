@@ -319,8 +319,8 @@ def backend_name(args) -> str:
         return "Python-SIMD" if args.threads == 1 else f"Python-SIMD-{args.threads}T"
     if args.library == "articulus-torch":
         if args.device == "cuda":
-            return f"Torch-CUDA-{'f32' if args.precision == 'float' else 'f64'}"
-        return "Torch-CPU" if args.threads == 1 else f"Torch-CPU-{args.threads}T"
+            return f"torch-CUDA-{'f32' if args.precision == 'float' else 'f64'}"
+        return "torch-CPU" if args.threads == 1 else f"torch-CPU-{args.threads}T"
     if args.library == "pinocchio":
         return "Pinocchio-Python" if args.threads == 1 else f"Pinocchio-Python-{args.threads}T"
     library = {"frax": "frax", "bard": "Bard", "grid": "GRiD"}[args.library]

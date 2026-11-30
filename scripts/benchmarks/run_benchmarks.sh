@@ -60,6 +60,7 @@ sim_steps=100
 state_args=()
 python=""
 python_path=""
+overhead_extra_only=0
 run_parameters=1
 
 usage() {
@@ -77,6 +78,7 @@ usage() {
     echo "         [--warmup-ms X (default $warmup_ms)] [--sim-steps N (default $sim_steps)]"
     echo "         [--seed N (the random pose)]"
     echo "         [--python PATH [--python-path DIR (default BUILD/python)]: the overhead rows]"
+    echo "         [--overhead-extra-only: skip the 16 cross-library rows in python_overhead.py (measured once by run_cross_library.sh)]"
     echo "         [--skip-parameters: skip the end-of-run per-robot parameter overhead sweep]"
 }
 
@@ -99,6 +101,7 @@ while [[ $# -gt 0 ]]; do
         --seed) state_args+=(--seed "$2"); shift 2 ;;
         --python) python="$2"; shift 2 ;;
         --python-path) python_path="$2"; shift 2 ;;
+        --overhead-extra-only) overhead_extra_only=1; shift ;;
         --skip-parameters) run_parameters=0; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -231,9 +234,11 @@ for rep in $(seq 1 "$total_reps"); do
     if [[ -n "$python" ]]; then
         echo "[$(date +%T)] repetition $rep/$reps: Python overhead"
         start=$(stamp)
+        overhead_args=()
+        (( overhead_extra_only )) && overhead_args=(--extra-only)
         PYTHONPATH="${python_path:-$build_dir/python}${PYTHONPATH:+:$PYTHONPATH}" \
             pin "${cores[0]}" "$python" -W ignore "$(dirname "$0")/python_overhead.py" \
-            --csv "$dir/overhead.csv" > "$dir/overhead.log" 2>&1 \
+            "${overhead_args[@]}" --csv "$dir/overhead.csv" > "$dir/overhead.log" 2>&1 \
             || echo "rep $rep overhead: FAILED (see $dir/overhead.log)" | tee -a "$out_dir/meta.txt"
         echo "rep $rep overhead: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
     fi

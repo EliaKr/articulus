@@ -45,7 +45,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from common import CSV_FIELDS, import_articulus, load_model  # noqa: E402
-from cross_library import VARIANTS, make_states, time_samples  # noqa: E402
+from cross_library import FAMILIES as CROSS_LIBRARY_ROWS, VARIANTS, make_states, time_samples  # noqa: E402
 
 ROBOTS = (1, 16, 128, 1024)
 GPU_WARM_SECONDS = 0.2
@@ -66,6 +66,11 @@ def parse_args():
     parser.add_argument("--sample-ms", type=float, default=2.0)
     parser.add_argument("--warmup-ms", type=float, default=10.0)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--extra-only", action="store_true",
+                        help="skip the 16 cross-library rows on Python-SIMD / Python-CUDA-* / "
+                        "torch-CPU / torch-CUDA-* (already measured by cross_library.py) and run "
+                        "only Python-CPU (B=1) plus the Articulus-only rows (Constrained-ABA*, "
+                        "CMM-jvp/vjp, Centroidal-deriv)")
     parser.add_argument("--csv", help="write the rows to this CSV file")
     parser.add_argument("--cpp-csv", nargs="*", default=[],
                         help="C++ result CSVs (files or directories) of the same machine, for "
@@ -362,6 +367,8 @@ def main():
     def run(variant, pose, precision, backend, robots, calls, sync=None):
         for row, call in calls.items():
             if row.startswith("_"):
+                continue
+            if args.extra_only and backend != "Python-CPU" and row in CROSS_LIBRARY_ROWS:
                 continue
             try:
                 call()
