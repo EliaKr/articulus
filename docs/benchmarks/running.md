@@ -229,7 +229,7 @@ and products on the fixed-base ones). A mismatch stops the run in double; in flo
 logged as `status=mismatch`, the row is still timed and the job's line in `meta.txt` counts
 them. The timing is the C++
 rows': the first call (which compiles) untimed, then the median of `--samples` samples of
-`--sample-ms`; a row slower than `--max-call-s` per call is timed once and its larger
+`--sample-ms`; a row slower than `--max-call-s` (default `4.0 s`) per call is timed once and its larger
 batches skipped. The rows are written in the C++ CSV schema (backends `frax-CPU`,
 `frax-CPU-8T`, `frax-CUDA-f32`, `Bard-...`, `GRiD-CUDA-...`; modes `compute` and, on the GPU,
 `end-to-end`). The environment needs frax and JAX (with its CUDA plugin), Bard, and GRiD's
@@ -271,7 +271,7 @@ ik (no autodiff in its Python API). CUDA cells are timed twice: `compute` (input
 the device, results left there) and `end-to-end` (host inputs to host outputs); CPU cells are
 `compute`. Each cell is timed like `cross_library.py`'s rows: the first call (which compiles)
 untimed, then the median of `--samples` samples of about `--sample-ms`; a call slower than
-`--max-call-s` is timed once and ends that model's batch sweep, and so does a cell that runs
+`--max-call-s` (default `10.0 s`) is timed once and ends that model's batch sweep, and so does a cell that runs
 out of device memory (a mode `oom` row). A problem a library cannot run prints a `SKIP` line
 with the reason.
 

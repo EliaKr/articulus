@@ -45,7 +45,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--samples", type=int, default=5)
     p.add_argument("--sample-ms", type=float, default=5.0)
     p.add_argument("--warmup-ms", type=float, default=10.0)
-    p.add_argument("--max-call-s", type=float, default=5.0)
+    p.add_argument("--max-call-s", type=float, default=10.0)
     p.add_argument("--save-robots", nargs="*", type=int, default=[1, 16, 200])
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--build-dir", default=str(ROOT / "build-ninja"))

@@ -151,7 +151,7 @@ namespace
         int samples = 5;
         double sample_ms = 5.0;
         double warmup_ms = 10.0;
-        double max_call_s = 5.0;
+        double max_call_s = 10.0;
     };
 
     Options parse_args(int argc, char** argv)

@@ -88,7 +88,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--samples", type=int, default=5)
     parser.add_argument("--sample-ms", type=float, default=2.0)
     parser.add_argument("--warmup-ms", type=float, default=10.0)
-    parser.add_argument("--max-call-s", type=float, default=2.0,
+    parser.add_argument("--max-call-s", type=float, default=4.0,
                         help="a row whose call takes longer is timed from one call, and its "
                         "larger batch sizes are skipped")
     parser.add_argument("--seed", type=int, default=1)

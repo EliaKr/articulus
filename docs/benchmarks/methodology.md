@@ -269,8 +269,8 @@ To keep slow O($n^3$) or eager Python paths from stalling the sweep for hours—
 the OS OOM killer—the Python benchmark runners enforce deterministic cutoffs:
 
 - **Per-call time budget (`--max-call-s`):**
-  - **Individual algorithms (`cross_library.py`):** **`2.0 s` per call**.
-  - **Whole problems (`problem_benchmark.py`):** **`5.0 s` per call**.
+  - **Individual algorithms (`cross_library.py`):** **`4.0 s` per call**.
+  - **Whole problems (`problem_benchmark.py` and C++/CUDA problem runners):** **`10.0 s` per call**.
   - If the first post-compilation call exceeds this budget, that single call is recorded as the
     cell's time, and **all larger batch sizes** for that `(library, row/problem, model)` are skipped
     (displayed as `-` in tables).
