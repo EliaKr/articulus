@@ -211,15 +211,16 @@ Key implementation notes for whole problems:
   allocation). A timed calibration call then sizes the untimed warmup loop and sample loop.
 - **Sample windows (5 samples per cell, median reported):**
   - C++ single-thread & CUDA (`articulus_benchmarks`, `articulus_cuda_benchmarks`), `cross_library.py`,
-    and `python_overhead.py`: **10 ms warmup**, **2 ms per sample** (5 ms for threaded C++ SIMD and
-    loop sweeps to cut dispatch noise; `python_overhead.py` also runs a **200 ms** GPU clock-ramp
-    warmup before each CUDA row).
+    and `python_overhead.py`: **10 ms warmup**, **2 ms per sample** (**5 ms** for threaded CPU
+    sweeps across both `run_benchmarks.sh` and `run_cross_library.sh` to cut dispatch noise;
+    `cross_library.py` and `python_overhead.py` also run a **200 ms** GPU clock-ramp warmup before
+    each CUDA row).
   - Whole problems (`problem_benchmark.py`): **200 ms warmup**, **100 ms per sample**.
   - Whenever a single call lasts longer than the sample window, each sample runs 1 call.
 - **Process repetitions:** To capture cross-process memory-layout and scheduling spread rather than
   hiding it behind a minimum:
-  - C++ single-robot (`CPU`, `Pinocchio`): **10 separate processes** (6 concurrent pinned family
-    groups per repetition).
+  - C++ single-robot (`CPU`, `Pinocchio`): **10 separate processes**, run sequentially alone on the
+    same pinned physical core as `SIMD 1T` (matched single-core turbo and uncontended L3).
   - C++ SIMD & threaded loops: **5 separate processes**, run alone on the machine.
   - C++ CUDA: **2 separate processes** (run-to-run spread is ~0.2–0.3%).
   - Python overhead: **5 CPU processes** and **3 CUDA processes**.

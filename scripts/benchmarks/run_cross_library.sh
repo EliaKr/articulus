@@ -27,6 +27,7 @@ libraries="articulus articulus-torch pinocchio frax bard grid grid-cpp"
 reps=1
 core=1
 thread_sets=("8:0-7" "16:0-15")
+threaded_sample_ms=5
 extra=()
 
 usage() {
@@ -34,6 +35,7 @@ usage() {
     echo
     echo "options: --python PATH --articulus DIR --out DIR [--libraries LIST] [--reps N]"
     echo "         [--core N (default $core)] [--thread-sets 'THREADS:CPULIST ...']"
+    echo "         [--threaded-sample-ms X (default $threaded_sample_ms; threaded CPU sweeps)]"
     echo "         [-- EXTRA cross_library.py / run_grid_cpp.py ARGUMENTS]"
 }
 
@@ -46,6 +48,7 @@ while [[ $# -gt 0 ]]; do
         --reps) reps="$2"; shift 2 ;;
         --core) core="$2"; shift 2 ;;
         --thread-sets) read -r -a thread_sets <<< "$2"; shift 2 ;;
+        --threaded-sample-ms) threaded_sample_ms="$2"; shift 2 ;;
         --) shift; extra=("$@"); break ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -117,6 +120,7 @@ for rep in $(seq 1 "$reps"); do
                 threads="${set%%:*}"
                 run "$library-cpu-double-${threads}t" "${set#*:}" --library "$library" \
                     --device cpu --precision double --threads "$threads" \
+                    --sample-ms "$threaded_sample_ms" \
                     --robots 16 64 128 200 512 1024 2000 4096
             done
         fi

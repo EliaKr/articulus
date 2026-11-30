@@ -13,10 +13,10 @@
 # placement in memory (code alignment, cache sets), so the medians are taken over repetitions.
 # Every repetition runs two phases:
 #   1. The single-robot rows (scalar CPU and Pinocchio) of articulus_benchmarks, the families
-#      split into six groups run as concurrent processes, each pinned to its own physical core
-#      (the first six --cores; one robot's working set stays in that core's caches). Alongside,
-#      in the first --cuda-reps repetitions only (CUDA timings vary far less between processes),
-#      articulus_cuda_benchmarks runs every family in both precisions over every --robots
+#      split into six groups run sequentially, alone on the machine and pinned to the first
+#      --cores core (matching SIMD 1T's single-core turbo and uncontended L3). In the first
+#      --cuda-reps repetitions only (CUDA timings vary far less between processes),
+#      articulus_cuda_benchmarks then runs alone over every family, precision and --robots
 #      batch size, pinned to the seventh core.
 #   2. Alone on the machine, one after another: the SIMD rows of every family over every
 #      --robots batch size on 1, 8 and 16 worker threads (--simd-sets), each process pinned to
@@ -195,24 +195,16 @@ for rep in $(seq 1 "$total_reps"); do
     dir="$out_dir/rep$rep"
     mkdir -p "$dir"
     echo "load before rep $rep: $(cut -d' ' -f1-3 /proc/loadavg)" >> "$out_dir/meta.txt"
-    echo "[$(date +%T)] repetition $rep/$total_reps: phase 1$( (( rep <= single_reps )) && echo ' single-robot rows')$( (( have_cuda && rep <= cuda_reps )) && echo ' + CUDA')"
+    echo "[$(date +%T)] repetition $rep/$total_reps: phase 1$( (( rep <= single_reps )) && echo ' single-robot rows (solo)')$( (( have_cuda && rep <= cuda_reps )) && echo ' + CUDA')"
     start=$(stamp)
-    pids=()
-    index=0
     for group in "${host_groups[@]}"; do
         (( rep <= single_reps )) || break
-        pin "${cores[$index]}" "$host" --family "${group#*:}" "${single_args[@]}" \
-            > "$dir/${group%%:*}.csv" &
-        pids+=($!)
-        index=$((index + 1))
+        pin "${cores[0]}" "$host" --family "${group#*:}" "${single_args[@]}" \
+            > "$dir/${group%%:*}.csv"
     done
     if (( have_cuda && rep <= cuda_reps )); then
-        pin "${cores[6]}" "$cuda" "${cuda_args[@]}" > "$dir/cuda.csv" &
-        pids+=($!)
+        pin "${cores[6]}" "$cuda" "${cuda_args[@]}" > "$dir/cuda.csv"
     fi
-    for pid in "${pids[@]}"; do
-        wait "$pid"
-    done
     echo "rep $rep phase 1: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
     (( rep <= reps )) || continue
     for set in "${simd_sets[@]}"; do
