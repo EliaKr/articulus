@@ -103,15 +103,21 @@ namespace articulus::benchmarks
                     options, "ABA", [&] { return aba(data, in); }, [&] { return ddq(data); });
                 pinocchio_row(
                     options, "CRBA", [&] { return crba(data, in); }, [&] { return M(data); });
+                const std::size_t upper_size = nv * (nv + 1) / 2;
                 pinocchio_loop_row(
                     options, model, pin_model, state, "RNEA", nv, rnea,
-                    [](const pinocchio::Data& d, double* o) { copy_out(d.tau, o); }, tau);
+                    [](const pinocchio::Data& d, double* o) { copy_out(d.tau, o); },
+                    [nv](const double* o) { return checksum_entries(o, nv); });
                 pinocchio_loop_row(
                     options, model, pin_model, state, "ABA", nv, aba,
-                    [](const pinocchio::Data& d, double* o) { copy_out(d.ddq, o); }, ddq);
+                    [](const pinocchio::Data& d, double* o) { copy_out(d.ddq, o); },
+                    [nv](const double* o) { return checksum_entries(o, nv); });
                 pinocchio_loop_row(
-                    options, model, pin_model, state, "CRBA", nv * nv, crba,
-                    [](const pinocchio::Data& d, double* o) { copy_out(d.M, o); }, M);
+                    options, model, pin_model, state, "CRBA", upper_size, crba,
+                    [](const pinocchio::Data& d, double* o) { copy_out_upper(d.M, o); },
+                    [nv](const double* o) {
+                        return packed_symmetric_checksum<decltype(pinocchio::Data::M)>(o, nv);
+                    });
             }
 #else
             (void)spec;

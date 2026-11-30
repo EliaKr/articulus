@@ -414,6 +414,7 @@ namespace articulus::benchmarks
             // cotangent.
             const std::size_t n = static_cast<std::size_t>(pin_model.nv);
             using Out = Eigen::Map<Eigen::VectorXd>;
+            const auto q_bar_checksum = [n](const double* o) { return checksum_entries(o, n); };
             pinocchio_loop_row(
                 options, model, pin_model, state, "RNEA-deriv+CRBA+matvec^T", 3 * n,
                 [&](pinocchio::Data& d, const auto& x) {
@@ -425,9 +426,7 @@ namespace articulus::benchmarks
                     Out(o + 2 * n, pin_model.nv).noalias()
                         = d.M.selfadjointView<Eigen::Upper>() * tau_bar;
                 },
-                [&](const pinocchio::Data& d) {
-                    return checksum_matrix(Eigen::VectorXd(d.dtau_dq.transpose() * tau_bar));
-                });
+                q_bar_checksum);
             pinocchio_loop_row(
                 options, model, pin_model, state, "ABA-deriv+matvec^T", 3 * n,
                 [&](pinocchio::Data& d, const auto& x) {
@@ -439,9 +438,7 @@ namespace articulus::benchmarks
                     Out(o + 2 * n, pin_model.nv).noalias()
                         = d.Minv.selfadjointView<Eigen::Upper>() * a_bar;
                 },
-                [&](const pinocchio::Data& d) {
-                    return checksum_matrix(Eigen::VectorXd(d.ddq_dq.transpose() * a_bar));
-                });
+                q_bar_checksum);
         }
 #endif
 

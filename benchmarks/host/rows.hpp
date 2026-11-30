@@ -149,7 +149,8 @@ namespace articulus::benchmarks
     // The Pinocchio-<N>T row: `compute(data, inputs)` for every robot of the batch, each with
     // its own inputs, on --threads workers that each own a pinocchio::Data; `store(data, out)`
     // then copies the robot's `output_size` results to its own slot of a robot-major batch
-    // array, as the CPU-<N>T row writes them. The checksum is `checksum(data)` after robot 0.
+    // array, as the CPU-<N>T row writes them. The checksum checks robot 0's written slot
+    // `out[0..output_size)`.
     template <class Compute, class Store, class Checksum>
     void pinocchio_loop_row(const Options& options, const Model<double>& model,
         const pinocchio::Model& pin_model, const BatchState<double>& state,
@@ -169,11 +170,7 @@ namespace articulus::benchmarks
                 compute(d, inputs[robot]);
                 store(d, out.data() + static_cast<std::size_t>(robot) * output_size);
             },
-            [&] {
-                pinocchio::Data d(pin_model);
-                compute(d, inputs[0]);
-                return checksum(d);
-            });
+            [&] { return checksum(out.data()); });
     }
 #endif
 

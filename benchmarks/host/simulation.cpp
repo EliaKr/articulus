@@ -473,6 +473,7 @@ namespace articulus::benchmarks
             const Eigen::VectorXd zero_acceleration = Eigen::VectorXd::Zero(pinocchio_model.nv);
             Eigen::VectorXd desired_q = initial_q;
             Eigen::VectorXd desired_v = Eigen::VectorXd::Zero(pinocchio_model.nv);
+            Eigen::VectorXd correction(pinocchio_model.nv);
             double simulation_time = 0.0;
 
             q = initial_q;
@@ -502,10 +503,9 @@ namespace articulus::benchmarks
                             tau = pinocchio::rnea(pinocchio_model, data, q, zero_velocity,
                                 zero_acceleration, *external_forces_ptr);
                         }
-                        const Eigen::VectorXd correction
-                            = (pid_kp * (desired_q - q) + pid_kd * (desired_v - v))
-                                  .cwiseMax(-pid_correction_limit)
-                                  .cwiseMin(pid_correction_limit);
+                        correction.noalias() = (pid_kp * (desired_q - q) + pid_kd * (desired_v - v))
+                                                   .cwiseMax(-pid_correction_limit)
+                                                   .cwiseMin(pid_correction_limit);
                         tau += correction;
                     } else if (external_forces_ptr == nullptr) {
                         tau = pinocchio::rnea(

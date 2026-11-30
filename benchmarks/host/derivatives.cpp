@@ -167,18 +167,26 @@ namespace articulus::benchmarks
                                     Eigen::Map<const Eigen::MatrixXd>(base + 2 * block, n, n));
                         });
                 }
+                const std::size_t upper_size = nv * (nv + 1) / 2;
+                using MinvType = decltype(pinocchio::Data::Minv);
                 pinocchio_loop_row(
-                    options, model, pin_model, state, "Minv", nv * nv, minv,
-                    [](const pinocchio::Data& d, double* o) { copy_out(d.Minv, o); }, minv_sum);
+                    options, model, pin_model, state, "Minv", upper_size, minv,
+                    [](const pinocchio::Data& d, double* o) { copy_out_upper(d.Minv, o); },
+                    [nv](const double* o) { return packed_symmetric_checksum<MinvType>(o, nv); });
                 // Keep ABA-deriv writing into thread-local L1-hot d.ddq_dq/ddq_dv/Minv during its
                 // dense GEMMs and streaming sequentially to the batch output (faster on large
                 // batches than writing GEMM tiles straight into cold DRAM).
                 pinocchio_loop_row(
-                    options, model, pin_model, state, "ABA-deriv", 3 * nv * nv, aba_deriv,
+                    options, model, pin_model, state, "ABA-deriv", 2 * nv * nv + upper_size,
+                    aba_deriv,
                     [](const pinocchio::Data& d, double* o) {
-                        copy_out(d.Minv, copy_out(d.ddq_dv, copy_out(d.ddq_dq, o)));
+                        copy_out_upper(d.Minv, copy_out(d.ddq_dv, copy_out(d.ddq_dq, o)));
                     },
-                    aba_deriv_sum);
+                    [nv](const double* o) {
+                        const std::size_t block = nv * nv;
+                        return checksum_entries(o, 2 * block)
+                            + packed_symmetric_checksum<MinvType>(o + 2 * block, nv);
+                    });
             }
 #else
             (void)spec;

@@ -353,9 +353,8 @@ namespace articulus::benchmarks
             // The same dense routes over a batch (Pinocchio-<N>T): every robot's dense matrices,
             // then its product into its slot. Every robot takes robot 0's tangent.
             using Out = Eigen::Map<Eigen::VectorXd>;
-            const auto product_checksum
-                = [](const Eigen::VectorXd& product) { return checksum_matrix(product); };
             const std::size_t n = static_cast<std::size_t>(pin_model.nv);
+            const auto out_checksum = [n](const double* o) { return checksum_entries(o, n); };
             pinocchio_loop_row(
                 options, model, pin_model, state, "RNEA-deriv+CRBA+matvec", n,
                 [&](pinocchio::Data& d, const auto& x) {
@@ -367,19 +366,14 @@ namespace articulus::benchmarks
                     y.noalias() += d.dtau_dv * dv;
                     y.noalias() += d.M.selfadjointView<Eigen::Upper>() * da;
                 },
-                [&](const pinocchio::Data& d) {
-                    return product_checksum(
-                        d.dtau_dq * dq + d.dtau_dv * dv + d.M.selfadjointView<Eigen::Upper>() * da);
-                });
+                out_checksum);
             pinocchio_loop_row(
                 options, model, pin_model, state, "CRBA+matvec", n,
                 [&](pinocchio::Data& d, const auto& x) { pinocchio::crba(pin_model, d, x.q); },
                 [&](const pinocchio::Data& d, double* o) {
                     Out(o, pin_model.nv).noalias() = d.M.selfadjointView<Eigen::Upper>() * da;
                 },
-                [&](const pinocchio::Data& d) {
-                    return product_checksum(d.M.selfadjointView<Eigen::Upper>() * da);
-                });
+                out_checksum);
             pinocchio_loop_row(
                 options, model, pin_model, state, "ABA-deriv+matvec", n,
                 [&](pinocchio::Data& d, const auto& x) {
@@ -391,10 +385,7 @@ namespace articulus::benchmarks
                     y.noalias() += d.ddq_dv * dv;
                     y.noalias() += d.Minv.selfadjointView<Eigen::Upper>() * dtau;
                 },
-                [&](const pinocchio::Data& d) {
-                    return product_checksum(d.ddq_dq * dq + d.ddq_dv * dv
-                        + d.Minv.selfadjointView<Eigen::Upper>() * dtau);
-                });
+                out_checksum);
             pinocchio_loop_row(
                 options, model, pin_model, state, "Minv+matvec", n,
                 [&](pinocchio::Data& d, const auto& x) {
@@ -403,9 +394,7 @@ namespace articulus::benchmarks
                 [&](const pinocchio::Data& d, double* o) {
                     Out(o, pin_model.nv).noalias() = d.Minv.selfadjointView<Eigen::Upper>() * dtau;
                 },
-                [&](const pinocchio::Data& d) {
-                    return product_checksum(d.Minv.selfadjointView<Eigen::Upper>() * dtau);
-                });
+                out_checksum);
         }
 #endif
 

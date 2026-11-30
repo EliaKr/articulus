@@ -41,6 +41,32 @@ namespace articulus::benchmarks
         return checksum_matrix(full);
     }
 
+    // Checksum of an n x n symmetric matrix stored as packed upper triangle (as written by
+    // copy_out_upper), matching symmetric_checksum() and checksum_entries().
+    template <class Matrix>
+    inline double packed_symmetric_checksum(const double* upper, std::size_t n)
+    {
+        double sum = 0.0;
+        if constexpr (Matrix::IsRowMajor) {
+            for (std::size_t row = 0; row < n; ++row) {
+                for (std::size_t col = row; col < n; ++col) {
+                    const double x = *upper++;
+                    const double term = x + x * x;
+                    sum += (row == col) ? term : 2.0 * term;
+                }
+            }
+        } else {
+            for (std::size_t col = 0; col < n; ++col) {
+                for (std::size_t row = 0; row <= col; ++row) {
+                    const double x = *upper++;
+                    const double term = x + x * x;
+                    sum += (row == col) ? term : 2.0 * term;
+                }
+            }
+        }
+        return sum;
+    }
+
     inline pinocchio::Model make_pinocchio_arm_model()
     {
         pinocchio::Model model;
@@ -330,6 +356,26 @@ namespace articulus::benchmarks
     template <class Matrix> double* copy_out(const Matrix& matrix, double* out)
     {
         return std::copy(matrix.data(), matrix.data() + matrix.size(), out);
+    }
+
+    // Copies only the upper triangle of a square matrix (n*(n+1)/2 entries) using contiguous
+    // slices along the matrix's major storage order (row slices for RowMajor, col slices for
+    // ColMajor).
+    template <class Matrix> double* copy_out_upper(const Matrix& matrix, double* out)
+    {
+        const Eigen::Index n = matrix.rows();
+        const Eigen::Index stride = matrix.outerStride();
+        const double* data = matrix.data();
+        if constexpr (Matrix::IsRowMajor) {
+            for (Eigen::Index row = 0; row < n; ++row) {
+                out = std::copy_n(data + row * stride + row, n - row, out);
+            }
+        } else {
+            for (Eigen::Index col = 0; col < n; ++col) {
+                out = std::copy_n(data + col * stride, col + 1, out);
+            }
+        }
+        return out;
     }
 
     // Whether a family should add Pinocchio rows for this model and precision; notes why not.

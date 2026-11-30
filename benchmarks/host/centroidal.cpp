@@ -697,6 +697,11 @@ namespace articulus::benchmarks
             pinocchio_row(
                 options, "AG", [&] { pinocchio::computeCentroidalMap(pin_model, data, in.q); },
                 [&] { return checksum_matrix(data.Ag); });
+            if (report().wants("dAG")) {
+                // computeCentroidalMapTimeVariation reads data.vcom[0]; populate it so dAG runs
+                // standalone even when CMM is filtered out.
+                pinocchio::computeCentroidalMomentum(pin_model, data, in.q, in.v);
+            }
             pinocchio_row(
                 options, "dAG",
                 [&] { pinocchio::computeCentroidalMapTimeVariation(pin_model, data, in.q, in.v); },
