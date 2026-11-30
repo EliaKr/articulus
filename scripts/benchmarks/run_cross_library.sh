@@ -28,6 +28,7 @@ reps=1
 core=1
 thread_sets=("8:0-7" "16:0-15")
 threaded_sample_ms=5
+resume=0
 extra=()
 
 usage() {
@@ -36,6 +37,7 @@ usage() {
     echo "options: --python PATH --articulus DIR --out DIR [--libraries LIST] [--reps N]"
     echo "         [--core N (default $core)] [--thread-sets 'THREADS:CPULIST ...']"
     echo "         [--threaded-sample-ms X (default $threaded_sample_ms; threaded CPU sweeps)]"
+    echo "         [--resume: skip jobs whose atomic completion marker already exists in --out]"
     echo "         [-- EXTRA cross_library.py / run_grid_cpp.py ARGUMENTS]"
 }
 
@@ -49,6 +51,7 @@ while [[ $# -gt 0 ]]; do
         --core) core="$2"; shift 2 ;;
         --thread-sets) read -r -a thread_sets <<< "$2"; shift 2 ;;
         --threaded-sample-ms) threaded_sample_ms="$2"; shift 2 ;;
+        --resume) resume=1; shift ;;
         --) shift; extra=("$@"); break ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -62,13 +65,16 @@ grid_cpp_script="$script_dir/run_grid_cpp.py"
 models="$(PYTHONPATH="$script_dir" "$python" -c \
     'from cross_library import VARIANTS; print(*VARIANTS)')"
 mkdir -p "$out_dir"
-{
-    echo "date: $(date -Is)"
-    echo "git: $(git -C "$script_dir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-    echo "cpu: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //')"
-    echo "gpu: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null || echo none)"
-    echo "python: $("$python" --version 2>&1)"
-    "$python" - <<'EOF' 2>/dev/null || true
+if (( resume )) && [[ -f "$out_dir/meta.txt" ]]; then
+    echo "--- resumed: $(date -Is) ---" >> "$out_dir/meta.txt"
+else
+    {
+        echo "date: $(date -Is)"
+        echo "git: $(git -C "$script_dir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+        echo "cpu: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //')"
+        echo "gpu: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null || echo none)"
+        echo "python: $("$python" --version 2>&1)"
+        "$python" - <<'EOF' 2>/dev/null || true
 import importlib.metadata as m
 for name in ("pin", "frax", "jax", "jaxlib", "bard", "torch", "grid-rbd"):
     try:
@@ -76,23 +82,34 @@ for name in ("pin", "frax", "jax", "jaxlib", "bard", "torch", "grid-rbd"):
     except m.PackageNotFoundError:
         pass
 EOF
-    echo "libraries: $libraries"
-    echo "extra arguments: ${extra[*]}"
-} > "$out_dir/meta.txt"
+        echo "libraries: $libraries"
+        echo "extra arguments: ${extra[*]}"
+    } > "$out_dir/meta.txt"
+fi
 
 run_with() {  # run_with SCRIPT NAME CPULIST ARGS...
     local runner="$1" name="$2" cpus="$3"; shift 3
     local dir="$out_dir/rep$rep"
     mkdir -p "$dir"
+    local marker="$dir/.done-$name"
+    if (( resume )) && [[ -f "$marker" && -s "$dir/$name.csv" ]]; then
+        echo "[$(date +%T)] rep $rep: $name (cached, skipping)"
+        return 0
+    fi
     echo "[$(date +%T)] rep $rep: $name"
     local start=$(date +%s)
+    local tmp="$dir/$name.csv.tmp.$$"
     if PYTHONPATH="$articulus${PYTHONPATH:+:$PYTHONPATH}" taskset -c "$cpus" \
-        "$python" -W ignore "$runner" "$@" "${extra[@]}" --csv "$dir/$name.csv" \
+        "$python" -W ignore "$runner" "$@" "${extra[@]}" --csv "$tmp" \
         > "$dir/$name.log" 2>&1; then
+        mv -f "$tmp" "$dir/$name.csv"
+        : > "$marker"
+        sync "$marker" 2>/dev/null || true
         local mismatches=$(grep -c "status=mismatch" "$dir/$name.log" || true) note=""
         [[ "$mismatches" != 0 ]] && note=" ($mismatches float check mismatches, see $dir/$name.log)"
         echo "rep $rep $name: $(( $(date +%s) - start )) s$note" >> "$out_dir/meta.txt"
     else
+        rm -f "$tmp"
         echo "rep $rep $name: FAILED after $(( $(date +%s) - start )) s (see $dir/$name.log)" \
             | tee -a "$out_dir/meta.txt"
     fi

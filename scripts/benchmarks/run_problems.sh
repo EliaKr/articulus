@@ -30,6 +30,7 @@ libraries="articulus articulus-cpp pinocchio pinocchio-cpp frax bard grid grid-c
 reps=1
 core=1
 thread_sets=("8:0-7" "16:0-15")
+resume=0
 extra=()
 
 usage() {
@@ -37,7 +38,8 @@ usage() {
     echo
     echo "options: --python PATH --articulus DIR --out DIR [--build-dir DIR (default parent of --articulus)]"
     echo "         [--libraries LIST] [--reps N] [--core N (default $core)]"
-    echo "         [--thread-sets 'THREADS:CPULIST ...'] [-- EXTRA problem_benchmark.py ARGUMENTS]"
+    echo "         [--thread-sets 'THREADS:CPULIST ...'] [--resume]"
+    echo "         [-- EXTRA problem_benchmark.py ARGUMENTS]"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -50,6 +52,7 @@ while [[ $# -gt 0 ]]; do
         --reps) reps="$2"; shift 2 ;;
         --core) core="$2"; shift 2 ;;
         --thread-sets) read -r -a thread_sets <<< "$2"; shift 2 ;;
+        --resume) resume=1; shift ;;
         --) shift; extra=("$@"); break ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -64,13 +67,16 @@ cpp_script="$script_dir/run_cpp_problems.py"
 grid_cpp_script="$script_dir/run_grid_cpp_problems.py"
 models="$(PYTHONPATH="$script_dir" "$python" -c 'from problems.spec import MODELS; print(*MODELS)')"
 mkdir -p "$out_dir"
-{
-    echo "date: $(date -Is)"
-    echo "git: $(git -C "$script_dir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-    echo "cpu: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //')"
-    echo "gpu: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null || echo none)"
-    echo "python: $("$python" --version 2>&1)"
-    "$python" - <<'EOF' 2>/dev/null || true
+if (( resume )) && [[ -f "$out_dir/meta.txt" ]]; then
+    echo "--- resumed: $(date -Is) ---" >> "$out_dir/meta.txt"
+else
+    {
+        echo "date: $(date -Is)"
+        echo "git: $(git -C "$script_dir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+        echo "cpu: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //')"
+        echo "gpu: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null || echo none)"
+        echo "python: $("$python" --version 2>&1)"
+        "$python" - <<'EOF' 2>/dev/null || true
 import importlib.metadata as m
 for name in ("pin", "frax", "jax", "jaxlib", "bard", "torch", "grid-rbd"):
     try:
@@ -78,20 +84,28 @@ for name in ("pin", "frax", "jax", "jaxlib", "bard", "torch", "grid-rbd"):
     except m.PackageNotFoundError:
         pass
 EOF
-    echo "libraries: $libraries"
-    echo "build_dir: $build_dir"
-    echo "extra arguments: ${extra[*]}"
-} > "$out_dir/meta.txt"
+        echo "libraries: $libraries"
+        echo "build_dir: $build_dir"
+        echo "extra arguments: ${extra[*]}"
+    } > "$out_dir/meta.txt"
+fi
 
 run_with() {  # run_with SCRIPT NAME CPULIST ARGS...
     local runner="$1" name="$2" cpus="$3"; shift 3
     local dir="$out_dir/rep$rep"
     mkdir -p "$dir"
+    local marker="$dir/.done-$name"
+    if (( resume )) && [[ -f "$marker" ]]; then
+        echo "[$(date +%T)] rep $rep: $name (cached, skipping)"
+        return 0
+    fi
     echo "[$(date +%T)] rep $rep: $name"
     local start=$(date +%s)
     if PYTHONPATH="$articulus${PYTHONPATH:+:$PYTHONPATH}" taskset -c "$cpus" \
         "$python" -W ignore "$runner" "$@" "${extra[@]}" --out "$dir" \
         > "$dir/$name.log" 2>&1; then
+        : > "$marker"
+        sync "$marker" 2>/dev/null || true
         echo "rep $rep $name: $(( $(date +%s) - start )) s" >> "$out_dir/meta.txt"
     else
         echo "rep $rep $name: FAILED after $(( $(date +%s) - start )) s (see $dir/$name.log)" \
@@ -174,8 +188,14 @@ for rep in $(seq 1 "$reps"); do
                 ;;
         esac
     done
-    PYTHONPATH="$articulus${PYTHONPATH:+:$PYTHONPATH}" "$python" "$script" \
-        --check "$out_dir/rep$rep" > "$out_dir/rep$rep/check.log" 2>&1 \
-        || echo "rep $rep: output check FAILED (see $out_dir/rep$rep/check.log)" | tee -a "$out_dir/meta.txt"
+    if (( resume )) && [[ -f "$out_dir/rep$rep/.done-check" ]]; then
+        echo "[$(date +%T)] rep $rep: output check (cached, skipping)"
+    elif PYTHONPATH="$articulus${PYTHONPATH:+:$PYTHONPATH}" "$python" "$script" \
+        --check "$out_dir/rep$rep" > "$out_dir/rep$rep/check.log" 2>&1; then
+        : > "$out_dir/rep$rep/.done-check"
+        sync "$out_dir/rep$rep/.done-check" 2>/dev/null || true
+    else
+        echo "rep $rep: output check FAILED (see $out_dir/rep$rep/check.log)" | tee -a "$out_dir/meta.txt"
+    fi
 done
 echo "[$(date +%T)] done: $out_dir"

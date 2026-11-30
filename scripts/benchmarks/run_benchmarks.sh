@@ -62,6 +62,7 @@ python=""
 python_path=""
 overhead_extra_only=0
 run_parameters=1
+resume=0
 
 usage() {
     sed -n '2,/^set /{/^#/p}' "$0" | sed 's/^# \{0,1\}//'
@@ -80,6 +81,7 @@ usage() {
     echo "         [--python PATH [--python-path DIR (default BUILD/python)]: the overhead rows]"
     echo "         [--overhead-extra-only: skip the 16 cross-library rows in python_overhead.py (measured once by run_cross_library.sh)]"
     echo "         [--skip-parameters: skip the end-of-run per-robot parameter overhead sweep]"
+    echo "         [--resume: skip jobs whose atomic completion marker already exists in --out]"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -103,6 +105,7 @@ while [[ $# -gt 0 ]]; do
         --python-path) python_path="$2"; shift 2 ;;
         --overhead-extra-only) overhead_extra_only=1; shift ;;
         --skip-parameters) run_parameters=0; shift ;;
+        --resume) resume=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -170,25 +173,43 @@ loop_args=("${common[@]}" --family "$loop_families" --robots "$loop_robots"
     --backends cpu,pinocchio)
 
 mkdir -p "$out_dir"
-{
-    echo "date: $(date -Is)"
-    echo "profile: $profile"
-    echo "git: $(git -C "$(dirname "$0")" rev-parse --short HEAD 2>/dev/null || echo unknown)$(git -C "$(dirname "$0")" diff --quiet HEAD 2>/dev/null || echo ' (+ uncommitted changes)')"
-    echo "cpu: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //')"
-    echo "kernel: $(uname -sr)"
-    echo "gpu: $(nvidia-smi --query-gpu=name,driver_version,clocks.max.sm,clocks.max.mem --format=csv,noheader 2>/dev/null || echo none)"
-    echo "compiler: $(grep -m1 CMAKE_CXX_COMPILER: "$build_dir/CMakeCache.txt" 2>/dev/null | sed 's/.*=//')"
-    echo "repetitions: $reps with SIMD, $single_reps with the single-robot rows, $cuda_reps with CUDA"
-    echo "single-robot args: ${single_args[*]}"
-    echo "single-robot groups: ${host_groups[*]}"
-    echo "cuda args: ${cuda_args[*]}"
-    echo "simd args: ${simd_args[*]}"
-    echo "loop args: ${loop_args[*]}"
-    echo "simd sets (threads:cpus): ${simd_sets[*]}, sample ms with threads: $threaded_sample_ms"
-    echo "cores: ${cores[*]}"
-} > "$out_dir/meta.txt"
+if (( resume )) && [[ -f "$out_dir/meta.txt" ]]; then
+    echo "--- resumed: $(date -Is) ---" >> "$out_dir/meta.txt"
+else
+    {
+        echo "date: $(date -Is)"
+        echo "profile: $profile"
+        echo "git: $(git -C "$(dirname "$0")" rev-parse --short HEAD 2>/dev/null || echo unknown)$(git -C "$(dirname "$0")" diff --quiet HEAD 2>/dev/null || echo ' (+ uncommitted changes)')"
+        echo "cpu: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //')"
+        echo "kernel: $(uname -sr)"
+        echo "gpu: $(nvidia-smi --query-gpu=name,driver_version,clocks.max.sm,clocks.max.mem --format=csv,noheader 2>/dev/null || echo none)"
+        echo "compiler: $(grep -m1 CMAKE_CXX_COMPILER: "$build_dir/CMakeCache.txt" 2>/dev/null | sed 's/.*=//')"
+        echo "repetitions: $reps with SIMD, $single_reps with the single-robot rows, $cuda_reps with CUDA"
+        echo "single-robot args: ${single_args[*]}"
+        echo "single-robot groups: ${host_groups[*]}"
+        echo "cuda args: ${cuda_args[*]}"
+        echo "simd args: ${simd_args[*]}"
+        echo "loop args: ${loop_args[*]}"
+        echo "simd sets (threads:cpus): ${simd_sets[*]}, sample ms with threads: $threaded_sample_ms"
+        echo "cores: ${cores[*]}"
+    } > "$out_dir/meta.txt"
+fi
 
 stamp() { date +%s; }
+mark_done() { : > "$1"; sync "$1" 2>/dev/null || true; }
+is_done_csv() { (( resume )) && [[ -f "$1" && -s "$2" ]]; }
+run_csv_atomic() {  # run_csv_atomic MARKER OUT_CSV CMD...
+    local marker="$1" target="$2"; shift 2
+    local tmp="$target.tmp.$$"
+    if "$@" > "$tmp"; then
+        mv -f "$tmp" "$target"
+        mark_done "$marker"
+    else
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
 total_reps=$(( reps > single_reps ? reps : single_reps ))
 total_reps=$(( total_reps > cuda_reps ? total_reps : cuda_reps ))
 for rep in $(seq 1 "$total_reps"); do
@@ -199,57 +220,92 @@ for rep in $(seq 1 "$total_reps"); do
     start=$(stamp)
     for group in "${host_groups[@]}"; do
         (( rep <= single_reps )) || break
-        pin "${cores[0]}" "$host" --family "${group#*:}" "${single_args[@]}" \
-            > "$dir/${group%%:*}.csv"
+        gname="${group%%:*}"
+        if is_done_csv "$dir/.done-single-$gname" "$dir/$gname.csv"; then
+            echo "[$(date +%T)] repetition $rep/$total_reps: single-$gname (cached, skipping)"
+            continue
+        fi
+        run_csv_atomic "$dir/.done-single-$gname" "$dir/$gname.csv" \
+            pin "${cores[0]}" "$host" --family "${group#*:}" "${single_args[@]}"
     done
     if (( have_cuda && rep <= cuda_reps )); then
-        pin "${cores[6]}" "$cuda" "${cuda_args[@]}" > "$dir/cuda.csv"
+        if is_done_csv "$dir/.done-cuda" "$dir/cuda.csv"; then
+            echo "[$(date +%T)] repetition $rep/$total_reps: cuda (cached, skipping)"
+        else
+            run_csv_atomic "$dir/.done-cuda" "$dir/cuda.csv" \
+                pin "${cores[6]}" "$cuda" "${cuda_args[@]}"
+        fi
     fi
     echo "rep $rep phase 1: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
     (( rep <= reps )) || continue
     for set in "${simd_sets[@]}"; do
         threads="${set%%:*}"
-        echo "[$(date +%T)] repetition $rep/$reps: SIMD, $threads thread(s)"
-        start=$(stamp)
         timing=()
         (( threads > 1 )) && timing=(--sample-ms "$threaded_sample_ms")
-        pin "${set#*:}" "$host" "${simd_args[@]}" "${timing[@]}" --threads "$threads" \
-            > "$dir/simd-${threads}t.csv"
-        echo "rep $rep simd ${threads}t: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
-        if (( threads > 1 )) && [[ -n "$loop_robots" ]]; then
+        if is_done_csv "$dir/.done-simd-${threads}t" "$dir/simd-${threads}t.csv"; then
+            echo "[$(date +%T)] repetition $rep/$reps: SIMD, $threads thread(s) (cached, skipping)"
+        else
+            echo "[$(date +%T)] repetition $rep/$reps: SIMD, $threads thread(s)"
             start=$(stamp)
-            pin "${set#*:}" "$host" "${loop_args[@]}" "${timing[@]}" --threads "$threads" \
-                > "$dir/loops-${threads}t.csv"
-            echo "rep $rep loops ${threads}t: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+            run_csv_atomic "$dir/.done-simd-${threads}t" "$dir/simd-${threads}t.csv" \
+                pin "${set#*:}" "$host" "${simd_args[@]}" "${timing[@]}" --threads "$threads"
+            echo "rep $rep simd ${threads}t: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+        fi
+        if (( threads > 1 )) && [[ -n "$loop_robots" ]]; then
+            if is_done_csv "$dir/.done-loops-${threads}t" "$dir/loops-${threads}t.csv"; then
+                echo "[$(date +%T)] repetition $rep/$reps: loops, $threads thread(s) (cached, skipping)"
+            else
+                start=$(stamp)
+                run_csv_atomic "$dir/.done-loops-${threads}t" "$dir/loops-${threads}t.csv" \
+                    pin "${set#*:}" "$host" "${loop_args[@]}" "${timing[@]}" --threads "$threads"
+                echo "rep $rep loops ${threads}t: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+            fi
         fi
     done
     if [[ -n "$python" ]]; then
-        echo "[$(date +%T)] repetition $rep/$reps: Python overhead"
-        start=$(stamp)
-        overhead_args=()
-        (( overhead_extra_only )) && overhead_args=(--extra-only)
-        PYTHONPATH="${python_path:-$build_dir/python}${PYTHONPATH:+:$PYTHONPATH}" \
-            pin "${cores[0]}" "$python" -W ignore "$(dirname "$0")/python_overhead.py" \
-            "${overhead_args[@]}" --csv "$dir/overhead.csv" > "$dir/overhead.log" 2>&1 \
-            || echo "rep $rep overhead: FAILED (see $dir/overhead.log)" | tee -a "$out_dir/meta.txt"
-        echo "rep $rep overhead: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+        if is_done_csv "$dir/.done-overhead" "$dir/overhead.csv"; then
+            echo "[$(date +%T)] repetition $rep/$reps: Python overhead (cached, skipping)"
+        else
+            echo "[$(date +%T)] repetition $rep/$reps: Python overhead"
+            start=$(stamp)
+            overhead_args=()
+            (( overhead_extra_only )) && overhead_args=(--extra-only)
+            tmp_ov="$dir/overhead.csv.tmp.$$"
+            if PYTHONPATH="${python_path:-$build_dir/python}${PYTHONPATH:+:$PYTHONPATH}" \
+                pin "${cores[0]}" "$python" -W ignore "$(dirname "$0")/python_overhead.py" \
+                "${overhead_args[@]}" --csv "$tmp_ov" > "$dir/overhead.log" 2>&1; then
+                mv -f "$tmp_ov" "$dir/overhead.csv"
+                mark_done "$dir/.done-overhead"
+            else
+                rm -f "$tmp_ov"
+                echo "rep $rep overhead: FAILED (see $dir/overhead.log)" | tee -a "$out_dir/meta.txt"
+            fi
+            echo "rep $rep overhead: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+        fi
     fi
 done
 if (( run_parameters )); then
-    echo "[$(date +%T)] per-robot parameters overhead"
-    start=$(stamp)
-    param_threads=8
-    param_cpus="0-7"
-    for set in "${simd_sets[@]}"; do
-        if [[ "${set%%:*}" == "8" ]]; then
-            param_cpus="${set#*:}"
+    if (( resume )) && [[ -f "$out_dir/.done-parameters" ]]; then
+        echo "[$(date +%T)] per-robot parameters overhead (cached, skipping)"
+    else
+        echo "[$(date +%T)] per-robot parameters overhead"
+        start=$(stamp)
+        param_threads=8
+        param_cpus="0-7"
+        for set in "${simd_sets[@]}"; do
+            if [[ "${set%%:*}" == "8" ]]; then
+                param_cpus="${set#*:}"
+            fi
+        done
+        if python3 "$(dirname "$0")/parameter_overhead.py" --build "$build_dir" \
+            --output-dir "$out_dir/parameters" --host-threads "$param_threads" \
+            --host-cpus "$param_cpus" --cuda-cpu "${cores[6]}" \
+            > "$out_dir/parameters.log" 2>&1; then
+            mark_done "$out_dir/.done-parameters"
+        else
+            echo "parameters overhead: FAILED (see $out_dir/parameters.log)" | tee -a "$out_dir/meta.txt"
         fi
-    done
-    python3 "$(dirname "$0")/parameter_overhead.py" --build "$build_dir" \
-        --output-dir "$out_dir/parameters" --host-threads "$param_threads" \
-        --host-cpus "$param_cpus" --cuda-cpu "${cores[6]}" \
-        > "$out_dir/parameters.log" 2>&1 \
-        || echo "parameters overhead: FAILED (see $out_dir/parameters.log)" | tee -a "$out_dir/meta.txt"
-    echo "parameters overhead: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+        echo "parameters overhead: $(( $(stamp) - start )) s" >> "$out_dir/meta.txt"
+    fi
 fi
 echo "[$(date +%T)] done: $out_dir"
