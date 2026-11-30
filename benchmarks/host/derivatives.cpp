@@ -1,6 +1,6 @@
-// derivatives: the analytical derivatives dtau/dq, dtau/dv (RNEA-deriv), the mass-matrix
-// inverse (Minv, inverse_mass_matrix) and da/dq, da/dv, da/dtau (ABA-deriv) on every host
-// backend, plus Pinocchio.
+// derivatives: the analytical derivatives dtau/dq, dtau/dv, dtau/da = M (RNEA-deriv), the
+// mass-matrix inverse (Minv, inverse_mass_matrix) and da/dq, da/dv, da/dtau (ABA-deriv) on every
+// host backend, plus Pinocchio.
 
 #include "families.hpp"
 #include "rows.hpp"
@@ -52,19 +52,20 @@ namespace articulus::benchmarks
 
             const auto rnea_deriv_scalar = [&](ScalarWorker<T>& worker, const T* q, const T* v,
                                                const T* a, const T*, T* out) {
-                articulus::rnea_derivatives(
-                    model, worker.workspace, worker.derivatives, q, v, a, out, out + nv * nv);
+                articulus::rnea_derivatives(model, worker.workspace, worker.derivatives, q, v, a,
+                    out, out + nv * nv, out + 2 * nv * nv);
             };
-            scalar_rows(options, model, state, "RNEA-deriv", 2 * nv * nv, rnea_deriv_scalar);
-            scalar_loop_rows(options, model, state, "RNEA-deriv", 2 * nv * nv, rnea_deriv_scalar);
+            scalar_rows(options, model, state, "RNEA-deriv", 3 * nv * nv, rnea_deriv_scalar);
+            scalar_loop_rows(options, model, state, "RNEA-deriv", 3 * nv * nv, rnea_deriv_scalar);
             simd_rows<T, Width>(
-                options, model, state, "RNEA-deriv", 2 * nv * nv,
+                options, model, state, "RNEA-deriv", 3 * nv * nv,
                 [&](View&, SimdWorkspace& workspace, BatchState<T>& work) {
                     articulus::simd::rnea_derivatives(model, workspace, work.q.data(),
-                        work.v.data(), work.a.data(), first, second);
+                        work.v.data(), work.a.data(), static_cast<const T*>(nullptr), first, second,
+                        third);
                     return first;
                 },
-                2);
+                3);
 
             const auto minv_scalar
                 = [&](ScalarWorker<T>& worker, const T* q, const T*, const T*, const T*, T* out) {
@@ -116,7 +117,8 @@ namespace articulus::benchmarks
                     return d.ddq_dq(0, 0);
                 };
                 const auto rnea_deriv_sum = [](const pinocchio::Data& d) {
-                    return checksum_matrix(d.dtau_dq) + checksum_matrix(d.dtau_dv);
+                    return checksum_matrix(d.dtau_dq) + checksum_matrix(d.dtau_dv)
+                        + symmetric_checksum(d.M);
                 };
                 const auto minv_sum
                     = [](const pinocchio::Data& d) { return symmetric_checksum(d.Minv); };
@@ -134,9 +136,9 @@ namespace articulus::benchmarks
                     options, "ABA-deriv", [&] { return aba_deriv(data, in); },
                     [&] { return aba_deriv_sum(data); });
                 pinocchio_loop_row(
-                    options, model, pin_model, state, "RNEA-deriv", 2 * nv * nv, rnea_deriv,
+                    options, model, pin_model, state, "RNEA-deriv", 3 * nv * nv, rnea_deriv,
                     [](const pinocchio::Data& d, double* o) {
-                        copy_out(d.dtau_dv, copy_out(d.dtau_dq, o));
+                        copy_out(d.M, copy_out(d.dtau_dv, copy_out(d.dtau_dq, o)));
                     },
                     rnea_deriv_sum);
                 pinocchio_loop_row(

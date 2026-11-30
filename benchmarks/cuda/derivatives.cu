@@ -1,5 +1,5 @@
-// derivatives: RNEA-deriv (dtau/dq, dtau/dv), Minv and ABA-deriv (da/dq, da/dv, da/dtau) on
-// the device. The end-to-end rows download every matrix.
+// derivatives: RNEA-deriv (dtau/dq, dtau/dv, dtau/da = M), Minv and ABA-deriv (da/dq, da/dv,
+// da/dtau) on the device. The end-to-end rows download every matrix.
 
 #include "common.cuh"
 #include "families.cuh"
@@ -20,18 +20,22 @@ namespace articulus::benchmarks
                 std::vector<T> first(matrix * static_cast<std::size_t>(setup.robots)),
                     second(first.size()), third(first.size());
 
-                const auto download_rnea = [&] { batch.download_rnea_derivatives(first, second); };
+                const auto download_rnea = [&] {
+                    batch.download_rnea_derivatives(first, second);
+                    batch.download_mass_matrix(third);
+                };
                 cuda_rows<T>(
                     options, "RNEA-deriv",
-                    [&] { articulus::cuda::rnea_derivatives(device_model, batch); },
+                    [&] { articulus::cuda::rnea_derivatives(device_model, batch, true); },
                     [&] {
                         batch.upload_state(setup.state);
-                        articulus::cuda::rnea_derivatives(device_model, batch);
+                        articulus::cuda::rnea_derivatives(device_model, batch, true);
                         download_rnea();
                     },
                     [&] {
                         download_rnea();
-                        return setup.robot0(first, matrix) + setup.robot0(second, matrix);
+                        return setup.robot0(first, matrix) + setup.robot0(second, matrix)
+                            + setup.robot0(third, matrix);
                     });
 
                 cuda_rows<T>(
