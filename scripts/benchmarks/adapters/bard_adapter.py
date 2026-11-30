@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import Operation
+from . import Operation, capture_cuda_graph
 from common import URDFS
 
 
@@ -197,24 +197,56 @@ class Loaded:
 
         operations = {}
         for row, function in functions.items():
-            def compute(function=function, row=row):
-                with torch.inference_mode(mode=not row.endswith(("-deriv", "-jvp"))):
-                    return function()
-
             is_jvp = row.endswith("-jvp")
+            use_inf = not row.endswith(("-deriv", "-jvp"))
             row_letters = letters[row]
 
-            def end_to_end(row=row, row_letters=row_letters, is_jvp=is_jvp):
-                placed = {k: pinned[k].to(self.adapter.device, non_blocking=True)
-                          for k in row_letters}
-                with torch.inference_mode(mode=not row.endswith(("-deriv", "-jvp"))):
-                    out = self.call_with(row, placed, rnea, aba, crba, jvp, dense_rnea, dense_aba)
-                if is_jvp:
-                    out = (out[1],)
-                return [o.cpu().numpy() for o in (out if isinstance(out, (list, tuple)) else [out])]
+            def call_tuple(*args, row=row, row_letters=row_letters, use_inf=use_inf):
+                x = dict(zip(row_letters, args))
+                with torch.inference_mode(mode=use_inf):
+                    return self.call_with(row, x, rnea, aba, crba, jvp, dense_rnea, dense_aba)
 
-            operations[row] = Operation(compute, sync, end_to_end if cuda else None,
-                                        lambda row=row, compute=compute: self.checked(row, compute()))
+            captured = None
+            # Floating-base Bard TorchScript kinematics copies an unpinned CPU tensor to CUDA
+            # when v is passed (RNEA, ABA, *-deriv, *-jvp), which CUDA graph capture rejects.
+            if cuda and not (self.floating and row not in ("CRBA", "M-matvec")):
+                dev_in = [device[k] for k in row_letters]
+                captured = capture_cuda_graph(torch, call_tuple, dev_in, label=f"Bard {row}")
+
+            if captured is not None:
+                graph, static_in, static_out = captured
+                compute = graph.replay
+                result_fn = lambda row=row, out=static_out: self.checked(row, out)
+                pinned_in = [pinned[k] for k in row_letters]
+                e2e_outs = ((static_out[1],) if is_jvp
+                            else (static_out if isinstance(static_out, (list, tuple))
+                                  else (static_out,)))
+
+                def end_to_end(graph=graph, static_in=static_in, pinned_in=pinned_in,
+                               e2e_outs=e2e_outs):
+                    for s, p in zip(static_in, pinned_in):
+                        s.copy_(p, non_blocking=True)
+                    graph.replay()
+                    return [o.detach().cpu().numpy() for o in e2e_outs]
+            else:
+                def compute(function=function, use_inf=use_inf):
+                    with torch.inference_mode(mode=use_inf):
+                        return function()
+
+                result_fn = lambda row=row, compute=compute: self.checked(row, compute())
+
+                def end_to_end(row=row, row_letters=row_letters, is_jvp=is_jvp, use_inf=use_inf):
+                    placed = {k: pinned[k].to(self.adapter.device, non_blocking=True)
+                              for k in row_letters}
+                    with torch.inference_mode(mode=use_inf):
+                        out = self.call_with(row, placed, rnea, aba, crba, jvp, dense_rnea,
+                                             dense_aba)
+                    if is_jvp:
+                        out = (out[1],)
+                    return [o.detach().cpu().numpy()
+                            for o in (out if isinstance(out, (list, tuple)) else [out])]
+
+            operations[row] = Operation(compute, sync, end_to_end if cuda else None, result_fn)
         return operations
 
     def call_with(self, row, x, rnea, aba, crba, jvp, dense_rnea, dense_aba):

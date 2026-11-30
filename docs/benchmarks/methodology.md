@@ -90,7 +90,7 @@ Articulus PyTorch (`articulus.torch`), Pinocchio Python, `frax`, `Bard`, and GRi
 | `AG`, `CMM` (+ JVP, VJP, deriv) | native | `AG`, `CMM` (values only) | - | - | `ccrba` (values only) |
 | `RNEA-deriv`, `ABA-deriv` | native analytical (C++, Py); `RNEA-deriv` computes all 3 matrices ($\partial\tau/\partial q, \partial\tau/\partial v, M$) | native analytical | `jax.jacrev` | batch-stacked `torch.func.jvp` (fixed base on GPU) | native analytical gradients |
 | `RNEA-jvp`, `ABA-jvp` | native matrix-free | - | `jax.jvp` | `torch.func.jvp` (fixed base on GPU) | - |
-| `RNEA-vjp`, `ABA-vjp` | native matrix-free | - | `jax.vjp` | - (reverse mode fails on in-place updates) | C++: gradient/Minv kernel + contraction; Torch: autograd |
+| `RNEA-vjp`, `ABA-vjp` | native matrix-free | - | `jax.vjp` | - (reverse mode fails on in-place updates) | C++ & Torch: gradient/Minv + contraction (CUDA graph) |
 | `M-matvec`, `Minv-matvec` | native matrix-free | matrix $\times x$ (C++ Eigen; Py `dsymv`) | matrix $\times x$ | CRBA $\times x$ / - | matrix $\times x$ |
 | `M-matvec-vjp`, `Minv-matvec-vjp` | native matrix-free | - | `jax.vjp` | - | - |
 
@@ -100,7 +100,12 @@ Articulus PyTorch (`articulus.torch`), Pinocchio Python, `frax`, `Bard`, and GRi
 - `GRiD` is measured on both surfaces: its pure C++/CUDA harness (`grid_single_op.cu`, compiled
   against each robot's generated `grid.cuh` with GRiD's own flags and timed with CUDA graphs +
   `cudaEventRecord` for `compute` and pinned H2D/D2H for `end-to-end`) and its PyTorch/NumPy
-  surface (`GRiD-CUDA-*`).
+  surface (`GRiD-CUDA-*`, with CUDA graph capture across all rows including `RNEA-vjp`/`ABA-vjp`
+  via native gradient/Minv + `bmm`).
+- **Single-op PyTorch CUDA graphs:** All PyTorch GPU single-op adapters (`torch-CUDA-*`,
+  `GRiD-CUDA-*`, and `Bard-CUDA-*`) capture CUDA graphs via a shared `capture_cuda_graph` helper
+  (with clean eager fallback on floating-base Bard rows whose TorchScript kinematics copies an
+  unpinned CPU tensor to CUDA during capture).
 - `Pinocchio` C++ uses `Convention::WORLD` on `ABA`, contiguous batch inputs, and zero-copy
   `Eigen::Map` output buffers on `RNEA-deriv`; `Pinocchio` Python (`Pinocchio-Python*`) uses
   `Convention.WORLD` on `aba`, `scipy.linalg.blas.dsymv` for symmetric matvecs, and `ModelPool`
@@ -117,11 +122,11 @@ via `scripts/benchmarks/run_cpp_problems.py`, and `benchmarks/problems/grid_prob
 
 | Problem | Definition | Articulus (C++, Py/Torch) | Pinocchio (C++, Py) | frax (JAX) | Bard (PyTorch) | GRiD (C++/CUDA, Torch) |
 |---|---|---|---|---|---|---|
-| `sim` | Fixed-base PD control + semi-implicit Euler, **200 steps** ($\Delta t = 1\text{ ms}$) | C++ (CPU, SIMD, CUDA graph) + Py/Torch | C++ (1, 8, 16T) + Py (1, 8, 16T `abaInParallel`) | yes (`lax.scan`) | yes | C++ (CUDA graph) + Torch (eager) |
+| `sim` | Fixed-base PD control + semi-implicit Euler, **200 steps** ($\Delta t = 1\text{ ms}$) | C++ (CPU, SIMD, CUDA graph) + Py/Torch | C++ (1, 8, 16T) + Py (1, 8, 16T `abaInParallel`) | yes (`lax.scan`) | yes (GPU: CUDA graph) | C++ & Torch (CUDA graph) |
 | `sim_contacts` | Floating-base contact sim on feet/soles, Baumgarte $K_d = 20$, **200 steps** | C++ (CPU, SIMD, CUDA graph) + Py/Torch | C++ (1, 8, 16T) + Py (1T) | - (no contacts) | - (no contacts) | - (no contacts) |
 | `sim_dr` | Same as `sim` with per-robot randomized body masses & inertias ($\pm 20\%$) | C++ (CPU, SIMD, CUDA graph) + Py/Torch | C++ (1, 8, 16T) + Py (1T) | yes | - (shared inertia only) | - (shared inertia only) |
-| `trajopt_fd` | Forward-dynamics trajopt step: $a, \partial a/\partial(q, v, \tau)$ at $B$ knots | C++ (CPU, SIMD, CUDA graph) + Py/CUDA | C++ (1, 8, 16T) + Py (1T) | yes | forward mode (fixed base on GPU) | C++ (CUDA graph) + Torch |
-| `trajopt_id` | Inverse-dynamics trajopt step: $\tau, \partial\tau/\partial(q, v, a)$ at $B$ knots | C++ (CPU, SIMD, CUDA graph) + Py/CUDA | C++ (1, 8, 16T) + Py (1T) | yes | forward mode (fixed base on GPU) | C++ (CUDA graph) + Torch |
+| `trajopt_fd` | Forward-dynamics trajopt step: $a, \partial a/\partial(q, v, \tau)$ at $B$ knots | C++ (CPU, SIMD, CUDA graph) + Py/CUDA | C++ (1, 8, 16T) + Py (1T) | yes | forward mode (fixed base on GPU) | C++ & Torch (CUDA graph) |
+| `trajopt_id` | Inverse-dynamics trajopt step: $\tau, \partial\tau/\partial(q, v, a)$ at $B$ knots | C++ (CPU, SIMD, CUDA graph) + Py/CUDA | C++ (1, 8, 16T) + Py (1T) | yes | forward mode (fixed base on GPU) | C++ & Torch (CUDA graph) |
 | `bptt` | **10 gradient steps** on an open-loop control sequence over a **50-step** rollout | C++ (CPU, SIMD, CUDA graph) + Py/Torch | - (no autodiff) | yes (`lax.scan` + `jax.grad`) | - (in-place reverse failure) | C++ (manual reverse CUDA graph) + Torch (eager) |
 | `ik` | **20 unrolled** damped least-squares iterations ($\lambda = 10^{-2}$) + gradient w.r.t. target poses | C++ (CPU, SIMD, CUDA graph) + Py/Torch | - (no autodiff) | yes (`lax.scan` + `jax.grad`) | yes | C++ (manual reverse CUDA graph) + Torch (eager); Panda, Go2, G1 |
 
@@ -146,17 +151,21 @@ Key implementation notes for whole problems:
   calls GRiD's own generated `aba`, `crba`, `minv`, `inverse_dynamics`, gradient, and
   `end_effector_pose`/`_gradient`/`_hessian` kernels with fused manual CUDA reverse-mode loops for
   `bptt` and `ik`, captured into CUDA graphs with zero PyTorch dispatch. Its PyTorch surface
-  (`GRiD-CUDA-*`) runs eagerly because its PyTorch ops issue internal host↔device transfers.
-- **Bard (`Bard-*`):** PyTorch-only; `trajopt` uses batch-stacked `torch.func.jvp` with primal
-  reuse, CPU `sim` enables `enable_compilation(True)`, and CUDA disables TorchScript's GPU fuser
-  (`_jit_override_can_fuse_on_gpu(False)`) to avoid a crash on dual tensors.
+  (`GRiD-CUDA-*`) also captures CUDA graphs on `sim`, `trajopt_fd`, and `trajopt_id` (with untimed
+  `triu` symmetrization and contiguous `gradient` D2H), while `bptt` and `ik` remain eager because
+  GRiD's autograd backward raises `cudaErrorStreamCaptureUnsupported`.
+- **Bard (`Bard-*`):** PyTorch-only; `sim` captures a CUDA graph on GPU and enables
+  `enable_compilation(True)` on CPU; `trajopt` uses batch-stacked `torch.func.jvp` with primal
+  reuse (eager on GPU because TorchScript floating-base ops reject graph capture); and CUDA
+  disables TorchScript's GPU fuser (`_jit_override_can_fuse_on_gpu(False)`) to avoid a crash on
+  dual tensors.
 
 ### 3. Overhead and per-robot parameter sweeps
 
 - **Python / PyTorch overhead** (`scripts/benchmarks/python_overhead.py`; see
   [Python and PyTorch overhead](overhead.md)): measures direct Python bindings (`Python-CPU`,
-  `Python-SIMD`, `Python-CUDA-f*`) and eager `articulus.torch` (`torch-CPU`, `torch-CUDA-f*`)
-  against the C++ baseline. When paired with `run_cross_library.sh`, passing
+  `Python-SIMD`, `Python-CUDA-f*`) and `articulus.torch` (eager `torch-CPU`, CUDA-graph-captured
+  `torch-CUDA-f*`) against the C++ baseline. When paired with `run_cross_library.sh`, passing
   `--overhead-extra-only` to `run_benchmarks.sh` avoids duplicating the 16 cross-library rows:
   `python_overhead.py --extra-only` measures only the scalar `Python-CPU` (`B = 1`) rows and the 7
   Articulus-only rows (`Constrained-ABA*`, `CMM-jvp/vjp`, `Centroidal-deriv`), while

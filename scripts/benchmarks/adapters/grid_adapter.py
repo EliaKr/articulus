@@ -20,7 +20,7 @@ import os
 
 import numpy as np
 
-from . import Operation
+from . import Operation, capture_cuda_graph
 from common import URDFS
 
 ALGORITHMS = ["inverse_dynamics", "aba", "crba", "minv", "inverse_dynamics_gradient",
@@ -64,30 +64,6 @@ class Adapter:
             raise RuntimeError(f"{variant}: GRiD dimensions ({handle.nq}, {handle.nv}) differ "
                                f"from Articulus ({model.nq}, {model.nv})")
         return Loaded(self, handle, host_handle, floating, model)
-
-
-class CudaGraph:
-    """`function` captured once on static inputs; a call replays it (its outputs are the graph's
-    own tensors). None when capture fails."""
-
-    @staticmethod
-    def capture(torch, function, inputs):
-        try:
-            stream = torch.cuda.Stream()
-            stream.wait_stream(torch.cuda.current_stream())
-            with torch.cuda.stream(stream):
-                for _ in range(2):
-                    function(*inputs)
-            torch.cuda.current_stream().wait_stream(stream)
-            graph = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(graph):
-                outputs = function(*inputs)
-            return graph, outputs
-        except Exception as error:
-            torch.cuda.synchronize()
-            print(f"NOTE GRiD: CUDA graph capture failed, eager ({type(error).__name__})",
-                  flush=True)
-            return None
 
 
 class Loaded:
@@ -151,10 +127,13 @@ class Loaded:
         def symmetric(m):   # GRiD may store only the upper triangle of M^-1
             return torch.triu(m) + torch.triu(m, 1).transpose(-1, -2)
 
-        def vjp(f, primals, bar):
-            primals = [p.detach().requires_grad_() for p in primals]
-            out = f(*primals)
-            return (out, *torch.autograd.grad(out, primals, grad_outputs=bar))
+        nv = len(self.perm)
+
+        def grad_vjp(grad, bar):
+            # GRiD's gradient is [d/dq | d/dv] (B, nv, 2*nv); bar^T @ grad -> (q_bar, v_bar)
+            # in tangent space, matching GRiD's autograd contraction while staying graph-capturable.
+            ct = torch.bmm(bar.unsqueeze(1), grad).squeeze(1)
+            return ct[:, :nv], ct[:, nv:]
 
         # row: (torch function of device tensors, input letters, numpy-handle call or None)
         rows = {
@@ -173,10 +152,13 @@ class Loaded:
             "M-matvec": (lambda q, d: bmm(h.crba(q), d), "qd", None),
             "Minv-matvec": (lambda q, d: bmm(symmetric(h.minv(q)), d), "qd", None),
             # qdd is not differentiable in GRiD's inverse_dynamics: (q_bar, v_bar) only.
-            "RNEA-vjp": (lambda q, v, a, d: vjp(lambda q_, v_: h.inverse_dynamics(q_, v_, a),
-                                                (q, v), d), "qvad", None),
-            "ABA-vjp": (lambda q, v, t, d: vjp(lambda q_, v_, t_: h.aba(q_, v_, t_),
-                                               (q, v, t), d), "qvtd", None),
+            "RNEA-vjp": (lambda q, v, a, d: (h.inverse_dynamics(q, v, a),
+                                             *grad_vjp(h.inverse_dynamics_gradient(q, v, a), d)),
+                         "qvad", None),
+            "ABA-vjp": (lambda q, v, t, d: (h.aba(q, v, t),
+                                            *grad_vjp(h.forward_dynamics_gradient(q, v, t), d),
+                                            bmm(symmetric(h.minv(q)), d)),
+                        "qvtd", None),
         }
 
         def sync():
@@ -185,11 +167,12 @@ class Loaded:
         operations = {}
         for row, (function, letters, numpy_call) in rows.items():
             inputs = [device[k] for k in letters]
-            graph = None if row.endswith("-vjp") else CudaGraph.capture(torch, function, inputs)
+            captured = capture_cuda_graph(torch, function, inputs, label=f"GRiD {row}")
             last = [None]
-            if graph is not None:
-                compute = graph[0].replay
-                result = lambda graph=graph, row=row: self.checked(row, graph[1])
+            if captured is not None:
+                graph, static_in, static_out = captured
+                compute = graph.replay
+                result = lambda out=static_out, row=row: self.checked(row, out)
             else:
                 def compute(function=function, inputs=inputs, last=last):
                     last[0] = function(*inputs)
@@ -202,14 +185,27 @@ class Loaded:
                     return numpy_call(arrays)
             else:
                 is_vjp = row.endswith("-vjp")
+                pinned_in = [pinned[k] for k in letters]
+                if captured is not None:
+                    graph, static_in, static_out = captured
+                    e2e_outs = (static_out[1:] if is_vjp
+                                else (static_out if isinstance(static_out, tuple)
+                                      else (static_out,)))
 
-                def end_to_end(function=function, letters=letters, is_vjp=is_vjp):
-                    placed = [pinned[k].to("cuda", non_blocking=True) for k in letters]
-                    out = function(*placed)
-                    if is_vjp:
-                        out = out[1:]
-                    return [o.detach().cpu().numpy()
-                            for o in (out if isinstance(out, tuple) else (out,))]
+                    def end_to_end(graph=graph, static_in=static_in, pinned_in=pinned_in,
+                                   e2e_outs=e2e_outs):
+                        for s, p in zip(static_in, pinned_in):
+                            s.copy_(p, non_blocking=True)
+                        graph.replay()
+                        return [o.detach().cpu().numpy() for o in e2e_outs]
+                else:
+                    def end_to_end(function=function, pinned_in=pinned_in, is_vjp=is_vjp):
+                        placed = [p.to("cuda", non_blocking=True) for p in pinned_in]
+                        out = function(*placed)
+                        if is_vjp:
+                            out = out[1:]
+                        return [o.detach().cpu().numpy()
+                                for o in (out if isinstance(out, tuple) else (out,))]
             operations[row] = Operation(compute, sync, end_to_end, result)
         return operations
 

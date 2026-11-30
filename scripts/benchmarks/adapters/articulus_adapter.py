@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import Operation
+from . import Operation, capture_cuda_graph
 from common import import_articulus, load_model
 
 
@@ -261,7 +261,31 @@ class TorchLoaded:
                 return joints
             return at.Configuration.from_blocks(m, at.SE3.from_value(base), joints)
 
-        def val_op(fn, extra_dev, extra_host):
+        def val_op(name, fn, extra_dev, extra_host):
+            def call(q_in, *ex_in):
+                b_d = q_in[:, :7].contiguous() if self.floating else None
+                j_d = q_in[:, 7:].contiguous() if self.floating else q_in
+                with torch.no_grad():
+                    return fn(config(b_d, j_d), *ex_in)
+
+            if cuda:
+                captured = capture_cuda_graph(torch, call, [q, *extra_dev],
+                                              label=f"Articulus-Torch {name}")
+                if captured is not None:
+                    graph, static_in, static_out = captured
+                    pinned_in = [pq, *extra_host]
+
+                    def e2e(graph=graph, static_in=static_in, pinned_in=pinned_in,
+                            out=static_out):
+                        for s, p in zip(static_in, pinned_in):
+                            s.copy_(p, non_blocking=True)
+                        graph.replay()
+                        return out.detach().cpu().numpy()
+
+                    return Operation(graph.replay, sync, e2e,
+                                     lambda out=static_out: out.detach().cpu().numpy().astype(
+                                         np.float64))
+
             def comp():
                 with torch.no_grad():
                     return fn(config(base0, joints0), *extra_dev)
@@ -269,16 +293,40 @@ class TorchLoaded:
             def e2e():
                 q_d = pq.to(device, non_blocking=True)
                 ex_d = [e.to(device, non_blocking=True) for e in extra_host]
-                b_d = q_d[:, :7].contiguous() if self.floating else None
-                j_d = q_d[:, 7:].contiguous() if self.floating else q_d
-                with torch.no_grad():
-                    out = fn(config(b_d, j_d), *ex_d)
-                return out.cpu().numpy()
+                return call(q_d, *ex_d).cpu().numpy()
 
             return Operation(comp, sync, e2e if cuda else None,
                              lambda: comp().detach().cpu().numpy().astype(np.float64))
 
-        def jvp_op(fn, extra_dev, extra_host):
+        def jvp_op(name, fn, extra_dev, extra_host):
+            def call(q_in, d_in, *ex_in):
+                b_d = q_in[:, :7].contiguous() if self.floating else None
+                j_d = q_in[:, 7:].contiguous() if self.floating else q_in
+                dj_d = d_in[:, jv:].contiguous() if self.floating else d_in
+                with fwad.dual_level():
+                    joints = fwad.make_dual(j_d, dj_d)
+                    duals = [fwad.make_dual(e, d_in) for e in ex_in]
+                    out = fn(config(b_d, joints), *duals)
+                    return fwad.unpack_dual(out).tangent
+
+            if cuda:
+                captured = capture_cuda_graph(torch, call, [q, d, *extra_dev],
+                                              label=f"Articulus-Torch {name}")
+                if captured is not None:
+                    graph, static_in, static_out = captured
+                    pinned_in = [pq, pd, *extra_host]
+
+                    def e2e(graph=graph, static_in=static_in, pinned_in=pinned_in,
+                            out=static_out):
+                        for s, p in zip(static_in, pinned_in):
+                            s.copy_(p, non_blocking=True)
+                        graph.replay()
+                        return out.detach().cpu().numpy()
+
+                    return Operation(graph.replay, sync, e2e,
+                                     lambda out=static_out: out.detach().cpu().numpy().astype(
+                                         np.float64))
+
             dj_dev = d[:, jv:].contiguous() if self.floating else d
 
             def comp():
@@ -292,20 +340,37 @@ class TorchLoaded:
                 q_d = pq.to(device, non_blocking=True)
                 d_d = pd.to(device, non_blocking=True)
                 ex_d = [e.to(device, non_blocking=True) for e in extra_host]
-                b_d = q_d[:, :7].contiguous() if self.floating else None
-                j_d = q_d[:, 7:].contiguous() if self.floating else q_d
-                dj_d = d_d[:, jv:].contiguous() if self.floating else d_d
-                with fwad.dual_level():
-                    joints = fwad.make_dual(j_d, dj_d)
-                    duals = [fwad.make_dual(e, d_d) for e in ex_d]
-                    out = fn(config(b_d, joints), *duals)
-                    tan = fwad.unpack_dual(out).tangent
-                return tan.cpu().numpy()
+                return call(q_d, d_d, *ex_d).cpu().numpy()
 
             return Operation(comp, sync, e2e if cuda else None,
                              lambda: comp().detach().cpu().numpy().astype(np.float64))
 
-        def vjp_op(fn, extra_dev, extra_host):
+        def vjp_op(name, fn, extra_dev, extra_host):
+            def call(q_in, d_in, *ex_in):
+                b_d = q_in[:, :7].contiguous() if self.floating else None
+                j_d = (q_in[:, 7:].contiguous() if self.floating else q_in).detach().requires_grad_(True)
+                inputs = [e.detach().requires_grad_(True) for e in ex_in]
+                out = fn(config(b_d, j_d), *inputs)
+                return torch.autograd.grad((out,), [j_d, *inputs], (d_in,))
+
+            if cuda:
+                captured = capture_cuda_graph(torch, call, [q, d, *extra_dev],
+                                              label=f"Articulus-Torch {name}")
+                if captured is not None:
+                    graph, static_in, static_out = captured
+                    pinned_in = [pq, pd, *extra_host]
+
+                    def e2e(graph=graph, static_in=static_in, pinned_in=pinned_in,
+                            outs=static_out):
+                        for s, p in zip(static_in, pinned_in):
+                            s.copy_(p, non_blocking=True)
+                        graph.replay()
+                        return tuple(g.detach().cpu().numpy() for g in outs)
+
+                    return Operation(graph.replay, sync, e2e,
+                                     lambda outs=static_out: outs[0].detach().cpu().numpy().astype(
+                                         np.float64))
+
             def comp():
                 joints = joints0.detach().requires_grad_(True)
                 inputs = [e.detach().requires_grad_(True) for e in extra_dev]
@@ -316,11 +381,7 @@ class TorchLoaded:
                 q_d = pq.to(device, non_blocking=True)
                 d_d = pd.to(device, non_blocking=True)
                 ex_d = [e.to(device, non_blocking=True) for e in extra_host]
-                b_d = q_d[:, :7].contiguous() if self.floating else None
-                j_d = (q_d[:, 7:].contiguous() if self.floating else q_d).requires_grad_(True)
-                inputs = [e.requires_grad_(True) for e in ex_d]
-                out = fn(config(b_d, j_d), *inputs)
-                grads = torch.autograd.grad((out,), [j_d, *inputs], (d_d,))
+                grads = call(q_d, d_d, *ex_d)
                 return tuple(g.cpu().numpy() for g in grads)
 
             return Operation(comp, sync, e2e if cuda else None,
@@ -333,23 +394,30 @@ class TorchLoaded:
         pd = torch.as_tensor(d_h).pin_memory() if cuda else None
 
         return {
-            "RNEA": val_op(lambda c, v_, a_: at.rnea(m, c, v_, a_, **threads), (v, a), (pv, pa)),
-            "ABA": val_op(lambda c, v_, t_: at.aba(m, c, v_, t_, **threads), (v, tau), (pv, ptau)),
-            "M-matvec": val_op(lambda c, x_: at.mass_matvec(m, c, x_, **threads), (d,), (pd,)),
-            "Minv-matvec": val_op(lambda c, x_: at.inverse_mass_matvec(m, c, x_, **threads),
+            "RNEA": val_op("RNEA", lambda c, v_, a_: at.rnea(m, c, v_, a_, **threads),
+                           (v, a), (pv, pa)),
+            "ABA": val_op("ABA", lambda c, v_, t_: at.aba(m, c, v_, t_, **threads),
+                          (v, tau), (pv, ptau)),
+            "M-matvec": val_op("M-matvec", lambda c, x_: at.mass_matvec(m, c, x_, **threads),
+                               (d,), (pd,)),
+            "Minv-matvec": val_op("Minv-matvec",
+                                  lambda c, x_: at.inverse_mass_matvec(m, c, x_, **threads),
                                   (d,), (pd,)),
-            "AG": val_op(lambda c: at.centroidal_map(m, c, **threads), (), ()),
-            "CMM": val_op(lambda c, v_: at.centroidal_momentum(m, c, v_, **threads), (v,), (pv,)),
-            "RNEA-jvp": jvp_op(lambda c, v_, a_: at.rnea(m, c, v_, a_, **threads),
+            "AG": val_op("AG", lambda c: at.centroidal_map(m, c, **threads), (), ()),
+            "CMM": val_op("CMM", lambda c, v_: at.centroidal_momentum(m, c, v_, **threads),
+                          (v,), (pv,)),
+            "RNEA-jvp": jvp_op("RNEA-jvp", lambda c, v_, a_: at.rnea(m, c, v_, a_, **threads),
                                (v, a), (pv, pa)),
-            "ABA-jvp": jvp_op(lambda c, v_, t_: at.aba(m, c, v_, t_, **threads),
+            "ABA-jvp": jvp_op("ABA-jvp", lambda c, v_, t_: at.aba(m, c, v_, t_, **threads),
                               (v, tau), (pv, ptau)),
-            "RNEA-vjp": vjp_op(lambda c, v_, a_: at.rnea(m, c, v_, a_, **threads),
+            "RNEA-vjp": vjp_op("RNEA-vjp", lambda c, v_, a_: at.rnea(m, c, v_, a_, **threads),
                                (v, a), (pv, pa)),
-            "ABA-vjp": vjp_op(lambda c, v_, t_: at.aba(m, c, v_, t_, **threads),
+            "ABA-vjp": vjp_op("ABA-vjp", lambda c, v_, t_: at.aba(m, c, v_, t_, **threads),
                               (v, tau), (pv, ptau)),
-            "M-matvec-vjp": vjp_op(lambda c, x_: at.mass_matvec(m, c, x_, **threads),
+            "M-matvec-vjp": vjp_op("M-matvec-vjp",
+                                   lambda c, x_: at.mass_matvec(m, c, x_, **threads),
                                    (d,), (pd,)),
-            "Minv-matvec-vjp": vjp_op(lambda c, x_: at.inverse_mass_matvec(m, c, x_, **threads),
+            "Minv-matvec-vjp": vjp_op("Minv-matvec-vjp",
+                                      lambda c, x_: at.inverse_mass_matvec(m, c, x_, **threads),
                                       (d,), (pd,)),
         }

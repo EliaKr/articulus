@@ -272,6 +272,11 @@ def make_cells(args, problem, model_name, robots, inputs, info):
         lib = torch_impl.make_library(library, model_name, robots, precision, device, floating,
                                       info, problem)
         cell = torch_impl.PROBLEMS[problem](lib, inputs, info)
+        # Enable CUDA graph capture per (library, problem) where capture is supported:
+        # Articulus captures all problems; GRiD captures sim (and trajopt via GridTrajopt),
+        # while its autograd backward (bptt, ik) hits cudaErrorStreamCaptureUnsupported;
+        # Bard captures fixed-base sim, while its TorchScript JVP/IK fails capture.
+        cell.graphs = (library == "articulus") or (problem == "sim")
     modes = ("compute",) if device == "cpu" else ("compute", "end-to-end")
     return {mode: (cell, lambda mode=mode: cell.run(mode)) for mode in modes}
 
@@ -291,11 +296,6 @@ def main():
     if args.library in ("articulus", "bard", "grid"):
         import torch
         torch.set_num_threads(args.threads)
-        from problems import torch_impl
-        # GRiD's torch ops and Bard's TorchScript copy between the host and the device inside
-        # every call, which no CUDA graph can capture, and a failed capture can leave the
-        # context unusable.
-        torch_impl.Problem.graphs = args.library == "articulus"
 
     backend = backend_name(args)
     out = Path(args.out)

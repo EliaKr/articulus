@@ -34,3 +34,35 @@ def swap_base_matrix(m: np.ndarray) -> np.ndarray:
     """The same reordering of the rows and columns of (..., nv, nv) matrices."""
     order = np.r_[3:6, 0:3, 6:m.shape[-1]]
     return m[..., order, :][..., :, order]
+
+
+def capture_cuda_graph(torch, function, inputs, label: str = ""):
+    """Capture `function(*static)` into a `torch.cuda.CUDAGraph` on a side stream.
+
+    Warms up twice before entering capture (so eager failures bail out cleanly without entering
+    stream capture) and uses `thread_local` error mode. Returns `(graph, static, outputs)` or
+    `None` if capture is unsupported.
+    """
+    static = [t.detach().clone() for t in inputs]
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    try:
+        with torch.cuda.stream(stream):
+            for _ in range(2):
+                function(*static)
+        torch.cuda.current_stream().wait_stream(stream)
+    except Exception:
+        torch.cuda.synchronize()
+        return None
+    try:
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph, stream=stream, capture_error_mode="thread_local"):
+            outputs = function(*static)
+        torch.cuda.current_stream().wait_stream(stream)
+        return graph, static, outputs
+    except Exception as error:
+        torch.cuda.synchronize()
+        if label:
+            print(f"NOTE {label}: CUDA graph capture failed, eager ({type(error).__name__})",
+                  flush=True)
+        return None

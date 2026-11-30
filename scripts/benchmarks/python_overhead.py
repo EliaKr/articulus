@@ -365,26 +365,36 @@ def main():
             handle.flush()
 
     def run(variant, pose, precision, backend, robots, calls, sync=None):
+        from adapters import capture_cuda_graph
+        use_graph = backend.startswith("torch-CUDA-")
         for row, call in calls.items():
             if row.startswith("_"):
                 continue
             if args.extra_only and backend != "Python-CPU" and row in CROSS_LIBRARY_ROWS:
                 continue
+            captured = None
+            timed = call
             try:
                 call()
                 if sync:
                     sync()
+                if use_graph:
+                    captured = capture_cuda_graph(torch, call, [], label=f"{backend} {row}")
+                    if captured is not None:
+                        timed = captured[0].replay
+                if sync:
                     end = time.perf_counter() + GPU_WARM_SECONDS
                     while time.perf_counter() < end:
-                        call()
+                        timed()
                     sync()
             except Exception as error:   # not available for this model (mimic joints, ...)
                 print(f"SKIP {variant} {precision} {backend} robots={robots} {row}: "
                       f"{type(error).__name__}: {str(error).splitlines()[0][:160]}", flush=True)
                 continue
-            seconds = time_samples(call, sync or (lambda: None), args.samples, args.sample_ms,
+            seconds = time_samples(timed, sync or (lambda: None), args.samples, args.sample_ms,
                                    args.warmup_ms)
             record(variant, pose, precision, backend, robots, row, seconds)
+            del captured
 
     sync = torch.cuda.synchronize if have_cuda else None
     for variant in args.models:

@@ -910,23 +910,56 @@ class GridTrajopt(_TorchTrajopt):
         super().__init__(GridTorch(model_name, robots, precision, device, floating, info),
                          problem, inputs, resident)
         self.h = self.lib.handle
+        self._graph = None
+        self.graph_mode = None
+        if self.lib.device.type == "cuda":
+            dev_in = (self.inputs if resident
+                      else tuple(t.to(self.lib.device) for t in self.inputs))
+            try:
+                self._graph = CudaGraph(self._compute, dev_in)
+                self.graph_mode = "cuda-graph"
+            except Exception as error:
+                print(f"NOTE GRiD {problem}: CUDA graph capture failed, eager "
+                      f"({type(error).__name__})", flush=True)
+                torch.cuda.synchronize()
+
+    @torch.no_grad()
+    def _compute(self, q, v, x):
+        if self.problem == "trajopt_fd":
+            return (self.h.forward_dynamics(q, v, x),
+                    self.h.forward_dynamics_gradient(q, v, x),
+                    self.h.minv(q))
+        return (self.h.inverse_dynamics(q, v, x),
+                self.h.inverse_dynamics_gradient(q, v, x),
+                self.h.crba(q))
 
     def run(self):
+        if self._graph is not None:
+            if self.mode == "compute":
+                self._graph.graph.replay()
+                self.lib.synchronize()
+                return self._graph.outputs
+            return self.finish(self._graph(self.inputs))
         q, v, x = self.place()
-        nv = v.shape[1]
-        if self.problem == "trajopt_fd":
-            value = self.h.forward_dynamics(q, v, x)
-            gradient = self.h.forward_dynamics_gradient(q, v, x)
-            dx = self.h.minv(q)
-        else:
-            value = self.h.inverse_dynamics(q, v, x)
-            gradient = self.h.inverse_dynamics_gradient(q, v, x)
-            dx = self.h.crba(q)
+        return self.finish(self._compute(q, v, x))
+
+    def canonical(self, result):
+        value, gradient, dx = result
+        nv = value.shape[1]
         dx = dx.reshape(-1, nv, nv)
         if self.problem == "trajopt_fd":
             # GRiD's minv fills the upper triangle.
             dx = torch.triu(dx) + torch.triu(dx, 1).transpose(1, 2)
-        return self.finish((value, gradient[:, :, :nv], gradient[:, :, nv:], dx))
+        lib = self.lib
+        return {
+            "x": lib.v_out(value),
+            "dq": lib.matrix_out(gradient[:, :, :nv]),
+            "dv": lib.matrix_out(gradient[:, :, nv:]),
+            "dx": lib.matrix_out(dx),
+        }
+
+    def outputs(self, result):
+        return {k: np.asarray(v, dtype=np.float64) for k, v in self.canonical(result).items()}
 
 
 class BardTrajopt(_TorchTrajopt):
