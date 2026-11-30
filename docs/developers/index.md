@@ -29,7 +29,7 @@ developer's memory is not a maintainable convention.
 | [Contributing](contributing.md) | how a change gets in, and the review checklist |
 | [Building](building.md) | build options, dependencies, presets |
 | [Testing](testing.md) | the test suites, validation, and the testing strategy |
-| [Architecture](architecture.md) | the layers, the shared core, and why the implementation is shaped this way |
+| [Architecture](architecture.md) | the layers, the shared core, backend specializations, and why the implementation is shaped this way |
 | [Conventions](conventions.md) | model invariants, coordinate layouts, and the mathematical conventions |
 | [Extending Articulus](extending.md) | adding a joint, a scalar algorithm, SIMD and CUDA support |
 | [Implementation notes](internals.md) | per-robot parameters, mimic joints and the bindings, inside |

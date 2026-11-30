@@ -1,6 +1,8 @@
 # Implementation notes
 
-How some features work inside, for people changing them. The user-facing pages describe what they do.
+How some features work inside, for people changing them. The user-facing pages describe what they do,
+and [Architecture — Shared core versus backend specializations](architecture.md#shared-core-versus-backend-specializations)
+gives the algorithm-by-backend specialization coverage table.
 
 ## Per-robot parameters
 

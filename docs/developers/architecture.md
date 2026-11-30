@@ -217,33 +217,152 @@ algorithm.
 access through contexts. This is more template-heavy, but it makes numerical
 conventions and fixes propagate across backends. Backend-specific code should
 be limited to storage movement, launch/worker scheduling, validation, and
-operations that genuinely require a backend primitive.
+operations that genuinely require a backend primitive or a different
+mathematical formulation to run fast on that hardware.
 
-Two hot-path exceptions are deliberately outside `algorithm/detail/core`,
-because they are exactly the "operations that genuinely require a backend
-primitive" carve-out above:
+The exact boundary between the shared core and deliberate backend
+specializations is tracked in the next section. When a piece of
+backend-specific code looks like accidental duplication, check whether it is
+one of those documented carve-outs before merging it: real duplication should
+still be merged into the shared core.
 
-* CRBA's ancestor-walk-versus-world-frame choice ([Benchmarks — CRBA](../benchmarks/algorithms.md#crba)):
-  the scalar/SIMD and CUDA recursions use different mathematical formulations
-  of the same result, chosen per backend because the faster one measured
-  differently on each.
-* `negated_sparse_products` (the $\frac{d\boldsymbol{a}}{d\boldsymbol{x}} = -\boldsymbol{M}^{-1}\frac{d\boldsymbol{\tau}}{d\boldsymbol{x}}$ sparse chain-rule
-  step of `aba_derivatives`/`simd::aba_derivatives`/`cuda::aba_derivatives`,
-  in `algorithm/aba_derivatives.hpp`, `algorithm/simd/aba_derivatives.hpp`,
-  and `src/cuda/derivatives.cu`): the loop nest and the ancestor/subtree
-  sparsity pattern are identical on all three backends, but each spends its
-  available vector width on a different axis (scalar has a free row axis and
-  uses raw AVX2/FMA intrinsics for both `float` and `double`; SIMD's
-  `Pack<T, Width>` has already spent that width on packing robots, so its
-  blocking is register budgeting, not SIMD width; CUDA has neither axis and
-  unrolls with `#pragma unroll` over a batch-strided accessor instead). None
-  of the three forms generalizes to the others without losing the
-  optimization it exists for; each site's comment cross-references the other
-  two so this reads as intentional, not as drift.
+## Shared core versus backend specializations
 
-When a piece of backend-specific code looks like accidental duplication,
-check whether it is actually this kind of case before merging it: real
-duplication should still be merged into the shared core.
+By default, every algorithm in Articulus is written **once** in
+`include/articulus/algorithm/detail/core/*.hpp` and parameterized only over
+lightweight backend contexts (`KinematicsContext`, `DynamicsContext`,
+`JacobianContext`, `JacobianDerivativeContext`, `CenterOfMassContext`,
+`ConfigurationContext`):
+
+* **Scalar CPU** instantiates the core with `T` (`float` or `double`) and reads
+  or writes a single robot's contiguous arrays directly.
+* **SIMD CPU** instantiates the same core with `Pack<T, Width>` (one SIMD
+  register holding `Width` independent robots), transposing caller robot-major
+  buffers through per-worker `detail::PackBlock` and `detail::OutputTile`
+  staging (`algorithm/simd/detail/packed_io.hpp`, `output_tile.hpp`) so the
+  recursions stay register- and L1-resident.
+* **CUDA** instantiates the same core with `T` at one thread per robot, storing
+  per-body intermediates in environment-fastest coalesced `BatchWorkspaceView`
+  arrays.
+
+Specializations on top of that single-source core fall into four categories:
+
+1. **Reference frame & mathematical formulation** — whether a recursion runs in
+   local body frames (`Xup`) or in the shifted world-aligned frame
+   (`core/world_frame.hpp`), and the one algorithm (`CRBA`) that chooses a
+   different formulation per backend.
+2. **Traversal & contraction primitives** — small hot loops whose optimal
+   structure depends on the backend (stackless path traversal on CUDA, the
+   3-way vector-axis split of `negated_sparse_products`, and batched `step`
+   fusion).
+3. **CUDA kernel & memory specializations** — compile-time kernel variants
+   selected once per launch (`BlockScratch` shared-memory scratch,
+   `PrecomputedInertia`, `HasMimic`, `HasMultiDof`) while still calling the
+   shared `algorithm_core::` recursions inside the kernel.
+4. **SIMD packing & scheduling specializations** — AVX2 `Width × Width`
+   register transposes in `PackBlock`/`OutputTile`, single-job fusion of
+   `compute_transforms` with dynamics (and `step` integration), and
+   `ExternalThreadTeam` execution (detailed in
+   [Implementation notes](internals.md)).
+
+### Algorithm-by-backend coverage table
+
+In the table below, **"Shared context"** means the backend calls the same
+`algorithm_core::` function with no algorithmic divergence beyond its standard
+context, staging (`PackBlock`/`OutputTile` on SIMD, coalesced scratch on CUDA),
+and uniform `HasMimic` compile-time dispatch.
+
+| Algorithm family | Shared core (`detail/core/`) | Frame | Scalar CPU | SIMD CPU | CUDA |
+|---|---|---|---|---|---|
+| Forward kinematics & frame updates | `kinematics.hpp` (`forward_kinematics`, `_velocities`, `_accelerations`, `update_frame*`) | Local (`Xup`) | Shared context | Shared context | Shared context |
+| Path-only kinematics & single-target Jacobians | `kinematics.hpp`, `jacobian.hpp` | Local (`Xup`) | Recursive `forward_kinematics_path` | Recursive `forward_kinematics_path` | Iterative `forward_kinematics_path_iterative` (avoids device recursion) |
+| Full Jacobians & time derivatives | `jacobian.hpp`, `jacobian_time_derivative.hpp` | Local (`Xup`) | Shared context | Shared context + `OutputTile` | Shared context |
+| Frame kinematics (+ JVP, VJP, Jacobian JVP/VJP) | `frame_kinematics*.hpp` | Local (`Xup`) | Shared context | Shared context | Shared context |
+| Center of mass (+ Jacobian, JVP, VJP) | `center_of_mass*.hpp` | Local (`Xup`) | Shared context | Shared context + `OutputTile` | Shared context |
+| Configuration manifold ops (+ JVP, VJP, derivs) | `configuration*.hpp` | Joint manifold | Shared context | Shared context | Shared context |
+| RNEA (+ JVP, VJP, saved-state VJP) | `rnea*.hpp` | Local (`Xup`) | Shared context | Shared context | Shared context (`rnea_state.cu` for saved-state VJP) |
+| ABA (+ JVP, VJP, kept-factor VJP) | `aba.hpp`, `aba_mimic.hpp`, `aba_{jvp,vjp}*.hpp` | Local (`Xup`) | Shared context (`HasMultiDof` in joint-space helper) | Shared context (`HasMultiDof` in joint-space helper) | Shared core + `BlockScratch` shared memory, `HasMultiDof` kernel dispatch, and `PrecomputedInertia` on plain `aba` / `aba_factors` |
+| CRBA (`M`) | `crba.hpp` (`crba_world` & `crba_rigid`) | **World (CPU/SIMD) vs. Local (CUDA)** | **`crba_world`** (`world_frame`); mimic via tree projection | **`crba_world`** (`world_frame`) + `OutputTile`; mimic via tree projection | **`crba_rigid`** (local ancestor walk); mimic via tree projection |
+| Inverse mass matrix (`Minv`) | `inverse_mass_matrix.hpp`, `inverse_mass_matrix_mimic.hpp` | World (`world_frame`) | Shared context | Shared context | Shared core + `HasMultiDof` kernel dispatch |
+| Mass & inverse-mass matvecs (+ JVP, VJP) | `mass_matvec.hpp`, `aba*.hpp`, `rnea*.hpp` | Local (`Xup`) | Shared context | Shared context | Shared core + `BlockScratch` / `HasMultiDof` on `Minv`-matvec JVP |
+| Dynamics products (gravity, `C(q,v)v`, energy, `C·w`, `A_G·v`, `dA_G·v` + JVP/VJP) | `dynamics_products.hpp`, `energy*.hpp`, `{coriolis,centroidal}_{jvp,vjp}.hpp` | Local (`Xup`) | Shared context (`run_dynamics_product`) | Shared context (`run_dynamics_product`) | Shared core, one kernel instantiation & occupancy cache per `DynamicsProduct` |
+| RNEA derivatives (`d tau / d(q, v)`) | `rnea_derivatives.hpp` | World (`world_frame`) | Shared context; mimic via tree projection | Shared context + `OutputTile`; mimic via tree projection | Shared context; mimic via tree projection |
+| ABA derivatives (`d a / d(q, v, tau)`) | `aba_derivatives.hpp` | World (`world_frame`) | Shared RNEA-deriv/`Minv` + **AVX2/FMA** `negated_sparse_products` (row axis) | Shared RNEA-deriv/`Minv` + **register-blocked** `negated_sparse_products_in_place` | Shared RNEA-deriv/`Minv` + **`#pragma unroll`** `negated_sparse_products` + `HasMultiDof` |
+| Coriolis matrix `C`, centroidal `A_G`/`dA_G` & dense derivatives | `coriolis.hpp`, `centroidal*.hpp`, `dense_derivatives.hpp` | World (`world_frame`) | Shared context; mimic via tree projection | Shared context + `OutputTile`; mimic via tree projection | Shared context; mimic via tree projection |
+| Contacts (`J_c`, `a_c`, `J_c^T f` + JVP/VJP) | `contacts*.hpp`, `contact_kinematics*.hpp` | Local (`Xup`) (world derivs via `contacts_derivatives.hpp`) | Shared context | Shared context | Shared context (`contacts.cu`) |
+| Constrained ABA & impulses (`Recursive` & `Direct`, + JVP/VJP/derivs) | `constrained_aba*.hpp` (Recursive), `detail/constraint_dense.hpp` (Direct) | Local (`Xup`) + contact frames | Shared `Recursive` & `Direct` | Shared `Recursive` in packs; `Direct` unpacks per robot for scalar `ConstraintDirect` | Shared `Recursive` & `Direct` inside `recursive_kernel` / `direct_kernel` with device stall/projection flags |
+| Semi-implicit Euler `step` & `constrained_step` (+ JVP/VJP) | `aba*.hpp`, `constrained_aba*.hpp`, joint `integrate*` | Local (`Xup`) | *(Compose `aba` + `integrate`)* | **Fused pack loop**: ABA + vectorized `step_integrate_pack` in one `PackBlock` pass | **Multi-kernel**: ABA / constrained-ABA kernel + lightweight `step_update*` kernels |
+
+### Rationale behind each specialization
+
+* **World-aligned frame vs. local body frames (`core/world_frame.hpp`):**
+  Single-pass vector recursions (kinematics, RNEA, ABA, matvecs, JVPs, VJPs)
+  stay in local body frames so each link only applies its parent transform
+  `Xup`. Dense matrix and derivative algorithms (`Minv`, `rnea_derivatives`,
+  `aba_derivatives`, `coriolis_matrix`, `centroidal_map_columns`,
+  `centroidal_dynamics_derivatives`, `dense_jvp`/`dense_vjp`,
+  `contacts_derivatives`) instead call `compute_world_frame` once to express
+  all joint motion subspaces in a common world-aligned basis shifted to the
+  first actuated body's world position. The common basis eliminates repeated
+  parent-child frame transforms during $O(n_v^2)$ cross-body contractions, and
+  the origin shift keeps translations $O(\text{link length})$ so `float`
+  precision does not degrade when a floating-base robot moves far from
+  $(0, 0, 0)$. This choice is shared across all three backends.
+* **CRBA (`crba_world` vs. `crba_rigid`):**
+  CRBA is the one algorithm whose frame choice differs by backend
+  ([Benchmarks — CRBA](../benchmarks/algorithms.md#crba)). Both
+  `algorithm_core::crba_world` (world-aligned frame) and
+  `algorithm_core::crba_rigid` (local-frame ancestor walk) live in
+  `algorithm/detail/core/crba.hpp`. Scalar CPU and SIMD call `crba_world`;
+  CUDA calls `crba_rigid` because the local-frame ancestor walk uses less
+  per-thread scratch and measured faster on GPU, whereas `crba_world` measured
+  faster on CPU.
+* **Sparse chain-rule contraction (`negated_sparse_products`):**
+  The $-\boldsymbol{M}^{-1}\frac{d\boldsymbol{\tau}}{d\boldsymbol{x}}$ step
+  in `aba_derivatives` (`algorithm/aba_derivatives.hpp`,
+  `algorithm/simd/aba_derivatives.hpp`, `src/cuda/derivatives.cu`) shares the
+  exact ancestor/subtree sparsity pattern across all three backends, but each
+  backend spends its vector width on a different axis: scalar has a free row
+  axis and uses explicit AVX2/FMA intrinsics (`__AVX2__`) for `float` and
+  `double`; SIMD has already spent its register width across `Width` robots in
+  `Pack<T, Width>`, so `negated_sparse_products_in_place` uses scalar register
+  blocking instead; CUDA has neither axis and unrolls with `#pragma unroll`
+  over batch-strided accessors. Each site's comments cross-reference the other
+  two so the split stays synchronized.
+* **Stackless path traversal on CUDA (`forward_kinematics_path_iterative`):**
+  Scalar and SIMD traverse a single body's ancestor chain recursively in
+  `algorithm_core::forward_kinematics_path`. CUDA (`src/cuda/jacobian.cu`)
+  calls `algorithm_core::forward_kinematics_path_iterative` to avoid device
+  stack frames and dynamic recursion overhead.
+* **CUDA shared-memory `BlockScratch`, `PrecomputedInertia`, and `HasMultiDof`:**
+  On GPU, ABA and its JVP/VJP/kept-factor kernels (`src/cuda/aba.cu`,
+  `aba_factors.cu`, `jvp.cu`, `vjp.cu`) instantiate a `BlockScratch = true`
+  variant (`src/cuda/detail/block_scratch.hpp`) that carves dynamic shared
+  memory with disjoint-lifetime overlays (`v`/`a` aliased onto spent
+  `articulated_inertia_sym`, post-primal tangents/cotangents overlaid onto
+  spent primal ABA arrays) whenever SM occupancy meets the precision-specific
+  threshold. Plain `aba` and `aba_factors` also retain a
+  `PrecomputedInertia = true` variant when no per-robot inertias are uploaded
+  (see [Per-robot parameters](internals.md#per-robot-parameters)), and the
+  ABA/`Minv`/derivative kernels dispatch on `HasMultiDof` to omit multi-DoF
+  Cholesky factors on 1-DoF-only models. All of these are template parameters
+  on the CUDA context and kernel launcher; the equations executed inside remain
+  the shared `algorithm_core::` functions.
+* **Mimic joints (inline `HasMimic` + cluster core vs. tree projection):**
+  Across all three backends, kinematics, Jacobians, RNEA, ABA, `Minv`, and
+  matvecs handle mimic joints directly through `HasMimic`-specialized contexts
+  and shared cluster recursions (`core/aba_mimic.hpp`,
+  `core/inverse_mass_matrix_mimic.hpp`), while CRBA and dense derivatives
+  expand into `Model::independent_copy()` and project back
+  (`algorithm/detail/mimic_tree.hpp`, `src/cuda/detail/mimic_tree.hpp`). See
+  [Mimic joints on the backends](internals.md#mimic-joints-on-the-backends).
+* **Fused SIMD `step` vs. multi-kernel CUDA `step`:**
+  On CPU SIMD (`algorithm/simd/step.hpp`), fusing `aba`/`aba_clustered` with
+  vectorized `step_integrate_pack` inside one `PackBlock` job keeps `q`, `v`,
+  and `a` in L1/registers and avoids a second thread-pool wake. On CUDA
+  (`src/cuda/step.cu`), keeping integration in a separate lightweight kernel
+  preserves ABA's tight register count and `BlockScratch` occupancy, while
+  adding negligible launch overhead (especially under CUDA graphs).
 
 ## Storage and workspace rules
 
