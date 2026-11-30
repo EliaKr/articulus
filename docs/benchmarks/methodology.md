@@ -312,12 +312,15 @@ Spread of a cell = (p90 - p10) / median over the repetitions (processes) that me
 
 ## Known caveats and limitations
 
-- **GRiD autotuning:** On the RTX 3080 used for this snapshot, GRiD has autotuned launch configs
-  only for floating-base Go2 and G1; every other `(robot, base)` pair runs with GRiD's untuned
-  fallback and should be treated as provisional.
-- **GRiD & Bard problem loops:** Neither library's whole-problem loop is CUDA-graph capturable due
-  to internal host↔device copies, so their whole-problem GPU rows include Python dispatch overhead
-  that Articulus (CUDA graph) and `frax` (single XLA `lax.scan`) avoid.
+- **GRiD autotuning:** All 8 benchmarked `(robot, base)` variants (`panda`, `panda-mimic`, `go2`,
+  `go2-floating`, `g1`, `g1-floating`, `talos`, `talos-floating`) have RTX 3080 (`sm_86`) autotuned
+  launch configs baked into `grid_assets/launch_configs/<robot>/rtx3080_sm86.json` for every
+  algorithm exercised by the suite.
+- **GRiD & Bard PyTorch whole-problem loops:** In PyTorch, GRiD captures CUDA graphs on `sim`,
+  `trajopt_fd`, and `trajopt_id` (while `bptt` and `ik` remain eager because GRiD's autograd
+  backward raises `cudaErrorStreamCaptureUnsupported`; pure C++ `GRiD-C++-CUDA-*` captures all 5),
+  and Bard captures CUDA graphs on fixed-base `sim` (while floating-base `trajopt` and `ik` remain
+  eager due to TorchScript unpinned host→device copies).
 - **Pinocchio in Python problems:** `sim_contacts`, `sim_dr`, `trajopt_fd`, and `trajopt_id` run
   single-threaded in Pinocchio's Python API because the bindings hold the GIL; `sim_contacts` is
   therefore omitted from the multi-library heatmaps and reported in its own table.

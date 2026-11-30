@@ -169,46 +169,55 @@ class Loaded:
 
         operations = {}
         for row, (function, letters, numpy_call) in rows.items():
+            # Capture lazily on first call so only one row's CUDA graph pool is live in VRAM at a
+            # time (critical on large models like Talos at B=4096 where GRiD's workspace fills most
+            # of a 10 GB GPU).
+            state = {"init": False, "captured": None, "last": None}
             inputs = [device[k] for k in letters]
-            captured = capture_cuda_graph(torch, function, inputs, label=f"GRiD {row}")
-            last = [None]
-            if captured is not None:
-                graph, static_in, static_out = captured
-                compute = graph.replay
-                result = lambda out=static_out, row=row: self.checked(row, out)
-            else:
-                def compute(function=function, inputs=inputs, last=last):
-                    last[0] = function(*inputs)
+            is_vjp = row.endswith("-vjp")
+            pinned_in = [pinned[k] for k in letters]
 
-                def result(function=function, inputs=inputs, row=row):
-                    return self.checked(row, function(*inputs))
+            def ensure(state=state, function=function, inputs=inputs, row=row):
+                if not state["init"]:
+                    state["init"] = True
+                    state["captured"] = capture_cuda_graph(torch, function, inputs,
+                                                           label=f"GRiD {row}")
+                return state["captured"]
+
+            def compute(ensure=ensure, state=state, function=function, inputs=inputs):
+                cap = ensure()
+                if cap is not None:
+                    cap[0].replay()
+                else:
+                    state["last"] = function(*inputs)
+
+            def result(ensure=ensure, function=function, inputs=inputs, row=row):
+                cap = ensure()
+                out = cap[2] if cap is not None else function(*inputs)
+                return self.checked(row, out)
 
             if numpy_call is not None:
                 def end_to_end(numpy_call=numpy_call):
                     return numpy_call(arrays)
             else:
-                is_vjp = row.endswith("-vjp")
-                pinned_in = [pinned[k] for k in letters]
-                if captured is not None:
-                    graph, static_in, static_out = captured
-                    e2e_outs = (static_out[1:] if is_vjp
-                                else (static_out if isinstance(static_out, tuple)
-                                      else (static_out,)))
-
-                    def end_to_end(graph=graph, static_in=static_in, pinned_in=pinned_in,
-                                   e2e_outs=e2e_outs):
+                def end_to_end(ensure=ensure, function=function, pinned_in=pinned_in,
+                               is_vjp=is_vjp):
+                    cap = ensure()
+                    if cap is not None:
+                        graph, static_in, static_out = cap
                         for s, p in zip(static_in, pinned_in):
                             s.copy_(p, non_blocking=True)
                         graph.replay()
-                        return [o.detach().cpu().numpy() for o in e2e_outs]
-                else:
-                    def end_to_end(function=function, pinned_in=pinned_in, is_vjp=is_vjp):
-                        placed = [p.to("cuda", non_blocking=True) for p in pinned_in]
-                        out = function(*placed)
-                        if is_vjp:
-                            out = out[1:]
-                        return [o.detach().cpu().numpy()
-                                for o in (out if isinstance(out, tuple) else (out,))]
+                        outs = (static_out[1:] if is_vjp
+                                else (static_out if isinstance(static_out, tuple)
+                                      else (static_out,)))
+                        return [o.detach().cpu().numpy() for o in outs]
+                    placed = [p.to("cuda", non_blocking=True) for p in pinned_in]
+                    out = function(*placed)
+                    if is_vjp:
+                        out = out[1:]
+                    return [o.detach().cpu().numpy()
+                            for o in (out if isinstance(out, tuple) else (out,))]
             operations[row] = Operation(compute, sync, end_to_end, result)
         return operations
 

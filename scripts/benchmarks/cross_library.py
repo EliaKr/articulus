@@ -361,8 +361,11 @@ def main() -> None:
             failed: set[str] = set()
             for robots in args.robots:
                 states = make_states(articulus, model, robot, pose, robots, args.seed)
-                for row, operation in loaded.operations(states).items():
+                ops = loaded.operations(states)
+                for row in list(ops):
+                    operation = ops.pop(row)
                     if row not in args.rows or row in over_budget or row in failed:
+                        del operation
                         continue
                     label = (f"{args.library} {variant} {pose_name} {args.device} "
                              f"{args.precision} robots={robots} {row}")
@@ -404,6 +407,9 @@ def main() -> None:
                         print(f"SKIP {label}: out of memory: {str(error).splitlines()[0][:160]}",
                               flush=True)
                     del operation
+                    if args.device == "cuda" and hasattr(adapter, "release"):
+                        gc.collect()
+                        adapter.release()
         del loaded
         gc.collect()
         if hasattr(adapter, "release"):

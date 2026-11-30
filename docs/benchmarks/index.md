@@ -15,7 +15,7 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 - GPU: NVIDIA GeForce RTX 3080, compute capability 8.6
 - CUDA toolkit: 13.4.92
 - CUDA launch policy: automatic batch-aware block-size selection
-- Comparison libraries: Pinocchio 4.1.0, frax 0.2.0 (JAX 0.12.1), Bard 0.4.3 (PyTorch 2.14.1), GRiD 0.7.1 (launch configs autotuned for floating-base Go2 and G1 on this GPU; other robot/base pairs use GRiD's fallback)
+- Comparison libraries: Pinocchio 4.1.0, frax 0.2.0 (JAX 0.12.1), Bard 0.4.3 (PyTorch 2.14.1), GRiD 0.7.1 (launch configs autotuned on this RTX 3080 for all 8 benchmarked robot/base variants)
 
 ## At a glance
 
