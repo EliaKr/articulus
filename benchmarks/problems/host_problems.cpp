@@ -31,6 +31,7 @@
 #include <pinocchio/algorithm/aba.hpp>
 #include <pinocchio/algorithm/constrained-dynamics.hpp>
 #include <pinocchio/algorithm/joint-configuration.hpp>
+#include <pinocchio/algorithm/loop-constrained-aba.hpp>
 #include <pinocchio/algorithm/rnea-derivatives.hpp>
 #include <pinocchio/parsers/urdf.hpp>
 #endif
@@ -1661,25 +1662,30 @@ namespace
                 total_cdim += static_cast<int>(cm.residualSize());
                 contacts.push_back(std::move(cm));
             }
-            pinocchio::ProximalSettings prox(1e-12, 0.0, 1);
-
+            const bool use_lcaba = (kind == pinocchio::ContactType::CONTACT_6D);
             struct ContactWorker
             {
                 explicit ContactWorker(const pinocchio::Model& m,
-                    const std::vector<pinocchio::RigidConstraintModel>& cs) :
-                    data(m)
+                    const std::vector<pinocchio::RigidConstraintModel>& cs, bool lcaba) :
+                    data(m),
+                    prox(lcaba ? pinocchio::ProximalSettings(1e-10, 1e-6, 50)
+                               : pinocchio::ProximalSettings(1e-12, 0.0, 1))
                 {
                     for (const auto& c : cs) {
                         cdatas.emplace_back(c);
                     }
                     pinocchio::initConstraintDynamics(m, data, cs, cdatas);
+                    if (lcaba) {
+                        pinocchio::computeJointMinimalOrdering(m, data, cs);
+                    }
                 }
                 pinocchio::Data data;
                 std::vector<pinocchio::RigidConstraintData> cdatas;
+                pinocchio::ProximalSettings prox;
             };
             std::vector<std::unique_ptr<ContactWorker>> workers;
             for (int w = 0; w < nworkers; ++w) {
-                workers.push_back(std::make_unique<ContactWorker>(pin_model, contacts));
+                workers.push_back(std::make_unique<ContactWorker>(pin_model, contacts, use_lcaba));
             }
             Eigen::MatrixXd q_out(nq, robots), v_out(nv, robots);
             Eigen::MatrixXd lam_out(total_cdim, robots);
@@ -1694,15 +1700,38 @@ namespace
                     for (int step = 0; step < kSimSteps; ++step) {
                         tau.tail(nj).array() = kp.array() * (tgt - q.tail(nj)).array()
                             - kd.array() * v.tail(nj).array();
-                        const auto& a = pinocchio::constraintDynamics(
-                            pin_model, cw.data, q, v, tau, contacts, cw.cdatas, prox);
+                        if (use_lcaba) {
+                            // Pinocchio 4.1 lcaba reads data.oa[joint1_id] without resetting it
+                            // between calls (stale acceleration from the previous step diverges).
+                            for (const auto& c : contacts) {
+                                cw.data.oa[c.joint1_id].setZero();
+                            }
+                        }
+                        const auto& a = use_lcaba
+                            ? pinocchio::lcaba(
+                                  pin_model, cw.data, q, v, tau, contacts, cw.cdatas, cw.prox)
+                            : pinocchio::constraintDynamics(
+                                  pin_model, cw.data, q, v, tau, contacts, cw.cdatas, cw.prox);
                         v.noalias() += kDt * a;
                         pinocchio::integrate(pin_model, q, kDt * v, q_next);
                         q.swap(q_next);
                     }
                     q_out.col(r) = q;
                     v_out.col(r) = v;
-                    lam_out.col(r) = cw.data.lambda_c;
+                    if (use_lcaba) {
+                        int off = 0;
+                        for (const auto& cd : cw.cdatas) {
+                            // lcaba stores the body-frame reaction force in contact_force;
+                            // rotate to LOCAL_WORLD_ALIGNED and negate to match lambda_c.
+                            lam_out.block<3, 1>(off, r).noalias()
+                                = -(cd.oMc1.rotation() * cd.contact_force.linear());
+                            lam_out.block<3, 1>(off + 3, r).noalias()
+                                = -(cd.oMc1.rotation() * cd.contact_force.angular());
+                            off += 6;
+                        }
+                    } else {
+                        lam_out.col(r) = cw.data.lambda_c;
+                    }
                 });
             };
             const double ms

@@ -147,11 +147,16 @@ Key implementation notes for whole problems:
   `sim_dr`, `sim_contacts`, `trajopt_fd`, `trajopt_id`) on 1, 8, and 16 worker threads (one
   `pinocchio::Data` per worker, `Convention::WORLD` on `aba`). Python (`Pinocchio*`) holds the GIL
   except in `abaInParallel` (`sim`), so the other 4 problems run single-threaded in Python. On
-  `sim_contacts`, Articulus uses its default warm-started `ConstraintSolver::Recursive`
-  (`tolerance = 1e-10` in double, `1e-5` in float), whereas Pinocchio runs an un-warm-started
-  direct solve; after 200 steps in double precision, `Recursive` agrees with Articulus's exact
-  `Direct` Cholesky solver to `≤ 1.1e-12` in `q` and `≤ 4.1e-10` in contact forces (`1.4×–2.1×`
-  faster than `Direct` on `go2`/`g1`/`talos`).
+  `sim_contacts`, both libraries' direct Cholesky solvers are slower than their recursive
+  proximal-ABA solvers (`1.4×–2.1×` slower for Articulus `Direct` vs `Recursive`; `1.5×–1.7×`
+  slower for Pinocchio `constraintDynamics` vs `lcaba`). Articulus uses its default warm-started
+  `ConstraintSolver::Recursive` (`tolerance = 1e-10` in double, `1e-5` in float; agrees with exact
+  `Direct` to `≤ 1.1e-12` in `q` and `≤ 4.1e-10` in contact forces after 200 double steps).
+  Pinocchio uses `pinocchio::lcaba` (`mu = 1e-6`, `tol = 1e-10`, zeroing `data.oa[joint1_id]`
+  before each call to work around a Pinocchio 4.1 stale-acceleration bug across consecutive steps)
+  on the `CONTACT_6D` models (`G1`, `Talos`), and falls back to `constraintDynamics` on `Go2`
+  (`CONTACT_3D`) because Pinocchio 4.1's `lcaba` omits `contact_velocity_error` in its
+  `CONTACT_3D` branch, silently dropping Baumgarte velocity damping (`Kd`).
 - **GRiD (`GRiD-C++-CUDA-*`, `GRiD-CUDA-*`):** The pure C++/CUDA harness (`grid_problems.cu`)
   calls GRiD's own generated `aba`, `crba`, `minv`, `inverse_dynamics`, gradient, and
   `end_effector_pose`/`_gradient`/`_hessian` kernels with fused manual CUDA reverse-mode loops for

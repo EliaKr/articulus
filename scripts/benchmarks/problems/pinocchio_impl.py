@@ -176,8 +176,18 @@ class ContactSimulation(_Problem):
         for contact in self.contacts:
             self.contact_datas.append(contact.createData())
         pin.initConstraintDynamics(model, self.data, self.contacts, self.contact_datas)
-        # mu = 0: one exact solve (the contacts are independent).
-        self.settings = pin.ProximalSettings(1e-12, 0.0, 1)
+        # Use Pinocchio's faster recursive proximal-ABA solver (lcaba) on CONTACT_6D (G1, Talos);
+        # keep exact direct constraintDynamics on CONTACT_3D (Go2) because Pinocchio 4.1's lcaba
+        # omits contact_velocity_error in its CONTACT_3D branch (dropping Baumgarte Kd).
+        self.use_lcaba = (kind == pin.ContactType.CONTACT_6D)
+        if self.use_lcaba:
+            pin.computeJointMinimalOrdering(model, self.data, self.contacts)
+            self.settings = pin.ProximalSettings(1e-10, 1e-6, 50)
+            self._contact_jids = tuple(c.joint1_id for c in self.contacts)
+            self._zero_motion = pin.Motion.Zero()
+        else:
+            # mu = 0: one exact solve (the contacts are independent).
+            self.settings = pin.ProximalSettings(1e-12, 0.0, 1)
 
     def run(self):
         pin, model, data = self.pin, self.model, self.data
@@ -185,15 +195,31 @@ class ContactSimulation(_Problem):
         tau = np.zeros_like(v)
         forces = np.zeros((self.robots, sum(c.residualSize() for c in self.contacts)))
         last_step = spec.SIM_STEPS - 1
+        solve = pin.lcaba if self.use_lcaba else pin.constraintDynamics
+        if self.use_lcaba:
+            jids, zero, oa = self._contact_jids, self._zero_motion, data.oa
         for step in range(spec.SIM_STEPS):
             tau[:, 6:] = self.kp * (self.target - q[:, 7:]) - self.kd * v[:, 6:]
             for r in range(self.robots):
-                a = pin.constraintDynamics(model, data, q[r], v[r], tau[r], self.contacts,
-                                           self.contact_datas, self.settings)
+                if self.use_lcaba:
+                    # Pinocchio 4.1 lcaba reads data.oa[joint1_id] without resetting it between
+                    # calls (stale acceleration from the previous step diverges).
+                    for jid in jids:
+                        oa[jid] = zero
+                a = solve(model, data, q[r], v[r], tau[r], self.contacts,
+                          self.contact_datas, self.settings)
                 v[r] += spec.DT * a
                 q[r] = pin.integrate(model, q[r], spec.DT * v[r])
                 if step == last_step:
-                    forces[r] = data.lambda_c
+                    if self.use_lcaba:
+                        off = 0
+                        for cd in self.contact_datas:
+                            rot = cd.oMc1.rotation
+                            forces[r, off:off + 3] = -(rot @ cd.contact_force.linear)
+                            forces[r, off + 3:off + 6] = -(rot @ cd.contact_force.angular)
+                            off += 6
+                    else:
+                        forces[r] = data.lambda_c
         return q, v, forces
 
     def outputs(self, result):
