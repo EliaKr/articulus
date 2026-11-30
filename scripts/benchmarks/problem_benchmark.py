@@ -296,6 +296,7 @@ def main():
     if args.library in ("articulus", "bard", "grid"):
         import torch
         torch.set_num_threads(args.threads)
+        torch.set_num_interop_threads(1)
 
     backend = backend_name(args)
     out = Path(args.out)

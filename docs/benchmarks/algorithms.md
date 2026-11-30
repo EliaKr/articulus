@@ -6276,6 +6276,8 @@ Every published row of the six algorithms (RNEA, ABA, CRBA, the inverse mass mat
 
 ### Centroidal momentum (`CMM`)
 
+> **Note (GRiD):** GRiD has no standalone centroidal-momentum kernel, so its `CMM` rows invoke full `ccrba` (which computes both the centroidal map $A_G$ and momentum $h$ together).
+
 <!-- bench:begin algo-CMM -->
 === "1 robot"
 

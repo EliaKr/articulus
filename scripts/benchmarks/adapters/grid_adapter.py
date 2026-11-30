@@ -59,7 +59,10 @@ class Adapter:
                       enable_mujoco_kernels=False)
         name = f"articulus-bench-{variant}-{self.dtype_name}"
         handle = self.grid.register_robot(name, backend="torch", **common)
-        host_handle = self.grid.register_robot(name, backend="numpy", **common)
+        # Reuse the torch handle's underlying numpy handle so we don't allocate a second
+        # max_batch_size=4096 device workspace arena simultaneously.
+        host_handle = getattr(handle, "_base", None) or self.grid.register_robot(
+            name, backend="numpy", **common)
         if handle.nq != model.nq or handle.nv != model.nv:
             raise RuntimeError(f"{variant}: GRiD dimensions ({handle.nq}, {handle.nv}) differ "
                                f"from Articulus ({model.nq}, {model.nv})")

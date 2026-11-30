@@ -57,7 +57,7 @@ class Adapter:
 class Loaded:
     def __init__(self, adapter: Adapter, robot, floating: bool, model, max_robots: int):
         self.adapter, self.robot, self.floating = adapter, robot, floating
-        self.data = adapter.bard.create_data(robot, max_batch_size=max_robots)
+        self.data = None
         # perm[i] = the Articulus coordinate of Bard's tangent coordinate i.
         base = 6 if floating else 0
         articulus_index = {model.joint_name(body): model.v_index[body]
@@ -110,7 +110,8 @@ class Loaded:
             if cuda:
                 torch.cuda.synchronize()
 
-        data = self.data
+        data = bard.create_data(robot, max_batch_size=robots)
+        self.data = data
 
         def rnea(q, v, a, data=None):
             data = data if data is not None else bard.create_data(robot, max_batch_size=q.shape[0])
