@@ -78,7 +78,8 @@ class Loaded:
             return robot.mass_matrix_inverse(robot.crba(q))
 
         def minvvp(q, x):
-            return minv(q) @ x
+            factor = jax.scipy.linalg.cho_factor(robot.crba(q))
+            return jax.scipy.linalg.cho_solve(factor, x)
 
         def vjp(f):
             def product(*inputs):
