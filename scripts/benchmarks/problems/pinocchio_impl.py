@@ -115,23 +115,29 @@ class Simulation(_Problem):
                     model.inertias[joint] = pin.Inertia(s * inertia.mass, inertia.lever,
                                                         s * inertia.inertia)
                 self.models.append(model)
-            self.datas = [m.createData() for m in self.models]
+            self.data = self.model.createData()
 
     def run(self):
         pin = self.pin
         q, v = self.q0.copy(), self.v0.copy()
+        tau = np.empty_like(v)
         if self.models is None:
             a = np.zeros((self.model.nv, self.robots), order="F")
             for _ in range(spec.SIM_STEPS):
-                tau = self.kp * (self.target - q) - self.kd * v
+                np.subtract(self.target, q, out=tau)
+                tau *= self.kp
+                tau -= self.kd * v
                 pin.abaInParallel(self.threads, self.pool, q.T, v.T, tau.T, a)
                 v += spec.DT * a.T
                 q += spec.DT * v
             return q, v
+        data = self.data
         for _ in range(spec.SIM_STEPS):
-            tau = self.kp * (self.target - q) - self.kd * v
+            np.subtract(self.target, q, out=tau)
+            tau *= self.kp
+            tau -= self.kd * v
             for r in range(self.robots):
-                v[r] += spec.DT * pin.aba(self.models[r], self.datas[r], q[r], v[r], tau[r])
+                v[r] += spec.DT * pin.aba(self.models[r], data, q[r], v[r], tau[r])
             q += spec.DT * v
         return q, v
 
@@ -176,16 +182,18 @@ class ContactSimulation(_Problem):
     def run(self):
         pin, model, data = self.pin, self.model, self.data
         q, v = self.q0.copy(), self.v0.copy()
+        tau = np.zeros_like(v)
         forces = np.zeros((self.robots, sum(c.residualSize() for c in self.contacts)))
-        for _ in range(spec.SIM_STEPS):
-            tau = np.zeros_like(v)
+        last_step = spec.SIM_STEPS - 1
+        for step in range(spec.SIM_STEPS):
             tau[:, 6:] = self.kp * (self.target - q[:, 7:]) - self.kd * v[:, 6:]
             for r in range(self.robots):
                 a = pin.constraintDynamics(model, data, q[r], v[r], tau[r], self.contacts,
                                            self.contact_datas, self.settings)
                 v[r] += spec.DT * a
                 q[r] = pin.integrate(model, q[r], spec.DT * v[r])
-                forces[r] = data.lambda_c
+                if step == last_step:
+                    forces[r] = data.lambda_c
         return q, v, forces
 
     def outputs(self, result):
@@ -224,12 +232,12 @@ class Trajopt(_Problem):
             for r in range(robots):
                 pin.computeRNEADerivatives(model, data, self.q[r], self.v[r], self.x[r])
                 x[r], dq[r], dv[r], dx[r] = data.tau, data.dtau_dq, data.dtau_dv, data.M
-        # Pinocchio fills the upper triangles of M and M^-1.
-        dx = np.triu(dx) + np.swapaxes(np.triu(dx, 1), 1, 2)
         return x, dq, dv, dx
 
     def outputs(self, result):
         x, dq, dv, dx = result
+        # Pinocchio fills the upper triangles of M and M^-1.
+        dx = np.triu(dx) + np.swapaxes(np.triu(dx, 1), 1, 2)
         L = self.layout
         return {"x": L.v_out(x), "dq": L.matrix_out(dq), "dv": L.matrix_out(dv),
                 "dx": L.matrix_out(dx)}
