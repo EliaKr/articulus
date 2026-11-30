@@ -234,6 +234,35 @@ Key implementation notes for whole problems:
 - **Host environment:** The CPU governor was Linux `powersave` (not locked), which the measured
   spread below reflects. A full from-scratch run takes ~4 hours.
 
+### Compilation, JIT, and autotuning costs (excluded from timed rows)
+
+Every timed cell measures steady-state runtime after one-time setup, compilation, and tuning. In
+practice, those upfront costs differ sharply across libraries:
+
+| Library | Per-robot build / JIT | Per-GPU autotuning | When recompilation is needed |
+|---|---|---|---|
+| **Articulus** (C++, SIMD, CUDA, native Python, `articulus.torch`) | **None (compile-free)** — one generic binary loads any URDF at runtime in `< 5 ms` | **None** (automatic batch-aware CUDA launch selection) | Never (optional CUDA graph capture takes a few ms on first call) |
+| **Pinocchio** (C++, Python) | **None (compile-free)** — generic binary loads any URDF at runtime | **None** | Never |
+| **GRiD** (C++/CUDA, PyTorch) | **~54–76 s per `(robot, base, precision)`** (`nvcc` codegen, cached per `sm_XX`: ~54 s Panda/Go2, ~59 s G1, ~74–76 s Talos) | **~3.4–32 min per `(robot, base)`** for the 11 benchmarked algos (~3.4–5.5 min Panda/Go2/G1, ~20–32 min Talos; ~92 min total incl. `.so` rebuilds for 6 variants; ~3–5 h for an unfiltered ~35-algo sweep) | Any change to URDF, base type, precision, GPU architecture (`sm_XX`), or algorithm list |
+| **`frax`** (JAX/XLA) | **~1.8–4.2 s per single op** on GPU (`g1-floating`, `B = 128`, `f32`: `ABA` 1.77 s, `RNEA` 2.44 s, `ABA-vjp` 2.88 s, `ABA-deriv` 4.21 s); **~2–15 s** per `lax.scan` whole problem | **None** (XLA compiler heuristics) | Any change to URDF, operation/problem, precision, or batch size (unless cached) |
+| **Bard** (PyTorch) | Eager on GPU (optional CUDA graph capture takes a few ms); **~few seconds** on CPU kinematics (`torch.compile`) | **None** | CPU `torch.compile` re-traces on topology/shape changes |
+
+- **Articulus's compile-free numbers:** All Articulus C++, native Python, and `articulus.torch`
+  results are achieved directly by a single precompiled generic library—no per-robot code
+  generation, no per-GPU autotuning sweep, and no per-batch-size JIT warm-up are required.
+- **Impact of GRiD autotuning (with vs. without on RTX 3080, `B = 4,096`, `f32`, `compute`):**
+  Autotuning GRiD's launch configs (`tier` $\times$ `threads` per algorithm) speeds up GRiD by
+  **1.02×–3.14×** relative to its untuned conservative fallback—for example:
+  - **Panda:** `ABA` **3.04×** (`97.4 → 32.0 ns/r`), `CRBA` **1.81×** (`50.6 → 27.9 ns/r`),
+    `ABA-deriv` **1.66×** (`151.3 → 91.0 ns/r`), `RNEA-deriv` **1.52×** (`84.1 → 55.5 ns/r`).
+  - **G1 (fixed):** `RNEA` **1.51×** (`117.5 → 77.6 ns/r`), `ABA` **1.46×** (`219.1 → 149.7 ns/r`),
+    `CRBA` **1.45×** (`144.1 → 99.4 ns/r`), `AG`/`CMM` **1.76×** (`1,110 → 630 ns/r`).
+  - **Talos (fixed / floating):** `AG`/`CMM` **2.7×–3.1×** (`7,281 → 2,323 ns/r` fixed;
+    `9,273 → 3,421 ns/r` floating), `RNEA` **1.28×–1.36×**, `CRBA` **1.45×** (floating),
+    `ABA-deriv` **1.36×** (fixed).
+  All published GRiD numbers use the RTX 3080 autotuned configs across all 8 `(robot, base)`
+  variants.
+
 ### Per-call time budget and memory cutoffs
 
 To keep slow O($n^3$) or eager Python paths from stalling the sweep for hours—and to avoid tripping
