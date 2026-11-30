@@ -557,16 +557,22 @@ def _grid_jacobian_function(handle, floating):
 class BardTorch(Library):
     name = "Bard"
 
-    def __init__(self, model_name, robots, precision, device, floating, info, ik=False):
+    def __init__(self, model_name, robots, precision, device, floating, info, ik=False,
+                 compile_kinematics=False):
         super().__init__(model_name, robots, precision, device, floating, info)
         import bard
+        if self.device.type == "cuda":
+            # TorchScript's GPU fuser crashes on dual tensors inside Bard's quat_to_rotmat_fast
+            # once profiling triggers fusion on floating-base models.
+            torch._C._jit_override_can_fuse_on_gpu(False)
         self.bard = bard
         self.model = bard.build_model_from_urdf(str(spec.URDFS[model_name]),
                                                 floating_base=floating).to(dtype=self.dtype,
                                                                            device=self.device)
-        # Eager: compiling Bard's kinematics (enable_compilation, which cross_library.py's
-        # adapter uses for single calls) fails under IK's autograd and slowed its forward-mode
-        # trajopt derivatives (Talos: 16.5 s per call for one robot, 10 s for five eager).
+        # Compile Bard's kinematics on CPU sim (matches bard_adapter.py); leave eager for IK
+        # (autograd fails under compile) and trajopt (slows forward-mode JVP).
+        if compile_kinematics and self.device.type == "cpu":
+            self.model.enable_compilation(True)
         self.data = bard.create_data(self.model, max_batch_size=robots)
         self.set_perm(self.model.get_joint_names())
         self.base = PlainBase("wxyz") if floating else FixedBase()
@@ -608,7 +614,8 @@ class BardTorch(Library):
             # the world-aligned one (checked against Articulus; its "world" one is not that).
             jacobian, pose = self.bard.jacobian(self.model, self.data, frame,
                                                 reference_frame="local", return_pose=True)
-            # Bard returns views of buffers that its next call overwrites.
+            # Bard returns views of buffers that its next call overwrites; both pose and jacobian
+            # must be cloned because autograd saves jacobian for backward across frame iterations.
             jacobian, pose = jacobian.clone(), pose.clone()
             rotation = pose[:, :3, :3]
             rotations.append(rotation)
@@ -626,6 +633,9 @@ def make_library(library, model_name, robots, precision, device, floating, info,
         return ArticulusTorch(model_name, robots, precision, device, floating, info,
                               sites=spec.IK_SITES[model_name] if problem == "ik" else (),
                               contacts=problem == "sim_contacts")
+    if library == "bard":
+        return BardTorch(model_name, robots, precision, device, floating, info,
+                         ik=problem == "ik", compile_kinematics=problem == "sim")
     return LIBRARIES[library](model_name, robots, precision, device, floating, info,
                               ik=problem == "ik")
 
@@ -921,40 +931,91 @@ class GridTrajopt(_TorchTrajopt):
 
 class BardTrajopt(_TorchTrajopt):
     """Bard has no analytical derivatives, and its reverse mode fails on its in-place updates:
-    dense Jacobians by forward-mode autodiff (torch.func.jvp), one batched JVP per input
-    coordinate, with the configuration perturbed in the tangent space, q (+) delta, and a fresh
-    Bard data object per JVP (one captured by a previous call fails)."""
+    dense Jacobians by forward-mode autodiff (torch.func.jvp), stacking multiple tangent columns
+    along the batch axis per JVP call with preallocated basis tangents, skipping q (+) delta when
+    delta == 0, and reusing the primal output from JVP."""
 
     def __init__(self, problem, model_name, robots, precision, device, inputs, resident=False):
         floating = spec.floating_base(problem, model_name)
         info = spec.model_info(_articulus(), model_name, floating)
         super().__init__(BardTorch(model_name, robots, precision, device, floating, info),
                          problem, inputs, resident)
+        lib = self.lib
+        nv = lib.model.nv
+        self._fd = problem == "trajopt_fd"
+        max_jvp_batch = 2048 if lib.device.type == "cuda" else 512
+
+        def make_plan(dims):
+            total = sum(dims)
+            chunk = max(1, min(total, max_jvp_batch // robots))
+            plan = []
+            for start in range(0, total, chunk):
+                end = min(total, start + chunk)
+                cols = end - start
+                tangents = []
+                offset = 0
+                for dim in dims:
+                    t = torch.zeros(cols, robots, dim, dtype=lib.dtype, device=lib.device)
+                    lo = max(start, offset)
+                    hi = min(end, offset + dim)
+                    if lo < hi:
+                        idx = torch.arange(lo, hi, device=lib.device)
+                        t[idx - start, :, idx - offset] = 1.0
+                    tangents.append(t.reshape(cols * robots, dim))
+                    offset += dim
+                plan.append((cols, tuple(tangents)))
+            return plan
+
+        self._q_plan = make_plan((nv,))
+        self._q_zeros = [torch.zeros(cols * robots, nv, dtype=lib.dtype, device=lib.device)
+                         for cols, _ in self._q_plan]
+        self._vx_dims = (nv, nv) if self._fd else (nv,)
+        self._vx_plan = make_plan(self._vx_dims)
 
     def run(self):
         lib = self.lib
         q, v, x = self.place()
         robots, nv = v.shape
-        fd = self.problem == "trajopt_fd"
+        fd = self._fd
 
-        def value(delta, v_, x_):
-            data = lib.bard.create_data(lib.model, max_batch_size=robots)
-            q_ = lib.integrate(q, delta, 1.0)
+        def dyn(q_, v_, x_):
+            data = lib.bard.create_data(lib.model, max_batch_size=q_.shape[0])
             return (lib.forward_dynamics(q_, v_, x_, data) if fd
                     else lib.inverse_dynamics(q_, v_, x_, data))
 
-        primals = (torch.zeros_like(v), v, x)
-        blocks = []
-        for index in range(3 if fd else 2):
-            columns = []
-            for k in range(nv):
-                tangents = [torch.zeros_like(p) for p in primals]
-                tangents[index][:, k] = 1
-                columns.append(torch.func.jvp(value, primals, tuple(tangents))[1])
-            blocks.append(torch.stack(columns, dim=-1))
-        with torch.no_grad():
-            out = (lib.forward_dynamics(q, v, x) if fd else lib.inverse_dynamics(q, v, x)).clone()
-            if not fd:
+        # 1) d/dq via tangent perturbation q (+) delta (stacked columns along batch axis).
+        q_pieces = []
+        for (cols, (t_delta,)), zero_delta in zip(self._q_plan, self._q_zeros):
+            q_c = q if cols == 1 else q.repeat(cols, 1)
+            v_c = v if cols == 1 else v.repeat(cols, 1)
+            x_c = x if cols == 1 else x.repeat(cols, 1)
+            _, t_out = torch.func.jvp(
+                lambda d_, _q=q_c, _v=v_c, _x=x_c: dyn(lib.integrate(_q, d_, 1.0), _v, _x),
+                (zero_delta,), (t_delta,))
+            q_pieces.append(t_out.view(cols, robots, nv).permute(1, 2, 0))
+        dq = q_pieces[0] if len(q_pieces) == 1 else torch.cat(q_pieces, dim=-1)
+
+        # 2) d/dv (and d/dtau for FD) directly at q (no integrate); reuse primal output.
+        vx_pieces = []
+        out = None
+        for cols, tangents in self._vx_plan:
+            q_c = q if cols == 1 else q.repeat(cols, 1)
+            v_c = v if cols == 1 else v.repeat(cols, 1)
+            x_c = x if cols == 1 else x.repeat(cols, 1)
+            if fd:
+                p_out, t_out = torch.func.jvp(
+                    lambda v_, x_, _q=q_c: dyn(_q, v_, x_), (v_c, x_c), tangents)
+            else:
+                p_out, t_out = torch.func.jvp(
+                    lambda v_, _q=q_c, _x=x_c: dyn(_q, v_, _x), (v_c,), tangents)
+            if out is None:
+                out = p_out[:robots]
+            vx_pieces.append(t_out.view(cols, robots, nv).permute(1, 2, 0))
+        vx_full = vx_pieces[0] if len(vx_pieces) == 1 else torch.cat(vx_pieces, dim=-1)
+        blocks = [dq, *torch.split(vx_full, self._vx_dims, dim=-1)]
+
+        if not fd:
+            with torch.no_grad():
                 blocks.append(lib.mass_matrix(q).clone())
         return self.finish((out, *blocks))
 

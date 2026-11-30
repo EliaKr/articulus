@@ -31,6 +31,10 @@ class Adapter:
         if args.device == "cpu":
             torch.set_num_threads(args.threads)
             torch.set_num_interop_threads(1)
+        else:
+            # TorchScript's GPU fuser crashes on dual tensors inside Bard's quat_to_rotmat_fast
+            # once profiling triggers fusion on floating-base models.
+            torch._C._jit_override_can_fuse_on_gpu(False)
         self.dtype = torch.float64 if args.precision == "double" else torch.float32
         self.device = torch.device(args.device)
 
@@ -109,12 +113,12 @@ class Loaded:
         data = self.data
 
         def rnea(q, v, a, data=None):
-            data = data if data is not None else bard.create_data(robot, max_batch_size=robots)
+            data = data if data is not None else bard.create_data(robot, max_batch_size=q.shape[0])
             bard.update_kinematics(robot, data, q, v)
             return bard.rnea(robot, data, a)
 
         def aba(q, v, tau, data=None):
-            data = data if data is not None else bard.create_data(robot, max_batch_size=robots)
+            data = data if data is not None else bard.create_data(robot, max_batch_size=q.shape[0])
             bard.update_kinematics(robot, data, q, v)
             return bard.aba(robot, data, tau)
 
@@ -125,25 +129,65 @@ class Loaded:
         def jvp(f, primals, tangents):
             return torch.func.jvp(f, primals, tangents)
 
-        def dense(f, primals):
-            """Every robot's Jacobian of f with respect to each primal, one JVP per column."""
-            blocks = []
-            for index, primal in enumerate(primals):
-                columns = []
-                for k in range(primal.shape[1]):
-                    tangents = [torch.zeros_like(p) for p in primals]
-                    tangents[index][:, k] = 1
-                    columns.append(jvp(f, tuple(primals), tuple(tangents))[1])
-                blocks.append(torch.stack(columns, dim=-1))
-            return blocks
+        # Stack multiple Jacobian columns along the batch axis into each torch.func.jvp call and
+        # preallocate the basis tangent tensors once per (robots, dims), capping stacked batch size
+        # to avoid OOM at large B.
+        max_jvp_batch = 2048 if cuda else 512
+
+        def make_dense_plan(dims):
+            total = sum(dims)
+            chunk = max(1, min(total, max_jvp_batch // robots))
+            plan = []
+            for start in range(0, total, chunk):
+                end = min(total, start + chunk)
+                cols = end - start
+                tangents = []
+                offset = 0
+                for dim in dims:
+                    t = torch.zeros(cols, robots, dim, dtype=self.adapter.dtype,
+                                    device=self.adapter.device)
+                    lo = max(start, offset)
+                    hi = min(end, offset + dim)
+                    if lo < hi:
+                        idx = torch.arange(lo, hi, device=self.adapter.device)
+                        t[idx - start, :, idx - offset] = 1.0
+                    tangents.append(t.reshape(cols * robots, dim))
+                    offset += dim
+                plan.append((cols, tuple(tangents)))
+            return dims, plan
+
+        rnea_plan = make_dense_plan((robot.nq, robot.nv))
+        aba_plan = make_dense_plan((robot.nq, robot.nv, robot.nv))
+
+        def dense_with_plan(f, primals, plan_spec, extra=()):
+            dims, plan = plan_spec
+            pieces = []
+            for cols, tangents in plan:
+                if cols == 1:
+                    p_rep = primals
+                    e_rep = extra
+                else:
+                    p_rep = tuple(p.repeat(cols, 1) for p in primals)
+                    e_rep = tuple(e.repeat(cols, 1) for e in extra)
+                fn = f if not e_rep else (lambda *ps, _e=e_rep: f(*ps, *_e))
+                _, t_out = jvp(fn, p_rep, tangents)
+                pieces.append(t_out.view(cols, robots, robot.nv).permute(1, 2, 0))
+            full = pieces[0] if len(pieces) == 1 else torch.cat(pieces, dim=-1)
+            return list(torch.split(full, dims, dim=-1))
+
+        def dense_rnea(q_, v_, a_):
+            return dense_with_plan(rnea, (q_, v_), rnea_plan, extra=(a_,))
+
+        def dense_aba(q_, v_, tau_):
+            return dense_with_plan(aba, (q_, v_, tau_), aba_plan)
 
         q, v, a, tau, d, dq = (device[k] for k in "qvatdQ")
         functions = {
             "RNEA": lambda: rnea(q, v, a, data),
             "ABA": lambda: aba(q, v, tau, data),
             "CRBA": lambda: crba(q),
-            "RNEA-deriv": lambda: dense(lambda q_, v_: rnea(q_, v_, a), (q, v)),
-            "ABA-deriv": lambda: dense(aba, (q, v, tau)),
+            "RNEA-deriv": lambda: dense_rnea(q, v, a),
+            "ABA-deriv": lambda: dense_aba(q, v, tau),
             "RNEA-jvp": lambda: jvp(rnea, (q, v, a), (dq, d, d)),
             "ABA-jvp": lambda: jvp(aba, (q, v, tau), (dq, d, d)),
             "M-matvec": lambda: torch.bmm(crba(q), d.unsqueeze(-1)).squeeze(-1),
@@ -164,7 +208,7 @@ class Loaded:
                 placed = {k: pinned[k].to(self.adapter.device, non_blocking=True)
                           for k in row_letters}
                 with torch.inference_mode(mode=not row.endswith(("-deriv", "-jvp"))):
-                    out = self.call_with(row, placed, rnea, aba, crba, jvp, dense)
+                    out = self.call_with(row, placed, rnea, aba, crba, jvp, dense_rnea, dense_aba)
                 if is_jvp:
                     out = (out[1],)
                 return [o.cpu().numpy() for o in (out if isinstance(out, (list, tuple)) else [out])]
@@ -173,7 +217,7 @@ class Loaded:
                                         lambda row=row, compute=compute: self.checked(row, compute()))
         return operations
 
-    def call_with(self, row, x, rnea, aba, crba, jvp, dense):
+    def call_with(self, row, x, rnea, aba, crba, jvp, dense_rnea, dense_aba):
         torch = self.adapter.torch
         if row == "RNEA":
             return rnea(x["q"], x["v"], x["a"], self.data)
@@ -182,9 +226,9 @@ class Loaded:
         if row == "CRBA":
             return crba(x["q"])
         if row == "RNEA-deriv":
-            return dense(lambda q_, v_: rnea(q_, v_, x["a"]), (x["q"], x["v"]))
+            return dense_rnea(x["q"], x["v"], x["a"])
         if row == "ABA-deriv":
-            return dense(aba, (x["q"], x["v"], x["t"]))
+            return dense_aba(x["q"], x["v"], x["t"])
         if row == "RNEA-jvp":
             return jvp(rnea, (x["q"], x["v"], x["a"]), (x["Q"], x["d"], x["d"]))
         if row == "ABA-jvp":
