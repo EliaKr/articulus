@@ -638,6 +638,19 @@ if(ARTICULUS_BUILD_BENCHMARKS)
             benchmarks/host/contacts.cpp
             benchmarks/host/simulation.cpp)
 
+    # Pure C++ host whole-problem benchmarks (Articulus scalar CPU, Articulus SIMD, and Pinocchio).
+    if(TARGET articulus_urdf)
+        add_executable(articulus_problem_benchmarks benchmarks/problems/host_problems.cpp)
+        target_link_libraries(articulus_problem_benchmarks PRIVATE articulus articulus::urdf)
+        target_compile_definitions(articulus_problem_benchmarks PRIVATE
+            ARTICULUS_BENCHMARK_HAS_URDF=1)
+        if(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS AND ARTICULUS_PINOCCHIO_TARGET)
+            target_compile_definitions(articulus_problem_benchmarks PRIVATE
+                ARTICULUS_BENCHMARK_HAS_PINOCCHIO=1)
+            target_link_libraries(articulus_problem_benchmarks PRIVATE ${ARTICULUS_PINOCCHIO_TARGET})
+        endif()
+    endif()
+
     # Memory and upload cost of per-robot parameters (docs/benchmarks/parameters.md); glibc's mallinfo2 and,
     # on the device, cudaMemGetInfo measure the memory. Not smoke-tested: they are not rows.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
