@@ -457,8 +457,7 @@ namespace articulus::benchmarks
             const int robots = options.robots;
             const std::size_t count = static_cast<std::size_t>(robots);
             const std::size_t nv = static_cast<std::size_t>(pin_model.nv);
-            const std::vector<PinocchioInputs> in
-                = pinocchio_batch_inputs(model, pin_model, state, robots);
+            const PinocchioBatchInputs in = pinocchio_batch_inputs(model, pin_model, state, robots);
             std::vector<double> jacobian(6 * nv * count);
             using Jacobian = Eigen::Map<Eigen::Matrix<double, 6, Eigen::Dynamic>>;
             const auto out = [&](int r) {
@@ -467,8 +466,7 @@ namespace articulus::benchmarks
             };
             const auto checksum = [&] { return checksum_entries(jacobian.data(), 6 * nv); };
             const auto worker = [&] { return std::make_unique<pinocchio::Data>(pin_model); };
-            const auto x
-                = [&](int r) -> const PinocchioInputs& { return in[static_cast<std::size_t>(r)]; };
+            const auto x = [&](int r) { return in[r]; };
 
             loop_row(
                 options, "Pinocchio-loop", "BodyJac-L", worker,

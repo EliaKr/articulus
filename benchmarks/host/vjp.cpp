@@ -416,7 +416,7 @@ namespace articulus::benchmarks
             using Out = Eigen::Map<Eigen::VectorXd>;
             pinocchio_loop_row(
                 options, model, pin_model, state, "RNEA-deriv+CRBA+matvec^T", 3 * n,
-                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                [&](pinocchio::Data& d, const auto& x) {
                     pinocchio::computeRNEADerivatives(pin_model, d, x.q, x.v, x.a);
                 },
                 [&](const pinocchio::Data& d, double* o) {
@@ -430,7 +430,7 @@ namespace articulus::benchmarks
                 });
             pinocchio_loop_row(
                 options, model, pin_model, state, "ABA-deriv+matvec^T", 3 * n,
-                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                [&](pinocchio::Data& d, const auto& x) {
                     pinocchio::computeABADerivatives(pin_model, d, x.q, x.v, x.tau);
                 },
                 [&](const pinocchio::Data& d, double* o) {

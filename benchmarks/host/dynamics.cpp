@@ -81,15 +81,17 @@ namespace articulus::benchmarks
                 check_pinocchio_dimensions(model, pin_model, spec.name);
                 pinocchio::Data data(pin_model);
                 const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);
-                const auto rnea = [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                const auto rnea = [&](pinocchio::Data& d, const auto& x) {
                     return pinocchio::rnea(pin_model, d, x.q, x.v, x.a)[0];
                 };
-                const auto aba = [&](pinocchio::Data& d, const PinocchioInputs& x) {
-                    return pinocchio::aba(pin_model, d, x.q, x.v, x.tau)[0];
+                // WORLD convention is 5-11% faster than LOCAL for Pinocchio's ABA across every
+                // model (and matches Pinocchio's own abaInParallel); LOCAL is faster for CRBA
+                // because WORLD CRBA also builds the centroidal momentum matrix.
+                const auto aba = [&](pinocchio::Data& d, const auto& x) {
+                    return pinocchio::aba(
+                        pin_model, d, x.q, x.v, x.tau, pinocchio::Convention::WORLD)[0];
                 };
-                // Default (LOCAL) convention: WORLD also builds the centroidal momentum
-                // matrix, which Articulus's crba() does not compute.
-                const auto crba = [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                const auto crba = [&](pinocchio::Data& d, const auto& x) {
                     return pinocchio::crba(pin_model, d, x.q)(0, 0);
                 };
                 const auto tau = [](const pinocchio::Data& d) { return checksum_matrix(d.tau); };

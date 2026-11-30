@@ -721,8 +721,7 @@ namespace articulus::benchmarks
             const int robots = options.robots;
             const std::size_t count = static_cast<std::size_t>(robots);
             const std::size_t nv = static_cast<std::size_t>(pin_model.nv);
-            const std::vector<PinocchioInputs> in
-                = pinocchio_batch_inputs(model, pin_model, state, robots);
+            const PinocchioBatchInputs in = pinocchio_batch_inputs(model, pin_model, state, robots);
             std::vector<double> dh_dq(6 * nv * count), dhdot_dq(dh_dq), dhdot_dv(dh_dq),
                 dhdot_da(dh_dq);
             using Block = Eigen::Map<Eigen::Matrix<double, 6, Eigen::Dynamic>>;
@@ -733,7 +732,7 @@ namespace articulus::benchmarks
                 options, "Pinocchio-loop", "Centroidal-deriv",
                 [&] { return std::make_unique<pinocchio::Data>(pin_model); },
                 [&](pinocchio::Data& d, int r) {
-                    const PinocchioInputs& x = in[static_cast<std::size_t>(r)];
+                    const auto x = in[r];
                     Block a = slot(dh_dq, r), b = slot(dhdot_dq, r), c = slot(dhdot_dv, r),
                           e = slot(dhdot_da, r);
                     pinocchio::computeCentroidalDynamicsDerivatives(
@@ -745,8 +744,7 @@ namespace articulus::benchmarks
                 options, "Pinocchio-loop", "AG",
                 [&] { return std::make_unique<pinocchio::Data>(pin_model); },
                 [&](pinocchio::Data& d, int r) {
-                    pinocchio::computeCentroidalMap(
-                        pin_model, d, in[static_cast<std::size_t>(r)].q);
+                    pinocchio::computeCentroidalMap(pin_model, d, in.q.col(r));
                     slot(ag, r) = d.Ag;
                 },
                 [&] { return checksum_entries(ag.data(), 6 * nv); });
@@ -754,7 +752,7 @@ namespace articulus::benchmarks
                 options, "Pinocchio-loop", "CMM",
                 [&] { return std::make_unique<pinocchio::Data>(pin_model); },
                 [&](pinocchio::Data& d, int r) {
-                    const PinocchioInputs& x = in[static_cast<std::size_t>(r)];
+                    const auto x = in[r];
                     pinocchio::computeCentroidalMomentum(pin_model, d, x.q, x.v);
                     Eigen::Map<Eigen::Matrix<double, 6, 1>>(
                         hg.data() + 6 * static_cast<std::size_t>(r)) = d.hg.toVector();

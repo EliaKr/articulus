@@ -174,14 +174,14 @@ namespace articulus::benchmarks
             const std::size_t nv = static_cast<std::size_t>(pin_model.nv);
             pinocchio_loop_row(
                 options, model, pin_model, state, "COM", 3,
-                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                [&](pinocchio::Data& d, const auto& x) {
                     return pinocchio::centerOfMass(pin_model, d, x.q, false)[0];
                 },
                 [](const pinocchio::Data& d, double* o) { copy_out(d.com[0], o); },
                 [](const pinocchio::Data& d) { return checksum_matrix(d.com[0]); });
             pinocchio_loop_row(
                 options, model, pin_model, state, "COM-Jac", 3 * nv,
-                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                [&](pinocchio::Data& d, const auto& x) {
                     return pinocchio::jacobianCenterOfMass(pin_model, d, x.q, false)(0, 0);
                 },
                 [](const pinocchio::Data& d, double* o) { copy_out(d.Jcom, o); },

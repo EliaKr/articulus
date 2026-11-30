@@ -309,9 +309,10 @@ namespace articulus::benchmarks
             const std::vector<pinocchio::Force>* external_forces)
         {
             if (external_forces == nullptr) {
-                acceleration = pinocchio::aba(model, data, q, v, tau);
+                acceleration = pinocchio::aba(model, data, q, v, tau, pinocchio::Convention::WORLD);
             } else {
-                acceleration = pinocchio::aba(model, data, q, v, tau, *external_forces);
+                acceleration = pinocchio::aba(
+                    model, data, q, v, tau, *external_forces, pinocchio::Convention::WORLD);
             }
             next_v.noalias() = v + timestep * acceleration;
             pinocchio::integrate(model, q, timestep * next_v, next_q);

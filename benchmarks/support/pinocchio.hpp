@@ -80,8 +80,8 @@ namespace articulus::benchmarks
 
     template <class T>
     void copy_state_to_pinocchio(const Model<T>& model, const pinocchio::Model& pin_model,
-        const BatchState<T>& source, Eigen::VectorXd& q, Eigen::VectorXd& v, Eigen::VectorXd& a,
-        Eigen::VectorXd& tau, int robot = 0)
+        const BatchState<T>& source, Eigen::Ref<Eigen::VectorXd> q, Eigen::Ref<Eigen::VectorXd> v,
+        Eigen::Ref<Eigen::VectorXd> a, Eigen::Ref<Eigen::VectorXd> tau, int robot = 0)
     {
         q.setZero();
         v.setZero();
@@ -236,14 +236,32 @@ namespace articulus::benchmarks
         return inputs;
     }
 
-    // Every robot's inputs of a batch, for the Pinocchio-<N>T rows.
-    inline std::vector<PinocchioInputs> pinocchio_batch_inputs(const Model<double>& model,
+    // Every robot's inputs of a batch stored in four contiguous column-major matrices, for the
+    // Pinocchio-<N>T rows. Each robot's slice is a zero-copy Eigen::Ref over column `robot`.
+    struct PinocchioBatchInputs
+    {
+        Eigen::MatrixXd q, v, a, tau;
+
+        struct View
+        {
+            Eigen::Ref<const Eigen::VectorXd> q, v, a, tau;
+        };
+
+        View operator[](int robot) const
+        {
+            return { q.col(robot), v.col(robot), a.col(robot), tau.col(robot) };
+        }
+    };
+
+    inline PinocchioBatchInputs pinocchio_batch_inputs(const Model<double>& model,
         const pinocchio::Model& pin_model, const BatchState<double>& state, int robots)
     {
-        std::vector<PinocchioInputs> inputs;
-        inputs.reserve(static_cast<std::size_t>(robots));
+        PinocchioBatchInputs inputs { Eigen::MatrixXd(pin_model.nq, robots),
+            Eigen::MatrixXd(pin_model.nv, robots), Eigen::MatrixXd(pin_model.nv, robots),
+            Eigen::MatrixXd(pin_model.nv, robots) };
         for (int robot = 0; robot < robots; ++robot) {
-            inputs.push_back(pinocchio_inputs(model, pin_model, state, robot));
+            copy_state_to_pinocchio(model, pin_model, state, inputs.q.col(robot),
+                inputs.v.col(robot), inputs.a.col(robot), inputs.tau.col(robot), robot);
         }
         return inputs;
     }

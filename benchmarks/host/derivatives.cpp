@@ -104,15 +104,15 @@ namespace articulus::benchmarks
                 check_pinocchio_dimensions(model, pin_model, spec.name);
                 pinocchio::Data data(pin_model);
                 const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);
-                const auto rnea_deriv = [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                const auto rnea_deriv = [&](pinocchio::Data& d, const auto& x) {
                     pinocchio::computeRNEADerivatives(pin_model, d, x.q, x.v, x.a);
                     return d.dtau_dq(0, 0);
                 };
-                const auto minv = [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                const auto minv = [&](pinocchio::Data& d, const auto& x) {
                     pinocchio::computeMinverse(pin_model, d, x.q);
                     return d.Minv(0, 0);
                 };
-                const auto aba_deriv = [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                const auto aba_deriv = [&](pinocchio::Data& d, const auto& x) {
                     pinocchio::computeABADerivatives(pin_model, d, x.q, x.v, x.tau);
                     return d.ddq_dq(0, 0);
                 };
@@ -135,15 +135,44 @@ namespace articulus::benchmarks
                 pinocchio_row(
                     options, "ABA-deriv", [&] { return aba_deriv(data, in); },
                     [&] { return aba_deriv_sum(data); });
-                pinocchio_loop_row(
-                    options, model, pin_model, state, "RNEA-deriv", 3 * nv * nv, rnea_deriv,
-                    [](const pinocchio::Data& d, double* o) {
-                        copy_out(d.M, copy_out(d.dtau_dv, copy_out(d.dtau_dq, o)));
-                    },
-                    rnea_deriv_sum);
+                if (wants_loops("Pinocchio-loop") && report().wants("RNEA-deriv")) {
+                    const PinocchioBatchInputs batch_in
+                        = pinocchio_batch_inputs(model, pin_model, state, options.robots);
+                    const auto worker
+                        = [&] { return std::make_unique<pinocchio::Data>(pin_model); };
+                    using MatrixMap = Eigen::Map<Eigen::MatrixXd>;
+                    const Eigen::Index n = pin_model.nv;
+                    const std::size_t block = nv * nv;
+                    const std::size_t stride = 3 * block;
+                    // Write directly into each robot's zero-initialized output slot via
+                    // Pinocchio's 8-arg Eigen::Map overload so structural zeros are never copied.
+                    std::vector<double> out(stride * static_cast<std::size_t>(options.robots));
+                    loop_row(
+                        options, "Pinocchio-loop", "RNEA-deriv", worker,
+                        [&](pinocchio::Data& d, int robot) {
+                            const auto x = batch_in[robot];
+                            double* base = out.data() + static_cast<std::size_t>(robot) * stride;
+                            MatrixMap dq(base, n, n);
+                            MatrixMap dv(base + block, n, n);
+                            MatrixMap mass(base + 2 * block, n, n);
+                            pinocchio::computeRNEADerivatives(
+                                pin_model, d, x.q, x.v, x.a, dq, dv, mass);
+                        },
+                        [&] {
+                            const double* base = out.data();
+                            return checksum_matrix(Eigen::Map<const Eigen::MatrixXd>(base, n, n))
+                                + checksum_matrix(
+                                    Eigen::Map<const Eigen::MatrixXd>(base + block, n, n))
+                                + symmetric_checksum(
+                                    Eigen::Map<const Eigen::MatrixXd>(base + 2 * block, n, n));
+                        });
+                }
                 pinocchio_loop_row(
                     options, model, pin_model, state, "Minv", nv * nv, minv,
                     [](const pinocchio::Data& d, double* o) { copy_out(d.Minv, o); }, minv_sum);
+                // Keep ABA-deriv writing into thread-local L1-hot d.ddq_dq/ddq_dv/Minv during its
+                // dense GEMMs and streaming sequentially to the batch output (faster on large
+                // batches than writing GEMM tiles straight into cold DRAM).
                 pinocchio_loop_row(
                     options, model, pin_model, state, "ABA-deriv", 3 * nv * nv, aba_deriv,
                     [](const pinocchio::Data& d, double* o) {

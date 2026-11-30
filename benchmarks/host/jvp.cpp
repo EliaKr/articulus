@@ -358,7 +358,7 @@ namespace articulus::benchmarks
             const std::size_t n = static_cast<std::size_t>(pin_model.nv);
             pinocchio_loop_row(
                 options, model, pin_model, state, "RNEA-deriv+CRBA+matvec", n,
-                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                [&](pinocchio::Data& d, const auto& x) {
                     pinocchio::computeRNEADerivatives(pin_model, d, x.q, x.v, x.a);
                 },
                 [&](const pinocchio::Data& d, double* o) {
@@ -373,9 +373,7 @@ namespace articulus::benchmarks
                 });
             pinocchio_loop_row(
                 options, model, pin_model, state, "CRBA+matvec", n,
-                [&](pinocchio::Data& d, const PinocchioInputs& x) {
-                    pinocchio::crba(pin_model, d, x.q);
-                },
+                [&](pinocchio::Data& d, const auto& x) { pinocchio::crba(pin_model, d, x.q); },
                 [&](const pinocchio::Data& d, double* o) {
                     Out(o, pin_model.nv).noalias() = d.M.selfadjointView<Eigen::Upper>() * da;
                 },
@@ -384,7 +382,7 @@ namespace articulus::benchmarks
                 });
             pinocchio_loop_row(
                 options, model, pin_model, state, "ABA-deriv+matvec", n,
-                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                [&](pinocchio::Data& d, const auto& x) {
                     pinocchio::computeABADerivatives(pin_model, d, x.q, x.v, x.tau);
                 },
                 [&](const pinocchio::Data& d, double* o) {
@@ -399,7 +397,7 @@ namespace articulus::benchmarks
                 });
             pinocchio_loop_row(
                 options, model, pin_model, state, "Minv+matvec", n,
-                [&](pinocchio::Data& d, const PinocchioInputs& x) {
+                [&](pinocchio::Data& d, const auto& x) {
                     pinocchio::computeMinverse(pin_model, d, x.q);
                 },
                 [&](const pinocchio::Data& d, double* o) {

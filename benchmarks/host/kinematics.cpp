@@ -345,10 +345,8 @@ namespace articulus::benchmarks
             const std::size_t count = static_cast<std::size_t>(robots);
             const std::size_t joints = static_cast<std::size_t>(pin_model.njoints);
             const std::size_t frames = static_cast<std::size_t>(pin_model.nframes);
-            const std::vector<PinocchioInputs> in
-                = pinocchio_batch_inputs(model, pin_model, state, robots);
-            const auto x
-                = [&](int r) -> const PinocchioInputs& { return in[static_cast<std::size_t>(r)]; };
+            const PinocchioBatchInputs in = pinocchio_batch_inputs(model, pin_model, state, robots);
+            const auto x = [&](int r) { return in[r]; };
             using Poses = std::vector<pinocchio::SE3, Eigen::aligned_allocator<pinocchio::SE3>>;
             using Motions
                 = std::vector<pinocchio::Motion, Eigen::aligned_allocator<pinocchio::Motion>>;

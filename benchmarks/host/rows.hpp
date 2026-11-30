@@ -159,14 +159,14 @@ namespace articulus::benchmarks
         if (!report().wants(algorithm) || !wants_loops("Pinocchio-loop")) {
             return;
         }
-        const std::vector<PinocchioInputs> inputs
+        const PinocchioBatchInputs inputs
             = pinocchio_batch_inputs(model, pin_model, state, options.robots);
         std::vector<double> out(output_size * static_cast<std::size_t>(options.robots));
         loop_row(
             options, "Pinocchio-loop", algorithm,
             [&] { return std::make_unique<pinocchio::Data>(pin_model); },
             [&](pinocchio::Data& d, int robot) {
-                compute(d, inputs[static_cast<std::size_t>(robot)]);
+                compute(d, inputs[robot]);
                 store(d, out.data() + static_cast<std::size_t>(robot) * output_size);
             },
             [&] {
