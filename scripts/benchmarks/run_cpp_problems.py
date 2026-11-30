@@ -133,6 +133,9 @@ def main() -> None:
     if args.library == "grid" and args.device != "cuda":
         raise SystemExit("GRiD C++ runs on CUDA only")
 
+    py_dir = Path(args.build_dir) / "python"
+    if py_dir.is_dir() and str(py_dir) not in sys.path:
+        sys.path.insert(0, str(py_dir))
     articulus = import_articulus()
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)

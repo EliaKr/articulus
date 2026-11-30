@@ -651,6 +651,17 @@ if(ARTICULUS_BUILD_BENCHMARKS)
         endif()
     endif()
 
+    # Pure C++/CUDA whole-problem benchmark for Articulus.
+    if(TARGET articulus_cuda AND TARGET articulus_urdf)
+        add_executable(articulus_cuda_problem_benchmarks benchmarks/problems/cuda_problems.cu)
+        target_link_libraries(articulus_cuda_problem_benchmarks PRIVATE
+            articulus::cuda articulus::urdf)
+        set_target_properties(articulus_cuda_problem_benchmarks PROPERTIES
+            CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+        target_compile_definitions(articulus_cuda_problem_benchmarks PRIVATE
+            ARTICULUS_BENCHMARK_HAS_URDF=1)
+    endif()
+
     # Memory and upload cost of per-robot parameters (docs/benchmarks/parameters.md); glibc's mallinfo2 and,
     # on the device, cudaMemGetInfo measure the memory. Not smoke-tested: they are not rows.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
