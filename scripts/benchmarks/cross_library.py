@@ -289,6 +289,7 @@ def configure_threads(args) -> None:
     threads = str(args.threads)
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+    os.environ.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", "0.95")
     if args.library == "frax":
         flags = ["--xla_cpu_scheduler_type=CPU_SCHEDULER_TYPE_MEMORY_OPTIMIZED"]
         if args.device == "cpu" and args.threads > 1 and args.frax_cpu_mode == "shard":

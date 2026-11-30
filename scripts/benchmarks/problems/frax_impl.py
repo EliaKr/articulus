@@ -115,6 +115,12 @@ class Frax:
                 placements.append(placement)
             self.frame_joints = jnp.array(joints)
             self.frame_placements = np.stack(placements)
+            base_cols = 6 if self.floating else 0
+            self.frame_chains = tuple(
+                jnp.asarray([c for c in np.where(np.asarray(self.robot.velocity_mask[j]))[0]
+                             if c >= base_cols])
+                for j in joints
+            )
 
     def integrate(self, q, v, dt):
         return integrate(q, v, dt, self.floating)
@@ -169,11 +175,12 @@ class Frax:
         return jnp.concatenate([rot.T @ tf[0:3], tf[3:6], tf[6:]])
 
     def mass_matrix(self, q):
+        m = self.robot.crba(q)
         if not self.floating:
-            return self.robot.crba(q)
+            return m
         rot = _rotation(q[3:7])
-        t = jnp.eye(self.nv, dtype=q.dtype).at[0:3, 0:3].set(rot)
-        return t.T @ self.robot.crba(q) @ t
+        m = m.at[0:3, :].set(rot.T @ m[0:3, :])
+        return m.at[:, 0:3].set(m[:, 0:3] @ rot)
 
     def with_scale(self, scale):
         """A frax Robot whose links carry this robot's inertia scale (traced). frax has no
@@ -184,24 +191,29 @@ class Frax:
         return robot
 
     def frames(self, q):
-        """Rotations (F, 3, 3), positions (F, 3) and world-aligned Jacobians (F, 6, nv), rows
-        [linear; angular], columns the (body-variable) tangent."""
+        """Rotations (F, 3, 3), positions (F, 3) and world-aligned analytical Jacobians
+        (F, 6, nv), rows [linear; angular], columns in the body-variable tangent."""
+        tfs = self.robot.joint_to_world_transforms(q)
         placements = jnp.asarray(self.frame_placements, dtype=q.dtype)
-
-        def pose(delta):
-            transforms = self.robot.joint_to_world_transforms(self.integrate(q, delta, 1.0))
-            return transforms[self.frame_joints] @ placements
-        zero = jnp.zeros(self.nv, dtype=q.dtype)
-        transforms, tangent = jax.linearize(pose, zero)
-        derivative = jax.vmap(tangent, out_axes=-1)(jnp.eye(self.nv, dtype=q.dtype))
-        rot, pos = transforms[:, :3, :3], transforms[:, :3, 3]
-        linear = derivative[:, :3, 3, :]
-        dr = derivative[:, :3, :3, :]
-        # omega^ = dR R^T, column by column
-        omega = jnp.einsum("fijn,fkj->fikn", dr, rot)
-        angular = 0.5 * jnp.stack([omega[:, 2, 1] - omega[:, 1, 2], omega[:, 0, 2] - omega[:, 2, 0],
-                                   omega[:, 1, 0] - omega[:, 0, 1]], axis=1)
-        return rot, pos, jnp.concatenate([linear, angular], axis=1)
+        site_tfs = tfs[self.frame_joints] @ placements
+        rot, pos = site_tfs[:, :3, :3], site_tfs[:, :3, 3]
+        if self.floating:
+            r_base = _rotation(q[3:7])
+            p_base = q[0:3]
+            zero3 = jnp.zeros((3, 3), dtype=q.dtype)
+        jacs = []
+        for idx, chain in enumerate(self.frame_chains):
+            j_mat = self.robot._frame_jacobian(tfs, placements[idx], chain)
+            if self.floating:
+                d = pos[idx] - p_base
+                d_skew = jnp.array([[0.0, -d[2], d[1]], [d[2], 0.0, -d[0]],
+                                    [-d[1], d[0], 0.0]], dtype=q.dtype)
+                j_mat = j_mat.at[:3, 0:3].set(r_base)
+                j_mat = j_mat.at[3:, 0:3].set(zero3)
+                j_mat = j_mat.at[:3, 3:6].set(-d_skew @ r_base)
+                j_mat = j_mat.at[3:, 3:6].set(r_base)
+            jacs.append(j_mat)
+        return rot, pos, jnp.stack(jacs, axis=0)
 
     # canonical <-> frax body variables (untimed)
     def q_in(self, q):
@@ -347,14 +359,16 @@ class Trajopt(_Cell):
             def evaluate(q, v, x):
                 f = lambda d, v, x: lib.forward_dynamics(lib.integrate(q, d, 1.0), v, x)
                 zero = jnp.zeros_like(v)
-                dq, dv, dx = jax.jacrev(f, argnums=(0, 1, 2))(zero, v, x)
-                return f(zero, v, x), dq, dv, dx
+                y, pullback = jax.vjp(f, zero, v, x)
+                dq, dv, dx = jax.vmap(pullback)(jnp.eye(lib.nv, dtype=v.dtype))
+                return y, dq, dv, dx
         else:
             def evaluate(q, v, x):
                 f = lambda d, v: lib.inverse_dynamics(lib.integrate(q, d, 1.0), v, x)
                 zero = jnp.zeros_like(v)
-                dq, dv = jax.jacrev(f, argnums=(0, 1))(zero, v)
-                return f(zero, v), dq, dv, lib.mass_matrix(q)
+                y, pullback = jax.vjp(f, zero, v)
+                dq, dv = jax.vmap(pullback)(jnp.eye(lib.nv, dtype=v.dtype))
+                return y, dq, dv, lib.mass_matrix(q)
         other = inputs.tau if problem == "trajopt_fd" else inputs.a
         super().__init__(lib, evaluate, (lib.q_in(inputs.q), lib.v_in(inputs.v),
                                          lib.v_in(other)))
