@@ -269,6 +269,76 @@ def out_of_memory(error: Exception) -> bool:
                                          "allocation failure"))
 
 
+def _proc_kib(path: str, key: str) -> int | None:
+    try:
+        with open(path) as handle:
+            for line in handle:
+                if line.startswith(key + ":"):
+                    return int(line.split()[1])
+    except OSError:
+        pass
+    return None
+
+
+def reset_peak_memory() -> tuple[int, int] | None:
+    """Resets this process's peak resident set (Linux) and returns (VmRSS, VmSwap) in KiB."""
+    try:
+        with open("/proc/self/clear_refs", "w") as handle:
+            handle.write("5")
+    except OSError:
+        return None
+    rss = _proc_kib("/proc/self/status", "VmRSS")
+    swap = _proc_kib("/proc/self/status", "VmSwap")
+    if rss is None or swap is None:
+        return None
+    return rss, swap
+
+
+def host_memory_fits(
+    base: tuple[int, int] | None,
+    robots: int,
+    next_robots: int,
+    previous: tuple[int, int] | None,
+    cum_retained: int,
+) -> tuple[bool, tuple[int, int] | None, int]:
+    """Whether `next_robots` of this row is expected to fit in host RAM without triggering the
+    Linux OOM killer (which kills the process with SIGKILL rather than raising in Python).
+
+    Tracks both peak resident memory (`VmHWM`) and swap growth (`VmSwap`), plus memory retained
+    across batches of this row so reused allocator arenas do not hide the per-robot slope.
+    """
+    if base is None:
+        return True, previous, cum_retained
+    hwm = _proc_kib("/proc/self/status", "VmHWM")
+    rss = _proc_kib("/proc/self/status", "VmRSS")
+    vmswap = _proc_kib("/proc/self/status", "VmSwap")
+    available = _proc_kib("/proc/meminfo", "MemAvailable")
+    mem_total = _proc_kib("/proc/meminfo", "MemTotal")
+    if None in (hwm, rss, vmswap, available, mem_total):
+        return True, previous, cum_retained
+    base_rss, base_swap = base
+    swap_delta = max(vmswap - base_swap, 0)
+    growth = max(hwm - base_rss, 0) + swap_delta
+    retained = max((rss + vmswap) - (base_rss + base_swap), 0)
+    footprint = cum_retained + growth
+    new_retained = cum_retained + retained
+    # Already spilled >1 GiB into swap during this single row: doubling the batch will thrash/OOM.
+    if swap_delta > 1024 * 1024:
+        return False, (robots, footprint), new_retained
+    # Already pushed past 80% of physical RAM with a nontrivial spike from this row.
+    if growth > 256 * 1024 and hwm > 0.80 * mem_total:
+        return False, (robots, footprint), new_retained
+    if previous is None or robots <= previous[0]:
+        return True, (robots, footprint), new_retained
+    if growth >= 512 * 1024:
+        slope = max(footprint - previous[1], 0) / (robots - previous[0])
+        predicted_footprint = footprint + slope * (next_robots - robots)
+        extra_needed = max(predicted_footprint - new_retained, 0)
+        if extra_needed > 0.80 * available:
+            return False, (robots, footprint), new_retained
+    return True, (robots, footprint), new_retained
+
+
 def compare(label: str, expected: np.ndarray, actual: np.ndarray, precision: str) -> None:
     expected = np.asarray(expected, dtype=np.float64)
     actual = np.asarray(actual, dtype=np.float64)
@@ -354,17 +424,35 @@ def main() -> None:
         robot = variant.split("-")[0]
         model = load_model(articulus, urdf, "double", floating_base=floating)
         loaded = adapter.load(variant, urdf, floating, model, max(args.robots))
+        # Per-variant batch caps from host-memory predictions so the second pose ("random") does
+        # not retry a batch size that "nominal" already determined would OOM.
+        mem_cap: dict[str, int] = {}
         for pose in args.poses:
             pose_name = ("standing" if robot == "go2" else "neutral") if pose == "nominal" \
                 else "random"
             over_budget: set[str] = set()
             failed: set[str] = set()
-            for robots in args.robots:
+            mem_prev: dict[str, tuple[int, int]] = {}
+            mem_retained: dict[str, int] = {}
+            for index, robots in enumerate(args.robots):
                 states = make_states(articulus, model, robot, pose, robots, args.seed)
-                ops = loaded.operations(states)
+                try:
+                    ops = loaded.operations(states)
+                except Exception as error:
+                    if not out_of_memory(error):
+                        raise
+                    print(f"SKIP {args.library} {variant} {pose_name} {args.device} "
+                          f"{args.precision} robots={robots}: out of memory during setup: "
+                          f"{str(error).splitlines()[0][:160]}", flush=True)
+                    del states
+                    gc.collect()
+                    if args.device == "cuda" and hasattr(adapter, "release"):
+                        adapter.release()
+                    break
                 for row in list(ops):
                     operation = ops.pop(row)
-                    if row not in args.rows or row in over_budget or row in failed:
+                    if (row not in args.rows or row in over_budget or row in failed
+                            or robots >= mem_cap.get(row, 1 << 60)):
                         del operation
                         continue
                     label = (f"{args.library} {variant} {pose_name} {args.device} "
@@ -372,46 +460,70 @@ def main() -> None:
                     checkable = pose == "nominal" and (
                         not floating or FAMILIES[row] in ("dynamics", "centroidal")
                         or row == "Minv")
+                    base_mem = reset_peak_memory()
                     try:
-                        operation.compute()
-                        operation.sync()
-                    except Exception as error:   # the library cannot compute this row here
-                        failed.add(row)
-                        print(f"SKIP {label}: {type(error).__name__}: "
-                              f"{str(error).splitlines()[0][:160]}", flush=True)
-                        continue
-                    try:
-                        if not args.no_check and checkable and operation.result is not None:
-                            compare(label, articulus_reference(articulus, model, states, row),
-                                    operation.result(), args.precision)
-                        gpu_warm = GPU_WARM_SECONDS if args.device == "cuda" else 0.0
-                        seconds = time_samples(operation.compute, operation.sync, args.samples,
-                                               args.sample_ms, args.warmup_ms, args.max_call_s,
-                                               min_warmup_s=gpu_warm)
-                        rows_out.record(variant, pose_name, args.precision, backend, robots, row,
-                                        "compute", seconds)
-                        if seconds > args.max_call_s:
-                            over_budget.add(row)
-                            print(f"SKIP {label}: {seconds:.1f} s per call, larger batches "
-                                  "skipped", flush=True)
-                        if operation.end_to_end is not None:
-                            seconds = time_samples(operation.end_to_end, operation.sync,
-                                                   args.samples, args.sample_ms, args.warmup_ms,
-                                                   args.max_call_s, min_warmup_s=0.0)
+                        try:
+                            operation.compute()
+                            operation.sync()
+                        except Exception as error:   # the library cannot compute this row here
+                            failed.add(row)
+                            print(f"SKIP {label}: {type(error).__name__}: "
+                                  f"{str(error).splitlines()[0][:160]}", flush=True)
+                            continue
+                        try:
+                            if not args.no_check and checkable and operation.result is not None:
+                                compare(label, articulus_reference(articulus, model, states, row),
+                                        operation.result(), args.precision)
+                            gpu_warm = GPU_WARM_SECONDS if args.device == "cuda" else 0.0
+                            seconds = time_samples(operation.compute, operation.sync, args.samples,
+                                                   args.sample_ms, args.warmup_ms, args.max_call_s,
+                                                   min_warmup_s=gpu_warm)
                             rows_out.record(variant, pose_name, args.precision, backend, robots,
-                                            row, "end-to-end", seconds)
-                    except Exception as error:
-                        if not out_of_memory(error):
-                            raise
-                        failed.add(row)
-                        print(f"SKIP {label}: out of memory: {str(error).splitlines()[0][:160]}",
-                              flush=True)
-                    del operation
-                    if args.device == "cuda" and hasattr(adapter, "release"):
-                        gc.collect()
-                        adapter.release()
+                                            row, "compute", seconds)
+                            if seconds > args.max_call_s:
+                                over_budget.add(row)
+                                print(f"SKIP {label}: {seconds:.1f} s per call, larger batches "
+                                      "skipped", flush=True)
+                            if operation.end_to_end is not None:
+                                seconds = time_samples(operation.end_to_end, operation.sync,
+                                                       args.samples, args.sample_ms,
+                                                       args.warmup_ms, args.max_call_s,
+                                                       min_warmup_s=0.0)
+                                rows_out.record(variant, pose_name, args.precision, backend,
+                                                robots, row, "end-to-end", seconds)
+                        except Exception as error:
+                            if not out_of_memory(error):
+                                raise
+                            failed.add(row)
+                            print(f"SKIP {label}: out of memory: "
+                                  f"{str(error).splitlines()[0][:160]}", flush=True)
+                        if (row not in over_budget and row not in failed
+                                and index + 1 < len(args.robots)):
+                            next_robots = args.robots[index + 1]
+                            fits, prev, ret = host_memory_fits(
+                                base_mem, robots, next_robots, mem_prev.get(row),
+                                mem_retained.get(row, 0))
+                            if prev is not None:
+                                mem_prev[row] = prev
+                            mem_retained[row] = ret
+                            if not fits:
+                                mem_cap[row] = min(mem_cap.get(row, next_robots), next_robots)
+                                over_budget.add(row)
+                                print(f"SKIP {label}: robots={next_robots} would not fit in host "
+                                      "memory, larger batches skipped", flush=True)
+                    finally:
+                        del operation
+                        if args.device == "cuda" and hasattr(adapter, "release"):
+                            gc.collect()
+                            adapter.release()
+                del ops, states
+                if args.device == "cuda" and hasattr(adapter, "release"):
+                    gc.collect()
+                    adapter.release()
         del loaded
         gc.collect()
+        if hasattr(adapter, "release_model"):
+            adapter.release_model()
         if hasattr(adapter, "release"):
             adapter.release()
 

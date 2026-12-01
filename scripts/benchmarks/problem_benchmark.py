@@ -193,40 +193,58 @@ def _proc_kib(path: str, key: str) -> int | None:
     return None
 
 
-def reset_peak_memory() -> int | None:
-    """Resets this process's peak resident set (Linux) and returns the current one, in KiB."""
+def reset_peak_memory() -> tuple[int, int] | None:
+    """Resets this process's peak resident set (Linux) and returns (VmRSS, VmSwap) in KiB."""
     try:
         with open("/proc/self/clear_refs", "w") as handle:
             handle.write("5")
     except OSError:
         return None
-    return _proc_kib("/proc/self/status", "VmRSS")
+    rss = _proc_kib("/proc/self/status", "VmRSS")
+    swap = _proc_kib("/proc/self/status", "VmSwap")
+    if rss is None or swap is None:
+        return None
+    return rss, swap
 
 
-def host_memory_fits(base_kib: int | None, robots: int, next_robots: int,
+def host_memory_fits(base: tuple[int, int] | None, robots: int, next_robots: int,
                      previous: tuple[int, int] | None) -> tuple[bool, tuple[int, int] | None]:
-    """Whether the next batch size fits in host memory and swap, and this batch's (robots,
-    growth of the peak resident set over `base_kib`, taken before its cells) for the next
-    call. The growth is extrapolated from its slope over the `previous` batch size: the first
-    one also holds one-time costs (compilation, code generation), so alone it decides nothing.
-    Swap counts because the peak is a transient (compilation) one."""
-    peak = _proc_kib("/proc/self/status", "VmHWM")
-    now = _proc_kib("/proc/self/status", "VmRSS")
-    available = _proc_kib("/proc/meminfo", "MemAvailable")
-    swap = _proc_kib("/proc/meminfo", "SwapFree")
-    if None in (base_kib, peak, now, available, swap):
+    """Whether the next batch size fits in host memory without risking the OOM killer, and this
+    batch's (robots, growth over `base`, taken before its cells) for the next call. The growth is
+    extrapolated from its slope over the `previous` batch size: the first one also holds one-time
+    costs (compilation, code generation), so alone it decides nothing."""
+    if base is None:
         return True, None
-    growth = peak - base_kib
-    if previous is None:
+    hwm = _proc_kib("/proc/self/status", "VmHWM")
+    rss = _proc_kib("/proc/self/status", "VmRSS")
+    vmswap = _proc_kib("/proc/self/status", "VmSwap")
+    available = _proc_kib("/proc/meminfo", "MemAvailable")
+    mem_total = _proc_kib("/proc/meminfo", "MemTotal")
+    swap = _proc_kib("/proc/meminfo", "SwapFree")
+    if None in (hwm, rss, vmswap, available, mem_total, swap):
+        return True, None
+    base_rss, base_swap = base
+    swap_delta = max(vmswap - base_swap, 0)
+    growth = max(hwm - base_rss, 0) + swap_delta
+    if swap_delta > 1024 * 1024:
+        return False, (robots, growth)
+    if growth > 256 * 1024 and hwm > 0.80 * mem_total:
+        return False, (robots, growth)
+    if previous is None or robots <= previous[0]:
         return True, (robots, growth)
     slope = max(growth - previous[1], 0) / (robots - previous[0])
-    needed = base_kib + growth + slope * (next_robots - robots)
-    return needed < now + 0.8 * (available + swap), (robots, growth)
+    needed = (base_rss + base_swap) + growth + slope * (next_robots - robots)
+    now = rss + vmswap
+    return needed < now + 0.8 * available + 0.25 * swap, (robots, growth)
 
 
 def release_device_memory(args) -> None:
-    """Frees what a model's cells held on the device before the next model's."""
+    """Frees what a model's cells held on the device (or in JAX's JIT cache) before the next."""
     gc.collect()
+    if args.library == "frax":
+        import jax
+        jax.clear_caches()
+        gc.collect()
     if args.library == "grid":
         from problems import torch_impl
         torch_impl.release_grid_handles()
@@ -333,13 +351,15 @@ def main():
                 label = f"{backend} {problem} {model_name} {args.precision} robots={robots}"
                 try:
                     cells = make_cells(args, problem, model_name, robots, inputs, info)
-                except (NotImplementedError, RuntimeError) as error:
+                except Exception as error:
                     if out_of_memory(error):
                         print(f"OOM {label}", flush=True)
                         record(problem, model_name, robots, "oom", None)
-                    else:
+                    elif isinstance(error, (NotImplementedError, RuntimeError)):
                         print(f"SKIP {label}: {type(error).__name__}: "
                               f"{str(error).splitlines()[0][:200]}", flush=True)
+                    else:
+                        raise
                     break
                 stop = False
                 for mode, (cell, call) in cells.items():

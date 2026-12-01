@@ -36,6 +36,10 @@ class Adapter:
     def supports(self, variant: str) -> bool:
         return True
 
+    def release(self) -> None:
+        if self.torch is not None and self.args.device == "cuda":
+            self.torch.cuda.empty_cache()
+
     def load(self, variant, urdf, floating, model, max_robots):
         typed_model = load_model(self.articulus, urdf, self.args.precision, floating_base=floating)
         if self.torch_surface:
@@ -261,6 +265,59 @@ class TorchLoaded:
                 return joints
             return at.Configuration.from_blocks(m, at.SE3.from_value(base), joints)
 
+        pq = torch.as_tensor(q_h).pin_memory() if cuda else None
+        pv = torch.as_tensor(v_h).pin_memory() if cuda else None
+        pa = torch.as_tensor(a_h).pin_memory() if cuda else None
+        ptau = torch.as_tensor(tau_h).pin_memory() if cuda else None
+        pd = torch.as_tensor(d_h).pin_memory() if cuda else None
+
+        def lazy_cuda_op(name, call, dev_inputs, pinned_inputs, eager_comp, eager_e2e,
+                         multi_out=False):
+            """Capture CUDA graph lazily on first call so only one row's graph pool is live in
+            VRAM at a time."""
+            if not cuda:
+                def result():
+                    out = eager_comp()
+                    target = out[0] if multi_out else out
+                    return target.detach().cpu().numpy().astype(np.float64)
+                return Operation(eager_comp, sync, None, result)
+
+            state = {"init": False, "captured": None}
+
+            def ensure():
+                if not state["init"]:
+                    state["init"] = True
+                    state["captured"] = capture_cuda_graph(torch, call, dev_inputs,
+                                                           label=f"Articulus-Torch {name}")
+                return state["captured"]
+
+            def comp():
+                cap = ensure()
+                if cap is not None:
+                    cap[0].replay()
+                    return cap[2]
+                return eager_comp()
+
+            def e2e():
+                cap = ensure()
+                if cap is not None:
+                    graph, static_in, static_out = cap
+                    for s, p in zip(static_in, pinned_inputs):
+                        s.copy_(p, non_blocking=True)
+                    graph.replay()
+                    if multi_out:
+                        return tuple(g.detach().cpu().numpy() for g in static_out)
+                    return static_out.detach().cpu().numpy()
+                return eager_e2e()
+
+            def result():
+                cap = ensure()
+                out = cap[2] if cap is not None else eager_comp()
+                target = out[0] if multi_out else out
+                return target.detach().cpu().numpy().astype(np.float64)
+
+            return Operation(comp, sync, e2e, result)
+
         def val_op(name, fn, extra_dev, extra_host):
             def call(q_in, *ex_in):
                 b_d = q_in[:, :7].contiguous() if self.floating else None
@@ -268,35 +325,17 @@ class TorchLoaded:
                 with torch.no_grad():
                     return fn(config(b_d, j_d), *ex_in)
 
-            if cuda:
-                captured = capture_cuda_graph(torch, call, [q, *extra_dev],
-                                              label=f"Articulus-Torch {name}")
-                if captured is not None:
-                    graph, static_in, static_out = captured
-                    pinned_in = [pq, *extra_host]
-
-                    def e2e(graph=graph, static_in=static_in, pinned_in=pinned_in,
-                            out=static_out):
-                        for s, p in zip(static_in, pinned_in):
-                            s.copy_(p, non_blocking=True)
-                        graph.replay()
-                        return out.detach().cpu().numpy()
-
-                    return Operation(graph.replay, sync, e2e,
-                                     lambda out=static_out: out.detach().cpu().numpy().astype(
-                                         np.float64))
-
-            def comp():
+            def eager_comp():
                 with torch.no_grad():
                     return fn(config(base0, joints0), *extra_dev)
 
-            def e2e():
+            def eager_e2e():
                 q_d = pq.to(device, non_blocking=True)
                 ex_d = [e.to(device, non_blocking=True) for e in extra_host]
                 return call(q_d, *ex_d).cpu().numpy()
 
-            return Operation(comp, sync, e2e if cuda else None,
-                             lambda: comp().detach().cpu().numpy().astype(np.float64))
+            return lazy_cuda_op(name, call, [q, *extra_dev], [pq, *extra_host],
+                                eager_comp, eager_e2e)
 
         def jvp_op(name, fn, extra_dev, extra_host):
             def call(q_in, d_in, *ex_in):
@@ -309,41 +348,23 @@ class TorchLoaded:
                     out = fn(config(b_d, joints), *duals)
                     return fwad.unpack_dual(out).tangent
 
-            if cuda:
-                captured = capture_cuda_graph(torch, call, [q, d, *extra_dev],
-                                              label=f"Articulus-Torch {name}")
-                if captured is not None:
-                    graph, static_in, static_out = captured
-                    pinned_in = [pq, pd, *extra_host]
-
-                    def e2e(graph=graph, static_in=static_in, pinned_in=pinned_in,
-                            out=static_out):
-                        for s, p in zip(static_in, pinned_in):
-                            s.copy_(p, non_blocking=True)
-                        graph.replay()
-                        return out.detach().cpu().numpy()
-
-                    return Operation(graph.replay, sync, e2e,
-                                     lambda out=static_out: out.detach().cpu().numpy().astype(
-                                         np.float64))
-
             dj_dev = d[:, jv:].contiguous() if self.floating else d
 
-            def comp():
+            def eager_comp():
                 with fwad.dual_level():
                     joints = fwad.make_dual(joints0, dj_dev)
                     duals = [fwad.make_dual(e, d) for e in extra_dev]
                     out = fn(config(base0, joints), *duals)
                     return fwad.unpack_dual(out).tangent
 
-            def e2e():
+            def eager_e2e():
                 q_d = pq.to(device, non_blocking=True)
                 d_d = pd.to(device, non_blocking=True)
                 ex_d = [e.to(device, non_blocking=True) for e in extra_host]
                 return call(q_d, d_d, *ex_d).cpu().numpy()
 
-            return Operation(comp, sync, e2e if cuda else None,
-                             lambda: comp().detach().cpu().numpy().astype(np.float64))
+            return lazy_cuda_op(name, call, [q, d, *extra_dev], [pq, pd, *extra_host],
+                                eager_comp, eager_e2e)
 
         def vjp_op(name, fn, extra_dev, extra_host):
             def call(q_in, d_in, *ex_in):
@@ -353,45 +374,21 @@ class TorchLoaded:
                 out = fn(config(b_d, j_d), *inputs)
                 return torch.autograd.grad((out,), [j_d, *inputs], (d_in,))
 
-            if cuda:
-                captured = capture_cuda_graph(torch, call, [q, d, *extra_dev],
-                                              label=f"Articulus-Torch {name}")
-                if captured is not None:
-                    graph, static_in, static_out = captured
-                    pinned_in = [pq, pd, *extra_host]
-
-                    def e2e(graph=graph, static_in=static_in, pinned_in=pinned_in,
-                            outs=static_out):
-                        for s, p in zip(static_in, pinned_in):
-                            s.copy_(p, non_blocking=True)
-                        graph.replay()
-                        return tuple(g.detach().cpu().numpy() for g in outs)
-
-                    return Operation(graph.replay, sync, e2e,
-                                     lambda outs=static_out: outs[0].detach().cpu().numpy().astype(
-                                         np.float64))
-
-            def comp():
+            def eager_comp():
                 joints = joints0.detach().requires_grad_(True)
                 inputs = [e.detach().requires_grad_(True) for e in extra_dev]
                 out = fn(config(base0, joints), *inputs)
                 return torch.autograd.grad((out,), [joints, *inputs], (d,))
 
-            def e2e():
+            def eager_e2e():
                 q_d = pq.to(device, non_blocking=True)
                 d_d = pd.to(device, non_blocking=True)
                 ex_d = [e.to(device, non_blocking=True) for e in extra_host]
                 grads = call(q_d, d_d, *ex_d)
                 return tuple(g.cpu().numpy() for g in grads)
 
-            return Operation(comp, sync, e2e if cuda else None,
-                             lambda: comp()[0].detach().cpu().numpy().astype(np.float64))
-
-        pq = torch.as_tensor(q_h).pin_memory() if cuda else None
-        pv = torch.as_tensor(v_h).pin_memory() if cuda else None
-        pa = torch.as_tensor(a_h).pin_memory() if cuda else None
-        ptau = torch.as_tensor(tau_h).pin_memory() if cuda else None
-        pd = torch.as_tensor(d_h).pin_memory() if cuda else None
+            return lazy_cuda_op(name, call, [q, d, *extra_dev], [pq, pd, *extra_host],
+                                eager_comp, eager_e2e, multi_out=True)
 
         return {
             "RNEA": val_op("RNEA", lambda c, v_, a_: at.rnea(m, c, v_, a_, **threads),

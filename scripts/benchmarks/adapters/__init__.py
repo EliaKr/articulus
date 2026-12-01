@@ -41,18 +41,26 @@ def capture_cuda_graph(torch, function, inputs, label: str = ""):
 
     Warms up twice before entering capture (so eager failures bail out cleanly without entering
     stream capture) and uses `thread_local` error mode. Returns `(graph, static, outputs)` or
-    `None` if capture is unsupported.
+    `None` if capture is unsupported (including OOM, freeing partial buffers so eager can try).
     """
-    static = [t.detach().clone() for t in inputs]
-    stream = torch.cuda.Stream()
-    stream.wait_stream(torch.cuda.current_stream())
+    static = None
+    graph = None
+    outputs = None
     try:
+        static = [t.detach().clone() for t in inputs]
+        stream = torch.cuda.Stream()
+        stream.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(stream):
             for _ in range(2):
                 function(*static)
         torch.cuda.current_stream().wait_stream(stream)
     except Exception:
-        torch.cuda.synchronize()
+        del static
+        try:
+            torch.cuda.synchronize()
+        except Exception:
+            pass
+        torch.cuda.empty_cache()
         return None
     try:
         graph = torch.cuda.CUDAGraph()
@@ -61,7 +69,12 @@ def capture_cuda_graph(torch, function, inputs, label: str = ""):
         torch.cuda.current_stream().wait_stream(stream)
         return graph, static, outputs
     except Exception as error:
-        torch.cuda.synchronize()
+        del graph, static, outputs
+        try:
+            torch.cuda.synchronize()
+        except Exception:
+            pass
+        torch.cuda.empty_cache()
         if label:
             print(f"NOTE {label}: CUDA graph capture failed, eager ({type(error).__name__})",
                   flush=True)

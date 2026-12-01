@@ -41,6 +41,10 @@ class Adapter:
     def supports(self, variant: str) -> bool:
         return not variant.endswith("-mimic")
 
+    def release(self) -> None:
+        if self.args.device == "cuda":
+            self.torch.cuda.empty_cache()
+
     def load(self, variant, urdf, floating, model, max_robots):
         bard = self.bard
         robot = bard.build_model_from_urdf(str(URDFS[urdf]), floating_base=floating).to(
@@ -110,6 +114,9 @@ class Loaded:
             if cuda:
                 torch.cuda.synchronize()
 
+        self.data = None
+        if cuda:
+            torch.cuda.empty_cache()
         data = bard.create_data(robot, max_batch_size=robots)
         self.data = data
 
@@ -157,9 +164,6 @@ class Loaded:
                 plan.append((cols, tuple(tangents)))
             return dims, plan
 
-        rnea_plan = make_dense_plan((robot.nq, robot.nv))
-        aba_plan = make_dense_plan((robot.nq, robot.nv, robot.nv))
-
         def dense_with_plan(f, primals, plan_spec, extra=()):
             dims, plan = plan_spec
             pieces = []
@@ -176,76 +180,91 @@ class Loaded:
             full = pieces[0] if len(pieces) == 1 else torch.cat(pieces, dim=-1)
             return list(torch.split(full, dims, dim=-1))
 
-        def dense_rnea(q_, v_, a_):
-            return dense_with_plan(rnea, (q_, v_), rnea_plan, extra=(a_,))
-
-        def dense_aba(q_, v_, tau_):
-            return dense_with_plan(aba, (q_, v_, tau_), aba_plan)
-
         q, v, a, tau, d, dq = (device[k] for k in "qvatdQ")
-        functions = {
-            "RNEA": lambda: rnea(q, v, a, data),
-            "ABA": lambda: aba(q, v, tau, data),
-            "CRBA": lambda: crba(q),
-            "RNEA-deriv": lambda: dense_rnea(q, v, a),
-            "ABA-deriv": lambda: dense_aba(q, v, tau),
-            "RNEA-jvp": lambda: jvp(rnea, (q, v, a), (dq, d, d)),
-            "ABA-jvp": lambda: jvp(aba, (q, v, tau), (dq, d, d)),
-            "M-matvec": lambda: torch.bmm(crba(q), d.unsqueeze(-1)).squeeze(-1),
-        }
         letters = {"RNEA": "qva", "ABA": "qvt", "CRBA": "q", "RNEA-deriv": "qva",
                    "ABA-deriv": "qvt", "RNEA-jvp": "qvaQd", "ABA-jvp": "qvtQd", "M-matvec": "qd"}
 
         operations = {}
-        for row, function in functions.items():
+        for row, row_letters in letters.items():
             is_jvp = row.endswith("-jvp")
             use_inf = not row.endswith(("-deriv", "-jvp"))
-            row_letters = letters[row]
+            can_graph = cuda and not (self.floating and row not in ("CRBA", "M-matvec"))
+            # Capture CUDA graphs (and build dense-derivative basis plans) lazily per row so only
+            # one row's graph pool / tangent buffers live in VRAM or host RAM at a time.
+            state = {"init": False, "captured": None, "plan": None}
 
-            def call_tuple(*args, row=row, row_letters=row_letters, use_inf=use_inf):
+            def get_plan(state=state, row=row):
+                if state["plan"] is None:
+                    if row == "RNEA-deriv":
+                        state["plan"] = make_dense_plan((robot.nq, robot.nv))
+                    elif row == "ABA-deriv":
+                        state["plan"] = make_dense_plan((robot.nq, robot.nv, robot.nv))
+                return state["plan"]
+
+            def call_row(x, row=row, get_plan=get_plan):
+                if row == "RNEA-deriv":
+                    return dense_with_plan(rnea, (x["q"], x["v"]), get_plan(), extra=(x["a"],))
+                if row == "ABA-deriv":
+                    return dense_with_plan(aba, (x["q"], x["v"], x["t"]), get_plan())
+                return self.call_with(row, x, rnea, aba, crba, jvp, None, None)
+
+            def call_tuple(*args, row_letters=row_letters, use_inf=use_inf, call_row=call_row):
                 x = dict(zip(row_letters, args))
                 with torch.inference_mode(mode=use_inf):
-                    return self.call_with(row, x, rnea, aba, crba, jvp, dense_rnea, dense_aba)
+                    return call_row(x)
 
-            captured = None
-            # Floating-base Bard TorchScript kinematics copies an unpinned CPU tensor to CUDA
-            # when v is passed (RNEA, ABA, *-deriv, *-jvp), which CUDA graph capture rejects.
-            if cuda and not (self.floating and row not in ("CRBA", "M-matvec")):
-                dev_in = [device[k] for k in row_letters]
-                captured = capture_cuda_graph(torch, call_tuple, dev_in, label=f"Bard {row}")
+            dev_in = [device[k] for k in row_letters]
+            pinned_in = [pinned[k] for k in row_letters] if cuda else []
+            dev_map = {k: device[k] for k in row_letters}
 
-            if captured is not None:
-                graph, static_in, static_out = captured
-                compute = graph.replay
-                result_fn = lambda row=row, out=static_out: self.checked(row, out)
-                pinned_in = [pinned[k] for k in row_letters]
-                e2e_outs = ((static_out[1],) if is_jvp
-                            else (static_out if isinstance(static_out, (list, tuple))
-                                  else (static_out,)))
+            def ensure(state=state, can_graph=can_graph, call_tuple=call_tuple, dev_in=dev_in,
+                       row=row, get_plan=get_plan):
+                if not state["init"]:
+                    state["init"] = True
+                    get_plan()
+                    if can_graph:
+                        state["captured"] = capture_cuda_graph(torch, call_tuple, dev_in,
+                                                               label=f"Bard {row}")
+                return state["captured"]
 
-                def end_to_end(graph=graph, static_in=static_in, pinned_in=pinned_in,
-                               e2e_outs=e2e_outs):
+            def compute(ensure=ensure, call_row=call_row, dev_map=dev_map, use_inf=use_inf):
+                cap = ensure()
+                if cap is not None:
+                    cap[0].replay()
+                    return cap[2]
+                with torch.inference_mode(mode=use_inf):
+                    return call_row(dev_map)
+
+            def result_fn(ensure=ensure, call_row=call_row, dev_map=dev_map, use_inf=use_inf,
+                          row=row):
+                cap = ensure()
+                if cap is not None:
+                    out = cap[2]
+                else:
+                    with torch.inference_mode(mode=use_inf):
+                        out = call_row(dev_map)
+                return self.checked(row, out)
+
+            def end_to_end(ensure=ensure, call_row=call_row, row_letters=row_letters,
+                           pinned_in=pinned_in, is_jvp=is_jvp, use_inf=use_inf):
+                cap = ensure()
+                if cap is not None:
+                    graph, static_in, static_out = cap
                     for s, p in zip(static_in, pinned_in):
                         s.copy_(p, non_blocking=True)
                     graph.replay()
+                    e2e_outs = ((static_out[1],) if is_jvp
+                                else (static_out if isinstance(static_out, (list, tuple))
+                                      else (static_out,)))
                     return [o.detach().cpu().numpy() for o in e2e_outs]
-            else:
-                def compute(function=function, use_inf=use_inf):
-                    with torch.inference_mode(mode=use_inf):
-                        return function()
-
-                result_fn = lambda row=row, compute=compute: self.checked(row, compute())
-
-                def end_to_end(row=row, row_letters=row_letters, is_jvp=is_jvp, use_inf=use_inf):
-                    placed = {k: pinned[k].to(self.adapter.device, non_blocking=True)
-                              for k in row_letters}
-                    with torch.inference_mode(mode=use_inf):
-                        out = self.call_with(row, placed, rnea, aba, crba, jvp, dense_rnea,
-                                             dense_aba)
-                    if is_jvp:
-                        out = (out[1],)
-                    return [o.detach().cpu().numpy()
-                            for o in (out if isinstance(out, (list, tuple)) else [out])]
+                placed = {k: p.to(self.adapter.device, non_blocking=True)
+                          for k, p in zip(row_letters, pinned_in)}
+                with torch.inference_mode(mode=use_inf):
+                    out = call_row(placed)
+                if is_jvp:
+                    out = (out[1],)
+                return [o.detach().cpu().numpy()
+                        for o in (out if isinstance(out, (list, tuple)) else [out])]
 
             operations[row] = Operation(compute, sync, end_to_end if cuda else None, result_fn)
         return operations

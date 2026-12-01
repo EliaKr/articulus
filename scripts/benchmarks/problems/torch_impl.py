@@ -710,7 +710,11 @@ class Problem:
                     print(f"NOTE {self.lib.name}: CUDA graph capture failed, running eagerly "
                           f"({type(error).__name__}: {str(error)[:200]})", flush=True)
                     self.graphs = False
-                    torch.cuda.synchronize()
+                    try:
+                        torch.cuda.synchronize()
+                    except Exception:
+                        pass
+                    torch.cuda.empty_cache()
             if self.graphs:
                 result = self._graph(inputs)
                 if end_to_end:
@@ -921,7 +925,11 @@ class GridTrajopt(_TorchTrajopt):
             except Exception as error:
                 print(f"NOTE GRiD {problem}: CUDA graph capture failed, eager "
                       f"({type(error).__name__})", flush=True)
-                torch.cuda.synchronize()
+                try:
+                    torch.cuda.synchronize()
+                except Exception:
+                    pass
+                torch.cuda.empty_cache()
 
     @torch.no_grad()
     def _compute(self, q, v, x):

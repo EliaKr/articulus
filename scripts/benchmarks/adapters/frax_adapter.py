@@ -44,6 +44,10 @@ class Adapter:
     def supports(self, variant: str) -> bool:
         return not variant.endswith("-mimic")
 
+    def release_model(self) -> None:
+        """Evict compiled XLA executables from the finished model before loading the next one."""
+        self.jax.clear_caches()
+
     def load(self, variant, urdf, floating, model, max_robots):
         # frax orders the joints breadth-first by default: give it Articulus's order.
         first = 2 if floating else 1
