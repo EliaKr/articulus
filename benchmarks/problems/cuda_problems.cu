@@ -538,71 +538,139 @@ namespace
         }
     }
 
-    // ---- Batched IK device helpers & kernels (1 thread per robot) ----
+    // ---- Batched IK device helpers & kernels (1 block per robot in shared memory) ----
 
-    template <class T> __device__ inline void dev_cholesky_factor(int n, T* L)
+    template <int kBlockThreads> __device__ inline void ik_sync()
     {
-        for (int i = 0; i < n; ++i) {
-            for (int j = 0; j <= i; ++j) {
-                T sum = L[i * n + j];
-                for (int k = 0; k < j; ++k) {
-                    sum -= L[i * n + k] * L[j * n + k];
-                }
-                if (i == j) {
-                    L[i * n + j] = (sum > T(0)) ? sqrt(sum) : T(0);
-                } else {
-                    L[i * n + j] = sum / L[j * n + j];
-                }
-            }
+        if constexpr (kBlockThreads == 32) {
+            __syncwarp();
+        } else {
+            __syncthreads();
         }
     }
 
-    template <class T>
-    __device__ inline void dev_cholesky_solve(int n, const T* L, const T* b, T* x)
+    __device__ inline void tri_index(int p, int& i, int& j)
     {
-        for (int i = 0; i < n; ++i) {
-            T sum = b[i];
-            for (int k = 0; k < i; ++k) {
-                sum -= L[i * n + k] * x[k];
-            }
-            x[i] = sum / L[i * n + i];
+        int row = static_cast<int>((sqrtf(8.0f * static_cast<float>(p) + 1.0f) - 1.0f) * 0.5f);
+        while ((row + 1) * (row + 2) / 2 <= p) {
+            ++row;
         }
-        for (int i = n - 1; i >= 0; --i) {
-            T sum = x[i];
-            for (int k = i + 1; k < n; ++k) {
-                sum -= L[k * n + i] * x[k];
+        while (row * (row + 1) / 2 > p) {
+            --row;
+        }
+        i = row;
+        j = p - row * (row + 1) / 2;
+    }
+
+    template <class T, int kBlockThreads>
+    __device__ inline void block_cholesky_solve(
+        int rows, int rows_pad, const T* s_L, const T* s_b, T* s_x)
+    {
+        const int tid = static_cast<int>(threadIdx.x);
+        if (rows <= 32) {
+            if (tid < 32) {
+                T x_lane = (tid < rows) ? s_b[tid] : T(0);
+                for (int k = 0; k < rows; ++k) {
+                    if (tid == k) {
+                        x_lane /= s_L[k * rows_pad + k];
+                    }
+                    const T xk = __shfl_sync(0xffffffffu, x_lane, k);
+                    if (tid > k && tid < rows) {
+                        x_lane -= s_L[tid * rows_pad + k] * xk;
+                    }
+                }
+                for (int k = rows - 1; k >= 0; --k) {
+                    if (tid == k) {
+                        x_lane /= s_L[k * rows_pad + k];
+                    }
+                    const T xk = __shfl_sync(0xffffffffu, x_lane, k);
+                    if (tid < k) {
+                        x_lane -= s_L[k * rows_pad + tid] * xk;
+                    }
+                }
+                if (tid < rows) {
+                    s_x[tid] = x_lane;
+                }
             }
-            x[i] = sum / L[i * n + i];
+            ik_sync<kBlockThreads>();
+            return;
+        }
+        for (int i = tid; i < rows; i += kBlockThreads) {
+            s_x[i] = s_b[i];
+        }
+        ik_sync<kBlockThreads>();
+        for (int k = 0; k < rows; ++k) {
+            if (tid == 0) {
+                s_x[k] /= s_L[k * rows_pad + k];
+            }
+            ik_sync<kBlockThreads>();
+            const T xk = s_x[k];
+            for (int i = k + 1 + tid; i < rows; i += kBlockThreads) {
+                s_x[i] -= s_L[i * rows_pad + k] * xk;
+            }
+            ik_sync<kBlockThreads>();
+        }
+        for (int k = rows - 1; k >= 0; --k) {
+            if (tid == 0) {
+                s_x[k] /= s_L[k * rows_pad + k];
+            }
+            ik_sync<kBlockThreads>();
+            const T xk = s_x[k];
+            for (int i = tid; i < k; i += kBlockThreads) {
+                s_x[i] -= s_L[k * rows_pad + i] * xk;
+            }
+            ik_sync<kBlockThreads>();
         }
     }
 
-    template <class T>
+    inline std::size_t ik_forward_smem_elems(int n_sites, int nv)
+    {
+        const int rows = 6 * n_sites;
+        const int nv_pad = nv | 1;
+        const int rows_pad = rows | 1;
+        const int l_or_tmp = std::max(rows * rows_pad, nv * 6);
+        return static_cast<std::size_t>(rows * nv_pad + l_or_tmp + n_sites * 9 + 2 * rows);
+    }
+
+    template <class T, int kBlockThreads>
     __global__ void ik_forward_step_kernel(int robots, int n_sites, int nv, T damping,
-        const T* pose, const T* local_all, const T* target_p, const T* target_r, T* jac_out,
-        T* L_out, T* step_out, T* dq_out)
+        const T* pose, const T* local_all, const T* target_p, const T* target_r, T* L_out,
+        T* step_out, T* dq_out)
     {
-        const int r = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+        const int r = static_cast<int>(blockIdx.x);
         if (r >= robots) {
             return;
         }
+        const int tid = static_cast<int>(threadIdx.x);
         const int rows = 6 * n_sites;
-        T* jac = jac_out + static_cast<std::size_t>(r) * rows * nv;
-        T* L = L_out + static_cast<std::size_t>(r) * rows * rows;
-        T* step = step_out + static_cast<std::size_t>(r) * rows;
-        T* dq = dq_out + static_cast<std::size_t>(r) * nv;
+        const int nv_pad = nv | 1;
+        const int rows_pad = rows | 1;
+        const int l_or_tmp = (rows * rows_pad > nv * 6) ? (rows * rows_pad) : (nv * 6);
+        const int n_tri = rows * (rows + 1) / 2;
 
-        // Error vector fits in registers/local (rows <= 24).
-        T err[32];
-        for (int f = 0; f < n_sites; ++f) {
+        extern __shared__ unsigned char smem_raw[];
+        T* smem = reinterpret_cast<T*>(smem_raw);
+        T* s_jac = smem;
+        T* s_L = s_jac + rows * nv_pad; // Also reused as s_tmp during local_all loads
+        T* s_R = s_L + l_or_tmp;
+        T* s_err = s_R + n_sites * 9;
+        T* s_step = s_err + rows;
+
+        // 1. Load site poses and compute task-space errors.
+        for (int f = tid; f < n_sites; f += kBlockThreads) {
             const T* pf = pose + (static_cast<std::size_t>(r) * n_sites + f) * 12;
             const T* R = pf;
             const T* p = pf + 9;
             const T* tp = target_p + (static_cast<std::size_t>(r) * n_sites + f) * 3;
             const T* tr = target_r + (static_cast<std::size_t>(r) * n_sites + f) * 9;
+            T* sR = s_R + f * 9;
+            for (int k = 0; k < 9; ++k) {
+                sR[k] = R[k];
+            }
 
-            err[f * 6 + 0] = tp[0] - p[0];
-            err[f * 6 + 1] = tp[1] - p[1];
-            err[f * 6 + 2] = tp[2] - p[2];
+            s_err[f * 6 + 0] = tp[0] - p[0];
+            s_err[f * 6 + 1] = tp[1] - p[1];
+            s_err[f * 6 + 2] = tp[2] - p[2];
 
             // rel = tr * R^T; err_ang = 0.5 * vee(rel - rel^T)
             const T rel21 = tr[6] * R[3] + tr[7] * R[4] + tr[8] * R[5];
@@ -611,51 +679,98 @@ namespace
             const T rel20 = tr[6] * R[0] + tr[7] * R[1] + tr[8] * R[2];
             const T rel10 = tr[3] * R[0] + tr[4] * R[1] + tr[5] * R[2];
             const T rel01 = tr[0] * R[3] + tr[1] * R[4] + tr[2] * R[5];
-            err[f * 6 + 3] = T(0.5) * (rel21 - rel12);
-            err[f * 6 + 4] = T(0.5) * (rel02 - rel20);
-            err[f * 6 + 5] = T(0.5) * (rel10 - rel01);
+            s_err[f * 6 + 3] = T(0.5) * (rel21 - rel12);
+            s_err[f * 6 + 4] = T(0.5) * (rel02 - rel20);
+            s_err[f * 6 + 5] = T(0.5) * (rel10 - rel01);
+        }
+        ik_sync<kBlockThreads>();
 
-            // local_f: frame_jacobian column-major layout [(r * nv + c) * 6 + row],
-            // row 0..2 angular, row 3..5 linear.
+        // 2. Coalesced load of local frame Jacobians and rotate into world-aligned s_jac.
+        for (int f = 0; f < n_sites; ++f) {
             const T* loc = local_all
                 + (static_cast<std::size_t>(f) * robots + r) * static_cast<std::size_t>(nv) * 6;
-            for (int c = 0; c < nv; ++c) {
-                const T* lc = loc + c * 6;
+            for (int idx = tid; idx < nv * 6; idx += kBlockThreads) {
+                s_L[idx] = loc[idx];
+            }
+            ik_sync<kBlockThreads>();
+            const T* R = s_R + f * 9;
+            for (int c = tid; c < nv; c += kBlockThreads) {
+                const T* lc = s_L + c * 6;
                 const T a0 = lc[0], a1 = lc[1], a2 = lc[2];
                 const T l0 = lc[3], l1 = lc[4], l2 = lc[5];
-                jac[(f * 6 + 0) * nv + c] = R[0] * l0 + R[1] * l1 + R[2] * l2;
-                jac[(f * 6 + 1) * nv + c] = R[3] * l0 + R[4] * l1 + R[5] * l2;
-                jac[(f * 6 + 2) * nv + c] = R[6] * l0 + R[7] * l1 + R[8] * l2;
-                jac[(f * 6 + 3) * nv + c] = R[0] * a0 + R[1] * a1 + R[2] * a2;
-                jac[(f * 6 + 4) * nv + c] = R[3] * a0 + R[4] * a1 + R[5] * a2;
-                jac[(f * 6 + 5) * nv + c] = R[6] * a0 + R[7] * a1 + R[8] * a2;
+                s_jac[(f * 6 + 0) * nv_pad + c] = R[0] * l0 + R[1] * l1 + R[2] * l2;
+                s_jac[(f * 6 + 1) * nv_pad + c] = R[3] * l0 + R[4] * l1 + R[5] * l2;
+                s_jac[(f * 6 + 2) * nv_pad + c] = R[6] * l0 + R[7] * l1 + R[8] * l2;
+                s_jac[(f * 6 + 3) * nv_pad + c] = R[0] * a0 + R[1] * a1 + R[2] * a2;
+                s_jac[(f * 6 + 4) * nv_pad + c] = R[3] * a0 + R[4] * a1 + R[5] * a2;
+                s_jac[(f * 6 + 5) * nv_pad + c] = R[6] * a0 + R[7] * a1 + R[8] * a2;
             }
+            ik_sync<kBlockThreads>();
         }
 
-        // A = J * J^T + damping * I (lower triangle into L), then factor + solve.
-        for (int i = 0; i < rows; ++i) {
-            const T* ji = jac + i * nv;
-            for (int j = 0; j <= i; ++j) {
-                const T* jj = jac + j * nv;
-                T s = T(0);
-                for (int c = 0; c < nv; ++c) {
-                    s += ji[c] * jj[c];
-                }
-                if (i == j) {
-                    s += damping;
-                }
-                L[i * rows + j] = s;
+        // 3. Lower triangle of A = J * J^T + damping * I into s_L.
+        for (int p = tid; p < n_tri; p += kBlockThreads) {
+            int i, j;
+            tri_index(p, i, j);
+            const T* ji = s_jac + i * nv_pad;
+            const T* jj = s_jac + j * nv_pad;
+            T s = T(0);
+            for (int c = 0; c < nv; ++c) {
+                s += ji[c] * jj[c];
             }
+            if (i == j) {
+                s += damping;
+            }
+            s_L[i * rows_pad + j] = s;
         }
-        dev_cholesky_factor(rows, L);
-        dev_cholesky_solve(rows, L, err, step);
+        ik_sync<kBlockThreads>();
 
-        for (int c = 0; c < nv; ++c) {
+        // 4. Parallel right-looking Cholesky factorization in shared memory.
+        for (int k = 0; k < rows; ++k) {
+            if (tid == 0) {
+                const T d = s_L[k * rows_pad + k];
+                s_L[k * rows_pad + k] = (d > T(0)) ? sqrt(d) : T(0);
+            }
+            ik_sync<kBlockThreads>();
+            const T diag = s_L[k * rows_pad + k];
+            const T inv_diag = (diag > T(0)) ? (T(1) / diag) : T(0);
+            for (int i = k + 1 + tid; i < rows; i += kBlockThreads) {
+                s_L[i * rows_pad + k] *= inv_diag;
+            }
+            ik_sync<kBlockThreads>();
+            const int rem = rows - 1 - k;
+            const int rem_tri = rem * (rem + 1) / 2;
+            for (int p = tid; p < rem_tri; p += kBlockThreads) {
+                int ri, rj;
+                tri_index(p, ri, rj);
+                const int i = k + 1 + ri;
+                const int j = k + 1 + rj;
+                s_L[i * rows_pad + j] -= s_L[i * rows_pad + k] * s_L[j * rows_pad + k];
+            }
+            ik_sync<kBlockThreads>();
+        }
+
+        // 5. Coalesced store of packed lower-triangular L and solve L L^T step = err.
+        T* L_dst = L_out + static_cast<std::size_t>(r) * n_tri;
+        for (int p = tid; p < n_tri; p += kBlockThreads) {
+            int i, j;
+            tri_index(p, i, j);
+            L_dst[p] = s_L[i * rows_pad + j];
+        }
+        block_cholesky_solve<T, kBlockThreads>(rows, rows_pad, s_L, s_err, s_step);
+
+        // 6. Coalesced write of step and dq = J^T * step.
+        T* step_dst = step_out + static_cast<std::size_t>(r) * rows;
+        for (int i = tid; i < rows; i += kBlockThreads) {
+            step_dst[i] = s_step[i];
+        }
+        T* dq_dst = dq_out + static_cast<std::size_t>(r) * nv;
+        for (int c = tid; c < nv; c += kBlockThreads) {
             T s = T(0);
             for (int i = 0; i < rows; ++i) {
-                s += jac[i * nv + c] * step[i];
+                s += s_jac[i * nv_pad + c] * s_step[i];
             }
-            dq[c] = s;
+            dq_dst[c] = s;
         }
     }
 
@@ -677,49 +792,140 @@ namespace
         }
     }
 
-    template <class T>
+    inline std::size_t ik_backward_smem_elems(int n_sites, int nv)
+    {
+        const int rows = 6 * n_sites;
+        const int nv_pad = nv | 1;
+        const int rows_pad = rows | 1;
+        const int l_or_tmp = std::max(rows * rows_pad, nv * 6);
+        return static_cast<std::size_t>(
+            rows * nv_pad + l_or_tmp + n_sites * 9 + 4 * rows + 3 * nv + n_sites * 12);
+    }
+
+    template <class T, int kBlockThreads>
     __global__ void ik_backward_step_kernel(int robots, int n_sites, int nv, const T* pose,
-        const T* local_all, const T* jac_all, const T* L_all, const T* step_all, const T* dq_all,
+        const T* local_all, const T* L_all, const T* step_all, const T* dq_all,
         const T* dq_bar_all, const T* target_r, T* target_p_bar, T* target_r_bar, T* local_bar_all,
         T* pose_bar_all)
     {
-        const int r = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+        const int r = static_cast<int>(blockIdx.x);
         if (r >= robots) {
             return;
         }
+        const int tid = static_cast<int>(threadIdx.x);
         const int rows = 6 * n_sites;
-        const T* jac = jac_all + static_cast<std::size_t>(r) * rows * nv;
-        const T* L = L_all + static_cast<std::size_t>(r) * rows * rows;
-        const T* step = step_all + static_cast<std::size_t>(r) * rows;
-        const T* dq = dq_all + static_cast<std::size_t>(r) * nv;
-        const T* dq_bar = dq_bar_all + static_cast<std::size_t>(r) * nv;
+        const int nv_pad = nv | 1;
+        const int rows_pad = rows | 1;
+        const int l_or_tmp = (rows * rows_pad > nv * 6) ? (rows * rows_pad) : (nv * 6);
+        const int n_tri = rows * (rows + 1) / 2;
 
-        T rhs[32];
-        T err_bar[32];
-        for (int i = 0; i < rows; ++i) {
-            const T* ji = jac + i * nv;
+        extern __shared__ unsigned char smem_raw[];
+        T* smem = reinterpret_cast<T*>(smem_raw);
+        T* s_jac = smem;
+        T* s_L = s_jac + rows * nv_pad; // Also reused as s_tmp for local_all / local_bar
+        T* s_R = s_L + l_or_tmp;
+        T* s_step = s_R + n_sites * 9;
+        T* s_rhs = s_step + rows; // Also reused for s_mu_w
+        T* s_err_bar = s_rhs + rows;
+        T* s_md_w = s_err_bar + rows;
+        T* s_dq = s_md_w + rows;
+        T* s_dq_bar = s_dq + nv;
+        T* s_u = s_dq_bar + nv;
+        T* s_rvecs = s_u + nv; // n_sites * 12: [r_sl(3), r_el(3), r_sa(3), r_ea(3)]
+
+        // 1. Coalesced loads of R, step, dq, dq_bar.
+        for (int f = tid; f < n_sites; f += kBlockThreads) {
+            const T* R = pose + (static_cast<std::size_t>(r) * n_sites + f) * 12;
+            T* sR = s_R + f * 9;
+            for (int k = 0; k < 9; ++k) {
+                sR[k] = R[k];
+            }
+        }
+        const T* step_src = step_all + static_cast<std::size_t>(r) * rows;
+        for (int i = tid; i < rows; i += kBlockThreads) {
+            s_step[i] = step_src[i];
+        }
+        const T* dq_src = dq_all + static_cast<std::size_t>(r) * nv;
+        const T* dq_bar_src = dq_bar_all + static_cast<std::size_t>(r) * nv;
+        for (int c = tid; c < nv; c += kBlockThreads) {
+            s_dq[c] = dq_src[c];
+            s_dq_bar[c] = dq_bar_src[c];
+        }
+        ik_sync<kBlockThreads>();
+
+        // 2. Coalesced load of local_all and reconstruct world-aligned s_jac.
+        for (int f = 0; f < n_sites; ++f) {
+            const T* loc = local_all
+                + (static_cast<std::size_t>(f) * robots + r) * static_cast<std::size_t>(nv) * 6;
+            for (int idx = tid; idx < nv * 6; idx += kBlockThreads) {
+                s_L[idx] = loc[idx];
+            }
+            ik_sync<kBlockThreads>();
+            const T* R = s_R + f * 9;
+            for (int c = tid; c < nv; c += kBlockThreads) {
+                const T* lc = s_L + c * 6;
+                const T a0 = lc[0], a1 = lc[1], a2 = lc[2];
+                const T l0 = lc[3], l1 = lc[4], l2 = lc[5];
+                s_jac[(f * 6 + 0) * nv_pad + c] = R[0] * l0 + R[1] * l1 + R[2] * l2;
+                s_jac[(f * 6 + 1) * nv_pad + c] = R[3] * l0 + R[4] * l1 + R[5] * l2;
+                s_jac[(f * 6 + 2) * nv_pad + c] = R[6] * l0 + R[7] * l1 + R[8] * l2;
+                s_jac[(f * 6 + 3) * nv_pad + c] = R[0] * a0 + R[1] * a1 + R[2] * a2;
+                s_jac[(f * 6 + 4) * nv_pad + c] = R[3] * a0 + R[4] * a1 + R[5] * a2;
+                s_jac[(f * 6 + 5) * nv_pad + c] = R[6] * a0 + R[7] * a1 + R[8] * a2;
+            }
+            ik_sync<kBlockThreads>();
+        }
+
+        // 3. Coalesced load of packed lower-triangular L and compute rhs = J * dq_bar.
+        const T* L_src = L_all + static_cast<std::size_t>(r) * n_tri;
+        for (int p = tid; p < n_tri; p += kBlockThreads) {
+            int i, j;
+            tri_index(p, i, j);
+            s_L[i * rows_pad + j] = L_src[p];
+        }
+        for (int i = tid; i < rows; i += kBlockThreads) {
+            const T* ji = s_jac + i * nv_pad;
             T s = T(0);
             for (int c = 0; c < nv; ++c) {
-                s += ji[c] * dq_bar[c];
+                s += ji[c] * s_dq_bar[c];
             }
-            rhs[i] = s;
+            s_rhs[i] = s;
         }
-        dev_cholesky_solve(rows, L, rhs, err_bar);
+        ik_sync<kBlockThreads>();
 
-        // u = dq_bar - J^T * err_bar
-        T u[64];
-        for (int c = 0; c < nv; ++c) {
+        // 4. Solve L L^T err_bar = rhs.
+        block_cholesky_solve<T, kBlockThreads>(rows, rows_pad, s_L, s_rhs, s_err_bar);
+
+        // 5. u = dq_bar - J^T * err_bar.
+        for (int c = tid; c < nv; c += kBlockThreads) {
             T s = T(0);
             for (int i = 0; i < rows; ++i) {
-                s += jac[i * nv + c] * err_bar[i];
+                s += s_jac[i * nv_pad + c] * s_err_bar[i];
             }
-            u[c] = dq_bar[c] - s;
+            s_u[c] = s_dq_bar[c] - s;
         }
+        ik_sync<kBlockThreads>();
 
-        for (int f = 0; f < n_sites; ++f) {
-            const T* R = pose + (static_cast<std::size_t>(r) * n_sites + f) * 12;
-            const T* eb = err_bar + f * 6;
-            const T* st = step + f * 6;
+        // 6. Compute world-aligned J * u (into s_rhs) and J * dq (into s_md_w).
+        for (int i = tid; i < rows; i += kBlockThreads) {
+            const T* ji = s_jac + i * nv_pad;
+            T su = T(0);
+            T sd = T(0);
+            for (int c = 0; c < nv; ++c) {
+                const T jic = ji[c];
+                su += jic * s_u[c];
+                sd += jic * s_dq[c];
+            }
+            s_rhs[i] = su;
+            s_md_w[i] = sd;
+        }
+        ik_sync<kBlockThreads>();
+
+        // 7. Per-site gradients (tpb, trb, pose_bar) and cache r_sl/r_el/r_sa/r_ea.
+        for (int f = tid; f < n_sites; f += kBlockThreads) {
+            const T* R = s_R + f * 9;
+            const T* eb = s_err_bar + f * 6;
+            const T* st = s_step + f * 6;
             const T* tr = target_r + (static_cast<std::size_t>(r) * n_sites + f) * 9;
             T* tpb = target_p_bar + (static_cast<std::size_t>(r) * n_sites + f) * 3;
             T* trb = target_r_bar + (static_cast<std::size_t>(r) * n_sites + f) * 9;
@@ -741,38 +947,27 @@ namespace
             }
 
             // R^T * s_lin, R^T * (-e_lin), R^T * s_ang, R^T * (-e_ang)
-            T r_sl[3], r_el[3], r_sa[3], r_ea[3];
+            T* rv = s_rvecs + f * 12;
             for (int i = 0; i < 3; ++i) {
-                r_sl[i] = R[0 * 3 + i] * st[0] + R[1 * 3 + i] * st[1] + R[2 * 3 + i] * st[2];
-                r_el[i] = -(R[0 * 3 + i] * eb[0] + R[1 * 3 + i] * eb[1] + R[2 * 3 + i] * eb[2]);
-                r_sa[i] = R[0 * 3 + i] * st[3] + R[1 * 3 + i] * st[4] + R[2 * 3 + i] * st[5];
-                r_ea[i] = -(R[0 * 3 + i] * eb[3] + R[1 * 3 + i] * eb[4] + R[2 * 3 + i] * eb[5]);
+                rv[0 + i] = R[0 * 3 + i] * st[0] + R[1 * 3 + i] * st[1] + R[2 * 3 + i] * st[2];
+                rv[3 + i] = -(R[0 * 3 + i] * eb[0] + R[1 * 3 + i] * eb[1] + R[2 * 3 + i] * eb[2]);
+                rv[6 + i] = R[0 * 3 + i] * st[3] + R[1 * 3 + i] * st[4] + R[2 * 3 + i] * st[5];
+                rv[9 + i] = -(R[0 * 3 + i] * eb[3] + R[1 * 3 + i] * eb[4] + R[2 * 3 + i] * eb[5]);
             }
 
-            // local_bar in column-major layout [(r * nv + c) * 6 + row] (angular 0..2, linear 3..5)
-            // Also accumulate moved_u = local * u, moved_dq = local * dq.
-            const T* loc = local_all
-                + (static_cast<std::size_t>(f) * robots + r) * static_cast<std::size_t>(nv) * 6;
-            T* lbar = local_bar_all
-                + (static_cast<std::size_t>(f) * robots + r) * static_cast<std::size_t>(nv) * 6;
-            T mu[6] = { T(0), T(0), T(0), T(0), T(0), T(0) };
-            T md[6] = { T(0), T(0), T(0), T(0), T(0), T(0) };
-            for (int c = 0; c < nv; ++c) {
-                const T uc = u[c];
-                const T dc = dq[c];
-                T* lbc = lbar + c * 6;
-                lbc[0] = r_sa[0] * uc + r_ea[0] * dc;
-                lbc[1] = r_sa[1] * uc + r_ea[1] * dc;
-                lbc[2] = r_sa[2] * uc + r_ea[2] * dc;
-                lbc[3] = r_sl[0] * uc + r_el[0] * dc;
-                lbc[4] = r_sl[1] * uc + r_el[1] * dc;
-                lbc[5] = r_sl[2] * uc + r_el[2] * dc;
-
-                const T* lc = loc + c * 6;
-                for (int k = 0; k < 6; ++k) {
-                    mu[k] += lc[k] * uc;
-                    md[k] += lc[k] * dc;
-                }
+            // Recover local moved_u = local * u and moved_dq = local * dq via R^T * (J * v).
+            const T* mu_w = s_rhs + f * 6;
+            const T* md_w = s_md_w + f * 6;
+            T mu[6], md[6];
+            for (int i = 0; i < 3; ++i) {
+                mu[0 + i]
+                    = R[0 * 3 + i] * mu_w[3] + R[1 * 3 + i] * mu_w[4] + R[2 * 3 + i] * mu_w[5];
+                mu[3 + i]
+                    = R[0 * 3 + i] * mu_w[0] + R[1 * 3 + i] * mu_w[1] + R[2 * 3 + i] * mu_w[2];
+                md[0 + i]
+                    = R[0 * 3 + i] * md_w[3] + R[1 * 3 + i] * md_w[4] + R[2 * 3 + i] * md_w[5];
+                md[3 + i]
+                    = R[0 * 3 + i] * md_w[0] + R[1 * 3 + i] * md_w[1] + R[2 * 3 + i] * md_w[2];
             }
 
             // R_bar = -(rb * tr) + outer(s_lin, mu_lin) + outer(-e_lin, md_lin)
@@ -798,10 +993,265 @@ namespace
             pb[0] = M[2 * 3 + 1] - M[1 * 3 + 2];
             pb[1] = M[0 * 3 + 2] - M[2 * 3 + 0];
             pb[2] = M[1 * 3 + 0] - M[0 * 3 + 1];
-            pb[3] = r_el[0];
-            pb[4] = r_el[1];
-            pb[5] = r_el[2];
+            pb[3] = rv[3 + 0];
+            pb[4] = rv[3 + 1];
+            pb[5] = rv[3 + 2];
         }
+        ik_sync<kBlockThreads>();
+
+        // 8. Coalesced write of local_bar_all via s_L staging buffer.
+        for (int f = 0; f < n_sites; ++f) {
+            const T* rv = s_rvecs + f * 12;
+            const T* r_sl = rv + 0;
+            const T* r_el = rv + 3;
+            const T* r_sa = rv + 6;
+            const T* r_ea = rv + 9;
+            for (int c = tid; c < nv; c += kBlockThreads) {
+                const T uc = s_u[c];
+                const T dc = s_dq[c];
+                T* lbc = s_L + c * 6;
+                lbc[0] = r_sa[0] * uc + r_ea[0] * dc;
+                lbc[1] = r_sa[1] * uc + r_ea[1] * dc;
+                lbc[2] = r_sa[2] * uc + r_ea[2] * dc;
+                lbc[3] = r_sl[0] * uc + r_el[0] * dc;
+                lbc[4] = r_sl[1] * uc + r_el[1] * dc;
+                lbc[5] = r_sl[2] * uc + r_el[2] * dc;
+            }
+            ik_sync<kBlockThreads>();
+            T* lbar = local_bar_all
+                + (static_cast<std::size_t>(f) * robots + r) * static_cast<std::size_t>(nv) * 6;
+            for (int idx = tid; idx < nv * 6; idx += kBlockThreads) {
+                lbar[idx] = s_L[idx];
+            }
+            ik_sync<kBlockThreads>();
+        }
+    }
+
+    // 1-thread-per-robot path for tiny single-site problems (n_sites == 1, nv <= 16) at large N,
+    // keeping full 32-lane warp utilization (important for FP64 throughput on Panda).
+    template <class T>
+    __global__ void ik_forward_step_small_kernel(int robots, int nv, T damping, const T* pose,
+        const T* local_all, const T* target_p, const T* target_r, T* L_out, T* step_out, T* dq_out)
+    {
+        const int r = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+        if (r >= robots) {
+            return;
+        }
+        const T* pf = pose + static_cast<std::size_t>(r) * 12;
+        const T* R = pf;
+        const T* p = pf + 9;
+        const T* tp = target_p + static_cast<std::size_t>(r) * 3;
+        const T* tr = target_r + static_cast<std::size_t>(r) * 9;
+
+        T err[6];
+        err[0] = tp[0] - p[0];
+        err[1] = tp[1] - p[1];
+        err[2] = tp[2] - p[2];
+        const T rel21 = tr[6] * R[3] + tr[7] * R[4] + tr[8] * R[5];
+        const T rel12 = tr[3] * R[6] + tr[4] * R[7] + tr[5] * R[8];
+        const T rel02 = tr[0] * R[6] + tr[1] * R[7] + tr[2] * R[8];
+        const T rel20 = tr[6] * R[0] + tr[7] * R[1] + tr[8] * R[2];
+        const T rel10 = tr[3] * R[0] + tr[4] * R[1] + tr[5] * R[2];
+        const T rel01 = tr[0] * R[3] + tr[1] * R[4] + tr[2] * R[5];
+        err[3] = T(0.5) * (rel21 - rel12);
+        err[4] = T(0.5) * (rel02 - rel20);
+        err[5] = T(0.5) * (rel10 - rel01);
+
+        const T* loc = local_all + static_cast<std::size_t>(r) * nv * 6;
+        T jac[6 * 16];
+        for (int c = 0; c < nv; ++c) {
+            const T* lc = loc + c * 6;
+            const T a0 = lc[0], a1 = lc[1], a2 = lc[2];
+            const T l0 = lc[3], l1 = lc[4], l2 = lc[5];
+            jac[0 * 16 + c] = R[0] * l0 + R[1] * l1 + R[2] * l2;
+            jac[1 * 16 + c] = R[3] * l0 + R[4] * l1 + R[5] * l2;
+            jac[2 * 16 + c] = R[6] * l0 + R[7] * l1 + R[8] * l2;
+            jac[3 * 16 + c] = R[0] * a0 + R[1] * a1 + R[2] * a2;
+            jac[4 * 16 + c] = R[3] * a0 + R[4] * a1 + R[5] * a2;
+            jac[5 * 16 + c] = R[6] * a0 + R[7] * a1 + R[8] * a2;
+        }
+
+        T L[36];
+        for (int i = 0; i < 6; ++i) {
+            for (int j = 0; j <= i; ++j) {
+                T s = T(0);
+                for (int c = 0; c < nv; ++c) {
+                    s += jac[i * 16 + c] * jac[j * 16 + c];
+                }
+                if (i == j) {
+                    s += damping;
+                }
+                for (int k = 0; k < j; ++k) {
+                    s -= L[i * 6 + k] * L[j * 6 + k];
+                }
+                L[i * 6 + j] = (i == j) ? ((s > T(0)) ? sqrt(s) : T(0)) : (s / L[j * 6 + j]);
+            }
+        }
+        T* L_dst = L_out + static_cast<std::size_t>(r) * 21;
+        int idx = 0;
+        for (int i = 0; i < 6; ++i) {
+            for (int j = 0; j <= i; ++j) {
+                L_dst[idx++] = L[i * 6 + j];
+            }
+        }
+        T step[6];
+        for (int i = 0; i < 6; ++i) {
+            T s = err[i];
+            for (int k = 0; k < i; ++k) {
+                s -= L[i * 6 + k] * step[k];
+            }
+            step[i] = s / L[i * 6 + i];
+        }
+        for (int i = 5; i >= 0; --i) {
+            T s = step[i];
+            for (int k = i + 1; k < 6; ++k) {
+                s -= L[k * 6 + i] * step[k];
+            }
+            step[i] = s / L[i * 6 + i];
+        }
+        T* step_dst = step_out + static_cast<std::size_t>(r) * 6;
+        for (int i = 0; i < 6; ++i) {
+            step_dst[i] = step[i];
+        }
+        T* dq_dst = dq_out + static_cast<std::size_t>(r) * nv;
+        for (int c = 0; c < nv; ++c) {
+            T s = T(0);
+            for (int i = 0; i < 6; ++i) {
+                s += jac[i * 16 + c] * step[i];
+            }
+            dq_dst[c] = s;
+        }
+    }
+
+    template <class T>
+    __global__ void ik_backward_step_small_kernel(int robots, int nv, const T* pose,
+        const T* local_all, const T* L_all, const T* step_all, const T* dq_all,
+        const T* dq_bar_all, const T* target_r, T* target_p_bar, T* target_r_bar, T* local_bar_all,
+        T* pose_bar_all)
+    {
+        const int r = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+        if (r >= robots) {
+            return;
+        }
+        const T* R = pose + static_cast<std::size_t>(r) * 12;
+        const T* loc = local_all + static_cast<std::size_t>(r) * nv * 6;
+        const T* L_src = L_all + static_cast<std::size_t>(r) * 21;
+        const T* st = step_all + static_cast<std::size_t>(r) * 6;
+        const T* dq = dq_all + static_cast<std::size_t>(r) * nv;
+        const T* dq_bar = dq_bar_all + static_cast<std::size_t>(r) * nv;
+
+        T jac[6 * 16];
+        for (int c = 0; c < nv; ++c) {
+            const T* lc = loc + c * 6;
+            const T a0 = lc[0], a1 = lc[1], a2 = lc[2];
+            const T l0 = lc[3], l1 = lc[4], l2 = lc[5];
+            jac[0 * 16 + c] = R[0] * l0 + R[1] * l1 + R[2] * l2;
+            jac[1 * 16 + c] = R[3] * l0 + R[4] * l1 + R[5] * l2;
+            jac[2 * 16 + c] = R[6] * l0 + R[7] * l1 + R[8] * l2;
+            jac[3 * 16 + c] = R[0] * a0 + R[1] * a1 + R[2] * a2;
+            jac[4 * 16 + c] = R[3] * a0 + R[4] * a1 + R[5] * a2;
+            jac[5 * 16 + c] = R[6] * a0 + R[7] * a1 + R[8] * a2;
+        }
+
+        T L[36];
+        int idx = 0;
+        for (int i = 0; i < 6; ++i) {
+            for (int j = 0; j <= i; ++j) {
+                L[i * 6 + j] = L_src[idx++];
+            }
+        }
+        T eb[6];
+        for (int i = 0; i < 6; ++i) {
+            T s = T(0);
+            for (int c = 0; c < nv; ++c) {
+                s += jac[i * 16 + c] * dq_bar[c];
+            }
+            for (int k = 0; k < i; ++k) {
+                s -= L[i * 6 + k] * eb[k];
+            }
+            eb[i] = s / L[i * 6 + i];
+        }
+        for (int i = 5; i >= 0; --i) {
+            T s = eb[i];
+            for (int k = i + 1; k < 6; ++k) {
+                s -= L[k * 6 + i] * eb[k];
+            }
+            eb[i] = s / L[i * 6 + i];
+        }
+
+        T u[16];
+        for (int c = 0; c < nv; ++c) {
+            T s = T(0);
+            for (int i = 0; i < 6; ++i) {
+                s += jac[i * 16 + c] * eb[i];
+            }
+            u[c] = dq_bar[c] - s;
+        }
+
+        const T* tr = target_r + static_cast<std::size_t>(r) * 9;
+        T* tpb = target_p_bar + static_cast<std::size_t>(r) * 3;
+        T* trb = target_r_bar + static_cast<std::size_t>(r) * 9;
+        tpb[0] += eb[0];
+        tpb[1] += eb[1];
+        tpb[2] += eb[2];
+
+        const T wx = T(0.5) * eb[3], wy = T(0.5) * eb[4], wz = T(0.5) * eb[5];
+        const T rb[9] = { T(0), -wz, wy, wz, T(0), -wx, -wy, wx, T(0) };
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                trb[i * 3 + j] += rb[i * 3 + 0] * R[0 * 3 + j] + rb[i * 3 + 1] * R[1 * 3 + j]
+                    + rb[i * 3 + 2] * R[2 * 3 + j];
+            }
+        }
+        T r_sl[3], r_el[3], r_sa[3], r_ea[3];
+        for (int i = 0; i < 3; ++i) {
+            r_sl[i] = R[0 * 3 + i] * st[0] + R[1 * 3 + i] * st[1] + R[2 * 3 + i] * st[2];
+            r_el[i] = -(R[0 * 3 + i] * eb[0] + R[1 * 3 + i] * eb[1] + R[2 * 3 + i] * eb[2]);
+            r_sa[i] = R[0 * 3 + i] * st[3] + R[1 * 3 + i] * st[4] + R[2 * 3 + i] * st[5];
+            r_ea[i] = -(R[0 * 3 + i] * eb[3] + R[1 * 3 + i] * eb[4] + R[2 * 3 + i] * eb[5]);
+        }
+        T* lbar = local_bar_all + static_cast<std::size_t>(r) * nv * 6;
+        T mu[6] = { T(0), T(0), T(0), T(0), T(0), T(0) };
+        T md[6] = { T(0), T(0), T(0), T(0), T(0), T(0) };
+        for (int c = 0; c < nv; ++c) {
+            const T uc = u[c];
+            const T dc = dq[c];
+            T* lbc = lbar + c * 6;
+            lbc[0] = r_sa[0] * uc + r_ea[0] * dc;
+            lbc[1] = r_sa[1] * uc + r_ea[1] * dc;
+            lbc[2] = r_sa[2] * uc + r_ea[2] * dc;
+            lbc[3] = r_sl[0] * uc + r_el[0] * dc;
+            lbc[4] = r_sl[1] * uc + r_el[1] * dc;
+            lbc[5] = r_sl[2] * uc + r_el[2] * dc;
+            const T* lc = loc + c * 6;
+            for (int k = 0; k < 6; ++k) {
+                mu[k] += lc[k] * uc;
+                md[k] += lc[k] * dc;
+            }
+        }
+        T Rbar[9];
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                const T rbt = rb[i * 3 + 0] * tr[0 * 3 + j] + rb[i * 3 + 1] * tr[1 * 3 + j]
+                    + rb[i * 3 + 2] * tr[2 * 3 + j];
+                Rbar[i * 3 + j] = -rbt + st[i] * mu[3 + j] - eb[i] * md[3 + j] + st[3 + i] * mu[j]
+                    - eb[3 + i] * md[j];
+            }
+        }
+        T M[9];
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                M[i * 3 + j] = R[0 * 3 + i] * Rbar[0 * 3 + j] + R[1 * 3 + i] * Rbar[1 * 3 + j]
+                    + R[2 * 3 + i] * Rbar[2 * 3 + j];
+            }
+        }
+        T* pb = pose_bar_all + static_cast<std::size_t>(r) * 6;
+        pb[0] = M[2 * 3 + 1] - M[1 * 3 + 2];
+        pb[1] = M[0 * 3 + 2] - M[2 * 3 + 0];
+        pb[2] = M[1 * 3 + 0] - M[0 * 3 + 1];
+        pb[3] = r_el[0];
+        pb[4] = r_el[1];
+        pb[5] = r_el[2];
     }
 
     template <class T>
@@ -1315,14 +1765,12 @@ namespace
 
             const std::size_t pose_sz = ru * n_sites * 12;
             const std::size_t local_sz = static_cast<std::size_t>(n_sites) * ru * nv * 6;
-            const std::size_t jac_sz = ru * rows * nv;
-            const std::size_t L_sz = ru * rows * rows;
+            const std::size_t L_sz = ru * static_cast<std::size_t>(rows * (rows + 1) / 2);
             const std::size_t step_sz = ru * rows;
 
             DevBuf<T> d_qhist(static_cast<std::size_t>(kIkIterations + 1) * ru * nq);
             DevBuf<T> d_pose_hist(static_cast<std::size_t>(kIkIterations) * pose_sz);
             DevBuf<T> d_local_hist(static_cast<std::size_t>(kIkIterations) * local_sz);
-            DevBuf<T> d_jac_hist(static_cast<std::size_t>(kIkIterations) * jac_sz);
             DevBuf<T> d_L_hist(static_cast<std::size_t>(kIkIterations) * L_sz);
             DevBuf<T> d_step_hist(static_cast<std::size_t>(kIkIterations) * step_sz);
             DevBuf<T> d_dq_hist(static_cast<std::size_t>(kIkIterations) * ru * nv);
@@ -1336,9 +1784,12 @@ namespace
             PinnedBuf<T> p_qout(ru * nq), p_tpbar(ru * n_sites * 3), p_gtheta(ru * n_sites * 3);
 
             const T damping = static_cast<T>(kIkDamping);
-            const int g_robots = grid_for(ru);
             const int g_nv = grid_for(ru * nv);
             const int g_sites = grid_for(ru * n_sites);
+            const std::size_t smem_fwd = ik_forward_smem_elems(n_sites, nv) * sizeof(T);
+            const std::size_t smem_bwd = ik_backward_smem_elems(n_sites, nv) * sizeof(T);
+            const bool use_small_1t = (n_sites == 1 && nv <= 16 && robots >= 256);
+            const bool small_rows = (rows <= 8);
 
             auto enqueue = [&](cudaStream_t s) {
                 cuda_check(cudaMemcpyAsync(d_qhist.ptr, d_q0.ptr, ru * nq * sizeof(T),
@@ -1350,7 +1801,6 @@ namespace
                     T* qn = d_qhist.ptr + static_cast<std::size_t>(iter + 1) * ru * nq;
                     T* pose_k = d_pose_hist.ptr + static_cast<std::size_t>(iter) * pose_sz;
                     T* local_k = d_local_hist.ptr + static_cast<std::size_t>(iter) * local_sz;
-                    T* jac_k = d_jac_hist.ptr + static_cast<std::size_t>(iter) * jac_sz;
                     T* L_k = d_L_hist.ptr + static_cast<std::size_t>(iter) * L_sz;
                     T* step_k = d_step_hist.ptr + static_cast<std::size_t>(iter) * step_sz;
                     T* dq_k = d_dq_hist.ptr + static_cast<std::size_t>(iter) * ru * nv;
@@ -1365,8 +1815,16 @@ namespace
                         articulus::cuda::frame_jacobian(
                             dm, batch, frame_ids[f], articulus::ReferenceFrame::Local, s);
                     }
-                    ik_forward_step_kernel<T><<<g_robots, kBlock, 0, s>>>(robots, n_sites, nv,
-                        damping, pose_k, local_k, d_tp.ptr, d_tr.ptr, jac_k, L_k, step_k, dq_k);
+                    if (use_small_1t) {
+                        ik_forward_step_small_kernel<T><<<grid_for(ru, 32), 32, 0, s>>>(robots, nv,
+                            damping, pose_k, local_k, d_tp.ptr, d_tr.ptr, L_k, step_k, dq_k);
+                    } else if (small_rows) {
+                        ik_forward_step_kernel<T, 32><<<robots, 32, smem_fwd, s>>>(robots, n_sites,
+                            nv, damping, pose_k, local_k, d_tp.ptr, d_tr.ptr, L_k, step_k, dq_k);
+                    } else {
+                        ik_forward_step_kernel<T, 64><<<robots, 64, smem_fwd, s>>>(robots, n_sites,
+                            nv, damping, pose_k, local_k, d_tp.ptr, d_tr.ptr, L_k, step_k, dq_k);
+                    }
                     articulus::cuda::integrate(dm, batch, qk, dq_k, T(1), qn, s);
                 }
 
@@ -1385,7 +1843,6 @@ namespace
                     T* qk = d_qhist.ptr + static_cast<std::size_t>(iter) * ru * nq;
                     const T* pose_k = d_pose_hist.ptr + static_cast<std::size_t>(iter) * pose_sz;
                     const T* local_k = d_local_hist.ptr + static_cast<std::size_t>(iter) * local_sz;
-                    const T* jac_k = d_jac_hist.ptr + static_cast<std::size_t>(iter) * jac_sz;
                     const T* L_k = d_L_hist.ptr + static_cast<std::size_t>(iter) * L_sz;
                     const T* step_k = d_step_hist.ptr + static_cast<std::size_t>(iter) * step_sz;
                     const T* dq_k = d_dq_hist.ptr + static_cast<std::size_t>(iter) * ru * nv;
@@ -1394,9 +1851,19 @@ namespace
                         dm, batch, qk, dq_k, T(1), qbc, qbn, d_dqbar.ptr, s);
                     std::swap(qbc, qbn);
 
-                    ik_backward_step_kernel<T><<<g_robots, kBlock, 0, s>>>(robots, n_sites, nv,
-                        pose_k, local_k, jac_k, L_k, step_k, dq_k, d_dqbar.ptr, d_tr.ptr,
-                        d_tp_bar.ptr, d_tr_bar.ptr, d_local_bar.ptr, d_pose_bar.ptr);
+                    if (use_small_1t) {
+                        ik_backward_step_small_kernel<T><<<grid_for(ru, 32), 32, 0, s>>>(robots, nv,
+                            pose_k, local_k, L_k, step_k, dq_k, d_dqbar.ptr, d_tr.ptr, d_tp_bar.ptr,
+                            d_tr_bar.ptr, d_local_bar.ptr, d_pose_bar.ptr);
+                    } else if (small_rows) {
+                        ik_backward_step_kernel<T, 32><<<robots, 32, smem_bwd, s>>>(robots, n_sites,
+                            nv, pose_k, local_k, L_k, step_k, dq_k, d_dqbar.ptr, d_tr.ptr,
+                            d_tp_bar.ptr, d_tr_bar.ptr, d_local_bar.ptr, d_pose_bar.ptr);
+                    } else {
+                        ik_backward_step_kernel<T, 64><<<robots, 64, smem_bwd, s>>>(robots, n_sites,
+                            nv, pose_k, local_k, L_k, step_k, dq_k, d_dqbar.ptr, d_tr.ptr,
+                            d_tp_bar.ptr, d_tr_bar.ptr, d_local_bar.ptr, d_pose_bar.ptr);
+                    }
 
                     batch.bind(articulus::cuda::BatchArray::q, qk);
                     for (int f = 0; f < n_sites; ++f) {
