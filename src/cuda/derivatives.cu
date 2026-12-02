@@ -112,17 +112,9 @@ namespace articulus::cuda
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
             context.mass_matrix_output = mass_matrix;
-            // The recursion only writes structurally nonzero entries; the
-            // outputs are dense.
-            for (int entry = 0; entry < model.nv * model.nv; ++entry) {
-                context.matrix_element(dtau_dq, entry) = T(0);
-                if constexpr (!AtRest) {
-                    context.matrix_element(dtau_dv, entry) = T(0);
-                }
-                if constexpr (WithMass) {
-                    context.matrix_element(mass_matrix, entry) = T(0);
-                }
-            }
+            // Only structurally nonzero (ancestor-descendant) entries are written here;
+            // stage_to_robot_major_masked emits 0 for all structurally zero entries without
+            // reading staging memory.
             if constexpr (AtRest) {
                 articulus::detail::algorithm_core::rnea_derivatives<true>(
                     context, SpatialMotion<T> { });
@@ -219,6 +211,212 @@ namespace articulus::cuda
     namespace
     {
 
+        // Structural-sparsity test for a non-mimic tree: (row, col) is written by
+        // rnea_derivatives_backward iff one coordinate is an ancestor of (or on the same body as)
+        // the other in coordinate_parent.
+        __device__ inline bool tree_entry_nonzero(
+            const std::int32_t* coordinate_parent, int nv, std::size_t entry)
+        {
+            const int row = static_cast<int>(entry / static_cast<std::size_t>(nv));
+            const int col = static_cast<int>(entry - static_cast<std::size_t>(row) * nv);
+            int p = row > col ? row : col;
+            const int lo = row > col ? col : row;
+            while (p > lo) {
+                p = coordinate_parent[p];
+            }
+            return p == lo;
+        }
+
+        // Same coalesced transpose as detail::stage_to_robot_major_kernel, except structurally
+        // zero entries emit 0 directly without reading `src` (warp-uniform check since every
+        // thread in the warp shares `entry`).
+        template <class T>
+        __global__ void stage_to_robot_major_masked_kernel(
+            T* dst, const T* src, const std::int32_t* coordinate_parent, int nv, int batch)
+        {
+            __shared__ T tile[detail::stage_tile][detail::stage_tile + 1];
+            const std::size_t entries = static_cast<std::size_t>(nv) * nv;
+            const int robot0 = static_cast<int>(blockIdx.x) * detail::stage_tile;
+            const int robot = robot0 + static_cast<int>(threadIdx.x);
+            const std::size_t entry_stride
+                = static_cast<std::size_t>(gridDim.y) * detail::stage_tile;
+            for (std::size_t entry0 = static_cast<std::size_t>(blockIdx.y) * detail::stage_tile;
+                entry0 < entries; entry0 += entry_stride) {
+                for (int row = static_cast<int>(threadIdx.y); row < detail::stage_tile;
+                    row += detail::stage_tile_rows) {
+                    const std::size_t entry = entry0 + row;
+                    if (entry < entries) {
+                        const bool nz = tree_entry_nonzero(coordinate_parent, nv, entry);
+                        if (robot < batch) {
+                            tile[row][threadIdx.x] = nz ? src[entry * batch + robot] : T(0);
+                        }
+                    }
+                }
+                __syncthreads();
+                const std::size_t entry = entry0 + threadIdx.x;
+                for (int row = static_cast<int>(threadIdx.y); row < detail::stage_tile;
+                    row += detail::stage_tile_rows) {
+                    const int out_robot = robot0 + row;
+                    if (out_robot < batch && entry < entries) {
+                        dst[static_cast<std::size_t>(out_robot) * entries + entry]
+                            = tile[threadIdx.x][row];
+                    }
+                }
+                if (entry0 + entry_stride < entries) {
+                    __syncthreads();
+                }
+            }
+        }
+
+        template <class T>
+        void stage_to_robot_major_masked(T* dst, const T* src,
+            const std::int32_t* coordinate_parent, int nv, int batch, cudaStream_t stream)
+        {
+            const std::size_t entries = static_cast<std::size_t>(nv) * nv;
+            if (entries == 0 || batch == 0) {
+                return;
+            }
+            const std::size_t entry_blocks
+                = (entries + detail::stage_tile - 1) / detail::stage_tile;
+            const unsigned y_blocks = static_cast<unsigned>(
+                entry_blocks < 65535 ? entry_blocks : std::size_t { 65535 });
+            const dim3 blocks(
+                static_cast<unsigned>((batch + detail::stage_tile - 1) / detail::stage_tile),
+                y_blocks);
+            stage_to_robot_major_masked_kernel<T>
+                <<<blocks, dim3(detail::stage_tile, detail::stage_tile_rows), 0, stream>>>(
+                    dst, src, coordinate_parent, nv, batch);
+            detail::check(cudaGetLastError(), "masked staged matrix transpose launch");
+        }
+
+        struct DeviceCacheInfo
+        {
+            int l2_bytes { 0 };
+            int sm_count { 0 };
+            int fp32_to_fp64_ratio { 1 };
+        };
+
+        DeviceCacheInfo current_device_cache_info()
+        {
+            static constexpr int max_cached_devices = 32;
+            static DeviceCacheInfo cache[max_cached_devices] {};
+            int device = 0;
+            detail::check(cudaGetDevice(&device), "cudaGetDevice");
+            if (device >= 0 && device < max_cached_devices && cache[device].sm_count > 0) {
+                return cache[device];
+            }
+            DeviceCacheInfo info {};
+            detail::check(cudaDeviceGetAttribute(&info.l2_bytes, cudaDevAttrL2CacheSize, device),
+                "cudaDeviceGetAttribute L2 cache size");
+            detail::check(
+                cudaDeviceGetAttribute(&info.sm_count, cudaDevAttrMultiProcessorCount, device),
+                "cudaDeviceGetAttribute SM count");
+            detail::check(cudaDeviceGetAttribute(&info.fp32_to_fp64_ratio,
+                              cudaDevAttrSingleToDoublePrecisionPerfRatio, device),
+                "cudaDeviceGetAttribute FP32/FP64 ratio");
+            if (device >= 0 && device < max_cached_devices) {
+                cache[device] = info;
+            }
+            return info;
+        }
+
+        // L2-aware chunk size for memory-bandwidth-bound RNEA derivatives. Skips chunking on
+        // low-FP64-rate GPUs for double (where FP64 throughput, not L2 bandwidth, dominates),
+        // triggers only when the full batch exceeds ~1.1x L2, and floors chunk size at enough
+        // robots to keep SMs saturated.
+        template <class T> int rnea_deriv_chunk_size(int batch_size, std::size_t bytes_per_robot)
+        {
+            if (batch_size <= 0 || bytes_per_robot == 0) {
+                return batch_size;
+            }
+            const DeviceCacheInfo info = current_device_cache_info();
+            if (info.l2_bytes <= 0 || info.sm_count <= 0) {
+                return batch_size;
+            }
+            if constexpr (std::is_same_v<T, double>) {
+                if (info.fp32_to_fp64_ratio > 4) {
+                    return batch_size;
+                }
+            }
+            const std::size_t trigger_bytes = (static_cast<std::size_t>(info.l2_bytes) * 115) / 100;
+            if (static_cast<std::size_t>(batch_size) * bytes_per_robot <= trigger_bytes) {
+                return batch_size;
+            }
+            const std::size_t target_bytes = (static_cast<std::size_t>(info.l2_bytes) * 110) / 100;
+            // At least ~2/3 warp per SM (1024 on 48 SMs), never starving the GPU.
+            const int min_chunk = std::max(detail::warp_size,
+                detail::round_up_to_warp(info.sm_count * 21));
+            const int max_chunk = std::max(min_chunk,
+                detail::round_up_to_warp(static_cast<int>(
+                    std::min<std::size_t>(static_cast<std::size_t>(batch_size),
+                        std::max<std::size_t>(1, target_bytes / bytes_per_robot)))));
+            if (max_chunk >= batch_size) {
+                return batch_size;
+            }
+            const int chunks = (batch_size + max_chunk - 1) / max_chunk;
+            return std::min(batch_size, detail::round_up_to_warp((batch_size + chunks - 1) / chunks));
+        }
+
+        // Slice a ModelView for robots [offset, offset + chunk) by shifting per-robot parameter
+        // pointers; shared (stride == 0) pointers stay unchanged.
+        template <class T> ModelView<T> slice_model_view(ModelView<T> view, int offset)
+        {
+            if (offset == 0) {
+                return view;
+            }
+            const auto off = static_cast<std::size_t>(offset);
+            if (view.inertia_stride != 0) {
+                view.compact_inertia += off * view.inertia_stride;
+                view.joint_inertia_tolerance += off * view.inertia_stride;
+            }
+            if (view.robot_gravity != nullptr) {
+                view.robot_gravity += off;
+            }
+            if (view.armature != nullptr && view.armature_stride != 0) {
+                view.armature += off * view.armature_stride;
+            }
+            if (view.damping != nullptr && view.damping_stride != 0) {
+                view.damping += off * view.damping_stride;
+            }
+            if (view.friction != nullptr && view.friction_stride != 0) {
+                view.friction += off * view.friction_stride;
+                view.friction_velocity += off * view.friction_stride;
+            }
+            return view;
+        }
+
+        // Slice a BatchWorkspaceView for robots [offset, offset + chunk): scratch arrays are
+        // reused from index 0 with stride `chunk` (staying hot in L2), while per-robot contact
+        // force inputs shift by `offset`.
+        template <class T>
+        BatchWorkspaceView<T> slice_workspace_view(
+            BatchWorkspaceView<T> view, int offset, int chunk)
+        {
+            view.batch_size = chunk;
+            if (offset != 0 && view.has_contacts && view.contact_forces != nullptr) {
+                view.contact_forces
+                    += static_cast<std::size_t>(offset) * view.contact_set.force_dimension;
+            }
+            return view;
+        }
+
+        template <class T, class Kernel, class... Args>
+        void launch_chunk_kernel(const Batch<T>& batch, int chunk, Kernel kernel,
+            int& automatic_threads_cache, cudaStream_t stream, const char* error_message,
+            Args&&... args)
+        {
+            int block_size = batch.launch_config().threads_per_block;
+            if (block_size == LaunchConfig::automatic) {
+                if (automatic_threads_cache == 0) {
+                    automatic_threads_cache = detail::automatic_threads_per_block(kernel, chunk);
+                }
+                block_size = automatic_threads_cache;
+            }
+            const int blocks = detail::blocks_for(chunk, block_size);
+            kernel<<<blocks, block_size, 0, stream>>>(std::forward<Args>(args)...);
+            detail::check(cudaGetLastError(), error_message);
+        }
+
         // Derivatives of the tree layout at the public (q, v, a), projected onto the independent
         // coordinates into batch.dtau_dq_ / dtau_dv_ (and mass_matrix_ when WithMass; dtau_dq_
         // alone with AtRest).
@@ -287,28 +485,50 @@ namespace articulus::cuda
             return;
         }
         T* stage = batch.ensure_matrix_stage();
-        if (with_mass_matrix) {
-            // Staged: dtau/dq -> stage, dtau/dv -> dtau_dq_, M -> dtau_dv_, then transpose each
-            // into its robot-major output (freeing dtau_dv_ and dtau_dq_ in turn).
-            detail::launch_kernel(batch, rnea_derivatives_kernel<T, false, true>,
-                batch.automatic_rnea_derivatives_mass_threads_, stream,
-                "RNEA derivatives with mass kernel launch", batch.model_view(),
-                batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(),
-                batch.external_forces_device(), stage, batch.dtau_dq_.get(), batch.dtau_dv_.get());
-            detail::stage_to_robot_major(
-                batch, batch.mass_matrix_device(), batch.dtau_dv_.get(), stream);
-            detail::stage_to_robot_major(batch, batch.dtau_dv_.get(), batch.dtau_dq_.get(), stream);
-            detail::stage_to_robot_major(batch, batch.dtau_dq_.get(), stage, stream);
-        } else {
-            // Staged: dtau/dv to dtau_dq_ and dtau/dq to the stage, each then transposed into an
-            // output buffer already free (dtau/dv first).
-            detail::launch_kernel(batch, rnea_derivatives_kernel<T, false, false>,
-                batch.automatic_rnea_derivatives_threads_, stream, "RNEA derivatives kernel launch",
-                batch.model_view(), batch.workspace_view(), batch.q_data(), batch.v_data(),
-                batch.a_data(), batch.external_forces_device(), stage, batch.dtau_dq_.get(),
-                static_cast<T*>(nullptr));
-            detail::stage_to_robot_major(batch, batch.dtau_dv_.get(), batch.dtau_dq_.get(), stream);
-            detail::stage_to_robot_major(batch, batch.dtau_dq_.get(), stage, stream);
+        const ModelView<T> full_model = batch.model_view();
+        const BatchWorkspaceView<T> full_ws = batch.workspace_view();
+        const int total = batch.batch_size();
+        const std::size_t nq = static_cast<std::size_t>(full_model.nq);
+        const std::size_t nv = static_cast<std::size_t>(full_model.nv);
+        const std::size_t nb = static_cast<std::size_t>(full_model.njoints);
+        const std::size_t nv2 = nv * nv;
+        const std::size_t num_matrices = with_mass_matrix ? 3 : 2;
+        const std::size_t bytes_per_robot = (132 * nb + 24 * nv + num_matrices * nv2) * sizeof(T);
+        const int chunk_cap = rnea_deriv_chunk_size<T>(total, bytes_per_robot);
+        const T* ext_base = batch.external_forces_device();
+
+        for (int offset = 0; offset < total; offset += chunk_cap) {
+            const int chunk = std::min(chunk_cap, total - offset);
+            const auto off = static_cast<std::size_t>(offset);
+            const auto csz = static_cast<std::size_t>(chunk);
+            const bool all_in_stage = csz * num_matrices <= static_cast<std::size_t>(total);
+            T* stage_dq = stage;
+            T* stage_dv = all_in_stage ? (stage + csz * nv2) : (batch.dtau_dq_.get() + off * nv2);
+            T* stage_m = !with_mass_matrix
+                ? static_cast<T*>(nullptr)
+                : (all_in_stage ? (stage + 2 * csz * nv2) : (batch.dtau_dv_.get() + off * nv2));
+            const T* ext = ext_base != nullptr ? (ext_base + off * nb * 6) : nullptr;
+            if (with_mass_matrix) {
+                launch_chunk_kernel(batch, chunk, rnea_derivatives_kernel<T, false, true>,
+                    batch.automatic_rnea_derivatives_mass_threads_, stream,
+                    "RNEA derivatives with mass kernel launch", slice_model_view(full_model, offset),
+                    slice_workspace_view(full_ws, offset, chunk), batch.q_data() + off * nq,
+                    batch.v_data() + off * nv, batch.a_data() + off * nv, ext, stage_dq, stage_dv,
+                    stage_m);
+                stage_to_robot_major_masked(batch.mass_matrix_device() + off * nv2, stage_m,
+                    full_model.coordinate_parent, full_model.nv, chunk, stream);
+            } else {
+                launch_chunk_kernel(batch, chunk, rnea_derivatives_kernel<T, false, false>,
+                    batch.automatic_rnea_derivatives_threads_, stream,
+                    "RNEA derivatives kernel launch", slice_model_view(full_model, offset),
+                    slice_workspace_view(full_ws, offset, chunk), batch.q_data() + off * nq,
+                    batch.v_data() + off * nv, batch.a_data() + off * nv, ext, stage_dq, stage_dv,
+                    static_cast<T*>(nullptr));
+            }
+            stage_to_robot_major_masked(batch.dtau_dv_.get() + off * nv2, stage_dv,
+                full_model.coordinate_parent, full_model.nv, chunk, stream);
+            stage_to_robot_major_masked(batch.dtau_dq_.get() + off * nv2, stage_dq,
+                full_model.coordinate_parent, full_model.nv, chunk, stream);
         }
         const bool keep_minv = batch.minv_valid_;
         const bool keep_aba = batch.aba_derivatives_valid_;
@@ -342,13 +562,29 @@ namespace articulus::cuda
             rnea_derivatives_mimic<true>(model, batch, batch.a_data(), stream);
         } else {
             T* stage = batch.ensure_matrix_stage();
-            detail::launch_kernel(batch, rnea_derivatives_kernel<T, true>,
-                batch.automatic_rnea_derivatives_at_rest_threads_, stream,
-                "RNEA derivatives at rest kernel launch", batch.model_view(),
-                batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(),
-                batch.external_forces_device(), stage, batch.dtau_dv_.get(),
-                static_cast<T*>(nullptr));
-            detail::stage_to_robot_major(batch, batch.dtau_dq_.get(), stage, stream);
+            const ModelView<T> full_model = batch.model_view();
+            const BatchWorkspaceView<T> full_ws = batch.workspace_view();
+            const int total = batch.batch_size();
+            const std::size_t nq = static_cast<std::size_t>(full_model.nq);
+            const std::size_t nv = static_cast<std::size_t>(full_model.nv);
+            const std::size_t nb = static_cast<std::size_t>(full_model.njoints);
+            const std::size_t nv2 = nv * nv;
+            const std::size_t bytes_per_robot = (84 * nb + 12 * nv + nv2) * sizeof(T);
+            const int chunk_cap = rnea_deriv_chunk_size<T>(total, bytes_per_robot);
+            const T* ext_base = batch.external_forces_device();
+            for (int offset = 0; offset < total; offset += chunk_cap) {
+                const int chunk = std::min(chunk_cap, total - offset);
+                const auto off = static_cast<std::size_t>(offset);
+                const T* ext = ext_base != nullptr ? (ext_base + off * nb * 6) : nullptr;
+                launch_chunk_kernel(batch, chunk, rnea_derivatives_kernel<T, true>,
+                    batch.automatic_rnea_derivatives_at_rest_threads_, stream,
+                    "RNEA derivatives at rest kernel launch", slice_model_view(full_model, offset),
+                    slice_workspace_view(full_ws, offset, chunk), batch.q_data() + off * nq,
+                    batch.v_data() + off * nv, batch.a_data() + off * nv, ext, stage,
+                    batch.dtau_dv_.get(), static_cast<T*>(nullptr));
+                stage_to_robot_major_masked(batch.dtau_dq_.get() + off * nv2, stage,
+                    full_model.coordinate_parent, full_model.nv, chunk, stream);
+            }
         }
         // Not the derivatives of the batch's state: nothing is marked valid.
         const bool keep_minv = batch.minv_valid_;
