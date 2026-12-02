@@ -265,56 +265,45 @@ class ArticulusTorch(Library):
         self._lwa = at.ReferenceFrame.LOCAL_WORLD_ALIGNED
         self._rows = torch.tensor([3, 4, 5, 0, 1, 2], device=self.device)
 
-    # Articulus's own layout is the canonical one; a floating q is (SE3 base, joints).
-    def q_in(self, q):
-        q = self.tensor(q)
+    # Articulus's own layout is the canonical one; a floating q is kept directly as a Configuration
+    # so integrate / step / constrained_step / frames never split and re-concatenate blocks inside
+    # the rollout loop.
+    def _from_value(self, q):
         if not self.floating:
             return q
-        return (self.at.SE3.from_value(q[:, 0:7].contiguous()), q[:, 7:].contiguous())
+        return self.at.Configuration.from_blocks(
+            self.model, self.at.SE3.from_value(q[:, 0:7].contiguous()), q[:, 7:].contiguous())
+
+    def q_in(self, q):
+        return self._from_value(self.tensor(q))
 
     def q_out(self, q):
         if self.floating:
-            base, joints = q
-            q = torch.cat([base.value, joints], dim=1)
+            q = q.assemble()[0]
         return q.detach().cpu().double().numpy()
 
     def flatten_q(self, q):
-        return [q[0].value, q[1]] if self.floating else [q]
+        return [q.assemble()[0]] if self.floating else [q]
 
     def unflatten_q(self, tensors):
-        if not self.floating:
-            return tensors[0]
-        return (self.at.SE3.from_value(tensors[0]), tensors[1])
+        return self._from_value(tensors[0])
 
     def joints(self, q):
-        return q[1] if self.floating else q
+        return q.blocks()[1] if self.floating else q
 
     def integrate(self, q, v, dt):
-        if not self.floating:
-            return q + dt * v
-        base, joints = q
-        return (base.integrate(dt * v[:, 0:6]), joints + dt * v[:, 6:])
-
-    def _configuration(self, q):
-        return self.at.Configuration.from_blocks(self.model, *q) if self.floating else q
-
-    def _blocks(self, q_next):
-        return tuple(q_next.blocks()) if self.floating else q_next
+        return self.at.integrate(self.model, q, v, dt, threads=1, workspace=self.workspace)
 
     def forward_dynamics(self, q, v, tau):
-        return self.at.aba(self.model, self._configuration(q), v, tau, threads=1,
-                           workspace=self.workspace)
+        return self.at.aba(self.model, q, v, tau, threads=1, workspace=self.workspace)
 
     def step(self, q, v, tau, dt):
-        q_next, v_next = self.at.step(self.model, self._configuration(q), v, tau, dt, threads=1,
-                                      workspace=self.workspace)
-        return self._blocks(q_next), v_next
+        return self.at.step(self.model, q, v, tau, dt, threads=1, workspace=self.workspace)
 
     def constrained_step(self, q, v, tau, dt, guess):
-        q_next, v_next, forces = self.at.constrained_step(
-            self.model, self.contacts, self._configuration(q), v, tau, dt,
+        return self.at.constrained_step(
+            self.model, self.contacts, q, v, tau, dt,
             settings=self.settings, lambda_guess=guess, threads=1)
-        return self._blocks(q_next), v_next, forces
 
     def set_parameters(self, scale):
         bodies = range(self.model.num_bodies)
@@ -329,10 +318,9 @@ class ArticulusTorch(Library):
                                 self.tensor(full[:, :, None, None] * rot))
 
     def frames(self, q):
-        config = self._configuration(q)
-        rotation, position = self.at.frame_placement(self.model, config, self.frame_ids, threads=1)
+        rotation, position = self.at.frame_placement(self.model, q, self.frame_ids, threads=1)
         jacobians = torch.stack([
-            self.at.frame_jacobian(self.model, config, frame, reference=self._lwa, threads=1)
+            self.at.frame_jacobian(self.model, q, frame, reference=self._lwa, threads=1)
             for frame in self.frame_ids], dim=1)
         return rotation, position, jacobians.index_select(2, self._rows)
 
@@ -842,7 +830,12 @@ class InverseKinematics(Problem):
         for _ in range(spec.IK_ITERATIONS):
             rotation, position, jacobian = lib.frames(q)
             e_lin = target_p - position
-            e_ang = _vee_skew_part(target_r @ rotation.transpose(-1, -2))
+            if rotation.is_cuda:
+                # 0.5 * vee(T R^T - R T^T) = 0.5 * sum_k (R_{:,k} x T_{:,k}), avoiding transposed
+                # 3x3 cuBLAS bmm in both forward and backward.
+                e_ang = 0.5 * torch.linalg.cross(rotation, target_r, dim=-2).sum(dim=-1)
+            else:
+                e_ang = _vee_skew_part(target_r @ rotation.transpose(-1, -2))
             error = torch.cat([e_lin, e_ang], dim=-1).flatten(1)
             jac = jacobian.flatten(1, 2)
             step = _batched_solve(jac @ jac.transpose(1, 2) + self.damping, error[..., None])
