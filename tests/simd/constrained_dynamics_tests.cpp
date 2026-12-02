@@ -715,10 +715,10 @@ namespace articulus_test::simd_constrained
             model, floating, ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned, true);
         ConstraintSettings<T> direct_default { };
         direct_default.solver = articulus::ConstraintSolver::Direct;
-        ConstraintSettings<T> direct_fixed = settings_of<T>(false);
-        direct_fixed.solver = articulus::ConstraintSolver::Direct;
-        ConstraintSettings<T> direct_baumgarte = settings_of<T>(true);
-        direct_baumgarte.solver = articulus::ConstraintSolver::Direct;
+        const ConstraintSettings<T> direct_fixed
+            = settings_of<T>(false, articulus::ConstraintSolver::Direct);
+        const ConstraintSettings<T> direct_baumgarte
+            = settings_of<T>(true, articulus::ConstraintSolver::Direct);
         check_direct_kept_and_solution(model, ws, plain, direct_default, tol, "default", true);
         check_direct_kept_and_solution(model, ws, plain, direct_fixed, tol, "fixed");
         check_direct_kept_and_solution(model, ws, baumgarte, direct_baumgarte, tol, "Baumgarte");
@@ -735,8 +735,8 @@ namespace articulus_test::simd_constrained
                            { middle, ContactKind::Point, ReferenceFrame::LocalWorldAligned } },
             false };
         const T tol = sizeof(T) == 8 ? T(1e-9) : T(5e-3);
-        ConstraintSettings<T> refine_s = settings_of<T>(false);
-        refine_s.solver = articulus::ConstraintSolver::Direct;
+        const ConstraintSettings<T> refine_s
+            = settings_of<T>(false, articulus::ConstraintSolver::Direct);
         check_direct_kept_and_solution(model, ws, c, refine_s, tol, "redundant refine");
         ConstraintSettings<T> pseudo_s { };
         pseudo_s.solver = articulus::ConstraintSolver::Direct;
@@ -753,8 +753,7 @@ namespace articulus_test::simd_constrained
         articulus::simd::Workspace<T, Width> ws(model, batch, 2);
         ws.upload_inertias(parameters.inertias);
         ws.upload_gravity(parameters.gravity);
-        ConstraintSettings<T> s = settings_of<T>(true);
-        s.solver = articulus::ConstraintSolver::Direct;
+        const ConstraintSettings<T> s = settings_of<T>(true, articulus::ConstraintSolver::Direct);
         check_direct_kept_and_solution(model, ws,
             case_of(model, 0, ReferenceFrame::World, ReferenceFrame::Local, true), s,
             sizeof(T) == 8 ? T(1e-11) : T(2e-4), "per-robot");
@@ -873,8 +872,8 @@ namespace articulus_test::simd_constrained
                             { middle, ContactKind::Wrench, ReferenceFrame::World } },
             false };
         check_kept_factors(fmodel, fws, fc, rec_s, tol, "moving redundant");
-        ConstraintSettings<T> refine_s = settings_of<T>(false);
-        refine_s.solver = articulus::ConstraintSolver::Direct;
+        const ConstraintSettings<T> refine_s
+            = settings_of<T>(false, articulus::ConstraintSolver::Direct);
         check_direct_kept_and_solution(
             fmodel, fws, fc, refine_s, tol, "moving redundant refine");
         ConstraintSettings<T> pseudo_s { };
