@@ -38,7 +38,7 @@ are zero, $\boldsymbol{\mathcal{C}}_i$ is zero; it is the speed-dependent part o
 
     Temporarily omit gravity. Write the joint motion as $\boldsymbol{\mathcal{V}}_J=\boldsymbol{\mathcal{S}} v_i$ and differentiate
     $\boldsymbol{\mathcal{V}}_i=\operatorname{Ad}_{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)}+\boldsymbol{\mathcal{V}}_J$. Differentiating the hinge rotation gives
-    $\frac{d}{dt}\operatorname{Ad}_{\boldsymbol{T}_i}=-(\boldsymbol{\mathcal{V}}_J\times)\operatorname{Ad}_{\boldsymbol{T}_i}$. Therefore
+    $\frac{d}{dt}\operatorname{Ad}_{\boldsymbol{T}_i}=-[\boldsymbol{\mathcal{V}}_J]_\times\operatorname{Ad}_{\boldsymbol{T}_i}$. Therefore
 
     $$
     \boldsymbol{\mathcal{A}}_i=\operatorname{Ad}_{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}+\boldsymbol{\mathcal{S}} a_i-\boldsymbol{\mathcal{V}}_J\times(\operatorname{Ad}_{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi(i)}).

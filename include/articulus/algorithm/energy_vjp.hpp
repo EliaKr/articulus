@@ -15,7 +15,7 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief @f$g(q)@f$ and the gradient @f$\bar q@f$ of @f$\bar g\cdot g(q)@f$, in one pass.
+     * @brief @f$g(q)@f$ and the gradient @f$\bar q@f$ of @f$\bar g^{\mathsf T} g(q)@f$, in one pass.
      */
     // clang-format on
     template <class T>

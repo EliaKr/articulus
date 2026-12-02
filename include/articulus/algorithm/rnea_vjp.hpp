@@ -103,8 +103,8 @@ namespace articulus
      * @math
      * Reverses `rnea`'s own forward/backward recursion one pass at a time, each pass transposed
      * against the real primal code; see `detail/core/rnea_vjp.hpp` for the per-step identities.
-     * Satisfies the adjoint identity @f$\bar\tau\cdot\delta\tau=\bar q\cdot\delta q+\bar
-     * v\cdot\delta v+\bar a\cdot\delta a@f$ for every tangent direction `rnea_jvp` would accept,
+     * Satisfies the adjoint identity @f$\bar\tau^{\mathsf T}\delta\tau=\bar q^{\mathsf T}\delta q+\bar
+     * v^{\mathsf T}\delta v+\bar a^{\mathsf T}\delta a@f$ for every tangent direction `rnea_jvp` would accept,
      * to floating-point precision (not just up to a finite-difference step).
      *
      * @impl

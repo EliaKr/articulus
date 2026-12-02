@@ -83,15 +83,15 @@ initialization. They are different assignments in the primal computation.
 
 \paragraph{Step 1: reverse joint projection and force transfer.}
 The torque term pairs as
-$\bar{\boldsymbol{\tau}}_i\cdot \boldsymbol{\mathcal{S}}_i\transpose\delta \boldsymbol{\mathcal{F}}_i
-=(\boldsymbol{\mathcal{S}}_i\bar{\boldsymbol{\tau}}_i)\cdot\delta \boldsymbol{\mathcal{F}}_i$, which seeds $\bar{\boldsymbol{\mathcal{F}}}_i$.
+$\bar{\boldsymbol{\tau}}_i\transpose \boldsymbol{\mathcal{S}}_i\transpose\delta \boldsymbol{\mathcal{F}}_i
+=(\boldsymbol{\mathcal{S}}_i\bar{\boldsymbol{\tau}}_i)\transpose\delta \boldsymbol{\mathcal{F}}_i$, which seeds $\bar{\boldsymbol{\mathcal{F}}}_i$.
 For the transfer $\boldsymbol{\mathcal{F}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{F}}_i$, the force
 direction contributes $\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)}$ to $\bar{\boldsymbol{\mathcal{F}}}_i$. Its configuration
 term is
 \begin{equation}
-  \bar{\boldsymbol{\mathcal{F}}}_{\pi(i)}\cdot \Ad{\boldsymbol{T}_i}\transpose(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}_i)
-   =(\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)})\cdot(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}_i)
-   =-\delta \boldsymbol{q}_i\cdot \boldsymbol{\mathcal{S}}_i\transpose
+  \bar{\boldsymbol{\mathcal{F}}}_{\pi(i)}\transpose \Ad{\boldsymbol{T}_i}\transpose(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}_i)
+   =(\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)})\transpose(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}_i)
+   =-\delta \boldsymbol{q}_i\transpose \boldsymbol{\mathcal{S}}_i\transpose
       \bigl((\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)})\times^*\boldsymbol{\mathcal{F}}_i\bigr).
   \label{eq:vjp-transfer-pairing}
 \end{equation}
@@ -101,13 +101,13 @@ the leaves, so each child's seed is augmented before it is used locally.
 
 \paragraph{Step 2: reverse the individual body's force.}
 Let $\boldsymbol{\mathcal{H}}_i=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i$ and $\boldsymbol{\mathcal{W}}=\bar{\boldsymbol{\mathcal{F}}}_i$. Symmetry of $\boldsymbol{\mathcal{I}}_i$ gives
-$\boldsymbol{\mathcal{W}}\cdot \boldsymbol{\mathcal{I}}_i\delta \boldsymbol{\mathcal{A}}_i=(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{W}})\cdot\delta \boldsymbol{\mathcal{A}}_i$.
+$\boldsymbol{\mathcal{W}}\transpose \boldsymbol{\mathcal{I}}_i\delta \boldsymbol{\mathcal{A}}_i=(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{W}})\transpose\delta \boldsymbol{\mathcal{A}}_i$.
 The two velocity-dependent force terms give
 \begin{align}
- \boldsymbol{\mathcal{W}}\cdot(\delta \boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{H}}_i)
-    &=-\delta \boldsymbol{\mathcal{V}}_i\cdot(\boldsymbol{\mathcal{W}}\times^*\boldsymbol{\mathcal{H}}_i),\\
- \boldsymbol{\mathcal{W}}\cdot\bigl(\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\delta \boldsymbol{\mathcal{V}}_i)\bigr)
-    &=-\delta \boldsymbol{\mathcal{V}}_i\cdot \boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{W}}).
+ \boldsymbol{\mathcal{W}}\transpose(\delta \boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{H}}_i)
+    &=-\delta \boldsymbol{\mathcal{V}}_i\transpose(\boldsymbol{\mathcal{W}}\times^*\boldsymbol{\mathcal{H}}_i),\\
+ \boldsymbol{\mathcal{W}}\transpose\bigl(\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\delta \boldsymbol{\mathcal{V}}_i)\bigr)
+    &=-\delta \boldsymbol{\mathcal{V}}_i\transpose \boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{W}}).
  \label{eq:vjp-bias-pairing}
 \end{align}
 Adding them produces equation~\eqref{eq:guide-vjp-bias}. The negative
@@ -122,9 +122,9 @@ $\bar{\boldsymbol{\mathcal{A}}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transp
 correction in equation~\eqref{eq:guide-vjp-acceleration}.
 For $\boldsymbol{\mathcal{C}}_i=\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{V}}_{J_i}$, duality gives
 \begin{equation}
- \bar{\boldsymbol{\mathcal{A}}}_i\cdot\delta \boldsymbol{\mathcal{C}}_i
-  =\delta \boldsymbol{\mathcal{V}}_i\cdot(\boldsymbol{\mathcal{V}}_{J_i}\times^*\bar{\boldsymbol{\mathcal{A}}}_i)
-    -\delta \boldsymbol{v}_i\cdot \boldsymbol{\mathcal{S}}_i\transpose(\boldsymbol{\mathcal{V}}_i\times^*\bar{\boldsymbol{\mathcal{A}}}_i).
+ \bar{\boldsymbol{\mathcal{A}}}_i\transpose\delta \boldsymbol{\mathcal{C}}_i
+  =\delta \boldsymbol{\mathcal{V}}_i\transpose(\boldsymbol{\mathcal{V}}_{J_i}\times^*\bar{\boldsymbol{\mathcal{A}}}_i)
+    -\delta \boldsymbol{v}_i\transpose \boldsymbol{\mathcal{S}}_i\transpose(\boldsymbol{\mathcal{V}}_i\times^*\bar{\boldsymbol{\mathcal{A}}}_i).
  \label{eq:vjp-acceleration-bias-pairing}
 \end{equation}
 This proves both contributions in equation~\eqref{eq:guide-vjp-c}.

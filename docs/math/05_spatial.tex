@@ -32,15 +32,15 @@ Write a spatial force as $\boldsymbol{\mathcal{F}}=(\boldsymbol{n},\boldsymbol{f
 \end{equation}
 It is defined by the power identity
 \begin{equation}
-  (\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}})\cdot \boldsymbol{\mathcal{F}}=-\,\boldsymbol{\mathcal{W}}\cdot(\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}),
+  (\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}})\transpose \boldsymbol{\mathcal{F}}=-\,\boldsymbol{\mathcal{W}}\transpose(\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}),
   \qquad\text{i.e.}\qquad
-  \boldsymbol{\mathcal{V}}\times^*=-(\boldsymbol{\mathcal{V}}\times)\transpose
+  [\boldsymbol{\mathcal{V}}]_{\times^*}=-[\boldsymbol{\mathcal{V}}]_\times\transpose
   \label{eq:cross-duality}
 \end{equation}
-(the minus sign is easy to lose: $\boldsymbol{\mathcal{V}}\times^*$ is the \emph{negative} transpose
-of the matrix of $\boldsymbol{\mathcal{V}}\times$). To verify it, expand
-$(\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}})\cdot \boldsymbol{\mathcal{F}}=(\boldsymbol{\omega}_V\times\boldsymbol{\omega}_W)\cdot \boldsymbol{n}+(\boldsymbol{\omega}_V\times \boldsymbol{\nu}_W)\cdot \boldsymbol{f}
-+(\boldsymbol{\nu}_V\times\boldsymbol{\omega}_W)\cdot \boldsymbol{f}$ and use $(\boldsymbol{a}\times b)\cdot \boldsymbol{c}=b\cdot(\boldsymbol{c}\times \boldsymbol{a})$ to
+(the minus sign is easy to lose: the $6\times 6$ force cross-product matrix $[\boldsymbol{\mathcal{V}}]_{\times^*}$ is the \emph{negative} transpose
+of the $6\times 6$ motion cross-product matrix $[\boldsymbol{\mathcal{V}}]_\times$). To verify it, expand
+$(\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}})\transpose \boldsymbol{\mathcal{F}}=(\boldsymbol{\omega}_V\times\boldsymbol{\omega}_W)\transpose \boldsymbol{n}+(\boldsymbol{\omega}_V\times \boldsymbol{\nu}_W)\transpose \boldsymbol{f}
++(\boldsymbol{\nu}_V\times\boldsymbol{\omega}_W)\transpose \boldsymbol{f}$ and use $(\boldsymbol{a}\times \boldsymbol{b})\transpose \boldsymbol{c}=\boldsymbol{b}\transpose(\boldsymbol{c}\times \boldsymbol{a})$ to
 collect the coefficient of $\boldsymbol{\omega}_W$, namely $\boldsymbol{n}\times\boldsymbol{\omega}_V+\boldsymbol{f}\times \boldsymbol{\nu}_V
 =-(\boldsymbol{\omega}_V\times \boldsymbol{n}+\boldsymbol{\nu}_V\times \boldsymbol{f})$, and of $\boldsymbol{\nu}_W$, namely $\boldsymbol{f}\times\boldsymbol{\omega}_V
 =-(\boldsymbol{\omega}_V\times \boldsymbol{f})$; these are the two blocks of $-\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}$.

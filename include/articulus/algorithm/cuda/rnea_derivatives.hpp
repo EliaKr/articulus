@@ -25,9 +25,9 @@ namespace articulus::cuda
      * Evaluated at the batch's `q`, `v`, `a` (and external forces, if set). Read with
      * `Batch::download_rnea_derivatives` or `Batch::dtau_dq_device` / `dtau_dv_device`.
      *
-     * @math @f$\partial\tau_j/\partial q_k=I^c_js_j\cdot c_{0,k}+(C^c_j)^{\mathsf T}s_j\cdot\delta
+     * @math @f$\partial\tau_j/\partial q_k=(I^c_js_j)^{\mathsf T} c_{0,k}+((C^c_j)^{\mathsf T}s_j)^{\mathsf T}\delta
      * v_k@f$,
-     * @f$\partial\tau_j/\partial v_k=(C^c_j)^{\mathsf T}s_j\cdot s_k-I^c_js_j\cdot e_k@f$ for
+     * @f$\partial\tau_j/\partial v_k=((C^c_j)^{\mathsf T}s_j)^{\mathsf T} s_k-(I^c_js_j)^{\mathsf T} e_k@f$ for
      * @f$k@f$ on the root path of
      * @f$j@f$'s subtree relation; zero otherwise.
      * @layout Robot-major, dense: robot `r`'s row-major `nv x nv` block at `r * nv * nv`.

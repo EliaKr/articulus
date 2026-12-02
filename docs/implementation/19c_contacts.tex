@@ -68,7 +68,7 @@ project, so there the entries add plainly.
 \subsection{The contact functions}
 
 \code{contact\_jacobian\_transpose\_matvec} is the leaves-to-root reduction of the contact wrenches,
-$\boldsymbol{y}_k=\boldsymbol{\mathcal{S}}_k\cdot \boldsymbol{\mathcal{F}}_{b(k)}$ (\code{core/contact\_kinematics.hpp}). Its JVP carries the wrenches' tangents with the transport
+$\boldsymbol{y}_k=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{F}}_{b(k)}$ (\code{core/contact\_kinematics.hpp}). Its JVP carries the wrenches' tangents with the transport
 term $(\boldsymbol{\mathcal{S}}_i\delta \boldsymbol{q}_i)\times^*\boldsymbol{\mathcal{F}}_i$, and its VJP broadcasts $\bar{\boldsymbol{\mathcal{F}}}$ from the root with
 \code{add\_transport\_cotangent}, then reads $\bar{\boldsymbol{\lambda}}$ off $\bar{\boldsymbol{\mathcal{F}}}_b$ as the dynamics do.
 \code{contact\_jacobian} writes row $\boldsymbol{r}$ as $\boldsymbol{J}_c^{\mathsf T}\boldsymbol{e}_r$: the body wrench of a unit force, reduced from the

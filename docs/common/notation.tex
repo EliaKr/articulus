@@ -9,7 +9,15 @@ bold calligraphic symbols, such as $\boldsymbol{\mathcal{V}}$ and
 $\boldsymbol{\mathcal{I}}$. Their three-dimensional components remain ordinary
 bold lowercase vectors. Scalars, individual coordinates, counts, and frame
 labels are not bold. A joint block is bold when it can contain several coordinates;
-a scalar hinge coordinate such as $q_k$ is not.
+a scalar hinge coordinate such as $q_k$ is not. Matrix--vector, matrix--matrix,
+and scalar products are written by juxtaposition; vector inner products and dual
+pairings are written explicitly via transpose ($\boldsymbol{u}\transpose\boldsymbol{v}$),
+and matrix Frobenius inner products via trace ($\operatorname{tr}(\boldsymbol{A}\transpose\boldsymbol{B})$).
+When a 3D or 6D cross product appears as a standalone matrix operator rather than acting
+directly on a vector, we write $[\boldsymbol{x}]_\times$ (3D), $[\boldsymbol{\mathcal{V}}]_\times$
+(6D motion cross-product matrix, $[\boldsymbol{\mathcal{V}}]_\times\boldsymbol{\mathcal{W}}=\boldsymbol{\mathcal{V}}\times\boldsymbol{\mathcal{W}}$),
+and $[\boldsymbol{\mathcal{V}}]_{\times^*}=-[\boldsymbol{\mathcal{V}}]_\times\transpose$
+(6D force cross-product matrix, $[\boldsymbol{\mathcal{V}}]_{\times^*}\boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}$).
 
 A left frame label names the destination: ${}^{B}\boldsymbol{T}_A=\boldsymbol{T}_{B\leftarrow A}$ maps point
 coordinates from $A$ into $B$. Write $\boldsymbol{T}=(\boldsymbol{R},\boldsymbol{r})$, so $\boldsymbol{x}_B=\boldsymbol{R}\boldsymbol{x}_A+\boldsymbol{r}$. Its six-dimensional

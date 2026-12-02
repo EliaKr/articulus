@@ -48,8 +48,8 @@ The contacts add to the external wrenches of RNEA's body force~\eqref{eq:rnea-bo
 \end{equation}
 By virtual work, a body twist ${}^{b}\!\boldsymbol{\mathcal{V}}_b = \boldsymbol{J}_b(\boldsymbol{q})\boldsymbol{v}$ (Section~\ref{sec:jacobians})
 pairs with a body-local wrench ${}^{b}\!\boldsymbol{\mathcal{F}}$ to do mechanical power
-${}^{b}\!\boldsymbol{\mathcal{F}}\cdot {}^{b}\!\boldsymbol{\mathcal{V}}_b = (\boldsymbol{J}_b\transpose {}^{b}\!\boldsymbol{\mathcal{F}})\cdot\boldsymbol{v}$.
-Because that power equals $\boldsymbol{\tau}_{\mathrm{ext}}\cdot\boldsymbol{v}$ for every velocity $\boldsymbol{v}$, the wrench is equivalent to
+${}^{b}\!\boldsymbol{\mathcal{F}}\transpose {}^{b}\!\boldsymbol{\mathcal{V}}_b = (\boldsymbol{J}_b\transpose {}^{b}\!\boldsymbol{\mathcal{F}})\transpose\boldsymbol{v}$.
+Because that power equals $\boldsymbol{\tau}_{\mathrm{ext}}\transpose\boldsymbol{v}$ for every velocity $\boldsymbol{v}$, the wrench is equivalent to
 the applied generalized force $\boldsymbol{J}_b\transpose {}^{b}\!\boldsymbol{\mathcal{F}}$. Summing over all contacts and noting that RNEA
 subtracts external wrenches from the required actuator torque gives
 \begin{align}
@@ -65,13 +65,13 @@ $\boldsymbol{J}_c$ stacks one block per contact: the rows of the frame's Jacobia
 coordinates. For a wrench contact these are all six rows: local ($\boldsymbol{J}_f$), world-aligned ($\boldsymbol{E}\transpose$ on both halves)
 or world ($\boldsymbol{J}_W=\Ad{{}^W\boldsymbol{T}_f}\boldsymbol{J}_f$). For a point contact they are the three linear rows: the velocity of the frame origin in
 the frame's axes or in world axes. The coordinates of~\eqref{eq:contact-frame-wrench} are the duals of these rows,
-$\boldsymbol{\lambda}\cdot \boldsymbol{J}_c\boldsymbol{v}=\boldsymbol{\lambda}_f\cdot \boldsymbol{\mathcal{V}}_f$ with $\boldsymbol{\mathcal{V}}_f=\boldsymbol{J}_f\boldsymbol{v}$ the frame's local twist, so the contact wrenches do the work of
+$\boldsymbol{\lambda}\transpose \boldsymbol{J}_c\boldsymbol{v}=\boldsymbol{\lambda}_f\transpose \boldsymbol{\mathcal{V}}_f$ with $\boldsymbol{\mathcal{V}}_f=\boldsymbol{J}_f\boldsymbol{v}$ the frame's local twist, so the contact wrenches do the work of
 $\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$, as equation~\eqref{eq:contact-dynamics} says.
 
 $\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$ needs no Jacobian. With $\boldsymbol{\mathcal{F}}_i$ the contact wrenches of body $i$ and of its subtree,
 \begin{align}
   \boldsymbol{\mathcal{F}}_i&=\sum_{c:\,b(c)=i}\Ad{{}^f\boldsymbol{T}_b}\transpose\boldsymbol{\lambda}_f+\sum_{j:\,\pi(j)=i}\Ad{{}^j\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{F}}_j ,\notag\\
-  (\boldsymbol{J}_c\transpose\boldsymbol{\lambda})_k&=\boldsymbol{\mathcal{S}}_k\cdot \boldsymbol{\mathcal{F}}_{b(k)} ,
+  (\boldsymbol{J}_c\transpose\boldsymbol{\lambda})_k&=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{F}}_{b(k)} ,
   \label{eq:contact-transpose-product}
 \end{align}
 one pass from the leaves to the root: RNEA's force recursion with nothing but the contact wrenches. Row $\boldsymbol{r}$ of $\boldsymbol{J}_c$

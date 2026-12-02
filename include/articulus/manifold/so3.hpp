@@ -676,7 +676,7 @@ namespace articulus
         /**
          * @brief The 6D-rotation Gram-Schmidt decoder: @f$z=(a,b)\in\R^6@f$ to a rotation,
          * @f$R=[r_1\ r_2\ r_3]@f$ with @f$r_1=a/\|a\|@f$, @f$r_2=c/\|c\|@f$,
-         * @f$c=b-(r_1\cdot b)r_1@f$, @f$r_3=r_1\times r_2@f$ -- the rotation-only case of
+         * @f$c=b-(r_1^{\mathsf T} b)r_1@f$, @f$r_3=r_1\times r_2@f$ -- the rotation-only case of
          * `SE3::from_gram_schmidt` (translation dropped). NaN, with its derivatives, where the
          * rotation is undefined (`gram_schmidt_degenerate`).
          * @guide{math,Section "Differentiating geometric operations"}

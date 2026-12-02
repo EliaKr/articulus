@@ -9,7 +9,7 @@
  * @details
  * The transposes of the maps of configuration_jvp.hpp: cotangents of a configuration are in
  * each joint's body tangent, in the layout of `v` (`nv` entries), so that
- * @f$\langle\bar y,\mathrm{JVP}(u)\rangle=\langle\mathrm{VJP}(\bar y),u\rangle@f$. Fixed and mimic
+ * @f$\bar y^{\mathsf T}\mathrm{JVP}(u)=\mathrm{VJP}(\bar y)^{\mathsf T}u@f$. Fixed and mimic
  * joints own no coordinates and are skipped. No workspace is needed; the cotangent input may be
  * null (zero), and the outputs may alias it.
  *
@@ -126,7 +126,7 @@ namespace articulus
      * @math With @f$d=q_{\mathrm{to}}\ominus q_{\mathrm{from}}@f$: `integrate_vjp` at
      * @f$(q_{\mathrm{from}},d,\alpha)@f$ gives @f$\mathrm{Ad}^{\mathsf T}\bar q@f$ for
      * @f$q_{\mathrm{from}}@f$ and @f$\bar d=\alpha J_r(\alpha d)^{\mathsf T}\bar q@f$, which
-     * `difference_vjp` takes on to both configurations; @f$\bar\alpha=\langle d,\bar q\rangle@f$.
+     * `difference_vjp` takes on to both configurations; @f$\bar\alpha=d^{\mathsf T}\bar q@f$.
      */
     // clang-format on
     template <class T>

@@ -218,17 +218,17 @@ world-frame form performs the same arithmetic without the transforms.
 \textbf{Column $\boldsymbol{c}=2$ ($\boldsymbol{\tau}=\boldsymbol{e}_2$).} Body~2: $\boldsymbol{G}_2=0$, $\boldsymbol{u}_2=1$, $(\boldsymbol{M}^{-1})^{\downarrow}_{22}=\boldsymbol{D}_2^{-1}=3$, and
 $\boldsymbol{\mathcal{B}}_2^r=\boldsymbol{\mathcal{U}}_2\boldsymbol{D}_2^{-1}\boldsymbol{u}_2=(0,0,1;\,0,\tfrac{3}{2},0)$. Hand it to body~1 through $(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose$:
 force $\boldsymbol{E}\transpose(0,\tfrac{3}{2},0)=(-\tfrac{3}{2},0,0)$, moment $(0,0,1)+(1,0,0)\times(-\tfrac{3}{2},0,0)=(0,0,1)$, so
-$\boldsymbol{G}_1=(0,0,1;\,-\tfrac{3}{2},0,0)$. Body~1: $\boldsymbol{u}_1=0-\boldsymbol{\mathcal{S}}\cdot \boldsymbol{G}_1=-1$, and since no ancestor moves,
-$(\boldsymbol{M}^{-1})_{12}=\boldsymbol{D}_1^{-1}\boldsymbol{u}_1=-\tfrac{3}{4}$. Forward: $\boldsymbol{\mathcal{A}}_1=\boldsymbol{\mathcal{S}}\cdot(-\tfrac{3}{4})$, so
+$\boldsymbol{G}_1=(0,0,1;\,-\tfrac{3}{2},0,0)$. Body~1: $\boldsymbol{u}_1=0-\boldsymbol{\mathcal{S}}\transpose \boldsymbol{G}_1=-1$, and since no ancestor moves,
+$(\boldsymbol{M}^{-1})_{12}=\boldsymbol{D}_1^{-1}\boldsymbol{u}_1=-\tfrac{3}{4}$. Forward: $\boldsymbol{\mathcal{A}}_1=\boldsymbol{\mathcal{S}}(-\tfrac{3}{4})$, so
 $\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1=(0,0,-\tfrac{3}{4};\,-\tfrac{3}{4},0,0)$ and $\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1=-\tfrac{1}{4}$; then
 \begin{equation}
-  (\boldsymbol{M}^{-1})_{22}=\boldsymbol{D}_2^{-1}\boldsymbol{u}_2-\boldsymbol{D}_2^{-1}\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1=3-3\cdot\bigl(-\tfrac{1}{4}\bigr)=3.75 .
+  (\boldsymbol{M}^{-1})_{22}=\boldsymbol{D}_2^{-1}\boldsymbol{u}_2-\boldsymbol{D}_2^{-1}\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1=3-3\bigl(-\tfrac{1}{4}\bigr)=3.75 .
 \end{equation}
 
 \textbf{Column $\boldsymbol{c}=1$ ($\boldsymbol{\tau}=\boldsymbol{e}_1$).} Body~2 has no torque and no descendant torque: $(\boldsymbol{M}^{-1})^{\downarrow}_{21}=0$ and
-$\boldsymbol{\mathcal{B}}_2^r=0$, so $\boldsymbol{G}_1=0$ and body~1 gives $(\boldsymbol{M}^{-1})_{11}=\boldsymbol{D}_1^{-1}=\tfrac{3}{4}$. Forward: $\boldsymbol{\mathcal{A}}_1=\boldsymbol{\mathcal{S}}\cdot\tfrac{3}{4}$,
+$\boldsymbol{\mathcal{B}}_2^r=0$, so $\boldsymbol{G}_1=0$ and body~1 gives $(\boldsymbol{M}^{-1})_{11}=\boldsymbol{D}_1^{-1}=\tfrac{3}{4}$. Forward: $\boldsymbol{\mathcal{A}}_1=\tfrac{3}{4}\boldsymbol{\mathcal{S}}$,
 $\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1=(0,0,\tfrac{3}{4};\,\tfrac{3}{4},0,0)$, $\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1=\tfrac{1}{4}$, hence
-$(\boldsymbol{M}^{-1})_{21}=0-3\cdot\tfrac{1}{4}=-\tfrac{3}{4}$.
+$(\boldsymbol{M}^{-1})_{21}=0-3\bigl(\tfrac{1}{4}\bigr)=-\tfrac{3}{4}$.
 
 Result: $\boldsymbol{M}^{-1}=\bigl[\begin{smallmatrix}0.75&-0.75\\-0.75&3.75\end{smallmatrix}\bigr]$, symmetric as it must be,
 and equal to the inverse of $\boldsymbol{M}=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$. \checkmark

@@ -70,13 +70,13 @@ direction. Each state direction has $2n_v$ entries, even when $n_q>n_v$.
 \subsection{The step VJP, in reverse dependency order}
 
 Start with output cotangents $(\bar{\boldsymbol{q}}^+,\bar{\boldsymbol{v}}^+)$ and expand the inner-product pairing
-$\bar{\boldsymbol{q}}^+\cdot\delta\boldsymbol{q}^+ + \bar{\boldsymbol{v}}^+\cdot\delta\boldsymbol{v}^+$ by substituting
+$(\bar{\boldsymbol{q}}^+)\transpose\delta\boldsymbol{q}^+ + (\bar{\boldsymbol{v}}^+)\transpose\delta\boldsymbol{v}^+$ by substituting
 the forward tangents~\eqref{eq:learning-step-jvp} from last to first.
 First substitute $\delta\boldsymbol{q}^+ = \boldsymbol{G}_q\delta\boldsymbol{q} + \boldsymbol{G}_v\delta\boldsymbol{v}^+$:
 \[
-  \bar{\boldsymbol{q}}^+\cdot\delta\boldsymbol{q}^+ + \bar{\boldsymbol{v}}^+\cdot\delta\boldsymbol{v}^+
-  = (\boldsymbol{G}_q\transpose\bar{\boldsymbol{q}}^+)\cdot\delta\boldsymbol{q}
-    + (\bar{\boldsymbol{v}}^+ + \boldsymbol{G}_v\transpose\bar{\boldsymbol{q}}^+)\cdot\delta\boldsymbol{v}^+.
+  (\bar{\boldsymbol{q}}^+)\transpose\delta\boldsymbol{q}^+ + (\bar{\boldsymbol{v}}^+)\transpose\delta\boldsymbol{v}^+
+  = (\boldsymbol{G}_q\transpose\bar{\boldsymbol{q}}^+)\transpose\delta\boldsymbol{q}
+    + (\bar{\boldsymbol{v}}^+ + \boldsymbol{G}_v\transpose\bar{\boldsymbol{q}}^+)\transpose\delta\boldsymbol{v}^+.
 \]
 Naming these two intermediate cotangents reverses integration:
 \begin{equation}
@@ -86,13 +86,13 @@ Naming these two intermediate cotangents reverses integration:
 \end{equation}
 The sum in $\boldsymbol{b}$ collects both ways $\boldsymbol{v}^+$ affects the next state: directly through
 the velocity output and indirectly through the configuration update $\operatorname{integrate}(\boldsymbol{q},\boldsymbol{v}^+,\Delta t)$.
-Next substitute $\delta\boldsymbol{v}^+ = \delta\boldsymbol{v} + \Delta t\,\delta\boldsymbol{a}$ into $\boldsymbol{b}\cdot\delta\boldsymbol{v}^+$:
+Next substitute $\delta\boldsymbol{v}^+ = \delta\boldsymbol{v} + \Delta t\,\delta\boldsymbol{a}$ into $\boldsymbol{b}\transpose\delta\boldsymbol{v}^+$:
 \[
-  \bar{\boldsymbol{q}}_{\mathrm{int}}\cdot\delta\boldsymbol{q} + \boldsymbol{b}\cdot(\delta\boldsymbol{v} + \Delta t\,\delta\boldsymbol{a})
-  = \bar{\boldsymbol{q}}_{\mathrm{int}}\cdot\delta\boldsymbol{q} + \boldsymbol{b}\cdot\delta\boldsymbol{v} + (\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{a}.
+  \bar{\boldsymbol{q}}_{\mathrm{int}}\transpose\delta\boldsymbol{q} + \boldsymbol{b}\transpose(\delta\boldsymbol{v} + \Delta t\,\delta\boldsymbol{a})
+  = \bar{\boldsymbol{q}}_{\mathrm{int}}\transpose\delta\boldsymbol{q} + \boldsymbol{b}\transpose\delta\boldsymbol{v} + (\Delta t\,\boldsymbol{b})\transpose\delta\boldsymbol{a}.
 \]
 The last term is a single dynamics VJP seeded with $\bar{\boldsymbol{a}}=\Delta t\,\boldsymbol{b}$; substituting
-$(\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{a} = (\boldsymbol{F}_q\transpose\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{q} + (\boldsymbol{F}_v\transpose\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{v} + (\boldsymbol{F}_u\transpose\Delta t\,\boldsymbol{b})\cdot\delta\boldsymbol{u}$
+$(\Delta t\,\boldsymbol{b})\transpose\delta\boldsymbol{a} = (\boldsymbol{F}_q\transpose\Delta t\,\boldsymbol{b})\transpose\delta\boldsymbol{q} + (\boldsymbol{F}_v\transpose\Delta t\,\boldsymbol{b})\transpose\delta\boldsymbol{v} + (\boldsymbol{F}_u\transpose\Delta t\,\boldsymbol{b})\transpose\delta\boldsymbol{u}$
 and grouping coefficients yields
 \begin{equation}
   \bar{\boldsymbol{q}}=\bar{\boldsymbol{q}}_{\mathrm{int}}+\boldsymbol{F}_q\transpose(\Delta t\,\boldsymbol{b}),\qquad
@@ -126,8 +126,8 @@ Let $\boldsymbol{x}_{t+1}=S_t(\boldsymbol{x}_t,\boldsymbol{u}_t)$ for $t=0,\ldot
 For one perturbation of the initial state and the control sequence, propagate
 \begin{equation}
   \delta \boldsymbol{x}_{t+1}=\boldsymbol{S}_{t,x}\delta \boldsymbol{x}_t+\boldsymbol{S}_{t,u}\delta \boldsymbol{u}_t,\qquad
-  \delta L=\nabla_x\phi\cdot\delta \boldsymbol{x}_N+
-    \sum_t(\nabla_x\ell_t\cdot\delta \boldsymbol{x}_t+\nabla_u\ell_t\cdot\delta \boldsymbol{u}_t).
+  \delta L=(\nabla_x\phi)\transpose\delta \boldsymbol{x}_N+
+    \sum_t\bigl((\nabla_x\ell_t)\transpose\delta \boldsymbol{x}_t+(\nabla_u\ell_t)\transpose\delta \boldsymbol{u}_t\bigr).
   \label{eq:learning-rollout-jvp}
 \end{equation}
 Each transition is a step JVP. Because the integration differential already
@@ -144,13 +144,13 @@ $\bar{\boldsymbol{x}}_{t+1}$, then add the current stage loss:
   \label{eq:learning-rollout-vjp}
 \end{equation}
 To prove this recurrence, substitute
-$\bar{\boldsymbol{x}}_{t+1}\cdot\delta \boldsymbol{x}_{t+1}
-=(\boldsymbol{S}_{t,x}\transpose \bar{\boldsymbol{x}}_{t+1})\cdot\delta \boldsymbol{x}_t+
-(\boldsymbol{S}_{t,u}\transpose \bar{\boldsymbol{x}}_{t+1})\cdot\delta \boldsymbol{u}_t$
+$\bar{\boldsymbol{x}}_{t+1}\transpose\delta \boldsymbol{x}_{t+1}
+=(\boldsymbol{S}_{t,x}\transpose \bar{\boldsymbol{x}}_{t+1})\transpose\delta \boldsymbol{x}_t+
+(\boldsymbol{S}_{t,u}\transpose \bar{\boldsymbol{x}}_{t+1})\transpose\delta \boldsymbol{u}_t$
 into the loss differential at each time. All intermediate state variations
 are eliminated, leaving
 \begin{equation}
-  \delta L=\bar{\boldsymbol{x}}_0\cdot\delta \boldsymbol{x}_0+\sum_t\boldsymbol{g}_t\cdot\delta \boldsymbol{u}_t.
+  \delta L=\bar{\boldsymbol{x}}_0\transpose\delta \boldsymbol{x}_0+\sum_t\boldsymbol{g}_t\transpose\delta \boldsymbol{u}_t.
   \label{eq:learning-rollout-gradient}
 \end{equation}
 One step VJP returns both transition terms at each time. These are the

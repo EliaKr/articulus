@@ -53,7 +53,7 @@ namespace articulus
      * @f$\mathrm{Exp}(\phi,\rho)=\bigl(\mathrm{Exp}(\phi),\ J_l(\phi)\rho\bigr)@f$ (the translation is the
      * average rotation of the body-fixed translation along the motion) and the logarithm is
      * @f$(\phi,\,J_l(\phi)^{-1}p)@f$ with @f$\phi=\log R@f$, evaluated without forming a matrix as
-     * @f$J_l^{-1}p=\alpha p-\tfrac12\phi\times p+\beta\,\phi(\phi\cdot p)@f$, where
+     * @f$J_l^{-1}p=\alpha p-\tfrac12\phi\times p+\beta\,\phi(\phi^{\mathsf T} p)@f$, where
      * @f$\alpha=1-\tfrac{\theta^2}{12}-\tfrac{\theta^4}{720}@f$ and @f$\beta=\tfrac1{12}+\tfrac{\theta^2}{720}@f$ near zero
      * (stable closed forms elsewhere). The @f$6\times6@f$ Jacobian is
      * @f$\bigl[\begin{smallmatrix}J_l&0\\Q&J_l\end{smallmatrix}\bigr]@f$.
@@ -202,7 +202,7 @@ namespace articulus
          * +c\,\phi\times(\phi\times\rho)@f$ (`SO3::exp_coefficients`),
          * @f[
          *   D\delta\phi=b\,\delta\phi\times\rho+c\,\bigl(\delta\phi\times(\phi\times\rho)
-         *   +\phi\times(\delta\phi\times\rho)\bigr)+2(\phi\cdot\delta\phi)\bigl(b'\,\phi\times\rho
+         *   +\phi\times(\delta\phi\times\rho)\bigr)+2(\phi^{\mathsf T}\delta\phi)\bigl(b'\,\phi\times\rho
          *   +c'\,\phi\times(\phi\times\rho)\bigr),
          * @f]
          * @f$b'@f$, @f$c'@f$ their derivatives with respect to @f$\theta^2@f$
@@ -508,7 +508,7 @@ namespace articulus
         /**
          * @brief The 6D-rotation-plus-translation decoder: @f$z=(a,b,t)\in\R^9@f$ to a pose,
          * @f$R=[r_1\ r_2\ r_3]@f$ with @f$r_1=a/\|a\|@f$, @f$r_2=c/\|c\|@f$,
-         * @f$c=b-(r_1\cdot b)r_1@f$, @f$r_3=r_1\times r_2@f$, and translation @f$t@f$ directly.
+         * @f$c=b-(r_1^{\mathsf T} b)r_1@f$, @f$r_3=r_1\times r_2@f$, and translation @f$t@f$ directly.
          * Ill-conditioned when @f$a\approx0@f$ or @f$a,b@f$ are nearly collinear (then
          * @f$c\approx0@f$); where the rotation is undefined (`SO3::gram_schmidt_degenerate`:
          * @f$a=0@f$, or @f$c@f$ only rounding error) the pose and the derivatives are NaN.
@@ -538,9 +538,9 @@ namespace articulus
          *
          * @math With @f$P_1=I-r_1r_1^{\mathsf T}@f$, @f$P_2=I-r_2r_2^{\mathsf T}@f$:
          * @f$\delta r_1=P_1\delta a/\|a\|@f$,
-         * @f$\delta c=P_1\delta b-(r_1\cdot b)\delta r_1-(b\cdot\delta r_1)r_1@f$,
+         * @f$\delta c=P_1\delta b-(r_1^{\mathsf T} b)\delta r_1-(b^{\mathsf T}\delta r_1)r_1@f$,
          * @f$\delta r_2=P_2\delta c/\|c\|@f$, @f$\delta r_3=\delta r_1\times r_2+r_1\times\delta r_2@f$;
-         * @f$\delta\omega=(r_3\cdot\delta r_2,\ r_1\cdot\delta r_3,\ r_2\cdot\delta r_1)@f$
+         * @f$\delta\omega=(r_3^{\mathsf T}\delta r_2,\ r_1^{\mathsf T}\delta r_3,\ r_2^{\mathsf T}\delta r_1)@f$
          * (the three components of @f$\mathrm{vee}(R^{\mathsf T}\delta R)@f$) and
          * @f$\delta v=R^{\mathsf T}\delta t@f$.
          * @guide{math,Section "Differentiating geometric operations"}

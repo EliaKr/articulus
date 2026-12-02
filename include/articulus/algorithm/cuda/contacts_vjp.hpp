@@ -14,7 +14,7 @@ namespace articulus::cuda
 
     // clang-format off
     /**
-     * @brief @f$y=J_c^{\mathsf T}\lambda@f$, and the cotangents of @f$\bar y\cdot y@f$ for the device array
+     * @brief @f$y=J_c^{\mathsf T}\lambda@f$, and the cotangents of @f$\bar y^{\mathsf T} y@f$ for the device array
      * `y_bar`: @f$\bar q@f$ in `Batch::rnea_vjp_q_bar_device`, @f$\bar\lambda@f$ in
      * `Batch::contact_force_bar_device`.
      */
@@ -25,7 +25,7 @@ namespace articulus::cuda
 
     // clang-format off
     /**
-     * @brief The contact accelerations, and the cotangents of @f$\bar r\cdot r@f$ for the device array `r_bar`
+     * @brief The contact accelerations, and the cotangents of @f$\bar r^{\mathsf T} r@f$ for the device array `r_bar`
      * in `Batch::rnea_vjp_q_bar_device`, `rnea_vjp_v_bar_device` and `rnea_vjp_a_bar_device`.
      */
     // clang-format on

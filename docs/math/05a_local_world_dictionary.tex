@@ -44,9 +44,9 @@ spatial acceleration & $\boldsymbol{\mathcal{A}}_i$ & $\boldsymbol{\mathcal{A}}_
   \item \emph{Motions.} A motion transform is a change of coordinates for a physical
   motion, so going from body coordinates to world coordinates inverts
   $\Ad{{}^{i}\!\boldsymbol{T}_W}$, giving $\Ad{{}^{W}\!\boldsymbol{T}_i}=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}$.
-  \item \emph{Forces.} Power $\boldsymbol{\mathcal{F}}\cdot \boldsymbol{\mathcal{M}}$ does not depend on the coordinates
+  \item \emph{Forces.} Power $\boldsymbol{\mathcal{F}}\transpose \boldsymbol{\mathcal{M}}$ does not depend on the coordinates
   (Section~\ref{sec:spatial}). Writing the local power with $\boldsymbol{\mathcal{M}}^i=\Ad{{}^{i}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{M}}^W$:
-  $\boldsymbol{\mathcal{F}}^i\cdot \boldsymbol{\mathcal{M}}^i=\boldsymbol{\mathcal{F}}^i\cdot(\Ad{{}^{i}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{M}}^W)=\bigl((\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{F}}^i\bigr)\cdot \boldsymbol{\mathcal{M}}^W$, hence
+  $(\boldsymbol{\mathcal{F}}^i)\transpose \boldsymbol{\mathcal{M}}^i=(\boldsymbol{\mathcal{F}}^i)\transpose(\Ad{{}^{i}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{M}}^W)=\bigl((\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{F}}^i\bigr)\transpose \boldsymbol{\mathcal{M}}^W$, hence
   $\boldsymbol{\mathcal{F}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{F}}^i$.
   \item \emph{Inertia.} An inertia maps a motion to a force, $\boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{M}}$. In world
   coordinates $\boldsymbol{\mathcal{F}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{I}}^i\,\Ad{{}^{i}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{M}}^W$, which defines $\boldsymbol{\mathcal{I}}^W$.
@@ -56,7 +56,7 @@ spatial acceleration & $\boldsymbol{\mathcal{A}}_i$ & $\boldsymbol{\mathcal{A}}_
   \item \emph{Cross products are equivariant.} A motion transform is the adjoint
   action of a rigid motion, and the adjoint action preserves the Lie bracket, so
   $\Ad{\boldsymbol{T}}(\boldsymbol{\mathcal{X}}\times \boldsymbol{\mathcal{Y}})=(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{X}})\times(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{Y}})$; transposing this identity with
-  $\times^*=-(\times)\transpose$ gives $(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{X}})\times^*(\Ad{\boldsymbol{T}}^{-\mathsf T}\boldsymbol{\mathcal{F}})=\Ad{\boldsymbol{T}}^{-\mathsf T}(\boldsymbol{\mathcal{X}}\times^*\boldsymbol{\mathcal{F}})$.
+  $[\boldsymbol{\mathcal{X}}]_{\times^*}=-[\boldsymbol{\mathcal{X}}]_\times\transpose$ gives $(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{X}})\times^*(\Ad{\boldsymbol{T}}^{-\mathsf T}\boldsymbol{\mathcal{F}})=\Ad{\boldsymbol{T}}^{-\mathsf T}(\boldsymbol{\mathcal{X}}\times^*\boldsymbol{\mathcal{F}})$.
 \end{enumerate}
 
 \subsection{Consequence: recursions without intermediate transforms}

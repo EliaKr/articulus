@@ -18,9 +18,9 @@
  * `rnea_vjp`'s own @f$\bar q@f$ and @f$\bar a@f$ for that one call, seeded with @f$\bar y@f$.
  *
  * `inverse_mass_matvec_vjp`: from @f$M(q)z(q)\equiv x@f$ (x held fixed), differentiating gives
- * @f$M(q)\,dz=-(dM/dq\cdot dq)\,z@f$, so @f$dz=-M(q)^{-1}(dM/dq\cdot dq)z@f$; pairing with
+ * @f$M(q)\,dz=-(dM/dq[dq])\,z@f$, so @f$dz=-M(q)^{-1}(dM/dq[dq])z@f$; pairing with
  * @f$\bar z@f$ and setting @f$\bar w:=M(q)^{-1}\bar z@f$ (another `inverse_mass_matvec` call) gives
- * @f$\bar z\cdot dz=-\bar w\cdot(dM/dq\cdot dq)z@f$, the right side being exactly
+ * @f$\bar z^{\mathsf T} dz=-\bar w^{\mathsf T}(dM/dq[dq])z@f$, the right side being exactly
  * `mass_matvec_vjp`'s own @f$\bar q@f$ (at @f$x=z@f$, output cotangent @f$\bar w@f$), negated.
  * @f$\bar x=\bar w@f$ directly (@f$\partial z/\partial x=M(q)^{-1}@f$, symmetric).
  *

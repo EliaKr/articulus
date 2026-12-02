@@ -332,7 +332,7 @@ namespace articulus
         // clang-format off
         /**
          * @brief JVP of `from_gram_schmidt`. With @f$r_1=a/\|a\|@f$, @f$r_2=(-r_{1,y},r_{1,x})@f$,
-         * @f$\delta r_1=(I-r_1r_1^{\mathsf T})\delta a/\|a\|@f$: @f$\delta\omega=r_2\cdot\delta r_1@f$,
+         * @f$\delta r_1=(I-r_1r_1^{\mathsf T})\delta a/\|a\|@f$: @f$\delta\omega=r_2^{\mathsf T}\delta r_1@f$,
          * @f$\delta v=R^{\mathsf T}\delta t@f$.
          */
         // clang-format on

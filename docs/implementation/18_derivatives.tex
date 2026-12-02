@@ -41,9 +41,9 @@ Four independent oracles, in increasing strength:
     $\boldsymbol{D}_k\approx[\operatorname{RNEA}(\boldsymbol{q}\oplus h\boldsymbol{e}_k,\dots)-\operatorname{RNEA}(\boldsymbol{q}\oplus(-h)\boldsymbol{e}_k,\dots)]/2h$
     with $\oplus$ the group increment (never coefficient subtraction). Truncation
     error is $O(h^2)$ and round-off $O(\epsilon/h)$~\cite{press2007}, so the best step is
-    $h\approx\epsilon^{1/3}\approx6\cdot10^{-6}$ in double, with an attainable
-    accuracy of roughly $\epsilon^{2/3}\approx4\cdot10^{-11}$ relative to the
-    derivative scale; in float $h\approx5\cdot10^{-3}$ and the accuracy is only a few
+    $h\approx\epsilon^{1/3}\approx6\times10^{-6}$ in double, with an attainable
+    accuracy of roughly $\epsilon^{2/3}\approx4\times10^{-11}$ relative to the
+    derivative scale; in float $h\approx5\times10^{-3}$ and the accuracy is only a few
     $10^{-5}$, so float derivatives are tested against a double reference, not
     against float finite differences.
   \item \textbf{An exact homogeneity identity.} $h(\boldsymbol{q},\boldsymbol{v})-h(\boldsymbol{q},0)$ is quadratic in
@@ -60,7 +60,7 @@ Four independent oracles, in increasing strength:
     zero in the dense API output; test with dirty output buffers ($\pm10^{30}$) so a
     missing zero-fill is caught.
   \item \textbf{Chain-rule consistency and an external reference.}
-    $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}\cdot \boldsymbol{M}=\boldsymbol{I}_{n_v}$; $\partial \boldsymbol{a}/\partial \boldsymbol{q}$ against finite
+    $(\partial \boldsymbol{a}/\partial\boldsymbol{\tau})\boldsymbol{M}=\boldsymbol{I}_{n_v}$; $\partial \boldsymbol{a}/\partial \boldsymbol{q}$ against finite
     differences of ABA; and parity with Pinocchio's~\cite{pinocchio} \code{computeRNEADerivatives} and
     \code{computeABADerivatives}, compared through \emph{permutation-invariant}
     whole-output checksums (a sum over every entry of each output does not depend
@@ -88,7 +88,7 @@ Algorithm & Work & Dominant term on a deep chain\\
 RNEA, ABA & $O(N_b)$ ($6\times6$ transform per body) & linear\\
 CRBA (world) & $O(N_b)+\sum_l|\operatorname{anc}(l)|$ dots & $N_b^2/2$ dots\\
 $\boldsymbol{M}^{-1}$ & $\sum_i|\operatorname{subcols}(i)|$ adds $+\sum_id_i(n_v-v_i)$ dots & $\sim N_bn_v$\\
-$\partial\boldsymbol{\tau}/\partial(\boldsymbol{q},\boldsymbol{v})$ & $O(N_b)$ sweeps $+\,4\cdot\mathrm{nnz}$ dots & $O(N_bn_v)$\\
+$\partial\boldsymbol{\tau}/\partial(\boldsymbol{q},\boldsymbol{v})$ & $O(N_b)$ sweeps $+\,4\,\mathrm{nnz}$ dots & $O(N_bn_v)$\\
 $\partial \boldsymbol{a}/\partial(\boldsymbol{q},\boldsymbol{v})$ & the two rows above $+$ chain rule
   $n_v\sum_c(|\operatorname{anc}|+|\operatorname{sub}|)$ FMAs & $O(N_bn_v^2)$ (structure-limited)\\
 \bottomrule
@@ -124,7 +124,7 @@ user never pays for it). The chain-rule kernel is the register-blocked form abov
 with the accumulators as packed vectors.
 
 \paragraph{CUDA.} One thread per robot, with environment-fastest element-major
-scratch (index $\text{element}\cdot \boldsymbol{B}+\text{env}$) as everywhere else. Pass 3 carries one
+scratch (index $\text{element}\times \boldsymbol{B}+\text{env}$) as everywhere else. Pass 3 carries one
 row of $n_v$ forces per body from parent to children, and bodies share rows: a body's row is
 reused once its last child has read it, so a tree needs only as many rows as are live at once
 (three or four for the humanoids, instead of one per body). The footprint is about
@@ -157,7 +157,7 @@ $\delta\boldsymbol{\tau}=0$ must give $\delta\ddot{\boldsymbol{q}}=-\boldsymbol{
 of \code{rnea\_derivatives}/\code{crba}, contracted with $\bar{\boldsymbol{\tau}}$
 ($\bar{\boldsymbol{q}}=(\partial\boldsymbol{\tau}/\partial \boldsymbol{q})\transpose\bar{\boldsymbol{\tau}}$, likewise $\bar{\boldsymbol{v}}$, and
 $\bar{\boldsymbol{a}}=\boldsymbol{M}\bar{\boldsymbol{\tau}}$ since $\boldsymbol{M}$ is symmetric); and the adjoint identity
-$\bar{\boldsymbol{\tau}}\cdot\delta\boldsymbol{\tau}=\bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\cdot\delta \boldsymbol{v}+\bar{\boldsymbol{a}}\cdot\delta \boldsymbol{a}$ against
+$\bar{\boldsymbol{\tau}}\transpose\delta\boldsymbol{\tau}=\bar{\boldsymbol{q}}\transpose\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\transpose\delta \boldsymbol{v}+\bar{\boldsymbol{a}}\transpose\delta \boldsymbol{a}$ against
 \code{rnea\_jvp}'s own (independently verified) $\delta\boldsymbol{\tau}$, for every tangent direction --
 exact to floating-point precision, not approximate. Both are checked with and without mimic
 joints, and a negative control (sabotaging one sign or one multiplier and confirming the
@@ -165,7 +165,7 @@ specific expected check fails) accompanies every new identity above, on every ba
 
 \paragraph{Verification of ABA-VJP.} The dense Jacobians of \code{aba\_derivatives} contracted with
 $\bar{\boldsymbol{a}}$ ($\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}}$ each $\partial(\cdot)/\partial(\cdot)\transpose\bar{\boldsymbol{a}}$), and
-the adjoint identity $\bar{\boldsymbol{a}}\cdot\delta\ddot{\boldsymbol{q}}=\bar{\boldsymbol{\tau}}\cdot\delta\boldsymbol{\tau}+\bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\cdot\delta \boldsymbol{v}$ against \code{aba\_jvp}'s own $\delta\ddot{\boldsymbol{q}}$, for every tangent direction --
+the adjoint identity $\bar{\boldsymbol{a}}\transpose\delta\ddot{\boldsymbol{q}}=\bar{\boldsymbol{\tau}}\transpose\delta\boldsymbol{\tau}+\bar{\boldsymbol{q}}\transpose\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\transpose\delta \boldsymbol{v}$ against \code{aba\_jvp}'s own $\delta\ddot{\boldsymbol{q}}$, for every tangent direction --
 again exact, not approximate, and checked with a negative control on every backend (including kept-factor parity in \code{tests/core/vjp\_tests.cpp}, \code{tests/simd/vjp\_tests.cpp}, and \code{tests/cuda/vjp\_tests.cu}).
 
 \subsubsection{A buffer-aliasing pitfall specific to VJP}

@@ -208,8 +208,8 @@ namespace articulus
      *
      * @hint
      * Exact check without finite differences: for every tangent direction @f$(\delta q,\delta
-     * v,\delta\tau)@f$ `aba_jvp` would accept, @f$\bar a\cdot\delta\ddot q=\bar\tau\cdot\delta\tau+
-     * \bar q\cdot\delta q+\bar v\cdot\delta v@f$ to floating-point precision.
+     * v,\delta\tau)@f$ `aba_jvp` would accept, @f$\bar a^{\mathsf T}\delta\ddot q=\bar\tau^{\mathsf T}\delta\tau+
+     * \bar q^{\mathsf T}\delta q+\bar v^{\mathsf T}\delta v@f$ to floating-point precision.
      *
      * @see aba, aba_jvp, rnea_vjp, aba_derivatives
      * @guide{math,Part "Analytical derivatives"}

@@ -16,7 +16,7 @@ namespace articulus
      * point that currently coincides with the reference origin. Moving the reference point by
      * @f$r@f$ changes only the linear part: @f$v'=v+\omega\times r@f$ (equivalently @f$v-r\times\omega@f$).
      * @f$V@f$ lives in the vector space of motions; forces live in its dual
-     * (`SpatialForce`), and their pairing @f$F\cdot V=n\cdot\omega+f\cdot v@f$ is power.
+     * (`SpatialForce`), and their pairing @f$F^{\mathsf T} V=n^{\mathsf T}\omega+f^{\mathsf T} v@f$ is power.
      * @hint Acceleration values are *spatial* accelerations (time derivative of @f$V@f$ in the moving
      * frame); the classical point acceleration is @f$a_{\mathrm{lin}}+\omega\times v_{\mathrm{lin}}@f$.
      */
@@ -81,7 +81,7 @@ namespace articulus
      * Velocity-level statement that angular velocity rotates a linear velocity *and* moves the
      * point at which it is measured. Used for the bias term @f$c=V\times(Sv)@f$ and for all
      * derivative recursions. The dual operator on forces is `cross_force`; they are related by
-     * @f$(v\times w)\cdot F=-\,w\cdot(v\times^{*}F)@f$.
+     * @f$(v\times w)^{\mathsf T} F=-\,w^{\mathsf T}(v\times^{*}F)@f$.
      */
     // clang-format on
     template <class T>

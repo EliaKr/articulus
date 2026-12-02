@@ -93,7 +93,7 @@ namespace articulus
         }
 
         // clang-format off
-        /** @brief Dot product @f$a\cdot b@f$. */
+        /** @brief Dot product @f$a^{\mathsf T} b@f$. */
         // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE T dot(const Vec3& other) const
         {

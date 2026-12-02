@@ -13,7 +13,7 @@ builds two real scalar losses — a tracking loss through `aba_vjp` and an effor
 `rnea_vjp` — and checks each gradient the way a machine-learning framework's gradient check works:
 against a central finite difference of the loss itself. `mass_matvec_vjp`/`inverse_mass_matvec_vjp` have no natural
 scalar loss (they're linear maps, not something you'd minimize), so those two are checked instead
-against the adjoint identity $\bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y}=\bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{x}}\cdot\delta \boldsymbol{x}$, with
+against the adjoint identity $\bar{\boldsymbol{y}}^{\mathsf T}\delta \boldsymbol{y}=\bar{\boldsymbol{q}}^{\mathsf T}\delta \boldsymbol{q}+\bar{\boldsymbol{x}}^{\mathsf T}\delta \boldsymbol{x}$, with
 `δy` itself obtained from a finite difference — the same methodology the test suite already uses
 for these two functions, now shown directly in example code.
 
@@ -88,8 +88,8 @@ a vector, not a number — so instead of a loss gradient check, the adjoint iden
 verified directly. A VJP's defining property, for any map $\boldsymbol{y}=\boldsymbol{f}(\boldsymbol{q},\boldsymbol{x})$ with Jacobian
 $\boldsymbol{J}=[\partial \boldsymbol{y}/\partial \boldsymbol{q}\ \ \partial \boldsymbol{y}/\partial \boldsymbol{x}]$, is that it returns $(\bar{\boldsymbol{q}},\bar{\boldsymbol{x}})=\boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}}$;
 substituting $\delta \boldsymbol{y} = \boldsymbol{J}(\delta \boldsymbol{q},\delta \boldsymbol{x})$ (the first-order Taylor expansion) into
-$\bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y}$ and using $\bar{\boldsymbol{y}}^{\mathsf T}\boldsymbol{J}=(\boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}})^{\mathsf T}$ gives
-$\bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y} = \bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{x}}\cdot\delta \boldsymbol{x}$ for *every* $(\delta \boldsymbol{q},\delta \boldsymbol{x})$ —
+$\bar{\boldsymbol{y}}^{\mathsf T}\delta \boldsymbol{y}$ and using $\bar{\boldsymbol{y}}^{\mathsf T}\boldsymbol{J}=(\boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}})^{\mathsf T}$ gives
+$\bar{\boldsymbol{y}}^{\mathsf T}\delta \boldsymbol{y} = \bar{\boldsymbol{q}}^{\mathsf T}\delta \boldsymbol{q}+\bar{\boldsymbol{x}}^{\mathsf T}\delta \boldsymbol{x}$ for *every* $(\delta \boldsymbol{q},\delta \boldsymbol{x})$ —
 not an approximation, an algebraic identity that must hold exactly. That is what's checked below,
 with $\delta \boldsymbol{y}$ obtained from a central finite difference of the same dense-`M`-plus-matvec
 computation examples 12/13 already used, rather than from $\boldsymbol{J}(\delta \boldsymbol{q},\delta \boldsymbol{x})$ directly, since no

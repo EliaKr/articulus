@@ -162,7 +162,7 @@ which is the formula used by the loader.
 Two unit point masses (member inertias $\boldsymbol{\mathcal{I}}_\ell=0$) at $(0,0,0)$ and $(1,0,0)$ in the
 body frame ($\boldsymbol{R}_\ell=\boldsymbol{I}_3$). Then $m=2$ and $\boldsymbol{c}=(\tfrac{1}{2},0,0)$. The offsets are
 $d_\ell=(\mp\tfrac{1}{2},0,0)$, and each member contributes
-$1\cdot(\tfrac{1}{4}\boldsymbol{I}_3-d_\ell d_\ell\transpose)=\operatorname{diag}(0,\tfrac{1}{4},\tfrac{1}{4})$, so
+$1\times(\tfrac{1}{4}\boldsymbol{I}_3-d_\ell d_\ell\transpose)=\operatorname{diag}(0,\tfrac{1}{4},\tfrac{1}{4})$, so
 \begin{equation}
   \boldsymbol{I}_C=\operatorname{diag}(0,\tfrac{1}{2},\tfrac{1}{2}).
 \end{equation}
@@ -200,13 +200,13 @@ application can select a smaller exact formula:
 \begin{align}
   \boldsymbol{\mathcal{S}}=\twist{\boldsymbol{\mathcal{S}}_\omega}{0}
   &\quad\Longrightarrow\quad
-  \boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{S}}_\omega\cdot \boldsymbol{n},\\
+  \boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{S}}_\omega\transpose \boldsymbol{n},\\
   \boldsymbol{\mathcal{S}}=\twist{0}{\boldsymbol{\mathcal{S}}_v}
   &\quad\Longrightarrow\quad
-  \boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{S}}_v\cdot \boldsymbol{f},\\
+  \boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{S}}_v\transpose \boldsymbol{f},\\
   \boldsymbol{\mathcal{S}}=\twist{\boldsymbol{\mathcal{S}}_\omega}{\boldsymbol{\mathcal{S}}_v}
   &\quad\Longrightarrow\quad
-  \boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{S}}_\omega\cdot \boldsymbol{n}+\boldsymbol{\mathcal{S}}_v\cdot \boldsymbol{f}.
+  \boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{S}}_\omega\transpose \boldsymbol{n}+\boldsymbol{\mathcal{S}}_v\transpose \boldsymbol{f}.
 \end{align}
 This is an exact specialization. The generic six-term expression is the
 reference identity, while the typed expression is the hot path selected by

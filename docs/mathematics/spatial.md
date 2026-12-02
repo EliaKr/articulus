@@ -218,11 +218,11 @@ $$
 $$
 
 For fixed $\boldsymbol{\mathcal{V}}$, both operations are linear in their second input, so we can implement them as
-six-by-six matrices. Write $(\boldsymbol{\mathcal{V}}\times)$ for the matrix that maps $\boldsymbol{\mathcal{W}}$ to $\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}}$:
+six-by-six matrices. Extending the 3D bracket notation $[\boldsymbol{x}]_\times$, write $[\boldsymbol{\mathcal{V}}]_\times$ for the matrix that maps $\boldsymbol{\mathcal{W}}$ to $\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}}$, and $[\boldsymbol{\mathcal{V}}]_{\times^*}$ for the matrix that maps $\boldsymbol{\mathcal{F}}$ to $\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}$:
 
 $$
-(\boldsymbol{\mathcal{V}}\times)=\begin{bmatrix}[\boldsymbol{\omega}]_\times&0\\{}[\boldsymbol{\nu}]_\times&[\boldsymbol{\omega}]_\times\end{bmatrix},
-\qquad (\boldsymbol{\mathcal{V}}\times^*)=-(\boldsymbol{\mathcal{V}}\times)^{\mathsf T}.
+[\boldsymbol{\mathcal{V}}]_\times=\begin{bmatrix}[\boldsymbol{\omega}]_\times&0\\{}[\boldsymbol{\nu}]_\times&[\boldsymbol{\omega}]_\times\end{bmatrix},
+\qquad [\boldsymbol{\mathcal{V}}]_{\times^*}=-[\boldsymbol{\mathcal{V}}]_\times^{\mathsf T}.
 $$
 
 The negative transpose follows from the power-pairing identity. In Python, the functions return
@@ -230,8 +230,8 @@ these matrices; `@` applies them to a vector:
 
 | Mathematics | Python |
 | --- | --- |
-| $\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}}$ | `motion_cross(V) @ W` |
-| $\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}$ | `force_cross(V) @ F` |
+| $[\boldsymbol{\mathcal{V}}]_\times\boldsymbol{\mathcal{W}} = \boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}}$ | `motion_cross(V) @ W` |
+| $[\boldsymbol{\mathcal{V}}]_{\times^*}\boldsymbol{\mathcal{F}} = \boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}$ | `force_cross(V) @ F` |
 
 ## Implement the reusable operations
 

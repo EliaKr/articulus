@@ -203,7 +203,7 @@ namespace articulus
      * @f$F_j@f$ the subtree force sum. A perturbation of @f$q_k@f$ rigidly rotates the subtree
      * of @f$b(k)@f$; for rigidly attached motions, forces, and inertias
      * @f$\partial m=s_k\times m@f$, @f$\partial f=s_k\times^{*}f@f$,
-     * @f$\partial I=s_k\times^{*}I-I(s_k\times)@f$. Velocities and accelerations do *not*
+     * @f$\partial I=[s_k]_{\times^{*}}I-I[s_k]_\times@f$. Velocities and accelerations do *not*
      * rotate rigidly; their defect is
      * @f[
      *   \delta v_k=-s_k\times v_{p_k},\quad
@@ -212,19 +212,19 @@ namespace articulus
      * @f]
      * Newton--Euler is equivariant under rigid motions, so
      * @f$\partial f_i/\partial q_k=s_k\times^{*}f_i+I_ic_{0,k}+C_i\delta v_k@f$ with
-     * @f$C_i=B_i-I_i(v_i\times)@f$, @f$B_ix=x\times^{*}(I_iv_i)+v_i\times^{*}(I_ix)@f$.
-     * In @f$\partial\tau_j=s_j\cdot\partial F_j@f$ the rigid term cancels exactly against
-     * @f$\partial s_j@f$ (because @f$(x\times y)\cdot F=-y\cdot(x\times^{*}F)@f$). With
+     * @f$C_i=B_i-I_i[v_i]_\times@f$, @f$B_ix=x\times^{*}(I_iv_i)+v_i\times^{*}(I_ix)@f$.
+     * In @f$\partial\tau_j=s_j^{\mathsf T}\partial F_j@f$ the rigid term cancels exactly against
+     * @f$\partial s_j@f$ (because @f$(x\times y)^{\mathsf T} F=-y^{\mathsf T}(x\times^{*}F)@f$). With
      * composite (subtree-summed) matrices @f$I^c_j,\,C^c_j@f$ and
      * @f$F^I_j=I^c_js_j@f$, @f$G_j=(C^c_j)^{\mathsf T}s_j@f$, for @f$k@f$ at or above @f$j@f$:
      * @f[
-     *   \frac{\partial\tau_j}{\partial q_k}=F^I_j\cdot c_{0,k}+G_j\cdot\delta v_k,
+     *   \frac{\partial\tau_j}{\partial q_k}=(F^I_j)^{\mathsf T} c_{0,k}+G_j^{\mathsf T}\delta v_k,
      *   \qquad
-     *   \frac{\partial\tau_j}{\partial v_k}=G_j\cdot s_k-F^I_j\cdot e_k ,
+     *   \frac{\partial\tau_j}{\partial v_k}=G_j^{\mathsf T} s_k-(F^I_j)^{\mathsf T} e_k ,
      * @f]
      * and for @f$k@f$ strictly below @f$j@f$:
-     * @f$\partial\tau_j/\partial q_k=s_j\cdot(I^c_{b(k)}c_{0,k}+C^c_{b(k)}\delta v_k+s_k\times^{*}F_{b(k)})@f$,
-     * @f$\partial\tau_j/\partial v_k=s_j\cdot(C^c_{b(k)}s_k-I^c_{b(k)}e_k)@f$.
+     * @f$\partial\tau_j/\partial q_k=s_j^{\mathsf T}(I^c_{b(k)}c_{0,k}+C^c_{b(k)}\delta v_k+s_k\times^{*}F_{b(k)})@f$,
+     * @f$\partial\tau_j/\partial v_k=s_j^{\mathsf T}(C^c_{b(k)}s_k-I^c_{b(k)}e_k)@f$.
      * Entries between coordinates that are not on a common root path are exactly zero.
      *
      * @impl

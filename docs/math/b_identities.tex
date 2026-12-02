@@ -19,8 +19,8 @@ cut. For quaternions, test both $\boldsymbol{q}$ and $-\boldsymbol{q}$ as equiva
 
 For random motion $\boldsymbol{\mathcal{V}}$ and force $\boldsymbol{\mathcal{F}}$, verify that a transform preserves power:
 \begin{equation}
-  \bigl((\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{F}}\bigr)\cdot{}^{P}\!\boldsymbol{\mathcal{V}}
-    \approx {}^{C}\!\boldsymbol{\mathcal{F}}\cdot\bigl(\Ad{{}^{C}\!\boldsymbol{T}_P}{}^{P}\!\boldsymbol{\mathcal{V}}\bigr).
+  \bigl((\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{F}}\bigr)\transpose{}^{P}\!\boldsymbol{\mathcal{V}}
+    \approx {}^{C}\!\boldsymbol{\mathcal{F}}\transpose\bigl(\Ad{{}^{C}\!\boldsymbol{T}_P}{}^{P}\!\boldsymbol{\mathcal{V}}\bigr).
 \end{equation}
 Test that applying a pose to a point and applying a spatial transform to a
 motion agree with the expected origin shift. Test that physical inertia is

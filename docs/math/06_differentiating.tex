@@ -16,7 +16,7 @@ $\boldsymbol{A}'=\boldsymbol{A}\Exp(\delta{\boldsymbol{\mathcal{X}}_A})$, $\bold
 since\begin{align*}\boldsymbol{C}'&=\boldsymbol{A}\Exp(\delta{\boldsymbol{\mathcal{X}}_A})\boldsymbol{B}\Exp(\delta{\boldsymbol{\mathcal{X}}_B})\\&=\boldsymbol{A}\boldsymbol{B}\bigl(\boldsymbol{B}^{-1}\Exp(\delta{\boldsymbol{\mathcal{X}}_A})\boldsymbol{B}\bigr)\Exp(\delta{\boldsymbol{\mathcal{X}}_B})\\&\approx
 \boldsymbol{C}\Exp\bigl(\operatorname{Ad}_{\boldsymbol{B}^{-1}}\delta{\boldsymbol{\mathcal{X}}_A}+\delta{\boldsymbol{\mathcal{X}}_B}\bigr).\end{align*}Here we used $\boldsymbol{B}^{-1}\Exp(\delta{\boldsymbol{\mathcal{X}}_A})\boldsymbol{B}=
 \Exp(\operatorname{Ad}_{\boldsymbol{B}^{-1}}\delta{\boldsymbol{\mathcal{X}}_A})$. Given a cotangent $\bar{\boldsymbol{\mathcal{X}}_C}$, the pairing
-$\langle\bar{\boldsymbol{\mathcal{X}}_C},\delta{\boldsymbol{\mathcal{X}}_C}\rangle=\langle\bar{\boldsymbol{\mathcal{X}}_A},\delta{\boldsymbol{\mathcal{X}}_A}\rangle+\langle\bar{\boldsymbol{\mathcal{X}}_B},\delta{\boldsymbol{\mathcal{X}}_B}\rangle$ for
+$\bar{\boldsymbol{\mathcal{X}}_C}\transpose\delta{\boldsymbol{\mathcal{X}}_C}=\bar{\boldsymbol{\mathcal{X}}_A}\transpose\delta{\boldsymbol{\mathcal{X}}_A}+\bar{\boldsymbol{\mathcal{X}}_B}\transpose\delta{\boldsymbol{\mathcal{X}}_B}$ for
 every $\delta{\boldsymbol{\mathcal{X}}_A},\delta{\boldsymbol{\mathcal{X}}_B}$ gives
 \begin{equation}
   \bar{\boldsymbol{\mathcal{X}}_A}=\operatorname{Ad}_{\boldsymbol{B}^{-1}}\!{}^{\mathsf T}\bar{\boldsymbol{\mathcal{X}}_C},
@@ -50,7 +50,7 @@ since $\boldsymbol{T}'\boldsymbol{x}'=\boldsymbol{R}\Exp(\delta\boldsymbol{\omeg
   \bar{\boldsymbol{x}}=\boldsymbol{h},
   \label{eq:act-vjp}
 \end{equation}
-using $\langle \boldsymbol{h},\delta\boldsymbol{\omega}\times \boldsymbol{x}\rangle=\langle \boldsymbol{x}\times \boldsymbol{h},\delta\boldsymbol{\omega}\rangle$.
+using $\boldsymbol{h}\transpose(\delta\boldsymbol{\omega}\times \boldsymbol{x})=(\boldsymbol{x}\times \boldsymbol{h})\transpose\delta\boldsymbol{\omega}$.
 
 \paragraph{Pose residual.} Define $\log(\boldsymbol{P},\boldsymbol{Q})=\log(\boldsymbol{Q}^{-1}\boldsymbol{P})$ (an overload of the one-pose $\log$
 above, taking two poses instead of one -- $\log(\boldsymbol{P})=\log(\boldsymbol{P},\mathrm{identity})$), the
@@ -80,7 +80,7 @@ above:
 \begin{equation}
   \boldsymbol{r}_1=\frac{\boldsymbol{a}}{\norm{\boldsymbol{a}}},
   \qquad
-  \boldsymbol{c}=\boldsymbol{b}-(\boldsymbol{r}_1\cdot \boldsymbol{b})\boldsymbol{r}_1,
+  \boldsymbol{c}=\boldsymbol{b}-(\boldsymbol{r}_1\transpose \boldsymbol{b})\boldsymbol{r}_1,
   \qquad
   \boldsymbol{r}_2=\frac{\boldsymbol{c}}{\norm{\boldsymbol{c}}},
   \qquad
@@ -98,7 +98,7 @@ $\boldsymbol{P}_2=\boldsymbol{I}_3-\boldsymbol{r}_2\boldsymbol{r}_2\transpose$ t
 \begin{equation}\begin{aligned}
   \delta \boldsymbol{r}_1&=\frac{\boldsymbol{P}_1\delta{\boldsymbol{a}}}{\norm{\boldsymbol{a}}},
   \\
-  \delta{\boldsymbol{c}}&=\boldsymbol{P}_1\delta{\boldsymbol{b}}-(\boldsymbol{r}_1\cdot \boldsymbol{b})\delta \boldsymbol{r}_1-(\boldsymbol{b}\cdot\delta \boldsymbol{r}_1)\boldsymbol{r}_1,
+  \delta{\boldsymbol{c}}&=\boldsymbol{P}_1\delta{\boldsymbol{b}}-(\boldsymbol{r}_1\transpose \boldsymbol{b})\delta \boldsymbol{r}_1-(\boldsymbol{b}\transpose\delta \boldsymbol{r}_1)\boldsymbol{r}_1,
   \\
   \delta \boldsymbol{r}_2&=\frac{\boldsymbol{P}_2\delta{\boldsymbol{c}}}{\norm{\boldsymbol{c}}},
   \\
@@ -110,7 +110,7 @@ The decoded pose's body tangent $\delta\boldsymbol{\mathcal{X}}=(\delta\boldsymb
 $\boldsymbol{R}=[\boldsymbol{r}_1\ \boldsymbol{r}_2\ \boldsymbol{r}_3]$, whose three components are the matrix entries $(\boldsymbol{R}\transpose\delta
 \boldsymbol{R})_{32},(\boldsymbol{R}\transpose\delta \boldsymbol{R})_{13},(\boldsymbol{R}\transpose\delta \boldsymbol{R})_{21}$:
 \begin{equation}
-  \delta\boldsymbol{\omega}=\bigl(\boldsymbol{r}_3\cdot\delta \boldsymbol{r}_2,\ \boldsymbol{r}_1\cdot\delta \boldsymbol{r}_3,\ \boldsymbol{r}_2\cdot\delta \boldsymbol{r}_1\bigr).
+  \delta\boldsymbol{\omega}=\bigl(\boldsymbol{r}_3\transpose\delta \boldsymbol{r}_2,\ \boldsymbol{r}_1\transpose\delta \boldsymbol{r}_3,\ \boldsymbol{r}_2\transpose\delta \boldsymbol{r}_1\bigr).
   \label{eq:gram-schmidt-jvp}
 \end{equation}
 No derivative of the quaternion storage conversion is needed: equations~\eqref{eq:gram-schmidt-jvp-columns}
@@ -132,7 +132,7 @@ $\mathrm{vee}$ step (equation~\eqref{eq:gram-schmidt-jvp}) is linear in $(\delta
   \label{eq:gram-schmidt-vjp-vee}
 \end{equation}
 Reversing $\delta \boldsymbol{r}_3=\delta \boldsymbol{r}_1\times \boldsymbol{r}_2+\boldsymbol{r}_1\times\delta \boldsymbol{r}_2$ against $\bar{\boldsymbol{r}}_3^{\,(\omega)}$,
-using $\boldsymbol{a}\cdot(\boldsymbol{b}\times \boldsymbol{c})=\boldsymbol{b}\cdot(\boldsymbol{c}\times \boldsymbol{a})=\boldsymbol{c}\cdot(\boldsymbol{a}\times \boldsymbol{b})$, adds $\boldsymbol{r}_2\times\bar{\boldsymbol{r}}_3^{\,(\omega)}$ to $\bar{\boldsymbol{r}}_1$ and $-\boldsymbol{r}_1\times\bar{\boldsymbol{r}}_3^{\,(\omega)}$ to $\bar{\boldsymbol{r}}_2$; substituting
+using $\boldsymbol{a}\transpose(\boldsymbol{b}\times \boldsymbol{c})=\boldsymbol{b}\transpose(\boldsymbol{c}\times \boldsymbol{a})=\boldsymbol{c}\transpose(\boldsymbol{a}\times \boldsymbol{b})$, adds $\boldsymbol{r}_2\times\bar{\boldsymbol{r}}_3^{\,(\omega)}$ to $\bar{\boldsymbol{r}}_1$ and $-\boldsymbol{r}_1\times\bar{\boldsymbol{r}}_3^{\,(\omega)}$ to $\bar{\boldsymbol{r}}_2$; substituting
 $\bar{\boldsymbol{r}}_3^{\,(\omega)}=\bar{\boldsymbol{\omega}}_2\boldsymbol{r}_1$ and $\boldsymbol{r}_2\times \boldsymbol{r}_1=-\boldsymbol{r}_3$, $\boldsymbol{r}_1\times \boldsymbol{r}_1=0$ collapses this
 to
 \begin{equation}
@@ -142,9 +142,9 @@ to
   \label{eq:gram-schmidt-vjp-r12}
 \end{equation}
 Reversing $\delta \boldsymbol{r}_2=\boldsymbol{P}_2\delta{\boldsymbol{c}}/\norm{\boldsymbol{c}}$ ($\boldsymbol{P}_2$ symmetric) gives $\bar{\boldsymbol{c}}=\boldsymbol{P}_2\bar{\boldsymbol{r}}_2/\norm{\boldsymbol{c}}$;
-since $\boldsymbol{r}_2\cdot \boldsymbol{r}_3=0$, the projection term vanishes exactly and $\bar{\boldsymbol{c}}=\bar{\boldsymbol{r}}_2/\norm{\boldsymbol{c}}=
-\bar{\boldsymbol{\omega}}_1\boldsymbol{r}_3/\norm{\boldsymbol{c}}$. Reversing $\delta{\boldsymbol{c}}=\boldsymbol{P}_1\delta{\boldsymbol{b}}-(\boldsymbol{r}_1\cdot \boldsymbol{b})\delta \boldsymbol{r}_1-(\boldsymbol{b}\cdot\delta
-\boldsymbol{r}_1)\boldsymbol{r}_1$ gives $\bar{\boldsymbol{b}}=\boldsymbol{P}_1\bar{\boldsymbol{c}}$ and adds $-(\boldsymbol{r}_1\cdot \boldsymbol{b})\bar{\boldsymbol{c}}-(\boldsymbol{r}_1\cdot\bar{\boldsymbol{c}})\boldsymbol{b}$ to $\bar{\boldsymbol{r}}_1$
+since $\boldsymbol{r}_2\transpose \boldsymbol{r}_3=0$, the projection term vanishes exactly and $\bar{\boldsymbol{c}}=\bar{\boldsymbol{r}}_2/\norm{\boldsymbol{c}}=
+\bar{\boldsymbol{\omega}}_1\boldsymbol{r}_3/\norm{\boldsymbol{c}}$. Reversing $\delta{\boldsymbol{c}}=\boldsymbol{P}_1\delta{\boldsymbol{b}}-(\boldsymbol{r}_1\transpose \boldsymbol{b})\delta \boldsymbol{r}_1-(\boldsymbol{b}\transpose\delta
+\boldsymbol{r}_1)\boldsymbol{r}_1$ gives $\bar{\boldsymbol{b}}=\boldsymbol{P}_1\bar{\boldsymbol{c}}$ and adds $-(\boldsymbol{r}_1\transpose \boldsymbol{b})\bar{\boldsymbol{c}}-(\boldsymbol{r}_1\transpose\bar{\boldsymbol{c}})\boldsymbol{b}$ to $\bar{\boldsymbol{r}}_1$
 from equation~\eqref{eq:gram-schmidt-vjp-r12}. Finally, reversing $\delta \boldsymbol{r}_1=\boldsymbol{P}_1\delta{\boldsymbol{a}}/\norm{\boldsymbol{a}}$
 gives
 \begin{equation}
@@ -155,7 +155,7 @@ Every step above is a projection, a scaling, or a cross product -- no $3\times3$
 Jacobian is ever built, matching the matrix-free discipline of the rest of this section.
 
 Every JVP/VJP pair above, including the adjoint transpose of equation~\eqref{eq:adjoint-transpose},
-must satisfy the adjoint identity $\langle\bar{\boldsymbol{y}},\boldsymbol{J}\boldsymbol{v}\rangle=\langle \boldsymbol{J}\transpose\bar{\boldsymbol{y}},\boldsymbol{\nu}\rangle$.
+must satisfy the adjoint identity $\bar{\boldsymbol{y}}\transpose(\boldsymbol{J}\boldsymbol{v})=(\boldsymbol{J}\transpose\bar{\boldsymbol{y}})\transpose\boldsymbol{v}$.
 
 \begin{lstlisting}[style=pseudocode,caption={Matrix-free JVPs and VJPs of geometric pose operations on $\SE(3)$}]
 # Composition $\boldsymbol{C} = \boldsymbol{A}\boldsymbol{B}$ (eq.~\eqref{eq:compose-jvp}--\eqref{eq:compose-vjp}):
@@ -174,10 +174,10 @@ must satisfy the adjoint identity $\langle\bar{\boldsymbol{y}},\boldsymbol{J}\bo
 #   VJP: $\bar{\boldsymbol{\mathcal{E}}} \leftarrow \boldsymbol{J}_r^{\log}(\boldsymbol{E})\transpose \bar{\boldsymbol{\mathcal{R}}}$,   $\bar{\boldsymbol{\mathcal{X}}}_P \leftarrow \bar{\boldsymbol{\mathcal{E}}}$,   $\bar{\boldsymbol{\mathcal{X}}}_Q \leftarrow -(\Ad{\boldsymbol{E}^{-1}})\transpose \bar{\boldsymbol{\mathcal{E}}}$
 
 # Gram--Schmidt pose decoder $\boldsymbol{z} = (\boldsymbol{a}, \boldsymbol{b}, \boldsymbol{t}) \mapsto \boldsymbol{T} = ([\boldsymbol{r}_1,\boldsymbol{r}_2,\boldsymbol{r}_3], \boldsymbol{t})$ (eq.~\eqref{eq:gram-schmidt-jvp-columns}--\eqref{eq:gram-schmidt-vjp-final}):
-#   JVP: $\delta\boldsymbol{r}_1 \leftarrow \boldsymbol{P}_1\delta\boldsymbol{a}/\|\boldsymbol{a}\|$,   $\delta\boldsymbol{c} \leftarrow \boldsymbol{P}_1\delta\boldsymbol{b} - (\boldsymbol{r}_1\cdot\boldsymbol{b})\delta\boldsymbol{r}_1 - (\boldsymbol{b}\cdot\delta\boldsymbol{r}_1)\boldsymbol{r}_1$,   $\delta\boldsymbol{r}_2 \leftarrow \boldsymbol{P}_2\delta\boldsymbol{c}/\|\boldsymbol{c}\|$
-#        $\delta\boldsymbol{r}_3 \leftarrow \delta\boldsymbol{r}_1\times\boldsymbol{r}_2 + \boldsymbol{r}_1\times\delta\boldsymbol{r}_2$,   $\delta\boldsymbol{\omega} \leftarrow (\boldsymbol{r}_3\cdot\delta\boldsymbol{r}_2,\; \boldsymbol{r}_1\cdot\delta\boldsymbol{r}_3,\; \boldsymbol{r}_2\cdot\delta\boldsymbol{r}_1)$,   $\delta\boldsymbol{\nu} \leftarrow \boldsymbol{R}\transpose\delta\boldsymbol{t}$
+#   JVP: $\delta\boldsymbol{r}_1 \leftarrow \boldsymbol{P}_1\delta\boldsymbol{a}/\|\boldsymbol{a}\|$,   $\delta\boldsymbol{c} \leftarrow \boldsymbol{P}_1\delta\boldsymbol{b} - (\boldsymbol{r}_1\transpose\boldsymbol{b})\delta\boldsymbol{r}_1 - (\boldsymbol{b}\transpose\delta\boldsymbol{r}_1)\boldsymbol{r}_1$,   $\delta\boldsymbol{r}_2 \leftarrow \boldsymbol{P}_2\delta\boldsymbol{c}/\|\boldsymbol{c}\|$
+#        $\delta\boldsymbol{r}_3 \leftarrow \delta\boldsymbol{r}_1\times\boldsymbol{r}_2 + \boldsymbol{r}_1\times\delta\boldsymbol{r}_2$,   $\delta\boldsymbol{\omega} \leftarrow (\boldsymbol{r}_3\transpose\delta\boldsymbol{r}_2,\; \boldsymbol{r}_1\transpose\delta\boldsymbol{r}_3,\; \boldsymbol{r}_2\transpose\delta\boldsymbol{r}_1)$,   $\delta\boldsymbol{\nu} \leftarrow \boldsymbol{R}\transpose\delta\boldsymbol{t}$
 #   VJP: $\bar{\boldsymbol{t}} \leftarrow \boldsymbol{R}\bar{\boldsymbol{\nu}}$,   $\bar{\boldsymbol{c}} \leftarrow \bar{\omega}_1 \boldsymbol{r}_3 / \|\boldsymbol{c}\|$,   $\bar{\boldsymbol{b}} \leftarrow \boldsymbol{P}_1\bar{\boldsymbol{c}}$
-#        $\bar{\boldsymbol{r}}_1 \leftarrow \bar{\omega}_3\boldsymbol{r}_2 - \bar{\omega}_2\boldsymbol{r}_3 - (\boldsymbol{r}_1\cdot\boldsymbol{b})\bar{\boldsymbol{c}} - (\boldsymbol{r}_1\cdot\bar{\boldsymbol{c}})\boldsymbol{b}$,   $\bar{\boldsymbol{a}} \leftarrow \boldsymbol{P}_1\bar{\boldsymbol{r}}_1 / \|\boldsymbol{a}\|$
+#        $\bar{\boldsymbol{r}}_1 \leftarrow \bar{\omega}_3\boldsymbol{r}_2 - \bar{\omega}_2\boldsymbol{r}_3 - (\boldsymbol{r}_1\transpose\boldsymbol{b})\bar{\boldsymbol{c}} - (\boldsymbol{r}_1\transpose\bar{\boldsymbol{c}})\boldsymbol{b}$,   $\bar{\boldsymbol{a}} \leftarrow \boldsymbol{P}_1\bar{\boldsymbol{r}}_1 / \|\boldsymbol{a}\|$
 \end{lstlisting}
 
 \paragraph{$\SO(3)$ and $\SE(2)$: the same derivatives, without two fresh derivations.}

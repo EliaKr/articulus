@@ -77,7 +77,7 @@ $b(k)$ is a strict descendant of $b(j)$. Then
   \qquad
   \boldsymbol{\mathcal{A}}_i=\boldsymbol{\mathcal{A}}_0+\sum_{k\in\operatorname{path}(i)}\Bigl[\boldsymbol{\mathcal{S}}_k\ddot{q}_k+\bigl(\boldsymbol{\mathcal{V}}_{b(k)}\times \boldsymbol{\mathcal{S}}_k\bigr)\dot{q}_k\Bigr],
   \\
-  \tau_j=\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{F}}_j,\quad \boldsymbol{\mathcal{F}}_j=\sum_{i\in\operatorname{sub}(b(j))}\boldsymbol{\mathcal{F}}_i,
+  \tau_j=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}_j,\quad \boldsymbol{\mathcal{F}}_j=\sum_{i\in\operatorname{sub}(b(j))}\boldsymbol{\mathcal{F}}_i,
   \end{gathered}
 \end{equation}
 which is the world-frame form of the RNEA recursions
@@ -97,7 +97,7 @@ $\boldsymbol{\mathcal{V}}_i=\boldsymbol{\mathcal{V}}_{\pi(i)}+\boldsymbol{\mathc
 term per coordinate).
 
 \textbf{Step 2: how a body-fixed motion vector changes in time.} Let $m^b$ be constant in body $b$'s frame and
-$m^W=\Ad{{}^{W}\!\boldsymbol{T}_b}m^b$. By Section~\ref{sec:fk-derivations}, $\frac{d}{dt}\Ad{{}^{W}\!\boldsymbol{T}_b}=\Ad{{}^{W}\!\boldsymbol{T}_b}(\boldsymbol{\mathcal{V}}_b\times)$, so
+$m^W=\Ad{{}^{W}\!\boldsymbol{T}_b}m^b$. By Section~\ref{sec:fk-derivations}, $\frac{d}{dt}\Ad{{}^{W}\!\boldsymbol{T}_b}=\Ad{{}^{W}\!\boldsymbol{T}_b}[\boldsymbol{\mathcal{V}}_b]_\times$, so
 \begin{equation}
   \dot{m}^W=\Ad{{}^{W}\!\boldsymbol{T}_b}(\boldsymbol{\mathcal{V}}_b\times m^b)=\boldsymbol{\mathcal{V}}_b\times m^W,
 \end{equation}
@@ -113,7 +113,7 @@ which is the second formula of the notation paragraph above.
 
 \textbf{Step 4: joint effort.} The local joint effort is $\tau_j=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}_j^{\mathrm{loc}}$. With
 $\boldsymbol{\mathcal{S}}_j=\Ad{{}^{j}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{S}}_j$ and the force conversion,
-$\tau_j=(\Ad{{}^{j}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{\mathcal{F}}_j^{\mathrm{loc}}=\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{F}}^W_j$, and $\boldsymbol{\mathcal{F}}^W_j=\sum_{i\in\operatorname{sub}(b(j))}\boldsymbol{\mathcal{F}}_i$
+$\tau_j=(\Ad{{}^{j}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{F}}_j^{\mathrm{loc}}=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}^W_j$, and $\boldsymbol{\mathcal{F}}^W_j=\sum_{i\in\operatorname{sub}(b(j))}\boldsymbol{\mathcal{F}}_i$
 because forces convert to the world and add there.
 \end{derivbox}
 
@@ -136,10 +136,10 @@ using $\skewmat{\boldsymbol{a}}\skewmat{b}-\skewmat{b}\skewmat{\boldsymbol{a}}=\
 $[\hat{\boldsymbol{x}},[\hat{\boldsymbol{y}},\hat{\boldsymbol{z}}]]=[[\hat{\boldsymbol{x}},\hat{\boldsymbol{y}}],\hat{\boldsymbol{z}}]+[\hat{\boldsymbol{y}},[\hat{\boldsymbol{x}},\hat{\boldsymbol{z}}]]$ by associativity of matrix
 multiplication. That proves the motion identity.
 
-\textbf{Force version.} Write $\mathrm{ad}_x=(\boldsymbol{x}\times)$ (a $6\times6$ matrix) so that the first identity reads
+\textbf{Force version.} Write $\mathrm{ad}_x=[\boldsymbol{x}]_\times$ (a $6\times6$ matrix) so that the first identity reads
 $\mathrm{ad}_{x\times y}=\mathrm{ad}_x\mathrm{ad}_y-\mathrm{ad}_y\mathrm{ad}_x$. Transposing,
 $\mathrm{ad}_{x\times y}\transpose=\mathrm{ad}_y\transpose\mathrm{ad}_x\transpose-\mathrm{ad}_x\transpose\mathrm{ad}_y\transpose$. With
-$\mathrm{ad}^*_x=(\boldsymbol{x}\times^*)=-\mathrm{ad}_x\transpose$,
+$\mathrm{ad}^*_x=[\boldsymbol{x}]_{\times^*}=-\mathrm{ad}_x\transpose$,
 \begin{equation}
   \mathrm{ad}^*_{x\times y}=-\mathrm{ad}_{x\times y}\transpose
   =-(\mathrm{ad}_y\transpose\mathrm{ad}_x\transpose-\mathrm{ad}_x\transpose\mathrm{ad}_y\transpose)

@@ -129,14 +129,14 @@ For a SIMD batch, a lane represents one independent robot inside the workspace,
 but every array the caller passes or receives is robot-major: robot $r$'s block
 is the scalar array, at $r$ times its size. Unpacked body and frame outputs are
 \begin{equation}
-  \code{value}[\text{robot}\cdot n_b+\text{body}],
+  \code{value}[\text{robot}\times n_b+\text{body}],
 \end{equation}
 the dense matrix outputs ($\boldsymbol{M}$, $\boldsymbol{M}^{-1}$, $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$, $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$,
 $\partial \boldsymbol{a}/\partial \boldsymbol{q}$, $\partial \boldsymbol{a}/\partial \boldsymbol{v}$)
-$\code{out}[(\text{robot}\cdot n_v+\text{row})\cdot n_v+\text{column}]$, on both SIMD and
+$\code{out}[(\text{robot}\times n_v+\text{row})\times n_v+\text{column}]$, on both SIMD and
 CUDA (the CUDA batch keeps them on the device until they are explicitly downloaded),
-the state arrays $\code{value}[\text{robot}\cdot n+\text{coordinate}]$, and external
-wrenches $\code{external}[(\text{robot}\cdot n_b+\text{body})\cdot6+\text{component}]$,
+the state arrays $\code{value}[\text{robot}\times n+\text{coordinate}]$, and external
+wrenches $\code{external}[(\text{robot}\times n_b+\text{body})\times 6+\text{component}]$,
 with torque $(\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$ followed by force $(\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$.
 
 
@@ -147,7 +147,7 @@ with torque $(\boldsymbol{x},\boldsymbol{y},\boldsymbol{z})$ followed by force $
 \code{cuda::Batch}, give each robot of a batch its own values, and \code{clear\_parameter\_overrides} returns to the
 model's. A batch without uploads allocates nothing for them.
 
-The algorithms read inertias through one stride, $\text{robot}\cdot\text{stride}+\text{body}$: zero while all robots
+The algorithms read inertias through one stride, $\text{robot}\times\text{stride}+\text{body}$: zero while all robots
 share the model's values, and $N_b$ after an upload, so one robot's bodies are contiguous whatever the upload layout.
 They read the ten numbers of a \code{CompactInertia} (mass, center of mass, six inertia entries) and rebuild the
 spatial inertia where it is used, because reading a full precomputed inertia for each body of each robot costs more

@@ -23,7 +23,7 @@ velocity $\boldsymbol{\mathcal{V}}_i=\sum_j\Ad{{}^{i}\!\boldsymbol{T}_j}\boldsym
   \item Composite inertia: $\boldsymbol{\mathcal{I}}^c_i=\boldsymbol{\mathcal{I}}_i+\sum_c(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{I}}^c_c\Ad{{}^{c}\!\boldsymbol{T}_i}$ (nothing is subtracted, unlike ABA).
   \item Diagonal: $\boldsymbol{M}_{ii}=\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{I}}^c_i\boldsymbol{\mathcal{S}}_i$.
   \item Off-diagonal: carry $\boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{I}}^c_i\boldsymbol{\mathcal{S}}_i$ up the ancestors with the force transform and dot with each ancestor's $\boldsymbol{\mathcal{S}}$.
-  \item Cost $O(N_b\cdot\bar{d})$; $\boldsymbol{M}$ is symmetric positive definite.
+  \item Cost $O(N_b\bar{d})$; $\boldsymbol{M}$ is symmetric positive definite.
 \end{enumerate}
 
 \textbf{Typical mistakes.} Using the articulated inertia (the ABA quantity) instead
@@ -206,12 +206,12 @@ composite-inertia pass is likewise $O(N_b)$, but the mass-matrix fill is not:
 for every body $i$, equation~\eqref{eq:crba-ancestor-transform} walks all the
 way to the root, so the leading cost is
 \begin{equation}
-  O\Bigl(\sum_i \operatorname{depth}(i)\Bigr)=O(N_b\cdot\bar{d}),
+  O\Bigl(\sum_i \operatorname{depth}(i)\Bigr)=O(N_b\bar{d}),
   \label{eq:crba-complexity}
 \end{equation}
 where $\bar{d}$ is the tree's average depth; for a serial chain this is
 $O(N_b^2)$. This is a property of the algorithm, not of a particular
-implementation: the same $O(N_b\cdot\bar{d})$ shape holds for any correct CRBA.
+implementation: the same $O(N_b\bar{d})$ shape holds for any correct CRBA.
 Its practical consequence is that any cost in the spatial-force transform is paid
 $\bar{d}$ times more often here than in RNEA or ABA.
 
@@ -226,7 +226,7 @@ dot product in equations~\eqref{eq:crba-diagonal}--\eqref{eq:crba-offdiagonal}
 therefore only need half of their generic six-term expressions. The
 implementation classifies each column once, at model-build time, and skips
 the half that is already known to be zero rather than multiplying it out at
-every one of the $O(N_b\cdot\bar{d})$ fill steps.
+every one of the $O(N_b\bar{d})$ fill steps.
 
 
 \begin{workedexample}{the mass matrix of the planar arm}
@@ -251,7 +251,7 @@ $\boldsymbol{z}$ component with $\boldsymbol{\mathcal{S}}_1$: $\boldsymbol{M}_{1
 which agrees with the closed form for a planar two-link arm,
 $M_{11}=I_1+I_2+m_1c_1^2+m_2(l_1^2+c_2^2+2l_1c_2\cos q_2)$,
 $M_{12}=I_2+m_2(c_2^2+l_1c_2\cos q_2)$, $M_{22}=I_2+m_2c_2^2$ with $\cos q_2=0$.
-The RNEA check of the earlier example ($\tau_1=16.3817=\tfrac{5}{3}\cdot1+14.715$)
+The RNEA check of the earlier example ($\tau_1=16.3817=\tfrac{5}{3}(1)+14.715$)
 confirms $M_{11}$ and $M_{21}$ independently.
 \end{workedexample}
 
@@ -329,12 +329,12 @@ No transform is left: in world axes the composite inertia is the sum of the memb
 \end{equation}
 
 \textbf{Step 3: the matrix entry.} For $j\preceq k$ the local entry is
-$\boldsymbol{M}_{jk}=\boldsymbol{\mathcal{S}}_j\transpose(\Ad{{}^{k}\!\boldsymbol{T}_j})\transpose \boldsymbol{\mathcal{F}}_k=(\Ad{{}^{k}\!\boldsymbol{T}_j}\boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{\mathcal{F}}_k$: the column of joint $j$ carried into
+$\boldsymbol{M}_{jk}=\boldsymbol{\mathcal{S}}_j\transpose(\Ad{{}^{k}\!\boldsymbol{T}_j})\transpose \boldsymbol{\mathcal{F}}_k=(\Ad{{}^{k}\!\boldsymbol{T}_j}\boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{F}}_k$: the column of joint $j$ carried into
 body $k$'s frame, dotted with $\boldsymbol{\mathcal{F}}_k$. That carried column is
 $\Ad{{}^{k}\!\boldsymbol{T}_j}\boldsymbol{\mathcal{S}}_j=\Ad{{}^{k}\!\boldsymbol{T}_W}\,(\Ad{{}^{j}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{S}}_j=\Ad{{}^{k}\!\boldsymbol{T}_W}\,\boldsymbol{\mathcal{S}}_j$. By power invariance
 (Step~2 of the dictionary),
 \begin{equation}
-  \boldsymbol{M}_{jk}=(\Ad{{}^{k}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{\mathcal{F}}_k=\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{F}}_k^W=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{I}}^{c,W}_k\boldsymbol{\mathcal{S}}_k .
+  \boldsymbol{M}_{jk}=(\Ad{{}^{k}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{F}}_k=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}_k^W=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{I}}^{c,W}_k\boldsymbol{\mathcal{S}}_k .
 \end{equation}
 This is equation~\eqref{eq:guide-world-crba-derived}.
 
@@ -395,7 +395,7 @@ center plus the moment of the linear momentum:
   =\boldsymbol{I}_C^W\boldsymbol{\omega}+\boldsymbol{c}\times(m\boldsymbol{\nu})+m\,\boldsymbol{c}\times(\boldsymbol{\omega}\times \boldsymbol{c})
   =\boldsymbol{I}_C^W\boldsymbol{\omega}+\boldsymbol{h}\times \boldsymbol{\nu}+m\bigl(\norm{\boldsymbol{c}}^2\boldsymbol{I}_3-\boldsymbol{c}\boldsymbol{c}\transpose\bigr)\boldsymbol{\omega} ,
 \end{equation}
-where $\boldsymbol{c}\times(\boldsymbol{\omega}\times \boldsymbol{c})=\norm{\boldsymbol{c}}^2\boldsymbol{\omega}-\boldsymbol{c}\,(\boldsymbol{c}\cdot\boldsymbol{\omega})$ was used. Grouping,
+where $\boldsymbol{c}\times(\boldsymbol{\omega}\times \boldsymbol{c})=\norm{\boldsymbol{c}}^2\boldsymbol{\omega}-\boldsymbol{c}\,(\boldsymbol{c}\transpose\boldsymbol{\omega})$ was used. Grouping,
 \begin{equation}
   \boldsymbol{\ell}=\boldsymbol{I}_o\boldsymbol{\omega}+\boldsymbol{h}\times \boldsymbol{\nu},\qquad \boldsymbol{I}_o=\boldsymbol{I}_C^W+m\bigl(\norm{\boldsymbol{c}}^2\boldsymbol{I}_3-\boldsymbol{c}\boldsymbol{c}\transpose\bigr)=\boldsymbol{I}_C^W-m\skewmat{\boldsymbol{c}}^2,
 \end{equation}
@@ -420,7 +420,7 @@ triples: $1+3+9$ additions.
     processed earlier), so add its triple into its parent's, and for each of
     its own coordinates $l$ compute the composite force
     $\boldsymbol{\mathcal{F}}_l=\boldsymbol{\mathcal{I}}^c_{i}\boldsymbol{\mathcal{S}}_l$ (equation~\eqref{eq:guide-rigid-inertia}, about $30$
-    multiply-adds) and write $\boldsymbol{M}_{kl}=\boldsymbol{\mathcal{S}}_k\cdot \boldsymbol{\mathcal{F}}_l$ and its mirror for every
+    multiply-adds) and write $\boldsymbol{M}_{kl}=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{F}}_l$ and its mirror for every
     ancestor-or-self column $k$ in the precomputed ancestor list.
 \end{enumerate}
 The decreasing loop is what makes one pass enough: a body's composite is complete
@@ -443,7 +443,7 @@ for $i = N_b, \dots, 1$:
     for each coordinate $l$ of body $i$:
         $\boldsymbol{\mathcal{F}}_l^W \leftarrow \bigl(\boldsymbol{I}_{o,i}^c \boldsymbol{\omega}_l + \boldsymbol{h}_i^c \times \boldsymbol{\nu}_l,\;\; m_i^c \boldsymbol{\nu}_l - \boldsymbol{h}_i^c \times \boldsymbol{\omega}_l\bigr)$
         for each ancestor-or-self coordinate $k \in \operatorname{anc}(l)$:
-            $M_{kl} \leftarrow \boldsymbol{\mathcal{S}}_k^W \cdot \boldsymbol{\mathcal{F}}_l^W$,   $M_{lk} \leftarrow M_{kl}$
+            $M_{kl} \leftarrow (\boldsymbol{\mathcal{S}}_k^W)\transpose \boldsymbol{\mathcal{F}}_l^W$,   $M_{lk} \leftarrow M_{kl}$
         $M_{ll} \mathrel{+}= a_l$                                      # joint armature if enabled
 \end{lstlisting}
 
@@ -474,11 +474,11 @@ $m\norm{\boldsymbol{c}}^2$ minus $mc_z^2=0$).
 
 \textbf{World columns.} $\boldsymbol{\mathcal{S}}_1=(0,0,1;\,0,0,0)$ and $\boldsymbol{\mathcal{S}}_2=(0,0,1;\,0,-1,0)$ (Section~\ref{sec:local-world-dictionary}).
 
-\textbf{Diagonal.} $\boldsymbol{\mathcal{I}}^c_1\boldsymbol{\mathcal{S}}_1=(\boldsymbol{I}_o\hat{\boldsymbol{z}},\;-\boldsymbol{h}\times\hat{\boldsymbol{z}})=\bigl(0,0,\tfrac{5}{3};\,-\tfrac{1}{2},\tfrac{3}{2},0\bigr)$ with $-\boldsymbol{h}\times\hat{\boldsymbol{z}}=-(\tfrac{1}{2},-\tfrac{3}{2},0)$, so $\boldsymbol{M}_{11}=\boldsymbol{\mathcal{S}}_1\cdot(\boldsymbol{\mathcal{I}}^c_1\boldsymbol{\mathcal{S}}_1)=\tfrac{5}{3}$.
+\textbf{Diagonal.} $\boldsymbol{\mathcal{I}}^c_1\boldsymbol{\mathcal{S}}_1=(\boldsymbol{I}_o\hat{\boldsymbol{z}},\;-\boldsymbol{h}\times\hat{\boldsymbol{z}})=\bigl(0,0,\tfrac{5}{3};\,-\tfrac{1}{2},\tfrac{3}{2},0\bigr)$ with $-\boldsymbol{h}\times\hat{\boldsymbol{z}}=-(\tfrac{1}{2},-\tfrac{3}{2},0)$, so $\boldsymbol{M}_{11}=\boldsymbol{\mathcal{S}}_1\transpose(\boldsymbol{\mathcal{I}}^c_1\boldsymbol{\mathcal{S}}_1)=\tfrac{5}{3}$.
 For body~2: $\boldsymbol{I}^c_2\boldsymbol{\mathcal{S}}_2$ has angular part $\boldsymbol{I}_o\hat{\boldsymbol{z}}+\boldsymbol{h}_2\times \boldsymbol{\nu}=(0,0,\tfrac{4}{3})+(1,\tfrac{1}{2},0)\times(0,-1,0)=(0,0,\tfrac{4}{3}-1)=(0,0,\tfrac{1}{3})$ and linear part
-$m\boldsymbol{\nu}-\boldsymbol{h}_2\times\hat{\boldsymbol{z}}=(0,-1,0)-(\tfrac{1}{2},-1,0)=(-\tfrac{1}{2},0,0)$, so $\boldsymbol{\mathcal{F}}_2^W=(0,0,\tfrac{1}{3};\,-\tfrac{1}{2},0,0)$ and $\boldsymbol{M}_{22}=\boldsymbol{\mathcal{S}}_2\cdot \boldsymbol{\mathcal{F}}_2^W=\tfrac{1}{3}+0=\tfrac{1}{3}$.
+$m\boldsymbol{\nu}-\boldsymbol{h}_2\times\hat{\boldsymbol{z}}=(0,-1,0)-(\tfrac{1}{2},-1,0)=(-\tfrac{1}{2},0,0)$, so $\boldsymbol{\mathcal{F}}_2^W=(0,0,\tfrac{1}{3};\,-\tfrac{1}{2},0,0)$ and $\boldsymbol{M}_{22}=\boldsymbol{\mathcal{S}}_2\transpose \boldsymbol{\mathcal{F}}_2^W=\tfrac{1}{3}+0=\tfrac{1}{3}$.
 
-\textbf{Off-diagonal.} $\boldsymbol{M}_{12}=\boldsymbol{\mathcal{S}}_1\cdot \boldsymbol{\mathcal{F}}_2^W=\tfrac{1}{3}$.
+\textbf{Off-diagonal.} $\boldsymbol{M}_{12}=\boldsymbol{\mathcal{S}}_1\transpose \boldsymbol{\mathcal{F}}_2^W=\tfrac{1}{3}$.
 
 Thus $\boldsymbol{M}=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$, identical to the local-frame result of
 the local-frame example above, with no transform applied to any force. The composite force $\boldsymbol{\mathcal{F}}^W_2=(0,0,\tfrac{1}{3};-\tfrac{1}{2},0,0)$ is also

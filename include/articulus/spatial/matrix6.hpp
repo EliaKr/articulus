@@ -35,7 +35,7 @@ namespace articulus
      * @math Represents operators that map a motion to a force: the spatial inertia
      * @f$I^{\mathrm{sp}}=\bigl[\begin{smallmatrix}I_O&m[c]_\times\\-m[c]_\times&m\mathbf 1\end{smallmatrix}\bigr]@f$,
      * the articulated-body inertia @f$I^A@f$ (symmetric positive semidefinite) produced by
-     * ABA, and, for the analytical derivatives, the non-symmetric matrix @f$C=B-I(v\times)@f$.
+     * ABA, and, for the analytical derivatives, the non-symmetric matrix @f$C=B-I[v]_\times@f$.
      * @impl 36 scalars in row-major order. Symmetric-specific kernels
      * (`transform_symmetric_to_parent`) compute only the unique entries and preserve exact symmetry;
      * scalar-`double` host builds use AVX2/FMA kernels for the hot products (`transform_symmetric_to_parent`,
@@ -100,7 +100,7 @@ namespace articulus
 
         // clang-format off
         /**
-         * @brief Subtract @f$\mathrm{scale}\cdot u\,u^{\mathsf T}@f$ (rank-one update).
+         * @brief Subtract @f$\mathrm{scale}\,u\,u^{\mathsf T}@f$ (rank-one update).
          *
          * @math ABA's one-DoF elimination: @f$\bar I^A=I^A-U\,D^{-1}U^{\mathsf T}@f$.
          * @impl Each entry is @f$(u_iu_j)\,\mathrm{scale}@f$; the product of the two column entries is

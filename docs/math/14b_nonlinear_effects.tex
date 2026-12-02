@@ -38,8 +38,8 @@ gravity through the Jacobian of its own center.
 \subsection{Potential and kinetic energy}
 
 \begin{align}
-  V(\boldsymbol{q})&=-\sum_im_i\,\boldsymbol{g}\cdot \boldsymbol{c}_i(\boldsymbol{q})=-m_{\mathrm{tot}}\,\boldsymbol{g}\cdot \boldsymbol{c}(\boldsymbol{q}),\notag\\
-  T(\boldsymbol{q},\boldsymbol{v})&=\tfrac{1}{2}\sum_i\boldsymbol{\mathcal{V}}_i\cdot \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i+\tfrac{1}{2}\sum_kA_kv_k^2=\tfrac{1}{2}\boldsymbol{v}\transpose\bigl(\boldsymbol{M}(\boldsymbol{q})+\boldsymbol{A}\bigr)\boldsymbol{v} ,
+  V(\boldsymbol{q})&=-\sum_im_i\,\boldsymbol{g}\transpose \boldsymbol{c}_i(\boldsymbol{q})=-m_{\mathrm{tot}}\,\boldsymbol{g}\transpose \boldsymbol{c}(\boldsymbol{q}),\notag\\
+  T(\boldsymbol{q},\boldsymbol{v})&=\tfrac{1}{2}\sum_i\boldsymbol{\mathcal{V}}_i\transpose \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i+\tfrac{1}{2}\sum_kA_kv_k^2=\tfrac{1}{2}\boldsymbol{v}\transpose\bigl(\boldsymbol{M}(\boldsymbol{q})+\boldsymbol{A}\bigr)\boldsymbol{v} ,
   \label{eq:energies}
 \end{align}
 with $\boldsymbol{c}$ the center of mass of Section~\ref{sec:com} and $\boldsymbol{\mathcal{V}}_i$ the body velocities. The masses welded to the universe
@@ -47,7 +47,7 @@ count in $V$ (a constant) but not in $\boldsymbol{g}$. The analytical gradients 
 
 \subsection{The Coriolis matrix}
 
-In world axes $\boldsymbol{M}=\sum_i\boldsymbol{J}_i\transpose \boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i$, with $\dot{\boldsymbol{\mathcal{I}}}_i=\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{V}}_i\times)$ by the Lie derivatives along
+In world axes $\boldsymbol{M}=\sum_i\boldsymbol{J}_i\transpose \boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i$, with $\dot{\boldsymbol{\mathcal{I}}}_i=[\boldsymbol{\mathcal{V}}_i]_{\times^*}\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{V}}_i]_\times$ by the Lie derivatives along
 the body's own motion, and each column of $\boldsymbol{J}_i$ moving as $\dot{\boldsymbol{\mathcal{S}}}_k=\boldsymbol{\mathcal{V}}_{b(k)}\times \boldsymbol{\mathcal{S}}_k$
 (equation~\eqref{eq:column-rate}). Define per body the $6\times6$ matrix
 \begin{equation}
@@ -61,9 +61,9 @@ and
 \end{equation}
 
 \begin{derivbox}{The two properties}
-\textbf{$\boldsymbol{B}+\boldsymbol{B}\transpose=\dot{\boldsymbol{\mathcal{I}}}$.} By the duality $(\boldsymbol{x}\times)\transpose=-\boldsymbol{x}\times^*$ of equation~\eqref{eq:cross-duality},
-the transpose of the first two terms of $\boldsymbol{B}$ is $\tfrac{1}{2}(\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}\,\boldsymbol{\mathcal{V}}\times)$ again, and the last term,
-$\boldsymbol{y}\mapsto \boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$, is skew: $\boldsymbol{z}\cdot(\boldsymbol{y}\times^*\boldsymbol{f})=-\boldsymbol{y}\cdot(\boldsymbol{z}\times^*\boldsymbol{f})$. So $\boldsymbol{B}+\boldsymbol{B}\transpose=\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}\,\boldsymbol{\mathcal{V}}\times=\dot{\boldsymbol{\mathcal{I}}}$.
+\textbf{$\boldsymbol{B}+\boldsymbol{B}\transpose=\dot{\boldsymbol{\mathcal{I}}}$.} By the duality $[\boldsymbol{x}]_\times\transpose=-[\boldsymbol{x}]_{\times^*}$ of equation~\eqref{eq:cross-duality},
+the transpose of the first two terms of $\boldsymbol{B}$ is $\tfrac{1}{2}([\boldsymbol{\mathcal{V}}]_{\times^*}\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}[\boldsymbol{\mathcal{V}}]_\times)$ again, and the last term,
+$\boldsymbol{y}\mapsto \boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$, is skew: $\boldsymbol{z}\transpose(\boldsymbol{y}\times^*\boldsymbol{f})=-\boldsymbol{y}\transpose(\boldsymbol{z}\times^*\boldsymbol{f})$. So $\boldsymbol{B}+\boldsymbol{B}\transpose=[\boldsymbol{\mathcal{V}}]_{\times^*}\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}[\boldsymbol{\mathcal{V}}]_\times=\dot{\boldsymbol{\mathcal{I}}}$.
 
 \textbf{$\boldsymbol{C}\boldsymbol{v}$ is the Coriolis term and $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew.} With $\boldsymbol{J}_i\boldsymbol{v}=\boldsymbol{\mathcal{V}}_i$, $\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{V}}_i=\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)$ (the
 first two terms cancel), so $\boldsymbol{C}\boldsymbol{v}=\sum_i\boldsymbol{J}_i\transpose\bigl(\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i+\boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i\boldsymbol{v}\bigr)$, which is RNEA at $\boldsymbol{a}=0$ without
@@ -79,18 +79,18 @@ $\boldsymbol{C}\boldsymbol{v}+\boldsymbol{g}$ equals $\boldsymbol{h}$ only on a 
 $\boldsymbol{v}$, and carry $\boldsymbol{\mathcal{Y}}_i$ of $\boldsymbol{x}$,
 \begin{align}
   \boldsymbol{\mathcal{Y}}_i&=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{Y}}_{\pi(i)}+\boldsymbol{\mathcal{S}}_i\boldsymbol{x}_i , & \boldsymbol{\mathcal{A}}_i&=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}+\boldsymbol{\mathcal{V}}_i\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{x}_i) ,\notag\\
-  \boldsymbol{\mathcal{F}}_i&=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{Y}}_i+\sum_c\Ad{{}^c\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{F}}_c , & (\boldsymbol{C}\boldsymbol{x})_k&=\boldsymbol{\mathcal{S}}_k\cdot \boldsymbol{\mathcal{F}}_{b(k)} ,
+  \boldsymbol{\mathcal{F}}_i&=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{Y}}_i+\sum_c\Ad{{}^c\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{F}}_c , & (\boldsymbol{C}\boldsymbol{x})_k&=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{F}}_{b(k)} ,
   \label{eq:coriolis-matvec}
 \end{align}
 which is equation~\eqref{eq:coriolis-matrix} applied to $\boldsymbol{x}$ in the bodies' frames. $\boldsymbol{C}\transpose \boldsymbol{x}$ collects the coefficient
-of each $\boldsymbol{y}_l$ in $\boldsymbol{x}\cdot \boldsymbol{C}\boldsymbol{y}$ for $\boldsymbol{y}=\boldsymbol{x}$ in one more such pass. Both are $O(N_b)$, and so are their derivatives
+of each $\boldsymbol{y}_l$ in $\boldsymbol{x}\transpose \boldsymbol{C}\boldsymbol{y}$ for $\boldsymbol{y}=\boldsymbol{x}$ in one more such pass. Both are $O(N_b)$, and so are their derivatives
 (Section~\ref{sec:quantity-derivatives}).
 
 \paragraph{The dense matrix.} In world axes, with the composites $\boldsymbol{\mathcal{I}}^c_b=\sum_{i\in\operatorname{sub}(b)}\boldsymbol{\mathcal{I}}_i$ and
 $\boldsymbol{B}^c_b=\sum_{i\in\operatorname{sub}(b)}\boldsymbol{B}_i$ and $\dot{\boldsymbol{\mathcal{S}}}_k=\boldsymbol{\mathcal{V}}_{b(k)}\times \boldsymbol{\mathcal{S}}_k$,
 \begin{equation}
-  \boldsymbol{C}_{jk}=\boldsymbol{\mathcal{S}}_j\cdot\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\dot{\boldsymbol{\mathcal{S}}}_k+\boldsymbol{B}^c_{b(k)}\boldsymbol{\mathcal{S}}_k\bigr),\qquad
-  \boldsymbol{C}_{kj}=\dot{\boldsymbol{\mathcal{S}}}_j\cdot\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{\mathcal{S}}_k\bigr)+\boldsymbol{\mathcal{S}}_j\cdot\bigl(\boldsymbol{B}^{c\mathsf T}_{b(k)}\boldsymbol{\mathcal{S}}_k\bigr)
+  \boldsymbol{C}_{jk}=\boldsymbol{\mathcal{S}}_j\transpose\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\dot{\boldsymbol{\mathcal{S}}}_k+\boldsymbol{B}^c_{b(k)}\boldsymbol{\mathcal{S}}_k\bigr),\qquad
+  \boldsymbol{C}_{kj}=\dot{\boldsymbol{\mathcal{S}}}_j\transpose\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{\mathcal{S}}_k\bigr)+\boldsymbol{\mathcal{S}}_j\transpose\bigl(\boldsymbol{B}^{c\mathsf T}_{b(k)}\boldsymbol{\mathcal{S}}_k\bigr)
   \label{eq:coriolis-entries}
 \end{equation}
 for every $j$ at or above $k$: one backward pass, and one pair of dot products per structurally nonzero entry, like
@@ -138,8 +138,8 @@ for $i = N_b, \dots, 1$:
     for each coordinate $k$ of body $i$:
         $\boldsymbol{\mathcal{F}}_k^{(1)} \leftarrow \boldsymbol{\mathcal{I}}_i^c \dot{\boldsymbol{\mathcal{S}}}_k^W + \boldsymbol{B}_i^c \boldsymbol{\mathcal{S}}_k^W$,   $\boldsymbol{\mathcal{F}}_k^{(2)} \leftarrow \boldsymbol{\mathcal{I}}_i^c \boldsymbol{\mathcal{S}}_k^W$,   $\boldsymbol{\mathcal{F}}_k^{(3)} \leftarrow (\boldsymbol{B}_i^c)\transpose \boldsymbol{\mathcal{S}}_k^W$
         for each ancestor-or-self coordinate $j \in \operatorname{anc}(k)$:
-            $C_{jk} \leftarrow \boldsymbol{\mathcal{S}}_j^W \cdot \boldsymbol{\mathcal{F}}_k^{(1)}$
-            $C_{kj} \leftarrow \dot{\boldsymbol{\mathcal{S}}}_j^W \cdot \boldsymbol{\mathcal{F}}_k^{(2)} + \boldsymbol{\mathcal{S}}_j^W \cdot \boldsymbol{\mathcal{F}}_k^{(3)}$
+            $C_{jk} \leftarrow (\boldsymbol{\mathcal{S}}_j^W)\transpose \boldsymbol{\mathcal{F}}_k^{(1)}$
+            $C_{kj} \leftarrow (\dot{\boldsymbol{\mathcal{S}}}_j^W)\transpose \boldsymbol{\mathcal{F}}_k^{(2)} + (\boldsymbol{\mathcal{S}}_j^W)\transpose \boldsymbol{\mathcal{F}}_k^{(3)}$
 \end{lstlisting}
 
 \begin{workedexample}{gravity, energy and $\boldsymbol{C}$ of the planar arm}
@@ -158,6 +158,6 @@ The arm's $\boldsymbol{C}$ is the familiar one with $\eta=mlc\sin q_2=\tfrac{1}{
   \qquad \boldsymbol{C}\bigl|_{v=(1,0)}=\begin{bmatrix}0&-\tfrac{1}{2}\\\tfrac{1}{2}&0\end{bmatrix}.
 \end{equation}
 At $\boldsymbol{v}=(1,0)$, $\boldsymbol{C}\boldsymbol{v}=(0,\tfrac{1}{2})$: the centrifugal torque that link~1's rotation exerts on joint~2. And
-$\dot{\boldsymbol{M}}=\bigl[\begin{smallmatrix}-\sin q_2\,\dot{q}_2&\cdot\\\cdot&0\end{smallmatrix}\bigr]=0$ here, so $\boldsymbol{C}$ itself is
+$\dot{\boldsymbol{M}}=\bigl[\begin{smallmatrix}-\sin q_2\,\dot{q}_2&-\tfrac{1}{2}\sin q_2\,\dot{q}_2\\-\tfrac{1}{2}\sin q_2\,\dot{q}_2&0\end{smallmatrix}\bigr]=0$ here, so $\boldsymbol{C}$ itself is
 skew, as $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ must be. \checkmark
 \end{workedexample}

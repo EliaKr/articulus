@@ -260,7 +260,7 @@ namespace articulus
      * Euclidean: @f$q+v\,dt@f$. SO(2)/continuous: @f$\mathrm{wrap}(\theta+\omega\,dt)@f$ to
      * the principal interval. SO(3): the quaternion product @f$q\,\mathrm{Exp}_q(\omega\,dt)@f$,
      * with @f$\mathrm{Exp}_q(\phi)=(\cos\tfrac\theta2,\ \tfrac{\sin(\theta/2)}{\theta}\phi)@f$.
-     * SE(3): @f$(R,p)\cdot\bigl(\mathrm{Exp}(\omega dt),\,J_l(\omega dt)\,\nu\,dt\bigr)@f$, so a
+     * SE(3): @f$(R,p)\bigl(\mathrm{Exp}(\omega dt),\,J_l(\omega dt)\,\nu\,dt\bigr)@f$, so a
      * body-frame linear velocity sweeps an arc while the body rotates.
      *
      * @impl Per-joint dispatch (no workspace, no ambient vector); small-angle branches use Taylor

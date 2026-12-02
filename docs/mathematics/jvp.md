@@ -96,8 +96,10 @@ axes positively, so a fixed parent vector appears to rotate negatively in those 
 Differentiating the sine and cosine entries gives
 
 $$
-\delta\operatorname{Ad}_{\boldsymbol{T}_i}=-(\boldsymbol{\mathcal{S}}\times)\operatorname{Ad}_{\boldsymbol{T}_i}\,dq_i.
+\delta\operatorname{Ad}_{\boldsymbol{T}_i}=-[\boldsymbol{\mathcal{S}}]_\times\operatorname{Ad}_{\boldsymbol{T}_i}\,dq_i,
 $$
+
+where $[\boldsymbol{\mathcal{S}}]_\times$ is the $6\times 6$ spatial motion cross-product matrix of $\boldsymbol{\mathcal{S}}$ ([lesson 4](spatial.md)), so acting on any parent motion $\boldsymbol{\mathcal{V}}$ yields $(\delta\operatorname{Ad}_{\boldsymbol{T}_i})\boldsymbol{\mathcal{V}} = -\boldsymbol{\mathcal{S}}\times(\operatorname{Ad}_{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}})\,dq_i$.
 
 For a simple example, use coincident origins at $q_i=0$ and parent linear velocity along x. A positive
 angle change gives a child linear-velocity direction along **negative y**. This is the moving-frame

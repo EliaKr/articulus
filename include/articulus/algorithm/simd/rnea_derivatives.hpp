@@ -161,9 +161,9 @@ namespace articulus::simd
      * @math
      * With composite world-frame matrices @f$I^c_j,C^c_j@f$ and per-coordinate vectors
      * @f$c_{0,k},\delta v_k,e_k@f$: for @f$k@f$ at or above @f$j@f$,
-     * @f$\partial\tau_j/\partial q_k=I^c_js_j\cdot c_{0,k}+(C^c_j)^{\mathsf T}s_j\cdot\delta v_k@f$
+     * @f$\partial\tau_j/\partial q_k=(I^c_js_j)^{\mathsf T} c_{0,k}+((C^c_j)^{\mathsf T}s_j)^{\mathsf T}\delta v_k@f$
      * and
-     * @f$\partial\tau_j/\partial v_k=(C^c_j)^{\mathsf T}s_j\cdot s_k-I^c_js_j\cdot e_k@f$; entries
+     * @f$\partial\tau_j/\partial v_k=((C^c_j)^{\mathsf T}s_j)^{\mathsf T} s_k-(I^c_js_j)^{\mathsf T} e_k@f$; entries
      * between coordinates not on a common root path are zero. The derivative is taken on the
      * manifold (right trivialization).
      * @hint Outputs are zero-filled for the structural zeros (they are documented dense).

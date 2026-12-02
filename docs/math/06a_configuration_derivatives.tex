@@ -95,7 +95,7 @@ with $\delta d$ of equation~\eqref{eq:difference-derivatives}; the last term is 
 \begin{equation}
   \bar{\boldsymbol{q}}_1=\boldsymbol{J}_r(d)^{-\mathsf T}\boldsymbol{u} ,\qquad
   \bar{\boldsymbol{q}}_0=\operatorname{Ad}_{\Exp(\boldsymbol{\alpha} d)^{-1}}\!{}^{\mathsf T}\,\bar{\boldsymbol{q}}-\operatorname{Ad}_{\boldsymbol{E}^{-1}}\!{}^{\mathsf T}\,\bar{\boldsymbol{q}}_1 ,\qquad
-  \bar{\boldsymbol{\alpha}}=d\cdot\bar{\boldsymbol{q}} ,
+  \bar{\boldsymbol{\alpha}}=d\transpose\bar{\boldsymbol{q}} ,
   \label{eq:interpolate-vjp}
 \end{equation}
 where $\bar{\boldsymbol{\alpha}}$ is summed over the joints (one number per robot). The dense blocks are
@@ -128,7 +128,7 @@ for each independent joint $j$:                          # JVP (eq.~\eqref{eq:in
     $\delta \boldsymbol{q}_j \leftarrow \Ad{\Exp(\alpha \boldsymbol{d}_j)^{-1}} \delta \boldsymbol{q}_{0,j} + \alpha\,\boldsymbol{J}_r(\alpha \boldsymbol{d}_j)\,\delta \boldsymbol{d}_j + \boldsymbol{d}_j\,\delta\alpha$
 for each independent joint $j$:                          # VJP (eq.~\eqref{eq:interpolate-vjp})
     $\boldsymbol{u}_j \leftarrow \alpha\,\boldsymbol{J}_r(\alpha \boldsymbol{d}_j)\transpose \bar{\boldsymbol{q}}_j$,   $\bar{\boldsymbol{q}}_{1,j} \leftarrow \boldsymbol{J}_r(\boldsymbol{d}_j)^{-\mathsf T}\boldsymbol{u}_j$
-    $\bar{\boldsymbol{q}}_{0,j} \leftarrow (\Ad{\Exp(\alpha \boldsymbol{d}_j)^{-1}})\transpose \bar{\boldsymbol{q}}_j - (\Ad{\boldsymbol{E}_j^{-1}})\transpose \bar{\boldsymbol{q}}_{1,j}$,   $\bar{\alpha} \mathrel{+}= \boldsymbol{d}_j \cdot \bar{\boldsymbol{q}}_j$
+    $\bar{\boldsymbol{q}}_{0,j} \leftarrow (\Ad{\Exp(\alpha \boldsymbol{d}_j)^{-1}})\transpose \bar{\boldsymbol{q}}_j - (\Ad{\boldsymbol{E}_j^{-1}})\transpose \bar{\boldsymbol{q}}_{1,j}$,   $\bar{\alpha} \mathrel{+}= \boldsymbol{d}_j\transpose \bar{\boldsymbol{q}}_j$
 \end{lstlisting}
 
 \subsection{Cost and checks}
@@ -137,5 +137,4 @@ Each JVP or VJP is one pass over the joints, a few $6\times6$ (or smaller) block
 copies for the others: about the cost of the value itself. The dense Jacobians are $n_v\times n_v$ but mostly zero;
 they are built from the same per-joint products applied to unit vectors, so a dense Jacobian agrees with its JVP up to
 roundoff. The tests check the JVP against central differences on the manifold ($\boldsymbol{q}\Exp(\pm \boldsymbol{h}\,\delta \boldsymbol{q})$), the
-VJP against the JVP through the adjoint identity $\langle\bar{\boldsymbol{y}},\mathrm{JVP}(\boldsymbol{u})\rangle=\langle\mathrm{VJP}(\bar{\boldsymbol{y}}),
-\boldsymbol{u}\rangle$, and every backend against the scalar one, for every joint type.
+VJP against the JVP through the adjoint identity $\bar{\boldsymbol{y}}\transpose\mathrm{JVP}(\boldsymbol{u})=\mathrm{VJP}(\bar{\boldsymbol{y}})\transpose\boldsymbol{u}$, and every backend against the scalar one, for every joint type.

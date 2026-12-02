@@ -5,7 +5,7 @@ CUDA uses one thread per robot environment
 (the execution model is described in~\cite{cudaguide}; for related GPU work on
 rigid-body dynamics see~\cite{plancher2022}):
 \begin{equation}
-  \texttt{env}=\texttt{blockIdx.x}\cdot\texttt{blockDim.x}
+  \texttt{env}=\texttt{blockIdx.x}\times\texttt{blockDim.x}
   +\texttt{threadIdx.x}.
 \end{equation}
 Each thread runs the serial body recursion for one robot. Model arrays and

@@ -461,7 +461,7 @@ namespace articulus
      * sparsity kind (angular-only / linear-only / general, used to halve dot products), the
      * @f$6\times6@f$ inertia matrix, per-body ancestor coordinate lists (root path, own
      * columns last), and a per-body floor on the joint-space inertia
-     * @f$128\,\epsilon\cdot(\text{bound on the unreduced subtree inertia})@f$ used by ABA's
+     * @f$128\,\epsilon\,(\text{bound on the unreduced subtree inertia})@f$ used by ABA's
      * positivity check.
      *
      * @failure Structural errors always throw (`std::logic_error` for a second root,

@@ -14,7 +14,7 @@ namespace articulus
      *
      * @math @f$F=(n,f)@f$ with @f$n@f$ the moment about the reference origin. Shifting the origin by
      * @f$r@f$ changes only the moment, @f$n'=n-r\times f@f$. Power is the pairing with a motion,
-     * @f$F\cdot V=n\cdot\omega+f\cdot v@f$, which is why forces transform with the *transpose* of the
+     * @f$F^{\mathsf T} V=n^{\mathsf T}\omega+f^{\mathsf T} v@f$, which is why forces transform with the *transpose* of the
      * motion transform, and why a joint's generalized force is @f$\tau=S^{\mathsf T}F@f$.
      */
     // clang-format on
@@ -87,7 +87,7 @@ namespace articulus
      * @brief Dual spatial cross product @f$v\times^{*}f@f$ (acts on forces).
      *
      * @math @f[ v\times^{*}F=\begin{bmatrix}\omega\times n+v\times f\\ \omega\times f\end{bmatrix}
-     *   =-(v\times)^{\mathsf T}F . @f]
+     *   =-[v]_\times^{\mathsf T}F . @f]
      * The momentum-rate (gyroscopic) term of Newton--Euler is @f$V\times^{*}(IV)@f$.
      */
     // clang-format on

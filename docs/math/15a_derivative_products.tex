@@ -48,12 +48,12 @@ It does not imply that a three-index derivative of $\boldsymbol{A}$ has been sto
 
 \subsection{One loss differential: the VJP}
 
-A cotangent $\bar{\boldsymbol{y}}$ is the linear functional $\delta \boldsymbol{y}\mapsto\bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y}$.
+A cotangent $\bar{\boldsymbol{y}}$ is the linear functional $\delta \boldsymbol{y}\mapsto\bar{\boldsymbol{y}}\transpose\delta \boldsymbol{y}$.
 Given $\bar{\boldsymbol{y}}$, define the input cotangents by equality for \emph{every}
 input direction:
 \begin{equation}
-  \bar{\boldsymbol{y}}\cdot\delta \boldsymbol{y}
-    =\bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\cdot\delta \boldsymbol{v}+\bar{\boldsymbol{u}}\cdot\delta \boldsymbol{u},
+  \bar{\boldsymbol{y}}\transpose\delta \boldsymbol{y}
+    =\bar{\boldsymbol{q}}\transpose\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\transpose\delta \boldsymbol{v}+\bar{\boldsymbol{u}}\transpose\delta \boldsymbol{u},
   \qquad
   (\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{u}})
     =(F_q\transpose\bar{\boldsymbol{y}},F_v\transpose\bar{\boldsymbol{y}},F_u\transpose\bar{\boldsymbol{y}}).
@@ -92,7 +92,7 @@ pairings. Directly differentiating and collecting coefficients gives
  \boldsymbol{z}=\boldsymbol{A}\boldsymbol{x} &: \quad \delta \boldsymbol{z}=(\delta \boldsymbol{A})\boldsymbol{x}+\boldsymbol{A}\delta \boldsymbol{x},
        & \bar{\boldsymbol{A}}\mathrel{+}=\bar{\boldsymbol{z}} \boldsymbol{x}\transpose,\quad
          \bar{\boldsymbol{x}}\mathrel{+}=\boldsymbol{A}\transpose\bar{\boldsymbol{z}},\\
- s=\boldsymbol{x}\cdot \boldsymbol{y} &: \quad \delta s=\boldsymbol{y}\cdot\delta \boldsymbol{x}+\boldsymbol{x}\cdot\delta \boldsymbol{y},
+ s=\boldsymbol{x}\transpose \boldsymbol{y} &: \quad \delta s=\boldsymbol{y}\transpose\delta \boldsymbol{x}+\boldsymbol{x}\transpose\delta \boldsymbol{y},
        & \bar{\boldsymbol{x}}\mathrel{+}=\bar{s}\,\boldsymbol{y},\quad \bar{\boldsymbol{y}}\mathrel{+}=\bar{s}\,\boldsymbol{x}.
  \label{eq:product-local-rules}
 \end{align}
@@ -103,7 +103,7 @@ For a solve $\boldsymbol{A}\boldsymbol{z}=\boldsymbol{b}$, differentiate the \em
   \bar{\boldsymbol{b}}\mathrel{+}=\boldsymbol{w},\quad \bar{\boldsymbol{A}}\mathrel{+}=-\boldsymbol{w}\boldsymbol{z}\transpose.
   \label{eq:product-solve-rule}
 \end{equation}
-Indeed $\bar{\boldsymbol{z}}\cdot\delta \boldsymbol{z}=\boldsymbol{w}\cdot\delta \boldsymbol{b}-\boldsymbol{w}\cdot(\delta \boldsymbol{A})\boldsymbol{z}$.
+Indeed $\bar{\boldsymbol{z}}\transpose\delta \boldsymbol{z}=\boldsymbol{w}\transpose\delta \boldsymbol{b}-\boldsymbol{w}\transpose(\delta \boldsymbol{A})\boldsymbol{z}$.
 In a rigid-body solve, neither $\bar{\boldsymbol{A}}$ nor $\delta \boldsymbol{A}$ needs to be
 materialized: differentiate the structured residual with the solution held
 fixed. This is the mechanism behind ABA and the constrained dynamics.

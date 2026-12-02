@@ -86,7 +86,7 @@ Jacobian ([ML pipelines](ml.md)).
   to: `dq`, `q_bar` like `v`; a matrix cotangent like the matrix.
 - **The value comes free.** A JVP returns the value and its tangent; a VJP returns the value and the
   cotangents of every input, so a forward and backward pass is one call.
-- **Exact adjoints.** Every VJP is the exact transpose of its JVP: $\bar{\boldsymbol{y}}\cdot\delta\boldsymbol{y} = \bar{\boldsymbol{x}}\cdot\delta\boldsymbol{x}$ holds to rounding, and the tests check it for every function.
+- **Exact adjoints.** Every VJP is the exact transpose of its JVP: $\bar{\boldsymbol{y}}^{\mathsf T}\delta\boldsymbol{y} = \bar{\boldsymbol{x}}^{\mathsf T}\delta\boldsymbol{x}$ holds to rounding, and the tests check it for every function.
 
 ## In this section
 

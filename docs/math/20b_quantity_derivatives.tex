@@ -8,7 +8,7 @@ $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$, each in one or two passes over
 \textbf{Picture.} Everything here is built from world-frame quantities that ride on the bodies: inertias $\boldsymbol{\mathcal{I}}_i$, columns
 $\boldsymbol{\mathcal{S}}_k$, and twists $\boldsymbol{\mathcal{V}}_i$. Under a configuration tangent $\delta \boldsymbol{q}$, each body $i$ undergoes
 an infinitesimal rigid displacement with world twist $\boldsymbol{w}_i=\boldsymbol{J}_i\delta \boldsymbol{q}$, so every body-fixed world motion vector turns by
-$\boldsymbol{w}_i\times$ and every world inertia turns by $\boldsymbol{w}_i\times^*\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i(\boldsymbol{w}_i\times)$
+$[\boldsymbol{w}_i]_\times$ and every world inertia turns by $[\boldsymbol{w}_i]_{\times^*}\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{w}_i]_\times$
 (the same rigid-body rates used in Section~\ref{sec:nonlinear-effects}, formalized in Section~\ref{sec:rnea-derivatives}); their duals give every cotangent.
 
 \textbf{You need.} Sections~\ref{sec:nonlinear-effects} and~\ref{sec:centroidal}, the Lie derivatives, and the JVP/VJP
@@ -32,11 +32,11 @@ $\boldsymbol{h}$: the velocity argument of $\boldsymbol{h}$ is still variable.
 
 \paragraph{Potential energy.}
 For constant world gravity $\boldsymbol{g}_W$, let
-$V(\boldsymbol{q})=-\sum_i m_i \boldsymbol{g}_W\cdot \boldsymbol{x}_i(\boldsymbol{q})$. Differentiate each COM position
+$V(\boldsymbol{q})=-\sum_i m_i \boldsymbol{g}_W\transpose \boldsymbol{x}_i(\boldsymbol{q})$. Differentiate each COM position
 using equation~\eqref{eq:com-position-differential}:
 \begin{equation}
-  \delta V=-\sum_i m_i \boldsymbol{g}_W\cdot\delta \boldsymbol{x}_i
-    =\boldsymbol{g}(\boldsymbol{q})\cdot\delta \boldsymbol{q},\qquad
+  \delta V=-\sum_i m_i \boldsymbol{g}_W\transpose\delta \boldsymbol{x}_i
+    =\boldsymbol{g}(\boldsymbol{q})\transpose\delta \boldsymbol{q},\qquad
   \bar{\boldsymbol{q}}=\bar{V}\,\boldsymbol{g}(\boldsymbol{q}).
   \label{eq:potential-energy-products}
 \end{equation}
@@ -50,7 +50,7 @@ Let $\boldsymbol{M}(\boldsymbol{q})$ include the configured armature and write
 $T(\boldsymbol{q},\boldsymbol{v})=\tfrac{1}{2}\boldsymbol{v}\transpose\boldsymbol{M}(\boldsymbol{q})\boldsymbol{v}$. Symmetry gives
 \begin{equation}
   \delta T=\tfrac{1}{2}\boldsymbol{v}\transpose(\delta\boldsymbol{M})\boldsymbol{v}
-              +(\boldsymbol{M}\boldsymbol{v})\cdot\delta \boldsymbol{v},\qquad
+              +(\boldsymbol{M}\boldsymbol{v})\transpose\delta \boldsymbol{v},\qquad
   \bar{\boldsymbol{v}}=\bar{T}\,\boldsymbol{M}\boldsymbol{v}.
   \label{eq:kinetic-energy-products}
 \end{equation}
@@ -69,8 +69,8 @@ The direct momentum recursion computes the exact gradients of $T(\boldsymbol{q},
 \end{equation}
 carried rigidly to the subtree. Pairing with the momenta $\boldsymbol{\mathcal{I}}_j\boldsymbol{\mathcal{V}}_j$ gathered over the subtree, $\boldsymbol{\mathcal{H}}_i^C=\sum_{j\in\operatorname{sub}(i)}\Ad{{}^j\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{I}}_j\boldsymbol{\mathcal{V}}_j$, gives
 \begin{equation}
-  \frac{\partial T}{\partial v_k}=\boldsymbol{\mathcal{S}}_k\cdot \boldsymbol{\mathcal{H}}_{b(k)}^C+A_kv_k ,\qquad
-  \frac{\partial T}{\partial q_k}=-\boldsymbol{\mathcal{S}}_k\cdot\bigl(\boldsymbol{\mathcal{U}}_{b(k)}\times^*\boldsymbol{\mathcal{H}}_{b(k)}^C\bigr) .
+  \frac{\partial T}{\partial v_k}=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{H}}_{b(k)}^C+A_kv_k ,\qquad
+  \frac{\partial T}{\partial q_k}=-\boldsymbol{\mathcal{S}}_k\transpose\bigl(\boldsymbol{\mathcal{U}}_{b(k)}\times^*\boldsymbol{\mathcal{H}}_{b(k)}^C\bigr) .
   \label{eq:kinetic-gradient}
 \end{equation}
 
@@ -102,7 +102,7 @@ for $i = N_b, \dots, 1$:
 By equation~\eqref{eq:gravity-world-map}, $\boldsymbol{g}=\boldsymbol{\mathcal{A}}_W\transpose \boldsymbol{\mathcal{A}}_0$, so equation~\eqref{eq:centroidal-rate-derivative} gives
 \begin{equation}
   \delta \boldsymbol{g}=\dot{\boldsymbol{\mathcal{A}}}_W(\boldsymbol{q},\delta \boldsymbol{q})\transpose \boldsymbol{\mathcal{A}}_0 ,\qquad
-  \bar{\boldsymbol{g}}\cdot\delta \boldsymbol{g}=\delta \boldsymbol{q}\cdot\nabla_q\bigl(\boldsymbol{\mathcal{A}}_0\cdot \boldsymbol{\mathcal{H}}(\boldsymbol{q},\bar{\boldsymbol{g}})\bigr) ,
+  \bar{\boldsymbol{g}}\transpose\delta \boldsymbol{g}=\delta \boldsymbol{q}\transpose\nabla_q\bigl(\boldsymbol{\mathcal{A}}_0\transpose \boldsymbol{\mathcal{H}}(\boldsymbol{q},\bar{\boldsymbol{g}})\bigr) ,
   \label{eq:gravity-derivatives}
 \end{equation}
 two faces of the trilinear form of equation~\eqref{eq:centroidal-trilinear} with $\boldsymbol{\mathcal{A}}_0$ in the place of the
@@ -113,7 +113,7 @@ The products $\boldsymbol{C}\boldsymbol{x}$ and $\boldsymbol{C}\transpose \bolds
 their tangents follow the rules of the RNEA-JVP, $\delta(\Ad{\boldsymbol{T}_i}m)=\Ad{\boldsymbol{T}_i}\delta m-\boldsymbol{\mathcal{D}}_i\times(\Ad{\boldsymbol{T}_i}m)$
 and $\delta(\Ad{\boldsymbol{T}_i}\transpose \boldsymbol{f})=\Ad{\boldsymbol{T}_i}\transpose(\delta \boldsymbol{f}+\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{f})$, and the adjoint of $\boldsymbol{C}\boldsymbol{x}$ reverses its
 passes as the RNEA-VJP does. The adjoint of $\boldsymbol{C}\transpose \boldsymbol{x}$ needs no recursion of its own:
-$\bar{\boldsymbol{y}}\cdot \boldsymbol{C}\transpose \boldsymbol{x}=\boldsymbol{x}\cdot \boldsymbol{C}\bar{\boldsymbol{y}}$. The products of $\boldsymbol{\mathcal{A}}_G$ and $\dot{\boldsymbol{\mathcal{A}}}_G$ are the faces of the trilinear form;
+$\bar{\boldsymbol{y}}\transpose \boldsymbol{C}\transpose \boldsymbol{x}=\boldsymbol{x}\transpose \boldsymbol{C}\bar{\boldsymbol{y}}$. The products of $\boldsymbol{\mathcal{A}}_G$ and $\dot{\boldsymbol{\mathcal{A}}}_G$ are the faces of the trilinear form;
 $\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{x}$ differentiated in $\boldsymbol{q}$ is second order, and differentiates the program that computes
 equation~\eqref{eq:centroidal-trilinear} once more, still without a tensor.
 
@@ -122,13 +122,13 @@ equation~\eqref{eq:centroidal-trilinear} once more, still without a tensor.
 $\boldsymbol{C}$, $\boldsymbol{\mathcal{A}}_W$ and $\dot{\boldsymbol{\mathcal{A}}}_W$ are all assembled from the same per-body pieces. With $\boldsymbol{\mathcal{F}}_k=\boldsymbol{\mathcal{I}}^c\dot{\boldsymbol{\mathcal{S}}}_k+\boldsymbol{B}^c\boldsymbol{\mathcal{S}}_k$ and
 $\boldsymbol{\mathcal{H}}_k=\boldsymbol{B}^{c\mathsf T}\boldsymbol{\mathcal{S}}_k$ on the composites of $b(k)$, and $\dot{\boldsymbol{\mathcal{I}}}_i=\boldsymbol{B}_i+\boldsymbol{B}_i\transpose$,
 \begin{equation}
-  \boldsymbol{C}_{jk}=\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{F}}_k ,\qquad \boldsymbol{C}_{kj}=\dot{\boldsymbol{\mathcal{S}}}_j\cdot(\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}_k)+\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{H}}_k ,\qquad (\boldsymbol{\mathcal{A}}_W)_k=\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}_k ,\qquad (\dot{\boldsymbol{\mathcal{A}}}_W)_k=\boldsymbol{\mathcal{F}}_k+\boldsymbol{\mathcal{H}}_k .
+  \boldsymbol{C}_{jk}=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}_k ,\qquad \boldsymbol{C}_{kj}=\dot{\boldsymbol{\mathcal{S}}}_j\transpose(\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}_k)+\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{H}}_k ,\qquad (\boldsymbol{\mathcal{A}}_W)_k=\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}_k ,\qquad (\dot{\boldsymbol{\mathcal{A}}}_W)_k=\boldsymbol{\mathcal{F}}_k+\boldsymbol{\mathcal{H}}_k .
   \label{eq:dense-assembly}
 \end{equation}
 
 \paragraph{Forward mode.} Along $\delta \boldsymbol{q}$ every quantity attached to body $i$ turns with $\boldsymbol{w}_i=\boldsymbol{J}_i\delta \boldsymbol{q}$:
 \begin{equation}
-  \delta \boldsymbol{\mathcal{S}}_k=\boldsymbol{w}_{b(k)}\times \boldsymbol{\mathcal{S}}_k ,\qquad \delta \boldsymbol{\mathcal{I}}_i=\boldsymbol{w}_i\times^*\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i(\boldsymbol{w}_i\times) ,\qquad
+  \delta \boldsymbol{\mathcal{S}}_k=\boldsymbol{w}_{b(k)}\times \boldsymbol{\mathcal{S}}_k ,\qquad \delta \boldsymbol{\mathcal{I}}_i=[\boldsymbol{w}_i]_{\times^*}\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{w}_i]_\times ,\qquad
   \delta \boldsymbol{\mathcal{V}}_i=\delta \boldsymbol{\mathcal{V}}_{\pi(i)}+\boldsymbol{w}_i\times \boldsymbol{\mathcal{U}}_i+\textstyle\sum_{k\in i}\boldsymbol{\mathcal{S}}_k\,\delta v_k ,
   \label{eq:dense-tangents}
 \end{equation}
@@ -144,33 +144,33 @@ passes:
 \item From the root: since $\boldsymbol{\mathcal{I}}^c_b$ sums the subtree, the adjoint of each $\boldsymbol{\mathcal{I}}_i$ is the sum of $\bar{\boldsymbol{\mathcal{I}}}^c_b$ over $b$
   at or above $i$ (a prefix sum), and likewise for $\boldsymbol{B}_i$. The adjoint of $\boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})$ then gives $\bar{\boldsymbol{\mathcal{V}}}_i$ and adds to
   $\bar{\boldsymbol{\mathcal{I}}}_i$; with $\beta=-\bigl(\mathrm{ax}(\bar{\boldsymbol{B}}_{11}),\,\mathrm{ax}(\bar{\boldsymbol{B}}_{12})+\mathrm{ax}(\bar{\boldsymbol{B}}_{21})\bigr)$, the
-  term $\boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$ of $\boldsymbol{B}$ pairs as $\bar{\boldsymbol{B}}\cdot Y(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})=(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\cdot\beta$.
+  term $\boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$ of $\boldsymbol{B}$ pairs as $\operatorname{tr}\bigl(\bar{\boldsymbol{B}}\transpose Y(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\bigr)=(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\transpose\beta$.
 \item From the leaves again: the velocity adjoint through $\boldsymbol{\mathcal{V}}_i=\boldsymbol{\mathcal{V}}_{\pi(i)}+\boldsymbol{\mathcal{U}}_i$ and $\dot{\boldsymbol{\mathcal{S}}}_k=\boldsymbol{\mathcal{V}}_{b(k)}\times \boldsymbol{\mathcal{S}}_k$, and the
   duals of the rigid rotation summed over each subtree,
   \begin{equation}
-    \bar{\boldsymbol{\mathcal{I}}}\cdot\bigl(\boldsymbol{w}\times^*\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}(\boldsymbol{w}\times)\bigr)=\boldsymbol{w}\cdot\boldsymbol{\rho}(\bar{\boldsymbol{\mathcal{I}}},\boldsymbol{\mathcal{I}}) ,\qquad \bar{\boldsymbol{\mathcal{S}}}\cdot(\boldsymbol{w}\times \boldsymbol{\mathcal{S}})=\boldsymbol{w}\cdot(\boldsymbol{\mathcal{S}}\times^*\bar{\boldsymbol{\mathcal{S}}}) ,\qquad
-    \bar{q}_l=\boldsymbol{\mathcal{S}}_l\cdot\Phi_{b(l)} ,
+    \operatorname{tr}\Bigl(\bar{\boldsymbol{\mathcal{I}}}\transpose\bigl([\boldsymbol{w}]_{\times^*}\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}[\boldsymbol{w}]_\times\bigr)\Bigr)=\boldsymbol{w}\transpose\boldsymbol{\rho}(\bar{\boldsymbol{\mathcal{I}}},\boldsymbol{\mathcal{I}}) ,\qquad \bar{\boldsymbol{\mathcal{S}}}\transpose(\boldsymbol{w}\times \boldsymbol{\mathcal{S}})=\boldsymbol{w}\transpose(\boldsymbol{\mathcal{S}}\times^*\bar{\boldsymbol{\mathcal{S}}}) ,\qquad
+    \bar{q}_l=\boldsymbol{\mathcal{S}}_l\transpose\Phi_{b(l)} ,
     \label{eq:dense-duals}
   \end{equation}
   with $\Phi_b$ the sum of $\boldsymbol{\rho}$ and $\boldsymbol{\mathcal{S}}\times^*\bar{\boldsymbol{\mathcal{S}}}$ over the subtree of $b$.
 \end{enumerate}
-Here $\mathrm{ax}(N)$ is the axial vector of a $3\times3$ block, $\skewmat{\boldsymbol{a}}\cdot N=\boldsymbol{a}\cdot\mathrm{ax}(N)$, and with
+Here $\mathrm{ax}(N)$ is the axial vector of a $3\times3$ block, $\operatorname{tr}(\skewmat{\boldsymbol{a}}\transpose N)=\boldsymbol{a}\transpose\mathrm{ax}(N)$, and with
 $\boldsymbol{P}=\bar{\boldsymbol{\mathcal{I}}}\boldsymbol{\mathcal{I}}\transpose$ and $\boldsymbol{Q}=\boldsymbol{\mathcal{I}}\transpose\bar{\boldsymbol{\mathcal{I}}}$,
 \begin{equation}
   \boldsymbol{\rho}_\omega=\mathrm{ax}(\boldsymbol{P}_{11})+\mathrm{ax}(\boldsymbol{P}_{22})-\mathrm{ax}(\boldsymbol{Q}_{11})-\mathrm{ax}(\boldsymbol{Q}_{22}) ,\qquad
   \boldsymbol{\rho}_v=\mathrm{ax}(\boldsymbol{P}_{12})-\mathrm{ax}(\boldsymbol{Q}_{21}) ,
   \label{eq:rigid-dual}
 \end{equation}
-because $\boldsymbol{w}\times^*=\bigl[\begin{smallmatrix}\skewmat{\boldsymbol{\omega}}&\skewmat{\boldsymbol{\nu}}\\0&\skewmat{\boldsymbol{\omega}}\end{smallmatrix}\bigr]$ pairs with
-$\boldsymbol{P}$ and $\boldsymbol{w}\times=\bigl[\begin{smallmatrix}\skewmat{\boldsymbol{\omega}}&0\\{}\skewmat{\boldsymbol{\nu}}&\skewmat{\boldsymbol{\omega}}\end{smallmatrix}\bigr]$ with $\boldsymbol{Q}$.
+because $[\boldsymbol{w}]_{\times^*}=\bigl[\begin{smallmatrix}\skewmat{\boldsymbol{\omega}}&\skewmat{\boldsymbol{\nu}}\\0&\skewmat{\boldsymbol{\omega}}\end{smallmatrix}\bigr]$ pairs with
+$\boldsymbol{P}$ and $[\boldsymbol{w}]_\times=\bigl[\begin{smallmatrix}\skewmat{\boldsymbol{\omega}}&0\\{}\skewmat{\boldsymbol{\nu}}&\skewmat{\boldsymbol{\omega}}\end{smallmatrix}\bigr]$ with $\boldsymbol{Q}$.
 
 \paragraph{The center of mass.} $\boldsymbol{\mathcal{A}}_G$ and $\dot{\boldsymbol{\mathcal{A}}}_G$ add the shift of equation~\eqref{eq:centroidal-rate}. With
 $a_k=(\boldsymbol{\mathcal{A}}_W)_k$ and $\boldsymbol{r}_k=(\dot{\boldsymbol{\mathcal{A}}}_W)_k$, a cotangent $\bar{\boldsymbol{\mathcal{A}}}_k=(\bar{\boldsymbol{\mathcal{A}}}_\omega,\bar{\boldsymbol{\mathcal{A}}}_v)$ on a column of $\boldsymbol{\mathcal{A}}_G$ gives
 $\bar{a}_k=(\bar{\boldsymbol{\mathcal{A}}}_\omega,\ \bar{\boldsymbol{\mathcal{A}}}_v+\boldsymbol{c}\times\bar{\boldsymbol{\mathcal{A}}}_\omega)$ and $\bar{\boldsymbol{c}}\mathrel{+}=\bar{\boldsymbol{\mathcal{A}}}_\omega\times \boldsymbol{a}_{k,f}$; one $\bar{\boldsymbol{D}}_k$ on
 $\dot{\boldsymbol{\mathcal{A}}}_G$ gives $\bar{\boldsymbol{r}}_k$ alike, $\bar{\boldsymbol{c}}\mathrel{+}=\bar{\boldsymbol{D}}_\omega\times \boldsymbol{r}_{k,f}$, $\bar{\dot{\boldsymbol{c}}}\mathrel{+}=\bar{\boldsymbol{D}}_\omega\times \boldsymbol{a}_{k,f}$ and
-$\bar{\boldsymbol{a}}_{k,f}\mathrel{+}=\dot{\boldsymbol{c}}\times\bar{\boldsymbol{D}}_\omega$, each from $\boldsymbol{\mathcal{U}}\cdot(\boldsymbol{x}\times \boldsymbol{y})=\boldsymbol{x}\cdot(\boldsymbol{y}\times \boldsymbol{\mathcal{U}})$. Then $m_{\mathrm{tot}}\boldsymbol{c}$ is
-the sum of the first moments, the upper right block $\skewmat{m_i\boldsymbol{c}_i}$ of each $\boldsymbol{\mathcal{I}}_i$, and $\skewmat{\boldsymbol{a}}\cdot\skewmat{b}=2\boldsymbol{a}\cdot
-b$, so $\bar{\boldsymbol{c}}$ is the cotangent $\skewmat{\bar{\boldsymbol{c}}}/(2m_{\mathrm{tot}})$ on that block of every $\bar{\boldsymbol{\mathcal{I}}}_i$; and
+$\bar{\boldsymbol{a}}_{k,f}\mathrel{+}=\dot{\boldsymbol{c}}\times\bar{\boldsymbol{D}}_\omega$, each from $\boldsymbol{\mathcal{U}}\transpose(\boldsymbol{x}\times \boldsymbol{y})=\boldsymbol{x}\transpose(\boldsymbol{y}\times \boldsymbol{\mathcal{U}})$. Then $m_{\mathrm{tot}}\boldsymbol{c}$ is
+the sum of the first moments, the upper right block $\skewmat{m_i\boldsymbol{c}_i}$ of each $\boldsymbol{\mathcal{I}}_i$, and $\operatorname{tr}(\skewmat{\boldsymbol{a}}\transpose\skewmat{\boldsymbol{b}})=2\boldsymbol{a}\transpose
+\boldsymbol{b}$, so $\bar{\boldsymbol{c}}$ is the cotangent $\skewmat{\bar{\boldsymbol{c}}}/(2m_{\mathrm{tot}})$ on that block of every $\bar{\boldsymbol{\mathcal{I}}}_i$; and
 $m_{\mathrm{tot}}\dot{\boldsymbol{c}}=\sum_i(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)_f$, so $\boldsymbol{g}=(0,\bar{\dot{\boldsymbol{c}}}/m_{\mathrm{tot}})$ adds $\boldsymbol{g}\boldsymbol{\mathcal{V}}_i\transpose$ to $\bar{\boldsymbol{\mathcal{I}}}_i$ and
 $\boldsymbol{\mathcal{I}}_i\boldsymbol{g}$ to $\bar{\boldsymbol{\mathcal{V}}}_i$. In forward mode, $\delta \boldsymbol{c}$ and $\delta\dot{\boldsymbol{c}}$ are the same sums of $\delta \boldsymbol{\mathcal{I}}_i$ and
 $\delta \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i+\boldsymbol{\mathcal{I}}_i\delta \boldsymbol{\mathcal{V}}_i$ over $m_{\mathrm{tot}}$.
@@ -178,8 +178,8 @@ $\delta \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i+\boldsymbol{\mathca
 \paragraph{The inertia at the center.} Only the rotational block of $\boldsymbol{\mathcal{I}}_G$ depends on $\boldsymbol{q}$. With $\boldsymbol{I}_O$ the rotational
 block of the composite $\sum_i\boldsymbol{\mathcal{I}}_i$ at the world origin,
 \begin{equation}
-  \boldsymbol{I}_{G,\mathrm{rot}}=\boldsymbol{I}_O+m_{\mathrm{tot}}\bigl(\boldsymbol{c}\boldsymbol{c}\transpose-(\boldsymbol{c}\cdot \boldsymbol{c})\boldsymbol{I}_3\bigr) ,\qquad
-  \delta \boldsymbol{I}_{G,\mathrm{rot}}=\delta \boldsymbol{I}_O-m_{\mathrm{tot}}\bigl(2(\boldsymbol{c}\cdot\delta \boldsymbol{c})\boldsymbol{I}_3-\delta \boldsymbol{c}\,\boldsymbol{c}\transpose-\boldsymbol{c}\,\delta \boldsymbol{c}\transpose\bigr) ,
+  \boldsymbol{I}_{G,\mathrm{rot}}=\boldsymbol{I}_O+m_{\mathrm{tot}}\bigl(\boldsymbol{c}\boldsymbol{c}\transpose-(\boldsymbol{c}\transpose \boldsymbol{c})\boldsymbol{I}_3\bigr) ,\qquad
+  \delta \boldsymbol{I}_{G,\mathrm{rot}}=\delta \boldsymbol{I}_O-m_{\mathrm{tot}}\bigl(2(\boldsymbol{c}\transpose\delta \boldsymbol{c})\boldsymbol{I}_3-\delta \boldsymbol{c}\,\boldsymbol{c}\transpose-\boldsymbol{c}\,\delta \boldsymbol{c}\transpose\bigr) ,
   \label{eq:centroidal-inertia-tangent}
 \end{equation}
 where $\delta \boldsymbol{I}_O$ is the rate of the composite along $\delta \boldsymbol{q}$, the same nine numbers that give $\dot{\boldsymbol{\mathcal{A}}}_G$ at $\boldsymbol{v}=\delta \boldsymbol{q}$
@@ -212,7 +212,7 @@ pull output seeds $(\bar{\boldsymbol{\mathcal{A}}}_G, \bar{\dot{\boldsymbol{\mat
 #                          pull $\bar{\boldsymbol{B}}_i$ through $\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i)$ into $(\bar{\boldsymbol{\mathcal{V}}}_i, \bar{\boldsymbol{\mathcal{I}}}_i)$, and inject $(\bar{\boldsymbol{c}}, \bar{\dot{\boldsymbol{c}}})$
 # Pass 3 (leaves to root): reverse $\boldsymbol{\mathcal{V}}_i$ and $\dot{\boldsymbol{\mathcal{S}}}_k = \boldsymbol{\mathcal{V}}_i \times \boldsymbol{\mathcal{S}}_k \to \bar{\boldsymbol{v}}$;
 #                          sum rigid-motion duals $\boldsymbol{\Phi}_b \leftarrow \sum_{i \in \mathrm{sub}(b)} (\boldsymbol{\rho}(\bar{\boldsymbol{\mathcal{I}}}_i, \boldsymbol{\mathcal{I}}_i) + \sum_{k \in i} \boldsymbol{\mathcal{S}}_k \times^* \bar{\boldsymbol{\mathcal{S}}}_k)$;
-#                          project $\bar{q}_l \leftarrow \boldsymbol{\mathcal{S}}_l \cdot \boldsymbol{\Phi}_{b(l)}$ (eq.~\eqref{eq:dense-duals}--\eqref{eq:rigid-dual})
+#                          project $\bar{q}_l \leftarrow \boldsymbol{\mathcal{S}}_l\transpose \boldsymbol{\Phi}_{b(l)}$ (eq.~\eqref{eq:dense-duals}--\eqref{eq:rigid-dual})
 \end{lstlisting}
 
 \subsection{The centroidal dynamics}
@@ -283,7 +283,7 @@ For the VJP, seed the final force projection and reverse these four
 steps. The $\boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\boldsymbol{\mathcal{Y}}$ assignment contributes
 $\bar{\boldsymbol{\mathcal{Y}}}=\boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\transpose\bar{\boldsymbol{\mathcal{F}}}$ and a velocity cotangent determined by
 \begin{equation}
-  \bar{\boldsymbol{\mathcal{V}}}\cdot\delta \boldsymbol{\mathcal{V}}=\bar{\boldsymbol{\mathcal{F}}}\cdot \boldsymbol{B}(\delta \boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\boldsymbol{\mathcal{Y}}.
+  \bar{\boldsymbol{\mathcal{V}}}\transpose\delta \boldsymbol{\mathcal{V}}=\bar{\boldsymbol{\mathcal{F}}}\transpose \boldsymbol{B}(\delta \boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\boldsymbol{\mathcal{Y}}.
   \label{eq:coriolis-b-velocity-adjoint}
 \end{equation}
 Expanding equation~\eqref{eq:coriolis-body} and using power duality gives
@@ -297,7 +297,7 @@ equation~\eqref{eq:vjp-acceleration-bias-pairing}. Reverse the two
 velocity fields after all their force and bias contributions have arrived.
 
 For $\boldsymbol{z}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\transpose \boldsymbol{x}$, pair with $\bar{\boldsymbol{z}}$:
-$\bar{\boldsymbol{z}}\cdot \boldsymbol{z}=\boldsymbol{x}\cdot \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\bar{\boldsymbol{z}}$. The configuration and velocity
+$\bar{\boldsymbol{z}}\transpose \boldsymbol{z}=\boldsymbol{x}\transpose \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\bar{\boldsymbol{z}}$. The configuration and velocity
 pullbacks are therefore those of the ordinary Coriolis product with
 vector input $\bar{\boldsymbol{z}}$ and output seed $\boldsymbol{x}$. The vector-input cotangent
 of the transpose product is $\bar{\boldsymbol{x}}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\bar{\boldsymbol{z}}$. This identity
@@ -331,7 +331,7 @@ For $\boldsymbol{y}=\boldsymbol{\mathcal{A}}(\boldsymbol{q})\boldsymbol{x}$,
   \delta \boldsymbol{y}=\dot{\boldsymbol{\mathcal{A}}}(\boldsymbol{q},\delta \boldsymbol{q})\boldsymbol{x}+\boldsymbol{\mathcal{A}}(\boldsymbol{q})\delta \boldsymbol{x},\qquad
   \bar{\boldsymbol{x}}=\boldsymbol{\mathcal{A}}(\boldsymbol{q})\transpose\bar{\boldsymbol{y}},
   \qquad
-  \bar{\boldsymbol{q}}\cdot\delta \boldsymbol{q}=\bar{\boldsymbol{y}}\cdot\dot{\boldsymbol{\mathcal{A}}}(\boldsymbol{q},\delta \boldsymbol{q})\boldsymbol{x}.
+  \bar{\boldsymbol{q}}\transpose\delta \boldsymbol{q}=\bar{\boldsymbol{y}}\transpose\dot{\boldsymbol{\mathcal{A}}}(\boldsymbol{q},\delta \boldsymbol{q})\boldsymbol{x}.
   \label{eq:momentum-map-product-derivatives}
 \end{equation}
 The first term is obtained by differentiating the map assembly along
@@ -340,7 +340,7 @@ the right defines the configuration pullback and is evaluated by reversing
 the same assembly, including the centroid shift when $\boldsymbol{\mathcal{A}}=\boldsymbol{\mathcal{A}}_G$.
 
 For $\boldsymbol{z}=\boldsymbol{\mathcal{A}}(\boldsymbol{q})\transpose \boldsymbol{f}$, transpose the scalar pairing instead:
-$\bar{\boldsymbol{z}}\cdot \boldsymbol{z}=\boldsymbol{f}\cdot \boldsymbol{\mathcal{A}}(\boldsymbol{q})\bar{\boldsymbol{z}}$. Consequently $\bar{\boldsymbol{f}}=\boldsymbol{\mathcal{A}}(\boldsymbol{q})\bar{\boldsymbol{z}}$,
+$\bar{\boldsymbol{z}}\transpose \boldsymbol{z}=\boldsymbol{f}\transpose \boldsymbol{\mathcal{A}}(\boldsymbol{q})\bar{\boldsymbol{z}}$. Consequently $\bar{\boldsymbol{f}}=\boldsymbol{\mathcal{A}}(\boldsymbol{q})\bar{\boldsymbol{z}}$,
 and the configuration pullback is that of the map product at vector input
 $\bar{\boldsymbol{z}}$, with output seed $\boldsymbol{f}$. Map and transpose-map derivatives are
 different faces of the same scalar expression.

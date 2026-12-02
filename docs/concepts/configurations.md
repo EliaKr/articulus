@@ -93,7 +93,7 @@ and `articulus.torch.log6` both take an optional second pose).
 
 Every one of these is checked against Pinocchio's `Jexp6`/`Jlog6`, against
 finite differences of the corresponding primal operation, and against the
-JVP/VJP adjoint identity $\langle\bar{\boldsymbol{y}},\boldsymbol{J}\boldsymbol{v}\rangle=\langle \boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}},\boldsymbol{v}\rangle$, in `tests/pinocchio/lie_tests.cpp`. Derivations are in the
+JVP/VJP adjoint identity $\bar{\boldsymbol{y}}^{\mathsf T}(\boldsymbol{J}\boldsymbol{v})=(\boldsymbol{J}^{\mathsf T}\bar{\boldsymbol{y}})^{\mathsf T}\boldsymbol{v}$, in `tests/pinocchio/lie_tests.cpp`. Derivations are in the
 [math guide](../articulus_math.pdf) (Sections "Derivation of the SE(3) exponential and its Jacobians" and
 "Differentiating geometric operations").
 

@@ -715,7 +715,7 @@ namespace articulus
      * @f$(angular[3],linear[3])@f$. `FreeJoint` is an alias.
      *
      * @math @f$g(q)=(R(q_{0..3}),\,t)@f$, @f$S=\mathbf 1_6@f$. Integration
-     * @f$(R,p)\cdot\bigl(\mathrm{Exp}(\omega dt),\,J_l(\omega dt)\nu\,dt\bigr)@f$ with
+     * @f$(R,p)\bigl(\mathrm{Exp}(\omega dt),\,J_l(\omega dt)\nu\,dt\bigr)@f$ with
      * @f$(\omega,\nu)@f$ the **body-frame** angular and linear velocity (right trivialization), and
      * the difference is @f$(\phi,\,J_l(\phi)^{-1}p)@f$ with @f$\phi=\log R@f$.
      * @hint A floating base is added with `Model::add_free_floating_base`. Its linear velocity is

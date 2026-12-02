@@ -55,7 +55,7 @@ namespace articulus
      *   \omega_C=E\omega_P,\ \ v_C=E(v_P-r\times\omega_P).
      * @f]
      * Forces use the transpose (power invariance,
-     * @f$({}^{P}F)\cdot{}^{P}V={}^{C}F\cdot{}^{C}V@f$):
+     * @f$({}^{P}F)^{\mathsf T}\,{}^{P}V=({}^{C}F)^{\mathsf T}\,{}^{C}V@f$):
      * @f[
      *   {}^{P}F=({}^{C}X_P)^{\mathsf T}\,{}^{C}F:\ \
      *   f_P=E^{\mathsf T}f_C,\ \ n_P=E^{\mathsf T}n_C+r\times f_P .

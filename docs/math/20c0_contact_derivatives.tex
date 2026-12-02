@@ -19,7 +19,7 @@ single rotation term is the only new piece in the tangents, cotangents, and dens
 
 \textbf{Remember.} RNEA's force cotangent gives $\bar{\boldsymbol{\lambda}}=-\boldsymbol{J}_c\bar{\boldsymbol{\tau}}$
 (before world-frame rotation); a force fixed in the world adds the rank-at-most-six update
-$\partial\tau_j/\partial q_k\mathrel{+}=\boldsymbol{J}_{f,j}\cdot(\boldsymbol{J}_{f,k}\times^*\boldsymbol{\lambda}_f)$.
+$\partial\tau_j/\partial q_k\mathrel{+}=\boldsymbol{J}_{f,j}\transpose(\boldsymbol{J}_{f,k}\times^*\boldsymbol{\lambda}_f)$.
 \end{ataglance}
 
 \subsection{Contact tangents}
@@ -39,7 +39,7 @@ of an external wrench (equation~\eqref{eq:guide-jvp-force}); ABA-JVP follows thr
 \boldsymbol{\lambda}$, the transport of~\eqref{eq:contact-transpose-product} changes as in~\eqref{eq:guide-jvp-identities}:
 \begin{equation}
   \delta \boldsymbol{\mathcal{F}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose\bigl(\delta \boldsymbol{\mathcal{F}}_i+(\boldsymbol{\mathcal{S}}_i\delta \boldsymbol{q}_i)\times^*\boldsymbol{\mathcal{F}}_i\bigr) ,\qquad
-  \delta(\boldsymbol{J}_c\transpose\boldsymbol{\lambda})_k=\boldsymbol{\mathcal{S}}_k\cdot\delta \boldsymbol{\mathcal{F}}_{b(k)} .
+  \delta(\boldsymbol{J}_c\transpose\boldsymbol{\lambda})_k=\boldsymbol{\mathcal{S}}_k\transpose\delta \boldsymbol{\mathcal{F}}_{b(k)} .
 \end{equation}
 The residual's tangents carry $t_f$ through $\boldsymbol{E}$ and the transform: in world axes
 $\delta(\boldsymbol{E}\transpose \boldsymbol{x})=\boldsymbol{E}\transpose(\delta \boldsymbol{x}+\boldsymbol{\omega}_t\times \boldsymbol{x})$, and $\delta(\Ad{{}^W\boldsymbol{T}_f}\boldsymbol{\mathcal{A}})=\Ad{{}^W\boldsymbol{T}_f}(\delta \boldsymbol{\mathcal{A}}+t_f\times \boldsymbol{\mathcal{A}})$, with
@@ -51,16 +51,16 @@ RNEA subtracts the external wrenches, so the cotangent of body $b$'s contact wre
 $\bar{m}_b=-\bar{\boldsymbol{\mathcal{F}}}_b$, the force cotangent of RNEA-VJP (Section~\ref{sec:guide-vjp}). Then $\bar{\boldsymbol{\lambda}}_f=\Ad{{}^f\boldsymbol{T}_b}\,\bar{m}_b$, and $\bar{\boldsymbol{\lambda}}$ is the adjoint of~\eqref{eq:contact-frame-wrench}: $\bar{\boldsymbol{\lambda}}_f$ itself (Local),
 $(\boldsymbol{E}\transpose\bar{n},\boldsymbol{E}\transpose\bar{\boldsymbol{f}})$ (LocalWorldAligned), or $\Ad{{}^W\boldsymbol{T}_f}\bar{\boldsymbol{\lambda}}_f$ read as a motion (World),
 keeping the force rows of a point contact. Without the rotation this is $\bar{\boldsymbol{\lambda}}=-\boldsymbol{J}_c\bar{\boldsymbol{\tau}}$. The rotation adds
-a cotangent on $t_f$: by $m\cdot(t\times^*\boldsymbol{f})=-t\cdot(m\times^*\boldsymbol{f})$,
+a cotangent on $t_f$: by $m\transpose(t\times^*\boldsymbol{f})=-t\transpose(m\times^*\boldsymbol{f})$,
 \begin{equation}
-  \bar{\boldsymbol{\lambda}}_f\cdot\delta\boldsymbol{\lambda}_f=t_f\cdot \boldsymbol{g}_f ,\qquad \boldsymbol{g}_f=\bar{\boldsymbol{\lambda}}_f\times^*\boldsymbol{\lambda}_f ,
+  \bar{\boldsymbol{\lambda}}_f\transpose\delta\boldsymbol{\lambda}_f=t_f\transpose \boldsymbol{g}_f ,\qquad \boldsymbol{g}_f=\bar{\boldsymbol{\lambda}}_f\times^*\boldsymbol{\lambda}_f ,
   \label{eq:contact-rotation-cotangent}
 \end{equation}
 with only the torque of $\boldsymbol{g}_f$ kept for LocalWorldAligned. It reaches $\bar{\boldsymbol{q}}$ as $\boldsymbol{J}_b\transpose\Ad{{}^f\boldsymbol{T}_b}\transpose \boldsymbol{g}_f$,
 through the reduction~\eqref{eq:pose-cotangent}. ABA's $\bar{\boldsymbol{\lambda}}$ is RNEA's negated, as its $\bar{\boldsymbol{q}}$ and $\bar{\boldsymbol{v}}$
 are, since $\partial \boldsymbol{a}/\partial\boldsymbol{\lambda}=-\boldsymbol{M}^{-1}\partial\boldsymbol{\tau}/\partial\boldsymbol{\lambda}$. The cotangent of $\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$
 broadcasts $\bar{\boldsymbol{\mathcal{F}}}_i=\boldsymbol{\mathcal{S}}_i\bar{\boldsymbol{y}}_i+\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)}$ from the root, and the transport adds
-$-\boldsymbol{\mathcal{S}}_i\cdot\bigl((\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)})\times^*\boldsymbol{\mathcal{F}}_i\bigr)$ to $\bar{\boldsymbol{q}}_i$. The residual's cotangents seed the
+$-\boldsymbol{\mathcal{S}}_i\transpose\bigl((\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)})\times^*\boldsymbol{\mathcal{F}}_i\bigr)$ to $\bar{\boldsymbol{q}}_i$. The residual's cotangents seed the
 cotangents of the bodies' velocities and accelerations, which RNEA-VJP's reverse passes take to $\bar{\boldsymbol{q}}$, $\bar{\boldsymbol{v}}$ and
 $\bar{\boldsymbol{a}}$.
 
@@ -72,7 +72,7 @@ materialized. With $\boldsymbol{\lambda}$ fixed, the derivatives of Section~\ref
 in their bodies, which is exact for Local contacts. A force in world coordinates adds the rotation
 term~\eqref{eq:contact-wrench-tangent} for each pair of columns $j,k$ in the support of its body,
 \begin{equation}
-  \frac{\partial\tau_j}{\partial q_k}\mathrel{+}=\boldsymbol{J}_{f,j}\cdot\bigl(\boldsymbol{J}_{f,k}\times^*\boldsymbol{\lambda}_f\bigr) ,
+  \frac{\partial\tau_j}{\partial q_k}\mathrel{+}=\boldsymbol{J}_{f,j}\transpose\bigl(\boldsymbol{J}_{f,k}\times^*\boldsymbol{\lambda}_f\bigr) ,
   \label{eq:contact-dense}
 \end{equation}
 with $\boldsymbol{J}_f$ the frame's local Jacobian, and only the angular part of $\boldsymbol{J}_{f,k}$ for LocalWorldAligned. This is a
@@ -102,5 +102,5 @@ for each contact $c$ at frame $f$ on body $b = b(c)$:
 # --- Dense RNEA/ABA derivative correction for LWA/World contacts (eq.~\eqref{eq:contact-dense}) ---
 for each non-Local contact $c$ at frame $f$ on body $b = b(c)$:
     for each pair of support columns $(j, k)$ of body $b$:
-        $(\partial\boldsymbol{\tau}/\partial\boldsymbol{q})_{j,k} \mathrel{+}= \boldsymbol{J}_{f,j} \cdot (\tilde{\boldsymbol{J}}_{f,k} \times^* \boldsymbol{\lambda}_f)$   # angular part only for LWA
+        $(\partial\boldsymbol{\tau}/\partial\boldsymbol{q})_{j,k} \mathrel{+}= \boldsymbol{J}_{f,j}\transpose (\tilde{\boldsymbol{J}}_{f,k} \times^* \boldsymbol{\lambda}_f)$   # angular part only for LWA
 \end{lstlisting}

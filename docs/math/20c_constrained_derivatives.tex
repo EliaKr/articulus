@@ -132,16 +132,16 @@ with $\boldsymbol{G}$ factored once for every right-hand side, as in the direct 
 
 Let $\bar{\boldsymbol{a}}$ and $\bar{\boldsymbol{\lambda}}$ be the cotangents on the outputs $(\boldsymbol{a},\boldsymbol{\lambda})$.
 Just as ABA-VJP (Section~\ref{sec:aba-vjp}) avoided inverting $\boldsymbol{M}$ by introducing the adjoint vector $\boldsymbol{z}=\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}$,
-here we eliminate $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ from the pairing $\bar{\boldsymbol{a}}\cdot\delta\boldsymbol{a}+\bar{\boldsymbol{\lambda}}\cdot\delta\boldsymbol{\lambda}$
+here we eliminate $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ from the pairing $\bar{\boldsymbol{a}}\transpose\delta\boldsymbol{a}+\bar{\boldsymbol{\lambda}}\transpose\delta\boldsymbol{\lambda}$
 by introducing an adjoint vector $\boldsymbol{w}=(\boldsymbol{w}_1,\boldsymbol{w}_2)$ that solves the transposed saddle-point system
 $\boldsymbol{K}\transpose \boldsymbol{w}=(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})$.
 
 \begin{derivbox}{Derivation of the cotangents}
 \textbf{Step 1: substitute the adjoint vector.} Since $(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})=\boldsymbol{K}\transpose\boldsymbol{w}$, moving $\boldsymbol{K}\transpose$ onto $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ and substituting equation~\eqref{eq:constraint-tangent} eliminates $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ completely:
 \begin{equation*}
-  \bar{\boldsymbol{a}}\cdot\delta \boldsymbol{a}+\bar{\boldsymbol{\lambda}}\cdot\delta\boldsymbol{\lambda}
-  =\boldsymbol{w}\cdot \boldsymbol{K}\begin{bmatrix}\delta \boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}
-  =\boldsymbol{w}_1\cdot\delta\boldsymbol{\tau}-\boldsymbol{w}_1\cdot\delta \boldsymbol{R}_1-\boldsymbol{w}_2\cdot\delta \boldsymbol{R}_2 .
+  \bar{\boldsymbol{a}}\transpose\delta \boldsymbol{a}+\bar{\boldsymbol{\lambda}}\transpose\delta\boldsymbol{\lambda}
+  =\boldsymbol{w}\transpose \boldsymbol{K}\begin{bmatrix}\delta \boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}
+  =\boldsymbol{w}_1\transpose\delta\boldsymbol{\tau}-\boldsymbol{w}_1\transpose\delta \boldsymbol{R}_1-\boldsymbol{w}_2\transpose\delta \boldsymbol{R}_2 .
 \end{equation*}
 
 \textbf{Step 2.} Read off the cotangents: $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ and
@@ -172,10 +172,10 @@ accelerations' VJP with $\bar{\boldsymbol{r}}=\boldsymbol{w}_2$, plus the transp
 and project it, $\bar{\boldsymbol{g}}\to \boldsymbol{P}_c\bar{\boldsymbol{g}}$. The tangent~\eqref{eq:constraint-baumgarte-tangent} then transposes term by term:
 \begin{itemize}
 \item $\boldsymbol{K}_d$: the frame velocity's cotangent gains $\boldsymbol{K}_d\bar{\boldsymbol{g}}$, carried to the body by $\Ad{{}^f\boldsymbol{T}_b}\transpose$;
-\item $\boldsymbol{K}_p$, point: with $s=\boldsymbol{K}_p\bar{\boldsymbol{g}}_{\mathrm{lin}}$, $s\cdot(\boldsymbol{v}_t-\boldsymbol{\omega}_t\times \boldsymbol{e})=s\cdot \boldsymbol{v}_t+\boldsymbol{\omega}_t\cdot(s\times \boldsymbol{e})$,
+\item $\boldsymbol{K}_p$, point: with $s=\boldsymbol{K}_p\bar{\boldsymbol{g}}_{\mathrm{lin}}$, $s\transpose(\boldsymbol{v}_t-\boldsymbol{\omega}_t\times \boldsymbol{e})=s\transpose \boldsymbol{v}_t+\boldsymbol{\omega}_t\transpose(s\times \boldsymbol{e})$,
   so the pose cotangent gains $(s\times \boldsymbol{e},\ s)$;
 \item $\boldsymbol{K}_p$, wrench: the pose cotangent gains $\boldsymbol{J}_r^{-\mathsf T}(\boldsymbol{e})\,\boldsymbol{K}_p\bar{\boldsymbol{g}}$;
-\item the turn: by $m\cdot(t\times \boldsymbol{x})=t\cdot(\boldsymbol{x}\times^*m)$, the pose cotangent gains $(\boldsymbol{P}_c\boldsymbol{g}_c)\times^*\bar{\boldsymbol{g}}$ for World and
+\item the turn: by $m\transpose(t\times \boldsymbol{x})=t\transpose(\boldsymbol{x}\times^*m)$, the pose cotangent gains $(\boldsymbol{P}_c\boldsymbol{g}_c)\times^*\bar{\boldsymbol{g}}$ for World and
   its torque $\boldsymbol{\mathcal{C}}_{\mathrm{ang}}\times\bar{\boldsymbol{g}}_{\mathrm{ang}}+\boldsymbol{\mathcal{C}}_{\mathrm{lin}}\times\bar{\boldsymbol{g}}_{\mathrm{lin}}$ for
   LocalWorldAligned, with $\boldsymbol{\mathcal{C}}=\boldsymbol{P}_c\boldsymbol{g}_c$.
 \end{itemize}
@@ -296,7 +296,7 @@ $\boldsymbol{J}_{\mathrm{loc}}$, column by column, as $\boldsymbol{P}_c\,\Ad{{}^
 \begin{derivbox}{Derivation of the walk}
 \textbf{Velocities.} $\boldsymbol{\mathcal{V}}_b$ is the sum over the joints $j$ on the path of their columns times $\dot{q}_j$, each moved to
 $b$. $\dot{q}_k$ enters once, through $\boldsymbol{\mathcal{S}}_k$. $q_k$ turns joint $k$'s child $c$ against its parent: $\Ad{{}^c\boldsymbol{T}_{\pi}}$ changes by
-$-(\boldsymbol{\mathcal{S}}_k\delta q_k)\times\Ad{{}^c\boldsymbol{T}_{\pi}}$, so $\delta \boldsymbol{\mathcal{V}}_c=-(\boldsymbol{\mathcal{S}}_k\times)\boldsymbol{\mathcal{V}}_{\pi}\,\delta q_k=(\boldsymbol{\mathcal{V}}_{\pi}\times \boldsymbol{\mathcal{S}}_k)\delta q_k$. Below $\boldsymbol{c}$ every
+$-[\boldsymbol{\mathcal{S}}_k]_\times\Ad{{}^c\boldsymbol{T}_{\pi}}\,\delta q_k$, so $\delta \boldsymbol{\mathcal{V}}_c=-(\boldsymbol{\mathcal{S}}_k\times\boldsymbol{\mathcal{V}}_{\pi})\delta q_k=(\boldsymbol{\mathcal{V}}_{\pi}\times \boldsymbol{\mathcal{S}}_k)\delta q_k$. Below $\boldsymbol{c}$ every
 transform relative to $\boldsymbol{c}$ depends on other coordinates only, so $\delta \boldsymbol{\mathcal{V}}_b$ is the same spatial vector, moved to $b$.
 
 \textbf{Accelerations.} $\boldsymbol{\mathcal{A}}_c=\Ad{{}^c\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{A}}_{\pi}+\boldsymbol{\mathcal{S}}_k\ddot{q}_k+\boldsymbol{\mathcal{V}}_c\times \boldsymbol{\mathcal{S}}_k\dot{q}_k$, and below $\boldsymbol{c}$ each joint $j$ adds $\boldsymbol{\mathcal{S}}_j\ddot{q}_j+\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}}_j\dot{q}_j$. Along $q_k$ the transform gives $\boldsymbol{\mathcal{A}}_{\pi}\times \boldsymbol{\mathcal{S}}_k$ as for the velocity, and every $\boldsymbol{\mathcal{V}}_j$ on the
@@ -337,8 +337,8 @@ RNEA derivatives of Section~\ref{sec:rnea-derivatives} lose every velocity term:
 $\boldsymbol{c}_{0,k}=-s_k\times \boldsymbol{a}_{\pi_k}$ and equations~\eqref{eq:guide-rnea-derivative-entry}
 and~\eqref{eq:guide-rnea-derivative-below} reduce to
 \begin{equation}
-  \frac{\partial \boldsymbol{R}_{1,j}}{\partial q_k}=\boldsymbol{\mathcal{F}}^I_j\cdot \boldsymbol{c}_{0,k}\quad(k\preceq j),\qquad
-  \frac{\partial \boldsymbol{R}_{1,j}}{\partial q_k}=s_j\cdot\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{c}_{0,k}+s_k\times^*\boldsymbol{\mathcal{F}}_{b(k)}\bigr)\quad(\text{$k$ below $j$}),
+  \frac{\partial \boldsymbol{R}_{1,j}}{\partial q_k}=(\boldsymbol{\mathcal{F}}^I_j)\transpose \boldsymbol{c}_{0,k}\quad(k\preceq j),\qquad
+  \frac{\partial \boldsymbol{R}_{1,j}}{\partial q_k}=s_j\transpose\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{c}_{0,k}+s_k\times^*\boldsymbol{\mathcal{F}}_{b(k)}\bigr)\quad(\text{$k$ below $j$}),
 \end{equation}
 plus the turning of the contact forces given in world axes (Section~\ref{sec:contacts}); neither $\boldsymbol{C}_i$ nor
 $\partial \boldsymbol{R}_1/\partial \boldsymbol{v}$, which is zero, is formed. The
@@ -389,5 +389,5 @@ The analytic derivatives are those of the exact solution whatever $\mu$: the rec
 about $\epsilon/\mu$ (Section~\ref{sec:constrained-dynamics}) enters them only through the solution they are evaluated at,
 not through a difference quotient. Measured on a six-joint chain in double precision, the recursive and direct
 derivatives agree to $10^{-10}$, while central differences of the recursive solve at the default $\mu=10^{-4}$ have an
-error of $3\cdot10^{-5}$ at step $10^{-6}$. Checks by finite differences therefore need $\mu\ge10^{-2}$ or a step well
+error of $3\times10^{-5}$ at step $10^{-6}$. Checks by finite differences therefore need $\mu\ge10^{-2}$ or a step well
 above $\epsilon/\mu$.

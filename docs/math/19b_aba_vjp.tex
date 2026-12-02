@@ -25,7 +25,7 @@ and primal ABA's articulated bias force is \emph{not} interchangeable with RNEA'
 To obtain the reverse-mode pullback of $\boldsymbol{a}^*=\operatorname{ABA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ for a
 given output cotangent $\bar{\boldsymbol{a}}$, we want $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}})$
 satisfying the adjoint identity
-$\bar{\boldsymbol{a}}\cdot\delta\boldsymbol{a} = \bar{\boldsymbol{q}}\cdot\delta\boldsymbol{q} + \bar{\boldsymbol{v}}\cdot\delta\boldsymbol{v} + \bar{\boldsymbol{\tau}}\cdot\delta\boldsymbol{\tau}$
+$\bar{\boldsymbol{a}}\transpose\delta\boldsymbol{a} = \bar{\boldsymbol{q}}\transpose\delta\boldsymbol{q} + \bar{\boldsymbol{v}}\transpose\delta\boldsymbol{v} + \bar{\boldsymbol{\tau}}\transpose\delta\boldsymbol{\tau}$
 for every input direction $(\delta\boldsymbol{q},\delta\boldsymbol{v},\delta\boldsymbol{\tau})$.
 Start from the ABA-JVP tangent relation derived in Section~\ref{sec:aba-jvp},
 $\delta\boldsymbol{a} = \boldsymbol{M}(\boldsymbol{q})^{-1}(\delta\boldsymbol{\tau}-\boldsymbol{g})$,
@@ -35,18 +35,18 @@ $\boldsymbol{R}_v=\partial\boldsymbol{\tau}/\partial\boldsymbol{v}|_{\boldsymbol
 Pair both sides with $\bar{\boldsymbol{a}}$ and move $\boldsymbol{M}(\boldsymbol{q})^{-1}$ across the inner product using the
 symmetry $\boldsymbol{M}(\boldsymbol{q})\transpose=\boldsymbol{M}(\boldsymbol{q})$:
 \begin{equation}
-  \bar{\boldsymbol{a}}\cdot\delta\boldsymbol{a}
-  = \bar{\boldsymbol{a}}\cdot \boldsymbol{M}(\boldsymbol{q})^{-1}(\delta\boldsymbol{\tau}-\boldsymbol{g})
-  = \underbrace{\bigl(\boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{a}}\bigr)}_{\displaystyle\boldsymbol{z}}\cdot(\delta\boldsymbol{\tau}-\boldsymbol{g}).
+  \bar{\boldsymbol{a}}\transpose\delta\boldsymbol{a}
+  = \bar{\boldsymbol{a}}\transpose \boldsymbol{M}(\boldsymbol{q})^{-1}(\delta\boldsymbol{\tau}-\boldsymbol{g})
+  = \underbrace{\bigl(\boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{a}}\bigr)\transpose}_{\displaystyle\boldsymbol{z}\transpose}(\delta\boldsymbol{\tau}-\boldsymbol{g}).
   \label{eq:aba-vjp-pairing}
 \end{equation}
 Defining the adjoint vector $\boldsymbol{z} := \boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{a}}$ and expanding $\boldsymbol{g}$
 immediately separates the three independent input directions:
 \begin{equation}
-  \bar{\boldsymbol{a}}\cdot\delta\boldsymbol{a}
-  = \boldsymbol{z}\cdot\delta\boldsymbol{\tau}
-    - (\boldsymbol{R}_q\transpose\boldsymbol{z})\cdot\delta\boldsymbol{q}
-    - (\boldsymbol{R}_v\transpose\boldsymbol{z})\cdot\delta\boldsymbol{v}.
+  \bar{\boldsymbol{a}}\transpose\delta\boldsymbol{a}
+  = \boldsymbol{z}\transpose\delta\boldsymbol{\tau}
+    - (\boldsymbol{R}_q\transpose\boldsymbol{z})\transpose\delta\boldsymbol{q}
+    - (\boldsymbol{R}_v\transpose\boldsymbol{z})\transpose\delta\boldsymbol{v}.
 \end{equation}
 Reading off the coefficients of $\delta\boldsymbol{\tau}$, $\delta\boldsymbol{q}$, and $\delta\boldsymbol{v}$ gives the ABA-VJP rules:
 \begin{equation}

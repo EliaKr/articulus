@@ -79,11 +79,11 @@ For implementation work, the most frequently used equations are grouped below by
   \boldsymbol{h}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}+\boldsymbol{g}(\boldsymbol{q}),
   \qquad
   \boldsymbol{g}=\boldsymbol{\mathcal{A}}_W\transpose \boldsymbol{\mathcal{A}}_0=\nabla V,\\
-  V&=-m_{\mathrm{tot}}\,\boldsymbol{g}\cdot \boldsymbol{c},
+  V&=-m_{\mathrm{tot}}\,\boldsymbol{g}\transpose \boldsymbol{c},
   \qquad
   T=\tfrac{1}{2}\boldsymbol{v}\transpose(\boldsymbol{M}+\boldsymbol{A})\boldsymbol{v},
   \qquad
-  \frac{\partial T}{\partial q_k}=-\boldsymbol{\mathcal{S}}_k\cdot\bigl(\boldsymbol{\mathcal{U}}_{b(k)}\times^*\boldsymbol{\mathcal{H}}_{b(k)}^C\bigr),\\
+  \frac{\partial T}{\partial q_k}=-\boldsymbol{\mathcal{S}}_k\transpose\bigl(\boldsymbol{\mathcal{U}}_{b(k)}\times^*\boldsymbol{\mathcal{H}}_{b(k)}^C\bigr),\\
   \boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\boldsymbol{y}&=\tfrac{1}{2}\bigl(\boldsymbol{\mathcal{V}}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{y})-\boldsymbol{\mathcal{I}}(\boldsymbol{\mathcal{V}}\times \boldsymbol{y})+\boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\bigr),\\
   \boldsymbol{C}&=\sum_i\boldsymbol{J}_i\transpose(\boldsymbol{B}_i\boldsymbol{J}_i+\boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i),
   \qquad
@@ -123,9 +123,9 @@ For implementation work, the most frequently used equations are grouped below by
   \bar{\boldsymbol{\tau}}=\boldsymbol{z}=\boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{a}},
   \qquad
   (\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})=-\mathrm{RNEA\text{-}VJP}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*;\,\boldsymbol{z}),\\
-  \frac{\partial\tau_j}{\partial q_k}&=\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{C}}_{0,k}+(\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j\cdot\delta\boldsymbol{\mathcal{V}}_k,
+  \frac{\partial\tau_j}{\partial q_k}&=(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{C}}_{0,k}+\bigl((\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j\bigr)\transpose\delta\boldsymbol{\mathcal{V}}_k,
   \qquad
-  \frac{\partial\tau_j}{\partial v_k}=(\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{S}}_k-\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{e}_k
+  \frac{\partial\tau_j}{\partial v_k}=\bigl((\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j\bigr)\transpose \boldsymbol{\mathcal{S}}_k-(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{e}_k
   \quad(k\preceq j),\\
   \frac{\partial \boldsymbol{a}}{\partial \boldsymbol{x}}&=-\boldsymbol{M}^{-1}\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{x}}\Big|_{\boldsymbol{a}=\boldsymbol{a}^*}\quad(\boldsymbol{x}\in\{\boldsymbol{q},\boldsymbol{v}\}),
   \qquad
@@ -135,9 +135,9 @@ For implementation work, the most frequently used equations are grouped below by
   \boldsymbol{K}\begin{bmatrix}\boldsymbol{w}_1\\-\boldsymbol{w}_2\end{bmatrix}=\begin{bmatrix}\bar{\boldsymbol{a}}\\-\bar{\boldsymbol{\lambda}}\end{bmatrix},\\
   \delta \boldsymbol{J}_k&=-\boldsymbol{\mathcal{X}}_k\times \boldsymbol{J}_k\ (\text{target axes}),
   \qquad
-  \delta \boldsymbol{\mathcal{I}}=\boldsymbol{w}\times^*\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}(\boldsymbol{w}\times),
+  \delta \boldsymbol{\mathcal{I}}=[\boldsymbol{w}]_{\times^*}\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}[\boldsymbol{w}]_\times,
   \qquad
-  \bar{\boldsymbol{\mathcal{I}}}\cdot\delta \boldsymbol{\mathcal{I}}=\boldsymbol{w}\cdot\boldsymbol{\rho}(\bar{\boldsymbol{\mathcal{I}}},\boldsymbol{\mathcal{I}}).
+  \operatorname{tr}(\bar{\boldsymbol{\mathcal{I}}}\transpose\delta \boldsymbol{\mathcal{I}})=\boldsymbol{w}\transpose\boldsymbol{\rho}(\bar{\boldsymbol{\mathcal{I}}},\boldsymbol{\mathcal{I}}).
 \end{align*}
 }
 

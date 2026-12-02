@@ -8,7 +8,7 @@
  * @details
  * @f$C(q,v)@f$ satisfies @f$C(q,v)v=\mathrm{RNEA}(q,v,0)-g(q)@f$ with @f$\dot M-2C@f$
  * skew-symmetric. It collects velocity products only: armature, damping, friction and external
- * forces do not enter. Per body, @f$B(v,I)=\tfrac12(v\times^{*}I-Iv\times+(Iv)\bar\times)@f$, and
+ * forces do not enter. Per body, @f$B(v,I)=\tfrac12([v]_{\times^{*}}I-I[v]_\times+(Iv)\bar\times)@f$, and
  * @f$C=\sum_iJ_i^{\mathsf T}(B_iJ_i+I_i\dot J_i)@f$.
  *
  * The matrix costs what `rnea_derivatives` costs; @f$Cx@f$, @f$C^{\mathsf T}x@f$ and their JVPs and

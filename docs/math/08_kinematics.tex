@@ -149,8 +149,8 @@ gives equation~\eqref{eq:motion-transform}:
 motion, whichever frame we describe both in. With $\boldsymbol{\mathcal{V}}_C=\Ad{{}^{C}\!\boldsymbol{T}_P}\boldsymbol{\mathcal{V}}_P$ and
 $\boldsymbol{\mathcal{F}}_P$ the wrench in $P$ coordinates,
 \begin{equation}
-  \boldsymbol{\mathcal{F}}_C\cdot \boldsymbol{\mathcal{V}}_C=\boldsymbol{\mathcal{F}}_C\cdot(\Ad{{}^{C}\!\boldsymbol{T}_P}\boldsymbol{\mathcal{V}}_P)=\bigl((\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose \boldsymbol{\mathcal{F}}_C\bigr)\cdot \boldsymbol{\mathcal{V}}_P
-  \;\stackrel{!}{=}\;\boldsymbol{\mathcal{F}}_P\cdot \boldsymbol{\mathcal{V}}_P\quad\text{for every }\boldsymbol{\mathcal{V}}_P.
+  \boldsymbol{\mathcal{F}}_C\transpose \boldsymbol{\mathcal{V}}_C=\boldsymbol{\mathcal{F}}_C\transpose(\Ad{{}^{C}\!\boldsymbol{T}_P}\boldsymbol{\mathcal{V}}_P)=\bigl((\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose \boldsymbol{\mathcal{F}}_C\bigr)\transpose \boldsymbol{\mathcal{V}}_P
+  \;\stackrel{!}{=}\;\boldsymbol{\mathcal{F}}_P\transpose \boldsymbol{\mathcal{V}}_P\quad\text{for every }\boldsymbol{\mathcal{V}}_P.
 \end{equation}
 Since this must hold for every $\boldsymbol{\mathcal{V}}_P$, ${}^{P}\!\boldsymbol{\mathcal{F}}=(\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{F}}$,
 which is equation~\eqref{eq:force-transform}. Explicitly, the force is only
@@ -193,9 +193,9 @@ so $\boldsymbol{\mathcal{V}}_0=0$.
 \textbf{Claim.} If frame $i$ moves relative to frame $\pi$ with relative spatial
 velocity $\boldsymbol{\mathcal{V}}_J=(\boldsymbol{\omega}_J,\boldsymbol{v}_J)$ (expressed in frame $i$), then
 \begin{equation}
-  \frac{d}{dt}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}=-(\boldsymbol{\mathcal{V}}_J\times)\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}},
+  \frac{d}{dt}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}=-[\boldsymbol{\mathcal{V}}_J]_\times\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}},
   \qquad
-  (\boldsymbol{\mathcal{V}}_J\times)=\begin{bmatrix}\skewmat{\boldsymbol{\omega}_J}&0\\{}\skewmat{\boldsymbol{v}_J}&\skewmat{\boldsymbol{\omega}_J}\end{bmatrix}.
+  [\boldsymbol{\mathcal{V}}_J]_\times=\begin{bmatrix}\skewmat{\boldsymbol{\omega}_J}&0\\{}\skewmat{\boldsymbol{v}_J}&\skewmat{\boldsymbol{\omega}_J}\end{bmatrix}.
   \label{eq:p2-xdot}
 \end{equation}
 
@@ -217,7 +217,7 @@ For a rotation $\boldsymbol{E}$ and any vector $\boldsymbol{w}$, $\boldsymbol{E}
 with $\boldsymbol{w}=\boldsymbol{E}\transpose \boldsymbol{v}_J$ this gives $\boldsymbol{E}\skewmat{\boldsymbol{E}\transpose \boldsymbol{v}_J}=\skewmat{\boldsymbol{v}_J}\boldsymbol{E}$, so
 the lower-left block of $\dot{\Ad{\boldsymbol{T}}}$ is $\skewmat{\boldsymbol{\omega}_J}\boldsymbol{E}\skewmat{\boldsymbol{r}}-\skewmat{\boldsymbol{v}_J}\boldsymbol{E}$.
 
-\textbf{Step 4: compare.} The lower-left block of $-(\boldsymbol{\mathcal{V}}_J\times)\Ad{\boldsymbol{T}}$ is
+\textbf{Step 4: compare.} The lower-left block of $-[\boldsymbol{\mathcal{V}}_J]_\times\Ad{\boldsymbol{T}}$ is
 $-\skewmat{\boldsymbol{v}_J}\boldsymbol{E}-\skewmat{\boldsymbol{\omega}_J}(-\boldsymbol{E}\skewmat{\boldsymbol{r}})=-\skewmat{\boldsymbol{v}_J}\boldsymbol{E}+\skewmat{\boldsymbol{\omega}_J}\boldsymbol{E}\skewmat{\boldsymbol{r}}$,
 identical to Step 3. The two diagonal blocks are $-\skewmat{\boldsymbol{\omega}_J}\boldsymbol{E}=\dot{\boldsymbol{E}}$,
 and the upper-right block is zero on both sides. $\square$
@@ -276,7 +276,7 @@ acceleration is only $\dot{\boldsymbol{v}}$. Hence
 
 \textbf{World conversions.} Let $\Ad{{}^{W}\!\boldsymbol{T}_i}$ map body-$i$ motion into the world
 frame. Since $\frac{d}{dt}(\Ad{\boldsymbol{T}}^{-1})=-\Ad{\boldsymbol{T}}^{-1}\dot{\Ad{\boldsymbol{T}}}\Ad{\boldsymbol{T}}^{-1}$, Derivation~D applied to
-$\Ad{{}^{i}\!\boldsymbol{T}_W}$ gives $\frac{d}{dt}\Ad{{}^{W}\!\boldsymbol{T}_i}=\Ad{{}^{W}\!\boldsymbol{T}_i}(\boldsymbol{\mathcal{V}}_i\times)$. Then
+$\Ad{{}^{i}\!\boldsymbol{T}_W}$ gives $\frac{d}{dt}\Ad{{}^{W}\!\boldsymbol{T}_i}=\Ad{{}^{W}\!\boldsymbol{T}_i}[\boldsymbol{\mathcal{V}}_i]_\times$. Then
 \begin{equation}
   \frac{d}{dt}\bigl(\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_i\bigr)=\Ad{{}^{W}\!\boldsymbol{T}_i}\bigl(\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{V}}_i+\boldsymbol{\mathcal{A}}_i\bigr)=\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_i,
 \end{equation}

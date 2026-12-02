@@ -22,7 +22,7 @@ Full Jacobian cache & $O(N_b)$ & no frame work unless requested\\
 One target-frame velocity & $O(1)$ after body cache & all other frames\\
 RNEA & $O(N_b)$ & world poses and Jacobians\\
 ABA & $O(N_b)$ plus small joint blocks & full mass matrix and dense inverse\\
-CRBA & $O(N_b\cdot\bar{d})$, $\bar{d}$ = average depth
+CRBA & $O(N_b\bar{d})$, $\bar{d}$ = average depth
 (Math.~Section~\ref{math:sec:crba-complexity}) & velocities, accelerations, forces\\
 Inverse mass matrix & $O(N_bn_v)$ (the size of its own output) & dense solve, CRBA\\
 $\partial\boldsymbol{\tau}/\partial(\boldsymbol{q},\boldsymbol{v})$ & $O(N_b)$ plus one dot product per structural nonzero

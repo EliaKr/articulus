@@ -134,7 +134,7 @@ $\boldsymbol{h}_b$, and every joint from the root to $b$ turns its axes, so with
 \end{equation}
 which is $\dot{\boldsymbol{J}}_{\mathrm{com}}$ at $\boldsymbol{v}=d\boldsymbol{q}$. For world cotangents $\boldsymbol{w}_k$ and world axes $\boldsymbol{e}_k=\boldsymbol{R}_b\boldsymbol{\omega}_k$, its adjoint is
 \begin{equation}
-  \bar{q}_j=\boldsymbol{e}_j\cdot\sum_{k\succeq j}\boldsymbol{J}_k\times \boldsymbol{w}_k+\boldsymbol{J}_j\cdot\sum_{k\prec j}\boldsymbol{w}_k\times \boldsymbol{e}_k,
+  \bar{q}_j=\boldsymbol{e}_j\transpose\sum_{k\succeq j}\boldsymbol{J}_k\times \boldsymbol{w}_k+\boldsymbol{J}_j\transpose\sum_{k\prec j}\boldsymbol{w}_k\times \boldsymbol{e}_k,
 \end{equation}
 over the joints from $j$'s body down its subtree and those strictly above it: one pass from the root and one back, in
 $O(N_b+n_v)$. The universe never contributes mass. Derived in Math.~equations~\eqref{math:eq:com-jacobian-tangent}

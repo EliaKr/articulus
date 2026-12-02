@@ -14,18 +14,18 @@ in that subtree change by
   \qquad
   \frac{\partial \boldsymbol{\mathcal{F}}}{\partial q_k}=\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}},
   \qquad
-  \frac{\partial \boldsymbol{\mathcal{I}}}{\partial q_k}=\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}\,(\boldsymbol{\mathcal{S}}_k\times).
+  \frac{\partial \boldsymbol{\mathcal{I}}}{\partial q_k}=[\boldsymbol{\mathcal{S}}_k]_{\times^*}\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}[\boldsymbol{\mathcal{S}}_k]_\times.
   \label{eq:guide-lie-derivatives}
 \end{equation}
 \end{lemma}
 \begin{proof}
 The perturbation multiplies the world motion transform of the subtree by
-$\boldsymbol{\Phi}_\varepsilon=\exp(\varepsilon\,\boldsymbol{\mathcal{S}}_k\times)=\boldsymbol{I}_6+\varepsilon\,\boldsymbol{\mathcal{S}}_k\times+O(\varepsilon^2)$,
-where $\boldsymbol{\mathcal{S}}_k\times$ denotes the $6\times6$ matrix of the cross product. A motion
+$\boldsymbol{\Phi}_\varepsilon=\exp(\varepsilon[\boldsymbol{\mathcal{S}}_k]_\times)=\boldsymbol{I}_6+\varepsilon[\boldsymbol{\mathcal{S}}_k]_\times+O(\varepsilon^2)$,
+where $[\boldsymbol{\mathcal{S}}_k]_\times$ denotes the $6\times6$ matrix of the cross product. A motion
 vector transforms with $\boldsymbol{\Phi}_\varepsilon$, giving the first formula. A force
 transforms with the dual $\boldsymbol{\Phi}_\varepsilon^{-\mathsf T}$, and by
-equation~\eqref{eq:cross-duality}, $-(\boldsymbol{\mathcal{S}}_k\times)\transpose=\boldsymbol{\mathcal{S}}_k\times^*$, so
-$\boldsymbol{\Phi}_\varepsilon^{-\mathsf T}=\boldsymbol{I}_6+\varepsilon\,\boldsymbol{\mathcal{S}}_k\times^*+O(\varepsilon^2)$.
+equation~\eqref{eq:cross-duality}, $-[\boldsymbol{\mathcal{S}}_k]_\times\transpose=[\boldsymbol{\mathcal{S}}_k]_{\times^*}$, so
+$\boldsymbol{\Phi}_\varepsilon^{-\mathsf T}=\boldsymbol{I}_6+\varepsilon[\boldsymbol{\mathcal{S}}_k]_{\times^*}+O(\varepsilon^2)$.
 An inertia is a bilinear form and transforms with
 $\boldsymbol{\Phi}_\varepsilon^{-\mathsf T}\boldsymbol{\mathcal{I}}\,\boldsymbol{\Phi}_\varepsilon^{-1}$, giving the third.
 \end{proof}
@@ -58,13 +58,13 @@ $\Exp(\varepsilon\hat{\boldsymbol{\mathcal{S}}}_k)$ in world axes; bodies outsid
 
 \textbf{Step 3: its action on world coordinates.} A vector fixed in body $i$ has world coordinates
 $\Ad{{}^{W}\!\boldsymbol{T}_i}\,\boldsymbol{\mathcal{M}}^i$; after the displacement they are $\boldsymbol{\Phi}_\varepsilon\,\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{M}}^i$ with
-$\boldsymbol{\Phi}_\varepsilon=\exp(\varepsilon\,(\boldsymbol{\mathcal{S}}_k\times))=\boldsymbol{I}_6+\varepsilon\,(\boldsymbol{\mathcal{S}}_k\times)+O(\varepsilon^2)$
-(the adjoint action of $\Exp(\varepsilon\hat{\boldsymbol{\mathcal{S}}}_k)$ is the exponential of the matrix $(\boldsymbol{\mathcal{S}}_k\times)$, by the identity
+$\boldsymbol{\Phi}_\varepsilon=\exp(\varepsilon[\boldsymbol{\mathcal{S}}_k]_\times)=\boldsymbol{I}_6+\varepsilon[\boldsymbol{\mathcal{S}}_k]_\times+O(\varepsilon^2)$
+(the adjoint action of $\Exp(\varepsilon\hat{\boldsymbol{\mathcal{S}}}_k)$ is the exponential of the matrix $[\boldsymbol{\mathcal{S}}_k]_\times$, by the identity
 $[\hat{\boldsymbol{\mathcal{X}}},\hat{\boldsymbol{\mathcal{Y}}}]=\widehat{\boldsymbol{\mathcal{X}}\times \boldsymbol{\mathcal{Y}}}$ above). Thus $\partial \boldsymbol{\mathcal{M}}/\partial q_k=\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{M}}$.
 
-\textbf{Step 4: forces and inertias.} $\boldsymbol{\Phi}_\varepsilon^{-\mathsf T}=\boldsymbol{I}_6-\varepsilon(\boldsymbol{\mathcal{S}}_k\times)\transpose+O(\varepsilon^2)=\boldsymbol{I}_6+\varepsilon(\boldsymbol{\mathcal{S}}_k\times^*)$. A force
+\textbf{Step 4: forces and inertias.} $\boldsymbol{\Phi}_\varepsilon^{-\mathsf T}=\boldsymbol{I}_6-\varepsilon[\boldsymbol{\mathcal{S}}_k]_\times\transpose+O(\varepsilon^2)=\boldsymbol{I}_6+\varepsilon[\boldsymbol{\mathcal{S}}_k]_{\times^*}$. A force
 follows $\boldsymbol{\mathcal{F}}'=\boldsymbol{\Phi}_\varepsilon^{-\mathsf T}\boldsymbol{\mathcal{F}}$ (dictionary, item~2: forces move by the inverse transpose of the motion action). For an inertia,
-$\boldsymbol{\mathcal{I}}'=\boldsymbol{\Phi}_\varepsilon^{-\mathsf T}\boldsymbol{\mathcal{I}}\,\boldsymbol{\Phi}_\varepsilon^{-1}=\boldsymbol{\mathcal{I}}+\varepsilon\bigl(\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}\,(\boldsymbol{\mathcal{S}}_k\times)\bigr)+O(\varepsilon^2)$.
+$\boldsymbol{\mathcal{I}}'=\boldsymbol{\Phi}_\varepsilon^{-\mathsf T}\boldsymbol{\mathcal{I}}\,\boldsymbol{\Phi}_\varepsilon^{-1}=\boldsymbol{\mathcal{I}}+\varepsilon\bigl([\boldsymbol{\mathcal{S}}_k]_{\times^*}\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}[\boldsymbol{\mathcal{S}}_k]_\times\bigr)+O(\varepsilon^2)$.
 \end{derivbox}
 
 \subsection{Step 2: derivatives of velocity and acceleration}
@@ -193,7 +193,7 @@ motions, and only the defects remain:
   \label{eq:guide-df-dq}
 \end{equation}
 Define the linear operator $\boldsymbol{B}_i:\boldsymbol{x}\mapsto \boldsymbol{x}\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)+\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{x})$ and
-$\boldsymbol{C}_i=\boldsymbol{B}_i-\boldsymbol{\mathcal{I}}_i\,(\boldsymbol{\mathcal{V}}_i\times)$. Since $\boldsymbol{\mathcal{I}}_i(\delta v_k\times \boldsymbol{\mathcal{V}}_i)=-\boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{V}}_i\times)\delta v_k$,
+$\boldsymbol{C}_i=\boldsymbol{B}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{V}}_i]_\times$. Since $\boldsymbol{\mathcal{I}}_i(\delta v_k\times \boldsymbol{\mathcal{V}}_i)=-\boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{V}}_i]_\times\delta v_k$,
 \begin{equation}
   \boldsymbol{h}_{i,k}=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{C}_i\,\delta v_k .
 \end{equation}
@@ -206,7 +206,7 @@ equation~\eqref{eq:guide-da-dv}), and expanding the same product rule gives
   =\boldsymbol{C}_i\,\boldsymbol{\mathcal{S}}_k-\boldsymbol{\mathcal{I}}_i\,\boldsymbol{e}_k ,
   \label{eq:guide-df-dv}
 \end{equation}
-because $\boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{V}}_i)=-\boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{V}}_i\times)\boldsymbol{\mathcal{S}}_k$. The matrices $\boldsymbol{\mathcal{I}}_i$ and $\boldsymbol{C}_i$ are
+because $\boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{V}}_i)=-\boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{V}}_i]_\times\boldsymbol{\mathcal{S}}_k$. The matrices $\boldsymbol{\mathcal{I}}_i$ and $\boldsymbol{C}_i$ are
 per-\emph{body}; $\boldsymbol{\mathcal{C}}_{0,k},\delta v_k,\boldsymbol{e}_k,\boldsymbol{\mathcal{S}}_k$ are per-\emph{coordinate}. The force
 derivative of every (body, coordinate) pair is therefore a bilinear expression in
 one precomputed matrix and one precomputed vector.
@@ -218,7 +218,7 @@ one precomputed matrix and one precomputed vector.
   \partial \boldsymbol{\mathcal{F}}_i=(\partial \boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{I}}_i\,\partial \boldsymbol{\mathcal{A}}_i+(\partial \boldsymbol{\mathcal{V}}_i)\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)+\boldsymbol{\mathcal{V}}_i\times^*\bigl((\partial \boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{V}}_i+\boldsymbol{\mathcal{I}}_i\,\partial \boldsymbol{\mathcal{V}}_i\bigr)-\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}_i .
 \end{equation}
 
-\textbf{Step 2: insert the rigid parts and the defects.} With $\partial \boldsymbol{\mathcal{I}}_i=\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{S}}_k\times)$,
+\textbf{Step 2: insert the rigid parts and the defects.} With $\partial \boldsymbol{\mathcal{I}}_i=[\boldsymbol{\mathcal{S}}_k]_{\times^*}\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{S}}_k]_\times$,
 $\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}_i=\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}^{\mathrm{ext}}_i$, $\partial \boldsymbol{\mathcal{V}}_i=\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{V}}_i+\delta v_k$, $\partial \boldsymbol{\mathcal{A}}_i=\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{C}}_{0,k}+\delta v_k\times \boldsymbol{\mathcal{V}}_i$:
 \begin{align}
   (\partial \boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{A}}_i&=\boldsymbol{\mathcal{S}}_k\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i)-\boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{A}}_i),\\
@@ -236,7 +236,7 @@ term they form $\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_i$.
 
 \textbf{Step 4: the defects.} What is left, $\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{\mathcal{I}}_i(\delta v_k\times \boldsymbol{\mathcal{V}}_i)+\delta v_k\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)+\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\delta v_k)$, is $\boldsymbol{h}_{i,k}$ of
 equation~\eqref{eq:guide-df-dq}. Since $\boldsymbol{\mathcal{I}}_i(\delta v_k\times \boldsymbol{\mathcal{V}}_i)=-\boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{V}}_i\times\delta v_k)\,$ and
-$\delta v_k\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)+\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\delta v_k)=\boldsymbol{B}_i\delta v_k$, one gets $\boldsymbol{h}_{i,k}=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+(\boldsymbol{B}_i-\boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{V}}_i\times))\delta v_k=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{C}_i\delta v_k$.
+$\delta v_k\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)+\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\delta v_k)=\boldsymbol{B}_i\delta v_k$, one gets $\boldsymbol{h}_{i,k}=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+(\boldsymbol{B}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{V}}_i]_\times)\delta v_k=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{C}_i\delta v_k$.
 \end{derivbox}
 
 \subsection{Step 4: the cancellation and the entries}
@@ -246,13 +246,13 @@ $\operatorname{sub}(b(j))$ is in $\operatorname{sub}(b(k))$ and $\boldsymbol{\ma
 ($\partial \boldsymbol{\mathcal{S}}_j/\partial q_k=\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j$):
 \begin{equation}
   \frac{\partial\tau_j}{\partial q_k}
-  =(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{\mathcal{F}}_j+\boldsymbol{\mathcal{S}}_j\cdot\sum_{i\in\operatorname{sub}(b(j))}
+  =(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{F}}_j+\boldsymbol{\mathcal{S}}_j\transpose\sum_{i\in\operatorname{sub}(b(j))}
      \bigl(\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_i+\boldsymbol{h}_{i,k}\bigr)
-  =\underbrace{(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{\mathcal{F}}_j+\boldsymbol{\mathcal{S}}_j\cdot(\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_j)}_{=\,0}
-   +\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{H}}_{j,k},
+  =\underbrace{(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{F}}_j+\boldsymbol{\mathcal{S}}_j\transpose(\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_j)}_{=\,0}
+   +\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{H}}_{j,k},
 \end{equation}
 where the underbraced terms cancel exactly by the duality
-$(\boldsymbol{x}\times \boldsymbol{y})\cdot \boldsymbol{\mathcal{F}}=-\boldsymbol{y}\cdot(\boldsymbol{x}\times^*\boldsymbol{\mathcal{F}})$ of equation~\eqref{eq:cross-duality}
+$(\boldsymbol{x}\times \boldsymbol{y})\transpose \boldsymbol{\mathcal{F}}=-\boldsymbol{y}\transpose(\boldsymbol{x}\times^*\boldsymbol{\mathcal{F}})$ of equation~\eqref{eq:cross-duality}
 (with $\boldsymbol{x}=\boldsymbol{\mathcal{S}}_k$, $\boldsymbol{y}=\boldsymbol{\mathcal{S}}_j$), and
 $\boldsymbol{\mathcal{H}}_{j,k}=\sum_{i\in\operatorname{sub}(b(j))}\boldsymbol{h}_{i,k}$. Because $\boldsymbol{h}_{i,k}$ is linear in
 the per-body matrices, the subtree sum is a sum of \emph{matrices}: with the
@@ -260,9 +260,9 @@ the per-body matrices, the subtree sum is a sum of \emph{matrices}: with the
 $\boldsymbol{C}^c_j=\sum_{i\in\operatorname{sub}(b(j))}\boldsymbol{C}_i$,
 \begin{equation}
   \boxed{\;
-  \frac{\partial\tau_j}{\partial q_k}=\boldsymbol{\mathcal{F}}^{I}_j\cdot \boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{G}_j\cdot\delta v_k,
+  \frac{\partial\tau_j}{\partial q_k}=(\boldsymbol{\mathcal{F}}^{I}_j)\transpose \boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{G}_j\transpose\delta v_k,
   \qquad
-  \frac{\partial\tau_j}{\partial v_k}=\boldsymbol{G}_j\cdot \boldsymbol{\mathcal{S}}_k-\boldsymbol{\mathcal{F}}^{I}_j\cdot \boldsymbol{e}_k,
+  \frac{\partial\tau_j}{\partial v_k}=\boldsymbol{G}_j\transpose \boldsymbol{\mathcal{S}}_k-(\boldsymbol{\mathcal{F}}^{I}_j)\transpose \boldsymbol{e}_k,
   \qquad k\preceq j,\;}
   \label{eq:guide-rnea-derivative-entry}
 \end{equation}
@@ -270,7 +270,7 @@ with $\boldsymbol{\mathcal{F}}^{I}_j=\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\ma
 matrix--vector products per \emph{coordinate} $j$, shared by all $k\preceq j$, then
 $4$ six-term dot products per entry pair). Note that this is exactly where the
 symmetric $\boldsymbol{\mathcal{I}}^c$ and the non-symmetric $\boldsymbol{C}^c$ enter: $\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{I}}^c \boldsymbol{c}_{0}=
-(\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{c}_0$ but $\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{C}^c\delta \boldsymbol{v}=((\boldsymbol{C}^c)\transpose \boldsymbol{\mathcal{S}}_j)\cdot\delta \boldsymbol{v}$.
+(\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{c}_0$ but $\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{C}^c\delta \boldsymbol{v}=((\boldsymbol{C}^c)\transpose \boldsymbol{\mathcal{S}}_j)\transpose\delta \boldsymbol{v}$.
 The stored matrix is $(\boldsymbol{C}^c)\transpose$ so that the product above is a plain
 matrix--vector multiply.
 
@@ -278,10 +278,10 @@ matrix--vector multiply.
 For $k\succ j$ ($b(k)$ a strict descendant of $b(j)$), $\boldsymbol{\mathcal{S}}_j$ does not depend on
 $q_k$, and only $\operatorname{sub}(b(k))$ changes:
 \begin{equation}
-  \frac{\partial\tau_j}{\partial q_k}=\boldsymbol{\mathcal{S}}_j\cdot\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{C}^c_{b(k)}\delta v_k
+  \frac{\partial\tau_j}{\partial q_k}=\boldsymbol{\mathcal{S}}_j\transpose\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{C}^c_{b(k)}\delta v_k
      +\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_{b(k)}\bigr),
   \qquad
-  \frac{\partial\tau_j}{\partial v_k}=\boldsymbol{\mathcal{S}}_j\cdot\bigl(\boldsymbol{C}^c_{b(k)}\boldsymbol{\mathcal{S}}_k-\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{e}_k\bigr).
+  \frac{\partial\tau_j}{\partial v_k}=\boldsymbol{\mathcal{S}}_j\transpose\bigl(\boldsymbol{C}^c_{b(k)}\boldsymbol{\mathcal{S}}_k-\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{e}_k\bigr).
   \label{eq:guide-rnea-derivative-below}
 \end{equation}
 The two vectors in parentheses depend only on $k$ (two matrix--vector products each,
@@ -308,27 +308,27 @@ its chain rule reads structural entries only.
 
 
 \begin{derivbox}{The two cases of Step 4, explicitly}
-Write $\tau_j=\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{F}}_j$ with $\boldsymbol{\mathcal{F}}_j=\sum_{i\in\operatorname{sub}(b(j))}\boldsymbol{\mathcal{F}}_i$ and differentiate with respect to $q_k$.
+Write $\tau_j=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}_j$ with $\boldsymbol{\mathcal{F}}_j=\sum_{i\in\operatorname{sub}(b(j))}\boldsymbol{\mathcal{F}}_i$ and differentiate with respect to $q_k$.
 
 \textbf{Case $k\preceq j$ ($b(k)$ an ancestor of or equal to $b(j)$).}
 \begin{enumerate}[leftmargin=2em]
   \item Every $i\in\operatorname{sub}(b(j))$ lies in $\operatorname{sub}(b(k))$, so $\partial \boldsymbol{\mathcal{F}}_i=\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_i+\boldsymbol{h}_{i,k}$ for all of them,
   and $\boldsymbol{\mathcal{S}}_j$ itself moves: $\partial \boldsymbol{\mathcal{S}}_j=\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j$.
-  \item $\partial\tau_j=(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{\mathcal{F}}_j+\boldsymbol{\mathcal{S}}_j\cdot(\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_j)+\boldsymbol{\mathcal{S}}_j\cdot \boldsymbol{\mathcal{H}}_{j,k}$ with $\boldsymbol{\mathcal{H}}_{j,k}=\sum_i\boldsymbol{h}_{i,k}$.
-  \item The duality $(\boldsymbol{x}\times \boldsymbol{y})\cdot \boldsymbol{\mathcal{F}}=-\boldsymbol{y}\cdot(\boldsymbol{x}\times^*\boldsymbol{\mathcal{F}})$ with $\boldsymbol{x}=\boldsymbol{\mathcal{S}}_k$, $\boldsymbol{y}=\boldsymbol{\mathcal{S}}_j$ gives $(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{\mathcal{F}}_j=-\boldsymbol{\mathcal{S}}_j\cdot(\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_j)$,
+  \item $\partial\tau_j=(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{F}}_j+\boldsymbol{\mathcal{S}}_j\transpose(\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_j)+\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{H}}_{j,k}$ with $\boldsymbol{\mathcal{H}}_{j,k}=\sum_i\boldsymbol{h}_{i,k}$.
+  \item The duality $(\boldsymbol{x}\times \boldsymbol{y})\transpose \boldsymbol{\mathcal{F}}=-\boldsymbol{y}\transpose(\boldsymbol{x}\times^*\boldsymbol{\mathcal{F}})$ with $\boldsymbol{x}=\boldsymbol{\mathcal{S}}_k$, $\boldsymbol{y}=\boldsymbol{\mathcal{S}}_j$ gives $(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{F}}_j=-\boldsymbol{\mathcal{S}}_j\transpose(\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_j)$,
   so the first two terms cancel \emph{exactly, symbolically}, not merely numerically.
   \item Sum $\boldsymbol{h}_{i,k}=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{C}_i\delta v_k$ over the subtree: $\boldsymbol{\mathcal{H}}_{j,k}=\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{C}^c_j\delta v_k$, hence
-  $\partial\tau_j/\partial q_k=\boldsymbol{\mathcal{S}}_j\cdot(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{C}}_{0,k})+\boldsymbol{\mathcal{S}}_j\cdot(\boldsymbol{C}^c_j\delta v_k)=(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{\mathcal{C}}_{0,k}+((\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j)\cdot\delta v_k$,
+  $\partial\tau_j/\partial q_k=\boldsymbol{\mathcal{S}}_j\transpose(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{C}}_{0,k})+\boldsymbol{\mathcal{S}}_j\transpose(\boldsymbol{C}^c_j\delta v_k)=(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{C}}_{0,k}+((\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j)\transpose\delta v_k$,
   using symmetry of $\boldsymbol{\mathcal{I}}^c_j$. For $\partial/\partial v_k$ the same steps with equation~\eqref{eq:guide-df-dv} give
-  $((\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{\mathcal{S}}_k-(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{e}_k$.
+  $((\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{S}}_k-(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{e}_k$.
 \end{enumerate}
 
 \textbf{Case $k\succ j$ ($b(k)$ a strict descendant of $b(j)$).}
 \begin{enumerate}[leftmargin=2em]
-  \item $\boldsymbol{\mathcal{S}}_j$ does not depend on $q_k$ (it lies above the perturbed joint), so $\partial\tau_j=\boldsymbol{\mathcal{S}}_j\cdot\partial \boldsymbol{\mathcal{F}}_j$.
+  \item $\boldsymbol{\mathcal{S}}_j$ does not depend on $q_k$ (it lies above the perturbed joint), so $\partial\tau_j=\boldsymbol{\mathcal{S}}_j\transpose\partial \boldsymbol{\mathcal{F}}_j$.
   \item In $\boldsymbol{\mathcal{F}}_j$ only the bodies of $\operatorname{sub}(b(k))$ change: $\partial \boldsymbol{\mathcal{F}}_j=\sum_{i\in\operatorname{sub}(b(k))}(\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_i+\boldsymbol{h}_{i,k})
   =\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_{b(k)}+\boldsymbol{\mathcal{H}}_{b(k),k}$.
-  \item There is no partner term $(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\cdot \boldsymbol{\mathcal{F}}_j$ to cancel it, so the $\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_{b(k)}$ term survives, giving
+  \item There is no partner term $(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{F}}_j$ to cancel it, so the $\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_{b(k)}$ term survives, giving
   equation~\eqref{eq:guide-rnea-derivative-below}.
 \end{enumerate}
 \end{derivbox}
@@ -372,11 +372,11 @@ for $i = N_b - 1$ down to $1$:                       # backward: composite dot p
     for each coordinate $j$ of body $i$:
         $\boldsymbol{\mathcal{F}}_j^I = \boldsymbol{\mathcal{I}}_i^c \boldsymbol{\mathcal{S}}_j$,   $\boldsymbol{\mathcal{G}}_j = \boldsymbol{C}_i^{c\mathsf T} \boldsymbol{\mathcal{S}}_j$
         for each ancestor-or-self coordinate $k \preceq j$:
-            $(\partial\boldsymbol{\tau}/\partial\boldsymbol{q})_{j,k} = \boldsymbol{\mathcal{F}}_j^I \cdot \boldsymbol{\mathcal{C}}_{0,k} + \boldsymbol{\mathcal{G}}_j \cdot \delta\boldsymbol{\mathcal{V}}_k$
-            $(\partial\boldsymbol{\tau}/\partial\boldsymbol{v})_{j,k} = \boldsymbol{\mathcal{G}}_j \cdot \boldsymbol{\mathcal{S}}_k - \boldsymbol{\mathcal{F}}_j^I \cdot \boldsymbol{e}_k$
+            $(\partial\boldsymbol{\tau}/\partial\boldsymbol{q})_{j,k} = (\boldsymbol{\mathcal{F}}_j^I)\transpose \boldsymbol{\mathcal{C}}_{0,k} + \boldsymbol{\mathcal{G}}_j\transpose \delta\boldsymbol{\mathcal{V}}_k$
+            $(\partial\boldsymbol{\tau}/\partial\boldsymbol{v})_{j,k} = \boldsymbol{\mathcal{G}}_j\transpose \boldsymbol{\mathcal{S}}_k - (\boldsymbol{\mathcal{F}}_j^I)\transpose \boldsymbol{e}_k$
         $\boldsymbol{\mathcal{P}}_j^q = \boldsymbol{\mathcal{I}}_i^c \boldsymbol{\mathcal{C}}_{0,j} + \boldsymbol{C}_i^c \delta\boldsymbol{\mathcal{V}}_j + \boldsymbol{\mathcal{S}}_j \times^* \boldsymbol{\mathcal{F}}_i^c$,   $\boldsymbol{\mathcal{P}}_j^v = \boldsymbol{C}_i^c \boldsymbol{\mathcal{S}}_j - \boldsymbol{\mathcal{I}}_i^c \boldsymbol{e}_j$
         for each strict ancestor coordinate $l \prec j$:
-            $(\partial\boldsymbol{\tau}/\partial\boldsymbol{q})_{l,j} = \boldsymbol{\mathcal{S}}_l \cdot \boldsymbol{\mathcal{P}}_j^q$,   $(\partial\boldsymbol{\tau}/\partial\boldsymbol{v})_{l,j} = \boldsymbol{\mathcal{S}}_l \cdot \boldsymbol{\mathcal{P}}_j^v$
+            $(\partial\boldsymbol{\tau}/\partial\boldsymbol{q})_{l,j} = \boldsymbol{\mathcal{S}}_l\transpose \boldsymbol{\mathcal{P}}_j^q$,   $(\partial\boldsymbol{\tau}/\partial\boldsymbol{v})_{l,j} = \boldsymbol{\mathcal{S}}_l\transpose \boldsymbol{\mathcal{P}}_j^v$
     if $\pi(i) > 0$: $\boldsymbol{\mathcal{I}}_{\pi(i)}^c \mathrel{+}= \boldsymbol{\mathcal{I}}_i^c$,   $\boldsymbol{C}_{\pi(i)}^{c\mathsf T} \mathrel{+}= \boldsymbol{C}_i^{c\mathsf T}$,   $\boldsymbol{\mathcal{F}}_{\pi(i)}^c \mathrel{+}= \boldsymbol{\mathcal{F}}_i^c$
 \end{lstlisting}
 
@@ -396,14 +396,14 @@ $\boldsymbol{e}_2=\boldsymbol{\mathcal{S}}_2\times(v_1+v_2)=(0;\,-2,0,0)$.
 \textbf{An ``at or above'' entry $(j=k=1)$.} $\boldsymbol{\mathcal{I}}^c_1\boldsymbol{\mathcal{S}}_1=(0,0,\tfrac{5}{3};\,-\tfrac{1}{2},\tfrac{3}{2},0)$ (as in the mass-matrix example),
 so
 \begin{equation}
-  \frac{\partial\tau_1}{\partial q_1}=(\boldsymbol{\mathcal{I}}^c_1\boldsymbol{\mathcal{S}}_1)\cdot \boldsymbol{c}_{0,1}+\boldsymbol{G}_1\cdot\delta v_1=-\tfrac{1}{2}\cdot9.81+0=-4.905 .
+  \frac{\partial\tau_1}{\partial q_1}=(\boldsymbol{\mathcal{I}}^c_1\boldsymbol{\mathcal{S}}_1)\transpose \boldsymbol{c}_{0,1}+\boldsymbol{G}_1\transpose\delta v_1=-\tfrac{1}{2}(9.81)+0=-4.905 .
 \end{equation}
-For the velocity derivative, $\boldsymbol{G}_1\cdot \boldsymbol{\mathcal{S}}_1=\boldsymbol{\mathcal{S}}_1\transpose \boldsymbol{C}^c_1\boldsymbol{\mathcal{S}}_1=(\boldsymbol{C}^c_1)_{zz}=-1$ and $\boldsymbol{e}_1=0$, so $\partial\tau_1/\partial v_1=-1$.
+For the velocity derivative, $\boldsymbol{G}_1\transpose \boldsymbol{\mathcal{S}}_1=\boldsymbol{\mathcal{S}}_1\transpose \boldsymbol{C}^c_1\boldsymbol{\mathcal{S}}_1=(\boldsymbol{C}^c_1)_{zz}=-1$ and $\boldsymbol{e}_1=0$, so $\partial\tau_1/\partial v_1=-1$.
 
-\textbf{A ``below'' entry $(j=1,\ k=2)$.} With $\boldsymbol{I}^c_2\boldsymbol{c}_{0,2}$ having $\boldsymbol{z}$-component $\tfrac{-1}{2}\cdot9.81+1=-3.905$,
+\textbf{A ``below'' entry $(j=1,\ k=2)$.} With $\boldsymbol{I}^c_2\boldsymbol{c}_{0,2}$ having $\boldsymbol{z}$-component $(-\tfrac{1}{2})(9.81)+1=-3.905$,
 $\boldsymbol{C}^c_2\delta v_2=0$, and $\boldsymbol{\mathcal{S}}_2\times^*\boldsymbol{\mathcal{F}}_2$ having $\boldsymbol{z}$-component $-1$ (with $\boldsymbol{\mathcal{F}}_2=(0,0,8.31;\,-1,7.81,0)$),
 \begin{equation}
-  \frac{\partial\tau_1}{\partial q_2}=\boldsymbol{\mathcal{S}}_1\cdot\bigl(\boldsymbol{I}^c_2\boldsymbol{c}_{0,2}+\boldsymbol{C}^c_2\delta v_2+\boldsymbol{\mathcal{S}}_2\times^*\boldsymbol{\mathcal{F}}_2\bigr)=-3.905+0-1=-4.905 .
+  \frac{\partial\tau_1}{\partial q_2}=\boldsymbol{\mathcal{S}}_1\transpose\bigl(\boldsymbol{I}^c_2\boldsymbol{c}_{0,2}+\boldsymbol{C}^c_2\delta v_2+\boldsymbol{\mathcal{S}}_2\times^*\boldsymbol{\mathcal{F}}_2\bigr)=-3.905+0-1=-4.905 .
 \end{equation}
 
 \textbf{All entries.}

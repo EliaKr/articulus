@@ -25,7 +25,7 @@ namespace articulus::cuda
 
     // clang-format off
     /**
-     * @brief @f$y=C^{\mathsf T}x@f$ and the cotangents of @f$\bar y@f$: since @f$\bar y\cdot C^{\mathsf T}x=x\cdot C\bar y@f$ this is `coriolis_matvec_vjp` with the two swapped, and @f$\bar x=C\bar y@f$.
+     * @brief @f$y=C^{\mathsf T}x@f$ and the cotangents of @f$\bar y@f$: since @f$\bar y^{\mathsf T} C^{\mathsf T}x=x^{\mathsf T} C\bar y@f$ this is `coriolis_matvec_vjp` with the two swapped, and @f$\bar x=C\bar y@f$.
      * The state is read from the batch (`a` holds `x`, and `da` holds `dx`); `y_bar` from `vjp_tau_bar_data`. Coordinate
      * results go to `tau_data`, `rnea_jvp_dtau_device` and `rnea_vjp_*_bar_device`.
      */

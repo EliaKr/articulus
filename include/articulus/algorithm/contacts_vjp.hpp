@@ -19,7 +19,7 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief @f$y=J_c^{\mathsf T}\lambda@f$ and the gradients of @f$\bar y\cdot y@f$: @f$\bar q@f$ (overwritten),
+     * @brief @f$y=J_c^{\mathsf T}\lambda@f$ and the gradients of @f$\bar y^{\mathsf T} y@f$: @f$\bar q@f$ (overwritten),
      * and @f$\bar\lambda=J_c\bar y@f$ into `contacts.cotangents`.
      */
     // clang-format on
@@ -51,7 +51,7 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief @f$r@f$ and the gradients @f$(\bar q,\bar v,\bar a)@f$ (overwritten) of @f$\bar r\cdot r@f$.
+     * @brief @f$r@f$ and the gradients @f$(\bar q,\bar v,\bar a)@f$ (overwritten) of @f$\bar r^{\mathsf T} r@f$.
      */
     // clang-format on
     template <class T>

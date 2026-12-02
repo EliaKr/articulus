@@ -200,7 +200,7 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief The gradient @f$\bar q@f$ of @f$\bar A\cdot A_G(q)@f$, for a cotangent
+     * @brief The gradient @f$\bar q@f$ of @f$\operatorname{tr}(\bar A^{\mathsf T} A_G(q))@f$, for a cotangent
      * `map_bar[column * 6 + entry]`, overwritten.
      * @complexity One forward and one backward pass of `coriolis_matrix`, and one more of each
      * over 6-vectors.
@@ -233,7 +233,7 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief The gradient @f$\bar q@f$ of @f$\bar A\cdot A_G(q)+\bar I\cdot I_G(q)@f$, for
+     * @brief The gradient @f$\bar q@f$ of @f$\operatorname{tr}(\bar A^{\mathsf T} A_G(q))+\operatorname{tr}(\bar I^{\mathsf T} I_G(q))@f$, for
      * cotangents `map_bar[column * 6 + entry]` and `inertia_bar[row * 6 + column]` (either null)
      * on the map and on the inertia at the center of mass, overwritten.
      * @complexity As `centroidal_map_vjp`.
@@ -265,7 +265,7 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief The gradients of @f$\bar D\cdot\dot A_G(q,v)@f$, for a cotangent
+     * @brief The gradients of @f$\operatorname{tr}(\bar D^{\mathsf T}\dot A_G(q,v))@f$, for a cotangent
      * `map_rate_bar[column * 6 + entry]`: @f$\bar q@f$ and @f$\bar v@f$, overwritten.
      * @param v_bar Output, or null.
      * @complexity As `centroidal_map_vjp`.

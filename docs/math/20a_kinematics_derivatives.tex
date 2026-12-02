@@ -49,9 +49,9 @@ Consequently, column $k$ changes only when a joint strictly below $b(k)$ on the 
   \label{eq:jacobian-tangent}
 \end{equation}
 For cotangents $\boldsymbol{w}_k$ on the
-columns, $\boldsymbol{w}_k\cdot\delta \boldsymbol{J}_k=-\boldsymbol{\mathcal{X}}_k\cdot(\boldsymbol{J}_k\times^*\boldsymbol{w}_k)$ by the duality~\eqref{eq:cross-duality}, so
+columns, $\boldsymbol{w}_k\transpose\delta \boldsymbol{J}_k=-\boldsymbol{\mathcal{X}}_k\transpose(\boldsymbol{J}_k\times^*\boldsymbol{w}_k)$ by the duality~\eqref{eq:cross-duality}, so
 \begin{equation}
-  \bar{q}_j=-\boldsymbol{J}_j\cdot\sum_{k:\ b(k)\prec b(j)}\boldsymbol{J}_k\times^*\boldsymbol{w}_k ,
+  \bar{q}_j=-\boldsymbol{J}_j\transpose\sum_{k:\ b(k)\prec b(j)}\boldsymbol{J}_k\times^*\boldsymbol{w}_k ,
   \label{eq:jacobian-cotangent}
 \end{equation}
 gathered going down the chain from the root to the target. Both are one walk along the chain, $O(\text{depth})$, and
@@ -68,7 +68,7 @@ $b$'s axes; with $\boldsymbol{w}$ the angular tangent of $b$ in its axes,
 which is $\dot{\boldsymbol{J}}_{\mathrm{com}}$ at $\boldsymbol{v}=\delta \boldsymbol{q}$. For world cotangents $\boldsymbol{w}_k$ and world axes $\boldsymbol{e}_k=\boldsymbol{R}_b\boldsymbol{\omega}_k$, the
 adjoint is
 \begin{equation}
-  \bar{q}_j=\boldsymbol{e}_j\cdot\sum_{k\succeq j}\boldsymbol{J}_{\mathrm{com},k}\times \boldsymbol{w}_k+\boldsymbol{J}_{\mathrm{com},j}\cdot\sum_{k\prec j}\boldsymbol{w}_k\times \boldsymbol{e}_k ,
+  \bar{q}_j=\boldsymbol{e}_j\transpose\sum_{k\succeq j}\boldsymbol{J}_{\mathrm{com},k}\times \boldsymbol{w}_k+\boldsymbol{J}_{\mathrm{com},j}\transpose\sum_{k\prec j}\boldsymbol{w}_k\times \boldsymbol{e}_k ,
   \label{eq:com-jacobian-cotangent}
 \end{equation}
 over the joints from $j$'s body down its subtree and those strictly above it: one pass from the root and one back.
@@ -142,8 +142,8 @@ For world components $\boldsymbol{y}=\operatorname{Ad}_{\boldsymbol{T}} m$, the 
   \label{eq:kinematics-world-adjoint}
 \end{equation}
 Indeed $\operatorname{Ad}_{\boldsymbol{T}\Exp(\varepsilon t)}
-=\operatorname{Ad}_{\boldsymbol{T}}(\boldsymbol{\mathcal{I}}+\varepsilon\,t\times)+O(\varepsilon^2)$,
-and $b\cdot(t\times m)=t\cdot(m\times^*b)$.
+=\operatorname{Ad}_{\boldsymbol{T}}(\boldsymbol{I}_6+\varepsilon[t]_\times)+O(\varepsilon^2)$,
+and $b\transpose(t\times m)=t\transpose(m\times^*b)$.
 Apply these rules to each returned velocity, acceleration, or Jacobian
 column, sum their pose cotangents, and send that sum through the pose
 pullback. For spatial acceleration these rules concern the spatial
@@ -165,7 +165,7 @@ $\boldsymbol{\mathcal{X}}_k=\sum_{b(j)\succ b(k)}\boldsymbol{J}_j\delta q_j$.
 \end{enumerate}
 For the pullback, carry instead a strict-ancestor prefix force
 $\boldsymbol{P}=\sum_{b(k)\prec b(j)}\boldsymbol{J}_k\times^*\boldsymbol{w}_k$ while walking root to target.
-At body $j$, set $\bar{q}_j=-\boldsymbol{J}_j\cdot \boldsymbol{P}$, then add all its own column
+At body $j$, set $\bar{q}_j=-\boldsymbol{J}_j\transpose \boldsymbol{P}$, then add all its own column
 contributions to $P$. Processing the columns of a multi-DoF joint as a
 block prevents one column from being treated as another's ancestor.
 With bounded joint dimension, both walks are linear in support depth.
@@ -231,7 +231,7 @@ for body $i$ from $b(f)$ up to root:
 # --- Target Jacobian VJP (prefix walk: root down to target $f$) ---
 $\boldsymbol{\mathcal{P}} \leftarrow \boldsymbol{0}$
 for body $i$ from root down to $b(f)$:
-    for each column $j$ of body $i$:  $\bar{q}_j \leftarrow -\boldsymbol{J}_j \cdot \boldsymbol{\mathcal{P}}$           # eq.~\eqref{eq:jacobian-cotangent}
+    for each column $j$ of body $i$:  $\bar{q}_j \leftarrow -\boldsymbol{J}_j\transpose \boldsymbol{\mathcal{P}}$           # eq.~\eqref{eq:jacobian-cotangent}
     $\boldsymbol{\mathcal{P}} \mathrel{+}= \sum_{k \in i} \boldsymbol{J}_k \times^* \boldsymbol{w}_k$
 
 # --- COM position and COM Jacobian JVP / VJP ---

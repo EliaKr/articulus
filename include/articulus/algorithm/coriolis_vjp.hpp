@@ -15,7 +15,7 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief The gradients of @f$\bar C\cdot C(q,v)@f$, for a dense row-major cotangent
+     * @brief The gradients of @f$\operatorname{tr}(\bar C^{\mathsf T} C(q,v))@f$, for a dense row-major cotangent
      * @f$\bar C@f$: @f$\bar q@f$ and @f$\bar v@f$, overwritten.
      *
      * @param v_bar Output, or null.
@@ -83,7 +83,7 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief @f$y=C^{\mathsf T}x@f$ and the cotangents of @f$\bar y@f$: since @f$\bar y\cdot C^{\mathsf T}x=x\cdot C\bar y@f$ this is `coriolis_matvec_vjp` with the two swapped, and @f$\bar x=C\bar y@f$.
+     * @brief @f$y=C^{\mathsf T}x@f$ and the cotangents of @f$\bar y@f$: since @f$\bar y^{\mathsf T} C^{\mathsf T}x=x^{\mathsf T} C\bar y@f$ this is `coriolis_matvec_vjp` with the two swapped, and @f$\bar x=C\bar y@f$.
      */
     // clang-format on
     template <class T>

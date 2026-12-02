@@ -31,7 +31,7 @@ of $\boldsymbol{\mathcal{A}}_W$ is the momentum of the subtree of $b(k)$ moving 
 composite inertia at the center is $\boldsymbol{\mathcal{I}}_G=\operatorname{diag}(\boldsymbol{I}_{G,\mathrm{rot}},\,m_{\mathrm{tot}}\boldsymbol{I}_3)$, the
 inertia of the welded robot about $\boldsymbol{c}$.
 
-\paragraph{The time variation.} Differentiate~\eqref{eq:centroidal-map} along the motion. $\dot{\boldsymbol{\mathcal{I}}}_i=\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{V}}_i\times)$
+\paragraph{The time variation.} Differentiate~\eqref{eq:centroidal-map} along the motion. $\dot{\boldsymbol{\mathcal{I}}}_i=[\boldsymbol{\mathcal{V}}_i]_{\times^*}\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{V}}_i]_\times$
 and $\dot{\boldsymbol{J}}_i$ are those of Section~\ref{sec:nonlinear-effects}, and the shift contributes $-\dot{\boldsymbol{c}}\times \boldsymbol{p}$, but $\dot{\boldsymbol{c}}\times \boldsymbol{p}=\dot{\boldsymbol{c}}\times m_{\mathrm{tot}}\dot{\boldsymbol{c}}=0$ at $\boldsymbol{x}=\boldsymbol{v}$. So
 \begin{align}
   \dot{\boldsymbol{\mathcal{H}}}_G&=\boldsymbol{\mathcal{A}}_G\boldsymbol{a}+\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v} ,\qquad (\dot{\boldsymbol{\mathcal{A}}}_W)_k=\dot{\boldsymbol{\mathcal{I}}}^c_{b(k)}\boldsymbol{\mathcal{S}}_k+\boldsymbol{\mathcal{I}}^c_{b(k)}\dot{\boldsymbol{\mathcal{S}}}_k ,\notag\\
@@ -49,7 +49,7 @@ the directional derivative in $\boldsymbol{q}$ of the momentum of a fixed $\bold
   \dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\,\boldsymbol{x}=\partial_q\bigl(\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\boldsymbol{x}\bigr)[\boldsymbol{w}] .
   \label{eq:centroidal-rate-derivative}
 \end{equation}
-So $\boldsymbol{\mathcal{F}}\cdot\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\boldsymbol{x}$ is linear in each of $\boldsymbol{\mathcal{F}}$, $\boldsymbol{w}$ and $\boldsymbol{x}$, and its three gradients are the transpose product
+So $\boldsymbol{\mathcal{F}}\transpose\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\boldsymbol{x}$ is linear in each of $\boldsymbol{\mathcal{F}}$, $\boldsymbol{w}$ and $\boldsymbol{x}$, and its three gradients are the transpose product
 $\dot{\boldsymbol{\mathcal{A}}}_G\transpose \boldsymbol{\mathcal{F}}$ (in $\boldsymbol{x}$), the adjoint of a momentum in $\boldsymbol{q}$ (in $\boldsymbol{w}$), and $\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{x}$ (in $\boldsymbol{\mathcal{F}}$). With $\boldsymbol{\mathcal{F}}=(\boldsymbol{f}_\ell,\boldsymbol{f}_p)$ and $\boldsymbol{\mathcal{M}}=(\boldsymbol{f}_\ell,\ \boldsymbol{f}_p+\boldsymbol{c}\times \boldsymbol{f}_\ell)$ the twist at the origin that pairs with $\boldsymbol{\mathcal{H}}$ as $\boldsymbol{\mathcal{F}}$ pairs with $\boldsymbol{\mathcal{H}}_G$,
 \begin{equation}
   \partial_q\boldsymbol{\mathcal{H}}(\boldsymbol{q},\boldsymbol{x})[\boldsymbol{w}]=\sum_i\Bigl(\boldsymbol{\mathcal{W}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)-\boldsymbol{\mathcal{I}}_i\!\!\sum_{k\preceq i}(\boldsymbol{\mathcal{W}}_i-\boldsymbol{\mathcal{W}}_{b(k)})\times \boldsymbol{\mathcal{S}}_k\boldsymbol{x}_k\Bigr) ,
@@ -71,7 +71,7 @@ equation~\eqref{eq:centroidal-rate-derivative}. The tangent of $\boldsymbol{\mat
 \begin{lstlisting}[style=pseudocode,caption={Composite centroidal momentum $\boldsymbol{\mathcal{H}}_G$, map $\boldsymbol{\mathcal{A}}_G$, and rate $\dot{\boldsymbol{\mathcal{A}}}_G$}]
 require world poses ${}^{W}\!\boldsymbol{T}_i$ and body velocities $\boldsymbol{\mathcal{V}}_i$
 for $i = 1$ to $N_b - 1$:
-    initialize $\boldsymbol{\mathcal{I}}_i^c = \boldsymbol{\mathcal{I}}_i$,   $\dot{\boldsymbol{\mathcal{I}}}_i^c = \boldsymbol{\mathcal{V}}_i \times^* \boldsymbol{\mathcal{I}}_i - \boldsymbol{\mathcal{I}}_i (\boldsymbol{\mathcal{V}}_i \times)$
+    initialize $\boldsymbol{\mathcal{I}}_i^c = \boldsymbol{\mathcal{I}}_i$,   $\dot{\boldsymbol{\mathcal{I}}}_i^c = [\boldsymbol{\mathcal{V}}_i]_{\times^*} \boldsymbol{\mathcal{I}}_i - \boldsymbol{\mathcal{I}}_i [\boldsymbol{\mathcal{V}}_i]_\times$
 for $i = N_b - 1$ down to $1$:                       # accumulate local composites to root
     if $\pi(i) > 0$:
         $\boldsymbol{\mathcal{I}}_{\pi(i)}^c \mathrel{+}= \Ad{\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{I}}_i^c \Ad{\boldsymbol{T}_i}$,   $\dot{\boldsymbol{\mathcal{I}}}_{\pi(i)}^c \mathrel{+}= \Ad{\boldsymbol{T}_i}\transpose \dot{\boldsymbol{\mathcal{I}}}_i^c \Ad{\boldsymbol{T}_i}$
@@ -89,7 +89,7 @@ At $\boldsymbol{q}=(0,\pi/2)$, $\boldsymbol{c}=(\tfrac{3}{4},\tfrac{1}{4})$ and 
 from Section~\ref{sec:com}, $(-\tfrac{1}{2},\tfrac{3}{2})$ and $(-\tfrac{1}{2},0)$ for the two columns. The angular row about $\boldsymbol{z}$,
 for $\boldsymbol{v}=(1,0)$: each link spins at $\omega=1$ with $\tfrac{1}{12}$ about its own center, and the centers at
 $(\tfrac{1}{2},0)$ and $(1,\tfrac{1}{2})$ move with $(0,\tfrac{1}{2})$ and $(-\tfrac{1}{2},1)$; about $\boldsymbol{c}$ their moments are
-$(-\tfrac{1}{4})(\tfrac{1}{2})=-\tfrac{1}{8}$ and $\tfrac{1}{4}\cdot1-\tfrac{1}{4}(-\tfrac{1}{2})=\tfrac{3}{8}$. So
+$(-\tfrac{1}{4})(\tfrac{1}{2})=-\tfrac{1}{8}$ and $(\tfrac{1}{4})(1)-\tfrac{1}{4}(-\tfrac{1}{2})=\tfrac{3}{8}$. So
 $(\boldsymbol{\mathcal{A}}_G)_{z,1}=\tfrac{1}{12}+\tfrac{1}{12}-\tfrac{1}{8}+\tfrac{3}{8}=\tfrac{5}{12}$. \checkmark
 
 At $\boldsymbol{v}=(1,0)$ every point turns about the origin, so $\ddot{\boldsymbol{c}}=-\omega^2\boldsymbol{c}=(-\tfrac{3}{4},-\tfrac{1}{4})$ and the linear part of

@@ -186,7 +186,7 @@ body), $\boldsymbol{G}$ is singular, the accelerations are unique and the forces
   between the redundant contacts forward.
 \item \textbf{Accuracy.} The forces' error is about the tolerance over $\boldsymbol{G}$'s smallest nonzero eigenvalue. In single
   precision the solves resolve condition numbers of $\boldsymbol{G}$ well below $10^5$. At a kinematic singularity (measured
-  $\kappa(\boldsymbol{G})=3.6\cdot10^8$) single precision does not converge and the result reports it (its residual stays above the
+  $\kappa(\boldsymbol{G})=3.6\times10^8$) single precision does not converge and the result reports it (its residual stays above the
   tolerance), while double precision does.
 \end{itemize}
 (The corresponding tangent and cotangent semantics on redundant contacts are treated in Section~\ref{sec:constrained-derivatives}.)
@@ -195,7 +195,7 @@ body), $\boldsymbol{G}$ is singular, the accelerations are unique and the forces
 \paragraph{Roundoff of the recursive solver.} The penalized inertias have condition about $\kappa(\boldsymbol{M})/\mu$, so the
 recursive solution carries roundoff of about $\epsilon/\mu$ relative to its size, whatever the tolerance. Measured on a
 six-joint chain in double precision ($|\boldsymbol{a}|\approx100$), the accelerations differ from the direct solver's by
-$4\cdot10^{-11}$ at the default $\mu=10^{-4}$ and by $7\cdot10^{-13}$ at $\mu=10^{-2}$. That roundoff is not smooth in
+$4\times10^{-11}$ at the default $\mu=10^{-4}$ and by $7\times10^{-13}$ at $\mu=10^{-2}$. That roundoff is not smooth in
 the inputs: finite differences of the recursive solve need a larger $\mu$ or a step well above $\epsilon/\mu$. The
 analytic derivatives (Section~\ref{sec:constrained-derivatives}) do not depend on it.
 

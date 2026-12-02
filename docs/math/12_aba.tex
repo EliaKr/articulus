@@ -212,9 +212,9 @@ coordinates. The second is the corresponding force transformation.
 
 For a scalar joint, $\boldsymbol{D}$ is a scalar:
 \begin{equation}
-  d=\boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{U}},
+  d=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}},
   \qquad
-  \boldsymbol{u}=\boldsymbol{\tau}-\boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{B}}^A,
+  \boldsymbol{u}=\boldsymbol{\tau}-\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{B}}^A,
   \qquad
   d^{-1}=1/d.
 \end{equation}
@@ -374,8 +374,8 @@ Configuration $\boldsymbol{q}=(0,\pi/2)$, $\boldsymbol{v}=0$, $\boldsymbol{\tau}
 first link with a vertical second link and falls under gravity. With $\boldsymbol{v}=0$ we have
 $\boldsymbol{\mathcal{C}}_i=0$ and $\boldsymbol{\mathcal{B}}_i=0$, and the gravity acts through $\boldsymbol{\mathcal{A}}_0=(0;\,0,9.81,0)$.
 
-\textbf{Backward pass, body 2 (leaf).} $\boldsymbol{I}^A_2=\boldsymbol{I}_2$, $\boldsymbol{\mathcal{B}}^A_2=0$, $\boldsymbol{\mathcal{U}}_2=\boldsymbol{I}_2\boldsymbol{\mathcal{S}}=(0,0,\tfrac{1}{3};\,0,\tfrac{1}{2},0)$, $\boldsymbol{D}_2=\boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{U}}_2=\tfrac{1}{3}$,
-$\boldsymbol{u}_2=\tau_2-\boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{B}}_2^A=0$. Then
+\textbf{Backward pass, body 2 (leaf).} $\boldsymbol{I}^A_2=\boldsymbol{I}_2$, $\boldsymbol{\mathcal{B}}^A_2=0$, $\boldsymbol{\mathcal{U}}_2=\boldsymbol{I}_2\boldsymbol{\mathcal{S}}=(0,0,\tfrac{1}{3};\,0,\tfrac{1}{2},0)$, $\boldsymbol{D}_2=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}}_2=\tfrac{1}{3}$,
+$\boldsymbol{u}_2=\tau_2-\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{B}}_2^A=0$. Then
 \begin{equation}
   \boldsymbol{I}^r_2=\boldsymbol{I}_2-\boldsymbol{\mathcal{U}}_2\boldsymbol{D}_2^{-1}\boldsymbol{\mathcal{U}}_2\transpose,\qquad \boldsymbol{\mathcal{B}}^r_2=0 .
 \end{equation}
@@ -385,7 +385,7 @@ rotation about the joint axis. The reduced inertia is folded into body~1:
 $\boldsymbol{\mathcal{I}}^A_1=\boldsymbol{\mathcal{I}}_1+(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose \boldsymbol{I}^r_2\,\Ad{{}^{2}\!\boldsymbol{T}_1}$, $\boldsymbol{\mathcal{B}}^A_1=0$.
 
 \textbf{Body 1.} $\boldsymbol{\mathcal{U}}_1=\boldsymbol{\mathcal{I}}^A_1\boldsymbol{\mathcal{S}}=(0,0,\tfrac{4}{3};\,0,\tfrac{3}{2},0)$ and
-$\boldsymbol{D}_1=\boldsymbol{\mathcal{S}}\cdot \boldsymbol{\mathcal{U}}_1=\tfrac{4}{3}$. This is the \emph{effective inertia at joint~1 when
+$\boldsymbol{D}_1=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}}_1=\tfrac{4}{3}$. This is the \emph{effective inertia at joint~1 when
 joint~2 is free}. It is smaller than the rigid value $\tfrac{5}{3}$ that CRBA gives
 for the same joint: with $\boldsymbol{M}=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$
 (computed in the CRBA example), a free joint~2 ($\tau_2=0$) has
@@ -395,7 +395,7 @@ $(\boldsymbol{M}_{11}-\boldsymbol{M}_{12}^2/\boldsymbol{M}_{22})\ddot{q}_1=\tfra
 found the same Schur complement without ever forming $\boldsymbol{M}$.
 
 \textbf{Forward pass.} $\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_1=\Ad{{}^{1}\!\boldsymbol{T}_0}\boldsymbol{\mathcal{A}}_0=(0;\,0,9.81,0)$ and
-$\boldsymbol{\mathcal{U}}_1\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_1=\tfrac{3}{2}\cdot9.81=14.715$, so
+$\boldsymbol{\mathcal{U}}_1\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_1=\tfrac{3}{2}(9.81)=14.715$, so
 \begin{equation}
   \ddot{q}_1=\boldsymbol{D}_1^{-1}(\boldsymbol{u}_1-\boldsymbol{\mathcal{U}}_1\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_1)=\tfrac{3}{4}(0-14.715)=-11.036 .
 \end{equation}

@@ -71,7 +71,7 @@ namespace articulus::simd
 
     // clang-format off
     /**
-     * @brief @f$y=J_c^{\mathsf T}\lambda@f$, and the cotangents of @f$\bar y\cdot y@f$: @f$\bar q@f$, and
+     * @brief @f$y=J_c^{\mathsf T}\lambda@f$, and the cotangents of @f$\bar y^{\mathsf T} y@f$: @f$\bar q@f$, and
      * @f$\bar\lambda@f$ in `contacts.cotangents` when not null.
      */
     // clang-format on
@@ -85,7 +85,7 @@ namespace articulus::simd
     }
 
     // clang-format off
-    /** @brief The contact accelerations and the cotangents of @f$\bar r\cdot r@f$ in @f$(q,v,a)@f$. */
+    /** @brief The contact accelerations and the cotangents of @f$\bar r^{\mathsf T} r@f$ in @f$(q,v,a)@f$. */
     // clang-format on
     template <class T, int Width>
     void contact_acceleration_vjp(const Model<T>& model, Workspace<T, Width>& workspace,

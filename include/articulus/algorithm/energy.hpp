@@ -7,7 +7,7 @@
  *
  * @details
  * @f$g(q)@f$ is the torque that balances gravity, `rnea(q, 0, 0)` on a model without external forces, and the gradient
- * of the potential energy @f$V(q)=-M\,g\cdot c(q)@f$, so both cost one pass of the world map. The kinetic energy is
+ * of the potential energy @f$V(q)=-M\,g^{\mathsf T} c(q)@f$, so both cost one pass of the world map. The kinetic energy is
  * @f$T(q,v)=\tfrac12v^{\mathsf T}M(q)v@f$ for the @f$M@f$ that `crba` reports, armature included. Its gradient in
  * @f$q@f$ holds @f$v@f$ fixed in the joints' own coordinates, the body velocities for a floating base, in which
  * @f$T@f$ does not depend on the base's pose.
@@ -49,7 +49,7 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief The potential energy @f$V(q)=-M\,g\cdot c(q)@f$, and with `q_bar` its gradient, which is
+     * @brief The potential energy @f$V(q)=-M\,g^{\mathsf T} c(q)@f$, and with `q_bar` its gradient, which is
      * @f$g(q)@f$.
      * @param q_bar Output, `nv` values, or null.
      */

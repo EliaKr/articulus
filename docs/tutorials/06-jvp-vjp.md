@@ -80,7 +80,7 @@ The "bar" names are the convention of reverse mode: `tau_bar` is a weight on the
     ```
 
 $$
-\bar{\boldsymbol{\tau}} \cdot \dot{\boldsymbol{\tau}} = \bar{\boldsymbol{q}} \cdot \dot{\boldsymbol{q}} + \bar{\boldsymbol{v}} \cdot \dot{\boldsymbol{v}} + \bar{\boldsymbol{a}} \cdot \dot{\boldsymbol{a}}
+\bar{\boldsymbol{\tau}}^{\mathsf T} \dot{\boldsymbol{\tau}} = \bar{\boldsymbol{q}}^{\mathsf T} \dot{\boldsymbol{q}} + \bar{\boldsymbol{v}}^{\mathsf T} \dot{\boldsymbol{v}} + \bar{\boldsymbol{a}}^{\mathsf T} \dot{\boldsymbol{a}}
 $$
 
 This identity holds to rounding, for any directions. It is how Articulus tests every VJP against its JVP.
@@ -107,8 +107,8 @@ The programs check it with a finite difference along a random direction $(\delta
 
 $$
 \frac{L(\boldsymbol{q} \oplus \epsilon\,\delta \boldsymbol{q},\ \boldsymbol{v} + \epsilon\,\delta \boldsymbol{v},\ \boldsymbol{\tau} + \epsilon\,\delta\boldsymbol{\tau}) - L(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau})}{\epsilon}
-\approx \frac{\partial L}{\partial \boldsymbol{q}}\cdot\delta \boldsymbol{q} + \frac{\partial L}{\partial \boldsymbol{v}}\cdot\delta \boldsymbol{v}
-+ \frac{\partial L}{\partial \boldsymbol{\tau}}\cdot\delta\boldsymbol{\tau}
+\approx \Big(\frac{\partial L}{\partial \boldsymbol{q}}\Big)^{\mathsf T}\delta \boldsymbol{q} + \Big(\frac{\partial L}{\partial \boldsymbol{v}}\Big)^{\mathsf T}\delta \boldsymbol{v}
++ \Big(\frac{\partial L}{\partial \boldsymbol{\tau}}\Big)^{\mathsf T}\delta\boldsymbol{\tau}
 $$
 
 where $\boldsymbol{q} \oplus \epsilon\,\delta \boldsymbol{q}$ is `integrate(q, dq, eps)`.

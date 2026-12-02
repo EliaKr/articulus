@@ -77,15 +77,15 @@ $\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{z}(\boldsymbol{q},\boldsymbol{x}) \
   \quad\Longrightarrow\quad
   \delta\boldsymbol{z} = \boldsymbol{M}(\boldsymbol{q})^{-1}\bigl(\delta\boldsymbol{x} - (\delta\boldsymbol{M})\,\boldsymbol{z}\bigr),
 \]
-where $\delta\boldsymbol{M} = \partial_{\boldsymbol{q}}\boldsymbol{M}\cdot\delta\boldsymbol{q}$ is the configuration change of $\boldsymbol{M}$ with $\boldsymbol{z}$ held fixed.
+where $\delta\boldsymbol{M} = \partial_{\boldsymbol{q}}\boldsymbol{M}[\delta\boldsymbol{q}]$ is the configuration change of $\boldsymbol{M}$ with $\boldsymbol{z}$ held fixed.
 Pair both sides with $\bar{\boldsymbol{z}}$ and use the symmetry of $\boldsymbol{M}(\boldsymbol{q})^{-1}$ to move it onto $\bar{\boldsymbol{z}}$, defining the adjoint vector $\bar{\boldsymbol{w}} := \boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{z}}$ (a second matrix-free solve reusing the primal factors):
 \begin{equation}
-  \bar{\boldsymbol{z}}\cdot\delta\boldsymbol{z}
-  = \bar{\boldsymbol{z}}\cdot\boldsymbol{M}(\boldsymbol{q})^{-1}\bigl(\delta\boldsymbol{x} - (\delta\boldsymbol{M})\,\boldsymbol{z}\bigr)
-  = \bar{\boldsymbol{w}}\cdot\delta\boldsymbol{x} - \bar{\boldsymbol{w}}\cdot\bigl((\delta\boldsymbol{M})\,\boldsymbol{z}\bigr).
+  \bar{\boldsymbol{z}}\transpose\delta\boldsymbol{z}
+  = \bar{\boldsymbol{z}}\transpose\boldsymbol{M}(\boldsymbol{q})^{-1}\bigl(\delta\boldsymbol{x} - (\delta\boldsymbol{M})\,\boldsymbol{z}\bigr)
+  = \bar{\boldsymbol{w}}\transpose\delta\boldsymbol{x} - \bar{\boldsymbol{w}}\transpose\bigl((\delta\boldsymbol{M})\,\boldsymbol{z}\bigr).
 \end{equation}
 The first term immediately gives $\bar{\boldsymbol{x}} = \bar{\boldsymbol{w}}$.
-In the second term, $\bar{\boldsymbol{w}}\cdot((\delta\boldsymbol{M})\,\boldsymbol{z})$ is the exact configuration pairing of the forward product $(\boldsymbol{q},\boldsymbol{z})\mapsto\boldsymbol{M}(\boldsymbol{q})\boldsymbol{z}$ evaluated at the fixed vector $\boldsymbol{x}=\boldsymbol{z}$ with output cotangent $\bar{\boldsymbol{w}}$, so its gradient is the $\bar{\boldsymbol{q}}$ of equation~\eqref{eq:mass-matvec-vjp}, negated:
+In the second term, $\bar{\boldsymbol{w}}\transpose((\delta\boldsymbol{M})\,\boldsymbol{z})$ is the exact configuration pairing of the forward product $(\boldsymbol{q},\boldsymbol{z})\mapsto\boldsymbol{M}(\boldsymbol{q})\boldsymbol{z}$ evaluated at the fixed vector $\boldsymbol{x}=\boldsymbol{z}$ with output cotangent $\bar{\boldsymbol{w}}$, so its gradient is the $\bar{\boldsymbol{q}}$ of equation~\eqref{eq:mass-matvec-vjp}, negated:
 \begin{equation}
   \bar{\boldsymbol{x}}=\bar{\boldsymbol{w}}=\boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{z}},
   \qquad

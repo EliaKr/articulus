@@ -10,6 +10,7 @@ Use `\boldsymbol{...}` for both Latin and Greek symbols. Spatial quantities use
 $\boldsymbol{\mathcal{I}}$, written `\boldsymbol{\mathcal{V}}` and `\boldsymbol{\mathcal{I}}`.
 Their angular and linear components are ordinary bold lowercase vectors.
 Scalars, counts, frame labels, and individual coordinates such as $q_i$ stay unbolded.
+Matrix–vector, matrix–matrix, and scalar products are written by juxtaposition; vector inner products and dual pairings are written explicitly via transpose ($\boldsymbol{u}^{\mathsf T}\boldsymbol{v}$). When a cross product appears as a standalone matrix operator, we write $[\boldsymbol{x}]_\times$ (3×3), $[\boldsymbol{\mathcal{V}}]_\times$ (6×6 motion cross-product matrix), and $[\boldsymbol{\mathcal{V}}]_{\times^*}=-[\boldsymbol{\mathcal{V}}]_\times^{\mathsf T}$ (6×6 force cross-product matrix).
 The single-joint quantities in lesson 1 are scalars; $\boldsymbol{q}$ later collects all joint angles.
 
 ## Points, joints, and bodies

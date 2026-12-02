@@ -71,12 +71,12 @@ Both batched backends use the same caller-facing layout: robot-major. A batch ar
 single-robot arrays stacked, robot $r$'s block at $r$ times their size and in exactly the scalar
 entry order (row-major dense matrices, column-major Jacobians). The state arrays use
 \begin{equation}
-  \boldsymbol{q}[\text{robot}\cdot n_q+\text{coordinate}],
+  \boldsymbol{q}[\text{robot}\times n_q+\text{coordinate}],
   \label{eq:batch-layout}
 \end{equation}
 and likewise $\boldsymbol{v}$, $\boldsymbol{a}$, and $\boldsymbol{\tau}$ with $n_v$. External wrenches use
 \begin{equation}
-  \boldsymbol{\mathcal{F}}_{\mathrm{ext}}[(\text{robot}\cdot n_b+\text{body})\cdot 6+\text{component}],
+  \boldsymbol{\mathcal{F}}_{\mathrm{ext}}[(\text{robot}\times n_b+\text{body})\times 6+\text{component}],
   \qquad \text{component}=\text{torque }\boldsymbol{x},\boldsymbol{y},\boldsymbol{z},\text{ then force }\boldsymbol{x},\boldsymbol{y},\boldsymbol{z},
   \label{eq:batch-external-force-layout}
 \end{equation}
