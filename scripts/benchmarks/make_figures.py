@@ -85,10 +85,9 @@ PICKS = {
     "problems_robots": ("panda", "go2", "g1", "talos"),
     "problems_batches": [1, 16, 128, 1024, 4096],
     "problems_panels": [("Pinocchio-C++-16T", "SIMD-C++-16T", "Pinocchio C++ vs SIMD C++, 16T"),
-                        ("Pinocchio-16T", "SIMD-16T", "Pinocchio Py vs SIMD Py, 16T"),
-                        ("frax-CPU-16T", "SIMD-16T", "frax 16T vs SIMD Py 16T"),
-                        ("frax-CUDA-f32", "CUDA-f32", "frax vs Articulus Torch, f32"),
-                        ("Bard-CUDA-f32", "CUDA-f32", "Bard vs Articulus Torch, f32"),
+                        ("frax-CPU-16T", "SIMD-C++-16T", "frax 16T vs SIMD C++, 16T"),
+                        ("frax-CUDA-f32", "CUDA-C++-f32", "frax vs Articulus C++, f32"),
+                        ("Bard-CUDA-f32", "CUDA-C++-f32", "Bard vs Articulus C++, f32"),
                         ("GRiD-C++-CUDA-f32", "CUDA-C++-f32", "GRiD C++ vs Articulus C++, f32"),
                         ("GRiD-CUDA-f32", "CUDA-f32", "GRiD Torch vs Articulus Torch, f32")],
     # Figure 7: the model of the overhead bars, and its panels: (title, robots, [(label, Python
@@ -534,18 +533,23 @@ def articulus_backend(backend):
 
 
 def figure_problems_best(run, theme):
-    """Whole problems, best against best: per problem, robot and batch size, the fastest other
-    library over the fastest Articulus scheme (every backend, thread count, precision and
-    timing mode of each side), the cell border naming the Articulus scheme and the note the
-    other library."""
+    """Whole problems, best against best in two precision regimes:
+      1. GPU float32 (+ CPU double, since every CPU backend runs in double);
+      2. Double precision only (CPU double + GPU float64).
+    Per problem, robot and batch size: the fastest other library over the fastest Articulus scheme,
+    with the cell border naming Articulus's scheme and the small line naming the other library."""
     cells = run.cells
     batches = PICKS["problems_batches"]
     backends = sorted({k[3] for k in cells.batch if k[0] == "problems"})
+    regimes = [
+        ("GPU float32 + CPU double", lambda b: not b.endswith("-f64")),
+        ("Double precision (CPU & GPU f64)", lambda b: not b.endswith("-f32")),
+    ]
 
-    def fastest(problem, model, n, ours):
+    def fastest(problem, model, n, ours, allow):
         best = None
         for backend in backends:
-            if articulus_backend(backend) != ours:
+            if articulus_backend(backend) != ours or not allow(backend):
                 continue
             for mode in ("compute", "end-to-end"):
                 t = cells.problem(model, backend, n, problem, mode)
@@ -553,37 +557,53 @@ def figure_problems_best(run, theme):
                     best = (t, backend)
         return best
 
-    values, notes, edges, kept = [], [], [], []
+    kept = []
+    panel_data = [([], [], []) for _ in regimes]  # (values, notes, edges) per regime
     for problem in PICKS["problems"]:
         for model in PICKS["problems_robots"]:
-            line, note, edge = [], [], []
-            for n in batches:
-                mine, theirs = fastest(problem, model, n, True), fastest(problem, model, n, False)
-                if not (mine and theirs):
-                    line.append(None), note.append(None), edge.append(None)
-                    continue
-                line.append(theirs[0] / mine[0])
-                note.append(theirs[1].replace("-CUDA", "").replace("-", " "))
-                edge.append(SCHEME_EDGES[scheme(mine[1])])
-            if any(v is not None for v in line):
-                values.append(line), notes.append(note), edges.append(edge)
+            row_panels = []
+            any_val = False
+            for _, allow in regimes:
+                line, note, edge = [], [], []
+                for n in batches:
+                    mine = fastest(problem, model, n, True, allow)
+                    theirs = fastest(problem, model, n, False, allow)
+                    if not (mine and theirs):
+                        line.append(None), note.append(None), edge.append(None)
+                        continue
+                    any_val = True
+                    line.append(theirs[0] / mine[0])
+                    note.append(theirs[1].replace("-CUDA", "").replace("-", " "))
+                    edge.append(SCHEME_EDGES[scheme(mine[1])])
+                row_panels.append((line, note, edge))
+            if any_val:
                 kept.append((problem, model))
+                for idx, (line, note, edge) in enumerate(row_panels):
+                    panel_data[idx][0].append(line)
+                    panel_data[idx][1].append(note)
+                    panel_data[idx][2].append(edge)
     if not kept:
         return None
-    height = 0.36 * len(kept) + 1.7
-    width = 7.6
-    fig, axes = new_figure(theme, width, height)
-    fig.subplots_adjust(left=1.55 / width, right=0.98, top=1 - 0.75 / height, bottom=0.9 / height)
-    heatmap(axes[0], theme, [f"{PROBLEM_TITLES.get(p, p)} · {NAMES[m]}" for p, m in kept],
-            batches, values, "Fastest other library vs fastest Articulus", notes, edges)
+    height = 0.36 * len(kept) + 1.85
+    width = 13.0
+    fig, axes = new_figure(theme, width, height, len(regimes))
+    fig.subplots_adjust(left=1.55 / width, right=0.99, top=1 - 0.78 / height,
+                        bottom=1.02 / height, wspace=0.05)
+    row_labels = [f"{PROBLEM_TITLES.get(p, p)} · {NAMES[m]}" for p, m in kept]
+    for c, (ax, (title, _), (values, notes, edges)) in enumerate(zip(axes, regimes, panel_data)):
+        heatmap(ax, theme, row_labels, batches, values, title, notes, edges)
+        if c:
+            ax.set_yticklabels([])
     handles = [matplotlib.patches.Patch(facecolor=theme["surface"], edgecolor=color,
                                         linewidth=1.8, label=f"Articulus {name}")
                for name, color in SCHEME_EDGES.items()]
-    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1 - 0.05 / height),
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1 - 0.04 / height),
                ncol=len(handles), frameon=False, fontsize=7.5, labelcolor=theme["text"])
-    heat_footer(fig, theme, "Other library",
-                "Each side's fastest backend, thread count, precision and timing mode.\nBorder: "
-                "Articulus's fastest scheme; small line: the fastest other library.")
+    heat_footer(
+        fig, theme, "Other library",
+        "All CPU backends run in double precision; left allows GPU float32, right restricts GPU to "
+        "float64.\nEach side's fastest backend, thread count and timing mode. Border: Articulus's "
+        "fastest scheme; small line: fastest other library.")
     return fig
 
 
