@@ -6,7 +6,7 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 
 ## Snapshot
 
-- Date: 2026-12-01–2026-12-02
+- Date: 2026-12-01
 - Articulus revision: `f97c8ea`
 - Build type: `Release`
 - Runtime validation: disabled (`ARTICULUS_ENABLE_RUNTIME_VALIDATION=OFF`)
