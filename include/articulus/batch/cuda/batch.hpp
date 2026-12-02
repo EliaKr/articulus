@@ -989,7 +989,7 @@ namespace articulus::cuda
                 jvp_tangent_velocity_, jvp_tangent_acceleration_, jvp_tangent_force_,
                 vjp_velocity_cotangent_, vjp_acceleration_cotangent_, vjp_force_cotangent_,
                 tangent_inertia6_, tangent_coriolis6_, contact_view(), contact_count_ > 0,
-                contact_forces_, has_contact_force_tangent_ ? contact_force_tangent_ : nullptr,
+                contact_forces_, has_contact_force_tangent_ ? contact_force_tangent_.get() : nullptr,
                 contact_force_bar_, contact_wrench_, contact_tangent_, contact_motion_ };
             view.constraint_force = constraint_force_;
             view.constraint_base_force = constraint_base_force_;
@@ -3450,7 +3450,7 @@ namespace articulus::cuda
 
         const T* external_forces_device() const
         {
-            return has_external_forces_ ? external_forces_ : nullptr;
+            return has_external_forces_ ? external_forces_.get() : nullptr;
         }
 
         // JVP tangent scratch: one spatial quantity per body, allocated on first use
@@ -3513,7 +3513,7 @@ namespace articulus::cuda
 
         const T* external_force_tangent_device() const
         {
-            return has_external_force_tangent_ ? external_force_tangent_ : nullptr;
+            return has_external_force_tangent_ ? external_force_tangent_.get() : nullptr;
         }
 
         void mark_body_poses()
