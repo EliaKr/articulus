@@ -4255,13 +4255,13 @@ namespace articulus::cuda
             const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void body_jacobian_vjp(
-            const DeviceModel<U>&, Batch<U>&, int, const U*, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, int, const U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void frame_jacobian_jvp(
             const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void frame_jacobian_vjp(
-            const DeviceModel<U>&, Batch<U>&, int, const U*, cudaStream_t);
+            const DeviceModel<U>&, Batch<U>&, int, const U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void center_of_mass_jacobian_jvp(
             const DeviceModel<U>&, Batch<U>&, U*, U*, cudaStream_t);
@@ -4315,7 +4315,7 @@ namespace articulus::cuda
             U*, U*, U*, U*, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void frame_kinematics_vjp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
-            const U*, const U*, const U*, cudaStream_t);
+            const U*, const U*, const U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void forward_kinematics(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>

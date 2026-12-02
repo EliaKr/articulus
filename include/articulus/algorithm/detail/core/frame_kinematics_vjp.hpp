@@ -11,15 +11,20 @@ namespace articulus::detail::algorithm_core
     // w_parent += X_i^T . w_i. The velocity and acceleration parts reuse rnea_vjp's reverse passes,
     // seeded at the frames rather than from the force recursion.
 
-    // The cotangents are (angular, linear) on each frame's local tangent. The q_bar, v_bar and
-    // a_bar outputs must be zero-initialized. The pose cotangents use force_cotangent as storage.
+    // The cotangents are (angular, linear) on each frame's local twist (pose_bar) and on the
+    // velocities/accelerations expressed in `reference`. The q_bar, v_bar and a_bar outputs must
+    // be zero-initialized. The pose cotangents use force_cotangent as storage.
     template <class Context>
     ARTICULUS_HD void frame_kinematics_vjp(Context& context, const int* frames, int frame_count,
         const int* support, int support_count, const typename Context::scalar_type* pose_bar,
         const typename Context::scalar_type* velocity_bar,
-        const typename Context::scalar_type* acceleration_bar)
+        const typename Context::scalar_type* acceleration_bar,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
         using value_type = typename Context::value_type;
+        const bool expressed = reference != ReferenceFrame::Local;
+        const bool need_pose_bar = pose_bar != nullptr
+            || (expressed && (velocity_bar != nullptr || acceleration_bar != nullptr));
         for (int index = 0; index < support_count; ++index) {
             const int body = support[index];
             context.velocity_cotangent(body) = SpatialForce<value_type> { };
@@ -36,19 +41,49 @@ namespace articulus::detail::algorithm_core
             const int frame = frames[index];
             const int parent = context.frame_parent(frame);
             const auto transform = context.frame_transform(frame);
-            if (pose_bar != nullptr) {
-                const auto seed
-                    = transform.apply_force_to_parent(context.load_frame_force(pose_bar, index));
+            if (!expressed) {
+                if (pose_bar != nullptr) {
+                    const auto seed = transform.apply_force_to_parent(
+                        context.load_frame_force(pose_bar, index));
+                    context.force_cotangent(parent)
+                        += SpatialMotion<value_type> { seed.torque, seed.force };
+                }
+                if (velocity_bar != nullptr) {
+                    context.velocity_cotangent(parent) += transform.apply_force_to_parent(
+                        context.load_frame_force(velocity_bar, index));
+                }
+                if (acceleration_bar != nullptr) {
+                    context.acceleration_cotangent(parent) += transform.apply_force_to_parent(
+                        context.load_frame_force(acceleration_bar, index));
+                }
+                continue;
+            }
+            SpatialForce<value_type> twist_bar
+                = (pose_bar != nullptr) ? context.load_frame_force(pose_bar, index)
+                                        : SpatialForce<value_type> { };
+            if (velocity_bar != nullptr || acceleration_bar != nullptr) {
+                const auto world = frame_world_pose(context, frame);
+                if (velocity_bar != nullptr) {
+                    const auto v_local = transform.apply_motion(context.velocity(parent));
+                    const auto [v_bar_local, v_twist_bar] = express_motion_cotangent(
+                        v_local, context.load_frame_force(velocity_bar, index), world, reference);
+                    context.velocity_cotangent(parent)
+                        += transform.apply_force_to_parent(v_bar_local);
+                    twist_bar += v_twist_bar;
+                }
+                if (acceleration_bar != nullptr) {
+                    const auto a_local = transform.apply_motion(context.acceleration(parent));
+                    const auto [a_bar_local, a_twist_bar] = express_motion_cotangent(a_local,
+                        context.load_frame_force(acceleration_bar, index), world, reference);
+                    context.acceleration_cotangent(parent)
+                        += transform.apply_force_to_parent(a_bar_local);
+                    twist_bar += a_twist_bar;
+                }
+            }
+            if (need_pose_bar) {
+                const auto seed = transform.apply_force_to_parent(twist_bar);
                 context.force_cotangent(parent)
                     += SpatialMotion<value_type> { seed.torque, seed.force };
-            }
-            if (velocity_bar != nullptr) {
-                context.velocity_cotangent(parent) += transform.apply_force_to_parent(
-                    context.load_frame_force(velocity_bar, index));
-            }
-            if (acceleration_bar != nullptr) {
-                context.acceleration_cotangent(parent) += transform.apply_force_to_parent(
-                    context.load_frame_force(acceleration_bar, index));
             }
         }
         for (int index = support_count - 1; index >= 0; --index) {
@@ -59,7 +94,7 @@ namespace articulus::detail::algorithm_core
             if (velocity_bar != nullptr || acceleration_bar != nullptr) {
                 reverse_forward_velocity_of_body(context, body);
             }
-            if (pose_bar != nullptr) {
+            if (need_pose_bar) {
                 const auto& stored = context.force_cotangent(body);
                 const SpatialForce<value_type> cotangent { stored.angular, stored.linear };
                 const int vjp_dimension = context.vjp_dimension(body);
@@ -78,19 +113,23 @@ namespace articulus::detail::algorithm_core
     }
 
     // The per-chain scratch: minv_world_transform(body) holds X_f<-body while going up. q_bar must
-    // be zero-initialized.
+    // be zero-initialized. `jacobian_bar` is the cotangent of the target Jacobian in `reference`.
     template <class Context, class Target>
     ARTICULUS_HD void target_jacobian_vjp(Context& context, const Target& target,
-        const int* support, int support_count, const typename Context::scalar_type* jacobian_bar)
+        const int* support, int support_count, const typename Context::scalar_type* jacobian_bar,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
         using value_type = typename Context::value_type;
+        const bool expressed = reference != ReferenceFrame::Local;
         auto transform = target.transform(context);
         for (int index = support_count - 1; index >= 0; --index) {
             const int body = support[index];
             context.minv_world_transform(body) = transform;
             transform = decltype(transform)::compose(transform, context.xup(body));
         }
+        const auto world = expressed ? transform.to_pose() : SE3<value_type> { };
         SpatialForce<value_type> above { };
+        SpatialForce<value_type> total_twist_bar { };
         for (int index = 0; index < support_count; ++index) {
             const int body = support[index];
             const auto& to_frame = context.minv_world_transform(body);
@@ -104,11 +143,31 @@ namespace articulus::detail::algorithm_core
                     jacobian_bar, context.jacobian_coordinate(body, column));
                 cotangent.torque = cotangent.torque * weight;
                 cotangent.force = cotangent.force * weight;
+                if (expressed) {
+                    const auto [local_bar, twist_bar]
+                        = express_motion_cotangent(J, cotangent, world, reference);
+                    cotangent = local_bar;
+                    total_twist_bar += twist_bar;
+                }
                 const auto contribution = cross_force(J, cotangent);
                 own.torque -= contribution.torque;
                 own.force -= contribution.force;
             }
             above += own;
+        }
+        if (expressed && support_count > 0) {
+            auto w = target.transform(context).apply_force_to_parent(total_twist_bar);
+            for (int index = support_count - 1; index >= 0; --index) {
+                const int body = support[index];
+                const int dimension = context.vjp_dimension(body);
+                for (int column = 0; column < dimension; ++column) {
+                    context.accumulate_q_bar(body, column,
+                        motion_force_dot(context.joint_subspace(body, column), w));
+                }
+                if (index > 0) {
+                    w = context.xup(body).apply_force_to_parent(w);
+                }
+            }
         }
     }
 

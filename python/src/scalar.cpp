@@ -1028,7 +1028,8 @@ namespace articulus_py
                 "frame_kinematics_jvp",
                 [](Handle& h, const In1<T>& q, const std::vector<int>& frames, const In1<T>& dq,
                     const std::optional<In1<T>>& v, const std::optional<In1<T>>& dv,
-                    const std::optional<In1<T>>& a, const std::optional<In1<T>>& da, W* workspace) {
+                    const std::optional<In1<T>>& a, const std::optional<In1<T>>& da, W* workspace,
+                    ReferenceFrame reference) {
                     require_size(q, nq(h), "q");
                     require_size(dq, nv(h), "dq");
                     require_size(v, nv(h), "v");
@@ -1044,23 +1045,25 @@ namespace articulus_py
                         a ? a->data() : nullptr, dq.data(), dv ? dv->data() : nullptr,
                         da ? da->data() : nullptr, frames.data(), static_cast<int>(count),
                         pose.data(), dv ? velocity.data() : nullptr,
-                        a ? acceleration.data() : nullptr);
+                        a ? acceleration.data() : nullptr, static_cast<T*>(nullptr),
+                        static_cast<T*>(nullptr), static_cast<T*>(nullptr), reference);
                     return nb::make_tuple(make_matrix(pose, count, 6, false),
                         dv ? make_matrix(velocity, count, 6, false) : nb::none(),
                         a ? make_matrix(acceleration, count, 6, false) : nb::none());
                 },
                 "model"_a, "q"_a, "frames"_a, "dq"_a, "v"_a = none, "dv"_a = none, "a"_a = none,
                 "da"_a = none, nb::kw_only(), "workspace"_a = none,
-                "Analytical tangents of frame_kinematics: (pose_tangent, velocity_tangent, "
-                "acceleration_tangent), each (frames, 6) or None. A pose's tangent is the frame's "
-                "local twist.");
+                "reference"_a = ReferenceFrame::Local,
+                "Analytical tangents of frame_kinematics in `reference`: (pose_tangent, "
+                "velocity_tangent, acceleration_tangent), each (frames, 6) or None. A pose's "
+                "tangent is the frame's local twist.");
             m.def(
                 "frame_kinematics_vjp",
                 [](Handle& h, const In1<T>& q, const std::vector<int>& frames,
                     const std::optional<In2<T>>& pose_bar,
                     const std::optional<In2<T>>& velocity_bar,
                     const std::optional<In2<T>>& acceleration_bar, const std::optional<In1<T>>& v,
-                    const std::optional<In1<T>>& a, W* workspace) {
+                    const std::optional<In1<T>>& a, W* workspace, ReferenceFrame reference) {
                     require_size(q, nq(h), "q");
                     require_shape(pose_bar, frames.size(), 6, "pose_bar");
                     require_shape(velocity_bar, frames.size(), 6, "velocity_bar");
@@ -1079,69 +1082,76 @@ namespace articulus_py
                         pose_bar ? pose_bar->data() : nullptr,
                         velocity_bar ? velocity_bar->data() : nullptr,
                         acceleration_bar ? acceleration_bar->data() : nullptr, q_bar.data,
-                        v_bar.data, a_bar.data);
+                        v_bar.data, a_bar.data, reference);
                     return nb::make_tuple(q_bar.object, v_bar.object, a_bar.object);
                 },
                 "model"_a, "q"_a, "frames"_a, "pose_bar"_a = none, "velocity_bar"_a = none,
                 "acceleration_bar"_a = none, "v"_a = none, "a"_a = none, nb::kw_only(),
-                "workspace"_a = none,
-                "Analytical cotangents of frame_kinematics, each given bar (frames, 6): (q_bar, "
-                "v_bar, a_bar).");
+                "workspace"_a = none, "reference"_a = ReferenceFrame::Local,
+                "Analytical cotangents of frame_kinematics in `reference`, each given bar "
+                "(frames, 6): (q_bar, v_bar, a_bar).");
             m.def(
                 "frame_jacobian_jvp",
-                [](Handle& h, const In1<T>& q, const In1<T>& dq, int frame, W* workspace) {
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, int frame, W* workspace,
+                    ReferenceFrame reference) {
                     require_size(q, nq(h), "q");
                     require_size(dq, nv(h), "dq");
                     Owned<T> J(nv(h) * 6), dJ(nv(h) * 6);
                     articulus::frame_jacobian_jvp(h.model, pick_workspace(h, workspace), q.data(),
-                        dq.data(), frame, J.data(), dJ.data());
+                        dq.data(), frame, J.data(), dJ.data(), reference);
                     return nb::make_tuple(
                         make_matrix(J, 6, nv(h), true), make_matrix(dJ, 6, nv(h), true));
                 },
                 "model"_a, "q"_a, "dq"_a, "frame"_a, nb::kw_only(), "workspace"_a = none,
-                "A frame's local (6, nv) Jacobian and its analytical tangent along dq.");
+                "reference"_a = ReferenceFrame::Local,
+                "A frame's (6, nv) Jacobian in `reference` and its analytical tangent along dq.");
             m.def(
                 "frame_jacobian_vjp",
-                [](Handle& h, const In1<T>& q, int frame, const In2<T>& jacobian_bar,
-                    W* workspace) {
+                [](Handle& h, const In1<T>& q, int frame, const In2<T>& jacobian_bar, W* workspace,
+                    ReferenceFrame reference) {
                     require_size(q, nq(h), "q");
                     require(jacobian_bar.shape(0) == nv(h) && jacobian_bar.shape(1) == 6,
                         "jacobian_bar must have shape (nv, 6)");
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     articulus::frame_jacobian_vjp(h.model, pick_workspace(h, workspace), q.data(),
-                        frame, jacobian_bar.data(), q_bar.data);
+                        frame, jacobian_bar.data(), q_bar.data, reference);
                     return q_bar.object;
                 },
                 "model"_a, "q"_a, "frame"_a, "jacobian_bar"_a, nb::kw_only(), "workspace"_a = none,
-                "The q cotangent of a frame's local Jacobian, for a cotangent (nv, 6) on its "
-                "columns, without any second-order tensor.");
+                "reference"_a = ReferenceFrame::Local,
+                "The q cotangent of a frame's Jacobian in `reference`, for a cotangent (nv, 6) on "
+                "its columns, without any second-order tensor.");
             m.def(
                 "body_jacobian_jvp",
-                [](Handle& h, const In1<T>& q, const In1<T>& dq, int body, W* workspace) {
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, int body, W* workspace,
+                    ReferenceFrame reference) {
                     require_size(q, nq(h), "q");
                     require_size(dq, nv(h), "dq");
                     Owned<T> J(nv(h) * 6), dJ(nv(h) * 6);
                     articulus::body_jacobian_jvp(h.model, pick_workspace(h, workspace), q.data(),
-                        dq.data(), body, J.data(), dJ.data());
+                        dq.data(), body, J.data(), dJ.data(), reference);
                     return nb::make_tuple(
                         make_matrix(J, 6, nv(h), true), make_matrix(dJ, 6, nv(h), true));
                 },
                 "model"_a, "q"_a, "dq"_a, "body"_a, nb::kw_only(), "workspace"_a = none,
-                "A body's local (6, nv) Jacobian and its analytical tangent along dq.");
+                "reference"_a = ReferenceFrame::Local,
+                "A body's (6, nv) Jacobian in `reference` and its analytical tangent along dq.");
             m.def(
                 "body_jacobian_vjp",
-                [](Handle& h, const In1<T>& q, int body, const In2<T>& jacobian_bar, W* workspace) {
+                [](Handle& h, const In1<T>& q, int body, const In2<T>& jacobian_bar, W* workspace,
+                    ReferenceFrame reference) {
                     require_size(q, nq(h), "q");
                     require(jacobian_bar.shape(0) == nv(h) && jacobian_bar.shape(1) == 6,
                         "jacobian_bar must have shape (nv, 6)");
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     articulus::body_jacobian_vjp(h.model, pick_workspace(h, workspace), q.data(),
-                        body, jacobian_bar.data(), q_bar.data);
+                        body, jacobian_bar.data(), q_bar.data, reference);
                     return q_bar.object;
                 },
                 "model"_a, "q"_a, "body"_a, "jacobian_bar"_a, nb::kw_only(), "workspace"_a = none,
-                "The q cotangent of a body's local Jacobian, for a cotangent (nv, 6) on its "
-                "columns, without any second-order tensor.");
+                "reference"_a = ReferenceFrame::Local,
+                "The q cotangent of a body's Jacobian in `reference`, for a cotangent (nv, 6) on "
+                "its columns, without any second-order tensor.");
             m.def(
                 "nonlinear_effects",
                 [](Handle& h, const In1<T>& q, const In1<T>& v,

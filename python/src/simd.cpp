@@ -1047,7 +1047,7 @@ namespace articulus_py
                     const std::optional<In3<T>>& pose_bar,
                     const std::optional<In3<T>>& velocity_bar,
                     const std::optional<In3<T>>& acceleration_bar, const std::optional<In2<T>>& v,
-                    const std::optional<In2<T>>& a, bool release_gil) {
+                    const std::optional<In2<T>>& a, ReferenceFrame reference, bool release_gil) {
                     require_shape(v, b.robots(), b.nv(), "v");
                     require_shape(a, b.robots(), b.nv(), "a");
                     require_shape(q, b.robots(), b.nq(), "q");
@@ -1072,48 +1072,49 @@ namespace articulus_py
                             static_cast<int>(frames.size()), pose_bar ? pose_bar->data() : nullptr,
                             velocity_bar ? velocity_bar->data() : nullptr,
                             acceleration_bar ? acceleration_bar->data() : nullptr, q_bar.data(),
-                            v_bar.data(), a_bar.data());
+                            v_bar.data(), a_bar.data(), reference);
                     });
                     return nb::make_tuple(q_bar.object, v_bar.object, a_bar.object);
                 },
                 "workspace"_a, "q"_a, "frames"_a, "pose_bar"_a = none, "velocity_bar"_a = none,
                 "acceleration_bar"_a = none, "v"_a = none, "a"_a = none, nb::kw_only(),
-                "release_gil"_a = true,
-                "Analytical cotangents of frame_kinematics, each given bar (batch, frames, 6), a "
-                "pose's on its local twist: (q_bar, v_bar, a_bar), each (batch, nv).");
+                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "Analytical cotangents of frame_kinematics in `reference`, each given bar (batch, "
+                "frames, 6), a pose's on its local twist: (q_bar, v_bar, a_bar), each (batch, "
+                "nv).");
             sub.def(
                 "frame_jacobian_vjp",
                 [](B& b, const In2<T>& q, int frame, const JacobianIn<T>& jacobian_bar,
-                    bool release_gil) {
+                    ReferenceFrame reference, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const JacobianColumns<T> columns(b, jacobian_bar, "jacobian_bar");
                     VecOut<T> q_bar(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::frame_jacobian_vjp(
-                            b.model(), b.workspace, pq, frame, columns.data(), q_bar.data());
+                        simd::frame_jacobian_vjp(b.model(), b.workspace, pq, frame, columns.data(),
+                            q_bar.data(), reference);
                     });
                     return q_bar.object;
                 },
                 "workspace"_a, "q"_a, "frame"_a, "jacobian_bar"_a, nb::kw_only(),
-                "release_gil"_a = true,
-                "The q cotangent (batch, nv) of a frame's local Jacobian, for a cotangent "
-                "(batch, 6, nv) on it, without any second-order tensor.");
+                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "The q cotangent (batch, nv) of a frame's Jacobian in `reference`, for a "
+                "cotangent (batch, 6, nv) on it, without any second-order tensor.");
             sub.def(
                 "body_jacobian_vjp",
                 [](B& b, const In2<T>& q, int body, const JacobianIn<T>& jacobian_bar,
-                    bool release_gil) {
+                    ReferenceFrame reference, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const JacobianColumns<T> columns(b, jacobian_bar, "jacobian_bar");
                     VecOut<T> q_bar(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::body_jacobian_vjp(
-                            b.model(), b.workspace, pq, body, columns.data(), q_bar.data());
+                        simd::body_jacobian_vjp(b.model(), b.workspace, pq, body, columns.data(),
+                            q_bar.data(), reference);
                     });
                     return q_bar.object;
                 },
                 "workspace"_a, "q"_a, "body"_a, "jacobian_bar"_a, nb::kw_only(),
-                "release_gil"_a = true,
-                "The q cotangent (batch, nv) of a body's local Jacobian, for a cotangent "
+                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "The q cotangent (batch, nv) of a body's Jacobian in `reference`, for a cotangent "
                 "(batch, 6, nv) on it, without any second-order tensor.");
             sub.def(
                 "frame_jacobian_jvp",

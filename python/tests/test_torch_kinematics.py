@@ -270,7 +270,8 @@ def test_backward_refuses_changed_parameters(device):
         com.sum().backward()
 
 
-def test_scalar_and_batch_bindings():
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_scalar_and_batch_bindings(reference):
     import articulus.batch as batch
     model = fixed_base_model()
     frames = frames_of(model)
@@ -278,25 +279,32 @@ def test_scalar_and_batch_bindings():
     rng = np.random.default_rng(3)
     q, v, a = rng.uniform(-0.5, 0.5, (3, count, model.nv))
     workspace = batch.BatchWorkspace(model, count)
-    pose, velocity, acceleration = batch.frame_kinematics(workspace, q, frames, v, a)
+    pose, velocity, acceleration = batch.frame_kinematics(workspace, q, frames, v, a, reference=reference)
     assert pose.shape == (count, 2, 12) and velocity.shape == (count, 2, 6)
     pose_bar, velocity_bar, acceleration_bar = rng.uniform(-1, 1, (3, count, 2, 6))
-    q_bar, v_bar, a_bar = batch.frame_kinematics_vjp(workspace, q, frames, pose_bar, velocity_bar, acceleration_bar, v, a)
+    q_bar, v_bar, a_bar = batch.frame_kinematics_vjp(
+        workspace, q, frames, pose_bar, velocity_bar, acceleration_bar, v, a, reference=reference)
     dq, dv, da = rng.uniform(-1, 1, (3, count, model.nv))
     pose_t, velocity_t, acceleration_t = batch.frame_kinematics_jvp(workspace, q, frames, dq, v, dv, a, da)
     for i in range(count):
-        expected = arti.frame_kinematics(model, q[i], frames, v[i], a[i])
+        expected = arti.frame_kinematics(model, q[i], frames, v[i], a[i], reference=reference)
         np.testing.assert_allclose(pose[i], expected[0], atol=1e-10)
         np.testing.assert_allclose(velocity[i], expected[1], atol=1e-10)
         np.testing.assert_allclose(acceleration[i], expected[2], atol=1e-10)
-        tangents = arti.frame_kinematics_jvp(model, q[i], frames, dq[i], v[i], dv[i], a[i], da[i])
-        np.testing.assert_allclose(pose_t[i], tangents[0], atol=1e-10)
-        np.testing.assert_allclose(velocity_t[i], tangents[1], atol=1e-10)
-        np.testing.assert_allclose(acceleration_t[i], tangents[2], atol=1e-10)
-        cotangents = arti.frame_kinematics_vjp(model, q[i], frames, pose_bar[i], velocity_bar[i], acceleration_bar[i], v[i], a[i])
+        tangents = arti.frame_kinematics_jvp(model, q[i], frames, dq[i], v[i], dv[i], a[i], da[i], reference=reference)
+        if reference == arti.ReferenceFrame.LOCAL:
+            np.testing.assert_allclose(pose_t[i], tangents[0], atol=1e-10)
+            np.testing.assert_allclose(velocity_t[i], tangents[1], atol=1e-10)
+            np.testing.assert_allclose(acceleration_t[i], tangents[2], atol=1e-10)
+        cotangents = arti.frame_kinematics_vjp(
+            model, q[i], frames, pose_bar[i], velocity_bar[i], acceleration_bar[i], v[i], a[i], reference=reference)
         np.testing.assert_allclose(q_bar[i], cotangents[0], atol=1e-10)
         np.testing.assert_allclose(v_bar[i], cotangents[1], atol=1e-10)
         np.testing.assert_allclose(a_bar[i], cotangents[2], atol=1e-10)
+        lhs = q_bar[i] @ dq[i] + v_bar[i] @ dv[i] + a_bar[i] @ da[i]
+        rhs = (np.sum(pose_bar[i] * tangents[0]) + np.sum(velocity_bar[i] * tangents[1])
+               + np.sum(acceleration_bar[i] * tangents[2]))
+        assert abs(lhs - rhs) < 1e-10
     com_bar = rng.uniform(-1, 1, (count, 3))
     com_q_bar = batch.center_of_mass_vjp(workspace, q, com_bar)
     for i in range(count):
@@ -304,7 +312,8 @@ def test_scalar_and_batch_bindings():
 
 
 @pytest.mark.parametrize("make_model", [fixed_base_model, floating_model])
-def test_batch_jacobian_vjps_match_the_scalar_library(make_model):
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_batch_jacobian_vjps_match_the_scalar_library(make_model, reference):
     import articulus.batch as batch
     model = make_model()
     count = 5
@@ -313,15 +322,17 @@ def test_batch_jacobian_vjps_match_the_scalar_library(make_model):
     workspace = batch.BatchWorkspace(model, count)
     jacobian_bar = rng.uniform(-1, 1, (count, 6, model.nv))     # the shape frame_jacobian returns
     frame, body = frames_of(model)[0], model.num_bodies - 1
-    frame_q_bar = batch.frame_jacobian_vjp(workspace, q, frame, jacobian_bar)
-    body_q_bar = batch.body_jacobian_vjp(workspace, q, body, jacobian_bar)
+    frame_q_bar = batch.frame_jacobian_vjp(workspace, q, frame, jacobian_bar, reference=reference)
+    body_q_bar = batch.body_jacobian_vjp(workspace, q, body, jacobian_bar, reference=reference)
     assert frame_q_bar.shape == (count, model.nv)
     for i in range(count):
         bar = np.ascontiguousarray(jacobian_bar[i].T)
-        np.testing.assert_allclose(frame_q_bar[i], arti.frame_jacobian_vjp(model, q[i], frame, bar), atol=1e-10)
-        np.testing.assert_allclose(body_q_bar[i], arti.body_jacobian_vjp(model, q[i], body, bar), atol=1e-10)
+        np.testing.assert_allclose(
+            frame_q_bar[i], arti.frame_jacobian_vjp(model, q[i], frame, bar, reference=reference), atol=1e-10)
+        np.testing.assert_allclose(
+            body_q_bar[i], arti.body_jacobian_vjp(model, q[i], body, bar, reference=reference), atol=1e-10)
     with pytest.raises(ValueError, match="shape"):
-        batch.frame_jacobian_vjp(workspace, q, frame, np.zeros((count, 6, model.nv + 1)))
+        batch.frame_jacobian_vjp(workspace, q, frame, np.zeros((count, 6, model.nv + 1)), reference=reference)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -430,18 +441,39 @@ def test_frame_jacobian_forward_mode_is_the_adjoint_of_reverse(device, reference
     assert abs(float((q.grad * dq).sum() - (tangent * weight).sum())) < 1e-9
 
 
-def test_frame_jacobian_scalar_bindings_against_differences():
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_body_jacobian_values_and_gradcheck(device, reference):
+    model = fixed_base_model()
+    body = model.num_bodies - 1
+    count = 2
+    q = leaf((count, model.nv), device, 1)
+    jacobian = at.body_jacobian(model, q, body, reference=reference)
+    assert jacobian.shape == (count, 6, model.nv)
+    for i in range(count):
+        np.testing.assert_allclose(to_numpy(jacobian)[i], arti.body_jacobian(model, to_numpy(q)[i], body, reference), atol=1e-10)
+    assert torch.autograd.gradcheck(lambda q: at.body_jacobian(model, q, body, reference=reference), (q,), eps=1e-6, atol=1e-5, rtol=1e-4,
+                                    check_forward_ad=True)
+
+
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_frame_jacobian_scalar_bindings_against_differences(reference):
     model = floating_model()
     frame = frames_of(model)[0]
+    body = model.num_bodies - 1
     rng = np.random.default_rng(4)
     q = arti.random_configuration(model, seed=4)
     dq = rng.uniform(-1, 1, model.nv)
-    jacobian, tangent = arti.frame_jacobian_jvp(model, q, dq, frame)
-    np.testing.assert_allclose(jacobian, arti.frame_jacobian(model, q, frame), atol=1e-12)
+    jacobian, tangent = arti.frame_jacobian_jvp(model, q, dq, frame, reference=reference)
+    np.testing.assert_allclose(jacobian, arti.frame_jacobian(model, q, frame, reference), atol=1e-12)
     step = 1e-6
-    plus = arti.frame_jacobian(model, arti.integrate(model, q, dq, step), frame)
-    minus = arti.frame_jacobian(model, arti.integrate(model, q, dq, -step), frame)
+    plus = arti.frame_jacobian(model, arti.integrate(model, q, dq, step), frame, reference)
+    minus = arti.frame_jacobian(model, arti.integrate(model, q, dq, -step), frame, reference)
     np.testing.assert_allclose(tangent, (plus - minus) / (2 * step), atol=1e-6)
     W = rng.uniform(-1, 1, (model.nv, 6))
-    q_bar = arti.frame_jacobian_vjp(model, q, frame, W)
+    q_bar = arti.frame_jacobian_vjp(model, q, frame, W, reference=reference)
     assert abs(q_bar @ dq - np.sum(W.T * tangent)) < 1e-10
+    bJ, bdJ = arti.body_jacobian_jvp(model, q, dq, body, reference=reference)
+    np.testing.assert_allclose(bJ, arti.body_jacobian(model, q, body, reference), atol=1e-12)
+    bq_bar = arti.body_jacobian_vjp(model, q, body, W, reference=reference)
+    assert abs(bq_bar @ dq - np.sum(W.T * bdJ)) < 1e-10

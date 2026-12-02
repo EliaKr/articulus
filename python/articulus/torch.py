@@ -2258,7 +2258,19 @@ def _rotation_to_quaternion(torch, rotation):
 # and of the placement, whose tangent is the frame's body twist xi: dR = R [xi_angular]x and
 # dp = R xi_linear. Every array is (..., 6) (or (..., 3, 3) and (..., 3) for R and p), broadcasting.
 def _rotate(rotation, vector):
-    return (rotation @ vector[..., None])[..., 0]
+    # Avoid PyTorch's cuBLAS batched 3x3 matmul path on CUDA (which wastes tiles and copies
+    # broadcast rotations) and avoid broadcast-matmul overhead on CPU.
+    if rotation.is_cuda:
+        return (rotation * vector[..., None, :]).sum(dim=-1)
+    return (rotation[..., :, 0] * vector[..., 0:1]
+            + rotation[..., :, 1] * vector[..., 1:2]
+            + rotation[..., :, 2] * vector[..., 2:3])
+
+
+def _mat3_mul(a, b):
+    if a.is_cuda:
+        return (a[..., :, :, None] * b[..., None, :, :]).sum(dim=-2)
+    return a @ b
 
 
 def _cross(torch, a, b):
@@ -2296,31 +2308,19 @@ def _expressed_tangent(torch, reference, rotation, translation, local, local_tan
     return torch.cat([d_angular, d_linear], dim=-1)
 
 
-def _expressed_cotangent(torch, reference, rotation, translation, local, grad):
-    """(local_bar, rotation_bar, translation_bar) for the cotangent `grad` of the expressed motion,
-    each the shape of local, rotation (broadcast to local's batch) and translation."""
-    grad_angular, grad_linear = grad[..., :3], grad[..., 3:]
-    translation_bar = None
-    if reference == ReferenceFrame.WORLD:
-        # linear += p x u with u = R w.
-        grad_angular = grad_angular + _cross(torch, grad_linear, translation)
-        translation_bar = _cross(torch, _rotate(rotation, local[..., :3]), grad_linear)
-    transpose = rotation.transpose(-1, -2)
-    local_bar = torch.cat([_rotate(transpose, grad_angular), _rotate(transpose, grad_linear)],
-                          dim=-1)
-    rotation_bar = (grad_angular[..., :, None] * local[..., None, :3]
-                    + grad_linear[..., :, None] * local[..., None, 3:])
-    return local_bar, rotation_bar, translation_bar
-
-
 def _twist_cotangent(torch, rotation, rotation_bar, translation_bar):
     """The body twist's cotangent of a placement's cotangents (either may be None): a
     perturbation (theta, u) of the twist moves R by R [theta]x and p by R u."""
     parts = []
     if rotation_bar is not None:
-        m = rotation.transpose(-1, -2) @ rotation_bar
-        parts.append(torch.stack([m[..., 2, 1] - m[..., 1, 2], m[..., 0, 2] - m[..., 2, 0],
-                                  m[..., 1, 0] - m[..., 0, 1]], dim=-1))
+        if rotation.is_cuda:
+            # vee(R^T B - B^T R) = sum_k (B_k x R_k), avoiding transposed 3x3 cuBLAS bmm.
+            rb, r = torch.broadcast_tensors(rotation_bar, rotation)
+            parts.append(torch.linalg.cross(rb, r, dim=-1).sum(dim=-2))
+        else:
+            m = rotation.transpose(-1, -2) @ rotation_bar
+            parts.append(torch.stack([m[..., 2, 1] - m[..., 1, 2], m[..., 0, 2] - m[..., 2, 0],
+                                      m[..., 1, 0] - m[..., 0, 1]], dim=-1))
     else:
         parts.append(torch.zeros_like(rotation[..., 0]))
     if translation_bar is not None:
@@ -2371,19 +2371,6 @@ def _frame_cotangents(torch, ctx, outputs, grads):
             add(_twist_cotangent(torch, ctx.rotation, rotation_bar, translation_bar))
     velocity_bar = grads.pop(0) if "velocity" in outputs else None
     acceleration_bar = grads.pop(0) if "acceleration" in outputs else None
-    if ctx.reference != ReferenceFrame.LOCAL:
-        # The motions' cotangents are of their expressions: the local ones' and the placement's.
-        locals_bar = []
-        for bar, local in zip((velocity_bar, acceleration_bar), _local_motions(torch, ctx)):
-            if bar is None:
-                locals_bar.append(None)
-                continue
-            local_bar, rotation_bar, translation_bar = _expressed_cotangent(
-                torch, ctx.reference, ctx.reference_rotation, ctx.reference_translation, local,
-                bar.reshape(batch, count, 6))
-            add(_twist_cotangent(torch, ctx.reference_rotation, rotation_bar, translation_bar))
-            locals_bar.append(local_bar)
-        velocity_bar, acceleration_bar = locals_bar
     flat = [None if bar is None else bar.reshape(batch, count * 6).contiguous()
             for bar in (pose_bar, velocity_bar, acceleration_bar)]
     return tuple(flat)
@@ -2401,7 +2388,7 @@ def _frame_tangents(torch, ctx, outputs, pose_tangent, velocity_tangent, acceler
         x, y, z = angular[..., 0], angular[..., 1], angular[..., 2]
         zero = torch.zeros_like(x)
         skew = torch.stack([zero, -z, y, z, zero, -x, -y, x, zero], dim=-1).reshape(batch, count, 3, 3)
-        results += [ctx.rotation @ skew, (ctx.rotation @ linear[..., None])[..., 0]]
+        results += [_mat3_mul(ctx.rotation, skew), _rotate(ctx.rotation, linear)]
     locals_ = (None, None) if ctx.reference == ReferenceFrame.LOCAL else _local_motions(torch, ctx)
     for name, tangent, local in (("velocity", velocity_tangent, locals_[0]),
                                  ("acceleration", acceleration_tangent, locals_[1])):
@@ -2496,21 +2483,23 @@ def _frame_kinematics(q, v, a, frames, reference, model, spec):
 
 
 @_native("frame_kinematics_vjp(Tensor q, Tensor? v, Tensor? a, Tensor? pose_bar, "
-         "Tensor? velocity_bar, Tensor? acceleration_bar, int[] frames, int model, int spec) "
-         "-> (Tensor, Tensor, Tensor)",
-         lambda q, v, a, *bars_frames_model_spec: (
-             q.new_empty(q.shape[0], _OBJECTS[bars_frames_model_spec[-2]].nv),
-             q.new_empty(q.shape[0], _width(v, _OBJECTS[bars_frames_model_spec[-2]].nv)),
-             q.new_empty(q.shape[0], _width(a, _OBJECTS[bars_frames_model_spec[-2]].nv))))
-def _frame_kinematics_vjp(q, v, a, pose_bar, velocity_bar, acceleration_bar, frames, model, spec):
+         "Tensor? velocity_bar, Tensor? acceleration_bar, int[] frames, int reference, int model, "
+         "int spec) -> (Tensor, Tensor, Tensor)",
+         lambda q, v, a, *rest: (
+             q.new_empty(q.shape[0], _OBJECTS[rest[-2]].nv),
+             q.new_empty(q.shape[0], _width(v, _OBJECTS[rest[-2]].nv)),
+             q.new_empty(q.shape[0], _width(a, _OBJECTS[rest[-2]].nv))))
+def _frame_kinematics_vjp(q, v, a, pose_bar, velocity_bar, acceleration_bar, frames, reference,
+                          model, spec):
     batch = _call_workspace(model, spec, q)
+    reference = _OBJECTS[reference]
     if q.is_cuda:
         stream = _stream(q)
         _upload_state(batch, stream, q, **{key: value for key, value in (("v", v), ("a", a))
                                            if value is not None})
         q_bar, v_bar, a_bar = _cuda.frame_kinematics_vjp_cuda(
             batch, frames, pose_bar=pose_bar, velocity_bar=velocity_bar,
-            acceleration_bar=acceleration_bar, stream=stream)
+            acceleration_bar=acceleration_bar, reference=reference, stream=stream)
     else:
         q_bar, v_bar, a_bar = (
             None if array is None else _from_host(array, q)
@@ -2518,7 +2507,7 @@ def _frame_kinematics_vjp(q, v, a, pose_bar, velocity_bar, acceleration_bar, fra
                 batch, _host_array(q), frames, pose_bar=_per_frame(pose_bar, frames),
                 velocity_bar=_per_frame(velocity_bar, frames),
                 acceleration_bar=_per_frame(acceleration_bar, frames),
-                v=_as_array(v), a=_as_array(a)))
+                v=_as_array(v), a=_as_array(a), reference=reference))
     return (q_bar, _optional(v_bar if v is not None else None, q),
             _optional(a_bar if a is not None else None, q))
 
@@ -2635,58 +2624,69 @@ def _frame_jacobian_jvp(q, dq, frame, jacobian, reference, model, spec):
     return values, tangent.reshape(shape)
 
 
-@_native("frame_jacobian_vjp(Tensor q, Tensor bar, int frame, int model, int spec) -> Tensor",
-         _model_shaped(3, _rows("nv")))
-def _frame_jacobian_vjp(q, bar, frame, model, spec):
+@_native("frame_jacobian_vjp(Tensor q, Tensor bar, int frame, int reference, int model, int spec) "
+         "-> Tensor",
+         _model_shaped(4, _rows("nv")))
+def _frame_jacobian_vjp(q, bar, frame, reference, model, spec):
     batch = _call_workspace(model, spec, q)
+    reference = _OBJECTS[reference]
     if q.is_cuda:
         stream = _stream(q)
         _upload_state(batch, stream, q)
-        return _cuda.frame_jacobian_vjp_cuda(batch, frame, bar.contiguous(), stream=stream)
+        return _cuda.frame_jacobian_vjp_cuda(
+            batch, frame, bar.contiguous(), reference=reference, stream=stream)
     return _from_host(_batch.frame_jacobian_vjp(
-        batch, _host_array(q), frame, _columns_bar(_host_array(bar), 6)), q)
+        batch, _host_array(q), frame, _columns_bar(_host_array(bar), 6), reference=reference), q)
 
 
-@_native("body_jacobian(Tensor q, int body, int model, int spec) -> Tensor",
-         _model_shaped(2, _rows("nv", 6)))
-def _body_jacobian(q, body, model, spec):
-    """A body's Jacobian in its own axes as (batch, nv, 6), the native columns."""
+@_native("body_jacobian(Tensor q, int body, int reference, int model, int spec) -> Tensor",
+         _model_shaped(3, _rows("nv", 6)))
+def _body_jacobian(q, body, reference, model, spec):
+    """A body's Jacobian in `reference` as (batch, nv, 6), the native columns."""
     batch = _call_workspace(model, spec, q)
+    reference = _OBJECTS[reference]
     if q.is_cuda:
         stream = _stream(q)
         _upload_state(batch, stream, q)
-        result = _cuda.body_jacobian_cuda(batch, body, stream=stream)
+        result = _cuda.body_jacobian_cuda(batch, body, reference=reference, stream=stream)
     else:
-        result = _from_host(_batch.body_jacobian(batch, _host_array(q), body), q)
+        result = _from_host(_batch.body_jacobian(batch, _host_array(q), body, reference), q)
     return result.reshape(q.shape[0], -1, 6)
 
 
-@_native("body_jacobian_jvp(Tensor q, Tensor dq, int body, int model, int spec) -> (Tensor, Tensor)",
-         _model_shaped(3, _rows("nv", 6), _rows("nv", 6)))
-def _body_jacobian_jvp(q, dq, body, model, spec):
-    """(J, dJ) of a body in its own axes along dq, (batch, nv, 6) each."""
+@_native("body_jacobian_jvp(Tensor q, Tensor dq, int body, int reference, int model, int spec) "
+         "-> (Tensor, Tensor)",
+         _model_shaped(4, _rows("nv", 6), _rows("nv", 6)))
+def _body_jacobian_jvp(q, dq, body, reference, model, spec):
+    """(J, dJ) of a body in `reference` along dq, (batch, nv, 6) each."""
     batch = _call_workspace(model, spec, q)
+    reference = _OBJECTS[reference]
     if q.is_cuda:
         stream = _stream(q)
         _upload_state(batch, stream, q, tangents={"dq": dq})
-        values, tangent = _cuda.body_jacobian_jvp_cuda(batch, body, stream=stream)
+        values, tangent = _cuda.body_jacobian_jvp_cuda(
+            batch, body, reference=reference, stream=stream)
     else:
-        values, tangent = _batch.body_jacobian_jvp(batch, _host_array(q), _host_array(dq), body)
+        values, tangent = _batch.body_jacobian_jvp(
+            batch, _host_array(q), _host_array(dq), body, reference=reference)
         values, tangent = _from_host(values, q), _from_host(tangent, q)
     shape = (q.shape[0], -1, 6)
     return values.reshape(shape), tangent.reshape(shape)
 
 
-@_native("body_jacobian_vjp(Tensor q, Tensor bar, int body, int model, int spec) -> Tensor",
-         _model_shaped(3, _rows("nv")))
-def _body_jacobian_vjp(q, bar, body, model, spec):
+@_native("body_jacobian_vjp(Tensor q, Tensor bar, int body, int reference, int model, int spec) "
+         "-> Tensor",
+         _model_shaped(4, _rows("nv")))
+def _body_jacobian_vjp(q, bar, body, reference, model, spec):
     batch = _call_workspace(model, spec, q)
+    reference = _OBJECTS[reference]
     if q.is_cuda:
         stream = _stream(q)
         _upload_state(batch, stream, q)
-        return _cuda.body_jacobian_vjp_cuda(batch, body, bar.contiguous(), stream=stream)
+        return _cuda.body_jacobian_vjp_cuda(
+            batch, body, bar.contiguous(), reference=reference, stream=stream)
     return _from_host(_batch.body_jacobian_vjp(
-        batch, _host_array(q), body, _columns_bar(_host_array(bar), 6)), q)
+        batch, _host_array(q), body, _columns_bar(_host_array(bar), 6), reference=reference), q)
 
 
 @_tracks_parameters
@@ -2729,7 +2729,8 @@ class _FrameKinematicsImpl:
         q_value, v, a = _FrameKinematicsImpl_saved(ctx, ctx.saved_tensors)
         pose_bar, velocity_bar, acceleration_bar = _frame_cotangents(torch, ctx, ctx.outputs, grads)
         q_bar, v_bar, a_bar = _call("frame_kinematics_vjp", q_value, v, a, pose_bar, velocity_bar,
-                                    acceleration_bar, ctx.frames, *ctx.native)
+                                    acceleration_bar, ctx.frames, _handle(ctx.reference),
+                                    *ctx.native)
         return (None, q_bar, v_bar if ctx.has_v else None, a_bar if ctx.has_a else None,
                 None, None, None, None, None)
 
@@ -2774,9 +2775,8 @@ def _frame_fused_outputs(torch, outputs, batch, count, pose, velocity, accelerat
         zero = torch.zeros_like(x)
         skew = torch.stack([zero, -z, y, z, zero, -x, -y, x, zero], dim=-1).reshape(
             batch, count, 3, 3)
-        results += [_forward_ad.make_dual(rotation.contiguous(), rotation @ skew),
-                    _forward_ad.make_dual(translation.contiguous(),
-                                          (rotation @ linear[..., None])[..., 0])]
+        results += [_forward_ad.make_dual(rotation.contiguous(), _mat3_mul(rotation, skew)),
+                    _forward_ad.make_dual(translation.contiguous(), _rotate(rotation, linear))]
     if "velocity" in outputs:
         results.append(_forward_ad.make_dual(
             velocity.reshape(batch, count, 6), velocity_tangent.reshape(batch, count, 6)))
@@ -2878,26 +2878,6 @@ def frame_kinematics(model: Any, q: Any, v: Any, a: Any, frames: Any, *,
     return SE3(value, carrier), velocity, acceleration
 
 
-# ---- frame Jacobians in a reference frame --------------------------------------------------------
-# J_ref's columns are the expressions of J's (see "motions in a reference frame"), all with the
-# frame's placement, whose twist along dq is J dq.
-def _reference_jacobian_vjp(torch, reference, rotation, translation, jacobian, grad):
-    """(J_bar, J^T xi_bar): the local Jacobian's cotangent, for the native VJP, and the q
-    cotangent of the placement, for the cotangent `grad` of J_ref."""
-    local_bar, rotation_bar, translation_bar = _expressed_cotangent(
-        torch, reference, rotation[:, None], translation[:, None], jacobian.transpose(1, 2),
-        grad.transpose(1, 2))
-    twist_bar = _twist_cotangent(
-        torch, rotation, rotation_bar.sum(dim=1),
-        None if translation_bar is None else translation_bar.sum(dim=1))
-    return local_bar.transpose(1, 2), torch.einsum("bij,bi->bj", jacobian, twist_bar)
-
-
-def _placement_of(pose):
-    """(R, p) from frame_kinematics' (batch, 12) poses (rotation row-major, then translation)."""
-    return pose[:, :9].reshape(-1, 3, 3), pose[:, 9:12]
-
-
 @_tracks_parameters
 class _FrameJacobianImpl:
     @staticmethod
@@ -2912,28 +2892,10 @@ class _FrameJacobianImpl:
         return jacobian if reference == ReferenceFrame.LOCAL else jacobian.contiguous()
 
     @staticmethod
-    def _local(ctx, q):
-        """(J, R, p) at q: the local Jacobian and the placement."""
-        jacobian = _call("frame_jacobian", q, ctx.frame, _handle(ReferenceFrame.LOCAL),
-                         *ctx.native)
-        pose, _, _ = _call("frame_kinematics", q, None, None, [ctx.frame],
-                           _handle(ReferenceFrame.LOCAL), *ctx.native)
-        rotation, translation = _placement_of(pose)
-        return jacobian.transpose(1, 2), rotation, translation
-
-    @staticmethod
     def backward(ctx, grad):
-        torch = _require_torch()
         q_value, = ctx.saved_tensors
-        placement_q_bar = None
-        if ctx.reference != ReferenceFrame.LOCAL:
-            jacobian, rotation, translation = _FrameJacobianImpl._local(ctx, q_value)
-            grad, placement_q_bar = _reference_jacobian_vjp(
-                torch, ctx.reference, rotation, translation, jacobian, grad)
         q_bar = _call("frame_jacobian_vjp", q_value, grad.transpose(1, 2).reshape(grad.shape[0], -1),
-                      ctx.frame, *ctx.native)
-        if placement_q_bar is not None:
-            q_bar = q_bar + placement_q_bar
+                      ctx.frame, _handle(ctx.reference), *ctx.native)
         return None, q_bar, None, None, None, None
 
     @staticmethod
@@ -2972,31 +2934,35 @@ def frame_jacobian(model: Any, q: Any, frame: int, *, reference: ReferenceFrame 
 @_tracks_parameters
 class _BodyJacobianImpl:
     @staticmethod
-    def forward(ctx, q_value, q_carrier, model, spec, body):
+    def forward(ctx, q_value, q_carrier, model, spec, body, reference):
         _bind(ctx, model, spec)
-        ctx.body = body
+        ctx.body, ctx.reference = body, reference
         ctx.save_for_backward(q_value)
         ctx.save_for_forward(q_value)
-        return _call("body_jacobian", q_value, body, *ctx.native).transpose(1, 2)
+        jacobian = _call("body_jacobian", q_value, body, _handle(reference),
+                         *ctx.native).transpose(1, 2)
+        return jacobian if reference == ReferenceFrame.LOCAL else jacobian.contiguous()
 
     @staticmethod
     def backward(ctx, grad):
         q_value, = ctx.saved_tensors
         q_bar = _call("body_jacobian_vjp", q_value, grad.transpose(1, 2).reshape(grad.shape[0], -1),
-                      ctx.body, *ctx.native)
-        return None, q_bar, None, None, None
+                      ctx.body, _handle(ctx.reference), *ctx.native)
+        return None, q_bar, None, None, None, None
 
     @staticmethod
     def jvp(ctx, _q_value, dq, *_):
         q_value, = ctx.saved_tensors
-        return _call("body_jacobian_jvp", q_value, dq, ctx.body, *ctx.native)[1].transpose(1, 2)
+        tangent = _call("body_jacobian_jvp", q_value, dq, ctx.body, _handle(ctx.reference),
+                        *ctx.native)[1].transpose(1, 2)
+        return tangent if ctx.reference == ReferenceFrame.LOCAL else tangent.contiguous()
 
 
-def body_jacobian(model: Any, q: Any, body: int, *, threads: int = 0, threads_per_block: int = 0,
-                  workspace: Any = None):
-    """A body's Jacobian in its own axes, `(batch, 6, nv)`, angular first, itself differentiable in
-    `q`, with closed-form JVPs and VJPs and no second-order tensor. For other references, add a
-    frame on the body and use `frame_jacobian`, which also has its differentiable placement."""
+def body_jacobian(model: Any, q: Any, body: int, *, reference: ReferenceFrame = ReferenceFrame.LOCAL,
+                  threads: int = 0, threads_per_block: int = 0, workspace: Any = None):
+    """A body's Jacobian in `reference`, `(batch, 6, nv)`, angular first, itself differentiable in
+    `q`, with closed-form JVPs and VJPs and no second-order tensor. `reference` as for
+    `frame_velocity`."""
     torch = _require_torch()
     body = int(body)
     num_bodies = _model_layout(model).num_bodies
@@ -3007,10 +2973,14 @@ def body_jacobian(model: Any, q: Any, body: int, *, threads: int = 0, threads_pe
     if unpacked:
         dq, = _tangents(torch, unpacked)
         q_primal = _forward_ad.unpack_dual(q_value).primal
-        jacobian, tangent = _call("body_jacobian_jvp", q_primal, dq, body,
+        jacobian, tangent = _call("body_jacobian_jvp", q_primal, dq, body, _handle(reference),
                                   _handle(model), _handle(spec))
-        return _forward_ad.make_dual(jacobian.transpose(1, 2), tangent.transpose(1, 2))
-    return _get_function(torch, _BodyJacobianImpl).apply(q_value, q_carrier, model, spec, body)
+        jacobian, tangent = jacobian.transpose(1, 2), tangent.transpose(1, 2)
+        if reference != ReferenceFrame.LOCAL:
+            jacobian, tangent = jacobian.contiguous(), tangent.contiguous()
+        return _forward_ad.make_dual(jacobian, tangent)
+    return _get_function(torch, _BodyJacobianImpl).apply(
+        q_value, q_carrier, model, spec, body, reference)
 
 
 @_tracks_parameters

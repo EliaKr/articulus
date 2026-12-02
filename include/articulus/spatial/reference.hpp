@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/spatial/force.hpp>
 #include <articulus/spatial/motion.hpp>
 
 #include <cstdint>
@@ -84,6 +85,45 @@ namespace articulus
         const auto dp_world = pose.rotation.act(twist.linear);
         return { d_angular,
             d_linear + dp_world.cross(w_world) + pose.translation.cross(d_angular) };
+    }
+
+    /** @brief Local-motion and frame-twist cotangents returned by `express_motion_cotangent`. */
+    template <class Force> struct ExpressedCotangent
+    {
+        Force local { };
+        Force twist { };
+    };
+
+    // clang-format off
+    /**
+     * @brief Adjoint of `express_motion_tangent`: map a cotangent on an expressed motion in
+     * `reference` back to `(local_bar, twist_bar)` on the target-local motion and body twist.
+     *
+     * @math For @f$g=(g_\omega,g_v)@f$, `World` shifts @f$g_\omega' = g_\omega + g_v\times p@f$,
+     * both `LocalWorldAligned` and `World` rotate @f$\bar m = (R^{\mathsf T}g_\omega', R^{\mathsf T}g_v)@f$,
+     * and the body-twist cotangent is @f$(\omega\times\bar\omega + v\times\bar v,\ 0)@f$ for
+     * `LocalWorldAligned` and @f$(\omega\times\bar\omega + v\times\bar v,\ \omega\times\bar v)@f$
+     * for `World`.
+     */
+    // clang-format on
+    template <class Motion, class Force, class Pose>
+    ARTICULUS_HD inline ExpressedCotangent<Force> express_motion_cotangent(
+        const Motion& local, const Force& cotangent, const Pose& pose, ReferenceFrame reference)
+    {
+        if (reference == ReferenceFrame::Local) {
+            return { cotangent, Force { } };
+        }
+        const auto torque_world = (reference == ReferenceFrame::World)
+            ? (cotangent.torque + cotangent.force.cross(pose.translation))
+            : cotangent.torque;
+        const auto r_inv = pose.rotation.inverse();
+        const Force local_bar { r_inv.act(torque_world), r_inv.act(cotangent.force) };
+        const auto twist_torque
+            = local.angular.cross(local_bar.torque) + local.linear.cross(local_bar.force);
+        if (reference == ReferenceFrame::LocalWorldAligned) {
+            return { local_bar, Force { twist_torque, { } } };
+        }
+        return { local_bar, Force { twist_torque, local.angular.cross(local_bar.force) } };
     }
 
 } // namespace articulus

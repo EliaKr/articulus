@@ -20,7 +20,7 @@ namespace articulus
         void frame_kinematics_vjp_impl(const ModelView<T>& model, Workspace<T>& workspace,
             VjpWorkspace<T>& vjp, const T* q, const T* v, const T* a, const int* frames,
             int frame_count, const T* pose_bar, const T* velocity_bar, const T* acceleration_bar,
-            T* q_bar, T* v_bar, T* a_bar)
+            T* q_bar, T* v_bar, T* a_bar, ReferenceFrame reference)
         {
             const int support
                 = compute_frame_support<HasMimic>(model, q, workspace, frames, frame_count);
@@ -39,12 +39,13 @@ namespace articulus
             context.v_bar_output = v_bar;
             context.a_bar_output = a_bar;
             algorithm_core::frame_kinematics_vjp(context, frames, frame_count,
-                workspace.frame_support.data(), support, pose_bar, velocity_bar, acceleration_bar);
+                workspace.frame_support.data(), support, pose_bar, velocity_bar, acceleration_bar,
+                reference);
         }
 
         template <class T, class Target>
         void target_jacobian_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
-            const Target& target, const T* jacobian_bar, T* q_bar)
+            const Target& target, const T* jacobian_bar, T* q_bar, ReferenceFrame reference)
         {
             std::fill(q_bar, q_bar + model.nv, T(0));
             const auto run = [&](auto mimic) {
@@ -54,8 +55,8 @@ namespace articulus
                     static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
                 context.minv_world_transform_data = workspace.minv_world_transform_data();
                 context.q_bar_output = q_bar;
-                algorithm_core::target_jacobian_vjp(
-                    context, target, workspace.frame_support.data(), support, jacobian_bar);
+                algorithm_core::target_jacobian_vjp(context, target, workspace.frame_support.data(),
+                    support, jacobian_bar, reference);
             };
             if (model.nmimic > 0) {
                 run(std::true_type { });
@@ -68,45 +69,47 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief The `q` cotangent of a frame's local Jacobian, without any second-order tensor.
+     * @brief The `q` cotangent of a frame's Jacobian in `reference`, without any second-order tensor.
      *
      * @param jacobian_bar `jacobian_bar[column * 6 + component]`.
      * @param q_bar Output, `nv` values.
+     * @param reference Reference frame of the Jacobian (local by default).
      */
     // clang-format on
     template <class T>
     void frame_jacobian_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
-        int frame, const T* jacobian_bar, T* q_bar)
+        int frame, const T* jacobian_bar, T* q_bar,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::check_frame_list(model, &frame, 1);
         detail::target_jacobian_vjp(model, workspace, q,
-            detail::algorithm_core::JacobianFrameTarget { frame }, jacobian_bar, q_bar);
+            detail::algorithm_core::JacobianFrameTarget { frame }, jacobian_bar, q_bar, reference);
     }
 
     /** @brief Overload taking an owning `Model`. */
     template <class T>
     void frame_jacobian_vjp(const Model<T>& model, Workspace<T>& workspace, const T* q, int frame,
-        const T* jacobian_bar, T* q_bar)
+        const T* jacobian_bar, T* q_bar, ReferenceFrame reference = ReferenceFrame::Local)
     {
-        frame_jacobian_vjp(model.view(), workspace, q, frame, jacobian_bar, q_bar);
+        frame_jacobian_vjp(model.view(), workspace, q, frame, jacobian_bar, q_bar, reference);
     }
 
-    /** @brief The `q` cotangent of a body's local Jacobian; see `frame_jacobian_vjp`. */
+    /** @brief The `q` cotangent of a body's Jacobian in `reference`; see `frame_jacobian_vjp`. */
     template <class T>
     void body_jacobian_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q, int body,
-        const T* jacobian_bar, T* q_bar)
+        const T* jacobian_bar, T* q_bar, ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::check_body_target(model, body);
         detail::target_jacobian_vjp(model, workspace, q,
-            detail::algorithm_core::JacobianBodyTarget { body }, jacobian_bar, q_bar);
+            detail::algorithm_core::JacobianBodyTarget { body }, jacobian_bar, q_bar, reference);
     }
 
     /** @brief Overload taking an owning `Model`. */
     template <class T>
     void body_jacobian_vjp(const Model<T>& model, Workspace<T>& workspace, const T* q, int body,
-        const T* jacobian_bar, T* q_bar)
+        const T* jacobian_bar, T* q_bar, ReferenceFrame reference = ReferenceFrame::Local)
     {
-        body_jacobian_vjp(model.view(), workspace, q, body, jacobian_bar, q_bar);
+        body_jacobian_vjp(model.view(), workspace, q, body, jacobian_bar, q_bar, reference);
     }
 
     // clang-format off
@@ -118,26 +121,29 @@ namespace articulus
      * `q_bar . dq + v_bar . dv + a_bar . da`.
      *
      * @param pose_bar Cotangent or `nullptr`: `pose_bar[index * 6 + component]`, on the local twist.
-     * @param velocity_bar Cotangent or `nullptr`: same layout.
-     * @param acceleration_bar Cotangent or `nullptr`: same layout.
+     * @param velocity_bar Cotangent or `nullptr`: same layout, expressed in `reference`.
+     * @param acceleration_bar Cotangent or `nullptr`: same layout, expressed in `reference`.
      * @param q_bar Output, `nv` values.
      * @param v_bar Output, `nv` values; needed with `velocity_bar` or `acceleration_bar`.
      * @param a_bar Output, `nv` values; needed with `acceleration_bar`.
+     * @param reference Reference frame of `velocity_bar` and `acceleration_bar` (local by default).
      */
     // clang-format on
     template <class T>
     void frame_kinematics_vjp(const ModelView<T>& model, Workspace<T>& workspace,
         VjpWorkspace<T>& vjp, const T* q, const T* v, const T* a, const int* frames,
         int frame_count, const T* pose_bar, const T* velocity_bar, const T* acceleration_bar,
-        T* q_bar, T* v_bar, T* a_bar)
+        T* q_bar, T* v_bar, T* a_bar, ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::check_frame_list(model, frames, frame_count);
         if (model.nmimic > 0) {
             detail::frame_kinematics_vjp_impl<true>(model, workspace, vjp, q, v, a, frames,
-                frame_count, pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);
+                frame_count, pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar,
+                reference);
         } else {
             detail::frame_kinematics_vjp_impl<false>(model, workspace, vjp, q, v, a, frames,
-                frame_count, pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);
+                frame_count, pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar,
+                reference);
         }
     }
 
@@ -145,10 +151,11 @@ namespace articulus
     template <class T>
     void frame_kinematics_vjp(const Model<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
         const T* q, const T* v, const T* a, const int* frames, int frame_count, const T* pose_bar,
-        const T* velocity_bar, const T* acceleration_bar, T* q_bar, T* v_bar, T* a_bar)
+        const T* velocity_bar, const T* acceleration_bar, T* q_bar, T* v_bar, T* a_bar,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
         frame_kinematics_vjp(model.view(), workspace, vjp, q, v, a, frames, frame_count, pose_bar,
-            velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);
+            velocity_bar, acceleration_bar, q_bar, v_bar, a_bar, reference);
     }
 
 } // namespace articulus
