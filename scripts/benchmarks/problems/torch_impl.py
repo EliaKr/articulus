@@ -149,6 +149,7 @@ class Library:
     name = ""
     perm = None
     swaps_base = True   # tangents [linear; angular] instead of Articulus's [angular; linear]
+    angular_first = False   # frame Jacobians [angular; linear] instead of [linear; angular]
 
     def __init__(self, model_name: str, robots: int, precision: str, device: str,
                  floating: bool, info: spec.ModelInfo):
@@ -243,6 +244,7 @@ class Library:
 class ArticulusTorch(Library):
     name = "Articulus"
     swaps_base = False
+    angular_first = True
 
     def __init__(self, model_name, robots, precision, device, floating, info, sites=(),
                  contacts=False):
@@ -263,7 +265,6 @@ class ArticulusTorch(Library):
                 self.model, [(frame, kind) for frame in self.frame_ids])
             self.settings = articulus.ConstraintSettings(Kd=spec.CONTACT_KD)
         self._lwa = at.ReferenceFrame.LOCAL_WORLD_ALIGNED
-        self._rows = torch.tensor([3, 4, 5, 0, 1, 2], device=self.device)
 
     # Articulus's own layout is the canonical one; a floating q is kept directly as a Configuration
     # so integrate / step / constrained_step / frames never split and re-concatenate blocks inside
@@ -321,7 +322,7 @@ class ArticulusTorch(Library):
         rotation, position = self.at.frame_placement(self.model, q, self.frame_ids, threads=1)
         jacobians = self.at.frame_jacobian(
             self.model, q, self.frame_ids, reference=self._lwa, threads=1)
-        return rotation, position, jacobians.index_select(2, self._rows)
+        return rotation, position, jacobians
 
 
 def _grid_environment():
@@ -798,16 +799,45 @@ class Bptt(Problem):
                 "u": self.lib.joints_out(u.detach().cpu().double().numpy())}
 
 
-def _batched_solve(matrix, rhs):
-    """torch.linalg.solve without its singularity check (a host synchronization). Fewer than
-    four systems take a cuSOLVER path that CUDA graphs cannot capture, so those are padded
-    with identity systems whose solutions are dropped."""
-    count = matrix.shape[0]
-    if count < 4 and matrix.is_cuda:
-        eye = torch.eye(matrix.shape[1], dtype=matrix.dtype, device=matrix.device)
-        matrix = torch.cat([matrix, eye.expand(4 - count, -1, -1)])
-        rhs = torch.cat([rhs, rhs.new_zeros((4 - count,) + rhs.shape[1:])])
-    return torch.linalg.solve_ex(matrix, rhs).result[:count]
+class _DlsStep(torch.autograd.Function):
+    """Damped least-squares step dq = J^T (J J^T + lambda I)^(-1) e.
+
+    Using the symmetry of A = J J^T + lambda I and the rank-1 structure of dA = -v y^T, the
+    backward pass computes dJ = y (dq_bar - J^T v)^T - v dq^T with two batched matvecs and one
+    triangular solve instead of two M x M @ M x nv cuBLAS batched GEMMs."""
+
+    @staticmethod
+    def forward(ctx, jac, error, damping):
+        jac = jac.contiguous()
+        count, rows, _ = jac.shape
+        matrix = torch.bmm(jac, jac.transpose(1, 2)) + damping
+        if count < 4 and matrix.is_cuda:
+            pad = 4 - count
+            eye = torch.eye(rows, dtype=matrix.dtype, device=matrix.device)
+            matrix = torch.cat([matrix, eye.expand(pad, -1, -1)])
+            rhs = torch.cat([error, error.new_zeros(pad, rows)])[..., None]
+        else:
+            rhs = error[..., None]
+        lu, pivots, _ = torch.linalg.lu_factor_ex(matrix)
+        y = torch.linalg.lu_solve(lu, pivots, rhs)[:count]
+        dq = torch.bmm(jac.transpose(1, 2), y)[..., 0]
+        ctx.save_for_backward(jac, lu, pivots, y, dq)
+        ctx.count = count
+        return dq
+
+    @staticmethod
+    def backward(ctx, dq_bar):
+        jac, lu, pivots, y, dq = ctx.saved_tensors
+        count = ctx.count
+        y_bar = torch.bmm(jac, dq_bar[..., None])
+        if count < 4 and jac.is_cuda:
+            y_bar = torch.cat([y_bar, y_bar.new_zeros(4 - count, y_bar.shape[1], 1)])
+            v = torch.linalg.lu_solve(lu, pivots, y_bar)[:count]
+        else:
+            v = torch.linalg.lu_solve(lu, pivots, y_bar)
+        w = torch.bmm(jac.transpose(1, 2), v)[..., 0]
+        jac_bar = y * (dq_bar - w).unsqueeze(1) - v * dq.unsqueeze(1)
+        return jac_bar, v[..., 0], None
 
 
 class InverseKinematics(Problem):
@@ -835,10 +865,10 @@ class InverseKinematics(Problem):
                 e_ang = 0.5 * torch.linalg.cross(rotation, target_r, dim=-2).sum(dim=-1)
             else:
                 e_ang = _vee_skew_part(target_r @ rotation.transpose(-1, -2))
-            error = torch.cat([e_lin, e_ang], dim=-1).flatten(1)
+            parts = (e_ang, e_lin) if lib.angular_first else (e_lin, e_ang)
+            error = torch.cat(parts, dim=-1).flatten(1)
             jac = jacobian.flatten(1, 2)
-            step = _batched_solve(jac @ jac.transpose(1, 2) + self.damping, error[..., None])
-            q = lib.integrate(q, (jac.transpose(1, 2) @ step)[..., 0], 1.0)
+            q = lib.integrate(q, _DlsStep.apply(jac, error, self.damping), 1.0)
         return q
 
     def inputs(self):
