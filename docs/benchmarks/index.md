@@ -22,52 +22,52 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 The fastest scheme of every library on each value row, one model; every table is in [Individual algorithms](algorithms.md), the whole problems in [Whole problems](problems.md) and what Python adds in [Python and PyTorch overhead](overhead.md).
 
 <!-- bench:begin headline -->
-G1 (floating), neutral pose, compute: the fastest scheme of each library, ns per robot (the scheme in parentheses; GPU columns in either precision).
+G1 (floating), neutral pose, compute: the fastest scheme of each library and surface, ns per robot (the scheme in parentheses; GPU columns in either precision).
 
 === "1 robot"
 
-    | Row | Articulus CPU | Pinocchio | frax CPU | Bard CPU | Articulus GPU | frax GPU | Bard GPU | GRiD |
-    |---|---:|---:|---:|---:|---:|---:|---:|---:|
-    | RNEA | 1,211 (CPU) | 2,636 (Pinocchio) | 28,191 (frax) | 1,663,333 (Bard) | 56,023 (Articulus f32) | 111,613 (frax f32) | 4,958,202 (Bard f32) | 35,287 (GRiD f32) |
-    | ABA | 3,439 (CPU) | 5,167 (Pinocchio) | 39,891 (frax) | 3,636,615 (Bard) | 70,850 (Articulus f32) | 166,503 (frax f32) | 12,450,033 (Bard f32) | 73,594 (GRiD f32) |
-    | CRBA | 1,424 (CPU) | 1,516 (Pinocchio) | 26,097 (frax) | 2,377,565 (Bard) | 80,118 (Articulus f32) | 112,259 (frax f32) | 8,908,221 (Bard f32) | 22,457 (GRiD f32) |
-    | Minv | 4,005 (CPU) | 4,186 (Pinocchio) | 50,184 (frax) | - | 189,746 (Articulus f32) | 155,333 (frax f32) | - | 47,394 (GRiD f32) |
-    | Constrained-ABA | 5,759 (CPU) | - | - | - | 234,660 (Articulus f32) | - | - | - |
-    | AG | 987 (CPU) | 1,538 (Pinocchio) | - | - | 47,531 (Articulus f32) | - | - | 234,345 (GRiD f32) |
-    | RNEA-deriv | 8,624 (CPU) | 10,444 (Pinocchio) | 515,397 (frax) | 887,003,825 (Bard) | 247,800 (Articulus f32) | 311,401 (frax f32) | - | 73,777 (GRiD f32) |
-    | ABA-deriv | 15,735 (CPU) | 18,642 (Pinocchio) | 717,032 (frax) | 2,657,393,566 (Bard) | 838,832 (Articulus f32) | 393,672 (frax f32) | - | 105,683 (GRiD f32) |
-    | RNEA-vjp | 2,994 (CPU) | - | 76,159 (frax) | - | 108,927 (Articulus f32) | 218,121 (frax f32) | - | 969,845 (GRiD f32) |
-    | ABA-vjp | 6,746 (CPU) | - | 97,991 (frax) | - | 160,701 (Articulus f32) | 286,475 (frax f32) | - | 1,099,632 (GRiD f32) |
+    | Row | Articulus CPU (C++) | Articulus CPU (Py) | Articulus CPU (Torch) | Pinocchio (C++) | Pinocchio (Py) | frax CPU | Bard CPU | Articulus GPU (C++) | Articulus GPU (Py) | Articulus GPU (Torch) | GRiD (C++) | GRiD (Torch) | frax GPU | Bard GPU |
+    |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+    | RNEA | 1,137 (CPU (C++)) | 3,248 (SIMD (Py)) | 56,967 (Torch) | 2,501 (Pin (C++)) | 2,900 (Pin (Py)) | 27,779 (frax) | 1,746,315 (Bard) | 54,968 (Articulus C++ f32) | 56,556 (Articulus Py f32) | 59,054 (Articulus Torch f32) | 28,311 (GRiD C++ f32) | 31,199 (GRiD Torch f32) | 104,690 (frax f32) | 5,137,937 (Bard f32) |
+    | ABA | 3,154 (CPU (C++)) | 7,819 (SIMD (Py)) | 62,433 (Torch) | 4,829 (Pin (C++)) | 5,670 (Pin (Py)) | 39,002 (frax) | 3,684,941 (Bard) | 69,754 (Articulus C++ f32) | 71,650 (Articulus Py f32) | 74,587 (Articulus Torch f32) | 59,671 (GRiD C++ f32) | 64,988 (GRiD Torch f32) | 142,668 (frax f32) | 12,412,672 (Bard f32) |
+    | CRBA | 1,341 (CPU (C++)) | 6,524 (SIMD (Py)) | - | 1,437 (Pin (C++)) | 3,904 (Pin (Py)) | 26,388 (frax) | 2,428,574 (Bard) | 79,066 (Articulus C++ f32) | 81,072 (Articulus Py f32) | - | 15,413 (GRiD C++ f32) | 19,867 (GRiD Torch f32) | 114,764 (frax f32) | 759,961 (Bard f32) |
+    | Minv | 3,779 (CPU (C++)) | 10,810 (SIMD (Py)) | - | 3,925 (Pin (C++)) | 6,383 (Pin (Py)) | 51,651 (frax) | - | 186,182 (Articulus C++ f32) | 191,162 (Articulus Py f32) | - | 32,520 (GRiD C++ f32) | 41,883 (GRiD Torch f32) | 153,544 (frax f32) | - |
+    | Constrained-ABA | 5,400 (CPU (C++)) | 11,922 (SIMD (Py)) | 81,022 (Torch) | - | - | - | - | 231,237 (Articulus C++ f32) | 236,892 (Articulus Py f32) | 240,430 (Articulus Torch f32) | - | - | - | - |
+    | AG | 927 (CPU (C++)) | 3,049 (SIMD (Py)) | 70,953 (Torch) | 1,442 (Pin (C++)) | 2,554 (Pin (Py)) | - | - | 46,962 (Articulus C++ f32) | 48,000 (Articulus Py f32) | 53,605 (Articulus Torch f32) | 228,352 (GRiD C++ f32) | 237,758 (GRiD Torch f32) | - | - |
+    | RNEA-deriv | 8,450 (CPU (C++)) | 20,593 (SIMD (Py)) | - | 10,005 (Pin (C++)) | 14,937 (Pin (Py)) | 510,736 (frax) | 20,520,262 (Bard) | 249,874 (Articulus C++ f32) | 257,623 (Articulus Py f32) | - | 65,498 (GRiD C++ f32) | 74,818 (GRiD Torch f32) | 330,294 (frax f32) | 26,470,654 (Bard f32) |
+    | ABA-deriv | 14,888 (CPU (C++)) | 34,293 (SIMD (Py)) | - | 17,715 (Pin (C++)) | 27,653 (Pin (Py)) | 705,915 (frax) | 46,214,421 (Bard) | 822,792 (Articulus C++ f32) | 852,451 (Articulus Py f32) | - | 99,179 (GRiD C++ f32) | 107,065 (GRiD Torch f32) | 360,438 (frax f32) | 61,202,748 (Bard f32) |
+    | RNEA-vjp | 2,825 (CPU (C++)) | 7,405 (SIMD (Py)) | 158,749 (Torch) | - | 19,410 (Pin (Py)) | 75,638 (frax) | - | 107,636 (Articulus C++ f32) | 110,923 (Articulus Py f32) | 127,264 (Articulus Torch f32) | 68,502 (GRiD C++ f32) | 107,843 (GRiD Torch f32) | 212,751 (frax f32) | - |
+    | ABA-vjp | 6,312 (CPU (C++)) | 14,366 (SIMD (Py)) | 175,434 (Torch) | - | 32,504 (Pin (Py)) | 108,675 (frax) | - | 158,169 (Articulus C++ f32) | 163,612 (Articulus Py f32) | 205,135 (Articulus Torch f32) | 137,216 (GRiD C++ f32) | 221,433 (GRiD Torch f32) | 250,239 (frax f32) | - |
 
 === "128 robots"
 
-    | Row | Articulus CPU | Pinocchio | frax CPU | Bard CPU | Articulus GPU | frax GPU | Bard GPU | GRiD |
-    |---|---:|---:|---:|---:|---:|---:|---:|---:|
-    | RNEA | 70.3 (SIMD 16T) | 220 (Pinocchio 16T) | 1,631 (frax 16T) | 35,450 (Bard 8T) | 506 (Articulus f32) | 1,089 (frax f32) | 40,746 (Bard f32) | 290 (GRiD f32) |
-    | ABA | 197 (SIMD 16T) | 489 (Pinocchio 16T) | 3,673 (frax 16T) | 77,214 (Bard 8T) | 557 (Articulus f32) | 1,737 (frax f32) | 101,611 (Bard f32) | 584 (GRiD f32) |
-    | CRBA | 135 (SIMD 16T) | 199 (Pinocchio 16T) | 2,491 (frax 16T) | 53,591 (Bard 8T) | 725 (Articulus f32) | 967 (frax f32) | 71,778 (Bard f32) | 195 (GRiD f32) |
-    | Minv | 326 (SIMD 16T) | 460 (Pinocchio 16T) | 5,588 (frax 16T) | - | 3,073 (Articulus f32) | 1,586 (frax f32) | - | 380 (GRiD f32) |
-    | Constrained-ABA | 320 (SIMD 16T) | - | - | - | 3,144 (Articulus f32) | - | - | - |
-    | AG | 65.8 (SIMD 16T) | 167 (Pinocchio 16T) | - | - | 716 (Articulus f32) | - | - | 1,883 (GRiD f32) |
-    | RNEA-deriv | 560 (SIMD 16T) | 1,048 (Pinocchio 16T) | 679,426 (frax 8T) | 11,083,055 (Bard 8T) | 3,991 (Articulus f32) | 11,782 (frax f32) | - | 1,372 (GRiD f32) |
-    | ABA-deriv | 1,099 (SIMD 16T) | 2,046 (Pinocchio 16T) | 859,777 (frax 8T) | - | 11,904 (Articulus f32) | 14,419 (frax f32) | - | 1,648 (GRiD f32) |
-    | RNEA-vjp | 162 (SIMD 16T) | - | 7,022 (frax 16T) | - | 1,216 (Articulus f32) | 2,564 (frax f32) | - | 8,099 (GRiD f64) |
-    | ABA-vjp | 360 (SIMD 16T) | - | 9,220 (frax 16T) | - | 1,236 (Articulus f32) | 3,558 (frax f32) | - | 10,053 (GRiD f32) |
+    | Row | Articulus CPU (C++) | Articulus CPU (Py) | Articulus CPU (Torch) | Pinocchio (C++) | Pinocchio (Py) | frax CPU | Bard CPU | Articulus GPU (C++) | Articulus GPU (Py) | Articulus GPU (Torch) | GRiD (C++) | GRiD (Torch) | frax GPU | Bard GPU |
+    |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+    | RNEA | 68.8 (SIMD 16T (C++)) | 96.7 (SIMD 16T (Py)) | 608 (Torch 8T) | 222 (Pin 16T (C++)) | 292 (Pin 16T (Py)) | 1,604 (frax 8T) | 35,859 (Bard 8T) | 507 (Articulus C++ f32) | 522 (Articulus Py f32) | 564 (Articulus Torch f32) | 239 (GRiD C++ f32) | 293 (GRiD Torch f32) | 1,113 (frax f32) | 42,075 (Bard f32) |
+    | ABA | 201 (SIMD 16T (C++)) | 228 (SIMD 16T (Py)) | 771 (Torch 8T) | 489 (Pin 16T (C++)) | 552 (Pin 16T (Py)) | 3,272 (frax 16T) | 76,527 (Bard 8T) | 562 (Articulus C++ f32) | 567 (Articulus Py f32) | 612 (Articulus Torch f32) | 539 (GRiD C++ f32) | 590 (GRiD Torch f32) | 1,479 (frax f32) | 102,402 (Bard f32) |
+    | CRBA | 134 (SIMD 16T (C++)) | 443 (SIMD 8T (Py)) | - | 195 (Pin 16T (C++)) | 3,756 (Pin (Py)) | 2,382 (frax 16T) | 53,151 (Bard 8T) | 725 (Articulus C++ f32) | 728 (Articulus Py f32) | - | 159 (GRiD C++ f32) | 196 (GRiD Torch f32) | 921 (frax f32) | 6,948 (Bard f32) |
+    | Minv | 329 (SIMD 16T (C++)) | 630 (SIMD 8T (Py)) | - | 453 (Pin 16T (C++)) | 6,224 (Pin (Py)) | 5,339 (frax 16T) | - | 3,069 (Articulus C++ f32) | 3,116 (Articulus Py f32) | - | 301 (GRiD C++ f32) | 385 (GRiD Torch f32) | 1,582 (frax f32) | - |
+    | Constrained-ABA | 323 (SIMD 16T (C++)) | 2,400 (SIMD (Py)) | 3,108 (Torch) | - | - | - | - | 3,109 (Articulus C++ f32) | 3,157 (Articulus Py f32) | 3,211 (Articulus Torch f32) | - | - | - | - |
+    | AG | 66.5 (SIMD 16T (C++)) | 159 (SIMD 16T (Py)) | 909 (Torch 8T) | 165 (Pin 16T (C++)) | 2,431 (Pin (Py)) | - | - | 714 (Articulus C++ f32) | 727 (Articulus Py f32) | 781 (Articulus Torch f32) | 1,846 (GRiD C++ f32) | 1,907 (GRiD Torch f32) | - | - |
+    | RNEA-deriv | 667 (SIMD 16T (C++)) | 1,275 (SIMD 8T (Py)) | - | 987 (Pin 16T (C++)) | 14,612 (Pin (Py)) | 670,617 (frax 8T) | 5,235,682 (Bard 8T) | 4,209 (Articulus C++ f32) | 4,260 (Articulus Py f32) | - | 1,161 (GRiD C++ f32) | 1,271 (GRiD Torch f32) | 8,967 (frax f32) | 840,704 (Bard f32) |
+    | ABA-deriv | 1,108 (SIMD 16T (C++)) | 1,758 (SIMD 16T (Py)) | - | 2,039 (Pin 16T (C++)) | 27,536 (Pin (Py)) | 858,919 (frax 8T) | 14,537,033 (Bard 8T) | 11,995 (Articulus C++ f32) | 12,277 (Articulus Py f32) | - | 1,550 (GRiD C++ f32) | 1,648 (GRiD Torch f32) | 14,234 (frax f32) | 2,896,824 (Bard f32) |
+    | RNEA-vjp | 162 (SIMD 16T (C++)) | 244 (SIMD 16T (Py)) | 1,737 (Torch 8T) | - | 19,099 (Pin (Py)) | 6,386 (frax 16T) | - | 1,214 (Articulus C++ f32) | 1,243 (Articulus Py f32) | 1,311 (Articulus Torch f32) | 1,203 (GRiD C++ f32) | 1,595 (GRiD Torch f32) | 2,537 (frax f32) | - |
+    | ABA-vjp | 365 (SIMD 16T (C++)) | 441 (SIMD 16T (Py)) | 2,033 (Torch 8T) | - | 32,061 (Pin (Py)) | 9,489 (frax 16T) | - | 1,233 (Articulus C++ f32) | 1,269 (Articulus Py f32) | 1,730 (Articulus Torch f32) | 1,908 (GRiD C++ f32) | 2,765 (GRiD Torch f32) | 3,147 (frax f32) | - |
 
 === "4,096 robots"
 
-    | Row | Articulus CPU | Pinocchio | frax CPU | Bard CPU | Articulus GPU | frax GPU | Bard GPU | GRiD |
-    |---|---:|---:|---:|---:|---:|---:|---:|---:|
-    | RNEA | 63.9 (SIMD 16T) | 216 (Pinocchio 16T) | 6,816 (frax 16T) | 20,421 (Bard 8T) | 28.9 (Articulus f32) | 194 (frax f32) | 1,297 (Bard f32) | 138 (GRiD f32) |
-    | ABA | 192 (SIMD 16T) | 479 (Pinocchio 16T) | 12,402 (frax 8T) | 28,320 (Bard 8T) | 69.7 (Articulus f32) | 376 (frax f32) | 3,178 (Bard f32) | 303 (GRiD f32) |
-    | CRBA | 200 (SIMD 16T) | 304 (Pinocchio 8T) | 8,035 (frax 8T) | 18,753 (Bard 8T) | 48.1 (Articulus f32) | 198 (frax f32) | 2,220 (Bard f32) | 85.5 (GRiD f32) |
-    | Minv | 367 (SIMD 16T) | 491 (Pinocchio 16T) | 12,764 (frax 16T) | - | 235 (Articulus f32) | 466 (frax f32) | - | 316 (GRiD f32) |
-    | Constrained-ABA | 305 (SIMD 16T) | - | - | - | 205 (Articulus f32) | - | - | - |
-    | AG | 61.3 (SIMD 16T) | 158 (Pinocchio 16T) | - | - | 64.3 (Articulus f32) | - | - | 1,279 (GRiD f32) |
-    | RNEA-deriv | 656 (SIMD 8T) | 1,174 (Pinocchio 16T) | 818,848 (frax 8T) | - | 462 (Articulus f32) | 6,270 (frax f32) | - | 874 (GRiD f32) |
-    | ABA-deriv | 1,307 (SIMD 16T) | 2,245 (Pinocchio 16T) | 966,530 (frax 8T) | - | 1,056 (Articulus f32) | 9,055 (frax f32) | - | 1,540 (GRiD f32) |
-    | RNEA-vjp | 153 (SIMD 16T) | - | 30,735 (frax 8T) | - | 75.3 (Articulus f32) | 628 (frax f32) | - | 1,110 (GRiD f32) |
-    | ABA-vjp | 345 (SIMD 16T) | - | 40,417 (frax 8T) | - | 200 (Articulus f32) | 872 (frax f32) | - | 2,281 (GRiD f32) |
+    | Row | Articulus CPU (C++) | Articulus CPU (Py) | Articulus CPU (Torch) | Pinocchio (C++) | Pinocchio (Py) | frax CPU | Bard CPU | Articulus GPU (C++) | Articulus GPU (Py) | Articulus GPU (Torch) | GRiD (C++) | GRiD (Torch) | frax GPU | Bard GPU |
+    |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+    | RNEA | 64.5 (SIMD 16T (C++)) | 74.3 (SIMD 16T (Py)) | 122 (Torch 16T) | 217 (Pin 16T (C++)) | 270 (Pin 16T (Py)) | 6,917 (frax 16T) | 20,383 (Bard 8T) | 28.9 (Articulus C++ f32) | 29.1 (Articulus Py f32) | 31.1 (Articulus Torch f32) | 134 (GRiD C++ f32) | 140 (GRiD Torch f32) | 170 (frax f32) | 1,324 (Bard f32) |
+    | ABA | 190 (SIMD 16T (C++)) | 206 (SIMD 16T (Py)) | 243 (Torch 16T) | 484 (Pin 16T (C++)) | 532 (Pin 16T (Py)) | 12,509 (frax 8T) | 28,454 (Bard 8T) | 69.9 (Articulus C++ f32) | 70.1 (Articulus Py f32) | 76.5 (Articulus Torch f32) | 290 (GRiD C++ f32) | 305 (GRiD Torch f32) | 357 (frax f32) | 3,213 (Bard f32) |
+    | CRBA | 205 (SIMD 16T (C++)) | 428 (SIMD 16T (Py)) | - | 192 (Pin 16T (C++)) | 3,899 (Pin (Py)) | 8,178 (frax 8T) | 18,894 (Bard 8T) | 47.7 (Articulus C++ f32) | 48.1 (Articulus Py f32) | - | 73.3 (GRiD C++ f32) | 86.1 (GRiD Torch f32) | 187 (frax f32) | 1,244 (Bard f32) |
+    | Minv | 372 (SIMD 16T (C++)) | 559 (SIMD 16T (Py)) | - | 449 (Pin 16T (C++)) | 6,385 (Pin (Py)) | 12,680 (frax 16T) | - | 235 (Articulus C++ f32) | 236 (Articulus Py f32) | - | 269 (GRiD C++ f32) | 319 (GRiD Torch f32) | 423 (frax f32) | - |
+    | Constrained-ABA | 307 (SIMD 16T (C++)) | - | - | - | - | - | - | 204 (Articulus C++ f32) | - | - | - | - | - | - |
+    | AG | 60.9 (SIMD 16T (C++)) | 104 (SIMD 16T (Py)) | 247 (Torch 16T) | 160 (Pin 16T (C++)) | 2,456 (Pin (Py)) | - | - | 63.8 (Articulus C++ f32) | 64.4 (Articulus Py f32) | 68.2 (Articulus Torch f32) | 1,218 (GRiD C++ f32) | 1,232 (GRiD Torch f32) | - | - |
+    | RNEA-deriv | 880 (SIMD 16T (C++)) | 1,480 (SIMD 16T (Py)) | - | 1,110 (Pin 16T (C++)) | 15,178 (Pin (Py)) | - | - | 483 (Articulus C++ f32) | 490 (Articulus Py f32) | - | 822 (GRiD C++ f32) | 869 (GRiD Torch f32) | 5,720 (frax f32) | 390,828 (Bard f32) |
+    | ABA-deriv | 1,307 (SIMD 16T (C++)) | 1,899 (SIMD 16T (Py)) | - | 2,185 (Pin 16T (C++)) | 28,352 (Pin (Py)) | 1,630,483 (frax) | - | 1,054 (Articulus C++ f32) | 1,062 (Articulus Py f32) | - | 1,506 (GRiD C++ f32) | 1,545 (GRiD Torch f32) | 8,785 (frax f32) | - |
+    | RNEA-vjp | 152 (SIMD 16T (C++)) | 175 (SIMD 16T (Py)) | 336 (Torch 16T) | - | 19,074 (Pin (Py)) | 30,546 (frax 8T) | - | 75.4 (Articulus C++ f32) | 76.5 (Articulus Py f32) | 80.3 (Articulus Torch f32) | 842 (GRiD C++ f32) | 1,023 (GRiD Torch f32) | 574 (frax f32) | - |
+    | ABA-vjp | 347 (SIMD 16T (C++)) | 372 (SIMD 16T (Py)) | 573 (Torch 16T) | - | 32,266 (Pin (Py)) | 39,540 (frax 8T) | - | 199 (Articulus C++ f32) | 202 (Articulus Py f32) | 175 (Articulus Torch f32) | 1,811 (GRiD C++ f32) | 2,219 (GRiD Torch f32) | 867 (frax f32) | - |
 <!-- bench:end headline -->
 
 ![Time per complete batch of RNEA, ABA, the ABA derivatives and the ABA VJP on Go2, G1 and Talos with a floating base, for 16 to 4096 robots, on every Articulus backend and Pinocchio](figures/batch-light.svg#only-light)
