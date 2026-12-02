@@ -106,4 +106,62 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // N_out (column-major, force_dimension x nv; zero on entry) += d(J_f u)/dq - (d T_c^T / dq)
+    // lambda* in the contacts' frames, via add_contact_column. u is M^-1 J_f^T G_f^+ lambda_f*
+    // (same layout as a) and lambda is in the contacts' coordinates. Uses acceleration() as
+    // scratch.
+    template <class Context>
+    ARTICULUS_HD void redundant_multiplier_local_derivatives(Context& context,
+        const typename Context::scalar_type* u, const typename Context::scalar_type* lambda,
+        typename Context::scalar_type* N_out)
+    {
+        using value_type = typename Context::value_type;
+        using motion = SpatialMotion<value_type>;
+        using force = SpatialForce<value_type>;
+        const auto& set = *context.contact_set;
+        if (set.has_world_coordinates()) {
+            contact_world_transforms(context);
+        }
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            const motion base = parent >= 0
+                ? context.xup(body).apply_motion(context.acceleration(parent))
+                : motion { };
+            context.acceleration(body) = base + input_motion(context, body, u);
+        }
+        for (int contact = 0; contact < set.count; ++contact) {
+            const int b = set.body[contact];
+            const auto Xf = contact_placement(context, contact);
+            const ReferenceFrame coordinates = set.coordinates(contact);
+            const bool is_point = set.is_point(contact);
+            force lambda_f { };
+            if (coordinates != ReferenceFrame::Local) {
+                lambda_f = constraint_force_from_coordinates(
+                    context, contact, contact_values(context, lambda, contact));
+                if (is_point) {
+                    lambda_f.torque = Vec3<value_type> { };
+                }
+            }
+            SpatialTransform<value_type> X = SpatialTransform<value_type>::identity();
+            for (int j = b; j >= 0; j = context.parent(j)) {
+                const int parent = context.parent(j);
+                const auto Xp = SpatialTransform<value_type>::compose(X, context.xup(j));
+                const motion U_lambda
+                    = parent >= 0 ? Xp.apply_motion(context.acceleration(parent)) : motion { };
+                for (int column = 0; column < context.vjp_dimension(j); ++column) {
+                    const motion S = X.apply_motion(context.joint_subspace(j, column));
+                    motion col = constraint_projection(
+                        context, contact, Xf.apply_motion(cross_motion(U_lambda, S)));
+                    if (coordinates != ReferenceFrame::Local) {
+                        const motion twist = Xf.apply_motion(S);
+                        col += constraint_frame_turn_tangent(
+                            coordinates, is_point, twist, lambda_f);
+                    }
+                    add_contact_column(context, N_out, contact, j, column, col);
+                }
+                X = Xp;
+            }
+        }
+    }
+
 } // namespace articulus::detail::algorithm_core

@@ -665,6 +665,312 @@ namespace articulus_test::scalar_constrained
         }
     }
 
+    // Build a 1-DoF revolute-Z arm (length 1 along +x) with a tip frame at (1, 0, 0).
+    Model<double> one_dof_arm(double gravity_z)
+    {
+        Model<double> model;
+        model.add_root();
+        const articulus::SpatialInertia<double> inertia {
+            1.0, { 0.5, 0.0, 0.0 }, articulus::Mat3<double>::identity() * 0.1
+        };
+        const int link0 = model.add_body("link0", 0,
+            articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
+            articulus::SE3<double>::identity(), inertia);
+        model.add_frame("tip", link0,
+            articulus::SE3<double> { articulus::SO3<double>::identity(), { 1.0, 0.0, 0.0 } });
+        return model.with_gravity({ 0.0, 0.0, gravity_z });
+    }
+
+    // Build a 2-DoF arm (revolute-Z then revolute-Y) with frames on both links, so contacts on
+    // link0 and link1 have a combined local range that genuinely rotates with q_1.
+    Model<double> two_dof_arm()
+    {
+        Model<double> model;
+        model.add_root();
+        const articulus::SpatialInertia<double> inertia {
+            1.2, { 0.4, 0.05, -0.02 }, articulus::Mat3<double>::identity() * 0.15
+        };
+        const int link0 = model.add_body("link0", 0,
+            articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
+            articulus::SE3<double>::identity(), inertia);
+        const int link1 = model.add_body("link1", link0,
+            articulus::JointModel<double>::revolute({ 0.0, 1.0, 0.0 }),
+            articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.8, 0.1, 0.0 } },
+            inertia);
+        model.add_frame("tip0", link0,
+            articulus::SE3<double> {
+                articulus::SO3<double>::exp({ 0.1, -0.2, 0.3 }), { 0.6, -0.1, 0.15 } });
+        model.add_frame("tip1", link1,
+            articulus::SE3<double> {
+                articulus::SO3<double>::exp({ -0.2, 0.15, -0.1 }), { 0.7, 0.2, -0.1 } });
+        return model;
+    }
+
+    // Verify JVP vs central finite differences of BOTH (a, lambda) and (v_plus, impulse), dense
+    // derivatives vs JVP, and VJP adjoint pairing (for both arbitrary and null-space lambda_bar).
+    // Uses mu = 0 for Direct when checking finite differences so proximal null-space roundoff does
+    // not contaminate finite differences, and also checks Direct with default mu > 0 against it.
+    void check_redundant_fd_and_adjoints(const Fixture& f, const std::string& label)
+    {
+        ConstraintSettings<double> settings = defaults();
+        settings.tolerance = 1e-13;
+        settings.max_iterations = 200;
+        if (settings.solver == articulus::ConstraintSolver::Direct) {
+            settings.mu = 0.0;
+        }
+        Workspace<double> ws(f.model);
+        articulus::JvpWorkspace<double> jvp(f.model);
+        articulus::VjpWorkspace<double> vjp(f.model);
+        articulus::DerivativeWorkspace<double> dws(f.model);
+        const Vector dq = random_vector(f.n, 81), dv = random_vector(f.n, 82),
+                     dtau = random_vector(f.n, 83), a_bar = random_vector(f.n, 84),
+                     lambda_bar = random_vector(f.m, 85);
+
+        // Project v onto ker(J_c(q)) (via restitution-0 impact) so the holonomic constraint
+        // R_2(q, v, a) = 0 is consistent (zero primal residual) while preserving any unconstrained
+        // motion; impulses are tested below with the full unconstrained velocity f.v.
+        Vector v_consistent(f.n), dummy_imp(f.m);
+        articulus::impulse_dynamics(f.model, ws, f.set, f.q.data(), f.v.data(), 0.0, settings,
+            v_consistent.data(), dummy_imp.data());
+        // Keep finite-difference velocity perturbations inside ker(J_c(q)) as well so perturbed
+        // states (q +- h dq, v +- h dv) stay on the consistent constraint manifold (avoiding
+        // O(h^2) centripetal infeasibility in the recursive solver); arbitrary dv is still checked
+        // below against the exact Direct pseudo-inverse solver and dense derivatives.
+        Vector dv_consistent(f.n);
+        articulus::impulse_dynamics(f.model, ws, f.set, f.q.data(), dv.data(), 0.0, settings,
+            dv_consistent.data(), dummy_imp.data());
+
+        // Dynamics: JVP vs central finite differences of (a, lambda).
+        Vector a(f.n), lambda(f.m), da(f.n), dlambda(f.m);
+        const auto primal = articulus::constrained_aba_jvp(f.model, ws, jvp, f.set, f.q.data(),
+            v_consistent.data(), f.tau.data(), dq.data(), dv_consistent.data(), dtau.data(),
+            settings, a.data(), lambda.data(), da.data(), dlambda.data());
+        expect(primal.residual < 1e-10, label + " consistent primal converges");
+        const double fd_step
+            = settings.solver == articulus::ConstraintSolver::Direct ? 1e-6 : 1e-5;
+        expect_tangent_matches_differences(
+            f.model,
+            [&](const Vector& q, const std::vector<Vector>& inputs) {
+                Workspace<double> local(f.model);
+                Vector a_(f.n), l_(f.m);
+                articulus::constrained_aba(f.model, local, f.set, q.data(), inputs[0].data(),
+                    inputs[1].data(), settings, a_.data(), l_.data());
+                return joined(a_, l_);
+            },
+            f.q, dq, { v_consistent, f.tau }, { dv_consistent, dtau }, joined(da, dlambda),
+            label + " dynamics JVP", fd_step, 5e-6);
+
+        // Now evaluate JVP, VJP, and dense derivatives at arbitrary (dq, dv, dtau).
+        articulus::constrained_aba_jvp(f.model, ws, jvp, f.set, f.q.data(), v_consistent.data(),
+            f.tau.data(), dq.data(), dv.data(), dtau.data(), settings, a.data(), lambda.data(),
+            da.data(), dlambda.data());
+
+        // Dynamics: VJP adjoint pairing (arbitrary lambda_bar, and pure a_bar = 0).
+        for (const bool zero_a_bar : { false, true }) {
+            const Vector ab = zero_a_bar ? Vector(f.n, 0.0) : a_bar;
+            Vector q_bar(f.n), v_bar(f.n), tau_bar(f.n);
+            articulus::constrained_aba_vjp(f.model, ws, vjp, f.set, f.q.data(), v_consistent.data(),
+                f.tau.data(), ab.data(), lambda_bar.data(), settings, a.data(), lambda.data(),
+                q_bar.data(), v_bar.data(), tau_bar.data());
+            const double lhs = dot(q_bar, dq) + dot(v_bar, dv) + dot(tau_bar, dtau);
+            const double rhs = dot(ab, da) + dot(lambda_bar, dlambda);
+            expect_near(lhs, rhs, 1e-8 * (1.0 + std::abs(rhs)), label + " dynamics VJP adjoint");
+        }
+
+        // Dynamics: dense derivatives vs JVP.
+        Vector da_dq(f.n * f.n), da_dv(f.n * f.n), da_dtau(f.n * f.n), dlambda_dq(f.m * f.n),
+            dlambda_dv(f.m * f.n), dlambda_dtau(f.m * f.n);
+        articulus::constrained_aba_derivatives(f.model, ws, dws, jvp, f.set, f.q.data(),
+            v_consistent.data(), f.tau.data(), settings, a.data(), lambda.data(), da_dq.data(),
+            da_dv.data(), da_dtau.data(), dlambda_dq.data(), dlambda_dv.data(),
+            dlambda_dtau.data());
+        Vector dense_a(f.n, 0.0), dense_l(f.m, 0.0);
+        for (std::size_t col = 0; col < f.n; ++col) {
+            for (std::size_t row = 0; row < f.n; ++row) {
+                dense_a[row] += da_dq[row * f.n + col] * dq[col] + da_dv[row * f.n + col] * dv[col]
+                    + da_dtau[row * f.n + col] * dtau[col];
+            }
+            for (std::size_t row = 0; row < f.m; ++row) {
+                dense_l[row] += dlambda_dq[row * f.n + col] * dq[col]
+                    + dlambda_dv[row * f.n + col] * dv[col]
+                    + dlambda_dtau[row * f.n + col] * dtau[col];
+            }
+        }
+        expect_vectors_near(dense_a, da, 1e-8, label + " dense da");
+        expect_vectors_near(dense_l, dlambda, 1e-8, label + " dense dlambda");
+
+        // Direct with proximal mu > 0 must also agree with the exact pseudo-inverse derivatives.
+        if (settings.solver == articulus::ConstraintSolver::Direct) {
+            ConstraintSettings<double> prox = defaults();
+            prox.tolerance = 1e-13;
+            prox.max_iterations = 200;
+            Vector ap(f.n), lp(f.m), dap(f.n), dlp(f.m), qbp(f.n), vbp(f.n), tbp(f.n);
+            Vector dp_dl_dq(f.m * f.n);
+            articulus::constrained_aba_jvp(f.model, ws, jvp, f.set, f.q.data(), v_consistent.data(),
+                f.tau.data(), dq.data(), dv.data(), dtau.data(), prox, ap.data(), lp.data(),
+                dap.data(), dlp.data());
+            articulus::constrained_aba_vjp(f.model, ws, vjp, f.set, f.q.data(), v_consistent.data(),
+                f.tau.data(), a_bar.data(), lambda_bar.data(), prox, ap.data(), lp.data(),
+                qbp.data(), vbp.data(), tbp.data());
+            double* const null_out = nullptr;
+            articulus::constrained_aba_derivatives(f.model, ws, dws, jvp, f.set, f.q.data(),
+                v_consistent.data(), f.tau.data(), prox, ap.data(), lp.data(), null_out, null_out,
+                null_out, dp_dl_dq.data(), null_out, null_out);
+            expect_vectors_near(dlp, dlambda, 1e-7, label + " direct proximal JVP");
+            expect_vectors_near(dp_dl_dq, dlambda_dq, 1e-7, label + " direct proximal dense");
+            const double lhs = dot(qbp, dq) + dot(vbp, dv) + dot(tbp, dtau);
+            const double rhs = dot(a_bar, dap) + dot(lambda_bar, dlp);
+            expect_near(lhs, rhs, 1e-7 * (1.0 + std::abs(rhs)), label + " direct proximal VJP");
+        }
+
+        // Impulses: JVP vs central finite differences of (v_plus, impulse), VJP adjoint, dense.
+        const double e = 0.35;
+        Vector v_plus(f.n), impulse(f.m), dv_plus(f.n), dimpulse(f.m);
+        articulus::impulse_dynamics_jvp(f.model, ws, jvp, f.set, f.q.data(), f.v.data(), e,
+            dq.data(), dv.data(), settings, v_plus.data(), impulse.data(), dv_plus.data(),
+            dimpulse.data());
+        expect_tangent_matches_differences(
+            f.model,
+            [&](const Vector& q, const std::vector<Vector>& inputs) {
+                Workspace<double> local(f.model);
+                Vector vp_(f.n), imp_(f.m);
+                articulus::impulse_dynamics(f.model, local, f.set, q.data(), inputs[0].data(), e,
+                    settings, vp_.data(), imp_.data());
+                return joined(vp_, imp_);
+            },
+            f.q, dq, { f.v }, { dv }, joined(dv_plus, dimpulse), label + " impulse JVP", 1e-6,
+            5e-6);
+
+        Vector iq_bar(f.n), iv_bar(f.n);
+        articulus::impulse_dynamics_vjp(f.model, ws, vjp, f.set, f.q.data(), f.v.data(), e,
+            a_bar.data(), lambda_bar.data(), settings, v_plus.data(), impulse.data(), iq_bar.data(),
+            iv_bar.data());
+        const double ilhs = dot(iq_bar, dq) + dot(iv_bar, dv);
+        const double irhs = dot(a_bar, dv_plus) + dot(lambda_bar, dimpulse);
+        expect_near(ilhs, irhs, 1e-8 * (1.0 + std::abs(irhs)), label + " impulse VJP adjoint");
+
+        Vector dvp_dq(f.n * f.n), dvp_dv(f.n * f.n), di_dq(f.m * f.n), di_dv(f.m * f.n);
+        articulus::impulse_dynamics_derivatives(f.model, ws, dws, jvp, f.set, f.q.data(),
+            f.v.data(), e, settings, v_plus.data(), impulse.data(), dvp_dq.data(), dvp_dv.data(),
+            di_dq.data(), di_dv.data());
+        Vector dense_vp(f.n, 0.0), dense_imp(f.m, 0.0);
+        for (std::size_t col = 0; col < f.n; ++col) {
+            for (std::size_t row = 0; row < f.n; ++row) {
+                dense_vp[row]
+                    += dvp_dq[row * f.n + col] * dq[col] + dvp_dv[row * f.n + col] * dv[col];
+            }
+            for (std::size_t row = 0; row < f.m; ++row) {
+                dense_imp[row]
+                    += di_dq[row * f.n + col] * dq[col] + di_dv[row * f.n + col] * dv[col];
+            }
+        }
+        expect_vectors_near(dense_vp, dv_plus, 1e-8, label + " dense dv_plus");
+        expect_vectors_near(dense_imp, dimpulse, 1e-8, label + " dense dimpulse");
+    }
+
+    // Analytic rotating-frame test: 1-DoF revolute arm (L=1, m=1, tau=1, g=0, v=0) with a 3D
+    // LocalWorldAligned point contact at the tip has constant J_f = [0, 1, 0]^T and
+    // lambda*(q) = [sin q, -cos q, 0]^T, so at q = 0: dlambda*/dq = [1, 0, 0]^T and VJP for
+    // lambda_bar = [1, 0, 0]^T gives q_bar = +1. Also tests LWA/World point and wrench at general
+    // state against central finite differences.
+    void test_redundant_rotating_frame()
+    {
+        const Model<double> zero_g = one_dof_arm(0.0);
+        const int tip0 = zero_g.frame_index("tip");
+        const ContactSet<double> lwa_point(
+            zero_g, { { tip0, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        Workspace<double> ws(zero_g);
+        articulus::JvpWorkspace<double> jvp(zero_g);
+        articulus::VjpWorkspace<double> vjp(zero_g);
+        articulus::DerivativeWorkspace<double> dws(zero_g);
+        ConstraintSettings<double> settings = defaults();
+        settings.tolerance = 1e-13;
+        const double q = 0.0, v = 0.0, tau = 1.0, dq = 1.0, dv = 0.0, dtau = 0.0;
+        double a = 0.0, da = 0.0;
+        Vector lambda(3), dlambda(3);
+        articulus::constrained_aba_jvp(zero_g, ws, jvp, lwa_point, &q, &v, &tau, &dq, &dv, &dtau,
+            settings, &a, lambda.data(), &da, dlambda.data());
+        expect_vectors_near(lambda, { 0.0, -1.0, 0.0 }, 1e-10, "1-DoF LWA point lambda*");
+        expect_vectors_near(dlambda, { 1.0, 0.0, 0.0 }, 1e-10, "1-DoF LWA point dlambda*/dq JVP");
+
+        const double a_bar = 0.0;
+        const Vector lambda_bar { 1.0, 0.0, 0.0 };
+        double q_bar = 0.0, v_bar = 0.0, tau_bar = 0.0;
+        articulus::constrained_aba_vjp(zero_g, ws, vjp, lwa_point, &q, &v, &tau, &a_bar,
+            lambda_bar.data(), settings, &a, lambda.data(), &q_bar, &v_bar, &tau_bar);
+        expect_near(q_bar, 1.0, 1e-10, "1-DoF LWA point VJP q_bar for null-space lambda_bar");
+
+        Vector dlambda_dq(3);
+        double* const null_out = nullptr;
+        articulus::constrained_aba_derivatives(zero_g, ws, dws, jvp, lwa_point, &q, &v, &tau,
+            settings, &a, lambda.data(), null_out, null_out, null_out, dlambda_dq.data(), null_out,
+            null_out);
+        expect_vectors_near(
+            dlambda_dq, { 1.0, 0.0, 0.0 }, 1e-10, "1-DoF LWA point dlambda*/dq dense");
+
+        // General state with gravity across Point/Wrench and LWA/World coordinates.
+        const Model<double> arm = one_dof_arm(-9.81);
+        const int tip = arm.frame_index("tip");
+        for (const auto& [name, contact] : std::vector<std::pair<std::string, articulus::Contact>> {
+                 { "1dof_point_lwa", { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned } },
+                 { "1dof_point_world", { tip, ContactKind::Point, ReferenceFrame::World } },
+                 { "1dof_wrench_lwa",
+                     { tip, ContactKind::Wrench, ReferenceFrame::LocalWorldAligned } },
+                 { "1dof_wrench_world", { tip, ContactKind::Wrench, ReferenceFrame::World } } }) {
+            const ContactSet<double> set(arm, { contact });
+            const Fixture f(arm, set);
+            check_redundant_fd_and_adjoints(f, name);
+        }
+    }
+
+    // Configuration-varying local range (tests (dP_f) lambda_f* with and without rotating frames,
+    // both m > nv and m < nv, and mimic joints) against central finite differences.
+    void test_redundant_moving_range()
+    {
+        const Model<double> arm2 = two_dof_arm();
+        const int tip0 = arm2.frame_index("tip0"), tip1 = arm2.frame_index("tip1");
+        // Pure Local contacts on different links: dQ = 0, isolates (dP_f) lambda_f*.
+        {
+            const ContactSet<double> set(arm2,
+                { { tip0, ContactKind::Point, ReferenceFrame::Local },
+                    { tip1, ContactKind::Point, ReferenceFrame::Local } });
+            check_redundant_fd_and_adjoints(Fixture(arm2, set), "2dof_local_moving_range");
+        }
+        // Mixed LWA point + World wrench on different links: exercises both (dP_f) and (dQ^T).
+        {
+            const ContactSet<double> set(arm2,
+                { { tip0, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+                    { tip1, ContactKind::Wrench, ReferenceFrame::World } });
+            check_redundant_fd_and_adjoints(Fixture(arm2, set), "2dof_mixed_moving_range");
+        }
+        // m < nv (m = 6, nv = 10) with rank-deficient moving local range on chain(): body 1 is the
+        // 1-DoF hinge and body 2 is the 3-DoF ball (6 rows, rank <= 4 < 6).
+        {
+            Model<double> with_frames = chain();
+            with_frames.add_frame("link1_tip", 1,
+                articulus::SE3<double> {
+                    articulus::SO3<double>::exp({ 0.2, -0.1, 0.3 }), { 0.3, 0.2, -0.1 } });
+            with_frames.add_frame("link2_tip", 2,
+                articulus::SE3<double> {
+                    articulus::SO3<double>::exp({ -0.1, 0.25, -0.2 }), { 0.2, -0.15, 0.25 } });
+            const int f1 = with_frames.frame_index("link1_tip");
+            const int f2 = with_frames.frame_index("link2_tip");
+            const ContactSet<double> set(with_frames,
+                { { f1, ContactKind::Point, ReferenceFrame::Local },
+                    { f2, ContactKind::Point, ReferenceFrame::World } });
+            check_redundant_fd_and_adjoints(Fixture(with_frames, set), "chain_m_lt_nv_redundant");
+        }
+        // Mimic model with redundant contacts on different links.
+        {
+            const Model<double> mm = mimic(false);
+            const int mt = mm.frame_index("mimic_tip"), lt = mm.frame_index("last_tip");
+            const ContactSet<double> set(mm,
+                { { mt, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+                    { lt, ContactKind::Wrench, ReferenceFrame::World } });
+            check_redundant_fd_and_adjoints(Fixture(mm, set), "mimic_redundant_moving_range");
+        }
+    }
+
     // Both solvers give the same accelerations and forces, the direct one exactly with mu = 0.
     void test_solvers_agree()
     {
@@ -914,6 +1220,8 @@ namespace articulus_test::scalar_constrained
             { "mimic", [] { test_mimic(false); } },
             { "mimic_floating", [] { test_mimic(true); } },
             { "redundant", [] { test_redundant(); } },
+            { "redundant_rotating_frame", [] { test_redundant_rotating_frame(); } },
+            { "redundant_moving_range", [] { test_redundant_moving_range(); } },
             { "solvers_agree", [] { test_solvers_agree(); } },
             { "redundant_adjoints", [] { test_redundant_adjoints(); } },
             { "warm_start", [] { test_warm_start(); } },

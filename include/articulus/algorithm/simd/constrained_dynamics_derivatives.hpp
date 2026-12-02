@@ -132,6 +132,56 @@ namespace articulus::simd
             }
         }
 
+        // For any robot in `d` whose Delassus matrix is rank-deficient, add the null-space
+        // derivative T_c^-T (I - P_f) (d(J_f u)/dq - (d T_c^T / dq) lambda*) into `dlambda_dq`.
+        template <class T, int Width>
+        void add_redundant_derivatives_batch(const Model<T>& model, Workspace<T, Width>& workspace,
+            const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
+            ConstraintBatch<T>& d, const T* lambda, T* dlambda_dq)
+        {
+            if (dlambda_dq == nullptr || d.B == 0 || d.K == 0) {
+                return;
+            }
+            const int nv = model.nv();
+            const std::size_t B = d.B, N = d.N, K = d.K;
+            std::vector<T> u_buf(B * N, T(0));
+            workspace.parallel_for_dynamic(static_cast<int>(B), [&](int index, int worker) {
+                const std::size_t robot = static_cast<std::size_t>(index);
+                T* vectors = nullptr;
+                auto direct = constraint_robot(d, settings, worker, robot, false, vectors);
+                if (!articulus::detail::direct_singular(direct)) {
+                    return;
+                }
+                gather(lambda, K, robot, vectors);
+                articulus::detail::direct_multiplier_lift(direct, vectors, vectors + K);
+                scatter(u_buf.data(), N, robot, vectors + K);
+            });
+            std::fill(d.R2q, d.R2q + B * K * N, T(0));
+            constraint_run(model, workspace, set, settings, q, static_cast<const T*>(nullptr),
+                false, ConstraintExternal<T> { }, [&](auto& context, auto& block, int) {
+                    const T* pack_u = block.input(u_buf.data(), nv);
+                    articulus::detail::algorithm_core::redundant_multiplier_local_derivatives(
+                        context, pack_u, lambda, d.R2q);
+                });
+            workspace.parallel_for_dynamic(static_cast<int>(B), [&](int index, int worker) {
+                const std::size_t robot = static_cast<std::size_t>(index);
+                T* vectors = nullptr;
+                auto direct = constraint_robot(d, settings, worker, robot, false, vectors);
+                if (!articulus::detail::direct_singular(direct)) {
+                    return;
+                }
+                const T* col_major = d.R2q + robot * K * N;
+                T* row_major = direct.dense.solve.r;
+                for (std::size_t row = 0; row < K; ++row) {
+                    for (std::size_t col = 0; col < N; ++col) {
+                        row_major[row * N + col] = col_major[col * K + row];
+                    }
+                }
+                T* dst = dlambda_dq + robot * K * N;
+                articulus::detail::direct_combine_range_and_nullspace(direct, dst, row_major, nv);
+            });
+        }
+
     } // namespace detail
 
     // clang-format off
@@ -182,6 +232,7 @@ namespace articulus::simd
                 store(da, dl, scratch.X, scratch.Y);
             }
         };
+        std::atomic<bool> any_singular { false };
         detail::constraint_dense_packs(
             workspace, settings, d,
             [&](auto& scratch, int base) {
@@ -191,11 +242,18 @@ namespace articulus::simd
                 });
             },
             [&](auto& scratch, std::size_t robot) {
+                if (dlambda_dq != nullptr && (scratch.solve.refine || scratch.solve.pseudo)) {
+                    any_singular.store(true, std::memory_order_relaxed);
+                }
                 solves(scratch, [&](T* da, T* dl, const T* X, const T* Y) {
                     detail::scatter_rows(da, X, N * N, robot);
                     detail::scatter_rows(dl, Y, K * N, robot);
                 });
             });
+        if (any_singular.load(std::memory_order_relaxed)) {
+            detail::add_redundant_derivatives_batch(
+                model, workspace, set, settings, q, d, lambda, dlambda_dq);
+        }
         return result;
     }
 
@@ -253,6 +311,7 @@ namespace articulus::simd
                 store(dv_plus_dv, dimpulse_dv, scratch.X, scratch.Y);
             }
         };
+        std::atomic<bool> any_singular { false };
         detail::constraint_dense_packs(
             workspace, settings, d,
             [&](auto& scratch, int base) {
@@ -262,11 +321,18 @@ namespace articulus::simd
                 });
             },
             [&](auto& scratch, std::size_t robot) {
+                if (dimpulse_dq != nullptr && (scratch.solve.refine || scratch.solve.pseudo)) {
+                    any_singular.store(true, std::memory_order_relaxed);
+                }
                 solves(scratch, [&](T* dx, T* dy, const T* X, const T* Y) {
                     detail::scatter_rows(dx, X, N * N, robot);
                     detail::scatter_rows(dy, Y, K * N, robot);
                 });
             });
+        if (any_singular.load(std::memory_order_relaxed)) {
+            detail::add_redundant_derivatives_batch(
+                model, workspace, set, settings, q, d, impulse, dimpulse_dq);
+        }
         return result;
     }
 

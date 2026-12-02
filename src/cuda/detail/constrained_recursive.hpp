@@ -60,11 +60,15 @@ namespace articulus::cuda::detail
                 } else if constexpr (Kind == constraint_dynamics_vjp
                     || Kind == constraint_dynamics_vjp_kept) {
                     const T* cotangent = arguments.lambda_bar;
+                    T* u_local = nullptr;
+                    T* eta_local = nullptr;
+                    bool has_eta = false;
                     if (arguments.project && cotangent != nullptr) {
                         core::contact_world_transforms(context);
                         constraint_frame_pass(context, arguments, env, nv, m);
-                        constraint_projected_cotangent(model, workspace, arguments, env, nv, m,
-                            cotangent, constraint_values_of(workspace, m, 2));
+                        has_eta = constraint_projected_cotangent(model, workspace, arguments, env,
+                            nv, m, cotangent, arguments.lambda,
+                            constraint_values_of(workspace, m, 2), u_local, eta_local);
                         cotangent = constraint_values_of(workspace, m, 2);
                     }
                     for (int i = 0; i < nv; ++i) {
@@ -89,6 +93,17 @@ namespace articulus::cuda::detail
                             constraint_vector_of(workspace, nv, 0),
                             constraint_values_of(workspace, m, 0),
                             constraint_values_of(workspace, m, 1), arguments.tau_bar);
+                    }
+                    if (has_eta) {
+                        const std::size_t B = static_cast<std::size_t>(workspace.batch_size);
+                        T* u_vec = constraint_vector_of(workspace, nv, 0);
+                        T* eta_vals = constraint_values_of(workspace, m, 0);
+                        constraint_scatter(
+                            u_vec, static_cast<std::size_t>(nv), B, env, u_local, false);
+                        constraint_scatter(
+                            eta_vals, static_cast<std::size_t>(m), B, env, eta_local, false);
+                        core::add_redundant_multiplier_vjp(
+                            context, u_vec, arguments.lambda, eta_vals);
                     }
                     constraint_flag_unconverged(
                         arguments, cotangent, cotangent_status.residual_squared, context);
@@ -147,11 +162,15 @@ namespace articulus::cuda::detail
                 } else if constexpr (Kind == constraint_impulses_vjp
                     || Kind == constraint_impulses_vjp_kept) {
                     const T* cotangent = arguments.lambda_bar;
+                    T* u_local = nullptr;
+                    T* eta_local = nullptr;
+                    bool has_eta = false;
                     if (arguments.project && cotangent != nullptr) {
                         core::contact_world_transforms(context);
                         constraint_frame_pass(context, arguments, env, nv, m);
-                        constraint_projected_cotangent(model, workspace, arguments, env, nv, m,
-                            cotangent, constraint_values_of(workspace, m, 2));
+                        has_eta = constraint_projected_cotangent(model, workspace, arguments, env,
+                            nv, m, cotangent, arguments.lambda,
+                            constraint_values_of(workspace, m, 2), u_local, eta_local);
                         cotangent = constraint_values_of(workspace, m, 2);
                     }
                     T* through = constraint_vector_of(workspace, nv, 4);
@@ -180,6 +199,17 @@ namespace articulus::cuda::detail
                             constraint_vector_of(workspace, nv, 1),
                             constraint_values_of(workspace, m, 0),
                             constraint_values_of(workspace, m, 1));
+                    }
+                    if (has_eta) {
+                        const std::size_t B = static_cast<std::size_t>(workspace.batch_size);
+                        T* u_vec = constraint_vector_of(workspace, nv, 0);
+                        T* eta_vals = constraint_values_of(workspace, m, 0);
+                        constraint_scatter(
+                            u_vec, static_cast<std::size_t>(nv), B, env, u_local, false);
+                        constraint_scatter(
+                            eta_vals, static_cast<std::size_t>(m), B, env, eta_local, false);
+                        core::add_redundant_multiplier_vjp(
+                            context, u_vec, arguments.lambda, eta_vals);
                     }
                     constraint_flag_unconverged(
                         arguments, cotangent, cotangent_status.residual_squared, context);

@@ -27,12 +27,14 @@
 #include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
 #include <limits>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace articulus::simd
 {
@@ -407,9 +409,10 @@ namespace articulus::simd
         template <class T, int Width>
         void direct_solves(Workspace<T, Width>& workspace, const ConstraintSettings<T>& settings,
             ConstraintBatch<T>& d, const T* b1, const T* b2, T scale_b2, bool project, T* x_out,
-            bool add_x, T* y_out, T scale_y)
+            bool add_x, T* y_out, T scale_y, bool* has_redundant_eta = nullptr)
         {
             const std::size_t B = d.B, N = d.N, K = d.K;
+            std::atomic<bool> redundant_eta { false };
             const auto solve_robot = [&](std::size_t robot, int worker) {
                 T* vectors = nullptr;
                 auto direct = constraint_robot(d, settings, worker, robot, false, vectors);
@@ -419,8 +422,11 @@ namespace articulus::simd
                 T* y = x + N;
                 gather(b1, N, robot, v1);
                 gather(b2, K, robot, v2, scale_b2);
-                if (project && articulus::detail::direct_singular(direct)) {
-                    articulus::detail::direct_project_cotangent(direct, v2, v2);
+                if (project && b2 != nullptr && articulus::detail::direct_singular(direct)) {
+                    if (articulus::detail::direct_split_cotangent(
+                            direct, v2, v2, direct.dense.R2v)) {
+                        redundant_eta.store(true, std::memory_order_relaxed);
+                    }
                 }
                 articulus::detail::direct_solve(direct, b1 != nullptr ? v1 : nullptr, v2, x, y);
                 for (std::size_t c = 0; c < K; ++c) {
@@ -461,17 +467,22 @@ namespace articulus::simd
                         scatter_pack(y_out, c, K, B, base, y[c] * P(scale_y));
                     }
                 });
+            if (has_redundant_eta != nullptr) {
+                *has_redundant_eta = redundant_eta.load(std::memory_order_relaxed);
+            }
         }
 
         // A cotangent solved on the factors of a direct_run: each robot's K (w1, y) = (b1,
         // -lambda_bar), with lambda_bar projected for redundant contacts; w1 into `w1` and w2 = -y
-        // into `w2` (b1 and lambda_bar null are zero).
+        // into `w2` (b1 and lambda_bar null are zero). When `has_redundant_eta` is given, it is
+        // set if any robot is rank-deficient with nonzero null-space cotangent residual.
         template <class T> struct DirectCotangent
         {
             const T* b1 { };
             const T* lambda_bar { };
             T* w1 { };
             T* w2 { };
+            bool* has_redundant_eta { };
         };
 
         // The direct solve of every robot: the free dynamics (or the impulses' free residual)
@@ -493,6 +504,7 @@ namespace articulus::simd
                     constraint_frame_pass(context, d);
                 });
             T* status = d.extra;
+            std::atomic<bool> redundant_eta { false };
             // One robot's solve: a pack with a singular lane falls back to it.
             const auto solve_robot = [&](std::size_t robot, int worker) {
                 T* vectors = nullptr;
@@ -513,8 +525,12 @@ namespace articulus::simd
                     // b1 in x: direct_solve reads it before writing x.
                     gather(cotangent->b1, N, robot, x);
                     gather(cotangent->lambda_bar, K, robot, b2, T(-1));
-                    if (articulus::detail::direct_singular(direct)) {
-                        articulus::detail::direct_project_cotangent(direct, b2, b2);
+                    if (cotangent->lambda_bar != nullptr
+                        && articulus::detail::direct_singular(direct)) {
+                        if (articulus::detail::direct_split_cotangent(
+                                direct, b2, b2, direct.dense.R2v)) {
+                            redundant_eta.store(true, std::memory_order_relaxed);
+                        }
                     }
                     articulus::detail::direct_solve(
                         direct, cotangent->b1 != nullptr ? x : nullptr, b2, x, y);
@@ -576,6 +592,9 @@ namespace articulus::simd
                         }
                     }
                 });
+            if (cotangent != nullptr && cotangent->has_redundant_eta != nullptr) {
+                *cotangent->has_redundant_eta = redundant_eta.load(std::memory_order_relaxed);
+            }
             ConstraintResult<T> result { };
             for (std::size_t robot = 0; robot < B; ++robot) {
                 result.iterations = std::max(result.iterations, int(status[2 * robot]));

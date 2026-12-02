@@ -7,7 +7,10 @@
  *
  * @details
  * The adjoints of the tangents of `constrained_dynamics_jvp.hpp`: one constrained solve with the transposed system,
- * then RNEA's VJP with the contacts and the contact accelerations' VJP at the solution.
+ * then RNEA's VJP with the contacts and the contact accelerations' VJP at the solution. With redundant contacts
+ * (constant contact Jacobian rank, cold start or warm start already in the Delassus range), the null-space residual
+ * of the force cotangent is also pulled back through the derivatives of the active range and contact frames so the
+ * VJP is the exact adjoint of the frame-local least-norm multiplier map.
  *
  * @guide{math,Section "Derivatives of the constrained dynamics"}
  */
@@ -58,14 +61,24 @@ namespace articulus
                     const SpatialMotion<T> root { Vec3<T> { }, -model.gravity };
                     result = detail::direct_primal(direct, context, model, settings, tau, a, lambda,
                         vectors + 2 * n, values + 2 * m);
-                    // K (w1, y) = (a_bar, -lambda_bar), w2 = -y, with lambda_bar projected for
-                    // redundant contacts.
+                    // K (w1, y) = (a_bar, -lambda_bar), w2 = -y, with lambda_bar split into its
+                    // range projection and null-space residual eta for redundant contacts.
                     T* y = values;
-                    for (std::size_t c = 0; c < m; ++c) {
-                        y[c] = lambda_bar != nullptr ? -lambda_bar[c] : T(0);
-                    }
-                    if (detail::direct_singular(direct)) {
-                        detail::direct_project_cotangent(direct, y, y);
+                    T* eta = values + 2 * m;
+                    bool has_eta = false;
+                    if (lambda_bar != nullptr) {
+                        if (detail::direct_singular(direct)) {
+                            has_eta = detail::direct_split_cotangent(direct, lambda_bar, y, eta);
+                            detail::negate_values(y, direct.m);
+                        } else {
+                            for (std::size_t c = 0; c < m; ++c) {
+                                y[c] = -lambda_bar[c];
+                            }
+                        }
+                    } else {
+                        for (std::size_t c = 0; c < m; ++c) {
+                            y[c] = T(0);
+                        }
                     }
                     detail::direct_solve(direct, a_bar, y, tau_bar, y);
                     detail::negate_values(y, direct.m);
@@ -74,6 +87,11 @@ namespace articulus
                     context.a_bar_output = vectors + n;
                     detail::algorithm_core::constrained_aba_pullback(
                         context, root, settings, a, lambda, vectors, y, values + m, tau_bar);
+                    if (has_eta) {
+                        detail::direct_multiplier_lift(direct, lambda, vectors);
+                        detail::algorithm_core::add_redundant_multiplier_vjp(
+                            context, vectors, lambda, eta);
+                    }
                 });
             return result;
         }
@@ -96,11 +114,17 @@ namespace articulus
                     status = detail::algorithm_core::constrained_aba(
                         context, root, settings, a, lambda);
                     const T* cotangent_of_lambda = lambda_bar;
+                    T* eta = nullptr;
+                    bool has_eta = false;
                     if (projection != nullptr && lambda_bar != nullptr) {
                         detail::direct_frames(*projection, context);
-                        T* projected = projection->dense.R2v;
-                        detail::direct_project_cotangent(*projection, lambda_bar, projected);
-                        cotangent_of_lambda = projected;
+                        if (detail::direct_singular(*projection)) {
+                            T* projected = projection->dense.R2v;
+                            eta = projection->dense.R2q;
+                            has_eta = detail::direct_split_cotangent(
+                                *projection, lambda_bar, projected, eta);
+                            cotangent_of_lambda = projected;
+                        }
                     }
                     context.q_bar_output = q_bar;
                     context.v_bar_output = v_bar;
@@ -115,6 +139,11 @@ namespace articulus
                     cotangent = projection == nullptr && lambda_bar != nullptr
                         ? solve(detail::algorithm_core::stop_at_stall(settings))
                         : solve(settings);
+                    if (has_eta) {
+                        detail::direct_multiplier_lift(*projection, lambda, vectors);
+                        detail::algorithm_core::add_redundant_multiplier_vjp(
+                            context, vectors, lambda, eta);
+                    }
                 });
         };
         run(nullptr);
@@ -191,11 +220,21 @@ namespace articulus
                         zero[i] = T(0);
                     }
                     T* y = values;
-                    for (std::size_t c = 0; c < m; ++c) {
-                        y[c] = impulse_bar != nullptr ? -impulse_bar[c] : T(0);
-                    }
-                    if (detail::direct_singular(direct)) {
-                        detail::direct_project_cotangent(direct, y, y);
+                    T* eta = values + 2 * m;
+                    bool has_eta = false;
+                    if (impulse_bar != nullptr) {
+                        if (detail::direct_singular(direct)) {
+                            has_eta = detail::direct_split_cotangent(direct, impulse_bar, y, eta);
+                            detail::negate_values(y, direct.m);
+                        } else {
+                            for (std::size_t c = 0; c < m; ++c) {
+                                y[c] = -impulse_bar[c];
+                            }
+                        }
+                    } else {
+                        for (std::size_t c = 0; c < m; ++c) {
+                            y[c] = T(0);
+                        }
                     }
                     detail::direct_solve(direct, v_plus_bar, y, w1, y);
                     detail::negate_values(y, direct.m);
@@ -206,6 +245,11 @@ namespace articulus
                     context.a_bar_output = through;
                     detail::algorithm_core::impulse_dynamics_pullback(
                         context, v_plus, impulse, w, w1, vectors, vectors + 4 * n, y, values + m);
+                    if (has_eta) {
+                        detail::direct_multiplier_lift(direct, impulse, vectors);
+                        detail::algorithm_core::add_redundant_multiplier_vjp(
+                            context, vectors, impulse, eta);
+                    }
                 });
             for (std::size_t i = 0; i < n; ++i) {
                 v_plus[i] += v[i];
@@ -230,11 +274,17 @@ namespace articulus
                     status = detail::algorithm_core::impulse_dynamics(
                         context, settings, restitution, v_plus, impulse);
                     const T* cotangent_of_impulse = impulse_bar;
+                    T* eta = nullptr;
+                    bool has_eta = false;
                     if (projection != nullptr && impulse_bar != nullptr) {
                         detail::direct_frames(*projection, context);
-                        T* projected = projection->dense.R2v;
-                        detail::direct_project_cotangent(*projection, impulse_bar, projected);
-                        cotangent_of_impulse = projected;
+                        if (detail::direct_singular(*projection)) {
+                            T* projected = projection->dense.R2v;
+                            eta = projection->dense.R2q;
+                            has_eta = detail::direct_split_cotangent(
+                                *projection, impulse_bar, projected, eta);
+                            cotangent_of_impulse = projected;
+                        }
                     }
                     for (std::size_t i = 0; i < n; ++i) {
                         w[i] = v_plus[i] + (T(1) + restitution) * v[i];
@@ -254,6 +304,11 @@ namespace articulus
                     cotangent = projection == nullptr && impulse_bar != nullptr
                         ? solve(detail::algorithm_core::stop_at_stall(settings))
                         : solve(settings);
+                    if (has_eta) {
+                        detail::direct_multiplier_lift(*projection, impulse, vectors);
+                        detail::algorithm_core::add_redundant_multiplier_vjp(
+                            context, vectors, impulse, eta);
+                    }
                 });
         };
         run(nullptr);

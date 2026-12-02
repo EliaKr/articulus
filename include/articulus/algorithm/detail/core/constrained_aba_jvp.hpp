@@ -178,6 +178,184 @@ namespace articulus::detail::algorithm_core
         negate_contact_values(context, rhs_contacts);
     }
 
+    // -(d T_c^T) lambda* in contact c's frame, given the frame's pose tangent twist `twist` and
+    // frame-local multiplier `lambda_f`:
+    //   Local:             0
+    //   LocalWorldAligned: (w_f, 0) x* lambda_f   (also for Point + World, linear part only)
+    //   World (Wrench):    t_f x* lambda_f
+    template <class V>
+    ARTICULUS_HD SpatialMotion<V> constraint_frame_turn_tangent(ReferenceFrame coordinates,
+        bool is_point, const SpatialMotion<V>& twist, const SpatialForce<V>& lambda_f)
+    {
+        if (coordinates == ReferenceFrame::Local) {
+            return { };
+        }
+        SpatialMotion<V> w = twist;
+        if (coordinates == ReferenceFrame::LocalWorldAligned || is_point) {
+            w.linear = Vec3<V> { };
+        }
+        const SpatialForce<V> turned = cross_force(w, lambda_f);
+        if (is_point) {
+            return { Vec3<V> { }, turned.force };
+        }
+        return { turned.torque, turned.force };
+    }
+
+    // t_out = (dJ_f) u - (d T_c^T) lambda* in the contacts' frames along the context's dq, for
+    // u = M^-1 J_f^T G_f^+ lambda_f* (same coordinate layout as a) and lambda (contacts'
+    // coordinates). Uses acceleration(), tangent_acceleration() and contact_motion() as scratch.
+    template <class Context>
+    ARTICULUS_HD void redundant_multiplier_local_tangent(Context& context,
+        const typename Context::scalar_type* u, const typename Context::scalar_type* lambda,
+        typename Context::scalar_type* t_out)
+    {
+        using value_type = typename Context::value_type;
+        using motion = SpatialMotion<value_type>;
+        const auto& set = *context.contact_set;
+        if (set.has_world_coordinates()) {
+            contact_world_transforms(context);
+            contact_pose_tangents(context);
+        }
+        // U_b = J_b u in acceleration(), dU_b = (dJ_b) u in tangent_acceleration().
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            const motion base = parent >= 0
+                ? context.xup(body).apply_motion(context.acceleration(parent))
+                : motion { };
+            const motion parent_du = parent >= 0
+                ? context.xup(body).apply_motion(context.tangent_acceleration(parent))
+                : motion { };
+            context.acceleration(body) = base + input_motion(context, body, u);
+            context.tangent_acceleration(body)
+                = parent_du - cross_motion(context.joint_motion_tangent(body), base);
+        }
+        for (int contact = 0; contact < set.count; ++contact) {
+            const auto X = contact_placement(context, contact);
+            const int body = set.body[contact];
+            motion value = constraint_projection(
+                context, contact, X.apply_motion(context.tangent_acceleration(body)));
+            const ReferenceFrame coordinates = set.coordinates(contact);
+            if (coordinates != ReferenceFrame::Local) {
+                const motion twist = X.apply_motion(context.contact_motion(body));
+                auto lambda_f = constraint_force_from_coordinates(
+                    context, contact, contact_values(context, lambda, contact));
+                if (set.is_point(contact)) {
+                    lambda_f.torque = Vec3<value_type> { };
+                }
+                value += constraint_frame_turn_tangent(
+                    coordinates, set.is_point(contact), twist, lambda_f);
+            }
+            store_contact_motion(context, t_out, contact, value);
+        }
+    }
+
+    // Matrix-free null-space correction dlambda += T_c^-T (I - P_f)((dJ_f) u - (d T_c^T) lambda*)
+    // on the recursive solver's ABA factors: solves J_f u = lambda_f (consistent for minimum-norm
+    // forces) on the existing factors, evaluates t = (dJ_f) u - (d T_c^T) lambda*, and iterates the
+    // non-expansive contraction S(r) = r - J_f (M + k J_f^T J_f)^-1 J_f^T (k r) = mu (G_f + mu I)^-1 r
+    // whose fixed point is (I - P_f) t (0 on full-rank contacts). `u_scratch` (nv) and `r_scratch`
+    // (m) are scratch.
+    template <class Context, class Settings>
+    ARTICULUS_HD void add_redundant_multiplier_tangent_recursive(Context& context,
+        const Settings& settings, const typename Context::scalar_type* lambda,
+        typename Context::scalar_type* u_scratch, typename Context::scalar_type* r_scratch,
+        typename Context::scalar_type* dlambda)
+    {
+        using value_type = typename Context::value_type;
+        using scalar_type = typename Context::scalar_type;
+        using motion = SpatialMotion<value_type>;
+        if (dlambda == nullptr || context.dq_input == nullptr
+            || context.contact_set->force_dimension == 0) {
+            return;
+        }
+        value_type dq_sq { };
+        for (int body = 0; body < context.body_count(); ++body) {
+            dq_sq += motion_squared_norm(context.joint_motion_tangent(body));
+        }
+        if (context.constraint_converged(dq_sq, scalar_type(0))) {
+            return;
+        }
+        const auto& set = *context.contact_set;
+        if (set.has_world_coordinates()) {
+            contact_world_transforms(context);
+        }
+        value_type lambda_sq { };
+        for (int contact = 0; contact < set.count; ++contact) {
+            const auto f = constraint_force_from_coordinates(
+                context, contact, contact_values(context, lambda, contact));
+            const motion proj = constraint_projection(context, contact, as_motion(f));
+            lambda_sq += motion_squared_norm(proj);
+            context.constraint_offset(contact) = -proj;
+            context.constraint_force(contact) = SpatialForce<value_type> { };
+        }
+        if (context.constraint_converged(lambda_sq, scalar_type(0))) {
+            return;
+        }
+        // Solve K (u, alpha) = (0, lambda_f) on the existing ABA factors.
+        constraint_solve_from_offsets(context, settings, nullptr, u_scratch, nullptr);
+        redundant_multiplier_local_tangent(context, u_scratch, lambda, r_scratch);
+        value_type r0_norm_sq { };
+        for (int contact = 0; contact < set.count; ++contact) {
+            const motion rc = load_contact_motion(context, r_scratch, contact);
+            r0_norm_sq += motion_squared_norm(rc);
+            context.constraint_offset(contact) = -rc;
+        }
+        if (context.constraint_converged(r0_norm_sq, scalar_type(0))) {
+            return;
+        }
+        const value_type scale = value_type(1) + r0_norm_sq;
+        const scalar_type tol2 = settings.tolerance * settings.tolerance;
+        const scalar_type stall = settings.mu_stall * settings.mu_stall;
+        value_type prev_step_sq { };
+        bool compare = false;
+        for (int iteration = 0;; ++iteration) {
+            for (int contact = 0; contact < set.count; ++contact) {
+                context.constraint_force(contact) = SpatialForce<value_type> { };
+            }
+            const value_type penalty = value_type(scalar_type(1) / context.constraint_mu);
+            constraint_system_solve(context, penalty, nullptr, u_scratch);
+            value_type r_norm_sq { }, step_norm_sq { };
+            for (int contact = 0; contact < set.count; ++contact) {
+                const motion old_neg_r = context.constraint_offset(contact);
+                // rho = J_f x - r = -S(r); jx = J_f x = r - S(r).
+                const motion rho = constraint_residual(context, contact);
+                const motion jx = rho - old_neg_r;
+                r_norm_sq += motion_squared_norm(rho);
+                step_norm_sq += motion_squared_norm(jx);
+                context.constraint_offset(contact) = rho;
+            }
+            if (context.constraint_converged(r_norm_sq / scale, tol2)) {
+                return;
+            }
+            const value_type step_rel = step_norm_sq / scale;
+            if (iteration >= settings.max_iterations
+                || context.constraint_converged(step_rel, tol2)) {
+                break;
+            }
+            if (compare && context.constraint_mu > settings.mu_min
+                && context.constraint_stalled(step_rel, prev_step_sq, stall, tol2)) {
+                const scalar_type mu = context.constraint_mu * settings.mu_decrease;
+                context.constraint_mu = mu > settings.mu_min ? mu : settings.mu_min;
+                if (!constraint_factorization(
+                        context, value_type(scalar_type(1) / context.constraint_mu))) {
+                    context.finish_aba();
+                    return;
+                }
+                context.finish_aba();
+                compare = false;
+                continue;
+            }
+            prev_step_sq = step_rel;
+            compare = true;
+        }
+        for (int contact = 0; contact < set.count; ++contact) {
+            const motion r_null = -context.constraint_offset(contact);
+            const auto delta = constraint_force_to_coordinates(context, contact, as_force(r_null));
+            const motion current = load_contact_motion(context, dlambda, contact);
+            store_contact_motion(context, dlambda, contact, current + as_motion(delta));
+        }
+    }
+
     // (da, dlambda) of the constrained dynamics along the context's dq, dv and dtau, after
     // constrained_aba on this context gave a and lambda. tau, rhs (nv) and r, rhs_contacts (the
     // contacts' size) are scratch.
@@ -192,7 +370,9 @@ namespace articulus::detail::algorithm_core
     {
         constrained_aba_tangent_rhs(
             context, root, settings, a, lambda, dtau, tau, rhs, r, rhs_contacts);
-        return constrained_solve(context, settings, rhs, rhs_contacts, da, dlambda);
+        const auto status = constrained_solve(context, settings, rhs, rhs_contacts, da, dlambda);
+        add_redundant_multiplier_tangent_recursive(context, settings, lambda, tau, r, dlambda);
+        return status;
     }
 
     // The right-hand side of the impulses' tangent: (-dR1, -dR2) along the context's dq, with
@@ -235,7 +415,10 @@ namespace articulus::detail::algorithm_core
         typename Context::scalar_type* dimpulse)
     {
         impulse_dynamics_tangent_rhs(context, dv_jump, impulse, w, dw, tau, rhs, r, rhs_contacts);
-        return constrained_solve(context, settings, rhs, rhs_contacts, ddv_jump, dimpulse);
+        const auto status
+            = constrained_solve(context, settings, rhs, rhs_contacts, ddv_jump, dimpulse);
+        add_redundant_multiplier_tangent_recursive(context, settings, impulse, tau, r, dimpulse);
+        return status;
     }
 
 } // namespace articulus::detail::algorithm_core

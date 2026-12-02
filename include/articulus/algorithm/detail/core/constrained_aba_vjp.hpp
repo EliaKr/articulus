@@ -196,6 +196,70 @@ namespace articulus::detail::algorithm_core
         return status;
     }
 
+    // q_bar += (d(J_f u)/dq - (d T_c^T / dq) lambda*)^T eta for redundant contacts, where
+    // u = M^-1 J_f^T G_f^+ lambda_f* (same coordinate layout as a), lambda is in the contacts'
+    // coordinates, and eta = (I - P_f) T_c^-1 lambda_bar is in the contacts' frames. Exact
+    // transpose of redundant_multiplier_local_tangent. Uses acceleration(),
+    // acceleration_cotangent(), and contact_tangent() as scratch.
+    template <class Context>
+    ARTICULUS_HD void add_redundant_multiplier_vjp(Context& context,
+        const typename Context::scalar_type* u, const typename Context::scalar_type* lambda,
+        const typename Context::scalar_type* eta)
+    {
+        using value_type = typename Context::value_type;
+        using motion = SpatialMotion<value_type>;
+        using force = SpatialForce<value_type>;
+        if (context.q_bar_output == nullptr) {
+            return;
+        }
+        const auto& set = *context.contact_set;
+        if (set.has_world_coordinates()) {
+            contact_world_transforms(context);
+        }
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            const motion base = parent >= 0
+                ? context.xup(body).apply_motion(context.acceleration(parent))
+                : motion { };
+            context.acceleration(body) = base + input_motion(context, body, u);
+            context.acceleration_cotangent(body) = force { };
+            context.contact_tangent(body) = force { };
+        }
+        for (int contact = 0; contact < set.count; ++contact) {
+            const auto X = contact_placement(context, contact);
+            const int body = set.body[contact];
+            const motion eta_c = load_contact_motion(context, eta, contact);
+            context.acceleration_cotangent(body) += X.apply_force_to_parent(as_force(eta_c));
+            const ReferenceFrame coordinates = set.coordinates(contact);
+            if (coordinates != ReferenceFrame::Local) {
+                force lambda_f = constraint_force_from_coordinates(
+                    context, contact, contact_values(context, lambda, contact));
+                if (set.is_point(contact)) {
+                    lambda_f.torque = Vec3<value_type> { };
+                }
+                force g = force_negated(cross_force(eta_c, lambda_f));
+                if (coordinates == ReferenceFrame::LocalWorldAligned || set.is_point(contact)) {
+                    g.force = Vec3<value_type> { };
+                }
+                context.contact_tangent(body) += X.apply_force_to_parent(g);
+            }
+        }
+        for (int body = context.body_count() - 1; body >= 0; --body) {
+            const int parent = context.parent(body);
+            if (parent >= 0) {
+                const force& a_bar = context.acceleration_cotangent(body);
+                context.acceleration_cotangent(parent)
+                    += context.xup(body).apply_force_to_parent(a_bar);
+                const motion transported
+                    = context.xup(body).apply_motion(context.acceleration(parent));
+                add_transport_cotangent(context, body, transported, a_bar, context.q_bar_output);
+            }
+        }
+        if (set.has_world_coordinates()) {
+            reduce_contact_pose_cotangents(context);
+        }
+    }
+
     // q_bar of impulse_dynamics for (v_plus_bar, impulse_bar) into q_bar_output (zero), and
     // -J_c^T w2 into a_bar_output (zero), after it gave dv_jump and impulse on this context:
     // v_bar = v_plus_bar + (1 + e) a_bar_output. The context's v_input and dv_input are zero; w is

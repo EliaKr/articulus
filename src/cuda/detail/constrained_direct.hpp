@@ -57,9 +57,20 @@ namespace articulus::cuda::detail
                 T* x = b2 + K;
                 T* y = x + N;
                 constraint_gather(arguments.a_bar, N, B, env, b1);
-                constraint_gather(arguments.lambda_bar, K, B, env, b2, T(-1));
-                if (dense::direct_singular(direct)) {
-                    dense::direct_project_cotangent(direct, b2, b2);
+                T* eta = direct.dense.R2v;
+                bool has_eta = false;
+                if (arguments.lambda_bar != nullptr) {
+                    if (dense::direct_singular(direct)) {
+                        constraint_gather(arguments.lambda_bar, K, B, env, b2);
+                        has_eta = dense::direct_split_cotangent(direct, b2, b2, eta);
+                        dense::negate_values(b2, m);
+                    } else {
+                        constraint_gather(arguments.lambda_bar, K, B, env, b2, T(-1));
+                    }
+                } else {
+                    for (std::size_t c = 0; c < K; ++c) {
+                        b2[c] = T(0);
+                    }
                 }
                 dense::direct_solve(direct, arguments.a_bar != nullptr ? b1 : nullptr, b2, x, y);
                 dense::negate_values(y, m);
@@ -111,6 +122,15 @@ namespace articulus::cuda::detail
                             = context.coordinate(const_cast<T*>(arguments.a_bar), i)
                             + scale * context.coordinate(through, i);
                     }
+                }
+                if (has_eta) {
+                    constraint_gather(arguments.lambda, K, B, env, b2);
+                    dense::direct_multiplier_lift(direct, b2, b1);
+                    T* u_vec = constraint_vector_of(workspace, nv, 0);
+                    T* eta_vals = constraint_values_of(workspace, m, 0);
+                    constraint_scatter(u_vec, N, B, env, b1, false);
+                    constraint_scatter(eta_vals, K, B, env, eta, false);
+                    core::add_redundant_multiplier_vjp(context, u_vec, arguments.lambda, eta_vals);
                 }
                 return;
             }
@@ -174,14 +194,36 @@ namespace articulus::cuda::detail
                 constraint_gather(rhs, N, B, env, b1);
                 constraint_gather(constraint_values_of(workspace, m, 1), K, B, env, b2);
                 dense::direct_solve(direct, b1, b2, x, y);
+                if (dense::direct_singular(direct)) {
+                    constraint_gather(arguments.lambda, K, B, env, b2);
+                    dense::direct_multiplier_lift(direct, b2, b1);
+                    T* u_vec = constraint_vector_of(workspace, nv, 0);
+                    T* t_vals = constraint_values_of(workspace, m, 0);
+                    constraint_scatter(u_vec, N, B, env, b1, false);
+                    core::redundant_multiplier_local_tangent(
+                        context, u_vec, arguments.lambda, t_vals);
+                    constraint_gather(t_vals, K, B, env, b2);
+                    dense::direct_combine_range_and_nullspace(direct, y, b2, 1);
+                }
                 constraint_scatter(arguments.da, N, B, env, x, false);
                 constraint_scatter(arguments.dlambda, K, B, env, y, false);
             } else if constexpr (is_vjp) {
-                // K (w1, y) = (b1, -lambda_bar), w2 = -y, lambda_bar projected when redundant.
+                // K (w1, y) = (b1, -lambda_bar), w2 = -y, lambda_bar split when redundant.
                 constraint_gather(arguments.a_bar, N, B, env, b1);
-                constraint_gather(arguments.lambda_bar, K, B, env, b2, T(-1));
-                if (dense::direct_singular(direct)) {
-                    dense::direct_project_cotangent(direct, b2, b2);
+                T* eta = direct.dense.R2v;
+                bool has_eta = false;
+                if (arguments.lambda_bar != nullptr) {
+                    if (dense::direct_singular(direct)) {
+                        constraint_gather(arguments.lambda_bar, K, B, env, b2);
+                        has_eta = dense::direct_split_cotangent(direct, b2, b2, eta);
+                        dense::negate_values(b2, m);
+                    } else {
+                        constraint_gather(arguments.lambda_bar, K, B, env, b2, T(-1));
+                    }
+                } else {
+                    for (std::size_t c = 0; c < K; ++c) {
+                        b2[c] = T(0);
+                    }
                 }
                 dense::direct_solve(direct, arguments.a_bar != nullptr ? b1 : nullptr, b2, x, y);
                 dense::negate_values(y, m);
@@ -233,6 +275,15 @@ namespace articulus::cuda::detail
                             + scale * context.coordinate(through, i);
                     }
                 }
+                if (has_eta) {
+                    constraint_gather(arguments.lambda, K, B, env, b2);
+                    dense::direct_multiplier_lift(direct, b2, b1);
+                    T* u_vec = constraint_vector_of(workspace, nv, 0);
+                    T* eta_vals = constraint_values_of(workspace, m, 0);
+                    constraint_scatter(u_vec, N, B, env, b1, false);
+                    constraint_scatter(eta_vals, K, B, env, eta, false);
+                    core::add_redundant_multiplier_vjp(context, u_vec, arguments.lambda, eta_vals);
+                }
             } else if constexpr (Kind == constraint_impulses_jvp) {
                 T* w = constraint_vector_of(workspace, nv, 2);
                 T* dw = constraint_vector_of(workspace, nv, 3);
@@ -255,6 +306,17 @@ namespace articulus::cuda::detail
                 constraint_gather(rhs, N, B, env, b1);
                 constraint_gather(constraint_values_of(workspace, m, 1), K, B, env, b2);
                 dense::direct_solve(direct, b1, b2, x, y);
+                if (dense::direct_singular(direct)) {
+                    constraint_gather(arguments.lambda, K, B, env, b2);
+                    dense::direct_multiplier_lift(direct, b2, b1);
+                    T* u_vec = constraint_vector_of(workspace, nv, 0);
+                    T* t_vals = constraint_values_of(workspace, m, 0);
+                    constraint_scatter(u_vec, N, B, env, b1, false);
+                    core::redundant_multiplier_local_tangent(
+                        context, u_vec, arguments.lambda, t_vals);
+                    constraint_gather(t_vals, K, B, env, b2);
+                    dense::direct_combine_range_and_nullspace(direct, y, b2, 1);
+                }
                 for (std::size_t i = 0; i < N; ++i) {
                     x[i] += arguments.dv[static_cast<std::size_t>(env) * N + i];
                 }

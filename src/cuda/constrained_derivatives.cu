@@ -83,6 +83,27 @@ namespace articulus::cuda
                 store(kind, scratch.X, N * N);
                 store(3 + kind, scratch.Y, K * N);
             }
+            if (arguments.outputs[3] != nullptr && dense::direct_singular(direct)) {
+                const std::size_t B = static_cast<std::size_t>(workspace.batch_size);
+                detail::constraint_gather(arguments.lambda, K, B, env, vectors);
+                T* u_local = vectors + K;
+                dense::direct_multiplier_lift(direct, vectors, u_local);
+                T* u_vec = detail::constraint_vector_of(workspace, nv, 0);
+                detail::constraint_scatter(u_vec, N, B, env, u_local, false);
+                for (std::size_t i = 0; i < K * N; ++i) {
+                    arguments.R2q[robot + i] = T(0);
+                }
+                core::redundant_multiplier_local_derivatives(
+                    context, u_vec, arguments.lambda, arguments.R2q);
+                T* row_major = scratch.solve.r;
+                for (std::size_t row = 0; row < K; ++row) {
+                    for (std::size_t col = 0; col < N; ++col) {
+                        row_major[row * N + col] = arguments.R2q[robot + col * K + row];
+                    }
+                }
+                T* dst = arguments.outputs[3] + robot;
+                dense::direct_combine_range_and_nullspace(direct, dst, row_major, nv);
+            }
         }
 
         template <class T>
@@ -180,6 +201,7 @@ namespace articulus::cuda
         detail::ConstraintArguments<T> arguments;
         arguments.settings = settings;
         arguments.a = a;
+        arguments.lambda = lambda;
         arguments.references = references;
         arguments.external_forces = detail::ConstraintAccess<T>::external_forces(batch);
         detail::attach_constraint_matrices(arguments, m);
@@ -232,6 +254,7 @@ namespace articulus::cuda
         arguments.impulse = true;
         arguments.restitution = restitution;
         arguments.a = w;
+        arguments.lambda = impulse;
         detail::attach_constraint_matrices(arguments, m);
         arguments.Dq = m.D0;
         arguments.R2q = m.R2q;

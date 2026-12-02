@@ -67,6 +67,82 @@ namespace articulus::simd
                 x_out, true, y_out, T(1), d.workers);
         }
 
+        // For any robot whose kept direct factors are rank-deficient, add the null-space tangent
+        // dlambda += T_c^-T (I - P_f) ((dJ_f) u - (d T_c^T) lambda*). Reuses `d.extra + 2 * d.B`
+        // (B * nv), `workspace.constraint_values(1, m)`, and `d.workers` without resizing
+        // `workspace.constraint_dense`.
+        template <class T, int Width>
+        void direct_add_redundant_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
+            const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
+            const DirectFactors<T, Width>& kept, ConstraintBatch<T>& d, const T* lambda,
+            const T* dq, T* dlambda)
+        {
+            if (dlambda == nullptr || dq == nullptr || !direct_factors_have_fallback(kept)) {
+                return;
+            }
+            const int nv = model.nv(), m = set.force_dimension();
+            const std::size_t B = d.B, N = d.N, K = d.K;
+            const std::size_t stride = d.dense + 2 * N + 2 * K;
+            T* U = d.extra + 2 * B;
+            std::fill(U, U + B * N, T(0));
+            const ModelView<T> mview = model.view();
+            const ContactSetView<T> cview = set.view();
+            std::atomic<bool> any_singular { false };
+            workspace.parallel_for_dynamic(kept.groups, [&](int pack, int worker) {
+                const T* flag_scalars = reinterpret_cast<const T*>(kept.active_group(pack));
+                if (!(static_cast<int>(flag_scalars[0]) & 1)) {
+                    return;
+                }
+                const int base = pack * Width;
+                T* own = d.workers + static_cast<std::size_t>(worker) * stride;
+                T* vec = own + d.dense;
+                for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
+                    const std::size_t robot = static_cast<std::size_t>(base + lane);
+                    auto direct = load_direct_robot_from_factors(
+                        kept, mview, cview, settings, pack, lane, own);
+                    if (!articulus::detail::direct_singular(direct)) {
+                        continue;
+                    }
+                    any_singular.store(true, std::memory_order_relaxed);
+                    gather(lambda, K, robot, vec);
+                    articulus::detail::direct_multiplier_lift(direct, vec, vec + K);
+                    scatter(U, N, robot, vec + K);
+                }
+            });
+            if (!any_singular.load(std::memory_order_relaxed)) {
+                return;
+            }
+            T* t_batch = workspace.constraint_values(1, m);
+            constraint_run(model, workspace, set, settings, q, static_cast<const T*>(nullptr),
+                false, ConstraintExternal<T> { }, [&](auto& context, auto& block, int) {
+                    const T* pack_u = block.input(U, nv);
+                    context.dq_input = block.input(dq, nv);
+                    articulus::detail::algorithm_core::redundant_multiplier_local_tangent(
+                        context, pack_u, lambda, t_batch);
+                });
+            workspace.parallel_for_dynamic(kept.groups, [&](int pack, int worker) {
+                const T* flag_scalars = reinterpret_cast<const T*>(kept.active_group(pack));
+                if (!(static_cast<int>(flag_scalars[0]) & 1)) {
+                    return;
+                }
+                const int base = pack * Width;
+                T* own = d.workers + static_cast<std::size_t>(worker) * stride;
+                T* vec = own + d.dense;
+                for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
+                    const std::size_t robot = static_cast<std::size_t>(base + lane);
+                    auto direct = load_direct_robot_from_factors(
+                        kept, mview, cview, settings, pack, lane, own);
+                    if (!articulus::detail::direct_singular(direct)) {
+                        continue;
+                    }
+                    gather(t_batch, K, robot, vec);
+                    gather(dlambda, K, robot, vec + K);
+                    articulus::detail::direct_combine_range_and_nullspace(direct, vec + K, vec, 1);
+                    scatter(dlambda, K, robot, vec + K, false);
+                }
+            });
+        }
+
         template <class T, int Width>
         ConstraintResult<T> constrained_aba_jvp(const Model<T>& model,
             Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
@@ -112,6 +188,8 @@ namespace articulus::simd
                             pack_dtau, scratch_tau, rhs, workspace.constraint_values(0, m), Rc);
                         block.store(rhs, R, nv);
                     });
+                direct_add_redundant_jvp(
+                    model, workspace, set, settings, q, kept, d, lambda, dq, dlambda);
                 return result;
             }
             return constraint_run(model, workspace, set, settings, q, references, false, external,
@@ -197,6 +275,8 @@ namespace articulus::simd
                             workspace.constraint_values(0, m), Rc);
                         block.store(rhs, R, nv);
                     });
+                direct_add_redundant_jvp(
+                    model, workspace, set, settings, q, kept, d, impulse, dq, dimpulse);
                 return result;
             }
             return constraint_run(model, workspace, set, settings, q,

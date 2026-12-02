@@ -154,6 +154,75 @@ namespace articulus::simd::detail
         }
     }
 
+    // Whether any SIMD group in `kept` fell back to per-robot scalar factors (singular M or G).
+    template <class T, int Width>
+    bool direct_factors_have_fallback(const DirectFactors<T, Width>& kept)
+    {
+        for (int pack = 0; pack < kept.groups; ++pack) {
+            const T* flag_scalars = reinterpret_cast<const T*>(kept.active_group(pack));
+            if (static_cast<int>(flag_scalars[0]) & 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Load robot `(pack, lane)` from a fallback group of `kept` into per-worker scalar scratch
+    // `own` (`constraint_dense_size<T>` values).
+    template <class T, int Width>
+    articulus::detail::ConstraintDirect<T> load_direct_robot_from_factors(
+        const DirectFactors<T, Width>& kept, const ModelView<T>& mview,
+        const ContactSetView<T>& cview, const ConstraintSettings<T>& settings, int pack, int lane,
+        T* own)
+    {
+        const int nv = kept.n, m = kept.m;
+        const std::int32_t* parent = mview.coordinate_parent;
+        const T* flag_scalars = reinterpret_cast<const T*>(kept.active_group(pack));
+        const int flags = static_cast<int>(flag_scalars[lane]);
+        auto scratch = articulus::detail::constraint_dense_layout(own, mview, cview, settings);
+        scratch.solve.failed = (flags & 2) != 0;
+        scratch.solve.refine = (flags & 4) != 0;
+        scratch.solve.pseudo = (flags & 8) != 0;
+        scratch.solve.decomposed = false;
+        scratch.solve.fallback = false;
+        if (!scratch.solve.failed) {
+            const std::size_t per_lane = kept.active_packs - 1;
+            const T* rsrc = flag_scalars + Width + static_cast<std::size_t>(lane) * per_lane;
+            std::size_t off = 0;
+            for (int i = 0; i < nv; ++i) {
+                for (int j = i; j >= 0; j = parent[j]) {
+                    scratch.M[i * nv + j] = rsrc[off++];
+                }
+            }
+            scratch.Jc = const_cast<T*>(rsrc + off);
+            scratch.solve.Jc = scratch.Jc;
+            off += kept.jc_entries;
+            scratch.frames = const_cast<T*>(rsrc + off);
+            off += kept.frame_entries;
+            if (!scratch.solve.pseudo) {
+                std::size_t k = off;
+                for (int i = 0; i < m; ++i) {
+                    for (int j = 0; j <= i; ++j) {
+                        scratch.solve.factor[i * m + j] = rsrc[k++];
+                    }
+                }
+            }
+            if (scratch.solve.refine || scratch.solve.pseudo) {
+                const T* g_src = kept.g_tail_group(pack)
+                    + static_cast<std::size_t>(lane) * kept.tri_entries;
+                std::size_t k = 0;
+                for (int i = 0; i < m; ++i) {
+                    for (int j = 0; j <= i; ++j) {
+                        const T value = g_src[k++];
+                        scratch.solve.G_kept[i * m + j] = value;
+                        scratch.solve.G_kept[j * m + i] = value;
+                    }
+                }
+            }
+        }
+        return { scratch, nv, m };
+    }
+
     // Solve K (x, y) = (b1, scale_b2 * b2) from kept dense factors (no CRBA, no frames/J pass, no
     // factorization; `kept` is never mutated). When `scalar_scratch` is provided (e.g., `d.workers`
     // while `kept` itself lives inside `d.extra`), `workspace.constraint_dense` is not resized.

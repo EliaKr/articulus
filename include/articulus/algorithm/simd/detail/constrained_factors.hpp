@@ -175,8 +175,13 @@ namespace articulus::simd::detail
         run(lambda_bar);
         if (lambda_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
             auto d = constraint_batch(model, workspace, set, q, B * static_cast<std::size_t>(m));
-            project_cotangents(model, workspace, set, settings, q, d, lambda_bar, d.extra);
+            bool has_eta = false;
+            project_cotangents(model, workspace, set, settings, q, d, lambda_bar, d.extra, &has_eta);
             run(d.extra);
+            if (has_eta) {
+                add_redundant_vjp_from_batch(
+                    model, workspace, set, settings, q, d, lambda, lambda_bar, q_bar);
+            }
         }
     }
 
@@ -326,8 +331,14 @@ namespace articulus::simd::detail
         run(impulse_bar);
         if (impulse_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
             auto d = constraint_batch(model, workspace, set, q, B * static_cast<std::size_t>(m));
-            project_cotangents(model, workspace, set, settings, q, d, impulse_bar, d.extra);
+            bool has_eta = false;
+            project_cotangents(
+                model, workspace, set, settings, q, d, impulse_bar, d.extra, &has_eta);
             run(d.extra);
+            if (has_eta) {
+                add_redundant_vjp_from_batch(
+                    model, workspace, set, settings, q, d, impulse, impulse_bar, q_bar);
+            }
         }
     }
 
@@ -347,8 +358,9 @@ namespace articulus::simd::detail
         auto d = constraint_batch(model, workspace, set, q);
         constraint_maps(model, workspace, set, settings, q, d);
         T* w2 = workspace.constraint_values(1, m);
-        direct_solves(
-            workspace, settings, d, a_bar, lambda_bar, T(-1), true, tau_bar, false, w2, T(-1));
+        bool has_eta = false;
+        direct_solves(workspace, settings, d, a_bar, lambda_bar, T(-1), true, tau_bar, false, w2,
+            T(-1), &has_eta);
         constraint_run(model, workspace, set, settings, q, references, true, external,
             [&](auto& context, auto& block, int packed_robot) {
                 context.v_input = block.input(v, nv);
@@ -368,6 +380,10 @@ namespace articulus::simd::detail
                 block.store(pack_q_bar, q_bar, nv);
                 block.store(pack_v_bar, v_bar, nv);
             });
+        if (has_eta) {
+            add_redundant_vjp_from_batch(
+                model, workspace, set, settings, q, d, lambda, lambda_bar, q_bar);
+        }
     }
 
     // constrained_step_vjp() with the direct solver from the forward's a, lambda and v_next.
@@ -408,8 +424,9 @@ namespace articulus::simd::detail
         T* W1 = d.extra;
         T* w2 = workspace.constraint_values(1, m);
         constraint_maps(model, workspace, set, settings, q, d);
-        direct_solves(
-            workspace, settings, d, v_plus_bar, impulse_bar, T(-1), true, W1, false, w2, T(-1));
+        bool has_eta = false;
+        direct_solves(workspace, settings, d, v_plus_bar, impulse_bar, T(-1), true, W1, false, w2,
+            T(-1), &has_eta);
         constraint_run(model, workspace, set, settings, q, static_cast<const T*>(nullptr), true,
             ConstraintExternal<T> { }, [&](auto& context, auto& block, int) {
                 const T* pack_v = block.input(v, nv);
@@ -438,9 +455,72 @@ namespace articulus::simd::detail
                 block.store(pack_q_bar, q_bar, nv);
                 block.store(pack_v_bar, v_bar, nv);
             });
+        if (has_eta) {
+            add_redundant_vjp_from_batch(
+                model, workspace, set, settings, q, d, impulse, impulse_bar, q_bar);
+        }
     }
 
     // ---- Direct solver: kept dense factors (compact tree-sparse M, Jc, frames, Cholesky) ----
+
+    // Accumulate the redundant-contact null-space VJP into `q_bar` from kept dense factors.
+    template <class T, int Width>
+    void add_redundant_vjp_from_factors(const Model<T>& model, Workspace<T, Width>& workspace,
+        const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
+        const DirectFactors<T, Width>& kept, const T* lambda, const T* lambda_bar, T* q_bar)
+    {
+        if (lambda_bar == nullptr || !direct_factors_have_fallback(kept)) {
+            return;
+        }
+        const int nv = model.nv(), m = set.force_dimension(), count = set.size();
+        const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
+        const std::size_t N = static_cast<std::size_t>(nv), K = static_cast<std::size_t>(m);
+        if (B == 0 || K == 0) {
+            return;
+        }
+        const std::size_t dense_size = articulus::detail::constraint_dense_size<T>(nv, m, count);
+        const std::size_t stride = dense_size + 2 * N + 2 * K;
+        T* scalar_scratch
+            = workspace.constraint_dense(static_cast<std::size_t>(workspace.thread_count()) * stride)
+                  .data();
+        const ModelView<T> mview = model.view();
+        const ContactSetView<T> cview = set.view();
+        std::vector<T> u_buf(B * N, T(0));
+        std::vector<T> eta_buf(B * K, T(0));
+        std::atomic<bool> any_eta { false };
+        workspace.parallel_for_dynamic(kept.groups, [&](int pack, int worker) {
+            const T* flag_scalars = reinterpret_cast<const T*>(kept.active_group(pack));
+            if (!(static_cast<int>(flag_scalars[0]) & 1)) {
+                return;
+            }
+            const int base = pack * Width;
+            T* own = scalar_scratch + static_cast<std::size_t>(worker) * stride;
+            T* bar = own + dense_size;
+            T* eta = bar + K;
+            T* u = eta + K;
+            for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
+                const std::size_t robot = static_cast<std::size_t>(base + lane);
+                auto direct = load_direct_robot_from_factors(
+                    kept, mview, cview, settings, pack, lane, own);
+                if (!articulus::detail::direct_singular(direct)) {
+                    continue;
+                }
+                gather(lambda_bar, K, robot, bar);
+                if (!articulus::detail::direct_split_cotangent(direct, bar, bar, eta)) {
+                    continue;
+                }
+                any_eta.store(true, std::memory_order_relaxed);
+                gather(lambda, K, robot, bar);
+                articulus::detail::direct_multiplier_lift(direct, bar, u);
+                scatter(u_buf.data(), N, robot, u);
+                scatter(eta_buf.data(), K, robot, eta);
+            }
+        });
+        if (any_eta.load(std::memory_order_relaxed)) {
+            add_redundant_vjp_pass(
+                model, workspace, set, settings, q, u_buf.data(), lambda, eta_buf.data(), q_bar);
+        }
+    }
 
     // Cotangent solve K (w1, y) = (b1, -lambda_bar), w2 = -y from kept dense factors (no CRBA,
     // no frames/J pass, no factorization; kept is never mutated).
@@ -514,6 +594,8 @@ namespace articulus::simd::detail
                 block.store(pack_q_bar, q_bar, nv);
                 block.store(pack_v_bar, v_bar, nv);
             });
+        add_redundant_vjp_from_factors(
+            model, workspace, set, settings, q, kept, lambda, lambda_bar, q_bar);
     }
 
     template <class T, int Width>
@@ -623,6 +705,8 @@ namespace articulus::simd::detail
                 block.store(pack_q_bar, q_bar, nv);
                 block.store(pack_v_bar, v_bar, nv);
             });
+        add_redundant_vjp_from_factors(
+            model, workspace, set, settings, q, kept, impulse, impulse_bar, q_bar);
     }
 
 } // namespace articulus::simd::detail

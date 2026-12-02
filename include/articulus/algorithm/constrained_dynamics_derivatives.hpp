@@ -8,8 +8,9 @@
  * @details
  * The implicit function theorem in closed form: the derivatives of the two equations at the solution (RNEA's with
  * the contacts, and the contact accelerations' by one walk from each contact to the root), then the system's inverse from
- * @f$M^{-1}@f$, @f$J_c@f$ and the Delassus matrix. With redundant contacts the Delassus matrix is singular, and its
- * factorization carries the iteration's proximal term so that the derivatives are those of the least-norm forces. The matrices are row-major:
+ * @f$M^{-1}@f$, @f$J_c@f$ and the Delassus matrix. With redundant contacts (constant contact Jacobian rank, cold start
+ * or warm start already in the Delassus range), the Delassus matrix is singular: its factorization solves for the
+ * range component and the null-space derivative of the frame-local least-norm forces is added to `dlambda_dq`. The matrices are row-major:
  * `da_dq[row * nv + column]`, `dlambda_dq[row * nv + column]` with `force_dimension()` rows.
  *
  * @guide{math,Section "Derivatives of the constrained dynamics"}
@@ -58,6 +59,36 @@ namespace articulus
             constraint_residual_matrices(
                 context, settings, n, m, scratch.R2q, velocity ? scratch.R2v : nullptr, scratch.Jc);
             algorithm_core::store_constraint_frames(context, scratch.frames);
+        }
+
+        // For rank-deficient contacts, add the null-space derivative
+        // T_c^-T (I - P_f) (d(J_f u)/dq - (d T_c^T / dq) lambda*) into row-major m x n `dlambda_dq`.
+        template <class T>
+        void add_redundant_multiplier_derivatives(ConstraintDirect<T>& direct,
+            const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+            const ContactSet<T>& set, const T* q, const T* lambda, T* dlambda_dq)
+        {
+            if (dlambda_dq == nullptr || !direct_singular(direct)) {
+                return;
+            }
+            const int n = direct.n, m = direct.m;
+            const std::size_t size = static_cast<std::size_t>(n) * static_cast<std::size_t>(m);
+            auto& scratch = direct.dense;
+            T* u = workspace.constraint_vectors.data();
+            direct_multiplier_lift(direct, lambda, u);
+            std::fill(scratch.R2q, scratch.R2q + size, T(0));
+            constraint_run(model, workspace, &jvp, nullptr, set, q, static_cast<const T*>(nullptr),
+                nullptr, [&](auto& context) {
+                    algorithm_core::redundant_multiplier_local_derivatives(
+                        context, u, lambda, scratch.R2q);
+                });
+            T* row_major = scratch.solve.r;
+            for (int row = 0; row < m; ++row) {
+                for (int col = 0; col < n; ++col) {
+                    row_major[row * n + col] = scratch.R2q[col * m + row];
+                }
+            }
+            direct_combine_range_and_nullspace(direct, dlambda_dq, row_major, n);
         }
 
     } // namespace detail
@@ -147,6 +178,8 @@ namespace articulus
                 detail::forces_rows_to_coordinates(scratch, n, Y);
             }
         }
+        detail::add_redundant_multiplier_derivatives(
+            direct, model, workspace, jvp, set, q, lambda, dlambda_dq);
         return result;
     }
 
@@ -266,6 +299,8 @@ namespace articulus
             T* Y = dimpulse_dq != nullptr ? dimpulse_dq : scratch.Y;
             scratch.solve.solve(scratch.Dq, T(-1), scratch.R2q, T(-1), n, X, Y);
             detail::forces_rows_to_coordinates(scratch, n, Y);
+            detail::add_redundant_multiplier_derivatives(
+                direct, model, workspace, jvp, set, q, impulse, dimpulse_dq);
         }
         if (dv_plus_dv != nullptr || dimpulse_dv != nullptr) {
             // R1 does not depend on v: B1 is zero.

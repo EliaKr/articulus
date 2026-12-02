@@ -729,6 +729,102 @@ namespace
             settings_of<T>(true), sizeof(T) == 8 ? T(1e-9) : T(2e-3), "per-robot");
     }
 
+    // Moving-range redundant contacts (2-DoF arm with LWA point on link0 and World wrench on
+    // link1): exercises both (dP_f) lambda_f* and -(dQ^T) lambda* across all CUDA solvers, dense
+    // derivatives, kept-factor VJPs, and direct-from-solution VJPs against the scalar oracle.
+    template <class T> void test_redundant_moving_range(int size)
+    {
+        articulus::Model<double> dmodel;
+        dmodel.add_root();
+        const articulus::SpatialInertia<double> inertia {
+            1.2, { 0.4, 0.05, -0.02 }, articulus::Mat3<double>::identity() * 0.15
+        };
+        const int link0 = dmodel.add_body("link0", 0,
+            articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
+            articulus::SE3<double>::identity(), inertia);
+        const int link1 = dmodel.add_body("link1", link0,
+            articulus::JointModel<double>::revolute({ 0.0, 1.0, 0.0 }),
+            articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.3, 0.05, 0.0 } },
+            inertia);
+        dmodel.add_frame("tip0", link0,
+            articulus::SE3<double> {
+                articulus::SO3<double>::exp({ 0.1, -0.2, 0.3 }), { 0.25, -0.05, 0.08 } });
+        dmodel.add_frame("tip1", link1,
+            articulus::SE3<double> {
+                articulus::SO3<double>::exp({ -0.2, 0.15, -0.1 }), { 0.25, 0.1, -0.05 } });
+        const articulus::Model<T> model = dmodel.template cast<T>();
+        cu::DeviceModel<T> device(model);
+        cu::Batch<T> batch(device, size);
+        const std::vector<articulus::Model<T>> models(size, model);
+        const int tip0 = model.frame_index("tip0"), tip1 = model.frame_index("tip1");
+        const std::vector<articulus::Contact> contacts {
+            { tip0, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+            { tip1, ContactKind::Wrench, ReferenceFrame::World },
+        };
+        const articulus::ContactSet<T> set(model, contacts);
+        const std::vector<T> references
+            = references_of<T>(size, static_cast<int>(contacts.size()), 72);
+        // On a 2-DoF arm with 9 contact rows, v = 0 makes constrained_aba consistent while nonzero
+        // tau + gravity produce nonzero multipliers; impulses are consistent for any v.
+        ContactInputs<T> consistent(model, size, set.force_dimension(), 71);
+        std::fill(consistent.base.v.begin(), consistent.base.v.end(), T(0));
+        const ContactInputs<T> moving(model, size, set.force_dimension(), 71);
+        for (const auto solver :
+            { articulus::ConstraintSolver::Recursive, articulus::ConstraintSolver::Direct }) {
+            // settings_of<float> forces 200 iterations with tolerance = 0 for Recursive, which
+            // amplifies float null-space roundoff by 200 * eps / mu on a 7-D null space; cover
+            // float Recursive below with its default tolerance instead.
+            if (sizeof(T) < 8 && solver == articulus::ConstraintSolver::Recursive) {
+                continue;
+            }
+            const Case c { contacts, false, solver };
+            const std::string tag = solver == articulus::ConstraintSolver::Direct
+                ? "moving redundant direct"
+                : "moving redundant recursive";
+            const T solve_tol = sizeof(T) == 8 ? tolerance_of<T>() : T(2e-2);
+            expect_constrained_match(oracle(models, c, consistent, references),
+                device_results(device, batch, model, c, consistent, references), size,
+                tag + " (v=0)", solve_tol);
+            // Also verify impulse_dynamics_{jvp,vjp,derivatives} at full nonzero velocity.
+            const auto exp_imp = oracle(models, c, moving, references);
+            const auto got_imp = device_results(device, batch, model, c, moving, references);
+            Results<T> exp_sub, got_sub;
+            for (const char* key : { "v_plus", "impulse", "ijvp_v", "ijvp_i", "ijvp_dv", "ijvp_di",
+                     "ivjp_v", "ivjp_i", "ivjp_q", "ivjp_vbar", "id_v", "id_i", "dvp_dq", "dvp_dv",
+                     "di_dq", "di_dv" }) {
+                exp_sub[key] = exp_imp.at(key);
+                got_sub[key] = got_imp.at(key);
+            }
+            expect_constrained_match(exp_sub, got_sub, size, tag + " impulses", solve_tol);
+        }
+        const Case c { contacts, false };
+        const T tol = sizeof(T) == 8 ? T(1e-8) : T(5e-3);
+        const ConstraintSettings<T> rec_s
+            = sizeof(T) == 8 ? settings_of<T>(false) : ConstraintSettings<T> { };
+        check_kept_impulses(model, batch, device, c, rec_s, tol, "moving redundant");
+        // Kept-factor and direct-from-solution dynamics VJPs on a consistent moving-range model:
+        // two Wrench contacts on the same 6-DoF floating body (Local + World) stay consistent for
+        // arbitrary nonzero v while Q(q) rotates and translates in 6D.
+        const articulus::Model<T> fmodel
+            = with_contact_frames(models::floating_hinge<double>().template cast<T>());
+        cu::DeviceModel<T> fdevice(fmodel);
+        cu::Batch<T> fbatch(fdevice, size);
+        const int middle = fmodel.frame_index("contact_middle");
+        const Case fc { { { middle, ContactKind::Wrench, ReferenceFrame::Local },
+                            { middle, ContactKind::Wrench, ReferenceFrame::World } },
+            false };
+        check_kept_factors(fmodel, fbatch, fdevice, fc, rec_s, tol, "moving redundant");
+        ConstraintSettings<T> refine_s = settings_of<T>(false);
+        refine_s.solver = articulus::ConstraintSolver::Direct;
+        check_direct_kept_and_solution(
+            fmodel, fbatch, fdevice, fc, refine_s, tol, "moving redundant refine");
+        ConstraintSettings<T> pseudo_s { };
+        pseudo_s.solver = articulus::ConstraintSolver::Direct;
+        pseudo_s.mu = T(0);
+        check_direct_kept_and_solution(
+            fmodel, fbatch, fdevice, fc, pseudo_s, tol, "moving redundant pseudo");
+    }
+
     // A robot whose joint-space inertia is not positive definite (with validation): NaN in every
     // output (a, lambda; the impulse jump and the impulses) and a NaN residual, never a stale
     // value or a status that looks converged.
@@ -796,6 +892,8 @@ namespace
             [] { test_per_robot<T>(models::branching_tree<double>().template cast<T>(), 7); } });
         cases.push_back({ "redundant" + suffix,
             [] { test_redundant<T>(models::floating_hinge<double>().template cast<T>(), 9); } });
+        cases.push_back(
+            { "redundant_moving_range" + suffix, [] { test_redundant_moving_range<T>(9); } });
         cases.push_back({ "status" + suffix,
             [] { test_status<T>(models::branching_tree<double>().template cast<T>()); } });
         cases.push_back({ "kept_factors_branching" + suffix, [] {

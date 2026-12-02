@@ -300,21 +300,33 @@ namespace articulus::cuda::detail
         articulus::detail::algorithm_core::constraint_frame_jacobian(context, arguments.Jc);
     }
 
-    // `given` onto what can change least-norm frame forces, into contact array `out`.
+    // `given` onto what can change least-norm frame forces, into contact array `out`; when
+    // rank-deficient with nonzero null-space residual eta, also computes u = M^-1 J_f^T G_f^+
+    // lambda_f* and returns true with `u_out` and `eta_out` pointing into per-robot dense scratch.
     template <class T>
-    inline __device__ void constraint_projected_cotangent(const ModelView<T>& model,
+    inline __device__ bool constraint_projected_cotangent(const ModelView<T>& model,
         const BatchWorkspaceView<T>& workspace, const ConstraintArguments<T>& arguments, int env,
-        int n, int m, const T* given, T* out)
+        int n, int m, const T* given, const T* lambda, T* out, T*& u_out, T*& eta_out)
     {
         T* vectors = nullptr;
         auto direct
             = constraint_robot_direct(model, workspace, arguments, env, n, m, false, vectors);
         const std::size_t B = static_cast<std::size_t>(workspace.batch_size);
-        constraint_gather(given, static_cast<std::size_t>(m), B, env, vectors);
+        const std::size_t K = static_cast<std::size_t>(m);
+        constraint_gather(given, K, B, env, vectors);
+        bool has_eta = false;
+        u_out = direct.dense.Dq;
+        eta_out = direct.dense.R2v;
         if (articulus::detail::direct_singular(direct)) {
-            articulus::detail::direct_project_cotangent(direct, vectors, vectors);
+            has_eta = articulus::detail::direct_split_cotangent(direct, vectors, vectors, eta_out);
+            if (has_eta) {
+                T* lam_local = vectors + K;
+                constraint_gather(lambda, K, B, env, lam_local);
+                articulus::detail::direct_multiplier_lift(direct, lam_local, u_out);
+            }
         }
-        constraint_scatter(out, static_cast<std::size_t>(m), B, env, vectors, false);
+        constraint_scatter(out, K, B, env, vectors, false);
+        return has_eta;
     }
 
     template <class T, class Context>

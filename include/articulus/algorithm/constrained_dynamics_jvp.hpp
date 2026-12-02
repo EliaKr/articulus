@@ -8,8 +8,10 @@
  * @details
  * By the implicit function theorem on the two equations the dynamics solve: the tangent of the solution is one
  * more constrained solve on the same factors, whose right-hand side is the tangent of RNEA with the contacts and of
- * the contact accelerations at the solution. The tangents assume the iteration converged; with redundant contacts
- * they are those of the least-norm forces.
+ * the contact accelerations at the solution. The tangents assume the iteration converged and constant contact
+ * Jacobian rank; with redundant contacts they differentiate the frame-local least-norm forces (including the
+ * null-space derivative of the active range and contact frames, assuming a cold start or a warm start already in
+ * the Delassus range).
  *
  * @guide{math,Section "Derivatives of the constrained dynamics"}
  */
@@ -67,6 +69,12 @@ namespace articulus
                     detail::algorithm_core::constrained_aba_tangent_rhs(context, root, settings, a,
                         lambda, dtau, vectors, vectors + n, values, values + m);
                     detail::direct_solve(direct, vectors + n, values + m, da, dlambda);
+                    if (detail::direct_singular(direct)) {
+                        detail::direct_multiplier_lift(direct, lambda, vectors);
+                        detail::algorithm_core::redundant_multiplier_local_tangent(
+                            context, vectors, lambda, values);
+                        detail::direct_combine_range_and_nullspace(direct, dlambda, values, 1);
+                    }
                 });
             return result;
         }
@@ -158,6 +166,12 @@ namespace articulus
                     detail::algorithm_core::impulse_dynamics_tangent_rhs(
                         context, v_plus, impulse, w, dw, vectors, vectors + n, values, values + m);
                     detail::direct_solve(direct, vectors + n, values + m, dv_plus, dimpulse);
+                    if (detail::direct_singular(direct)) {
+                        detail::direct_multiplier_lift(direct, impulse, vectors);
+                        detail::algorithm_core::redundant_multiplier_local_tangent(
+                            context, vectors, impulse, values);
+                        detail::direct_combine_range_and_nullspace(direct, dimpulse, values, 1);
+                    }
                 });
             for (std::size_t i = 0; i < n; ++i) {
                 v_plus[i] += v[i];

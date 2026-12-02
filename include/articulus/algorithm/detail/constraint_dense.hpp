@@ -46,6 +46,8 @@ namespace articulus::detail
         motion_to_coordinates,
         // T^-T: frame forces into the coordinates.
         force_to_coordinates,
+        // T^T: forces in the coordinates into the frames.
+        force_from_coordinates,
     };
 
     template <class T>
@@ -89,16 +91,21 @@ namespace articulus::detail
         }
         if (coordinates == ReferenceFrame::LocalWorldAligned || point) {
             // A rotation: a point's World coordinates are its world axes, as LWA's.
-            const Mat3<T> R = map == ConstraintMap::motion_from_coordinates ? W.E : W.E.transpose();
+            const Mat3<T> R = (map == ConstraintMap::motion_from_coordinates
+                                  || map == ConstraintMap::force_from_coordinates)
+                ? W.E
+                : W.E.transpose();
             value = { R * value.angular, R * value.linear };
         } else if (map == ConstraintMap::motion_from_coordinates) {
             value = W.apply_motion(value);
         } else if (map == ConstraintMap::motion_to_coordinates) {
             value = W.apply_motion_to_parent(value);
-        } else {
+        } else if (map == ConstraintMap::force_to_coordinates) {
             const auto force
                 = W.apply_force_to_parent(SpatialForce<T> { value.angular, value.linear });
             value = { force.torque, force.force };
+        } else {
+            value = { W.E * (value.angular - W.r.cross(value.linear)), W.E * value.linear };
         }
         if (point) {
             for (int k = 0; k < 3; ++k) {
@@ -782,6 +789,107 @@ namespace articulus::detail
         dense.solve.project(projected, 1);
         constraint_frame_map(
             dense.set, dense.frames, ConstraintMap::motion_to_coordinates, projected);
+    }
+
+    // Split a force cotangent `given` (in the contacts' coordinates) into its range projection
+    // `projected = T P_f T^-1 given` (coordinates; may alias `given`) and its frame-local
+    // null-space residual `eta = (I - P_f) T^-1 given` (frames, length m; must not alias
+    // `direct.dense.solve` scratch). Returns true iff `eta` is nonzero.
+    template <class T>
+    ARTICULUS_HD bool direct_split_cotangent(
+        ConstraintDirect<T>& direct, const T* given, T* projected, T* eta)
+    {
+        auto& dense = direct.dense;
+        if (dense.solve.failed || direct.m == 0) {
+            for (int c = 0; c < direct.m; ++c) {
+                projected[c] = given[c];
+                if (eta != nullptr) {
+                    eta[c] = T(0);
+                }
+            }
+            return false;
+        }
+        for (int c = 0; c < direct.m; ++c) {
+            projected[c] = given[c];
+        }
+        constraint_frame_map(
+            dense.set, dense.frames, ConstraintMap::motion_from_coordinates, projected);
+        if (eta != nullptr) {
+            for (int c = 0; c < direct.m; ++c) {
+                eta[c] = projected[c];
+            }
+        }
+        dense.solve.project(projected, 1);
+        T norm_sq { };
+        if (eta != nullptr) {
+            for (int c = 0; c < direct.m; ++c) {
+                eta[c] -= projected[c];
+                norm_sq += eta[c] * eta[c];
+            }
+        }
+        constraint_frame_map(
+            dense.set, dense.frames, ConstraintMap::motion_to_coordinates, projected);
+        return eta != nullptr && norm_sq > T(0);
+    }
+
+    // u = M^-1 J_f^T G_f^+ (T^T lambda), length n (satisfies J_f u = P_f lambda_f = lambda_f for
+    // frame-local minimum-norm forces). Uses `direct.dense.solve.r` as m-entry scratch.
+    template <class T>
+    ARTICULUS_HD void direct_multiplier_lift(
+        ConstraintDirect<T>& direct, const T* lambda, T* u)
+    {
+        auto& dense = direct.dense;
+        if (dense.solve.failed || direct.m == 0) {
+            for (int i = 0; i < direct.n; ++i) {
+                u[i] = T(0);
+            }
+            return;
+        }
+        T* alpha = dense.solve.r;
+        for (int c = 0; c < direct.m; ++c) {
+            alpha[c] = lambda[c];
+        }
+        constraint_frame_map(
+            dense.set, dense.frames, ConstraintMap::force_from_coordinates, alpha);
+        dense.solve.pseudo_solve(alpha, 1);
+        for (int i = 0; i < direct.n; ++i) {
+            T value { };
+            for (int c = 0; c < direct.m; ++c) {
+                value += dense.Jc[i * direct.m + c] * alpha[c];
+            }
+            u[i] = value;
+        }
+        tree_solve(dense.M, dense.solve.parent, direct.n, u, 1);
+    }
+
+    // Combine a minimum-norm multiplier tangent/derivative `dlambda` (in contact coordinates,
+    // row-major m x N) with the frame-local null-space term `t_local` (in frames, row-major m x N):
+    //   dlambda <- T_c^-T ( P_f (T_c^T dlambda) + (I - P_f) t_local )
+    // Projecting `dlambda` onto range(G_f) before adding the null-space term also removes any
+    // O(eps / mu) null-space leakage from proximal refinement. Uses `direct.dense.solve.y` as
+    // m x N scratch and mutates `t_local`.
+    template <class T>
+    ARTICULUS_HD void direct_combine_range_and_nullspace(
+        ConstraintDirect<T>& direct, T* dlambda, T* t_local, int N)
+    {
+        auto& dense = direct.dense;
+        if (dense.solve.failed || direct.m == 0 || N == 0) {
+            return;
+        }
+        const int size = direct.m * N;
+        constraint_frame_map(
+            dense.set, dense.frames, ConstraintMap::force_from_coordinates, dlambda, N);
+        dense.solve.project(dlambda, N);
+        T* orig = dense.solve.y;
+        for (int i = 0; i < size; ++i) {
+            orig[i] = t_local[i];
+        }
+        dense.solve.project(t_local, N);
+        for (int i = 0; i < size; ++i) {
+            dlambda[i] += orig[i] - t_local[i];
+        }
+        constraint_frame_map(
+            dense.set, dense.frames, ConstraintMap::force_to_coordinates, dlambda, N);
     }
 
     template <class T> ARTICULUS_HD bool direct_singular(const ConstraintDirect<T>& direct)

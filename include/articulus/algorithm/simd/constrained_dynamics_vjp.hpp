@@ -63,24 +63,90 @@ namespace articulus::simd
         }
 
         // `given` (contact batch array) onto what can change least-norm frame forces, each robot's
-        // To P From given, into `projected`.
+        // To P From given, into `projected`. Sets `*has_redundant_eta` if any singular robot has a
+        // nonzero null-space cotangent residual.
         template <class T, int Width>
         void project_cotangents(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
-            ConstraintBatch<T>& d, const T* given, T* projected)
+            ConstraintBatch<T>& d, const T* given, T* projected,
+            bool* has_redundant_eta = nullptr)
         {
             const std::size_t B = d.B, K = d.K;
             constraint_maps(model, workspace, set, settings, q, d);
+            std::atomic<bool> redundant_eta { false };
             workspace.parallel_for_dynamic(static_cast<int>(B), [&](int index, int worker) {
                 const std::size_t robot = static_cast<std::size_t>(index);
                 T* vectors = nullptr;
                 auto direct = constraint_robot(d, settings, worker, robot, false, vectors);
                 gather(given, K, robot, vectors);
                 if (articulus::detail::direct_singular(direct)) {
-                    articulus::detail::direct_project_cotangent(direct, vectors, vectors);
+                    if (articulus::detail::direct_split_cotangent(
+                            direct, vectors, vectors, direct.dense.R2v)) {
+                        redundant_eta.store(true, std::memory_order_relaxed);
+                    }
                 }
                 scatter(projected, K, robot, vectors);
             });
+            if (has_redundant_eta != nullptr) {
+                *has_redundant_eta = redundant_eta.load(std::memory_order_relaxed);
+            }
+        }
+
+        // Accumulate q_bar += (d(J_f u)/dq - (d T_c^T / dq) lambda*)^T eta for every robot, given
+        // batch arrays `u_buf` (B * nv) and `eta_buf` (B * m; zero for non-singular robots).
+        template <class T, int Width>
+        void add_redundant_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace,
+            const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
+            const T* u_buf, const T* lambda, const T* eta_buf, T* q_bar)
+        {
+            const int nv = model.nv();
+            constraint_run(model, workspace, set, settings, q, static_cast<const T*>(nullptr), true,
+                ConstraintExternal<T> { }, [&](auto& context, auto& block, int) {
+                    const T* pack_u = block.input(u_buf, nv);
+                    const T* pack_q_bar_in = block.input(q_bar, nv);
+                    T* pack_dq_bar = block.output(nv);
+                    context.q_bar_output = pack_dq_bar;
+                    articulus::detail::algorithm_core::add_redundant_multiplier_vjp(
+                        context, pack_u, lambda, eta_buf);
+                    block_axpy<T, Width>(pack_dq_bar, pack_q_bar_in, T(1), pack_dq_bar, nv);
+                    block.store(pack_dq_bar, q_bar, nv);
+                });
+        }
+
+        // Compute per-robot (u, eta) from an already-populated ConstraintBatch `d` (M, Jc, frames)
+        // and accumulate the redundant-contact null-space VJP into `q_bar`.
+        template <class T, int Width>
+        void add_redundant_vjp_from_batch(const Model<T>& model, Workspace<T, Width>& workspace,
+            const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
+            ConstraintBatch<T>& d, const T* lambda, const T* lambda_bar, T* q_bar)
+        {
+            if (lambda_bar == nullptr || d.B == 0 || d.K == 0) {
+                return;
+            }
+            const std::size_t B = d.B, N = d.N, K = d.K;
+            std::vector<T> u_buf(B * N, T(0));
+            std::vector<T> eta_buf(B * K, T(0));
+            workspace.parallel_for_dynamic(static_cast<int>(B), [&](int index, int worker) {
+                const std::size_t robot = static_cast<std::size_t>(index);
+                T* vectors = nullptr;
+                auto direct = constraint_robot(d, settings, worker, robot, false, vectors);
+                if (!articulus::detail::direct_singular(direct)) {
+                    return;
+                }
+                T* bar = vectors;
+                T* eta = bar + K;
+                T* u = eta + K;
+                gather(lambda_bar, K, robot, bar);
+                if (!articulus::detail::direct_split_cotangent(direct, bar, bar, eta)) {
+                    return;
+                }
+                gather(lambda, K, robot, bar);
+                articulus::detail::direct_multiplier_lift(direct, bar, u);
+                scatter(u_buf.data(), N, robot, u);
+                scatter(eta_buf.data(), K, robot, eta);
+            });
+            add_redundant_vjp_pass(
+                model, workspace, set, settings, q, u_buf.data(), lambda, eta_buf.data(), q_bar);
         }
 
         template <class T, int Width>
@@ -97,7 +163,8 @@ namespace articulus::simd
                 // -lambda_bar), w2 = -y.
                 auto d = constraint_batch(model, workspace, set, q, 2 * B);
                 T* w2 = workspace.constraint_values(1, m);
-                const DirectCotangent<T> cotangent { a_bar, lambda_bar, tau_bar, w2 };
+                bool has_eta = false;
+                const DirectCotangent<T> cotangent { a_bar, lambda_bar, tau_bar, w2, &has_eta };
                 const ConstraintResult<T> result = direct_constrained_aba(model, workspace, set, q,
                     v, tau, settings, a, lambda, references, external, d, &cotangent);
                 constraint_run(model, workspace, set, settings, q, references, true, external,
@@ -119,6 +186,10 @@ namespace articulus::simd
                         block.store(pack_q_bar, q_bar, nv);
                         block.store(pack_v_bar, v_bar, nv);
                     });
+                if (has_eta) {
+                    add_redundant_vjp_from_batch(
+                        model, workspace, set, settings, q, d, lambda, lambda_bar, q_bar);
+                }
                 return result;
             }
             const auto run = [&](const T* cotangent_of_lambda) {
@@ -167,8 +238,14 @@ namespace articulus::simd
             if (lambda_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
                 auto d
                     = constraint_batch(model, workspace, set, q, B * static_cast<std::size_t>(m));
-                project_cotangents(model, workspace, set, settings, q, d, lambda_bar, d.extra);
+                bool has_eta = false;
+                project_cotangents(
+                    model, workspace, set, settings, q, d, lambda_bar, d.extra, &has_eta);
                 result = run(d.extra);
+                if (has_eta) {
+                    add_redundant_vjp_from_batch(
+                        model, workspace, set, settings, q, d, lambda, lambda_bar, q_bar);
+                }
             }
             return result;
         }
@@ -186,7 +263,8 @@ namespace articulus::simd
                 auto d = constraint_batch(model, workspace, set, q, 2 * B + count);
                 T* W1 = d.extra + 2 * B;
                 T* w2 = workspace.constraint_values(1, m);
-                const DirectCotangent<T> cotangent { v_plus_bar, impulse_bar, W1, w2 };
+                bool has_eta = false;
+                const DirectCotangent<T> cotangent { v_plus_bar, impulse_bar, W1, w2, &has_eta };
                 const ConstraintResult<T> result = direct_impulse_dynamics(model, workspace, set, q,
                     v, restitution, settings, v_plus, impulse, d, &cotangent);
                 constraint_run(model, workspace, set, settings, q, static_cast<const T*>(nullptr),
@@ -219,6 +297,10 @@ namespace articulus::simd
                         block.store(pack_q_bar, q_bar, nv);
                         block.store(pack_v_bar, v_bar, nv);
                     });
+                if (has_eta) {
+                    add_redundant_vjp_from_batch(
+                        model, workspace, set, settings, q, d, impulse, impulse_bar, q_bar);
+                }
                 return result;
             }
             const auto run = [&](const T* cotangent_of_impulse) {
@@ -274,8 +356,14 @@ namespace articulus::simd
             if (impulse_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
                 auto d
                     = constraint_batch(model, workspace, set, q, B * static_cast<std::size_t>(m));
-                project_cotangents(model, workspace, set, settings, q, d, impulse_bar, d.extra);
+                bool has_eta = false;
+                project_cotangents(
+                    model, workspace, set, settings, q, d, impulse_bar, d.extra, &has_eta);
                 result = run(d.extra);
+                if (has_eta) {
+                    add_redundant_vjp_from_batch(
+                        model, workspace, set, settings, q, d, impulse, impulse_bar, q_bar);
+                }
             }
             return result;
         }
