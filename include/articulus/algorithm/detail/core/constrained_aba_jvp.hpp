@@ -249,6 +249,182 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // Fast sufficient per-lane test for full row rank of the frame-local constraint Jacobian J_f
+    // on non-mimic trees with small contact dimension: accumulates lower-triangular A = J_f J_f^T
+    // in one backward tree sweep (skipping bodies with no descendant contacts) and runs an
+    // in-place LDL^T factorization with scale-invariant relative pivot threshold
+    // D_i > rel_pivot * A_ii (equivalent to Cholesky on the row-equilibrated correlation matrix,
+    // without square roots).
+    // Returns a per-lane mask: 0 on lanes proven well-conditioned full rank (so I - P_f == 0
+    // identically), 1 on lanes that may be rank-deficient or near-singular (or on mimic models /
+    // larger contact sets) so the caller runs the exact matrix-free null-space contraction only
+    // where needed.
+    template <class Context>
+#ifdef __CUDACC__
+    __noinline__
+#endif
+    ARTICULUS_HD typename Context::value_type contacts_null_mask_recursive(Context& context)
+    {
+        using value_type = typename Context::value_type;
+        using scalar_type = typename Context::scalar_type;
+        if constexpr (Context::has_mimic) {
+            return value_type(scalar_type(1));
+        }
+        static constexpr int max_contacts = 4;
+        static constexpr int max_m = 12;
+        const auto& set = *context.contact_set;
+        const int count = set.count;
+        const int m = set.force_dimension;
+        if (m <= 0) {
+            return value_type(scalar_type(0));
+        }
+        if (count > max_contacts || m > max_m) {
+            return value_type(scalar_type(1));
+        }
+        const int nb = context.body_count();
+        int nv = 0;
+        for (int j = 0; j < nb; ++j) {
+            nv += context.joint_dimension(j);
+        }
+        if (m > nv) {
+            return value_type(scalar_type(1));
+        }
+        SpatialTransform<value_type> x_contact[max_contacts];
+        int cur_body[max_contacts];
+        for (int c = 0; c < count; ++c) {
+            x_contact[c] = contact_placement(context, c);
+            cur_body[c] = set.body[c];
+        }
+        value_type A[(max_m * (max_m + 1)) / 2] { };
+        value_type col_vals[max_m];
+        int active[max_contacts];
+        for (int j = nb - 1; j >= 0; --j) {
+            int active_count = 0;
+            for (int c = 0; c < count; ++c) {
+                if (cur_body[c] == j) {
+                    active[active_count++] = c;
+                }
+            }
+            if (active_count == 0) {
+                continue;
+            }
+            const int jdim = context.joint_dimension(j);
+            for (int col = 0; col < jdim; ++col) {
+                const auto S = context.joint_subspace(j, col);
+                for (int a = 0; a < active_count; ++a) {
+                    const int c = active[a];
+                    const auto proj = constraint_projection(
+                        context, c, x_contact[c].apply_motion(S));
+                    const int off = set.offset[c];
+                    if (set.is_point(c)) {
+                        col_vals[off + 0] = proj.linear[0];
+                        col_vals[off + 1] = proj.linear[1];
+                        col_vals[off + 2] = proj.linear[2];
+                    } else {
+                        col_vals[off + 0] = proj.angular[0];
+                        col_vals[off + 1] = proj.angular[1];
+                        col_vals[off + 2] = proj.angular[2];
+                        col_vals[off + 3] = proj.linear[0];
+                        col_vals[off + 4] = proj.linear[1];
+                        col_vals[off + 5] = proj.linear[2];
+                    }
+                }
+                for (int a = 0; a < active_count; ++a) {
+                    const int ca = active[a];
+                    const int off_a = set.offset[ca];
+                    const int dim_a = set.is_point(ca) ? 3 : 6;
+                    for (int b = 0; b <= a; ++b) {
+                        const int cb = active[b];
+                        const int off_b = set.offset[cb];
+                        const int dim_b = set.is_point(cb) ? 3 : 6;
+                        for (int ra = 0; ra < dim_a; ++ra) {
+                            const int row = off_a + ra;
+                            const value_type va = col_vals[row];
+                            const int row_base = (row * (row + 1)) / 2;
+                            const int rb_end = (a == b) ? (ra + 1) : dim_b;
+                            for (int rb = 0; rb < rb_end; ++rb) {
+                                const int col_idx = off_b + rb;
+                                A[row_base + col_idx] += va * col_vals[col_idx];
+                            }
+                        }
+                    }
+                }
+            }
+            const int parent = context.parent(j);
+            const auto xup_j = context.xup(j);
+            for (int a = 0; a < active_count; ++a) {
+                const int c = active[a];
+                if (parent >= 0) {
+                    x_contact[c] = SpatialTransform<value_type>::compose(x_contact[c], xup_j);
+                }
+                cur_body[c] = parent;
+            }
+        }
+        const scalar_type min_diag = math::constants<scalar_type>::epsilon > scalar_type(1e-12)
+            ? scalar_type(1e-10)
+            : scalar_type(1e-18);
+        const scalar_type rel_pivot = math::constants<scalar_type>::epsilon > scalar_type(1e-12)
+            ? scalar_type(1e-3)
+            : scalar_type(1e-6);
+        value_type ld[max_m];
+        if constexpr (std::is_same_v<value_type, scalar_type>) {
+            for (int i = 0; i < m; ++i) {
+                const int i_base = (i * (i + 1)) / 2;
+                const scalar_type a_ii = A[i_base + i];
+                if (!(a_ii > min_diag)) {
+                    return scalar_type(1);
+                }
+                scalar_type diag = a_ii;
+                for (int k = 0; k < i; ++k) {
+                    const scalar_type l_ik = A[i_base + k];
+                    const scalar_type ld_k = l_ik * A[(k * (k + 1)) / 2 + k];
+                    ld[k] = ld_k;
+                    diag -= l_ik * ld_k;
+                }
+                if (!(diag > rel_pivot * a_ii)) {
+                    return scalar_type(1);
+                }
+                A[i_base + i] = diag;
+                const scalar_type inv_d = scalar_type(1) / diag;
+                for (int j = i + 1; j < m; ++j) {
+                    const int j_base = (j * (j + 1)) / 2;
+                    scalar_type sum = A[j_base + i];
+                    for (int k = 0; k < i; ++k) {
+                        sum -= A[j_base + k] * ld[k];
+                    }
+                    A[j_base + i] = sum * inv_d;
+                }
+            }
+            return scalar_type(0);
+        } else {
+            auto ok = value_type(scalar_type(1)) > scalar_type(0);
+            for (int i = 0; i < m; ++i) {
+                const int i_base = (i * (i + 1)) / 2;
+                const value_type a_ii = A[i_base + i];
+                value_type diag = a_ii;
+                for (int k = 0; k < i; ++k) {
+                    const value_type l_ik = A[i_base + k];
+                    const value_type ld_k = l_ik * A[(k * (k + 1)) / 2 + k];
+                    ld[k] = ld_k;
+                    diag -= l_ik * ld_k;
+                }
+                ok = ok && (a_ii > min_diag) && (diag > value_type(rel_pivot) * a_ii);
+                const value_type safe_diag = select(ok, diag, value_type(scalar_type(1)));
+                A[i_base + i] = safe_diag;
+                const value_type inv_d = value_type(scalar_type(1)) / safe_diag;
+                for (int j = i + 1; j < m; ++j) {
+                    const int j_base = (j * (j + 1)) / 2;
+                    value_type sum = A[j_base + i];
+                    for (int k = 0; k < i; ++k) {
+                        sum -= A[j_base + k] * ld[k];
+                    }
+                    A[j_base + i] = sum * inv_d;
+                }
+            }
+            return select(ok, value_type(scalar_type(0)), value_type(scalar_type(1)));
+        }
+    }
+
     // Matrix-free null-space correction dlambda += T_c^-T (I - P_f)((dJ_f) u - (d T_c^T) lambda*)
     // on the recursive solver's ABA factors: solves J_f u = lambda_f (consistent for minimum-norm
     // forces) on the existing factors, evaluates t = (dJ_f) u - (d T_c^T) lambda*, and iterates the
@@ -275,6 +451,10 @@ namespace articulus::detail::algorithm_core
         if (context.constraint_converged(dq_sq, scalar_type(0))) {
             return;
         }
+        const value_type null_mask = contacts_null_mask_recursive(context);
+        if (context.constraint_converged(null_mask, scalar_type(0))) {
+            return;
+        }
         const auto& set = *context.contact_set;
         if (set.has_world_coordinates()) {
             contact_world_transforms(context);
@@ -296,7 +476,7 @@ namespace articulus::detail::algorithm_core
         redundant_multiplier_local_tangent(context, u_scratch, lambda, r_scratch);
         value_type r0_norm_sq { };
         for (int contact = 0; contact < set.count; ++contact) {
-            const motion rc = load_contact_motion(context, r_scratch, contact);
+            const motion rc = load_contact_motion(context, r_scratch, contact) * null_mask;
             r0_norm_sq += motion_squared_norm(rc);
             context.constraint_offset(contact) = -rc;
         }
@@ -349,7 +529,7 @@ namespace articulus::detail::algorithm_core
             compare = true;
         }
         for (int contact = 0; contact < set.count; ++contact) {
-            const motion r_null = -context.constraint_offset(contact);
+            const motion r_null = (-context.constraint_offset(contact)) * null_mask;
             const auto delta = constraint_force_to_coordinates(context, contact, as_force(r_null));
             const motion current = load_contact_motion(context, dlambda, contact);
             store_contact_motion(context, dlambda, contact, current + as_motion(delta));
