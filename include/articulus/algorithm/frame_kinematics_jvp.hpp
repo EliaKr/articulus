@@ -65,6 +65,45 @@ namespace articulus
             }
         }
 
+        template <class T>
+        void frames_jacobian_jvp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+            const T* dq, const int* frames, int frame_count, T* jacobian, T* jacobian_tangent,
+            ReferenceFrame reference)
+        {
+            const std::size_t entries = static_cast<std::size_t>(frame_count) * model.nv * 6;
+            if (jacobian != nullptr) {
+                std::fill(jacobian, jacobian + entries, T(0));
+            }
+            if (jacobian_tangent != nullptr) {
+                std::fill(jacobian_tangent, jacobian_tangent + entries, T(0));
+            }
+            if (frame_count == 0) {
+                return;
+            }
+            std::vector<int> chain_offsets(static_cast<std::size_t>(frame_count) + 1);
+            std::vector<int> chain_bodies(
+                static_cast<std::size_t>(frame_count) * static_cast<std::size_t>(model.njoints));
+            algorithm_core::build_frame_chains(
+                frames, frame_count, [&](int body) { return model.parent[body]; },
+                [&](int frame) { return model.frames[frame].parent_body; }, chain_offsets.data(),
+                chain_bodies.data());
+            const auto run = [&](auto mimic) {
+                constexpr bool HasMimic = decltype(mimic)::value;
+                (void)compute_frame_support<HasMimic>(model, q, workspace, frames, frame_count);
+                auto context = frame_kinematics_context<HasMimic>(model, workspace,
+                    static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
+                context.dq_input = dq;
+                algorithm_core::frames_jacobian_columns(context, frames, frame_count,
+                    chain_offsets.data(), chain_bodies.data(), model.nv, jacobian, jacobian_tangent,
+                    reference);
+            };
+            if (model.nmimic > 0) {
+                run(std::true_type { });
+            } else {
+                run(std::false_type { });
+            }
+        }
+
     } // namespace detail
 
     // clang-format off
@@ -96,6 +135,28 @@ namespace articulus
     {
         frame_jacobian_jvp(
             model.view(), workspace, q, dq, frame, jacobian, jacobian_tangent, reference);
+    }
+
+    /** @brief Jacobians in `reference` and optional tangents of several frames in one support pass;
+     * layout `array[(frame_index * nv + column) * 6 + component]`. */
+    template <class T>
+    void frame_jacobian_jvp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const T* dq, const int* frames, int frame_count, T* jacobian, T* jacobian_tangent,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::check_frame_list(model, frames, frame_count);
+        detail::frames_jacobian_jvp(
+            model, workspace, q, dq, frames, frame_count, jacobian, jacobian_tangent, reference);
+    }
+
+    /** @brief Overload taking an owning `Model`. */
+    template <class T>
+    void frame_jacobian_jvp(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* dq,
+        const int* frames, int frame_count, T* jacobian, T* jacobian_tangent,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        frame_jacobian_jvp(model.view(), workspace, q, dq, frames, frame_count, jacobian,
+            jacobian_tangent, reference);
     }
 
     // clang-format off

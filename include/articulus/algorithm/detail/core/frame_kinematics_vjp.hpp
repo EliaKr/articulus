@@ -117,7 +117,7 @@ namespace articulus::detail::algorithm_core
     template <class Context, class Target>
     ARTICULUS_HD void target_jacobian_vjp(Context& context, const Target& target,
         const int* support, int support_count, const typename Context::scalar_type* jacobian_bar,
-        ReferenceFrame reference = ReferenceFrame::Local)
+        ReferenceFrame reference = ReferenceFrame::Local, int column_offset = 0)
     {
         using value_type = typename Context::value_type;
         const bool expressed = reference != ReferenceFrame::Local;
@@ -140,7 +140,7 @@ namespace articulus::detail::algorithm_core
                 context.accumulate_q_bar(body, column, motion_force_dot(J, above));
                 const value_type weight = context.jacobian_weight(body);
                 auto cotangent = context.load_frame_force(
-                    jacobian_bar, context.jacobian_coordinate(body, column));
+                    jacobian_bar, column_offset + context.jacobian_coordinate(body, column));
                 cotangent.torque = cotangent.torque * weight;
                 cotangent.force = cotangent.force * weight;
                 if (expressed) {
@@ -168,6 +168,20 @@ namespace articulus::detail::algorithm_core
                     w = context.xup(body).apply_force_to_parent(w);
                 }
             }
+        }
+    }
+
+    template <class Context>
+    ARTICULUS_HD void frames_jacobian_vjp(Context& context, const int* frames, int frame_count,
+        const int* chain_offsets, const int* chain_bodies, int nv,
+        const typename Context::scalar_type* jacobian_bar,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        for (int f = 0; f < frame_count; ++f) {
+            const int start = chain_offsets[f];
+            const int len = chain_offsets[f + 1] - start;
+            target_jacobian_vjp(context, JacobianFrameTarget { frames[f] }, chain_bodies + start,
+                len, jacobian_bar, reference, f * nv);
         }
     }
 

@@ -425,6 +425,15 @@ namespace articulus_py
     }
 
     template <class T>
+    nb::object make_strided4(Owned<T>& buffer, std::size_t a, std::size_t b, std::size_t c,
+        std::size_t d, std::int64_t stride_a, std::int64_t stride_b, std::int64_t stride_c,
+        std::int64_t stride_d)
+    {
+        return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<4>>(buffer.data(), { a, b, c, d },
+            buffer.owner, { stride_a, stride_b, stride_c, stride_d }));
+    }
+
+    template <class T>
     nb::object make_tensor(Owned<T>& buffer, std::size_t a, std::size_t b, std::size_t c)
     {
         return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(buffer.data(), { a, b, c },

@@ -329,6 +329,7 @@ namespace articulus_py
 
         // A (batch, rows, nv) Jacobian cotangent, any strides.
         template <class T> using JacobianIn = nb::ndarray<const T, nb::ndim<3>, nb::device::cpu>;
+        template <class T> using Jacobian4In = nb::ndarray<const T, nb::ndim<4>, nb::device::cpu>;
 
         // A Jacobian cotangent in the column-major storage of each robot's Jacobian outputs below
         // (entry (r, c) of robot k at (k * nv + c) * rows + r): the array's own memory when it
@@ -367,6 +368,45 @@ namespace articulus_py
             const T* data() const { return pointer; }
         };
 
+        template <class T> struct FramesJacobianColumns
+        {
+            std::vector<T> copy;
+            const T* pointer { nullptr };
+
+            FramesJacobianColumns(const PyBatch<T>& b, std::size_t count,
+                const Jacobian4In<T>& bar, const char* name, std::size_t rows = 6)
+            {
+                const std::size_t nv = b.nv(), robots = b.robots();
+                require(bar.shape(0) == robots && bar.shape(1) == count && bar.shape(2) == rows
+                        && bar.shape(3) == nv,
+                    std::string(name) + " must have shape (batch, frames, " + std::to_string(rows)
+                        + ", nv)");
+                const std::int64_t s0 = bar.stride(0), s1 = bar.stride(1), s2 = bar.stride(2),
+                                   s3 = bar.stride(3);
+                const auto row_stride = static_cast<std::int64_t>(rows);
+                const auto frame_stride = row_stride * static_cast<std::int64_t>(nv);
+                if ((robots <= 1 || s0 == static_cast<std::int64_t>(count) * frame_stride)
+                    && (count <= 1 || s1 == frame_stride) && (rows <= 1 || s2 == 1)
+                    && (nv <= 1 || s3 == row_stride)) {
+                    pointer = bar.data();
+                    return;
+                }
+                copy.resize(rows * nv * count * robots);
+                for (std::size_t k = 0; k < robots; ++k) {
+                    for (std::size_t f = 0; f < count; ++f) {
+                        for (std::size_t r = 0; r < rows; ++r) {
+                            for (std::size_t c = 0; c < nv; ++c) {
+                                copy[((k * count + f) * nv + c) * rows + r] = bar(k, f, r, c);
+                            }
+                        }
+                    }
+                }
+                pointer = copy.data();
+            }
+
+            const T* data() const { return pointer; }
+        };
+
         // values[robot * dim + i] *= factor[robot], each robot's cotangent scale.
         template <class T>
         void scale_robots(T* values, std::size_t dim, std::size_t robots, const T* factor)
@@ -395,6 +435,23 @@ namespace articulus_py
                     object = make_strided3(buffer, b.robots(), rows, cols,
                         static_cast<std::int64_t>(rows * cols), 1, static_cast<std::int64_t>(rows));
                 }
+            }
+
+            T* data() { return buffer.data(); }
+        };
+
+        template <class T> struct FramesMatOut
+        {
+            Owned<T> buffer;
+            nb::object object;
+
+            FramesMatOut(const PyBatch<T>& b, std::size_t count, std::size_t rows,
+                std::size_t cols) : buffer(count * rows * cols * b.robots())
+            {
+                const auto frame_stride = static_cast<std::int64_t>(rows * cols);
+                object = make_strided4(buffer, b.robots(), count, rows, cols,
+                    static_cast<std::int64_t>(count) * frame_stride, frame_stride, 1,
+                    static_cast<std::int64_t>(rows));
             }
 
             T* data() { return buffer.data(); }
@@ -1083,6 +1140,24 @@ namespace articulus_py
                 "frames, 6), a pose's on its local twist: (q_bar, v_bar, a_bar), each (batch, "
                 "nv).");
             sub.def(
+                "frame_jacobian",
+                [](B& b, const In2<T>& q, const std::vector<int>& frames, ReferenceFrame reference,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    FramesMatOut<T> J(b, frames.size(), 6, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_jacobian_jvp(b.model(), b.workspace, pq,
+                            static_cast<const T*>(nullptr), frames.data(),
+                            static_cast<int>(frames.size()), J.data(), static_cast<T*>(nullptr),
+                            reference);
+                    });
+                    return J.object;
+                },
+                "workspace"_a, "q"_a, "frames"_a, "reference"_a = ReferenceFrame::Local,
+                nb::kw_only(), "release_gil"_a = true,
+                "Several frames' Jacobians in `reference` in one support pass, (batch, frames, 6, "
+                "nv).");
+            sub.def(
                 "frame_jacobian_vjp",
                 [](B& b, const In2<T>& q, int frame, const JacobianIn<T>& jacobian_bar,
                     ReferenceFrame reference, bool release_gil) {
@@ -1099,6 +1174,26 @@ namespace articulus_py
                 "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
                 "The q cotangent (batch, nv) of a frame's Jacobian in `reference`, for a "
                 "cotangent (batch, 6, nv) on it, without any second-order tensor.");
+            sub.def(
+                "frame_jacobian_vjp",
+                [](B& b, const In2<T>& q, const std::vector<int>& frames,
+                    const Jacobian4In<T>& jacobian_bar, ReferenceFrame reference,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const FramesJacobianColumns<T> columns(
+                        b, frames.size(), jacobian_bar, "jacobian_bar");
+                    VecOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_jacobian_vjp(b.model(), b.workspace, pq, frames.data(),
+                            static_cast<int>(frames.size()), columns.data(), q_bar.data(),
+                            reference);
+                    });
+                    return q_bar.object;
+                },
+                "workspace"_a, "q"_a, "frames"_a, "jacobian_bar"_a, nb::kw_only(),
+                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "The q cotangent (batch, nv) of several frames' Jacobians in `reference`, for a "
+                "cotangent (batch, frames, 6, nv).");
             sub.def(
                 "body_jacobian_vjp",
                 [](B& b, const In2<T>& q, int body, const JacobianIn<T>& jacobian_bar,
@@ -1133,6 +1228,23 @@ namespace articulus_py
                 "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
                 "A frame's Jacobians in `reference` and their tangents along dq, each (batch, 6, "
                 "nv).");
+            sub.def(
+                "frame_jacobian_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& dq, const std::vector<int>& frames,
+                    ReferenceFrame reference, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pdq = input(b, dq, b.nv(), "dq");
+                    FramesMatOut<T> J(b, frames.size(), 6, b.nv()), dJ(b, frames.size(), 6, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_jacobian_jvp(b.model(), b.workspace, pq, pdq, frames.data(),
+                            static_cast<int>(frames.size()), J.data(), dJ.data(), reference);
+                    });
+                    return nb::make_tuple(J.object, dJ.object);
+                },
+                "workspace"_a, "q"_a, "dq"_a, "frames"_a, nb::kw_only(),
+                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "Several frames' Jacobians in `reference` and their tangents along dq, each "
+                "(batch, frames, 6, nv).");
             sub.def(
                 "body_jacobian_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& dq, int body, ReferenceFrame reference,

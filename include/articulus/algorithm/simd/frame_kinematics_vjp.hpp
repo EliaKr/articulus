@@ -93,6 +93,59 @@ namespace articulus::simd
             }
         }
 
+        template <bool HasMimic, class T, int Width>
+        void frames_jacobian_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const int* frames, int frame_count, const T* jacobian_bar, T* q_bar,
+            ReferenceFrame reference)
+        {
+            const int nv = model.nv();
+            const int support_count = compute_support(model, workspace, frames, frame_count);
+            const int* support = workspace.frame_support();
+            std::vector<int> chain_offsets(static_cast<std::size_t>(frame_count) + 1);
+            std::vector<int> chain_bodies(static_cast<std::size_t>(frame_count)
+                * static_cast<std::size_t>(model.num_bodies()));
+            const ModelView<T> view = model.view();
+            articulus::detail::algorithm_core::build_frame_chains(
+                frames, frame_count, [&](int body) { return view.parent[body]; },
+                [&](int frame) { return view.frames[frame].parent_body; }, chain_offsets.data(),
+                chain_bodies.data());
+            for_each_support_pack<HasMimic>(model, workspace, q, support, support_count,
+                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+                    T* pack_q_bar = block.output(nv);
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
+                        nullptr, packed_robot, nullptr, nullptr };
+                    context.slot = worker;
+                    block.attach(context);
+                    context.frame_blocks = frame_count * nv;
+                    context.q_bar_output = pack_q_bar;
+                    articulus::detail::algorithm_core::frames_jacobian_vjp(context, frames,
+                        frame_count, chain_offsets.data(), chain_bodies.data(), nv, jacobian_bar,
+                        reference);
+                    block.store(pack_q_bar, q_bar, nv);
+                });
+        }
+
+        template <class T, int Width>
+        void frames_jacobian_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const int* frames, int frame_count, const T* jacobian_bar, T* q_bar,
+            ReferenceFrame reference)
+        {
+            validate_frame_kinematics(model, workspace, frames, frame_count);
+            workspace.invalidate_body_state();
+            if (frame_count == 0) {
+                std::fill_n(
+                    q_bar, static_cast<std::size_t>(model.nv()) * workspace.batch_size(), T(0));
+                return;
+            }
+            if (model.num_mimic_joints() > 0) {
+                frames_jacobian_vjp_pass<true>(
+                    model, workspace, q, frames, frame_count, jacobian_bar, q_bar, reference);
+            } else {
+                frames_jacobian_vjp_pass<false>(
+                    model, workspace, q, frames, frame_count, jacobian_bar, q_bar, reference);
+            }
+        }
+
         template <class T, int Width>
         void frame_jacobian_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, int frame, const T* jacobian_bar, T* q_bar, ReferenceFrame reference)
@@ -150,6 +203,17 @@ namespace articulus::simd
         ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::frame_jacobian_vjp_impl(model, workspace, q, frame, jacobian_bar, q_bar, reference);
+    }
+
+    /** @brief Multi-frame `frame_jacobian_vjp`: layout
+     * `jacobian_bar[((robot * frame_count + f) * nv + column) * 6 + component]`. */
+    template <class T, int Width>
+    void frame_jacobian_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const int* frames, int frame_count, const T* jacobian_bar, T* q_bar,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::frames_jacobian_vjp_impl(
+            model, workspace, q, frames, frame_count, jacobian_bar, q_bar, reference);
     }
 
     /** @brief See `articulus::body_jacobian_vjp`, with the same layout. */

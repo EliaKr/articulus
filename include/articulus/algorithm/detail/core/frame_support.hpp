@@ -30,6 +30,27 @@ namespace articulus::detail::algorithm_core
         return count;
     }
 
+    template <class ParentOf, class FrameParentOf>
+    ARTICULUS_HD inline void build_frame_chains(const int* frames, int frame_count,
+        const ParentOf& parent, const FrameParentOf& frame_parent, int* chain_offsets,
+        int* chain_bodies)
+    {
+        int offset = 0;
+        for (int index = 0; index < frame_count; ++index) {
+            chain_offsets[index] = offset;
+            const int start = offset;
+            for (int body = frame_parent(frames[index]); body >= 0; body = parent(body)) {
+                chain_bodies[offset++] = body;
+            }
+            for (int lo = start, hi = offset - 1; lo < hi; ++lo, --hi) {
+                const int tmp = chain_bodies[lo];
+                chain_bodies[lo] = chain_bodies[hi];
+                chain_bodies[hi] = tmp;
+            }
+        }
+        chain_offsets[frame_count] = offset;
+    }
+
     template <class Context>
     ARTICULUS_HD void compute_support_transforms(
         Context& context, const int* support, int support_count)

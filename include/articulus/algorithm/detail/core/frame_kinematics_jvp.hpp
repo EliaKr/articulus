@@ -133,7 +133,7 @@ namespace articulus::detail::algorithm_core
     ARTICULUS_HD void target_jacobian_columns(Context& context, const Target& target,
         const int* support, int support_count, typename Context::scalar_type* jacobian,
         typename Context::scalar_type* jacobian_tangent,
-        ReferenceFrame reference = ReferenceFrame::Local)
+        ReferenceFrame reference = ReferenceFrame::Local, int column_offset = 0)
     {
         using value_type = typename Context::value_type;
         const bool expressed = reference != ReferenceFrame::Local;
@@ -156,7 +156,7 @@ namespace articulus::detail::algorithm_core
             const int body = support[index];
             const int dimension = context.vjp_dimension(body);
             for (int column = 0; column < dimension; ++column) {
-                const int coordinate = context.jacobian_coordinate(body, column);
+                const int coordinate = column_offset + context.jacobian_coordinate(body, column);
                 const value_type weight = context.jacobian_weight(body);
                 const auto J = transform.apply_motion(context.joint_subspace(body, column));
                 if (jacobian != nullptr) {
@@ -175,6 +175,20 @@ namespace articulus::detail::algorithm_core
                 xi += transform.apply_motion(context.joint_motion_tangent(body));
             }
             transform = decltype(transform)::compose(transform, context.xup(body));
+        }
+    }
+
+    template <class Context>
+    ARTICULUS_HD void frames_jacobian_columns(Context& context, const int* frames, int frame_count,
+        const int* chain_offsets, const int* chain_bodies, int nv,
+        typename Context::scalar_type* jacobian, typename Context::scalar_type* jacobian_tangent,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        for (int f = 0; f < frame_count; ++f) {
+            const int start = chain_offsets[f];
+            const int len = chain_offsets[f + 1] - start;
+            target_jacobian_columns(context, JacobianFrameTarget { frames[f] },
+                chain_bodies + start, len, jacobian, jacobian_tangent, reference, f * nv);
         }
     }
 

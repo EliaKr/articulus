@@ -1465,12 +1465,18 @@ def _columns_bar(bar: np.ndarray, rows: int) -> np.ndarray:
     return np.swapaxes(bar.reshape(bar.shape[0], -1, rows), 1, 2)
 
 
+def _frames_columns_bar(bar: np.ndarray, frames: int, rows: int) -> np.ndarray:
+    """A (batch, frames * nv * rows) columns cotangent as the (batch, frames, rows, nv) view the
+    native multi-frame VJPs read in place."""
+    return np.swapaxes(bar.reshape(bar.shape[0], frames, -1, rows), 2, 3)
+
+
 def _from_host(array: np.ndarray, like: Any) -> Any:
     """A native result as a tensor of `like`'s dtype, with its array kept for `_host`. A native
-    Jacobian, a (batch, rows, nv) view of column-major memory, becomes that memory: the
-    C-contiguous (batch, nv, rows) columns."""
-    if array.ndim == 3 and not array.flags.c_contiguous:
-        columns = np.swapaxes(array, 1, 2)
+    Jacobian, a (batch, [frames,] rows, nv) view of column-major memory, becomes that memory: the
+    C-contiguous (batch, [frames,] nv, rows) columns."""
+    if array.ndim in (3, 4) and not array.flags.c_contiguous:
+        columns = np.swapaxes(array, -2, -1)
         if columns.flags.c_contiguous:
             array = columns
     result = _require_torch().from_numpy(array)
@@ -2639,6 +2645,65 @@ def _frame_jacobian_vjp(q, bar, frame, reference, model, spec):
         batch, _host_array(q), frame, _columns_bar(_host_array(bar), 6), reference=reference), q)
 
 
+@_native("frames_jacobian(Tensor q, int[] frames, int reference, int model, int spec) -> Tensor",
+         lambda q, frames, reference, model, spec: q.new_empty(
+             q.shape[0], len(frames), _OBJECTS[model].nv, 6))
+def _frames_jacobian(q, frames, reference, model, spec):
+    """Several frames' Jacobians in `reference` as (batch, frames, nv, 6), the native columns."""
+    batch = _call_workspace(model, spec, q)
+    reference = _OBJECTS[reference]
+    nv = _OBJECTS[model].nv
+    if q.is_cuda:
+        stream = _stream(q)
+        _upload_state(batch, stream, q)
+        jacobian = _cuda.frame_jacobian_cuda(batch, frames, reference=reference, stream=stream)
+    else:
+        jacobian = _from_host(_batch.frame_jacobian(batch, _host_array(q), frames, reference), q)
+    return jacobian.reshape(q.shape[0], len(frames), nv, 6)
+
+
+@_native("frames_jacobian_jvp(Tensor q, Tensor dq, int[] frames, bool jacobian, int reference, "
+         "int model, int spec) -> (Tensor, Tensor)",
+         lambda q, dq, frames, jacobian, reference, model, spec: (
+             q.new_empty(q.shape[0], len(frames) if jacobian else 0, _OBJECTS[model].nv, 6),
+             q.new_empty(q.shape[0], len(frames), _OBJECTS[model].nv, 6)))
+def _frames_jacobian_jvp(q, dq, frames, jacobian, reference, model, spec):
+    """(J, dJ) of several frames in `reference` along dq, (batch, frames, nv, 6) each; J empty
+    without `jacobian`."""
+    batch = _call_workspace(model, spec, q)
+    reference = _OBJECTS[reference]
+    nv = _OBJECTS[model].nv
+    if q.is_cuda:
+        stream = _stream(q)
+        _upload_state(batch, stream, q, tangents={"dq": dq})
+        values, tangent = _cuda.frame_jacobian_jvp_cuda(
+            batch, frames, reference=reference, stream=stream)
+    else:
+        values, tangent = _batch.frame_jacobian_jvp(
+            batch, _host_array(q), _host_array(dq), frames, reference=reference)
+        values = _from_host(values, q)
+        tangent = _from_host(tangent, q)
+    shape = (q.shape[0], len(frames), nv, 6)
+    values = values.reshape(shape) if jacobian else q.new_empty(q.shape[0], 0, nv, 6)
+    return values, tangent.reshape(shape)
+
+
+@_native("frames_jacobian_vjp(Tensor q, Tensor bar, int[] frames, int reference, int model, "
+         "int spec) -> Tensor",
+         _model_shaped(4, _rows("nv")))
+def _frames_jacobian_vjp(q, bar, frames, reference, model, spec):
+    batch = _call_workspace(model, spec, q)
+    reference = _OBJECTS[reference]
+    if q.is_cuda:
+        stream = _stream(q)
+        _upload_state(batch, stream, q)
+        return _cuda.frame_jacobian_vjp_cuda(
+            batch, frames, bar.contiguous(), reference=reference, stream=stream)
+    return _from_host(_batch.frame_jacobian_vjp(
+        batch, _host_array(q), frames, _frames_columns_bar(_host_array(bar), len(frames), 6),
+        reference=reference), q)
+
+
 @_native("body_jacobian(Tensor q, int body, int reference, int model, int spec) -> Tensor",
          _model_shaped(3, _rows("nv", 6)))
 def _body_jacobian(q, body, reference, model, spec):
@@ -2886,10 +2951,8 @@ class _FrameJacobianImpl:
         ctx.frame, ctx.reference = frame, reference
         ctx.save_for_backward(q_value)
         ctx.save_for_forward(q_value)
-        jacobian = _call("frame_jacobian", q_value, frame, _handle(reference),
-                         *ctx.native).transpose(1, 2)
-        # Contiguous in a reference, as its tangent is (forward mode needs the layouts to match).
-        return jacobian if reference == ReferenceFrame.LOCAL else jacobian.contiguous()
+        return _call("frame_jacobian", q_value, frame, _handle(reference),
+                     *ctx.native).transpose(1, 2)
 
     @staticmethod
     def backward(ctx, grad):
@@ -2903,32 +2966,73 @@ class _FrameJacobianImpl:
         q_value, = ctx.saved_tensors
         _, tangent = _call("frame_jacobian_jvp", q_value, dq, ctx.frame, False,
                            _handle(ctx.reference), *ctx.native)
-        tangent = tangent.transpose(1, 2)
-        return tangent if ctx.reference == ReferenceFrame.LOCAL else tangent.contiguous()
+        return tangent.transpose(1, 2)
 
 
-def frame_jacobian(model: Any, q: Any, frame: int, *, reference: ReferenceFrame = ReferenceFrame.LOCAL,
+@_tracks_parameters
+class _FramesJacobianImpl:
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, model, spec, frames, reference):
+        _bind(ctx, model, spec)
+        ctx.frames, ctx.reference = frames, reference
+        ctx.save_for_backward(q_value)
+        ctx.save_for_forward(q_value)
+        return _call("frames_jacobian", q_value, frames, _handle(reference),
+                     *ctx.native).transpose(2, 3)
+
+    @staticmethod
+    def backward(ctx, grad):
+        q_value, = ctx.saved_tensors
+        q_bar = _call("frames_jacobian_vjp", q_value,
+                      grad.transpose(2, 3).reshape(grad.shape[0], -1),
+                      ctx.frames, _handle(ctx.reference), *ctx.native)
+        return None, q_bar, None, None, None, None
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, *_):
+        q_value, = ctx.saved_tensors
+        _, tangent = _call("frames_jacobian_jvp", q_value, dq, ctx.frames, False,
+                           _handle(ctx.reference), *ctx.native)
+        return tangent.transpose(2, 3)
+
+
+def frame_jacobian(model: Any, q: Any, frames: Any, *,
+                   reference: ReferenceFrame = ReferenceFrame.LOCAL,
                    threads: int = 0, threads_per_block: int = 0, workspace: Any = None):
-    """A frame's Jacobian, `(batch, 6, nv)`, angular first, itself differentiable in `q`, with
-    closed-form JVPs and VJPs and no second-order tensor. `reference` as for `frame_velocity`."""
+    """Jacobian of one frame index, `(batch, 6, nv)`, or of a list of them, `(batch, frames, 6, nv)`,
+    angular first, itself differentiable in `q`, with closed-form JVPs and VJPs and no second-order
+    tensor. Ask for several frames in one call: they share one pass over their ancestors.
+    `reference` as for `frame_velocity`."""
     torch = _require_torch()
-    frame = int(frame)
     num_frames = _model_layout(model).num_frames
-    if frame < 0 or frame >= num_frames:
+    single = isinstance(frames, (int, np.integer))
+    if single:
+        frame = int(frames)
+        if frame < 0 or frame >= num_frames:
+            raise IndexError(f"frame index out of range for a model with {num_frames} frames")
+        q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+        unpacked = _forward_only(torch, q_carrier, ())
+        if unpacked:
+            dq, = _tangents(torch, unpacked)
+            q_primal = _forward_ad.unpack_dual(q_value).primal
+            jacobian, tangent = _call("frame_jacobian_jvp", q_primal, dq, frame, True,
+                                      _handle(reference), _handle(model), _handle(spec))
+            return _forward_ad.make_dual(jacobian.transpose(1, 2), tangent.transpose(1, 2))
+        return _get_function(torch, _FrameJacobianImpl).apply(
+            q_value, q_carrier, model, spec, frame, reference)
+    frame_list = [int(frame) for frame in frames]
+    if any(frame < 0 or frame >= num_frames for frame in frame_list):
         raise IndexError(f"frame index out of range for a model with {num_frames} frames")
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
     unpacked = _forward_only(torch, q_carrier, ())
     if unpacked:
         dq, = _tangents(torch, unpacked)
         q_primal = _forward_ad.unpack_dual(q_value).primal
-        jacobian, tangent = _call("frame_jacobian_jvp", q_primal, dq, frame, True,
+        jacobian, tangent = _call("frames_jacobian_jvp", q_primal, dq, frame_list, True,
                                   _handle(reference), _handle(model), _handle(spec))
-        jacobian, tangent = jacobian.transpose(1, 2), tangent.transpose(1, 2)
-        if reference != ReferenceFrame.LOCAL:
-            jacobian, tangent = jacobian.contiguous(), tangent.contiguous()
-        return _forward_ad.make_dual(jacobian, tangent)
-    return _get_function(torch, _FrameJacobianImpl).apply(
-        q_value, q_carrier, model, spec, frame, reference)
+        return _forward_ad.make_dual(jacobian.transpose(2, 3), tangent.transpose(2, 3))
+    return _get_function(torch, _FramesJacobianImpl).apply(
+        q_value, q_carrier, model, spec, frame_list, reference)
 
 
 @_tracks_parameters
@@ -2939,9 +3043,8 @@ class _BodyJacobianImpl:
         ctx.body, ctx.reference = body, reference
         ctx.save_for_backward(q_value)
         ctx.save_for_forward(q_value)
-        jacobian = _call("body_jacobian", q_value, body, _handle(reference),
-                         *ctx.native).transpose(1, 2)
-        return jacobian if reference == ReferenceFrame.LOCAL else jacobian.contiguous()
+        return _call("body_jacobian", q_value, body, _handle(reference),
+                     *ctx.native).transpose(1, 2)
 
     @staticmethod
     def backward(ctx, grad):
@@ -2953,9 +3056,8 @@ class _BodyJacobianImpl:
     @staticmethod
     def jvp(ctx, _q_value, dq, *_):
         q_value, = ctx.saved_tensors
-        tangent = _call("body_jacobian_jvp", q_value, dq, ctx.body, _handle(ctx.reference),
-                        *ctx.native)[1].transpose(1, 2)
-        return tangent if ctx.reference == ReferenceFrame.LOCAL else tangent.contiguous()
+        return _call("body_jacobian_jvp", q_value, dq, ctx.body, _handle(ctx.reference),
+                     *ctx.native)[1].transpose(1, 2)
 
 
 def body_jacobian(model: Any, q: Any, body: int, *, reference: ReferenceFrame = ReferenceFrame.LOCAL,
@@ -2975,10 +3077,7 @@ def body_jacobian(model: Any, q: Any, body: int, *, reference: ReferenceFrame = 
         q_primal = _forward_ad.unpack_dual(q_value).primal
         jacobian, tangent = _call("body_jacobian_jvp", q_primal, dq, body, _handle(reference),
                                   _handle(model), _handle(spec))
-        jacobian, tangent = jacobian.transpose(1, 2), tangent.transpose(1, 2)
-        if reference != ReferenceFrame.LOCAL:
-            jacobian, tangent = jacobian.contiguous(), tangent.contiguous()
-        return _forward_ad.make_dual(jacobian, tangent)
+        return _forward_ad.make_dual(jacobian.transpose(1, 2), tangent.transpose(1, 2))
     return _get_function(torch, _BodyJacobianImpl).apply(
         q_value, q_carrier, model, spec, body, reference)
 

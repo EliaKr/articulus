@@ -1091,6 +1091,23 @@ namespace articulus_py
                 "Analytical cotangents of frame_kinematics in `reference`, each given bar "
                 "(frames, 6): (q_bar, v_bar, a_bar).");
             m.def(
+                "frame_jacobian",
+                [](Handle& h, const In1<T>& q, const std::vector<int>& frames,
+                    ReferenceFrame reference, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    const std::size_t count = frames.size();
+                    const std::size_t cols = nv(h);
+                    Owned<T> J(count * cols * 6);
+                    articulus::frame_jacobian_jvp(h.model, pick_workspace(h, workspace), q.data(),
+                        static_cast<const T*>(nullptr), frames.data(), static_cast<int>(count),
+                        J.data(), static_cast<T*>(nullptr), reference);
+                    return make_strided3(
+                        J, count, 6, cols, static_cast<std::int64_t>(cols * 6), 1, 6);
+                },
+                "model"_a, "q"_a, "frames"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
+                "workspace"_a = none,
+                "Several frames' (frames, 6, nv) Jacobians in `reference` in one support pass.");
+            m.def(
                 "frame_jacobian_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, int frame, W* workspace,
                     ReferenceFrame reference) {
@@ -1105,6 +1122,25 @@ namespace articulus_py
                 "model"_a, "q"_a, "dq"_a, "frame"_a, nb::kw_only(), "workspace"_a = none,
                 "reference"_a = ReferenceFrame::Local,
                 "A frame's (6, nv) Jacobian in `reference` and its analytical tangent along dq.");
+            m.def(
+                "frame_jacobian_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, const std::vector<int>& frames,
+                    W* workspace, ReferenceFrame reference) {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
+                    const std::size_t count = frames.size();
+                    const std::size_t cols = nv(h);
+                    Owned<T> J(count * cols * 6), dJ(count * cols * 6);
+                    articulus::frame_jacobian_jvp(h.model, pick_workspace(h, workspace), q.data(),
+                        dq.data(), frames.data(), static_cast<int>(count), J.data(), dJ.data(),
+                        reference);
+                    const auto stride_f = static_cast<std::int64_t>(cols * 6);
+                    return nb::make_tuple(make_strided3(J, count, 6, cols, stride_f, 1, 6),
+                        make_strided3(dJ, count, 6, cols, stride_f, 1, 6));
+                },
+                "model"_a, "q"_a, "dq"_a, "frames"_a, nb::kw_only(), "workspace"_a = none,
+                "reference"_a = ReferenceFrame::Local,
+                "Several frames' (frames, 6, nv) Jacobians in `reference` and tangents along dq.");
             m.def(
                 "frame_jacobian_vjp",
                 [](Handle& h, const In1<T>& q, int frame, const In2<T>& jacobian_bar, W* workspace,
@@ -1121,6 +1157,24 @@ namespace articulus_py
                 "reference"_a = ReferenceFrame::Local,
                 "The q cotangent of a frame's Jacobian in `reference`, for a cotangent (nv, 6) on "
                 "its columns, without any second-order tensor.");
+            m.def(
+                "frame_jacobian_vjp",
+                [](Handle& h, const In1<T>& q, const std::vector<int>& frames,
+                    const In3<T>& jacobian_bar, W* workspace, ReferenceFrame reference) {
+                    require_size(q, nq(h), "q");
+                    require(jacobian_bar.shape(0) == frames.size() && jacobian_bar.shape(1) == nv(h)
+                            && jacobian_bar.shape(2) == 6,
+                        "jacobian_bar must have shape (frames, nv, 6)");
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::frame_jacobian_vjp(h.model, pick_workspace(h, workspace), q.data(),
+                        frames.data(), static_cast<int>(frames.size()), jacobian_bar.data(),
+                        q_bar.data, reference);
+                    return q_bar.object;
+                },
+                "model"_a, "q"_a, "frames"_a, "jacobian_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "reference"_a = ReferenceFrame::Local,
+                "The q cotangent of several frames' Jacobians in `reference`, for a cotangent "
+                "(frames, nv, 6) on their columns.");
             m.def(
                 "body_jacobian_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, int body, W* workspace,

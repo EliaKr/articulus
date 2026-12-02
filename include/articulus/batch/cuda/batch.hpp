@@ -1924,7 +1924,7 @@ namespace articulus::cuda
                         throw std::out_of_range("CUDA frame index is out of range");
                     }
                 }
-                // The frames, then the bodies they depend on.
+                // Layout: [frames (F), union support (S), chain_offsets (F+1), chain_bodies (...)].
                 std::vector<int> list(frames);
                 list.resize(frames.size() + static_cast<std::size_t>(model_.njoints));
                 const Model<T>& host = model_owner_->host_model();
@@ -1934,6 +1934,20 @@ namespace articulus::cuda
                     [&](int body) { return view.parent[body]; },
                     [&](int frame) { return view.frames[frame].parent_body; },
                     list.data() + frames.size());
+                const std::size_t prefix = frames.size() + static_cast<std::size_t>(count);
+                list.resize(prefix);
+                std::vector<int> chain_offsets(frames.size() + 1);
+                std::vector<int> chain_bodies(
+                    frames.size() * static_cast<std::size_t>(model_.njoints));
+                articulus::detail::algorithm_core::build_frame_chains(
+                    frames.data(), static_cast<int>(frames.size()),
+                    [&](int body) { return view.parent[body]; },
+                    [&](int frame) { return view.frames[frame].parent_body; },
+                    chain_offsets.data(), chain_bodies.data());
+                const int total_chain = chain_offsets[frames.size()];
+                list.insert(list.end(), chain_offsets.begin(), chain_offsets.end());
+                list.insert(
+                    list.end(), chain_bodies.begin(), chain_bodies.begin() + total_chain);
                 detail::DeviceBuffer<int> device = detail::allocate_buffer<int>(list.size());
                 detail::copy_to_device(device.get(), list.data(), list.size());
                 found
@@ -4260,8 +4274,14 @@ namespace articulus::cuda
         friend void frame_jacobian_jvp(
             const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
+        friend void frame_jacobian_jvp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
+            U*, U*, ReferenceFrame, cudaStream_t);
+        template <class U>
         friend void frame_jacobian_vjp(
             const DeviceModel<U>&, Batch<U>&, int, const U*, ReferenceFrame, cudaStream_t);
+        template <class U>
+        friend void frame_jacobian_vjp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
+            const U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void center_of_mass_jacobian_jvp(
             const DeviceModel<U>&, Batch<U>&, U*, U*, cudaStream_t);

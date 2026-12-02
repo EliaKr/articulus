@@ -126,6 +126,48 @@ namespace articulus::cuda
                 context, target, support, support_count, jacobian_bar, reference);
         }
 
+        template <class T, bool HasMimic>
+        __global__ void frames_jacobian_jvp_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* dq, const int* frames,
+            int frame_count, const int* support, int support_count, const int* chain_offsets,
+            const int* chain_bodies, T* jacobian, T* jacobian_tangent, ReferenceFrame reference)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_support_transforms(
+                kinematics, support, support_count);
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr };
+            context.frame_blocks = frame_count * model.nv;
+            context.dq_input = dq;
+            articulus::detail::algorithm_core::frames_jacobian_columns(context, frames, frame_count,
+                chain_offsets, chain_bodies, model.nv, jacobian, jacobian_tangent, reference);
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void frames_jacobian_vjp_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const int* frames, int frame_count,
+            const int* support, int support_count, const int* chain_offsets,
+            const int* chain_bodies, const T* jacobian_bar, T* q_bar, ReferenceFrame reference)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_support_transforms(
+                kinematics, support, support_count);
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr };
+            context.frame_blocks = frame_count * model.nv;
+            context.q_bar_output = q_bar;
+            articulus::detail::algorithm_core::frames_jacobian_vjp(context, frames, frame_count,
+                chain_offsets, chain_bodies, model.nv, jacobian_bar, reference);
+        }
+
     } // namespace
 
     template <class T>
@@ -243,14 +285,98 @@ namespace articulus::cuda
     template void body_jacobian_vjp<double>(const DeviceModel<double>&, Batch<double>&, int,
         const double*, ReferenceFrame, cudaStream_t);
 
+    template <class T>
+    void frame_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, T* jacobian, T* jacobian_tangent, ReferenceFrame reference,
+        cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#else
+        (void)model;
+#endif
+        if (batch.batch_size() == 0 || frames.empty()) {
+            return;
+        }
+        const int count = static_cast<int>(frames.size());
+        const std::size_t entries = static_cast<std::size_t>(batch.batch_size()) * count
+            * static_cast<std::size_t>(batch.model_view().nv) * 6;
+        if (jacobian != nullptr) {
+            detail::check(cudaMemsetAsync(jacobian, 0, entries * sizeof(T), stream),
+                "cudaMemsetAsync frames jacobian");
+        }
+        if (jacobian_tangent != nullptr) {
+            detail::check(cudaMemsetAsync(jacobian_tangent, 0, entries * sizeof(T), stream),
+                "cudaMemsetAsync frames jacobian tangent");
+        }
+        const int* list = batch.frame_list_device(frames);
+        const int support_count = batch.frame_support_count();
+        const int* support = list + count;
+        const int* chain_offsets = support + support_count;
+        const int* chain_bodies = chain_offsets + count + 1;
+        const bool mimic = batch.model_view().nmimic > 0;
+        const auto kernel
+            = mimic ? frames_jacobian_jvp_kernel<T, true> : frames_jacobian_jvp_kernel<T, false>;
+        detail::launch_kernel(batch, kernel, batch.automatic_frame_jacobian_jvp_threads_, stream,
+            "frames Jacobian JVP kernel launch", batch.model_view(), batch.workspace_view(),
+            batch.q_data(), jacobian_tangent != nullptr ? batch.dq_data() : nullptr, list, count,
+            support, support_count, chain_offsets, chain_bodies, jacobian, jacobian_tangent,
+            reference);
+        batch.invalidate_computed_state();
+    }
+
+    template <class T>
+    void frame_jacobian_vjp(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, const T* jacobian_bar, ReferenceFrame reference,
+        cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#else
+        (void)model;
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        const std::size_t n = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size();
+        T* q_bar = batch.rnea_vjp_q_bar_device();
+        detail::check(cudaMemsetAsync(q_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync q_bar");
+        if (frames.empty()) {
+            return;
+        }
+        batch.ensure_world_transform_storage();
+        const int count = static_cast<int>(frames.size());
+        const int* list = batch.frame_list_device(frames);
+        const int support_count = batch.frame_support_count();
+        const int* support = list + count;
+        const int* chain_offsets = support + support_count;
+        const int* chain_bodies = chain_offsets + count + 1;
+        const bool mimic = batch.model_view().nmimic > 0;
+        const auto kernel
+            = mimic ? frames_jacobian_vjp_kernel<T, true> : frames_jacobian_vjp_kernel<T, false>;
+        detail::launch_kernel(batch, kernel, batch.automatic_frame_jacobian_vjp_threads_, stream,
+            "frames Jacobian VJP kernel launch", batch.model_view(), batch.workspace_view(),
+            batch.q_data(), list, count, support, support_count, chain_offsets, chain_bodies,
+            jacobian_bar, q_bar, reference);
+        batch.invalidate_computed_state();
+    }
+
     template void frame_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&, int, float*,
         float*, ReferenceFrame, cudaStream_t);
     template void frame_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&, int,
         double*, double*, ReferenceFrame, cudaStream_t);
+    template void frame_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, float*, float*, ReferenceFrame, cudaStream_t);
+    template void frame_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, double*, double*, ReferenceFrame, cudaStream_t);
     template void frame_jacobian_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, int, const float*, ReferenceFrame, cudaStream_t);
     template void frame_jacobian_vjp<double>(const DeviceModel<double>&, Batch<double>&, int,
         const double*, ReferenceFrame, cudaStream_t);
+    template void frame_jacobian_vjp<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, const float*, ReferenceFrame, cudaStream_t);
+    template void frame_jacobian_vjp<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, const double*, ReferenceFrame, cudaStream_t);
 
     template <class T>
     void frame_kinematics(const DeviceModel<T>& model, Batch<T>& batch,

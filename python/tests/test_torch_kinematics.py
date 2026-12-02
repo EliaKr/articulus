@@ -477,3 +477,71 @@ def test_frame_jacobian_scalar_bindings_against_differences(reference):
     np.testing.assert_allclose(bJ, arti.body_jacobian(model, q, body, reference), atol=1e-12)
     bq_bar = arti.body_jacobian_vjp(model, q, body, W, reference=reference)
     assert abs(bq_bar @ dq - np.sum(W.T * bdJ)) < 1e-10
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_multi_frame_jacobian_values_and_gradcheck(device, reference):
+    model = fixed_base_model()
+    frames = frames_of(model)
+    assert len(frames) >= 2
+    count = 2
+    q = leaf((count, model.nv), device, 5)
+    jacobians = at.frame_jacobian(model, q, frames, reference=reference)
+    assert jacobians.shape == (count, len(frames), 6, model.nv)
+    for k, frame in enumerate(frames):
+        expected = at.frame_jacobian(model, q.detach(), frame, reference=reference)
+        np.testing.assert_allclose(to_numpy(jacobians)[:, k], to_numpy(expected), atol=1e-11)
+    assert torch.autograd.gradcheck(
+        lambda q: at.frame_jacobian(model, q, frames, reference=reference),
+        (q,), eps=1e-6, atol=1e-5, rtol=1e-4, check_forward_ad=True)
+    empty = at.frame_jacobian(model, q.detach(), [], reference=reference)
+    assert empty.shape == (count, 0, 6, model.nv)
+
+
+@pytest.mark.parametrize("device,xi_device", CONFIG_DEVICES)
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_multi_frame_jacobian_through_configuration(device, xi_device, reference):
+    model = floating_model()
+    frames = frames_of(model)
+    count = 2
+    xi = leaf((count, 6), xi_device, 1)
+    a0, a1 = leaf((count, 1), xi_device, 2), leaf((count, 1), xi_device, 3)
+    if xi_device == device:
+        assert torch.autograd.gradcheck(
+            lambda xi, a0, a1: at.frame_jacobian(model, config(model, xi, a0, a1), frames, reference=reference),
+            (xi, a0, a1), eps=1e-6, atol=1e-5, rtol=1e-4, check_forward_ad=True)
+
+
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_multi_frame_jacobian_scalar_and_batch_bindings(reference):
+    import articulus.batch as batch
+    model = floating_model()
+    frames = frames_of(model)
+    rng = np.random.default_rng(7)
+    count = 4
+    q = np.stack([np.asarray(arti.random_configuration(model, seed=10 + i)) for i in range(count)])
+    dq = rng.uniform(-1, 1, (count, model.nv))
+    bar = rng.uniform(-1, 1, (count, len(frames), 6, model.nv))
+    ws = batch.BatchWorkspace(model, count)
+
+    J_batch = batch.frame_jacobian(ws, q, frames, reference)
+    J_jvp_batch, dJ_batch = batch.frame_jacobian_jvp(ws, q, dq, frames, reference=reference)
+    q_bar_batch = batch.frame_jacobian_vjp(ws, q, frames, bar, reference=reference)
+    assert J_batch.shape == (count, len(frames), 6, model.nv)
+    assert dJ_batch.shape == (count, len(frames), 6, model.nv)
+    assert q_bar_batch.shape == (count, model.nv)
+    np.testing.assert_allclose(J_jvp_batch, J_batch, atol=1e-12)
+
+    for i in range(count):
+        J_s = arti.frame_jacobian(model, q[i], frames, reference)
+        J_jvp_s, dJ_s = arti.frame_jacobian_jvp(model, q[i], dq[i], frames, reference=reference)
+        bar_cols = np.ascontiguousarray(np.swapaxes(bar[i], 1, 2))
+        q_bar_s = arti.frame_jacobian_vjp(model, q[i], frames, bar_cols, reference=reference)
+        np.testing.assert_allclose(J_batch[i], J_s, atol=1e-11)
+        np.testing.assert_allclose(J_jvp_s, J_s, atol=1e-12)
+        np.testing.assert_allclose(dJ_batch[i], dJ_s, atol=1e-11)
+        np.testing.assert_allclose(q_bar_batch[i], q_bar_s, atol=1e-11)
+        assert abs(q_bar_s @ dq[i] - np.sum(bar[i] * dJ_s)) < 1e-10
+        for k, f in enumerate(frames):
+            np.testing.assert_allclose(J_s[k], arti.frame_jacobian(model, q[i], f, reference), atol=1e-12)

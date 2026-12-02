@@ -319,9 +319,8 @@ class ArticulusTorch(Library):
 
     def frames(self, q):
         rotation, position = self.at.frame_placement(self.model, q, self.frame_ids, threads=1)
-        jacobians = torch.stack([
-            self.at.frame_jacobian(self.model, q, frame, reference=self._lwa, threads=1)
-            for frame in self.frame_ids], dim=1)
+        jacobians = self.at.frame_jacobian(
+            self.model, q, self.frame_ids, reference=self._lwa, threads=1)
         return rotation, position, jacobians.index_select(2, self._rows)
 
 
