@@ -322,8 +322,9 @@ namespace articulus::cuda
 
         // L2-aware chunk size for memory-bandwidth-bound RNEA derivatives. Skips chunking on
         // low-FP64-rate GPUs for double (where FP64 throughput, not L2 bandwidth, dominates),
-        // triggers only when the full batch exceeds ~1.1x L2, and floors chunk size at enough
-        // robots to keep SMs saturated.
+        // triggers only when the full batch exceeds ~1.15x L2, and skips chunking whenever even
+        // the minimum SM-saturating chunk would still exceed L2 (avoiding pure multi-launch
+        // overhead on smaller-L2 GPUs).
         template <class T> int rnea_deriv_chunk_size(int batch_size, std::size_t bytes_per_robot)
         {
             if (batch_size <= 0 || bytes_per_robot == 0) {
@@ -346,10 +347,14 @@ namespace articulus::cuda
             // At least ~2/3 warp per SM (1024 on 48 SMs), never starving the GPU.
             const int min_chunk = std::max(detail::warp_size,
                 detail::round_up_to_warp(info.sm_count * 21));
-            const int max_chunk = std::max(min_chunk,
-                detail::round_up_to_warp(static_cast<int>(
-                    std::min<std::size_t>(static_cast<std::size_t>(batch_size),
-                        std::max<std::size_t>(1, target_bytes / bytes_per_robot)))));
+            const std::size_t l2_fit_robots = target_bytes / bytes_per_robot;
+            // If even the minimum SM-saturating chunk does not fit in L2, chunking cannot avoid
+            // DRAM spills and only adds launch overhead / wave imbalance.
+            if (l2_fit_robots < static_cast<std::size_t>(min_chunk)) {
+                return batch_size;
+            }
+            const int max_chunk = detail::round_up_to_warp(static_cast<int>(
+                std::min<std::size_t>(static_cast<std::size_t>(batch_size), l2_fit_robots)));
             if (max_chunk >= batch_size) {
                 return batch_size;
             }
