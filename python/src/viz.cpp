@@ -90,6 +90,13 @@ namespace articulus_py
                     shape.kind = ShapeKind::Cylinder;
                     shape.radius = radius;
                     shape.length = length;
+                } else if (kind == "cone") {
+                    require(std::isfinite(radius) && std::isfinite(length) && radius > 0.0
+                            && length > 0.0,
+                        "cone objects require finite positive radius and length");
+                    shape.kind = ShapeKind::Cone;
+                    shape.radius = radius;
+                    shape.length = length;
                 } else if (kind == "sphere") {
                     require(std::isfinite(radius) && radius > 0.0,
                         "sphere objects require a finite positive radius");
@@ -106,7 +113,8 @@ namespace articulus_py
                         shape.mesh_scale = to_vec3(*scale, "scale");
                     }
                 } else {
-                    throw nb::value_error("kind must be 'box', 'cylinder', 'sphere' or 'mesh'");
+                    throw nb::value_error(
+                        "kind must be 'box', 'cylinder', 'cone', 'sphere' or 'mesh'");
                 }
                 if (color) {
                     require(color->size() == 3 || color->size() == 4,
@@ -225,7 +233,7 @@ namespace articulus_py
                 [](const PyModelInstance& self) { return self.value.model.num_bodies(); });
 
         nb::class_<PySceneObject>(m, "SceneObject",
-            "One independent box, cylinder, sphere or mesh in a Viewer scene. The pose is a "
+            "One independent box, cylinder, cone, sphere or mesh in a Viewer scene. The pose is a "
             "4x4 row-major homogeneous matrix; update_object can move it later.")
             .def(
                 "__init__",

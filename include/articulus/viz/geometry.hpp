@@ -16,6 +16,7 @@ namespace articulus::viz
         Mesh, ///< Triangle mesh loaded from `VisualShape::mesh_path`.
         Box, ///< Axis-aligned box with full extents `VisualShape::box_size`.
         Cylinder, ///< Cylinder along local z with `VisualShape::radius` and `VisualShape::length`.
+        Cone, ///< Cone along local z (base at `-length/2` with `VisualShape::radius`, apex at `+length/2`).
         Sphere ///< Sphere with `VisualShape::radius`.
     };
 
@@ -34,8 +35,8 @@ namespace articulus::viz
         Vec3<double> mesh_scale { 1.0, 1.0, 1.0 }; ///< Per-axis scale factor for `ShapeKind::Mesh`.
 
         Vec3<double> box_size { }; ///< Full extents `(x, y, z)` for `ShapeKind::Box`.
-        double radius { 0.0 }; ///< Radius for `ShapeKind::Cylinder` and `ShapeKind::Sphere`.
-        double length { 0.0 }; ///< Length along local z for `ShapeKind::Cylinder`.
+        double radius { 0.0 }; ///< Radius for `ShapeKind::Cylinder`, `ShapeKind::Cone` and `ShapeKind::Sphere`.
+        double length { 0.0 }; ///< Length along local z for `ShapeKind::Cylinder` and `ShapeKind::Cone`.
 
         /// True when a URDF `<material>` color was resolved (visual geometry only; always
         /// false for collision geometry).

@@ -373,3 +373,20 @@ def test_apply_is_atomic(model):
     finally:
         tab.close()
     assert frame["objects"][0]["pose"][0] == 0.0
+
+
+def test_cone_scene_object_is_serialized(model):
+    cone = arti.viz.SceneObject("cone", kind="cone", radius=0.15, length=0.4,
+                                color=np.array([0.95, 0.65, 0.05, 0.35]))
+    viewer = arti.viz.Viewer([arti.viz.ModelInstance(model)], objects=[cone], port=0)
+    tab, reader, scene = open_tab(viewer)
+    tab.close()
+    shape = scene["objects"][0]["shapes"][0]
+    assert shape["kind"] == "cone"
+    assert shape["radius"] == pytest.approx(0.15)
+    assert shape["length"] == pytest.approx(0.4)
+    assert shape["color"] == pytest.approx([0.95, 0.65, 0.05, 0.35])
+    with pytest.raises(ValueError):
+        arti.viz.SceneObject("bad", kind="cone", radius=-0.1, length=0.4)
+    with pytest.raises(ValueError):
+        arti.viz.SceneObject("bad", kind="cone", radius=0.1, length=0.0)

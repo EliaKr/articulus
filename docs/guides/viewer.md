@@ -88,7 +88,7 @@ gentler start.
 | several at once | `apply(Update().model(...).object_pose(...))` | `apply(update)` |
 
 - **Indices** follow the order of the models and of the objects.
-- **Shapes:** `box` (`size`), `cylinder` (`radius`, `length`), `sphere` (`radius`), and `mesh` (a `mesh`
+- **Shapes:** `box` (`size`), `cylinder` (`radius`, `length`), `cone` (`radius`, `length`), `sphere` (`radius`), and `mesh` (a `mesh`
   path and an optional `scale`). In C++ each `ViewerObject` holds a vector of shapes in its own frame; in
   Python each `SceneObject` holds one shape.
 - **A scene of objects only** is valid: `arti.viz.Viewer([], objects=[...])`.

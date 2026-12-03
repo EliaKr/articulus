@@ -167,9 +167,12 @@ function materialFor(shape) {
     return placeholderMaterial;
   }
   const [r, g, b, a] = shape.color;
+  const transparent = a < 1;
   return new THREE.MeshStandardMaterial({
     color: new THREE.Color(r, g, b), roughness: 0.76, metalness: 0.0,
-    transparent: a < 1, opacity: a,
+    transparent, opacity: a,
+    side: transparent ? THREE.DoubleSide : THREE.FrontSide,
+    depthWrite: !transparent,
   });
 }
 
@@ -178,9 +181,10 @@ function prepareObject(object3d) {
     if (!node.isMesh) {
       return;
     }
-    node.castShadow = true;
-    node.receiveShadow = true;
     const materials = Array.isArray(node.material) ? node.material : [node.material];
+    const isTransparent = materials.some((material) => material && material.transparent);
+    node.castShadow = !isTransparent;
+    node.receiveShadow = true;
     for (const material of materials) {
       if (material && (material.isMeshStandardMaterial || material.isMeshPhysicalMaterial)) {
         material.metalness = Math.min(material.metalness || 0, 0.25);
@@ -251,6 +255,15 @@ function addShape(group, shape, id) {
     // URDF cylinders are aligned with their own local Z axis; three.js
     // CylinderGeometry is built along Y, so rotate it into place.
     const geometry = new THREE.CylinderGeometry(shape.radius, shape.radius, shape.length, 24);
+    const mesh = prepareObject(new THREE.Mesh(geometry, materialFor(shape)));
+    mesh.rotation.x = Math.PI / 2;
+    holder.add(mesh);
+    return;
+  }
+  if (shape.kind === "cone") {
+    // Cones are aligned with their local Z axis (base at -length/2, apex at +length/2);
+    // three.js ConeGeometry is built along Y with base at -length/2 and apex at +length/2.
+    const geometry = new THREE.ConeGeometry(shape.radius, shape.length, 32);
     const mesh = prepareObject(new THREE.Mesh(geometry, materialFor(shape)));
     mesh.rotation.x = Math.PI / 2;
     holder.add(mesh);
@@ -467,6 +480,8 @@ window.addEventListener("resize", () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
+
+window.__articulusViewer = { THREE, scene, camera, controls, renderer, ground, grid, fitCameraToScene };
 
 renderer.setAnimationLoop(() => {
   controls.update();

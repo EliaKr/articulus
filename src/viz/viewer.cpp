@@ -123,6 +123,13 @@ namespace articulus::viz
                         "articulus::viz: cylinder radius and length must be finite and positive");
                 }
                 break;
+            case ShapeKind::Cone:
+                if (!std::isfinite(shape.radius) || !std::isfinite(shape.length)
+                    || shape.radius <= 0.0 || shape.length <= 0.0) {
+                    throw std::invalid_argument(
+                        "articulus::viz: cone radius and length must be finite and positive");
+                }
+                break;
             case ShapeKind::Sphere:
                 if (!std::isfinite(shape.radius) || shape.radius <= 0.0) {
                     throw std::invalid_argument(
@@ -289,6 +296,8 @@ namespace articulus::viz
                 return "box";
             case ShapeKind::Cylinder:
                 return "cylinder";
+            case ShapeKind::Cone:
+                return "cone";
             case ShapeKind::Sphere:
                 return "sphere";
             }
@@ -515,7 +524,7 @@ namespace articulus::viz
                     out.push_back(',');
                     json_append_number(out, shape.box_size.z);
                     out.push_back(']');
-                } else if (shape.kind == ShapeKind::Cylinder) {
+                } else if (shape.kind == ShapeKind::Cylinder || shape.kind == ShapeKind::Cone) {
                     out += ",\"radius\":";
                     json_append_number(out, shape.radius);
                     out += ",\"length\":";
