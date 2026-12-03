@@ -261,9 +261,10 @@ def heatmap(ax, theme, row_labels, columns, values, title, notes=None, edges=Non
                         color=theme["muted"])
             edge = edges[i][j] if edges else None
             if edge:
+                color, style = edge if isinstance(edge, tuple) else (edge, "-")
                 ax.add_patch(matplotlib.patches.Rectangle((j - 0.44, i - 0.40), 0.88, 0.80,
-                                                          fill=False, edgecolor=edge,
-                                                          linewidth=1.8))
+                                                          fill=False, edgecolor=color,
+                                                          linestyle=style, linewidth=1.8))
     ax.set_xticks(range(len(columns)))
     ax.set_xticklabels([robots_label(c) for c in columns], fontsize=7.5, color=theme["text"])
     ax.set_yticks(range(len(row_labels)))
@@ -519,12 +520,33 @@ def figure_problems(run, theme):
                           "other library ran out of device memory.")
 
 
-# Which Articulus scheme a problem backend is.
-SCHEME_EDGES = {"CPU": "#1baf7a", "SIMD": "#8a4fd8", "CUDA": "#eda100"}
+# Which Articulus scheme + surface a problem backend is: (color, linestyle) per theme.
+# Solid borders: C++ / CUDA-C++ harnesses; dashed borders: Python / PyTorch interfaces.
+SCHEME_EDGES = {
+    "light": {
+        "CPU (C++)":    ("#15803d", "-"),   # forest emerald
+        "SIMD (C++)":   ("#6d28d9", "-"),   # deep violet
+        "CUDA (C++)":   ("#c2410c", "-"),   # burnt orange
+        "CPU (Py)":     ("#0891b2", "--"),  # deep cyan
+        "SIMD (Py)":    ("#c026d3", "--"),  # vivid fuchsia
+        "CUDA (Torch)": ("#ca8a04", "--"),  # rich gold
+    },
+    "dark": {
+        "CPU (C++)":    ("#22c55e", "-"),   # bright green
+        "SIMD (C++)":   ("#a78bfa", "-"),   # bright violet
+        "CUDA (C++)":   ("#fb923c", "-"),   # bright orange
+        "CPU (Py)":     ("#22d3ee", "--"),  # bright cyan
+        "SIMD (Py)":    ("#e879f9", "--"),  # bright fuchsia
+        "CUDA (Torch)": ("#facc15", "--"),  # bright yellow
+    },
+}
 
 
 def scheme(backend):
-    return "CUDA" if backend.startswith("CUDA") else backend.split("-")[0]
+    family = "CUDA" if backend.startswith("CUDA") else backend.split("-")[0]
+    if "-C++" in backend:
+        return f"{family} (C++)"
+    return "CUDA (Torch)" if family == "CUDA" else f"{family} (Py)"
 
 
 def articulus_backend(backend):
@@ -533,17 +555,20 @@ def articulus_backend(backend):
 
 
 def figure_problems_best(run, theme):
-    """Whole problems, best against best in two precision regimes:
-      1. GPU float32 (+ CPU double, since every CPU backend runs in double);
-      2. Double precision only (CPU double + GPU float64).
+    """Whole problems, best against best in three regimes:
+      1. All surfaces: GPU float32 + CPU double (C++ and Python/PyTorch/JAX);
+      2. All surfaces: double precision only (CPU double + GPU float64);
+      3. Python / PyTorch only: GPU float32 + CPU double (excluding C++ harnesses).
     Per problem, robot and batch size: the fastest other library over the fastest Articulus scheme,
     with the cell border naming Articulus's scheme and the small line naming the other library."""
     cells = run.cells
     batches = PICKS["problems_batches"]
     backends = sorted({k[3] for k in cells.batch if k[0] == "problems"})
     regimes = [
-        ("GPU float32 + CPU double", lambda b: not b.endswith("-f64")),
-        ("Double precision (CPU & GPU f64)", lambda b: not b.endswith("-f32")),
+        ("All surfaces (GPU f32 + CPU f64)", lambda b: not b.endswith("-f64")),
+        ("All surfaces (double only)", lambda b: not b.endswith("-f32")),
+        ("Python / PyTorch only (GPU f32 + CPU f64)",
+         lambda b: "-C++" not in b and not b.endswith("-f64")),
     ]
 
     def fastest(problem, model, n, ours, allow):
@@ -557,6 +582,7 @@ def figure_problems_best(run, theme):
                     best = (t, backend)
         return best
 
+    edge_map = SCHEME_EDGES["dark" if theme is THEMES["dark"] else "light"]
     kept = []
     panel_data = [([], [], []) for _ in regimes]  # (values, notes, edges) per regime
     for problem in PICKS["problems"]:
@@ -574,7 +600,7 @@ def figure_problems_best(run, theme):
                     any_val = True
                     line.append(theirs[0] / mine[0])
                     note.append(theirs[1].replace("-CUDA", "").replace("-", " "))
-                    edge.append(SCHEME_EDGES[scheme(mine[1])])
+                    edge.append(edge_map[scheme(mine[1])])
                 row_panels.append((line, note, edge))
             if any_val:
                 kept.append((problem, model))
@@ -585,9 +611,9 @@ def figure_problems_best(run, theme):
     if not kept:
         return None
     height = 0.36 * len(kept) + 1.85
-    width = 13.0
+    width = 18.0
     fig, axes = new_figure(theme, width, height, len(regimes))
-    fig.subplots_adjust(left=1.55 / width, right=0.99, top=1 - 0.78 / height,
+    fig.subplots_adjust(left=1.55 / width, right=0.992, top=1 - 0.78 / height,
                         bottom=1.02 / height, wspace=0.05)
     row_labels = [f"{PROBLEM_TITLES.get(p, p)} · {NAMES[m]}" for p, m in kept]
     for c, (ax, (title, _), (values, notes, edges)) in enumerate(zip(axes, regimes, panel_data)):
@@ -595,15 +621,16 @@ def figure_problems_best(run, theme):
         if c:
             ax.set_yticklabels([])
     handles = [matplotlib.patches.Patch(facecolor=theme["surface"], edgecolor=color,
-                                        linewidth=1.8, label=f"Articulus {name}")
-               for name, color in SCHEME_EDGES.items()]
+                                        linestyle=style, linewidth=1.8, label=f"Articulus {name}")
+               for name, (color, style) in edge_map.items()]
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1 - 0.04 / height),
                ncol=len(handles), frameon=False, fontsize=7.5, labelcolor=theme["text"])
     heat_footer(
         fig, theme, "Other library",
-        "All CPU backends run in double precision; left allows GPU float32, right restricts GPU to "
-        "float64.\nEach side's fastest backend, thread count and timing mode. Border: Articulus's "
-        "fastest scheme; small line: fastest other library.")
+        "All CPU backends run in double precision; left allows GPU float32 across all surfaces, "
+        "center restricts GPU to float64, right compares Python/PyTorch/JAX interfaces only.\n"
+        "Each side's fastest backend, thread count and timing mode. Border: Articulus's fastest "
+        "scheme (solid: C++, dashed: Python/PyTorch); small line: fastest other library.")
     return fig
 
 

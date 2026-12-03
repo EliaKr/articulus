@@ -35,6 +35,7 @@ namespace
     // Inputs C-contiguous like articulus.batch's, converted by nanobind otherwise.
     template <class T> using In2 = nb::ndarray<const T, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
     template <class T> using In3 = nb::ndarray<const T, nb::ndim<3>, nb::device::cpu>;
+    template <class T> using In4 = nb::ndarray<const T, nb::ndim<4>, nb::device::cpu>;
 
     // Robots per job: a SIMD pack's worth, as the C++ loop rows.
     constexpr int loop_chunk = 4;
@@ -360,7 +361,8 @@ namespace
             "workspace"_a, "q"_a, "frames"_a, "(pose, None, None), as articulus.batch.");
         m.def(
             "frame_poses_and_jacobians",
-            [](W& w, const In2<T>& q, const std::vector<int>& frames) {
+            [](W& w, const In2<T>& q, const std::vector<int>& frames,
+                articulus::ReferenceFrame reference) {
                 const std::size_t nq = w.nq(), nv = w.nv(), count = frames.size();
                 const std::size_t robots = w.robots;
                 const T* pq = rows(w, q, nq, "q");
@@ -374,8 +376,7 @@ namespace
                     articulus::compute_jacobians(model, k.workspace, pq + r * nq);
                     T* columns = k.scratch.data();
                     for (std::size_t f = 0; f < count; ++f) {
-                        articulus::frame_jacobian(model, k.workspace, frames[f], columns,
-                            articulus::ReferenceFrame::Local);
+                        articulus::frame_jacobian(model, k.workspace, frames[f], columns, reference);
                         T* out = jacobian.data + (r * count + f) * 6 * nv;
                         for (std::size_t row = 0; row < 6; ++row) {
                             for (std::size_t col = 0; col < nv; ++col) {
@@ -387,11 +388,13 @@ namespace
                 return nb::make_tuple(pose.object, jacobian.object);
             },
             "workspace"_a, "q"_a, "frames"_a,
-            "(pose (batch, frames, 12), local Jacobians (batch, frames, 6, nv)), from one "
-            "forward-kinematics pass per robot.");
+            "reference"_a = articulus::ReferenceFrame::Local,
+            "(pose (batch, frames, 12), Jacobians (batch, frames, 6, nv) in `reference`), from "
+            "one forward-kinematics pass per robot.");
         m.def(
             "frame_jacobian_vjp",
-            [](W& w, const In2<T>& q, int frame, const In3<T>& jacobian_bar) {
+            [](W& w, const In2<T>& q, int frame, const In3<T>& jacobian_bar,
+                articulus::ReferenceFrame reference) {
                 const std::size_t nq = w.nq(), nv = w.nv();
                 const T* pq = rows(w, q, nq, "q");
                 require(jacobian_bar.shape(0) == static_cast<std::size_t>(w.robots)
@@ -408,11 +411,43 @@ namespace
                 Output<T> q_bar({ static_cast<std::size_t>(w.robots), nv });
                 w.run([&](int r, Worker<T>& k) {
                     articulus::frame_jacobian_vjp(w.model(r), k.workspace, pq + r * nq, frame,
-                        columns.data() + r * 6 * nv, q_bar.data + r * nv);
+                        columns.data() + r * 6 * nv, q_bar.data + r * nv, reference);
                 });
                 return q_bar.object;
             },
-            "workspace"_a, "q"_a, "frame"_a, "jacobian_bar"_a);
+            "workspace"_a, "q"_a, "frame"_a, "jacobian_bar"_a,
+            "reference"_a = articulus::ReferenceFrame::Local);
+        m.def(
+            "frame_jacobian_vjp",
+            [](W& w, const In2<T>& q, const std::vector<int>& frames, const In4<T>& jacobian_bar,
+                articulus::ReferenceFrame reference) {
+                const std::size_t nq = w.nq(), nv = w.nv(), count = frames.size();
+                const std::size_t robots = w.robots;
+                const T* pq = rows(w, q, nq, "q");
+                require(jacobian_bar.shape(0) == robots && jacobian_bar.shape(1) == count
+                        && jacobian_bar.shape(2) == 6 && jacobian_bar.shape(3) == nv,
+                    "jacobian_bar must have shape (batch, frames, 6, nv)");
+                std::vector<T> columns(robots * count * 6 * nv);
+                for (std::size_t r = 0; r < robots; ++r) {
+                    for (std::size_t f = 0; f < count; ++f) {
+                        for (std::size_t row = 0; row < 6; ++row) {
+                            for (std::size_t col = 0; col < nv; ++col) {
+                                columns[((r * count + f) * nv + col) * 6 + row]
+                                    = jacobian_bar(r, f, row, col);
+                            }
+                        }
+                    }
+                }
+                Output<T> q_bar({ robots, nv });
+                w.run([&](int r, Worker<T>& k) {
+                    articulus::frame_jacobian_vjp(w.model(r), k.workspace, pq + r * nq,
+                        frames.data(), static_cast<int>(count),
+                        columns.data() + r * count * 6 * nv, q_bar.data + r * nv, reference);
+                });
+                return q_bar.object;
+            },
+            "workspace"_a, "q"_a, "frames"_a, "jacobian_bar"_a,
+            "reference"_a = articulus::ReferenceFrame::Local);
         m.def(
             "frame_kinematics_vjp",
             [](W& w, const In2<T>& q, const std::vector<int>& frames, const In3<T>& pose_bar) {
