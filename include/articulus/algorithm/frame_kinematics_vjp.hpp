@@ -98,6 +98,38 @@ namespace articulus
             }
         }
 
+        template <class T>
+        void bodies_jacobian_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+            const int* bodies, int body_count, const T* jacobian_bar, T* q_bar,
+            ReferenceFrame reference)
+        {
+            std::fill(q_bar, q_bar + model.nv, T(0));
+            if (body_count == 0) {
+                return;
+            }
+            std::vector<int> chain_offsets(static_cast<std::size_t>(body_count) + 1);
+            std::vector<int> chain_bodies(
+                static_cast<std::size_t>(body_count) * static_cast<std::size_t>(model.njoints));
+            algorithm_core::build_body_chains(
+                bodies, body_count, [&](int body) { return model.parent[body]; },
+                chain_offsets.data(), chain_bodies.data());
+            const auto run = [&](auto mimic) {
+                constexpr bool HasMimic = decltype(mimic)::value;
+                (void)compute_body_support<HasMimic>(model, q, workspace, bodies, body_count);
+                auto context = frame_kinematics_context<HasMimic>(model, workspace,
+                    static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
+                context.minv_world_transform_data = workspace.minv_world_transform_data();
+                context.q_bar_output = q_bar;
+                algorithm_core::bodies_jacobian_vjp(context, bodies, body_count,
+                    chain_offsets.data(), chain_bodies.data(), model.nv, jacobian_bar, reference);
+            };
+            if (model.nmimic > 0) {
+                run(std::true_type { });
+            } else {
+                run(std::false_type { });
+            }
+        }
+
     } // namespace detail
 
     // clang-format off
@@ -165,6 +197,28 @@ namespace articulus
         const T* jacobian_bar, T* q_bar, ReferenceFrame reference = ReferenceFrame::Local)
     {
         body_jacobian_vjp(model.view(), workspace, q, body, jacobian_bar, q_bar, reference);
+    }
+
+    /** @brief The `q` cotangent of several bodies' Jacobians in `reference` in one support pass;
+     * layout `jacobian_bar[(body_index * nv + column) * 6 + component]`. */
+    template <class T>
+    void body_jacobian_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const int* bodies, int body_count, const T* jacobian_bar, T* q_bar,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::check_body_list(model, bodies, body_count);
+        detail::bodies_jacobian_vjp(
+            model, workspace, q, bodies, body_count, jacobian_bar, q_bar, reference);
+    }
+
+    /** @brief Overload taking an owning `Model`. */
+    template <class T>
+    void body_jacobian_vjp(const Model<T>& model, Workspace<T>& workspace, const T* q,
+        const int* bodies, int body_count, const T* jacobian_bar, T* q_bar,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        body_jacobian_vjp(
+            model.view(), workspace, q, bodies, body_count, jacobian_bar, q_bar, reference);
     }
 
     // clang-format off

@@ -99,6 +99,56 @@ namespace articulus
         }
 
         template <bool HasMimic, class T>
+        void bodies_jacobian_derivative_impl(const ModelView<T>& model, Workspace<T>& workspace,
+            const int* bodies, int body_count, T* output, ReferenceFrame reference)
+        {
+            JacobianDerivativeContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
+                workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians(),
+                workspace.v.data(), workspace.joint_jacobian_rate.data(),
+                workspace.has_jacobian_rates() };
+            algorithm_core::compute_bodies_jacobian_derivative(
+                context, bodies, body_count, output, reference);
+        }
+
+        template <class T>
+        void compute_bodies_jacobian_derivative(const ModelView<T>& model, Workspace<T>& workspace,
+            const int* bodies, int body_count, T* output, ReferenceFrame reference)
+        {
+            if (model.nmimic > 0) {
+                bodies_jacobian_derivative_impl<true>(
+                    model, workspace, bodies, body_count, output, reference);
+            } else {
+                bodies_jacobian_derivative_impl<false>(
+                    model, workspace, bodies, body_count, output, reference);
+            }
+        }
+
+        template <bool HasMimic, class T>
+        void frames_jacobian_derivative_impl(const ModelView<T>& model, Workspace<T>& workspace,
+            const int* frames, int frame_count, T* output, ReferenceFrame reference)
+        {
+            JacobianDerivativeContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
+                workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians(),
+                workspace.v.data(), workspace.joint_jacobian_rate.data(),
+                workspace.has_jacobian_rates() };
+            algorithm_core::compute_frames_jacobian_derivative(
+                context, frames, frame_count, output, reference);
+        }
+
+        template <class T>
+        void compute_frames_jacobian_derivative(const ModelView<T>& model, Workspace<T>& workspace,
+            const int* frames, int frame_count, T* output, ReferenceFrame reference)
+        {
+            if (model.nmimic > 0) {
+                frames_jacobian_derivative_impl<true>(
+                    model, workspace, frames, frame_count, output, reference);
+            } else {
+                frames_jacobian_derivative_impl<false>(
+                    model, workspace, frames, frame_count, output, reference);
+            }
+        }
+
+        template <bool HasMimic, class T>
         void target_velocity_derivatives_impl(const ModelView<T>& model, Workspace<T>& workspace,
             int target_body, int target_frame, T* dv_dq, T* dv_dv, ReferenceFrame reference)
         {
@@ -372,6 +422,196 @@ namespace articulus
         detail::validate_workspace(model, workspace);
 #endif
         frame_jacobian_time_derivative(model.view(), workspace, q, v, frame, output, reference);
+    }
+
+    /** @brief Time derivatives of several bodies' Jacobians from cached poses and velocities;
+     * layout `output[(body_index * nv + column) * 6 + row]`. */
+    template <class T>
+    void body_jacobian_time_derivative(const ModelView<T>& model, Workspace<T>& workspace,
+        const int* bodies, int body_count, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_valid_reference_frame(reference);
+        detail::validate_workspace(model, workspace);
+        if (body_count < 0) {
+            throw std::invalid_argument("Articulus body count must be non-negative");
+        }
+        for (int index = 0; index < body_count; ++index) {
+            if (bodies == nullptr || bodies[index] < 0 || bodies[index] >= model.njoints) {
+                throw std::out_of_range("Articulus body Jacobian index is out of range");
+            }
+        }
+        detail::require_body_velocities(workspace, 1);
+        detail::require_buffer(output,
+            static_cast<std::size_t>(body_count) * 6 * static_cast<std::size_t>(model.nv),
+            "Jacobian output");
+#endif
+        if (body_count == 0) {
+            return;
+        }
+        if (body_count > 1 && !workspace.has_jacobian_rates()) {
+            compute_jacobians_time_derivative(model, workspace);
+        }
+        detail::compute_bodies_jacobian_derivative(
+            model, workspace, bodies, body_count, output, reference);
+    }
+
+    /** @overload Computes poses and velocities for `(q, v)` once, then sweeps all bodies. */
+    template <class T>
+    void body_jacobian_time_derivative(const ModelView<T>& model, Workspace<T>& workspace,
+        const T* q, const T* v, const int* bodies, int body_count, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_valid_reference_frame(reference);
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        if (body_count < 0) {
+            throw std::invalid_argument("Articulus body count must be non-negative");
+        }
+        for (int index = 0; index < body_count; ++index) {
+            if (bodies == nullptr || bodies[index] < 0 || bodies[index] >= model.njoints) {
+                throw std::out_of_range("Articulus body Jacobian index is out of range");
+            }
+        }
+        detail::require_buffer(output,
+            static_cast<std::size_t>(body_count) * 6 * static_cast<std::size_t>(model.nv),
+            "Jacobian output");
+#endif
+        detail::compute_kinematics(model, q, workspace);
+        detail::compute_velocities(model, workspace, v);
+        workspace.mark_body_velocities();
+        if (body_count == 0) {
+            return;
+        }
+        if (body_count > 1) {
+            compute_jacobians_time_derivative(model, workspace);
+        }
+        detail::compute_bodies_jacobian_derivative(
+            model, workspace, bodies, body_count, output, reference);
+    }
+
+    /** @brief Time derivatives of several frames' Jacobians from cached poses and velocities;
+     * layout `output[(frame_index * nv + column) * 6 + row]`. */
+    template <class T>
+    void frame_jacobian_time_derivative(const ModelView<T>& model, Workspace<T>& workspace,
+        const int* frames, int frame_count, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_valid_reference_frame(reference);
+        detail::validate_workspace(model, workspace);
+        if (frame_count < 0) {
+            throw std::invalid_argument("Articulus frame count must be non-negative");
+        }
+        for (int index = 0; index < frame_count; ++index) {
+            if (frames == nullptr || frames[index] < 0 || frames[index] >= model.nframes) {
+                throw std::out_of_range("Articulus frame Jacobian index is out of range");
+            }
+        }
+        detail::require_body_velocities(workspace, 1);
+        detail::require_buffer(output,
+            static_cast<std::size_t>(frame_count) * 6 * static_cast<std::size_t>(model.nv),
+            "Jacobian output");
+#endif
+        if (frame_count == 0) {
+            return;
+        }
+        if (frame_count > 1 && !workspace.has_jacobian_rates()) {
+            compute_jacobians_time_derivative(model, workspace);
+        }
+        detail::compute_frames_jacobian_derivative(
+            model, workspace, frames, frame_count, output, reference);
+    }
+
+    /** @overload Computes poses and velocities for `(q, v)` once, then sweeps all frames. */
+    template <class T>
+    void frame_jacobian_time_derivative(const ModelView<T>& model, Workspace<T>& workspace,
+        const T* q, const T* v, const int* frames, int frame_count, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_valid_reference_frame(reference);
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        if (frame_count < 0) {
+            throw std::invalid_argument("Articulus frame count must be non-negative");
+        }
+        for (int index = 0; index < frame_count; ++index) {
+            if (frames == nullptr || frames[index] < 0 || frames[index] >= model.nframes) {
+                throw std::out_of_range("Articulus frame Jacobian index is out of range");
+            }
+        }
+        detail::require_buffer(output,
+            static_cast<std::size_t>(frame_count) * 6 * static_cast<std::size_t>(model.nv),
+            "Jacobian output");
+#endif
+        detail::compute_kinematics(model, q, workspace);
+        detail::compute_velocities(model, workspace, v);
+        workspace.mark_body_velocities();
+        if (frame_count == 0) {
+            return;
+        }
+        if (frame_count > 1) {
+            compute_jacobians_time_derivative(model, workspace);
+        }
+        detail::compute_frames_jacobian_derivative(
+            model, workspace, frames, frame_count, output, reference);
+    }
+
+    /** @overload */
+    template <class T>
+    void body_jacobian_time_derivative(const Model<T>& model, Workspace<T>& workspace,
+        const int* bodies, int body_count, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        body_jacobian_time_derivative(
+            model.view(), workspace, bodies, body_count, output, reference);
+    }
+
+    /** @overload */
+    template <class T>
+    void body_jacobian_time_derivative(const Model<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, const int* bodies, int body_count, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        body_jacobian_time_derivative(
+            model.view(), workspace, q, v, bodies, body_count, output, reference);
+    }
+
+    /** @overload */
+    template <class T>
+    void frame_jacobian_time_derivative(const Model<T>& model, Workspace<T>& workspace,
+        const int* frames, int frame_count, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        frame_jacobian_time_derivative(
+            model.view(), workspace, frames, frame_count, output, reference);
+    }
+
+    /** @overload */
+    template <class T>
+    void frame_jacobian_time_derivative(const Model<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, const int* frames, int frame_count, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        frame_jacobian_time_derivative(
+            model.view(), workspace, q, v, frames, frame_count, output, reference);
     }
 
     // clang-format off

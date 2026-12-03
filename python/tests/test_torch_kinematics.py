@@ -545,3 +545,187 @@ def test_multi_frame_jacobian_scalar_and_batch_bindings(reference):
         assert abs(q_bar_s @ dq[i] - np.sum(bar[i] * dJ_s)) < 1e-10
         for k, f in enumerate(frames):
             np.testing.assert_allclose(J_s[k], arti.frame_jacobian(model, q[i], f, reference), atol=1e-12)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_multi_body_jacobian_values_and_gradcheck(device, reference):
+    model = fixed_base_model()
+    bodies = [model.num_bodies - 1, model.num_bodies // 2, 0]
+    count = 2
+    q = leaf((count, model.nv), device, 5)
+    jacobians = at.body_jacobian(model, q, bodies, reference=reference)
+    assert jacobians.shape == (count, len(bodies), 6, model.nv)
+    for k, body in enumerate(bodies):
+        expected = at.body_jacobian(model, q.detach(), body, reference=reference)
+        np.testing.assert_allclose(to_numpy(jacobians)[:, k], to_numpy(expected), atol=1e-11)
+    assert torch.autograd.gradcheck(
+        lambda q: at.body_jacobian(model, q, bodies, reference=reference),
+        (q,), eps=1e-6, atol=1e-5, rtol=1e-4, check_forward_ad=True)
+    empty = at.body_jacobian(model, q, [], reference=reference)
+    assert empty.shape == (count, 0, 6, model.nv)
+    empty_grad, = torch.autograd.grad(empty.sum(), (q,))
+    np.testing.assert_allclose(to_numpy(empty_grad), 0.0, atol=1e-12)
+
+
+@pytest.mark.parametrize("device,xi_device", CONFIG_DEVICES)
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_multi_body_jacobian_through_configuration(device, xi_device, reference):
+    model = floating_model()
+    bodies = [model.num_bodies - 1, 1]
+    count = 2
+    xi = leaf((count, 6), xi_device, 1)
+    a0, a1 = leaf((count, 1), xi_device, 2), leaf((count, 1), xi_device, 3)
+    if xi_device == device:
+        assert torch.autograd.gradcheck(
+            lambda xi, a0, a1: at.body_jacobian(model, config(model, xi, a0, a1), bodies, reference=reference),
+            (xi, a0, a1), eps=1e-6, atol=1e-5, rtol=1e-4, check_forward_ad=True)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_multi_body_jacobian_torch_compile(device, reference):
+    model = fixed_base_model()
+    bodies = [model.num_bodies - 1, 1]
+    q = leaf((3, model.nv), device, 9)
+
+    def fn(q_in):
+        return at.body_jacobian(model, q_in, bodies, reference=reference)
+
+    backend = "inductor"
+    if str(device).startswith("cuda"):
+        try:
+            import triton  # noqa: F401
+        except ImportError:
+            backend = "aot_eager"
+    import gc
+    torch._dynamo.reset()
+    try:
+        compiled = torch.compile(fn, fullgraph=True, backend=backend)
+        expected = fn(q)
+        expected_grad, = torch.autograd.grad((expected * 1.3).sum(), (q,))
+        actual = compiled(q)
+        actual_grad, = torch.autograd.grad((actual * 1.3).sum(), (q,))
+        torch.testing.assert_close(actual, expected, atol=1e-10, rtol=1e-9)
+        torch.testing.assert_close(actual_grad, expected_grad, atol=1e-10, rtol=1e-9)
+    finally:
+        torch._dynamo.reset()
+        gc.collect()
+
+
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_multi_body_jacobian_scalar_batch_and_cuda_bindings(reference):
+    import articulus.batch as batch
+    model = floating_model()
+    bodies = [model.num_bodies - 1, model.num_bodies // 2, 0]
+    rng = np.random.default_rng(11)
+    count = 4
+    q = np.stack([np.asarray(arti.random_configuration(model, seed=20 + i)) for i in range(count)])
+    dq = rng.uniform(-1, 1, (count, model.nv))
+    bar = rng.uniform(-1, 1, (count, len(bodies), 6, model.nv))
+    ws = batch.BatchWorkspace(model, count)
+
+    J_batch = batch.body_jacobian(ws, q, bodies, reference)
+    J_jvp_batch, dJ_batch = batch.body_jacobian_jvp(ws, q, dq, bodies, reference=reference)
+    q_bar_batch = batch.body_jacobian_vjp(ws, q, bodies, bar, reference=reference)
+    assert J_batch.shape == (count, len(bodies), 6, model.nv)
+    assert dJ_batch.shape == (count, len(bodies), 6, model.nv)
+    assert q_bar_batch.shape == (count, model.nv)
+    np.testing.assert_allclose(J_jvp_batch, J_batch, atol=1e-12)
+
+    assert batch.body_jacobian(ws, q, [], reference).shape == (count, 0, 6, model.nv)
+    assert arti.body_jacobian(model, q[0], [], reference).shape == (0, 6, model.nv)
+
+    for i in range(count):
+        J_s = arti.body_jacobian(model, q[i], bodies, reference)
+        J_jvp_s, dJ_s = arti.body_jacobian_jvp(model, q[i], dq[i], bodies, reference=reference)
+        bar_cols = np.ascontiguousarray(np.swapaxes(bar[i], 1, 2))
+        q_bar_s = arti.body_jacobian_vjp(model, q[i], bodies, bar_cols, reference=reference)
+        np.testing.assert_allclose(J_batch[i], J_s, atol=1e-11)
+        np.testing.assert_allclose(J_jvp_s, J_s, atol=1e-12)
+        np.testing.assert_allclose(dJ_batch[i], dJ_s, atol=1e-11)
+        np.testing.assert_allclose(q_bar_batch[i], q_bar_s, atol=1e-11)
+        assert abs(q_bar_s @ dq[i] - np.sum(bar[i] * dJ_s)) < 1e-10
+        for k, b in enumerate(bodies):
+            np.testing.assert_allclose(J_s[k], arti.body_jacobian(model, q[i], b, reference), atol=1e-12)
+
+    if arti.cuda is not None and arti.cuda.is_available() and torch.cuda.is_available():
+        cu = arti.cuda
+        dm = cu.DeviceModel(model)
+        cu_batch = cu.Batch(dm, model, count)
+        q_t = torch.tensor(q, device="cuda")
+        dq_t = torch.tensor(dq, device="cuda")
+        bar_t = torch.tensor(np.ascontiguousarray(bar.transpose(0, 1, 3, 2).reshape(count, -1)), device="cuda")
+        cu_batch.upload_cuda(q=q_t)
+        cu_batch.upload_tangents_cuda(dq=dq_t)
+        for J_cu in (cu.body_jacobian_cuda(cu_batch, bodies, reference=reference),
+                     cu.body_jacobian_cuda(dm, q_t, bodies, reference=reference)):
+            got = J_cu.cpu().numpy().reshape(count, len(bodies), model.nv, 6).transpose(0, 1, 3, 2)
+            np.testing.assert_allclose(got, J_batch, atol=1e-11)
+        for J_cu, dJ_cu in (cu.body_jacobian_jvp_cuda(cu_batch, bodies, reference=reference),
+                            cu.body_jacobian_jvp_cuda(dm, q_t, dq_t, bodies, reference=reference)):
+            got_J = J_cu.cpu().numpy().reshape(count, len(bodies), model.nv, 6).transpose(0, 1, 3, 2)
+            got_dJ = dJ_cu.cpu().numpy().reshape(count, len(bodies), model.nv, 6).transpose(0, 1, 3, 2)
+            np.testing.assert_allclose(got_J, J_batch, atol=1e-11)
+            np.testing.assert_allclose(got_dJ, dJ_batch, atol=1e-11)
+        for qb_cu in (cu.body_jacobian_vjp_cuda(cu_batch, bodies, bar_t, reference=reference),
+                      cu.body_jacobian_vjp_cuda(dm, q_t, bodies, bar_t, reference=reference)):
+            np.testing.assert_allclose(qb_cu.cpu().numpy(), q_bar_batch, atol=1e-11)
+        assert cu.body_jacobian_cuda(cu_batch, [], reference=reference).shape == (count, 0)
+
+
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_multi_target_jacobian_time_derivative_bindings(reference):
+    import articulus.batch as batch
+    model = floating_model()
+    bodies = [model.num_bodies - 1, model.num_bodies // 2, 0]
+    frames = frames_of(model)
+    rng = np.random.default_rng(17)
+    count = 4
+    q = np.stack([np.asarray(arti.random_configuration(model, seed=30 + i)) for i in range(count)])
+    v = rng.uniform(-1, 1, (count, model.nv))
+    ws = batch.BatchWorkspace(model, count)
+
+    dJb_batch = batch.body_jacobian_time_derivative(ws, q, v, bodies, reference)
+    dJf_batch = batch.frame_jacobian_time_derivative(ws, q, v, frames, reference)
+    assert dJb_batch.shape == (count, len(bodies), 6, model.nv)
+    assert dJf_batch.shape == (count, len(frames), 6, model.nv)
+    # Cached overloads match (q, v) overloads.
+    batch.forward_velocities(ws, q, v)
+    np.testing.assert_allclose(batch.body_jacobian_time_derivative(ws, bodies, reference), dJb_batch, atol=1e-12)
+    np.testing.assert_allclose(batch.frame_jacobian_time_derivative(ws, frames, reference), dJf_batch, atol=1e-12)
+    assert batch.body_jacobian_time_derivative(ws, q, v, [], reference).shape == (count, 0, 6, model.nv)
+    assert batch.frame_jacobian_time_derivative(ws, q, v, [], reference).shape == (count, 0, 6, model.nv)
+
+    for i in range(count):
+        dJb_s = arti.body_jacobian_time_derivative(model, q[i], v[i], bodies, reference)
+        dJf_s = arti.frame_jacobian_time_derivative(model, q[i], v[i], frames, reference)
+        np.testing.assert_allclose(dJb_batch[i], dJb_s, atol=1e-11)
+        np.testing.assert_allclose(dJf_batch[i], dJf_s, atol=1e-11)
+        arti.forward_velocities(model, q[i], v[i])
+        np.testing.assert_allclose(arti.body_jacobian_time_derivative(model, bodies, reference), dJb_s, atol=1e-12)
+        np.testing.assert_allclose(arti.frame_jacobian_time_derivative(model, frames, reference), dJf_s, atol=1e-12)
+        assert arti.body_jacobian_time_derivative(model, q[i], v[i], [], reference).shape == (0, 6, model.nv)
+        assert arti.frame_jacobian_time_derivative(model, q[i], v[i], [], reference).shape == (0, 6, model.nv)
+        for k, b in enumerate(bodies):
+            np.testing.assert_allclose(dJb_s[k], arti.body_jacobian_time_derivative(model, q[i], v[i], b, reference), atol=1e-12)
+        for k, f in enumerate(frames):
+            np.testing.assert_allclose(dJf_s[k], arti.frame_jacobian_time_derivative(model, q[i], v[i], f, reference), atol=1e-12)
+
+    if arti.cuda is not None and arti.cuda.is_available() and torch.cuda.is_available():
+        cu = arti.cuda
+        dm = cu.DeviceModel(model)
+        cu_batch = cu.Batch(dm, model, count)
+        q_t = torch.tensor(q, device="cuda")
+        v_t = torch.tensor(v, device="cuda")
+        cu_batch.upload_cuda(q=q_t, v=v_t)
+        for dJ_cu in (cu.body_jacobian_time_derivative_cuda(cu_batch, bodies, reference),
+                      cu.body_jacobian_time_derivative_cuda(dm, q_t, v_t, bodies, reference)):
+            got = dJ_cu.cpu().numpy().reshape(count, len(bodies), model.nv, 6).transpose(0, 1, 3, 2)
+            np.testing.assert_allclose(got, dJb_batch, atol=1e-11)
+        for dJ_cu in (cu.frame_jacobian_time_derivative_cuda(cu_batch, frames, reference),
+                      cu.frame_jacobian_time_derivative_cuda(dm, q_t, v_t, frames, reference)):
+            got = dJ_cu.cpu().numpy().reshape(count, len(frames), model.nv, 6).transpose(0, 1, 3, 2)
+            np.testing.assert_allclose(got, dJf_batch, atol=1e-11)
+        assert cu.body_jacobian_time_derivative_cuda(cu_batch, [], reference).shape == (count, 0)
+        assert cu.frame_jacobian_time_derivative_cuda(cu_batch, [], reference).shape == (count, 0)

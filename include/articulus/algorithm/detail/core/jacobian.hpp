@@ -41,10 +41,11 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class Context>
-    ARTICULUS_HD void clear_jacobian(Context& context, typename Context::scalar_type* output)
+    ARTICULUS_HD void clear_jacobian(
+        Context& context, typename Context::scalar_type* output, int column_offset = 0)
     {
         for (int column = 0; column < context.velocity_dimension(); ++column) {
-            context.clear_jacobian_column(output, column);
+            context.clear_jacobian_column(output, column_offset + column);
         }
     }
 

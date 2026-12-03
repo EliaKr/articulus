@@ -200,6 +200,80 @@ namespace articulus_test::simd_frame_kinematics
         }
     }
 
+    template <class T, int Width>
+    void test_multi_body_jacobian(const articulus::Model<T>& original)
+    {
+        const articulus::Model<T> model = with_frames(original);
+        constexpr int batch = 7;
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        const std::vector<int> bodies { model.num_bodies() - 1, model.num_bodies() / 2, 0 };
+        const std::size_t count = bodies.size();
+        const std::size_t stride = nv * 6;
+        const std::size_t robot_stride = count * stride;
+        const Inputs<T> in(model, batch, 3);
+        std::vector<T> bar(robot_stride * batch);
+        for (std::size_t i = 0; i < bar.size(); ++i) {
+            bar[i] = T(0.1) * T(i % 13) - T(0.5);
+        }
+        articulus::simd::Workspace<T, Width> workspace(model, batch);
+        articulus::Workspace<T> scalar(model);
+        const auto near = [](const std::vector<T>& x, const std::vector<T>& y, const char* name) {
+            for (std::size_t i = 0; i < y.size(); ++i) {
+                expect_near(x[i], y[i], tolerance_of<T>(), name);
+            }
+        };
+        for (const auto reference :
+            { articulus::ReferenceFrame::Local, articulus::ReferenceFrame::LocalWorldAligned,
+                articulus::ReferenceFrame::World }) {
+            std::vector<T> expected_J(bar.size()), expected_dJ(bar.size()),
+                expected_q_bar(nv * batch);
+            for (int robot = 0; robot < batch; ++robot) {
+                std::vector<T> q(static_cast<std::size_t>(model.nq())), dq(nv),
+                    one_bar(robot_stride), J(robot_stride), dJ(robot_stride), q_bar(nv);
+                for (int i = 0; i < model.nq(); ++i) {
+                    q[static_cast<std::size_t>(i)]
+                        = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
+                }
+                for (std::size_t i = 0; i < nv; ++i) {
+                    dq[i] = in.dq[robot * nv + i];
+                }
+                for (std::size_t i = 0; i < robot_stride; ++i) {
+                    one_bar[i] = bar[robot * robot_stride + i];
+                }
+                articulus::body_jacobian_jvp(model, scalar, q.data(), dq.data(), bodies.data(),
+                    static_cast<int>(count), J.data(), dJ.data(), reference);
+                articulus::body_jacobian_vjp(model, scalar, q.data(), bodies.data(),
+                    static_cast<int>(count), one_bar.data(), q_bar.data(), reference);
+                for (std::size_t i = 0; i < robot_stride; ++i) {
+                    expected_J[robot * robot_stride + i] = J[i];
+                    expected_dJ[robot * robot_stride + i] = dJ[i];
+                }
+                for (std::size_t i = 0; i < nv; ++i) {
+                    expected_q_bar[robot * nv + i] = q_bar[i];
+                }
+            }
+            std::vector<T> J(bar.size()), dJ(bar.size()), q_bar(nv * batch);
+            articulus::simd::body_jacobian_jvp(model, workspace, in.q.data(), in.dq.data(),
+                bodies.data(), static_cast<int>(count), J.data(), dJ.data(), reference);
+            articulus::simd::body_jacobian_vjp(model, workspace, in.q.data(), bodies.data(),
+                static_cast<int>(count), bar.data(), q_bar.data(), reference);
+            near(J, expected_J, "batched multi-body Jacobian");
+            near(dJ, expected_dJ, "batched multi-body Jacobian tangent");
+            near(q_bar, expected_q_bar, "batched multi-body Jacobian cotangent");
+
+            // Empty body list.
+            std::vector<T> empty_q_bar(nv * batch, T(1));
+            articulus::simd::body_jacobian_jvp(model, workspace, in.q.data(), in.dq.data(),
+                static_cast<const int*>(nullptr), 0, static_cast<T*>(nullptr),
+                static_cast<T*>(nullptr), reference);
+            articulus::simd::body_jacobian_vjp(model, workspace, in.q.data(),
+                static_cast<const int*>(nullptr), 0, static_cast<const T*>(nullptr),
+                empty_q_bar.data(), reference);
+            near(empty_q_bar, std::vector<T>(nv * batch, T(0)),
+                "empty batched multi-body VJP zeros q_bar");
+        }
+    }
+
     template <class T, int Width> void test_invalid_frame()
     {
         const articulus::Model<T> model = with_frames(models::branching_tree<T>());
@@ -266,6 +340,25 @@ namespace articulus_test::simd_frame_kinematics
             { "body_jacobian_mimic_floating<double, native>",
                 [] {
                     test_body_jacobian<double, double_width>(simd_mimic::make_model<double>(true));
+                } },
+            { "multi_body_jacobian<double, native>",
+                [] {
+                    test_multi_body_jacobian<double, double_width>(
+                        models::branching_tree<double>());
+                } },
+            { "multi_body_jacobian<float, native>",
+                [] {
+                    test_multi_body_jacobian<float, float_width>(models::branching_tree<float>());
+                } },
+            { "multi_body_jacobian_mimic<double, native>",
+                [] {
+                    test_multi_body_jacobian<double, double_width>(
+                        simd_mimic::make_model<double>());
+                } },
+            { "multi_body_jacobian_mimic_floating<double, native>",
+                [] {
+                    test_multi_body_jacobian<double, double_width>(
+                        simd_mimic::make_model<double>(true));
                 } },
             { "invalid_frame<double, native>", [] { test_invalid_frame<double, double_width>(); } },
         };

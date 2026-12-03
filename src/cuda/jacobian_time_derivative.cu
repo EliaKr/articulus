@@ -33,6 +33,40 @@ namespace articulus::cuda
                 context, target_body, target_frame, output, reference);
         }
 
+        template <class T, bool HasMimic, bool IsFrame>
+        __global__ void targets_jacobian_derivative_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, const int* targets,
+            int target_count, ReferenceFrame reference, bool poses, bool velocities, bool cached,
+            bool cached_rates, T* output)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::prepare_motion_state<T, HasMimic>(model, workspace, q, v,
+                static_cast<const T*>(nullptr), env, poses, velocities, false);
+            const bool have_jacobians = cached && !poses;
+            const bool have_rates = cached_rates && !poses && !velocities;
+            detail::JacobianDerivativeContext<T, HasMimic> context { model, workspace, q, env,
+                have_jacobians, have_rates };
+            if (target_count > 1 && !have_rates) {
+                if (!have_jacobians) {
+                    articulus::detail::algorithm_core::compute_joint_jacobians(context);
+                    context.cached_jacobians = true;
+                }
+                articulus::detail::algorithm_core::compute_joint_jacobian_rates(context);
+                context.cached_rates = true;
+            }
+            context.column_stride = target_count * model.nv;
+            if constexpr (IsFrame) {
+                articulus::detail::algorithm_core::compute_frames_jacobian_derivative(
+                    context, targets, target_count, output, reference);
+            } else {
+                articulus::detail::algorithm_core::compute_bodies_jacobian_derivative(
+                    context, targets, target_count, output, reference);
+            }
+        }
+
         template <class T, bool HasMimic>
         __global__ void target_velocity_derivatives_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* v, int target_body,
@@ -155,6 +189,70 @@ namespace articulus::cuda
         target_jacobian_derivative_launch(model, batch, -1, frame, reference, stream);
     }
 
+    template <class T, bool IsFrame>
+    void targets_jacobian_derivative_launch(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& targets, T* output, ReferenceFrame reference, cudaStream_t stream)
+    {
+        if (batch.batch_size() == 0 || targets.empty()) {
+            return;
+        }
+        batch.ensure_jacobian_storage();
+        batch.ensure_jacobian_rate_storage();
+        const int* list
+            = IsFrame ? batch.frame_list_device(targets) : batch.body_list_device(targets);
+        const int count = static_cast<int>(targets.size());
+        const bool poses = !batch.has_body_poses();
+        const bool velocities = poses || !batch.body_velocities_valid_;
+        const bool had_jacobians = batch.has_jacobians() && !poses;
+        const bool had_rates = batch.has_jacobian_rates() && !poses && !velocities;
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel = mimic ? targets_jacobian_derivative_kernel<T, true, IsFrame>
+                                  : targets_jacobian_derivative_kernel<T, false, IsFrame>;
+        detail::launch_kernel(batch, kernel, batch.automatic_jacobian_time_derivative_threads_,
+            stream, "multi-target Jacobian time derivative kernel launch", model.view(),
+            batch.workspace_view(), batch.q_data(), batch.v_data(), list, count, reference, poses,
+            velocities, had_jacobians, had_rates, output);
+        if (velocities) {
+            batch.mark_body_velocities();
+        }
+        if (count > 1 && !had_rates) {
+            batch.mark_jacobians();
+            batch.jacobian_rates_valid_ = true;
+        }
+    }
+
+    template <class T>
+    void body_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& bodies, T* output, ReferenceFrame reference, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+        batch.validate_model(model);
+        for (const int body : bodies) {
+            if (body < 0 || body >= model.view().njoints) {
+                throw std::out_of_range("Articulus body Jacobian index is out of range");
+            }
+        }
+#endif
+        targets_jacobian_derivative_launch<T, false>(model, batch, bodies, output, reference, stream);
+    }
+
+    template <class T>
+    void frame_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, T* output, ReferenceFrame reference, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+        batch.validate_model(model);
+        for (const int frame : frames) {
+            if (frame < 0 || frame >= model.view().nframes) {
+                throw std::out_of_range("Articulus frame Jacobian index is out of range");
+            }
+        }
+#endif
+        targets_jacobian_derivative_launch<T, true>(model, batch, frames, output, reference, stream);
+    }
+
     template <class T>
     void target_velocity_derivatives_launch(const DeviceModel<T>& model, Batch<T>& batch,
         int target_body, int target_frame, T* dv_dq, T* dv_dv, ReferenceFrame reference,
@@ -224,6 +322,14 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
     template void frame_jacobian_time_derivative<double>(
         const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
+    template void body_jacobian_time_derivative<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, float*, ReferenceFrame, cudaStream_t);
+    template void body_jacobian_time_derivative<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, double*, ReferenceFrame, cudaStream_t);
+    template void frame_jacobian_time_derivative<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, float*, ReferenceFrame, cudaStream_t);
+    template void frame_jacobian_time_derivative<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, double*, ReferenceFrame, cudaStream_t);
     template void body_velocity_derivatives<float>(const DeviceModel<float>&, Batch<float>&, int,
         float*, float*, ReferenceFrame, cudaStream_t);
     template void body_velocity_derivatives<double>(const DeviceModel<double>&, Batch<double>&, int,

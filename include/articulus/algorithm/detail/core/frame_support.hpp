@@ -51,6 +51,22 @@ namespace articulus::detail::algorithm_core
         chain_offsets[frame_count] = offset;
     }
 
+    template <class ParentOf>
+    ARTICULUS_HD inline int build_body_support(const int* bodies, int body_target_count,
+        int body_count, const ParentOf& parent, int* support)
+    {
+        return frame_support(bodies, body_target_count, body_count, parent,
+            [](int body) { return body; }, support);
+    }
+
+    template <class ParentOf>
+    ARTICULUS_HD inline void build_body_chains(const int* bodies, int body_target_count,
+        const ParentOf& parent, int* chain_offsets, int* chain_bodies)
+    {
+        build_frame_chains(bodies, body_target_count, parent, [](int body) { return body; },
+            chain_offsets, chain_bodies);
+    }
+
     template <class Context>
     ARTICULUS_HD void compute_support_transforms(
         Context& context, const int* support, int support_count)

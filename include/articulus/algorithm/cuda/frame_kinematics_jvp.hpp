@@ -83,10 +83,32 @@ namespace articulus::cuda
             model, batch, body, jacobian, jacobian_tangent, ReferenceFrame::Local, stream);
     }
 
+    /**
+     * @brief Jacobians in `reference` and optional tangents of several bodies in one support pass,
+     * on device arrays of `array[((robot * body_count + b) * nv + column) * 6 + component]`.
+     * Zero-initialized by the call; either output may be null.
+     */
+    template <class T>
+    void body_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& bodies, T* jacobian, T* jacobian_tangent, ReferenceFrame reference,
+        cudaStream_t stream);
+
+    template <class T>
+    inline void body_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& bodies, T* jacobian, T* jacobian_tangent, cudaStream_t stream)
+    {
+        body_jacobian_jvp(
+            model, batch, bodies, jacobian, jacobian_tangent, ReferenceFrame::Local, stream);
+    }
+
     extern template void body_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&, int,
         float*, float*, ReferenceFrame, cudaStream_t);
     extern template void body_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&, int,
         double*, double*, ReferenceFrame, cudaStream_t);
+    extern template void body_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, float*, float*, ReferenceFrame, cudaStream_t);
+    extern template void body_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, double*, double*, ReferenceFrame, cudaStream_t);
     extern template void frame_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&, int,
         float*, float*, ReferenceFrame, cudaStream_t);
     extern template void frame_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&, int,

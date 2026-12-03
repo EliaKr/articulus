@@ -146,6 +146,58 @@ namespace articulus::simd
             }
         }
 
+        template <bool HasMimic, class T, int Width>
+        void bodies_jacobian_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const int* bodies, int body_count, const T* jacobian_bar, T* q_bar,
+            ReferenceFrame reference)
+        {
+            const int nv = model.nv();
+            const int support_count = compute_body_support(model, workspace, bodies, body_count);
+            const int* support = workspace.frame_support();
+            std::vector<int> chain_offsets(static_cast<std::size_t>(body_count) + 1);
+            std::vector<int> chain_bodies(static_cast<std::size_t>(body_count)
+                * static_cast<std::size_t>(model.num_bodies()));
+            const ModelView<T> view = model.view();
+            articulus::detail::algorithm_core::build_body_chains(
+                bodies, body_count, [&](int body) { return view.parent[body]; },
+                chain_offsets.data(), chain_bodies.data());
+            for_each_support_pack<HasMimic>(model, workspace, q, support, support_count,
+                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+                    T* pack_q_bar = block.output(nv);
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
+                        nullptr, packed_robot, nullptr, nullptr };
+                    context.slot = worker;
+                    block.attach(context);
+                    context.frame_blocks = body_count * nv;
+                    context.q_bar_output = pack_q_bar;
+                    articulus::detail::algorithm_core::bodies_jacobian_vjp(context, bodies,
+                        body_count, chain_offsets.data(), chain_bodies.data(), nv, jacobian_bar,
+                        reference);
+                    block.store(pack_q_bar, q_bar, nv);
+                });
+        }
+
+        template <class T, int Width>
+        void bodies_jacobian_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const int* bodies, int body_count, const T* jacobian_bar, T* q_bar,
+            ReferenceFrame reference)
+        {
+            validate_body_list(model, workspace, bodies, body_count);
+            workspace.invalidate_body_state();
+            if (body_count == 0) {
+                std::fill_n(
+                    q_bar, static_cast<std::size_t>(model.nv()) * workspace.batch_size(), T(0));
+                return;
+            }
+            if (model.num_mimic_joints() > 0) {
+                bodies_jacobian_vjp_pass<true>(
+                    model, workspace, q, bodies, body_count, jacobian_bar, q_bar, reference);
+            } else {
+                bodies_jacobian_vjp_pass<false>(
+                    model, workspace, q, bodies, body_count, jacobian_bar, q_bar, reference);
+            }
+        }
+
         template <class T, int Width>
         void frame_jacobian_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, int frame, const T* jacobian_bar, T* q_bar, ReferenceFrame reference)
@@ -222,6 +274,17 @@ namespace articulus::simd
         int body, const T* jacobian_bar, T* q_bar, ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::body_jacobian_vjp_impl(model, workspace, q, body, jacobian_bar, q_bar, reference);
+    }
+
+    /** @brief Multi-body `body_jacobian_vjp`: layout
+     * `jacobian_bar[((robot * body_count + b) * nv + column) * 6 + component]`. */
+    template <class T, int Width>
+    void body_jacobian_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const int* bodies, int body_count, const T* jacobian_bar, T* q_bar,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::bodies_jacobian_vjp_impl(
+            model, workspace, q, bodies, body_count, jacobian_bar, q_bar, reference);
     }
 
 } // namespace articulus::simd

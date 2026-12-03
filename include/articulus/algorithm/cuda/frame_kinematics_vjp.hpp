@@ -73,10 +73,29 @@ namespace articulus::cuda
         body_jacobian_vjp(model, batch, body, jacobian_bar, ReferenceFrame::Local, stream);
     }
 
+    /** @brief The `q` cotangent of several bodies' Jacobians in `reference` in one support pass,
+     * written to `Batch::rnea_vjp_q_bar_device`; layout
+     * `jacobian_bar[((robot * body_count + b) * nv + column) * 6 + component]`. */
+    template <class T>
+    void body_jacobian_vjp(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& bodies, const T* jacobian_bar, ReferenceFrame reference,
+        cudaStream_t stream);
+
+    template <class T>
+    inline void body_jacobian_vjp(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& bodies, const T* jacobian_bar, cudaStream_t stream)
+    {
+        body_jacobian_vjp(model, batch, bodies, jacobian_bar, ReferenceFrame::Local, stream);
+    }
+
     extern template void body_jacobian_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, int, const float*, ReferenceFrame, cudaStream_t);
     extern template void body_jacobian_vjp<double>(const DeviceModel<double>&, Batch<double>&, int,
         const double*, ReferenceFrame, cudaStream_t);
+    extern template void body_jacobian_vjp<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, const float*, ReferenceFrame, cudaStream_t);
+    extern template void body_jacobian_vjp<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, const double*, ReferenceFrame, cudaStream_t);
     extern template void frame_jacobian_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, int, const float*, ReferenceFrame, cudaStream_t);
     extern template void frame_jacobian_vjp<double>(const DeviceModel<double>&, Batch<double>&, int,

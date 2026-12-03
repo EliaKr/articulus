@@ -106,6 +106,38 @@ namespace articulus::simd
         }
 
         template <class T, int Width>
+        void validate_body_list(const Model<T>& model, const Workspace<T, Width>& workspace,
+            const int* bodies, int body_count)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            if (body_count < 0) {
+                throw std::invalid_argument("SIMD body count must be non-negative");
+            }
+            for (int index = 0; index < body_count; ++index) {
+                if (bodies == nullptr || bodies[index] < 0 || bodies[index] >= model.num_bodies()) {
+                    throw std::out_of_range("SIMD body index is out of range");
+                }
+            }
+#else
+            (void)model;
+            (void)workspace;
+            (void)bodies;
+            (void)body_count;
+#endif
+        }
+
+        template <class T, int Width>
+        int compute_body_support(const Model<T>& model, Workspace<T, Width>& workspace,
+            const int* bodies, int body_count)
+        {
+            const ModelView<T> view = model.view();
+            return articulus::detail::algorithm_core::build_body_support(
+                bodies, body_count, model.num_bodies(),
+                [&](int body) { return view.parent[body]; }, workspace.frame_support());
+        }
+
+        template <class T, int Width>
         void frame_kinematics_impl(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, const T* v, const T* a, const int* frames, int frame_count, T* pose,
             T* velocity, T* acceleration, ReferenceFrame reference = ReferenceFrame::Local)

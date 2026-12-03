@@ -523,6 +523,42 @@ namespace articulus_py
                 nb::kw_only(), "workspace"_a = none, "out"_a = none,
                 "Time derivative of the frame Jacobian.");
             m.def(
+                "body_jacobian_time_derivative",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const std::vector<int>& bodies,
+                    ReferenceFrame reference, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    const std::size_t count = bodies.size();
+                    const std::size_t cols = nv(h);
+                    Owned<T> dJ(count * cols * 6);
+                    articulus::body_jacobian_time_derivative(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), bodies.data(), static_cast<int>(count), dJ.data(),
+                        reference);
+                    return make_strided3(
+                        dJ, count, 6, cols, static_cast<std::int64_t>(cols * 6), 1, 6);
+                },
+                "model"_a, "q"_a, "v"_a, "bodies"_a, "reference"_a = ReferenceFrame::Local,
+                nb::kw_only(), "workspace"_a = none,
+                "Time derivatives of several bodies' Jacobians in one pass, shape (bodies, 6, nv).");
+            m.def(
+                "frame_jacobian_time_derivative",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const std::vector<int>& frames,
+                    ReferenceFrame reference, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    const std::size_t count = frames.size();
+                    const std::size_t cols = nv(h);
+                    Owned<T> dJ(count * cols * 6);
+                    articulus::frame_jacobian_time_derivative(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), frames.data(), static_cast<int>(count), dJ.data(),
+                        reference);
+                    return make_strided3(
+                        dJ, count, 6, cols, static_cast<std::int64_t>(cols * 6), 1, 6);
+                },
+                "model"_a, "q"_a, "v"_a, "frames"_a, "reference"_a = ReferenceFrame::Local,
+                nb::kw_only(), "workspace"_a = none,
+                "Time derivatives of several frames' Jacobians in one pass, shape (frames, 6, nv).");
+            m.def(
                 "body_velocity_derivatives",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, int body, ReferenceFrame reference,
                     W* workspace) {
@@ -719,6 +755,38 @@ namespace articulus_py
                 "model"_a, "frame"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
                 "workspace"_a = none, "out"_a = none,
                 "From the cached state (see body_jacobian_time_derivative).");
+            m.def(
+                "body_jacobian_time_derivative",
+                [](Handle& h, const std::vector<int>& bodies, ReferenceFrame reference,
+                    W* workspace) {
+                    const std::size_t count = bodies.size();
+                    const std::size_t cols = nv(h);
+                    Owned<T> dJ(count * cols * 6);
+                    articulus::body_jacobian_time_derivative(h.model, pick_workspace(h, workspace),
+                        bodies.data(), static_cast<int>(count), dJ.data(), reference);
+                    return make_strided3(
+                        dJ, count, 6, cols, static_cast<std::int64_t>(cols * 6), 1, 6);
+                },
+                "model"_a, "bodies"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
+                "workspace"_a = none,
+                "Multi-body Jacobian time derivatives from the cached state, shape (bodies, 6, "
+                "nv).");
+            m.def(
+                "frame_jacobian_time_derivative",
+                [](Handle& h, const std::vector<int>& frames, ReferenceFrame reference,
+                    W* workspace) {
+                    const std::size_t count = frames.size();
+                    const std::size_t cols = nv(h);
+                    Owned<T> dJ(count * cols * 6);
+                    articulus::frame_jacobian_time_derivative(h.model, pick_workspace(h, workspace),
+                        frames.data(), static_cast<int>(count), dJ.data(), reference);
+                    return make_strided3(
+                        dJ, count, 6, cols, static_cast<std::int64_t>(cols * 6), 1, 6);
+                },
+                "model"_a, "frames"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
+                "workspace"_a = none,
+                "Multi-frame Jacobian time derivatives from the cached state, shape (frames, 6, "
+                "nv).");
             m.def(
                 "body_velocity_derivatives",
                 [](Handle& h, int body, ReferenceFrame reference, W* workspace) {
@@ -1176,6 +1244,23 @@ namespace articulus_py
                 "The q cotangent of several frames' Jacobians in `reference`, for a cotangent "
                 "(frames, nv, 6) on their columns.");
             m.def(
+                "body_jacobian",
+                [](Handle& h, const In1<T>& q, const std::vector<int>& bodies,
+                    ReferenceFrame reference, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    const std::size_t count = bodies.size();
+                    const std::size_t cols = nv(h);
+                    Owned<T> J(count * cols * 6);
+                    articulus::body_jacobian_jvp(h.model, pick_workspace(h, workspace), q.data(),
+                        static_cast<const T*>(nullptr), bodies.data(), static_cast<int>(count),
+                        J.data(), static_cast<T*>(nullptr), reference);
+                    return make_strided3(
+                        J, count, 6, cols, static_cast<std::int64_t>(cols * 6), 1, 6);
+                },
+                "model"_a, "q"_a, "bodies"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
+                "workspace"_a = none,
+                "Several bodies' (bodies, 6, nv) Jacobians in `reference` in one support pass.");
+            m.def(
                 "body_jacobian_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, int body, W* workspace,
                     ReferenceFrame reference) {
@@ -1190,6 +1275,25 @@ namespace articulus_py
                 "model"_a, "q"_a, "dq"_a, "body"_a, nb::kw_only(), "workspace"_a = none,
                 "reference"_a = ReferenceFrame::Local,
                 "A body's (6, nv) Jacobian in `reference` and its analytical tangent along dq.");
+            m.def(
+                "body_jacobian_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, const std::vector<int>& bodies,
+                    W* workspace, ReferenceFrame reference) {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
+                    const std::size_t count = bodies.size();
+                    const std::size_t cols = nv(h);
+                    Owned<T> J(count * cols * 6), dJ(count * cols * 6);
+                    articulus::body_jacobian_jvp(h.model, pick_workspace(h, workspace), q.data(),
+                        dq.data(), bodies.data(), static_cast<int>(count), J.data(), dJ.data(),
+                        reference);
+                    const auto stride_b = static_cast<std::int64_t>(cols * 6);
+                    return nb::make_tuple(make_strided3(J, count, 6, cols, stride_b, 1, 6),
+                        make_strided3(dJ, count, 6, cols, stride_b, 1, 6));
+                },
+                "model"_a, "q"_a, "dq"_a, "bodies"_a, nb::kw_only(), "workspace"_a = none,
+                "reference"_a = ReferenceFrame::Local,
+                "Several bodies' (bodies, 6, nv) Jacobians in `reference` and tangents along dq.");
             m.def(
                 "body_jacobian_vjp",
                 [](Handle& h, const In1<T>& q, int body, const In2<T>& jacobian_bar, W* workspace,
@@ -1206,6 +1310,24 @@ namespace articulus_py
                 "reference"_a = ReferenceFrame::Local,
                 "The q cotangent of a body's Jacobian in `reference`, for a cotangent (nv, 6) on "
                 "its columns, without any second-order tensor.");
+            m.def(
+                "body_jacobian_vjp",
+                [](Handle& h, const In1<T>& q, const std::vector<int>& bodies,
+                    const In3<T>& jacobian_bar, W* workspace, ReferenceFrame reference) {
+                    require_size(q, nq(h), "q");
+                    require(jacobian_bar.shape(0) == bodies.size() && jacobian_bar.shape(1) == nv(h)
+                            && jacobian_bar.shape(2) == 6,
+                        "jacobian_bar must have shape (bodies, nv, 6)");
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::body_jacobian_vjp(h.model, pick_workspace(h, workspace), q.data(),
+                        bodies.data(), static_cast<int>(bodies.size()), jacobian_bar.data(),
+                        q_bar.data, reference);
+                    return q_bar.object;
+                },
+                "model"_a, "q"_a, "bodies"_a, "jacobian_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "reference"_a = ReferenceFrame::Local,
+                "The q cotangent of several bodies' Jacobians in `reference`, for a cotangent "
+                "(bodies, nv, 6) on their columns.");
             m.def(
                 "nonlinear_effects",
                 [](Handle& h, const In1<T>& q, const In1<T>& v,

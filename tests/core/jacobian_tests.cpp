@@ -262,6 +262,65 @@ namespace articulus_test::scalar_jacobian
             for (std::size_t i = 0; i < fresh.size(); ++i) {
                 expect_near(fresh[i], stale_free[i], 1e-13, name + " rebuilt rate cache");
             }
+
+            // Multi-body and multi-frame time derivatives match single-target calls across all
+            // reference frames, both from (q, v) and from cached velocities, and handle empty lists.
+            std::vector<int> body_list;
+            for (int b = 0; b < model.num_bodies(); ++b) {
+                body_list.push_back(b);
+            }
+            std::vector<int> frame_list;
+            for (int f = 0; f < frames; ++f) {
+                frame_list.push_back(f);
+            }
+            const std::size_t stride = dB.size();
+            for (const ReferenceFrame reference : references) {
+                std::vector<T> multi_b(body_list.size() * stride),
+                    multi_b_cached(body_list.size() * stride);
+                articulus::body_jacobian_time_derivative(model, workspace, q.data(), v.data(),
+                    body_list.data(), static_cast<int>(body_list.size()), multi_b.data(),
+                    reference);
+                articulus::forward_velocities(model, other, q.data(), v.data());
+                articulus::body_jacobian_time_derivative(model, other, body_list.data(),
+                    static_cast<int>(body_list.size()), multi_b_cached.data(), reference);
+                for (std::size_t k = 0; k < body_list.size(); ++k) {
+                    articulus::body_jacobian_time_derivative(
+                        model, workspace, q.data(), v.data(), body_list[k], dB.data(), reference);
+                    for (std::size_t i = 0; i < stride; ++i) {
+                        expect_near(multi_b[k * stride + i], dB[i], 1e-13,
+                            name + " multi-body dJ matches single");
+                        expect_near(multi_b_cached[k * stride + i], dB[i], 1e-13,
+                            name + " cached multi-body dJ matches single");
+                    }
+                }
+                articulus::body_jacobian_time_derivative(model, workspace, q.data(), v.data(),
+                    static_cast<const int*>(nullptr), 0, static_cast<T*>(nullptr), reference);
+                articulus::body_jacobian_time_derivative(model, other,
+                    static_cast<const int*>(nullptr), 0, static_cast<T*>(nullptr), reference);
+
+                std::vector<T> multi_f(frame_list.size() * stride),
+                    multi_f_cached(frame_list.size() * stride);
+                articulus::frame_jacobian_time_derivative(model, workspace, q.data(), v.data(),
+                    frame_list.data(), static_cast<int>(frame_list.size()), multi_f.data(),
+                    reference);
+                articulus::forward_velocities(model, other, q.data(), v.data());
+                articulus::frame_jacobian_time_derivative(model, other, frame_list.data(),
+                    static_cast<int>(frame_list.size()), multi_f_cached.data(), reference);
+                for (std::size_t k = 0; k < frame_list.size(); ++k) {
+                    articulus::frame_jacobian_time_derivative(
+                        model, workspace, q.data(), v.data(), frame_list[k], dB.data(), reference);
+                    for (std::size_t i = 0; i < stride; ++i) {
+                        expect_near(multi_f[k * stride + i], dB[i], 1e-13,
+                            name + " multi-frame dJ matches single");
+                        expect_near(multi_f_cached[k * stride + i], dB[i], 1e-13,
+                            name + " cached multi-frame dJ matches single");
+                    }
+                }
+                articulus::frame_jacobian_time_derivative(model, workspace, q.data(), v.data(),
+                    static_cast<const int*>(nullptr), 0, static_cast<T*>(nullptr), reference);
+                articulus::frame_jacobian_time_derivative(model, other,
+                    static_cast<const int*>(nullptr), 0, static_cast<T*>(nullptr), reference);
+            }
         }
 
         void test_time_derivatives()

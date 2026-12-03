@@ -173,6 +173,90 @@ namespace
                 }
             }
         }
+
+        // Multi-body and multi-frame Jacobian time derivatives match scalar across all reference
+        // frames (both cold and cached), and handle empty lists cleanly.
+        std::vector<int> body_list;
+        for (int b = 0; b < bodies; ++b) {
+            body_list.push_back(b);
+        }
+        std::vector<int> frame_list;
+        for (int f = 0; f < model.num_frames(); ++f) {
+            frame_list.push_back(f);
+        }
+        const std::size_t stride = expected.size();
+        const std::size_t body_total = body_list.size() * stride * batch_size;
+        const std::size_t frame_total = frame_list.size() * stride * batch_size;
+        T* dev_multi_b = nullptr;
+        T* dev_multi_f = nullptr;
+        articulus::cuda::detail::check(
+            cudaMalloc(&dev_multi_b, body_total * sizeof(T)), "malloc multi body dJ");
+        if (frame_total > 0) {
+            articulus::cuda::detail::check(
+                cudaMalloc(&dev_multi_f, frame_total * sizeof(T)), "malloc multi frame dJ");
+        }
+        struct FreeMulti
+        {
+            T* a;
+            T* b;
+            ~FreeMulti()
+            {
+                cudaFree(a);
+                cudaFree(b);
+            }
+        } multi_guard { dev_multi_b, dev_multi_f };
+
+        batch.upload_state(data.state);
+        for (const ReferenceFrame reference :
+            { ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned, ReferenceFrame::World }) {
+            std::vector<T> got_b(body_total);
+            articulus::cuda::body_jacobian_time_derivative(
+                device_model, batch, body_list, dev_multi_b, reference);
+            articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA multi-body dJ sync");
+            articulus::cuda::detail::check(
+                cudaMemcpy(got_b.data(), dev_multi_b, body_total * sizeof(T),
+                    cudaMemcpyDeviceToHost),
+                "download multi-body dJ");
+            for (int robot = 0; robot < batch_size; ++robot) {
+                const auto r = static_cast<std::size_t>(robot);
+                std::vector<T> expected_multi(body_list.size() * stride);
+                articulus::body_jacobian_time_derivative(model, scalar, data.q[r].data(),
+                    data.v[r].data(), body_list.data(), static_cast<int>(body_list.size()),
+                    expected_multi.data(), reference);
+                for (std::size_t i = 0; i < expected_multi.size(); ++i) {
+                    expect_near(got_b[r * expected_multi.size() + i], expected_multi[i], tolerance,
+                        name + " CUDA multi-body dJ");
+                }
+            }
+            const std::vector<int> empty;
+            articulus::cuda::body_jacobian_time_derivative(
+                device_model, batch, empty, static_cast<T*>(nullptr), reference);
+
+            if (!frame_list.empty()) {
+                std::vector<T> got_f(frame_total);
+                articulus::cuda::frame_jacobian_time_derivative(
+                    device_model, batch, frame_list, dev_multi_f, reference);
+                articulus::cuda::detail::check(
+                    cudaDeviceSynchronize(), "CUDA multi-frame dJ sync");
+                articulus::cuda::detail::check(
+                    cudaMemcpy(got_f.data(), dev_multi_f, frame_total * sizeof(T),
+                        cudaMemcpyDeviceToHost),
+                    "download multi-frame dJ");
+                for (int robot = 0; robot < batch_size; ++robot) {
+                    const auto r = static_cast<std::size_t>(robot);
+                    std::vector<T> expected_multi(frame_list.size() * stride);
+                    articulus::frame_jacobian_time_derivative(model, scalar, data.q[r].data(),
+                        data.v[r].data(), frame_list.data(), static_cast<int>(frame_list.size()),
+                        expected_multi.data(), reference);
+                    for (std::size_t i = 0; i < expected_multi.size(); ++i) {
+                        expect_near(got_f[r * expected_multi.size() + i], expected_multi[i],
+                            tolerance, name + " CUDA multi-frame dJ");
+                    }
+                }
+                articulus::cuda::frame_jacobian_time_derivative(
+                    device_model, batch, empty, static_cast<T*>(nullptr), reference);
+            }
+        }
     }
 
 } // namespace

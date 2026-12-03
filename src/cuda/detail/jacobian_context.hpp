@@ -20,6 +20,7 @@ namespace articulus::cuda::detail
         const T* q;
         int environment;
         bool cached_jacobians;
+        int column_stride { model.nv };
 
         __device__ int body_count() const { return model.njoints; }
         __device__ int frame_count() const { return model.nframes; }
@@ -97,9 +98,9 @@ namespace articulus::cuda::detail
 
         __device__ void clear_jacobian_column(T* output, int column) const
         {
-            // The caller's Jacobians: robot-major, each robot's column-major 6 x nv.
+            // The caller's Jacobians: robot-major, each robot's column-major 6 x column_stride.
             const std::size_t output_index
-                = (static_cast<std::size_t>(environment) * model.nv + column) * 6;
+                = (static_cast<std::size_t>(environment) * column_stride + column) * 6;
             for (int row = 0; row < 6; ++row) {
                 output[output_index + static_cast<std::size_t>(row)] = T(0);
             }
@@ -121,9 +122,9 @@ namespace articulus::cuda::detail
 
         __device__ void add_jacobian(T* output, int column, const motion_type& value) const
         {
-            // The caller's Jacobians: robot-major, each robot's column-major 6 x nv.
+            // The caller's Jacobians: robot-major, each robot's column-major 6 x column_stride.
             const std::size_t output_index
-                = (static_cast<std::size_t>(environment) * model.nv + column) * 6;
+                = (static_cast<std::size_t>(environment) * column_stride + column) * 6;
             output[output_index + 0] += value.angular.x;
             output[output_index + 1] += value.angular.y;
             output[output_index + 2] += value.angular.z;
@@ -134,9 +135,9 @@ namespace articulus::cuda::detail
 
         __device__ void store_jacobian(T* output, int column, const motion_type& value) const
         {
-            // The caller's Jacobians: robot-major, each robot's column-major 6 x nv.
+            // The caller's Jacobians: robot-major, each robot's column-major 6 x column_stride.
             const std::size_t output_index
-                = (static_cast<std::size_t>(environment) * model.nv + column) * 6;
+                = (static_cast<std::size_t>(environment) * column_stride + column) * 6;
             output[output_index + 0] = value.angular.x;
             output[output_index + 1] = value.angular.y;
             output[output_index + 2] = value.angular.z;

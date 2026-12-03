@@ -1984,6 +1984,46 @@ namespace articulus::cuda
 
         int body_support_count() const { return body_support_count_; }
 
+        // A list of bodies, their union support, and per-body ancestor chains on the device,
+        // kept for the batch's lifetime just like frame_list_device.
+        const int* body_list_device(const std::vector<int>& bodies)
+        {
+            auto found = body_lists_.find(bodies);
+            if (found == body_lists_.end()) {
+                for (const int body : bodies) {
+                    if (body < 0 || body >= model_.njoints) {
+                        throw std::out_of_range("CUDA body index is out of range");
+                    }
+                }
+                // Layout: [bodies (B), union support (S), chain_offsets (B+1), chain_bodies (...)].
+                std::vector<int> list(bodies);
+                list.resize(bodies.size() + static_cast<std::size_t>(model_.njoints));
+                const Model<T>& host = model_owner_->host_model();
+                const ModelView<T> view = host.view();
+                const int count = articulus::detail::algorithm_core::build_body_support(
+                    bodies.data(), static_cast<int>(bodies.size()), model_.njoints,
+                    [&](int body) { return view.parent[body]; }, list.data() + bodies.size());
+                const std::size_t prefix = bodies.size() + static_cast<std::size_t>(count);
+                list.resize(prefix);
+                std::vector<int> chain_offsets(bodies.size() + 1);
+                std::vector<int> chain_bodies(
+                    bodies.size() * static_cast<std::size_t>(model_.njoints));
+                articulus::detail::algorithm_core::build_body_chains(bodies.data(),
+                    static_cast<int>(bodies.size()), [&](int body) { return view.parent[body]; },
+                    chain_offsets.data(), chain_bodies.data());
+                const int total_chain = chain_offsets[bodies.size()];
+                list.insert(list.end(), chain_offsets.begin(), chain_offsets.end());
+                list.insert(
+                    list.end(), chain_bodies.begin(), chain_bodies.begin() + total_chain);
+                detail::DeviceBuffer<int> device = detail::allocate_buffer<int>(list.size());
+                detail::copy_to_device(device.get(), list.data(), list.size());
+                found
+                    = body_lists_.emplace(bodies, SupportList { std::move(device), count }).first;
+            }
+            body_support_count_ = found->second.count;
+            return found->second.device;
+        }
+
         T* vjp_tau_bar_data()
         {
             ensure_vjp_input_storage();
@@ -2800,6 +2840,7 @@ namespace articulus::cuda
         std::map<std::vector<int>, SupportList> frame_lists_;
         int frame_support_count_ { };
         std::map<int, SupportList> body_supports_;
+        std::map<std::vector<int>, SupportList> body_lists_;
         int body_support_count_ { };
         detail::DeviceBuffer<T> robot_armature_;
         detail::DeviceBuffer<T> robot_damping_;
@@ -4268,8 +4309,14 @@ namespace articulus::cuda
         friend void body_jacobian_jvp(
             const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
+        friend void body_jacobian_jvp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
+            U*, U*, ReferenceFrame, cudaStream_t);
+        template <class U>
         friend void body_jacobian_vjp(
             const DeviceModel<U>&, Batch<U>&, int, const U*, ReferenceFrame, cudaStream_t);
+        template <class U>
+        friend void body_jacobian_vjp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
+            const U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void frame_jacobian_jvp(
             const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);
@@ -4360,6 +4407,9 @@ namespace articulus::cuda
         template <class U>
         friend void target_jacobian_derivative_launch(
             const DeviceModel<U>&, Batch<U>&, int, int, ReferenceFrame, cudaStream_t);
+        template <class U, bool IsFrame>
+        friend void targets_jacobian_derivative_launch(const DeviceModel<U>&, Batch<U>&,
+            const std::vector<int>&, U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void target_velocity_derivatives_launch(
             const DeviceModel<U>&, Batch<U>&, int, int, U*, U*, ReferenceFrame, cudaStream_t);
@@ -4372,8 +4422,14 @@ namespace articulus::cuda
         friend void body_jacobian_time_derivative(
             const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
         template <class U>
+        friend void body_jacobian_time_derivative(const DeviceModel<U>&, Batch<U>&,
+            const std::vector<int>&, U*, ReferenceFrame, cudaStream_t);
+        template <class U>
         friend void frame_jacobian_time_derivative(
             const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
+        template <class U>
+        friend void frame_jacobian_time_derivative(const DeviceModel<U>&, Batch<U>&,
+            const std::vector<int>&, U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void body_velocity_derivatives(
             const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);

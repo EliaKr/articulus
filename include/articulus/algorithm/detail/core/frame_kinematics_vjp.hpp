@@ -185,4 +185,18 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    template <class Context>
+    ARTICULUS_HD void bodies_jacobian_vjp(Context& context, const int* bodies, int body_count,
+        const int* chain_offsets, const int* chain_bodies, int nv,
+        const typename Context::scalar_type* jacobian_bar,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        for (int b = 0; b < body_count; ++b) {
+            const int start = chain_offsets[b];
+            const int len = chain_offsets[b + 1] - start;
+            target_jacobian_vjp(context, JacobianBodyTarget { bodies[b] }, chain_bodies + start,
+                len, jacobian_bar, reference, b * nv);
+        }
+    }
+
 } // namespace articulus::detail::algorithm_core

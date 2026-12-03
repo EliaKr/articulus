@@ -96,6 +96,40 @@ namespace articulus
 #endif
         }
 
+        template <class T>
+        void check_body_list(const ModelView<T>& model, const int* bodies, int body_count)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (body_count < 0) {
+                throw std::invalid_argument("Articulus body count must be non-negative");
+            }
+            for (int index = 0; index < body_count; ++index) {
+                if (bodies == nullptr || bodies[index] < 0 || bodies[index] >= model.njoints) {
+                    throw std::out_of_range("Articulus body index is out of range");
+                }
+            }
+#else
+            (void)model;
+            (void)bodies;
+            (void)body_count;
+#endif
+        }
+
+        template <bool HasMimic, class T>
+        int compute_body_support(const ModelView<T>& model, const T* q, Workspace<T>& workspace,
+            const int* bodies, int body_count)
+        {
+            workspace.invalidate_body_state();
+            const int count = algorithm_core::build_body_support(
+                bodies, body_count, model.njoints, [&](int body) { return model.parent[body]; },
+                workspace.frame_support.data());
+            KinematicsContext<T, HasMimic> context { model, q, workspace.Xup.data(),
+                workspace.pose.data(), workspace.frame_pose.data() };
+            algorithm_core::compute_support_transforms(
+                context, workspace.frame_support.data(), count);
+            return count;
+        }
+
         // The transforms of a Jacobian target's support, whose size this returns.
         template <bool HasMimic, class T, class Target>
         int compute_target_support(

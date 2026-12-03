@@ -56,6 +56,55 @@ namespace articulus::cuda
     }
 
     /**
+     * @brief Time derivatives of several bodies' Jacobians in `reference` in one pass, on a device
+     * array `output[((robot * body_count + b) * nv + column) * 6 + row]`. Reuses cached poses,
+     * velocities, joint Jacobians and joint Jacobian rates when valid.
+     */
+    template <class T>
+    void body_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& bodies, T* output, ReferenceFrame reference, cudaStream_t stream);
+
+    template <class T>
+    inline void body_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& bodies, T* output, cudaStream_t stream)
+    {
+        body_jacobian_time_derivative(
+            model, batch, bodies, output, ReferenceFrame::Local, stream);
+    }
+
+    template <class T>
+    inline void body_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& bodies, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        body_jacobian_time_derivative(model, batch, bodies, output, reference, nullptr);
+    }
+
+    /**
+     * @brief Time derivatives of several registered frames' Jacobians in `reference` in one pass,
+     * layout `output[((robot * frame_count + f) * nv + column) * 6 + row]`.
+     */
+    template <class T>
+    void frame_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, T* output, ReferenceFrame reference, cudaStream_t stream);
+
+    template <class T>
+    inline void frame_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, T* output, cudaStream_t stream)
+    {
+        frame_jacobian_time_derivative(
+            model, batch, frames, output, ReferenceFrame::Local, stream);
+    }
+
+    template <class T>
+    inline void frame_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        frame_jacobian_time_derivative(model, batch, frames, output, reference, nullptr);
+    }
+
+    /**
      * @brief Dense velocity derivatives @f$\partial V/\partial q@f$ and @f$\partial V/\partial v@f$
      * of a body in `reference`, on device arrays `out[(robot * nv + column) * 6 + row]`. Either
      * output pointer may be null. Reuses cached poses, velocities and joint Jacobians when valid.
@@ -98,6 +147,14 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
     extern template void frame_jacobian_time_derivative<double>(
         const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
+    extern template void body_jacobian_time_derivative<float>(const DeviceModel<float>&,
+        Batch<float>&, const std::vector<int>&, float*, ReferenceFrame, cudaStream_t);
+    extern template void body_jacobian_time_derivative<double>(const DeviceModel<double>&,
+        Batch<double>&, const std::vector<int>&, double*, ReferenceFrame, cudaStream_t);
+    extern template void frame_jacobian_time_derivative<float>(const DeviceModel<float>&,
+        Batch<float>&, const std::vector<int>&, float*, ReferenceFrame, cudaStream_t);
+    extern template void frame_jacobian_time_derivative<double>(const DeviceModel<double>&,
+        Batch<double>&, const std::vector<int>&, double*, ReferenceFrame, cudaStream_t);
     extern template void body_velocity_derivatives<float>(const DeviceModel<float>&, Batch<float>&,
         int, float*, float*, ReferenceFrame, cudaStream_t);
     extern template void body_velocity_derivatives<double>(const DeviceModel<double>&,

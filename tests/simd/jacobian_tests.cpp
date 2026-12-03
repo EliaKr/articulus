@@ -343,6 +343,75 @@ namespace articulus_test::simd_jacobian
                     name + " stale SIMD rate cache");
             }
         }
+
+        // Multi-body and multi-frame time derivatives match scalar across all reference frames.
+        std::vector<int> body_list;
+        for (int b = 0; b < bodies; ++b) {
+            body_list.push_back(b);
+        }
+        std::vector<int> frame_list;
+        for (int f = 0; f < model.num_frames(); ++f) {
+            frame_list.push_back(f);
+        }
+        const std::size_t stride = expected.size();
+        for (const ReferenceFrame reference :
+            { ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned, ReferenceFrame::World }) {
+            std::vector<T> multi_b(body_list.size() * stride * batch_size),
+                multi_b_cached(multi_b.size());
+            articulus::simd::body_jacobian_time_derivative(model, workspace, state.packed_q.data(),
+                state.packed_v.data(), body_list.data(), static_cast<int>(body_list.size()),
+                multi_b.data(), reference);
+            articulus::simd::forward_velocities(
+                model, rates, state.packed_q.data(), state.packed_v.data());
+            articulus::simd::body_jacobian_time_derivative(model, rates, body_list.data(),
+                static_cast<int>(body_list.size()), multi_b_cached.data(), reference);
+            articulus::simd::body_jacobian_time_derivative(model, workspace, state.packed_q.data(),
+                state.packed_v.data(), static_cast<const int*>(nullptr), 0,
+                static_cast<T*>(nullptr), reference);
+            for (int robot = 0; robot < batch_size; ++robot) {
+                const auto r = static_cast<std::size_t>(robot);
+                std::vector<T> expected_multi(body_list.size() * stride);
+                articulus::body_jacobian_time_derivative(model, scalar, state.q[r].data(),
+                    state.v[r].data(), body_list.data(), static_cast<int>(body_list.size()),
+                    expected_multi.data(), reference);
+                for (std::size_t i = 0; i < expected_multi.size(); ++i) {
+                    const std::size_t at = r * expected_multi.size() + i;
+                    expect_near(multi_b[at], expected_multi[i], tolerance,
+                        name + " SIMD multi-body dJ");
+                    expect_near(multi_b_cached[at], expected_multi[i], tolerance,
+                        name + " SIMD cached multi-body dJ");
+                }
+            }
+
+            if (!frame_list.empty()) {
+                std::vector<T> multi_f(frame_list.size() * stride * batch_size),
+                    multi_f_cached(multi_f.size());
+                articulus::simd::frame_jacobian_time_derivative(model, workspace,
+                    state.packed_q.data(), state.packed_v.data(), frame_list.data(),
+                    static_cast<int>(frame_list.size()), multi_f.data(), reference);
+                articulus::simd::forward_velocities(
+                    model, rates, state.packed_q.data(), state.packed_v.data());
+                articulus::simd::frame_jacobian_time_derivative(model, rates, frame_list.data(),
+                    static_cast<int>(frame_list.size()), multi_f_cached.data(), reference);
+                articulus::simd::frame_jacobian_time_derivative(model, workspace,
+                    state.packed_q.data(), state.packed_v.data(), static_cast<const int*>(nullptr),
+                    0, static_cast<T*>(nullptr), reference);
+                for (int robot = 0; robot < batch_size; ++robot) {
+                    const auto r = static_cast<std::size_t>(robot);
+                    std::vector<T> expected_multi(frame_list.size() * stride);
+                    articulus::frame_jacobian_time_derivative(model, scalar, state.q[r].data(),
+                        state.v[r].data(), frame_list.data(), static_cast<int>(frame_list.size()),
+                        expected_multi.data(), reference);
+                    for (std::size_t i = 0; i < expected_multi.size(); ++i) {
+                        const std::size_t at = r * expected_multi.size() + i;
+                        expect_near(multi_f[at], expected_multi[i], tolerance,
+                            name + " SIMD multi-frame dJ");
+                        expect_near(multi_f_cached[at], expected_multi[i], tolerance,
+                            name + " SIMD cached multi-frame dJ");
+                    }
+                }
+            }
+        }
     }
 
     template <int Width> void test_time_derivatives()

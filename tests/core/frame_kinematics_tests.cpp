@@ -371,6 +371,52 @@ namespace articulus_test::frame_kinematics
         }
     }
 
+    void test_multi_body_jacobian(const articulus::Model<double>& model)
+    {
+        const std::size_t n = static_cast<std::size_t>(model.nv());
+        articulus::Workspace<double> workspace(model);
+        const Point point = make_point(model, 23);
+        const std::vector<double> dq = random_vector(n, 3);
+        const std::vector<int> bodies { model.num_bodies() - 1, model.num_bodies() / 2, 0 };
+        const std::size_t count = bodies.size();
+        const std::size_t stride = n * 6;
+        for (const auto reference :
+            { articulus::ReferenceFrame::Local, articulus::ReferenceFrame::LocalWorldAligned,
+                articulus::ReferenceFrame::World }) {
+            std::vector<double> J(count * stride), dJ(count * stride);
+            articulus::body_jacobian_jvp(model, workspace, point.q.data(), dq.data(), bodies.data(),
+                static_cast<int>(count), J.data(), dJ.data(), reference);
+            for (std::size_t b = 0; b < count; ++b) {
+                std::vector<double> single_J(stride), single_dJ(stride);
+                articulus::body_jacobian_jvp(model, workspace, point.q.data(), dq.data(), bodies[b],
+                    single_J.data(), single_dJ.data(), reference);
+                for (std::size_t i = 0; i < stride; ++i) {
+                    expect_near(
+                        J[b * stride + i], single_J[i], tolerance, "multi-body J matches single");
+                    expect_near(
+                        dJ[b * stride + i], single_dJ[i], tolerance, "multi-body dJ matches single");
+                }
+            }
+            const std::vector<double> bar = random_vector(count * stride, 4);
+            std::vector<double> q_bar(n);
+            articulus::body_jacobian_vjp(model, workspace, point.q.data(), bodies.data(),
+                static_cast<int>(count), bar.data(), q_bar.data(), reference);
+            expect_near(dot(q_bar, dq), dot(bar, dJ), tolerance, "multi-body J VJP is adjoint");
+
+            // Empty body list.
+            std::vector<double> empty_q_bar(n, 1.0);
+            articulus::body_jacobian_jvp(model, workspace, point.q.data(), dq.data(),
+                static_cast<const int*>(nullptr), 0, static_cast<double*>(nullptr),
+                static_cast<double*>(nullptr), reference);
+            articulus::body_jacobian_vjp(model, workspace, point.q.data(),
+                static_cast<const int*>(nullptr), 0, static_cast<const double*>(nullptr),
+                empty_q_bar.data(), reference);
+            for (std::size_t i = 0; i < n; ++i) {
+                expect_near(empty_q_bar[i], 0.0, tolerance, "empty multi-body VJP zeros q_bar");
+            }
+        }
+    }
+
     void test_invalid_body()
     {
         const articulus::Model<double> model = models::branching_tree<double>();
@@ -420,6 +466,12 @@ namespace articulus_test::frame_kinematics
             { "body_jacobian_mimic", [] { test_body_jacobian(simd_mimic::make_model<double>()); } },
             { "body_jacobian_mimic_floating",
                 [] { test_body_jacobian(simd_mimic::make_model<double>(true)); } },
+            { "multi_body_jacobian",
+                [] { test_multi_body_jacobian(models::branching_tree<double>()); } },
+            { "multi_body_jacobian_mimic",
+                [] { test_multi_body_jacobian(simd_mimic::make_model<double>()); } },
+            { "multi_body_jacobian_mimic_floating",
+                [] { test_multi_body_jacobian(simd_mimic::make_model<double>(true)); } },
             { "invalid_frame", test_invalid_frame },
             { "invalid_body", test_invalid_body },
         };

@@ -898,6 +898,70 @@ namespace articulus_py
                 "release_gil"_a = true,
                 "From the cached state (see body_jacobian_time_derivative).");
             sub.def(
+                "body_jacobian_time_derivative",
+                [](B& b, const In2<T>& q, const In2<T>& v, const std::vector<int>& bodies,
+                    ReferenceFrame reference, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    FramesMatOut<T> out(b, bodies.size(), 6, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::body_jacobian_time_derivative(b.model(), b.workspace, pq, pv,
+                            bodies.data(), static_cast<int>(bodies.size()), out.data(), reference);
+                    });
+                    return out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "bodies"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
+                "Time derivatives of several bodies' Jacobians in one pass, shape (batch, bodies, "
+                "6, nv).");
+            sub.def(
+                "body_jacobian_time_derivative",
+                [](B& b, const std::vector<int>& bodies, ReferenceFrame reference,
+                    bool release_gil) {
+                    FramesMatOut<T> out(b, bodies.size(), 6, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::body_jacobian_time_derivative(b.model(), b.workspace, bodies.data(),
+                            static_cast<int>(bodies.size()), out.data(), reference);
+                    });
+                    return out.object;
+                },
+                "workspace"_a, "bodies"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
+                "Multi-body Jacobian time derivatives from the cached state, shape (batch, bodies, "
+                "6, nv).");
+            sub.def(
+                "frame_jacobian_time_derivative",
+                [](B& b, const In2<T>& q, const In2<T>& v, const std::vector<int>& frames,
+                    ReferenceFrame reference, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    FramesMatOut<T> out(b, frames.size(), 6, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_jacobian_time_derivative(b.model(), b.workspace, pq, pv,
+                            frames.data(), static_cast<int>(frames.size()), out.data(), reference);
+                    });
+                    return out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "frames"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
+                "Time derivatives of several frames' Jacobians in one pass, shape (batch, frames, "
+                "6, nv).");
+            sub.def(
+                "frame_jacobian_time_derivative",
+                [](B& b, const std::vector<int>& frames, ReferenceFrame reference,
+                    bool release_gil) {
+                    FramesMatOut<T> out(b, frames.size(), 6, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_jacobian_time_derivative(b.model(), b.workspace, frames.data(),
+                            static_cast<int>(frames.size()), out.data(), reference);
+                    });
+                    return out.object;
+                },
+                "workspace"_a, "frames"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
+                "Multi-frame Jacobian time derivatives from the cached state, shape (batch, "
+                "frames, 6, nv).");
+            sub.def(
                 "body_velocity_derivatives",
                 [](B& b, const In2<T>& q, const In2<T>& v, int body, ReferenceFrame reference,
                     bool release_gil) {
@@ -1195,6 +1259,24 @@ namespace articulus_py
                 "The q cotangent (batch, nv) of several frames' Jacobians in `reference`, for a "
                 "cotangent (batch, frames, 6, nv).");
             sub.def(
+                "body_jacobian",
+                [](B& b, const In2<T>& q, const std::vector<int>& bodies, ReferenceFrame reference,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    FramesMatOut<T> J(b, bodies.size(), 6, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::body_jacobian_jvp(b.model(), b.workspace, pq,
+                            static_cast<const T*>(nullptr), bodies.data(),
+                            static_cast<int>(bodies.size()), J.data(), static_cast<T*>(nullptr),
+                            reference);
+                    });
+                    return J.object;
+                },
+                "workspace"_a, "q"_a, "bodies"_a, "reference"_a = ReferenceFrame::Local,
+                nb::kw_only(), "release_gil"_a = true,
+                "Several bodies' Jacobians in `reference` in one support pass, (batch, bodies, 6, "
+                "nv).");
+            sub.def(
                 "body_jacobian_vjp",
                 [](B& b, const In2<T>& q, int body, const JacobianIn<T>& jacobian_bar,
                     ReferenceFrame reference, bool release_gil) {
@@ -1211,6 +1293,26 @@ namespace articulus_py
                 "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
                 "The q cotangent (batch, nv) of a body's Jacobian in `reference`, for a cotangent "
                 "(batch, 6, nv) on it, without any second-order tensor.");
+            sub.def(
+                "body_jacobian_vjp",
+                [](B& b, const In2<T>& q, const std::vector<int>& bodies,
+                    const Jacobian4In<T>& jacobian_bar, ReferenceFrame reference,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const FramesJacobianColumns<T> columns(
+                        b, bodies.size(), jacobian_bar, "jacobian_bar");
+                    VecOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::body_jacobian_vjp(b.model(), b.workspace, pq, bodies.data(),
+                            static_cast<int>(bodies.size()), columns.data(), q_bar.data(),
+                            reference);
+                    });
+                    return q_bar.object;
+                },
+                "workspace"_a, "q"_a, "bodies"_a, "jacobian_bar"_a, nb::kw_only(),
+                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "The q cotangent (batch, nv) of several bodies' Jacobians in `reference`, for a "
+                "cotangent (batch, bodies, 6, nv).");
             sub.def(
                 "frame_jacobian_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& dq, int frame, ReferenceFrame reference,
@@ -1262,6 +1364,23 @@ namespace articulus_py
                 "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
                 "A body's Jacobians in `reference` and their tangents along dq, each (batch, 6, "
                 "nv).");
+            sub.def(
+                "body_jacobian_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& dq, const std::vector<int>& bodies,
+                    ReferenceFrame reference, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pdq = input(b, dq, b.nv(), "dq");
+                    FramesMatOut<T> J(b, bodies.size(), 6, b.nv()), dJ(b, bodies.size(), 6, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::body_jacobian_jvp(b.model(), b.workspace, pq, pdq, bodies.data(),
+                            static_cast<int>(bodies.size()), J.data(), dJ.data(), reference);
+                    });
+                    return nb::make_tuple(J.object, dJ.object);
+                },
+                "workspace"_a, "q"_a, "dq"_a, "bodies"_a, nb::kw_only(),
+                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "Several bodies' Jacobians in `reference` and their tangents along dq, each "
+                "(batch, bodies, 6, nv).");
             sub.def(
                 "center_of_mass_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& dq, bool release_gil) {

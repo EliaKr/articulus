@@ -77,11 +77,12 @@ namespace articulus::detail::algorithm_core
     // (V_T is the target body's world-origin velocity; a frame moves with its body.)
     template <class Context>
     ARTICULUS_HD void compute_target_jacobian_derivative(Context& context, int target_body,
-        int target_frame, typename Context::scalar_type* output, ReferenceFrame reference)
+        int target_frame, typename Context::scalar_type* output, ReferenceFrame reference,
+        int column_offset = 0)
     {
         using value_type = typename Context::value_type;
 
-        clear_jacobian(context, output);
+        clear_jacobian(context, output, column_offset);
 
         const int body = target_frame >= 0 ? context.frame_parent(target_frame) : target_body;
         const auto body_pose = context.pose(body);
@@ -130,15 +131,38 @@ namespace articulus::detail::algorithm_core
                 velocity = world_body_velocity(context, current);
             }
             for (int column = 0; column < dimension; ++column) {
-                context.add_jacobian(output, context.velocity_index(current) + column,
+                context.add_jacobian(output, column_offset + context.velocity_index(current) + column,
                     column_rate(current, column, velocity));
             }
             if constexpr (context_supports_mimic<Context>::value) {
                 if (mimic) {
-                    context.add_jacobian(output, context.mimic_source_velocity_index(current),
+                    context.add_jacobian(output,
+                        column_offset + context.mimic_source_velocity_index(current),
                         column_rate(current, 0, velocity) * context.mimic_multiplier(current));
                 }
             }
+        }
+    }
+
+    template <class Context>
+    ARTICULUS_HD void compute_bodies_jacobian_derivative(Context& context, const int* bodies,
+        int body_count, typename Context::scalar_type* output, ReferenceFrame reference)
+    {
+        const int nv = context.velocity_dimension();
+        for (int index = 0; index < body_count; ++index) {
+            compute_target_jacobian_derivative(
+                context, bodies[index], -1, output, reference, index * nv);
+        }
+    }
+
+    template <class Context>
+    ARTICULUS_HD void compute_frames_jacobian_derivative(Context& context, const int* frames,
+        int frame_count, typename Context::scalar_type* output, ReferenceFrame reference)
+    {
+        const int nv = context.velocity_dimension();
+        for (int index = 0; index < frame_count; ++index) {
+            compute_target_jacobian_derivative(
+                context, -1, frames[index], output, reference, index * nv);
         }
     }
 

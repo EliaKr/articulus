@@ -152,6 +152,63 @@ namespace articulus::simd
             }
         }
 
+        template <bool HasMimic, class T, int Width>
+        void bodies_jacobian_jvp_pass(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const T* dq, const int* bodies, int body_count, T* jacobian,
+            T* jacobian_tangent, ReferenceFrame reference)
+        {
+            const int nv = model.nv();
+            const int support_count = compute_body_support(model, workspace, bodies, body_count);
+            const int* support = workspace.frame_support();
+            std::vector<int> chain_offsets(static_cast<std::size_t>(body_count) + 1);
+            std::vector<int> chain_bodies(static_cast<std::size_t>(body_count)
+                * static_cast<std::size_t>(model.num_bodies()));
+            const ModelView<T> view = model.view();
+            articulus::detail::algorithm_core::build_body_chains(
+                bodies, body_count, [&](int body) { return view.parent[body]; },
+                chain_offsets.data(), chain_bodies.data());
+            for_each_support_pack<HasMimic>(model, workspace, q, support, support_count,
+                [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+                    const T* pack_dq = block.input(dq, nv);
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
+                        nullptr, packed_robot, nullptr, nullptr };
+                    context.slot = worker;
+                    block.attach(context);
+                    context.frame_blocks = body_count * nv;
+                    context.dq_input = pack_dq;
+                    articulus::detail::algorithm_core::bodies_jacobian_columns(context, bodies,
+                        body_count, chain_offsets.data(), chain_bodies.data(), nv, jacobian,
+                        jacobian_tangent, reference);
+                });
+        }
+
+        template <class T, int Width>
+        void bodies_jacobian_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const T* dq, const int* bodies, int body_count, T* jacobian,
+            T* jacobian_tangent, ReferenceFrame reference)
+        {
+            validate_body_list(model, workspace, bodies, body_count);
+            workspace.invalidate_body_state();
+            const std::size_t entries = static_cast<std::size_t>(body_count) * model.nv() * 6
+                * workspace.batch_size();
+            if (jacobian != nullptr) {
+                std::fill_n(jacobian, entries, T(0));
+            }
+            if (jacobian_tangent != nullptr) {
+                std::fill_n(jacobian_tangent, entries, T(0));
+            }
+            if (body_count == 0) {
+                return;
+            }
+            if (model.num_mimic_joints() > 0) {
+                bodies_jacobian_jvp_pass<true>(model, workspace, q, dq, bodies, body_count,
+                    jacobian, jacobian_tangent, reference);
+            } else {
+                bodies_jacobian_jvp_pass<false>(model, workspace, q, dq, bodies, body_count,
+                    jacobian, jacobian_tangent, reference);
+            }
+        }
+
         template <class T, int Width>
         void frame_jacobian_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, const T* dq, int frame, T* jacobian, T* jacobian_tangent,
@@ -241,6 +298,17 @@ namespace articulus::simd
     {
         detail::body_jacobian_jvp_impl(
             model, workspace, q, dq, body, jacobian, jacobian_tangent, reference);
+    }
+
+    /** @brief Multi-body `body_jacobian_jvp`: layout
+     * `array[((robot * body_count + b) * nv + column) * 6 + component]`. */
+    template <class T, int Width>
+    void body_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* dq, const int* bodies, int body_count, T* jacobian, T* jacobian_tangent,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::bodies_jacobian_jvp_impl(
+            model, workspace, q, dq, bodies, body_count, jacobian, jacobian_tangent, reference);
     }
 
 

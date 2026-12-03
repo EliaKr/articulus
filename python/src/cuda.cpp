@@ -4026,6 +4026,107 @@ namespace articulus_py
                 "The q cotangent of a body's Jacobian in `reference`, a fresh CUDA (batch, nv) "
                 "tensor. Given a DeviceModel and the tensors q (read in place), with no copy in "
                 "or out; computed in a batch the DeviceModel keeps per batch size.");
+            const auto bodies_jacobian_impl
+                = [](B& b, const std::vector<int>& bodies, ReferenceFrame reference,
+                      std::uintptr_t stream, nb::handle out) {
+                      const cudaStream_t cuda_stream = to_stream(stream);
+                      const DeviceGuard device_guard(b.model.device_id);
+                      const auto lock = b.lock_call();
+                      const Outputs<T> outputs(
+                          out, 1, b.robots(), b.model.device_id, to_stream(stream));
+                      const std::size_t dims = bodies.size() * b.nv() * 6;
+                      nb::object J = outputs.tensor(0, dims);
+                      cu::body_jacobian_jvp(b.model.device, b.batch, bodies,
+                          cuda_tensor_data<T>(J), static_cast<T*>(nullptr), reference, cuda_stream);
+                      return J;
+                  };
+            m.def("body_jacobian_cuda", bodies_jacobian_impl, "batch"_a, "bodies"_a, nb::kw_only(),
+                "reference"_a = ReferenceFrame::Local, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "Several bodies' Jacobians in `reference` in one support pass, a "
+                "(batch, bodies * nv * 6) tensor with columns contiguous.");
+            m.def(
+                "body_jacobian_cuda",
+                [=](DM& model, nb::handle q, const std::vector<int>& bodies,
+                    ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const ScratchCall<T> call(
+                        b, { { cu::BatchArray::q, q } }, { }, out, stream);
+                    return bodies_jacobian_impl(b, bodies, reference, stream, call.out());
+                },
+                "model"_a, "q"_a, "bodies"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Several bodies' Jacobians in `reference` in one support pass, a "
+                "(batch, bodies * nv * 6) tensor with columns contiguous.");
+            const auto bodies_jacobian_jvp_impl
+                = [](B& b, const std::vector<int>& bodies, ReferenceFrame reference,
+                      std::uintptr_t stream, nb::handle out) {
+                      const cudaStream_t cuda_stream = to_stream(stream);
+                      const DeviceGuard device_guard(b.model.device_id);
+                      const auto lock = b.lock_call();
+                      const Outputs<T> outputs(
+                          out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                      const std::size_t dims = bodies.size() * b.nv() * 6;
+                      nb::object J = outputs.tensor(0, dims);
+                      nb::object dJ = outputs.tensor(1, dims);
+                      cu::body_jacobian_jvp(b.model.device, b.batch, bodies,
+                          cuda_tensor_data<T>(J), cuda_tensor_data<T>(dJ), reference, cuda_stream);
+                      return nb::make_tuple(J, dJ);
+                  };
+            m.def("body_jacobian_jvp_cuda", bodies_jacobian_jvp_impl, "batch"_a, "bodies"_a,
+                nb::kw_only(), "reference"_a = ReferenceFrame::Local, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "Several bodies' Jacobians in `reference` and tangents along dq, each "
+                "(batch, bodies * nv * 6) with columns contiguous.");
+            m.def(
+                "body_jacobian_jvp_cuda",
+                [=](DM& model, nb::handle q, nb::handle dq, const std::vector<int>& bodies,
+                    ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const ScratchCall<T> call(b,
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::dq, dq } }, { }, out, stream);
+                    return bodies_jacobian_jvp_impl(b, bodies, reference, stream, call.out());
+                },
+                "model"_a, "q"_a, "dq"_a, "bodies"_a, nb::kw_only(),
+                "reference"_a = ReferenceFrame::Local, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "Several bodies' Jacobians in `reference` and tangents along dq, each "
+                "(batch, bodies * nv * 6) with columns contiguous.");
+            const auto bodies_jacobian_vjp_impl
+                = [](B& b, const std::vector<int>& bodies, const CudaIn2<T>& jacobian_bar,
+                      ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
+                      const cudaStream_t cuda_stream = to_stream(stream);
+                      const DeviceGuard device_guard(b.model.device_id);
+                      const auto lock = b.lock_call();
+                      const Outputs<T> outputs(
+                          out, 1, b.robots(), b.model.device_id, to_stream(stream));
+                      CallArrays<T> arrays(b, outputs, cuda_stream);
+                      arrays.output(0, cu::BatchArray::rnea_vjp_q_bar);
+                      cu::body_jacobian_vjp(b.model.device, b.batch, bodies, jacobian_bar.data(),
+                          reference, cuda_stream);
+                      return arrays.result(0);
+                  };
+            m.def("body_jacobian_vjp_cuda", bodies_jacobian_vjp_impl, "batch"_a, "bodies"_a,
+                "jacobian_bar"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "The q cotangent of several bodies' Jacobians in `reference`, a fresh CUDA "
+                "(batch, nv) tensor.");
+            m.def(
+                "body_jacobian_vjp_cuda",
+                [=](DM& model, nb::handle q, const std::vector<int>& bodies,
+                    const CudaIn2<T>& jacobian_bar, ReferenceFrame reference, std::uintptr_t stream,
+                    nb::handle out) {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } },
+                        { { 0, cu::BatchArray::rnea_vjp_q_bar } }, out, stream);
+                    return bodies_jacobian_vjp_impl(
+                        b, bodies, jacobian_bar, reference, stream, call.out());
+                },
+                "model"_a, "q"_a, "bodies"_a, "jacobian_bar"_a, nb::kw_only(),
+                "reference"_a = ReferenceFrame::Local, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "The q cotangent of several bodies' Jacobians in `reference`, a fresh CUDA "
+                "(batch, nv) tensor.");
             const auto nonlinear_effects_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
                 const DeviceGuard device_guard(b.model.device_id);
@@ -4989,6 +5090,72 @@ namespace articulus_py
                 "(batch, nv * 6) tensor with columns contiguous. "
                 "Given a DeviceModel and the tensors q, v (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
+            const auto bodies_jacobian_time_derivative_impl
+                = [](B& b, const std::vector<int>& bodies, ReferenceFrame reference,
+                      std::uintptr_t stream, nb::handle out) {
+                      const cudaStream_t cuda_stream = to_stream(stream);
+                      const DeviceGuard device_guard(b.model.device_id);
+                      const auto lock = b.lock_call();
+                      const Outputs<T> outputs(
+                          out, 1, b.robots(), b.model.device_id, to_stream(stream));
+                      const std::size_t dims = bodies.size() * b.nv() * 6;
+                      nb::object dJ = outputs.tensor(0, dims);
+                      cu::body_jacobian_time_derivative(b.model.device, b.batch, bodies,
+                          cuda_tensor_data<T>(dJ), reference, cuda_stream);
+                      return dJ;
+                  };
+            m.def("body_jacobian_time_derivative_cuda", bodies_jacobian_time_derivative_impl,
+                "batch"_a, "bodies"_a, "reference"_a = local, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "Time derivatives of several bodies' Jacobians at the uploaded q and v, a fresh "
+                "CUDA (batch, bodies * nv * 6) tensor with columns contiguous.");
+            m.def(
+                "body_jacobian_time_derivative_cuda",
+                [=](DM& model, nb::handle q, nb::handle v, const std::vector<int>& bodies,
+                    ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const ScratchCall<T> call(b,
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } }, { }, out, stream);
+                    return bodies_jacobian_time_derivative_impl(
+                        b, bodies, reference, stream, call.out());
+                },
+                "model"_a, "q"_a, "v"_a, "bodies"_a, "reference"_a = local, nb::kw_only(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Time derivatives of several bodies' Jacobians for q, v, a fresh CUDA "
+                "(batch, bodies * nv * 6) tensor with columns contiguous.");
+            const auto frames_jacobian_time_derivative_impl
+                = [](B& b, const std::vector<int>& frames, ReferenceFrame reference,
+                      std::uintptr_t stream, nb::handle out) {
+                      const cudaStream_t cuda_stream = to_stream(stream);
+                      const DeviceGuard device_guard(b.model.device_id);
+                      const auto lock = b.lock_call();
+                      const Outputs<T> outputs(
+                          out, 1, b.robots(), b.model.device_id, to_stream(stream));
+                      const std::size_t dims = frames.size() * b.nv() * 6;
+                      nb::object dJ = outputs.tensor(0, dims);
+                      cu::frame_jacobian_time_derivative(b.model.device, b.batch, frames,
+                          cuda_tensor_data<T>(dJ), reference, cuda_stream);
+                      return dJ;
+                  };
+            m.def("frame_jacobian_time_derivative_cuda", frames_jacobian_time_derivative_impl,
+                "batch"_a, "frames"_a, "reference"_a = local, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "Time derivatives of several frames' Jacobians at the uploaded q and v, a fresh "
+                "CUDA (batch, frames * nv * 6) tensor with columns contiguous.");
+            m.def(
+                "frame_jacobian_time_derivative_cuda",
+                [=](DM& model, nb::handle q, nb::handle v, const std::vector<int>& frames,
+                    ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const ScratchCall<T> call(b,
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } }, { }, out, stream);
+                    return frames_jacobian_time_derivative_impl(
+                        b, frames, reference, stream, call.out());
+                },
+                "model"_a, "q"_a, "v"_a, "frames"_a, "reference"_a = local, nb::kw_only(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Time derivatives of several frames' Jacobians for q, v, a fresh CUDA "
+                "(batch, frames * nv * 6) tensor with columns contiguous.");
             const auto body_velocity_derivatives_impl = [](B& b, int body, ReferenceFrame reference,
                                                             std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);

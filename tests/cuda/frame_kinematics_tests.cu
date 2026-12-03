@@ -262,6 +262,96 @@ namespace
         }
     }
 
+    template <class T> void test_multi_body_jacobian(const articulus::Model<T>& original)
+    {
+        const articulus::Model<T> model = with_frames(original);
+        constexpr int batch_size = 37;
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        const std::vector<int> bodies { model.num_bodies() - 1, model.num_bodies() / 2, 0 };
+        const std::size_t count = bodies.size();
+        const std::size_t robot_stride = count * nv * 6;
+        const std::size_t entries = robot_stride * batch_size;
+        const Inputs<T> in(model, batch_size, 3);
+        std::vector<T> bar(entries);
+        for (std::size_t i = 0; i < entries; ++i) {
+            bar[i] = T(0.1) * T(i % 13) - T(0.5);
+        }
+        articulus::cuda::DeviceModel<T> device_model(model);
+        articulus::cuda::Batch<T> batch(device_model, batch_size);
+        articulus::BatchState<T> state(model, batch_size);
+        state.q = in.q;
+        batch.upload_state(state);
+        batch.upload_dq(in.dq);
+        articulus::Workspace<T> scalar(model);
+        for (const auto reference :
+            { articulus::ReferenceFrame::Local, articulus::ReferenceFrame::LocalWorldAligned,
+                articulus::ReferenceFrame::World }) {
+            std::vector<T> expected_J(entries), expected_dJ(entries),
+                expected_q_bar(nv * batch_size);
+            for (int robot = 0; robot < batch_size; ++robot) {
+                std::vector<T> q(static_cast<std::size_t>(model.nq())), dq(nv),
+                    one_bar(robot_stride), J(robot_stride), dJ(robot_stride), q_bar(nv);
+                for (int i = 0; i < model.nq(); ++i) {
+                    q[static_cast<std::size_t>(i)]
+                        = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
+                }
+                for (std::size_t i = 0; i < nv; ++i) {
+                    dq[i] = in.dq[robot * nv + i];
+                }
+                for (std::size_t i = 0; i < robot_stride; ++i) {
+                    one_bar[i] = bar[robot * robot_stride + i];
+                }
+                articulus::body_jacobian_jvp(model, scalar, q.data(), dq.data(), bodies.data(),
+                    static_cast<int>(count), J.data(), dJ.data(), reference);
+                articulus::body_jacobian_vjp(model, scalar, q.data(), bodies.data(),
+                    static_cast<int>(count), one_bar.data(), q_bar.data(), reference);
+                for (std::size_t i = 0; i < robot_stride; ++i) {
+                    expected_J[robot * robot_stride + i] = J[i];
+                    expected_dJ[robot * robot_stride + i] = dJ[i];
+                }
+                for (std::size_t i = 0; i < nv; ++i) {
+                    expected_q_bar[robot * nv + i] = q_bar[i];
+                }
+            }
+            const std::vector<T> ones(entries, T(1));
+            DeviceArray<T> J(ones), dJ(ones), device_bar(bar);
+            articulus::cuda::body_jacobian_jvp(
+                device_model, batch, bodies, J.data, dJ.data, reference, nullptr);
+            articulus::cuda::body_jacobian_vjp(
+                device_model, batch, bodies, device_bar.data, reference, nullptr);
+            const std::vector<T> J_host = J.download(), dJ_host = dJ.download();
+            std::vector<T> q_bar(expected_q_bar.size());
+            articulus::cuda::detail::check(
+                cudaMemcpy(q_bar.data(), batch.rnea_vjp_q_bar_device(), q_bar.size() * sizeof(T),
+                    cudaMemcpyDeviceToHost),
+                "download");
+            for (std::size_t i = 0; i < entries; ++i) {
+                expect_near(
+                    J_host[i], expected_J[i], tolerance_of<T>(), "device multi-body Jacobian");
+                expect_near(
+                    dJ_host[i], expected_dJ[i], tolerance_of<T>(), "device multi-body tangent");
+            }
+            for (std::size_t i = 0; i < q_bar.size(); ++i) {
+                expect_near(
+                    q_bar[i], expected_q_bar[i], tolerance_of<T>(), "device multi-body cotangent");
+            }
+
+            // Empty body list.
+            const std::vector<int> empty;
+            articulus::cuda::body_jacobian_jvp(device_model, batch, empty, static_cast<T*>(nullptr),
+                static_cast<T*>(nullptr), reference, nullptr);
+            articulus::cuda::body_jacobian_vjp(
+                device_model, batch, empty, static_cast<const T*>(nullptr), reference, nullptr);
+            articulus::cuda::detail::check(
+                cudaMemcpy(q_bar.data(), batch.rnea_vjp_q_bar_device(), q_bar.size() * sizeof(T),
+                    cudaMemcpyDeviceToHost),
+                "download empty");
+            for (std::size_t i = 0; i < q_bar.size(); ++i) {
+                expect_near(q_bar[i], T(0), tolerance_of<T>(), "empty device multi-body VJP");
+            }
+        }
+    }
+
     template <class T> void test_invalid_frame()
     {
         const articulus::Model<T> model = with_frames(models::branching_tree<T>());
@@ -302,6 +392,14 @@ articulus_test::TestCases cuda_frame_kinematics_cases()
             [] { test_body_jacobian<double>(cuda_mimic::make_mimic_model<double>(false)); } },
         { "body_jacobian_mimic_floating<double>",
             [] { test_body_jacobian<double>(cuda_mimic::make_mimic_model<double>(true)); } },
+        { "multi_body_jacobian<double>",
+            [] { test_multi_body_jacobian<double>(models::branching_tree<double>()); } },
+        { "multi_body_jacobian<float>",
+            [] { test_multi_body_jacobian<float>(models::branching_tree<float>()); } },
+        { "multi_body_jacobian_mimic<double>",
+            [] { test_multi_body_jacobian<double>(cuda_mimic::make_mimic_model<double>(false)); } },
+        { "multi_body_jacobian_mimic_floating<double>",
+            [] { test_multi_body_jacobian<double>(cuda_mimic::make_mimic_model<double>(true)); } },
         { "invalid_frame<double>", [] { test_invalid_frame<double>(); } },
     };
 }
