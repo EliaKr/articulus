@@ -71,6 +71,8 @@ def parse_args():
                         "torch-CPU / torch-CUDA-* (already measured by cross_library.py) and run "
                         "only Python-CPU (B=1) plus the Articulus-only rows (Constrained-ABA*, "
                         "CMM-jvp/vjp, Centroidal-deriv)")
+    parser.add_argument("--rows", nargs="+", default=None,
+                        help="optional subset of row names to measure")
     parser.add_argument("--csv", help="write the rows to this CSV file")
     parser.add_argument("--cpp-csv", nargs="*", default=[],
                         help="C++ result CSVs (files or directories) of the same machine, for "
@@ -369,6 +371,8 @@ def main():
         use_graph = backend.startswith("torch-CUDA-")
         for row, call in calls.items():
             if row.startswith("_"):
+                continue
+            if args.rows is not None and row not in args.rows:
                 continue
             if args.extra_only and backend != "Python-CPU" and row in CROSS_LIBRARY_ROWS:
                 continue

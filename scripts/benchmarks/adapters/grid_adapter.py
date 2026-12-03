@@ -58,7 +58,16 @@ class Adapter:
                       max_batch_size=max_robots, algorithm_list=ALGORITHMS,
                       enable_mujoco_kernels=False)
         name = f"articulus-bench-{variant}-{self.dtype_name}"
-        handle = self.grid.register_robot(name, backend="torch", **common)
+        # Reserve VRAM headroom during register_robot so GRiD's install_device_pool halves its
+        # timestep-slot slab instead of consuming ~99.9% of VRAM and starving CUDA context/graph
+        # creation on 12 GB GPUs (e.g. talos float64).
+        total = self.torch.cuda.get_device_properties(0).total_memory
+        cap = min(0.85, max(0.5, (total - int(1.5 * 1024**3)) / total))
+        self.torch.cuda.set_per_process_memory_fraction(cap)
+        try:
+            handle = self.grid.register_robot(name, backend="torch", **common)
+        finally:
+            self.torch.cuda.set_per_process_memory_fraction(1.0)
         # Reuse the torch handle's underlying numpy handle so we don't allocate a second
         # max_batch_size=4096 device workspace arena simultaneously.
         host_handle = getattr(handle, "_base", None) or self.grid.register_robot(

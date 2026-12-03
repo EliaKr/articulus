@@ -402,16 +402,27 @@ def _register_grid(model_name, floating, precision, ik, backend):
     base = "floating" if floating else "fixed"
     common = dict(backend=backend, floating_base=floating, dtype=dtype,
                   max_batch_size=max(spec.ROBOTS), enable_mujoco_kernels=False)
-    if ik:
-        targets, _ = grid_ik_targets(model_name)
-        if len(targets) == 1:
-            common["ee_joint_names"] = targets
-        return grid_rbd.register_robot(f"problems-{model_name}-{base}-ik-{dtype}",
-                                       str(spec.URDFS[model_name]),
-                                       algorithm_list=GRID_IK_ALGORITHMS, **common)
-    return grid_rbd.register_robot(f"problems-{model_name}-{base}-{dtype}",
-                                   str(spec.URDFS[model_name]), algorithm_list=GRID_ALGORITHMS,
-                                   **common)
+    capped = backend == "torch" and torch.cuda.is_available()
+    if capped:
+        # Reserve VRAM headroom so GRiD's install_device_pool leaves room for CUDA contexts,
+        # streams, tensors, and CUDA graphs on 12 GB GPUs (e.g. talos float64).
+        total = torch.cuda.get_device_properties(0).total_memory
+        cap = min(0.85, max(0.5, (total - int(1.5 * 1024**3)) / total))
+        torch.cuda.set_per_process_memory_fraction(cap)
+    try:
+        if ik:
+            targets, _ = grid_ik_targets(model_name)
+            if len(targets) == 1:
+                common["ee_joint_names"] = targets
+            return grid_rbd.register_robot(f"problems-{model_name}-{base}-ik-{dtype}",
+                                           str(spec.URDFS[model_name]),
+                                           algorithm_list=GRID_IK_ALGORITHMS, **common)
+        return grid_rbd.register_robot(f"problems-{model_name}-{base}-{dtype}",
+                                       str(spec.URDFS[model_name]), algorithm_list=GRID_ALGORITHMS,
+                                       **common)
+    finally:
+        if capped:
+            torch.cuda.set_per_process_memory_fraction(1.0)
 
 
 def grid_joint_names(handle):

@@ -23,6 +23,11 @@ namespace articulus::cuda::detail
             const int nv = model.nv;
             const int m = workspace.contact_set.force_dimension;
             const auto& settings = arguments.settings;
+            if (arguments.project
+                && workspace.constraint_cotangent_residual[env]
+                    <= settings.tolerance * settings.tolerance) {
+                return;
+            }
             const auto root = constraint_root_of(model, env);
             if constexpr (Kind == constraint_dynamics || Kind == constraint_dynamics_jvp
                 || Kind == constraint_dynamics_vjp || Kind == constraint_dynamics_keep
