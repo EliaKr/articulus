@@ -260,8 +260,8 @@ practice, those upfront costs differ sharply across libraries:
   - **Talos (fixed / floating):** `AG`/`CMM` **2.7×–3.1×** (`7,281 → 2,323 ns/r` fixed;
     `9,273 → 3,421 ns/r` floating), `RNEA` **1.28×–1.36×**, `CRBA` **1.45×** (floating),
     `ABA-deriv` **1.36×** (fixed).
-  All published GRiD numbers use the RTX 3080 autotuned configs across all 8 `(robot, base)`
-  variants.
+  All published GRiD numbers use GPU-autotuned configs across all 8 `(robot, base)` variants
+  (RTX 5070 `sm_120` in the current snapshot; RTX 3080 `sm_86` in the archived snapshot).
 
 ### Per-call time budget and memory cutoffs
 
@@ -290,26 +290,26 @@ Spread of a cell = (p90 - p10) / median over the repetitions (processes) that me
 
 | Backend | Mode | Reps | Cells | Median spread | p90 of spread | Worst spread |
 |---|---|---:|---:|---:|---:|---:|
-| CPU | compute | 10 | 432 | 1.4% | 3.5% | 8.7% |
-| CPU-16T | compute | 5 | 2944 | 1.3% | 6.3% | 276.4% |
-| CPU-8T | compute | 5 | 2944 | 2.4% | 9.8% | 80.3% |
-| CUDA-f32 | compute | 2 | 3312 | 0.6% | 1.2% | 5.8% |
-| CUDA-f32 | end-to-end | 2 | 3312 | 0.3% | 1.6% | 11.0% |
-| CUDA-f64 | compute | 2 | 3312 | 0.6% | 1.2% | 12.6% |
-| CUDA-f64 | end-to-end | 2 | 3312 | 0.3% | 1.7% | 12.3% |
-| Pinocchio | compute | 10 | 190 | 1.6% | 3.8% | 6.6% |
-| Pinocchio-16T | compute | 5 | 1520 | 1.2% | 5.9% | 260.1% |
-| Pinocchio-8T | compute | 5 | 1520 | 1.8% | 4.9% | 89.4% |
-| Python-CPU | compute | 5 | 184 | 2.7% | 5.1% | 11.5% |
-| Python-CUDA-f32 | compute | 5 | 224 | 0.6% | 1.2% | 3.9% |
-| Python-CUDA-f64 | compute | 5 | 224 | 0.4% | 1.3% | 3.4% |
-| Python-SIMD | compute | 5 | 224 | 2.0% | 3.7% | 12.8% |
-| SIMD | compute | 5 | 3888 | 1.6% | 3.2% | 10.2% |
-| SIMD-16T | compute | 5 | 3888 | 3.1% | 7.1% | 570.7% |
-| SIMD-8T | compute | 5 | 3888 | 3.5% | 9.4% | 61.0% |
-| torch-CPU | compute | 5 | 160 | 1.7% | 3.2% | 7.8% |
-| torch-CUDA-f32 | compute | 5 | 160 | 0.5% | 1.0% | 1.8% |
-| torch-CUDA-f64 | compute | 5 | 160 | 0.4% | 1.3% | 3.0% |
+| CPU | compute | 10 | 432 | 2.7% | 8.5% | 20.6% |
+| CPU-16T | compute | 5 | 2944 | 2.8% | 11.4% | 341.7% |
+| CPU-8T | compute | 5 | 2944 | 2.3% | 7.1% | 223.5% |
+| CUDA-f32 | compute | 2 | 3312 | 0.4% | 0.5% | 2.9% |
+| CUDA-f32 | end-to-end | 2 | 3312 | 0.3% | 1.5% | 35.4% |
+| CUDA-f64 | compute | 2 | 3312 | 0.4% | 0.5% | 1.2% |
+| CUDA-f64 | end-to-end | 2 | 3312 | 0.3% | 1.3% | 17.1% |
+| Pinocchio | compute | 10 | 190 | 1.6% | 6.5% | 15.8% |
+| Pinocchio-16T | compute | 5 | 1520 | 1.2% | 8.7% | 164.2% |
+| Pinocchio-8T | compute | 5 | 1520 | 0.9% | 3.5% | 376.5% |
+| Python-CPU | compute | 5 | 184 | 2.9% | 8.0% | 15.2% |
+| Python-CUDA-f32 | compute | 5 | 224 | 0.4% | 1.3% | 4.7% |
+| Python-CUDA-f64 | compute | 5 | 224 | 0.2% | 0.4% | 2.0% |
+| Python-SIMD | compute | 5 | 224 | 2.3% | 5.8% | 13.4% |
+| SIMD | compute | 5 | 3888 | 2.8% | 7.1% | 57.5% |
+| SIMD-16T | compute | 5 | 3888 | 5.3% | 18.9% | 553.0% |
+| SIMD-8T | compute | 5 | 3888 | 4.1% | 10.9% | 360.9% |
+| torch-CPU | compute | 5 | 160 | 4.9% | 14.2% | 46.0% |
+| torch-CUDA-f32 | compute | 5 | 160 | 0.3% | 1.2% | 2.5% |
+| torch-CUDA-f64 | compute | 5 | 160 | 0.2% | 0.5% | 1.1% |
 <!-- bench:end variability -->
 
 - Differences between two cells smaller than their spread are not meaningful.
@@ -342,9 +342,9 @@ Spread of a cell = (p90 - p10) / median over the repetitions (processes) that me
 ## Known caveats and limitations
 
 - **GRiD autotuning:** All 8 benchmarked `(robot, base)` variants (`panda`, `panda-mimic`, `go2`,
-  `go2-floating`, `g1`, `g1-floating`, `talos`, `talos-floating`) have RTX 3080 (`sm_86`) autotuned
-  launch configs baked into `grid_assets/launch_configs/<robot>/rtx3080_sm86.json` for every
-  algorithm exercised by the suite.
+  `go2-floating`, `g1`, `g1-floating`, `talos`, `talos-floating`) have GPU-autotuned launch configs
+  (`rtx5070_sm120.json` for the primary RTX 5070 run; `rtx3080_sm86.json` for the archived RTX 3080
+  run) baked into `grid_assets/launch_configs/<robot>/` for every algorithm exercised by the suite.
 - **GRiD & Bard PyTorch whole-problem loops:** In PyTorch, GRiD captures CUDA graphs on `sim`,
   `trajopt_fd`, and `trajopt_id` (while `bptt` and `ik` remain eager because GRiD's autograd
   backward raises `cudaErrorStreamCaptureUnsupported`; pure C++ `GRiD-C++-CUDA-*` captures all 5),
@@ -359,6 +359,36 @@ Spread of a cell = (p90 - p10) / median over the repetitions (processes) that me
   automatically.
 - **Units:** Individual-algorithm tables report **nanoseconds per robot**; whole-problem tables
   report **milliseconds per complete batch**.
+
+## Cross-architecture verification (RTX 3080 vs. RTX 5070)
+
+To verify that the relative rankings hold across CPU and GPU generations, the complete prior
+snapshot on **Intel Core i7-10700K (8C/16T) + NVIDIA GeForce RTX 3080 (`sm_86`, 68 SMs, 5 MB L2,
+760 GB/s)** (`2026-12-01`, GCC 16.2.1, CUDA 13.4.92, GRiD 0.7.1) is archived in
+`docs/benchmarks/archive/benchmarks_data_i7-10700k_rtx3080_2026-12-01.csv` alongside the primary
+**Intel Core Ultra 9 285K (8P+16E) + NVIDIA GeForce RTX 5070 (`sm_120`, 48 SMs, 48 MB L2,
+672 GB/s)** (`2026-12-03`, GCC 14.2.0, CUDA 13.3.73, GRiD 0.7.3) snapshot.
+
+| Comparison (compute, >1× = Articulus faster) | i7-10700K + RTX 3080 (`2026-12-01`) | Core Ultra 9 285K + RTX 5070 (`2026-12-03`) |
+|---|---:|---:|
+| Pinocchio / Articulus `CPU` (`B = 1`) | 1.22× (69/69 wins) | **1.28×** (62/69 wins) |
+| Pinocchio 8T / Articulus `SIMD-8T` (`B ≥ 128`) | 1.79× (351/414 wins) | **2.53×** (340/414 wins) |
+| Pinocchio 16T / Articulus `SIMD-16T` (`B ≥ 128`) | 1.66× (315/414 wins) | **1.85×** (297/414 wins) |
+| GRiD C++ `f32` / Articulus `CUDA-f32` (`B = 4,096`) | 2.98× (61/72 wins) | **2.25×** (58/72 wins) |
+| GRiD C++ `f64` / Articulus `CUDA-f64` (`B = 4,096`) | 4.30× (69/72 wins) | **5.51×** (**72/72 wins**) |
+| Whole problems: Pinocchio C++ 16T / `SIMD-C++-16T` | 1.82× (147/152 wins) | **1.84×** (**150/152 wins**) |
+| Whole problems: GRiD C++ `f32` / `CUDA-C++-f32` (`B ≥ 128`) | 1.16× (64/114 wins) | **1.24×** (**69/114 wins**) |
+| Whole problems: GRiD C++ `f64` / `CUDA-C++-f64` (`B ≥ 128`) | 1.15× (65/114 wins) | **1.22×** (62/114 wins) |
+| Whole problems: `frax` `f32` / `CUDA-C++-f32` (`B ≥ 128`) | 2.93× (139/143 wins) | **2.28×** (**140/144 wins**) |
+| Whole problems best-vs-best (all surfaces, `f32` GPU + `f64` CPU) | 110/120 wins (>5%) | **115/120 wins (>5%)** |
+| Whole problems best-vs-best (`double` only) | 114/120 wins (>5%) | **116/120 wins (>5%)** |
+
+Across the two machines, the architectural trade-offs track hardware specs closely: the 285K speeds
+up Articulus `SIMD` by 1.56×–1.71× median (up to 2.5×–3.2× at 16T on dense derivatives, `trajopt`,
+and `ik`), while the RTX 5070's 9.6× larger L2 cache (48 MB vs. 5 MB) and ~1.75× higher boost clock
+yield 1.28× median `CUDA-f32` speedup (1.5×–2.1× on `RNEA-deriv`, `ABA-deriv`, `Constrained-ABA*`,
+`Minv`, and `AG`) despite having 48 vs. 68 SMs (which makes SM-count/bandwidth-bound `CUDA-f64` and
+large-batch `ABA`/`sim` slightly slower than on RTX 3080).
 
 ## Reproducing the report
 

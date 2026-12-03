@@ -6,7 +6,7 @@
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
     <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
-    <dc:date>2026-12-02T18:02:48.252113</dc:date>
+    <dc:date>2026-12-03T21:07:24.406218</dc:date>
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
@@ -37,9 +37,9 @@ L 104.4 36
 z
 " style="fill: #ffffff"/>
    </g>
-   <g clip-path="url(#p80e3e74919)">
+   <g clip-path="url(#p572f5d3899)">
     <image xlink:href="data:image/png;base64,
-iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAFjElEQVR4nO3cMY4jVRSG0bKretwaoUFIZASsgIyAJZGwGlbAfpBYAwkBEQEzGtG0TUpC8JLvUnDOCn5Z9fll9/LNtz88tjP55IvpBWuu+/SCNfvz9II112N6wZLr9AD4PxEchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQeg42yHN7f7H9II1r9MDFj3u0wvW7LfpBUu8cBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUHo2K5P0xvW3E93WXV6wJr7yf6DL+fae661cHKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgd2+dfTW9Ycrm9m57Av8jP3389PWGJFw5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgIHdv7X6Y3rHEIlr/58rsfpycs8cJBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHoWN7+X16w5LHy/vpCWv25+kFSy7XfXrCf5oXDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgd268/TW9Y8/G36QVr9tv0giWP/c30hDUn+329cBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUHo2N58Or1hzfE8vWDNZZ9esOZ6sr2Xy/SCJV44CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgIHRsz59Nb1iz36YXrDnZodJtO9ne6zG9YIkXDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgd28uH6Q1rbic7XHu2w6r78/SCNReHYIF/IDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKD0LmuaG7btr1+nF6w6GSHYO+v0wvWHOc6XOuFg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkLH9vR2esOax2N6waL79IA1J5u73c91y9gLByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHISObb9Nb1hzeze9YNFlesCa43l6wZqTfb9eOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CB0bNen6Q1rHo/pBYtOtvf+5/SCNSf7fr1wEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQejYnt5Ob1h0mR6w6GSHYB+v0wvWnGyvFw5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgI/QVcxTM8ZbFtWAAAAABJRU5ErkJggg==" id="image0b52bf0d70" transform="scale(1 -1) translate(0 -270)" x="104.4" y="-36" width="158.4" height="270"/>
+iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAFhUlEQVR4nO3cMY4cVRSG0Sp3MR5bYGSQQ8QSSAhYERmrIWRLsAhSW4IEWaNh3E1KQvCS77rMOSv4Veqvb/b2H3785badyeffTC9Ys08PWHT3anrBmsv99IIlz6YHwP+J4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5Cx7ZfpjesuX2YXrDmerK9Tw/TCxad6x1jFw5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgIHdvlbnrDonM9/Lldn6YXrLk+Ti9Y8+FcDxm7cBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUHo2N58N71hyX7/1fQEPiK///z99IQlLhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQOrb3b6c3rPEQLP/y7U+/Tk9Y4sJBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHoWN7/Gt6w5Lbw5/TE5bs96+nJ/ARceEgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKD0LG9/W16w5qHP6YXLLnt+/SENZf76QVrXnw9vWCJCwchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEju3uy+kNay7Ppxes2U/2n3a2vde/pxcsOdnXhXMTHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUHo2F6+md6w5rMX0wvW3G7TC9acbe9+TC9Y4sJBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHoWN7/256w5pn53r483T/acfJHto92e/hZL8GODfBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHISObT9Zc7fb9II118fpBZ82D8EC/0VwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEB6FjO15Mb1hzu04vWLPv0wvWnO37Xp+mFyxx4SAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoPQsd29mt6w5v719IJP2+X59II1d19ML1jiwkFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAehYztO9vDn2dyu0wvWnG3v9Wl6wRIXDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgd2/FyesOafZ9esGY/phesOdv33W7TA5a4cBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUHoHyCaOyjGOCRnAAAAAElFTkSuQmCC" id="image5ebe72a5a3" transform="scale(1 -1) translate(0 -270)" x="104.4" y="-36" width="158.4" height="270"/>
    </g>
    <g id="matplotlib.axis_1">
     <g id="xtick_1">
@@ -169,37 +169,37 @@ iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAFjElEQVR4nO3cMY4jVRSG0bKretwaoUFI
     </g>
    </g>
    <g id="text_22">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="46.818359" transform="rotate(-0 120.254857 46.818359)">18×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="46.818359" transform="rotate(-0 120.254857 46.818359)">19×</text>
    </g>
    <g id="text_23">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="46.818359" transform="rotate(-0 151.964571 46.818359)">19×</text>
    </g>
    <g id="text_24">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="46.818359" transform="rotate(-0 183.674286 46.818359)">18×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="46.818359" transform="rotate(-0 183.674286 46.818359)">20×</text>
    </g>
    <g id="text_25">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="46.818359" transform="rotate(-0 215.384 46.818359)">19×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="46.818359" transform="rotate(-0 215.384 46.818359)">23×</text>
    </g>
    <g id="text_26">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="46.818359" transform="rotate(-0 247.093714 46.818359)">27×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="46.818359" transform="rotate(-0 247.093714 46.818359)">32×</text>
    </g>
    <g id="text_27">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="64.818359" transform="rotate(-0 120.254857 64.818359)">13×</text>
    </g>
    <g id="text_28">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="64.818359" transform="rotate(-0 151.964571 64.818359)">17×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="64.818359" transform="rotate(-0 151.964571 64.818359)">19×</text>
    </g>
    <g id="text_29">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="64.818359" transform="rotate(-0 183.674286 64.818359)">18×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="64.818359" transform="rotate(-0 183.674286 64.818359)">17×</text>
    </g>
    <g id="text_30">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="64.818359" transform="rotate(-0 215.384 64.818359)">21×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="64.818359" transform="rotate(-0 215.384 64.818359)">22×</text>
    </g>
    <g id="text_31">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="64.818359" transform="rotate(-0 247.093714 64.818359)">30×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="64.818359" transform="rotate(-0 247.093714 64.818359)">34×</text>
    </g>
    <g id="text_32">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="82.818359" transform="rotate(-0 120.254857 82.818359)">11×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="82.818359" transform="rotate(-0 120.254857 82.818359)">10×</text>
    </g>
    <g id="text_33">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="82.818359" transform="rotate(-0 151.964571 82.818359)">18×</text>
@@ -208,190 +208,190 @@ iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAFjElEQVR4nO3cMY4jVRSG0bKretwaoUFI
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="82.818359" transform="rotate(-0 183.674286 82.818359)">18×</text>
    </g>
    <g id="text_35">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="82.818359" transform="rotate(-0 215.384 82.818359)">25×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="82.818359" transform="rotate(-0 215.384 82.818359)">24×</text>
    </g>
    <g id="text_36">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="82.818359" transform="rotate(-0 247.093714 82.818359)">32×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="82.818359" transform="rotate(-0 247.093714 82.818359)">38×</text>
    </g>
    <g id="text_37">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="100.818359" transform="rotate(-0 120.254857 100.818359)">8.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="100.818359" transform="rotate(-0 120.254857 100.818359)">6.6×</text>
    </g>
    <g id="text_38">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="100.818359" transform="rotate(-0 151.964571 100.818359)">11×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="100.818359" transform="rotate(-0 151.964571 100.818359)">9.6×</text>
    </g>
    <g id="text_39">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="100.818359" transform="rotate(-0 183.674286 100.818359)">11×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="100.818359" transform="rotate(-0 183.674286 100.818359)">9.4×</text>
    </g>
    <g id="text_40">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="100.818359" transform="rotate(-0 215.384 100.818359)">12×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="100.818359" transform="rotate(-0 215.384 100.818359)">10×</text>
    </g>
    <g id="text_41">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="100.818359" transform="rotate(-0 247.093714 100.818359)">16×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="100.818359" transform="rotate(-0 247.093714 100.818359)">15×</text>
    </g>
    <g id="text_42">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="118.818359" transform="rotate(-0 120.254857 118.818359)">6.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="118.818359" transform="rotate(-0 120.254857 118.818359)">4.9×</text>
    </g>
    <g id="text_43">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="118.818359" transform="rotate(-0 151.964571 118.818359)">12×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="118.818359" transform="rotate(-0 151.964571 118.818359)">9.9×</text>
    </g>
    <g id="text_44">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="118.818359" transform="rotate(-0 183.674286 118.818359)">12×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="118.818359" transform="rotate(-0 183.674286 118.818359)">9.0×</text>
    </g>
    <g id="text_45">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="118.818359" transform="rotate(-0 215.384 118.818359)">14×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="118.818359" transform="rotate(-0 215.384 118.818359)">11×</text>
    </g>
    <g id="text_46">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="118.818359" transform="rotate(-0 247.093714 118.818359)">19×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="118.818359" transform="rotate(-0 247.093714 118.818359)">17×</text>
    </g>
    <g id="text_47">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="136.818359" transform="rotate(-0 120.254857 136.818359)">6.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="136.818359" transform="rotate(-0 120.254857 136.818359)">4.6×</text>
    </g>
    <g id="text_48">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="136.818359" transform="rotate(-0 151.964571 136.818359)">15×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="136.818359" transform="rotate(-0 151.964571 136.818359)">10×</text>
    </g>
    <g id="text_49">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="136.818359" transform="rotate(-0 183.674286 136.818359)">15×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="136.818359" transform="rotate(-0 183.674286 136.818359)">11×</text>
    </g>
    <g id="text_50">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="136.818359" transform="rotate(-0 215.384 136.818359)">21×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="136.818359" transform="rotate(-0 215.384 136.818359)">15×</text>
    </g>
    <g id="text_51">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="136.818359" transform="rotate(-0 247.093714 136.818359)">24×</text>
    </g>
    <g id="text_52">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="154.818359" transform="rotate(-0 120.254857 154.818359)">8.4×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="154.818359" transform="rotate(-0 120.254857 154.818359)">9.1×</text>
    </g>
    <g id="text_53">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="154.818359" transform="rotate(-0 151.964571 154.818359)">15×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="154.818359" transform="rotate(-0 151.964571 154.818359)">14×</text>
    </g>
    <g id="text_54">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="154.818359" transform="rotate(-0 183.674286 154.818359)">15×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="154.818359" transform="rotate(-0 183.674286 154.818359)">14×</text>
    </g>
    <g id="text_55">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="154.818359" transform="rotate(-0 215.384 154.818359)">16×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="154.818359" transform="rotate(-0 215.384 154.818359)">13×</text>
    </g>
    <g id="text_56">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="154.818359" transform="rotate(-0 247.093714 154.818359)">21×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="154.818359" transform="rotate(-0 247.093714 154.818359)">20×</text>
    </g>
    <g id="text_57">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="172.818359" transform="rotate(-0 120.254857 172.818359)">5.0×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="172.818359" transform="rotate(-0 120.254857 172.818359)">4.7×</text>
    </g>
    <g id="text_58">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="172.818359" transform="rotate(-0 151.964571 172.818359)">12×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="172.818359" transform="rotate(-0 151.964571 172.818359)">10×</text>
    </g>
    <g id="text_59">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="172.818359" transform="rotate(-0 183.674286 172.818359)">13×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="172.818359" transform="rotate(-0 183.674286 172.818359)">11×</text>
    </g>
    <g id="text_60">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="172.818359" transform="rotate(-0 215.384 172.818359)">15×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="172.818359" transform="rotate(-0 215.384 172.818359)">12×</text>
    </g>
    <g id="text_61">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="172.818359" transform="rotate(-0 247.093714 172.818359)">18×</text>
    </g>
    <g id="text_62">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="190.818359" transform="rotate(-0 120.254857 190.818359)">3.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="190.818359" transform="rotate(-0 120.254857 190.818359)">3.0×</text>
    </g>
    <g id="text_63">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="190.818359" transform="rotate(-0 151.964571 190.818359)">8.8×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="190.818359" transform="rotate(-0 151.964571 190.818359)">8.1×</text>
    </g>
    <g id="text_64">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="190.818359" transform="rotate(-0 183.674286 190.818359)">11×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="190.818359" transform="rotate(-0 183.674286 190.818359)">8.5×</text>
    </g>
    <g id="text_65">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="190.818359" transform="rotate(-0 215.384 190.818359)">14×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="190.818359" transform="rotate(-0 215.384 190.818359)">11×</text>
    </g>
    <g id="text_66">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="190.818359" transform="rotate(-0 247.093714 190.818359)">17×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="190.818359" transform="rotate(-0 247.093714 190.818359)">21×</text>
    </g>
    <g id="text_67">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="208.818359" transform="rotate(-0 120.254857 208.818359)">15×</text>
    </g>
    <g id="text_68">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="208.818359" transform="rotate(-0 151.964571 208.818359)">66×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="208.818359" transform="rotate(-0 151.964571 208.818359)">53×</text>
    </g>
    <g id="text_69">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="208.818359" transform="rotate(-0 183.674286 208.818359)">90×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="208.818359" transform="rotate(-0 183.674286 208.818359)">129×</text>
    </g>
    <g id="text_70">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="208.818359" transform="rotate(-0 215.384 208.818359)">126×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="208.818359" transform="rotate(-0 215.384 208.818359)">154×</text>
    </g>
    <g id="text_71">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="208.818359" transform="rotate(-0 247.093714 208.818359)">134×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="208.818359" transform="rotate(-0 247.093714 208.818359)">166×</text>
    </g>
    <g id="text_72">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="226.818359" transform="rotate(-0 120.254857 226.818359)">23×</text>
    </g>
    <g id="text_73">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="226.818359" transform="rotate(-0 151.964571 226.818359)">130×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="226.818359" transform="rotate(-0 151.964571 226.818359)">206×</text>
    </g>
    <g id="text_74">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="226.818359" transform="rotate(-0 183.674286 226.818359)">165×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="226.818359" transform="rotate(-0 183.674286 226.818359)">243×</text>
    </g>
    <g id="text_75">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="226.818359" transform="rotate(-0 215.384 226.818359)">198×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="226.818359" transform="rotate(-0 215.384 226.818359)">274×</text>
    </g>
    <g id="text_76">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="226.818359" transform="rotate(-0 247.093714 226.818359)">205×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="226.818359" transform="rotate(-0 247.093714 226.818359)">288×</text>
    </g>
    <g id="text_77">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="244.818359" transform="rotate(-0 120.254857 244.818359)">60×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="244.818359" transform="rotate(-0 120.254857 244.818359)">52×</text>
    </g>
    <g id="text_78">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="244.818359" transform="rotate(-0 151.964571 244.818359)">246×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="244.818359" transform="rotate(-0 151.964571 244.818359)">428×</text>
    </g>
    <g id="text_79">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="244.818359" transform="rotate(-0 183.674286 244.818359)">314×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="244.818359" transform="rotate(-0 183.674286 244.818359)">462×</text>
    </g>
    <g id="text_80">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="244.818359" transform="rotate(-0 215.384 244.818359)">357×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="244.818359" transform="rotate(-0 215.384 244.818359)">525×</text>
    </g>
    <g id="text_81">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="247.093714" y="244.818359" transform="rotate(-0 247.093714 244.818359)">–</text>
    </g>
    <g id="text_82">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="262.818359" transform="rotate(-0 120.254857 262.818359)">12×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="262.818359" transform="rotate(-0 120.254857 262.818359)">9.8×</text>
    </g>
    <g id="text_83">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="262.818359" transform="rotate(-0 151.964571 262.818359)">16×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="262.818359" transform="rotate(-0 151.964571 262.818359)">17×</text>
    </g>
    <g id="text_84">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="262.818359" transform="rotate(-0 183.674286 262.818359)">16×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="262.818359" transform="rotate(-0 183.674286 262.818359)">14×</text>
    </g>
    <g id="text_85">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="262.818359" transform="rotate(-0 215.384 262.818359)">20×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="262.818359" transform="rotate(-0 215.384 262.818359)">19×</text>
    </g>
    <g id="text_86">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="262.818359" transform="rotate(-0 247.093714 262.818359)">25×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="262.818359" transform="rotate(-0 247.093714 262.818359)">26×</text>
    </g>
    <g id="text_87">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="280.818359" transform="rotate(-0 120.254857 280.818359)">10.0×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="280.818359" transform="rotate(-0 120.254857 280.818359)">7.9×</text>
    </g>
    <g id="text_88">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="280.818359" transform="rotate(-0 151.964571 280.818359)">18×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="280.818359" transform="rotate(-0 151.964571 280.818359)">17×</text>
    </g>
    <g id="text_89">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="280.818359" transform="rotate(-0 183.674286 280.818359)">18×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="280.818359" transform="rotate(-0 183.674286 280.818359)">15×</text>
    </g>
    <g id="text_90">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="280.818359" transform="rotate(-0 215.384 280.818359)">23×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="280.818359" transform="rotate(-0 215.384 280.818359)">24×</text>
    </g>
    <g id="text_91">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="280.818359" transform="rotate(-0 247.093714 280.818359)">29×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="280.818359" transform="rotate(-0 247.093714 280.818359)">31×</text>
    </g>
    <g id="text_92">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="298.818359" transform="rotate(-0 120.254857 298.818359)">8.7×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="120.254857" y="298.818359" transform="rotate(-0 120.254857 298.818359)">7.3×</text>
    </g>
    <g id="text_93">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="298.818359" transform="rotate(-0 151.964571 298.818359)">23×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="151.964571" y="298.818359" transform="rotate(-0 151.964571 298.818359)">19×</text>
    </g>
    <g id="text_94">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="298.818359" transform="rotate(-0 183.674286 298.818359)">24×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="298.818359" transform="rotate(-0 183.674286 298.818359)">20×</text>
    </g>
    <g id="text_95">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="298.818359" transform="rotate(-0 215.384 298.818359)">33×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="215.384" y="298.818359" transform="rotate(-0 215.384 298.818359)">32×</text>
    </g>
    <g id="text_96">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="298.818359" transform="rotate(-0 247.093714 298.818359)">38×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="247.093714" y="298.818359" transform="rotate(-0 247.093714 298.818359)">42×</text>
    </g>
    <g id="text_97">
     <text style="font-size: 8.5px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="183.674286" y="30" transform="rotate(-0 183.674286 30)">frax vs Articulus C++, 1T</text>
@@ -406,9 +406,9 @@ L 272.461486 36
 z
 " style="fill: #ffffff"/>
    </g>
-   <g clip-path="url(#pd298ea8e74)">
+   <g clip-path="url(#p45223bcfca)">
     <image xlink:href="data:image/png;base64,
-iVBORw0KGgoAAAANSUhEUgAAAN0AAAF3CAYAAAAhNE4mAAAEzElEQVR4nO3cwY3UUBRFwXb3ADEwC0iCgEiAaCYRAiEJ9uwRAtRk0NLfnM/zVEVwZfnYu3c8P7+/X4DMdfcAeG1EBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREB7Gnj1++7d7Af+b7y6fdE07Nnw5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooPY0+4Br8H954/dE5Z8+Px194Q111mvsT8dxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EJt1pXOqY9i3bdjx1stx271gybC3AeYTHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFs2FXRoW5vdy9YM+04rmOzwCOig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOog5Nlv482v3gjV/h+0ddhx31lo4AdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxBybLQw7hno5brsXrBn2fGethRMQHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UHMsdnC9c3uBSd37B6wxJ8OYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iDk2W7jedi84t8OxWeAB0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3EHJstHMO+bcd994I1w57vrLVwAqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iDk2Gzhu73ZPWHK//N49YY1js8AjooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqI/QNhgRKWyaNuuAAAAABJRU5ErkJggg==" id="image44d104588f" transform="scale(1 -1) translate(0 -270)" x="272.16" y="-36" width="159.12" height="270"/>
+iVBORw0KGgoAAAANSUhEUgAAAN0AAAF3CAYAAAAhNE4mAAAE30lEQVR4nO3cwW1TQRhGUb/3HBJKIAvSRIrKJtWkIvZpIhIdICQkkEwNs+COx5xTwacnX8/u3x4fv1xOQGafPQD+N6KDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKD2Pnp9X32Bq7Mx9vz7Ak3zUsHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHsfPsAVyfp9f32ROGfLw9z54wxEsHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxBybDVx+fJ89Ycy+1s/i68u32ROGeOkgJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKD2FpXRVd1fJq9YMxix2ZX46WDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYq6KFs6fZy8Yc7nMXjDmuJ+9YIiXDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOog5Nlv4/XP2gjH73ewFY/78mr1giJcOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iDk2W9gW+2+z959aay3cANFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxBybLRz3sxeMWex462m/m71gyGJfF9YnOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOYY7OFfbHPfDzMXjBk24/ZE4Z46SAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooPYYldQF7WtdQz1tG2zF9w0Lx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQEx3ERAcx0UFMdBATHcREBzHRQUx0EBMdxEQHMdFBTHQQc2w2sJ0fZk/ginjpICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig5joICY6iIkOYqKDmOggJjqIiQ5iooOY6CAmOoiJDmKig9hfGdgUySOPzKcAAAAASUVORK5CYII=" id="image3ca9db0068" transform="scale(1 -1) translate(0 -270)" x="272.16" y="-36" width="159.12" height="270"/>
    </g>
    <g id="matplotlib.axis_3">
     <g id="xtick_6">
@@ -493,163 +493,163 @@ iVBORw0KGgoAAAANSUhEUgAAAN0AAAF3CAYAAAAhNE4mAAAEzElEQVR4nO3cwY3UUBRFwXb3ADEwC0iC
     </g>
    </g>
    <g id="text_104">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="46.818359" transform="rotate(-0 288.316343 46.818359)">1111×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="46.818359" transform="rotate(-0 288.316343 46.818359)">766×</text>
    </g>
    <g id="text_105">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="46.818359" transform="rotate(-0 320.026057 46.818359)">374×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="46.818359" transform="rotate(-0 320.026057 46.818359)">263×</text>
    </g>
    <g id="text_106">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="46.818359" transform="rotate(-0 351.735771 46.818359)">104×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="46.818359" transform="rotate(-0 351.735771 46.818359)">102×</text>
    </g>
    <g id="text_107">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="46.818359" transform="rotate(-0 383.445486 46.818359)">83×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="46.818359" transform="rotate(-0 383.445486 46.818359)">111×</text>
    </g>
    <g id="text_108">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="46.818359" transform="rotate(-0 415.1552 46.818359)">92×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="46.818359" transform="rotate(-0 415.1552 46.818359)">150×</text>
    </g>
    <g id="text_109">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="64.818359" transform="rotate(-0 288.316343 64.818359)">814×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="64.818359" transform="rotate(-0 288.316343 64.818359)">548×</text>
    </g>
    <g id="text_110">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="64.818359" transform="rotate(-0 320.026057 64.818359)">271×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="64.818359" transform="rotate(-0 320.026057 64.818359)">196×</text>
    </g>
    <g id="text_111">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="64.818359" transform="rotate(-0 351.735771 64.818359)">79×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="64.818359" transform="rotate(-0 351.735771 64.818359)">74×</text>
    </g>
    <g id="text_112">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="64.818359" transform="rotate(-0 383.445486 64.818359)">69×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="64.818359" transform="rotate(-0 383.445486 64.818359)">94×</text>
    </g>
    <g id="text_113">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="64.818359" transform="rotate(-0 415.1552 64.818359)">74×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="64.818359" transform="rotate(-0 415.1552 64.818359)">120×</text>
    </g>
    <g id="text_114">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="82.818359" transform="rotate(-0 288.316343 82.818359)">665×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="82.818359" transform="rotate(-0 288.316343 82.818359)">467×</text>
    </g>
    <g id="text_115">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="82.818359" transform="rotate(-0 320.026057 82.818359)">233×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="82.818359" transform="rotate(-0 320.026057 82.818359)">168×</text>
    </g>
    <g id="text_116">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="82.818359" transform="rotate(-0 351.735771 82.818359)">72×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="82.818359" transform="rotate(-0 351.735771 82.818359)">66×</text>
    </g>
    <g id="text_117">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="82.818359" transform="rotate(-0 383.445486 82.818359)">64×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="82.818359" transform="rotate(-0 383.445486 82.818359)">90×</text>
    </g>
    <g id="text_118">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="82.818359" transform="rotate(-0 415.1552 82.818359)">68×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="82.818359" transform="rotate(-0 415.1552 82.818359)">112×</text>
    </g>
    <g id="text_119">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="100.818359" transform="rotate(-0 288.316343 100.818359)">722×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="100.818359" transform="rotate(-0 288.316343 100.818359)">404×</text>
    </g>
    <g id="text_120">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="100.818359" transform="rotate(-0 320.026057 100.818359)">246×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="100.818359" transform="rotate(-0 320.026057 100.818359)">153×</text>
    </g>
    <g id="text_121">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="100.818359" transform="rotate(-0 351.735771 100.818359)">64×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="100.818359" transform="rotate(-0 351.735771 100.818359)">58×</text>
    </g>
    <g id="text_122">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="100.818359" transform="rotate(-0 383.445486 100.818359)">53×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="100.818359" transform="rotate(-0 383.445486 100.818359)">62×</text>
    </g>
    <g id="text_123">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="100.818359" transform="rotate(-0 415.1552 100.818359)">55×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="100.818359" transform="rotate(-0 415.1552 100.818359)">83×</text>
    </g>
    <g id="text_124">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="118.818359" transform="rotate(-0 288.316343 118.818359)">589×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="118.818359" transform="rotate(-0 288.316343 118.818359)">332×</text>
    </g>
    <g id="text_125">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="118.818359" transform="rotate(-0 320.026057 118.818359)">200×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="118.818359" transform="rotate(-0 320.026057 118.818359)">122×</text>
    </g>
    <g id="text_126">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="118.818359" transform="rotate(-0 351.735771 118.818359)">53×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="118.818359" transform="rotate(-0 351.735771 118.818359)">44×</text>
    </g>
    <g id="text_127">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="118.818359" transform="rotate(-0 383.445486 118.818359)">43×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="118.818359" transform="rotate(-0 383.445486 118.818359)">54×</text>
    </g>
    <g id="text_128">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="118.818359" transform="rotate(-0 415.1552 118.818359)">46×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="118.818359" transform="rotate(-0 415.1552 118.818359)">69×</text>
    </g>
    <g id="text_129">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="136.818359" transform="rotate(-0 288.316343 136.818359)">519×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="136.818359" transform="rotate(-0 288.316343 136.818359)">296×</text>
    </g>
    <g id="text_130">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="136.818359" transform="rotate(-0 320.026057 136.818359)">177×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="136.818359" transform="rotate(-0 320.026057 136.818359)">107×</text>
    </g>
    <g id="text_131">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="136.818359" transform="rotate(-0 351.735771 136.818359)">50×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="136.818359" transform="rotate(-0 351.735771 136.818359)">41×</text>
    </g>
    <g id="text_132">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="136.818359" transform="rotate(-0 383.445486 136.818359)">39×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="136.818359" transform="rotate(-0 383.445486 136.818359)">50×</text>
    </g>
    <g id="text_133">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="136.818359" transform="rotate(-0 415.1552 136.818359)">42×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="136.818359" transform="rotate(-0 415.1552 136.818359)">64×</text>
    </g>
    <g id="text_134">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="154.818359" transform="rotate(-0 288.316343 154.818359)">465×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="154.818359" transform="rotate(-0 288.316343 154.818359)">339×</text>
    </g>
    <g id="text_135">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="154.818359" transform="rotate(-0 320.026057 154.818359)">216×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="154.818359" transform="rotate(-0 320.026057 154.818359)">154×</text>
    </g>
    <g id="text_136">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="154.818359" transform="rotate(-0 351.735771 154.818359)">65×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="154.818359" transform="rotate(-0 351.735771 154.818359)">62×</text>
    </g>
    <g id="text_137">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="154.818359" transform="rotate(-0 383.445486 154.818359)">56×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="154.818359" transform="rotate(-0 383.445486 154.818359)">59×</text>
    </g>
    <g id="text_138">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="154.818359" transform="rotate(-0 415.1552 154.818359)">62×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="154.818359" transform="rotate(-0 415.1552 154.818359)">87×</text>
    </g>
    <g id="text_139">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="172.818359" transform="rotate(-0 288.316343 172.818359)">460×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="172.818359" transform="rotate(-0 288.316343 172.818359)">322×</text>
    </g>
    <g id="text_140">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="172.818359" transform="rotate(-0 320.026057 172.818359)">200×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="172.818359" transform="rotate(-0 320.026057 172.818359)">125×</text>
    </g>
    <g id="text_141">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="172.818359" transform="rotate(-0 351.735771 172.818359)">51×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="172.818359" transform="rotate(-0 351.735771 172.818359)">44×</text>
    </g>
    <g id="text_142">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="172.818359" transform="rotate(-0 383.445486 172.818359)">42×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="172.818359" transform="rotate(-0 383.445486 172.818359)">51×</text>
    </g>
    <g id="text_143">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="172.818359" transform="rotate(-0 415.1552 172.818359)">46×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="172.818359" transform="rotate(-0 415.1552 172.818359)">67×</text>
    </g>
    <g id="text_144">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="190.818359" transform="rotate(-0 288.316343 190.818359)">477×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="190.818359" transform="rotate(-0 288.316343 190.818359)">332×</text>
    </g>
    <g id="text_145">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="190.818359" transform="rotate(-0 320.026057 190.818359)">188×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="190.818359" transform="rotate(-0 320.026057 190.818359)">120×</text>
    </g>
    <g id="text_146">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="190.818359" transform="rotate(-0 351.735771 190.818359)">48×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="190.818359" transform="rotate(-0 351.735771 190.818359)">35×</text>
    </g>
    <g id="text_147">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="190.818359" transform="rotate(-0 383.445486 190.818359)">35×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="190.818359" transform="rotate(-0 383.445486 190.818359)">42×</text>
    </g>
    <g id="text_148">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="190.818359" transform="rotate(-0 415.1552 190.818359)">42×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="415.1552" y="190.818359" transform="rotate(-0 415.1552 190.818359)">67×</text>
    </g>
    <g id="text_149">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="208.818359" transform="rotate(-0 288.316343 208.818359)">2008×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="208.818359" transform="rotate(-0 288.316343 208.818359)">1601×</text>
    </g>
    <g id="text_150">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="208.818359" transform="rotate(-0 320.026057 208.818359)">2520×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="208.818359" transform="rotate(-0 320.026057 208.818359)">2632×</text>
    </g>
    <g id="text_151">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="208.818359" transform="rotate(-0 351.735771 208.818359)">2446×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="208.818359" transform="rotate(-0 351.735771 208.818359)">2649×</text>
    </g>
    <g id="text_152">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="383.445486" y="208.818359" transform="rotate(-0 383.445486 208.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="383.445486" y="208.818359" transform="rotate(-0 383.445486 208.818359)">2710×</text>
    </g>
    <g id="text_153">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="415.1552" y="208.818359" transform="rotate(-0 415.1552 208.818359)">–</text>
    </g>
    <g id="text_154">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="226.818359" transform="rotate(-0 288.316343 226.818359)">1518×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="226.818359" transform="rotate(-0 288.316343 226.818359)">1305×</text>
    </g>
    <g id="text_155">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="226.818359" transform="rotate(-0 320.026057 226.818359)">2638×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="226.818359" transform="rotate(-0 320.026057 226.818359)">3078×</text>
    </g>
    <g id="text_156">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="226.818359" transform="rotate(-0 351.735771 226.818359)">2573×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="226.818359" transform="rotate(-0 351.735771 226.818359)">3062×</text>
    </g>
    <g id="text_157">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="383.445486" y="226.818359" transform="rotate(-0 383.445486 226.818359)">–</text>
@@ -658,13 +658,13 @@ iVBORw0KGgoAAAANSUhEUgAAAN0AAAF3CAYAAAAhNE4mAAAEzElEQVR4nO3cwY3UUBRFwXb3ADEwC0iC
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="415.1552" y="226.818359" transform="rotate(-0 415.1552 226.818359)">–</text>
    </g>
    <g id="text_159">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="244.818359" transform="rotate(-0 288.316343 244.818359)">1258×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="288.316343" y="244.818359" transform="rotate(-0 288.316343 244.818359)">1217×</text>
    </g>
    <g id="text_160">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="244.818359" transform="rotate(-0 320.026057 244.818359)">2993×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="320.026057" y="244.818359" transform="rotate(-0 320.026057 244.818359)">3718×</text>
    </g>
    <g id="text_161">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="244.818359" transform="rotate(-0 351.735771 244.818359)">2992×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="351.735771" y="244.818359" transform="rotate(-0 351.735771 244.818359)">3649×</text>
    </g>
    <g id="text_162">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="383.445486" y="244.818359" transform="rotate(-0 383.445486 244.818359)">–</text>
@@ -730,9 +730,9 @@ L 440.522971 36
 z
 " style="fill: #ffffff"/>
    </g>
-   <g clip-path="url(#pcc6c0dd8a2)">
+   <g clip-path="url(#p58e1579bec)">
     <image xlink:href="data:image/png;base64,
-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" id="image94814bd342" transform="scale(1 -1) translate(0 -270)" x="440.64" y="-36" width="158.4" height="270"/>
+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" id="imagee2513e76be" transform="scale(1 -1) translate(0 -270)" x="440.64" y="-36" width="158.4" height="270"/>
    </g>
    <g id="matplotlib.axis_5">
     <g id="xtick_11">
@@ -817,229 +817,229 @@ iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAFq0lEQVR4nO3cPW5kVRRG0bLrle22+REI
     </g>
    </g>
    <g id="text_186">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="46.818359" transform="rotate(-0 456.377829 46.818359)">2.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="46.818359" transform="rotate(-0 456.377829 46.818359)">1.8×</text>
    </g>
    <g id="text_187">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="46.818359" transform="rotate(-0 488.087543 46.818359)">2.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="46.818359" transform="rotate(-0 488.087543 46.818359)">1.4×</text>
    </g>
    <g id="text_188">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="46.818359" transform="rotate(-0 519.797257 46.818359)">2.7×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="46.818359" transform="rotate(-0 519.797257 46.818359)">1.6×</text>
    </g>
    <g id="text_189">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="46.818359" transform="rotate(-0 551.506971 46.818359)">3.7×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="46.818359" transform="rotate(-0 551.506971 46.818359)">2.8×</text>
    </g>
    <g id="text_190">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="46.818359" transform="rotate(-0 583.216686 46.818359)">7.0×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="46.818359" transform="rotate(-0 583.216686 46.818359)">4.0×</text>
    </g>
    <g id="text_191">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="64.818359" transform="rotate(-0 456.377829 64.818359)">1.9×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="64.818359" transform="rotate(-0 456.377829 64.818359)">1.4×</text>
    </g>
    <g id="text_192">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="64.818359" transform="rotate(-0 488.087543 64.818359)">1.8×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="64.818359" transform="rotate(-0 488.087543 64.818359)">1.2×</text>
    </g>
    <g id="text_193">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="64.818359" transform="rotate(-0 519.797257 64.818359)">2.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="64.818359" transform="rotate(-0 519.797257 64.818359)">1.1×</text>
    </g>
    <g id="text_194">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="64.818359" transform="rotate(-0 551.506971 64.818359)">3.1×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="64.818359" transform="rotate(-0 551.506971 64.818359)">2.3×</text>
    </g>
    <g id="text_195">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="64.818359" transform="rotate(-0 583.216686 64.818359)">5.9×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="64.818359" transform="rotate(-0 583.216686 64.818359)">4.4×</text>
    </g>
    <g id="text_196">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="82.818359" transform="rotate(-0 456.377829 82.818359)">2.0×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="82.818359" transform="rotate(-0 456.377829 82.818359)">1.4×</text>
    </g>
    <g id="text_197">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="82.818359" transform="rotate(-0 488.087543 82.818359)">1.7×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="82.818359" transform="rotate(-0 488.087543 82.818359)">1.0×</text>
    </g>
    <g id="text_198">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="82.818359" transform="rotate(-0 519.797257 82.818359)">1.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="82.818359" transform="rotate(-0 519.797257 82.818359)">1.0×</text>
    </g>
    <g id="text_199">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="82.818359" transform="rotate(-0 551.506971 82.818359)">2.3×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="82.818359" transform="rotate(-0 551.506971 82.818359)">2.0×</text>
    </g>
    <g id="text_200">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="82.818359" transform="rotate(-0 583.216686 82.818359)">5.9×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="82.818359" transform="rotate(-0 583.216686 82.818359)">4.8×</text>
    </g>
    <g id="text_201">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="100.818359" transform="rotate(-0 456.377829 100.818359)">2.9×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="100.818359" transform="rotate(-0 456.377829 100.818359)">1.9×</text>
    </g>
    <g id="text_202">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="100.818359" transform="rotate(-0 488.087543 100.818359)">2.8×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="100.818359" transform="rotate(-0 488.087543 100.818359)">1.7×</text>
    </g>
    <g id="text_203">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="100.818359" transform="rotate(-0 519.797257 100.818359)">3.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="100.818359" transform="rotate(-0 519.797257 100.818359)">2.0×</text>
    </g>
    <g id="text_204">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="100.818359" transform="rotate(-0 551.506971 100.818359)">5.9×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="100.818359" transform="rotate(-0 551.506971 100.818359)">4.1×</text>
    </g>
    <g id="text_205">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="100.818359" transform="rotate(-0 583.216686 100.818359)">9.4×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="100.818359" transform="rotate(-0 583.216686 100.818359)">4.8×</text>
    </g>
    <g id="text_206">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="118.818359" transform="rotate(-0 456.377829 118.818359)">2.0×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="118.818359" transform="rotate(-0 456.377829 118.818359)">1.5×</text>
    </g>
    <g id="text_207">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="118.818359" transform="rotate(-0 488.087543 118.818359)">2.7×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="118.818359" transform="rotate(-0 488.087543 118.818359)">1.5×</text>
    </g>
    <g id="text_208">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="118.818359" transform="rotate(-0 519.797257 118.818359)">2.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="118.818359" transform="rotate(-0 519.797257 118.818359)">1.7×</text>
    </g>
    <g id="text_209">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="118.818359" transform="rotate(-0 551.506971 118.818359)">5.4×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="118.818359" transform="rotate(-0 551.506971 118.818359)">2.0×</text>
    </g>
    <g id="text_210">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="118.818359" transform="rotate(-0 583.216686 118.818359)">5.1×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="118.818359" transform="rotate(-0 583.216686 118.818359)">2.9×</text>
    </g>
    <g id="text_211">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="136.818359" transform="rotate(-0 456.377829 136.818359)">2.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="136.818359" transform="rotate(-0 456.377829 136.818359)">1.4×</text>
    </g>
    <g id="text_212">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="136.818359" transform="rotate(-0 488.087543 136.818359)">2.4×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="136.818359" transform="rotate(-0 488.087543 136.818359)">1.5×</text>
    </g>
    <g id="text_213">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="136.818359" transform="rotate(-0 519.797257 136.818359)">2.9×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="136.818359" transform="rotate(-0 519.797257 136.818359)">1.8×</text>
    </g>
    <g id="text_214">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="136.818359" transform="rotate(-0 551.506971 136.818359)">4.1×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="136.818359" transform="rotate(-0 551.506971 136.818359)">1.7×</text>
    </g>
    <g id="text_215">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="136.818359" transform="rotate(-0 583.216686 136.818359)">3.3×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="136.818359" transform="rotate(-0 583.216686 136.818359)">2.4×</text>
    </g>
    <g id="text_216">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="154.818359" transform="rotate(-0 456.377829 154.818359)">2.3×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="154.818359" transform="rotate(-0 456.377829 154.818359)">1.5×</text>
    </g>
    <g id="text_217">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="154.818359" transform="rotate(-0 488.087543 154.818359)">1.7×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="154.818359" transform="rotate(-0 488.087543 154.818359)">1.1×</text>
    </g>
    <g id="text_218">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="154.818359" transform="rotate(-0 519.797257 154.818359)">1.9×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="154.818359" transform="rotate(-0 519.797257 154.818359)">1.2×</text>
    </g>
    <g id="text_219">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="154.818359" transform="rotate(-0 551.506971 154.818359)">2.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="154.818359" transform="rotate(-0 551.506971 154.818359)">2.1×</text>
    </g>
    <g id="text_220">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="154.818359" transform="rotate(-0 583.216686 154.818359)">4.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="154.818359" transform="rotate(-0 583.216686 154.818359)">3.6×</text>
    </g>
    <g id="text_221">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="172.818359" transform="rotate(-0 456.377829 172.818359)">1.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="172.818359" transform="rotate(-0 456.377829 172.818359)">1.1×</text>
    </g>
    <g id="text_222">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="172.818359" transform="rotate(-0 488.087543 172.818359)">1.3×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="172.818359" transform="rotate(-0 488.087543 172.818359)">0.82×</text>
    </g>
    <g id="text_223">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="172.818359" transform="rotate(-0 519.797257 172.818359)">1.3×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="172.818359" transform="rotate(-0 519.797257 172.818359)">0.83×</text>
    </g>
    <g id="text_224">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="172.818359" transform="rotate(-0 551.506971 172.818359)">1.7×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="172.818359" transform="rotate(-0 551.506971 172.818359)">1.5×</text>
    </g>
    <g id="text_225">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="172.818359" transform="rotate(-0 583.216686 172.818359)">3.9×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="172.818359" transform="rotate(-0 583.216686 172.818359)">2.9×</text>
    </g>
    <g id="text_226">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="190.818359" transform="rotate(-0 456.377829 190.818359)">1.1×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="190.818359" transform="rotate(-0 456.377829 190.818359)">0.89×</text>
    </g>
    <g id="text_227">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="190.818359" transform="rotate(-0 488.087543 190.818359)">0.96×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="190.818359" transform="rotate(-0 488.087543 190.818359)">0.61×</text>
    </g>
    <g id="text_228">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="190.818359" transform="rotate(-0 519.797257 190.818359)">1.0×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="190.818359" transform="rotate(-0 519.797257 190.818359)">0.63×</text>
    </g>
    <g id="text_229">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="190.818359" transform="rotate(-0 551.506971 190.818359)">1.8×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="190.818359" transform="rotate(-0 551.506971 190.818359)">1.2×</text>
    </g>
    <g id="text_230">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="190.818359" transform="rotate(-0 583.216686 190.818359)">3.3×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="190.818359" transform="rotate(-0 583.216686 190.818359)">2.1×</text>
    </g>
    <g id="text_231">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="208.818359" transform="rotate(-0 456.377829 208.818359)">0.73×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="208.818359" transform="rotate(-0 456.377829 208.818359)">0.62×</text>
    </g>
    <g id="text_232">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="208.818359" transform="rotate(-0 488.087543 208.818359)">0.75×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="208.818359" transform="rotate(-0 488.087543 208.818359)">0.67×</text>
    </g>
    <g id="text_233">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="208.818359" transform="rotate(-0 519.797257 208.818359)">1.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="208.818359" transform="rotate(-0 519.797257 208.818359)">1.2×</text>
    </g>
    <g id="text_234">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="208.818359" transform="rotate(-0 551.506971 208.818359)">6.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="208.818359" transform="rotate(-0 551.506971 208.818359)">11×</text>
    </g>
    <g id="text_235">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="208.818359" transform="rotate(-0 583.216686 208.818359)">9.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="208.818359" transform="rotate(-0 583.216686 208.818359)">18×</text>
    </g>
    <g id="text_236">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="226.818359" transform="rotate(-0 456.377829 226.818359)">0.44×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="226.818359" transform="rotate(-0 456.377829 226.818359)">0.35×</text>
    </g>
    <g id="text_237">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="226.818359" transform="rotate(-0 488.087543 226.818359)">0.59×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="226.818359" transform="rotate(-0 488.087543 226.818359)">0.48×</text>
    </g>
    <g id="text_238">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="226.818359" transform="rotate(-0 519.797257 226.818359)">1.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="226.818359" transform="rotate(-0 519.797257 226.818359)">1.0×</text>
    </g>
    <g id="text_239">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="226.818359" transform="rotate(-0 551.506971 226.818359)">4.8×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="226.818359" transform="rotate(-0 551.506971 226.818359)">7.3×</text>
    </g>
    <g id="text_240">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="226.818359" transform="rotate(-0 583.216686 226.818359)">8.3×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="226.818359" transform="rotate(-0 583.216686 226.818359)">11×</text>
    </g>
    <g id="text_241">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="244.818359" transform="rotate(-0 456.377829 244.818359)">0.25×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="244.818359" transform="rotate(-0 456.377829 244.818359)">0.19×</text>
    </g>
    <g id="text_242">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="244.818359" transform="rotate(-0 488.087543 244.818359)">0.28×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="244.818359" transform="rotate(-0 488.087543 244.818359)">0.24×</text>
    </g>
    <g id="text_243">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="244.818359" transform="rotate(-0 519.797257 244.818359)">0.75×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="244.818359" transform="rotate(-0 519.797257 244.818359)">0.83×</text>
    </g>
    <g id="text_244">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="244.818359" transform="rotate(-0 551.506971 244.818359)">3.4×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="244.818359" transform="rotate(-0 551.506971 244.818359)">5.9×</text>
    </g>
    <g id="text_245">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="244.818359" transform="rotate(-0 583.216686 244.818359)">7.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="244.818359" transform="rotate(-0 583.216686 244.818359)">11×</text>
    </g>
    <g id="text_246">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="262.818359" transform="rotate(-0 456.377829 262.818359)">1.9×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="262.818359" transform="rotate(-0 456.377829 262.818359)">1.5×</text>
    </g>
    <g id="text_247">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="262.818359" transform="rotate(-0 488.087543 262.818359)">2.4×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="262.818359" transform="rotate(-0 488.087543 262.818359)">1.5×</text>
    </g>
    <g id="text_248">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="262.818359" transform="rotate(-0 519.797257 262.818359)">2.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="262.818359" transform="rotate(-0 519.797257 262.818359)">1.9×</text>
    </g>
    <g id="text_249">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="262.818359" transform="rotate(-0 551.506971 262.818359)">5.4×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="262.818359" transform="rotate(-0 551.506971 262.818359)">4.3×</text>
    </g>
    <g id="text_250">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="262.818359" transform="rotate(-0 583.216686 262.818359)">6.3×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="262.818359" transform="rotate(-0 583.216686 262.818359)">4.1×</text>
    </g>
    <g id="text_251">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="280.818359" transform="rotate(-0 456.377829 280.818359)">1.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="280.818359" transform="rotate(-0 456.377829 280.818359)">1.2×</text>
    </g>
    <g id="text_252">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="280.818359" transform="rotate(-0 488.087543 280.818359)">2.1×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="280.818359" transform="rotate(-0 488.087543 280.818359)">1.5×</text>
    </g>
    <g id="text_253">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="280.818359" transform="rotate(-0 519.797257 280.818359)">2.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="280.818359" transform="rotate(-0 519.797257 280.818359)">1.8×</text>
    </g>
    <g id="text_254">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="280.818359" transform="rotate(-0 551.506971 280.818359)">2.0×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="280.818359" transform="rotate(-0 551.506971 280.818359)">2.2×</text>
    </g>
    <g id="text_255">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="280.818359" transform="rotate(-0 583.216686 280.818359)">4.4×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="280.818359" transform="rotate(-0 583.216686 280.818359)">4.3×</text>
    </g>
    <g id="text_256">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="298.818359" transform="rotate(-0 456.377829 298.818359)">1.7×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="456.377829" y="298.818359" transform="rotate(-0 456.377829 298.818359)">1.3×</text>
    </g>
    <g id="text_257">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="298.818359" transform="rotate(-0 488.087543 298.818359)">2.1×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="488.087543" y="298.818359" transform="rotate(-0 488.087543 298.818359)">1.4×</text>
    </g>
    <g id="text_258">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="298.818359" transform="rotate(-0 519.797257 298.818359)">2.8×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="298.818359" transform="rotate(-0 519.797257 298.818359)">1.8×</text>
    </g>
    <g id="text_259">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="298.818359" transform="rotate(-0 551.506971 298.818359)">2.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="551.506971" y="298.818359" transform="rotate(-0 551.506971 298.818359)">2.5×</text>
    </g>
    <g id="text_260">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="298.818359" transform="rotate(-0 583.216686 298.818359)">4.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="583.216686" y="298.818359" transform="rotate(-0 583.216686 298.818359)">4.4×</text>
    </g>
    <g id="text_261">
     <text style="font-size: 8.5px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="519.797257" y="30" transform="rotate(-0 519.797257 30)">frax vs Articulus C++, f32</text>
@@ -1054,9 +1054,9 @@ L 608.584457 36
 z
 " style="fill: #ffffff"/>
    </g>
-   <g clip-path="url(#p3721dd4a45)">
+   <g clip-path="url(#p333f6d42cf)">
     <image xlink:href="data:image/png;base64,
-iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAFMUlEQVR4nO3csXEeVRSG4X/1ry1pGALPkNgBasIlUAk51VAKRZDQAgEJuSPLY0lLDTfwe7TmeSr4ZmffOdndPnx4f1yAxM30APg/ERyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyE9p9//WN6w5rr3fSCJdvdu+kJS/75/eP0hO+aCwchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyE9svtuR4qvTw9Ti/4rj389tf0hCVne7jWhYOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5C+7bfTW9YcmzX6Qm8Imd7uNaFg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkL78e+f0xvWPH+ZXrDkuNmnJ6zZ76cXrHnzw/SCJS4chAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwENovT4/TGxa9TA9Y83xML1hztodgt+v0giUuHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBDaL8fz9IY1x8kegt1O9hDs9XZ6wZqT7XXhICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg9C+PfwyvYFX5Hg52cPAn/6eXrDEhYOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5C+/QAXpft5jo9Yclx+256whIXDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAh5CJZzu/9pesESFw5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgI7cfz1+kNi47pAWteTvZ9nz5PL1hzsv/XhYOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5C++XmOr1h0ckegr1s0wPWvH0zvWDNl0/TC5a4cBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFo3zbNfVPXsz20ey7H2x+nJyxRG4QEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBD6D3WgMuy67cxlAAAAAElFTkSuQmCC" id="imageba3996379d" transform="scale(1 -1) translate(0 -270)" x="608.4" y="-36" width="158.4" height="270"/>
+iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAE9klEQVR4nO3cwW0UMQCG0ZnsbADBBYkLEaIVaqAxmgTRAOQSZbOpwQc+y8t7Ffwa+RvfvD88fL5uQOJu9gD4nwgOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgIHV+//5i9YczL8+wFY073sxeMOb+fvWDMvtadsdZaWJzgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkLHdnmaveG27afZC27bfsxeMMQNByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHISO7XqZvWHMvtg/4nQ/e8GY1R6uXez8LnZ6YW2Cg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgd25dvszfcuH32gDF/f85eMObPr9kLhrjhICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg9Cx7Ys9VLqcxb7v+cPsBWPefpy9YIgbDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgd237M3jDoOnvAbXv3afaCMZen2QuGuOEgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKD0LE9/p69Ycz1MnvBmJfn2QvGXBd7aPdurYeM3XAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFB6NjuzrM3DFrr4U//tH9ssYeBnQYICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgdGynN7M33LblHtpd7B/8/Dh7wZDFvi6sTXAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHoVfl8iCYgFfa7AAAAABJRU5ErkJggg==" id="image80749396da" transform="scale(1 -1) translate(0 -270)" x="608.4" y="-36" width="158.4" height="270"/>
    </g>
    <g id="matplotlib.axis_7">
     <g id="xtick_16">
@@ -1141,178 +1141,178 @@ iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAFMUlEQVR4nO3csXEeVRSG4X/1ry1pGALP
     </g>
    </g>
    <g id="text_268">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="46.818359" transform="rotate(-0 624.439314 46.818359)">119×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="46.818359" transform="rotate(-0 624.439314 46.818359)">54×</text>
    </g>
    <g id="text_269">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="46.818359" transform="rotate(-0 656.149029 46.818359)">121×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="46.818359" transform="rotate(-0 656.149029 46.818359)">54×</text>
    </g>
    <g id="text_270">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="46.818359" transform="rotate(-0 687.858743 46.818359)">114×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="46.818359" transform="rotate(-0 687.858743 46.818359)">48×</text>
    </g>
    <g id="text_271">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="46.818359" transform="rotate(-0 719.568457 46.818359)">114×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="46.818359" transform="rotate(-0 719.568457 46.818359)">51×</text>
    </g>
    <g id="text_272">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="46.818359" transform="rotate(-0 751.278171 46.818359)">76×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="46.818359" transform="rotate(-0 751.278171 46.818359)">35×</text>
    </g>
    <g id="text_273">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="64.818359" transform="rotate(-0 624.439314 64.818359)">93×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="64.818359" transform="rotate(-0 624.439314 64.818359)">41×</text>
    </g>
    <g id="text_274">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="64.818359" transform="rotate(-0 656.149029 64.818359)">92×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="64.818359" transform="rotate(-0 656.149029 64.818359)">40×</text>
    </g>
    <g id="text_275">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="64.818359" transform="rotate(-0 687.858743 64.818359)">83×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="64.818359" transform="rotate(-0 687.858743 64.818359)">33×</text>
    </g>
    <g id="text_276">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="64.818359" transform="rotate(-0 719.568457 64.818359)">81×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="64.818359" transform="rotate(-0 719.568457 64.818359)">33×</text>
    </g>
    <g id="text_277">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="64.818359" transform="rotate(-0 751.278171 64.818359)">46×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="64.818359" transform="rotate(-0 751.278171 64.818359)">30×</text>
    </g>
    <g id="text_278">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="82.818359" transform="rotate(-0 624.439314 82.818359)">83×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="82.818359" transform="rotate(-0 624.439314 82.818359)">35×</text>
    </g>
    <g id="text_279">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="82.818359" transform="rotate(-0 656.149029 82.818359)">81×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="82.818359" transform="rotate(-0 656.149029 82.818359)">31×</text>
    </g>
    <g id="text_280">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="82.818359" transform="rotate(-0 687.858743 82.818359)">66×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="82.818359" transform="rotate(-0 687.858743 82.818359)">27×</text>
    </g>
    <g id="text_281">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="82.818359" transform="rotate(-0 719.568457 82.818359)">49×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="82.818359" transform="rotate(-0 719.568457 82.818359)">26×</text>
    </g>
    <g id="text_282">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="82.818359" transform="rotate(-0 751.278171 82.818359)">39×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="82.818359" transform="rotate(-0 751.278171 82.818359)">29×</text>
    </g>
    <g id="text_283">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="100.818359" transform="rotate(-0 624.439314 100.818359)">193×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="100.818359" transform="rotate(-0 624.439314 100.818359)">90×</text>
    </g>
    <g id="text_284">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="100.818359" transform="rotate(-0 656.149029 100.818359)">196×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="100.818359" transform="rotate(-0 656.149029 100.818359)">87×</text>
    </g>
    <g id="text_285">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="100.818359" transform="rotate(-0 687.858743 100.818359)">199×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="100.818359" transform="rotate(-0 687.858743 100.818359)">89×</text>
    </g>
    <g id="text_286">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="100.818359" transform="rotate(-0 719.568457 100.818359)">201×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="100.818359" transform="rotate(-0 719.568457 100.818359)">86×</text>
    </g>
    <g id="text_287">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="100.818359" transform="rotate(-0 751.278171 100.818359)">100×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="100.818359" transform="rotate(-0 751.278171 100.818359)">33×</text>
    </g>
    <g id="text_288">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="118.818359" transform="rotate(-0 624.439314 118.818359)">178×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="118.818359" transform="rotate(-0 624.439314 118.818359)">79×</text>
    </g>
    <g id="text_289">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="118.818359" transform="rotate(-0 656.149029 118.818359)">181×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="118.818359" transform="rotate(-0 656.149029 118.818359)">79×</text>
    </g>
    <g id="text_290">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="118.818359" transform="rotate(-0 687.858743 118.818359)">182×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="118.818359" transform="rotate(-0 687.858743 118.818359)">80×</text>
    </g>
    <g id="text_291">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="118.818359" transform="rotate(-0 719.568457 118.818359)">175×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="118.818359" transform="rotate(-0 719.568457 118.818359)">42×</text>
    </g>
    <g id="text_292">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="118.818359" transform="rotate(-0 751.278171 118.818359)">46×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="118.818359" transform="rotate(-0 751.278171 118.818359)">18×</text>
    </g>
    <g id="text_293">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="136.818359" transform="rotate(-0 624.439314 136.818359)">175×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="136.818359" transform="rotate(-0 624.439314 136.818359)">76×</text>
    </g>
    <g id="text_294">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="136.818359" transform="rotate(-0 656.149029 136.818359)">179×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="136.818359" transform="rotate(-0 656.149029 136.818359)">76×</text>
    </g>
    <g id="text_295">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="136.818359" transform="rotate(-0 687.858743 136.818359)">179×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="136.818359" transform="rotate(-0 687.858743 136.818359)">77×</text>
    </g>
    <g id="text_296">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="136.818359" transform="rotate(-0 719.568457 136.818359)">90×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="136.818359" transform="rotate(-0 719.568457 136.818359)">27×</text>
    </g>
    <g id="text_297">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="136.818359" transform="rotate(-0 751.278171 136.818359)">25×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="136.818359" transform="rotate(-0 751.278171 136.818359)">10×</text>
    </g>
    <g id="text_298">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="154.818359" transform="rotate(-0 624.439314 154.818359)">8.7×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="154.818359" transform="rotate(-0 624.439314 154.818359)">8.0×</text>
    </g>
    <g id="text_299">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="154.818359" transform="rotate(-0 656.149029 154.818359)">8.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="154.818359" transform="rotate(-0 656.149029 154.818359)">8.4×</text>
    </g>
    <g id="text_300">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="154.818359" transform="rotate(-0 687.858743 154.818359)">8.8×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="154.818359" transform="rotate(-0 687.858743 154.818359)">15×</text>
    </g>
    <g id="text_301">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="154.818359" transform="rotate(-0 719.568457 154.818359)">20×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="154.818359" transform="rotate(-0 719.568457 154.818359)">19×</text>
    </g>
    <g id="text_302">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="154.818359" transform="rotate(-0 751.278171 154.818359)">33×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="154.818359" transform="rotate(-0 751.278171 154.818359)">19×</text>
    </g>
    <g id="text_303">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="172.818359" transform="rotate(-0 624.439314 172.818359)">9.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="172.818359" transform="rotate(-0 624.439314 172.818359)">8.7×</text>
    </g>
    <g id="text_304">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="172.818359" transform="rotate(-0 656.149029 172.818359)">9.0×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="172.818359" transform="rotate(-0 656.149029 172.818359)">8.7×</text>
    </g>
    <g id="text_305">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="172.818359" transform="rotate(-0 687.858743 172.818359)">9.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="172.818359" transform="rotate(-0 687.858743 172.818359)">13×</text>
    </g>
    <g id="text_306">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="172.818359" transform="rotate(-0 719.568457 172.818359)">15×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="172.818359" transform="rotate(-0 719.568457 172.818359)">17×</text>
    </g>
    <g id="text_307">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="172.818359" transform="rotate(-0 751.278171 172.818359)">26×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="172.818359" transform="rotate(-0 751.278171 172.818359)">20×</text>
    </g>
    <g id="text_308">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="190.818359" transform="rotate(-0 624.439314 190.818359)">13×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="190.818359" transform="rotate(-0 624.439314 190.818359)">11×</text>
    </g>
    <g id="text_309">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="190.818359" transform="rotate(-0 656.149029 190.818359)">10×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="190.818359" transform="rotate(-0 656.149029 190.818359)">9.4×</text>
    </g>
    <g id="text_310">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="190.818359" transform="rotate(-0 687.858743 190.818359)">12×</text>
    </g>
    <g id="text_311">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="190.818359" transform="rotate(-0 719.568457 190.818359)">16×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="190.818359" transform="rotate(-0 719.568457 190.818359)">17×</text>
    </g>
    <g id="text_312">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="190.818359" transform="rotate(-0 751.278171 190.818359)">23×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="190.818359" transform="rotate(-0 751.278171 190.818359)">18×</text>
    </g>
    <g id="text_313">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="208.818359" transform="rotate(-0 624.439314 208.818359)">113×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="624.439314" y="208.818359" transform="rotate(-0 624.439314 208.818359)">–</text>
    </g>
    <g id="text_314">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="208.818359" transform="rotate(-0 656.149029 208.818359)">84×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="656.149029" y="208.818359" transform="rotate(-0 656.149029 208.818359)">–</text>
    </g>
    <g id="text_315">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="208.818359" transform="rotate(-0 687.858743 208.818359)">267×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="687.858743" y="208.818359" transform="rotate(-0 687.858743 208.818359)">–</text>
    </g>
    <g id="text_316">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="208.818359" transform="rotate(-0 719.568457 208.818359)">1466×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="719.568457" y="208.818359" transform="rotate(-0 719.568457 208.818359)">–</text>
    </g>
    <g id="text_317">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="751.278171" y="208.818359" transform="rotate(-0 751.278171 208.818359)">1236×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="751.278171" y="208.818359" transform="rotate(-0 751.278171 208.818359)">–</text>
    </g>
    <g id="text_318">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="226.818359" transform="rotate(-0 624.439314 226.818359)">74×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="624.439314" y="226.818359" transform="rotate(-0 624.439314 226.818359)">–</text>
    </g>
    <g id="text_319">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="226.818359" transform="rotate(-0 656.149029 226.818359)">55×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="656.149029" y="226.818359" transform="rotate(-0 656.149029 226.818359)">–</text>
    </g>
    <g id="text_320">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="226.818359" transform="rotate(-0 687.858743 226.818359)">242×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="687.858743" y="226.818359" transform="rotate(-0 687.858743 226.818359)">–</text>
    </g>
    <g id="text_321">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="719.568457" y="226.818359" transform="rotate(-0 719.568457 226.818359)">1353×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="719.568457" y="226.818359" transform="rotate(-0 719.568457 226.818359)">–</text>
    </g>
    <g id="text_322">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="751.278171" y="226.818359" transform="rotate(-0 751.278171 226.818359)">–</text>
    </g>
    <g id="text_323">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="624.439314" y="244.818359" transform="rotate(-0 624.439314 244.818359)">40×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="624.439314" y="244.818359" transform="rotate(-0 624.439314 244.818359)">–</text>
    </g>
    <g id="text_324">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="656.149029" y="244.818359" transform="rotate(-0 656.149029 244.818359)">54×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="656.149029" y="244.818359" transform="rotate(-0 656.149029 244.818359)">–</text>
    </g>
    <g id="text_325">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="687.858743" y="244.818359" transform="rotate(-0 687.858743 244.818359)">199×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="687.858743" y="244.818359" transform="rotate(-0 687.858743 244.818359)">–</text>
    </g>
    <g id="text_326">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="719.568457" y="244.818359" transform="rotate(-0 719.568457 244.818359)">–</text>
@@ -1378,9 +1378,9 @@ L 776.645943 36
 z
 " style="fill: #ffffff"/>
    </g>
-   <g clip-path="url(#p9fec7341d1)">
+   <g clip-path="url(#p2d976ff038)">
     <image xlink:href="data:image/png;base64,
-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" id="image907a448aea" transform="scale(1 -1) translate(0 -270)" x="776.88" y="-36" width="158.4" height="270"/>
+iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAFwElEQVR4nO3cPY5cRRiG0e72HdtjyT+ARYSEAJFBCDgjYs0sABICiExABAg5QUACnhF4pi9rqICnVOacFby66qcr+47Pnn2yH/jvvPvF7AVjHr03e8GY+2/MXjDkNHsA/J8IDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CC0fXD5YPaGIed9rbu1P/75y+wJY+49nr1gzOnO7AVDvHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBaHt692L2hjFr3YE97Fc/z54w5KfDx7MnjLn+ffaCIV44CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgILR9+ujJ7A1DHt7ZZk8Y8sfNq9kThnz14svZE4Z8v709e8IQLxyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQ2q5ub2dvGHKz77MnvNb+Pp9nTxh0nD1giBcOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CG33Tms1d7HY3tUO7d5d7PseLi5nLxiy2NeFtQkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgILTtsxcMujmfZ08YcrnYYdXlDsH+9nz2giGLfV1Ym+AgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQtvV7e3sDUNOx+PsCUMuFtt7f7VDsIvxdSEkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoPQ9mo/z94w5LSvdVj1at9nTxhyXmzvarxwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQWj74eXL2Rtea9+ens6eMObhh7MXjHnzcvaCIV44CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgILTd7vvsDUPOswcM+ujm19kThjy/vjd7wpjz49kLhnjhICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg9B2cVqrudUO1x6Ox9kLxly+NXvBmDtrHa5dqzZYnOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQtv7lw9mbxiy2FnVw3Zaa/F3L76ePWHMO5/PXjDECwchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEtn/28+wNQ1b7hzjuay3+7PGT2ROGfPPXi9kThqz1a4DFCQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgtF0cj7M3DLm+Xetw7fmw1t7bfZ89YdBae71wEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQehf82RakStPRd8AAAAASUVORK5CYII=" id="imagecf808f5de5" transform="scale(1 -1) translate(0 -270)" x="776.88" y="-36" width="158.4" height="270"/>
    </g>
    <g id="matplotlib.axis_9">
     <g id="xtick_21">
@@ -1465,229 +1465,229 @@ iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAF1klEQVR4nO3cv47UVRyH4dnZH7DsEiKB
     </g>
    </g>
    <g id="text_350">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="46.818359" transform="rotate(-0 792.5008 46.818359)">0.57×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="46.818359" transform="rotate(-0 792.5008 46.818359)">0.22×</text>
    </g>
    <g id="text_351">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="46.818359" transform="rotate(-0 824.210514 46.818359)">0.49×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="46.818359" transform="rotate(-0 824.210514 46.818359)">0.29×</text>
    </g>
    <g id="text_352">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="46.818359" transform="rotate(-0 855.920229 46.818359)">0.53×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="46.818359" transform="rotate(-0 855.920229 46.818359)">0.26×</text>
    </g>
    <g id="text_353">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="46.818359" transform="rotate(-0 887.629943 46.818359)">2.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="46.818359" transform="rotate(-0 887.629943 46.818359)">0.59×</text>
    </g>
    <g id="text_354">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="46.818359" transform="rotate(-0 919.339657 46.818359)">6.0×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="46.818359" transform="rotate(-0 919.339657 46.818359)">1.1×</text>
    </g>
    <g id="text_355">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="64.818359" transform="rotate(-0 792.5008 64.818359)">0.52×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="64.818359" transform="rotate(-0 792.5008 64.818359)">0.26×</text>
    </g>
    <g id="text_356">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="64.818359" transform="rotate(-0 824.210514 64.818359)">0.44×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="64.818359" transform="rotate(-0 824.210514 64.818359)">0.25×</text>
    </g>
    <g id="text_357">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="64.818359" transform="rotate(-0 855.920229 64.818359)">0.47×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="64.818359" transform="rotate(-0 855.920229 64.818359)">0.20×</text>
    </g>
    <g id="text_358">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="64.818359" transform="rotate(-0 887.629943 64.818359)">2.3×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="64.818359" transform="rotate(-0 887.629943 64.818359)">0.54×</text>
    </g>
    <g id="text_359">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="64.818359" transform="rotate(-0 919.339657 64.818359)">4.7×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="64.818359" transform="rotate(-0 919.339657 64.818359)">1.2×</text>
    </g>
    <g id="text_360">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="82.818359" transform="rotate(-0 792.5008 82.818359)">0.33×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="82.818359" transform="rotate(-0 792.5008 82.818359)">0.22×</text>
    </g>
    <g id="text_361">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="82.818359" transform="rotate(-0 824.210514 82.818359)">0.31×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="82.818359" transform="rotate(-0 824.210514 82.818359)">0.21×</text>
    </g>
    <g id="text_362">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="82.818359" transform="rotate(-0 855.920229 82.818359)">0.29×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="82.818359" transform="rotate(-0 855.920229 82.818359)">0.18×</text>
    </g>
    <g id="text_363">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="82.818359" transform="rotate(-0 887.629943 82.818359)">1.0×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="82.818359" transform="rotate(-0 887.629943 82.818359)">0.97×</text>
    </g>
    <g id="text_364">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="82.818359" transform="rotate(-0 919.339657 82.818359)">3.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="82.818359" transform="rotate(-0 919.339657 82.818359)">2.3×</text>
    </g>
    <g id="text_365">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="100.818359" transform="rotate(-0 792.5008 100.818359)">0.75×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="100.818359" transform="rotate(-0 792.5008 100.818359)">0.57×</text>
    </g>
    <g id="text_366">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="100.818359" transform="rotate(-0 824.210514 100.818359)">0.74×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="100.818359" transform="rotate(-0 824.210514 100.818359)">0.61×</text>
    </g>
    <g id="text_367">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="100.818359" transform="rotate(-0 855.920229 100.818359)">0.80×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="100.818359" transform="rotate(-0 855.920229 100.818359)">0.61×</text>
    </g>
    <g id="text_368">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="100.818359" transform="rotate(-0 887.629943 100.818359)">3.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="100.818359" transform="rotate(-0 887.629943 100.818359)">2.1×</text>
    </g>
    <g id="text_369">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="100.818359" transform="rotate(-0 919.339657 100.818359)">6.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="100.818359" transform="rotate(-0 919.339657 100.818359)">2.5×</text>
    </g>
    <g id="text_370">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="118.818359" transform="rotate(-0 792.5008 118.818359)">0.86×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="118.818359" transform="rotate(-0 792.5008 118.818359)">0.65×</text>
    </g>
    <g id="text_371">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="118.818359" transform="rotate(-0 824.210514 118.818359)">0.85×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="118.818359" transform="rotate(-0 824.210514 118.818359)">0.67×</text>
    </g>
    <g id="text_372">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="118.818359" transform="rotate(-0 855.920229 118.818359)">0.96×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="118.818359" transform="rotate(-0 855.920229 118.818359)">0.71×</text>
    </g>
    <g id="text_373">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="118.818359" transform="rotate(-0 887.629943 118.818359)">4.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="118.818359" transform="rotate(-0 887.629943 118.818359)">1.3×</text>
    </g>
    <g id="text_374">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="118.818359" transform="rotate(-0 919.339657 118.818359)">4.1×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="118.818359" transform="rotate(-0 919.339657 118.818359)">1.8×</text>
    </g>
    <g id="text_375">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="136.818359" transform="rotate(-0 792.5008 136.818359)">0.79×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="136.818359" transform="rotate(-0 792.5008 136.818359)">0.60×</text>
    </g>
    <g id="text_376">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="136.818359" transform="rotate(-0 824.210514 136.818359)">0.80×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="136.818359" transform="rotate(-0 824.210514 136.818359)">0.60×</text>
    </g>
    <g id="text_377">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="136.818359" transform="rotate(-0 855.920229 136.818359)">0.93×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="136.818359" transform="rotate(-0 855.920229 136.818359)">1.1×</text>
    </g>
    <g id="text_378">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="136.818359" transform="rotate(-0 887.629943 136.818359)">2.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="136.818359" transform="rotate(-0 887.629943 136.818359)">2.2×</text>
    </g>
    <g id="text_379">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="136.818359" transform="rotate(-0 919.339657 136.818359)">2.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="136.818359" transform="rotate(-0 919.339657 136.818359)">2.8×</text>
    </g>
    <g id="text_380">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="154.818359" transform="rotate(-0 792.5008 154.818359)">0.19×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="154.818359" transform="rotate(-0 792.5008 154.818359)">0.20×</text>
    </g>
    <g id="text_381">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="154.818359" transform="rotate(-0 824.210514 154.818359)">0.17×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="154.818359" transform="rotate(-0 824.210514 154.818359)">0.18×</text>
    </g>
    <g id="text_382">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="154.818359" transform="rotate(-0 855.920229 154.818359)">0.20×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="154.818359" transform="rotate(-0 855.920229 154.818359)">0.21×</text>
    </g>
    <g id="text_383">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="154.818359" transform="rotate(-0 887.629943 154.818359)">0.67×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="154.818359" transform="rotate(-0 887.629943 154.818359)">0.56×</text>
    </g>
    <g id="text_384">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="154.818359" transform="rotate(-0 919.339657 154.818359)">1.1×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="154.818359" transform="rotate(-0 919.339657 154.818359)">0.96×</text>
    </g>
    <g id="text_385">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="172.818359" transform="rotate(-0 792.5008 172.818359)">0.19×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="172.818359" transform="rotate(-0 792.5008 172.818359)">0.17×</text>
    </g>
    <g id="text_386">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="172.818359" transform="rotate(-0 824.210514 172.818359)">0.18×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="172.818359" transform="rotate(-0 824.210514 172.818359)">0.16×</text>
    </g>
    <g id="text_387">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="172.818359" transform="rotate(-0 855.920229 172.818359)">0.22×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="172.818359" transform="rotate(-0 855.920229 172.818359)">0.13×</text>
    </g>
    <g id="text_388">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="172.818359" transform="rotate(-0 887.629943 172.818359)">0.75×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="172.818359" transform="rotate(-0 887.629943 172.818359)">0.53×</text>
    </g>
    <g id="text_389">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="172.818359" transform="rotate(-0 919.339657 172.818359)">1.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="172.818359" transform="rotate(-0 919.339657 172.818359)">1.0×</text>
    </g>
    <g id="text_390">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="190.818359" transform="rotate(-0 792.5008 190.818359)">0.14×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="190.818359" transform="rotate(-0 792.5008 190.818359)">0.12×</text>
    </g>
    <g id="text_391">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="190.818359" transform="rotate(-0 824.210514 190.818359)">0.12×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="190.818359" transform="rotate(-0 824.210514 190.818359)">0.11×</text>
    </g>
    <g id="text_392">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="190.818359" transform="rotate(-0 855.920229 190.818359)">0.14×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="190.818359" transform="rotate(-0 855.920229 190.818359)">0.10×</text>
    </g>
    <g id="text_393">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="190.818359" transform="rotate(-0 887.629943 190.818359)">0.66×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="190.818359" transform="rotate(-0 887.629943 190.818359)">0.64×</text>
    </g>
    <g id="text_394">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="190.818359" transform="rotate(-0 919.339657 190.818359)">1.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="190.818359" transform="rotate(-0 919.339657 190.818359)">0.97×</text>
    </g>
    <g id="text_395">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="208.818359" transform="rotate(-0 792.5008 208.818359)">0.13×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="208.818359" transform="rotate(-0 792.5008 208.818359)">0.12×</text>
    </g>
    <g id="text_396">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="208.818359" transform="rotate(-0 824.210514 208.818359)">0.09×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="208.818359" transform="rotate(-0 824.210514 208.818359)">0.10×</text>
    </g>
    <g id="text_397">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="208.818359" transform="rotate(-0 855.920229 208.818359)">0.09×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="208.818359" transform="rotate(-0 855.920229 208.818359)">0.14×</text>
    </g>
    <g id="text_398">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="208.818359" transform="rotate(-0 887.629943 208.818359)">0.47×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="208.818359" transform="rotate(-0 887.629943 208.818359)">0.75×</text>
    </g>
    <g id="text_399">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="208.818359" transform="rotate(-0 919.339657 208.818359)">0.76×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="208.818359" transform="rotate(-0 919.339657 208.818359)">1.4×</text>
    </g>
    <g id="text_400">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="226.818359" transform="rotate(-0 792.5008 226.818359)">0.12×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="226.818359" transform="rotate(-0 792.5008 226.818359)">0.15×</text>
    </g>
    <g id="text_401">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="226.818359" transform="rotate(-0 824.210514 226.818359)">0.09×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="226.818359" transform="rotate(-0 824.210514 226.818359)">0.12×</text>
    </g>
    <g id="text_402">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="226.818359" transform="rotate(-0 855.920229 226.818359)">0.13×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="226.818359" transform="rotate(-0 855.920229 226.818359)">0.12×</text>
    </g>
    <g id="text_403">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="226.818359" transform="rotate(-0 887.629943 226.818359)">0.78×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="226.818359" transform="rotate(-0 887.629943 226.818359)">0.84×</text>
    </g>
    <g id="text_404">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="226.818359" transform="rotate(-0 919.339657 226.818359)">1.4×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="226.818359" transform="rotate(-0 919.339657 226.818359)">1.1×</text>
    </g>
    <g id="text_405">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="244.818359" transform="rotate(-0 792.5008 244.818359)">0.09×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="244.818359" transform="rotate(-0 792.5008 244.818359)">0.10×</text>
    </g>
    <g id="text_406">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="244.818359" transform="rotate(-0 824.210514 244.818359)">0.06×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="244.818359" transform="rotate(-0 824.210514 244.818359)">0.07×</text>
    </g>
    <g id="text_407">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="244.818359" transform="rotate(-0 855.920229 244.818359)">0.12×</text>
    </g>
    <g id="text_408">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="244.818359" transform="rotate(-0 887.629943 244.818359)">0.62×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="244.818359" transform="rotate(-0 887.629943 244.818359)">0.73×</text>
    </g>
    <g id="text_409">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="244.818359" transform="rotate(-0 919.339657 244.818359)">1.4×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="244.818359" transform="rotate(-0 919.339657 244.818359)">1.1×</text>
    </g>
    <g id="text_410">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="262.818359" transform="rotate(-0 792.5008 262.818359)">0.69×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="262.818359" transform="rotate(-0 792.5008 262.818359)">0.54×</text>
    </g>
    <g id="text_411">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="262.818359" transform="rotate(-0 824.210514 262.818359)">0.69×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="262.818359" transform="rotate(-0 824.210514 262.818359)">0.55×</text>
    </g>
    <g id="text_412">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="262.818359" transform="rotate(-0 855.920229 262.818359)">0.81×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="262.818359" transform="rotate(-0 855.920229 262.818359)">0.91×</text>
    </g>
    <g id="text_413">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="262.818359" transform="rotate(-0 887.629943 262.818359)">4.7×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="262.818359" transform="rotate(-0 887.629943 262.818359)">4.3×</text>
    </g>
    <g id="text_414">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="262.818359" transform="rotate(-0 919.339657 262.818359)">5.8×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="262.818359" transform="rotate(-0 919.339657 262.818359)">4.4×</text>
    </g>
    <g id="text_415">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="280.818359" transform="rotate(-0 792.5008 280.818359)">0.87×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="280.818359" transform="rotate(-0 792.5008 280.818359)">0.86×</text>
    </g>
    <g id="text_416">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="280.818359" transform="rotate(-0 824.210514 280.818359)">0.88×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="280.818359" transform="rotate(-0 824.210514 280.818359)">0.90×</text>
    </g>
    <g id="text_417">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="280.818359" transform="rotate(-0 855.920229 280.818359)">1.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="280.818359" transform="rotate(-0 855.920229 280.818359)">1.3×</text>
    </g>
    <g id="text_418">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="280.818359" transform="rotate(-0 887.629943 280.818359)">4.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="280.818359" transform="rotate(-0 887.629943 280.818359)">4.1×</text>
    </g>
    <g id="text_419">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="280.818359" transform="rotate(-0 919.339657 280.818359)">9.1×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="280.818359" transform="rotate(-0 919.339657 280.818359)">7.9×</text>
    </g>
    <g id="text_420">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="792.5008" y="298.818359" transform="rotate(-0 792.5008 298.818359)">1.0×</text>
    </g>
    <g id="text_421">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="298.818359" transform="rotate(-0 824.210514 298.818359)">1.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="824.210514" y="298.818359" transform="rotate(-0 824.210514 298.818359)">1.1×</text>
    </g>
    <g id="text_422">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="298.818359" transform="rotate(-0 855.920229 298.818359)">2.6×</text>
    </g>
    <g id="text_423">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="298.818359" transform="rotate(-0 887.629943 298.818359)">6.3×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="887.629943" y="298.818359" transform="rotate(-0 887.629943 298.818359)">7.1×</text>
    </g>
    <g id="text_424">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="298.818359" transform="rotate(-0 919.339657 298.818359)">14×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="919.339657" y="298.818359" transform="rotate(-0 919.339657 298.818359)">13×</text>
    </g>
    <g id="text_425">
     <text style="font-size: 8.5px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="855.920229" y="30" transform="rotate(-0 855.920229 30)">GRiD C++ vs Articulus C++, f32</text>
@@ -1702,9 +1702,9 @@ L 944.707429 36
 z
 " style="fill: #ffffff"/>
    </g>
-   <g clip-path="url(#p9384d5d325)">
+   <g clip-path="url(#p5b0dee90f6)">
     <image xlink:href="data:image/png;base64,
-iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAE5klEQVR4nO3cTWoUURiGUSsWgk1mkkA3kmEL4g+4AzeRLTtzAeIKsoAERFOu4U6eS6XPWcFL0099s7ucTsftFZC4mj0ALongICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkLr3d372RtetttvsxeMufk6e8GYw+3sBUNcOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CC0zh7w4j38nL1gzLuPsxeMeXyYvWCICwchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEltPpuM0eAZfChYOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgILR+/3CevWHIMnvAoN9Pj7MnjDnfz14wZvs3e8EQFw5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgIreuyr6dVX+9s7/lwmD1hyK+/O3u49u3N7AVDXDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgtJxOx232CLgULhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQWu8/f5q9YcjevhB7e2X3x/WX2RPGXB9nLxiyt/8v7JrgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkLrn+fn2RuGXC3L7AlDtm1nT8EuO/sGX72ZvWDIzn5d2DfBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIT+A0kcHYysREDtAAAAAElFTkSuQmCC" id="image1dca777217" transform="scale(1 -1) translate(0 -270)" x="944.64" y="-36" width="158.4" height="270"/>
+iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAFOklEQVR4nO3csY5VZRiGUc6wBwecaBQoJExiRyLGSpJpuQNvmg6taEmMBY02EhNIHGZ7DX/h82WHta7gzcl+ztf9p+vrF/sd/j9XL6cXrPnm2fSCNecPphcsOZseAJ8TwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEtukBq76/uD89Ycnv7/+YnrDm/qPpBWtOx7oZx1oLByc4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg9D2/MvL6Q1Lzk7TCxb9/XZ6wZrHP00vWPPhr+kFS1w4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgIHR68uS7fXoEfC5cOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CG2/PP9hesOS0/SARb+ePZyesOby6fSCNecPphcsceEgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKD0Haz79MblhztIdgfb/6cnrDkzYcvpies2b+dXrDEhYOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5C23Y62tOqx3L3aL/vxcPpBWvuXU4vWOLCQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEByHBQUhwEBIchAQHIcFBSHAQEhyEBAchwUFIcBASHIQEB6Ht6uJiesOS89Ox/iO2s2M9BPvbu1fTE9ZcvZxesORYXy8cnOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQtu/+z69Ycntfjs9Ycl+sP+0n7/6enrCktf/vJuesORYXwMcnOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQtvH22M9rHp3esCim4M9tPvx9tP0hDUH+yBcOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CAkOAgJDkKCg5DgICQ4CAkOQoKDkOAgJDgICQ5CgoOQ4CD0H9xbLZ5SUsaeAAAAAElFTkSuQmCC" id="image296a3ba167" transform="scale(1 -1) translate(0 -270)" x="944.64" y="-36" width="158.4" height="270"/>
    </g>
    <g id="matplotlib.axis_11">
     <g id="xtick_26">
@@ -1789,94 +1789,94 @@ iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAE5klEQVR4nO3cTWoUURiGUSsWgk1mkkA3
     </g>
    </g>
    <g id="text_432">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="46.818359" transform="rotate(-0 960.562286 46.818359)">0.61×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="46.818359" transform="rotate(-0 960.562286 46.818359)">0.40×</text>
    </g>
    <g id="text_433">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="46.818359" transform="rotate(-0 992.272 46.818359)">0.58×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="46.818359" transform="rotate(-0 992.272 46.818359)">0.37×</text>
    </g>
    <g id="text_434">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="46.818359" transform="rotate(-0 1023.981714 46.818359)">0.61×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="46.818359" transform="rotate(-0 1023.981714 46.818359)">0.33×</text>
    </g>
    <g id="text_435">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="46.818359" transform="rotate(-0 1055.691429 46.818359)">2.3×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="46.818359" transform="rotate(-0 1055.691429 46.818359)">0.71×</text>
    </g>
    <g id="text_436">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="46.818359" transform="rotate(-0 1087.401143 46.818359)">5.4×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="46.818359" transform="rotate(-0 1087.401143 46.818359)">1.2×</text>
    </g>
    <g id="text_437">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="64.818359" transform="rotate(-0 960.562286 64.818359)">0.53×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="64.818359" transform="rotate(-0 960.562286 64.818359)">0.32×</text>
    </g>
    <g id="text_438">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="64.818359" transform="rotate(-0 992.272 64.818359)">0.50×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="64.818359" transform="rotate(-0 992.272 64.818359)">0.30×</text>
    </g>
    <g id="text_439">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="64.818359" transform="rotate(-0 1023.981714 64.818359)">0.52×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="64.818359" transform="rotate(-0 1023.981714 64.818359)">0.24×</text>
    </g>
    <g id="text_440">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="64.818359" transform="rotate(-0 1055.691429 64.818359)">2.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="64.818359" transform="rotate(-0 1055.691429 64.818359)">0.58×</text>
    </g>
    <g id="text_441">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="64.818359" transform="rotate(-0 1087.401143 64.818359)">4.5×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="64.818359" transform="rotate(-0 1087.401143 64.818359)">1.2×</text>
    </g>
    <g id="text_442">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="960.562286" y="82.818359" transform="rotate(-0 960.562286 82.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="82.818359" transform="rotate(-0 960.562286 82.818359)">0.27×</text>
    </g>
    <g id="text_443">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="992.272" y="82.818359" transform="rotate(-0 992.272 82.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="82.818359" transform="rotate(-0 992.272 82.818359)">0.23×</text>
    </g>
    <g id="text_444">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="1023.981714" y="82.818359" transform="rotate(-0 1023.981714 82.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="82.818359" transform="rotate(-0 1023.981714 82.818359)">0.21×</text>
    </g>
    <g id="text_445">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="1055.691429" y="82.818359" transform="rotate(-0 1055.691429 82.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="82.818359" transform="rotate(-0 1055.691429 82.818359)">0.96×</text>
    </g>
    <g id="text_446">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="1087.401143" y="82.818359" transform="rotate(-0 1087.401143 82.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="82.818359" transform="rotate(-0 1087.401143 82.818359)">2.4×</text>
    </g>
    <g id="text_447">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="100.818359" transform="rotate(-0 960.562286 100.818359)">0.80×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="100.818359" transform="rotate(-0 960.562286 100.818359)">0.62×</text>
    </g>
    <g id="text_448">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="100.818359" transform="rotate(-0 992.272 100.818359)">0.75×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="100.818359" transform="rotate(-0 992.272 100.818359)">0.61×</text>
    </g>
    <g id="text_449">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="100.818359" transform="rotate(-0 1023.981714 100.818359)">0.82×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="100.818359" transform="rotate(-0 1023.981714 100.818359)">0.61×</text>
    </g>
    <g id="text_450">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="100.818359" transform="rotate(-0 1055.691429 100.818359)">3.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="100.818359" transform="rotate(-0 1055.691429 100.818359)">2.0×</text>
    </g>
    <g id="text_451">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="100.818359" transform="rotate(-0 1087.401143 100.818359)">6.1×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="100.818359" transform="rotate(-0 1087.401143 100.818359)">2.8×</text>
    </g>
    <g id="text_452">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="118.818359" transform="rotate(-0 960.562286 118.818359)">0.87×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="118.818359" transform="rotate(-0 960.562286 118.818359)">0.68×</text>
    </g>
    <g id="text_453">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="118.818359" transform="rotate(-0 992.272 118.818359)">0.85×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="118.818359" transform="rotate(-0 992.272 118.818359)">0.67×</text>
    </g>
    <g id="text_454">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="118.818359" transform="rotate(-0 1023.981714 118.818359)">0.97×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="118.818359" transform="rotate(-0 1023.981714 118.818359)">0.71×</text>
    </g>
    <g id="text_455">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="118.818359" transform="rotate(-0 1055.691429 118.818359)">4.4×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="118.818359" transform="rotate(-0 1055.691429 118.818359)">1.3×</text>
    </g>
    <g id="text_456">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="118.818359" transform="rotate(-0 1087.401143 118.818359)">4.0×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="118.818359" transform="rotate(-0 1087.401143 118.818359)">2.0×</text>
    </g>
    <g id="text_457">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="960.562286" y="136.818359" transform="rotate(-0 960.562286 136.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="136.818359" transform="rotate(-0 960.562286 136.818359)">0.62×</text>
    </g>
    <g id="text_458">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="992.272" y="136.818359" transform="rotate(-0 992.272 136.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="136.818359" transform="rotate(-0 992.272 136.818359)">0.61×</text>
    </g>
    <g id="text_459">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="1023.981714" y="136.818359" transform="rotate(-0 1023.981714 136.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="136.818359" transform="rotate(-0 1023.981714 136.818359)">1.1×</text>
    </g>
    <g id="text_460">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="1055.691429" y="136.818359" transform="rotate(-0 1055.691429 136.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="136.818359" transform="rotate(-0 1055.691429 136.818359)">2.1×</text>
    </g>
    <g id="text_461">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="1087.401143" y="136.818359" transform="rotate(-0 1087.401143 136.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="136.818359" transform="rotate(-0 1087.401143 136.818359)">2.8×</text>
    </g>
    <g id="text_462">
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="960.562286" y="154.818359" transform="rotate(-0 960.562286 154.818359)">–</text>
@@ -1969,49 +1969,49 @@ iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAE5klEQVR4nO3cTWoUURiGUSsWgk1mkkA3
     <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="1087.401143" y="244.818359" transform="rotate(-0 1087.401143 244.818359)">–</text>
    </g>
    <g id="text_492">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="262.818359" transform="rotate(-0 960.562286 262.818359)">0.98×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="262.818359" transform="rotate(-0 960.562286 262.818359)">0.72×</text>
    </g>
    <g id="text_493">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="262.818359" transform="rotate(-0 992.272 262.818359)">0.97×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="262.818359" transform="rotate(-0 992.272 262.818359)">0.70×</text>
    </g>
    <g id="text_494">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="262.818359" transform="rotate(-0 1023.981714 262.818359)">1.1×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="262.818359" transform="rotate(-0 1023.981714 262.818359)">0.96×</text>
    </g>
    <g id="text_495">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="262.818359" transform="rotate(-0 1055.691429 262.818359)">5.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="262.818359" transform="rotate(-0 1055.691429 262.818359)">3.7×</text>
    </g>
    <g id="text_496">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="262.818359" transform="rotate(-0 1087.401143 262.818359)">6.3×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="262.818359" transform="rotate(-0 1087.401143 262.818359)">4.3×</text>
    </g>
    <g id="text_497">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="280.818359" transform="rotate(-0 960.562286 280.818359)">1.1×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="280.818359" transform="rotate(-0 960.562286 280.818359)">0.92×</text>
    </g>
    <g id="text_498">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="280.818359" transform="rotate(-0 992.272 280.818359)">1.0×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="280.818359" transform="rotate(-0 992.272 280.818359)">0.91×</text>
    </g>
    <g id="text_499">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="280.818359" transform="rotate(-0 1023.981714 280.818359)">1.6×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="280.818359" transform="rotate(-0 1023.981714 280.818359)">1.1×</text>
    </g>
    <g id="text_500">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="280.818359" transform="rotate(-0 1055.691429 280.818359)">6.2×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="280.818359" transform="rotate(-0 1055.691429 280.818359)">4.2×</text>
    </g>
    <g id="text_501">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="280.818359" transform="rotate(-0 1087.401143 280.818359)">13×</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="280.818359" transform="rotate(-0 1087.401143 280.818359)">8.2×</text>
    </g>
    <g id="text_502">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="960.562286" y="298.818359" transform="rotate(-0 960.562286 298.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="960.562286" y="298.818359" transform="rotate(-0 960.562286 298.818359)">1.0×</text>
    </g>
    <g id="text_503">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="992.272" y="298.818359" transform="rotate(-0 992.272 298.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="992.272" y="298.818359" transform="rotate(-0 992.272 298.818359)">1.0×</text>
    </g>
    <g id="text_504">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="1023.981714" y="298.818359" transform="rotate(-0 1023.981714 298.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="298.818359" transform="rotate(-0 1023.981714 298.818359)">2.3×</text>
    </g>
    <g id="text_505">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="1055.691429" y="298.818359" transform="rotate(-0 1055.691429 298.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1055.691429" y="298.818359" transform="rotate(-0 1055.691429 298.818359)">7.6×</text>
    </g>
    <g id="text_506">
-    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #c3c2b7" x="1087.401143" y="298.818359" transform="rotate(-0 1087.401143 298.818359)">–</text>
+    <text style="font-size: 7px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1087.401143" y="298.818359" transform="rotate(-0 1087.401143 298.818359)">11×</text>
    </g>
    <g id="text_507">
     <text style="font-size: 8.5px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #f0efec" x="1023.981714" y="30" transform="rotate(-0 1023.981714 30)">GRiD Torch vs Articulus Torch, f32</text>
@@ -2023,22 +2023,22 @@ iVBORw0KGgoAAAANSUhEUgAAANwAAAF3CAYAAADO9iUYAAAE5klEQVR4nO3cTWoUURiGUSsWgk1mkkA3
   </g>
  </g>
  <defs>
-  <clipPath id="p80e3e74919">
+  <clipPath id="p572f5d3899">
    <rect x="104.4" y="36" width="158.548571" height="270"/>
   </clipPath>
-  <clipPath id="pd298ea8e74">
+  <clipPath id="p45223bcfca">
    <rect x="272.461486" y="36" width="158.548571" height="270"/>
   </clipPath>
-  <clipPath id="pcc6c0dd8a2">
+  <clipPath id="p58e1579bec">
    <rect x="440.522971" y="36" width="158.548571" height="270"/>
   </clipPath>
-  <clipPath id="p3721dd4a45">
+  <clipPath id="p333f6d42cf">
    <rect x="608.584457" y="36" width="158.548571" height="270"/>
   </clipPath>
-  <clipPath id="p9fec7341d1">
+  <clipPath id="p2d976ff038">
    <rect x="776.645943" y="36" width="158.548571" height="270"/>
   </clipPath>
-  <clipPath id="p9384d5d325">
+  <clipPath id="p5b0dee90f6">
    <rect x="944.707429" y="36" width="158.548571" height="270"/>
   </clipPath>
  </defs>
