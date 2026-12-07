@@ -144,7 +144,8 @@ namespace articulus::simd
             }
             const int nv = model.nv();
             const std::size_t B = d.B, N = d.N, K = d.K;
-            std::vector<T> u_buf(B * N, T(0));
+            T* u_buf = d.Dq;
+            std::fill_n(u_buf, B * N, T(0));
             workspace.parallel_for_dynamic(static_cast<int>(B), [&](int index, int worker) {
                 const std::size_t robot = static_cast<std::size_t>(index);
                 T* vectors = nullptr;
@@ -154,12 +155,12 @@ namespace articulus::simd
                 }
                 gather(lambda, K, robot, vectors);
                 articulus::detail::direct_multiplier_lift(direct, vectors, vectors + K);
-                scatter(u_buf.data(), N, robot, vectors + K);
+                scatter(u_buf, N, robot, vectors + K);
             });
             std::fill(d.R2q, d.R2q + B * K * N, T(0));
             constraint_run(model, workspace, set, settings, q, static_cast<const T*>(nullptr),
                 false, ConstraintExternal<T> { }, [&](auto& context, auto& block, int) {
-                    const T* pack_u = block.input(u_buf.data(), nv);
+                    const T* pack_u = block.input(u_buf, nv);
                     articulus::detail::algorithm_core::redundant_multiplier_local_derivatives(
                         context, pack_u, lambda, d.R2q);
                 });

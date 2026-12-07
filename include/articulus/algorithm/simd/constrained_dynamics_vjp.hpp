@@ -68,8 +68,7 @@ namespace articulus::simd
         template <class T, int Width>
         void project_cotangents(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
-            ConstraintBatch<T>& d, const T* given, T* projected,
-            bool* has_redundant_eta = nullptr)
+            ConstraintBatch<T>& d, const T* given, T* projected, bool* has_redundant_eta = nullptr)
         {
             const std::size_t B = d.B, K = d.K;
             constraint_maps(model, workspace, set, settings, q, d);
@@ -124,8 +123,10 @@ namespace articulus::simd
                 return;
             }
             const std::size_t B = d.B, N = d.N, K = d.K;
-            std::vector<T> u_buf(B * N, T(0));
-            std::vector<T> eta_buf(B * K, T(0));
+            T* eta_buf = d.extra;
+            T* u_buf = d.extra + B * K;
+            std::fill_n(eta_buf, B * K, T(0));
+            std::fill_n(u_buf, B * N, T(0));
             workspace.parallel_for_dynamic(static_cast<int>(B), [&](int index, int worker) {
                 const std::size_t robot = static_cast<std::size_t>(index);
                 T* vectors = nullptr;
@@ -142,11 +143,11 @@ namespace articulus::simd
                 }
                 gather(lambda, K, robot, bar);
                 articulus::detail::direct_multiplier_lift(direct, bar, u);
-                scatter(u_buf.data(), N, robot, u);
-                scatter(eta_buf.data(), K, robot, eta);
+                scatter(u_buf, N, robot, u);
+                scatter(eta_buf, K, robot, eta);
             });
             add_redundant_vjp_pass(
-                model, workspace, set, settings, q, u_buf.data(), lambda, eta_buf.data(), q_bar);
+                model, workspace, set, settings, q, u_buf, lambda, eta_buf, q_bar);
         }
 
         template <class T, int Width>
@@ -161,7 +162,10 @@ namespace articulus::simd
             if (settings.solver == ConstraintSolver::Direct) {
                 // The cotangent on the forward's own factors: K (tau_bar, y) = (a_bar,
                 // -lambda_bar), w2 = -y.
-                auto d = constraint_batch(model, workspace, set, q, 2 * B);
+                const std::size_t redundant_extra
+                    = B * (static_cast<std::size_t>(m) + static_cast<std::size_t>(nv));
+                auto d = constraint_batch(
+                    model, workspace, set, q, std::max<std::size_t>(2 * B, redundant_extra));
                 T* w2 = workspace.constraint_values(1, m);
                 bool has_eta = false;
                 const DirectCotangent<T> cotangent { a_bar, lambda_bar, tau_bar, w2, &has_eta };
@@ -236,8 +240,8 @@ namespace articulus::simd
             };
             ConstraintResult<T> result = run(lambda_bar);
             if (lambda_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
-                auto d
-                    = constraint_batch(model, workspace, set, q, B * static_cast<std::size_t>(m));
+                auto d = constraint_batch(model, workspace, set, q,
+                    B * (static_cast<std::size_t>(m) + static_cast<std::size_t>(nv)));
                 bool has_eta = false;
                 project_cotangents(
                     model, workspace, set, settings, q, d, lambda_bar, d.extra, &has_eta);
@@ -260,7 +264,10 @@ namespace articulus::simd
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
             const std::size_t count = B * static_cast<std::size_t>(nv);
             if (settings.solver == ConstraintSolver::Direct) {
-                auto d = constraint_batch(model, workspace, set, q, 2 * B + count);
+                const std::size_t redundant_extra
+                    = B * (static_cast<std::size_t>(m) + static_cast<std::size_t>(nv));
+                auto d = constraint_batch(model, workspace, set, q,
+                    std::max<std::size_t>(2 * B + count, redundant_extra));
                 T* W1 = d.extra + 2 * B;
                 T* w2 = workspace.constraint_values(1, m);
                 bool has_eta = false;
@@ -354,8 +361,8 @@ namespace articulus::simd
             };
             ConstraintResult<T> result = run(impulse_bar);
             if (impulse_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
-                auto d
-                    = constraint_batch(model, workspace, set, q, B * static_cast<std::size_t>(m));
+                auto d = constraint_batch(model, workspace, set, q,
+                    B * (static_cast<std::size_t>(m) + static_cast<std::size_t>(nv)));
                 bool has_eta = false;
                 project_cotangents(
                     model, workspace, set, settings, q, d, impulse_bar, d.extra, &has_eta);

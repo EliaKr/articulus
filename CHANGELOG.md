@@ -53,7 +53,13 @@ robots on the GPU (CUDA).
 ### Derivatives
 
 - Closed-form first-order derivatives of all of the above, as dense matrices, forward-mode JVPs and reverse-mode
-  VJPs (matrix-free where possible), on scalar CPU, SIMD and CUDA.
+  VJPs (matrix-free where possible), on scalar CPU, SIMD and CUDA — including fused `(q, v)` and `(q, v, a)`
+  center-of-mass JVPs/VJPs, public `mass_matvec_jvp` / `inverse_mass_matvec_jvp` / `potential_energy_jvp` /
+  `kinetic_energy_jvp`, and full host-NumPy JVP/VJP wrapper parity in `articulus.cuda`.
+- Multi-tangent (grouped) JVPs (`TangentGroup` in C++, `tangent_group=k` in Python, and the
+  `with articulus.torch.tangent_group(k):` context manager in `articulus.torch`) across all articulated-body
+  algorithms and `SE3` / `SO3` / `SE2` manifold operations, sharing one primal pass and factorization across `k`
+  tangents per robot on scalar CPU, SIMD and CUDA.
 - Dense body and frame spatial velocity derivatives (`dV/dq`, `dV/dv`) in local, local-world-aligned or world
   axes on scalar CPU, SIMD, CUDA and Python, reusing cached poses, velocities and joint Jacobians when valid.
 - Optional joint-space mass matrix output (`dtau/da = M`) in `rnea_derivatives` across scalar CPU, SIMD, CUDA
