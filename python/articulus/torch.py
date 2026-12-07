@@ -556,7 +556,136 @@ _MANIFOLD_IMPLS = {(group, operation): _make_manifold_impl(group, operation)
                                      "integrate")}
 
 
-def _manifold_apply(group: str, operation: str, *args: Any) -> Any:
+_MANIFOLD_GROUP_IDS = {"se3": 0, "so3": 1, "se2": 2}
+_MANIFOLD_OP_IDS = {
+    "exp": 0, "gram_schmidt": 1, "compose": 2, "inverse": 3, "act": 4, "log": 5, "integrate": 6,
+}
+
+
+def _manifold_jvp_group(group: str, operation: str, count: int, *args: Any) -> Any:
+    torch = _require_torch()
+    if count < 1:
+        raise ValueError(f"tangent_group must be >= 1; got {count}")
+    if _forward_ad._current_level < 0:
+        raise RuntimeError(
+            f"tangent_group > 1 is forward mode only: call {group}.{operation} inside "
+            "`with torch.autograd.forward_ad.dual_level():`")
+    for tensor in args:
+        if tensor.requires_grad:
+            raise RuntimeError(
+                "tangent_group > 1 is forward mode only and does not support requires_grad=True")
+    V, D, P, _ = _MANIFOLD_DIMS[group]
+    ref = args[0]
+    batch_shape = tuple(ref.shape[:-1])
+    total = 1
+    for dim in batch_shape:
+        total *= dim
+    if total % count != 0:
+        raise ValueError(
+            f"tangent_group={count} needs a batch that is a multiple of it; got {total}")
+
+    def flat(tensor, cols):
+        return tensor.reshape(total, cols)
+
+    def lead(tensor, cols):
+        return flat(tensor, cols)[::count].contiguous()
+
+    def unpack_flat(tensor, cols):
+        primal, tangent = _forward_ad.unpack_dual(tensor)
+        return flat(primal, cols), (None if tangent is None else flat(tangent, cols).contiguous())
+
+    in1 = None
+    d1 = None
+    if operation in ("exp", "gram_schmidt"):
+        dims = D if operation == "exp" else _GRAM_SCHMIDT_DIMS[group]
+        _check_manifold_value(torch, args[0], "xi" if operation == "exp" else "z", dims)
+        p0, d0 = unpack_flat(args[0], dims)
+        in0 = p0[::count].contiguous()
+    elif operation == "compose":
+        av, ac, bv, bc = args
+        _check_manifold_value(torch, av, "a.value", V)
+        _check_manifold_value(torch, bv, "b.value", V)
+        _check_same_batch(av, bv, "a and b")
+        in0 = lead(_forward_ad.unpack_dual(av).primal, V)
+        in1 = lead(_forward_ad.unpack_dual(bv).primal, V)
+        _, d0 = unpack_flat(ac, D)
+        _, d1 = unpack_flat(bc, D)
+    elif operation == "inverse":
+        pv, pc = args
+        _check_manifold_value(torch, pv, "value", V)
+        in0 = lead(_forward_ad.unpack_dual(pv).primal, V)
+        _, d0 = unpack_flat(pc, D)
+    elif operation == "act":
+        pv, pc, pt = args
+        _check_manifold_value(torch, pv, "pose.value", V)
+        _check_manifold_value(torch, pt, "point", P)
+        _check_same_batch(pv, pt, "pose and point")
+        in0 = lead(_forward_ad.unpack_dual(pv).primal, V)
+        _, d0 = unpack_flat(pc, D)
+        p1, d1 = unpack_flat(pt, P)
+        in1 = p1[::count].contiguous()
+    elif operation == "log":
+        pv, pc, qv, qc = args
+        _check_manifold_value(torch, pv, "p.value", V)
+        _check_manifold_value(torch, qv, "q.value", V)
+        _check_same_batch(pv, qv, "p and q")
+        in0 = lead(_forward_ad.unpack_dual(pv).primal, V)
+        in1 = lead(_forward_ad.unpack_dual(qv).primal, V)
+        _, d0 = unpack_flat(pc, D)
+        _, d1 = unpack_flat(qc, D)
+    else:  # integrate
+        av, ac, xi = args
+        _check_manifold_value(torch, av, "p.value", V)
+        _check_manifold_value(torch, xi, "xi", D)
+        if tuple(av.shape[:-1]) != tuple(xi.shape[:-1]):
+            raise ValueError(f"p and xi must have the same batch shape; got "
+                             f"{tuple(av.shape[:-1])} and {tuple(xi.shape[:-1])}")
+        _check_same_batch(av, xi, "p and xi")
+        in0 = lead(_forward_ad.unpack_dual(av).primal, V)
+        _, d0 = unpack_flat(ac, D)
+        p1, d1 = unpack_flat(xi, D)
+        in1 = p1[::count].contiguous()
+
+    if d0 is None and d1 is None:
+        lead_args = tuple(
+            _forward_ad.unpack_dual(t).primal.reshape(total, t.shape[-1])[::count].contiguous()
+            for t in args)
+        res = _manifold_apply(group, operation, *lead_args)
+        if isinstance(res, tuple):
+            val, car = res
+            return (val.repeat_interleave(count, dim=0).reshape(*batch_shape, -1),
+                    car.repeat_interleave(count, dim=0).reshape(*batch_shape, -1))
+        return res.repeat_interleave(count, dim=0).reshape(*batch_shape, -1)
+
+    gid = _MANIFOLD_GROUP_IDS[group]
+    oid = _MANIFOLD_OP_IDS[operation]
+    if not in0.is_cuda:
+        primal_np, tangent_np = _manifold._jvp_group(
+            gid, oid, _host_array(in0),
+            None if in1 is None else _host_array(in1),
+            None if d0 is None else _host_array(d0),
+            None if d1 is None else _host_array(d1),
+            count)
+        primal = _from_host(primal_np, in0)
+        tangent = _from_host(tangent_np, in0)
+    else:
+        primal, tangent = _cuda._manifold_jvp_group_cuda(
+            gid, oid, in0, in1, d0, d1, count, stream=_stream(in0))
+
+    primal_full = primal.repeat_interleave(count, dim=0).reshape(*batch_shape, -1)
+    tangent_full = tangent.reshape(*batch_shape, -1)
+    if operation in ("act", "log"):
+        return _forward_ad.make_dual(primal_full, tangent_full)
+    carrier_primal = torch.empty(*batch_shape, D, dtype=primal_full.dtype,
+                                 device=primal_full.device)
+    return primal_full, _forward_ad.make_dual(carrier_primal, tangent_full)
+
+
+def _manifold_apply(group: str, operation: str, *args: Any, tangent_group: int = 1) -> Any:
+    if tangent_group < 1:
+        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    if tangent_group > 1:
+        return _manifold_jvp_group(group, operation, tangent_group, *args)
     return _get_function(_require_torch(), _MANIFOLD_IMPLS[group, operation]).apply(*args)
 
 
@@ -628,18 +757,18 @@ class SE3:
         return SE3(self.value.to(*args, **kwargs), self.carrier.to(*args, **kwargs))
 
     @staticmethod
-    def exp(xi) -> "SE3":
-        value, carrier = _manifold_apply("se3", "exp", xi)
+    def exp(xi, *, tangent_group: int = 1) -> "SE3":
+        value, carrier = _manifold_apply("se3", "exp", xi, tangent_group=tangent_group)
         return SE3(value, carrier)
 
     @staticmethod
-    def from_gram_schmidt(z) -> "SE3":
+    def from_gram_schmidt(z, *, tangent_group: int = 1) -> "SE3":
         """The 6D-rotation-plus-translation decoder: `z` is `(..., 9)`, the concatenated raw
         coordinates `(a, b, t)` a single `nn.Linear(in, 9)` head would emit. Ill-conditioned when
         `a` is near zero, or `a` and `b` are nearly collinear; NaN (the pose and its gradients)
         where the rotation is undefined: `a` zero, or `b` parallel to it (see
         `SE3::from_gram_schmidt`)."""
-        value, carrier = _manifold_apply("se3", "gram_schmidt", z)
+        value, carrier = _manifold_apply("se3", "gram_schmidt", z, tangent_group=tangent_group)
         return SE3(value, carrier)
 
     @staticmethod
@@ -650,28 +779,31 @@ class SE3:
         _check_manifold_value(torch, value, "value", 7)
         return SE3(value, torch.zeros(*value.shape[:-1], 6, dtype=value.dtype, device=value.device))
 
-    def compose(self, other: "SE3") -> "SE3":
+    def compose(self, other: "SE3", *, tangent_group: int = 1) -> "SE3":
         value, carrier = _manifold_apply("se3", "compose", self.value, self.carrier,
-                                         other.value, other.carrier)
+                                         other.value, other.carrier, tangent_group=tangent_group)
         return SE3(value, carrier)
 
     __matmul__ = compose
 
-    def integrate(self, xi) -> "SE3":
+    def integrate(self, xi, *, tangent_group: int = 1) -> "SE3":
         """`self @ SE3.exp(xi)`, as one autograd node instead of two (the same values and
         gradients; `xi` has the batch shape of `self`)."""
-        value, carrier = _manifold_apply("se3", "integrate", self.value, self.carrier, xi)
+        value, carrier = _manifold_apply("se3", "integrate", self.value, self.carrier, xi,
+                                         tangent_group=tangent_group)
         return SE3(value, carrier)
 
-    def inverse(self) -> "SE3":
-        value, carrier = _manifold_apply("se3", "inverse", self.value, self.carrier)
+    def inverse(self, *, tangent_group: int = 1) -> "SE3":
+        value, carrier = _manifold_apply("se3", "inverse", self.value, self.carrier,
+                                         tangent_group=tangent_group)
         return SE3(value, carrier)
 
-    def act(self, point):
-        return _manifold_apply("se3", "act", self.value, self.carrier, point)
+    def act(self, point, *, tangent_group: int = 1):
+        return _manifold_apply("se3", "act", self.value, self.carrier, point,
+                               tangent_group=tangent_group)
 
 
-def log6(p: SE3, other: "SE3 | None" = None):
+def log6(p: SE3, other: "SE3 | None" = None, *, tangent_group: int = 1):
     """The SE(3) logarithm of p; with `other`, the relative logarithm log(other^-1 p) instead
     (log6(p) == log6(p, identity)), the six-dimensional residual between two poses."""
     torch = _require_torch()
@@ -682,7 +814,8 @@ def log6(p: SE3, other: "SE3 | None" = None):
         identity_value = torch.cat(
             [torch.ones_like(p.value[..., :1]), torch.zeros_like(p.value[..., 1:])], dim=-1)
         other = SE3.from_value(identity_value)
-    return _manifold_apply("se3", "log", p.value, p.carrier, other.value, other.carrier)
+    return _manifold_apply("se3", "log", p.value, p.carrier, other.value, other.carrier,
+                           tangent_group=tangent_group)
 
 
 @dataclass(frozen=True, slots=True)
@@ -708,17 +841,17 @@ class SO3:
         return SO3(self.value.to(*args, **kwargs), self.carrier.to(*args, **kwargs))
 
     @staticmethod
-    def exp(xi) -> "SO3":
-        value, carrier = _manifold_apply("so3", "exp", xi)
+    def exp(xi, *, tangent_group: int = 1) -> "SO3":
+        value, carrier = _manifold_apply("so3", "exp", xi, tangent_group=tangent_group)
         return SO3(value, carrier)
 
     @staticmethod
-    def from_gram_schmidt(z) -> "SO3":
+    def from_gram_schmidt(z, *, tangent_group: int = 1) -> "SO3":
         """The 6D-rotation decoder: `z` is `(..., 6)`, the concatenated raw coordinates `(a, b)`
         a single `nn.Linear(in, 6)` head would emit. Ill-conditioned when `a` is near zero, or
         `a` and `b` are nearly collinear; NaN where the rotation is undefined: `a` zero, or `b`
         parallel to it (see `SO3::from_gram_schmidt`)."""
-        value, carrier = _manifold_apply("so3", "gram_schmidt", z)
+        value, carrier = _manifold_apply("so3", "gram_schmidt", z, tangent_group=tangent_group)
         return SO3(value, carrier)
 
     @staticmethod
@@ -728,28 +861,31 @@ class SO3:
         _check_manifold_value(torch, value, "value", 4)
         return SO3(value, torch.zeros(*value.shape[:-1], 3, dtype=value.dtype, device=value.device))
 
-    def compose(self, other: "SO3") -> "SO3":
+    def compose(self, other: "SO3", *, tangent_group: int = 1) -> "SO3":
         value, carrier = _manifold_apply("so3", "compose", self.value, self.carrier,
-                                         other.value, other.carrier)
+                                         other.value, other.carrier, tangent_group=tangent_group)
         return SO3(value, carrier)
 
     __matmul__ = compose
 
-    def integrate(self, xi) -> "SO3":
+    def integrate(self, xi, *, tangent_group: int = 1) -> "SO3":
         """`self @ SO3.exp(xi)`, as one autograd node instead of two (the same values and
         gradients; `xi` has the batch shape of `self`)."""
-        value, carrier = _manifold_apply("so3", "integrate", self.value, self.carrier, xi)
+        value, carrier = _manifold_apply("so3", "integrate", self.value, self.carrier, xi,
+                                         tangent_group=tangent_group)
         return SO3(value, carrier)
 
-    def inverse(self) -> "SO3":
-        value, carrier = _manifold_apply("so3", "inverse", self.value, self.carrier)
+    def inverse(self, *, tangent_group: int = 1) -> "SO3":
+        value, carrier = _manifold_apply("so3", "inverse", self.value, self.carrier,
+                                         tangent_group=tangent_group)
         return SO3(value, carrier)
 
-    def act(self, point):
-        return _manifold_apply("so3", "act", self.value, self.carrier, point)
+    def act(self, point, *, tangent_group: int = 1):
+        return _manifold_apply("so3", "act", self.value, self.carrier, point,
+                               tangent_group=tangent_group)
 
 
-def log3(p: SO3, other: "SO3 | None" = None):
+def log3(p: SO3, other: "SO3 | None" = None, *, tangent_group: int = 1):
     """The SO(3) logarithm of p; with `other`, the relative logarithm log(other^-1 p) instead
     (log3(p) == log3(p, identity)), the three-dimensional residual between two rotations."""
     torch = _require_torch()
@@ -760,7 +896,8 @@ def log3(p: SO3, other: "SO3 | None" = None):
         identity_value = torch.cat(
             [torch.ones_like(p.value[..., :1]), torch.zeros_like(p.value[..., 1:])], dim=-1)
         other = SO3.from_value(identity_value)
-    return _manifold_apply("so3", "log", p.value, p.carrier, other.value, other.carrier)
+    return _manifold_apply("so3", "log", p.value, p.carrier, other.value, other.carrier,
+                           tangent_group=tangent_group)
 
 
 @dataclass(frozen=True, slots=True)
@@ -785,16 +922,16 @@ class SE2:
         return SE2(self.value.to(*args, **kwargs), self.carrier.to(*args, **kwargs))
 
     @staticmethod
-    def exp(xi) -> "SE2":
-        value, carrier = _manifold_apply("se2", "exp", xi)
+    def exp(xi, *, tangent_group: int = 1) -> "SE2":
+        value, carrier = _manifold_apply("se2", "exp", xi, tangent_group=tangent_group)
         return SE2(value, carrier)
 
     @staticmethod
-    def from_gram_schmidt(z) -> "SE2":
+    def from_gram_schmidt(z, *, tangent_group: int = 1) -> "SE2":
         """The direction-plus-translation decoder: `z` is `(..., 4)`, the concatenated raw
         coordinates `(a, t)` a single `nn.Linear(in, 4)` head would emit. Ill-conditioned only when
         `a` is near zero; NaN for `a` zero (see `SE2::from_gram_schmidt`)."""
-        value, carrier = _manifold_apply("se2", "gram_schmidt", z)
+        value, carrier = _manifold_apply("se2", "gram_schmidt", z, tangent_group=tangent_group)
         return SE2(value, carrier)
 
     @staticmethod
@@ -804,34 +941,38 @@ class SE2:
         _check_manifold_value(torch, value, "value", 3)
         return SE2(value, torch.zeros_like(value))
 
-    def compose(self, other: "SE2") -> "SE2":
+    def compose(self, other: "SE2", *, tangent_group: int = 1) -> "SE2":
         value, carrier = _manifold_apply("se2", "compose", self.value, self.carrier,
-                                         other.value, other.carrier)
+                                         other.value, other.carrier, tangent_group=tangent_group)
         return SE2(value, carrier)
 
     __matmul__ = compose
 
-    def integrate(self, xi) -> "SE2":
+    def integrate(self, xi, *, tangent_group: int = 1) -> "SE2":
         """`self @ SE2.exp(xi)`, as one autograd node instead of two (the same values and
         gradients; `xi` has the batch shape of `self`)."""
-        value, carrier = _manifold_apply("se2", "integrate", self.value, self.carrier, xi)
+        value, carrier = _manifold_apply("se2", "integrate", self.value, self.carrier, xi,
+                                         tangent_group=tangent_group)
         return SE2(value, carrier)
 
-    def inverse(self) -> "SE2":
-        value, carrier = _manifold_apply("se2", "inverse", self.value, self.carrier)
+    def inverse(self, *, tangent_group: int = 1) -> "SE2":
+        value, carrier = _manifold_apply("se2", "inverse", self.value, self.carrier,
+                                         tangent_group=tangent_group)
         return SE2(value, carrier)
 
-    def act(self, point):
-        return _manifold_apply("se2", "act", self.value, self.carrier, point)
+    def act(self, point, *, tangent_group: int = 1):
+        return _manifold_apply("se2", "act", self.value, self.carrier, point,
+                               tangent_group=tangent_group)
 
 
-def se2_log(p: SE2, other: "SE2 | None" = None):
+def se2_log(p: SE2, other: "SE2 | None" = None, *, tangent_group: int = 1):
     """The SE(2) logarithm of p; with `other`, the relative logarithm log(other^-1 p) instead
     (se2_log(p) == se2_log(p, identity)), the three-dimensional residual between two poses."""
     torch = _require_torch()
     if other is None:
         other = SE2.from_value(torch.zeros_like(p.value))
-    return _manifold_apply("se2", "log", p.value, p.carrier, other.value, other.carrier)
+    return _manifold_apply("se2", "log", p.value, p.carrier, other.value, other.carrier,
+                           tangent_group=tangent_group)
 
 
 # ============================================================================================

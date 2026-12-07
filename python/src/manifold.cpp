@@ -1,5 +1,6 @@
 #include "common.hpp"
 
+#include <articulus/manifold/jvp_group.hpp>
 #include <articulus/manifold/se2.hpp>
 #include <articulus/manifold/se3.hpp>
 
@@ -1214,6 +1215,71 @@ namespace articulus_py
                 },
                 "pose"_a, "cotangent"_a, nb::kw_only(), "out"_a = nb::none(),
                 "Transpose of the adjoint action: (batch, 3), (batch, 3) -> (batch, 3).");
+            m.def(
+                "_jvp_group",
+                [](int group, int op, const In2<T>& in0, const std::optional<In2<T>>& in1,
+                    const std::optional<In2<T>>& d0, const std::optional<In2<T>>& d1, int count) {
+                    require(count >= 1, "tangent_group must be >= 1");
+                    require(group >= 0 && group <= 2, "invalid manifold group");
+                    require(op >= 0 && op <= 6, "invalid manifold operation");
+                    // (V, D, P, Z) per group: se3=(7,6,3,9), so3=(4,3,3,6), se2=(3,3,2,4).
+                    constexpr std::size_t dims[3][4]
+                        = { { 7, 6, 3, 9 }, { 4, 3, 3, 6 }, { 3, 3, 2, 4 } };
+                    const std::size_t V = dims[group][0], D = dims[group][1], P = dims[group][2],
+                                      Z = dims[group][3];
+                    const std::size_t n = in0.shape(0);
+                    const std::size_t rows = n * static_cast<std::size_t>(count);
+                    const auto jop = static_cast<articulus::manifold_detail::JvpGroupOp>(op);
+                    std::size_t out_p_cols = V, out_t_cols = D;
+                    if (jop == articulus::manifold_detail::JvpGroupOp::act) {
+                        out_p_cols = P;
+                        out_t_cols = P;
+                    } else if (jop == articulus::manifold_detail::JvpGroupOp::log) {
+                        out_p_cols = D;
+                        out_t_cols = D;
+                    }
+                    // Validate input column counts.
+                    const std::size_t in0_cols = jop == articulus::manifold_detail::JvpGroupOp::exp
+                        ? D
+                        : jop == articulus::manifold_detail::JvpGroupOp::gram_schmidt ? Z
+                                                                                      : V;
+                    require(in0.shape(1) == in0_cols, "in0 has wrong trailing dimension");
+                    if (in1) {
+                        require(in1->shape(0) == n, "in1 batch size does not match");
+                    }
+                    if (d0) {
+                        require(d0->shape(0) == rows, "d0 batch size does not match");
+                    }
+                    if (d1) {
+                        require(d1->shape(0) == rows, "d1 batch size does not match");
+                    }
+                    auto primal = matrix_output<T>(nb::none(), n, out_p_cols);
+                    auto tangent = matrix_output<T>(nb::none(), rows, out_t_cols);
+                    const T* p0 = in0.data();
+                    const T* p1 = in1 ? in1->data() : nullptr;
+                    const T* t0 = d0 ? d0->data() : nullptr;
+                    const T* t1 = d1 ? d1->data() : nullptr;
+                    if (group == 0) {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            articulus::manifold_detail::se3_jvp_group_elem(
+                                jop, i, count, primal.data, tangent.data, p0, p1, t0, t1);
+                        }
+                    } else if (group == 1) {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            articulus::manifold_detail::so3_jvp_group_elem(
+                                jop, i, count, primal.data, tangent.data, p0, p1, t0, t1);
+                        }
+                    } else {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            articulus::manifold_detail::se2_jvp_group_elem(
+                                jop, i, count, primal.data, tangent.data, p0, p1, t0, t1);
+                        }
+                    }
+                    return nb::make_tuple(primal.object, tangent.object);
+                },
+                "group"_a, "op"_a, "in0"_a, "in1"_a = nb::none(), "d0"_a = nb::none(),
+                "d1"_a = nb::none(), "count"_a,
+                "Fused primal + multi-tangent JVP for manifold operations.");
         }
 
     } // namespace

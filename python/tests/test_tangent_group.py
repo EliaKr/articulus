@@ -1003,3 +1003,78 @@ def test_torch_phase6_configuration_tangent_group(device, dtype, floating):
         assert_cfg_close(
             at.interpolate(model, q0_d, q1_d, alpha_d, workspace=ws_group, tangent_group=k),
             at.interpolate(model, q0_d, q1_d, alpha_d, workspace=ws_full))
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+def test_torch_manifold_tangent_group(device, dtype):
+    """Multi-tangent JVP for SE3, SO3, and SE2 ops matches flat forward-mode AD."""
+    B, k = 5, 4
+    tol = 1e-11 if dtype == torch.float64 else 1e-4
+    torch.manual_seed(77)
+
+    def assert_dual_close(got, ref):
+        gp, gt = forward_ad.unpack_dual(got)
+        rp, rt = forward_ad.unpack_dual(ref)
+        torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
+        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
+
+    def assert_pose_close(got, ref):
+        torch.testing.assert_close(got.value, ref.value, atol=tol, rtol=tol)
+        gt = forward_ad.unpack_dual(got.carrier).tangent
+        rt = forward_ad.unpack_dual(ref.carrier).tangent
+        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
+
+    specs = [
+        (at.SE3, at.log6, 6, 9, 3),
+        (at.SO3, at.log3, 3, 6, 3),
+        (at.SE2, at.se2_log, 3, 4, 2),
+    ]
+
+    for Cls, log_fn, D, Z, P in specs:
+        xi_a_p = (0.5 * torch.randn(B, D, dtype=dtype, device=device)).repeat_interleave(k, dim=0)
+        xi_b_p = (0.5 * torch.randn(B, D, dtype=dtype, device=device)).repeat_interleave(k, dim=0)
+        z_p = (torch.randn(B, Z, dtype=dtype, device=device) + 0.5).repeat_interleave(k, dim=0)
+        pt_p = torch.randn(B, P, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+
+        dxi_a = torch.randn(B * k, D, dtype=dtype, device=device)
+        dxi_b = torch.randn(B * k, D, dtype=dtype, device=device)
+        dz = torch.randn(B * k, Z, dtype=dtype, device=device)
+        dpt = torch.randn(B * k, P, dtype=dtype, device=device)
+
+        with torch.no_grad(), forward_ad.dual_level():
+            xi_a = forward_ad.make_dual(xi_a_p, dxi_a)
+            xi_b = forward_ad.make_dual(xi_b_p, dxi_b)
+            z = forward_ad.make_dual(z_p, dz)
+            pt = forward_ad.make_dual(pt_p, dpt)
+
+            # exp & gram_schmidt
+            a_grp = Cls.exp(xi_a, tangent_group=k)
+            a_ref = Cls.exp(xi_a)
+            assert_pose_close(a_grp, a_ref)
+
+            b_grp = Cls.exp(xi_b, tangent_group=k)
+            b_ref = Cls.exp(xi_b)
+            assert_pose_close(b_grp, b_ref)
+
+            gs_grp = Cls.from_gram_schmidt(z, tangent_group=k)
+            gs_ref = Cls.from_gram_schmidt(z)
+            assert_pose_close(gs_grp, gs_ref)
+
+            # compose, inverse, integrate, act, log (binary & unary)
+            assert_pose_close(a_grp.compose(b_grp, tangent_group=k), a_ref.compose(b_ref))
+            assert_pose_close(a_grp.inverse(tangent_group=k), a_ref.inverse())
+            assert_pose_close(a_grp.integrate(xi_b, tangent_group=k), a_ref.integrate(xi_b))
+            assert_dual_close(a_grp.act(pt, tangent_group=k), a_ref.act(pt))
+            assert_dual_close(log_fn(a_grp, b_grp, tangent_group=k), log_fn(a_ref, b_ref))
+            assert_dual_close(log_fn(a_grp, tangent_group=k), log_fn(a_ref))
+
+            # partial None tangents (constant second operand)
+            b_const = Cls.from_value(b_ref.value)
+            assert_pose_close(a_grp.compose(b_const, tangent_group=k), a_ref.compose(b_const))
+            assert_dual_close(log_fn(a_grp, b_const, tangent_group=k), log_fn(a_ref, b_const))
+            assert_dual_close(a_grp.act(pt_p, tangent_group=k), a_ref.act(pt_p))
+
+            # multi-dimensional leading batch shape (B, k, D)
+            xi_3d = forward_ad.make_dual(xi_a_p.reshape(B, k, D), dxi_a.reshape(B, k, D))
+            assert_pose_close(Cls.exp(xi_3d, tangent_group=k), Cls.exp(xi_3d))

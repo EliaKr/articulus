@@ -8106,6 +8106,58 @@ namespace articulus_py
                 nb::arg("out").none() = nb::none(),
                 "VJP of se2_gram_schmidt_cuda: (batch, 4), (batch, 3) cotangent -> (batch, 4) "
                 "cotangent on z, no host round trip.");
+            m.def(
+                "_manifold_jvp_group_cuda",
+                [](int group, int op, const CudaIn2<T>& in0, const std::optional<CudaIn2<T>>& in1,
+                    const std::optional<CudaIn2<T>>& d0, const std::optional<CudaIn2<T>>& d1,
+                    int count, std::uintptr_t stream) {
+                    require(count >= 1, "tangent_group must be >= 1");
+                    require(group >= 0 && group <= 2, "invalid manifold group");
+                    require(op >= 0 && op <= 6, "invalid manifold operation");
+                    constexpr std::size_t dims[3][4]
+                        = { { 7, 6, 3, 9 }, { 4, 3, 3, 6 }, { 3, 3, 2, 4 } };
+                    const std::size_t V = dims[group][0], D = dims[group][1], P = dims[group][2],
+                                      Z = dims[group][3];
+                    const std::size_t n = in0.shape(0);
+                    const std::size_t rows = n * static_cast<std::size_t>(count);
+                    const auto jop = static_cast<articulus::manifold_detail::JvpGroupOp>(op);
+                    std::size_t out_p_cols = V, out_t_cols = D;
+                    if (jop == articulus::manifold_detail::JvpGroupOp::act) {
+                        out_p_cols = P;
+                        out_t_cols = P;
+                    } else if (jop == articulus::manifold_detail::JvpGroupOp::log) {
+                        out_p_cols = D;
+                        out_t_cols = D;
+                    }
+                    const std::size_t in0_cols = jop == articulus::manifold_detail::JvpGroupOp::exp
+                        ? D
+                        : jop == articulus::manifold_detail::JvpGroupOp::gram_schmidt ? Z
+                                                                                      : V;
+                    require(in0.shape(1) == in0_cols, "in0 has wrong trailing dimension");
+                    if (in1) {
+                        require(in1->shape(0) == n, "in1 batch size does not match");
+                    }
+                    if (d0) {
+                        require(d0->shape(0) == rows, "d0 batch size does not match");
+                    }
+                    if (d1) {
+                        require(d1->shape(0) == rows, "d1 batch size does not match");
+                    }
+                    const int device_id = in0.device_id();
+                    const DeviceGuard device_guard(device_id);
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    nb::object primal = new_cuda_tensor<T>(n, out_p_cols, device_id, cuda_stream);
+                    nb::object tangent
+                        = new_cuda_tensor<T>(rows, out_t_cols, device_id, cuda_stream);
+                    cu::manifold_jvp_group<T>(static_cast<cu::ManifoldGroup>(group), jop,
+                        cuda_tensor_data<T>(primal), cuda_tensor_data<T>(tangent), in0.data(),
+                        in1 ? in1->data() : nullptr, d0 ? d0->data() : nullptr,
+                        d1 ? d1->data() : nullptr, static_cast<int>(n), count, cuda_stream);
+                    return nb::make_tuple(primal, tangent);
+                },
+                "group"_a, "op"_a, "in0"_a, "in1"_a = nb::none(), "d0"_a = nb::none(),
+                "d1"_a = nb::none(), "count"_a, nb::kw_only(), "stream"_a = 0,
+                "Fused primal + multi-tangent JVP for manifold operations on CUDA.");
         }
 
     } // namespace
