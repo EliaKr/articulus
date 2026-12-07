@@ -18,6 +18,7 @@
 #include <articulus/algorithm/contacts_vjp.hpp>
 #include <articulus/algorithm/coriolis_jvp.hpp>
 #include <articulus/algorithm/coriolis_vjp.hpp>
+#include <articulus/algorithm/detail/mass_matvec_jvp.hpp>
 #include <articulus/algorithm/energy_jvp.hpp>
 #include <articulus/algorithm/energy_vjp.hpp>
 #include <articulus/algorithm/frame_kinematics_jvp.hpp>
@@ -2317,6 +2318,128 @@ namespace articulus_py
                 },
                 "model"_a, "q"_a, "dq"_a, nb::kw_only(), "workspace"_a = none,
                 "(com, dcom): the world center of mass and its tangent J_com(q) dq along dq.");
+            m.def(
+                "center_of_mass_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    articulus::Vec3<T> com, vel, dcom, dvel;
+                    articulus::center_of_mass_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), dq.data(), dv.data(), com, vel,
+                        dcom, dvel);
+                    Owned<T> p(3), pv(3), dp(3), dpv(3);
+                    for (int i = 0; i < 3; ++i) {
+                        p.data()[i] = com[i];
+                        pv.data()[i] = vel[i];
+                        dp.data()[i] = dcom[i];
+                        dpv.data()[i] = dvel[i];
+                    }
+                    return nb::make_tuple(make_vector(p, 3), make_vector(pv, 3), make_vector(dp, 3),
+                        make_vector(dpv, 3));
+                },
+                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "workspace"_a = none,
+                "(com, vel, dcom, dvel): fused JVP of center_of_mass(q, v).");
+            m.def(
+                "center_of_mass_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, const In1<T>& dq,
+                    const In1<T>& dv, const In1<T>& da, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(da, nv(h), "da");
+                    articulus::Vec3<T> com, vel, acc, dcom, dvel, dacc;
+                    articulus::center_of_mass_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), a.data(), dq.data(), dv.data(),
+                        da.data(), com, vel, acc, dcom, dvel, dacc);
+                    Owned<T> p(3), pv(3), pa(3), dp(3), dpv(3), dpa(3);
+                    for (int i = 0; i < 3; ++i) {
+                        p.data()[i] = com[i];
+                        pv.data()[i] = vel[i];
+                        pa.data()[i] = acc[i];
+                        dp.data()[i] = dcom[i];
+                        dpv.data()[i] = dvel[i];
+                        dpa.data()[i] = dacc[i];
+                    }
+                    return nb::make_tuple(make_vector(p, 3), make_vector(pv, 3), make_vector(pa, 3),
+                        make_vector(dp, 3), make_vector(dpv, 3), make_vector(dpa, 3));
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
+                "workspace"_a = none,
+                "(com, vel, acc, dcom, dvel, dacc): fused JVP of center_of_mass(q, v, a).");
+            m.def(
+                "mass_matvec_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& dq, const In1<T>& dx,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(x, nv(h), "x");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dx, nv(h), "dx");
+                    auto y = vector_output<T>(nb::none(), nv(h));
+                    auto dy = vector_output<T>(nb::none(), nv(h));
+                    articulus::detail::mass_matvec_jvp(h.model.view(), pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), x.data(), dq.data(), dx.data(), y.data,
+                        dy.data);
+                    return nb::make_tuple(y.object, dy.object);
+                },
+                "model"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "workspace"_a = none,
+                "(y, dy) for y = M(q) x along (dq, dx).");
+            m.def(
+                "inverse_mass_matvec_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& dq, const In1<T>& dx,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(x, nv(h), "x");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dx, nv(h), "dx");
+                    auto z = vector_output<T>(nb::none(), nv(h));
+                    auto dz = vector_output<T>(nb::none(), nv(h));
+                    articulus::detail::inverse_mass_matvec_jvp(h.model.view(),
+                        pick_workspace(h, workspace), pick_jvp(h, workspace), q.data(), x.data(),
+                        dq.data(), dx.data(), z.data, dz.data);
+                    return nb::make_tuple(z.object, dz.object);
+                },
+                "model"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "workspace"_a = none,
+                "(z, dz) for z = M(q)^-1 x along (dq, dx).");
+            m.def(
+                "potential_energy_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
+                    std::vector<T> q_bar(nv(h));
+                    const T V = articulus::potential_energy(
+                        h.model, pick_workspace(h, workspace), q.data(), q_bar.data());
+                    T dV = T(0);
+                    for (std::size_t i = 0; i < nv(h); ++i) {
+                        dV += q_bar[i] * dq.data()[i];
+                    }
+                    return nb::make_tuple(V, dV);
+                },
+                "model"_a, "q"_a, "dq"_a, nb::kw_only(), "workspace"_a = none,
+                "(V, dV): potential energy and its directional derivative along dq.");
+            m.def(
+                "kinetic_energy_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    std::vector<T> q_bar(nv(h)), v_bar(nv(h));
+                    const T E = articulus::kinetic_energy(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), q_bar.data(), v_bar.data());
+                    T dE = T(0);
+                    for (std::size_t i = 0; i < nv(h); ++i) {
+                        dE += q_bar[i] * dq.data()[i] + v_bar[i] * dv.data()[i];
+                    }
+                    return nb::make_tuple(E, dE);
+                },
+                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "workspace"_a = none,
+                "(T, dT): kinetic energy and its directional derivative along (dq, dv).");
             m.def(
                 "center_of_mass_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& com_bar, W* workspace) {

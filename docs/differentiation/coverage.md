@@ -15,10 +15,10 @@ function is a differentiable PyTorch operation supporting both reverse mode (via
 | **Dynamics** | | | | | |
 | `rnea` (inverse dynamics) | ✓ | ✓ | ✓ | ✓ | the derivative in `a` is the mass matrix |
 | `aba` (forward dynamics) | ✓ | ✓ | ✓ | ✓ | the derivative in `tau` is `inverse_mass_matrix` |
-| `mass_matvec` ($\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$) | | — | ✓ | ✓ | itself the JVP of `rnea` in `a`; dense: `crba` |
-| `inverse_mass_matvec` ($\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$) | | — | ✓ | ✓ | dense: `inverse_mass_matrix` |
+| `mass_matvec` ($\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$) | | ✓ | ✓ | ✓ | itself the JVP of `rnea` in `a`; dense: `crba` |
+| `inverse_mass_matvec` ($\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$) | | ✓ | ✓ | ✓ | dense: `inverse_mass_matrix` |
 | `nonlinear_effects`, `generalized_gravity` | | ✓ | ✓ | ✓ | dense: `rnea_derivatives` at `a = 0` |
-| `potential_energy`, `kinetic_energy` | | | ✓ | ✓ | the gradients are optional outputs of the functions themselves |
+| `potential_energy`, `kinetic_energy` | | ✓ | ✓ | ✓ | gradients are optional outputs of the functions themselves; JVPs also exposed in Python |
 | `coriolis_matrix` | | ✓ | ✓ | ✓ | |
 | `coriolis_matvec`, `coriolis_transpose_matvec` | | ✓ | ✓ | ✓ | |
 | **Centroidal dynamics** | | | | | |
@@ -48,8 +48,8 @@ gravity); second-order derivatives; `crba` and `inverse_mass_matrix` themselves 
 ## Python
 
 The scalar module (`articulus`) and `articulus.batch` expose every function of the table under the same
-names. `articulus.cuda` exposes host-array NumPy wrappers for every differentiated VJP in the table
-(as well as core dynamics, primal kinematics/Jacobians/COM, and contact products), plus tensor-native
-`*_cuda` functions for all primals, dense derivatives, JVPs and VJPs on CUDA tensors. See
+names. `articulus.cuda` exposes host-array NumPy wrappers for every differentiated JVP and VJP in the
+table (as well as core dynamics, primal kinematics/Jacobians/COM, and contact products), plus
+tensor-native `*_cuda` functions for all primals, dense derivatives, JVPs and VJPs on CUDA tensors. See
 [Python bindings](../guides/python.md), [PyTorch](../guides/pytorch.md), and the
 [C++ API reference](../reference/index.md).

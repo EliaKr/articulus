@@ -8507,6 +8507,668 @@ namespace articulus_py
                 "batch"_a, "q0"_a, "q1"_a, "alpha"_a, "q_bar"_a, nb::kw_only(),
                 "release_gil"_a = true,
                 "(q0_bar, q1_bar, alpha_bar) of configuration interpolate.");
+
+            // Host-NumPy JVP wrappers (mirroring every *_jvp_cuda op + energy/mass JVPs for NumPy
+            // callers).
+            const auto as_3d = [](Owned<T>& d, std::size_t b0, std::size_t b1, std::size_t b2) {
+                return nb::cast(
+                    nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { b0, b1, b2 }, d.owner));
+            };
+            const auto zero_scratch = [](B& b, int slot, std::size_t count) -> T* {
+                T* dst = b.batch.scratch_device(slot, count);
+                if (count > 0) {
+                    cu::detail::check(cudaMemset(dst, 0, count * sizeof(T)), "cudaMemset scratch");
+                }
+                return dst;
+            };
+
+            m.def(
+                "center_of_mass_jvp",
+                [=](B& b, bool velocity, bool acceleration, bool release) -> nb::object {
+                    require(!acceleration || velocity, "the acceleration needs the velocity too");
+                    const DeviceGuard device_guard(b.model.device_id);
+                    if (!velocity) {
+                        launch(b, release,
+                            [&] { cu::center_of_mass_jvp(b.model.device, b.batch, nullptr); });
+                        sync(b, release);
+                        return nb::make_tuple(fetch_com(b, release), fetch_vcom(b, release));
+                    }
+                    articulus::TangentGroup<T> tangents;
+                    tangents.count = 1;
+                    tangents.dq = b.batch.dq_data();
+                    tangents.dv = b.batch.dv_data();
+                    tangents.da = acceleration ? b.batch.da_data() : nullptr;
+                    const std::size_t n3 = b.robots() * 3;
+                    T* com = b.batch.scratch_device(0, n3);
+                    T* dcom = b.batch.scratch_device(1, n3);
+                    T* vel = b.batch.scratch_device(2, n3);
+                    T* dvel = b.batch.scratch_device(3, n3);
+                    T* acc = acceleration ? b.batch.scratch_device(4, n3) : nullptr;
+                    T* dacc = acceleration ? b.batch.scratch_device(5, n3) : nullptr;
+                    launch(b, release, [&] {
+                        cu::center_of_mass_jvp(b.model.device, b.batch, tangents, com, dcom, vel,
+                            dvel, acc, dacc, nullptr);
+                    });
+                    Owned<T> c_h = download_device(b, com, n3, release);
+                    Owned<T> dc_h = download_device(b, dcom, n3, release);
+                    Owned<T> v_h = download_device(b, vel, n3, release);
+                    Owned<T> dv_h = download_device(b, dvel, n3, release);
+                    if (!acceleration) {
+                        return nb::make_tuple(nb::make_tuple(rows_by_batch(c_h, 3, b.robots()),
+                                                  rows_by_batch(v_h, 3, b.robots())),
+                            nb::make_tuple(rows_by_batch(dc_h, 3, b.robots()),
+                                rows_by_batch(dv_h, 3, b.robots())));
+                    }
+                    Owned<T> a_h = download_device(b, acc, n3, release);
+                    Owned<T> da_h = download_device(b, dacc, n3, release);
+                    return nb::make_tuple(
+                        nb::make_tuple(rows_by_batch(c_h, 3, b.robots()),
+                            rows_by_batch(v_h, 3, b.robots()), rows_by_batch(a_h, 3, b.robots())),
+                        nb::make_tuple(rows_by_batch(dc_h, 3, b.robots()),
+                            rows_by_batch(dv_h, 3, b.robots()),
+                            rows_by_batch(da_h, 3, b.robots())));
+                },
+                "batch"_a, nb::kw_only(), "velocity"_a = false, "acceleration"_a = false,
+                "release_gil"_a = true,
+                "JVP of center_of_mass: (com, dcom), or ((com, vel), (dcom, dvel)) with "
+                "velocity=True, or ((com, vel, acc), (dcom, dvel, dacc)) with acceleration=True.");
+            m.def(
+                "center_of_mass_jacobian_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t count = b.robots() * b.nv() * 3;
+                    T* J = zero_scratch(b, 0, count);
+                    T* dJ = zero_scratch(b, 1, count);
+                    launch(b, release, [&] {
+                        cu::center_of_mass_jacobian_jvp(b.model.device, b.batch, J, dJ, nullptr);
+                    });
+                    Owned<T> j_h = download_device(b, J, count, release);
+                    Owned<T> dj_h = download_device(b, dJ, count, release);
+                    return nb::make_tuple(column_major_batch(j_h, 3, b.nv(), b.robots()),
+                        column_major_batch(dj_h, 3, b.nv(), b.robots()));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(J_com, dJ_com) along the uploaded dq, each (batch, 3, nv).");
+            m.def(
+                "frame_kinematics_jvp",
+                [=](B& b, const std::vector<int>& frames, bool velocity, bool acceleration,
+                    ReferenceFrame reference, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t nf = frames.size();
+                    const std::size_t count = b.robots() * nf * 6;
+                    T* dp = b.batch.scratch_device(0, count);
+                    T* dv = velocity ? b.batch.scratch_device(1, count) : nullptr;
+                    T* da = acceleration ? b.batch.scratch_device(2, count) : nullptr;
+                    launch(b, release, [&] {
+                        cu::frame_kinematics_jvp(b.model.device, b.batch, frames, dp, dv, da,
+                            static_cast<T*>(nullptr), static_cast<T*>(nullptr),
+                            static_cast<T*>(nullptr), reference, nullptr);
+                    });
+                    Owned<T> dp_h = download_device(b, dp, count, release);
+                    nb::object dv_out = nb::none();
+                    nb::object da_out = nb::none();
+                    if (velocity) {
+                        Owned<T> dv_h = download_device(b, dv, count, release);
+                        dv_out = as_3d(dv_h, b.robots(), nf, 6);
+                    }
+                    if (acceleration) {
+                        Owned<T> da_h = download_device(b, da, count, release);
+                        da_out = as_3d(da_h, b.robots(), nf, 6);
+                    }
+                    return nb::make_tuple(as_3d(dp_h, b.robots(), nf, 6), dv_out, da_out);
+                },
+                "batch"_a, "frames"_a, nb::kw_only(), "velocity"_a = false,
+                "acceleration"_a = false, "reference"_a = local, "release_gil"_a = true,
+                "(dpose, dvelocity, dacceleration) of frame_kinematics along uploaded tangents.");
+            m.def(
+                "frame_jacobian_jvp",
+                [=](B& b, int frame, ReferenceFrame reference, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t count = b.robots() * b.nv() * 6;
+                    T* J = zero_scratch(b, 0, count);
+                    T* dJ = zero_scratch(b, 1, count);
+                    launch(b, release, [&] {
+                        cu::frame_jacobian_jvp(
+                            b.model.device, b.batch, frame, J, dJ, reference, nullptr);
+                    });
+                    Owned<T> j_h = download_device(b, J, count, release);
+                    Owned<T> dj_h = download_device(b, dJ, count, release);
+                    return nb::make_tuple(column_major_batch(j_h, 6, b.nv(), b.robots()),
+                        column_major_batch(dj_h, 6, b.nv(), b.robots()));
+                },
+                "batch"_a, "frame"_a, nb::kw_only(), "reference"_a = local, "release_gil"_a = true,
+                "(J, dJ) of frame_jacobian along the uploaded dq, each (batch, 6, nv).");
+            m.def(
+                "body_jacobian_jvp",
+                [=](B& b, int body, ReferenceFrame reference, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t count = b.robots() * b.nv() * 6;
+                    T* J = zero_scratch(b, 0, count);
+                    T* dJ = zero_scratch(b, 1, count);
+                    launch(b, release, [&] {
+                        cu::body_jacobian_jvp(
+                            b.model.device, b.batch, body, J, dJ, reference, nullptr);
+                    });
+                    Owned<T> j_h = download_device(b, J, count, release);
+                    Owned<T> dj_h = download_device(b, dJ, count, release);
+                    return nb::make_tuple(column_major_batch(j_h, 6, b.nv(), b.robots()),
+                        column_major_batch(dj_h, 6, b.nv(), b.robots()));
+                },
+                "batch"_a, "body"_a, nb::kw_only(), "reference"_a = local, "release_gil"_a = true,
+                "(J, dJ) of body_jacobian along the uploaded dq, each (batch, 6, nv).");
+            m.def(
+                "nonlinear_effects_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    launch(b, release,
+                        [&] { cu::nonlinear_effects_jvp(b.model.device, b.batch, nullptr); });
+                    return nb::make_tuple(fetch_tau(b, release),
+                        download_nv(b, b.batch.rnea_jvp_dtau_device(), release));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(y, dy) of nonlinear_effects along the uploaded (dq, dv).");
+            m.def(
+                "generalized_gravity_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    launch(b, release,
+                        [&] { cu::generalized_gravity_jvp(b.model.device, b.batch, nullptr); });
+                    return nb::make_tuple(fetch_tau(b, release),
+                        download_nv(b, b.batch.rnea_jvp_dtau_device(), release));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(g, dg) of generalized_gravity along the uploaded dq.");
+            m.def(
+                "mass_matvec_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    launch(b, release,
+                        [&] { cu::detail::mass_matvec_jvp(b.model.device, b.batch, nullptr); });
+                    return nb::make_tuple(fetch_tau(b, release),
+                        download_nv(b, b.batch.rnea_jvp_dtau_device(), release));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(y, dy) of M(q) x (x in a slot, dx in da slot) along uploaded (dq, da).");
+            m.def(
+                "inverse_mass_matvec_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    launch(b, release, [&] {
+                        cu::detail::inverse_mass_matvec_jvp(b.model.device, b.batch, nullptr);
+                    });
+                    return nb::make_tuple(fetch_acc(b, release),
+                        download_nv(b, b.batch.aba_jvp_da_device(), release));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(z, dz) of M(q)^-1 x (x in tau slot, dx in dtau slot) along uploaded (dq, dtau).");
+            m.def(
+                "potential_energy_jvp",
+                [=](B& b, const In2<T>& dq, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    require(dq.shape(0) == b.robots() && dq.shape(1) == b.nv(),
+                        "dq must be (batch, nv)");
+                    T* energy = b.batch.scratch_device(0, b.robots());
+                    launch(b, release, [&] {
+                        cu::potential_energy(b.model.device, b.batch, energy, true, nullptr);
+                    });
+                    Owned<T> e_host = download_device(b, energy, b.robots(), release);
+                    Owned<T> q_bar = download_device(
+                        b, b.batch.rnea_vjp_q_bar_device(), b.nv() * b.robots(), release);
+                    Owned<T> de_host(b.robots());
+                    for (std::size_t r = 0; r < b.robots(); ++r) {
+                        T acc = T(0);
+                        for (std::size_t j = 0; j < b.nv(); ++j) {
+                            acc += q_bar.data()[r * b.nv() + j] * dq.data()[r * b.nv() + j];
+                        }
+                        de_host.data()[r] = acc;
+                    }
+                    return nb::make_tuple(rows_by_batch(e_host, 1, b.robots()),
+                        rows_by_batch(de_host, 1, b.robots()));
+                },
+                "batch"_a, "dq"_a, nb::kw_only(), "release_gil"_a = true,
+                "(V, dV) of potential_energy along dq, each (batch, 1).");
+            m.def(
+                "kinetic_energy_jvp",
+                [=](B& b, const In2<T>& dq, const In2<T>& dv, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    require(dq.shape(0) == b.robots() && dq.shape(1) == b.nv(),
+                        "dq must be (batch, nv)");
+                    require(dv.shape(0) == b.robots() && dv.shape(1) == b.nv(),
+                        "dv must be (batch, nv)");
+                    T* energy = b.batch.scratch_device(0, b.robots());
+                    launch(b, release, [&] {
+                        cu::kinetic_energy(b.model.device, b.batch, energy, true, nullptr);
+                    });
+                    Owned<T> e_host = download_device(b, energy, b.robots(), release);
+                    Owned<T> q_bar = download_device(
+                        b, b.batch.rnea_vjp_q_bar_device(), b.nv() * b.robots(), release);
+                    Owned<T> v_bar = download_device(
+                        b, b.batch.rnea_vjp_v_bar_device(), b.nv() * b.robots(), release);
+                    Owned<T> de_host(b.robots());
+                    for (std::size_t r = 0; r < b.robots(); ++r) {
+                        T acc = T(0);
+                        for (std::size_t j = 0; j < b.nv(); ++j) {
+                            const std::size_t idx = r * b.nv() + j;
+                            acc += q_bar.data()[idx] * dq.data()[idx]
+                                + v_bar.data()[idx] * dv.data()[idx];
+                        }
+                        de_host.data()[r] = acc;
+                    }
+                    return nb::make_tuple(rows_by_batch(e_host, 1, b.robots()),
+                        rows_by_batch(de_host, 1, b.robots()));
+                },
+                "batch"_a, "dq"_a, "dv"_a, nb::kw_only(), "release_gil"_a = true,
+                "(T, dT) of kinetic_energy along (dq, dv), each (batch, 1).");
+            m.def(
+                "coriolis_matrix_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t count = b.robots() * b.nv() * b.nv();
+                    T* C = b.batch.scratch_device(0, count);
+                    T* dC = b.batch.scratch_device(1, count);
+                    launch(b, release,
+                        [&] { cu::coriolis_matrix_jvp(b.model.device, b.batch, C, dC, nullptr); });
+                    Owned<T> c_h = download_device(b, C, count, release);
+                    Owned<T> dc_h = download_device(b, dC, count, release);
+                    return nb::make_tuple(as_3d(c_h, b.robots(), b.nv(), b.nv()),
+                        as_3d(dc_h, b.robots(), b.nv(), b.nv()));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(C, dC) of coriolis_matrix along uploaded (dq, dv), each (batch, nv, nv).");
+            m.def(
+                "coriolis_matvec_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    launch(b, release,
+                        [&] { cu::coriolis_matvec_jvp(b.model.device, b.batch, nullptr); });
+                    return nb::make_tuple(fetch_tau(b, release),
+                        download_nv(b, b.batch.rnea_jvp_dtau_device(), release));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(y, dy) of C(q, v) x (x in a slot) along uploaded (dq, dv, da).");
+            m.def(
+                "coriolis_transpose_matvec_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    launch(b, release, [&] {
+                        cu::coriolis_transpose_matvec_jvp(b.model.device, b.batch, nullptr);
+                    });
+                    return nb::make_tuple(fetch_tau(b, release),
+                        download_nv(b, b.batch.rnea_jvp_dtau_device(), release));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(y, dy) of C(q, v)^T x (x in a slot) along uploaded (dq, dv, da).");
+            m.def(
+                "centroidal_momentum_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t n6 = b.robots() * 6;
+                    T* h = b.batch.scratch_device(0, n6);
+                    T* dh = b.batch.scratch_device(1, n6);
+                    launch(b, release, [&] {
+                        cu::centroidal_momentum_jvp(b.model.device, b.batch, h, dh, nullptr);
+                    });
+                    Owned<T> h_h = download_device(b, h, n6, release);
+                    Owned<T> dh_h = download_device(b, dh, n6, release);
+                    return nb::make_tuple(
+                        rows_by_batch(h_h, 6, b.robots()), rows_by_batch(dh_h, 6, b.robots()));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(h, dh) of centroidal_momentum along uploaded (dq, dv), each (batch, 6).");
+            m.def(
+                "centroidal_momentum_time_variation_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t n6 = b.robots() * 6;
+                    T* dh = b.batch.scratch_device(0, n6);
+                    T* ddh = b.batch.scratch_device(1, n6);
+                    launch(b, release, [&] {
+                        cu::centroidal_momentum_time_variation_jvp(
+                            b.model.device, b.batch, dh, ddh, nullptr);
+                    });
+                    Owned<T> dh_h = download_device(b, dh, n6, release);
+                    Owned<T> ddh_h = download_device(b, ddh, n6, release);
+                    return nb::make_tuple(
+                        rows_by_batch(dh_h, 6, b.robots()), rows_by_batch(ddh_h, 6, b.robots()));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(dh, ddh) of centroidal_momentum_time_variation along uploaded (dq, dv, da).");
+            m.def(
+                "centroidal_map_jvp",
+                [=](B& b, bool velocity, bool release) -> nb::object {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t nm = b.robots() * b.nv() * 6;
+                    T* map = b.batch.scratch_device(0, nm);
+                    T* dmap = b.batch.scratch_device(1, nm);
+                    if (!velocity) {
+                        launch(b, release, [&] {
+                            cu::centroidal_map_jvp(b.model.device, b.batch, map, dmap,
+                                static_cast<T*>(nullptr), static_cast<T*>(nullptr), nullptr);
+                        });
+                        Owned<T> m_h = download_device(b, map, nm, release);
+                        Owned<T> dm_h = download_device(b, dmap, nm, release);
+                        return nb::make_tuple(column_major_batch(m_h, 6, b.nv(), b.robots()),
+                            column_major_batch(dm_h, 6, b.nv(), b.robots()));
+                    }
+                    const std::size_t n36 = b.robots() * 36;
+                    const std::size_t n6 = b.robots() * 6;
+                    T* inertia = b.batch.scratch_device(2, n36);
+                    T* dinertia = b.batch.scratch_device(3, n36);
+                    T* momentum = b.batch.scratch_device(4, n6);
+                    T* dmomentum = b.batch.scratch_device(5, n6);
+                    launch(b, release, [&] {
+                        cu::centroidal_map_jvp(
+                            b.model.device, b.batch, map, dmap, inertia, dinertia, nullptr);
+                        cu::centroidal_momentum_jvp(
+                            b.model.device, b.batch, momentum, dmomentum, nullptr);
+                    });
+                    Owned<T> m_h = download_device(b, map, nm, release);
+                    Owned<T> dm_h = download_device(b, dmap, nm, release);
+                    Owned<T> i_h = download_device(b, inertia, n36, release);
+                    Owned<T> di_h = download_device(b, dinertia, n36, release);
+                    Owned<T> h_h = download_device(b, momentum, n6, release);
+                    Owned<T> dh_h = download_device(b, dmomentum, n6, release);
+                    return nb::make_tuple(
+                        nb::make_tuple(column_major_batch(m_h, 6, b.nv(), b.robots()),
+                            as_3d(i_h, b.robots(), 6, 6), rows_by_batch(h_h, 6, b.robots())),
+                        nb::make_tuple(column_major_batch(dm_h, 6, b.nv(), b.robots()),
+                            as_3d(di_h, b.robots(), 6, 6), rows_by_batch(dh_h, 6, b.robots())));
+                },
+                "batch"_a, nb::kw_only(), "velocity"_a = false, "release_gil"_a = true,
+                "(map, dmap) of centroidal_map along uploaded dq; with velocity=True returns "
+                "((map, inertia, momentum), (dmap, dinertia, dmomentum)).");
+            m.def(
+                "centroidal_map_time_variation_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t nm = b.robots() * b.nv() * 6;
+                    T* rate = b.batch.scratch_device(0, nm);
+                    T* drate = b.batch.scratch_device(1, nm);
+                    launch(b, release, [&] {
+                        cu::centroidal_map_time_variation_jvp(
+                            b.model.device, b.batch, rate, drate, nullptr);
+                    });
+                    Owned<T> r_h = download_device(b, rate, nm, release);
+                    Owned<T> dr_h = download_device(b, drate, nm, release);
+                    return nb::make_tuple(column_major_batch(r_h, 6, b.nv(), b.robots()),
+                        column_major_batch(dr_h, 6, b.nv(), b.robots()));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(dA_G, d(dA_G)) of centroidal_map_time_variation along uploaded (dq, dv).");
+            m.def(
+                "centroidal_map_matvec_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t n6 = b.robots() * 6;
+                    T* h = b.batch.scratch_device(0, n6);
+                    T* dh = b.batch.scratch_device(1, n6);
+                    launch(b, release, [&] {
+                        cu::centroidal_map_matvec_jvp(b.model.device, b.batch, h, dh, nullptr);
+                    });
+                    Owned<T> h_h = download_device(b, h, n6, release);
+                    Owned<T> dh_h = download_device(b, dh, n6, release);
+                    return nb::make_tuple(
+                        rows_by_batch(h_h, 6, b.robots()), rows_by_batch(dh_h, 6, b.robots()));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(h, dh) of A_G(q) x (x in a slot, dx in da slot) along uploaded (dq, da).");
+            m.def(
+                "centroidal_map_transpose_matvec_jvp",
+                [=](B& b, const In2<T>& f, const In2<T>& df, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    T* pf = upload_required_bar(b, 0, f, 6, "f must be (batch, 6)");
+                    T* pdf = upload_required_bar(b, 1, df, 6, "df must be (batch, 6)");
+                    launch(b, release, [&] {
+                        cu::centroidal_map_transpose_matvec_jvp(
+                            b.model.device, b.batch, pf, pdf, nullptr);
+                    });
+                    return nb::make_tuple(fetch_tau(b, release),
+                        download_nv(b, b.batch.rnea_jvp_dtau_device(), release));
+                },
+                "batch"_a, "f"_a, "df"_a, nb::kw_only(), "release_gil"_a = true,
+                "(y, dy) of A_G(q)^T f along uploaded dq and df.");
+            m.def(
+                "centroidal_map_time_variation_matvec_jvp",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t n6 = b.robots() * 6;
+                    T* h = b.batch.scratch_device(0, n6);
+                    T* dh = b.batch.scratch_device(1, n6);
+                    launch(b, release, [&] {
+                        cu::centroidal_map_time_variation_matvec_jvp(
+                            b.model.device, b.batch, h, dh, nullptr);
+                    });
+                    Owned<T> h_h = download_device(b, h, n6, release);
+                    Owned<T> dh_h = download_device(b, dh, n6, release);
+                    return nb::make_tuple(
+                        rows_by_batch(h_h, 6, b.robots()), rows_by_batch(dh_h, 6, b.robots()));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(h, dh) of dA_G(q, v) x (x in a slot, dx in da slot) along uploaded (dq, dv, "
+                "da).");
+            m.def(
+                "centroidal_map_time_variation_transpose_matvec_jvp",
+                [=](B& b, const In2<T>& f, const In2<T>& df, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    T* pf = upload_required_bar(b, 0, f, 6, "f must be (batch, 6)");
+                    T* pdf = upload_required_bar(b, 1, df, 6, "df must be (batch, 6)");
+                    launch(b, release, [&] {
+                        cu::centroidal_map_time_variation_transpose_matvec_jvp(
+                            b.model.device, b.batch, pf, pdf, nullptr);
+                    });
+                    return nb::make_tuple(fetch_tau(b, release),
+                        download_nv(b, b.batch.rnea_jvp_dtau_device(), release));
+                },
+                "batch"_a, "f"_a, "df"_a, nb::kw_only(), "release_gil"_a = true,
+                "(y, dy) of dA_G(q, v)^T f along uploaded (dq, dv) and df.");
+            m.def(
+                "constrained_aba_jvp",
+                [=](B& b, const PyConstraintSettings* settings,
+                    const std::optional<In2<T>>& references,
+                    const std::optional<In2<T>>& lambda_guess, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    T* refs = upload_optional_bar(b, 0, references,
+                        static_cast<std::size_t>(b.batch.contact_count()) * 7,
+                        "references must be (batch, 7 * contacts)");
+                    auto s = constraint_settings<T>(settings);
+                    T* a = b.batch.scratch_device(1, b.robots() * n);
+                    T* lambda = b.batch.scratch_device(2, b.robots() * rows);
+                    if (lambda_guess) {
+                        require(
+                            lambda_guess->shape(0) == b.robots() && lambda_guess->shape(1) == rows,
+                            "lambda_guess must be (batch, force_dimension)");
+                        cu::detail::copy_to_device(
+                            lambda, lambda_guess->data(), lambda_guess->size());
+                        s.warm_start = true;
+                    }
+                    T* da = b.batch.scratch_device(3, b.robots() * n);
+                    T* dlambda = b.batch.scratch_device(4, b.robots() * rows);
+                    launch(b, release, [&] {
+                        cu::constrained_aba_jvp(
+                            b.model.device, b.batch, s, a, lambda, da, dlambda, refs, nullptr);
+                    });
+                    Owned<T> a_h = download_device(b, a, b.robots() * n, release);
+                    Owned<T> l_h = download_device(b, lambda, b.robots() * rows, release);
+                    Owned<T> da_h = download_device(b, da, b.robots() * n, release);
+                    Owned<T> dl_h = download_device(b, dlambda, b.robots() * rows, release);
+                    return nb::make_tuple(rows_by_batch(a_h, n, b.robots()),
+                        rows_by_batch(l_h, rows, b.robots()), rows_by_batch(da_h, n, b.robots()),
+                        rows_by_batch(dl_h, rows, b.robots()));
+                },
+                "batch"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
+                "lambda_guess"_a = none, "release_gil"_a = true,
+                "(a, lambda, da, dlambda) of constrained_aba along uploaded (dq, dv, dtau).");
+            m.def(
+                "impulse_dynamics_jvp",
+                [=](B& b, T restitution, const PyConstraintSettings* settings,
+                    const std::optional<In2<T>>& impulse_guess, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    auto s = constraint_settings<T>(settings);
+                    T* v_plus = b.batch.scratch_device(0, b.robots() * n);
+                    T* impulse = b.batch.scratch_device(1, b.robots() * rows);
+                    if (impulse_guess) {
+                        require(impulse_guess->shape(0) == b.robots()
+                                && impulse_guess->shape(1) == rows,
+                            "impulse_guess must be (batch, force_dimension)");
+                        cu::detail::copy_to_device(
+                            impulse, impulse_guess->data(), impulse_guess->size());
+                        s.warm_start = true;
+                    }
+                    T* dv_plus = b.batch.scratch_device(2, b.robots() * n);
+                    T* dimpulse = b.batch.scratch_device(3, b.robots() * rows);
+                    launch(b, release, [&] {
+                        cu::impulse_dynamics_jvp(b.model.device, b.batch, restitution, s, v_plus,
+                            impulse, dv_plus, dimpulse, nullptr);
+                    });
+                    Owned<T> vp_h = download_device(b, v_plus, b.robots() * n, release);
+                    Owned<T> im_h = download_device(b, impulse, b.robots() * rows, release);
+                    Owned<T> dvp_h = download_device(b, dv_plus, b.robots() * n, release);
+                    Owned<T> dim_h = download_device(b, dimpulse, b.robots() * rows, release);
+                    return nb::make_tuple(rows_by_batch(vp_h, n, b.robots()),
+                        rows_by_batch(im_h, rows, b.robots()), rows_by_batch(dvp_h, n, b.robots()),
+                        rows_by_batch(dim_h, rows, b.robots()));
+                },
+                "batch"_a, nb::kw_only(), "restitution"_a = T(0), "settings"_a = none,
+                "impulse_guess"_a = none, "release_gil"_a = true,
+                "(v_plus, impulse, dv_plus, dimpulse) of impulse_dynamics along uploaded (dq, "
+                "dv).");
+            m.def(
+                "step_jvp",
+                [=](B& b, T dt, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t nq = b.nq(), nv = b.nv();
+                    T* q_next = b.batch.scratch_device(0, b.robots() * nq);
+                    T* v_next = b.batch.scratch_device(1, b.robots() * nv);
+                    T* dq_next = b.batch.scratch_device(2, b.robots() * nv);
+                    T* dv_next = b.batch.scratch_device(3, b.robots() * nv);
+                    launch(b, release, [&] {
+                        cu::step_jvp(
+                            b.model.device, b.batch, dt, q_next, v_next, dq_next, dv_next, nullptr);
+                    });
+                    Owned<T> qn_h = download_device(b, q_next, b.robots() * nq, release);
+                    Owned<T> vn_h = download_device(b, v_next, b.robots() * nv, release);
+                    Owned<T> dqn_h = download_device(b, dq_next, b.robots() * nv, release);
+                    Owned<T> dvn_h = download_device(b, dv_next, b.robots() * nv, release);
+                    return nb::make_tuple(rows_by_batch(qn_h, nq, b.robots()),
+                        rows_by_batch(vn_h, nv, b.robots()), rows_by_batch(dqn_h, nv, b.robots()),
+                        rows_by_batch(dvn_h, nv, b.robots()));
+                },
+                "batch"_a, "dt"_a, nb::kw_only(), "release_gil"_a = true,
+                "(q_next, v_next, dq_next, dv_next) of semi-implicit Euler step.");
+            m.def(
+                "constrained_step_jvp",
+                [=](B& b, T dt, const PyConstraintSettings* settings,
+                    const std::optional<In2<T>>& references,
+                    const std::optional<In2<T>>& lambda_guess, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t rows = contact_dimension(b), nq = b.nq(), nv = b.nv();
+                    T* refs = upload_optional_bar(b, 0, references,
+                        static_cast<std::size_t>(b.batch.contact_count()) * 7,
+                        "references must be (batch, 7 * contacts)");
+                    auto s = constraint_settings<T>(settings);
+                    T* q_next = b.batch.scratch_device(1, b.robots() * nq);
+                    T* v_next = b.batch.scratch_device(2, b.robots() * nv);
+                    T* lambda = b.batch.scratch_device(3, b.robots() * rows);
+                    if (lambda_guess) {
+                        require(
+                            lambda_guess->shape(0) == b.robots() && lambda_guess->shape(1) == rows,
+                            "lambda_guess must be (batch, force_dimension)");
+                        cu::detail::copy_to_device(
+                            lambda, lambda_guess->data(), lambda_guess->size());
+                        s.warm_start = true;
+                    }
+                    T* dq_next = b.batch.scratch_device(4, b.robots() * nv);
+                    T* dv_next = b.batch.scratch_device(5, b.robots() * nv);
+                    T* dlambda = b.batch.scratch_device(6, b.robots() * rows);
+                    launch(b, release, [&] {
+                        cu::constrained_step_jvp(b.model.device, b.batch, s, dt, q_next, v_next,
+                            lambda, dq_next, dv_next, dlambda, refs, nullptr);
+                    });
+                    Owned<T> qn_h = download_device(b, q_next, b.robots() * nq, release);
+                    Owned<T> vn_h = download_device(b, v_next, b.robots() * nv, release);
+                    Owned<T> l_h = download_device(b, lambda, b.robots() * rows, release);
+                    Owned<T> dqn_h = download_device(b, dq_next, b.robots() * nv, release);
+                    Owned<T> dvn_h = download_device(b, dv_next, b.robots() * nv, release);
+                    Owned<T> dl_h = download_device(b, dlambda, b.robots() * rows, release);
+                    return nb::make_tuple(rows_by_batch(qn_h, nq, b.robots()),
+                        rows_by_batch(vn_h, nv, b.robots()), rows_by_batch(l_h, rows, b.robots()),
+                        rows_by_batch(dqn_h, nv, b.robots()), rows_by_batch(dvn_h, nv, b.robots()),
+                        rows_by_batch(dl_h, rows, b.robots()));
+                },
+                "batch"_a, "dt"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
+                "lambda_guess"_a = none, "release_gil"_a = true,
+                "(q_next, v_next, lambda, dq_next, dv_next, dlambda) of constrained_step.");
+            m.def(
+                "integrate_jvp",
+                [=](B& b, const In2<T>& q, const In2<T>& v, T dt, const In2<T>& dq,
+                    const In2<T>& dv, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t nq = b.nq(), nv = b.nv();
+                    T* pq = upload_required_bar(b, 0, q, nq, "q must be (batch, nq)");
+                    T* pv = upload_required_bar(b, 1, v, nv, "v must be (batch, nv)");
+                    T* pdq = upload_required_bar(b, 2, dq, nv, "dq must be (batch, nv)");
+                    T* pdv = upload_required_bar(b, 3, dv, nv, "dv must be (batch, nv)");
+                    T* next = b.batch.scratch_device(4, b.robots() * nq);
+                    T* dnext = b.batch.scratch_device(5, b.robots() * nv);
+                    launch(b, release, [&] {
+                        cu::integrate_jvp(
+                            b.model.device, b.batch, pq, pv, dt, pdq, pdv, next, dnext, nullptr);
+                    });
+                    Owned<T> n_h = download_device(b, next, b.robots() * nq, release);
+                    Owned<T> dn_h = download_device(b, dnext, b.robots() * nv, release);
+                    return nb::make_tuple(
+                        rows_by_batch(n_h, nq, b.robots()), rows_by_batch(dn_h, nv, b.robots()));
+                },
+                "batch"_a, "q"_a, "v"_a, "dt"_a, "dq"_a, "dv"_a, nb::kw_only(),
+                "release_gil"_a = true, "(q_next, dq_next) of configuration integrate.");
+            m.def(
+                "difference_jvp",
+                [=](B& b, const In2<T>& q0, const In2<T>& q1, const In2<T>& dq0, const In2<T>& dq1,
+                    bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t nq = b.nq(), nv = b.nv();
+                    T* p0 = upload_required_bar(b, 0, q0, nq, "q0 must be (batch, nq)");
+                    T* p1 = upload_required_bar(b, 1, q1, nq, "q1 must be (batch, nq)");
+                    T* pd0 = upload_required_bar(b, 2, dq0, nv, "dq0 must be (batch, nv)");
+                    T* pd1 = upload_required_bar(b, 3, dq1, nv, "dq1 must be (batch, nv)");
+                    T* v_out = b.batch.scratch_device(4, b.robots() * nv);
+                    T* dv_out = b.batch.scratch_device(5, b.robots() * nv);
+                    launch(b, release, [&] {
+                        cu::difference_jvp(
+                            b.model.device, b.batch, p0, p1, pd0, pd1, v_out, dv_out, nullptr);
+                    });
+                    Owned<T> v_h = download_device(b, v_out, b.robots() * nv, release);
+                    Owned<T> dv_h = download_device(b, dv_out, b.robots() * nv, release);
+                    return nb::make_tuple(
+                        rows_by_batch(v_h, nv, b.robots()), rows_by_batch(dv_h, nv, b.robots()));
+                },
+                "batch"_a, "q0"_a, "q1"_a, "dq0"_a, "dq1"_a, nb::kw_only(), "release_gil"_a = true,
+                "(v, dv) of configuration difference.");
+            m.def(
+                "interpolate_jvp",
+                [=](B& b, const In2<T>& q0, const In2<T>& q1, T alpha, const In2<T>& dq0,
+                    const In2<T>& dq1, T dalpha, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t nq = b.nq(), nv = b.nv();
+                    T* p0 = upload_required_bar(b, 0, q0, nq, "q0 must be (batch, nq)");
+                    T* p1 = upload_required_bar(b, 1, q1, nq, "q1 must be (batch, nq)");
+                    T* pd0 = upload_required_bar(b, 2, dq0, nv, "dq0 must be (batch, nv)");
+                    T* pd1 = upload_required_bar(b, 3, dq1, nv, "dq1 must be (batch, nv)");
+                    T* q_out = b.batch.scratch_device(4, b.robots() * nq);
+                    T* dq_out = b.batch.scratch_device(5, b.robots() * nv);
+                    launch(b, release, [&] {
+                        cu::interpolate_jvp(b.model.device, b.batch, p0, p1, alpha, pd0, pd1,
+                            dalpha, q_out, dq_out, nullptr);
+                    });
+                    Owned<T> q_h = download_device(b, q_out, b.robots() * nq, release);
+                    Owned<T> dq_h = download_device(b, dq_out, b.robots() * nv, release);
+                    return nb::make_tuple(
+                        rows_by_batch(q_h, nq, b.robots()), rows_by_batch(dq_h, nv, b.robots()));
+                },
+                "batch"_a, "q0"_a, "q1"_a, "alpha"_a, "dq0"_a, "dq1"_a, "dalpha"_a = T(0),
+                nb::kw_only(), "release_gil"_a = true, "(q, dq) of configuration interpolate.");
         }
 
         // ---- manifold ops (SE3/SO3/SE2 exp + Gram-Schmidt, and their JVP/VJP) ------------------

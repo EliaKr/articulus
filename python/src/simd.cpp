@@ -4376,66 +4376,148 @@ namespace articulus_py
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "factors"_a, "a_bar"_a, nb::kw_only(),
                 "release_gil"_a = true);
-            sub.def(
-                "_mass_matvec_jvp",
-                [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& dq, const In2<T>& dx,
-                    int tangent_group, bool release_gil) {
-                    const T* pq = input(b, q, b.nq(), "q");
-                    const T* px = input(b, x, b.nv(), "x");
-                    if (tangent_group == 1) {
-                        const T* pdq = input(b, dq, b.nv(), "dq");
-                        const T* pdx = input(b, dx, b.nv(), "dx");
-                        VecOut<T> y(b, b.nv()), dy(b, b.nv());
-                        run_native(b.mutex, release_gil, [&] {
-                            simd::detail::mass_matvec_jvp(
-                                b.model(), b.workspace, pq, px, pdq, pdx, y.data(), dy.data());
-                        });
-                        return nb::make_tuple(y.object, dy.object);
-                    }
-                    const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
-                    const T* pdx = group_input(b, tangent_group, dx, b.nv(), "dx");
-                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
-                    VecOut<T> y(b, b.nv()), dy(rows, b.nv());
-                    auto group
-                        = articulus::TangentGroup<T>(tangent_group).with_dq(pdq).with_dx(pdx);
+            const auto mass_matvec_jvp_fn = [](B& b, const In2<T>& q, const In2<T>& x,
+                                                const In2<T>& dq, const In2<T>& dx,
+                                                int tangent_group, bool release_gil) {
+                const T* pq = input(b, q, b.nq(), "q");
+                const T* px = input(b, x, b.nv(), "x");
+                if (tangent_group == 1) {
+                    const T* pdq = input(b, dq, b.nv(), "dq");
+                    const T* pdx = input(b, dx, b.nv(), "dx");
+                    VecOut<T> y(b, b.nv()), dy(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
                         simd::detail::mass_matvec_jvp(
-                            b.model(), b.workspace, pq, px, group, y.data(), dy.data());
+                            b.model(), b.workspace, pq, px, pdq, pdx, y.data(), dy.data());
                     });
                     return nb::make_tuple(y.object, dy.object);
-                },
-                "workspace"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "tangent_group"_a = 1,
-                "release_gil"_a = true);
-            sub.def(
-                "_inverse_mass_matvec_jvp",
-                [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& dq, const In2<T>& dx,
-                    int tangent_group, bool release_gil) {
-                    const T* pq = input(b, q, b.nq(), "q");
-                    const T* px = input(b, x, b.nv(), "x");
-                    if (tangent_group == 1) {
-                        const T* pdq = input(b, dq, b.nv(), "dq");
-                        const T* pdx = input(b, dx, b.nv(), "dx");
-                        VecOut<T> z(b, b.nv()), dz(b, b.nv());
-                        run_native(b.mutex, release_gil, [&] {
-                            simd::detail::inverse_mass_matvec_jvp(
-                                b.model(), b.workspace, pq, px, pdq, pdx, z.data(), dz.data());
-                        });
-                        return nb::make_tuple(z.object, dz.object);
-                    }
-                    const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
-                    const T* pdx = group_input(b, tangent_group, dx, b.nv(), "dx");
-                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
-                    VecOut<T> z(b, b.nv()), dz(rows, b.nv());
-                    auto group
-                        = articulus::TangentGroup<T>(tangent_group).with_dq(pdq).with_dx(pdx);
+                }
+                const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                const T* pdx = group_input(b, tangent_group, dx, b.nv(), "dx");
+                const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                VecOut<T> y(b, b.nv()), dy(rows, b.nv());
+                auto group = articulus::TangentGroup<T>(tangent_group).with_dq(pdq).with_dx(pdx);
+                run_native(b.mutex, release_gil, [&] {
+                    simd::detail::mass_matvec_jvp(
+                        b.model(), b.workspace, pq, px, group, y.data(), dy.data());
+                });
+                return nb::make_tuple(y.object, dy.object);
+            };
+            sub.def("_mass_matvec_jvp", mass_matvec_jvp_fn, "workspace"_a, "q"_a, "x"_a, "dq"_a,
+                "dx"_a, nb::kw_only(), "tangent_group"_a = 1, "release_gil"_a = true);
+            sub.def("mass_matvec_jvp", mass_matvec_jvp_fn, "workspace"_a, "q"_a, "x"_a, "dq"_a,
+                "dx"_a, nb::kw_only(), "tangent_group"_a = 1, "release_gil"_a = true,
+                "(y, dy) for y = M(q) x along (dq, dx); supports tangent_group >= 1.");
+            const auto inverse_mass_matvec_jvp_fn = [](B& b, const In2<T>& q, const In2<T>& x,
+                                                        const In2<T>& dq, const In2<T>& dx,
+                                                        int tangent_group, bool release_gil) {
+                const T* pq = input(b, q, b.nq(), "q");
+                const T* px = input(b, x, b.nv(), "x");
+                if (tangent_group == 1) {
+                    const T* pdq = input(b, dq, b.nv(), "dq");
+                    const T* pdx = input(b, dx, b.nv(), "dx");
+                    VecOut<T> z(b, b.nv()), dz(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
                         simd::detail::inverse_mass_matvec_jvp(
-                            b.model(), b.workspace, pq, px, group, z.data(), dz.data());
+                            b.model(), b.workspace, pq, px, pdq, pdx, z.data(), dz.data());
                     });
                     return nb::make_tuple(z.object, dz.object);
-                },
-                "workspace"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "tangent_group"_a = 1,
+                }
+                const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                const T* pdx = group_input(b, tangent_group, dx, b.nv(), "dx");
+                const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                VecOut<T> z(b, b.nv()), dz(rows, b.nv());
+                auto group = articulus::TangentGroup<T>(tangent_group).with_dq(pdq).with_dx(pdx);
+                run_native(b.mutex, release_gil, [&] {
+                    simd::detail::inverse_mass_matvec_jvp(
+                        b.model(), b.workspace, pq, px, group, z.data(), dz.data());
+                });
+                return nb::make_tuple(z.object, dz.object);
+            };
+            sub.def("_inverse_mass_matvec_jvp", inverse_mass_matvec_jvp_fn, "workspace"_a, "q"_a,
+                "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "tangent_group"_a = 1,
                 "release_gil"_a = true);
+            sub.def("inverse_mass_matvec_jvp", inverse_mass_matvec_jvp_fn, "workspace"_a, "q"_a,
+                "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "tangent_group"_a = 1, "release_gil"_a = true,
+                "(z, dz) for z = M(q)^-1 x along (dq, dx); supports tangent_group >= 1.");
+            sub.def(
+                "potential_energy_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& dq, int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pdq = tangent_group == 1
+                        ? input(b, dq, b.nv(), "dq")
+                        : group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const std::size_t robots = b.robots();
+                    const std::size_t nv = b.nv();
+                    const std::size_t tg = static_cast<std::size_t>(tangent_group);
+                    Owned<T> energy(robots);
+                    std::vector<T> q_bar(robots * nv);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::potential_energy(
+                            b.model(), b.workspace, pq, energy.data(), q_bar.data());
+                    });
+                    Owned<T> denergy(robots * tg);
+                    for (std::size_t r = 0; r < robots; ++r) {
+                        for (std::size_t k = 0; k < tg; ++k) {
+                            T acc = T(0);
+                            const T* g = q_bar.data() + r * nv;
+                            const T* d = pdq + (r * tg + k) * nv;
+                            for (std::size_t j = 0; j < nv; ++j) {
+                                acc += g[j] * d[j];
+                            }
+                            denergy.data()[r * tg + k] = acc;
+                        }
+                    }
+                    return nb::make_tuple(
+                        make_vector(energy, robots), make_vector(denergy, robots * tg));
+                },
+                "workspace"_a, "q"_a, "dq"_a, nb::kw_only(), "tangent_group"_a = 1,
+                "release_gil"_a = true,
+                "(V, dV): potential energy (batch,) and directional derivative (batch * "
+                "tangent_group,).");
+            sub.def(
+                "kinetic_energy_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
+                    int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pdq = tangent_group == 1
+                        ? input(b, dq, b.nv(), "dq")
+                        : group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* pdv = tangent_group == 1
+                        ? input(b, dv, b.nv(), "dv")
+                        : group_input(b, tangent_group, dv, b.nv(), "dv");
+                    const std::size_t robots = b.robots();
+                    const std::size_t nv = b.nv();
+                    const std::size_t tg = static_cast<std::size_t>(tangent_group);
+                    Owned<T> energy(robots);
+                    std::vector<T> q_bar(robots * nv), v_bar(robots * nv);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::kinetic_energy(b.model(), b.workspace, pq, pv, energy.data(),
+                            q_bar.data(), v_bar.data());
+                    });
+                    Owned<T> denergy(robots * tg);
+                    for (std::size_t r = 0; r < robots; ++r) {
+                        for (std::size_t k = 0; k < tg; ++k) {
+                            T acc = T(0);
+                            const T* gq = q_bar.data() + r * nv;
+                            const T* gv = v_bar.data() + r * nv;
+                            const T* dq_r = pdq + (r * tg + k) * nv;
+                            const T* dv_r = pdv + (r * tg + k) * nv;
+                            for (std::size_t j = 0; j < nv; ++j) {
+                                acc += gq[j] * dq_r[j] + gv[j] * dv_r[j];
+                            }
+                            denergy.data()[r * tg + k] = acc;
+                        }
+                    }
+                    return nb::make_tuple(
+                        make_vector(energy, robots), make_vector(denergy, robots * tg));
+                },
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "tangent_group"_a = 1,
+                "release_gil"_a = true,
+                "(T, dT): kinetic energy (batch,) and directional derivative (batch * "
+                "tangent_group,).");
             // Private (articulus.torch): inverse_mass_matvec also returning its factorization,
             // z and the parameter version in one array (as _aba_keep_factors, with z for a), and
             // inverse_mass_matvec_vjp from it.
