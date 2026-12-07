@@ -173,7 +173,7 @@ namespace articulus::cuda
         template <class T, bool HasMimic>
         __global__ void contact_transpose_tangent_group_kernel(ModelView<T> model,
             BatchWorkspaceView<T> primal_ws, BatchWorkspaceView<T> tangent_ws, int count,
-            const T* dq, const T* contact_forces_rows, const T* contact_force_tangents, T* dy)
+            const T* dq, const T* contact_forces, const T* contact_force_tangents, T* dy)
         {
             const int row = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (row >= tangent_ws.batch_size) {
@@ -185,13 +185,16 @@ namespace articulus::cuda
             for (int body = 0; body < model.njoints; ++body) {
                 const std::size_t src = static_cast<std::size_t>(body) * primal_stride + primal_env;
                 const std::size_t dst = static_cast<std::size_t>(body) * tangent_stride + row;
-                tangent_ws.Xup[dst] = primal_ws.Xup[src];
                 tangent_ws.contact_wrench[dst] = primal_ws.contact_wrench[src];
             }
             detail::DynamicsContext<T, HasMimic> context { model, tangent_ws, nullptr, nullptr, row,
                 nullptr, nullptr };
+            context.primal_Xup = primal_ws.Xup;
+            context.primal_batch_size = primal_ws.batch_size;
+            context.primal_group = count;
+            context.primal_f = contact_forces;
             context.contact_set = primal_ws.contact_set_device;
-            context.contact_forces = contact_forces_rows;
+            context.contact_forces = contact_forces;
             context.contact_force_tangents = contact_force_tangents;
             context.dq_input = dq;
             core::contact_jacobian_transpose_matvec_tangent(context, dy);
@@ -218,7 +221,7 @@ namespace articulus::cuda
         template <class T, bool HasMimic>
         __global__ void contact_acceleration_tangent_group_kernel(ModelView<T> model,
             BatchWorkspaceView<T> primal_ws, BatchWorkspaceView<T> tangent_ws, int count,
-            const T* v_rows, const T* a_rows, const T* dq, const T* dv, const T* da, T* dr)
+            const T* v_primal, const T* a_primal, const T* dq, const T* dv, const T* da, T* dr)
         {
             const int row = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (row >= tangent_ws.batch_size) {
@@ -232,7 +235,6 @@ namespace articulus::cuda
             for (int body = 0; body < model.njoints; ++body) {
                 const std::size_t src = static_cast<std::size_t>(body) * primal_stride + primal_env;
                 const std::size_t dst = static_cast<std::size_t>(body) * tangent_stride + row;
-                tangent_ws.Xup[dst] = primal_ws.Xup[src];
                 tangent_ws.v[dst] = primal_ws.v[src];
                 tangent_ws.c[dst] = primal_ws.c[src];
                 tangent_ws.a[dst] = primal_ws.a[src];
@@ -240,29 +242,18 @@ namespace articulus::cuda
                     tangent_ws.world_transform[dst] = primal_ws.world_transform[src];
                 }
             }
-            detail::DynamicsContext<T, HasMimic> context { model, tangent_ws, v_rows, a_rows, row,
-                nullptr, nullptr };
+            detail::DynamicsContext<T, HasMimic> context { model, tangent_ws, v_primal, a_primal,
+                row, nullptr, nullptr };
+            context.primal_Xup = primal_ws.Xup;
+            context.primal_batch_size = primal_ws.batch_size;
+            context.primal_group = count;
+            context.primal_v = v_primal;
+            context.primal_x = a_primal;
             context.contact_set = primal_ws.contact_set_device;
             context.dq_input = dq;
             context.dv_input = dv;
             context.da_input = da;
             core::contact_acceleration_tangent(context, dr);
-        }
-
-        template <class T>
-        __global__ void contact_repeat_rows_kernel(
-            const T* src, T* dst, int robots, int dims, int count)
-        {
-            const std::size_t total
-                = static_cast<std::size_t>(robots) * count * static_cast<std::size_t>(dims);
-            const std::size_t idx = static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-            if (idx >= total) {
-                return;
-            }
-            const int d = static_cast<int>(idx % dims);
-            const std::size_t row = idx / dims;
-            const std::size_t robot = row / count;
-            dst[idx] = src[robot * dims + d];
         }
 
     } // namespace
@@ -363,23 +354,12 @@ namespace articulus::cuda
 
         Batch<T>& tangent = batch.tangent_batch(count);
         detail::ContactAccess<T>::ensure_jvp(tangent);
-        const T* contact_forces_rows = nullptr;
-        if (batch.workspace_view().contact_forces != nullptr && m > 0) {
-            const std::size_t total = static_cast<std::size_t>(robots) * count * m;
-            T* dst = tangent.scratch_device(0, total);
-            constexpr int block = 256;
-            const unsigned blocks = static_cast<unsigned>((total + block - 1) / block);
-            contact_repeat_rows_kernel<T><<<blocks, block, 0, stream>>>(
-                batch.workspace_view().contact_forces, dst, robots, m, count);
-            detail::check(cudaGetLastError(), "CUDA contact_repeat_rows_kernel launch");
-            contact_forces_rows = dst;
-        }
         const auto tangent_kernel = mimic ? contact_transpose_tangent_group_kernel<T, true>
                                           : contact_transpose_tangent_group_kernel<T, false>;
         constexpr int block = 128;
         const unsigned blocks = static_cast<unsigned>((tangent.batch_size() + block - 1) / block);
         tangent_kernel<<<blocks, block, 0, stream>>>(tangent.model_view(), batch.workspace_view(),
-            tangent.workspace_view(), count, tangents.dq, contact_forces_rows,
+            tangent.workspace_view(), count, tangents.dq, batch.workspace_view().contact_forces,
             contact_force_tangents, dy);
         detail::check(
             cudaGetLastError(), "CUDA contact_jacobian_transpose_matvec_jvp tangent group launch");
@@ -412,28 +392,13 @@ namespace articulus::cuda
 
         Batch<T>& tangent = batch.tangent_batch(count);
         detail::ContactAccess<T>::ensure_jvp(tangent);
-        const int robots = batch.batch_size();
-        const int nv = batch.model_view().nv;
-        const std::size_t rows = static_cast<std::size_t>(robots) * count;
-        T* scratch = tangent.scratch_device(0, rows * nv * 2);
-        T* v_rows = scratch;
-        T* a_rows = scratch + rows * nv;
-        {
-            constexpr int block = 256;
-            const unsigned blocks = static_cast<unsigned>((rows * nv + block - 1) / block);
-            contact_repeat_rows_kernel<T>
-                <<<blocks, block, 0, stream>>>(batch.v_data(), v_rows, robots, nv, count);
-            contact_repeat_rows_kernel<T>
-                <<<blocks, block, 0, stream>>>(batch.a_data(), a_rows, robots, nv, count);
-            detail::check(cudaGetLastError(), "CUDA contact_repeat_rows_kernel launch");
-        }
         const auto tangent_kernel = mimic ? contact_acceleration_tangent_group_kernel<T, true>
                                           : contact_acceleration_tangent_group_kernel<T, false>;
         constexpr int block = 128;
         const unsigned blocks = static_cast<unsigned>((tangent.batch_size() + block - 1) / block);
         tangent_kernel<<<blocks, block, 0, stream>>>(tangent.model_view(), batch.workspace_view(),
-            tangent.workspace_view(), count, v_rows, a_rows, tangents.dq, tangents.dv, tangents.da,
-            dr);
+            tangent.workspace_view(), count, batch.v_data(), batch.a_data(), tangents.dq,
+            tangents.dv, tangents.da, dr);
         detail::check(cudaGetLastError(), "CUDA contact_acceleration_jvp tangent group launch");
         detail::ContactAccess<T>::invalidate(batch);
     }

@@ -86,7 +86,7 @@ namespace articulus::cuda
         template <class T, bool HasMimic>
         __global__ void frame_kinematics_jvp_tangent_group_kernel(ModelView<T> model,
             BatchWorkspaceView<T> primal_ws, BatchWorkspaceView<T> tangent_ws, int count,
-            const T* v_rows, const T* a_rows, const T* dq, const T* dv, const T* da,
+            const T* v_primal, const T* a_primal, const T* dq, const T* dv, const T* da,
             const int* frames, int frame_count, const int* support, int support_count,
             bool need_velocity, bool need_acceleration, T* pose_tangent, T* velocity_tangent,
             T* acceleration_tangent, ReferenceFrame reference)
@@ -98,21 +98,28 @@ namespace articulus::cuda
             const int primal_env = row / count;
             const std::size_t primal_stride = static_cast<std::size_t>(primal_ws.batch_size);
             const std::size_t tangent_stride = static_cast<std::size_t>(tangent_ws.batch_size);
-            for (int index = 0; index < support_count; ++index) {
-                const int body = support[index];
-                const std::size_t src = static_cast<std::size_t>(body) * primal_stride + primal_env;
-                const std::size_t dst = static_cast<std::size_t>(body) * tangent_stride + row;
-                tangent_ws.Xup[dst] = primal_ws.Xup[src];
-                if (need_velocity) {
-                    tangent_ws.v[dst] = primal_ws.v[src];
-                    tangent_ws.c[dst] = primal_ws.c[src];
-                }
-                if (need_acceleration) {
-                    tangent_ws.a[dst] = primal_ws.a[src];
+            if (need_velocity || need_acceleration) {
+                for (int index = 0; index < support_count; ++index) {
+                    const int body = support[index];
+                    const std::size_t src
+                        = static_cast<std::size_t>(body) * primal_stride + primal_env;
+                    const std::size_t dst = static_cast<std::size_t>(body) * tangent_stride + row;
+                    if (need_velocity) {
+                        tangent_ws.v[dst] = primal_ws.v[src];
+                        tangent_ws.c[dst] = primal_ws.c[src];
+                    }
+                    if (need_acceleration) {
+                        tangent_ws.a[dst] = primal_ws.a[src];
+                    }
                 }
             }
-            detail::DynamicsContext<T, HasMimic> context { model, tangent_ws, v_rows, a_rows, row,
-                nullptr, nullptr };
+            detail::DynamicsContext<T, HasMimic> context { model, tangent_ws, v_primal, a_primal,
+                row, nullptr, nullptr };
+            context.primal_Xup = primal_ws.Xup;
+            context.primal_batch_size = primal_ws.batch_size;
+            context.primal_group = count;
+            context.primal_v = v_primal;
+            context.primal_x = a_primal;
             context.frame_blocks = frame_count;
             context.dq_input = dq;
             context.dv_input = dv;
@@ -269,6 +276,71 @@ namespace articulus::cuda
             context.q_bar_output = q_bar;
             articulus::detail::algorithm_core::bodies_jacobian_vjp(context, bodies, body_count,
                 chain_offsets, chain_bodies, model.nv, jacobian_bar, reference);
+        }
+
+        template <class T, bool HasMimic, class Target>
+        __global__ void target_jacobian_jvp_tangent_group_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> primal_ws, BatchWorkspaceView<T> tangent_ws, int count,
+            const T* dq, Target target, const int* support, int support_count, T* jacobian_tangent,
+            ReferenceFrame reference)
+        {
+            const int row = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (row >= tangent_ws.batch_size) {
+                return;
+            }
+            detail::DynamicsContext<T, HasMimic> context { model, tangent_ws, nullptr, nullptr, row,
+                nullptr, nullptr };
+            context.primal_Xup = primal_ws.Xup;
+            context.primal_batch_size = primal_ws.batch_size;
+            context.primal_group = count;
+            context.frame_blocks = model.nv;
+            context.dq_input = dq;
+            articulus::detail::algorithm_core::target_jacobian_columns(context, target, support,
+                support_count, static_cast<T*>(nullptr), jacobian_tangent, reference);
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void frames_jacobian_jvp_tangent_group_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> primal_ws, BatchWorkspaceView<T> tangent_ws, int count,
+            const T* dq, const int* frames, int frame_count, const int* chain_offsets,
+            const int* chain_bodies, T* jacobian_tangent, ReferenceFrame reference)
+        {
+            const int row = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (row >= tangent_ws.batch_size) {
+                return;
+            }
+            detail::DynamicsContext<T, HasMimic> context { model, tangent_ws, nullptr, nullptr, row,
+                nullptr, nullptr };
+            context.primal_Xup = primal_ws.Xup;
+            context.primal_batch_size = primal_ws.batch_size;
+            context.primal_group = count;
+            context.frame_blocks = frame_count * model.nv;
+            context.dq_input = dq;
+            articulus::detail::algorithm_core::frames_jacobian_columns(context, frames, frame_count,
+                chain_offsets, chain_bodies, model.nv, static_cast<T*>(nullptr), jacobian_tangent,
+                reference);
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void bodies_jacobian_jvp_tangent_group_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> primal_ws, BatchWorkspaceView<T> tangent_ws, int count,
+            const T* dq, const int* bodies, int body_count, const int* chain_offsets,
+            const int* chain_bodies, T* jacobian_tangent, ReferenceFrame reference)
+        {
+            const int row = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (row >= tangent_ws.batch_size) {
+                return;
+            }
+            detail::DynamicsContext<T, HasMimic> context { model, tangent_ws, nullptr, nullptr, row,
+                nullptr, nullptr };
+            context.primal_Xup = primal_ws.Xup;
+            context.primal_batch_size = primal_ws.batch_size;
+            context.primal_group = count;
+            context.frame_blocks = body_count * model.nv;
+            context.dq_input = dq;
+            articulus::detail::algorithm_core::bodies_jacobian_columns(context, bodies, body_count,
+                chain_offsets, chain_bodies, model.nv, static_cast<T*>(nullptr), jacobian_tangent,
+                reference);
         }
 
     } // namespace
@@ -653,30 +725,6 @@ namespace articulus::cuda
 
         Batch<T>& tangent = batch.tangent_batch(tangents.count);
         detail::DynamicsProductAccess<T>::ensure_jvp(tangent);
-        const int robots = batch.batch_size();
-        const int nv = batch.model_view().nv;
-        const std::size_t rows = static_cast<std::size_t>(robots) * tangents.count;
-        const T* v_rows = nullptr;
-        const T* a_rows = nullptr;
-        std::size_t scratch_needed = 0;
-        if (need_velocity && batch.v_data() != nullptr) {
-            scratch_needed += rows * nv;
-        }
-        if (need_acceleration && batch.a_data() != nullptr) {
-            scratch_needed += rows * nv;
-        }
-        if (scratch_needed > 0) {
-            T* scratch = tangent.scratch_device(0, scratch_needed);
-            if (need_velocity && batch.v_data() != nullptr) {
-                detail::repeat_rows(batch.v_data(), scratch, robots, nv, tangents.count, stream);
-                v_rows = scratch;
-                scratch += rows * nv;
-            }
-            if (need_acceleration && batch.a_data() != nullptr) {
-                detail::repeat_rows(batch.a_data(), scratch, robots, nv, tangents.count, stream);
-                a_rows = scratch;
-            }
-        }
         const auto tangent_kernel = mimic ? frame_kinematics_jvp_tangent_group_kernel<T, true>
                                           : frame_kinematics_jvp_tangent_group_kernel<T, false>;
         {
@@ -684,10 +732,11 @@ namespace articulus::cuda
             const unsigned blocks
                 = static_cast<unsigned>((tangent.batch_size() + block - 1) / block);
             tangent_kernel<<<blocks, block, 0, stream>>>(tangent.model_view(),
-                batch.workspace_view(), tangent.workspace_view(), tangents.count, v_rows, a_rows,
-                tangents.dq, tangents.dv, tangents.da, list, frame_count, list + frame_count,
-                support_count, need_velocity, need_acceleration, pose_tangent, velocity_tangent,
-                acceleration_tangent, reference);
+                batch.workspace_view(), tangent.workspace_view(), tangents.count,
+                need_velocity ? batch.v_data() : nullptr,
+                need_acceleration ? batch.a_data() : nullptr, tangents.dq, tangents.dv, tangents.da,
+                list, frame_count, list + frame_count, support_count, need_velocity,
+                need_acceleration, pose_tangent, velocity_tangent, acceleration_tangent, reference);
             detail::check(cudaGetLastError(), "frame kinematics JVP tangent group kernel launch");
         }
         detail::DynamicsProductAccess<T>::invalidate(batch);
@@ -743,6 +792,142 @@ namespace articulus::cuda
     template void frame_kinematics_jvp<double>(const DeviceModel<double>&, Batch<double>&,
         const std::vector<int>&, const TangentGroup<double>&, double*, double*, double*, double*,
         double*, double*, ReferenceFrame, cudaStream_t);
+
+    template <class T>
+    void frame_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch, int frame,
+        const TangentGroup<T>& tangents, T* jacobian, T* jacobian_tangent, ReferenceFrame reference,
+        cudaStream_t stream)
+    {
+        if (batch.batch_size() == 0 || tangents.count <= 0) {
+            return;
+        }
+        frame_jacobian_jvp(
+            model, batch, frame, jacobian, static_cast<T*>(nullptr), reference, stream);
+        if (jacobian_tangent == nullptr) {
+            return;
+        }
+        using Target = articulus::detail::algorithm_core::JacobianFrameTarget;
+        const std::vector<int> frames { frame };
+        const int* list = batch.frame_list_device(frames);
+        const bool mimic = batch.model_view().nmimic > 0;
+        Batch<T>& tangent = batch.tangent_batch(tangents.count);
+        const auto kernel = mimic ? target_jacobian_jvp_tangent_group_kernel<T, true, Target>
+                                  : target_jacobian_jvp_tangent_group_kernel<T, false, Target>;
+        constexpr int block = 128;
+        const unsigned blocks = static_cast<unsigned>((tangent.batch_size() + block - 1) / block);
+        kernel<<<blocks, block, 0, stream>>>(tangent.model_view(), batch.workspace_view(),
+            tangent.workspace_view(), tangents.count, tangents.dq, Target { frame }, list + 1,
+            batch.frame_support_count(), jacobian_tangent, reference);
+        detail::check(cudaGetLastError(), "frame Jacobian JVP tangent group kernel launch");
+    }
+
+    template <class T>
+    void frame_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, const TangentGroup<T>& tangents, T* jacobian,
+        T* jacobian_tangent, ReferenceFrame reference, cudaStream_t stream)
+    {
+        if (batch.batch_size() == 0 || frames.empty() || tangents.count <= 0) {
+            return;
+        }
+        frame_jacobian_jvp(
+            model, batch, frames, jacobian, static_cast<T*>(nullptr), reference, stream);
+        if (jacobian_tangent == nullptr) {
+            return;
+        }
+        const int* list = batch.frame_list_device(frames);
+        const int fcount = static_cast<int>(frames.size());
+        const int scount = batch.frame_support_count();
+        const int* chain_offsets = list + fcount + scount;
+        const int* chain_bodies = chain_offsets + fcount + 1;
+        const bool mimic = batch.model_view().nmimic > 0;
+        Batch<T>& tangent = batch.tangent_batch(tangents.count);
+        const auto kernel = mimic ? frames_jacobian_jvp_tangent_group_kernel<T, true>
+                                  : frames_jacobian_jvp_tangent_group_kernel<T, false>;
+        constexpr int block = 128;
+        const unsigned blocks = static_cast<unsigned>((tangent.batch_size() + block - 1) / block);
+        kernel<<<blocks, block, 0, stream>>>(tangent.model_view(), batch.workspace_view(),
+            tangent.workspace_view(), tangents.count, tangents.dq, list, fcount, chain_offsets,
+            chain_bodies, jacobian_tangent, reference);
+        detail::check(cudaGetLastError(), "frames Jacobian JVP tangent group kernel launch");
+    }
+
+    template <class T>
+    void body_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch, int body,
+        const TangentGroup<T>& tangents, T* jacobian, T* jacobian_tangent, ReferenceFrame reference,
+        cudaStream_t stream)
+    {
+        if (batch.batch_size() == 0 || tangents.count <= 0) {
+            return;
+        }
+        body_jacobian_jvp(
+            model, batch, body, jacobian, static_cast<T*>(nullptr), reference, stream);
+        if (jacobian_tangent == nullptr) {
+            return;
+        }
+        using Target = articulus::detail::algorithm_core::JacobianBodyTarget;
+        const int* support = batch.body_support_device(body);
+        const bool mimic = batch.model_view().nmimic > 0;
+        Batch<T>& tangent = batch.tangent_batch(tangents.count);
+        const auto kernel = mimic ? target_jacobian_jvp_tangent_group_kernel<T, true, Target>
+                                  : target_jacobian_jvp_tangent_group_kernel<T, false, Target>;
+        constexpr int block = 128;
+        const unsigned blocks = static_cast<unsigned>((tangent.batch_size() + block - 1) / block);
+        kernel<<<blocks, block, 0, stream>>>(tangent.model_view(), batch.workspace_view(),
+            tangent.workspace_view(), tangents.count, tangents.dq, Target { body }, support,
+            batch.body_support_count(), jacobian_tangent, reference);
+        detail::check(cudaGetLastError(), "body Jacobian JVP tangent group kernel launch");
+    }
+
+    template <class T>
+    void body_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& bodies, const TangentGroup<T>& tangents, T* jacobian,
+        T* jacobian_tangent, ReferenceFrame reference, cudaStream_t stream)
+    {
+        if (batch.batch_size() == 0 || bodies.empty() || tangents.count <= 0) {
+            return;
+        }
+        body_jacobian_jvp(
+            model, batch, bodies, jacobian, static_cast<T*>(nullptr), reference, stream);
+        if (jacobian_tangent == nullptr) {
+            return;
+        }
+        const int* list = batch.body_list_device(bodies);
+        const int bcount = static_cast<int>(bodies.size());
+        const int scount = batch.body_support_count();
+        const int* chain_offsets = list + bcount + scount;
+        const int* chain_bodies = chain_offsets + bcount + 1;
+        const bool mimic = batch.model_view().nmimic > 0;
+        Batch<T>& tangent = batch.tangent_batch(tangents.count);
+        const auto kernel = mimic ? bodies_jacobian_jvp_tangent_group_kernel<T, true>
+                                  : bodies_jacobian_jvp_tangent_group_kernel<T, false>;
+        constexpr int block = 128;
+        const unsigned blocks = static_cast<unsigned>((tangent.batch_size() + block - 1) / block);
+        kernel<<<blocks, block, 0, stream>>>(tangent.model_view(), batch.workspace_view(),
+            tangent.workspace_view(), tangents.count, tangents.dq, list, bcount, chain_offsets,
+            chain_bodies, jacobian_tangent, reference);
+        detail::check(cudaGetLastError(), "bodies Jacobian JVP tangent group kernel launch");
+    }
+
+    template void frame_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&, int,
+        const TangentGroup<float>&, float*, float*, ReferenceFrame, cudaStream_t);
+    template void frame_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&, int,
+        const TangentGroup<double>&, double*, double*, ReferenceFrame, cudaStream_t);
+    template void frame_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, const TangentGroup<float>&, float*, float*, ReferenceFrame,
+        cudaStream_t);
+    template void frame_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, const TangentGroup<double>&, double*, double*, ReferenceFrame,
+        cudaStream_t);
+    template void body_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&, int,
+        const TangentGroup<float>&, float*, float*, ReferenceFrame, cudaStream_t);
+    template void body_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&, int,
+        const TangentGroup<double>&, double*, double*, ReferenceFrame, cudaStream_t);
+    template void body_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, const TangentGroup<float>&, float*, float*, ReferenceFrame,
+        cudaStream_t);
+    template void body_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, const TangentGroup<double>&, double*, double*, ReferenceFrame,
+        cudaStream_t);
     template void frame_kinematics_vjp<float>(const DeviceModel<float>&, Batch<float>&,
         const std::vector<int>&, const float*, const float*, const float*, ReferenceFrame,
         cudaStream_t);

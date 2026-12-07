@@ -3407,12 +3407,11 @@ def frame_jacobian(model: Any, q: Any, frames: Any, *,
             else:
                 stream = _stream(q_primal)
                 _upload_state(batch, stream, q_primal)
-                q_rep = q_primal.repeat_interleave(tangent_group, dim=0).contiguous()
                 J, dJ = _cuda.frame_jacobian_jvp_group_cuda(
-                    batch, frame, q_rep, dq.contiguous(), tangent_group, reference=reference,
+                    batch, frame, dq.contiguous(), tangent_group, reference=reference,
                     stream=stream)
                 J = J.reshape(q_primal.shape[0], nv, 6).transpose(1, 2)
-                dJ = dJ.reshape(q_rep.shape[0], nv, 6).transpose(1, 2)
+                dJ = dJ.reshape(dq.shape[0], nv, 6).transpose(1, 2)
             return _forward_ad.make_dual(J.repeat_interleave(tangent_group, dim=0), dJ)
         unpacked = _forward_only(torch, q_carrier, ())
         if unpacked:
@@ -3448,13 +3447,12 @@ def frame_jacobian(model: Any, q: Any, frames: Any, *,
         else:
             stream = _stream(q_primal)
             _upload_state(batch, stream, q_primal)
-            q_rep = q_primal.repeat_interleave(tangent_group, dim=0).contiguous()
             J, dJ = _cuda.frames_jacobian_jvp_group_cuda(
-                batch, frame_list, q_rep, dq.contiguous(), tangent_group, reference=reference,
+                batch, frame_list, dq.contiguous(), tangent_group, reference=reference,
                 stream=stream)
             F = len(frame_list)
             J = J.reshape(q_primal.shape[0], F, nv, 6).transpose(2, 3)
-            dJ = dJ.reshape(q_rep.shape[0], F, nv, 6).transpose(2, 3)
+            dJ = dJ.reshape(dq.shape[0], F, nv, 6).transpose(2, 3)
         return _forward_ad.make_dual(J.repeat_interleave(tangent_group, dim=0), dJ)
     unpacked = _forward_only(torch, q_carrier, ())
     if unpacked:
@@ -3559,12 +3557,11 @@ def body_jacobian(model: Any, q: Any, bodies: Any, *,
             else:
                 stream = _stream(q_primal)
                 _upload_state(batch, stream, q_primal)
-                q_rep = q_primal.repeat_interleave(tangent_group, dim=0).contiguous()
                 J, dJ = _cuda.body_jacobian_jvp_group_cuda(
-                    batch, body, q_rep, dq.contiguous(), tangent_group, reference=reference,
+                    batch, body, dq.contiguous(), tangent_group, reference=reference,
                     stream=stream)
                 J = J.reshape(q_primal.shape[0], nv, 6).transpose(1, 2)
-                dJ = dJ.reshape(q_rep.shape[0], nv, 6).transpose(1, 2)
+                dJ = dJ.reshape(dq.shape[0], nv, 6).transpose(1, 2)
             return _forward_ad.make_dual(J.repeat_interleave(tangent_group, dim=0), dJ)
         unpacked = _forward_only(torch, q_carrier, ())
         if unpacked:
@@ -3600,13 +3597,12 @@ def body_jacobian(model: Any, q: Any, bodies: Any, *,
         else:
             stream = _stream(q_primal)
             _upload_state(batch, stream, q_primal)
-            q_rep = q_primal.repeat_interleave(tangent_group, dim=0).contiguous()
             J, dJ = _cuda.bodies_jacobian_jvp_group_cuda(
-                batch, body_list, q_rep, dq.contiguous(), tangent_group, reference=reference,
+                batch, body_list, dq.contiguous(), tangent_group, reference=reference,
                 stream=stream)
             nb = len(body_list)
             J = J.reshape(q_primal.shape[0], nb, nv, 6).transpose(2, 3)
-            dJ = dJ.reshape(q_rep.shape[0], nb, nv, 6).transpose(2, 3)
+            dJ = dJ.reshape(dq.shape[0], nb, nv, 6).transpose(2, 3)
         return _forward_ad.make_dual(J.repeat_interleave(tangent_group, dim=0), dJ)
     unpacked = _forward_only(torch, q_carrier, ())
     if unpacked:
@@ -3740,27 +3736,50 @@ def center_of_mass(model: Any, q: Any, v: Any = None, a: Any = None, *, threads:
                 return tuple(t.repeat_interleave(tangent_group, dim=0) for t in out)
             return out.repeat_interleave(tangent_group, dim=0)
         dq = _group_tangent(torch, unpacked[0])
-        com = _call("center_of_mass", q_primal, m_h, s_h)
-        J_com = _call("center_of_mass_jacobian", q_primal, m_h, s_h)  # (B, nv, 3)
-        dcom = torch.einsum("bnc,bkn->bkc", J_com, dq.reshape(B, tangent_group, nv)).reshape(
-            B * tangent_group, 3)
-        com_dual = _forward_ad.make_dual(com.repeat_interleave(tangent_group, dim=0), dcom)
-        if v is None:
-            return com_dual
-        v_primal = _lead_primal(unpacked[1].primal, tangent_group)
-        _, inertia, _ = _call("centroidal_map_state", q_primal, v_primal, m_h, s_h)
-        mass = inertia[:, 3, 3:4].repeat_interleave(tangent_group, dim=0)
-        h_dual = centroidal_momentum(
-            model, q, v, threads=threads, threads_per_block=threads_per_block,
-            workspace=workspace, tangent_group=tangent_group)
-        vel_dual = h_dual[:, 3:] / mass
-        if a is None:
-            return com_dual, vel_dual
-        dh_dual = centroidal_momentum_time_variation(
-            model, q, v, a, threads=threads, threads_per_block=threads_per_block,
-            workspace=workspace, tangent_group=tangent_group)
-        acc_dual = dh_dual[:, 3:] / mass
-        return com_dual, vel_dual, acc_dual
+        v_primal = None if v is None else _lead_primal(unpacked[1].primal, tangent_group)
+        a_primal = None if a is None else _lead_primal(unpacked[2].primal, tangent_group)
+        dv = None if v is None else _group_tangent(torch, unpacked[1])
+        da = None if a is None else _group_tangent(torch, unpacked[2])
+        batch = _call_workspace(m_h, s_h, q_primal)
+        if not q_primal.is_cuda:
+            out = _batch.center_of_mass_jvp(
+                batch, _host_array(q_primal), _host_array(dq),
+                v=None if v_primal is None else _host_array(v_primal),
+                a=None if a_primal is None else _host_array(a_primal),
+                dv=None if dv is None else _host_array(dv),
+                da=None if da is None else _host_array(da),
+                tangent_group=tangent_group)
+            if v is None:
+                com, dcom = out
+                return _forward_ad.make_dual(
+                    _from_host(com, q_primal).repeat_interleave(tangent_group, dim=0),
+                    _from_host(dcom, q_primal))
+            primals, tangents = out
+            return tuple(
+                _forward_ad.make_dual(
+                    _from_host(p, q_primal).repeat_interleave(tangent_group, dim=0),
+                    _from_host(t, q_primal))
+                for p, t in zip(primals, tangents))
+        stream = _stream(q_primal)
+        state = {}
+        if v_primal is not None:
+            state["v"] = v_primal
+        if a_primal is not None:
+            state["a"] = a_primal
+        _upload_state(batch, stream, q_primal, **state)
+        level = 2 if a is not None else (1 if v is not None else 0)
+        out = _cuda.center_of_mass_jvp_group_cuda(
+            batch, dq.contiguous(),
+            None if dv is None else dv.contiguous(),
+            None if da is None else da.contiguous(),
+            tangent_group, level=level, stream=stream)
+        if level == 0:
+            com, dcom = out
+            return _forward_ad.make_dual(com.repeat_interleave(tangent_group, dim=0), dcom)
+        primals, tangents = out
+        return tuple(
+            _forward_ad.make_dual(p.repeat_interleave(tangent_group, dim=0), t)
+            for p, t in zip(primals, tangents))
     if v is not None:
         nv = _model_layout(model).nv
         inputs = [(v, "v", nv)] + ([(a, "a", nv)] if a is not None else [])
@@ -3828,11 +3847,10 @@ def center_of_mass_jacobian(model: Any, q: Any, *, threads: int = 0, threads_per
         else:
             stream = _stream(q_primal)
             _upload_state(batch, stream, q_primal)
-            q_rep = q_primal.repeat_interleave(tangent_group, dim=0).contiguous()
             J, dJ = _cuda.center_of_mass_jacobian_jvp_group_cuda(
-                batch, q_rep, dq.contiguous(), tangent_group, stream=stream)
+                batch, dq.contiguous(), tangent_group, stream=stream)
             J = J.reshape(q_primal.shape[0], nv, 3).transpose(1, 2)
-            dJ = dJ.reshape(q_rep.shape[0], nv, 3).transpose(1, 2)
+            dJ = dJ.reshape(dq.shape[0], nv, 3).transpose(1, 2)
         return _forward_ad.make_dual(J.repeat_interleave(tangent_group, dim=0), dJ)
     unpacked = _forward_only(torch, q_carrier, ())
     if unpacked:
@@ -7497,12 +7515,10 @@ def coriolis_matrix(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per
         else:
             stream = _stream(q_primal)
             _upload_state(batch, stream, q_primal, v=v_primal)
-            q_rep = q_primal.repeat_interleave(tangent_group, dim=0).contiguous()
-            v_rep = v_primal.repeat_interleave(tangent_group, dim=0).contiguous()
             C, dC = _cuda.coriolis_matrix_jvp_group_cuda(
-                batch, q_rep, v_rep, dq.contiguous(), dv.contiguous(), tangent_group, stream=stream)
+                batch, dq.contiguous(), dv.contiguous(), tangent_group, stream=stream)
             C = C.reshape(q_primal.shape[0], nv, nv)
-            dC = dC.reshape(q_rep.shape[0], nv, nv)
+            dC = dC.reshape(dq.shape[0], nv, nv)
         return _forward_ad.make_dual(C.repeat_interleave(tangent_group, dim=0), dC)
     return _apply_product(_CoriolisMatrixImpl, model, q, [(v, "v", "nv")], threads,
                           threads_per_block, workspace)
@@ -7619,21 +7635,19 @@ def centroidal_map(model: Any, q: Any, v: Any = None, *, threads: int = 0,
         stream = _stream(q_primal)
         if v is None:
             _upload_state(batch, stream, q_primal)
-            q_rep = q_primal.repeat_interleave(tangent_group, dim=0).contiguous()
             A, dA = _cuda.centroidal_map_jvp_group_cuda(
-                batch, q_rep, dq.contiguous(), None, tangent_group, state=False, stream=stream)
+                batch, dq.contiguous(), None, tangent_group, state=False, stream=stream)
             A = A.reshape(q_primal.shape[0], nv, 6).transpose(1, 2)
-            dA = dA.reshape(q_rep.shape[0], nv, 6).transpose(1, 2)
+            dA = dA.reshape(dq.shape[0], nv, 6).transpose(1, 2)
             return _forward_ad.make_dual(A.repeat_interleave(tangent_group, dim=0), dA)
         _upload_state(batch, stream, q_primal, v=v_primal)
-        q_rep = q_primal.repeat_interleave(tangent_group, dim=0).contiguous()
         (A, I, h), (dA, dI, dh) = _cuda.centroidal_map_jvp_group_cuda(
-            batch, q_rep, dq.contiguous(), dv.contiguous(), tangent_group, state=True,
+            batch, dq.contiguous(), dv.contiguous(), tangent_group, state=True,
             stream=stream)
         A = A.reshape(q_primal.shape[0], nv, 6).transpose(1, 2)
-        dA = dA.reshape(q_rep.shape[0], nv, 6).transpose(1, 2)
+        dA = dA.reshape(dq.shape[0], nv, 6).transpose(1, 2)
         I = I.reshape(q_primal.shape[0], 6, 6)
-        dI = dI.reshape(q_rep.shape[0], 6, 6)
+        dI = dI.reshape(dq.shape[0], 6, 6)
         return (
             _forward_ad.make_dual(A.repeat_interleave(tangent_group, dim=0), dA),
             _forward_ad.make_dual(I.repeat_interleave(tangent_group, dim=0), dI),
@@ -7709,12 +7723,10 @@ def centroidal_map_time_variation(model: Any, q: Any, v: Any, *, threads: int = 
         else:
             stream = _stream(q_primal)
             _upload_state(batch, stream, q_primal, v=v_primal)
-            q_rep = q_primal.repeat_interleave(tangent_group, dim=0).contiguous()
-            v_rep = v_primal.repeat_interleave(tangent_group, dim=0).contiguous()
             R, dR = _cuda.centroidal_map_time_variation_jvp_group_cuda(
-                batch, q_rep, v_rep, dq.contiguous(), dv.contiguous(), tangent_group, stream=stream)
+                batch, dq.contiguous(), dv.contiguous(), tangent_group, stream=stream)
             R = R.reshape(q_primal.shape[0], nv, 6).transpose(1, 2)
-            dR = dR.reshape(q_rep.shape[0], nv, 6).transpose(1, 2)
+            dR = dR.reshape(dq.shape[0], nv, 6).transpose(1, 2)
         return _forward_ad.make_dual(R.repeat_interleave(tangent_group, dim=0), dR)
     return _apply_product(_CentroidalMapRateImpl, model, q, [(v, "v", "nv")], threads,
                           threads_per_block, workspace)

@@ -1434,18 +1434,75 @@ namespace articulus_py
                 "(batch, bodies, 6, nv).");
             sub.def(
                 "center_of_mass_jvp",
-                [](B& b, const In2<T>& q, const In2<T>& dq, bool release_gil) {
+                [](B& b, const In2<T>& q, const In2<T>& dq, const std::optional<In2<T>>& v,
+                    const std::optional<In2<T>>& a, const std::optional<In2<T>>& dv,
+                    const std::optional<In2<T>>& da, int tangent_group,
+                    bool release_gil) -> nb::object {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    require(!a || v, "center_of_mass_jvp needs v when a is given");
                     const T* pq = input(b, q, b.nq(), "q");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    Vec3Out<T> com(b), dcom(b);
+                    if (!v && tangent_group == 1) {
+                        const T* pdq = input(b, dq, b.nv(), "dq");
+                        Vec3Out<T> com(b), dcom(b);
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::center_of_mass(
+                                b.model(), b.workspace, pq, pdq, com.data(), dcom.data());
+                        });
+                        return nb::make_tuple(com.object, dcom.object);
+                    }
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    require_shape(dq, rows, b.nv(), "dq");
+                    const T* pv = v ? input(b, *v, b.nv(), "v") : nullptr;
+                    const T* pa = a ? input(b, *a, b.nv(), "a") : nullptr;
+                    if (dv) {
+                        require_shape(*dv, rows, b.nv(), "dv");
+                    }
+                    if (da) {
+                        require_shape(*da, rows, b.nv(), "da");
+                    }
+                    VecOut<T> com(b, 3);
+                    VecOut<T> dcom(rows, 3);
+                    if (!v) {
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::center_of_mass_jvp(b.model(), b.workspace, pq,
+                                static_cast<const T*>(nullptr), static_cast<const T*>(nullptr),
+                                dq.data(), static_cast<const T*>(nullptr),
+                                static_cast<const T*>(nullptr), com.data(), dcom.data(),
+                                static_cast<T*>(nullptr), static_cast<T*>(nullptr),
+                                static_cast<T*>(nullptr), static_cast<T*>(nullptr), tangent_group);
+                        });
+                        return nb::make_tuple(com.object, dcom.object);
+                    }
+                    VecOut<T> vel(b, 3);
+                    VecOut<T> dvel(rows, 3);
+                    if (!a) {
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::center_of_mass_jvp(b.model(), b.workspace, pq, pv,
+                                static_cast<const T*>(nullptr), dq.data(),
+                                dv ? dv->data() : static_cast<const T*>(nullptr),
+                                static_cast<const T*>(nullptr), com.data(), dcom.data(), vel.data(),
+                                dvel.data(), static_cast<T*>(nullptr), static_cast<T*>(nullptr),
+                                tangent_group);
+                        });
+                        return nb::make_tuple(nb::make_tuple(com.object, vel.object),
+                            nb::make_tuple(dcom.object, dvel.object));
+                    }
+                    VecOut<T> acc(b, 3);
+                    VecOut<T> dacc(rows, 3);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::center_of_mass(
-                            b.model(), b.workspace, pq, pdq, com.data(), dcom.data());
+                        simd::center_of_mass_jvp(b.model(), b.workspace, pq, pv, pa, dq.data(),
+                            dv ? dv->data() : static_cast<const T*>(nullptr),
+                            da ? da->data() : static_cast<const T*>(nullptr), com.data(),
+                            dcom.data(), vel.data(), dvel.data(), acc.data(), dacc.data(),
+                            tangent_group);
                     });
-                    return nb::make_tuple(com.object, dcom.object);
+                    return nb::make_tuple(nb::make_tuple(com.object, vel.object, acc.object),
+                        nb::make_tuple(dcom.object, dvel.object, dacc.object));
                 },
-                "workspace"_a, "q"_a, "dq"_a, nb::kw_only(), "release_gil"_a = true,
-                "(com, dcom), each (batch, 3): the centers of mass and their tangents J_com dq.");
+                "workspace"_a, "q"_a, "dq"_a, nb::kw_only(), "v"_a = nb::none(), "a"_a = nb::none(),
+                "dv"_a = nb::none(), "da"_a = nb::none(), "tangent_group"_a = 1,
+                "release_gil"_a = true,
+                "(com, dcom) or ((com, vel[, acc]), (dcom, dvel[, dacc])) along (dq[, dv[, da]]).");
             sub.def(
                 "center_of_mass_jacobian_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& dq, int tangent_group, bool release_gil) {

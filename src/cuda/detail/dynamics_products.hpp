@@ -133,6 +133,11 @@ namespace articulus::cuda::detail
             batch.ensure_inverse_mass_matvec_vjp_scratch_storage();
         }
 
+        static void ensure_world_transform_storage(Batch<T>& batch)
+        {
+            batch.ensure_world_transform_storage();
+        }
+
         static void invalidate(Batch<T>& batch) { batch.invalidate_computed_state(); }
     };
 
@@ -201,15 +206,15 @@ namespace articulus::cuda::detail
             return;
         }
         const int primal_env = row / count;
-        const std::size_t primal_stride = static_cast<std::size_t>(primal_ws.batch_size);
-        const std::size_t tangent_stride = static_cast<std::size_t>(tangent_ws.batch_size);
-        for (int body = 0; body < model.njoints; ++body) {
-            tangent_ws.Xup[static_cast<std::size_t>(body) * tangent_stride + row]
-                = primal_ws.Xup[static_cast<std::size_t>(body) * primal_stride + primal_env];
-        }
         DynamicsContext<T, HasMimic> context { model, tangent_ws, nullptr, nullptr, row, nullptr,
             nullptr };
         context.frame_blocks = 1;
+        context.primal_Xup = primal_ws.Xup;
+        context.primal_batch_size = primal_ws.batch_size;
+        context.primal_group = count;
+        context.primal_v = arguments.v;
+        context.primal_x = arguments.x != nullptr ? arguments.x : arguments.a;
+        context.primal_f = arguments.f;
         const Vec3<T> gravity = model.gravity_of(row);
         articulus::detail::algorithm_core::run_dynamics_product<Product>(
             context, arguments, SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } });
@@ -254,9 +259,6 @@ namespace articulus::cuda::detail
         Access::ensure_jvp(tangent);
         DynamicsProductArguments<T> group_args = arguments;
         std::size_t scratch_needed = 0;
-        if (arguments.f != nullptr) {
-            scratch_needed += rows * 6;
-        }
         if (arguments.y != nullptr) {
             scratch_needed += rows * static_cast<std::size_t>(nv);
         }
@@ -265,23 +267,6 @@ namespace articulus::cuda::detail
         }
         T* scratch = scratch_needed > 0 ? tangent.tangent_row_scratch(scratch_needed) : nullptr;
         T* cursor = scratch;
-        if (arguments.v != nullptr) {
-            repeat_rows(arguments.v, tangent.v_data(), robots, nv, count, stream);
-            group_args.v = tangent.v_data();
-        }
-        if (arguments.x != nullptr) {
-            repeat_rows(arguments.x, tangent.a_data(), robots, nv, count, stream);
-            group_args.x = tangent.a_data();
-        }
-        if (arguments.a != nullptr) {
-            repeat_rows(arguments.a, tangent.tau_data(), robots, nv, count, stream);
-            group_args.a = tangent.tau_data();
-        }
-        if (arguments.f != nullptr) {
-            repeat_rows(arguments.f, cursor, robots, 6, count, stream);
-            group_args.f = cursor;
-            cursor += rows * 6;
-        }
         if (arguments.y != nullptr) {
             group_args.y = cursor;
             check(cudaMemsetAsync(

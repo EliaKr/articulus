@@ -103,6 +103,26 @@ namespace articulus::cuda
         cudaStream_t stream);
 
     template <class T>
+    void frame_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch, int frame,
+        const TangentGroup<T>& tangents, T* jacobian, T* jacobian_tangent, ReferenceFrame reference,
+        cudaStream_t stream);
+
+    template <class T>
+    void frame_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, const TangentGroup<T>& tangents, T* jacobian,
+        T* jacobian_tangent, ReferenceFrame reference, cudaStream_t stream);
+
+    template <class T>
+    void body_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch, int body,
+        const TangentGroup<T>& tangents, T* jacobian, T* jacobian_tangent, ReferenceFrame reference,
+        cudaStream_t stream);
+
+    template <class T>
+    void body_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& bodies, const TangentGroup<T>& tangents, T* jacobian,
+        T* jacobian_tangent, ReferenceFrame reference, cudaStream_t stream);
+
+    template <class T>
     inline void body_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch,
         const std::vector<int>& bodies, T* jacobian, T* jacobian_tangent, cudaStream_t stream)
     {
@@ -138,5 +158,25 @@ namespace articulus::cuda
     extern template void frame_kinematics_jvp<double>(const DeviceModel<double>&, Batch<double>&,
         const std::vector<int>&, const TangentGroup<double>&, double*, double*, double*, double*,
         double*, double*, ReferenceFrame, cudaStream_t);
+    extern template void frame_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&, int,
+        const TangentGroup<float>&, float*, float*, ReferenceFrame, cudaStream_t);
+    extern template void frame_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&, int,
+        const TangentGroup<double>&, double*, double*, ReferenceFrame, cudaStream_t);
+    extern template void frame_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, const TangentGroup<float>&, float*, float*, ReferenceFrame,
+        cudaStream_t);
+    extern template void frame_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, const TangentGroup<double>&, double*, double*, ReferenceFrame,
+        cudaStream_t);
+    extern template void body_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&, int,
+        const TangentGroup<float>&, float*, float*, ReferenceFrame, cudaStream_t);
+    extern template void body_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&, int,
+        const TangentGroup<double>&, double*, double*, ReferenceFrame, cudaStream_t);
+    extern template void body_jacobian_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, const TangentGroup<float>&, float*, float*, ReferenceFrame,
+        cudaStream_t);
+    extern template void body_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, const TangentGroup<double>&, double*, double*, ReferenceFrame,
+        cudaStream_t);
 
 } // namespace articulus::cuda
