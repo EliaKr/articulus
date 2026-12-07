@@ -3827,17 +3827,14 @@ def _center_motion_impl(inputs):
         return tuple(result)
 
     def cotangent(run, grads, **values):
-        ctx = run.ctx
         com_bar, velocity_bar = grads[0], grads[1]
-        q_bar = run.native("center_of_mass_vjp", com_bar)
-        momentum = run("centroidal_momentum_vjp", v=values["v"],
-                       h_bar=zeros_like(velocity_bar / ctx.mass))
-        q_bar, v_bar = q_bar + momentum[0], momentum[1]
         if "a" not in names:
+            q_bar, v_bar = run.native("center_of_mass_velocity_vjp", values["v"],
+                                      com_bar, velocity_bar)
             return [q_bar, v_bar]
-        rate = run("centroidal_momentum_time_variation_vjp", v=values["v"], a=values["a"],
-                   dh_bar=zeros_like(grads[2] / ctx.mass))
-        return [q_bar + rate[0], v_bar + rate[1], rate[2]]
+        q_bar, v_bar, a_bar = run.native("center_of_mass_acceleration_vjp", values["v"],
+                                         values["a"], com_bar, velocity_bar, grads[2])
+        return [q_bar, v_bar, a_bar]
 
     def tangent(run, dq, tangents, **values):
         ctx = run.ctx
@@ -7062,6 +7059,40 @@ def _center_of_mass_vjp(q, com_bar, model, spec):
         return _cuda.center_of_mass_vjp_cuda(batch, com_bar.contiguous(), stream=stream)
     return _from_host(_batch.center_of_mass_vjp(batch, _host_array(q),
                                                              _host_array(com_bar)), q)
+
+
+@_native("center_of_mass_velocity_vjp(Tensor q, Tensor v, Tensor com_bar, Tensor velocity_bar, "
+         "int model, int spec) -> (Tensor, Tensor)",
+         _model_shaped(4, _rows("nv"), _rows("nv")))
+def _center_of_mass_velocity_vjp(q, v, com_bar, velocity_bar, model, spec):
+    batch = _call_workspace(model, spec, q)
+    if q.is_cuda:
+        stream = _stream(q)
+        _upload_state(batch, stream, q, v=v)
+        return _cuda.center_of_mass_velocity_vjp_cuda(
+            batch, com_bar.contiguous(), velocity_bar.contiguous(), stream=stream)
+    q_bar, v_bar = _batch.center_of_mass_vjp(
+        batch, _host_array(q), _host_array(v), _host_array(com_bar), _host_array(velocity_bar))
+    return _from_host(q_bar, q), _from_host(v_bar, q)
+
+
+@_native("center_of_mass_acceleration_vjp(Tensor q, Tensor v, Tensor a, Tensor com_bar, "
+         "Tensor velocity_bar, Tensor acceleration_bar, int model, int spec) -> "
+         "(Tensor, Tensor, Tensor)",
+         _model_shaped(6, _rows("nv"), _rows("nv"), _rows("nv")))
+def _center_of_mass_acceleration_vjp(q, v, a, com_bar, velocity_bar, acceleration_bar,
+                                     model, spec):
+    batch = _call_workspace(model, spec, q)
+    if q.is_cuda:
+        stream = _stream(q)
+        _upload_state(batch, stream, q, v=v, a=a)
+        return _cuda.center_of_mass_acceleration_vjp_cuda(
+            batch, com_bar.contiguous(), velocity_bar.contiguous(),
+            acceleration_bar.contiguous(), stream=stream)
+    q_bar, v_bar, a_bar = _batch.center_of_mass_vjp(
+        batch, _host_array(q), _host_array(v), _host_array(a),
+        _host_array(com_bar), _host_array(velocity_bar), _host_array(acceleration_bar))
+    return _from_host(q_bar, q), _from_host(v_bar, q), _from_host(a_bar, q)
 
 
 @_native("center_of_mass_jvp(Tensor q, Tensor dq, int model, int spec) -> (Tensor, Tensor)",

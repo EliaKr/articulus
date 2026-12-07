@@ -2330,6 +2330,62 @@ namespace articulus_py
                 "model"_a, "q"_a, "com_bar"_a, nb::kw_only(), "workspace"_a = none,
                 "J_com(q)^T com_bar, without assembling the Jacobian.");
             m.def(
+                "center_of_mass_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v,
+                    const std::optional<In1<T>>& com_bar, const std::optional<In1<T>>& velocity_bar,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    if (com_bar) {
+                        require_size(*com_bar, 3, "com_bar");
+                    }
+                    if (velocity_bar) {
+                        require_size(*velocity_bar, 3, "velocity_bar");
+                    }
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::center_of_mass_vjp(h.model, pick_workspace(h, workspace), q.data(),
+                        v.data(), com_bar ? com_bar->data() : nullptr,
+                        velocity_bar ? velocity_bar->data() : nullptr, q_bar.data, v_bar.data);
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "model"_a, "q"_a, "v"_a, "com_bar"_a = nb::none(), "velocity_bar"_a = nb::none(),
+                nb::kw_only(), "workspace"_a = none,
+                "(q_bar, v_bar) cotangents of (com, com_velocity) in (q, v).");
+            m.def(
+                "center_of_mass_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
+                    const std::optional<In1<T>>& com_bar, const std::optional<In1<T>>& velocity_bar,
+                    const std::optional<In1<T>>& acceleration_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    if (com_bar) {
+                        require_size(*com_bar, 3, "com_bar");
+                    }
+                    if (velocity_bar) {
+                        require_size(*velocity_bar, 3, "velocity_bar");
+                    }
+                    if (acceleration_bar) {
+                        require_size(*acceleration_bar, 3, "acceleration_bar");
+                    }
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    auto a_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::center_of_mass_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), v.data(), a.data(),
+                        com_bar ? com_bar->data() : nullptr,
+                        velocity_bar ? velocity_bar->data() : nullptr,
+                        acceleration_bar ? acceleration_bar->data() : nullptr, q_bar.data,
+                        v_bar.data, a_bar.data);
+                    return nb::make_tuple(q_bar.object, v_bar.object, a_bar.object);
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, "com_bar"_a = nb::none(),
+                "velocity_bar"_a = nb::none(), "acceleration_bar"_a = nb::none(), nb::kw_only(),
+                "workspace"_a = none,
+                "(q_bar, v_bar, a_bar) cotangents of (com, com_velocity, com_acceleration) in "
+                "(q, v, a).");
+            m.def(
                 "rnea_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     const In1<T>& tau_bar, const std::optional<In2<T>>& external_forces,

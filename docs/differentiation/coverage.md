@@ -10,7 +10,7 @@ function is a differentiable PyTorch operation supporting both reverse mode (via
 | **Kinematics** | | | | | |
 | `frame_kinematics` (poses, velocities, accelerations of frames) | | ✓ | ✓ | ✓ | the dense derivative of a pose is the frame Jacobian |
 | `frame_jacobian`, `body_jacobian` | | ✓ | ✓ | ✓ | the derivative of the Jacobian, without the 3-index tensor |
-| `center_of_mass` | | ✓ | ✓ | ✓ | dense: `center_of_mass_jacobian`; JVP: the COM velocity at `v = dq` (a standalone function in CUDA C++ and in all Python modules) |
+| `center_of_mass` | | ✓ | ✓ | ✓ | dense: `center_of_mass_jacobian`; JVP and VJP support position `(q)`, velocity `(q, v)`, and classical acceleration `(q, v, a)` on scalar, SIMD, CUDA and PyTorch |
 | `center_of_mass_jacobian` | | ✓ | ✓ | ✓ | |
 | **Dynamics** | | | | | |
 | `rnea` (inverse dynamics) | ✓ | ✓ | ✓ | ✓ | the derivative in `a` is the mass matrix |
@@ -48,8 +48,8 @@ gravity); second-order derivatives; `crba` and `inverse_mass_matrix` themselves 
 ## Python
 
 The scalar module (`articulus`) and `articulus.batch` expose every function of the table under the same
-names. `articulus.cuda` exposes host-array wrappers for core dynamics (and their dense derivatives, JVPs
-and VJPs), primal kinematics/Jacobians/COM, and contact products; configuration operations, constrained
-dynamics, centroidal, Coriolis, energies, and simulation steps are exposed via its `*_cuda` functions on
-CUDA tensors. See [Python bindings](../guides/python.md), [PyTorch](../guides/pytorch.md), and the
+names. `articulus.cuda` exposes host-array NumPy wrappers for every differentiated VJP in the table
+(as well as core dynamics, primal kinematics/Jacobians/COM, and contact products), plus tensor-native
+`*_cuda` functions for all primals, dense derivatives, JVPs and VJPs on CUDA tensors. See
+[Python bindings](../guides/python.md), [PyTorch](../guides/pytorch.md), and the
 [C++ API reference](../reference/index.md).

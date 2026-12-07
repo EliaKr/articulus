@@ -102,6 +102,28 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::center_of_mass_vjp(context, com_bar);
         }
 
+        template <class T, bool HasMimic, bool WithVelocity, bool WithAcceleration>
+        __global__ void center_of_mass_motion_vjp_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a, const T* com_bar,
+            const T* velocity_bar, const T* acceleration_bar, T* q_bar, T* v_bar, T* a_bar)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics);
+            detail::DynamicsContext<T, HasMimic> context { model, workspace,
+                WithVelocity ? v : static_cast<const T*>(nullptr),
+                WithAcceleration ? a : static_cast<const T*>(nullptr), env, nullptr, nullptr };
+            context.frame_blocks = 1;
+            context.q_bar_output = q_bar;
+            context.v_bar_output = v_bar;
+            context.a_bar_output = a_bar;
+            articulus::detail::algorithm_core::center_of_mass_motion_vjp<WithVelocity,
+                WithAcceleration>(context, com_bar, velocity_bar, acceleration_bar);
+        }
+
         template <class T, bool HasMimic>
         __global__ void center_of_mass_jacobian_jvp_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* dq, T* jacobian,
@@ -483,6 +505,67 @@ namespace articulus::cuda
     }
 
     template <class T>
+    void center_of_mass_velocity_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* com_bar,
+        const T* velocity_bar, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#else
+        (void)model;
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        const std::size_t bytes
+            = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size() * sizeof(T);
+        T* q_bar = batch.rnea_vjp_q_bar_device();
+        T* v_bar = batch.rnea_vjp_v_bar_device();
+        detail::check(cudaMemsetAsync(q_bar, 0, bytes, stream), "cudaMemsetAsync q_bar");
+        detail::check(cudaMemsetAsync(v_bar, 0, bytes, stream), "cudaMemsetAsync v_bar");
+        const bool mimic = batch.model_view().nmimic > 0;
+        const auto kernel = mimic ? center_of_mass_motion_vjp_kernel<T, true, true, false>
+                                  : center_of_mass_motion_vjp_kernel<T, false, true, false>;
+        detail::launch_kernel(batch, kernel,
+            detail::DynamicsProductAccess<T>::com_vjp_threads(batch), stream,
+            "center of mass velocity VJP kernel launch", batch.model_view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), static_cast<const T*>(nullptr), com_bar, velocity_bar,
+            static_cast<const T*>(nullptr), q_bar, v_bar, static_cast<T*>(nullptr));
+        detail::DynamicsProductAccess<T>::invalidate(batch);
+    }
+
+    template <class T>
+    void center_of_mass_acceleration_vjp(const DeviceModel<T>& model, Batch<T>& batch,
+        const T* com_bar, const T* velocity_bar, const T* acceleration_bar, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#else
+        (void)model;
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        detail::DynamicsProductAccess<T>::ensure_vjp(batch);
+        const std::size_t bytes
+            = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size() * sizeof(T);
+        T* q_bar = batch.rnea_vjp_q_bar_device();
+        T* v_bar = batch.rnea_vjp_v_bar_device();
+        T* a_bar = batch.rnea_vjp_a_bar_device();
+        detail::check(cudaMemsetAsync(q_bar, 0, bytes, stream), "cudaMemsetAsync q_bar");
+        detail::check(cudaMemsetAsync(v_bar, 0, bytes, stream), "cudaMemsetAsync v_bar");
+        detail::check(cudaMemsetAsync(a_bar, 0, bytes, stream), "cudaMemsetAsync a_bar");
+        const bool mimic = batch.model_view().nmimic > 0;
+        const auto kernel = mimic ? center_of_mass_motion_vjp_kernel<T, true, true, true>
+                                  : center_of_mass_motion_vjp_kernel<T, false, true, true>;
+        detail::launch_kernel(batch, kernel,
+            detail::DynamicsProductAccess<T>::com_vjp_threads(batch), stream,
+            "center of mass acceleration VJP kernel launch", batch.model_view(),
+            batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(), com_bar,
+            velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);
+        detail::DynamicsProductAccess<T>::invalidate(batch);
+    }
+
+    template <class T>
     void center_of_mass_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* jacobian,
         T* jacobian_tangent, cudaStream_t stream)
     {
@@ -570,5 +653,13 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, const float*, cudaStream_t);
     template void center_of_mass_vjp<double>(
         const DeviceModel<double>&, Batch<double>&, const double*, cudaStream_t);
+    template void center_of_mass_velocity_vjp<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, const float*, cudaStream_t);
+    template void center_of_mass_velocity_vjp<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, const double*, cudaStream_t);
+    template void center_of_mass_acceleration_vjp<float>(const DeviceModel<float>&, Batch<float>&,
+        const float*, const float*, const float*, cudaStream_t);
+    template void center_of_mass_acceleration_vjp<double>(const DeviceModel<double>&,
+        Batch<double>&, const double*, const double*, const double*, cudaStream_t);
 
 } // namespace articulus::cuda

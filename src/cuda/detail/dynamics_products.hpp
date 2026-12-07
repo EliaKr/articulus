@@ -123,6 +123,11 @@ namespace articulus::cuda::detail
             return batch.automatic_dynamics_product_extra_threads_[slot];
         }
 
+        static int& com_vjp_threads(Batch<T>& batch)
+        {
+            return batch.automatic_center_of_mass_vjp_threads_;
+        }
+
         static const T* external_forces(Batch<T>& batch) { return batch.external_forces_device(); }
         static void ensure_jvp(Batch<T>& batch) { batch.ensure_jvp_scratch_storage(); }
         static void ensure_vjp(Batch<T>& batch) { batch.ensure_vjp_scratch_storage(); }

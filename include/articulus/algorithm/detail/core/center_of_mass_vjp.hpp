@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/center_of_mass.hpp>
+#include <articulus/algorithm/detail/core/centroidal.hpp>
 
 // The cotangents of core/center_of_mass.hpp.
 namespace articulus::detail::algorithm_core
@@ -41,6 +42,65 @@ namespace articulus::detail::algorithm_core
                 context.force(parent)
                     += context.xup(body).apply_force_to_parent(context.force(body));
             }
+        }
+    }
+
+    // Fused cotangent of (com[, com_velocity[, com_acceleration]]) in (q[, v[, a]]):
+    //   com_bar -> q_bar += J_com(q)^T com_bar
+    //   vel_bar -> (q_bar, v_bar) += d(v_com)/d(q, v)^T vel_bar         (when WithVelocity)
+    //   acc_bar -> (q_bar, v_bar, a_bar) += d(a_com)/d(q, v, a)^T acc_bar (when WithAcceleration)
+    // Any cotangent pointer may be nullptr (skipping that contribution). Output buffers
+    // (q_bar, v_bar, a_bar) must be zero-initialized.
+    template <bool WithVelocity, bool WithAcceleration, class Context>
+    ARTICULUS_HD void center_of_mass_motion_vjp(Context& context,
+        const typename Context::scalar_type* com_bar, const typename Context::scalar_type* vel_bar,
+        const typename Context::scalar_type* acc_bar)
+    {
+        using value_type = typename Context::value_type;
+        value_type total_mass { };
+        for (int body = 1; body < context.body_count(); ++body) {
+            total_mass += context.inertia(body).mass;
+        }
+        const value_type inverse = value_type(typename Context::scalar_type(1)) / total_mass;
+
+        if constexpr (WithAcceleration) {
+            if (acc_bar != nullptr) {
+                const Vec3<value_type> scaled { context.load_vector_entry(acc_bar, 0) * inverse,
+                    context.load_vector_entry(acc_bar, 1) * inverse,
+                    context.load_vector_entry(acc_bar, 2) * inverse };
+                world_momentum_rate(context);
+                const auto twist = translation_twist(scaled);
+                for (int body = 0; body < context.body_count(); ++body) {
+                    const int parent = context.parent(body);
+                    context.velocity_cotangent(body) = SpatialForce<value_type> { };
+                    context.acceleration_cotangent(body) = SpatialForce<value_type> { };
+                    const auto pushed = context.xup(body).apply_motion(
+                        parent >= 0 ? context.force_cotangent(parent) : twist);
+                    if (parent >= 0) {
+                        add_transport_cotangent(
+                            context, body, pushed, context.force(body), context.q_bar_output);
+                    }
+                    context.force_cotangent(body) = pushed;
+                }
+                reverse_initialize_rnea_forces(context);
+                reverse_forward_accelerations(context);
+                reverse_forward_velocities(context);
+            }
+        }
+        if constexpr (WithVelocity) {
+            if (vel_bar != nullptr) {
+                const Vec3<value_type> scaled { context.load_vector_entry(vel_bar, 0) * inverse,
+                    context.load_vector_entry(vel_bar, 1) * inverse,
+                    context.load_vector_entry(vel_bar, 2) * inverse };
+                add_world_momentum_cotangent(context, context.v_input, translation_twist(scaled),
+                    context.q_bar_output, context.v_bar_output);
+            }
+        }
+        if (com_bar != nullptr) {
+            const Vec3<value_type> scaled { context.load_vector_entry(com_bar, 0) * inverse,
+                context.load_vector_entry(com_bar, 1) * inverse,
+                context.load_vector_entry(com_bar, 2) * inverse };
+            add_world_translation_transpose(context, scaled, context.q_bar_output);
         }
     }
 

@@ -1550,6 +1550,62 @@ namespace articulus_py
                 "workspace"_a, "q"_a, "com_bar"_a, nb::kw_only(), "release_gil"_a = true,
                 "J_com(q)^T com_bar for a (batch, 3) cotangent, without assembling the Jacobian.");
             sub.def(
+                "center_of_mass_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const std::optional<In2<T>>& com_bar,
+                    const std::optional<In2<T>>& velocity_bar, bool release_gil) {
+                    require_shape(q, b.robots(), b.nq(), "q");
+                    require_shape(v, b.robots(), b.nv(), "v");
+                    if (com_bar) {
+                        require_shape(*com_bar, b.robots(), 3, "com_bar");
+                    }
+                    if (velocity_bar) {
+                        require_shape(*velocity_bar, b.robots(), 3, "velocity_bar");
+                    }
+                    VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::center_of_mass_vjp(b.model(), b.workspace, q.data(), v.data(),
+                            com_bar ? com_bar->data() : nullptr,
+                            velocity_bar ? velocity_bar->data() : nullptr, q_bar.data(),
+                            v_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "com_bar"_a = nb::none(),
+                "velocity_bar"_a = nb::none(), nb::kw_only(), "release_gil"_a = true,
+                "(q_bar, v_bar) cotangents of (com, com_velocity) in (q, v).");
+            sub.def(
+                "center_of_mass_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a,
+                    const std::optional<In2<T>>& com_bar, const std::optional<In2<T>>& velocity_bar,
+                    const std::optional<In2<T>>& acceleration_bar, bool release_gil) {
+                    require_shape(q, b.robots(), b.nq(), "q");
+                    require_shape(v, b.robots(), b.nv(), "v");
+                    require_shape(a, b.robots(), b.nv(), "a");
+                    if (com_bar) {
+                        require_shape(*com_bar, b.robots(), 3, "com_bar");
+                    }
+                    if (velocity_bar) {
+                        require_shape(*velocity_bar, b.robots(), 3, "velocity_bar");
+                    }
+                    if (acceleration_bar) {
+                        require_shape(*acceleration_bar, b.robots(), 3, "acceleration_bar");
+                    }
+                    VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv()), a_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::center_of_mass_vjp(b.model(), b.workspace, q.data(), v.data(),
+                            a.data(), com_bar ? com_bar->data() : nullptr,
+                            velocity_bar ? velocity_bar->data() : nullptr,
+                            acceleration_bar ? acceleration_bar->data() : nullptr, q_bar.data(),
+                            v_bar.data(), a_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object, a_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, "com_bar"_a = nb::none(),
+                "velocity_bar"_a = nb::none(), "acceleration_bar"_a = nb::none(), nb::kw_only(),
+                "release_gil"_a = true,
+                "(q_bar, v_bar, a_bar) cotangents of (com, com_velocity, com_acceleration) in "
+                "(q, v, a).");
+            sub.def(
                 "nonlinear_effects",
                 [](B& b, const In2<T>& q, const In2<T>& v,
                     const std::optional<In3<T>>& external_forces,
