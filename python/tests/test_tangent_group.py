@@ -1078,3 +1078,305 @@ def test_torch_manifold_tangent_group(device, dtype):
             # multi-dimensional leading batch shape (B, k, D)
             xi_3d = forward_ad.make_dual(xi_a_p.reshape(B, k, D), dxi_a.reshape(B, k, D))
             assert_pose_close(Cls.exp(xi_3d, tangent_group=k), Cls.exp(xi_3d))
+
+
+def _random_q(model, B, dtype, device, seed_base=100):
+    return torch.as_tensor(
+        np.stack([articulus.random_configuration(model, seed=seed_base + b) for b in range(B)]),
+        dtype=dtype, device=device)
+
+
+def _make_dual_q(model, q_p, dq):
+    if model.nq == model.nv:
+        return q_p if dq is None else forward_ad.make_dual(q_p, dq)
+    cfg = at.Configuration(model)
+    pose_val = q_p[:, :7]
+    if dq is None:
+        cfg[1] = at.SE3.from_value(pose_val)
+        for i in range(model.nv - 6):
+            cfg[2 + i] = q_p[:, 7 + i:8 + i]
+    else:
+        carrier = forward_ad.make_dual(torch.zeros_like(dq[:, :6]), dq[:, :6])
+        cfg[1] = at.SE3(pose_val, carrier)
+        for i in range(model.nv - 6):
+            cfg[2 + i] = forward_ad.make_dual(q_p[:, 7 + i:8 + i], dq[:, 6 + i:7 + i])
+    return cfg
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("floating", [False, True])
+def test_torch_tangent_group_context_manager(device, floating):
+    """`with articulus.torch.tangent_group(k):` applies to all ops including SE3 `@`."""
+    model, _ = _make_model_and_contacts(floating=floating, dtype=np.float64)
+    B, k = 3, 4
+    dtype = torch.float64
+    tol = 1e-11
+    torch.manual_seed(123)
+    nq, nv = model.nq, model.nv
+
+    ws_group = at.make_workspace(model, B, device=device)
+    ws_full = at.make_workspace(model, B * k, device=device)
+
+    q_p = _random_q(model, B, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+    v_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+    a_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+    tau_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+    dq = torch.randn(B * k, nv, dtype=dtype, device=device)
+    dv = torch.randn(B * k, nv, dtype=dtype, device=device)
+    da = torch.randn(B * k, nv, dtype=dtype, device=device)
+    dtau = torch.randn(B * k, nv, dtype=dtype, device=device)
+    xi_p = (0.3 * torch.randn(B, 6, dtype=dtype, device=device)).repeat_interleave(k, dim=0)
+    dxi = torch.randn(B * k, 6, dtype=dtype, device=device)
+
+    def assert_dual_close(got, ref):
+        gp, gt = forward_ad.unpack_dual(got)
+        rp, rt = forward_ad.unpack_dual(ref)
+        torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
+        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
+
+    with torch.no_grad(), forward_ad.dual_level():
+        q_d = _make_dual_q(model, q_p, dq)
+        v_d = forward_ad.make_dual(v_p, dv)
+        a_d = forward_ad.make_dual(a_p, da)
+        tau_d = forward_ad.make_dual(tau_p, dtau)
+        xi_d = forward_ad.make_dual(xi_p, dxi)
+
+        # Flat reference (outside context manager)
+        ref_aba = at.aba(model, q_d, v_d, tau_d, workspace=ws_full)
+        ref_rnea = at.rnea(model, q_d, v_d, a_d, workspace=ws_full)
+        ref_com = at.center_of_mass(model, q_d, v_d, a_d, workspace=ws_full)
+        ref_pose = at.frame_pose(model, q_d, 0, workspace=ws_full)
+        ref_delta = at.SE3.exp(xi_d)
+        ref_comp = ref_pose @ ref_delta
+        ref_log = at.log6(ref_comp, ref_pose)
+
+        # Inside `with at.tangent_group(k):` — no explicit `tangent_group=` needed, including `@`
+        with at.tangent_group(k):
+            got_aba = at.aba(model, q_d, v_d, tau_d, workspace=ws_group)
+            got_rnea = at.rnea(model, q_d, v_d, a_d, workspace=ws_group)
+            got_com = at.center_of_mass(model, q_d, v_d, a_d, workspace=ws_group)
+            got_pose = at.frame_pose(model, q_d, 0, workspace=ws_group)
+            got_delta = at.SE3.exp(xi_d)
+            got_comp = got_pose @ got_delta
+            got_log = at.log6(got_comp, got_pose)
+
+            # Explicit override `tangent_group=1` inside the context block
+            got_override = at.aba(model, q_d, v_d, tau_d, workspace=ws_full, tangent_group=1)
+
+            # Nested context manager
+            with at.tangent_group(1):
+                got_nested = at.rnea(model, q_d, v_d, a_d, workspace=ws_full)
+
+            # Outer context restored after nested block
+            got_after_nested = at.aba(model, q_d, v_d, tau_d, workspace=ws_group)
+
+        assert_dual_close(got_aba, ref_aba)
+        assert_dual_close(got_rnea, ref_rnea)
+        for g, r in zip(got_com, ref_com):
+            assert_dual_close(g, r)
+        assert_dual_close(got_log, ref_log)
+        assert_dual_close(got_override, ref_aba)
+        assert_dual_close(got_nested, ref_rnea)
+        assert_dual_close(got_after_nested, ref_aba)
+
+        # Exception safety: context resets to 1 if an exception is raised inside the block
+        with pytest.raises(RuntimeError):
+            with at.tangent_group(k):
+                raise RuntimeError("boom")
+        assert_dual_close(at.aba(model, q_d, v_d, tau_d, workspace=ws_full), ref_aba)
+
+    for bad in (0, -1, True):
+        with pytest.raises(ValueError):
+            with at.tangent_group(bad):
+                pass
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+def test_torch_tangent_group_edge_cases(device, dtype):
+    """Edge cases: B=1, k=1, all-None tangents, partial-None tangents, zero tangents, NaN GS."""
+    np_dtype = np.float32 if dtype == torch.float32 else np.float64
+    model, _ = _make_model_and_contacts(floating=True, dtype=np_dtype)
+    tol = 1e-11 if dtype == torch.float64 else 1e-4
+    torch.manual_seed(999)
+    nv = model.nv
+
+    def assert_dual_close(got, ref):
+        gp, gt = forward_ad.unpack_dual(got)
+        rp, rt = forward_ad.unpack_dual(ref)
+        torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
+        if rt is None:
+            assert gt is None
+        else:
+            torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
+
+    # 1. B=1, k=5 (sub-width SIMD pack & single-robot CUDA)
+    B, k = 1, 5
+    ws1 = at.make_workspace(model, B, device=device)
+    ws_full = at.make_workspace(model, B * k, device=device)
+    q_p = _random_q(model, B, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+    v_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+    a_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+    tau_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+    dq = torch.randn(B * k, nv, dtype=dtype, device=device)
+    dv = torch.randn(B * k, nv, dtype=dtype, device=device)
+    da = torch.randn(B * k, nv, dtype=dtype, device=device)
+    dtau = torch.randn(B * k, nv, dtype=dtype, device=device)
+
+    with torch.no_grad(), forward_ad.dual_level():
+        q_d = _make_dual_q(model, q_p, dq)
+        v_d = forward_ad.make_dual(v_p, dv)
+        a_d = forward_ad.make_dual(a_p, da)
+        tau_d = forward_ad.make_dual(tau_p, dtau)
+
+        with at.tangent_group(k):
+            assert_dual_close(
+                at.aba(model, q_d, v_d, tau_d, workspace=ws1),
+                at.aba(model, q_d, v_d, tau_d, workspace=ws_full, tangent_group=1))
+            assert_dual_close(
+                at.rnea(model, q_d, v_d, a_d, workspace=ws1),
+                at.rnea(model, q_d, v_d, a_d, workspace=ws_full, tangent_group=1))
+            for g, r in zip(
+                at.center_of_mass(model, q_d, v_d, a_d, workspace=ws1),
+                at.center_of_mass(model, q_d, v_d, a_d, workspace=ws_full, tangent_group=1),
+            ):
+                assert_dual_close(g, r)
+            assert_dual_close(
+                at.coriolis_matrix(model, q_d, v_d, workspace=ws1),
+                at.coriolis_matrix(model, q_d, v_d, workspace=ws_full, tangent_group=1))
+            assert_dual_close(
+                at.centroidal_map(model, q_d, workspace=ws1),
+                at.centroidal_map(model, q_d, workspace=ws_full, tangent_group=1))
+
+            # 2. All-None tangents inside `with at.tangent_group(k):` (must NOT recurse infinitely)
+            q_const = _make_dual_q(model, q_p, None)
+            assert_dual_close(
+                at.aba(model, q_const, v_p, tau_p, workspace=ws1),
+                at.aba(model, q_const, v_p, tau_p, workspace=ws_full, tangent_group=1))
+            assert_dual_close(
+                at.rnea(model, q_const, v_p, a_p, workspace=ws1),
+                at.rnea(model, q_const, v_p, a_p, workspace=ws_full, tangent_group=1))
+            for g, r in zip(
+                at.center_of_mass(model, q_const, v_p, a_p, workspace=ws1),
+                at.center_of_mass(model, q_const, v_p, a_p, workspace=ws_full, tangent_group=1),
+            ):
+                assert_dual_close(g, r)
+            assert_dual_close(
+                at.frame_jacobian(model, q_const, 0, workspace=ws1),
+                at.frame_jacobian(model, q_const, 0, workspace=ws_full, tangent_group=1))
+            assert_dual_close(
+                at.coriolis_matrix(model, q_const, v_p, workspace=ws1),
+                at.coriolis_matrix(model, q_const, v_p, workspace=ws_full, tangent_group=1))
+            xi_const = torch.randn(B, 6, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+            p_const = at.SE3.exp(xi_const)
+            p_ref = at.SE3.exp(xi_const, tangent_group=1)
+            torch.testing.assert_close(p_const.value, p_ref.value, atol=tol, rtol=tol)
+
+            # 3. Partial-None tangents (only tau has a tangent)
+            assert_dual_close(
+                at.aba(model, q_const, v_p, tau_d, workspace=ws1),
+                at.aba(model, q_const, v_p, tau_d, workspace=ws_full, tangent_group=1))
+
+            # 4. Zero tangents
+            z_zero = torch.zeros_like(dq)
+            q_zero = _make_dual_q(model, q_p, z_zero)
+            v_zero = forward_ad.make_dual(v_p, z_zero)
+            tau_zero = forward_ad.make_dual(tau_p, z_zero)
+            out_zero = at.aba(model, q_zero, v_zero, tau_zero, workspace=ws1)
+            _, t_zero = forward_ad.unpack_dual(out_zero)
+            torch.testing.assert_close(t_zero, torch.zeros_like(t_zero), atol=tol, rtol=tol)
+
+            # 5. Degenerate Gram-Schmidt -> NaN parity on SE3, SO3, SE2
+            for Cls, Z in ((at.SE3, 9), (at.SO3, 6), (at.SE2, 4)):
+                z_deg = torch.zeros(B * k, Z, dtype=dtype, device=device)
+                dz_deg = torch.randn(B * k, Z, dtype=dtype, device=device)
+                zd = forward_ad.make_dual(z_deg, dz_deg)
+                got_gs = Cls.from_gram_schmidt(zd)
+                ref_gs = Cls.from_gram_schmidt(zd, tangent_group=1)
+                torch.testing.assert_close(got_gs.value, ref_gs.value, equal_nan=True)
+                assert torch.isnan(forward_ad.unpack_dual(got_gs.carrier).tangent).all()
+                assert torch.isnan(forward_ad.unpack_dual(ref_gs.carrier).tangent).all()
+
+    # 6. Manifold error checks
+    xi_bad = torch.randn(5, 6, dtype=dtype, device=device)
+    with pytest.raises(RuntimeError):
+        at.SE3.exp(xi_bad, tangent_group=2)  # outside dual_level
+    with torch.no_grad(), forward_ad.dual_level():
+        with pytest.raises(ValueError):
+            at.SE3.exp(xi_bad, tangent_group=2)  # 5 % 2 != 0
+    xi_req = torch.randn(4, 6, dtype=dtype, device=device, requires_grad=True)
+    with forward_ad.dual_level():
+        with pytest.raises(RuntimeError):
+            at.SE3.exp(xi_req, tangent_group=2)  # requires_grad=True
+
+
+def test_python_batch_and_manifold_parity_with_scalar():
+    """Direct Python `articulus.batch` and `articulus.manifold` parity vs scalar `articulus`."""
+    model, _ = _make_model_and_contacts(floating=True, dtype=np.float64)
+    B, k = 3, 4
+    nq, nv = model.nq, model.nv
+    rng = np.random.default_rng(2026)
+
+    q = np.zeros((B, nq), dtype=np.float64)
+    for b in range(B):
+        q[b] = _random_q(model, 1, dtype=torch.float64, device="cpu").numpy()[0]
+    v = rng.standard_normal((B, nv))
+    a = rng.standard_normal((B, nv))
+    tau = rng.standard_normal((B, nv))
+    dq = rng.standard_normal((B * k, nv))
+    dv = rng.standard_normal((B * k, nv))
+    da = rng.standard_normal((B * k, nv))
+    dtau = rng.standard_normal((B * k, nv))
+
+    ws_b = articulus.batch.BatchWorkspace(model, B)
+    ws_s = articulus.Workspace(model)
+
+    # Dynamics parity: batch(tangent_group=k) vs scalar per-robot per-tangent
+    tau_b, dtau_b = articulus.batch.rnea_jvp(ws_b, q, v, a, dq, dv, da, tangent_group=k)
+    a_b, da_b = articulus.batch.aba_jvp(ws_b, q, v, tau, dq, dv, dtau, tangent_group=k)
+    g_b, dg_b = articulus.batch.generalized_gravity_jvp(ws_b, q, dq, tangent_group=k)
+    nle_b, dnle_b = articulus.batch.nonlinear_effects_jvp(ws_b, q, v, dq, dv, tangent_group=k)
+
+    for b in range(B):
+        for j in range(k):
+            row = b * k + j
+            ts, dts = articulus.rnea_jvp(
+                model, q[b], v[b], a[b], dq[row], dv[row], da[row], workspace=ws_s)
+            as_, das = articulus.aba_jvp(
+                model, q[b], v[b], tau[b], dq[row], dv[row], dtau[row], workspace=ws_s)
+            gs, dgs = articulus.generalized_gravity_jvp(model, q[b], dq[row], workspace=ws_s)
+            ns, dns = articulus.nonlinear_effects_jvp(
+                model, q[b], v[b], dq[row], dv[row], workspace=ws_s)
+            np.testing.assert_allclose(tau_b[b], ts, atol=1e-11, rtol=1e-11)
+            np.testing.assert_allclose(dtau_b[row], dts, atol=1e-11, rtol=1e-11)
+            np.testing.assert_allclose(a_b[b], as_, atol=1e-11, rtol=1e-11)
+            np.testing.assert_allclose(da_b[row], das, atol=1e-11, rtol=1e-11)
+            np.testing.assert_allclose(g_b[b], gs, atol=1e-11, rtol=1e-11)
+            np.testing.assert_allclose(dg_b[row], dgs, atol=1e-11, rtol=1e-11)
+            np.testing.assert_allclose(nle_b[b], ns, atol=1e-11, rtol=1e-11)
+            np.testing.assert_allclose(dnle_b[row], dns, atol=1e-11, rtol=1e-11)
+
+    # Fused CoM parity (levels 0, 1, 2): batch(tangent_group=k) vs batch(tangent_group=1)
+    ws_flat = articulus.batch.BatchWorkspace(model, B * k)
+    q_rep = np.repeat(q, k, axis=0)
+    v_rep = np.repeat(v, k, axis=0)
+    a_rep = np.repeat(a, k, axis=0)
+    (com_g, vel_g, acc_g), (dcom_g, dvel_g, dacc_g) = articulus.batch.center_of_mass_jvp(
+        ws_b, q, dq, v=v, a=a, dv=dv, da=da, tangent_group=k)
+    (com_f, vel_f, acc_f), (dcom_f, dvel_f, dacc_f) = articulus.batch.center_of_mass_jvp(
+        ws_flat, q_rep, dq, v=v_rep, a=a_rep, dv=dv, da=da, tangent_group=1)
+    np.testing.assert_allclose(np.repeat(com_g, k, axis=0), com_f, atol=1e-12)
+    np.testing.assert_allclose(np.repeat(vel_g, k, axis=0), vel_f, atol=1e-12)
+    np.testing.assert_allclose(np.repeat(acc_g, k, axis=0), acc_f, atol=1e-12)
+    np.testing.assert_allclose(dcom_g, dcom_f, atol=1e-12)
+    np.testing.assert_allclose(dvel_g, dvel_f, atol=1e-12)
+    np.testing.assert_allclose(dacc_g, dacc_f, atol=1e-12)
+
+    # Manifold `_jvp_group` parity vs single-tangent `articulus.manifold.*`
+    xi = 0.4 * rng.standard_normal((B, 6))
+    dxi = rng.standard_normal((B * k, 6))
+    p_g, dp_g = articulus.manifold._jvp_group(0, 0, xi, None, dxi, None, k)
+    p_ref = articulus.manifold.se3_exp(xi)
+    dp_ref = articulus.manifold.se3_exp_jvp(np.repeat(xi, k, axis=0), dxi)
+    np.testing.assert_allclose(p_g, p_ref, atol=1e-12)
+    np.testing.assert_allclose(dp_g, dp_ref, atol=1e-12)

@@ -6,6 +6,9 @@
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/configuration_jvp.hpp>
 #include <articulus/algorithm/cuda/aba_jvp.hpp>
+#include <articulus/algorithm/cuda/center_of_mass_jvp.hpp>
+#include <articulus/algorithm/cuda/centroidal_jvp.hpp>
+#include <articulus/algorithm/cuda/coriolis_jvp.hpp>
 #include <articulus/algorithm/cuda/detail/mass_matvec_jvp.hpp>
 #include <articulus/algorithm/cuda/energy_jvp.hpp>
 #include <articulus/algorithm/cuda/nonlinear_effects_jvp.hpp>
@@ -17,6 +20,7 @@
 #include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/manifold/cuda.hpp>
 
 #include <cuda_runtime_api.h>
 
@@ -548,6 +552,129 @@ template <class T> void test_cuda_tangent_group_dynamics(bool floating)
     }
 }
 
+template <class T> void test_cuda_tangent_group_manifold_and_com()
+{
+    namespace md = articulus::manifold_detail;
+    const T tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-11);
+    constexpr int B = 5;
+    constexpr int count = 4;
+    const std::size_t total = static_cast<std::size_t>(B) * count;
+
+    // 1. CUDA manifold_jvp_group for SE3 exp + log vs host jvp_group_elem
+    {
+        std::vector<T> xi_a(B * 6), xi_b(B * 6), dxi_a(total * 6), dxi_b(total * 6);
+        for (int b = 0; b < B; ++b) {
+            for (int d = 0; d < 6; ++d) {
+                xi_a[b * 6 + d] = T(0.1) * T((d * 5 + b * 3) % 9 - 4);
+                xi_b[b * 6 + d] = T(0.12) * T((d * 7 + b * 2) % 9 - 4);
+            }
+            for (int j = 0; j < count; ++j) {
+                for (int d = 0; d < 6; ++d) {
+                    const std::size_t idx = (static_cast<std::size_t>(b) * count + j) * 6 + d;
+                    dxi_a[idx] = T(0.15) * T((d * 3 + b * 5 + j * 7) % 11 - 5);
+                    dxi_b[idx] = T(0.2) * T((d * 11 + b * 3 + j * 2) % 9 - 4);
+                }
+            }
+        }
+        articulus_test::DeviceArray<T> d_xia(xi_a), d_xib(xi_b), d_dxia(dxi_a), d_dxib(dxi_b);
+        articulus_test::DeviceArray<T> d_pa(B * 7), d_pb(B * 7), d_ta(total * 6), d_tb(total * 6);
+        articulus_test::DeviceArray<T> d_logp(B * 6), d_logt(total * 6);
+
+        articulus::cuda::manifold_jvp_group<T>(articulus::cuda::ManifoldGroup::se3,
+            md::JvpGroupOp::exp, d_pa.data, d_ta.data, d_xia.data, nullptr, d_dxia.data, nullptr, B,
+            count, nullptr);
+        articulus::cuda::manifold_jvp_group<T>(articulus::cuda::ManifoldGroup::se3,
+            md::JvpGroupOp::exp, d_pb.data, d_tb.data, d_xib.data, nullptr, d_dxib.data, nullptr, B,
+            count, nullptr);
+        articulus::cuda::manifold_jvp_group<T>(articulus::cuda::ManifoldGroup::se3,
+            md::JvpGroupOp::log, d_logp.data, d_logt.data, d_pa.data, d_pb.data, d_ta.data,
+            d_tb.data, B, count, nullptr);
+        cudaDeviceSynchronize();
+
+        std::vector<T> ref_pa(B * 7), ref_pb(B * 7), ref_ta(total * 6), ref_tb(total * 6);
+        std::vector<T> ref_logp(B * 6), ref_logt(total * 6);
+        for (int b = 0; b < B; ++b) {
+            md::se3_jvp_group_elem<T>(md::JvpGroupOp::exp, b, count, ref_pa.data(), ref_ta.data(),
+                xi_a.data(), nullptr, dxi_a.data(), nullptr);
+            md::se3_jvp_group_elem<T>(md::JvpGroupOp::exp, b, count, ref_pb.data(), ref_tb.data(),
+                xi_b.data(), nullptr, dxi_b.data(), nullptr);
+            md::se3_jvp_group_elem<T>(md::JvpGroupOp::log, b, count, ref_logp.data(),
+                ref_logt.data(), ref_pa.data(), ref_pb.data(), ref_ta.data(), ref_tb.data());
+        }
+        auto got_logp = d_logp.download();
+        auto got_logt = d_logt.download();
+        for (std::size_t i = 0; i < ref_logp.size(); ++i) {
+            expect_near(got_logp[i], ref_logp[i], tol, "CUDA manifold log6 primal");
+        }
+        for (std::size_t i = 0; i < ref_logt.size(); ++i) {
+            expect_near(got_logt[i], ref_logt[i], tol, "CUDA manifold log6 tangent");
+        }
+    }
+
+    // 2. CUDA fused center_of_mass_jvp(q, v, a) grouped vs flat
+    {
+        const articulus::Model<T> model = articulus_test::models::branching_tree<T>();
+        const int nq = model.nq();
+        const int nv = model.nv();
+        articulus::cuda::DeviceModel<T> dm(model);
+        articulus::cuda::Batch<T> batch(dm, B);
+        articulus::cuda::Batch<T> batch_flat(dm, static_cast<int>(total));
+
+        std::vector<T> q(B * nq), v(B * nv), a(B * nv), dq(total * nv), dv(total * nv),
+            da(total * nv);
+        std::vector<T> q_rep(total * nq), v_rep(total * nv), a_rep(total * nv);
+        for (int b = 0; b < B; ++b) {
+            articulus::neutral(model, q.data() + static_cast<std::size_t>(b) * nq);
+            q[static_cast<std::size_t>(b) * nq] = T(0.1) * T(b + 1);
+            for (int d = 0; d < nv; ++d) {
+                v[b * nv + d] = T(0.1) * T((d * 5 + b * 3) % 9 - 4);
+                a[b * nv + d] = T(0.15) * T((d * 3 + b * 7) % 11 - 5);
+            }
+            for (int j = 0; j < count; ++j) {
+                std::copy_n(q.data() + b * nq, nq, q_rep.data() + (b * count + j) * nq);
+                std::copy_n(v.data() + b * nv, nv, v_rep.data() + (b * count + j) * nv);
+                std::copy_n(a.data() + b * nv, nv, a_rep.data() + (b * count + j) * nv);
+                for (int d = 0; d < nv; ++d) {
+                    const std::size_t idx = (static_cast<std::size_t>(b) * count + j) * nv + d;
+                    dq[idx] = T(0.2) * T((d * 7 + b * 2 + j * 5) % 11 - 5);
+                    dv[idx] = T(0.15) * T((d * 3 + b * 5 + j * 7) % 9 - 4);
+                    da[idx] = T(0.25) * T((d * 11 + b * 3 + j * 2) % 13 - 6);
+                }
+            }
+        }
+        batch.upload_q(q.data());
+        batch.upload_v(v.data());
+        batch.upload_a(a.data());
+        batch_flat.upload_q(q_rep.data());
+        batch_flat.upload_v(v_rep.data());
+        batch_flat.upload_a(a_rep.data());
+
+        articulus_test::DeviceArray<T> d_dq(dq), d_dv(dv), d_da(da);
+        articulus_test::DeviceArray<T> com_g(B * 3), vel_g(B * 3), acc_g(B * 3);
+        articulus_test::DeviceArray<T> dcom_g(total * 3), dvel_g(total * 3), dacc_g(total * 3);
+        articulus_test::DeviceArray<T> com_f(total * 3), vel_f(total * 3), acc_f(total * 3);
+        articulus_test::DeviceArray<T> dcom_f(total * 3), dvel_f(total * 3), dacc_f(total * 3);
+
+        articulus::cuda::center_of_mass_jvp(dm, batch,
+            articulus::TangentGroup<T>(count).with_dq(d_dq.data).with_dv(d_dv.data).with_da(
+                d_da.data),
+            com_g.data, dcom_g.data, vel_g.data, dvel_g.data, acc_g.data, dacc_g.data, nullptr);
+        articulus::cuda::center_of_mass_jvp(dm, batch_flat,
+            articulus::TangentGroup<T>(1).with_dq(d_dq.data).with_dv(d_dv.data).with_da(d_da.data),
+            com_f.data, dcom_f.data, vel_f.data, dvel_f.data, acc_f.data, dacc_f.data, nullptr);
+        cudaDeviceSynchronize();
+
+        auto h_dcom_g = dcom_g.download(), h_dcom_f = dcom_f.download();
+        auto h_dvel_g = dvel_g.download(), h_dvel_f = dvel_f.download();
+        auto h_dacc_g = dacc_g.download(), h_dacc_f = dacc_f.download();
+        for (std::size_t i = 0; i < total * 3; ++i) {
+            expect_near(h_dcom_g[i], h_dcom_f[i], tol, "CUDA fused CoM dcom");
+            expect_near(h_dvel_g[i], h_dvel_f[i], tol, "CUDA fused CoM dvel");
+            expect_near(h_dacc_g[i], h_dacc_f[i], tol, "CUDA fused CoM dacc");
+        }
+    }
+}
+
 articulus_test::TestCases cuda_jvp_cases()
 {
     return {
@@ -561,5 +688,9 @@ articulus_test::TestCases cuda_jvp_cases()
         { "tangent_group<double>(fixed)", [] { test_cuda_tangent_group_dynamics<double>(false); } },
         { "tangent_group<double>(floating)",
             [] { test_cuda_tangent_group_dynamics<double>(true); } },
+        { "tangent_group_manifold_and_com<float>",
+            [] { test_cuda_tangent_group_manifold_and_com<float>(); } },
+        { "tangent_group_manifold_and_com<double>",
+            [] { test_cuda_tangent_group_manifold_and_com<double>(); } },
     };
 }

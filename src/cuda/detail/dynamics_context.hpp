@@ -821,6 +821,12 @@ namespace articulus::cuda::detail
                 + static_cast<std::size_t>(entry)];
         }
 
+        __device__ T& contact_value(T* array, int entry) const
+        {
+            return array[robot_entry(
+                static_cast<std::size_t>(entry), contact_set->force_dimension)];
+        }
+
         __device__ void store_contact_value(T* array, int entry, T value) const
         {
             array[robot_entry(static_cast<std::size_t>(entry), contact_set->force_dimension)]

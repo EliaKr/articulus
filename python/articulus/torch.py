@@ -69,6 +69,7 @@ module without it succeeds (its ops then raise ImportError).
 from __future__ import annotations
 
 import atexit
+import contextlib
 import contextvars
 import ctypes
 import functools
@@ -106,7 +107,7 @@ __all__ = [
     "centroidal_map_time_variation_matvec", "centroidal_map_time_variation_transpose_matvec",
     "contact_acceleration", "contact_jacobian_transpose_matvec",
     "constrained_aba", "impulse_dynamics", "step", "constrained_step", "integrate", "difference",
-    "interpolate", "cuda_graph", "CudaGraph",
+    "interpolate", "tangent_group", "cuda_graph", "CudaGraph",
 ]
 
 
@@ -556,6 +557,31 @@ _MANIFOLD_IMPLS = {(group, operation): _make_manifold_impl(group, operation)
                                      "integrate")}
 
 
+_TANGENT_GROUP: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "_articulus_tangent_group", default=1)
+
+
+@contextlib.contextmanager
+def tangent_group(count: int):
+    """Set the default `tangent_group` for all `articulus.torch` ops (including `SE3`/`SO3`/`SE2`
+    operators like `@`) within this block. An explicit `tangent_group=` keyword argument overrides
+    the active context (for example, `tangent_group=1` opts out of the block)."""
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        raise ValueError(f"tangent_group must be >= 1; got {count}")
+    token = _TANGENT_GROUP.set(count)
+    try:
+        yield
+    finally:
+        _TANGENT_GROUP.reset(token)
+
+
+def _resolve_tangent_group(value: "int | None") -> int:
+    count = _TANGENT_GROUP.get() if value is None else value
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        raise ValueError(f"tangent_group must be >= 1; got {count}")
+    return count
+
+
 _MANIFOLD_GROUP_IDS = {"se3": 0, "so3": 1, "se2": 2}
 _MANIFOLD_OP_IDS = {
     "exp": 0, "gram_schmidt": 1, "compose": 2, "inverse": 3, "act": 4, "log": 5, "integrate": 6,
@@ -650,7 +676,7 @@ def _manifold_jvp_group(group: str, operation: str, count: int, *args: Any) -> A
         lead_args = tuple(
             _forward_ad.unpack_dual(t).primal.reshape(total, t.shape[-1])[::count].contiguous()
             for t in args)
-        res = _manifold_apply(group, operation, *lead_args)
+        res = _manifold_apply(group, operation, *lead_args, tangent_group=1)
         if isinstance(res, tuple):
             val, car = res
             return (val.repeat_interleave(count, dim=0).reshape(*batch_shape, -1),
@@ -681,9 +707,9 @@ def _manifold_jvp_group(group: str, operation: str, count: int, *args: Any) -> A
     return primal_full, _forward_ad.make_dual(carrier_primal, tangent_full)
 
 
-def _manifold_apply(group: str, operation: str, *args: Any, tangent_group: int = 1) -> Any:
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+def _manifold_apply(group: str, operation: str, *args: Any,
+                    tangent_group: "int | None" = None) -> Any:
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _manifold_jvp_group(group, operation, tangent_group, *args)
     return _get_function(_require_torch(), _MANIFOLD_IMPLS[group, operation]).apply(*args)
@@ -757,12 +783,12 @@ class SE3:
         return SE3(self.value.to(*args, **kwargs), self.carrier.to(*args, **kwargs))
 
     @staticmethod
-    def exp(xi, *, tangent_group: int = 1) -> "SE3":
+    def exp(xi, *, tangent_group: "int | None" = None) -> "SE3":
         value, carrier = _manifold_apply("se3", "exp", xi, tangent_group=tangent_group)
         return SE3(value, carrier)
 
     @staticmethod
-    def from_gram_schmidt(z, *, tangent_group: int = 1) -> "SE3":
+    def from_gram_schmidt(z, *, tangent_group: "int | None" = None) -> "SE3":
         """The 6D-rotation-plus-translation decoder: `z` is `(..., 9)`, the concatenated raw
         coordinates `(a, b, t)` a single `nn.Linear(in, 9)` head would emit. Ill-conditioned when
         `a` is near zero, or `a` and `b` are nearly collinear; NaN (the pose and its gradients)
@@ -779,31 +805,31 @@ class SE3:
         _check_manifold_value(torch, value, "value", 7)
         return SE3(value, torch.zeros(*value.shape[:-1], 6, dtype=value.dtype, device=value.device))
 
-    def compose(self, other: "SE3", *, tangent_group: int = 1) -> "SE3":
+    def compose(self, other: "SE3", *, tangent_group: "int | None" = None) -> "SE3":
         value, carrier = _manifold_apply("se3", "compose", self.value, self.carrier,
                                          other.value, other.carrier, tangent_group=tangent_group)
         return SE3(value, carrier)
 
     __matmul__ = compose
 
-    def integrate(self, xi, *, tangent_group: int = 1) -> "SE3":
+    def integrate(self, xi, *, tangent_group: "int | None" = None) -> "SE3":
         """`self @ SE3.exp(xi)`, as one autograd node instead of two (the same values and
         gradients; `xi` has the batch shape of `self`)."""
         value, carrier = _manifold_apply("se3", "integrate", self.value, self.carrier, xi,
                                          tangent_group=tangent_group)
         return SE3(value, carrier)
 
-    def inverse(self, *, tangent_group: int = 1) -> "SE3":
+    def inverse(self, *, tangent_group: "int | None" = None) -> "SE3":
         value, carrier = _manifold_apply("se3", "inverse", self.value, self.carrier,
                                          tangent_group=tangent_group)
         return SE3(value, carrier)
 
-    def act(self, point, *, tangent_group: int = 1):
+    def act(self, point, *, tangent_group: "int | None" = None):
         return _manifold_apply("se3", "act", self.value, self.carrier, point,
                                tangent_group=tangent_group)
 
 
-def log6(p: SE3, other: "SE3 | None" = None, *, tangent_group: int = 1):
+def log6(p: SE3, other: "SE3 | None" = None, *, tangent_group: "int | None" = None):
     """The SE(3) logarithm of p; with `other`, the relative logarithm log(other^-1 p) instead
     (log6(p) == log6(p, identity)), the six-dimensional residual between two poses."""
     torch = _require_torch()
@@ -841,12 +867,12 @@ class SO3:
         return SO3(self.value.to(*args, **kwargs), self.carrier.to(*args, **kwargs))
 
     @staticmethod
-    def exp(xi, *, tangent_group: int = 1) -> "SO3":
+    def exp(xi, *, tangent_group: "int | None" = None) -> "SO3":
         value, carrier = _manifold_apply("so3", "exp", xi, tangent_group=tangent_group)
         return SO3(value, carrier)
 
     @staticmethod
-    def from_gram_schmidt(z, *, tangent_group: int = 1) -> "SO3":
+    def from_gram_schmidt(z, *, tangent_group: "int | None" = None) -> "SO3":
         """The 6D-rotation decoder: `z` is `(..., 6)`, the concatenated raw coordinates `(a, b)`
         a single `nn.Linear(in, 6)` head would emit. Ill-conditioned when `a` is near zero, or
         `a` and `b` are nearly collinear; NaN where the rotation is undefined: `a` zero, or `b`
@@ -861,31 +887,31 @@ class SO3:
         _check_manifold_value(torch, value, "value", 4)
         return SO3(value, torch.zeros(*value.shape[:-1], 3, dtype=value.dtype, device=value.device))
 
-    def compose(self, other: "SO3", *, tangent_group: int = 1) -> "SO3":
+    def compose(self, other: "SO3", *, tangent_group: "int | None" = None) -> "SO3":
         value, carrier = _manifold_apply("so3", "compose", self.value, self.carrier,
                                          other.value, other.carrier, tangent_group=tangent_group)
         return SO3(value, carrier)
 
     __matmul__ = compose
 
-    def integrate(self, xi, *, tangent_group: int = 1) -> "SO3":
+    def integrate(self, xi, *, tangent_group: "int | None" = None) -> "SO3":
         """`self @ SO3.exp(xi)`, as one autograd node instead of two (the same values and
         gradients; `xi` has the batch shape of `self`)."""
         value, carrier = _manifold_apply("so3", "integrate", self.value, self.carrier, xi,
                                          tangent_group=tangent_group)
         return SO3(value, carrier)
 
-    def inverse(self, *, tangent_group: int = 1) -> "SO3":
+    def inverse(self, *, tangent_group: "int | None" = None) -> "SO3":
         value, carrier = _manifold_apply("so3", "inverse", self.value, self.carrier,
                                          tangent_group=tangent_group)
         return SO3(value, carrier)
 
-    def act(self, point, *, tangent_group: int = 1):
+    def act(self, point, *, tangent_group: "int | None" = None):
         return _manifold_apply("so3", "act", self.value, self.carrier, point,
                                tangent_group=tangent_group)
 
 
-def log3(p: SO3, other: "SO3 | None" = None, *, tangent_group: int = 1):
+def log3(p: SO3, other: "SO3 | None" = None, *, tangent_group: "int | None" = None):
     """The SO(3) logarithm of p; with `other`, the relative logarithm log(other^-1 p) instead
     (log3(p) == log3(p, identity)), the three-dimensional residual between two rotations."""
     torch = _require_torch()
@@ -922,12 +948,12 @@ class SE2:
         return SE2(self.value.to(*args, **kwargs), self.carrier.to(*args, **kwargs))
 
     @staticmethod
-    def exp(xi, *, tangent_group: int = 1) -> "SE2":
+    def exp(xi, *, tangent_group: "int | None" = None) -> "SE2":
         value, carrier = _manifold_apply("se2", "exp", xi, tangent_group=tangent_group)
         return SE2(value, carrier)
 
     @staticmethod
-    def from_gram_schmidt(z, *, tangent_group: int = 1) -> "SE2":
+    def from_gram_schmidt(z, *, tangent_group: "int | None" = None) -> "SE2":
         """The direction-plus-translation decoder: `z` is `(..., 4)`, the concatenated raw
         coordinates `(a, t)` a single `nn.Linear(in, 4)` head would emit. Ill-conditioned only when
         `a` is near zero; NaN for `a` zero (see `SE2::from_gram_schmidt`)."""
@@ -941,31 +967,31 @@ class SE2:
         _check_manifold_value(torch, value, "value", 3)
         return SE2(value, torch.zeros_like(value))
 
-    def compose(self, other: "SE2", *, tangent_group: int = 1) -> "SE2":
+    def compose(self, other: "SE2", *, tangent_group: "int | None" = None) -> "SE2":
         value, carrier = _manifold_apply("se2", "compose", self.value, self.carrier,
                                          other.value, other.carrier, tangent_group=tangent_group)
         return SE2(value, carrier)
 
     __matmul__ = compose
 
-    def integrate(self, xi, *, tangent_group: int = 1) -> "SE2":
+    def integrate(self, xi, *, tangent_group: "int | None" = None) -> "SE2":
         """`self @ SE2.exp(xi)`, as one autograd node instead of two (the same values and
         gradients; `xi` has the batch shape of `self`)."""
         value, carrier = _manifold_apply("se2", "integrate", self.value, self.carrier, xi,
                                          tangent_group=tangent_group)
         return SE2(value, carrier)
 
-    def inverse(self, *, tangent_group: int = 1) -> "SE2":
+    def inverse(self, *, tangent_group: "int | None" = None) -> "SE2":
         value, carrier = _manifold_apply("se2", "inverse", self.value, self.carrier,
                                          tangent_group=tangent_group)
         return SE2(value, carrier)
 
-    def act(self, point, *, tangent_group: int = 1):
+    def act(self, point, *, tangent_group: "int | None" = None):
         return _manifold_apply("se2", "act", self.value, self.carrier, point,
                                tangent_group=tangent_group)
 
 
-def se2_log(p: SE2, other: "SE2 | None" = None, *, tangent_group: int = 1):
+def se2_log(p: SE2, other: "SE2 | None" = None, *, tangent_group: "int | None" = None):
     """The SE(2) logarithm of p; with `other`, the relative logarithm log(other^-1 p) instead
     (se2_log(p) == se2_log(p, identity)), the three-dimensional residual between two poses."""
     torch = _require_torch()
@@ -2425,7 +2451,7 @@ def _dynamics_jvp_group(torch, op, model, q, v, x, contacts, contact_forces, ext
         fn = aba if op == "aba" else rnea
         y = fn(model, q_lead, v_primal, x_primal, external_forces=w_primal, contacts=contacts,
                contact_forces=f_primal, threads=threads, threads_per_block=threads_per_block,
-               workspace=workspace)
+               workspace=workspace, tangent_group=1)
         return y.repeat_interleave(count, dim=0)
     dq = _group_tangent(torch, unpacked[0])
     dv = _group_tangent(torch, unpacked[1])
@@ -2470,7 +2496,7 @@ def _matvec_jvp_group(torch, op, model, q, x, threads, threads_per_block, worksp
         q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
         fn = mass_matvec if op == "mass_matvec" else inverse_mass_matvec
         y = fn(model, q_lead, x_primal, threads=threads, threads_per_block=threads_per_block,
-               workspace=workspace)
+               workspace=workspace, tangent_group=1)
         return y.repeat_interleave(count, dim=0)
     dq = _group_tangent(torch, unpacked[0])
     dx = _group_tangent(torch, unpacked[1])
@@ -2511,7 +2537,7 @@ def _step_jvp_group(torch, model, q, v, tau, dt, contacts, contact_forces, exter
         q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
         qn, vn = step(model, q_lead, v_primal, tau_primal, dt, external_forces=w_primal,
                       contacts=contacts, contact_forces=f_primal, threads=threads,
-                      threads_per_block=threads_per_block, workspace=workspace)
+                      threads_per_block=threads_per_block, workspace=workspace, tangent_group=1)
         qn_val = (qn._value if isinstance(qn, Configuration) else qn).repeat_interleave(count, dim=0)
         vn = vn.repeat_interleave(count, dim=0)
         return _step_result(model, q, qn_val, _step_carrier(torch, model, qn_val)), vn
@@ -2564,7 +2590,8 @@ def _nonlinear_effects_jvp_group(torch, model, q, v, threads, threads_per_block,
     if all_none:
         q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
         y = nonlinear_effects(model, q_lead, v_primal, threads=threads,
-                              threads_per_block=threads_per_block, workspace=workspace)
+                              threads_per_block=threads_per_block, workspace=workspace,
+                              tangent_group=1)
         return y.repeat_interleave(count, dim=0)
     dq = _group_tangent(torch, unpacked[0])
     dv = _group_tangent(torch, unpacked[1])
@@ -2590,7 +2617,8 @@ def _generalized_gravity_jvp_group(torch, model, q, threads, threads_per_block, 
     if all_none:
         q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
         y = generalized_gravity(model, q_lead, threads=threads,
-                                threads_per_block=threads_per_block, workspace=workspace)
+                                threads_per_block=threads_per_block, workspace=workspace,
+                                tangent_group=1)
         return y.repeat_interleave(count, dim=0)
     dq = _group_tangent(torch, unpacked[0])
     batch = _call_workspace(_handle(model), _handle(spec), q_primal)
@@ -3300,9 +3328,8 @@ def _frame_fused_outputs(torch, outputs, batch, count, pose, velocity, accelerat
 
 
 def _frame_call(model, q, v, a, frames, outputs, threads, threads_per_block, workspace,
-                reference=ReferenceFrame.LOCAL, tangent_group: int = 1):
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+                reference=ReferenceFrame.LOCAL, tangent_group: "int | None" = None):
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     layout = _model_layout(model)
     single = isinstance(frames, (int, np.integer))
@@ -3401,7 +3428,7 @@ def _frame_call(model, q, v, a, frames, outputs, threads, threads_per_block, wor
 
 
 def frame_pose(model: Any, q: Any, frames: Any, *, threads: int = 0, threads_per_block: int = 0,
-               workspace: Any = None, tangent_group: int = 1) -> SE3:
+               workspace: Any = None, tangent_group: "int | None" = None) -> SE3:
     """World pose of one frame index, `(batch, ...)`, or of a list of them, `(batch, frames, ...)`,
     as a differentiable `SE3`. `q` is as for `aba`. Ask for several frames in one call: they share
     one pass over their ancestors. See `frame_placement` for plain tensors."""
@@ -3411,7 +3438,7 @@ def frame_pose(model: Any, q: Any, frames: Any, *, threads: int = 0, threads_per
 
 
 def frame_placement(model: Any, q: Any, frames: Any, *, threads: int = 0,
-                    threads_per_block: int = 0, workspace: Any = None, tangent_group: int = 1):
+                    threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """World rotation `(batch, [frames,] 3, 3)` and position `(batch, [frames,] 3)` of frames, as
     plain differentiable tensors. `frames` and `q`: see `frame_pose`."""
     return _frame_call(model, q, None, None, frames, ("placement",), threads, threads_per_block,
@@ -3419,14 +3446,14 @@ def frame_placement(model: Any, q: Any, frames: Any, *, threads: int = 0,
 
 
 def _frame_motion(model, q, v, a, frames, name, reference, threads, threads_per_block, workspace,
-                  tangent_group: int = 1):
+                  tangent_group: "int | None" = None):
     return _frame_call(model, q, v, a, frames, (name,), threads, threads_per_block, workspace,
                        reference, tangent_group=tangent_group)[0]
 
 
 def frame_velocity(model: Any, q: Any, v: Any, frames: Any, *,
                    reference: ReferenceFrame = ReferenceFrame.LOCAL, threads: int = 0,
-                   threads_per_block: int = 0, workspace: Any = None, tangent_group: int = 1):
+                   threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """Spatial velocity of frames, `(batch, [frames,] 6)`, angular first. `reference` is an
     `articulus.ReferenceFrame`: `LOCAL`, the frame's own axes; `LOCAL_WORLD_ALIGNED`, world axes at
     the frame's origin; `WORLD`, world axes at the world's origin."""
@@ -3436,7 +3463,7 @@ def frame_velocity(model: Any, q: Any, v: Any, frames: Any, *,
 
 def frame_acceleration(model: Any, q: Any, v: Any, a: Any, frames: Any, *,
                        reference: ReferenceFrame = ReferenceFrame.LOCAL, threads: int = 0,
-                       threads_per_block: int = 0, workspace: Any = None, tangent_group: int = 1):
+                       threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """Spatial acceleration of frames, `(batch, [frames,] 6)`, angular first and without gravity;
     `reference` as for `frame_velocity`. The linear part is the spatial one: the classical
     acceleration of the frame's origin adds `angular velocity x linear velocity`."""
@@ -3446,7 +3473,7 @@ def frame_acceleration(model: Any, q: Any, v: Any, a: Any, frames: Any, *,
 
 def frame_kinematics(model: Any, q: Any, v: Any, a: Any, frames: Any, *,
                      reference: ReferenceFrame = ReferenceFrame.LOCAL, threads: int = 0,
-                     threads_per_block: int = 0, workspace: Any = None, tangent_group: int = 1):
+                     threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """`(SE3 pose, velocity, acceleration)` of frames in one pass over the tree, which costs less
     than asking for them separately; the motions in `reference`, as for `frame_velocity`."""
     value, carrier, velocity, acceleration = _frame_call(
@@ -3511,13 +3538,12 @@ class _FramesJacobianImpl:
 def frame_jacobian(model: Any, q: Any, frames: Any, *,
                    reference: ReferenceFrame = ReferenceFrame.LOCAL,
                    threads: int = 0, threads_per_block: int = 0, workspace: Any = None,
-                   tangent_group: int = 1):
+                   tangent_group: "int | None" = None):
     """Jacobian of one frame index, `(batch, 6, nv)`, or of a list of them, `(batch, frames, 6, nv)`,
     angular first, itself differentiable in `q`, with closed-form JVPs and VJPs and no second-order
     tensor. Ask for several frames in one call: they share one pass over their ancestors.
     `reference` as for `frame_velocity`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     layout = _model_layout(model)
     num_frames, nv = layout.num_frames, layout.nv
@@ -3535,7 +3561,8 @@ def frame_jacobian(model: Any, q: Any, frames: Any, *,
                 q_lead = _step_result(
                     model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
                 J = frame_jacobian(model, q_lead, frame, reference=reference, threads=threads,
-                                   threads_per_block=threads_per_block, workspace=workspace)
+                                   threads_per_block=threads_per_block, workspace=workspace,
+                                   tangent_group=1)
                 return J.repeat_interleave(tangent_group, dim=0)
             dq = _group_tangent(torch, unpacked[0])
             batch = _call_workspace(_handle(model), _handle(spec), q_primal)
@@ -3575,7 +3602,8 @@ def frame_jacobian(model: Any, q: Any, frames: Any, *,
             q_lead = _step_result(
                 model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
             J = frame_jacobian(model, q_lead, frame_list, reference=reference, threads=threads,
-                               threads_per_block=threads_per_block, workspace=workspace)
+                               threads_per_block=threads_per_block, workspace=workspace,
+                               tangent_group=1)
             return J.repeat_interleave(tangent_group, dim=0)
         dq = _group_tangent(torch, unpacked[0])
         batch = _call_workspace(_handle(model), _handle(spec), q_primal)
@@ -3661,13 +3689,12 @@ class _BodiesJacobianImpl:
 def body_jacobian(model: Any, q: Any, bodies: Any, *,
                   reference: ReferenceFrame = ReferenceFrame.LOCAL,
                   threads: int = 0, threads_per_block: int = 0, workspace: Any = None,
-                  tangent_group: int = 1):
+                  tangent_group: "int | None" = None):
     """Jacobian of one body index, `(batch, 6, nv)`, or of a list of them, `(batch, bodies, 6, nv)`,
     angular first, itself differentiable in `q`, with closed-form JVPs and VJPs and no second-order
     tensor. Ask for several bodies in one call: they share one pass over their ancestors.
     `reference` as for `frame_velocity`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     layout = _model_layout(model)
     num_bodies, nv = layout.num_bodies, layout.nv
@@ -3685,7 +3712,8 @@ def body_jacobian(model: Any, q: Any, bodies: Any, *,
                 q_lead = _step_result(
                     model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
                 J = body_jacobian(model, q_lead, body, reference=reference, threads=threads,
-                                  threads_per_block=threads_per_block, workspace=workspace)
+                                  threads_per_block=threads_per_block, workspace=workspace,
+                                  tangent_group=1)
                 return J.repeat_interleave(tangent_group, dim=0)
             dq = _group_tangent(torch, unpacked[0])
             batch = _call_workspace(_handle(model), _handle(spec), q_primal)
@@ -3725,7 +3753,8 @@ def body_jacobian(model: Any, q: Any, bodies: Any, *,
             q_lead = _step_result(
                 model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
             J = body_jacobian(model, q_lead, body_list, reference=reference, threads=threads,
-                              threads_per_block=threads_per_block, workspace=workspace)
+                              threads_per_block=threads_per_block, workspace=workspace,
+                              tangent_group=1)
             return J.repeat_interleave(tangent_group, dim=0)
         dq = _group_tangent(torch, unpacked[0])
         batch = _call_workspace(_handle(model), _handle(spec), q_primal)
@@ -3840,14 +3869,13 @@ def _center_motion_impl(inputs):
 
 
 def center_of_mass(model: Any, q: Any, v: Any = None, a: Any = None, *, threads: int = 0,
-                   threads_per_block: int = 0, workspace: Any = None, tangent_group: int = 1):
+                   threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """World center of mass, `(batch, 3)`, differentiable in `q` through the analytical
     `J_com(q)^T c`, using each robot's own masses with a `workspace` that has them. With `v`,
     `(com, velocity)`, and with `a` as well `(com, velocity, classical acceleration)`, each
     `(batch, 3)` and one node, differentiable in every input through the centroidal momentum's
     closed forms."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     if a is not None and v is None:
         raise ValueError("center_of_mass needs v when a is given")
@@ -3872,7 +3900,8 @@ def center_of_mass(model: Any, q: Any, v: Any = None, a: Any = None, *, threads:
             v_lead = None if v is None else _lead_primal(unpacked[1].primal, tangent_group)
             a_lead = None if a is None else _lead_primal(unpacked[2].primal, tangent_group)
             out = center_of_mass(model, q_lead, v_lead, a_lead, threads=threads,
-                                 threads_per_block=threads_per_block, workspace=workspace)
+                                 threads_per_block=threads_per_block, workspace=workspace,
+                                 tangent_group=1)
             if isinstance(out, tuple):
                 return tuple(t.repeat_interleave(tangent_group, dim=0) for t in out)
             return out.repeat_interleave(tangent_group, dim=0)
@@ -3959,12 +3988,11 @@ class _CenterOfMassJacobianImpl:
 
 
 def center_of_mass_jacobian(model: Any, q: Any, *, threads: int = 0, threads_per_block: int = 0,
-                            workspace: Any = None, tangent_group: int = 1):
+                            workspace: Any = None, tangent_group: "int | None" = None):
     """The world center-of-mass Jacobian, `(batch, 3, nv)`, itself differentiable in `q`, with
     closed-form JVPs and VJPs and no second-order tensor, using each robot's own masses with a
     `workspace` that has them."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
     if tangent_group > 1:
@@ -3975,7 +4003,8 @@ def center_of_mass_jacobian(model: Any, q: Any, *, threads: int = 0, threads_per
             q_lead = _step_result(
                 model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
             J = center_of_mass_jacobian(model, q_lead, threads=threads,
-                                        threads_per_block=threads_per_block, workspace=workspace)
+                                        threads_per_block=threads_per_block, workspace=workspace,
+                                        tangent_group=1)
             return J.repeat_interleave(tangent_group, dim=0)
         dq = _group_tangent(torch, unpacked[0])
         nv = _model_layout(model).nv
@@ -4108,7 +4137,7 @@ def upload_friction(workspace: Any, friction: Any, velocity_scale: Any, *, robot
 
 def aba(model: Any, q: Any, v: Any, tau: Any, *, external_forces: Any = None, contacts: Any = None,
         contact_forces: Any = None, threads: int = 0, threads_per_block: int = 0,
-        workspace: Any = None, tangent_group: int = 1):
+        workspace: Any = None, tangent_group: "int | None" = None):
     """Forward dynamics: (q, v, tau) -> a. `q` is a `Configuration`, or a plain `(batch, nv)`
     tensor if `model` has no `so3`/`se2`/`se3` joint. It runs on the device of its arguments, which
     must all be on one (CPU or CUDA; see the module docstring). `threads` (CPU,
@@ -4120,8 +4149,7 @@ def aba(model: Any, q: Any, v: Any, tau: Any, *, external_forces: Any = None, co
     forces as well, forward and reverse mode. `external_forces` ((batch, num_bodies, 6), body-local
     wrenches, moment then force, as `articulus.aba`'s) add sum J_i^T f_i to tau, differentiable as
     well."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if contacts is None and contact_forces is not None:
         raise ValueError("contact_forces needs contacts=")
     if tangent_group > 1:
@@ -4136,14 +4164,13 @@ def aba(model: Any, q: Any, v: Any, tau: Any, *, external_forces: Any = None, co
 
 def rnea(model: Any, q: Any, v: Any, a: Any, *, external_forces: Any = None, contacts: Any = None,
         contact_forces: Any = None, threads: int = 0, threads_per_block: int = 0,
-        workspace: Any = None, tangent_group: int = 1):
+        workspace: Any = None, tangent_group: "int | None" = None):
     """Inverse dynamics: (q, v, a) -> tau. `q` is a `Configuration`, or a plain `(batch, nv)`
     tensor if `model` has no `so3`/`se2`/`se3` joint. The device and
     `threads`/`threads_per_block`: see `aba`. With `contacts`
     and `contact_forces`: tau = M a + h - Jc^T lambda, differentiable in the forces as well, and
     with `external_forces` (body-local wrenches, as `aba`'s) tau - sum J_i^T f_i."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if contacts is None and contact_forces is not None:
         raise ValueError("contact_forces needs contacts=")
     if tangent_group > 1:
@@ -5279,7 +5306,8 @@ def _constrained_aba_group(torch, model, contacts, q, v, tau, settings, referenc
         a, lam = constrained_aba(model, contacts, q_lead, v_primal, tau_primal, settings=settings,
                                  references=ref_primal, lambda_guess=guess_primal,
                                  external_forces=w_primal, threads=threads,
-                                 threads_per_block=threads_per_block, workspace=workspace)
+                                 threads_per_block=threads_per_block, workspace=workspace,
+                                 tangent_group=1)
         return a.repeat_interleave(count, dim=0), lam.repeat_interleave(count, dim=0)
     dq = _group_tangent(torch, unpacked[0])
     dv = _group_tangent(torch, unpacked[1])
@@ -5328,7 +5356,8 @@ def _impulse_dynamics_group(torch, model, contacts, q, v, restitution, settings,
         q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
         vp, imp = impulse_dynamics(model, contacts, q_lead, v_primal, restitution=restitution,
                                    settings=settings, impulse_guess=guess_primal, threads=threads,
-                                   threads_per_block=threads_per_block, workspace=workspace)
+                                   threads_per_block=threads_per_block, workspace=workspace,
+                                   tangent_group=1)
         return vp.repeat_interleave(count, dim=0), imp.repeat_interleave(count, dim=0)
     dq = _group_tangent(torch, unpacked[0])
     dv = _group_tangent(torch, unpacked[1])
@@ -5375,7 +5404,7 @@ def _constrained_step_group(torch, model, contacts, q, q_value, q_carrier, v, ta
             model, contacts, q_lead, v_primal, tau_primal, dt, settings=settings,
             references=ref_primal, lambda_guess=guess_primal, external_forces=w_primal,
             applied=applied, applied_forces=f_primal, threads=threads,
-            threads_per_block=threads_per_block, workspace=workspace)
+            threads_per_block=threads_per_block, workspace=workspace, tangent_group=1)
         qn_val = (qn._value if isinstance(qn, Configuration) else qn).repeat_interleave(count, dim=0)
         vn = vn.repeat_interleave(count, dim=0)
         lam = lam.repeat_interleave(count, dim=0)
@@ -5606,14 +5635,13 @@ class _ContactTransposeImpl:
 
 def contact_acceleration(model: Any, contacts: Any, q: Any, v: Any, a: Any, *, threads: int = 0,
                          threads_per_block: int = 0, workspace: Any = None,
-                         tangent_group: int = 1):
+                         tangent_group: "int | None" = None):
     """The contact accelerations, (batch, force_dimension): the gravity-free classical acceleration of
     each point contact and the time derivative of each wrench contact's twist, in their coordinates;
     the residual that the inverse-dynamics formulations set to zero. It is Jc a + dJc v, except for
     a point contact in LOCAL axes, where the classical acceleration adds w x (Jc v), zero at rest.
     Differentiable in (q, v, a), forward and reverse mode. Dispatch as for `rnea`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     q_value, q_carrier, spec = _contact_inputs(torch, model, q, v, a, contacts, threads,
                                                threads_per_block, workspace, "a")
@@ -5627,7 +5655,8 @@ def contact_acceleration(model: Any, contacts: Any, q: Any, v: Any, a: Any, *, t
             q_lead = _step_result(
                 model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
             r = contact_acceleration(model, contacts, q_lead, v_primal, a_primal, threads=threads,
-                                     threads_per_block=threads_per_block, workspace=workspace)
+                                     threads_per_block=threads_per_block, workspace=workspace,
+                                     tangent_group=1)
             return r.repeat_interleave(tangent_group, dim=0)
         dq = _group_tangent(torch, unpacked[0])
         dv = _group_tangent(torch, unpacked[1])
@@ -5665,12 +5694,11 @@ def contact_acceleration(model: Any, contacts: Any, q: Any, v: Any, a: Any, *, t
 
 def contact_jacobian_transpose_matvec(model: Any, contacts: Any, q: Any, contact_forces: Any, *,
                                       threads: int = 0, threads_per_block: int = 0,
-                                      workspace: Any = None, tangent_group: int = 1):
+                                      workspace: Any = None, tangent_group: "int | None" = None):
     """Jc^T lambda, (batch, nv): the generalized force of the contact forces (batch,
     force_dimension), without forming Jc. Differentiable in q and the forces. Dispatch as for
     `rnea`, from the forces' device for a `Configuration`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
     forces = _contact_forces(torch, contacts, contact_forces, contact_forces)
@@ -5685,7 +5713,7 @@ def contact_jacobian_transpose_matvec(model: Any, contacts: Any, q: Any, contact
                 model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
             y = contact_jacobian_transpose_matvec(
                 model, contacts, q_lead, f_primal, threads=threads,
-                threads_per_block=threads_per_block, workspace=workspace)
+                threads_per_block=threads_per_block, workspace=workspace, tangent_group=1)
             return y.repeat_interleave(tangent_group, dim=0)
         dq = _group_tangent(torch, unpacked[0])
         df = _group_tangent(torch, unpacked[1])
@@ -5855,7 +5883,7 @@ def _constrained_dynamics(model, q, v, x, contacts, settings, references, restit
 def constrained_aba(model: Any, contacts: Any, q: Any, v: Any, tau: Any, *, settings: Any = None,
                     references: Any = None, lambda_guess: Any = None, external_forces: Any = None,
                     threads: int = 0, threads_per_block: int = 0, workspace: Any = None,
-                    tangent_group: int = 1):
+                    tangent_group: "int | None" = None):
     """The forward dynamics under contacts: (a, lambda), (batch, nv) and (batch, force_dimension),
     with M a + h - Jc^T lambda = tau and contact_acceleration(a) (plus the Baumgarte terms of
     `settings`, an `articulus.ConstraintSettings`) zero. `references` ((batch, 7 * contacts): per
@@ -5868,8 +5896,7 @@ def constrained_aba(model: Any, contacts: Any, q: Any, v: Any, tau: Any, *, sett
     warm-starts the recursive solver; with redundant contacts lambda is then the solution nearest
     the guess instead of the least-norm one. `external_forces` ((batch, num_bodies, 6), body-local
     wrenches as `aba`'s) are differentiable as well."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _constrained_aba_group(
             _require_torch(), model, contacts, q, v, tau, settings, references, lambda_guess,
@@ -5881,13 +5908,12 @@ def constrained_aba(model: Any, contacts: Any, q: Any, v: Any, tau: Any, *, sett
 
 def impulse_dynamics(model: Any, contacts: Any, q: Any, v: Any, *, restitution: float = 0.0,
                      settings: Any = None, impulse_guess: Any = None, threads: int = 0,
-                     threads_per_block: int = 0, workspace: Any = None, tangent_group: int = 1):
+                     threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """The velocities after an impact and the impulses: (v_plus, impulse), with
     M (v_plus - v) = Jc^T impulse and Jc v_plus = -restitution Jc v. Differentiable in (q, v),
     forward and reverse mode. Dispatch as for `aba`. `impulse_guess` warm-starts the recursive
     solver as `lambda_guess` does for `constrained_aba`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _impulse_dynamics_group(
             _require_torch(), model, contacts, q, v, float(restitution), settings, impulse_guess,
@@ -6046,7 +6072,7 @@ def _step_dt(dt) -> float:
 
 def step(model: Any, q: Any, v: Any, tau: Any, dt: float, *, external_forces: Any = None,
          contacts: Any = None, contact_forces: Any = None, threads: int = 0,
-         threads_per_block: int = 0, workspace: Any = None, tangent_group: int = 1):
+         threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """One semi-implicit Euler step of the forward dynamics, as one autograd node:
     v_next = v + dt aba(q, v, tau) and q_next = integrate(q, v_next, dt) (the floating base on
     SE(3), every joint on its own group). -> (q_next, v_next): q_next is a `Configuration` when
@@ -6054,8 +6080,7 @@ def step(model: Any, q: Any, v: Any, tau: Any, dt: float, *, external_forces: An
     `contact_forces` adds given contact forces, and `external_forces` body-local wrenches
     ((batch, num_bodies, 6)), as for `aba`. Differentiable in q, v, tau and the forces, forward
     and reverse mode; `dt` is a constant."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if contacts is None and contact_forces is not None:
         raise ValueError("contact_forces needs contacts=")
     torch = _require_torch()
@@ -6095,7 +6120,7 @@ def constrained_step(model: Any, contacts: Any, q: Any, v: Any, tau: Any, dt: fl
                      settings: Any = None, references: Any = None, lambda_guess: Any = None,
                      external_forces: Any = None, applied: Any = None, applied_forces: Any = None,
                      threads: int = 0, threads_per_block: int = 0, workspace: Any = None,
-                     tangent_group: int = 1):
+                     tangent_group: "int | None" = None):
     """One semi-implicit Euler step of the constrained dynamics, as one autograd node:
     (a, lambda) = constrained_aba(q, v, tau + J_a^T f_a; external_forces), v_next = v + dt a and
     q_next = integrate(q, v_next, dt). -> (q_next, v_next, lambda), q_next as for `step`.
@@ -6115,8 +6140,7 @@ def constrained_step(model: Any, contacts: Any, q: Any, v: Any, tau: Any, dt: fl
     `applied` or `external_forces`."""
     if applied is None and applied_forces is not None:
         raise ValueError("applied_forces needs applied=")
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     dt = _step_dt(dt)
     q_value, q_carrier, spec = _contact_inputs(torch, model, q, v, tau, contacts, threads,
@@ -6372,13 +6396,12 @@ def _configuration_pair(model, q0, q1, threads, threads_per_block, workspace):
 
 
 def integrate(model: Any, q: Any, v: Any, dt: float = 1.0, *, threads: int = 0,
-              threads_per_block: int = 0, workspace: Any = None, tangent_group: int = 1):
+              threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """q integrated along v for a time dt on the manifold, q_next = q Exp(v dt) (each joint on its
     own group, the floating base on SE(3)), as one autograd node: the configuration update of a
     custom integrator. -> a `Configuration` when `q` is one, else a `(batch, nv)` tensor, as for
     `step`. Differentiable in q and v, forward and reverse mode; `dt` is a constant."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     dt = _step_dt(dt)
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
@@ -6392,7 +6415,8 @@ def integrate(model: Any, q: Any, v: Any, dt: float = 1.0, *, threads: int = 0,
             q_lead = _step_result(
                 model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
             out = integrate(model, q_lead, v_primal, dt, threads=threads,
-                            threads_per_block=threads_per_block, workspace=workspace)
+                            threads_per_block=threads_per_block, workspace=workspace,
+                            tangent_group=1)
             q_out = out.assemble().repeat_interleave(tangent_group, dim=0) if isinstance(
                 out, Configuration) else out.repeat_interleave(tangent_group, dim=0)
             return _step_result(model, q, q_out, _step_carrier(torch, model, q_out))
@@ -6424,13 +6448,12 @@ def integrate(model: Any, q: Any, v: Any, dt: float = 1.0, *, threads: int = 0,
 
 
 def difference(model: Any, q0: Any, q1: Any, *, threads: int = 0, threads_per_block: int = 0,
-               workspace: Any = None, tangent_group: int = 1):
+               workspace: Any = None, tangent_group: "int | None" = None):
     """The tangent v = Log(q0^-1 q1) with integrate(q0, v, 1) = q1, a `(batch, nv)` tensor in the
     layout of the velocities: the residual of IK and trajectory-optimization costs. Differentiable
     in both configurations, forward and reverse mode (each a `Configuration`, or a plain tensor as
     for `aba`)."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     q0_value, q0_carrier, q1_value, q1_carrier, spec = _configuration_pair(
         model, q0, q1, threads, threads_per_block, workspace)
@@ -6445,7 +6468,8 @@ def difference(model: Any, q0: Any, q1: Any, *, threads: int = 0, threads_per_bl
             q1_lead = _step_result(
                 model, q1, q1_primal, _lead_primal(unpacked[1].primal, tangent_group))
             v = difference(model, q0_lead, q1_lead, threads=threads,
-                           threads_per_block=threads_per_block, workspace=workspace)
+                           threads_per_block=threads_per_block, workspace=workspace,
+                           tangent_group=1)
             return v.repeat_interleave(tangent_group, dim=0)
         dq0 = _group_tangent(torch, unpacked[0])
         dq1 = _group_tangent(torch, unpacked[1])
@@ -6474,14 +6498,13 @@ def difference(model: Any, q0: Any, q1: Any, *, threads: int = 0, threads_per_bl
 
 
 def interpolate(model: Any, q0: Any, q1: Any, alpha: Any, *, threads: int = 0,
-                threads_per_block: int = 0, workspace: Any = None, tangent_group: int = 1):
+                threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """The configuration a fraction alpha of the way from q0 to q1 along the geodesic,
     q0 Exp(alpha Log(q0^-1 q1)) (alpha outside [0, 1] extrapolates), as for `integrate`.
     `alpha` is a float or a 0-dim tensor shared by the batch; differentiable in q0, q1 and a
     tensor alpha (its gradient sums over the batch), forward and reverse mode. A CUDA `alpha`
     is read on the host."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     q0_value, q0_carrier, q1_value, q1_carrier, spec = _configuration_pair(
         model, q0, q1, threads, threads_per_block, workspace)
@@ -6503,7 +6526,8 @@ def interpolate(model: Any, q0: Any, q1: Any, alpha: Any, *, threads: int = 0,
             q1_lead = _step_result(
                 model, q1, q1_primal, _lead_primal(unpacked[1].primal, tangent_group))
             out = interpolate(model, q0_lead, q1_lead, alpha_p, threads=threads,
-                              threads_per_block=threads_per_block, workspace=workspace)
+                              threads_per_block=threads_per_block, workspace=workspace,
+                              tangent_group=1)
             q_out = out.assemble().repeat_interleave(tangent_group, dim=0) if isinstance(
                 out, Configuration) else out.repeat_interleave(tangent_group, dim=0)
             return _step_result(model, q0, q_out, _step_carrier(torch, model, q_out))
@@ -6539,12 +6563,11 @@ def interpolate(model: Any, q0: Any, q1: Any, alpha: Any, *, threads: int = 0,
 
 
 def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0, threads_per_block: int = 0,
-        workspace: Any = None, tangent_group: int = 1):
+        workspace: Any = None, tangent_group: "int | None" = None):
     """M(q) @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
     `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. The device and
     `threads`/`threads_per_block`: see `aba`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _matvec_jvp_group(_require_torch(), "mass_matvec", model, q, x, threads,
                                  threads_per_block, workspace, tangent_group)
@@ -6553,12 +6576,11 @@ def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0, threads_per_blo
 
 def inverse_mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0,
                         threads_per_block: int = 0,
-        workspace: Any = None, tangent_group: int = 1):
+        workspace: Any = None, tangent_group: "int | None" = None):
     """M(q)^-1 @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
     `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. The device and
     `threads`/`threads_per_block`: see `aba`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _matvec_jvp_group(_require_torch(), "inverse_mass_matvec", model, q, x, threads,
                                  threads_per_block, workspace, tangent_group)
@@ -7440,13 +7462,12 @@ _CenterOfMassAccelerationImpl = _center_motion_impl((("v", 0), ("a", 0)))
 
 def nonlinear_effects(model: Any, q: Any, v: Any, *, external_forces: Any = None,
                       contacts: Any = None, contact_forces: Any = None, threads: int = 0,
-                      threads_per_block: int = 0, workspace: Any = None, tangent_group: int = 1):
+                      threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """`rnea(model, q, v, 0)` without a tensor of zeros: C(q, v) v + g(q), with damping and friction
     if the model or workspace has them, `(batch, nv)`, differentiable in `q` and `v` through RNEA's
     closed forms. `q`, devices and `workspace`: see `rnea`. `external_forces`, `contacts` and
     `contact_forces` are `rnea`'s, and differentiable as there."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if contacts is not None or external_forces is not None or contact_forces is not None:
         torch = _require_torch()
         return rnea(model, q, v, torch.zeros_like(v), external_forces=external_forces,
@@ -7461,12 +7482,11 @@ def nonlinear_effects(model: Any, q: Any, v: Any, *, external_forces: Any = None
 
 
 def generalized_gravity(model: Any, q: Any, *, threads: int = 0, threads_per_block: int = 0,
-                        workspace: Any = None, tangent_group: int = 1):
+                        workspace: Any = None, tangent_group: "int | None" = None):
     """g(q) `(batch, nv)`, the torque that balances gravity, with each robot's gravity and masses in
     a `workspace` that has them; one pass, as are its derivatives. `q`, devices and `workspace`: see
     `rnea`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _generalized_gravity_jvp_group(_require_torch(), model, q, threads,
                                               threads_per_block, workspace, tangent_group)
@@ -7521,7 +7541,7 @@ def _product_jvp_group(torch, op, model, q, inputs, threads, threads_per_block, 
         q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
         fn = globals()[op]
         y = fn(model, q_lead, *primals, threads=threads, threads_per_block=threads_per_block,
-               workspace=workspace)
+               workspace=workspace, tangent_group=1)
         return y.repeat_interleave(count, dim=0)
     dq = _group_tangent(torch, unpacked[0])
     tangs = [_group_tangent(torch, u) for u in unpacked[1:]]
@@ -7599,10 +7619,9 @@ def _product_jvp_group(torch, op, model, q, inputs, threads, threads_per_block, 
 
 
 def potential_energy(model: Any, q: Any, *, threads: int = 0, threads_per_block: int = 0,
-                     workspace: Any = None, tangent_group: int = 1):
+                     workspace: Any = None, tangent_group: "int | None" = None):
     """V(q) = -M g . c(q) `(batch,)`, whose gradient is `generalized_gravity`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _energy_jvp_group(_require_torch(), "potential_energy", model, q, None, threads,
                                  threads_per_block, workspace, tangent_group)
@@ -7611,11 +7630,10 @@ def potential_energy(model: Any, q: Any, *, threads: int = 0, threads_per_block:
 
 
 def kinetic_energy(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per_block: int = 0,
-                   workspace: Any = None, tangent_group: int = 1):
+                   workspace: Any = None, tangent_group: "int | None" = None):
     """T(q, v) = 1/2 v^T M(q) v `(batch,)`, armature included, differentiable in `q` (at fixed joint
     velocities) and `v` (M v) in one pass each way."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _energy_jvp_group(_require_torch(), "kinetic_energy", model, q, v, threads,
                                  threads_per_block, workspace, tangent_group)
@@ -7624,12 +7642,11 @@ def kinetic_energy(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per_
 
 
 def coriolis_matrix(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per_block: int = 0,
-                    workspace: Any = None, tangent_group: int = 1):
+                    workspace: Any = None, tangent_group: "int | None" = None):
     """The Coriolis matrix `(batch, nv, nv)`, with dM/dt - 2C skew-symmetric. Both derivative modes
     are one forward and one backward pass of the dense assembly; a loss that needs only C x is still
     cheaper through `coriolis_matvec`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         torch = _require_torch()
         q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
@@ -7643,7 +7660,8 @@ def coriolis_matrix(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per
             q_lead = _step_result(
                 model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
             C = coriolis_matrix(model, q_lead, v_primal, threads=threads,
-                                threads_per_block=threads_per_block, workspace=workspace)
+                                threads_per_block=threads_per_block, workspace=workspace,
+                                tangent_group=1)
             return C.repeat_interleave(tangent_group, dim=0)
         dq = _group_tangent(torch, unpacked[0])
         dv = _group_tangent(torch, unpacked[1])
@@ -7666,10 +7684,9 @@ def coriolis_matrix(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per
 
 
 def coriolis_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 0,
-                    threads_per_block: int = 0, workspace: Any = None, tangent_group: int = 1):
+                    threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """C(q, v) x `(batch, nv)` without forming C, differentiable in `q`, `v` and `x`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _product_jvp_group(_require_torch(), "coriolis_matvec", model, q,
                                   [(v, "v", "nv"), (x, "x", "nv")], threads, threads_per_block,
@@ -7680,10 +7697,9 @@ def coriolis_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 0,
 
 def coriolis_transpose_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 0,
                               threads_per_block: int = 0, workspace: Any = None,
-                              tangent_group: int = 1):
+                              tangent_group: "int | None" = None):
     """C(q, v)^T x `(batch, nv)` without forming C, differentiable in `q`, `v` and `x`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _product_jvp_group(_require_torch(), "coriolis_transpose_matvec", model, q,
                                   [(v, "v", "nv"), (x, "x", "nv")], threads, threads_per_block,
@@ -7694,11 +7710,10 @@ def coriolis_transpose_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: in
 
 
 def centroidal_momentum(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per_block: int = 0,
-                        workspace: Any = None, tangent_group: int = 1):
+                        workspace: Any = None, tangent_group: "int | None" = None):
     """The momentum about the center of mass in world axes, `(batch, 6)`, angular first,
     differentiable in `q` and `v`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _product_jvp_group(_require_torch(), "centroidal_momentum", model, q,
                                   [(v, "v", "nv")], threads, threads_per_block, workspace,
@@ -7709,10 +7724,9 @@ def centroidal_momentum(model: Any, q: Any, v: Any, *, threads: int = 0, threads
 
 def centroidal_momentum_time_variation(model: Any, q: Any, v: Any, a: Any, *, threads: int = 0,
                                        threads_per_block: int = 0, workspace: Any = None,
-                                       tangent_group: int = 1):
+                                       tangent_group: "int | None" = None):
     """dh/dt `(batch, 6)`, angular first, with no gravity, differentiable in `q`, `v` and `a`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _product_jvp_group(_require_torch(), "centroidal_momentum_time_variation", model, q,
                                   [(v, "v", "nv"), (a, "a", "nv")], threads, threads_per_block,
@@ -7723,14 +7737,13 @@ def centroidal_momentum_time_variation(model: Any, q: Any, v: Any, a: Any, *, th
 
 
 def centroidal_map(model: Any, q: Any, v: Any = None, *, threads: int = 0,
-                   threads_per_block: int = 0, workspace: Any = None, tangent_group: int = 1):
+                   threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """A_G(q) `(batch, 6, nv)`, angular rows first; with `v`, `(A_G, I_G, h)`: the map, the
     `(batch, 6, 6)` inertia at the center of mass and the momentum `h = A_G v`, `(batch, 6)`, all
     one node. Forward mode is one pass (the tangent along dq is dA_G(q, dq)) and reverse mode one
     forward and one backward pass; a loss that needs only A_G x is still cheaper through
     `centroidal_map_matvec`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         torch = _require_torch()
         q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
@@ -7747,7 +7760,8 @@ def centroidal_map(model: Any, q: Any, v: Any = None, *, threads: int = 0,
             q_lead = _step_result(
                 model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
             out = centroidal_map(model, q_lead, v_primal, threads=threads,
-                                 threads_per_block=threads_per_block, workspace=workspace)
+                                 threads_per_block=threads_per_block, workspace=workspace,
+                                 tangent_group=1)
             if isinstance(out, tuple):
                 return tuple(t.repeat_interleave(tangent_group, dim=0) for t in out)
             return out.repeat_interleave(tangent_group, dim=0)
@@ -7803,10 +7817,9 @@ def centroidal_map(model: Any, q: Any, v: Any = None, *, threads: int = 0,
 
 def centroidal_map_matvec(model: Any, q: Any, x: Any, *, threads: int = 0,
                           threads_per_block: int = 0, workspace: Any = None,
-                          tangent_group: int = 1):
+                          tangent_group: "int | None" = None):
     """A_G(q) x `(batch, 6)` without forming A_G, differentiable in `q` and `x`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _product_jvp_group(_require_torch(), "centroidal_map_matvec", model, q,
                                   [(x, "x", "nv")], threads, threads_per_block, workspace,
@@ -7817,10 +7830,9 @@ def centroidal_map_matvec(model: Any, q: Any, x: Any, *, threads: int = 0,
 
 def centroidal_map_transpose_matvec(model: Any, q: Any, f: Any, *, threads: int = 0,
                                     threads_per_block: int = 0, workspace: Any = None,
-                                    tangent_group: int = 1):
+                                    tangent_group: "int | None" = None):
     """A_G(q)^T f `(batch, nv)` for an `f` of `(batch, 6)`, differentiable in `q` and `f`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _product_jvp_group(_require_torch(), "centroidal_map_transpose_matvec", model, q,
                                   [(f, "f", 6)], threads, threads_per_block, workspace,
@@ -7831,11 +7843,10 @@ def centroidal_map_transpose_matvec(model: Any, q: Any, f: Any, *, threads: int 
 
 def centroidal_map_time_variation(model: Any, q: Any, v: Any, *, threads: int = 0,
                                   threads_per_block: int = 0, workspace: Any = None,
-                                  tangent_group: int = 1):
+                                  tangent_group: "int | None" = None):
     """dA_G(q, v) `(batch, 6, nv)`, with dh/dt = A_G a + dA_G v. Both derivative modes are one forward
     and one backward pass of the dense assembly."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         torch = _require_torch()
         q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
@@ -7850,7 +7861,7 @@ def centroidal_map_time_variation(model: Any, q: Any, v: Any, *, threads: int = 
                 model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
             R = centroidal_map_time_variation(model, q_lead, v_primal, threads=threads,
                                               threads_per_block=threads_per_block,
-                                              workspace=workspace)
+                                              workspace=workspace, tangent_group=1)
             return R.repeat_interleave(tangent_group, dim=0)
         dq = _group_tangent(torch, unpacked[0])
         dv = _group_tangent(torch, unpacked[1])
@@ -7875,10 +7886,9 @@ def centroidal_map_time_variation(model: Any, q: Any, v: Any, *, threads: int = 
 
 def centroidal_map_time_variation_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 0,
                                          threads_per_block: int = 0, workspace: Any = None,
-                                         tangent_group: int = 1):
+                                         tangent_group: "int | None" = None):
     """dA_G(q, v) x `(batch, 6)` without forming dA_G, differentiable in `q`, `v` and `x`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _product_jvp_group(_require_torch(), "centroidal_map_time_variation_matvec", model,
                                   q, [(v, "v", "nv"), (x, "x", "nv")], threads, threads_per_block,
@@ -7890,10 +7900,9 @@ def centroidal_map_time_variation_matvec(model: Any, q: Any, v: Any, x: Any, *, 
 
 def centroidal_map_time_variation_transpose_matvec(model: Any, q: Any, v: Any, f: Any, *,
                                                    threads: int = 0, threads_per_block: int = 0,
-                                                   workspace: Any = None, tangent_group: int = 1):
+                                                   workspace: Any = None, tangent_group: "int | None" = None):
     """dA_G(q, v)^T f `(batch, nv)` for an `f` of `(batch, 6)`, differentiable in `q`, `v` and `f`."""
-    if tangent_group < 1:
-        raise ValueError(f"tangent_group must be >= 1; got {tangent_group}")
+    tangent_group = _resolve_tangent_group(tangent_group)
     if tangent_group > 1:
         return _product_jvp_group(
             _require_torch(), "centroidal_map_time_variation_transpose_matvec", model, q,

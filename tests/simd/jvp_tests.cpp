@@ -4,6 +4,9 @@
 #include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
+#include <articulus/algorithm/simd/center_of_mass_jvp.hpp>
+#include <articulus/algorithm/simd/centroidal_jvp.hpp>
+#include <articulus/algorithm/simd/coriolis_jvp.hpp>
 #include <articulus/algorithm/simd/detail/mass_matvec_jvp.hpp>
 #include <articulus/algorithm/simd/energy_jvp.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
@@ -474,6 +477,94 @@ namespace articulus_test::simd_jvp
         }
     }
 
+    template <class T, int Width> void test_simd_tangent_group_com_and_products()
+    {
+        const articulus::Model<T> model = models::branching_tree<T>();
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const T tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-11);
+
+        // Test B=1 (sub-width) and B=Width+1 (multi-pack with trailing partial pack).
+        for (int B : { 1, Width + 1 }) {
+            constexpr int count = 4;
+            const std::size_t total = static_cast<std::size_t>(B) * count;
+            std::vector<T> q(static_cast<std::size_t>(B) * nq);
+            std::vector<T> v(static_cast<std::size_t>(B) * nv), a(v);
+            std::vector<T> dq(total * nv), dv(total * nv), da(total * nv);
+
+            for (int b = 0; b < B; ++b) {
+                articulus::neutral(model, q.data() + static_cast<std::size_t>(b) * nq);
+                const T s = T(b + 1);
+                q[static_cast<std::size_t>(b) * nq] = T(0.12) * s;
+                for (int d = 0; d < nv; ++d) {
+                    v[static_cast<std::size_t>(b) * nv + d] = T(0.1) * T((d * 5 + b * 3) % 9 - 4);
+                    a[static_cast<std::size_t>(b) * nv + d] = T(0.15) * T((d * 3 + b * 7) % 11 - 5);
+                }
+                for (int j = 0; j < count; ++j) {
+                    for (int d = 0; d < nv; ++d) {
+                        const std::size_t idx = (static_cast<std::size_t>(b) * count + j) * nv + d;
+                        dq[idx] = T(0.2) * T((d * 7 + b * 2 + j * 5) % 11 - 5);
+                        dv[idx] = T(0.15) * T((d * 3 + b * 5 + j * 7) % 9 - 4);
+                        da[idx] = T(0.25) * T((d * 11 + b * 3 + j * 2) % 13 - 6);
+                    }
+                }
+            }
+
+            articulus::simd::Workspace<T, Width> ws_grp(model, B);
+            articulus::simd::Workspace<T, Width> ws_flat(model, static_cast<int>(total));
+
+            // Fused grouped center_of_mass(q, v, a) vs flat tangent_group=1
+            std::vector<T> q_rep(total * nq), v_rep(total * nv), a_rep(total * nv);
+            for (int b = 0; b < B; ++b) {
+                for (int j = 0; j < count; ++j) {
+                    std::copy_n(q.data() + static_cast<std::size_t>(b) * nq, nq,
+                        q_rep.data() + (static_cast<std::size_t>(b) * count + j) * nq);
+                    std::copy_n(v.data() + static_cast<std::size_t>(b) * nv, nv,
+                        v_rep.data() + (static_cast<std::size_t>(b) * count + j) * nv);
+                    std::copy_n(a.data() + static_cast<std::size_t>(b) * nv, nv,
+                        a_rep.data() + (static_cast<std::size_t>(b) * count + j) * nv);
+                }
+            }
+
+            std::vector<T> com_g(B * 3), vel_g(B * 3), acc_g(B * 3);
+            std::vector<T> dcom_g(total * 3), dvel_g(total * 3), dacc_g(total * 3);
+            articulus::simd::center_of_mass_jvp(model, ws_grp, q.data(), v.data(), a.data(),
+                dq.data(), dv.data(), da.data(), com_g.data(), dcom_g.data(), vel_g.data(),
+                dvel_g.data(), acc_g.data(), dacc_g.data(), count);
+
+            std::vector<T> com_f(total * 3), vel_f(total * 3), acc_f(total * 3);
+            std::vector<T> dcom_f(total * 3), dvel_f(total * 3), dacc_f(total * 3);
+            articulus::simd::center_of_mass_jvp(model, ws_flat, q_rep.data(), v_rep.data(),
+                a_rep.data(), dq.data(), dv.data(), da.data(), com_f.data(), dcom_f.data(),
+                vel_f.data(), dvel_f.data(), acc_f.data(), dacc_f.data(), 1);
+
+            for (int b = 0; b < B; ++b) {
+                for (int c = 0; c < 3; ++c) {
+                    expect_near(com_g[b * 3 + c], com_f[b * count * 3 + c], tol, "SIMD CoM primal");
+                    expect_near(vel_g[b * 3 + c], vel_f[b * count * 3 + c], tol, "SIMD CoM vel");
+                    expect_near(acc_g[b * 3 + c], acc_f[b * count * 3 + c], tol, "SIMD CoM acc");
+                }
+            }
+            for (std::size_t i = 0; i < total * 3; ++i) {
+                expect_near(dcom_g[i], dcom_f[i], tol, "SIMD CoM dcom");
+                expect_near(dvel_g[i], dvel_f[i], tol, "SIMD CoM dvel");
+                expect_near(dacc_g[i], dacc_f[i], tol, "SIMD CoM dacc");
+            }
+
+            // Coriolis matvec & centroidal momentum grouped vs flat
+            std::vector<T> y_g(B * nv), dy_g(total * nv), y_f(total * nv), dy_f(total * nv);
+            articulus::simd::coriolis_matvec_jvp(model, ws_grp, q.data(), v.data(), a.data(),
+                articulus::TangentGroup<T>(count).with_dq(dq.data()).with_dv(dv.data()).with_dx(
+                    da.data()),
+                y_g.data(), dy_g.data());
+            articulus::simd::coriolis_matvec_jvp(model, ws_flat, q_rep.data(), v_rep.data(),
+                a_rep.data(), dq.data(), dv.data(), da.data(), y_f.data(), dy_f.data());
+            for (std::size_t i = 0; i < total * nv; ++i) {
+                expect_near(dy_g[i], dy_f[i], tol, "SIMD coriolis_matvec tangent");
+            }
+        }
+    }
+
     TestCases cases()
     {
         return {
@@ -507,6 +598,16 @@ namespace articulus_test::simd_jvp
                 [] {
                     test_simd_tangent_group_dynamics<double,
                         articulus::simd::native_width_v<double>>(true);
+                } },
+            { "tangent_group_com_and_products<float, native>",
+                [] {
+                    test_simd_tangent_group_com_and_products<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
+            { "tangent_group_com_and_products<double, native>",
+                [] {
+                    test_simd_tangent_group_com_and_products<double,
+                        articulus::simd::native_width_v<double>>();
                 } },
         };
     }

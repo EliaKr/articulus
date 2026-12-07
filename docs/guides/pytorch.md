@@ -241,6 +241,45 @@ with fwad.dual_level():
 - **Not supported:** `torch.func` transformations such as `torch.func.jvp`, and forward mode inside
   `torch.compile`.
 
+### Multi-tangent JVPs (`tangent_group`)
+
+When propagating $k$ tangent directions per primal state (for example, $k$ input perturbations stacked
+along the batch dimension as `(B * k, ...)` with robot $b$'s $k$ identical primals in contiguous rows
+`b * k .. b * k + k - 1`), use `with at.tangent_group(k):` or pass `tangent_group=k` to any op.
+Primal transforms, factorizations, and per-robot parameters are computed once per primal robot (`B`)
+and reused across all $k$ tangents:
+
+```python
+import torch
+import torch.autograd.forward_ad as fwad
+import articulus.torch as at
+
+# B primal robots, k tangent directions each -> (B * k, ...) dual tensors.
+ws = at.make_workspace(model, B, device=device)  # sized for B primals, not B * k
+q_rep = q.repeat_interleave(k, dim=0)
+v_rep = v.repeat_interleave(k, dim=0)
+tau_rep = tau.repeat_interleave(k, dim=0)
+
+with torch.no_grad(), fwad.dual_level(), at.tangent_group(k):
+    q_d = fwad.make_dual(q_rep, dq)       # dq: (B * k, nv)
+    v_d = fwad.make_dual(v_rep, dv)
+    tau_d = fwad.make_dual(tau_rep, dtau)
+
+    a = at.aba(model, q_d, v_d, tau_d, workspace=ws)
+    pose = at.frame_pose(model, q_d, frame_id, workspace=ws)
+    err = at.log6(pose @ target_pose, pose)  # SE3/SO3/SE2 ops (including `@`) inherit k
+    a_flat = at.aba(model, q_d, v_d, tau_d, tangent_group=1)  # explicit kwarg overrides context
+```
+
+- **Context manager & overrides:** `with at.tangent_group(k):` is thread- and async-safe
+  (`contextvars`), supports nesting, applies to all articulated-body ops and `SE3`/`SO3`/`SE2`
+  operations (including `@`), and is overridden by any explicit `tangent_group=` keyword argument.
+- **Workspaces & per-robot parameters:** Pass a workspace sized for `B` (the number of primal
+  robots); uploaded per-robot parameters are shared across each robot's $k$ tangent rows.
+- **Constraints:** `tangent_group > 1` is forward-mode only (must be called inside
+  `forward_ad.dual_level()` with `requires_grad=False`) and requires the total batch size to be a
+  multiple of `k`.
+
 ## Different parameters per robot
 
 ```python

@@ -32,6 +32,43 @@ see [CPU batches](../guides/simd.md), [CUDA](../guides/cuda.md), and the
 [coverage table](coverage.md) for other differentiated quantities.
 [PyTorch forward mode](../guides/pytorch.md#forward-mode) calls the same analytical products.
 
+## Multi-tangent JVPs (`TangentGroup`)
+
+When evaluating $k$ directional derivatives at the same primal state (such as columns of a Jacobian
+or batched trajectory sensitivities), passing a group of $k$ tangents computes the primal transforms,
+inertias, and factorizations once per robot and reuses them across all $k$ tangent directions:
+
+=== "Python (`articulus.batch`)"
+
+    ```python
+    # q, v, tau have shape (B, ...); dq, dv, dtau have shape (B * k, nv)
+    # laid out as tangent j of robot b at row b * k + j.
+    ws = articulus.batch.BatchWorkspace(model, B)
+    a, da = articulus.batch.aba_jvp(ws, q, v, tau, dq, dv, dtau, tangent_group=k)
+    ```
+
+=== "C++"
+
+    ```cpp
+    // tangents holds count = k directions laid out as [b * k + j].
+    auto tangents = articulus::TangentGroup<double>(k)
+                        .with_dq(dq.data())
+                        .with_dv(dv.data())
+                        .with_dtau(dtau.data());
+    articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(),
+        tangents, a.data(), da.data());
+    ```
+
+- **Coverage:** Supported across all articulated-body ops (dynamics, constrained dynamics, impulses,
+  semi-implicit Euler steps, Coriolis, centroidal, energies, kinematics, contacts, fused
+  `center_of_mass`, Jacobians, dense matrices, configuration ops) and manifold ops (`SE3`, `SO3`,
+  `SE2`) on scalar, SIMD, CUDA, and PyTorch backends.
+- **Per-robot parameters:** A workspace of size $B$ with per-robot inertias, gravity, armature,
+  damping, or friction automatically shares robot $b$'s parameters across all $k$ tangent rows
+  `b * k .. b * k + k - 1`.
+- **Small batches on CPU SIMD:** When `packed_batch_size` is smaller than the thread count, the
+  SIMD backend parallelizes across `(pack, tangent)` pairs to keep all cores busy.
+
 For runnable examples, see [Tutorial 6](../tutorials/06-jvp-vjp.md) and
 [directional derivatives](../examples/13_directional_derivatives_jvp.md).
 To implement products from scratch, follow [the JVP lesson](../mathematics/jvp.md),

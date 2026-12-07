@@ -10,7 +10,9 @@
 #include <articulus/algorithm/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/manifold/jvp_group.hpp>
 
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -673,6 +675,249 @@ namespace articulus_test::scalar_jvp
         }
     }
 
+    template <class T> void test_tangent_group_manifold()
+    {
+        namespace md = articulus::manifold_detail;
+        const T tol = std::is_same_v<T, float> ? T(2e-4) : T(1e-11);
+        Random random(0x5a17c0deULL);
+
+        auto check_vec
+            = [&](const std::vector<T>& got, const std::vector<T>& ref, const std::string& label) {
+                  expect(got.size() == ref.size(), label + " size");
+                  for (std::size_t i = 0; i < got.size(); ++i) {
+                      if (std::isnan(ref[i])) {
+                          expect(std::isnan(got[i]), label + " NaN parity");
+                      } else {
+                          expect_near(got[i], ref[i], tol, label);
+                      }
+                  }
+              };
+
+        for (int count : { 1, 5 }) {
+            // 4 primal cases: general, small-angle (1e-8), near-pi, and degenerate GS.
+            constexpr int B = 3;
+            const std::size_t total = static_cast<std::size_t>(B) * count;
+
+            // ---- SE(3) ----
+            {
+                std::vector<T> xi_a(B * 6), xi_b(B * 6), z(B * 9), pt(B * 3);
+                for (int b = 0; b < B; ++b) {
+                    for (int d = 0; d < 6; ++d) {
+                        xi_a[b * 6 + d] = T(random.uniform(-0.8, 0.8));
+                        xi_b[b * 6 + d] = T(random.uniform(-0.8, 0.8));
+                    }
+                    for (int d = 0; d < 9; ++d) {
+                        z[b * 9 + d] = T(random.uniform(-1.0, 1.0)) + T(0.4);
+                    }
+                    for (int d = 0; d < 3; ++d) {
+                        pt[b * 3 + d] = T(random.uniform(-1.0, 1.0));
+                    }
+                }
+                // Edge case b=1: tiny angle
+                xi_a[6 + 0] = T(1e-8);
+                xi_a[6 + 1] = T(-2e-8);
+                xi_a[6 + 2] = T(1.5e-8);
+                // Edge case b=2: near-pi angle
+                xi_a[12 + 0] = T(3.1414);
+                xi_a[12 + 1] = T(0.0);
+                xi_a[12 + 2] = T(0.0);
+
+                std::vector<T> dxi_a(total * 6), dxi_b(total * 6), dz(total * 9), dpt(total * 3);
+                for (auto& v : dxi_a) {
+                    v = T(random.uniform(-1.0, 1.0));
+                }
+                for (auto& v : dxi_b) {
+                    v = T(random.uniform(-1.0, 1.0));
+                }
+                for (auto& v : dz) {
+                    v = T(random.uniform(-1.0, 1.0));
+                }
+                for (auto& v : dpt) {
+                    v = T(random.uniform(-1.0, 1.0));
+                }
+
+                // exp
+                std::vector<T> pose_a(B * 7), pose_b(B * 7), dt_a(total * 6), dt_b(total * 6);
+                std::vector<T> ref_pa(B * 7), ref_ta(total * 6);
+                for (int b = 0; b < B; ++b) {
+                    md::se3_jvp_group_elem<T>(md::JvpGroupOp::exp, b, count, pose_a.data(),
+                        dt_a.data(), xi_a.data(), nullptr, dxi_a.data(), nullptr);
+                    md::se3_jvp_group_elem<T>(md::JvpGroupOp::exp, b, count, pose_b.data(),
+                        dt_b.data(), xi_b.data(), nullptr, dxi_b.data(), nullptr);
+                    const auto tw = md::unpack_twist6(xi_a.data() + 6 * b);
+                    md::pack_se3(articulus::SE3<T>::exp(tw), ref_pa.data() + 7 * b);
+                    for (int j = 0; j < count; ++j) {
+                        const std::size_t r = static_cast<std::size_t>(b) * count + j;
+                        md::pack_twist6(articulus::SE3<T>::exp_right_jacobian_action(
+                                            tw, md::unpack_twist6(dxi_a.data() + 6 * r)),
+                            ref_ta.data() + 6 * r);
+                    }
+                }
+                check_vec(pose_a, ref_pa, "SE3 exp primal");
+                check_vec(dt_a, ref_ta, "SE3 exp tangent");
+
+                // gram_schmidt (including degenerate a=0 at b=2)
+                z[18 + 0] = T(0);
+                z[18 + 1] = T(0);
+                z[18 + 2] = T(0);
+                std::vector<T> gs_p(B * 7), gs_t(total * 6), ref_gsp(B * 7), ref_gst(total * 6);
+                for (int b = 0; b < B; ++b) {
+                    md::se3_jvp_group_elem<T>(md::JvpGroupOp::gram_schmidt, b, count, gs_p.data(),
+                        gs_t.data(), z.data(), nullptr, dz.data(), nullptr);
+                    const articulus::GramSchmidtTangent<T> zb { md::unpack_vec3(z.data() + 9 * b),
+                        md::unpack_vec3(z.data() + 9 * b + 3),
+                        md::unpack_vec3(z.data() + 9 * b + 6) };
+                    md::pack_se3(articulus::SE3<T>::from_gram_schmidt(zb), ref_gsp.data() + 7 * b);
+                    for (int j = 0; j < count; ++j) {
+                        const std::size_t r = static_cast<std::size_t>(b) * count + j;
+                        const articulus::GramSchmidtTangent<T> dzb { md::unpack_vec3(
+                                                                         dz.data() + 9 * r),
+                            md::unpack_vec3(dz.data() + 9 * r + 3),
+                            md::unpack_vec3(dz.data() + 9 * r + 6) };
+                        md::pack_twist6(articulus::SE3<T>::from_gram_schmidt_jvp(zb, dzb),
+                            ref_gst.data() + 6 * r);
+                    }
+                }
+                check_vec(gs_p, ref_gsp, "SE3 GS primal");
+                check_vec(gs_t, ref_gst, "SE3 GS tangent");
+
+                // compose, inverse, act, log, integrate (including partial nullptr tangent)
+                std::vector<T> out_p(B * 7), out_t(total * 6), ref_p(B * 7), ref_t(total * 6);
+                for (int b = 0; b < B; ++b) {
+                    md::se3_jvp_group_elem<T>(md::JvpGroupOp::compose, b, count, out_p.data(),
+                        out_t.data(), pose_a.data(), pose_b.data(), dt_a.data(), nullptr);
+                    const auto pa = md::unpack_se3(pose_a.data() + 7 * b);
+                    const auto pb = md::unpack_se3(pose_b.data() + 7 * b);
+                    md::pack_se3(pa * pb, ref_p.data() + 7 * b);
+                    for (int j = 0; j < count; ++j) {
+                        const std::size_t r = static_cast<std::size_t>(b) * count + j;
+                        md::pack_twist6(articulus::SE3<T>::compose_jvp(
+                                            pb, md::unpack_twist6(dt_a.data() + 6 * r), { }),
+                            ref_t.data() + 6 * r);
+                    }
+                }
+                check_vec(out_p, ref_p, "SE3 compose primal");
+                check_vec(out_t, ref_t, "SE3 compose tangent (null d1)");
+
+                std::vector<T> log_p(B * 6), log_t(total * 6), rlog_p(B * 6), rlog_t(total * 6);
+                for (int b = 0; b < B; ++b) {
+                    md::se3_jvp_group_elem(md::JvpGroupOp::log, b, count, log_p.data(),
+                        log_t.data(), pose_a.data(), pose_b.data(), dt_a.data(), dt_b.data());
+                    const auto pa = md::unpack_se3(pose_a.data() + 7 * b);
+                    const auto pb = md::unpack_se3(pose_b.data() + 7 * b);
+                    md::pack_twist6(articulus::SE3<T>::log(pa, pb), rlog_p.data() + 6 * b);
+                    for (int j = 0; j < count; ++j) {
+                        const std::size_t r = static_cast<std::size_t>(b) * count + j;
+                        md::pack_twist6(articulus::SE3<T>::log_jvp(pa, pb,
+                                            md::unpack_twist6(dt_a.data() + 6 * r),
+                                            md::unpack_twist6(dt_b.data() + 6 * r)),
+                            rlog_t.data() + 6 * r);
+                    }
+                }
+                check_vec(log_p, rlog_p, "SE3 log primal");
+                check_vec(log_t, rlog_t, "SE3 log tangent");
+
+                std::vector<T> act_p(B * 3), act_t(total * 3), ract_p(B * 3), ract_t(total * 3);
+                for (int b = 0; b < B; ++b) {
+                    md::se3_jvp_group_elem(md::JvpGroupOp::act, b, count, act_p.data(),
+                        act_t.data(), pose_a.data(), pt.data(), dt_a.data(), dpt.data());
+                    const auto pa = md::unpack_se3(pose_a.data() + 7 * b);
+                    const auto x = md::unpack_vec3(pt.data() + 3 * b);
+                    md::pack_vec3(pa.act(x), ract_p.data() + 3 * b);
+                    for (int j = 0; j < count; ++j) {
+                        const std::size_t r = static_cast<std::size_t>(b) * count + j;
+                        md::pack_vec3(pa.act_jvp(x, md::unpack_twist6(dt_a.data() + 6 * r),
+                                          md::unpack_vec3(dpt.data() + 3 * r)),
+                            ract_t.data() + 3 * r);
+                    }
+                }
+                check_vec(act_p, ract_p, "SE3 act primal");
+                check_vec(act_t, ract_t, "SE3 act tangent");
+
+                for (int b = 0; b < B; ++b) {
+                    md::se3_jvp_group_elem(md::JvpGroupOp::integrate, b, count, out_p.data(),
+                        out_t.data(), pose_a.data(), xi_b.data(), dt_a.data(), dxi_b.data());
+                    const auto pa = md::unpack_se3(pose_a.data() + 7 * b);
+                    const auto xib = md::unpack_twist6(xi_b.data() + 6 * b);
+                    const auto step = articulus::SE3<T>::exp(xib);
+                    md::pack_se3(pa * step, ref_p.data() + 7 * b);
+                    for (int j = 0; j < count; ++j) {
+                        const std::size_t r = static_cast<std::size_t>(b) * count + j;
+                        const auto db = articulus::SE3<T>::exp_right_jacobian_action(
+                            xib, md::unpack_twist6(dxi_b.data() + 6 * r));
+                        md::pack_twist6(articulus::SE3<T>::compose_jvp(
+                                            step, md::unpack_twist6(dt_a.data() + 6 * r), db),
+                            ref_t.data() + 6 * r);
+                    }
+                }
+                check_vec(out_p, ref_p, "SE3 integrate primal");
+                check_vec(out_t, ref_t, "SE3 integrate tangent");
+            }
+
+            // ---- SO(3) & SE(2) log + exp + GS degenerate check ----
+            {
+                std::vector<T> w_a(B * 3), w_b(B * 3), dw_a(total * 3), dw_b(total * 3);
+                for (auto& v : w_a) {
+                    v = T(random.uniform(-0.8, 0.8));
+                }
+                for (auto& v : w_b) {
+                    v = T(random.uniform(-0.8, 0.8));
+                }
+                for (auto& v : dw_a) {
+                    v = T(random.uniform(-1.0, 1.0));
+                }
+                for (auto& v : dw_b) {
+                    v = T(random.uniform(-1.0, 1.0));
+                }
+                std::vector<T> r_a(B * 4), r_b(B * 4), dr_a(total * 3), dr_b(total * 3);
+                std::vector<T> l_p(B * 3), l_t(total * 3), rl_p(B * 3), rl_t(total * 3);
+                for (int b = 0; b < B; ++b) {
+                    md::so3_jvp_group_elem<T>(md::JvpGroupOp::exp, b, count, r_a.data(),
+                        dr_a.data(), w_a.data(), nullptr, dw_a.data(), nullptr);
+                    md::so3_jvp_group_elem<T>(md::JvpGroupOp::exp, b, count, r_b.data(),
+                        dr_b.data(), w_b.data(), nullptr, dw_b.data(), nullptr);
+                    md::so3_jvp_group_elem(md::JvpGroupOp::log, b, count, l_p.data(), l_t.data(),
+                        r_a.data(), r_b.data(), dr_a.data(), dr_b.data());
+                    const auto ra = md::unpack_so3(r_a.data() + 4 * b);
+                    const auto rb = md::unpack_so3(r_b.data() + 4 * b);
+                    md::pack_vec3(articulus::SO3<T>::log(ra, rb), rl_p.data() + 3 * b);
+                    for (int j = 0; j < count; ++j) {
+                        const std::size_t r = static_cast<std::size_t>(b) * count + j;
+                        md::pack_vec3(
+                            articulus::SO3<T>::log_jvp(ra, rb, md::unpack_vec3(dr_a.data() + 3 * r),
+                                md::unpack_vec3(dr_b.data() + 3 * r)),
+                            rl_t.data() + 3 * r);
+                    }
+                }
+                check_vec(l_p, rl_p, "SO3 log primal");
+                check_vec(l_t, rl_t, "SO3 log tangent");
+
+                // SE(2) exp + log + degenerate GS
+                std::vector<T> p2_a(B * 3), p2_b(B * 3), dp2_a(total * 3), dp2_b(total * 3);
+                for (int b = 0; b < B; ++b) {
+                    md::se2_jvp_group_elem<T>(md::JvpGroupOp::exp, b, count, p2_a.data(),
+                        dp2_a.data(), w_a.data(), nullptr, dw_a.data(), nullptr);
+                    md::se2_jvp_group_elem<T>(md::JvpGroupOp::exp, b, count, p2_b.data(),
+                        dp2_b.data(), w_b.data(), nullptr, dw_b.data(), nullptr);
+                    md::se2_jvp_group_elem(md::JvpGroupOp::log, b, count, l_p.data(), l_t.data(),
+                        p2_a.data(), p2_b.data(), dp2_a.data(), dp2_b.data());
+                    const auto pa = md::unpack_se2(p2_a.data() + 3 * b);
+                    const auto pb = md::unpack_se2(p2_b.data() + 3 * b);
+                    md::pack_twist3(articulus::SE2<T>::log(pa, pb), rl_p.data() + 3 * b);
+                    for (int j = 0; j < count; ++j) {
+                        const std::size_t r = static_cast<std::size_t>(b) * count + j;
+                        md::pack_twist3(articulus::SE2<T>::log_jvp(pa, pb,
+                                            md::unpack_twist3(dp2_a.data() + 3 * r),
+                                            md::unpack_twist3(dp2_b.data() + 3 * r)),
+                            rl_t.data() + 3 * r);
+                    }
+                }
+                check_vec(l_p, rl_p, "SE2 log primal");
+                check_vec(l_t, rl_t, "SE2 log tangent");
+            }
+        }
+    }
+
     TestCases cases()
     {
         return {
@@ -681,6 +926,8 @@ namespace articulus_test::scalar_jvp
             { "aba_jvp", [] { test_aba_jvp(); } },
             { "inverse_mass_matvec", [] { test_inverse_mass_matvec(); } },
             { "tangent_group_dynamics", [] { test_tangent_group_dynamics(); } },
+            { "tangent_group_manifold<float>", [] { test_tangent_group_manifold<float>(); } },
+            { "tangent_group_manifold<double>", [] { test_tangent_group_manifold<double>(); } },
         };
     }
 

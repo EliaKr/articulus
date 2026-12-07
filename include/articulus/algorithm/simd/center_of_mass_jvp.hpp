@@ -229,7 +229,7 @@ namespace articulus::simd
         T* dvel, T* acc, T* dacc, int tangent_group = 1)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        validate_workspace(model, workspace);
+        detail::validate_workspace(model, workspace);
 #endif
         workspace.invalidate_body_state();
         if (workspace.batch_size() == 0 || tangent_group < 1) {
