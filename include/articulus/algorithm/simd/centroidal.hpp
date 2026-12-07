@@ -63,6 +63,74 @@ namespace articulus::simd
             }
         }
 
+        template <bool HasMimic, class T, int Width>
+        void centroidal_map_jvp_group_pass(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const T* dq, T* map, T* map_tangent, T* inertia, T* inertia_tangent,
+            int count)
+        {
+            const int nv = model.nv();
+            const std::size_t map_entries = static_cast<std::size_t>(nv) * 6;
+            const std::array<TileOutput<T>, 2> outputs { { { map, map_entries, TileStart::zero },
+                { inertia, 36, TileStart::overwrite } } };
+            for_each_block_tile<HasMimic>(model, workspace, q, outputs,
+                [&](int packed_robot, int worker, PackBlock<T, Width>& block,
+                    const OutputTile<T, 2>& tile) {
+                    TiledDynamicsPassContext<T, Width, HasMimic> context { model, workspace,
+                        nullptr, nullptr, packed_robot, nullptr, nullptr };
+                    context.slot = worker;
+                    block.attach(context);
+                    tile.attach(context);
+                    if (map != nullptr || inertia != nullptr) {
+                        articulus::detail::algorithm_core::centroidal_map_columns(context,
+                            static_cast<const T*>(nullptr), tile.output(0),
+                            static_cast<T*>(nullptr), tile.output(1), static_cast<T*>(nullptr));
+                    }
+                    if (map_tangent == nullptr && inertia_tangent == nullptr) {
+                        return;
+                    }
+                    T* pack_dq = block.output_uninitialized(nv);
+                    std::vector<T> pack_dmap(map_tangent != nullptr ? map_entries * Width : 0);
+                    std::vector<T> pack_dinertia(inertia_tangent != nullptr ? 36 * Width : 0);
+                    for (int j = 0; j < count; ++j) {
+                        block.gather_group(dq, nv, count, j, pack_dq);
+                        if (map_tangent != nullptr) {
+                            std::fill(pack_dmap.begin(), pack_dmap.end(), T(0));
+                        }
+                        articulus::detail::algorithm_core::centroidal_map_columns(context, pack_dq,
+                            static_cast<T*>(nullptr),
+                            map_tangent != nullptr ? pack_dmap.data() : nullptr,
+                            static_cast<T*>(nullptr),
+                            inertia_tangent != nullptr ? pack_dinertia.data() : nullptr);
+                        if (map_tangent != nullptr) {
+                            block.scatter_group(pack_dmap.data(), map_tangent,
+                                static_cast<int>(map_entries), count, j);
+                        }
+                        if (inertia_tangent != nullptr) {
+                            block.scatter_group(
+                                pack_dinertia.data(), inertia_tangent, 36, count, j);
+                        }
+                    }
+                });
+        }
+
+        template <class T, int Width>
+        void centroidal_map_jvp_group_run(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const T* dq, T* map, T* map_tangent, T* inertia, T* inertia_tangent,
+            int count)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+#endif
+            workspace.invalidate_body_state();
+            if (model.num_mimic_joints() > 0) {
+                centroidal_map_jvp_group_pass<true>(
+                    model, workspace, q, dq, map, map_tangent, inertia, inertia_tangent, count);
+            } else {
+                centroidal_map_jvp_group_pass<false>(
+                    model, workspace, q, dq, map, map_tangent, inertia, inertia_tangent, count);
+            }
+        }
+
     } // namespace detail
 
     // clang-format off

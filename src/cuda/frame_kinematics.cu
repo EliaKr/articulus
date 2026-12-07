@@ -6,6 +6,7 @@
 #include <articulus/algorithm/detail/core/frame_kinematics_vjp.hpp>
 
 #include "detail/dynamics_context.hpp"
+#include "detail/dynamics_products.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 
@@ -59,6 +60,66 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::frame_kinematics_jvp(context, frames, frame_count,
                 support, support_count, pose_tangent, velocity_tangent, acceleration_tangent, pose,
                 velocity, acceleration, reference);
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void frame_kinematics_jvp_primal_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a, const int* frames,
+            int frame_count, const int* support, int support_count, bool need_velocity,
+            bool need_acceleration, T* pose, T* velocity, T* acceleration, ReferenceFrame reference)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, HasMimic> kinematics { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_support_transforms(
+                kinematics, support, support_count);
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, v, a, env, nullptr,
+                nullptr };
+            context.frame_blocks = frame_count;
+            articulus::detail::algorithm_core::frame_kinematics_jvp_primal(context, frames,
+                frame_count, support, support_count, need_velocity, need_acceleration, pose,
+                velocity, acceleration, reference);
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void frame_kinematics_jvp_tangent_group_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> primal_ws, BatchWorkspaceView<T> tangent_ws, int count,
+            const T* v_rows, const T* a_rows, const T* dq, const T* dv, const T* da,
+            const int* frames, int frame_count, const int* support, int support_count,
+            bool need_velocity, bool need_acceleration, T* pose_tangent, T* velocity_tangent,
+            T* acceleration_tangent, ReferenceFrame reference)
+        {
+            const int row = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (row >= tangent_ws.batch_size) {
+                return;
+            }
+            const int primal_env = row / count;
+            const std::size_t primal_stride = static_cast<std::size_t>(primal_ws.batch_size);
+            const std::size_t tangent_stride = static_cast<std::size_t>(tangent_ws.batch_size);
+            for (int index = 0; index < support_count; ++index) {
+                const int body = support[index];
+                const std::size_t src = static_cast<std::size_t>(body) * primal_stride + primal_env;
+                const std::size_t dst = static_cast<std::size_t>(body) * tangent_stride + row;
+                tangent_ws.Xup[dst] = primal_ws.Xup[src];
+                if (need_velocity) {
+                    tangent_ws.v[dst] = primal_ws.v[src];
+                    tangent_ws.c[dst] = primal_ws.c[src];
+                }
+                if (need_acceleration) {
+                    tangent_ws.a[dst] = primal_ws.a[src];
+                }
+            }
+            detail::DynamicsContext<T, HasMimic> context { model, tangent_ws, v_rows, a_rows, row,
+                nullptr, nullptr };
+            context.frame_blocks = frame_count;
+            context.dq_input = dq;
+            context.dv_input = dv;
+            context.da_input = da;
+            articulus::detail::algorithm_core::frame_kinematics_jvp_tangent(context, frames,
+                frame_count, support, support_count, pose_tangent, velocity_tangent,
+                acceleration_tangent, reference);
         }
 
         template <class T, bool HasMimic>
@@ -558,6 +619,81 @@ namespace articulus::cuda
     }
 
     template <class T>
+    void frame_kinematics_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, const TangentGroup<T>& tangents, T* pose_tangent,
+        T* velocity_tangent, T* acceleration_tangent, T* pose, T* velocity, T* acceleration,
+        ReferenceFrame reference, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#else
+        (void)model;
+#endif
+        if (batch.batch_size() == 0 || frames.empty() || tangents.count <= 0) {
+            return;
+        }
+        const int* list = batch.frame_list_device(frames);
+        const int frame_count = static_cast<int>(frames.size());
+        const int support_count = batch.frame_support_count();
+        const bool need_velocity = velocity != nullptr || acceleration != nullptr
+            || velocity_tangent != nullptr || acceleration_tangent != nullptr;
+        const bool need_acceleration = acceleration != nullptr || acceleration_tangent != nullptr;
+        const bool mimic = batch.model_view().nmimic > 0;
+        const auto primal_kernel = mimic ? frame_kinematics_jvp_primal_kernel<T, true>
+                                         : frame_kinematics_jvp_primal_kernel<T, false>;
+        {
+            constexpr int block = 128;
+            const unsigned blocks = static_cast<unsigned>((batch.batch_size() + block - 1) / block);
+            primal_kernel<<<blocks, block, 0, stream>>>(batch.model_view(), batch.workspace_view(),
+                batch.q_data(), batch.v_data(), batch.a_data(), list, frame_count,
+                list + frame_count, support_count, need_velocity, need_acceleration, pose, velocity,
+                acceleration, reference);
+            detail::check(cudaGetLastError(), "frame kinematics JVP primal kernel launch");
+        }
+
+        Batch<T>& tangent = batch.tangent_batch(tangents.count);
+        detail::DynamicsProductAccess<T>::ensure_jvp(tangent);
+        const int robots = batch.batch_size();
+        const int nv = batch.model_view().nv;
+        const std::size_t rows = static_cast<std::size_t>(robots) * tangents.count;
+        const T* v_rows = nullptr;
+        const T* a_rows = nullptr;
+        std::size_t scratch_needed = 0;
+        if (need_velocity && batch.v_data() != nullptr) {
+            scratch_needed += rows * nv;
+        }
+        if (need_acceleration && batch.a_data() != nullptr) {
+            scratch_needed += rows * nv;
+        }
+        if (scratch_needed > 0) {
+            T* scratch = tangent.scratch_device(0, scratch_needed);
+            if (need_velocity && batch.v_data() != nullptr) {
+                detail::repeat_rows(batch.v_data(), scratch, robots, nv, tangents.count, stream);
+                v_rows = scratch;
+                scratch += rows * nv;
+            }
+            if (need_acceleration && batch.a_data() != nullptr) {
+                detail::repeat_rows(batch.a_data(), scratch, robots, nv, tangents.count, stream);
+                a_rows = scratch;
+            }
+        }
+        const auto tangent_kernel = mimic ? frame_kinematics_jvp_tangent_group_kernel<T, true>
+                                          : frame_kinematics_jvp_tangent_group_kernel<T, false>;
+        {
+            constexpr int block = 128;
+            const unsigned blocks
+                = static_cast<unsigned>((tangent.batch_size() + block - 1) / block);
+            tangent_kernel<<<blocks, block, 0, stream>>>(tangent.model_view(),
+                batch.workspace_view(), tangent.workspace_view(), tangents.count, v_rows, a_rows,
+                tangents.dq, tangents.dv, tangents.da, list, frame_count, list + frame_count,
+                support_count, need_velocity, need_acceleration, pose_tangent, velocity_tangent,
+                acceleration_tangent, reference);
+            detail::check(cudaGetLastError(), "frame kinematics JVP tangent group kernel launch");
+        }
+        detail::DynamicsProductAccess<T>::invalidate(batch);
+    }
+
+    template <class T>
     void frame_kinematics_vjp(const DeviceModel<T>& model, Batch<T>& batch,
         const std::vector<int>& frames, const T* pose_bar, const T* velocity_bar,
         const T* acceleration_bar, ReferenceFrame reference, cudaStream_t stream)
@@ -601,6 +737,12 @@ namespace articulus::cuda
     template void frame_kinematics_jvp<double>(const DeviceModel<double>&, Batch<double>&,
         const std::vector<int>&, double*, double*, double*, double*, double*, double*,
         ReferenceFrame, cudaStream_t);
+    template void frame_kinematics_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, const TangentGroup<float>&, float*, float*, float*, float*, float*,
+        float*, ReferenceFrame, cudaStream_t);
+    template void frame_kinematics_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, const TangentGroup<double>&, double*, double*, double*, double*,
+        double*, double*, ReferenceFrame, cudaStream_t);
     template void frame_kinematics_vjp<float>(const DeviceModel<float>&, Batch<float>&,
         const std::vector<int>&, const float*, const float*, const float*, ReferenceFrame,
         cudaStream_t);

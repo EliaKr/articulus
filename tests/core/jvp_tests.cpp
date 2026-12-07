@@ -3,9 +3,11 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/detail/mass_matvec_jvp.hpp>
+#include <articulus/algorithm/energy_jvp.hpp>
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
+#include <articulus/algorithm/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 
@@ -518,6 +520,159 @@ namespace articulus_test::scalar_jvp
         check(make_jvp_test_model());
     }
 
+    void test_tangent_group_dynamics()
+    {
+        using T = double;
+        Random random(0x41b9d203ULL);
+
+        const auto check = [&](const articulus::Model<T>& model, int count) {
+            const int nv = model.nv();
+            const int nq = model.nq();
+            const int nb = model.num_bodies();
+            std::vector<T> q(static_cast<std::size_t>(nq));
+            articulus::random_configuration(model, random.generator, q.data());
+            std::vector<T> v(nv), a(nv), tau(nv), x(nv);
+            for (int i = 0; i < nv; ++i) {
+                v[i] = random.uniform(-1.0, 1.0);
+                a[i] = random.uniform(-1.0, 1.0);
+                tau[i] = random.uniform(-1.0, 1.0);
+                x[i] = random.uniform(-1.0, 1.0);
+            }
+            std::vector<articulus::SpatialForce<T>> ext(nb);
+            for (int b = 0; b < nb; ++b) {
+                ext[b] = { { random.uniform(-0.5, 0.5), random.uniform(-0.5, 0.5),
+                               random.uniform(-0.5, 0.5) },
+                    { random.uniform(-0.5, 0.5), random.uniform(-0.5, 0.5),
+                        random.uniform(-0.5, 0.5) } };
+            }
+            const std::size_t total = static_cast<std::size_t>(count) * nv;
+            std::vector<T> dq(total), dv(total), da(total), dtau(total), dx(total);
+            std::vector<T> d_ext(static_cast<std::size_t>(count) * nb * 6);
+            for (auto& val : dq)
+                val = random.uniform(-1.0, 1.0);
+            for (auto& val : dv)
+                val = random.uniform(-1.0, 1.0);
+            for (auto& val : da)
+                val = random.uniform(-1.0, 1.0);
+            for (auto& val : dtau)
+                val = random.uniform(-1.0, 1.0);
+            for (auto& val : dx)
+                val = random.uniform(-1.0, 1.0);
+            for (auto& val : d_ext)
+                val = random.uniform(-0.5, 0.5);
+
+            articulus::Workspace<T> ws(model);
+            articulus::JvpWorkspace<T> jvp(model);
+
+            // rnea_jvp (with external forces + tangents)
+            std::vector<T> r_tau(nv), r_dtau(total);
+            auto tg_rnea = articulus::TangentGroup<T>(count)
+                               .with_dq(dq.data())
+                               .with_dv(dv.data())
+                               .with_da(da.data())
+                               .with_external_forces(d_ext.data());
+            articulus::rnea_jvp(model, ws, jvp, q.data(), v.data(), a.data(), tg_rnea, ext.data(),
+                r_tau.data(), r_dtau.data());
+
+            // aba_jvp (with external forces + tangents)
+            std::vector<T> a_out(nv), a_da(total);
+            auto tg_aba = articulus::TangentGroup<T>(count)
+                              .with_dq(dq.data())
+                              .with_dv(dv.data())
+                              .with_dtau(dtau.data())
+                              .with_external_forces(d_ext.data());
+            articulus::aba_jvp(model, ws, jvp, q.data(), v.data(), tau.data(), tg_aba, ext.data(),
+                a_out.data(), a_da.data());
+
+            // nonlinear_effects_jvp
+            std::vector<T> h_out(nv), h_dh(total);
+            auto tg_nle = articulus::TangentGroup<T>(count).with_dq(dq.data()).with_dv(dv.data());
+            articulus::nonlinear_effects_jvp(
+                model, ws, jvp, q.data(), v.data(), tg_nle, ext.data(), h_out.data(), h_dh.data());
+
+            // generalized_gravity_jvp
+            std::vector<T> g_out(nv), g_dg(total);
+            auto tg_g = articulus::TangentGroup<T>(count).with_dq(dq.data());
+            articulus::generalized_gravity_jvp(
+                model, ws, q.data(), tg_g, g_out.data(), g_dg.data());
+
+            // mass_matvec_jvp & inverse_mass_matvec_jvp
+            std::vector<T> m_y(nv), m_dy(total), im_z(nv), im_dz(total);
+            auto tg_mv = articulus::TangentGroup<T>(count).with_dq(dq.data()).with_dx(dx.data());
+            articulus::detail::mass_matvec_jvp(
+                model.view(), ws, jvp, q.data(), x.data(), tg_mv, m_y.data(), m_dy.data());
+            articulus::detail::inverse_mass_matvec_jvp(
+                model.view(), ws, jvp, q.data(), x.data(), tg_mv, im_z.data(), im_dz.data());
+
+            const auto* ext_tan = reinterpret_cast<const articulus::SpatialForce<T>*>(d_ext.data());
+            for (int j = 0; j < count; ++j) {
+                const std::size_t off = static_cast<std::size_t>(j) * nv;
+                std::vector<T> ref_p(nv), ref_t(nv);
+                articulus::rnea_jvp(model, ws, jvp, q.data(), v.data(), a.data(), dq.data() + off,
+                    dv.data() + off, da.data() + off, ext.data(),
+                    ext_tan + static_cast<std::size_t>(j) * nb, ref_p.data(), ref_t.data());
+                for (int i = 0; i < nv; ++i) {
+                    expect_near(r_tau[i], ref_p[i], T(1e-12), "group rnea primal");
+                    expect_near(r_dtau[off + i], ref_t[i], T(1e-12), "group rnea tangent");
+                }
+                articulus::aba_jvp(model, ws, jvp, q.data(), v.data(), tau.data(), dq.data() + off,
+                    dv.data() + off, dtau.data() + off, ext.data(),
+                    ext_tan + static_cast<std::size_t>(j) * nb, ref_p.data(), ref_t.data());
+                for (int i = 0; i < nv; ++i) {
+                    expect_near(a_out[i], ref_p[i], T(1e-12), "group aba primal");
+                    expect_near(a_da[off + i], ref_t[i], T(1e-12), "group aba tangent");
+                }
+                articulus::nonlinear_effects_jvp(model, ws, jvp, q.data(), v.data(),
+                    dq.data() + off, dv.data() + off, ext.data(), ref_p.data(), ref_t.data());
+                for (int i = 0; i < nv; ++i) {
+                    expect_near(h_out[i], ref_p[i], T(1e-12), "group nle primal");
+                    expect_near(h_dh[off + i], ref_t[i], T(1e-12), "group nle tangent");
+                }
+                articulus::generalized_gravity_jvp(
+                    model, ws, q.data(), dq.data() + off, ref_p.data(), ref_t.data());
+                for (int i = 0; i < nv; ++i) {
+                    expect_near(g_out[i], ref_p[i], T(1e-12), "group gravity primal");
+                    expect_near(g_dg[off + i], ref_t[i], T(1e-12), "group gravity tangent");
+                }
+                articulus::detail::mass_matvec_jvp(model.view(), ws, jvp, q.data(), x.data(),
+                    dq.data() + off, dx.data() + off, ref_p.data(), ref_t.data());
+                for (int i = 0; i < nv; ++i) {
+                    expect_near(m_y[i], ref_p[i], T(1e-12), "group mass_matvec primal");
+                    expect_near(m_dy[off + i], ref_t[i], T(1e-12), "group mass_matvec tangent");
+                }
+                articulus::detail::inverse_mass_matvec_jvp(model.view(), ws, jvp, q.data(),
+                    x.data(), dq.data() + off, dx.data() + off, ref_p.data(), ref_t.data());
+                for (int i = 0; i < nv; ++i) {
+                    expect_near(im_z[i], ref_p[i], T(1e-12), "group inv_mass_matvec primal");
+                    expect_near(
+                        im_dz[off + i], ref_t[i], T(1e-12), "group inv_mass_matvec tangent");
+                }
+            }
+
+            // Null-tangent check (dq=nullptr, dv=nullptr, only dtau non-null -> M^-1 dtau)
+            std::vector<T> a_null(nv), da_null(total);
+            articulus::aba_jvp(model, ws, jvp, q.data(), v.data(), tau.data(),
+                articulus::TangentGroup<T>(count).with_dtau(dtau.data()), a_null.data(),
+                da_null.data());
+            std::vector<T> zero(nv, T(0));
+            for (int j = 0; j < count; ++j) {
+                const std::size_t off = static_cast<std::size_t>(j) * nv;
+                std::vector<T> ref_p(nv), ref_t(nv);
+                articulus::aba_jvp(model, ws, jvp, q.data(), v.data(), tau.data(), zero.data(),
+                    zero.data(), dtau.data() + off, ref_p.data(), ref_t.data());
+                for (int i = 0; i < nv; ++i) {
+                    expect_near(da_null[off + i], ref_t[i], T(1e-12), "group aba null dq/dv");
+                }
+            }
+        };
+
+        for (int k : { 1, 5 }) {
+            check(make_scalar_chain(), k);
+            check(make_jvp_test_model_no_mimic(), k);
+            check(make_jvp_test_model(), k);
+        }
+    }
+
     TestCases cases()
     {
         return {
@@ -525,6 +680,7 @@ namespace articulus_test::scalar_jvp
             { "mass_matvec", [] { test_mass_matvec(); } },
             { "aba_jvp", [] { test_aba_jvp(); } },
             { "inverse_mass_matvec", [] { test_inverse_mass_matvec(); } },
+            { "tangent_group_dynamics", [] { test_tangent_group_dynamics(); } },
         };
     }
 

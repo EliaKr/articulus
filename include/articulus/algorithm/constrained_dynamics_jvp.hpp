@@ -19,8 +19,10 @@
 
 #include <articulus/algorithm/constrained_dynamics.hpp>
 #include <articulus/algorithm/detail/core/constrained_aba_jvp.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 #include <algorithm>
+#include <vector>
 
 namespace articulus
 {
@@ -112,6 +114,125 @@ namespace articulus
 #endif
         return constrained_aba_jvp(model.view(), workspace, jvp, set, q, v, tau, dq, dv, dtau,
             settings, a, lambda, da, dlambda, references, external_forces, external_force_tangents);
+    }
+
+    /** @overload */
+    template <class T>
+    ConstraintResult<T> constrained_aba_jvp(const ModelView<T>& model, Workspace<T>& workspace,
+        JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
+        const TangentGroup<T>& group, const ConstraintSettings<T>& settings, T* a, T* lambda, T* da,
+        T* dlambda, const T* references = nullptr, const SpatialForce<T>* external_forces = nullptr)
+    {
+        detail::require_tangent_count(group.count, "constrained_aba_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_constraint_settings(settings);
+        detail::require_coordinate_arrays(model, v, tau, a);
+        detail::require_buffer(lambda, static_cast<std::size_t>(set.force_dimension()), "lambda");
+        detail::require_buffer(
+            da, static_cast<std::size_t>(group.count) * static_cast<std::size_t>(model.nv), "da");
+        detail::require_buffer(dlambda,
+            static_cast<std::size_t>(group.count) * static_cast<std::size_t>(set.force_dimension()),
+            "dlambda");
+#endif
+        const std::size_t n = static_cast<std::size_t>(model.nv);
+        const std::size_t m = static_cast<std::size_t>(set.force_dimension());
+        const std::size_t nb = static_cast<std::size_t>(model.njoints);
+        std::vector<SpatialForce<T>> d_ext_buf;
+        if (group.d_external_forces != nullptr) {
+            d_ext_buf.resize(nb);
+        }
+        const auto load_d_ext = [&](int j) -> const SpatialForce<T>* {
+            if (group.d_external_forces == nullptr) {
+                return nullptr;
+            }
+            const T* src = group.d_external_forces + static_cast<std::size_t>(j) * nb * 6;
+            for (std::size_t body = 0; body < nb; ++body) {
+                const T* f = src + body * 6;
+                d_ext_buf[body] = { { f[0], f[1], f[2] }, { f[3], f[4], f[5] } };
+            }
+            return d_ext_buf.data();
+        };
+        if (settings.solver == ConstraintSolver::Direct) {
+            auto direct = detail::constraint_direct(model, workspace, set, settings, q);
+            T* vectors = workspace.constraint_vectors.data();
+            T* values = workspace.constraint_values.data();
+            ConstraintResult<T> result { };
+            detail::constraint_run(model, workspace, &jvp, nullptr, set, q, v, references,
+                external_forces, nullptr, [&](auto& context) {
+                    const SpatialMotion<T> root { Vec3<T> { }, -model.gravity };
+                    result = detail::direct_primal(direct, context, model, settings, tau, a, lambda,
+                        vectors + 2 * n, values + 2 * m);
+                    const bool singular = detail::direct_singular(direct);
+                    if (!singular) {
+                        detail::algorithm_core::constrained_aba_tangent_prepare_primal(
+                            context, root, a, lambda, vectors);
+                    } else {
+                        detail::direct_multiplier_lift(direct, lambda, vectors + 2 * n);
+                    }
+                    for (int j = 0; j < group.count; ++j) {
+                        const std::size_t j_off = static_cast<std::size_t>(j) * n;
+                        const std::size_t m_off = static_cast<std::size_t>(j) * m;
+                        context.dq_input = group.dq != nullptr ? group.dq + j_off : nullptr;
+                        context.dv_input = group.dv != nullptr ? group.dv + j_off : nullptr;
+                        context.external_force_tangents = load_d_ext(j);
+                        const T* dtau_j = group.dtau != nullptr ? group.dtau + j_off : nullptr;
+                        if (singular) {
+                            detail::algorithm_core::constrained_aba_tangent_rhs(context, root,
+                                settings, a, lambda, dtau_j, vectors, vectors + n, values,
+                                values + m);
+                        } else {
+                            detail::algorithm_core::constrained_aba_tangent_rhs_from_primal(context,
+                                root, settings, a, lambda, dtau_j, vectors + n, values + m);
+                        }
+                        detail::direct_solve(
+                            direct, vectors + n, values + m, da + j_off, dlambda + m_off);
+                        if (singular) {
+                            detail::algorithm_core::redundant_multiplier_local_tangent(
+                                context, vectors + 2 * n, lambda, values);
+                            detail::direct_combine_range_and_nullspace(
+                                direct, dlambda + m_off, values, 1);
+                        }
+                    }
+                });
+            return result;
+        }
+        detail::algorithm_core::ConstraintStatus<T> status { };
+        detail::constraint_run(model, workspace, &jvp, nullptr, set, q, v, references,
+            external_forces, nullptr, [&](auto& context) {
+                const SpatialMotion<T> root { Vec3<T> { }, -model.gravity };
+                T* vectors = workspace.constraint_vectors.data();
+                T* values = workspace.constraint_values.data();
+                context.tau_input = tau;
+                context.acceleration_output = a;
+                status
+                    = detail::algorithm_core::constrained_aba(context, root, settings, a, lambda);
+                for (int j = 0; j < group.count; ++j) {
+                    const std::size_t j_off = static_cast<std::size_t>(j) * n;
+                    const std::size_t m_off = static_cast<std::size_t>(j) * m;
+                    context.dq_input = group.dq != nullptr ? group.dq + j_off : nullptr;
+                    context.dv_input = group.dv != nullptr ? group.dv + j_off : nullptr;
+                    context.external_force_tangents = load_d_ext(j);
+                    const T* dtau_j = group.dtau != nullptr ? group.dtau + j_off : nullptr;
+                    detail::algorithm_core::constrained_aba_tangent(context, root, settings, a,
+                        lambda, dtau_j, vectors, vectors + n, values, values + m, da + j_off,
+                        dlambda + m_off);
+                }
+            });
+        return detail::constraint_result(status);
+    }
+
+    /** @overload */
+    template <class T>
+    ConstraintResult<T> constrained_aba_jvp(const Model<T>& model, Workspace<T>& workspace,
+        JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
+        const TangentGroup<T>& group, const ConstraintSettings<T>& settings, T* a, T* lambda, T* da,
+        T* dlambda, const T* references = nullptr, const SpatialForce<T>* external_forces = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        return constrained_aba_jvp(model.view(), workspace, jvp, set, q, v, tau, group, settings, a,
+            lambda, da, dlambda, references, external_forces);
     }
 
     // clang-format off
@@ -220,6 +341,136 @@ namespace articulus
         detail::validate_workspace(model, workspace);
 #endif
         return impulse_dynamics_jvp(model.view(), workspace, jvp, set, q, v, restitution, dq, dv,
+            settings, v_plus, impulse, dv_plus, dimpulse);
+    }
+
+    /** @overload */
+    template <class T>
+    ConstraintResult<T> impulse_dynamics_jvp(const ModelView<T>& model, Workspace<T>& workspace,
+        JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, T restitution,
+        const TangentGroup<T>& group, const ConstraintSettings<T>& settings, T* v_plus, T* impulse,
+        T* dv_plus, T* dimpulse)
+    {
+        detail::require_tangent_count(group.count, "impulse_dynamics_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_constraint_settings(settings);
+        detail::require_coordinate_arrays(model, v, v_plus);
+        detail::require_buffer(impulse, static_cast<std::size_t>(set.force_dimension()), "impulse");
+        detail::require_buffer(dv_plus,
+            static_cast<std::size_t>(group.count) * static_cast<std::size_t>(model.nv), "dv_plus");
+        detail::require_buffer(dimpulse,
+            static_cast<std::size_t>(group.count) * static_cast<std::size_t>(set.force_dimension()),
+            "dimpulse");
+#endif
+        const std::size_t n = static_cast<std::size_t>(model.nv);
+        const std::size_t m = static_cast<std::size_t>(set.force_dimension());
+        if (settings.solver == ConstraintSolver::Direct) {
+            auto direct = detail::constraint_direct(model, workspace, set, settings, q);
+            T* vectors = workspace.constraint_vectors.data();
+            T* values = workspace.constraint_values.data();
+            ConstraintResult<T> result { };
+            detail::constraint_run(
+                model, workspace, &jvp, nullptr, set, q, v, nullptr, [&](auto& context) {
+                    T* free = values + 2 * m;
+                    T* w = vectors + 2 * n;
+                    T* dw = vectors + 3 * n;
+                    T* zero = vectors + 4 * n;
+                    detail::algorithm_core::impulse_free_residual(context, restitution, free);
+                    detail::direct_frames(direct, context);
+                    detail::negate_values(free, direct.m);
+                    result.iterations = detail::direct_solve(
+                        direct, static_cast<const T*>(nullptr), free, v_plus, impulse);
+                    detail::negate_values(free, direct.m);
+                    result.residual = detail::direct_residual(direct, v_plus, free);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        w[i] = v_plus[i] + (T(1) + restitution) * v[i];
+                        zero[i] = T(0);
+                    }
+                    context.v_input = zero;
+                    context.dv_input = zero;
+                    const bool singular = detail::direct_singular(direct);
+                    for (int j = 0; j < group.count; ++j) {
+                        const std::size_t j_off = static_cast<std::size_t>(j) * n;
+                        const std::size_t m_off = static_cast<std::size_t>(j) * m;
+                        const T* dv_j = group.dv != nullptr ? group.dv + j_off : nullptr;
+                        for (std::size_t i = 0; i < n; ++i) {
+                            dw[i] = dv_j != nullptr ? (T(1) + restitution) * dv_j[i] : T(0);
+                        }
+                        context.dq_input = group.dq != nullptr ? group.dq + j_off : nullptr;
+                        detail::algorithm_core::impulse_dynamics_tangent_rhs(context, v_plus,
+                            impulse, w, dw, vectors, vectors + n, values, values + m);
+                        detail::direct_solve(
+                            direct, vectors + n, values + m, dv_plus + j_off, dimpulse + m_off);
+                        if (singular) {
+                            detail::direct_multiplier_lift(direct, impulse, vectors);
+                            detail::algorithm_core::redundant_multiplier_local_tangent(
+                                context, vectors, impulse, values);
+                            detail::direct_combine_range_and_nullspace(
+                                direct, dimpulse + m_off, values, 1);
+                        }
+                        if (dv_j != nullptr) {
+                            for (std::size_t i = 0; i < n; ++i) {
+                                dv_plus[j_off + i] += dv_j[i];
+                            }
+                        }
+                    }
+                });
+            for (std::size_t i = 0; i < n; ++i) {
+                v_plus[i] += v[i];
+            }
+            return result;
+        }
+        detail::algorithm_core::ConstraintStatus<T> status { };
+        detail::constraint_run(
+            model, workspace, &jvp, nullptr, set, q, v, nullptr, [&](auto& context) {
+                T* vectors = workspace.constraint_vectors.data();
+                T* values = workspace.constraint_values.data();
+                T* w = vectors + 2 * n;
+                T* dw = vectors + 3 * n;
+                T* zero = vectors + 4 * n;
+                status = detail::algorithm_core::impulse_dynamics(
+                    context, settings, restitution, v_plus, impulse);
+                for (std::size_t i = 0; i < n; ++i) {
+                    w[i] = v_plus[i] + (T(1) + restitution) * v[i];
+                    zero[i] = T(0);
+                }
+                context.v_input = zero;
+                context.dv_input = zero;
+                for (int j = 0; j < group.count; ++j) {
+                    const std::size_t j_off = static_cast<std::size_t>(j) * n;
+                    const std::size_t m_off = static_cast<std::size_t>(j) * m;
+                    const T* dv_j = group.dv != nullptr ? group.dv + j_off : nullptr;
+                    for (std::size_t i = 0; i < n; ++i) {
+                        dw[i] = dv_j != nullptr ? (T(1) + restitution) * dv_j[i] : T(0);
+                    }
+                    context.dq_input = group.dq != nullptr ? group.dq + j_off : nullptr;
+                    detail::algorithm_core::impulse_dynamics_tangent(context, settings, v_plus,
+                        impulse, w, dw, vectors, vectors + n, values, values + m, dv_plus + j_off,
+                        dimpulse + m_off);
+                    if (dv_j != nullptr) {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            dv_plus[j_off + i] += dv_j[i];
+                        }
+                    }
+                }
+            });
+        for (std::size_t i = 0; i < n; ++i) {
+            v_plus[i] += v[i];
+        }
+        return detail::constraint_result(status);
+    }
+
+    /** @overload */
+    template <class T>
+    ConstraintResult<T> impulse_dynamics_jvp(const Model<T>& model, Workspace<T>& workspace,
+        JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, T restitution,
+        const TangentGroup<T>& group, const ConstraintSettings<T>& settings, T* v_plus, T* impulse,
+        T* dv_plus, T* dimpulse)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        return impulse_dynamics_jvp(model.view(), workspace, jvp, set, q, v, restitution, group,
             settings, v_plus, impulse, dv_plus, dimpulse);
     }
 

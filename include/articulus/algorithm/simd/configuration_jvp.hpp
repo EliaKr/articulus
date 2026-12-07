@@ -30,7 +30,8 @@ namespace articulus::simd
 
         template <class T, int Width>
         void integrate_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            const T* v, T dt, const T* dq, const T* dv, T* q_next, T* dq_next)
+            const T* v, T dt, const T* dq, const T* dv, T* q_next, T* dq_next,
+            int tangent_group = 1)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_finite(dt, "integration timestep");
@@ -39,44 +40,78 @@ namespace articulus::simd
                 require_robot_arrays(workspace, q, model.nq(), "q input");
             }
             require_robot_arrays(workspace, v, model.nv(), "v input");
-            require_robot_arrays(workspace, dq_next, model.nv(), "dq output");
+            if (tangent_group <= 1) {
+                require_robot_arrays(workspace, dq_next, model.nv(), "dq output");
+            }
 #endif
             const ModelView<T> view = model.view();
             const int nq = model.nq();
             const int nv = model.nv();
-            for_each_configuration_robot(workspace, [&](int robot) {
-                articulus::detail::algorithm_core::integrate_jvp(view, robot_row(q, robot, nq),
-                    robot_row(v, robot, nv), dt, robot_row(dq, robot, nv), robot_row(dv, robot, nv),
-                    robot_row(q_next, robot, nq), robot_row(dq_next, robot, nv));
-            });
+            if (tangent_group <= 1) {
+                for_each_configuration_robot(workspace, [&](int robot) {
+                    articulus::detail::algorithm_core::integrate_jvp(view, robot_row(q, robot, nq),
+                        robot_row(v, robot, nv), dt, robot_row(dq, robot, nv),
+                        robot_row(dv, robot, nv), robot_row(q_next, robot, nq),
+                        robot_row(dq_next, robot, nv));
+                });
+            } else {
+                const int robots = workspace.batch_size();
+                const int tasks = robots * tangent_group;
+                workspace.parallel_for(tasks, [&](int task, int) {
+                    const int robot = task / tangent_group;
+                    const int j = task % tangent_group;
+                    const int row = robot * tangent_group + j;
+                    articulus::detail::algorithm_core::integrate_jvp(view, robot_row(q, robot, nq),
+                        robot_row(v, robot, nv), dt, robot_row(dq, row, nv), robot_row(dv, row, nv),
+                        j == 0 ? robot_row(q_next, robot, nq) : nullptr,
+                        robot_row(dq_next, row, nv));
+                });
+            }
             workspace.invalidate_body_state();
         }
 
         template <class T, int Width>
         void difference_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
-            const T* q_from, const T* q_to, const T* dq_from, const T* dq_to, T* v, T* dv)
+            const T* q_from, const T* q_to, const T* dq_from, const T* dq_to, T* v, T* dv,
+            int tangent_group = 1)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_model_workspace(model, workspace);
             require_robot_arrays(workspace, q_from, model.nq(), "q_from input");
             require_robot_arrays(workspace, q_to, model.nq(), "q_to input");
-            require_robot_arrays(workspace, dv, model.nv(), "dv output");
+            if (tangent_group <= 1) {
+                require_robot_arrays(workspace, dv, model.nv(), "dv output");
+            }
 #endif
             const ModelView<T> view = model.view();
             const int nq = model.nq();
             const int nv = model.nv();
-            for_each_configuration_robot(workspace, [&](int robot) {
-                articulus::detail::algorithm_core::difference_jvp(view,
-                    robot_row(q_from, robot, nq), robot_row(q_to, robot, nq),
-                    robot_row(dq_from, robot, nv), robot_row(dq_to, robot, nv),
-                    robot_row(v, robot, nv), robot_row(dv, robot, nv));
-            });
+            if (tangent_group <= 1) {
+                for_each_configuration_robot(workspace, [&](int robot) {
+                    articulus::detail::algorithm_core::difference_jvp(view,
+                        robot_row(q_from, robot, nq), robot_row(q_to, robot, nq),
+                        robot_row(dq_from, robot, nv), robot_row(dq_to, robot, nv),
+                        robot_row(v, robot, nv), robot_row(dv, robot, nv));
+                });
+            } else {
+                const int robots = workspace.batch_size();
+                const int tasks = robots * tangent_group;
+                workspace.parallel_for(tasks, [&](int task, int) {
+                    const int robot = task / tangent_group;
+                    const int j = task % tangent_group;
+                    const int row = robot * tangent_group + j;
+                    articulus::detail::algorithm_core::difference_jvp(view,
+                        robot_row(q_from, robot, nq), robot_row(q_to, robot, nq),
+                        robot_row(dq_from, row, nv), robot_row(dq_to, row, nv),
+                        j == 0 ? robot_row(v, robot, nv) : nullptr, robot_row(dv, row, nv));
+                });
+            }
         }
 
         template <class T, int Width>
         void interpolate_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q_from, const T* q_to, T alpha, const T* dq_from, const T* dq_to, T dalpha,
-            T* q, T* dq)
+            T* q, T* dq, int tangent_group = 1)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_finite(alpha, "interpolation parameter");
@@ -84,17 +119,33 @@ namespace articulus::simd
             validate_model_workspace(model, workspace);
             require_robot_arrays(workspace, q_from, model.nq(), "q_from input");
             require_robot_arrays(workspace, q_to, model.nq(), "q_to input");
-            require_robot_arrays(workspace, dq, model.nv(), "dq output");
+            if (tangent_group <= 1) {
+                require_robot_arrays(workspace, dq, model.nv(), "dq output");
+            }
 #endif
             const ModelView<T> view = model.view();
             const int nq = model.nq();
             const int nv = model.nv();
-            for_each_configuration_robot(workspace, [&](int robot) {
-                articulus::detail::algorithm_core::interpolate_jvp(view,
-                    robot_row(q_from, robot, nq), robot_row(q_to, robot, nq), alpha,
-                    robot_row(dq_from, robot, nv), robot_row(dq_to, robot, nv), dalpha,
-                    robot_row(q, robot, nq), robot_row(dq, robot, nv));
-            });
+            if (tangent_group <= 1) {
+                for_each_configuration_robot(workspace, [&](int robot) {
+                    articulus::detail::algorithm_core::interpolate_jvp(view,
+                        robot_row(q_from, robot, nq), robot_row(q_to, robot, nq), alpha,
+                        robot_row(dq_from, robot, nv), robot_row(dq_to, robot, nv), dalpha,
+                        robot_row(q, robot, nq), robot_row(dq, robot, nv));
+                });
+            } else {
+                const int robots = workspace.batch_size();
+                const int tasks = robots * tangent_group;
+                workspace.parallel_for(tasks, [&](int task, int) {
+                    const int robot = task / tangent_group;
+                    const int j = task % tangent_group;
+                    const int row = robot * tangent_group + j;
+                    articulus::detail::algorithm_core::interpolate_jvp(view,
+                        robot_row(q_from, robot, nq), robot_row(q_to, robot, nq), alpha,
+                        robot_row(dq_from, row, nv), robot_row(dq_to, row, nv), dalpha,
+                        j == 0 ? robot_row(q, robot, nq) : nullptr, robot_row(dq, row, nv));
+                });
+            }
             workspace.invalidate_body_state();
         }
 
@@ -119,9 +170,10 @@ namespace articulus::simd
     // clang-format on
     template <class T, int Width = native_width_v<T>>
     void integrate_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, T dt, const T* dq, const T* dv, T* q_next, T* dq_next)
+        const T* v, T dt, const T* dq, const T* dv, T* q_next, T* dq_next, int tangent_group = 1)
     {
-        detail::integrate_jvp_impl(model, workspace, q, v, dt, dq, dv, q_next, dq_next);
+        detail::integrate_jvp_impl(
+            model, workspace, q, v, dt, dq, dv, q_next, dq_next, tangent_group);
     }
 
     // clang-format off
@@ -132,9 +184,10 @@ namespace articulus::simd
     // clang-format on
     template <class T, int Width = native_width_v<T>>
     void difference_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
-        const T* q_to, const T* dq_from, const T* dq_to, T* v, T* dv)
+        const T* q_to, const T* dq_from, const T* dq_to, T* v, T* dv, int tangent_group = 1)
     {
-        detail::difference_jvp_impl(model, workspace, q_from, q_to, dq_from, dq_to, v, dv);
+        detail::difference_jvp_impl(
+            model, workspace, q_from, q_to, dq_from, dq_to, v, dv, tangent_group);
     }
 
     // clang-format off
@@ -146,10 +199,11 @@ namespace articulus::simd
     // clang-format on
     template <class T, int Width = native_width_v<T>>
     void interpolate_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
-        const T* q_to, T alpha, const T* dq_from, const T* dq_to, T dalpha, T* q, T* dq)
+        const T* q_to, T alpha, const T* dq_from, const T* dq_to, T dalpha, T* q, T* dq,
+        int tangent_group = 1)
     {
         detail::interpolate_jvp_impl(
-            model, workspace, q_from, q_to, alpha, dq_from, dq_to, dalpha, q, dq);
+            model, workspace, q_from, q_to, alpha, dq_from, dq_to, dalpha, q, dq, tangent_group);
     }
 
 } // namespace articulus::simd

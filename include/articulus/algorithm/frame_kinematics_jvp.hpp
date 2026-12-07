@@ -9,6 +9,7 @@
 
 #include <articulus/algorithm/detail/core/frame_kinematics_jvp.hpp>
 #include <articulus/algorithm/frame_kinematics.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 namespace articulus
 {
@@ -290,6 +291,70 @@ namespace articulus
         T* acceleration = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
         frame_kinematics_jvp(model.view(), workspace, jvp, q, v, a, dq, dv, da, frames, frame_count,
+            pose_tangent, velocity_tangent, acceleration_tangent, pose, velocity, acceleration,
+            reference);
+    }
+
+    /** @brief Multi-tangent JVP of `frame_kinematics` along `tangents.count` directions. */
+    template <class T>
+    void frame_kinematics_jvp(const ModelView<T>& model, Workspace<T>& workspace,
+        JvpWorkspace<T>& jvp, const T* q, const T* v, const T* a, const TangentGroup<T>& tangents,
+        const int* frames, int frame_count, T* pose_tangent, T* velocity_tangent,
+        T* acceleration_tangent, T* pose = nullptr, T* velocity = nullptr,
+        T* acceleration = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::check_frame_list(model, frames, frame_count);
+        if (tangents.count <= 0) {
+            return;
+        }
+        const int nv = model.nv;
+        const std::size_t frame_stride = static_cast<std::size_t>(frame_count) * 6;
+        const bool need_velocity = velocity != nullptr || acceleration != nullptr
+            || velocity_tangent != nullptr || acceleration_tangent != nullptr;
+        const bool need_acceleration = acceleration != nullptr || acceleration_tangent != nullptr;
+        const auto run = [&](auto mimic) {
+            constexpr bool HasMimic = decltype(mimic)::value;
+            const int support
+                = detail::compute_frame_support<HasMimic>(model, q, workspace, frames, frame_count);
+            auto context = detail::frame_kinematics_context<HasMimic>(model, workspace, v, a);
+            context.tangent_velocity_data = jvp.tangent_velocity_data();
+            context.tangent_acceleration_data = jvp.tangent_acceleration_data();
+            context.tangent_force_data = jvp.tangent_force_data();
+            detail::algorithm_core::frame_kinematics_jvp_primal(context, frames, frame_count,
+                workspace.frame_support.data(), support, need_velocity, need_acceleration, pose,
+                velocity, acceleration, reference);
+            for (int j = 0; j < tangents.count; ++j) {
+                context.dq_input = tangents.dq_at(j, nv);
+                context.dv_input = tangents.dv_at(j, nv);
+                context.da_input = tangents.da_at(j, nv);
+                detail::algorithm_core::frame_kinematics_jvp_tangent(context, frames, frame_count,
+                    workspace.frame_support.data(), support,
+                    pose_tangent ? pose_tangent + static_cast<std::size_t>(j) * frame_stride
+                                 : nullptr,
+                    velocity_tangent ? velocity_tangent + static_cast<std::size_t>(j) * frame_stride
+                                     : nullptr,
+                    acceleration_tangent
+                        ? acceleration_tangent + static_cast<std::size_t>(j) * frame_stride
+                        : nullptr,
+                    reference);
+            }
+        };
+        if (model.nmimic > 0) {
+            run(std::true_type { });
+        } else {
+            run(std::false_type { });
+        }
+    }
+
+    /** @brief Overload taking an owning `Model`. */
+    template <class T>
+    void frame_kinematics_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+        const T* q, const T* v, const T* a, const TangentGroup<T>& tangents, const int* frames,
+        int frame_count, T* pose_tangent, T* velocity_tangent, T* acceleration_tangent,
+        T* pose = nullptr, T* velocity = nullptr, T* acceleration = nullptr,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        frame_kinematics_jvp(model.view(), workspace, jvp, q, v, a, tangents, frames, frame_count,
             pose_tangent, velocity_tangent, acceleration_tangent, pose, velocity, acceleration,
             reference);
     }

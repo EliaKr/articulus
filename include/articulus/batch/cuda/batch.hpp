@@ -152,6 +152,7 @@ namespace articulus::cuda
         template <class T> struct StepAccess;
         template <class T> struct ConfigurationAccess;
         template <class T> struct RneaStateAccess;
+        template <class T> struct TangentGroupAccess;
         template <class T>
         void aba_keep_factors(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
         template <class T>
@@ -961,6 +962,86 @@ namespace articulus::cuda
             return *tree_batch_;
         }
 
+        // Dedicated grow-only device buffers for multi-tangent JVP kept primal state, kept
+        // factors, and optional global tangent-row fallback scratch (never colliding with
+        // scratch_device()).
+        T* tangent_state_scratch(std::size_t entries)
+        {
+            if (entries > tangent_state_capacity_) {
+                tangent_state_scratch_.reset();
+                tangent_state_capacity_ = 0;
+                tangent_state_scratch_ = detail::allocate_buffer<T>(entries);
+                tangent_state_capacity_ = entries;
+            }
+            return tangent_state_scratch_;
+        }
+
+        T* tangent_factor_scratch(std::size_t entries)
+        {
+            if (entries > tangent_factor_capacity_) {
+                tangent_factor_scratch_.reset();
+                tangent_factor_capacity_ = 0;
+                tangent_factor_scratch_ = detail::allocate_buffer<T>(entries);
+                tangent_factor_capacity_ = entries;
+            }
+            return tangent_factor_scratch_;
+        }
+
+        T* tangent_row_scratch(std::size_t entries)
+        {
+            if (entries > tangent_row_capacity_) {
+                tangent_row_scratch_.reset();
+                tangent_row_capacity_ = 0;
+                tangent_row_scratch_ = detail::allocate_buffer<T>(entries);
+                tangent_row_capacity_ = entries;
+            }
+            return tangent_row_scratch_;
+        }
+
+        // The batch of `count` rows per robot that a tangent group's tangents are solved on
+        // (created on first use, and again for another count). Row r reads the per-robot
+        // parameters of robot r / count of this batch (parameter_group), without copies, and it
+        // holds this batch's contacts. Its inputs and scratch are its own.
+        Batch& tangent_batch(int count)
+        {
+            if (count < 1) {
+                throw std::invalid_argument("CUDA tangent batch count must be >= 1");
+            }
+            if (tangent_batch_ == nullptr || tangent_batch_count_ != count) {
+                tangent_batch_
+                    = std::make_unique<Batch>(*model_owner_, batch_size_ * count, launch_config_);
+                tangent_batch_count_ = count;
+            }
+            Batch& tangent = *tangent_batch_;
+            ModelView<T>& view = tangent.model_;
+            view.compact_inertia = model_.compact_inertia;
+            view.joint_inertia_tolerance = model_.joint_inertia_tolerance;
+            view.inertia_stride = model_.inertia_stride;
+            view.robot_gravity = model_.robot_gravity;
+            view.armature = model_.armature;
+            view.damping = model_.damping;
+            view.friction = model_.friction;
+            view.friction_velocity = model_.friction_velocity;
+            view.armature_stride = model_.armature_stride;
+            view.damping_stride = model_.damping_stride;
+            view.friction_stride = model_.friction_stride;
+            view.parameter_group = count;
+            if (contact_count_ == 0) {
+                tangent.clear_contacts();
+            } else if (tangent.contact_count_ != contact_count_
+                || tangent.contact_host_index_ != contact_host_index_
+                || tangent.contact_host_flags_ != contact_host_flags_
+                || std::memcmp(tangent.contact_host_placement_.data(),
+                       contact_host_placement_.data(),
+                       contact_host_placement_.size() * sizeof(SpatialTransform<T>))
+                    != 0) {
+                tangent.attach_contact_arrays(contact_count_, contact_dimension_,
+                    contact_host_index_, contact_host_flags_, contact_host_placement_);
+            }
+            tangent.invalidate_computed_state();
+            return tangent;
+        }
+
         // Copies this batch's external forces (if any) to `other`, same layout.
         void copy_external_forces_to(Batch& other, cudaStream_t stream)
         {
@@ -989,7 +1070,8 @@ namespace articulus::cuda
                 jvp_tangent_velocity_, jvp_tangent_acceleration_, jvp_tangent_force_,
                 vjp_velocity_cotangent_, vjp_acceleration_cotangent_, vjp_force_cotangent_,
                 tangent_inertia6_, tangent_coriolis6_, contact_view(), contact_count_ > 0,
-                contact_forces_, has_contact_force_tangent_ ? contact_force_tangent_.get() : nullptr,
+                contact_forces_,
+                has_contact_force_tangent_ ? contact_force_tangent_.get() : nullptr,
                 contact_force_bar_, contact_wrench_, contact_tangent_, contact_motion_ };
             view.constraint_force = constraint_force_;
             view.constraint_base_force = constraint_base_force_;
@@ -1942,12 +2024,11 @@ namespace articulus::cuda
                 articulus::detail::algorithm_core::build_frame_chains(
                     frames.data(), static_cast<int>(frames.size()),
                     [&](int body) { return view.parent[body]; },
-                    [&](int frame) { return view.frames[frame].parent_body; },
-                    chain_offsets.data(), chain_bodies.data());
+                    [&](int frame) { return view.frames[frame].parent_body; }, chain_offsets.data(),
+                    chain_bodies.data());
                 const int total_chain = chain_offsets[frames.size()];
                 list.insert(list.end(), chain_offsets.begin(), chain_offsets.end());
-                list.insert(
-                    list.end(), chain_bodies.begin(), chain_bodies.begin() + total_chain);
+                list.insert(list.end(), chain_bodies.begin(), chain_bodies.begin() + total_chain);
                 detail::DeviceBuffer<int> device = detail::allocate_buffer<int>(list.size());
                 detail::copy_to_device(device.get(), list.data(), list.size());
                 found
@@ -2008,17 +2089,16 @@ namespace articulus::cuda
                 std::vector<int> chain_offsets(bodies.size() + 1);
                 std::vector<int> chain_bodies(
                     bodies.size() * static_cast<std::size_t>(model_.njoints));
-                articulus::detail::algorithm_core::build_body_chains(bodies.data(),
-                    static_cast<int>(bodies.size()), [&](int body) { return view.parent[body]; },
-                    chain_offsets.data(), chain_bodies.data());
+                articulus::detail::algorithm_core::build_body_chains(
+                    bodies.data(), static_cast<int>(bodies.size()),
+                    [&](int body) { return view.parent[body]; }, chain_offsets.data(),
+                    chain_bodies.data());
                 const int total_chain = chain_offsets[bodies.size()];
                 list.insert(list.end(), chain_offsets.begin(), chain_offsets.end());
-                list.insert(
-                    list.end(), chain_bodies.begin(), chain_bodies.begin() + total_chain);
+                list.insert(list.end(), chain_bodies.begin(), chain_bodies.begin() + total_chain);
                 detail::DeviceBuffer<int> device = detail::allocate_buffer<int>(list.size());
                 detail::copy_to_device(device.get(), list.data(), list.size());
-                found
-                    = body_lists_.emplace(bodies, SupportList { std::move(device), count }).first;
+                found = body_lists_.emplace(bodies, SupportList { std::move(device), count }).first;
             }
             body_support_count_ = found->second.count;
             return found->second.device;
@@ -2888,6 +2968,15 @@ namespace articulus::cuda
         detail::DeviceBuffer<SpatialForce<T>> mimic_force_;
         detail::DeviceBuffer<T> mimic_scalar_;
         std::unique_ptr<Batch> tree_batch_;
+        // tangent_batch(): `tangent_batch_count_` rows per robot.
+        std::unique_ptr<Batch> tangent_batch_;
+        int tangent_batch_count_ { };
+        detail::DeviceBuffer<T> tangent_state_scratch_;
+        std::size_t tangent_state_capacity_ { };
+        detail::DeviceBuffer<T> tangent_factor_scratch_;
+        std::size_t tangent_factor_capacity_ { };
+        detail::DeviceBuffer<T> tangent_row_scratch_;
+        std::size_t tangent_row_capacity_ { };
         detail::DeviceBuffer<T> dtau_dq_;
         detail::DeviceBuffer<T> dtau_dv_;
         detail::DeviceBuffer<T> ddq_dq_;
@@ -4309,8 +4398,8 @@ namespace articulus::cuda
         friend void body_jacobian_jvp(
             const DeviceModel<U>&, Batch<U>&, int, U*, U*, ReferenceFrame, cudaStream_t);
         template <class U>
-        friend void body_jacobian_jvp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
-            U*, U*, ReferenceFrame, cudaStream_t);
+        friend void body_jacobian_jvp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&, U*,
+            U*, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void body_jacobian_vjp(
             const DeviceModel<U>&, Batch<U>&, int, const U*, ReferenceFrame, cudaStream_t);
@@ -4342,6 +4431,7 @@ namespace articulus::cuda
         template <class U> friend struct detail::StepAccess;
         template <class U> friend struct detail::ConfigurationAccess;
         template <class U> friend struct detail::RneaStateAccess;
+        template <class U> friend struct detail::TangentGroupAccess;
         template <class U>
         friend void detail::aba_keep_factors(const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
         template <class U>

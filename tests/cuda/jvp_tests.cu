@@ -1,11 +1,21 @@
 #include <articulus/cuda.hpp>
 
+#include "../support/cuda_device_array.hpp"
+#include "../support/per_robot_parameters.hpp"
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/configuration.hpp>
+#include <articulus/algorithm/configuration_jvp.hpp>
+#include <articulus/algorithm/cuda/aba_jvp.hpp>
 #include <articulus/algorithm/cuda/detail/mass_matvec_jvp.hpp>
+#include <articulus/algorithm/cuda/energy_jvp.hpp>
+#include <articulus/algorithm/cuda/nonlinear_effects_jvp.hpp>
+#include <articulus/algorithm/cuda/rnea_jvp.hpp>
+#include <articulus/algorithm/cuda/step.hpp>
 #include <articulus/algorithm/detail/mass_matvec_jvp.hpp>
+#include <articulus/algorithm/energy_jvp.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
+#include <articulus/algorithm/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 
 #include <cuda_runtime_api.h>
@@ -276,6 +286,268 @@ template <class T> void test_cuda_mimic_jvp(bool floating = false)
     m.compare(imj_dz, e_imj_dz, "CUDA mimic inverse_mass_matvec_jvp dz differs from CPU");
 }
 
+template <class T> void test_cuda_tangent_group_dynamics(bool floating)
+{
+    const articulus::Model<T> model = articulus_test::cuda_mimic::make_mimic_model<T>(floating);
+    const int B = 7;
+    const int nv = model.nv();
+    const int nq = model.nq();
+    const int nb = model.num_bodies();
+    const T tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-10);
+    std::mt19937_64 rng(floating ? 0x55aa1234ULL : 0xaa554321ULL);
+    std::uniform_real_distribution<double> dist(-1.0, 1.0);
+
+    std::vector<T> q(static_cast<std::size_t>(B) * nq);
+    for (int b = 0; b < B; ++b) {
+        articulus::random_configuration(model, rng, q.data() + static_cast<std::size_t>(b) * nq);
+    }
+    const std::size_t b_nv = static_cast<std::size_t>(B) * nv;
+    std::vector<T> v(b_nv), a(b_nv), tau(b_nv), x(b_nv);
+    for (auto& val : v)
+        val = static_cast<T>(dist(rng));
+    for (auto& val : a)
+        val = static_cast<T>(dist(rng));
+    for (auto& val : tau)
+        val = static_cast<T>(dist(rng));
+    for (auto& val : x)
+        val = static_cast<T>(dist(rng));
+    std::vector<T> ext(static_cast<std::size_t>(B) * nb * 6);
+    std::vector<articulus::SpatialForce<T>> ext_sf(static_cast<std::size_t>(B) * nb);
+    for (int b = 0; b < B; ++b) {
+        for (int body = 0; body < nb; ++body) {
+            const std::size_t idx = (static_cast<std::size_t>(b) * nb + body) * 6;
+            for (int c = 0; c < 6; ++c) {
+                ext[idx + c] = static_cast<T>(0.5 * dist(rng));
+            }
+            ext_sf[static_cast<std::size_t>(b) * nb + body]
+                = { { ext[idx + 0], ext[idx + 1], ext[idx + 2] },
+                      { ext[idx + 3], ext[idx + 4], ext[idx + 5] } };
+        }
+    }
+
+    const auto params = articulus_test::per_robot::make_parameters(model, B);
+    std::vector<T> arm(b_nv), damp(b_nv), fric(b_nv), fvel(b_nv);
+    for (int b = 0; b < B; ++b) {
+        for (int i = 0; i < nv; ++i) {
+            const std::size_t idx = static_cast<std::size_t>(b) * nv + i;
+            arm[idx] = articulus_test::per_robot::varied_armature<T>(i, b);
+            damp[idx] = articulus_test::per_robot::varied_damping<T>(i, b);
+            fric[idx] = articulus_test::per_robot::varied_friction<T>(i, b);
+            fvel[idx] = articulus_test::per_robot::varied_friction_velocity<T>(i, b);
+        }
+    }
+
+    std::vector<articulus::Model<T>> robot_models;
+    std::vector<articulus::Workspace<T>> scalar_ws;
+    std::vector<articulus::JvpWorkspace<T>> scalar_jvp;
+    robot_models.reserve(static_cast<std::size_t>(B));
+    scalar_ws.reserve(static_cast<std::size_t>(B));
+    scalar_jvp.reserve(static_cast<std::size_t>(B));
+    for (int b = 0; b < B; ++b) {
+        robot_models.push_back(
+            articulus_test::per_robot::with_robot_joint_dynamics(params.models[b], b));
+        scalar_ws.emplace_back(robot_models.back());
+        scalar_jvp.emplace_back(robot_models.back());
+    }
+
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> batch(device_model, B);
+    batch.upload_inertias(params.inertias);
+    batch.upload_gravity(params.gravity);
+    batch.upload_armature(arm);
+    batch.upload_damping(damp);
+    batch.upload_friction(fric, fvel);
+
+    for (int count : { 1, 3, 5 }) {
+        const std::size_t bk_nv = b_nv * static_cast<std::size_t>(count);
+        std::vector<T> dq(bk_nv), dv(bk_nv), da(bk_nv), dtau(bk_nv), dx(bk_nv);
+        std::vector<T> d_ext(static_cast<std::size_t>(B) * count * nb * 6);
+        for (auto& val : dq)
+            val = static_cast<T>(dist(rng));
+        for (auto& val : dv)
+            val = static_cast<T>(dist(rng));
+        for (auto& val : da)
+            val = static_cast<T>(dist(rng));
+        for (auto& val : dtau)
+            val = static_cast<T>(dist(rng));
+        for (auto& val : dx)
+            val = static_cast<T>(dist(rng));
+        for (auto& val : d_ext)
+            val = static_cast<T>(0.5 * dist(rng));
+
+        articulus_test::DeviceArray<T> d_dq(dq), d_dv(dv), d_da(da), d_dtau(dtau), d_dx(dx),
+            d_dext(d_ext);
+        articulus_test::DeviceArray<T> d_out(bk_nv), d_out2(bk_nv),
+            d_qn(static_cast<std::size_t>(B) * nq), d_vn(b_nv);
+
+        const auto compare
+            = [&](const std::vector<T>& got, const std::vector<T>& ref, const char* label) {
+                  for (std::size_t i = 0; i < ref.size(); ++i) {
+                      articulus_test::expect_near(got[i], ref[i], tol, label);
+                  }
+              };
+
+        // 1. rnea_jvp
+        std::vector<T> ref_p(b_nv), ref_t(bk_nv), got_p(b_nv);
+        for (int b = 0; b < B; ++b) {
+            const std::size_t b_off = static_cast<std::size_t>(b) * nv;
+            const std::size_t g_off = static_cast<std::size_t>(b) * count * nv;
+            articulus::rnea_jvp(robot_models[b], scalar_ws[b], scalar_jvp[b],
+                q.data() + static_cast<std::size_t>(b) * nq, v.data() + b_off, a.data() + b_off,
+                articulus::TangentGroup<T>(count)
+                    .with_dq(dq.data() + g_off)
+                    .with_dv(dv.data() + g_off)
+                    .with_da(da.data() + g_off)
+                    .with_external_forces(
+                        d_ext.data() + static_cast<std::size_t>(b) * count * nb * 6),
+                ext_sf.data() + static_cast<std::size_t>(b) * nb, ref_p.data() + b_off,
+                ref_t.data() + g_off);
+        }
+        batch.upload_q(q.data());
+        batch.upload_v(v.data());
+        batch.upload_a(a.data());
+        batch.upload_external_forces(ext);
+        articulus::cuda::rnea_jvp(device_model, batch,
+            articulus::TangentGroup<T>(count)
+                .with_dq(d_dq.data)
+                .with_dv(d_dv.data)
+                .with_da(d_da.data)
+                .with_external_forces(d_dext.data),
+            d_out.data);
+        batch.download(batch.tau_data(), got_p);
+        compare(got_p, ref_p, "CUDA group rnea primal");
+        compare(d_out.download(), ref_t, "CUDA group rnea tangent");
+
+        // 2. aba_jvp
+        for (int b = 0; b < B; ++b) {
+            const std::size_t b_off = static_cast<std::size_t>(b) * nv;
+            const std::size_t g_off = static_cast<std::size_t>(b) * count * nv;
+            articulus::aba_jvp(robot_models[b], scalar_ws[b], scalar_jvp[b],
+                q.data() + static_cast<std::size_t>(b) * nq, v.data() + b_off, tau.data() + b_off,
+                articulus::TangentGroup<T>(count)
+                    .with_dq(dq.data() + g_off)
+                    .with_dv(dv.data() + g_off)
+                    .with_dtau(dtau.data() + g_off)
+                    .with_external_forces(
+                        d_ext.data() + static_cast<std::size_t>(b) * count * nb * 6),
+                ext_sf.data() + static_cast<std::size_t>(b) * nb, ref_p.data() + b_off,
+                ref_t.data() + g_off);
+        }
+        batch.upload_tau(tau.data());
+        articulus::cuda::aba_jvp(device_model, batch,
+            articulus::TangentGroup<T>(count)
+                .with_dq(d_dq.data)
+                .with_dv(d_dv.data)
+                .with_dtau(d_dtau.data)
+                .with_external_forces(d_dext.data),
+            d_out.data);
+        batch.download(batch.a_data(), got_p);
+        compare(got_p, ref_p, "CUDA group aba primal");
+        compare(d_out.download(), ref_t, "CUDA group aba tangent");
+
+        // 3. step_jvp (compare against scalar ABA-JVP + semi-implicit Euler + integrate_jvp)
+        const T dt = T(0.01);
+        std::vector<T> ref_qn(static_cast<std::size_t>(B) * nq), ref_vn(b_nv), ref_dqn(bk_nv),
+            ref_dvn(bk_nv);
+        for (int b = 0; b < B; ++b) {
+            const std::size_t q_off = static_cast<std::size_t>(b) * nq;
+            const std::size_t b_off = static_cast<std::size_t>(b) * nv;
+            for (int i = 0; i < nv; ++i) {
+                ref_vn[b_off + i] = v[b_off + i] + dt * ref_p[b_off + i];
+            }
+            for (int j = 0; j < count; ++j) {
+                const std::size_t j_off = (static_cast<std::size_t>(b) * count + j) * nv;
+                for (int i = 0; i < nv; ++i) {
+                    ref_dvn[j_off + i] = dv[j_off + i] + dt * ref_t[j_off + i];
+                }
+                articulus::integrate_jvp(robot_models[b], q.data() + q_off, ref_vn.data() + b_off,
+                    dt, dq.data() + j_off, ref_dvn.data() + j_off, ref_qn.data() + q_off,
+                    ref_dqn.data() + j_off);
+            }
+        }
+        articulus::cuda::step_jvp(device_model, batch, dt,
+            articulus::TangentGroup<T>(count)
+                .with_dq(d_dq.data)
+                .with_dv(d_dv.data)
+                .with_dtau(d_dtau.data)
+                .with_external_forces(d_dext.data),
+            d_qn.data, d_vn.data, d_out.data, d_out2.data);
+        compare(d_qn.download(), ref_qn, "CUDA group step q_next");
+        compare(d_vn.download(), ref_vn, "CUDA group step v_next");
+        compare(d_out.download(), ref_dqn, "CUDA group step dq_next");
+        compare(d_out2.download(), ref_dvn, "CUDA group step dv_next");
+
+        // 4. nonlinear_effects_jvp
+        for (int b = 0; b < B; ++b) {
+            const std::size_t b_off = static_cast<std::size_t>(b) * nv;
+            const std::size_t g_off = static_cast<std::size_t>(b) * count * nv;
+            articulus::nonlinear_effects_jvp(robot_models[b], scalar_ws[b], scalar_jvp[b],
+                q.data() + static_cast<std::size_t>(b) * nq, v.data() + b_off,
+                articulus::TangentGroup<T>(count)
+                    .with_dq(dq.data() + g_off)
+                    .with_dv(dv.data() + g_off),
+                ext_sf.data() + static_cast<std::size_t>(b) * nb, ref_p.data() + b_off,
+                ref_t.data() + g_off);
+        }
+        articulus::cuda::nonlinear_effects_jvp(device_model, batch,
+            articulus::TangentGroup<T>(count).with_dq(d_dq.data).with_dv(d_dv.data), d_out.data);
+        batch.download(batch.tau_data(), got_p);
+        compare(got_p, ref_p, "CUDA group nle primal");
+        compare(d_out.download(), ref_t, "CUDA group nle tangent");
+
+        // 5. generalized_gravity_jvp
+        for (int b = 0; b < B; ++b) {
+            const std::size_t b_off = static_cast<std::size_t>(b) * nv;
+            const std::size_t g_off = static_cast<std::size_t>(b) * count * nv;
+            articulus::generalized_gravity_jvp(robot_models[b], scalar_ws[b],
+                q.data() + static_cast<std::size_t>(b) * nq,
+                articulus::TangentGroup<T>(count).with_dq(dq.data() + g_off), ref_p.data() + b_off,
+                ref_t.data() + g_off);
+        }
+        articulus::cuda::generalized_gravity_jvp(
+            device_model, batch, articulus::TangentGroup<T>(count).with_dq(d_dq.data), d_out.data);
+        batch.download(batch.tau_data(), got_p);
+        compare(got_p, ref_p, "CUDA group gravity primal");
+        compare(d_out.download(), ref_t, "CUDA group gravity tangent");
+
+        // 6. mass_matvec_jvp & inverse_mass_matvec_jvp
+        batch.clear_external_forces();
+        auto d_tg_mv = articulus::TangentGroup<T>(count).with_dq(d_dq.data).with_dx(d_dx.data);
+        for (int b = 0; b < B; ++b) {
+            const std::size_t b_off = static_cast<std::size_t>(b) * nv;
+            const std::size_t g_off = static_cast<std::size_t>(b) * count * nv;
+            articulus::detail::mass_matvec_jvp(robot_models[b].view(), scalar_ws[b], scalar_jvp[b],
+                q.data() + static_cast<std::size_t>(b) * nq, x.data() + b_off,
+                articulus::TangentGroup<T>(count)
+                    .with_dq(dq.data() + g_off)
+                    .with_dx(dx.data() + g_off),
+                ref_p.data() + b_off, ref_t.data() + g_off);
+        }
+        batch.upload_a(x.data());
+        articulus::cuda::detail::mass_matvec_jvp(device_model, batch, d_tg_mv, d_out.data, nullptr);
+        batch.download(batch.tau_data(), got_p);
+        compare(got_p, ref_p, "CUDA group mass_matvec primal");
+        compare(d_out.download(), ref_t, "CUDA group mass_matvec tangent");
+
+        for (int b = 0; b < B; ++b) {
+            const std::size_t b_off = static_cast<std::size_t>(b) * nv;
+            const std::size_t g_off = static_cast<std::size_t>(b) * count * nv;
+            articulus::detail::inverse_mass_matvec_jvp(robot_models[b].view(), scalar_ws[b],
+                scalar_jvp[b], q.data() + static_cast<std::size_t>(b) * nq, x.data() + b_off,
+                articulus::TangentGroup<T>(count)
+                    .with_dq(dq.data() + g_off)
+                    .with_dx(dx.data() + g_off),
+                ref_p.data() + b_off, ref_t.data() + g_off);
+        }
+        batch.upload_tau(x.data());
+        articulus::cuda::detail::inverse_mass_matvec_jvp(
+            device_model, batch, d_tg_mv, d_out.data, nullptr);
+        batch.download(batch.a_data(), got_p);
+        compare(got_p, ref_p, "CUDA group inv_mass_matvec primal");
+        compare(d_out.download(), ref_t, "CUDA group inv_mass_matvec tangent");
+    }
+}
+
 articulus_test::TestCases cuda_jvp_cases()
 {
     return {
@@ -285,5 +557,9 @@ articulus_test::TestCases cuda_jvp_cases()
         { "mimic<double>", [] { test_cuda_mimic_jvp<double>(); } },
         { "mimic<float>(floating)", [] { test_cuda_mimic_jvp<float>(true); } },
         { "mimic<double>(floating)", [] { test_cuda_mimic_jvp<double>(true); } },
+        { "tangent_group<float>(fixed)", [] { test_cuda_tangent_group_dynamics<float>(false); } },
+        { "tangent_group<double>(fixed)", [] { test_cuda_tangent_group_dynamics<double>(false); } },
+        { "tangent_group<double>(floating)",
+            [] { test_cuda_tangent_group_dynamics<double>(true); } },
     };
 }

@@ -128,6 +128,69 @@ namespace articulus::detail::algorithm_core
         constraint_residual_tangent(context, settings, dr);
     }
 
+    // Primal RNEA prep for constrained_aba_tangent_rhs_from_primal: populates velocity,
+    // acceleration (with gravity), c (= v x jv), and force (with -lambda) once per robot.
+    template <class Context>
+    ARTICULUS_HD void constrained_aba_tangent_prepare_primal(Context& context,
+        const SpatialMotion<typename Context::value_type>& root,
+        const typename Context::scalar_type* a, const typename Context::scalar_type* lambda,
+        typename Context::scalar_type* tau)
+    {
+        context.a_input = a;
+        context.da_input = nullptr;
+        context.contact_forces = lambda;
+        context.contact_force_tangents = nullptr;
+        context.tau_output = tau;
+        rnea(context, root);
+        context.contact_forces = nullptr;
+    }
+
+    // Pure non-mutating tangent RHS from already-prepared primal RNEA state (velocity,
+    // acceleration with gravity, c = v x jv, force). Stores transported (dg_lin, g_lin) in
+    // tangent_force(body) (free after rnea_jvp_tangent) so primal acceleration() and c() stay
+    // intact across multiple tangents.
+    template <class Context, class Settings>
+    ARTICULUS_HD void constrained_aba_tangent_rhs_from_primal(Context& context,
+        const SpatialMotion<typename Context::value_type>& root, const Settings& settings,
+        const typename Context::scalar_type* a, const typename Context::scalar_type* lambda,
+        const typename Context::scalar_type* dtau, typename Context::scalar_type* rhs,
+        typename Context::scalar_type* rhs_contacts)
+    {
+        using value_type = typename Context::value_type;
+        context.a_input = a;
+        context.da_input = nullptr;
+        context.contact_forces = lambda;
+        context.contact_force_tangents = nullptr;
+        context.dtau_output = rhs;
+        rnea_jvp_tangent(context);
+        context.constraint_subtract_from(rhs, dtau);
+        context.contact_forces = nullptr;
+        // Transported gravity g_i = E_i g_p and its tangent dg_i = E_i dg_p - s_i.angular x g_i,
+        // stored in tangent_force(body) = { dg_lin, g_lin } (free after rnea_jvp_tangent).
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            const auto& X = context.xup(body);
+            const Vec3<value_type> g_lin
+                = X.E * (parent >= 0 ? context.tangent_force(parent).force : root.linear);
+            const Vec3<value_type> dg_lin
+                = (parent >= 0 ? X.E * context.tangent_force(parent).torque : Vec3<value_type> { })
+                - context.joint_motion_tangent(body).angular.cross(g_lin);
+            context.tangent_force(body) = SpatialForce<value_type> { dg_lin, g_lin };
+            context.tangent_acceleration(body).linear -= dg_lin;
+        }
+        if (context.contact_set->has_world_coordinates()) {
+            contact_world_transforms(context);
+        }
+        contact_acceleration_tangent_from_gravity_state(context, rhs_contacts);
+        if (settings.Kp != 0 && context.constraint_references != nullptr
+            && !context.contact_set->has_world_coordinates()) {
+            contact_world_transforms(context);
+            contact_pose_tangents(context);
+        }
+        add_baumgarte_jvp(context, settings, rhs_contacts);
+        negate_contact_values(context, rhs_contacts);
+    }
+
     // The right-hand side (rhs, rhs_contacts) of the tangent's solve: (dtau - dR1, -dR2) at a and
     // lambda along the context's dq and dv. tau and r are scratch.
     template <class Context, class Settings>
@@ -138,44 +201,9 @@ namespace articulus::detail::algorithm_core
         typename Context::scalar_type* rhs, typename Context::scalar_type* /*r*/,
         typename Context::scalar_type* rhs_contacts)
     {
-        using value_type = typename Context::value_type;
-        context.a_input = a;
-        context.da_input = nullptr;
-        context.contact_forces = lambda;
-        context.contact_force_tangents = nullptr;
-        context.tau_output = tau;
-        context.dtau_output = rhs;
-        rnea(context, root);
-        rnea_jvp_tangent(context);
-        context.constraint_subtract_from(rhs, dtau);
-        context.contact_forces = nullptr;
-        // velocity() and tangent_velocity() are already exact for (q, v, dq, dv), and
-        // acceleration() / tangent_acceleration() differ from the gravity-free contact kinematics
-        // only by the transported pure-linear gravity twist g_i = E_i g_p and its tangent
-        // dg_i = E_i dg_p - s_i.angular x g_i. Store (dg_i, g_i) in c(body) (free after rnea_jvp).
-        for (int body = 0; body < context.body_count(); ++body) {
-            const int parent = context.parent(body);
-            const auto& X = context.xup(body);
-            const Vec3<value_type> g_lin
-                = X.E * (parent >= 0 ? context.c(parent).linear : root.linear);
-            const Vec3<value_type> dg_lin
-                = (parent >= 0 ? X.E * context.c(parent).angular : Vec3<value_type> { })
-                - context.joint_motion_tangent(body).angular.cross(g_lin);
-            context.c(body) = SpatialMotion<value_type> { dg_lin, g_lin };
-            context.acceleration(body).linear -= g_lin;
-            context.tangent_acceleration(body).linear -= dg_lin;
-        }
-        if (context.contact_set->has_world_coordinates()) {
-            contact_world_transforms(context);
-        }
-        contact_acceleration_tangent_from_state(context, rhs_contacts);
-        if (settings.Kp != 0 && context.constraint_references != nullptr
-            && !context.contact_set->has_world_coordinates()) {
-            contact_world_transforms(context);
-            contact_pose_tangents(context);
-        }
-        add_baumgarte_jvp(context, settings, rhs_contacts);
-        negate_contact_values(context, rhs_contacts);
+        constrained_aba_tangent_prepare_primal(context, root, a, lambda, tau);
+        constrained_aba_tangent_rhs_from_primal(
+            context, root, settings, a, lambda, dtau, rhs, rhs_contacts);
     }
 
     // -(d T_c^T) lambda* in contact c's frame, given the frame's pose tangent twist `twist` and
@@ -263,7 +291,7 @@ namespace articulus::detail::algorithm_core
 #ifdef __CUDACC__
     __noinline__
 #endif
-    ARTICULUS_HD typename Context::value_type contacts_null_mask_recursive(Context& context)
+        ARTICULUS_HD typename Context::value_type contacts_null_mask_recursive(Context& context)
     {
         using value_type = typename Context::value_type;
         using scalar_type = typename Context::scalar_type;
@@ -313,8 +341,8 @@ namespace articulus::detail::algorithm_core
                 const auto S = context.joint_subspace(j, col);
                 for (int a = 0; a < active_count; ++a) {
                     const int c = active[a];
-                    const auto proj = constraint_projection(
-                        context, c, x_contact[c].apply_motion(S));
+                    const auto proj
+                        = constraint_projection(context, c, x_contact[c].apply_motion(S));
                     const int off = set.offset[c];
                     if (set.is_point(c)) {
                         col_vals[off + 0] = proj.linear[0];
@@ -428,9 +456,9 @@ namespace articulus::detail::algorithm_core
     // Matrix-free null-space correction dlambda += T_c^-T (I - P_f)((dJ_f) u - (d T_c^T) lambda*)
     // on the recursive solver's ABA factors: solves J_f u = lambda_f (consistent for minimum-norm
     // forces) on the existing factors, evaluates t = (dJ_f) u - (d T_c^T) lambda*, and iterates the
-    // non-expansive contraction S(r) = r - J_f (M + k J_f^T J_f)^-1 J_f^T (k r) = mu (G_f + mu I)^-1 r
-    // whose fixed point is (I - P_f) t (0 on full-rank contacts). `u_scratch` (nv) and `r_scratch`
-    // (m) are scratch.
+    // non-expansive contraction S(r) = r - J_f (M + k J_f^T J_f)^-1 J_f^T (k r) = mu (G_f + mu
+    // I)^-1 r whose fixed point is (I - P_f) t (0 on full-rank contacts). `u_scratch` (nv) and
+    // `r_scratch` (m) are scratch.
     template <class Context, class Settings>
     ARTICULUS_HD void add_redundant_multiplier_tangent_recursive(Context& context,
         const Settings& settings, const typename Context::scalar_type* lambda,

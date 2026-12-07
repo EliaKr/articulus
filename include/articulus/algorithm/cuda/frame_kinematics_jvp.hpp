@@ -8,6 +8,7 @@
 // clang-format on
 
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 namespace articulus::cuda
 {
@@ -23,6 +24,14 @@ namespace articulus::cuda
         const std::vector<int>& frames, T* pose_tangent, T* velocity_tangent,
         T* acceleration_tangent, T* pose, T* velocity, T* acceleration, ReferenceFrame reference,
         cudaStream_t stream);
+
+    /** @brief Multi-tangent JVP of `frame_kinematics` along `tangents.count` directions per robot.
+     */
+    template <class T>
+    void frame_kinematics_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, const TangentGroup<T>& tangents, T* pose_tangent,
+        T* velocity_tangent, T* acceleration_tangent, T* pose, T* velocity, T* acceleration,
+        ReferenceFrame reference, cudaStream_t stream);
 
     template <class T>
     inline void frame_kinematics_jvp(const DeviceModel<T>& model, Batch<T>& batch,
@@ -123,5 +132,11 @@ namespace articulus::cuda
     extern template void frame_kinematics_jvp<double>(const DeviceModel<double>&, Batch<double>&,
         const std::vector<int>&, double*, double*, double*, double*, double*, double*,
         ReferenceFrame, cudaStream_t);
+    extern template void frame_kinematics_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, const TangentGroup<float>&, float*, float*, float*, float*, float*,
+        float*, ReferenceFrame, cudaStream_t);
+    extern template void frame_kinematics_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, const TangentGroup<double>&, double*, double*, double*, double*,
+        double*, double*, ReferenceFrame, cudaStream_t);
 
 } // namespace articulus::cuda

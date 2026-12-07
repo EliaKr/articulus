@@ -128,6 +128,16 @@ namespace articulus_py
             return array.data();
         }
 
+        // A (batch * count, dim) grouped tangent input, used in place.
+        template <class T>
+        const T* group_input(
+            const PyBatch<T>& b, int count, const In2<T>& array, std::size_t dim, const char* name)
+        {
+            require(count >= 1, "tangent_group must be >= 1");
+            require_shape(array, b.robots() * static_cast<std::size_t>(count), dim, name);
+            return array.data();
+        }
+
         // Body-local wrenches (batch, num_bodies, 6) in the batch layout, or null; the shape is
         // checked only with runtime validation (wrench_data always checks it).
         template <class T>
@@ -143,6 +153,18 @@ namespace articulus_py
             (void)b;
             (void)name;
 #endif
+            return array ? array->data() : nullptr;
+        }
+
+        // Body-local wrench tangents (batch * count, num_bodies, 6), or null.
+        template <class T>
+        const T* group_external_forces_data(
+            const PyBatch<T>& b, int count, const std::optional<In3<T>>& array, const char* name)
+        {
+            require(!array
+                    || (array->shape(0) == b.robots() * static_cast<std::size_t>(count)
+                        && array->shape(1) == b.bodies() && array->shape(2) == 6),
+                std::string(name) + " must have shape (batch * tangent_group, num_bodies, 6)");
             return array ? array->data() : nullptr;
         }
 
@@ -319,9 +341,11 @@ namespace articulus_py
             Owned<T> buffer;
             nb::object object;
 
-            VecOut(const PyBatch<T>& b, std::size_t dim) : buffer(dim * b.robots())
+            VecOut(const PyBatch<T>& b, std::size_t dim) : VecOut(b.robots(), dim) { }
+
+            VecOut(std::size_t rows, std::size_t dim) : buffer(dim * rows)
             {
-                object = make_matrix(buffer, b.robots(), dim, false);
+                object = make_matrix(buffer, rows, dim, false);
             }
 
             T* data() { return buffer.data(); }
@@ -373,8 +397,8 @@ namespace articulus_py
             std::vector<T> copy;
             const T* pointer { nullptr };
 
-            FramesJacobianColumns(const PyBatch<T>& b, std::size_t count,
-                const Jacobian4In<T>& bar, const char* name, std::size_t rows = 6)
+            FramesJacobianColumns(const PyBatch<T>& b, std::size_t count, const Jacobian4In<T>& bar,
+                const char* name, std::size_t rows = 6)
             {
                 const std::size_t nv = b.nv(), robots = b.robots();
                 require(bar.shape(0) == robots && bar.shape(1) == count && bar.shape(2) == rows
@@ -427,12 +451,16 @@ namespace articulus_py
             nb::object object;
 
             MatOut(const PyBatch<T>& b, std::size_t rows, std::size_t cols, bool row_major) :
-                buffer(rows * cols * b.robots())
+                MatOut(b.robots(), rows, cols, row_major)
+            { }
+
+            MatOut(std::size_t batch, std::size_t rows, std::size_t cols, bool row_major) :
+                buffer(rows * cols * batch)
             {
                 if (row_major) {
-                    object = make_tensor(buffer, b.robots(), rows, cols);
+                    object = make_tensor(buffer, batch, rows, cols);
                 } else {
-                    object = make_strided3(buffer, b.robots(), rows, cols,
+                    object = make_strided3(buffer, batch, rows, cols,
                         static_cast<std::int64_t>(rows * cols), 1, static_cast<std::int64_t>(rows));
                 }
             }
@@ -445,11 +473,16 @@ namespace articulus_py
             Owned<T> buffer;
             nb::object object;
 
-            FramesMatOut(const PyBatch<T>& b, std::size_t count, std::size_t rows,
-                std::size_t cols) : buffer(count * rows * cols * b.robots())
+            FramesMatOut(
+                const PyBatch<T>& b, std::size_t count, std::size_t rows, std::size_t cols) :
+                FramesMatOut(b.robots(), count, rows, cols)
+            { }
+
+            FramesMatOut(std::size_t batch, std::size_t count, std::size_t rows, std::size_t cols) :
+                buffer(count * rows * cols * batch)
             {
                 const auto frame_stride = static_cast<std::int64_t>(rows * cols);
-                object = make_strided4(buffer, b.robots(), count, rows, cols,
+                object = make_strided4(buffer, batch, count, rows, cols,
                     static_cast<std::int64_t>(count) * frame_stride, frame_stride, 1,
                     static_cast<std::int64_t>(rows));
             }
@@ -1118,19 +1151,21 @@ namespace articulus_py
                 [](B& b, const In2<T>& q, const std::vector<int>& frames, const In2<T>& dq,
                     const std::optional<In2<T>>& v, const std::optional<In2<T>>& dv,
                     const std::optional<In2<T>>& a, const std::optional<In2<T>>& da,
-                    ReferenceFrame reference, bool primals, bool release_gil) -> nb::object {
+                    ReferenceFrame reference, bool primals, int tangent_group,
+                    bool release_gil) -> nb::object {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
                     require_shape(v, b.robots(), b.nv(), "v");
-                    require_shape(dv, b.robots(), b.nv(), "dv");
+                    require_shape(dv, rows, b.nv(), "dv");
                     require_shape(a, b.robots(), b.nv(), "a");
                     require_shape(q, b.robots(), b.nq(), "q");
-                    require_shape(dq, b.robots(), b.nv(), "dq");
-                    require_shape(da, b.robots(), b.nv(), "da");
+                    require_shape(dq, rows, b.nv(), "dq");
+                    require_shape(da, rows, b.nv(), "da");
                     require(!dv || v, "frame_kinematics_jvp needs v when dv is given");
                     require(!a || (v && dv), "frame_kinematics_jvp needs v and dv when a is given");
                     const std::size_t count = frames.size();
-                    Owned<T> pose_t(count * 6 * b.robots()),
-                        velocity_t(dv ? count * 6 * b.robots() : 0),
-                        acceleration_t(a ? count * 6 * b.robots() : 0);
+                    Owned<T> pose_t(count * 6 * rows), velocity_t(dv ? count * 6 * rows : 0),
+                        acceleration_t(a ? count * 6 * rows : 0);
                     Owned<T> pose(primals ? count * 12 * b.robots() : 0),
                         velocity(primals && v ? count * 6 * b.robots() : 0),
                         acceleration(primals && a ? count * 6 * b.robots() : 0);
@@ -1142,11 +1177,11 @@ namespace articulus_py
                             dv ? velocity_t.data() : nullptr, a ? acceleration_t.data() : nullptr,
                             primals ? pose.data() : nullptr,
                             primals && v ? velocity.data() : nullptr,
-                            primals && a ? acceleration.data() : nullptr, reference);
+                            primals && a ? acceleration.data() : nullptr, reference, tangent_group);
                     });
-                    nb::tuple tangents = nb::make_tuple(make_tensor(pose_t, b.robots(), count, 6),
-                        dv ? make_tensor(velocity_t, b.robots(), count, 6) : nb::none(),
-                        a ? make_tensor(acceleration_t, b.robots(), count, 6) : nb::none());
+                    nb::tuple tangents = nb::make_tuple(make_tensor(pose_t, rows, count, 6),
+                        dv ? make_tensor(velocity_t, rows, count, 6) : nb::none(),
+                        a ? make_tensor(acceleration_t, rows, count, 6) : nb::none());
                     if (!primals) {
                         return tangents;
                     }
@@ -1157,7 +1192,7 @@ namespace articulus_py
                 },
                 "workspace"_a, "q"_a, "frames"_a, "dq"_a, "v"_a = none, "dv"_a = none, "a"_a = none,
                 "da"_a = none, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
-                "primals"_a = false, "release_gil"_a = true,
+                "primals"_a = false, "tangent_group"_a = 1, "release_gil"_a = true,
                 "Analytical tangents of frame_kinematics, each (batch, frames, 6) or None. A "
                 "pose's tangent is the frame's local twist; motions are expressed in `reference`. "
                 "With primals=True, returns ((pose, velocity, acceleration), tangents) in one "
@@ -1316,69 +1351,85 @@ namespace articulus_py
             sub.def(
                 "frame_jacobian_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& dq, int frame, ReferenceFrame reference,
-                    bool release_gil) {
+                    int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
                     const T* pq = input(b, q, b.nq(), "q");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    MatOut<T> J(b, 6, b.nv(), false), dJ(b, 6, b.nv(), false);
+                    require_shape(dq, rows, b.nv(), "dq");
+                    MatOut<T> J(b, 6, b.nv(), false), dJ(rows, 6, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::frame_jacobian_jvp(
-                            b.model(), b.workspace, pq, pdq, frame, J.data(), dJ.data(), reference);
+                        simd::frame_jacobian_jvp(b.model(), b.workspace, pq, dq.data(), frame,
+                            J.data(), dJ.data(), reference, tangent_group);
                     });
                     return nb::make_tuple(J.object, dJ.object);
                 },
                 "workspace"_a, "q"_a, "dq"_a, "frame"_a, nb::kw_only(),
-                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "reference"_a = ReferenceFrame::Local, "tangent_group"_a = 1,
+                "release_gil"_a = true,
                 "A frame's Jacobians in `reference` and their tangents along dq, each (batch, 6, "
                 "nv).");
             sub.def(
                 "frame_jacobian_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& dq, const std::vector<int>& frames,
-                    ReferenceFrame reference, bool release_gil) {
+                    ReferenceFrame reference, int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
                     const T* pq = input(b, q, b.nq(), "q");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    FramesMatOut<T> J(b, frames.size(), 6, b.nv()), dJ(b, frames.size(), 6, b.nv());
+                    require_shape(dq, rows, b.nv(), "dq");
+                    FramesMatOut<T> J(b, frames.size(), 6, b.nv()),
+                        dJ(rows, frames.size(), 6, b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::frame_jacobian_jvp(b.model(), b.workspace, pq, pdq, frames.data(),
-                            static_cast<int>(frames.size()), J.data(), dJ.data(), reference);
+                        simd::frame_jacobian_jvp(b.model(), b.workspace, pq, dq.data(),
+                            frames.data(), static_cast<int>(frames.size()), J.data(), dJ.data(),
+                            reference, tangent_group);
                     });
                     return nb::make_tuple(J.object, dJ.object);
                 },
                 "workspace"_a, "q"_a, "dq"_a, "frames"_a, nb::kw_only(),
-                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "reference"_a = ReferenceFrame::Local, "tangent_group"_a = 1,
+                "release_gil"_a = true,
                 "Several frames' Jacobians in `reference` and their tangents along dq, each "
                 "(batch, frames, 6, nv).");
             sub.def(
                 "body_jacobian_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& dq, int body, ReferenceFrame reference,
-                    bool release_gil) {
+                    int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
                     const T* pq = input(b, q, b.nq(), "q");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    MatOut<T> J(b, 6, b.nv(), false), dJ(b, 6, b.nv(), false);
+                    require_shape(dq, rows, b.nv(), "dq");
+                    MatOut<T> J(b, 6, b.nv(), false), dJ(rows, 6, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::body_jacobian_jvp(
-                            b.model(), b.workspace, pq, pdq, body, J.data(), dJ.data(), reference);
+                        simd::body_jacobian_jvp(b.model(), b.workspace, pq, dq.data(), body,
+                            J.data(), dJ.data(), reference, tangent_group);
                     });
                     return nb::make_tuple(J.object, dJ.object);
                 },
                 "workspace"_a, "q"_a, "dq"_a, "body"_a, nb::kw_only(),
-                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "reference"_a = ReferenceFrame::Local, "tangent_group"_a = 1,
+                "release_gil"_a = true,
                 "A body's Jacobians in `reference` and their tangents along dq, each (batch, 6, "
                 "nv).");
             sub.def(
                 "body_jacobian_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& dq, const std::vector<int>& bodies,
-                    ReferenceFrame reference, bool release_gil) {
+                    ReferenceFrame reference, int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
                     const T* pq = input(b, q, b.nq(), "q");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    FramesMatOut<T> J(b, bodies.size(), 6, b.nv()), dJ(b, bodies.size(), 6, b.nv());
+                    require_shape(dq, rows, b.nv(), "dq");
+                    FramesMatOut<T> J(b, bodies.size(), 6, b.nv()),
+                        dJ(rows, bodies.size(), 6, b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::body_jacobian_jvp(b.model(), b.workspace, pq, pdq, bodies.data(),
-                            static_cast<int>(bodies.size()), J.data(), dJ.data(), reference);
+                        simd::body_jacobian_jvp(b.model(), b.workspace, pq, dq.data(),
+                            bodies.data(), static_cast<int>(bodies.size()), J.data(), dJ.data(),
+                            reference, tangent_group);
                     });
                     return nb::make_tuple(J.object, dJ.object);
                 },
                 "workspace"_a, "q"_a, "dq"_a, "bodies"_a, nb::kw_only(),
-                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "reference"_a = ReferenceFrame::Local, "tangent_group"_a = 1,
+                "release_gil"_a = true,
                 "Several bodies' Jacobians in `reference` and their tangents along dq, each "
                 "(batch, bodies, 6, nv).");
             sub.def(
@@ -1397,17 +1448,20 @@ namespace articulus_py
                 "(com, dcom), each (batch, 3): the centers of mass and their tangents J_com dq.");
             sub.def(
                 "center_of_mass_jacobian_jvp",
-                [](B& b, const In2<T>& q, const In2<T>& dq, bool release_gil) {
+                [](B& b, const In2<T>& q, const In2<T>& dq, int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
                     const T* pq = input(b, q, b.nq(), "q");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    MatOut<T> J(b, 3, b.nv(), false), dJ(b, 3, b.nv(), false);
+                    require_shape(dq, rows, b.nv(), "dq");
+                    MatOut<T> J(b, 3, b.nv(), false), dJ(rows, 3, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::center_of_mass_jacobian_jvp(
-                            b.model(), b.workspace, pq, pdq, J.data(), dJ.data());
+                        simd::center_of_mass_jacobian_jvp(b.model(), b.workspace, pq, dq.data(),
+                            J.data(), dJ.data(), tangent_group);
                     });
                     return nb::make_tuple(J.object, dJ.object);
                 },
-                "workspace"_a, "q"_a, "dq"_a, nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "dq"_a, nb::kw_only(), "tangent_group"_a = 1,
+                "release_gil"_a = true,
                 "Center-of-mass Jacobians and their tangents along dq, each (batch, 3, nv).");
             sub.def(
                 "center_of_mass_jacobian_vjp",
@@ -1467,27 +1521,50 @@ namespace articulus_py
                     const std::optional<In3<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In2<T>>& contact_forces,
-                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
+                    const std::optional<In2<T>>& contact_force_tangents, int tangent_group,
+                    bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* p_v = input(b, v, b.nv(), "v");
-                    const T* p_dq = input(b, dq, b.nv(), "dq");
-                    const T* p_dv = input(b, dv, b.nv(), "dv");
-                    VecOut<T> y_out(b, b.nv());
-                    VecOut<T> dy_out(b, b.nv());
-                    ContactArguments<T> contact(
-                        contacts, contact_forces, contact_force_tangents, b.robots());
-                    run_native(b.mutex, release_gil, [&] {
-                        contact.call([&](const auto&... forces) {
-                            simd::nonlinear_effects_jvp(b.model(), b.workspace, pq, p_v, p_dq, p_dv,
-                                external_forces_data(b, external_forces, "external_forces"),
-                                forces..., y_out.data(), dy_out.data());
+                    if (tangent_group == 1) {
+                        const T* p_dq = input(b, dq, b.nv(), "dq");
+                        const T* p_dv = input(b, dv, b.nv(), "dv");
+                        VecOut<T> y_out(b, b.nv());
+                        VecOut<T> dy_out(b, b.nv());
+                        ContactArguments<T> contact(
+                            contacts, contact_forces, contact_force_tangents, b.robots());
+                        run_native(b.mutex, release_gil, [&] {
+                            contact.call([&](const auto&... forces) {
+                                simd::nonlinear_effects_jvp(b.model(), b.workspace, pq, p_v, p_dq,
+                                    p_dv,
+                                    external_forces_data(b, external_forces, "external_forces"),
+                                    forces..., y_out.data(), dy_out.data());
+                            });
                         });
+                        return nb::make_tuple(y_out.object, dy_out.object);
+                    }
+                    const T* p_dq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* p_dv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> y_out(b, b.nv());
+                    VecOut<T> dy_out(rows, b.nv());
+                    ContactArguments<T> contact(contacts, contact_forces, contact_force_tangents,
+                        b.robots(), static_cast<std::size_t>(tangent_group));
+                    auto group
+                        = articulus::TangentGroup<T>(tangent_group)
+                              .with_dq(p_dq)
+                              .with_dv(p_dv)
+                              .with_contact_forces(contact ? contact.forces.tangents : nullptr);
+                    const auto* c_ptr = contact ? &contact.forces : nullptr;
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::nonlinear_effects_jvp(b.model(), b.workspace, pq, p_v, group,
+                            external_forces_data(b, external_forces, "external_forces"),
+                            y_out.data(), dy_out.data(), c_ptr);
                     });
                     return nb::make_tuple(y_out.object, dy_out.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(),
                 "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
-                "contact_force_tangents"_a = none, "release_gil"_a = true,
+                "contact_force_tangents"_a = none, "tangent_group"_a = 1, "release_gil"_a = true,
                 "h and its tangent along (delta q,delta v).");
             sub.def(
                 "nonlinear_effects_vjp",
@@ -1556,43 +1633,76 @@ namespace articulus_py
             sub.def(
                 "coriolis_matvec_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& dq,
-                    const In2<T>& dv, const In2<T>& dx, bool release_gil) {
+                    const In2<T>& dv, const In2<T>& dx, int tangent_group, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* p_v = input(b, v, b.nv(), "v");
                     const T* p_x = input(b, x, b.nv(), "x");
-                    const T* p_dq = input(b, dq, b.nv(), "dq");
-                    const T* p_dv = input(b, dv, b.nv(), "dv");
-                    const T* p_dx = input(b, dx, b.nv(), "dx");
-                    VecOut<T> y_out(b, b.nv());
-                    VecOut<T> dy_out(b, b.nv());
+                    if (tangent_group == 1) {
+                        const T* p_dq = input(b, dq, b.nv(), "dq");
+                        const T* p_dv = input(b, dv, b.nv(), "dv");
+                        const T* p_dx = input(b, dx, b.nv(), "dx");
+                        VecOut<T> y_out(b, b.nv());
+                        VecOut<T> dy_out(b, b.nv());
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::coriolis_matvec_jvp(b.model(), b.workspace, pq, p_v, p_x, p_dq,
+                                p_dv, p_dx, y_out.data(), dy_out.data());
+                        });
+                        return nb::make_tuple(y_out.object, dy_out.object);
+                    }
+                    const T* p_dq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* p_dv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                    const T* p_dx = group_input(b, tangent_group, dx, b.nv(), "dx");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> y_out(b, b.nv()), dy_out(rows, b.nv());
+                    auto group = articulus::TangentGroup<T>(tangent_group)
+                                     .with_dq(p_dq)
+                                     .with_dv(p_dv)
+                                     .with_dx(p_dx);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::coriolis_matvec_jvp(b.model(), b.workspace, pq, p_v, p_x, p_dq, p_dv,
-                            p_dx, y_out.data(), dy_out.data());
+                        simd::coriolis_matvec_jvp(b.model(), b.workspace, pq, p_v, p_x, group,
+                            y_out.data(), dy_out.data());
                     });
                     return nb::make_tuple(y_out.object, dy_out.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "x"_a, "dq"_a, "dv"_a, "dx"_a, nb::kw_only(),
-                "release_gil"_a = true, "y=Cx and its tangent along (delta q,delta v,delta x).");
+                "tangent_group"_a = 1, "release_gil"_a = true,
+                "y=Cx and its tangent along (delta q,delta v,delta x).");
             sub.def(
                 "coriolis_transpose_matvec_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& dq,
-                    const In2<T>& dv, const In2<T>& dx, bool release_gil) {
+                    const In2<T>& dv, const In2<T>& dx, int tangent_group, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* p_v = input(b, v, b.nv(), "v");
                     const T* p_x = input(b, x, b.nv(), "x");
-                    const T* p_dq = input(b, dq, b.nv(), "dq");
-                    const T* p_dv = input(b, dv, b.nv(), "dv");
-                    const T* p_dx = input(b, dx, b.nv(), "dx");
-                    VecOut<T> y_out(b, b.nv());
-                    VecOut<T> dy_out(b, b.nv());
+                    if (tangent_group == 1) {
+                        const T* p_dq = input(b, dq, b.nv(), "dq");
+                        const T* p_dv = input(b, dv, b.nv(), "dv");
+                        const T* p_dx = input(b, dx, b.nv(), "dx");
+                        VecOut<T> y_out(b, b.nv());
+                        VecOut<T> dy_out(b, b.nv());
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::coriolis_transpose_matvec_jvp(b.model(), b.workspace, pq, p_v,
+                                p_x, p_dq, p_dv, p_dx, y_out.data(), dy_out.data());
+                        });
+                        return nb::make_tuple(y_out.object, dy_out.object);
+                    }
+                    const T* p_dq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* p_dv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                    const T* p_dx = group_input(b, tangent_group, dx, b.nv(), "dx");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> y_out(b, b.nv()), dy_out(rows, b.nv());
+                    auto group = articulus::TangentGroup<T>(tangent_group)
+                                     .with_dq(p_dq)
+                                     .with_dv(p_dv)
+                                     .with_dx(p_dx);
                     run_native(b.mutex, release_gil, [&] {
                         simd::coriolis_transpose_matvec_jvp(b.model(), b.workspace, pq, p_v, p_x,
-                            p_dq, p_dv, p_dx, y_out.data(), dy_out.data());
+                            group, y_out.data(), dy_out.data());
                     });
                     return nb::make_tuple(y_out.object, dy_out.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "x"_a, "dq"_a, "dv"_a, "dx"_a, nb::kw_only(),
-                "release_gil"_a = true,
+                "tangent_group"_a = 1, "release_gil"_a = true,
                 "y=C^{T}x and its tangent along (delta q,delta v,delta x).");
             sub.def(
                 "coriolis_matvec_vjp",
@@ -1684,38 +1794,66 @@ namespace articulus_py
             sub.def(
                 "centroidal_momentum_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
-                    bool release_gil) {
+                    int tangent_group, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* p_v = input(b, v, b.nv(), "v");
-                    const T* p_dq = input(b, dq, b.nv(), "dq");
-                    const T* p_dv = input(b, dv, b.nv(), "dv");
-                    VecOut<T> h_out(b, 6);
-                    VecOut<T> dh_out(b, 6);
+                    if (tangent_group == 1) {
+                        const T* p_dq = input(b, dq, b.nv(), "dq");
+                        const T* p_dv = input(b, dv, b.nv(), "dv");
+                        VecOut<T> h_out(b, 6);
+                        VecOut<T> dh_out(b, 6);
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::centroidal_momentum_jvp(b.model(), b.workspace, pq, p_v, p_dq,
+                                p_dv, h_out.data(), dh_out.data());
+                        });
+                        return nb::make_tuple(h_out.object, dh_out.object);
+                    }
+                    const T* p_dq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* p_dv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> h_out(b, 6), dh_out(rows, 6);
+                    auto group
+                        = articulus::TangentGroup<T>(tangent_group).with_dq(p_dq).with_dv(p_dv);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::centroidal_momentum_jvp(b.model(), b.workspace, pq, p_v, p_dq, p_dv,
-                            h_out.data(), dh_out.data());
+                        simd::centroidal_momentum_jvp(
+                            b.model(), b.workspace, pq, p_v, group, h_out.data(), dh_out.data());
                     });
                     return nb::make_tuple(h_out.object, dh_out.object);
                 },
-                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "tangent_group"_a = 1,
+                "release_gil"_a = true,
                 "h=A_Gv and its tangent along (delta q,delta v), closed form.");
             sub.def(
                 "centroidal_map_matvec_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& dq, const In2<T>& dx,
-                    bool release_gil) {
+                    int tangent_group, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* p_x = input(b, x, b.nv(), "x");
-                    const T* p_dq = input(b, dq, b.nv(), "dq");
-                    const T* p_dx = input(b, dx, b.nv(), "dx");
-                    VecOut<T> h_out(b, 6);
-                    VecOut<T> dh_out(b, 6);
+                    if (tangent_group == 1) {
+                        const T* p_dq = input(b, dq, b.nv(), "dq");
+                        const T* p_dx = input(b, dx, b.nv(), "dx");
+                        VecOut<T> h_out(b, 6);
+                        VecOut<T> dh_out(b, 6);
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::centroidal_map_matvec_jvp(b.model(), b.workspace, pq, p_x, p_dq,
+                                p_dx, h_out.data(), dh_out.data());
+                        });
+                        return nb::make_tuple(h_out.object, dh_out.object);
+                    }
+                    const T* p_dq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* p_dx = group_input(b, tangent_group, dx, b.nv(), "dx");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> h_out(b, 6), dh_out(rows, 6);
+                    auto group
+                        = articulus::TangentGroup<T>(tangent_group).with_dq(p_dq).with_dx(p_dx);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::centroidal_map_matvec_jvp(b.model(), b.workspace, pq, p_x, p_dq, p_dx,
-                            h_out.data(), dh_out.data());
+                        simd::centroidal_map_matvec_jvp(
+                            b.model(), b.workspace, pq, p_x, group, h_out.data(), dh_out.data());
                     });
                     return nb::make_tuple(h_out.object, dh_out.object);
                 },
-                "workspace"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "tangent_group"_a = 1,
+                "release_gil"_a = true,
                 "h=A_Gx and its tangent along (delta q,delta x): dot A_G(q,delta "
                 "q)x+A_Gdelta x.");
             sub.def(
@@ -1756,20 +1894,34 @@ namespace articulus_py
             sub.def(
                 "centroidal_map_transpose_matvec_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& dq, const In2<T>& f, const In2<T>& df,
-                    bool release_gil) {
+                    int tangent_group, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
-                    const T* p_dq = input(b, dq, b.nv(), "dq");
                     const T* p_f = input(b, f, 6, "f");
-                    const T* p_df = input(b, df, 6, "df");
-                    VecOut<T> y_out(b, b.nv());
-                    VecOut<T> dy_out(b, b.nv());
+                    if (tangent_group == 1) {
+                        const T* p_dq = input(b, dq, b.nv(), "dq");
+                        const T* p_df = input(b, df, 6, "df");
+                        VecOut<T> y_out(b, b.nv());
+                        VecOut<T> dy_out(b, b.nv());
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::centroidal_map_transpose_matvec_jvp(b.model(), b.workspace, pq,
+                                p_dq, p_f, p_df, y_out.data(), dy_out.data());
+                        });
+                        return nb::make_tuple(y_out.object, dy_out.object);
+                    }
+                    const T* p_dq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* p_df = group_input(b, tangent_group, df, 6, "df");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> y_out(b, b.nv()), dy_out(rows, b.nv());
+                    auto group
+                        = articulus::TangentGroup<T>(tangent_group).with_dq(p_dq).with_df(p_df);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::centroidal_map_transpose_matvec_jvp(b.model(), b.workspace, pq, p_dq,
-                            p_f, p_df, y_out.data(), dy_out.data());
+                        simd::centroidal_map_transpose_matvec_jvp(
+                            b.model(), b.workspace, pq, p_f, group, y_out.data(), dy_out.data());
                     });
                     return nb::make_tuple(y_out.object, dy_out.object);
                 },
-                "workspace"_a, "q"_a, "dq"_a, "f"_a, "df"_a, nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "dq"_a, "f"_a, "df"_a, nb::kw_only(), "tangent_group"_a = 1,
+                "release_gil"_a = true,
                 "y=A_G^{T}f and its tangent along (delta q,delta f): dot A_G(q,delta "
                 "q)^{T}f+A_G^{T}delta f.");
             sub.def(
@@ -1810,23 +1962,39 @@ namespace articulus_py
             sub.def(
                 "centroidal_momentum_time_variation_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& dq,
-                    const In2<T>& dv, const In2<T>& da, bool release_gil) {
+                    const In2<T>& dv, const In2<T>& da, int tangent_group, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* p_v = input(b, v, b.nv(), "v");
                     const T* p_a = input(b, a, b.nv(), "a");
-                    const T* p_dq = input(b, dq, b.nv(), "dq");
-                    const T* p_dv = input(b, dv, b.nv(), "dv");
-                    const T* p_da = input(b, da, b.nv(), "da");
-                    VecOut<T> dh_out(b, 6);
-                    VecOut<T> ddh_out(b, 6);
+                    if (tangent_group == 1) {
+                        const T* p_dq = input(b, dq, b.nv(), "dq");
+                        const T* p_dv = input(b, dv, b.nv(), "dv");
+                        const T* p_da = input(b, da, b.nv(), "da");
+                        VecOut<T> dh_out(b, 6);
+                        VecOut<T> ddh_out(b, 6);
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::centroidal_momentum_time_variation_jvp(b.model(), b.workspace, pq,
+                                p_v, p_a, p_dq, p_dv, p_da, dh_out.data(), ddh_out.data());
+                        });
+                        return nb::make_tuple(dh_out.object, ddh_out.object);
+                    }
+                    const T* p_dq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* p_dv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                    const T* p_da = group_input(b, tangent_group, da, b.nv(), "da");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> dh_out(b, 6), ddh_out(rows, 6);
+                    auto group = articulus::TangentGroup<T>(tangent_group)
+                                     .with_dq(p_dq)
+                                     .with_dv(p_dv)
+                                     .with_da(p_da);
                     run_native(b.mutex, release_gil, [&] {
                         simd::centroidal_momentum_time_variation_jvp(b.model(), b.workspace, pq,
-                            p_v, p_a, p_dq, p_dv, p_da, dh_out.data(), ddh_out.data());
+                            p_v, p_a, group, dh_out.data(), ddh_out.data());
                     });
                     return nb::make_tuple(dh_out.object, ddh_out.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
-                "release_gil"_a = true,
+                "tangent_group"_a = 1, "release_gil"_a = true,
                 "dot h and its tangent along (delta q,delta v,delta a), closed form "
                 "through RNEA's tangents.");
             sub.def(
@@ -1886,23 +2054,39 @@ namespace articulus_py
             sub.def(
                 "centroidal_map_time_variation_matvec_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& dq,
-                    const In2<T>& dv, const In2<T>& dx, bool release_gil) {
+                    const In2<T>& dv, const In2<T>& dx, int tangent_group, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* p_v = input(b, v, b.nv(), "v");
                     const T* p_x = input(b, x, b.nv(), "x");
-                    const T* p_dq = input(b, dq, b.nv(), "dq");
-                    const T* p_dv = input(b, dv, b.nv(), "dv");
-                    const T* p_dx = input(b, dx, b.nv(), "dx");
-                    VecOut<T> h_out(b, 6);
-                    VecOut<T> dh_out(b, 6);
+                    if (tangent_group == 1) {
+                        const T* p_dq = input(b, dq, b.nv(), "dq");
+                        const T* p_dv = input(b, dv, b.nv(), "dv");
+                        const T* p_dx = input(b, dx, b.nv(), "dx");
+                        VecOut<T> h_out(b, 6);
+                        VecOut<T> dh_out(b, 6);
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::centroidal_map_time_variation_matvec_jvp(b.model(), b.workspace,
+                                pq, p_v, p_x, p_dq, p_dv, p_dx, h_out.data(), dh_out.data());
+                        });
+                        return nb::make_tuple(h_out.object, dh_out.object);
+                    }
+                    const T* p_dq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* p_dv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                    const T* p_dx = group_input(b, tangent_group, dx, b.nv(), "dx");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> h_out(b, 6), dh_out(rows, 6);
+                    auto group = articulus::TangentGroup<T>(tangent_group)
+                                     .with_dq(p_dq)
+                                     .with_dv(p_dv)
+                                     .with_dx(p_dx);
                     run_native(b.mutex, release_gil, [&] {
                         simd::centroidal_map_time_variation_matvec_jvp(b.model(), b.workspace, pq,
-                            p_v, p_x, p_dq, p_dv, p_dx, h_out.data(), dh_out.data());
+                            p_v, p_x, group, h_out.data(), dh_out.data());
                     });
                     return nb::make_tuple(h_out.object, dh_out.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "x"_a, "dq"_a, "dv"_a, "dx"_a, nb::kw_only(),
-                "release_gil"_a = true,
+                "tangent_group"_a = 1, "release_gil"_a = true,
                 "h=dot A_G(q,v)x and its tangent along (delta q,delta v,delta x), "
                 "second order in q with no second-order tensor.");
             sub.def(
@@ -1932,24 +2116,40 @@ namespace articulus_py
             sub.def(
                 "centroidal_map_time_variation_transpose_matvec_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
-                    const In2<T>& f, const In2<T>& df, bool release_gil) {
+                    const In2<T>& f, const In2<T>& df, int tangent_group, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* p_v = input(b, v, b.nv(), "v");
-                    const T* p_dq = input(b, dq, b.nv(), "dq");
-                    const T* p_dv = input(b, dv, b.nv(), "dv");
                     const T* p_f = input(b, f, 6, "f");
-                    const T* p_df = input(b, df, 6, "df");
-                    VecOut<T> y_out(b, b.nv());
-                    VecOut<T> dy_out(b, b.nv());
+                    if (tangent_group == 1) {
+                        const T* p_dq = input(b, dq, b.nv(), "dq");
+                        const T* p_dv = input(b, dv, b.nv(), "dv");
+                        const T* p_df = input(b, df, 6, "df");
+                        VecOut<T> y_out(b, b.nv());
+                        VecOut<T> dy_out(b, b.nv());
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::centroidal_map_time_variation_transpose_matvec_jvp(b.model(),
+                                b.workspace, pq, p_v, p_dq, p_dv, p_f, p_df, y_out.data(),
+                                dy_out.data());
+                        });
+                        return nb::make_tuple(y_out.object, dy_out.object);
+                    }
+                    const T* p_dq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* p_dv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                    const T* p_df = group_input(b, tangent_group, df, 6, "df");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> y_out(b, b.nv()), dy_out(rows, b.nv());
+                    auto group = articulus::TangentGroup<T>(tangent_group)
+                                     .with_dq(p_dq)
+                                     .with_dv(p_dv)
+                                     .with_df(p_df);
                     run_native(b.mutex, release_gil, [&] {
                         simd::centroidal_map_time_variation_transpose_matvec_jvp(b.model(),
-                            b.workspace, pq, p_v, p_dq, p_dv, p_f, p_df, y_out.data(),
-                            dy_out.data());
+                            b.workspace, pq, p_v, p_f, group, y_out.data(), dy_out.data());
                     });
                     return nb::make_tuple(y_out.object, dy_out.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, "f"_a, "df"_a, nb::kw_only(),
-                "release_gil"_a = true,
+                "tangent_group"_a = 1, "release_gil"_a = true,
                 "y=dot A_G(q,v)^{T}f and its tangent along (delta q,delta v,delta f).");
             sub.def(
                 "centroidal_map_time_variation_transpose_matvec_vjp",
@@ -2028,35 +2228,53 @@ namespace articulus_py
             sub.def(
                 "centroidal_map_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& dq, const std::optional<In2<T>>& v,
-                    const std::optional<In2<T>>& dv, bool release_gil) -> nb::object {
+                    const std::optional<In2<T>>& dv, int tangent_group,
+                    bool release_gil) -> nb::object {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
                     require(!dv || v, "centroidal_map_jvp needs v when dv is given");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
                     const T* pq = input(b, q, b.nq(), "q");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    MatOut<T> map(b, 6, b.nv(), false), dmap(b, 6, b.nv(), false);
+                    require_shape(dq, rows, b.nv(), "dq");
+                    MatOut<T> map(b, 6, b.nv(), false), dmap(rows, 6, b.nv(), false);
                     if (!v) {
                         run_native(b.mutex, release_gil, [&] {
-                            simd::centroidal_map_jvp(b.model(), b.workspace, pq, pdq, map.data(),
-                                dmap.data(), static_cast<T*>(nullptr), static_cast<T*>(nullptr));
+                            simd::centroidal_map_jvp(b.model(), b.workspace, pq, dq.data(),
+                                map.data(), dmap.data(), static_cast<T*>(nullptr),
+                                static_cast<T*>(nullptr), tangent_group);
                         });
                         return nb::make_tuple(map.object, dmap.object);
                     }
                     const T* pv = input(b, *v, b.nv(), "v");
-                    const std::vector<T> zero(dv ? 0 : b.nv() * b.robots(), T(0));
-                    const T* pdv = dv ? input(b, *dv, b.nv(), "dv") : zero.data();
-                    MatOut<T> inertia(b, 6, 6, true), dinertia(b, 6, 6, true);
-                    VecOut<T> momentum(b, 6), dmomentum(b, 6);
+                    const std::vector<T> zero(dv ? 0 : b.nv() * rows, T(0));
+                    if (dv) {
+                        require_shape(*dv, rows, b.nv(), "dv");
+                    }
+                    const T* pdv = dv ? dv->data() : zero.data();
+                    MatOut<T> inertia(b, 6, 6, true), dinertia(rows, 6, 6, true);
+                    VecOut<T> momentum(b, 6);
+                    Owned<T> dmomentum(rows * 6);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::centroidal_map_jvp(b.model(), b.workspace, pq, pdq, map.data(),
-                            dmap.data(), inertia.data(), dinertia.data());
-                        simd::centroidal_momentum_jvp(b.model(), b.workspace, pq, pv, pdq, pdv,
-                            momentum.data(), dmomentum.data());
+                        simd::centroidal_map_jvp(b.model(), b.workspace, pq, dq.data(), map.data(),
+                            dmap.data(), inertia.data(), dinertia.data(), tangent_group);
+                        if (tangent_group > 1) {
+                            articulus::TangentGroup<T> group;
+                            group.count = tangent_group;
+                            group.dq = dq.data();
+                            group.dv = pdv;
+                            simd::centroidal_momentum_jvp(b.model(), b.workspace, pq, pv, group,
+                                momentum.data(), dmomentum.data());
+                        } else {
+                            simd::centroidal_momentum_jvp(b.model(), b.workspace, pq, pv, dq.data(),
+                                pdv, momentum.data(), dmomentum.data());
+                        }
                     });
                     return nb::make_tuple(
                         nb::make_tuple(map.object, inertia.object, momentum.object),
-                        nb::make_tuple(dmap.object, dinertia.object, dmomentum.object));
+                        nb::make_tuple(
+                            dmap.object, dinertia.object, make_matrix(dmomentum, rows, 6, false)));
                 },
                 "workspace"_a, "q"_a, "dq"_a, "v"_a = none, "dv"_a = none, nb::kw_only(),
-                "release_gil"_a = true,
+                "tangent_group"_a = 1, "release_gil"_a = true,
                 "(A, dA), each (batch, 6, nv), dA the tangent of the centroidal map along dq; with "
                 "v, ((A, inertia, momentum), their tangents) of centroidal_map(q, v) along "
                 "(dq, dv), dv zero when None.");
@@ -2111,19 +2329,23 @@ namespace articulus_py
             sub.def(
                 "centroidal_map_time_variation_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
-                    bool release_gil) {
+                    int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
                     require_shape(v, b.robots(), b.nv(), "v");
-                    require_shape(dq, b.robots(), b.nv(), "dq");
-                    require_shape(dv, b.robots(), b.nv(), "dv");
+                    require_shape(dq, rows, b.nv(), "dq");
+                    require_shape(dv, rows, b.nv(), "dv");
                     const T* pq = input(b, q, b.nq(), "q");
-                    MatOut<T> rate(b, 6, b.nv(), false), drate(b, 6, b.nv(), false);
+                    MatOut<T> rate(b, 6, b.nv(), false), drate(rows, 6, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
                         simd::centroidal_map_time_variation_jvp(b.model(), b.workspace, pq,
-                            v.data(), dq.data(), dv.data(), rate.data(), drate.data());
+                            v.data(), dq.data(), dv.data(), rate.data(), drate.data(),
+                            tangent_group);
                     });
                     return nb::make_tuple(rate.object, drate.object);
                 },
-                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "tangent_group"_a = 1,
+                "release_gil"_a = true,
                 "(dA, its tangent along (dq, dv)), each (batch, 6, nv), in one pass.");
             sub.def(
                 "centroidal_map_time_variation_vjp",
@@ -2146,19 +2368,22 @@ namespace articulus_py
             sub.def(
                 "coriolis_matrix_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
-                    bool release_gil) {
+                    int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
                     require_shape(v, b.robots(), b.nv(), "v");
-                    require_shape(dq, b.robots(), b.nv(), "dq");
-                    require_shape(dv, b.robots(), b.nv(), "dv");
+                    require_shape(dq, rows, b.nv(), "dq");
+                    require_shape(dv, rows, b.nv(), "dv");
                     const T* pq = input(b, q, b.nq(), "q");
-                    MatOut<T> C(b, b.nv(), b.nv(), true), dC(b, b.nv(), b.nv(), true);
+                    MatOut<T> C(b, b.nv(), b.nv(), true), dC(rows, b.nv(), b.nv(), true);
                     run_native(b.mutex, release_gil, [&] {
                         simd::coriolis_matrix_jvp(b.model(), b.workspace, pq, v.data(), dq.data(),
-                            dv.data(), C.data(), dC.data());
+                            dv.data(), C.data(), dC.data(), tangent_group);
                     });
                     return nb::make_tuple(C.object, dC.object);
                 },
-                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "tangent_group"_a = 1,
+                "release_gil"_a = true,
                 "(C, dC), each (batch, nv, nv): the Coriolis matrices and their tangents along "
                 "(dq, dv), in one pass.");
             sub.def(
@@ -2209,17 +2434,29 @@ namespace articulus_py
                 "g(q) of every robot, shape (batch, nv).");
             sub.def(
                 "generalized_gravity_jvp",
-                [](B& b, const In2<T>& q, const In2<T>& dq, bool release_gil) {
-                    require_shape(dq, b.robots(), b.nv(), "dq");
+                [](B& b, const In2<T>& q, const In2<T>& dq, int tangent_group, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
-                    VecOut<T> g(b, b.nv()), dg(b, b.nv());
+                    if (tangent_group == 1) {
+                        require_shape(dq, b.robots(), b.nv(), "dq");
+                        VecOut<T> g(b, b.nv()), dg(b, b.nv());
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::generalized_gravity_jvp(
+                                b.model(), b.workspace, pq, dq.data(), g.data(), dg.data());
+                        });
+                        return nb::make_tuple(g.object, dg.object);
+                    }
+                    const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> g(b, b.nv()), dg(rows, b.nv());
+                    auto group = articulus::TangentGroup<T>(tangent_group).with_dq(pdq);
                     run_native(b.mutex, release_gil, [&] {
                         simd::generalized_gravity_jvp(
-                            b.model(), b.workspace, pq, dq.data(), g.data(), dg.data());
+                            b.model(), b.workspace, pq, group, g.data(), dg.data());
                     });
                     return nb::make_tuple(g.object, dg.object);
                 },
-                "workspace"_a, "q"_a, "dq"_a, nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "dq"_a, nb::kw_only(), "tangent_group"_a = 1,
+                "release_gil"_a = true,
                 "(g, dg), each (batch, nv): g(q) and its tangent along dq.");
             sub.def(
                 "generalized_gravity_vjp",
@@ -2343,20 +2580,27 @@ namespace articulus_py
                 "contact_jacobian_transpose_matvec_jvp",
                 [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
                     const In2<T>& dq, const In2<T>& contact_forces,
-                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
+                    const std::optional<In2<T>>& contact_force_tangents, int tangent_group,
+                    bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
                     const T* pq = input(b, q, b.nq(), "q");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    const ContactArguments<T> contact(&contacts,
-                        std::optional<In2<T>>(contact_forces), contact_force_tangents, b.robots());
-                    VecOut<T> y(b, b.nv()), dy(b, b.nv());
+                    require_shape(dq, rows, b.nv(), "dq");
+                    const std::size_t m = static_cast<std::size_t>(contacts.force_dimension());
+                    require_shape(contact_forces, b.robots(), m, "contact_forces");
+                    require_shape(contact_force_tangents, rows, m, "contact_force_tangents");
+                    articulus::ContactForces<T> cf { &contacts, contact_forces.data(),
+                        contact_force_tangents ? contact_force_tangents->data() : nullptr };
+                    VecOut<T> y(b, b.nv());
+                    Owned<T> dy(rows * b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::contact_jacobian_transpose_matvec_jvp(
-                            b.model(), b.workspace, contact.forces, pq, pdq, y.data(), dy.data());
+                        simd::contact_jacobian_transpose_matvec_jvp(b.model(), b.workspace, cf, pq,
+                            dq.data(), y.data(), dy.data(), tangent_group);
                     });
-                    return nb::make_tuple(y.object, dy.object);
+                    return nb::make_tuple(y.object, make_matrix(dy, rows, b.nv(), false));
                 },
                 "workspace"_a, "contacts"_a, "q"_a, "dq"_a, "contact_forces"_a, nb::kw_only(),
-                "contact_force_tangents"_a = none, "release_gil"_a = true,
+                "contact_force_tangents"_a = none, "tangent_group"_a = 1, "release_gil"_a = true,
                 "Coordinate arrays (batch, n), contact arrays (batch, force_dimension), (y, dy).");
             sub.def(
                 "contact_jacobian_transpose_matvec_vjp",
@@ -2401,23 +2645,26 @@ namespace articulus_py
                 "contact_acceleration_jvp",
                 [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q, const In2<T>& v,
                     const In2<T>& a, const In2<T>& dq, const In2<T>& dv, const In2<T>& da,
-                    bool release_gil) {
+                    int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    const T* pdv = input(b, dv, b.nv(), "dv");
-                    const T* pda = input(b, da, b.nv(), "da");
-                    VecOut<T> r(b, static_cast<std::size_t>(contacts.force_dimension())),
-                        dr(b, static_cast<std::size_t>(contacts.force_dimension()));
+                    require_shape(dq, rows, b.nv(), "dq");
+                    require_shape(dv, rows, b.nv(), "dv");
+                    require_shape(da, rows, b.nv(), "da");
+                    const std::size_t m = static_cast<std::size_t>(contacts.force_dimension());
+                    VecOut<T> r(b, m);
+                    Owned<T> dr(rows * m);
                     run_native(b.mutex, release_gil, [&] {
                         simd::contact_acceleration_jvp(b.model(), b.workspace, contacts, pq, pv, pa,
-                            pdq, pdv, pda, r.data(), dr.data());
+                            dq.data(), dv.data(), da.data(), r.data(), dr.data(), tangent_group);
                     });
-                    return nb::make_tuple(r.object, dr.object);
+                    return nb::make_tuple(r.object, make_matrix(dr, rows, m, false));
                 },
                 "workspace"_a, "contacts"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a,
-                nb::kw_only(), "release_gil"_a = true,
+                nb::kw_only(), "tangent_group"_a = 1, "release_gil"_a = true,
                 "Coordinate arrays (batch, n), contact arrays (batch, force_dimension), (r, dr).");
             sub.def(
                 "contact_acceleration_vjp",
@@ -2519,20 +2766,50 @@ namespace articulus_py
                         const std::optional<In2<T>>& references,
                         const std::optional<In2<T>>& lambda_guess,
                         const std::optional<In3<T>>& external_forces,
-                        const std::optional<In3<T>>& external_force_tangents, bool release_gil) {
+                        const std::optional<In3<T>>& external_force_tangents, int tangent_group,
+                        bool release_gil) {
                         const T* wrenches = wrench_data(b, external_forces);
-                        const T* wrench_tangents = wrench_data(b, external_force_tangents);
                         const T* r = refs(b, contacts, references);
-                        Out a(b, b.nv()), da(b, b.nv()), lambda(b, rows_of(contacts)),
-                            dlambda(b, rows_of(contacts));
+                        if (tangent_group == 1) {
+                            const T* wrench_tangents = wrench_data(b, external_force_tangents);
+                            Out a(b, b.nv()), da(b, b.nv()), lambda(b, rows_of(contacts)),
+                                dlambda(b, rows_of(contacts));
+                            const auto s = with_guess(b, contacts, settings, lambda_guess,
+                                lambda.data(), "lambda_guess must have the shape of lambda");
+                            articulus::ConstraintResult<T> result;
+                            run_native(b.mutex, release_gil, [&] {
+                                result = simd::constrained_aba_jvp(b.model(), b.workspace, contacts,
+                                    q.data(), v.data(), tau.data(), dq.data(), dv.data(),
+                                    dtau.data(), s, a.data(), lambda.data(), da.data(),
+                                    dlambda.data(), r, wrenches, wrench_tangents);
+                            });
+                            return nb::make_tuple(a.object, lambda.object, da.object,
+                                dlambda.object, PyConstraintResult(result));
+                        }
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
+                        const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                        const T* pdv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                        const T* pdtau = group_input(b, tangent_group, dtau, b.nv(), "dtau");
+                        const T* dw = group_external_forces_data(
+                            b, tangent_group, external_force_tangents, "external_force_tangents");
+                        const std::size_t rows
+                            = b.robots() * static_cast<std::size_t>(tangent_group);
+                        Out a(b, b.nv()), da(rows, b.nv()), lambda(b, rows_of(contacts)),
+                            dlambda(rows, rows_of(contacts));
                         const auto s = with_guess(b, contacts, settings, lambda_guess,
                             lambda.data(), "lambda_guess must have the shape of lambda");
+                        auto group = articulus::TangentGroup<T>(tangent_group)
+                                         .with_dq(pdq)
+                                         .with_dv(pdv)
+                                         .with_dtau(pdtau)
+                                         .with_external_forces(dw);
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            result = simd::constrained_aba_jvp(b.model(), b.workspace, contacts,
-                                q.data(), v.data(), tau.data(), dq.data(), dv.data(), dtau.data(),
-                                s, a.data(), lambda.data(), da.data(), dlambda.data(), r, wrenches,
-                                wrench_tangents);
+                            result = simd::constrained_aba_jvp(b.model(), b.workspace, contacts, pq,
+                                pv, ptau, group, s, a.data(), lambda.data(), da.data(),
+                                dlambda.data(), r, wrenches);
                         });
                         return nb::make_tuple(a.object, lambda.object, da.object, dlambda.object,
                             PyConstraintResult(result));
@@ -2540,7 +2817,8 @@ namespace articulus_py
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a,
                     nb::kw_only(), "settings"_a = none, "references"_a = none,
                     "lambda_guess"_a = none, "external_forces"_a = none,
-                    "external_force_tangents"_a = none, "release_gil"_a = true,
+                    "external_force_tangents"_a = none, "tangent_group"_a = 1,
+                    "release_gil"_a = true,
                     (std::string(shapes) + " (a, lambda, da, dlambda, result).").c_str());
                 sub.def(
                     name("constrained_aba_vjp").c_str(),
@@ -2736,23 +3014,47 @@ namespace articulus_py
                     [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
                         const In2<T>& v, const In2<T>& dq, const In2<T>& dv, T restitution,
                         const PyConstraintSettings* settings,
-                        const std::optional<In2<T>>& impulse_guess, bool release_gil) {
-                        Out v_plus(b, b.nv()), dv_plus(b, b.nv()), impulse(b, rows_of(contacts)),
-                            dimpulse(b, rows_of(contacts));
+                        const std::optional<In2<T>>& impulse_guess, int tangent_group,
+                        bool release_gil) {
+                        if (tangent_group == 1) {
+                            Out v_plus(b, b.nv()), dv_plus(b, b.nv()),
+                                impulse(b, rows_of(contacts)), dimpulse(b, rows_of(contacts));
+                            const auto s = with_guess(b, contacts, settings, impulse_guess,
+                                impulse.data(), "impulse_guess must have the shape of impulse");
+                            articulus::ConstraintResult<T> result;
+                            run_native(b.mutex, release_gil, [&] {
+                                result = simd::impulse_dynamics_jvp(b.model(), b.workspace,
+                                    contacts, q.data(), v.data(), restitution, dq.data(), dv.data(),
+                                    s, v_plus.data(), impulse.data(), dv_plus.data(),
+                                    dimpulse.data());
+                            });
+                            return nb::make_tuple(v_plus.object, impulse.object, dv_plus.object,
+                                dimpulse.object, PyConstraintResult(result));
+                        }
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                        const T* pdv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                        const std::size_t rows
+                            = b.robots() * static_cast<std::size_t>(tangent_group);
+                        Out v_plus(b, b.nv()), dv_plus(rows, b.nv()), impulse(b, rows_of(contacts)),
+                            dimpulse(rows, rows_of(contacts));
                         const auto s = with_guess(b, contacts, settings, impulse_guess,
                             impulse.data(), "impulse_guess must have the shape of impulse");
+                        auto group
+                            = articulus::TangentGroup<T>(tangent_group).with_dq(pdq).with_dv(pdv);
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             result = simd::impulse_dynamics_jvp(b.model(), b.workspace, contacts,
-                                q.data(), v.data(), restitution, dq.data(), dv.data(), s,
-                                v_plus.data(), impulse.data(), dv_plus.data(), dimpulse.data());
+                                pq, pv, restitution, group, s, v_plus.data(), impulse.data(),
+                                dv_plus.data(), dimpulse.data());
                         });
                         return nb::make_tuple(v_plus.object, impulse.object, dv_plus.object,
                             dimpulse.object, PyConstraintResult(result));
                     },
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(),
                     "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
-                    "release_gil"_a = true,
+                    "tangent_group"_a = 1, "release_gil"_a = true,
                     (std::string(shapes) + " (v_plus, impulse, dv_plus, dimpulse, result).")
                         .c_str());
                 sub.def(
@@ -2939,19 +3241,52 @@ namespace articulus_py
                         const std::optional<In3<T>>& external_force_tangents,
                         const articulus::ContactSet<T>* contacts,
                         const std::optional<In2<T>>& contact_forces,
-                        const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
+                        const std::optional<In2<T>>& contact_force_tangents, int tangent_group,
+                        bool release_gil) {
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
-                        const T* wrench_tangents
-                            = wrenches_of(b, external_force_tangents, "external_force_tangents");
-                        Out q_next(b, b.nq()), v_next(b, b.nv()), dq_next(b, b.nv()),
-                            dv_next(b, b.nv());
-                        ContactArguments<T> contact(
-                            contacts, contact_forces, contact_force_tangents, b.robots());
+                        if (tangent_group == 1) {
+                            const T* wrench_tangents = wrenches_of(
+                                b, external_force_tangents, "external_force_tangents");
+                            Out q_next(b, b.nq()), v_next(b, b.nv()), dq_next(b, b.nv()),
+                                dv_next(b, b.nv());
+                            ContactArguments<T> contact(
+                                contacts, contact_forces, contact_force_tangents, b.robots());
+                            const auto* forces = contact ? &contact.forces : nullptr;
+                            run_native(b.mutex, release_gil, [&] {
+                                simd::step_jvp(b.model(), b.workspace, q.data(), v.data(),
+                                    tau.data(), dq.data(), dv.data(), dtau.data(), dt, wrenches,
+                                    wrench_tangents, forces, q_next.data(), v_next.data(),
+                                    dq_next.data(), dv_next.data());
+                            });
+                            return nb::make_tuple(
+                                q_next.object, v_next.object, dq_next.object, dv_next.object);
+                        }
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
+                        const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                        const T* pdv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                        const T* pdtau = group_input(b, tangent_group, dtau, b.nv(), "dtau");
+                        const T* dw = group_external_forces_data(
+                            b, tangent_group, external_force_tangents, "external_force_tangents");
+                        const std::size_t rows
+                            = b.robots() * static_cast<std::size_t>(tangent_group);
+                        Out q_next(b, b.nq()), v_next(b, b.nv()), dq_next(rows, b.nv()),
+                            dv_next(rows, b.nv());
+                        ContactArguments<T> contact(contacts, contact_forces,
+                            contact_force_tangents, b.robots(),
+                            static_cast<std::size_t>(tangent_group));
+                        auto group
+                            = articulus::TangentGroup<T>(tangent_group)
+                                  .with_dq(pdq)
+                                  .with_dv(pdv)
+                                  .with_dtau(pdtau)
+                                  .with_external_forces(dw)
+                                  .with_contact_forces(contact ? contact.forces.tangents : nullptr);
                         const auto* forces = contact ? &contact.forces : nullptr;
                         run_native(b.mutex, release_gil, [&] {
-                            simd::step_jvp(b.model(), b.workspace, q.data(), v.data(), tau.data(),
-                                dq.data(), dv.data(), dtau.data(), dt, wrenches, wrench_tangents,
-                                forces, q_next.data(), v_next.data(), dq_next.data(),
+                            simd::step_jvp(b.model(), b.workspace, pq, pv, ptau, group, dt,
+                                wrenches, forces, q_next.data(), v_next.data(), dq_next.data(),
                                 dv_next.data());
                         });
                         return nb::make_tuple(
@@ -2960,7 +3295,8 @@ namespace articulus_py
                     "workspace"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, "dt"_a,
                     nb::kw_only(), "external_forces"_a = none, "external_force_tangents"_a = none,
                     "contacts"_a = none, "contact_forces"_a = none,
-                    "contact_force_tangents"_a = none, "release_gil"_a = true,
+                    "contact_force_tangents"_a = none, "tangent_group"_a = 1,
+                    "release_gil"_a = true,
                     (std::string(shapes)
                         + " (q_next, v_next, dq_next, dv_next); dq and dq_next "
                           "in the tangent layout of v.")
@@ -3142,25 +3478,64 @@ namespace articulus_py
                         const std::optional<In3<T>>& external_force_tangents,
                         const articulus::ContactSet<T>* applied,
                         const std::optional<In2<T>>& applied_forces,
-                        const std::optional<In2<T>>& applied_force_tangents, bool release_gil) {
+                        const std::optional<In2<T>>& applied_force_tangents, int tangent_group,
+                        bool release_gil) {
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
-                        const T* wrench_tangents
-                            = wrenches_of(b, external_force_tangents, "external_force_tangents");
                         const T* r = refs(b, contacts, references);
+                        if (tangent_group == 1) {
+                            const T* wrench_tangents = wrenches_of(
+                                b, external_force_tangents, "external_force_tangents");
+                            Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, rows_of(contacts)),
+                                dq_next(b, b.nv()), dv_next(b, b.nv()),
+                                dlambda(b, rows_of(contacts));
+                            const auto s = with_guess(b, contacts, settings, lambda_guess,
+                                lambda.data(), "lambda_guess must have the shape of lambda");
+                            ContactArguments<T> given(
+                                applied, applied_forces, applied_force_tangents, b.robots());
+                            const auto* forces = given ? &given.forces : nullptr;
+                            articulus::ConstraintResult<T> result;
+                            run_native(b.mutex, release_gil, [&] {
+                                result = simd::constrained_step_jvp(b.model(), b.workspace,
+                                    contacts, q.data(), v.data(), tau.data(), dq.data(), dv.data(),
+                                    dtau.data(), dt, s, q_next.data(), v_next.data(), lambda.data(),
+                                    dq_next.data(), dv_next.data(), dlambda.data(), r, forces,
+                                    wrenches, wrench_tangents);
+                            });
+                            return nb::make_tuple(q_next.object, v_next.object, lambda.object,
+                                dq_next.object, dv_next.object, dlambda.object,
+                                PyConstraintResult(result));
+                        }
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
+                        const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                        const T* pdv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                        const T* pdtau = group_input(b, tangent_group, dtau, b.nv(), "dtau");
+                        const T* dw = group_external_forces_data(
+                            b, tangent_group, external_force_tangents, "external_force_tangents");
+                        const std::size_t rows
+                            = b.robots() * static_cast<std::size_t>(tangent_group);
                         Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, rows_of(contacts)),
-                            dq_next(b, b.nv()), dv_next(b, b.nv()), dlambda(b, rows_of(contacts));
+                            dq_next(rows, b.nv()), dv_next(rows, b.nv()),
+                            dlambda(rows, rows_of(contacts));
                         const auto s = with_guess(b, contacts, settings, lambda_guess,
                             lambda.data(), "lambda_guess must have the shape of lambda");
-                        ContactArguments<T> given(
-                            applied, applied_forces, applied_force_tangents, b.robots());
+                        ContactArguments<T> given(applied, applied_forces, applied_force_tangents,
+                            b.robots(), static_cast<std::size_t>(tangent_group));
+                        auto group
+                            = articulus::TangentGroup<T>(tangent_group)
+                                  .with_dq(pdq)
+                                  .with_dv(pdv)
+                                  .with_dtau(pdtau)
+                                  .with_external_forces(dw)
+                                  .with_contact_forces(given ? given.forces.tangents : nullptr);
                         const auto* forces = given ? &given.forces : nullptr;
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             result = simd::constrained_step_jvp(b.model(), b.workspace, contacts,
-                                q.data(), v.data(), tau.data(), dq.data(), dv.data(), dtau.data(),
-                                dt, s, q_next.data(), v_next.data(), lambda.data(), dq_next.data(),
-                                dv_next.data(), dlambda.data(), r, forces, wrenches,
-                                wrench_tangents);
+                                pq, pv, ptau, group, dt, s, q_next.data(), v_next.data(),
+                                lambda.data(), dq_next.data(), dv_next.data(), dlambda.data(), r,
+                                forces, wrenches);
                         });
                         return nb::make_tuple(q_next.object, v_next.object, lambda.object,
                             dq_next.object, dv_next.object, dlambda.object,
@@ -3171,7 +3546,7 @@ namespace articulus_py
                     "lambda_guess"_a = none, "external_forces"_a = none,
                     "external_force_tangents"_a = none, "applied"_a = none,
                     "applied_forces"_a = none, "applied_force_tangents"_a = none,
-                    "release_gil"_a = true,
+                    "tangent_group"_a = 1, "release_gil"_a = true,
                     (std::string(shapes)
                         + " (q_next, v_next, lambda, dq_next, dv_next, dlambda, result).")
                         .c_str());
@@ -3597,30 +3972,56 @@ namespace articulus_py
                     const std::optional<In3<T>>& external_force_tangents,
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In2<T>>& contact_forces,
-                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
+                    const std::optional<In2<T>>& contact_force_tangents, int tangent_group,
+                    bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    const T* pdv = input(b, dv, b.nv(), "dv");
-                    const T* pda = input(b, da, b.nv(), "da");
-                    VecOut<T> tau(b, b.nv()), dtau(b, b.nv());
-                    ContactArguments<T> contact(
-                        contacts, contact_forces, contact_force_tangents, b.robots());
-                    run_native(b.mutex, release_gil, [&] {
-                        contact.call([&](const auto&... forces) {
-                            simd::rnea_jvp(b.model(), b.workspace, pq, pv, pa, pdq, pdv, pda,
-                                external_forces_data(b, external_forces, "external_forces"),
-                                external_forces_data(
-                                    b, external_force_tangents, "external_force_tangents"),
-                                forces..., tau.data(), dtau.data());
+                    if (tangent_group == 1) {
+                        const T* pdq = input(b, dq, b.nv(), "dq");
+                        const T* pdv = input(b, dv, b.nv(), "dv");
+                        const T* pda = input(b, da, b.nv(), "da");
+                        VecOut<T> tau(b, b.nv()), dtau(b, b.nv());
+                        ContactArguments<T> contact(
+                            contacts, contact_forces, contact_force_tangents, b.robots());
+                        run_native(b.mutex, release_gil, [&] {
+                            contact.call([&](const auto&... forces) {
+                                simd::rnea_jvp(b.model(), b.workspace, pq, pv, pa, pdq, pdv, pda,
+                                    external_forces_data(b, external_forces, "external_forces"),
+                                    external_forces_data(
+                                        b, external_force_tangents, "external_force_tangents"),
+                                    forces..., tau.data(), dtau.data());
+                            });
                         });
+                        return nb::make_tuple(tau.object, dtau.object);
+                    }
+                    const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* pdv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                    const T* pda = group_input(b, tangent_group, da, b.nv(), "da");
+                    const T* dw = group_external_forces_data(
+                        b, tangent_group, external_force_tangents, "external_force_tangents");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> tau(b, b.nv()), dtau(rows, b.nv());
+                    ContactArguments<T> contact(contacts, contact_forces, contact_force_tangents,
+                        b.robots(), static_cast<std::size_t>(tangent_group));
+                    auto group
+                        = articulus::TangentGroup<T>(tangent_group)
+                              .with_dq(pdq)
+                              .with_dv(pdv)
+                              .with_da(pda)
+                              .with_external_forces(dw)
+                              .with_contact_forces(contact ? contact.forces.tangents : nullptr);
+                    const auto* c_ptr = contact ? &contact.forces : nullptr;
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::rnea_jvp(b.model(), b.workspace, pq, pv, pa, group,
+                            external_forces_data(b, external_forces, "external_forces"), tau.data(),
+                            dtau.data(), c_ptr);
                     });
                     return nb::make_tuple(tau.object, dtau.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
                 "external_forces"_a = none, "external_force_tangents"_a = none, "contacts"_a = none,
-                "contact_forces"_a = none, "contact_force_tangents"_a = none,
+                "contact_forces"_a = none, "contact_force_tangents"_a = none, "tangent_group"_a = 1,
                 "release_gil"_a = true,
                 "Forward-mode (JVP) companion to rnea: (tau, dtau), each (batch, nv).");
             sub.def(
@@ -3643,30 +4044,56 @@ namespace articulus_py
                     const std::optional<In3<T>>& external_force_tangents,
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In2<T>>& contact_forces,
-                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
+                    const std::optional<In2<T>>& contact_force_tangents, int tangent_group,
+                    bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    const T* pdv = input(b, dv, b.nv(), "dv");
-                    const T* pdtau = input(b, dtau, b.nv(), "dtau");
-                    VecOut<T> a(b, b.nv()), da(b, b.nv());
-                    ContactArguments<T> contact(
-                        contacts, contact_forces, contact_force_tangents, b.robots());
-                    run_native(b.mutex, release_gil, [&] {
-                        contact.call([&](const auto&... forces) {
-                            simd::aba_jvp(b.model(), b.workspace, pq, pv, ptau, pdq, pdv, pdtau,
-                                external_forces_data(b, external_forces, "external_forces"),
-                                external_forces_data(
-                                    b, external_force_tangents, "external_force_tangents"),
-                                forces..., a.data(), da.data());
+                    if (tangent_group == 1) {
+                        const T* pdq = input(b, dq, b.nv(), "dq");
+                        const T* pdv = input(b, dv, b.nv(), "dv");
+                        const T* pdtau = input(b, dtau, b.nv(), "dtau");
+                        VecOut<T> a(b, b.nv()), da(b, b.nv());
+                        ContactArguments<T> contact(
+                            contacts, contact_forces, contact_force_tangents, b.robots());
+                        run_native(b.mutex, release_gil, [&] {
+                            contact.call([&](const auto&... forces) {
+                                simd::aba_jvp(b.model(), b.workspace, pq, pv, ptau, pdq, pdv, pdtau,
+                                    external_forces_data(b, external_forces, "external_forces"),
+                                    external_forces_data(
+                                        b, external_force_tangents, "external_force_tangents"),
+                                    forces..., a.data(), da.data());
+                            });
                         });
+                        return nb::make_tuple(a.object, da.object);
+                    }
+                    const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* pdv = group_input(b, tangent_group, dv, b.nv(), "dv");
+                    const T* pdtau = group_input(b, tangent_group, dtau, b.nv(), "dtau");
+                    const T* dw = group_external_forces_data(
+                        b, tangent_group, external_force_tangents, "external_force_tangents");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> a(b, b.nv()), da(rows, b.nv());
+                    ContactArguments<T> contact(contacts, contact_forces, contact_force_tangents,
+                        b.robots(), static_cast<std::size_t>(tangent_group));
+                    auto group
+                        = articulus::TangentGroup<T>(tangent_group)
+                              .with_dq(pdq)
+                              .with_dv(pdv)
+                              .with_dtau(pdtau)
+                              .with_external_forces(dw)
+                              .with_contact_forces(contact ? contact.forces.tangents : nullptr);
+                    const auto* c_ptr = contact ? &contact.forces : nullptr;
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::aba_jvp(b.model(), b.workspace, pq, pv, ptau, group,
+                            external_forces_data(b, external_forces, "external_forces"), a.data(),
+                            da.data(), c_ptr);
                     });
                     return nb::make_tuple(a.object, da.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
                 "external_forces"_a = none, "external_force_tangents"_a = none, "contacts"_a = none,
-                "contact_forces"_a = none, "contact_force_tangents"_a = none,
+                "contact_forces"_a = none, "contact_force_tangents"_a = none, "tangent_group"_a = 1,
                 "release_gil"_a = true,
                 "Forward-mode (JVP) companion to aba: (a, da), each (batch, nv).");
             sub.def(
@@ -3839,35 +4266,63 @@ namespace articulus_py
             sub.def(
                 "_mass_matvec_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& dq, const In2<T>& dx,
-                    bool release_gil) {
+                    int tangent_group, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* px = input(b, x, b.nv(), "x");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    const T* pdx = input(b, dx, b.nv(), "dx");
-                    VecOut<T> y(b, b.nv()), dy(b, b.nv());
+                    if (tangent_group == 1) {
+                        const T* pdq = input(b, dq, b.nv(), "dq");
+                        const T* pdx = input(b, dx, b.nv(), "dx");
+                        VecOut<T> y(b, b.nv()), dy(b, b.nv());
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::detail::mass_matvec_jvp(
+                                b.model(), b.workspace, pq, px, pdq, pdx, y.data(), dy.data());
+                        });
+                        return nb::make_tuple(y.object, dy.object);
+                    }
+                    const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* pdx = group_input(b, tangent_group, dx, b.nv(), "dx");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> y(b, b.nv()), dy(rows, b.nv());
+                    auto group
+                        = articulus::TangentGroup<T>(tangent_group).with_dq(pdq).with_dx(pdx);
                     run_native(b.mutex, release_gil, [&] {
                         simd::detail::mass_matvec_jvp(
-                            b.model(), b.workspace, pq, px, pdq, pdx, y.data(), dy.data());
+                            b.model(), b.workspace, pq, px, group, y.data(), dy.data());
                     });
                     return nb::make_tuple(y.object, dy.object);
                 },
-                "workspace"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "release_gil"_a = true);
+                "workspace"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "tangent_group"_a = 1,
+                "release_gil"_a = true);
             sub.def(
                 "_inverse_mass_matvec_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& dq, const In2<T>& dx,
-                    bool release_gil) {
+                    int tangent_group, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* px = input(b, x, b.nv(), "x");
-                    const T* pdq = input(b, dq, b.nv(), "dq");
-                    const T* pdx = input(b, dx, b.nv(), "dx");
-                    VecOut<T> z(b, b.nv()), dz(b, b.nv());
+                    if (tangent_group == 1) {
+                        const T* pdq = input(b, dq, b.nv(), "dq");
+                        const T* pdx = input(b, dx, b.nv(), "dx");
+                        VecOut<T> z(b, b.nv()), dz(b, b.nv());
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::detail::inverse_mass_matvec_jvp(
+                                b.model(), b.workspace, pq, px, pdq, pdx, z.data(), dz.data());
+                        });
+                        return nb::make_tuple(z.object, dz.object);
+                    }
+                    const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
+                    const T* pdx = group_input(b, tangent_group, dx, b.nv(), "dx");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    VecOut<T> z(b, b.nv()), dz(rows, b.nv());
+                    auto group
+                        = articulus::TangentGroup<T>(tangent_group).with_dq(pdq).with_dx(pdx);
                     run_native(b.mutex, release_gil, [&] {
                         simd::detail::inverse_mass_matvec_jvp(
-                            b.model(), b.workspace, pq, px, pdq, pdx, z.data(), dz.data());
+                            b.model(), b.workspace, pq, px, group, z.data(), dz.data());
                     });
                     return nb::make_tuple(z.object, dz.object);
                 },
-                "workspace"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "release_gil"_a = true);
+                "workspace"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "tangent_group"_a = 1,
+                "release_gil"_a = true);
             // Private (articulus.torch): inverse_mass_matvec also returning its factorization,
             // z and the parameter version in one array (as _aba_keep_factors, with z for a), and
             // inverse_mass_matvec_vjp from it.
@@ -4198,17 +4653,22 @@ namespace articulus_py
             sub.def(
                 "integrate_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& v, T dt, const In2<T>& dq, const In2<T>& dv,
-                    bool release_gil) {
-                    VecOut<T> next(b, b.nq()), dnext(b, b.nv());
+                    int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    require_shape(dq, rows, b.nv(), "dq");
+                    require_shape(dv, rows, b.nv(), "dv");
+                    VecOut<T> next(b, b.nq());
+                    Owned<T> dnext(rows * b.nv());
                     run_native(b.mutex, release_gil, [&] {
                         simd::integrate_jvp(b.model(), b.workspace, input(b, q, b.nq(), "q"),
-                            input(b, v, b.nv(), "v"), dt, input(b, dq, b.nv(), "dq"),
-                            input(b, dv, b.nv(), "dv"), next.data(), dnext.data());
+                            input(b, v, b.nv(), "v"), dt, dq.data(), dv.data(), next.data(),
+                            dnext.data(), tangent_group);
                     });
-                    return nb::make_tuple(next.object, dnext.object);
+                    return nb::make_tuple(next.object, make_matrix(dnext, rows, b.nv(), false));
                 },
                 "workspace"_a, "q"_a, "v"_a, "dt"_a, "dq"_a, "dv"_a, nb::kw_only(),
-                "release_gil"_a = true,
+                "tangent_group"_a = 1, "release_gil"_a = true,
                 "Forward-mode (JVP) companion to integrate: (q_next, dq_next), shapes (batch, nq) "
                 "and (batch, nv); dq and dq_next in the tangent layout of v.");
             sub.def(
@@ -4242,17 +4702,22 @@ namespace articulus_py
             sub.def(
                 "difference_jvp",
                 [](B& b, const In2<T>& q0, const In2<T>& q1, const In2<T>& dq0, const In2<T>& dq1,
-                    bool release_gil) {
-                    VecOut<T> v(b, b.nv()), dv(b, b.nv());
+                    int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    require_shape(dq0, rows, b.nv(), "dq0");
+                    require_shape(dq1, rows, b.nv(), "dq1");
+                    VecOut<T> v(b, b.nv());
+                    Owned<T> dv(rows * b.nv());
                     run_native(b.mutex, release_gil, [&] {
                         simd::difference_jvp(b.model(), b.workspace, input(b, q0, b.nq(), "q0"),
-                            input(b, q1, b.nq(), "q1"), input(b, dq0, b.nv(), "dq0"),
-                            input(b, dq1, b.nv(), "dq1"), v.data(), dv.data());
+                            input(b, q1, b.nq(), "q1"), dq0.data(), dq1.data(), v.data(), dv.data(),
+                            tangent_group);
                     });
-                    return nb::make_tuple(v.object, dv.object);
+                    return nb::make_tuple(v.object, make_matrix(dv, rows, b.nv(), false));
                 },
                 "workspace"_a, "q0"_a, "q1"_a, "dq0"_a, "dq1"_a, nb::kw_only(),
-                "release_gil"_a = true,
+                "tangent_group"_a = 1, "release_gil"_a = true,
                 "Forward-mode (JVP) companion to difference: (v, dv), each (batch, nv).");
             sub.def(
                 "difference_vjp",
@@ -4284,17 +4749,22 @@ namespace articulus_py
             sub.def(
                 "interpolate_jvp",
                 [](B& b, const In2<T>& q0, const In2<T>& q1, T alpha, const In2<T>& dq0,
-                    const In2<T>& dq1, T dalpha, bool release_gil) {
-                    VecOut<T> q(b, b.nq()), dq(b, b.nv());
+                    const In2<T>& dq1, T dalpha, int tangent_group, bool release_gil) {
+                    require(tangent_group >= 1, "tangent_group must be >= 1");
+                    const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    require_shape(dq0, rows, b.nv(), "dq0");
+                    require_shape(dq1, rows, b.nv(), "dq1");
+                    VecOut<T> q(b, b.nq());
+                    Owned<T> dq(rows * b.nv());
                     run_native(b.mutex, release_gil, [&] {
                         simd::interpolate_jvp(b.model(), b.workspace, input(b, q0, b.nq(), "q0"),
-                            input(b, q1, b.nq(), "q1"), alpha, input(b, dq0, b.nv(), "dq0"),
-                            input(b, dq1, b.nv(), "dq1"), dalpha, q.data(), dq.data());
+                            input(b, q1, b.nq(), "q1"), alpha, dq0.data(), dq1.data(), dalpha,
+                            q.data(), dq.data(), tangent_group);
                     });
-                    return nb::make_tuple(q.object, dq.object);
+                    return nb::make_tuple(q.object, make_matrix(dq, rows, b.nv(), false));
                 },
                 "workspace"_a, "q0"_a, "q1"_a, "alpha"_a, "dq0"_a, "dq1"_a, "dalpha"_a = T(0),
-                nb::kw_only(), "release_gil"_a = true,
+                nb::kw_only(), "tangent_group"_a = 1, "release_gil"_a = true,
                 "Forward-mode (JVP) companion to interpolate: (q, dq), shapes (batch, nq) and "
                 "(batch, nv); alpha and dalpha are shared by the batch.");
             sub.def(

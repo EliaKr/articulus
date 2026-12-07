@@ -540,7 +540,8 @@ namespace articulus::cuda::detail
         __device__ T tau(int body, int column) const
         {
             const int vi = model.v_index[body];
-            return vi >= 0 ? tau_input[coordinate_entry(vi + column)] : T(0);
+            return (vi >= 0 && tau_input != nullptr) ? tau_input[coordinate_entry(vi + column)]
+                                                     : T(0);
         }
 
         __device__ void store_acceleration(int body, int column, T value)
@@ -1130,12 +1131,12 @@ namespace articulus::cuda::detail
         // tangent inputs (see the scalar context).
         __device__ SpatialMotion<T> joint_motion_tangent(int body) const
         {
-            return joint_motion(body, dq_input);
+            return dq_input != nullptr ? joint_motion(body, dq_input) : SpatialMotion<T> { };
         }
 
         __device__ SpatialMotion<T> joint_velocity_tangent(int body) const
         {
-            return joint_motion(body, dv_input);
+            return dv_input != nullptr ? joint_motion(body, dv_input) : SpatialMotion<T> { };
         }
 
         // nullptr reads as a zero tangent (aba_jvp()/inverse_mass_matvec() use this:

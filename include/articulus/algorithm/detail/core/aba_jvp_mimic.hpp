@@ -252,15 +252,12 @@ namespace articulus::detail::algorithm_core
         forward_mass_solve_clustered(context);
     }
 
-    // Full aba_jvp() for a mimic model: assumes aba_clustered() has already run
-    // successfully on this context (U, D-factor/Dinv, Ub, Ustar, Dstar cached,
-    // a written), exactly as run_aba_mimic() leaves it.
-    template <class Context> ARTICULUS_HD void aba_jvp_tangent_clustered(Context& context)
+    // Pure linear tangent pass for a mimic model: assumes aba_clustered() AND
+    // aba_jvp_prepare_forces() have already run. Does not mutate primal state.
+    template <class Context>
+    ARTICULUS_HD void aba_jvp_tangent_clustered_from_forces(Context& context)
     {
         using T = typename Context::value_type;
-
-        initialize_rnea_forces(context);
-        propagate_rnea_forces(context);
 
         forward_velocities_jvp(context);
         forward_accelerations_jvp(context);
@@ -283,6 +280,15 @@ namespace articulus::detail::algorithm_core
         }
 
         solve_mass_clustered_from_aba_factors(context);
+    }
+
+    // Full aba_jvp() for a mimic model: assumes aba_clustered() has already run
+    // successfully on this context (U, D-factor/Dinv, Ub, Ustar, Dstar cached,
+    // a written), exactly as run_aba_mimic() leaves it.
+    template <class Context> ARTICULUS_HD void aba_jvp_tangent_clustered(Context& context)
+    {
+        aba_jvp_prepare_forces(context);
+        aba_jvp_tangent_clustered_from_forces(context);
     }
 
 } // namespace articulus::detail::algorithm_core

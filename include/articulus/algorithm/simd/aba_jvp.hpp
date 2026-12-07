@@ -28,6 +28,7 @@
 #include <articulus/algorithm/simd/aba.hpp>
 #include <articulus/algorithm/simd/detail/contacts.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 namespace articulus::simd
 {
@@ -129,6 +130,171 @@ namespace articulus::simd
             }
         }
 
+        template <bool HasMimic, class T, int Width>
+        void aba_jvp_group_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, const T* tau, const TangentGroup<T>& tangents, const T* external_forces,
+            T* a, T* da, const ContactForces<T>* contacts = nullptr)
+        {
+            const ContactSetView<T> contact_arrays = contact_view(contacts);
+            const int nv = model.nv();
+            const int count = tangents.count;
+            const int num_packs = workspace.packed_batch_size();
+            auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
+            const T* contact_tangents = tangents.d_contact_forces != nullptr
+                ? tangents.d_contact_forces
+                : (contacts != nullptr ? contacts->tangents : nullptr);
+
+            // Small-batch optimization: parallelize over (pack, j) when num_packs < CPU threads.
+            if constexpr (!HasMimic) {
+                if (contacts == nullptr && count > 1 && num_packs <= workspace.scratch_slots()
+                    && num_packs < workspace.tangent_group_thread_count(num_packs * count)) {
+                    const int tg_workers = workspace.tangent_group_thread_count(num_packs * count);
+                    workspace.ensure_tangent_group_workers(tg_workers);
+                    auto& jvp_storage = workspace.jvp_storage(tg_workers);
+                    const std::size_t u_stride = jvp_storage.tangent_u.size()
+                        / static_cast<std::size_t>(jvp_storage.workers);
+                    workspace.parallel_for(num_packs, [&](int packed_robot, int worker) {
+                        PackBlock<T, Width> block { workspace.pack_block(worker),
+                            packed_robot * Width, workspace.batch_size(),
+                            workspace.pack_block_end(worker) };
+                        KinematicsContext<T, Width, false, false> kin { model, workspace,
+                            block.input(q, model.nq()), packed_robot, worker };
+                        block.attach(kin);
+                        articulus::detail::algorithm_core::compute_transforms(kin);
+                        const T* pack_v = block.input(v, nv);
+                        const T* pack_tau = block.input(tau, nv);
+                        T* pack_a = block.output_uninitialized(nv);
+                        T* pack_tmp = block.output_uninitialized(nv);
+                        DynamicsContext<T, Width, false, false> context { model, workspace, pack_v,
+                            nullptr, packed_robot, external_forces, nullptr, pack_tau, pack_a };
+                        context.slot = worker;
+                        block.attach(context);
+                        articulus::detail::algorithm_core::forward_velocities(context);
+                        articulus::detail::algorithm_core::aba(
+                            context, workspace.root_acceleration(packed_robot));
+                        block.store(pack_a, a, nv);
+                        context.a_input = pack_a;
+                        context.da_input = nullptr;
+                        context.jvp_storage = &jvp_storage;
+                        context.tau_output = pack_tmp;
+                        articulus::detail::algorithm_core::aba_jvp_prepare_forces(context);
+                    });
+                    workspace.parallel_for_tangent_group(
+                        num_packs * count, [&](int task, int worker) {
+                            const int packed_robot = task / count;
+                            const int j = task % count;
+                            PackBlock<T, Width> block { workspace.pack_block(worker),
+                                packed_robot * Width, workspace.batch_size(),
+                                workspace.pack_block_end(worker) };
+                            const T* pack_v = block.input(v, nv);
+                            const T* pack_a = block.input(a, nv);
+                            T* pack_dq
+                                = tangents.dq != nullptr ? block.output_uninitialized(nv) : nullptr;
+                            T* pack_dv
+                                = tangents.dv != nullptr ? block.output_uninitialized(nv) : nullptr;
+                            T* pack_dtau = tangents.dtau != nullptr ? block.output_uninitialized(nv)
+                                                                    : nullptr;
+                            T* pack_da = block.output_uninitialized(nv);
+                            if (pack_dq != nullptr) {
+                                block.gather_group(tangents.dq, nv, count, j, pack_dq);
+                            }
+                            if (pack_dv != nullptr) {
+                                block.gather_group(tangents.dv, nv, count, j, pack_dv);
+                            }
+                            if (pack_dtau != nullptr) {
+                                block.gather_group(tangents.dtau, nv, count, j, pack_dtau);
+                            }
+                            DynamicsContext<T, Width, false, false> context { model, workspace,
+                                pack_v, pack_a, packed_robot, external_forces, nullptr, pack_dtau,
+                                nullptr };
+                            context.slot = worker;
+                            block.attach(context);
+                            context.jvp_storage = &jvp_storage;
+                            context.tangent_u_override = jvp_storage.tangent_u.data()
+                                + static_cast<std::size_t>(worker) * u_stride;
+                            context.dq_input = pack_dq;
+                            context.dv_input = pack_dv;
+                            context.da_input = nullptr;
+                            context.external_force_tangents = tangents.d_external_forces;
+                            context.dtau_output = pack_da;
+                            context.ddq_output = pack_da;
+                            context.tangent_group_count = count;
+                            context.tangent_group_index = j;
+                            articulus::detail::algorithm_core::aba_jvp_tangent_from_forces(context);
+                            context.poison(pack_da);
+                            block.scatter_group(pack_da, da, nv, count, j);
+                        });
+                    return;
+                }
+            }
+
+            auto& jvp_storage = workspace.jvp_storage();
+            for_each_block_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+                    const T* pack_v = block.input(v, nv);
+                    const T* pack_tau = block.input(tau, nv);
+                    T* pack_dq = tangents.dq != nullptr ? block.output_uninitialized(nv) : nullptr;
+                    T* pack_dv = tangents.dv != nullptr ? block.output_uninitialized(nv) : nullptr;
+                    T* pack_dtau
+                        = tangents.dtau != nullptr ? block.output_uninitialized(nv) : nullptr;
+                    T* pack_a = block.output_uninitialized(nv);
+                    T* pack_da = block.output_uninitialized(nv);
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_v,
+                        nullptr, packed_robot, external_forces, nullptr, pack_tau, pack_a };
+                    context.slot = worker;
+                    block.attach(context);
+                    attach_contacts(context, contacts, contact_arrays);
+                    if constexpr (HasMimic) {
+                        context.mimic_storage = clusters;
+                    }
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                    if constexpr (HasMimic) {
+                        articulus::detail::algorithm_core::aba_clustered(
+                            context, workspace.root_acceleration(packed_robot));
+                    } else {
+                        articulus::detail::algorithm_core::aba(
+                            context, workspace.root_acceleration(packed_robot));
+                    }
+                    block.store(pack_a, a, nv);
+
+                    // Prepare primal Newton-Euler forces once for all `count` tangents.
+                    context.a_input = pack_a;
+                    context.da_input = nullptr;
+                    context.jvp_storage = &jvp_storage;
+                    context.tau_output = pack_da;
+                    articulus::detail::algorithm_core::aba_jvp_prepare_forces(context);
+
+                    context.dq_input = pack_dq;
+                    context.dv_input = pack_dv;
+                    context.tau_input = pack_dtau;
+                    context.external_force_tangents = tangents.d_external_forces;
+                    context.contact_force_tangents = contact_tangents;
+                    context.dtau_output = pack_da;
+                    context.ddq_output = pack_da;
+                    context.tangent_group_count = count;
+                    for (int j = 0; j < count; ++j) {
+                        context.tangent_group_index = j;
+                        if (pack_dq != nullptr) {
+                            block.gather_group(tangents.dq, nv, count, j, pack_dq);
+                        }
+                        if (pack_dv != nullptr) {
+                            block.gather_group(tangents.dv, nv, count, j, pack_dv);
+                        }
+                        if (pack_dtau != nullptr) {
+                            block.gather_group(tangents.dtau, nv, count, j, pack_dtau);
+                        }
+                        if constexpr (HasMimic) {
+                            articulus::detail::algorithm_core::
+                                aba_jvp_tangent_clustered_from_forces(context);
+                        } else {
+                            articulus::detail::algorithm_core::aba_jvp_tangent_from_forces(context);
+                        }
+                        context.poison(pack_da);
+                        block.scatter_group(pack_da, da, nv, count, j);
+                    }
+                });
+        }
+
     } // namespace detail
 
     // clang-format off
@@ -214,6 +380,49 @@ namespace articulus::simd
     {
         simd::detail::aba_jvp_impl<true>(model, workspace, q, v, tau, dq, dv, dtau, external_forces,
             external_force_tangents, a, da, contacts);
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief Multi-tangent ABA JVP: factors primal `aba` and prepares primal Newton-Euler forces
+     * once per robot pack in L1 scratch, then evaluates `tangents.count` tangents per robot into
+     * `da` `(batch * count, nv)`.
+     */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void aba_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const TangentGroup<T>& tangents, const T* external_forces, T* a, T* da,
+        const ContactForces<T>* contacts = nullptr)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "SIMD aba_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        const auto n = static_cast<std::size_t>(workspace.batch_size());
+        articulus::detail::require_buffer(q, n * model.nq(), "q input");
+        articulus::detail::require_buffer(v, n * model.nv(), "v input");
+        articulus::detail::require_buffer(tau, n * model.nv(), "tau input");
+        articulus::detail::require_buffer(a, n * model.nv(), "a output");
+        articulus::detail::require_buffer(
+            da, n * static_cast<std::size_t>(tangents.count) * model.nv(), "da output");
+#endif
+        detail::validate_contacts(model, workspace, contacts);
+        workspace.invalidate_body_state();
+        if (model.num_mimic_joints() > 0) {
+            detail::aba_jvp_group_pass<true>(
+                model, workspace, q, v, tau, tangents, external_forces, a, da, contacts);
+        } else {
+            detail::aba_jvp_group_pass<false>(
+                model, workspace, q, v, tau, tangents, external_forces, a, da, contacts);
+        }
+    }
+
+    /** @overload */
+    template <class T, int Width = native_width_v<T>>
+    void aba_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const TangentGroup<T>& tangents, T* a, T* da)
+    {
+        aba_jvp(model, workspace, q, v, tau, tangents, static_cast<const T*>(nullptr), a, da);
     }
 
 } // namespace articulus::simd

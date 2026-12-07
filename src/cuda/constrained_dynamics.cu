@@ -5,8 +5,44 @@
 
 #include "detail/constrained_common.hpp"
 
+#include <stdexcept>
+
 namespace articulus::cuda
 {
+
+    namespace detail
+    {
+
+        // dst[(robot * count + j) * dims + i] = src[robot * dims + i]: each robot's row, count
+        // times (the primal of a tangent group's rows).
+        template <class T>
+        __global__ void repeat_rows_kernel(
+            const T* src, T* dst, std::size_t total, int dims, int count)
+        {
+            const std::size_t index
+                = static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+            if (index >= total) {
+                return;
+            }
+            const std::size_t row = index / static_cast<std::size_t>(dims);
+            const std::size_t robot = row / static_cast<std::size_t>(count);
+            dst[index] = src[robot * dims + index % static_cast<std::size_t>(dims)];
+        }
+
+        template <class T>
+        void repeat_rows(const T* src, T* dst, int robots, int dims, int count, cudaStream_t stream)
+        {
+            const std::size_t total = static_cast<std::size_t>(robots) * count * dims;
+            if (total == 0) {
+                return;
+            }
+            constexpr int block = 256;
+            const auto blocks = static_cast<unsigned>((total + block - 1) / block);
+            repeat_rows_kernel<T><<<blocks, block, 0, stream>>>(src, dst, total, dims, count);
+            check(cudaGetLastError(), "CUDA repeat rows kernel launch");
+        }
+
+    } // namespace detail
 
     namespace
     {
@@ -92,35 +128,116 @@ namespace articulus::cuda
         const ConstraintSettings<T>& settings, T* a, T* lambda, T* da, T* dlambda,
         const T* references, cudaStream_t stream)
     {
+        constrained_aba_jvp(model, batch, settings,
+            TangentGroup<T> { 1, batch.dq_data(), batch.dv_data(), batch.dtau_data() }, a, lambda,
+            da, dlambda, references, stream);
+    }
+
+    template <class T>
+    void constrained_aba_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, const TangentGroup<T>& tangents, T* a, T* lambda,
+        T* da, T* dlambda, const T* references, cudaStream_t stream)
+    {
         detail::require_constrained_contacts(model, batch, "CUDA constrained_aba_jvp");
         detail::validate_constrained_settings(settings);
+        if (tangents.count < 1) {
+            throw std::invalid_argument("CUDA constrained_aba_jvp: the tangent count must be >= 1");
+        }
         if (batch.batch_size() == 0) {
             return;
         }
-        detail::ConstraintAccess<T>::prepare(batch, false);
         detail::ConstraintArguments<T> arguments;
         arguments.settings = settings;
-        arguments.tau = batch.tau_data();
-        arguments.dq = batch.dq_data();
-        arguments.dv = batch.dv_data();
-        arguments.dtau = batch.dtau_data();
-        arguments.a = a;
-        arguments.lambda = lambda;
+        arguments.dq = tangents.dq;
+        arguments.dv = tangents.dv;
+        arguments.dtau = tangents.dtau;
         arguments.da = da;
         arguments.dlambda = dlambda;
-        arguments.references = references;
-        arguments.external_forces = detail::ConstraintAccess<T>::external_forces(batch);
-        arguments.external_force_tangents
-            = detail::ConstraintAccess<T>::external_force_tangents(batch);
-        if (settings.solver == ConstraintSolver::Direct) {
-            detail::attach_constraint_matrices(
-                arguments, detail::prepare_constraint_matrices(model, batch, stream, true));
-            detail::launch_constrained_direct<detail::constraint_dynamics_jvp>(model, batch,
-                batch.v_data(), arguments, stream, "CUDA constrained_aba_jvp (direct)");
-        } else {
-            detail::launch_constrained_recursive<detail::constraint_dynamics_jvp>(
-                model, batch, batch.v_data(), arguments, stream, "CUDA constrained_aba_jvp");
+        if (tangents.count == 1) {
+            detail::ConstraintAccess<T>::prepare(batch, false);
+            arguments.tau = batch.tau_data();
+            arguments.a = a;
+            arguments.lambda = lambda;
+            arguments.references = references;
+            arguments.external_forces = detail::ConstraintAccess<T>::external_forces(batch);
+            arguments.external_force_tangents = tangents.d_external_forces != nullptr
+                ? tangents.d_external_forces
+                : detail::ConstraintAccess<T>::external_force_tangents(batch);
+            if (settings.solver == ConstraintSolver::Direct) {
+                detail::attach_constraint_matrices(
+                    arguments, detail::prepare_constraint_matrices(model, batch, stream, true));
+                detail::launch_constrained_direct<detail::constraint_dynamics_jvp>(model, batch,
+                    batch.v_data(), arguments, stream, "CUDA constrained_aba_jvp (direct)");
+            } else {
+                detail::launch_constrained_recursive<detail::constraint_dynamics_jvp>(
+                    model, batch, batch.v_data(), arguments, stream, "CUDA constrained_aba_jvp");
+            }
+            detail::ConstraintAccess<T>::invalidate(batch);
+            return;
         }
+        // The primal once per robot, keeping its factors (and mu) and a; then one tangent per row
+        // of the tangent batch, on the factors of its robot.
+        const bool direct = settings.solver == ConstraintSolver::Direct;
+        const int count = tangents.count;
+        const int robots = batch.batch_size();
+        const int nv = batch.nv();
+        const int m = batch.contact_force_dimension();
+        Batch<T>& tangent = batch.tangent_batch(count);
+        detail::AbaFactorLayout<T> layout { };
+        articulus::detail::DirectFactorLayout<T> direct_layout { };
+        std::size_t kept_entries = 0;
+        if (direct) {
+            direct_layout = detail::direct_factor_layout(model, batch);
+            kept_entries = direct_layout.entries();
+        } else {
+            layout = detail::aba_factor_layout(batch);
+            kept_entries = layout.entries() + static_cast<std::size_t>(robots);
+        }
+        T* kept = tangent.scratch_device(detail::tangent_group_kept_slot, kept_entries);
+        detail::constrained_aba_keep_factors(
+            model, batch, settings, a, lambda, references, kept, stream);
+        const std::size_t rows = static_cast<std::size_t>(robots) * count;
+        T* a_rows = tangent.scratch_device(detail::tangent_group_a_slot, rows * nv);
+        T* lambda_rows = tangent.scratch_device(detail::tangent_group_lambda_slot, rows * m);
+        detail::repeat_rows(batch.q_data(), tangent.q_data(), robots, batch.nq(), count, stream);
+        detail::repeat_rows(batch.v_data(), tangent.v_data(), robots, nv, count, stream);
+        detail::repeat_rows(static_cast<const T*>(a), a_rows, robots, nv, count, stream);
+        detail::repeat_rows(static_cast<const T*>(lambda), lambda_rows, robots, m, count, stream);
+        T* reference_rows = nullptr;
+        if (references != nullptr) {
+            const int dims = 7 * batch.contact_count();
+            reference_rows
+                = tangent.scratch_device(detail::tangent_group_references_slot, rows * dims);
+            detail::repeat_rows(references, reference_rows, robots, dims, count, stream);
+        }
+        const T* ext_primal = detail::ConstraintAccess<T>::external_forces(batch);
+        T* ext_rows = nullptr;
+        if (ext_primal != nullptr) {
+            const int dims = 6 * batch.model_view().njoints;
+            ext_rows = tangent.tangent_row_scratch(rows * static_cast<std::size_t>(dims));
+            detail::repeat_rows(ext_primal, ext_rows, robots, dims, count, stream);
+        }
+        detail::ConstraintAccess<T>::prepare(tangent, false);
+        arguments.a = a_rows;
+        arguments.lambda = lambda_rows;
+        arguments.references = reference_rows;
+        arguments.external_forces = ext_rows;
+        arguments.external_force_tangents = tangents.d_external_forces;
+        arguments.kept = kept;
+        arguments.kept_group = count;
+        if (direct) {
+            detail::prepare_constraint_dense_only(tangent);
+            arguments.direct_layout = direct_layout;
+            detail::launch_constrained_direct<detail::constraint_dynamics_direct_jvp_kept>(model,
+                tangent, tangent.v_data(), arguments, stream,
+                "CUDA constrained_aba_jvp (direct tangent group)");
+        } else {
+            arguments.layout = layout;
+            detail::launch_constrained_recursive<detail::constraint_dynamics_jvp_kept>(model,
+                tangent, tangent.v_data(), arguments, stream,
+                "CUDA constrained_aba_jvp (tangent group)");
+        }
+        detail::ConstraintAccess<T>::invalidate(tangent);
         detail::ConstraintAccess<T>::invalidate(batch);
     }
 
@@ -466,6 +583,91 @@ namespace articulus::cuda
     }
 
     template <class T>
+    void impulse_dynamics_jvp(const DeviceModel<T>& model, Batch<T>& batch, T restitution,
+        const ConstraintSettings<T>& settings, const TangentGroup<T>& tangents, T* v_plus,
+        T* impulse, T* dv_plus, T* dimpulse, cudaStream_t stream)
+    {
+        detail::require_constrained_contacts(model, batch, "CUDA impulse_dynamics_jvp");
+        detail::validate_constrained_settings(settings);
+        if (tangents.count < 1) {
+            throw std::invalid_argument(
+                "CUDA impulse_dynamics_jvp: the tangent count must be >= 1");
+        }
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        detail::ConstraintArguments<T> arguments;
+        arguments.settings = settings;
+        arguments.restitution = restitution;
+        arguments.dq = tangents.dq;
+        arguments.dv = tangents.dv;
+        arguments.da = dv_plus;
+        arguments.dlambda = dimpulse;
+        if (tangents.count == 1) {
+            detail::ConstraintAccess<T>::prepare(batch, false);
+            arguments.a = v_plus;
+            arguments.lambda = impulse;
+            if (settings.solver == ConstraintSolver::Direct) {
+                detail::attach_constraint_matrices(
+                    arguments, detail::prepare_constraint_matrices(model, batch, stream, true));
+                detail::launch_constrained_direct<detail::constraint_impulses_jvp>(model, batch,
+                    batch.v_data(), arguments, stream, "CUDA impulse_dynamics_jvp (direct)");
+            } else {
+                detail::launch_constrained_recursive<detail::constraint_impulses_jvp>(
+                    model, batch, batch.v_data(), arguments, stream, "CUDA impulse_dynamics_jvp");
+            }
+            detail::ConstraintAccess<T>::invalidate(batch);
+            return;
+        }
+        const bool direct = settings.solver == ConstraintSolver::Direct;
+        const int count = tangents.count;
+        const int robots = batch.batch_size();
+        const int nv = batch.nv();
+        const int m = batch.contact_force_dimension();
+        Batch<T>& tangent = batch.tangent_batch(count);
+        detail::AbaFactorLayout<T> layout { };
+        articulus::detail::DirectFactorLayout<T> direct_layout { };
+        std::size_t kept_entries = 0;
+        if (direct) {
+            direct_layout = detail::direct_factor_layout(model, batch);
+            kept_entries = direct_layout.entries();
+        } else {
+            layout = detail::aba_factor_layout(batch);
+            kept_entries = layout.entries() + static_cast<std::size_t>(robots);
+        }
+        T* kept = tangent.scratch_device(detail::tangent_group_kept_slot, kept_entries);
+        detail::impulse_dynamics_keep_factors(
+            model, batch, restitution, settings, v_plus, impulse, kept, stream);
+        const std::size_t rows = static_cast<std::size_t>(robots) * count;
+        T* jump_rows = tangent.scratch_device(detail::tangent_group_a_slot, rows * nv);
+        T* impulse_rows = tangent.scratch_device(detail::tangent_group_lambda_slot, rows * m);
+        const T* kept_jump = direct ? direct_layout.a(kept) : layout.a(kept);
+        detail::repeat_rows(batch.q_data(), tangent.q_data(), robots, batch.nq(), count, stream);
+        detail::repeat_rows(batch.v_data(), tangent.v_data(), robots, nv, count, stream);
+        detail::repeat_rows(kept_jump, jump_rows, robots, nv, count, stream);
+        detail::repeat_rows(static_cast<const T*>(impulse), impulse_rows, robots, m, count, stream);
+        detail::ConstraintAccess<T>::prepare(tangent, false);
+        arguments.a = jump_rows;
+        arguments.lambda = impulse_rows;
+        arguments.kept = kept;
+        arguments.kept_group = count;
+        if (direct) {
+            detail::prepare_constraint_dense_only(tangent);
+            arguments.direct_layout = direct_layout;
+            detail::launch_constrained_direct<detail::constraint_impulses_direct_jvp_kept>(model,
+                tangent, tangent.v_data(), arguments, stream,
+                "CUDA impulse_dynamics_jvp (direct tangent group)");
+        } else {
+            arguments.layout = layout;
+            detail::launch_constrained_recursive<detail::constraint_impulses_jvp_kept>(model,
+                tangent, tangent.v_data(), arguments, stream,
+                "CUDA impulse_dynamics_jvp (tangent group)");
+        }
+        detail::ConstraintAccess<T>::invalidate(tangent);
+        detail::ConstraintAccess<T>::invalidate(batch);
+    }
+
+    template <class T>
     void impulse_dynamics_vjp(const DeviceModel<T>& model, Batch<T>& batch, T restitution,
         const ConstraintSettings<T>& settings, const T* v_plus_bar, const T* impulse_bar, T* v_plus,
         T* impulse, T* q_bar, T* v_bar, cudaStream_t stream)
@@ -525,6 +727,9 @@ namespace articulus::cuda
         const ConstraintSettings<T>&, T*, T*, const T*, cudaStream_t);                             \
     template void constrained_aba_jvp<T>(const DeviceModel<T>&, Batch<T>&,                         \
         const ConstraintSettings<T>&, T*, T*, T*, T*, const T*, cudaStream_t);                     \
+    template void constrained_aba_jvp<T>(const DeviceModel<T>&, Batch<T>&,                         \
+        const ConstraintSettings<T>&, const TangentGroup<T>&, T*, T*, T*, T*, const T*,            \
+        cudaStream_t);                                                                             \
     template void constrained_aba_vjp<T>(const DeviceModel<T>&, Batch<T>&,                         \
         const ConstraintSettings<T>&, const T*, const T*, T*, T*, T*, T*, T*, const T*,            \
         cudaStream_t);                                                                             \
@@ -532,9 +737,14 @@ namespace articulus::cuda
         const DeviceModel<T>&, Batch<T>&, T, const ConstraintSettings<T>&, T*, T*, cudaStream_t);  \
     template void impulse_dynamics_jvp<T>(const DeviceModel<T>&, Batch<T>&, T,                     \
         const ConstraintSettings<T>&, T*, T*, T*, T*, cudaStream_t);                               \
+    template void impulse_dynamics_jvp<T>(const DeviceModel<T>&, Batch<T>&, T,                     \
+        const ConstraintSettings<T>&, const TangentGroup<T>&, T*, T*, T*, T*, cudaStream_t);       \
     template void impulse_dynamics_vjp<T>(const DeviceModel<T>&, Batch<T>&, T,                     \
         const ConstraintSettings<T>&, const T*, const T*, T*, T*, T*, T*, cudaStream_t);           \
     template void delassus<T>(const DeviceModel<T>&, Batch<T>&, T*, T, cudaStream_t);
+
+    template void detail::repeat_rows<float>(const float*, float*, int, int, int, cudaStream_t);
+    template void detail::repeat_rows<double>(const double*, double*, int, int, int, cudaStream_t);
 
     ARTICULUS_CONSTRAINED_INSTANTIATIONS(float)
     ARTICULUS_CONSTRAINED_INSTANTIATIONS(double)

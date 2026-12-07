@@ -151,24 +151,20 @@ namespace articulus::detail::algorithm_core
         forward_mass_solve(context);
     }
 
-    // Full aba_jvp(): assumes aba()'s own passes (forward_velocities,
-    // initialize_aba, backward_aba, forward_aba) have already run
-    // successfully on this context, exactly as a real aba() call leaves it.
-    template <class Context> ARTICULUS_HD void aba_jvp_tangent(Context& context)
+    // Primal Newton-Euler force recompute at the ABA-consistent (q, v, a = a) point:
+    // populates context.force(body) once per robot so multiple tangents can reuse it.
+    template <class Context> ARTICULUS_HD void aba_jvp_prepare_forces(Context& context)
     {
-        using T = typename Context::value_type;
-
-        // aba()'s own primal pass never computes context.force(body) (the
-        // Newton-Euler force propagate_rnea_forces_jvp()'s backward transfer
-        // needs): initialize_aba()/backward_aba() build articulated_bias
-        // instead, a different (already-eliminated) quantity. Recompute it
-        // here at the ABA-consistent (q, v, a = a) point (context.a_input
-        // must already point at a; see aba_jvp.hpp). context.tau_output
-        // must point at a scratch buffer: its contents are discarded (RNEA
-        // recomputing the original tau here is merely a byproduct of needing
-        // force(body), not something this JVP reads back).
         initialize_rnea_forces(context);
         propagate_rnea_forces(context);
+    }
+
+    // Pure linear tangent pass of aba_jvp(): assumes aba() AND aba_jvp_prepare_forces() have
+    // already populated xup, velocity, acceleration, c, force, and the ABA factors (U, D, Dinv).
+    // Does not mutate any primal state, so multiple tangents may run back-to-back.
+    template <class Context> ARTICULUS_HD void aba_jvp_tangent_from_forces(Context& context)
+    {
+        using T = typename Context::value_type;
 
         // g = dtau_dq.dq + dtau_dv.dv, evaluated at the true (q, v, a):
         // rnea_jvp's own tangent pass, with da = 0 (joint_acceleration_tangent
@@ -197,6 +193,15 @@ namespace articulus::detail::algorithm_core
         }
 
         solve_mass_from_aba_factors(context);
+    }
+
+    // Full aba_jvp(): assumes aba()'s own passes (forward_velocities,
+    // initialize_aba, backward_aba, forward_aba) have already run
+    // successfully on this context, exactly as a real aba() call leaves it.
+    template <class Context> ARTICULUS_HD void aba_jvp_tangent(Context& context)
+    {
+        aba_jvp_prepare_forces(context);
+        aba_jvp_tangent_from_forces(context);
     }
 
 } // namespace articulus::detail::algorithm_core

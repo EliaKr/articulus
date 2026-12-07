@@ -316,6 +316,39 @@ namespace articulus::simd::detail
         }
     }
 
+    template <class T, int Width>
+    Pack<T, Width> load_robot_major_group(const T* source, int entry, int entries, int batch_size,
+        int base, int group_count, int group_index)
+    {
+        if (group_count == 1) {
+            return load_robot_major<T, Width>(source, entry, entries, batch_size, base);
+        }
+        std::array<T, Width> values { };
+        for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+            const std::size_t row
+                = static_cast<std::size_t>(base + lane) * group_count + group_index;
+            values[static_cast<std::size_t>(lane)] = source[row * entries + entry];
+        }
+        return Pack<T, Width>::load(values.data());
+    }
+
+    template <class T, int Width>
+    void store_robot_major_group(Pack<T, Width> value, T* destination, int entry, int entries,
+        int batch_size, int base, int group_count, int group_index)
+    {
+        if (group_count == 1) {
+            store_robot_major<T, Width>(value, destination, entry, entries, batch_size, base);
+            return;
+        }
+        std::array<T, Width> values { };
+        value.store(values.data());
+        for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+            const std::size_t row
+                = static_cast<std::size_t>(base + lane) * group_count + group_index;
+            destination[row * entries + entry] = values[static_cast<std::size_t>(lane)];
+        }
+    }
+
     // One pack's arrays, in a small lane-wise block owned by the worker: the recursions read and
     // update that block, and only the finished outputs reach the caller's robot-major arrays.
     template <class T, int Width> struct PackBlock
@@ -354,6 +387,45 @@ namespace articulus::simd::detail
         void store(const T* block, T* destination, int dimension) const
         {
             scatter_robots<T, Width>(block, dimension, base, lanes(), destination);
+        }
+
+        // Gather tangent `tangent` of each robot in this pack from a robot-major tangent group
+        // array of shape `(batch * count, dimension)` into a reusable lane-wise block.
+        void gather_group(const T* source, int dimension, int count, int tangent, T* block) const
+        {
+            const int active = lanes();
+            for (int entry = 0; entry < dimension; ++entry) {
+                for (int lane = 0; lane < active; ++lane) {
+                    const std::size_t row = static_cast<std::size_t>(base + lane) * count + tangent;
+                    block[static_cast<std::size_t>(entry) * Width + lane]
+                        = source[row * dimension + entry];
+                }
+                for (int lane = active; lane < Width; ++lane) {
+                    block[static_cast<std::size_t>(entry) * Width + lane] = T(0);
+                }
+            }
+        }
+
+        // Scatter a lane-wise block into tangent `tangent` of each robot in this pack in a
+        // robot-major tangent group output of shape `(batch * count, dimension)`.
+        void scatter_group(
+            const T* block, T* destination, int dimension, int count, int tangent) const
+        {
+            const int active = lanes();
+            for (int entry = 0; entry < dimension; ++entry) {
+                for (int lane = 0; lane < active; ++lane) {
+                    const std::size_t row = static_cast<std::size_t>(base + lane) * count + tangent;
+                    destination[row * dimension + entry]
+                        = block[static_cast<std::size_t>(entry) * Width + lane];
+                }
+            }
+        }
+
+        void zero(T* block, int dimension) const
+        {
+            for (int entry = 0; entry < dimension * Width; ++entry) {
+                block[entry] = T(0);
+            }
         }
 
         template <class Context> void attach(Context&) const { }

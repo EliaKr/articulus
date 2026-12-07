@@ -8,6 +8,7 @@
 // clang-format on
 
 #include <articulus/algorithm/cuda/contacts.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 namespace articulus::cuda
 {
@@ -29,6 +30,17 @@ namespace articulus::cuda
     void contact_acceleration_jvp(
         const DeviceModel<T>& model, Batch<T>& batch, T* r, T* dr, cudaStream_t stream = nullptr);
 
+    /** @brief Multi-tangent JVP of `contact_jacobian_transpose_matvec`. */
+    template <class T>
+    void contact_jacobian_transpose_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const TangentGroup<T>& tangents, const T* contact_force_tangents, T* y, T* dy,
+        cudaStream_t stream = nullptr);
+
+    /** @brief Multi-tangent JVP of `contact_acceleration`. */
+    template <class T>
+    void contact_acceleration_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const TangentGroup<T>& tangents, T* r, T* dr, cudaStream_t stream = nullptr);
+
     extern template void contact_jacobian_transpose_matvec_jvp<float>(
         const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
     extern template void contact_jacobian_transpose_matvec_jvp<double>(
@@ -37,5 +49,13 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
     extern template void contact_acceleration_jvp<double>(
         const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
+    extern template void contact_jacobian_transpose_matvec_jvp<float>(const DeviceModel<float>&,
+        Batch<float>&, const TangentGroup<float>&, const float*, float*, float*, cudaStream_t);
+    extern template void contact_jacobian_transpose_matvec_jvp<double>(const DeviceModel<double>&,
+        Batch<double>&, const TangentGroup<double>&, const double*, double*, double*, cudaStream_t);
+    extern template void contact_acceleration_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const TangentGroup<float>&, float*, float*, cudaStream_t);
+    extern template void contact_acceleration_jvp<double>(const DeviceModel<double>&,
+        Batch<double>&, const TangentGroup<double>&, double*, double*, cudaStream_t);
 
 } // namespace articulus::cuda

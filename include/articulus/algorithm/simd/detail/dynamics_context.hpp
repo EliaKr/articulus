@@ -62,7 +62,10 @@ namespace articulus::simd::detail
         const T* external_force_tangents { nullptr };
         T* dtau_output { nullptr };
         T* ddq_output { nullptr };
+        int tangent_group_count { 1 };
+        int tangent_group_index { 0 };
         typename Workspace<T, Width>::JvpStorage* jvp_storage { nullptr };
+        value_type* tangent_u_override { nullptr };
 
         // VJP (rnea_vjp/aba_vjp) scratch and cotangent inputs; only set by those
         // algorithms. tau_bar_input/acceleration_bar_input are batch-layout like
@@ -177,12 +180,19 @@ namespace articulus::simd::detail
 
         value_type articulated_u(int body, int column) const
         {
+            if (tangent_u_override != nullptr) {
+                return tangent_u_override[workspace.articulated_U_index(body, column, 0)];
+            }
             return workspace
                 .articulated_u_data()[workspace.articulated_U_index(body, column, scratch())];
         }
 
         void set_articulated_u(int body, int column, value_type value)
         {
+            if (tangent_u_override != nullptr) {
+                tangent_u_override[workspace.articulated_U_index(body, column, 0)] = value;
+                return;
+            }
             workspace.articulated_u_data()[workspace.articulated_U_index(body, column, scratch())]
                 = value;
         }
@@ -498,8 +508,9 @@ namespace articulus::simd::detail
         ARTICULUS_FORCEINLINE value_type tau(int body, int column) const
         {
             const int vi = model.v_index()[body];
-            return vi >= 0 ? load_pack_coordinate<T, Width>(tau_input, vi + column)
-                           : value_type { };
+            return (vi >= 0 && tau_input != nullptr)
+                ? load_pack_coordinate<T, Width>(tau_input, vi + column)
+                : value_type { };
         }
 
         // See core/joint_dynamics.hpp.
@@ -889,6 +900,11 @@ namespace articulus::simd::detail
 
         value_type contact_value(const T* array, int entry) const
         {
+            if (tangent_group_count > 1 && array == contact_force_tangents) {
+                return load_robot_major_group<T, Width>(array, entry, contact_set->force_dimension,
+                    workspace.batch_size(), packed_robot * Width, tangent_group_count,
+                    tangent_group_index);
+            }
             return load_robot_major<T, Width>(array, entry, contact_set->force_dimension,
                 workspace.batch_size(), packed_robot * Width);
         }
@@ -1196,8 +1212,15 @@ namespace articulus::simd::detail
         // tangent inputs (see the scalar context for why this already does the right
         // thing for a mimic body: its tangent reflects its source coordinate's own
         // tangent, weighted by the same multiplier as the primal).
-        motion_type joint_motion_tangent(int body) const { return joint_motion(body, dq_input); }
-        motion_type joint_velocity_tangent(int body) const { return joint_motion(body, dv_input); }
+        motion_type joint_motion_tangent(int body) const
+        {
+            return dq_input != nullptr ? joint_motion(body, dq_input) : motion_type { };
+        }
+
+        motion_type joint_velocity_tangent(int body) const
+        {
+            return dv_input != nullptr ? joint_motion(body, dv_input) : motion_type { };
+        }
 
         // nullptr reads as a zero tangent (aba_jvp()/inverse_mass_matvec() use this:
         // da = 0 there by construction).
@@ -1210,8 +1233,9 @@ namespace articulus::simd::detail
         {
             SpatialForce<value_type> result = external_force_tangents == nullptr
                 ? SpatialForce<value_type> { }
-                : load_external_force<T, Width>(external_force_tangents, body, model.num_bodies(),
-                      workspace.batch_size(), packed_robot * Width);
+                : load_external_force_group<T, Width>(external_force_tangents, body,
+                      model.num_bodies(), workspace.batch_size(), packed_robot * Width,
+                      tangent_group_count, tangent_group_index);
             if (contact_set != nullptr) {
                 result += contact_tangent(body);
             }

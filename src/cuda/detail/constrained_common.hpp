@@ -81,6 +81,14 @@ namespace articulus::cuda::detail
         constraint_dynamics_direct_vjp_kept,
         constraint_impulses_direct_keep,
         constraint_impulses_direct_vjp_kept,
+        // The recursive dynamics' tangents from kept factors: one tangent per row, the factors
+        // of robot row / kept_group (a tangent batch, Batch::tangent_batch).
+        constraint_dynamics_jvp_kept,
+        // The direct solver's counterpart, from kept dense factors.
+        constraint_dynamics_direct_jvp_kept,
+        // Impulses' tangents from kept factors (recursive and direct).
+        constraint_impulses_jvp_kept,
+        constraint_impulses_direct_jvp_kept,
     };
 
     // A recursive kernel's occupancy cache: the kept-factor kinds after the direct ones.
@@ -138,8 +146,10 @@ namespace articulus::cuda::detail
         bool project { };
         int* unconverged { };
         const int* only_if { };
-        // The kept factors, mu and a (algorithm/cuda/detail/constrained_factors.hpp).
+        // The kept factors, mu and a (algorithm/cuda/detail/constrained_factors.hpp); row `env`
+        // reads those of robot env / kept_group.
         T* kept { };
+        int kept_group { 1 };
         AbaFactorLayout<T> layout { };
         articulus::detail::DirectFactorLayout<T> direct_layout { };
     };

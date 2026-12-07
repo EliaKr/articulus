@@ -135,6 +135,111 @@ namespace articulus::cuda::detail
                 return;
             }
 
+            if constexpr (Kind == constraint_dynamics_direct_jvp_kept) {
+                // One tangent per row on the kept dense factors of robot row / kept_group (a
+                // tangent batch), with the row's own kinematics; a and lambda are the rows'.
+                T* own = workspace.constraint_dense
+                    + static_cast<std::size_t>(env) * workspace.constraint_dense_size;
+                auto scratch
+                    = dense::constraint_dense_layout(own, model, workspace.contact_set, settings);
+                dense::copy_direct_factors_soa<false>(scratch, arguments.direct_layout,
+                    arguments.kept, arguments.kept_group == 1 ? env : env / arguments.kept_group);
+                dense::ConstraintDirect<T> direct { scratch, nv, m };
+                T* vectors
+                    = own + dense::constraint_dense_size<T>(nv, m, workspace.contact_set.count);
+                T* b1 = vectors;
+                T* b2 = b1 + N;
+                T* x = b2 + K;
+                T* y = x + N;
+                auto context = make_constraint_context<T, HasMimic>(model, workspace, q, env, v,
+                    arguments.tau, arguments.a, arguments.references, &arguments);
+                core::forward_velocities(context);
+                context.dq_input = arguments.dq;
+                context.dv_input = arguments.dv;
+                T* rhs = constraint_vector_of(workspace, nv, 1);
+                core::constrained_aba_tangent_rhs(context, root, settings, arguments.a,
+                    arguments.lambda, arguments.dtau, constraint_vector_of(workspace, nv, 0), rhs,
+                    constraint_values_of(workspace, m, 0), constraint_values_of(workspace, m, 1));
+                constraint_gather(rhs, N, B, env, b1);
+                constraint_gather(constraint_values_of(workspace, m, 1), K, B, env, b2);
+                dense::direct_solve(direct, b1, b2, x, y);
+                if (dense::direct_singular(direct)) {
+                    constraint_gather(arguments.lambda, K, B, env, b2);
+                    dense::direct_multiplier_lift(direct, b2, b1);
+                    T* u_vec = constraint_vector_of(workspace, nv, 0);
+                    T* t_vals = constraint_values_of(workspace, m, 0);
+                    constraint_scatter(u_vec, N, B, env, b1, false);
+                    core::redundant_multiplier_local_tangent(
+                        context, u_vec, arguments.lambda, t_vals);
+                    constraint_gather(t_vals, K, B, env, b2);
+                    dense::direct_combine_range_and_nullspace(direct, y, b2, 1);
+                }
+                constraint_scatter(arguments.da, N, B, env, x, false);
+                constraint_scatter(arguments.dlambda, K, B, env, y, false);
+                return;
+            }
+
+            if constexpr (Kind == constraint_impulses_direct_jvp_kept) {
+                T* own = workspace.constraint_dense
+                    + static_cast<std::size_t>(env) * workspace.constraint_dense_size;
+                auto scratch
+                    = dense::constraint_dense_layout(own, model, workspace.contact_set, settings);
+                dense::copy_direct_factors_soa<false>(scratch, arguments.direct_layout,
+                    arguments.kept, arguments.kept_group == 1 ? env : env / arguments.kept_group);
+                dense::ConstraintDirect<T> direct { scratch, nv, m };
+                T* vectors
+                    = own + dense::constraint_dense_size<T>(nv, m, workspace.contact_set.count);
+                T* b1 = vectors;
+                T* b2 = b1 + N;
+                T* x = b2 + K;
+                T* y = x + N;
+                auto context = make_constraint_context<T, HasMimic>(
+                    model, workspace, q, env, v, nullptr, nullptr, nullptr);
+                core::forward_velocities(context);
+                T* jump = arguments.a;
+                T* w = constraint_vector_of(workspace, nv, 2);
+                T* zero = constraint_vector_of(workspace, nv, 3);
+                T* dw = constraint_vector_of(workspace, nv, 4);
+                const T scale = T(1) + arguments.restitution;
+                for (int i = 0; i < nv; ++i) {
+                    context.coordinate(w, i) = context.coordinate(jump, i)
+                        + scale * context.coordinate(const_cast<T*>(v), i);
+                    context.coordinate(zero, i) = T(0);
+                    context.coordinate(dw, i) = arguments.dv != nullptr
+                        ? scale * context.coordinate(const_cast<T*>(arguments.dv), i)
+                        : T(0);
+                }
+                context.v_input = zero;
+                context.dv_input = zero;
+                context.dq_input = arguments.dq;
+                T* rhs = constraint_vector_of(workspace, nv, 1);
+                core::impulse_dynamics_tangent_rhs(context, jump, arguments.lambda, w, dw,
+                    constraint_vector_of(workspace, nv, 0), rhs,
+                    constraint_values_of(workspace, m, 0), constraint_values_of(workspace, m, 1));
+                constraint_gather(rhs, N, B, env, b1);
+                constraint_gather(constraint_values_of(workspace, m, 1), K, B, env, b2);
+                dense::direct_solve(direct, b1, b2, x, y);
+                if (dense::direct_singular(direct)) {
+                    constraint_gather(arguments.lambda, K, B, env, b2);
+                    dense::direct_multiplier_lift(direct, b2, b1);
+                    T* u_vec = constraint_vector_of(workspace, nv, 0);
+                    T* t_vals = constraint_values_of(workspace, m, 0);
+                    constraint_scatter(u_vec, N, B, env, b1, false);
+                    core::redundant_multiplier_local_tangent(
+                        context, u_vec, arguments.lambda, t_vals);
+                    constraint_gather(t_vals, K, B, env, b2);
+                    dense::direct_combine_range_and_nullspace(direct, y, b2, 1);
+                }
+                if (arguments.dv != nullptr) {
+                    for (int i = 0; i < nv; ++i) {
+                        x[i] += context.coordinate(const_cast<T*>(arguments.dv), i);
+                    }
+                }
+                constraint_scatter(arguments.da, N, B, env, x, false);
+                constraint_scatter(arguments.dlambda, K, B, env, y, false);
+                return;
+            }
+
             auto context = make_constraint_context<T, HasMimic>(model, workspace, q, env, v,
                 impulse ? nullptr : arguments.tau, impulse ? nullptr : arguments.a,
                 impulse ? nullptr : arguments.references, impulse ? nullptr : &arguments);

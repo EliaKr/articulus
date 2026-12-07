@@ -232,4 +232,54 @@ namespace articulus::cuda
     template void coriolis_transpose_matvec_vjp<double>(
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
 
+    template <class T>
+    void coriolis_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const TangentGroup<T>& tangents, T* dy, cudaStream_t stream)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "CUDA coriolis_matvec_jvp");
+        if (!detail::begin_dynamics_product(model, batch)) {
+            return;
+        }
+        DynamicsProductArguments<T> arguments;
+        arguments.v = batch.v_data();
+        arguments.x = batch.a_data();
+        arguments.dq = tangents.dq;
+        arguments.dv = tangents.dv;
+        arguments.dx = tangents.dx;
+        arguments.y = batch.tau_data();
+        arguments.dy = dy;
+        detail::launch_dynamics_product_jvp_group<DynamicsProduct::coriolis_matvec_jvp>(
+            batch, arguments, tangents.count, stream);
+    }
+
+    template <class T>
+    void coriolis_transpose_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const TangentGroup<T>& tangents, T* dy, cudaStream_t stream)
+    {
+        articulus::detail::require_tangent_count(
+            tangents.count, "CUDA coriolis_transpose_matvec_jvp");
+        if (!detail::begin_dynamics_product(model, batch)) {
+            return;
+        }
+        DynamicsProductArguments<T> arguments;
+        arguments.v = batch.v_data();
+        arguments.x = batch.a_data();
+        arguments.dq = tangents.dq;
+        arguments.dv = tangents.dv;
+        arguments.dx = tangents.dx;
+        arguments.y = batch.tau_data();
+        arguments.dy = dy;
+        detail::launch_dynamics_product_jvp_group<DynamicsProduct::coriolis_transpose_matvec_jvp>(
+            batch, arguments, tangents.count, stream);
+    }
+
+    template void coriolis_matvec_jvp<float>(
+        const DeviceModel<float>&, Batch<float>&, const TangentGroup<float>&, float*, cudaStream_t);
+    template void coriolis_matvec_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const TangentGroup<double>&, double*, cudaStream_t);
+    template void coriolis_transpose_matvec_jvp<float>(
+        const DeviceModel<float>&, Batch<float>&, const TangentGroup<float>&, float*, cudaStream_t);
+    template void coriolis_transpose_matvec_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const TangentGroup<double>&, double*, cudaStream_t);
+
 } // namespace articulus::cuda

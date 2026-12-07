@@ -31,6 +31,7 @@
 #include <articulus/algorithm/mimic.hpp>
 #include <articulus/algorithm/nonlinear_effects.hpp>
 #include <articulus/algorithm/rnea.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 #include <articulus/algorithm/workspace.hpp>
 #include <articulus/batch/batch.hpp>
 #include <articulus/io/urdf.hpp>
