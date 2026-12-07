@@ -18,6 +18,7 @@
 #include <articulus/algorithm/contacts_vjp.hpp>
 #include <articulus/algorithm/coriolis_jvp.hpp>
 #include <articulus/algorithm/coriolis_vjp.hpp>
+#include <articulus/algorithm/detail/mass_matvec_jvp.hpp>
 #include <articulus/algorithm/energy_jvp.hpp>
 #include <articulus/algorithm/energy_vjp.hpp>
 #include <articulus/algorithm/frame_kinematics_jvp.hpp>
@@ -539,7 +540,8 @@ namespace articulus_py
                 },
                 "model"_a, "q"_a, "v"_a, "bodies"_a, "reference"_a = ReferenceFrame::Local,
                 nb::kw_only(), "workspace"_a = none,
-                "Time derivatives of several bodies' Jacobians in one pass, shape (bodies, 6, nv).");
+                "Time derivatives of several bodies' Jacobians in one pass, shape (bodies, 6, "
+                "nv).");
             m.def(
                 "frame_jacobian_time_derivative",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const std::vector<int>& frames,
@@ -557,7 +559,8 @@ namespace articulus_py
                 },
                 "model"_a, "q"_a, "v"_a, "frames"_a, "reference"_a = ReferenceFrame::Local,
                 nb::kw_only(), "workspace"_a = none,
-                "Time derivatives of several frames' Jacobians in one pass, shape (frames, 6, nv).");
+                "Time derivatives of several frames' Jacobians in one pass, shape (frames, 6, "
+                "nv).");
             m.def(
                 "body_velocity_derivatives",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, int body, ReferenceFrame reference,
@@ -1006,6 +1009,53 @@ namespace articulus_py
                 "Forward-mode (JVP) companion to rnea: (tau, dtau) for the tangent direction "
                 "(dq, dv, da).");
             m.def(
+                "rnea_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, const In2<T>& dq,
+                    const In2<T>& dv, const In2<T>& da,
+                    const std::optional<In2<T>>& external_forces,
+                    const std::optional<In3<T>>& external_force_tangents,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces,
+                    const std::optional<In2<T>>& contact_force_tangents, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    const std::size_t count = dq.shape(0);
+                    require(count >= 1, "tangent count must be >= 1");
+                    require_shape(dq, count, nv(h), "dq");
+                    require_shape(dv, count, nv(h), "dv");
+                    require_shape(da, count, nv(h), "da");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    require(!external_force_tangents
+                            || (external_force_tangents->shape(0) == count
+                                && external_force_tangents->shape(1) == bodies(h)
+                                && external_force_tangents->shape(2) == 6),
+                        "external_force_tangents must have shape (count, num_bodies, 6)");
+                    ExternalForces<T> external(h, external_forces);
+                    auto tau = vector_output<T>(nb::none(), nv(h));
+                    Owned<T> dtau(count * nv(h));
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, 1, count);
+                    auto group
+                        = articulus::TangentGroup<T>(static_cast<int>(count))
+                              .with_dq(dq.data())
+                              .with_dv(dv.data())
+                              .with_da(da.data())
+                              .with_external_forces(external_force_tangents
+                                      ? external_force_tangents->data()
+                                      : nullptr)
+                              .with_contact_forces(contact ? contact.forces.tangents : nullptr);
+                    const auto* c_ptr = contact ? &contact.forces : nullptr;
+                    articulus::rnea_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), a.data(), group, external.data,
+                        tau.data, dtau.data(), c_ptr);
+                    return nb::make_tuple(tau.object, make_matrix(dtau, count, nv(h), false));
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
+                "external_forces"_a = none, "external_force_tangents"_a = none, "contacts"_a = none,
+                "contact_forces"_a = none, "contact_force_tangents"_a = none, "workspace"_a = none,
+                "Multi-tangent JVP companion to rnea: (tau (nv,), dtau (count, nv)).");
+            m.def(
                 "mass_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, W* workspace,
                     const nb::object& out) {
@@ -1054,6 +1104,53 @@ namespace articulus_py
                 "contact_forces"_a = none, "contact_force_tangents"_a = none, "workspace"_a = none,
                 "Forward-mode (JVP) companion to aba: (a, da) for the tangent direction "
                 "(dq, dv, dtau).");
+            m.def(
+                "aba_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau, const In2<T>& dq,
+                    const In2<T>& dv, const In2<T>& dtau,
+                    const std::optional<In2<T>>& external_forces,
+                    const std::optional<In3<T>>& external_force_tangents,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces,
+                    const std::optional<In2<T>>& contact_force_tangents, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    const std::size_t count = dq.shape(0);
+                    require(count >= 1, "tangent count must be >= 1");
+                    require_shape(dq, count, nv(h), "dq");
+                    require_shape(dv, count, nv(h), "dv");
+                    require_shape(dtau, count, nv(h), "dtau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    require(!external_force_tangents
+                            || (external_force_tangents->shape(0) == count
+                                && external_force_tangents->shape(1) == bodies(h)
+                                && external_force_tangents->shape(2) == 6),
+                        "external_force_tangents must have shape (count, num_bodies, 6)");
+                    ExternalForces<T> external(h, external_forces);
+                    auto a = vector_output<T>(nb::none(), nv(h));
+                    Owned<T> da(count * nv(h));
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, 1, count);
+                    auto group
+                        = articulus::TangentGroup<T>(static_cast<int>(count))
+                              .with_dq(dq.data())
+                              .with_dv(dv.data())
+                              .with_dtau(dtau.data())
+                              .with_external_forces(external_force_tangents
+                                      ? external_force_tangents->data()
+                                      : nullptr)
+                              .with_contact_forces(contact ? contact.forces.tangents : nullptr);
+                    const auto* c_ptr = contact ? &contact.forces : nullptr;
+                    articulus::aba_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), tau.data(), group,
+                        external.data, a.data, da.data(), c_ptr);
+                    return nb::make_tuple(a.object, make_matrix(da, count, nv(h), false));
+                },
+                "model"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
+                "external_forces"_a = none, "external_force_tangents"_a = none, "contacts"_a = none,
+                "contact_forces"_a = none, "contact_force_tangents"_a = none, "workspace"_a = none,
+                "Multi-tangent JVP companion to aba: (a (nv,), da (count, nv)).");
             m.def(
                 "inverse_mass_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, W* workspace,
@@ -1377,6 +1474,40 @@ namespace articulus_py
                 "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "external_forces"_a = none,
                 "contacts"_a = none, "contact_forces"_a = none, "contact_force_tangents"_a = none,
                 "workspace"_a = none, "h and its tangent along (delta q,delta v).");
+            m.def(
+                "nonlinear_effects_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In2<T>& dq, const In2<T>& dv,
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces,
+                    const std::optional<In2<T>>& contact_force_tangents, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    const std::size_t count = dq.shape(0);
+                    require(count >= 1, "tangent count must be >= 1");
+                    require_shape(dq, count, nv(h), "dq");
+                    require_shape(dv, count, nv(h), "dv");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    ExternalForces<T> external(h, external_forces);
+                    Owned<T> y_out(nv(h));
+                    Owned<T> dy_out(count * nv(h));
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, 1, count);
+                    auto group
+                        = articulus::TangentGroup<T>(static_cast<int>(count))
+                              .with_dq(dq.data())
+                              .with_dv(dv.data())
+                              .with_contact_forces(contact ? contact.forces.tangents : nullptr);
+                    const auto* c_ptr = contact ? &contact.forces : nullptr;
+                    articulus::nonlinear_effects_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), group, external.data,
+                        y_out.data(), dy_out.data(), c_ptr);
+                    return nb::make_tuple(
+                        make_vector(y_out, nv(h)), make_matrix(dy_out, count, nv(h), false));
+                },
+                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "external_forces"_a = none,
+                "contacts"_a = none, "contact_forces"_a = none, "contact_force_tangents"_a = none,
+                "workspace"_a = none, "Multi-tangent JVP for nonlinear_effects.");
             m.def(
                 "nonlinear_effects_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& y_bar,
@@ -1923,6 +2054,23 @@ namespace articulus_py
                 "model"_a, "q"_a, "dq"_a, nb::kw_only(), "workspace"_a = none,
                 "(g, dg): g(q) and its tangent along dq.");
             m.def(
+                "generalized_gravity_jvp",
+                [](Handle& h, const In1<T>& q, const In2<T>& dq, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    const std::size_t count = dq.shape(0);
+                    require(count >= 1, "tangent count must be >= 1");
+                    require_shape(dq, count, nv(h), "dq");
+                    auto g = vector_output<T>(nb::none(), nv(h));
+                    Owned<T> dg(count * nv(h));
+                    auto group
+                        = articulus::TangentGroup<T>(static_cast<int>(count)).with_dq(dq.data());
+                    articulus::generalized_gravity_jvp(
+                        h.model, pick_workspace(h, workspace), q.data(), group, g.data, dg.data());
+                    return nb::make_tuple(g.object, make_matrix(dg, count, nv(h), false));
+                },
+                "model"_a, "q"_a, "dq"_a, nb::kw_only(), "workspace"_a = none,
+                "Multi-tangent JVP for generalized_gravity: (g (nv,), dg (count, nv)).");
+            m.def(
                 "generalized_gravity_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& g_bar, W* workspace) {
                     require_size(q, nq(h), "q");
@@ -2171,6 +2319,128 @@ namespace articulus_py
                 "model"_a, "q"_a, "dq"_a, nb::kw_only(), "workspace"_a = none,
                 "(com, dcom): the world center of mass and its tangent J_com(q) dq along dq.");
             m.def(
+                "center_of_mass_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    articulus::Vec3<T> com, vel, dcom, dvel;
+                    articulus::center_of_mass_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), dq.data(), dv.data(), com, vel,
+                        dcom, dvel);
+                    Owned<T> p(3), pv(3), dp(3), dpv(3);
+                    for (int i = 0; i < 3; ++i) {
+                        p.data()[i] = com[i];
+                        pv.data()[i] = vel[i];
+                        dp.data()[i] = dcom[i];
+                        dpv.data()[i] = dvel[i];
+                    }
+                    return nb::make_tuple(make_vector(p, 3), make_vector(pv, 3), make_vector(dp, 3),
+                        make_vector(dpv, 3));
+                },
+                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "workspace"_a = none,
+                "(com, vel, dcom, dvel): fused JVP of center_of_mass(q, v).");
+            m.def(
+                "center_of_mass_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, const In1<T>& dq,
+                    const In1<T>& dv, const In1<T>& da, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(da, nv(h), "da");
+                    articulus::Vec3<T> com, vel, acc, dcom, dvel, dacc;
+                    articulus::center_of_mass_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), a.data(), dq.data(), dv.data(),
+                        da.data(), com, vel, acc, dcom, dvel, dacc);
+                    Owned<T> p(3), pv(3), pa(3), dp(3), dpv(3), dpa(3);
+                    for (int i = 0; i < 3; ++i) {
+                        p.data()[i] = com[i];
+                        pv.data()[i] = vel[i];
+                        pa.data()[i] = acc[i];
+                        dp.data()[i] = dcom[i];
+                        dpv.data()[i] = dvel[i];
+                        dpa.data()[i] = dacc[i];
+                    }
+                    return nb::make_tuple(make_vector(p, 3), make_vector(pv, 3), make_vector(pa, 3),
+                        make_vector(dp, 3), make_vector(dpv, 3), make_vector(dpa, 3));
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
+                "workspace"_a = none,
+                "(com, vel, acc, dcom, dvel, dacc): fused JVP of center_of_mass(q, v, a).");
+            m.def(
+                "mass_matvec_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& dq, const In1<T>& dx,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(x, nv(h), "x");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dx, nv(h), "dx");
+                    auto y = vector_output<T>(nb::none(), nv(h));
+                    auto dy = vector_output<T>(nb::none(), nv(h));
+                    articulus::detail::mass_matvec_jvp(h.model.view(), pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), x.data(), dq.data(), dx.data(), y.data,
+                        dy.data);
+                    return nb::make_tuple(y.object, dy.object);
+                },
+                "model"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "workspace"_a = none,
+                "(y, dy) for y = M(q) x along (dq, dx).");
+            m.def(
+                "inverse_mass_matvec_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& dq, const In1<T>& dx,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(x, nv(h), "x");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dx, nv(h), "dx");
+                    auto z = vector_output<T>(nb::none(), nv(h));
+                    auto dz = vector_output<T>(nb::none(), nv(h));
+                    articulus::detail::inverse_mass_matvec_jvp(h.model.view(),
+                        pick_workspace(h, workspace), pick_jvp(h, workspace), q.data(), x.data(),
+                        dq.data(), dx.data(), z.data, dz.data);
+                    return nb::make_tuple(z.object, dz.object);
+                },
+                "model"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "workspace"_a = none,
+                "(z, dz) for z = M(q)^-1 x along (dq, dx).");
+            m.def(
+                "potential_energy_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(dq, nv(h), "dq");
+                    std::vector<T> q_bar(nv(h));
+                    const T V = articulus::potential_energy(
+                        h.model, pick_workspace(h, workspace), q.data(), q_bar.data());
+                    T dV = T(0);
+                    for (std::size_t i = 0; i < nv(h); ++i) {
+                        dV += q_bar[i] * dq.data()[i];
+                    }
+                    return nb::make_tuple(V, dV);
+                },
+                "model"_a, "q"_a, "dq"_a, nb::kw_only(), "workspace"_a = none,
+                "(V, dV): potential energy and its directional derivative along dq.");
+            m.def(
+                "kinetic_energy_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    std::vector<T> q_bar(nv(h)), v_bar(nv(h));
+                    const T E = articulus::kinetic_energy(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), q_bar.data(), v_bar.data());
+                    T dE = T(0);
+                    for (std::size_t i = 0; i < nv(h); ++i) {
+                        dE += q_bar[i] * dq.data()[i] + v_bar[i] * dv.data()[i];
+                    }
+                    return nb::make_tuple(E, dE);
+                },
+                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "workspace"_a = none,
+                "(T, dT): kinetic energy and its directional derivative along (dq, dv).");
+            m.def(
                 "center_of_mass_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& com_bar, W* workspace) {
                     require_size(q, nq(h), "q");
@@ -2182,6 +2452,62 @@ namespace articulus_py
                 },
                 "model"_a, "q"_a, "com_bar"_a, nb::kw_only(), "workspace"_a = none,
                 "J_com(q)^T com_bar, without assembling the Jacobian.");
+            m.def(
+                "center_of_mass_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v,
+                    const std::optional<In1<T>>& com_bar, const std::optional<In1<T>>& velocity_bar,
+                    W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    if (com_bar) {
+                        require_size(*com_bar, 3, "com_bar");
+                    }
+                    if (velocity_bar) {
+                        require_size(*velocity_bar, 3, "velocity_bar");
+                    }
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::center_of_mass_vjp(h.model, pick_workspace(h, workspace), q.data(),
+                        v.data(), com_bar ? com_bar->data() : nullptr,
+                        velocity_bar ? velocity_bar->data() : nullptr, q_bar.data, v_bar.data);
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "model"_a, "q"_a, "v"_a, "com_bar"_a = nb::none(), "velocity_bar"_a = nb::none(),
+                nb::kw_only(), "workspace"_a = none,
+                "(q_bar, v_bar) cotangents of (com, com_velocity) in (q, v).");
+            m.def(
+                "center_of_mass_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
+                    const std::optional<In1<T>>& com_bar, const std::optional<In1<T>>& velocity_bar,
+                    const std::optional<In1<T>>& acceleration_bar, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    if (com_bar) {
+                        require_size(*com_bar, 3, "com_bar");
+                    }
+                    if (velocity_bar) {
+                        require_size(*velocity_bar, 3, "velocity_bar");
+                    }
+                    if (acceleration_bar) {
+                        require_size(*acceleration_bar, 3, "acceleration_bar");
+                    }
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    auto a_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::center_of_mass_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), v.data(), a.data(),
+                        com_bar ? com_bar->data() : nullptr,
+                        velocity_bar ? velocity_bar->data() : nullptr,
+                        acceleration_bar ? acceleration_bar->data() : nullptr, q_bar.data,
+                        v_bar.data, a_bar.data);
+                    return nb::make_tuple(q_bar.object, v_bar.object, a_bar.object);
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, "com_bar"_a = nb::none(),
+                "velocity_bar"_a = nb::none(), "acceleration_bar"_a = nb::none(), nb::kw_only(),
+                "workspace"_a = none,
+                "(q_bar, v_bar, a_bar) cotangents of (com, com_velocity, com_acceleration) in "
+                "(q, v, a).");
             m.def(
                 "rnea_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
@@ -2518,6 +2844,56 @@ namespace articulus_py
                 "(a, lambda, da, dlambda, result): constrained_aba and its tangent along (dq, dv, "
                 "dtau); the references are constants.");
             m.def(
+                "constrained_aba_jvp",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& tau, const In2<T>& dq, const In2<T>& dv,
+                    const In2<T>& dtau, const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& references,
+                    const std::optional<In1<T>>& lambda_guess,
+                    const std::optional<In2<T>>& external_forces,
+                    const std::optional<In3<T>>& external_force_tangents, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    const std::size_t count = dq.shape(0);
+                    require(count >= 1, "tangent count must be >= 1");
+                    require_shape(dq, count, nv(h), "dq");
+                    require_shape(dv, count, nv(h), "dv");
+                    require_shape(dtau, count, nv(h), "dtau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    require(!external_force_tangents
+                            || (external_force_tangents->shape(0) == count
+                                && external_force_tangents->shape(1) == bodies(h)
+                                && external_force_tangents->shape(2) == 6),
+                        "external_force_tangents must have shape (count, num_bodies, 6)");
+                    const ExternalForces<T> wrenches(h, external_forces);
+                    auto a = vector_output<T>(nb::none(), nv(h));
+                    auto lambda = vector_output<T>(nb::none(), rows_of(contacts));
+                    Owned<T> da(count * nv(h));
+                    Owned<T> dlambda(count * rows_of(contacts));
+                    const auto s = with_guess(contacts, settings, lambda_guess, lambda.data,
+                        "lambda_guess must have shape (force_dimension,)");
+                    auto group = articulus::TangentGroup<T>(static_cast<int>(count))
+                                     .with_dq(dq.data())
+                                     .with_dv(dv.data())
+                                     .with_dtau(dtau.data())
+                                     .with_external_forces(external_force_tangents
+                                             ? external_force_tangents->data()
+                                             : nullptr);
+                    const auto result = articulus::constrained_aba_jvp(h.model,
+                        pick_workspace(h, workspace), pick_jvp(h, workspace), contacts, q.data(),
+                        v.data(), tau.data(), group, s, a.data, lambda.data, da.data(),
+                        dlambda.data(), refs(contacts, references), wrenches.data);
+                    return nb::make_tuple(a.object, lambda.object,
+                        make_matrix(da, count, nv(h), false),
+                        make_matrix(dlambda, count, rows_of(contacts), false),
+                        PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a,
+                nb::kw_only(), "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
+                "external_forces"_a = none, "external_force_tangents"_a = none,
+                "workspace"_a = none, "Multi-tangent constrained_aba_jvp.");
+            m.def(
                 "constrained_aba_vjp",
                 [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
                     const In1<T>& v, const In1<T>& tau, const In1<T>& a_bar,
@@ -2640,6 +3016,39 @@ namespace articulus_py
                 "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
                 "workspace"_a = none,
                 "(v_plus, impulse, dv_plus, dimpulse, result): impulse_dynamics and its tangent.");
+            m.def(
+                "impulse_dynamics_jvp",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In2<T>& dq, const In2<T>& dv, T restitution,
+                    const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& impulse_guess, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    const std::size_t count = dq.shape(0);
+                    require(count >= 1, "tangent count must be >= 1");
+                    require_shape(dq, count, nv(h), "dq");
+                    require_shape(dv, count, nv(h), "dv");
+                    auto v_plus = vector_output<T>(nb::none(), nv(h));
+                    auto impulse = vector_output<T>(nb::none(), rows_of(contacts));
+                    Owned<T> dv_plus(count * nv(h));
+                    Owned<T> dimpulse(count * rows_of(contacts));
+                    const auto s = with_guess(contacts, settings, impulse_guess, impulse.data,
+                        "impulse_guess must have shape (force_dimension,)");
+                    auto group = articulus::TangentGroup<T>(static_cast<int>(count))
+                                     .with_dq(dq.data())
+                                     .with_dv(dv.data());
+                    const auto result
+                        = articulus::impulse_dynamics_jvp(h.model, pick_workspace(h, workspace),
+                            pick_jvp(h, workspace), contacts, q.data(), v.data(), restitution,
+                            group, s, v_plus.data, impulse.data, dv_plus.data(), dimpulse.data());
+                    return nb::make_tuple(v_plus.object, impulse.object,
+                        make_matrix(dv_plus, count, nv(h), false),
+                        make_matrix(dimpulse, count, rows_of(contacts), false),
+                        PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(),
+                "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
+                "workspace"_a = none, "Multi-tangent impulse_dynamics_jvp.");
             m.def(
                 "impulse_dynamics_vjp",
                 [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,

@@ -36,6 +36,25 @@ namespace articulus::cuda
         }
 
         template <class T, bool HasMimic>
+        __global__ void centroidal_map_jvp_tangent_group_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> primal_ws, BatchWorkspaceView<T> tangent_ws, int count,
+            const T* dq, T* map_tangent, T* inertia_tangent)
+        {
+            const int row = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (row >= tangent_ws.batch_size) {
+                return;
+            }
+            detail::DynamicsContext<T, HasMimic> context { model, tangent_ws, nullptr, nullptr, row,
+                nullptr, nullptr };
+            context.primal_Xup = primal_ws.Xup;
+            context.primal_batch_size = primal_ws.batch_size;
+            context.primal_group = count;
+            context.frame_blocks = 1;
+            articulus::detail::algorithm_core::centroidal_map_columns(context, dq,
+                static_cast<T*>(nullptr), map_tangent, static_cast<T*>(nullptr), inertia_tangent);
+        }
+
+        template <class T, bool HasMimic>
         __global__ void centroidal_dynamics_derivatives_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a, T* dh_dq,
             T* dhdot_dq, T* dhdot_dv, T* dhdot_da)
@@ -616,5 +635,188 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     template void centroidal_map_time_variation_transpose_matvec_vjp<double>(
         const DeviceModel<double>&, Batch<double>&, const double*, double*, cudaStream_t);
+
+    template <class T>
+    void centroidal_momentum_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const TangentGroup<T>& tangents, T* h, T* dh, cudaStream_t stream)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "CUDA centroidal_momentum_jvp");
+        if (!detail::begin_dynamics_product(model, batch)) {
+            return;
+        }
+        DynamicsProductArguments<T> arguments;
+        arguments.x = batch.v_data();
+        arguments.dq = tangents.dq;
+        arguments.dx = tangents.dv;
+        arguments.h = h;
+        arguments.dh = dh;
+        detail::launch_dynamics_product_jvp_group<DynamicsProduct::centroidal_momentum_jvp>(
+            batch, arguments, tangents.count, stream);
+    }
+
+    template <class T>
+    void centroidal_map_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const TangentGroup<T>& tangents, T* h, T* dh, cudaStream_t stream)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "CUDA centroidal_map_matvec_jvp");
+        if (!detail::begin_dynamics_product(model, batch)) {
+            return;
+        }
+        DynamicsProductArguments<T> arguments;
+        arguments.x = batch.a_data();
+        arguments.dq = tangents.dq;
+        arguments.dx = tangents.dx;
+        arguments.h = h;
+        arguments.dh = dh;
+        detail::launch_dynamics_product_jvp_group<DynamicsProduct::centroidal_momentum_jvp>(
+            batch, arguments, tangents.count, stream);
+    }
+
+    template <class T>
+    void centroidal_map_transpose_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const T* f, const TangentGroup<T>& tangents, T* dy, cudaStream_t stream)
+    {
+        articulus::detail::require_tangent_count(
+            tangents.count, "CUDA centroidal_map_transpose_matvec_jvp");
+        if (!detail::begin_dynamics_product(model, batch)) {
+            return;
+        }
+        DynamicsProductArguments<T> arguments;
+        arguments.f = f;
+        arguments.dq = tangents.dq;
+        arguments.df = tangents.df;
+        arguments.y = batch.tau_data();
+        arguments.dy = dy;
+        detail::launch_dynamics_product_jvp_group<
+            DynamicsProduct::centroidal_map_transpose_matvec_jvp>(
+            batch, arguments, tangents.count, stream);
+    }
+
+    template <class T>
+    void centroidal_momentum_time_variation_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const TangentGroup<T>& tangents, T* dh, T* ddh, cudaStream_t stream)
+    {
+        articulus::detail::require_tangent_count(
+            tangents.count, "CUDA centroidal_momentum_time_variation_jvp");
+        if (!detail::begin_dynamics_product(model, batch)) {
+            return;
+        }
+        DynamicsProductArguments<T> arguments;
+        arguments.v = batch.v_data();
+        arguments.a = batch.a_data();
+        arguments.dq = tangents.dq;
+        arguments.dv = tangents.dv;
+        arguments.da = tangents.da;
+        arguments.h = dh;
+        arguments.dh = ddh;
+        detail::launch_dynamics_product_jvp_group<
+            DynamicsProduct::centroidal_momentum_time_variation_jvp>(
+            batch, arguments, tangents.count, stream);
+    }
+
+    template <class T>
+    void centroidal_map_time_variation_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const TangentGroup<T>& tangents, T* h, T* dh, cudaStream_t stream)
+    {
+        articulus::detail::require_tangent_count(
+            tangents.count, "CUDA centroidal_map_time_variation_matvec_jvp");
+        if (!detail::begin_dynamics_product(model, batch)) {
+            return;
+        }
+        DynamicsProductArguments<T> arguments;
+        arguments.v = batch.v_data();
+        arguments.x = batch.a_data();
+        arguments.dq = tangents.dq;
+        arguments.dv = tangents.dv;
+        arguments.dx = tangents.dx;
+        arguments.h = h;
+        arguments.dh = dh;
+        detail::launch_dynamics_product_jvp_group<DynamicsProduct::centroidal_map_rate_matvec_jvp>(
+            batch, arguments, tangents.count, stream);
+    }
+
+    template <class T>
+    void centroidal_map_time_variation_transpose_matvec_jvp(const DeviceModel<T>& model,
+        Batch<T>& batch, const T* f, const TangentGroup<T>& tangents, T* dy, cudaStream_t stream)
+    {
+        articulus::detail::require_tangent_count(
+            tangents.count, "CUDA centroidal_map_time_variation_transpose_matvec_jvp");
+        if (!detail::begin_dynamics_product(model, batch)) {
+            return;
+        }
+        DynamicsProductArguments<T> arguments;
+        arguments.v = batch.v_data();
+        arguments.f = f;
+        arguments.dq = tangents.dq;
+        arguments.dv = tangents.dv;
+        arguments.df = tangents.df;
+        arguments.y = batch.tau_data();
+        arguments.dy = dy;
+        detail::launch_dynamics_product_jvp_group<
+            DynamicsProduct::centroidal_map_rate_transpose_matvec_jvp>(
+            batch, arguments, tangents.count, stream);
+    }
+
+    template <class T>
+    void centroidal_map_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const TangentGroup<T>& tangents, T* map, T* map_tangent, T* inertia, T* inertia_tangent,
+        cudaStream_t stream)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "CUDA centroidal_map_jvp");
+        centroidal_map_jvp(
+            model, batch, map, static_cast<T*>(nullptr), inertia, static_cast<T*>(nullptr), stream);
+        if (batch.batch_size() == 0 || (map_tangent == nullptr && inertia_tangent == nullptr)) {
+            return;
+        }
+        const int count = tangents.count;
+        if (map_tangent != nullptr) {
+            const std::size_t bytes = static_cast<std::size_t>(batch.model_view().nv) * 6
+                * static_cast<std::size_t>(batch.batch_size()) * static_cast<std::size_t>(count)
+                * sizeof(T);
+            detail::check(
+                cudaMemsetAsync(map_tangent, 0, bytes, stream), "cudaMemsetAsync map tangent");
+        }
+        Batch<T>& tangent = batch.tangent_batch(count);
+        detail::DynamicsProductAccess<T>::ensure_world_transform_storage(tangent);
+        const bool mimic = batch.model_view().nmimic > 0;
+        const auto kernel = mimic ? centroidal_map_jvp_tangent_group_kernel<T, true>
+                                  : centroidal_map_jvp_tangent_group_kernel<T, false>;
+        constexpr int block = 128;
+        const unsigned blocks = static_cast<unsigned>((tangent.batch_size() + block - 1) / block);
+        kernel<<<blocks, block, 0, stream>>>(tangent.model_view(), batch.workspace_view(),
+            tangent.workspace_view(), count, tangents.dq, map_tangent, inertia_tangent);
+        detail::check(cudaGetLastError(), "centroidal map JVP tangent group kernel launch");
+    }
+
+    template void centroidal_momentum_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const TangentGroup<float>&, float*, float*, cudaStream_t);
+    template void centroidal_momentum_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const TangentGroup<double>&, double*, double*, cudaStream_t);
+    template void centroidal_map_matvec_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const TangentGroup<float>&, float*, float*, cudaStream_t);
+    template void centroidal_map_matvec_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const TangentGroup<double>&, double*, double*, cudaStream_t);
+    template void centroidal_map_transpose_matvec_jvp<float>(const DeviceModel<float>&,
+        Batch<float>&, const float*, const TangentGroup<float>&, float*, cudaStream_t);
+    template void centroidal_map_transpose_matvec_jvp<double>(const DeviceModel<double>&,
+        Batch<double>&, const double*, const TangentGroup<double>&, double*, cudaStream_t);
+    template void centroidal_momentum_time_variation_jvp<float>(const DeviceModel<float>&,
+        Batch<float>&, const TangentGroup<float>&, float*, float*, cudaStream_t);
+    template void centroidal_momentum_time_variation_jvp<double>(const DeviceModel<double>&,
+        Batch<double>&, const TangentGroup<double>&, double*, double*, cudaStream_t);
+    template void centroidal_map_time_variation_matvec_jvp<float>(const DeviceModel<float>&,
+        Batch<float>&, const TangentGroup<float>&, float*, float*, cudaStream_t);
+    template void centroidal_map_time_variation_matvec_jvp<double>(const DeviceModel<double>&,
+        Batch<double>&, const TangentGroup<double>&, double*, double*, cudaStream_t);
+    template void centroidal_map_time_variation_transpose_matvec_jvp<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, const TangentGroup<float>&, float*,
+        cudaStream_t);
+    template void centroidal_map_time_variation_transpose_matvec_jvp<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, const TangentGroup<double>&,
+        double*, cudaStream_t);
+    template void centroidal_map_jvp<float>(const DeviceModel<float>&, Batch<float>&,
+        const TangentGroup<float>&, float*, float*, float*, float*, cudaStream_t);
+    template void centroidal_map_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const TangentGroup<double>&, double*, double*, double*, double*, cudaStream_t);
 
 } // namespace articulus::cuda

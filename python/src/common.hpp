@@ -674,10 +674,10 @@ namespace articulus_py
         articulus::ContactForces<T> forces { };
         std::size_t count { };
 
-        template <class Array>
+        template <class ValueArray, class TangentArray>
         ContactArguments(const articulus::ContactSet<T>* contacts,
-            const std::optional<Array>& values, const std::optional<Array>& tangents,
-            std::size_t robots = 1) :
+            const std::optional<ValueArray>& values, const std::optional<TangentArray>& tangents,
+            std::size_t robots = 1, std::size_t tangent_group = 1) :
             set(contacts)
         {
             require(set != nullptr || (!values && !tangents),
@@ -688,8 +688,8 @@ namespace articulus_py
             count = static_cast<std::size_t>(set->force_dimension()) * robots;
             require(!values || values->size() == count,
                 "contact_forces must hold force_dimension values per robot");
-            require(!tangents || tangents->size() == count,
-                "contact_force_tangents must hold force_dimension values per robot");
+            require(!tangents || tangents->size() == count * tangent_group,
+                "contact_force_tangents must hold force_dimension values per tangent row");
             if (!values) {
                 zeros.assign(count, T(0));
             }

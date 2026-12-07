@@ -92,6 +92,31 @@ namespace articulus::cuda::detail
         T constraint_mu { };
         const T* constraint_references { nullptr };
 
+        // Optional multi-tangent group redirection: when primal_group > 1, primal_Xup is read at
+        // primal_env() = environment / primal_group, and any input matching
+        // primal_v/primal_x/primal_f is indexed at primal_env() instead of environment (avoiding
+        // repeat_rows and Xup copies).
+        SpatialTransform<T>* primal_Xup { nullptr };
+        int primal_batch_size { 0 };
+        int primal_group { 1 };
+        const T* primal_v { nullptr };
+        const T* primal_x { nullptr };
+        const T* primal_f { nullptr };
+
+        __device__ int primal_env() const
+        {
+            return primal_group > 1 ? environment / primal_group : environment;
+        }
+
+        __device__ int env_for_input(const T* array) const
+        {
+            if (primal_group > 1 && array != nullptr
+                && (array == primal_v || array == primal_x || array == primal_f)) {
+                return environment / primal_group;
+            }
+            return environment;
+        }
+
         // This robot's per-body scratch: the workspace's arrays, or a block's shared memory.
         using Scratch = std::conditional_t<WorkspaceScratch, NoScratchArrays<T>, ScratchArrays<T>>;
         Scratch scratch { Scratch::of(workspace, environment) };
@@ -110,6 +135,11 @@ namespace articulus::cuda::detail
 
         __device__ SpatialTransform<T>& xup(int body)
         {
+            if (primal_Xup != nullptr) {
+                return primal_Xup[static_cast<std::size_t>(body)
+                        * static_cast<std::size_t>(primal_batch_size)
+                    + static_cast<std::size_t>(primal_env())];
+            }
             if constexpr (WorkspaceScratch) {
                 return workspace.Xup[workspace_entry(static_cast<std::size_t>(body))];
             } else {
@@ -540,7 +570,8 @@ namespace articulus::cuda::detail
         __device__ T tau(int body, int column) const
         {
             const int vi = model.v_index[body];
-            return vi >= 0 ? tau_input[coordinate_entry(vi + column)] : T(0);
+            return (vi >= 0 && tau_input != nullptr) ? tau_input[coordinate_entry(vi + column)]
+                                                     : T(0);
         }
 
         __device__ void store_acceleration(int body, int column, T value)
@@ -638,18 +669,20 @@ namespace articulus::cuda::detail
         __device__ SpatialMotion<T> joint_motion(int body, const T* input) const
         {
             SpatialMotion<T> result;
+            const std::size_t base = static_cast<std::size_t>(env_for_input(input))
+                * static_cast<std::size_t>(model.nv);
             if constexpr (HasMimic) {
                 if (model.nmimic > 0 && model.mimic_source[body] >= 0) {
                     return model.joint_subspaces[body * 6]
                         * (model.mimic_multiplier[body]
-                            * input[coordinate_entry(model.v_index[model.mimic_source[body]])]);
+                            * input[base + model.v_index[model.mimic_source[body]]]);
                 }
             }
             const int vi = model.v_index[body];
             if (vi >= 0) {
                 const SpatialMotion<T>* subspaces = model.joint_subspaces + body * 6;
                 for (int column = 0; column < model.joint_nv[body]; ++column) {
-                    result += subspaces[column] * input[coordinate_entry(vi + column)];
+                    result += subspaces[column] * input[base + vi + column];
                 }
             }
             return result;
@@ -783,6 +816,13 @@ namespace articulus::cuda::detail
 
         __device__ T contact_value(const T* array, int entry) const
         {
+            return array[static_cast<std::size_t>(env_for_input(array))
+                    * static_cast<std::size_t>(contact_set->force_dimension)
+                + static_cast<std::size_t>(entry)];
+        }
+
+        __device__ T& contact_value(T* array, int entry) const
+        {
             return array[robot_entry(
                 static_cast<std::size_t>(entry), contact_set->force_dimension)];
         }
@@ -909,7 +949,9 @@ namespace articulus::cuda::detail
         // See core/joint_dynamics.hpp.
         __device__ T coordinate_value(const T* input, int coordinate) const
         {
-            return input[coordinate_entry(coordinate)];
+            return input[static_cast<std::size_t>(env_for_input(input))
+                    * static_cast<std::size_t>(model.nv)
+                + static_cast<std::size_t>(coordinate)];
         }
 
         __device__ T aba_torque(int body, int column) const
@@ -1065,10 +1107,12 @@ namespace articulus::cuda::detail
 
         __device__ SpatialForce<T> load_frame_force(const T* array, int index) const
         {
-            return { { array[frame_array_index(index, 6, 0)], array[frame_array_index(index, 6, 1)],
-                         array[frame_array_index(index, 6, 2)] },
-                { array[frame_array_index(index, 6, 3)], array[frame_array_index(index, 6, 4)],
-                    array[frame_array_index(index, 6, 5)] } };
+            const std::size_t base = (static_cast<std::size_t>(env_for_input(array))
+                                             * static_cast<std::size_t>(frame_blocks)
+                                         + static_cast<std::size_t>(index))
+                * 6;
+            return { { array[base + 0], array[base + 1], array[base + 2] },
+                { array[base + 3], array[base + 4], array[base + 5] } };
         }
 
         __device__ void store_frame_motion(T* array, int index, const SpatialMotion<T>& motion)
@@ -1130,12 +1174,12 @@ namespace articulus::cuda::detail
         // tangent inputs (see the scalar context).
         __device__ SpatialMotion<T> joint_motion_tangent(int body) const
         {
-            return joint_motion(body, dq_input);
+            return dq_input != nullptr ? joint_motion(body, dq_input) : SpatialMotion<T> { };
         }
 
         __device__ SpatialMotion<T> joint_velocity_tangent(int body) const
         {
-            return joint_motion(body, dv_input);
+            return dv_input != nullptr ? joint_motion(body, dv_input) : SpatialMotion<T> { };
         }
 
         // nullptr reads as a zero tangent (aba_jvp()/inverse_mass_matvec() use this:

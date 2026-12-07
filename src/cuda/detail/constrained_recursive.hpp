@@ -31,15 +31,17 @@ namespace articulus::cuda::detail
             const auto root = constraint_root_of(model, env);
             if constexpr (Kind == constraint_dynamics || Kind == constraint_dynamics_jvp
                 || Kind == constraint_dynamics_vjp || Kind == constraint_dynamics_keep
-                || Kind == constraint_dynamics_vjp_kept) {
+                || Kind == constraint_dynamics_vjp_kept || Kind == constraint_dynamics_jvp_kept) {
                 auto context = make_constraint_context<T, HasMimic>(model, workspace, q, env, v,
                     arguments.tau, arguments.a, arguments.references, &arguments);
                 core::forward_velocities(context);
-                if constexpr (Kind == constraint_dynamics_vjp_kept) {
+                if constexpr (Kind == constraint_dynamics_vjp_kept
+                    || Kind == constraint_dynamics_jvp_kept) {
                     // The forward's factors and mu (and its a, in arguments.a) instead of
                     // solving the dynamics again.
                     core::contact_world_transforms(context);
-                    copy_constrained_factors<false>(context, arguments.layout, arguments.kept, env);
+                    copy_constrained_factors<false>(context, arguments.layout, arguments.kept,
+                        arguments.kept_group == 1 ? env : env / arguments.kept_group);
                 } else {
                     const auto status = core::constrained_aba(
                         context, root, settings, arguments.a, arguments.lambda);
@@ -54,7 +56,8 @@ namespace articulus::cuda::detail
                         const std::size_t index = static_cast<std::size_t>(env) * nv + i;
                         kept_a[index] = arguments.a[index];
                     }
-                } else if constexpr (Kind == constraint_dynamics_jvp) {
+                } else if constexpr (Kind == constraint_dynamics_jvp
+                    || Kind == constraint_dynamics_jvp_kept) {
                     context.dq_input = arguments.dq;
                     context.dv_input = arguments.dv;
                     core::constrained_aba_tangent(context, root, settings, arguments.a,
@@ -62,6 +65,24 @@ namespace articulus::cuda::detail
                         constraint_vector_of(workspace, nv, 1),
                         constraint_values_of(workspace, m, 0),
                         constraint_values_of(workspace, m, 1), arguments.da, arguments.dlambda);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+                    if constexpr (Kind == constraint_dynamics_jvp_kept) {
+                        bool failed = false;
+                        for (int i = 0; i < nv; ++i) {
+                            const T val = context.coordinate(arguments.a, i);
+                            failed = failed || !(val == val);
+                        }
+                        if (failed) {
+                            const T nan = std::numeric_limits<T>::quiet_NaN();
+                            for (int i = 0; i < nv; ++i) {
+                                context.coordinate(arguments.da, i) = nan;
+                            }
+                            for (int i = 0; i < m; ++i) {
+                                context.contact_value(arguments.dlambda, i) = nan;
+                            }
+                        }
+                    }
+#endif
                 } else if constexpr (Kind == constraint_dynamics_vjp
                     || Kind == constraint_dynamics_vjp_kept) {
                     const T* cotangent = arguments.lambda_bar;
@@ -120,9 +141,11 @@ namespace articulus::cuda::detail
                     model, workspace, q, env, v, nullptr, nullptr, nullptr);
                 core::forward_velocities(context);
                 T* jump = arguments.a;
-                if constexpr (Kind == constraint_impulses_vjp_kept) {
+                if constexpr (Kind == constraint_impulses_vjp_kept
+                    || Kind == constraint_impulses_jvp_kept) {
                     core::contact_world_transforms(context);
-                    copy_constrained_factors<false>(context, arguments.layout, arguments.kept, env);
+                    copy_constrained_factors<false>(context, arguments.layout, arguments.kept,
+                        arguments.kept_group == 1 ? env : env / arguments.kept_group);
                 } else {
                     const auto status = core::impulse_dynamics(
                         context, settings, arguments.restitution, jump, arguments.lambda);
@@ -148,11 +171,13 @@ namespace articulus::cuda::detail
                 }
                 context.v_input = zero;
                 context.dv_input = zero;
-                if constexpr (Kind == constraint_impulses_jvp) {
+                if constexpr (Kind == constraint_impulses_jvp
+                    || Kind == constraint_impulses_jvp_kept) {
                     T* dw = constraint_vector_of(workspace, nv, 4);
                     for (int i = 0; i < nv; ++i) {
-                        context.coordinate(dw, i)
-                            = scale * context.coordinate(const_cast<T*>(arguments.dv), i);
+                        context.coordinate(dw, i) = arguments.dv != nullptr
+                            ? scale * context.coordinate(const_cast<T*>(arguments.dv), i)
+                            : T(0);
                     }
                     context.dq_input = arguments.dq;
                     core::impulse_dynamics_tangent(context, settings, jump, arguments.lambda, w, dw,
@@ -161,9 +186,28 @@ namespace articulus::cuda::detail
                         constraint_values_of(workspace, m, 0),
                         constraint_values_of(workspace, m, 1), arguments.da, arguments.dlambda);
                     for (int i = 0; i < nv; ++i) {
-                        context.coordinate(arguments.da, i)
-                            += context.coordinate(const_cast<T*>(arguments.dv), i);
+                        context.coordinate(arguments.da, i) += arguments.dv != nullptr
+                            ? context.coordinate(const_cast<T*>(arguments.dv), i)
+                            : T(0);
                     }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+                    if constexpr (Kind == constraint_impulses_jvp_kept) {
+                        bool failed = false;
+                        for (int i = 0; i < nv; ++i) {
+                            const T val = context.coordinate(jump, i);
+                            failed = failed || !(val == val);
+                        }
+                        if (failed) {
+                            const T nan = std::numeric_limits<T>::quiet_NaN();
+                            for (int i = 0; i < nv; ++i) {
+                                context.coordinate(arguments.da, i) = nan;
+                            }
+                            for (int i = 0; i < m; ++i) {
+                                context.contact_value(arguments.dlambda, i) = nan;
+                            }
+                        }
+                    }
+#endif
                 } else if constexpr (Kind == constraint_impulses_vjp
                     || Kind == constraint_impulses_vjp_kept) {
                     const T* cotangent = arguments.lambda_bar;
@@ -224,7 +268,8 @@ namespace articulus::cuda::detail
                             + scale * context.coordinate(through, i);
                     }
                 }
-                if constexpr (Kind != constraint_impulses_vjp_kept) {
+                if constexpr (Kind != constraint_impulses_vjp_kept
+                    && Kind != constraint_impulses_jvp_kept) {
                     for (int i = 0; i < nv; ++i) {
                         context.coordinate(jump, i) += context.coordinate(const_cast<T*>(v), i);
                     }

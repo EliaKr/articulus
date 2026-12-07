@@ -151,9 +151,16 @@ namespace articulus::simd
     // clang-format on
     template <class T, int Width>
     void centroidal_map_time_variation_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
-        const T* q, const T* v, const T* dq, const T* dv, T* map_rate, T* dmap_rate)
+        const T* q, const T* v, const T* dq, const T* dv, T* map_rate, T* dmap_rate,
+        int tangent_group = 1)
     {
-        detail::require_coordinate_arrays(model, workspace, v, dq, dv);
+        detail::require_coordinate_arrays(model, workspace, v);
+        if (tangent_group > 1) {
+            detail::dense_jvp_group(model, workspace, q, v, dq, dv, static_cast<T*>(nullptr),
+                static_cast<T*>(nullptr), map_rate, dmap_rate, tangent_group);
+            return;
+        }
+        detail::require_coordinate_arrays(model, workspace, dq, dv);
         detail::dense_jvp(model, workspace, q, v, dq, dv, static_cast<T*>(nullptr),
             static_cast<T*>(nullptr), map_rate, dmap_rate);
     }
@@ -166,11 +173,125 @@ namespace articulus::simd
     // clang-format on
     template <class T, int Width>
     void centroidal_map_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* dq, T* map, T* map_tangent, T* inertia, T* inertia_tangent)
+        const T* dq, T* map, T* map_tangent, T* inertia, T* inertia_tangent, int tangent_group = 1)
     {
+        if (tangent_group > 1) {
+            detail::centroidal_map_jvp_group_run(
+                model, workspace, q, dq, map, map_tangent, inertia, inertia_tangent, tangent_group);
+            return;
+        }
         detail::require_coordinate_arrays(model, workspace, dq);
         detail::centroidal_map_run(
             model, workspace, q, dq, map, map_tangent, inertia, inertia_tangent);
+    }
+
+    /** @overload */
+    template <class T, int Width>
+    void centroidal_momentum_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const TangentGroup<T>& group, T* h, T* dh)
+    {
+        detail::require_coordinate_arrays(model, workspace, v);
+        detail::DynamicsProductArguments<T> arguments;
+        arguments.x = v;
+        arguments.dq = group.dq;
+        arguments.dx = group.dv;
+        arguments.h = h;
+        arguments.dh = dh;
+        detail::run_dynamics_product_jvp_group<detail::DynamicsProduct::centroidal_momentum_jvp>(
+            model, workspace, q, arguments, group.count);
+    }
+
+    /** @overload */
+    template <class T, int Width>
+    void centroidal_map_matvec_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
+        const T* q, const T* x, const TangentGroup<T>& group, T* h, T* dh)
+    {
+        detail::require_coordinate_arrays(model, workspace, x);
+        detail::DynamicsProductArguments<T> arguments;
+        arguments.x = x;
+        arguments.dq = group.dq;
+        arguments.dx = group.dx;
+        arguments.h = h;
+        arguments.dh = dh;
+        detail::run_dynamics_product_jvp_group<detail::DynamicsProduct::centroidal_momentum_jvp>(
+            model, workspace, q, arguments, group.count);
+    }
+
+    /** @overload */
+    template <class T, int Width>
+    void centroidal_map_transpose_matvec_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
+        const T* q, const T* f, const TangentGroup<T>& group, T* y, T* dy)
+    {
+        detail::require_coordinate_arrays(model, workspace, y);
+        detail::DynamicsProductArguments<T> arguments;
+        arguments.f = f;
+        arguments.dq = group.dq;
+        arguments.df = group.df;
+        arguments.y = y;
+        arguments.dy = dy;
+        detail::run_dynamics_product_jvp_group<
+            detail::DynamicsProduct::centroidal_map_transpose_matvec_jvp>(
+            model, workspace, q, arguments, group.count);
+    }
+
+    /** @overload */
+    template <class T, int Width>
+    void centroidal_momentum_time_variation_jvp(const Model<T>& model,
+        Workspace<T, Width>& workspace, const T* q, const T* v, const T* a,
+        const TangentGroup<T>& group, T* dh, T* ddh)
+    {
+        detail::require_coordinate_arrays(model, workspace, v, a);
+        detail::DynamicsProductArguments<T> arguments;
+        arguments.v = v;
+        arguments.a = a;
+        arguments.dq = group.dq;
+        arguments.dv = group.dv;
+        arguments.da = group.da;
+        arguments.h = dh;
+        arguments.dh = ddh;
+        detail::run_dynamics_product_jvp_group<
+            detail::DynamicsProduct::centroidal_momentum_time_variation_jvp>(
+            model, workspace, q, arguments, group.count);
+    }
+
+    /** @overload */
+    template <class T, int Width>
+    void centroidal_map_time_variation_matvec_jvp(const Model<T>& model,
+        Workspace<T, Width>& workspace, const T* q, const T* v, const T* x,
+        const TangentGroup<T>& group, T* h, T* dh)
+    {
+        detail::require_coordinate_arrays(model, workspace, v, x);
+        detail::DynamicsProductArguments<T> arguments;
+        arguments.v = v;
+        arguments.x = x;
+        arguments.dq = group.dq;
+        arguments.dv = group.dv;
+        arguments.dx = group.dx;
+        arguments.h = h;
+        arguments.dh = dh;
+        detail::run_dynamics_product_jvp_group<
+            detail::DynamicsProduct::centroidal_map_rate_matvec_jvp>(
+            model, workspace, q, arguments, group.count);
+    }
+
+    /** @overload */
+    template <class T, int Width>
+    void centroidal_map_time_variation_transpose_matvec_jvp(const Model<T>& model,
+        Workspace<T, Width>& workspace, const T* q, const T* v, const T* f,
+        const TangentGroup<T>& group, T* y, T* dy)
+    {
+        detail::require_coordinate_arrays(model, workspace, v, y);
+        detail::DynamicsProductArguments<T> arguments;
+        arguments.v = v;
+        arguments.f = f;
+        arguments.dq = group.dq;
+        arguments.dv = group.dv;
+        arguments.df = group.df;
+        arguments.y = y;
+        arguments.dy = dy;
+        detail::run_dynamics_product_jvp_group<
+            detail::DynamicsProduct::centroidal_map_rate_transpose_matvec_jvp>(
+            model, workspace, q, arguments, group.count);
     }
 
 } // namespace articulus::simd

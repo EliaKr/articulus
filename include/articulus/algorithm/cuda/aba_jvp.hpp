@@ -15,6 +15,7 @@
  */
 // clang-format on
 
+#include <articulus/algorithm/tangent_group.hpp>
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda
@@ -41,7 +42,15 @@ namespace articulus::cuda
         aba_jvp(model, batch, nullptr);
     }
 
+    template <class T>
+    void aba_jvp(const DeviceModel<T>& model, Batch<T>& batch, const TangentGroup<T>& tangents,
+        T* da, cudaStream_t stream = nullptr);
+
     extern template void aba_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void aba_jvp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    extern template void aba_jvp<float>(
+        const DeviceModel<float>&, Batch<float>&, const TangentGroup<float>&, float*, cudaStream_t);
+    extern template void aba_jvp<double>(const DeviceModel<double>&, Batch<double>&,
+        const TangentGroup<double>&, double*, cudaStream_t);
 
 } // namespace articulus::cuda

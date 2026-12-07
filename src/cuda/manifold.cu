@@ -509,6 +509,28 @@ namespace articulus::cuda
             }
         }
 
+        template <ManifoldGroup Group, class T>
+        __global__ void manifold_jvp_group_kernel(manifold_detail::JvpGroupOp operation,
+            T* out_primal, T* out_tangent, const T* in0, const T* in1, const T* d0, const T* d1,
+            int primal_batch, int count)
+        {
+            const int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (i >= primal_batch) {
+                return;
+            }
+            const std::size_t idx = static_cast<std::size_t>(i);
+            if constexpr (Group == ManifoldGroup::se3) {
+                manifold_detail::se3_jvp_group_elem(
+                    operation, idx, count, out_primal, out_tangent, in0, in1, d0, d1);
+            } else if constexpr (Group == ManifoldGroup::so3) {
+                manifold_detail::so3_jvp_group_elem(
+                    operation, idx, count, out_primal, out_tangent, in0, in1, d0, d1);
+            } else {
+                manifold_detail::se2_jvp_group_elem(
+                    operation, idx, count, out_primal, out_tangent, in0, in1, d0, d1);
+            }
+        }
+
     } // namespace
 
     template <class T> void se3_exp(T* pose, const T* xi, int batch, cudaStream_t stream)
@@ -706,5 +728,41 @@ namespace articulus::cuda
         const float*, const float*, const float*, const float*, int, cudaStream_t);
     template void manifold_apply<double>(ManifoldGroup, ManifoldOperation, double*, double*,
         const double*, const double*, const double*, const double*, int, cudaStream_t);
+
+    template <class T>
+    void manifold_jvp_group(ManifoldGroup group, manifold_detail::JvpGroupOp operation,
+        T* out_primal, T* out_tangent, const T* in0, const T* in1, const T* d0, const T* d1,
+        int primal_batch, int count, cudaStream_t stream)
+    {
+        if (primal_batch <= 0 || count <= 0) {
+            return;
+        }
+        switch (group) {
+        case ManifoldGroup::se3:
+            detail::launch_kernel(primal_batch, 256,
+                manifold_jvp_group_kernel<ManifoldGroup::se3, T>, stream,
+                "manifold JVP group kernel launch", operation, out_primal, out_tangent, in0, in1,
+                d0, d1, primal_batch, count);
+            break;
+        case ManifoldGroup::so3:
+            detail::launch_kernel(primal_batch, 256,
+                manifold_jvp_group_kernel<ManifoldGroup::so3, T>, stream,
+                "manifold JVP group kernel launch", operation, out_primal, out_tangent, in0, in1,
+                d0, d1, primal_batch, count);
+            break;
+        case ManifoldGroup::se2:
+            detail::launch_kernel(primal_batch, 256,
+                manifold_jvp_group_kernel<ManifoldGroup::se2, T>, stream,
+                "manifold JVP group kernel launch", operation, out_primal, out_tangent, in0, in1,
+                d0, d1, primal_batch, count);
+            break;
+        }
+    }
+
+    template void manifold_jvp_group<float>(ManifoldGroup, manifold_detail::JvpGroupOp, float*,
+        float*, const float*, const float*, const float*, const float*, int, int, cudaStream_t);
+    template void manifold_jvp_group<double>(ManifoldGroup, manifold_detail::JvpGroupOp, double*,
+        double*, const double*, const double*, const double*, const double*, int, int,
+        cudaStream_t);
 
 } // namespace articulus::cuda

@@ -123,6 +123,11 @@ namespace articulus::cuda::detail
             return batch.automatic_dynamics_product_extra_threads_[slot];
         }
 
+        static int& com_vjp_threads(Batch<T>& batch)
+        {
+            return batch.automatic_center_of_mass_vjp_threads_;
+        }
+
         static const T* external_forces(Batch<T>& batch) { return batch.external_forces_device(); }
         static void ensure_jvp(Batch<T>& batch) { batch.ensure_jvp_scratch_storage(); }
         static void ensure_vjp(Batch<T>& batch) { batch.ensure_vjp_scratch_storage(); }
@@ -131,6 +136,11 @@ namespace articulus::cuda::detail
         static void ensure_mass_vjp(Batch<T>& batch)
         {
             batch.ensure_inverse_mass_matvec_vjp_scratch_storage();
+        }
+
+        static void ensure_world_transform_storage(Batch<T>& batch)
+        {
+            batch.ensure_world_transform_storage();
         }
 
         static void invalidate(Batch<T>& batch) { batch.invalidate_computed_state(); }
@@ -173,6 +183,119 @@ namespace articulus::cuda::detail
         launch_kernel(batch, kernel, Access::template threads<Product>(batch), stream,
             "dynamics product kernel launch", batch.model_view(), batch.workspace_view(),
             static_cast<const T*>(batch.q_data()), arguments, external_forces);
+        Access::invalidate(batch);
+    }
+
+    template <class T>
+    void repeat_rows(const T* src, T* dst, int robots, int dims, int count, cudaStream_t stream);
+
+    template <class T, bool HasMimic>
+    __global__ void dynamics_product_xup_kernel(
+        ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q)
+    {
+        const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+        if (env >= workspace.batch_size) {
+            return;
+        }
+        KinematicsContext<T, HasMimic> kinematics { model, workspace, q, env };
+        articulus::detail::algorithm_core::compute_transforms(kinematics);
+    }
+
+    template <class T, bool HasMimic, DynamicsProduct Product>
+    __global__ void dynamics_product_jvp_group_kernel(ModelView<T> model,
+        BatchWorkspaceView<T> primal_ws, BatchWorkspaceView<T> tangent_ws, int count,
+        DynamicsProductArguments<T> arguments, T* primal_y_out, T* primal_h_out)
+    {
+        const int row = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+        if (row >= tangent_ws.batch_size) {
+            return;
+        }
+        const int primal_env = row / count;
+        DynamicsContext<T, HasMimic> context { model, tangent_ws, nullptr, nullptr, row, nullptr,
+            nullptr };
+        context.frame_blocks = 1;
+        context.primal_Xup = primal_ws.Xup;
+        context.primal_batch_size = primal_ws.batch_size;
+        context.primal_group = count;
+        context.primal_v = arguments.v;
+        context.primal_x = arguments.x != nullptr ? arguments.x : arguments.a;
+        context.primal_f = arguments.f;
+        const Vec3<T> gravity = model.gravity_of(row);
+        articulus::detail::algorithm_core::run_dynamics_product<Product>(
+            context, arguments, SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } });
+        if (row == primal_env * count) {
+            if (primal_y_out != nullptr && arguments.y != nullptr) {
+                const int nv = model.nv;
+                const std::size_t src = static_cast<std::size_t>(row) * nv;
+                const std::size_t dst = static_cast<std::size_t>(primal_env) * nv;
+                for (int i = 0; i < nv; ++i) {
+                    primal_y_out[dst + i] = arguments.y[src + i];
+                }
+            }
+            if (primal_h_out != nullptr && arguments.h != nullptr) {
+                const std::size_t src = static_cast<std::size_t>(row) * 6;
+                const std::size_t dst = static_cast<std::size_t>(primal_env) * 6;
+                for (int i = 0; i < 6; ++i) {
+                    primal_h_out[dst + i] = arguments.h[src + i];
+                }
+            }
+        }
+    }
+
+    template <DynamicsProduct Product, class T>
+    void launch_dynamics_product_jvp_group(Batch<T>& batch,
+        const DynamicsProductArguments<T>& arguments, int count, cudaStream_t stream)
+    {
+        using Access = DynamicsProductAccess<T>;
+        const int robots = batch.batch_size();
+        const int nv = batch.model_view().nv;
+        const std::size_t rows = static_cast<std::size_t>(robots) * static_cast<std::size_t>(count);
+        const bool mimic = batch.model_view().nmimic > 0;
+        const auto xup_kernel
+            = mimic ? dynamics_product_xup_kernel<T, true> : dynamics_product_xup_kernel<T, false>;
+        {
+            constexpr int block = 128;
+            const unsigned blocks = static_cast<unsigned>((robots + block - 1) / block);
+            xup_kernel<<<blocks, block, 0, stream>>>(
+                batch.model_view(), batch.workspace_view(), static_cast<const T*>(batch.q_data()));
+            check(cudaGetLastError(), "CUDA dynamics_product_xup_kernel launch");
+        }
+        Batch<T>& tangent = batch.tangent_batch(count);
+        Access::ensure_jvp(tangent);
+        DynamicsProductArguments<T> group_args = arguments;
+        std::size_t scratch_needed = 0;
+        if (arguments.y != nullptr) {
+            scratch_needed += rows * static_cast<std::size_t>(nv);
+        }
+        if (arguments.h != nullptr) {
+            scratch_needed += rows * 6;
+        }
+        T* scratch = scratch_needed > 0 ? tangent.tangent_row_scratch(scratch_needed) : nullptr;
+        T* cursor = scratch;
+        if (arguments.y != nullptr) {
+            group_args.y = cursor;
+            check(cudaMemsetAsync(
+                      group_args.y, 0, rows * static_cast<std::size_t>(nv) * sizeof(T), stream),
+                "cudaMemsetAsync group y");
+            cursor += rows * static_cast<std::size_t>(nv);
+        }
+        if (arguments.h != nullptr) {
+            group_args.h = cursor;
+            cursor += rows * 6;
+        }
+        if (arguments.dy != nullptr) {
+            check(cudaMemsetAsync(
+                      arguments.dy, 0, rows * static_cast<std::size_t>(nv) * sizeof(T), stream),
+                "cudaMemsetAsync group dy");
+        }
+        const auto kernel = mimic ? dynamics_product_jvp_group_kernel<T, true, Product>
+                                  : dynamics_product_jvp_group_kernel<T, false, Product>;
+        constexpr int block = 128;
+        const unsigned blocks = static_cast<unsigned>((rows + block - 1) / block);
+        kernel<<<blocks, block, 0, stream>>>(tangent.model_view(), batch.workspace_view(),
+            tangent.workspace_view(), count, group_args, arguments.y, arguments.h);
+        check(cudaGetLastError(), "CUDA dynamics_product_jvp_group_kernel launch");
+        Access::invalidate(tangent);
         Access::invalidate(batch);
     }
 

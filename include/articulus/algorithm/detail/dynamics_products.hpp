@@ -5,6 +5,7 @@
 #include <articulus/algorithm/detail/dynamics_context.hpp>
 #include <articulus/algorithm/jvp_workspace.hpp>
 #include <articulus/algorithm/kinematics.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 #include <articulus/algorithm/vjp_workspace.hpp>
 
 #include <algorithm>
@@ -98,6 +99,62 @@ namespace articulus::detail
             AttachedContacts<T> attached;
             attach_contacts(context, workspace, contacts, attached);
             algorithm_core::run_dynamics_product<Product>(context, arguments, root_acceleration);
+        };
+        if (model.nmimic > 0) {
+            run(std::true_type { });
+        } else {
+            run(std::false_type { });
+        }
+    }
+
+    template <DynamicsProduct Product, class T>
+    void run_dynamics_product_jvp_group(const ModelView<T>& model, Workspace<T>& workspace,
+        JvpWorkspace<T>& jvp, const T* q, const DynamicsProductArguments<T>& arguments, int count)
+    {
+        require_tangent_count(count, "dynamics_product_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        validate_workspace(model, workspace);
+        validate_jvp_workspace(model, jvp);
+        require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+#endif
+        workspace.invalidate_body_state();
+        compute_dynamics_kinematics(model, q, workspace);
+        const std::size_t nv = static_cast<std::size_t>(model.nv);
+        const SpatialMotion<T> root_acceleration { Vec3<T> { }, -model.gravity };
+        const auto run = [&](auto mimic) {
+            auto context = dynamics_product_context<decltype(mimic)::value>(
+                model, workspace, &jvp, nullptr, nullptr);
+            for (int j = 0; j < count; ++j) {
+                const std::size_t j_nv = static_cast<std::size_t>(j) * nv;
+                const std::size_t j_6 = static_cast<std::size_t>(j) * 6;
+                DynamicsProductArguments<T> arg_j = arguments;
+                if (arg_j.dq != nullptr) {
+                    arg_j.dq += j_nv;
+                }
+                if (arg_j.dv != nullptr) {
+                    arg_j.dv += j_nv;
+                }
+                if (arg_j.dx != nullptr) {
+                    arg_j.dx += j_nv;
+                }
+                if (arg_j.da != nullptr) {
+                    arg_j.da += j_nv;
+                }
+                if (arg_j.df != nullptr) {
+                    arg_j.df += j_6;
+                }
+                if (arg_j.dy != nullptr) {
+                    arg_j.dy += j_nv;
+                    std::fill(arg_j.dy, arg_j.dy + nv, T(0));
+                }
+                if (arg_j.dh != nullptr) {
+                    arg_j.dh += j_6;
+                }
+                if (arg_j.y != nullptr) {
+                    std::fill(arg_j.y, arg_j.y + nv, T(0));
+                }
+                algorithm_core::run_dynamics_product<Product>(context, arg_j, root_acceleration);
+            }
         };
         if (model.nmimic > 0) {
             run(std::true_type { });

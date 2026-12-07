@@ -255,6 +255,180 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // Fused primal pass for center_of_mass(q[, v[, a]]) JVP: computes total mass, COM position,
+    // and optionally COM velocity and classical acceleration, while keeping body velocities,
+    // accelerations, and subtree linear momenta/forces in scratch for center_of_mass_jvp_tangent.
+    // Returns 1 / total_mass. Requires context.xup() for every body.
+    template <bool WithVelocity, bool WithAcceleration, class Context>
+    ARTICULUS_HD typename Context::value_type center_of_mass_jvp_primal(Context& context,
+        Vec3<typename Context::value_type>& com, Vec3<typename Context::value_type>* com_velocity,
+        Vec3<typename Context::value_type>* com_acceleration)
+    {
+        using value_type = typename Context::value_type;
+        using motion = SpatialMotion<value_type>;
+        using vec3 = Vec3<value_type>;
+
+        const int count = context.body_count();
+        context.articulated_bias(0) = SpatialForce<value_type> { };
+        if constexpr (WithVelocity) {
+            context.velocity(0) = motion { };
+            context.force(0) = SpatialForce<value_type> { };
+        }
+        if constexpr (WithAcceleration) {
+            context.acceleration(0) = motion { };
+        }
+
+        for (int body = 1; body < count; ++body) {
+            const auto& inertia = context.inertia(body);
+            context.articulated_bias(body).torque.x = inertia.mass;
+            context.articulated_bias(body).force = inertia.center * inertia.mass;
+            if constexpr (WithVelocity) {
+                const int parent = context.parent(body);
+                const auto& X = context.xup(body);
+                const motion vj = context.joint_velocity(body);
+                const motion vel
+                    = (parent >= 0 ? X.apply_motion(context.velocity(parent)) : motion { }) + vj;
+                context.velocity(body) = vel;
+                const vec3 p = (vel.linear + vel.angular.cross(inertia.center)) * inertia.mass;
+                context.force(body).torque = p;
+                if constexpr (WithAcceleration) {
+                    const motion aj = context.joint_acceleration(body);
+                    const motion acc
+                        = (parent >= 0 ? X.apply_motion(context.acceleration(parent)) : motion { })
+                        + cross_motion(vel, vj) + aj;
+                    context.acceleration(body) = acc;
+                    context.force(body).force
+                        = (acc.linear + acc.angular.cross(inertia.center)) * inertia.mass
+                        + vel.angular.cross(p);
+                } else {
+                    context.force(body).force = vec3 { };
+                }
+            }
+        }
+
+        for (int body = count - 1; body > 0; --body) {
+            const int parent = context.parent(body);
+            const auto pose = context.xup(body).to_pose();
+            const value_type mass = context.articulated_bias(body).torque.x;
+            context.articulated_bias(parent).torque.x
+                = context.articulated_bias(parent).torque.x + mass;
+            context.articulated_bias(parent).force
+                += pose.rotation.act(context.articulated_bias(body).force)
+                + pose.translation * mass;
+            if constexpr (WithVelocity) {
+                context.force(parent).torque += pose.rotation.act(context.force(body).torque);
+                if constexpr (WithAcceleration) {
+                    context.force(parent).force += pose.rotation.act(context.force(body).force);
+                }
+            }
+        }
+
+        const value_type inverse
+            = value_type(typename Context::scalar_type(1)) / context.articulated_bias(0).torque.x;
+        const auto root = context.xup(0).to_pose();
+        com = root.rotation.act(context.articulated_bias(0).force) * inverse + root.translation;
+        if constexpr (WithVelocity) {
+            *com_velocity = root.rotation.act(context.force(0).torque) * inverse;
+            if constexpr (WithAcceleration) {
+                *com_acceleration = root.rotation.act(context.force(0).force) * inverse;
+            }
+        }
+        return inverse;
+    }
+
+    // Fused tangent pass for center_of_mass(q[, v[, a]]) JVP. Reads primal Xup, velocity,
+    // acceleration, and subtree linear momenta/forces (in force().torque / force().force) without
+    // modifying them, so it can be called repeatedly for a group of tangents sharing the same
+    // primal state.
+    template <bool WithVelocity, bool WithAcceleration, class Context>
+    ARTICULUS_HD void center_of_mass_jvp_tangent(Context& context,
+        const typename Context::value_type& inverse_mass, Vec3<typename Context::value_type>& dcom,
+        Vec3<typename Context::value_type>* dcom_velocity,
+        Vec3<typename Context::value_type>* dcom_acceleration)
+    {
+        using value_type = typename Context::value_type;
+        using motion = SpatialMotion<value_type>;
+        using vec3 = Vec3<value_type>;
+
+        const int count = context.body_count();
+        context.c(0) = motion { };
+        context.articulated_bias(0).force = vec3 { };
+        if constexpr (WithVelocity) {
+            context.tangent_velocity(0) = motion { };
+            context.tangent_force(0) = SpatialForce<value_type> { };
+        }
+        if constexpr (WithAcceleration) {
+            context.tangent_acceleration(0) = motion { };
+        }
+
+        for (int body = 1; body < count; ++body) {
+            const int parent = context.parent(body);
+            const auto& X = context.xup(body);
+            const auto& inertia = context.inertia(body);
+            const motion s = context.joint_motion_tangent(body);
+            const motion w = (parent >= 0 ? X.apply_motion(context.c(parent)) : motion { }) + s;
+            context.c(body) = w;
+            context.articulated_bias(body).force
+                = (w.linear + w.angular.cross(inertia.center)) * inertia.mass;
+            if constexpr (WithVelocity) {
+                const motion vp_in_b
+                    = parent >= 0 ? X.apply_motion(context.velocity(parent)) : motion { };
+                const motion dvj = context.joint_velocity_tangent(body);
+                const motion dvel
+                    = (parent >= 0 ? X.apply_motion(context.tangent_velocity(parent)) : motion { })
+                    - cross_motion(s, vp_in_b) + dvj;
+                context.tangent_velocity(body) = dvel;
+                const vec3 dp = (dvel.linear + dvel.angular.cross(inertia.center)) * inertia.mass;
+                context.tangent_force(body).torque = dp;
+                if constexpr (WithAcceleration) {
+                    const motion ap_in_b
+                        = parent >= 0 ? X.apply_motion(context.acceleration(parent)) : motion { };
+                    const motion vj = context.joint_velocity(body);
+                    const motion daj = context.joint_acceleration_tangent(body);
+                    const motion vel = context.velocity(body);
+                    const motion dacc
+                        = (parent >= 0 ? X.apply_motion(context.tangent_acceleration(parent))
+                                       : motion { })
+                        - cross_motion(s, ap_in_b) + cross_motion(dvel, vj) + cross_motion(vel, dvj)
+                        + daj;
+                    context.tangent_acceleration(body) = dacc;
+                    const vec3 p = (vel.linear + vel.angular.cross(inertia.center)) * inertia.mass;
+                    context.tangent_force(body).force
+                        = (dacc.linear + dacc.angular.cross(inertia.center)) * inertia.mass
+                        + dvel.angular.cross(p) + vel.angular.cross(dp);
+                } else {
+                    context.tangent_force(body).force = vec3 { };
+                }
+            }
+        }
+
+        for (int body = count - 1; body > 0; --body) {
+            const int parent = context.parent(body);
+            const auto pose = context.xup(body).to_pose();
+            context.articulated_bias(parent).force
+                += pose.rotation.act(context.articulated_bias(body).force);
+            if constexpr (WithVelocity) {
+                const vec3 s_ang = context.joint_motion_tangent(body).angular;
+                context.tangent_force(parent).torque += pose.rotation.act(
+                    context.tangent_force(body).torque + s_ang.cross(context.force(body).torque));
+                if constexpr (WithAcceleration) {
+                    context.tangent_force(parent).force += pose.rotation.act(
+                        context.tangent_force(body).force + s_ang.cross(context.force(body).force));
+                }
+            }
+        }
+
+        const auto root = context.xup(0).to_pose();
+        dcom = root.rotation.act(context.articulated_bias(0).force) * inverse_mass;
+        if constexpr (WithVelocity) {
+            *dcom_velocity = root.rotation.act(context.tangent_force(0).torque) * inverse_mass;
+            if constexpr (WithAcceleration) {
+                *dcom_acceleration
+                    = root.rotation.act(context.tangent_force(0).force) * inverse_mass;
+            }
+        }
+    }
+
     // The center-of-mass Jacobian with its tangent and cotangent, in the world frame. With m_b and
     // h_b the mass and the first moment of the subtree of b about b's origin in b's axes, and M the
     // total mass, a column (w_k, v_k) = S_k of b's joint is

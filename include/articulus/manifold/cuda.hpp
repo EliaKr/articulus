@@ -14,6 +14,7 @@
  */
 // clang-format on
 
+#include <articulus/manifold/jvp_group.hpp>
 #include <articulus/manifold/se2.hpp>
 #include <articulus/manifold/se3.hpp>
 #include <articulus/manifold/so3.hpp>
@@ -206,5 +207,23 @@ namespace articulus::cuda
         const float*, const float*, const float*, const float*, int, cudaStream_t);
     extern template void manifold_apply<double>(ManifoldGroup, ManifoldOperation, double*, double*,
         const double*, const double*, const double*, const double*, int, cudaStream_t);
+
+    /**
+     * @brief Fused primal + multi-tangent JVP for manifold operations on CUDA.
+     *
+     * One thread per primal element `i = 0 .. primal_batch - 1`: computes primal output and
+     * precomputes the group's Jacobian/adjoint/basis once, then applies it across `count` tangents.
+     */
+    template <class T>
+    void manifold_jvp_group(ManifoldGroup group, manifold_detail::JvpGroupOp operation,
+        T* out_primal, T* out_tangent, const T* in0, const T* in1, const T* d0, const T* d1,
+        int primal_batch, int count, cudaStream_t stream);
+
+    extern template void manifold_jvp_group<float>(ManifoldGroup, manifold_detail::JvpGroupOp,
+        float*, float*, const float*, const float*, const float*, const float*, int, int,
+        cudaStream_t);
+    extern template void manifold_jvp_group<double>(ManifoldGroup, manifold_detail::JvpGroupOp,
+        double*, double*, const double*, const double*, const double*, const double*, int, int,
+        cudaStream_t);
 
 } // namespace articulus::cuda

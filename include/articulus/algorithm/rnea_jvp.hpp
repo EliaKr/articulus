@@ -23,6 +23,7 @@
 #include <articulus/algorithm/detail/core/rnea_jvp.hpp>
 #include <articulus/algorithm/jvp_workspace.hpp>
 #include <articulus/algorithm/kinematics.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 namespace articulus
 {
@@ -68,6 +69,68 @@ namespace articulus
             } else {
                 rnea_jvp_impl<false>(model, workspace, jvp, v, a, dq, dv, da, external_forces,
                     external_force_tangents, tau, dtau, contacts);
+            }
+        }
+
+        template <bool HasMimic, class T>
+        void rnea_jvp_group_impl(const ModelView<T>& model, Workspace<T>& workspace,
+            JvpWorkspace<T>& jvp, const T* v, const T* a, const TangentGroup<T>& tangents,
+            const SpatialForce<T>* external_forces, T* tau, T* dtau,
+            const ContactForces<T>* contacts = nullptr)
+        {
+            static_assert(sizeof(SpatialForce<T>) == 6 * sizeof(T));
+            DynamicsContext<T, HasMimic> context { model, v, a, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
+                external_forces, tau };
+            context.tangent_velocity_data = jvp.tangent_velocity_data();
+            context.tangent_acceleration_data = jvp.tangent_acceleration_data();
+            context.tangent_force_data = jvp.tangent_force_data();
+            AttachedContacts<T> attached;
+            attach_contacts(context, workspace, contacts, attached);
+            algorithm_core::rnea(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+
+            const std::size_t nv = static_cast<std::size_t>(model.nv);
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t fm = contacts != nullptr && contacts->set != nullptr
+                ? static_cast<std::size_t>(contacts->set->force_dimension())
+                : 0;
+            const auto* ext_tangents
+                = reinterpret_cast<const SpatialForce<T>*>(tangents.d_external_forces);
+            const T* contact_tangents = tangents.d_contact_forces != nullptr
+                ? tangents.d_contact_forces
+                : (contacts != nullptr ? contacts->tangents : nullptr);
+            for (int j = 0; j < tangents.count; ++j) {
+                const std::size_t offset = static_cast<std::size_t>(j) * nv;
+                context.dq_input = tangents.dq != nullptr ? tangents.dq + offset : nullptr;
+                context.dv_input = tangents.dv != nullptr ? tangents.dv + offset : nullptr;
+                context.da_input = tangents.da != nullptr ? tangents.da + offset : nullptr;
+                context.external_force_tangents = ext_tangents != nullptr
+                    ? ext_tangents + static_cast<std::size_t>(j) * nb
+                    : nullptr;
+                context.contact_force_tangents = contact_tangents != nullptr
+                    ? contact_tangents + static_cast<std::size_t>(j) * fm
+                    : nullptr;
+                context.dtau_output = dtau + offset;
+                algorithm_core::rnea_jvp_tangent(context);
+            }
+        }
+
+        template <class T>
+        void rnea_jvp_group_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
+            JvpWorkspace<T>& jvp, const T* q, const T* v, const T* a,
+            const TangentGroup<T>& tangents, const SpatialForce<T>* external_forces, T* tau,
+            T* dtau, const ContactForces<T>* contacts = nullptr)
+        {
+            require_tangent_count(tangents.count, "rnea_jvp");
+            workspace.invalidate_body_state();
+            detail::compute_dynamics_kinematics(model, q, workspace);
+            if (model.nmimic > 0) {
+                rnea_jvp_group_impl<true>(
+                    model, workspace, jvp, v, a, tangents, external_forces, tau, dtau, contacts);
+            } else {
+                rnea_jvp_group_impl<false>(
+                    model, workspace, jvp, v, a, tangents, external_forces, tau, dtau, contacts);
             }
         }
 
@@ -236,6 +299,72 @@ namespace articulus
 #endif
         rnea_jvp(model.view(), workspace, jvp, q, v, a, dq, dv, da, external_forces,
             external_force_tangents, contacts, tau, dtau);
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief Multi-tangent RNEA JVP: runs primal `rnea` once and evaluates `tangents.count`
+     * tangent directions (`dq`, `dv`, `da`, optional `d_external_forces`, `d_contact_forces`)
+     * into `dtau` `(count, nv)` without recomputing the primal pass.
+     */
+    // clang-format on
+    template <class T>
+    void rnea_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+        const T* q, const T* v, const T* a, const TangentGroup<T>& tangents,
+        const SpatialForce<T>* external_forces, T* tau, T* dtau,
+        const ContactForces<T>* contacts = nullptr)
+    {
+        detail::require_tangent_count(tangents.count, "rnea_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau output");
+        detail::require_buffer(dtau,
+            static_cast<std::size_t>(tangents.count) * static_cast<std::size_t>(model.nv),
+            "dtau output");
+        if (contacts != nullptr) {
+            detail::validate_contacts(model, *contacts);
+        }
+#endif
+        detail::rnea_jvp_group_unchecked(
+            model, workspace, jvp, q, v, a, tangents, external_forces, tau, dtau, contacts);
+    }
+
+    /** @overload */
+    template <class T>
+    void rnea_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp, const T* q,
+        const T* v, const T* a, const TangentGroup<T>& tangents,
+        const SpatialForce<T>* external_forces, T* tau, T* dtau,
+        const ContactForces<T>* contacts = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+#endif
+        rnea_jvp(
+            model.view(), workspace, jvp, q, v, a, tangents, external_forces, tau, dtau, contacts);
+    }
+
+    /** @overload */
+    template <class T>
+    void rnea_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+        const T* q, const T* v, const T* a, const TangentGroup<T>& tangents, T* tau, T* dtau)
+    {
+        rnea_jvp(model, workspace, jvp, q, v, a, tangents,
+            static_cast<const SpatialForce<T>*>(nullptr), tau, dtau);
+    }
+
+    /** @overload */
+    template <class T>
+    void rnea_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp, const T* q,
+        const T* v, const T* a, const TangentGroup<T>& tangents, T* tau, T* dtau)
+    {
+        rnea_jvp(model, workspace, jvp, q, v, a, tangents,
+            static_cast<const SpatialForce<T>*>(nullptr), tau, dtau);
     }
 
 } // namespace articulus

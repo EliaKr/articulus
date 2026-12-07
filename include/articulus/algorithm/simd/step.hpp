@@ -482,6 +482,68 @@ namespace articulus::simd
                 model, workspace, q, v, a, dq, dv, da, dt, q_next, v_next, dq_next, dv_next);
         }
 
+        // Advance (q_next, v_next) once per robot and (dq_next, dv_next) for `tangents.count`
+        // tangents per robot; `da` may alias `dv_next`.
+        template <class T, int Width>
+        void step_advance_jvp_group(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const T* v, const T* a, const TangentGroup<T>& tangents, const T* da, T dt,
+            T* q_next, T* v_next, T* dq_next, T* dv_next)
+        {
+            const int nv = model.nv();
+            const int count = tangents.count;
+            const auto& q_index = model.q_index();
+            const auto& v_index = model.v_index();
+            const auto& joints = model.joint_models();
+            step_advance(model, workspace, q, v, a, dt, q_next, v_next);
+            for_each_step_robot(workspace, [&](int robot) {
+                for (int body = 0; body < model.num_bodies(); ++body) {
+                    if (q_index[body] < 0) {
+                        continue;
+                    }
+                    const auto& joint = joints[body];
+                    const int v_offset = v_index[body];
+                    const int dim = joint.nv();
+                    T joint_v[6];
+                    for (int i = 0; i < dim; ++i) {
+                        joint_v[i] = v_next[step_index(robot, v_offset + i, nv)];
+                    }
+                    for (int j = 0; j < count; ++j) {
+                        const int row = robot * count + j;
+                        T joint_dq[6];
+                        T joint_dv[6];
+                        T joint_dq_next[6];
+                        for (int i = 0; i < dim; ++i) {
+                            const std::size_t entry = step_index(row, v_offset + i, nv);
+                            const T dv_in = tangents.dv != nullptr ? tangents.dv[entry] : T(0);
+                            const T dv_out = dv_in + dt * da[entry];
+                            dv_next[entry] = dv_out;
+                            joint_dq[i] = tangents.dq != nullptr ? tangents.dq[entry] : T(0);
+                            joint_dv[i] = dv_out;
+                        }
+                        joint.integrate_jvp(joint_v, dt, joint_dq, joint_dv, joint_dq_next);
+                        for (int i = 0; i < dim; ++i) {
+                            dq_next[step_index(row, v_offset + i, nv)] = joint_dq_next[i];
+                        }
+                    }
+                }
+            });
+        }
+
+        template <class T, int Width>
+        void step_jvp_group(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, const T* tau, const TangentGroup<T>& tangents, T dt,
+            const T* external_forces, const ContactForces<T>* contacts, T* q_next, T* v_next,
+            T* dq_next, T* dv_next)
+        {
+            validate_step(dt);
+            articulus::detail::require_tangent_count(tangents.count, "SIMD step_jvp");
+            auto& storage = workspace.step_storage();
+            T* a = storage.a.data();
+            aba_jvp(model, workspace, q, v, tau, tangents, external_forces, a, dv_next, contacts);
+            step_advance_jvp_group(
+                model, workspace, q, v, a, tangents, dv_next, dt, q_next, v_next, dq_next, dv_next);
+        }
+
         template <class T, int Width>
         void step_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
             const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
@@ -557,6 +619,79 @@ namespace articulus::simd
                 references, ConstraintExternal<T> { external_forces, external_force_tangents });
             step_advance_jvp(
                 model, workspace, q, v, a, dq, dv, da, dt, q_next, v_next, dq_next, dv_next);
+            return result;
+        }
+
+        template <class T, int Width>
+        ConstraintResult<T> constrained_step_jvp_group(const Model<T>& model,
+            Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
+            const T* tau, const TangentGroup<T>& group, T dt, const ConstraintSettings<T>& settings,
+            T* q_next, T* v_next, T* lambda, T* dq_next, T* dv_next, T* dlambda,
+            const T* references, const ContactForces<T>* applied, const T* external_forces)
+        {
+            articulus::detail::require_tangent_count(group.count, "simd::constrained_step_jvp");
+            validate_step(dt);
+            const int count = group.count;
+            const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
+            const std::size_t nv = static_cast<std::size_t>(model.nv());
+            const std::size_t bk_nv = B * static_cast<std::size_t>(count) * nv;
+            auto& storage = workspace.step_storage();
+            const T* effective = tau;
+            std::vector<T> deffective_buf;
+            TangentGroup<T> aba_group = group;
+            if (applied != nullptr) {
+                T* y = storage.tau.data();
+                T* dy_j = storage.dtau.data();
+                deffective_buf.resize(bk_nv);
+                std::vector<T> dq_j(B * nv);
+                const std::size_t fm = static_cast<std::size_t>(applied->set->force_dimension());
+                std::vector<T> df_j;
+                if (group.d_contact_forces != nullptr) {
+                    df_j.resize(B * fm);
+                }
+                for (int j = 0; j < count; ++j) {
+                    if (group.dq != nullptr) {
+                        for (std::size_t b = 0; b < B; ++b) {
+                            const T* src
+                                = group.dq + (b * static_cast<std::size_t>(count) + j) * nv;
+                            std::copy(src, src + nv, dq_j.data() + b * nv);
+                        }
+                    } else {
+                        std::fill(dq_j.begin(), dq_j.end(), T(0));
+                    }
+                    ContactForces<T> applied_j = *applied;
+                    if (group.d_contact_forces != nullptr) {
+                        for (std::size_t b = 0; b < B; ++b) {
+                            const T* src = group.d_contact_forces
+                                + (b * static_cast<std::size_t>(count) + j) * fm;
+                            std::copy(src, src + fm, df_j.data() + b * fm);
+                        }
+                        applied_j.tangents = df_j.data();
+                    } else {
+                        applied_j.tangents = nullptr;
+                    }
+                    detail::contact_jacobian_transpose_matvec_jvp(
+                        model, workspace, applied_j, q, dq_j.data(), y, dy_j);
+                    for (std::size_t b = 0; b < B; ++b) {
+                        const std::size_t row = b * static_cast<std::size_t>(count) + j;
+                        for (std::size_t i = 0; i < nv; ++i) {
+                            deffective_buf[row * nv + i] = dy_j[b * nv + i]
+                                + (group.dtau != nullptr ? group.dtau[row * nv + i] : T(0));
+                        }
+                    }
+                }
+                step_add_robots(model, workspace, tau, y);
+                effective = y;
+                aba_group.dtau = deffective_buf.data();
+            }
+            T* a = storage.a.data();
+            std::vector<T> da_buf(bk_nv);
+            const ConstraintResult<T> result
+                = simd::detail::constrained_aba_jvp_group(model, workspace, set, q, v, effective,
+                    aba_group, settings, a, lambda, da_buf.data(), dlambda, references,
+                    ConstraintExternal<T> { external_forces, group.d_external_forces });
+            step_advance_jvp_group(model, workspace, q, v, a, group, da_buf.data(), dt, q_next,
+                v_next, dq_next, dv_next);
             return result;
         }
 
@@ -679,6 +814,27 @@ namespace articulus::simd
             external_force_tangents, contacts, q_next, v_next, dq_next, dv_next);
     }
 
+    /** @overload @brief Multi-tangent `step_jvp` using a `TangentGroup<T>`. */
+    template <class T, int Width = native_width_v<T>>
+    void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const TangentGroup<T>& tangents, T dt, const T* external_forces,
+        const ContactForces<T>* contacts, T* q_next, T* v_next, T* dq_next, T* dv_next)
+    {
+        detail::step_jvp_group(model, workspace, q, v, tau, tangents, dt, external_forces, contacts,
+            q_next, v_next, dq_next, dv_next);
+    }
+
+    /** @overload */
+    template <class T, int Width = native_width_v<T>>
+    void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const TangentGroup<T>& tangents, T dt, T* q_next, T* v_next, T* dq_next,
+        T* dv_next)
+    {
+        detail::step_jvp_group(model, workspace, q, v, tau, tangents, dt,
+            static_cast<const T*>(nullptr), static_cast<const ContactForces<T>*>(nullptr), q_next,
+            v_next, dq_next, dv_next);
+    }
+
     // clang-format off
     /**
      * @brief The cotangents of `step`'s inputs for those of its outputs. `v_next` is the step's
@@ -763,6 +919,19 @@ namespace articulus::simd
         return detail::constrained_step_jvp(model, workspace, set, q, v, tau, dq, dv, dtau, dt,
             settings, q_next, v_next, lambda, dq_next, dv_next, dlambda, references, applied,
             external_forces, external_force_tangents);
+    }
+
+    /** @overload */
+    template <class T, int Width>
+    ConstraintResult<T> constrained_step_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
+        const ContactSet<T>& set, const T* q, const T* v, const T* tau,
+        const TangentGroup<T>& group, T dt, const ConstraintSettings<T>& settings, T* q_next,
+        T* v_next, T* lambda, T* dq_next, T* dv_next, T* dlambda, const T* references = nullptr,
+        const ContactForces<T>* applied = nullptr, const T* external_forces = nullptr)
+    {
+        return detail::constrained_step_jvp_group(model, workspace, set, q, v, tau, group, dt,
+            settings, q_next, v_next, lambda, dq_next, dv_next, dlambda, references, applied,
+            external_forces);
     }
 
     // clang-format off

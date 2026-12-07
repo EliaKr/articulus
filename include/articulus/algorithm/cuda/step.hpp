@@ -24,6 +24,7 @@
 // clang-format on
 
 #include <articulus/algorithm/cuda/constrained_dynamics.hpp>
+#include <articulus/algorithm/cuda/constrained_dynamics_jvp.hpp>
 #include <articulus/batch/cuda/batch.hpp>
 
 #include <cuda_runtime_api.h>
@@ -44,6 +45,12 @@ namespace articulus::cuda
     template <class T>
     void step_jvp(const DeviceModel<T>& model, Batch<T>& batch, T dt, T* q_next, T* v_next,
         T* dq_next, T* dv_next, cudaStream_t stream = nullptr);
+
+    /** @overload @brief Multi-tangent `step_jvp` using a `TangentGroup<T>`. */
+    template <class T>
+    void step_jvp(const DeviceModel<T>& model, Batch<T>& batch, T dt,
+        const TangentGroup<T>& tangents, T* q_next, T* v_next, T* dq_next, T* dv_next,
+        cudaStream_t stream = nullptr);
 
     // clang-format off
     /** @brief The cotangents of `step`'s inputs for those of its outputs. */
@@ -73,6 +80,19 @@ namespace articulus::cuda
         T* dv_next, T* dlambda, const T* references = nullptr, cudaStream_t stream = nullptr);
 
     // clang-format off
+    /**
+     * @brief `constrained_step` once per robot and its `tangents.count` tangents on the same solve
+     * (`constrained_aba_jvp` with a `TangentGroup`): `da`, `dq_next`, `dv_next` `(batch, count, nv)`
+     * and `dlambda` `(batch, count, force_dimension)`, robot-major, all caller device arrays.
+     */
+    // clang-format on
+    template <class T>
+    void constrained_step_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, T dt, const TangentGroup<T>& tangents, T* q_next,
+        T* v_next, T* lambda, T* da, T* dq_next, T* dv_next, T* dlambda,
+        const T* references = nullptr, cudaStream_t stream = nullptr);
+
+    // clang-format off
     /** @brief The cotangents of `constrained_step`'s inputs; `lambda` as for `constrained_aba_vjp`. */
     // clang-format on
     template <class T>
@@ -85,12 +105,17 @@ namespace articulus::cuda
     extern template void step<T>(const DeviceModel<T>&, Batch<T>&, T, T*, T*, cudaStream_t);       \
     extern template void step_jvp<T>(                                                              \
         const DeviceModel<T>&, Batch<T>&, T, T*, T*, T*, T*, cudaStream_t);                        \
+    extern template void step_jvp<T>(const DeviceModel<T>&, Batch<T>&, T, const TangentGroup<T>&,  \
+        T*, T*, T*, T*, cudaStream_t);                                                             \
     extern template void step_vjp<T>(const DeviceModel<T>&, Batch<T>&, T, const T*, const T*,      \
         const T*, T*, T*, T*, cudaStream_t);                                                       \
     extern template void constrained_step<T>(const DeviceModel<T>&, Batch<T>&,                     \
         const ConstraintSettings<T>&, T, T*, T*, T*, const T*, cudaStream_t);                      \
     extern template void constrained_step_jvp<T>(const DeviceModel<T>&, Batch<T>&,                 \
         const ConstraintSettings<T>&, T, T*, T*, T*, T*, T*, T*, const T*, cudaStream_t);          \
+    extern template void constrained_step_jvp<T>(const DeviceModel<T>&, Batch<T>&,                 \
+        const ConstraintSettings<T>&, T, const TangentGroup<T>&, T*, T*, T*, T*, T*, T*, T*,       \
+        const T*, cudaStream_t);                                                                   \
     extern template void constrained_step_vjp<T>(const DeviceModel<T>&, Batch<T>&,                 \
         const ConstraintSettings<T>&, T, const T*, const T*, const T*, const T*, T*, T*, T*, T*,   \
         const T*, cudaStream_t);

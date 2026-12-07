@@ -310,6 +310,10 @@ def _batch_calls(model, contacts, frames):
         "forward_accelerations_cuda": lambda b: cu.forward_accelerations_cuda(b, lwa),
         "center_of_mass_cuda": lambda b: cu.center_of_mass_cuda(b, velocity=True, acceleration=True),
         "center_of_mass_vjp_cuda": lambda b: cu.center_of_mass_vjp_cuda(b, like(cu.center_of_mass_cuda(b))),
+        "center_of_mass_velocity_vjp_cuda": lambda b: cu.center_of_mass_velocity_vjp_cuda(
+            b, *map(like, cu.center_of_mass_cuda(b, velocity=True))),
+        "center_of_mass_acceleration_vjp_cuda": lambda b: cu.center_of_mass_acceleration_vjp_cuda(
+            b, *map(like, cu.center_of_mass_cuda(b, velocity=True, acceleration=True))),
         "center_of_mass_jacobian_vjp_cuda": lambda b: cu.center_of_mass_jacobian_vjp_cuda(
             b, like(cu.center_of_mass_jacobian_cuda(b))),
         "centroidal_map_cuda": lambda b: cu.centroidal_map_cuda(b, velocity=True),
@@ -429,9 +433,10 @@ def test_every_batch_binding_is_checked():
     model, contacts, frames = _model()
     checked = {name.split(" ")[0] for name in _batch_calls(model, contacts, frames)}
     # The private bindings (a leading underscore) are articulus.torch's kept-state pairs, checked by
-    # its own tests.
+    # its own tests; multi-tangent JVP group bindings are checked by test_tangent_group.py.
     bindings = {name for name in dir(cu) if name.endswith("_cuda")
-                and not name.startswith(("se3_", "so3_", "se2_", "_"))}
+                and not name.startswith(("se3_", "so3_", "se2_", "_"))
+                and not name.endswith("_jvp_group_cuda")}
     bindings |= {name for name in dir(cu.Batch) if name.endswith("_cuda")}
     # The state uploads run before every call (_upload); every other one is checked by name.
     state = {"upload_cuda", "upload_tangents_cuda", "upload_cotangents_cuda", "upload_contact_forces_cuda",

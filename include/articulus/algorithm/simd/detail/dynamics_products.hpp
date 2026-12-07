@@ -3,10 +3,12 @@
 #include <articulus/algorithm/detail/core/dynamics_products.hpp>
 #include <articulus/algorithm/simd/detail/contacts.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <type_traits>
+#include <vector>
 
 namespace articulus::simd::detail
 {
@@ -101,6 +103,121 @@ namespace articulus::simd::detail
         } else {
             dynamics_product_pass<Product, false>(
                 model, workspace, q, arguments, external_forces, contacts);
+        }
+    }
+
+    template <DynamicsProduct Product, bool HasMimic, class T, int Width>
+    void dynamics_product_jvp_group_pass(const Model<T>& model, Workspace<T, Width>& workspace,
+        const T* q, const DynamicsProductArguments<T>& arguments, int count)
+    {
+        typename Workspace<T, Width>::JvpStorage* jvp_storage = &workspace.jvp_storage();
+        const int nv = model.nv();
+        const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
+        std::vector<T> df_buf, dh_buf;
+        if (arguments.df != nullptr) {
+            df_buf.resize(B * 6);
+        }
+        if (arguments.dh != nullptr) {
+            dh_buf.resize(B * 6);
+        }
+        for_each_block_pack<HasMimic>(
+            model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+                const T* pack_v = block.input(arguments.v, nv);
+                const T* pack_x = block.input(arguments.x, nv);
+                const T* pack_a = block.input(arguments.a, nv);
+                T* pack_dq = arguments.dq != nullptr ? block.output(nv) : nullptr;
+                T* pack_dv = arguments.dv != nullptr ? block.output(nv) : nullptr;
+                T* pack_dx = arguments.dx != nullptr ? block.output(nv) : nullptr;
+                T* pack_da = arguments.da != nullptr ? block.output(nv) : nullptr;
+                T* pack_y = arguments.y != nullptr ? block.output(nv) : nullptr;
+                T* pack_dy = arguments.dy != nullptr ? block.output(nv) : nullptr;
+                DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
+                    nullptr, packed_robot, nullptr, nullptr };
+                context.slot = worker;
+                block.attach(context);
+                context.frame_blocks = 1;
+                context.jvp_storage = jvp_storage;
+                const auto root = workspace.root_acceleration(packed_robot);
+                const int base = packed_robot * Width;
+                const int lanes = std::min(Width, static_cast<int>(B) - base);
+                for (int j = 0; j < count; ++j) {
+                    DynamicsProductArguments<T> pack = arguments;
+                    pack.v = pack_v;
+                    pack.x = pack_x;
+                    pack.a = pack_a;
+                    if (pack_dq != nullptr) {
+                        block.gather_group(arguments.dq, nv, count, j, pack_dq);
+                    }
+                    if (pack_dv != nullptr) {
+                        block.gather_group(arguments.dv, nv, count, j, pack_dv);
+                    }
+                    if (pack_dx != nullptr) {
+                        block.gather_group(arguments.dx, nv, count, j, pack_dx);
+                    }
+                    if (pack_da != nullptr) {
+                        block.gather_group(arguments.da, nv, count, j, pack_da);
+                    }
+                    if (arguments.df != nullptr) {
+                        for (int lane = 0; lane < lanes; ++lane) {
+                            const std::size_t robot = static_cast<std::size_t>(base + lane);
+                            const std::size_t src
+                                = (robot * static_cast<std::size_t>(count) + j) * 6;
+                            for (int c = 0; c < 6; ++c) {
+                                df_buf[robot * 6 + c] = arguments.df[src + c];
+                            }
+                        }
+                        pack.df = df_buf.data();
+                    }
+                    if (arguments.dh != nullptr) {
+                        pack.dh = dh_buf.data();
+                    }
+                    if (pack_y != nullptr) {
+                        block.zero(pack_y, nv);
+                    }
+                    if (pack_dy != nullptr) {
+                        block.zero(pack_dy, nv);
+                    }
+                    pack.dq = pack_dq;
+                    pack.dv = pack_dv;
+                    pack.dx = pack_dx;
+                    pack.da = pack_da;
+                    pack.y = pack_y;
+                    pack.dy = pack_dy;
+                    articulus::detail::algorithm_core::run_dynamics_product<Product>(
+                        context, pack, root);
+                    if (j == 0 && pack_y != nullptr) {
+                        block.store(pack_y, arguments.y, nv);
+                    }
+                    if (pack_dy != nullptr) {
+                        block.scatter_group(pack_dy, arguments.dy, nv, count, j);
+                    }
+                    if (arguments.dh != nullptr) {
+                        for (int lane = 0; lane < lanes; ++lane) {
+                            const std::size_t robot = static_cast<std::size_t>(base + lane);
+                            const std::size_t dst
+                                = (robot * static_cast<std::size_t>(count) + j) * 6;
+                            for (int c = 0; c < 6; ++c) {
+                                arguments.dh[dst + c] = dh_buf[robot * 6 + c];
+                            }
+                        }
+                    }
+                }
+            });
+    }
+
+    template <DynamicsProduct Product, class T, int Width>
+    void run_dynamics_product_jvp_group(const Model<T>& model, Workspace<T, Width>& workspace,
+        const T* q, const DynamicsProductArguments<T>& arguments, int count)
+    {
+        articulus::detail::require_tangent_count(count, "simd::dynamics_product_jvp");
+        workspace.invalidate_body_state();
+        if (workspace.batch_size() == 0) {
+            return;
+        }
+        if (model.num_mimic_joints() > 0) {
+            dynamics_product_jvp_group_pass<Product, true>(model, workspace, q, arguments, count);
+        } else {
+            dynamics_product_jvp_group_pass<Product, false>(model, workspace, q, arguments, count);
         }
     }
 

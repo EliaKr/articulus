@@ -11,6 +11,7 @@
 
 #include <articulus/algorithm/contacts.hpp>
 #include <articulus/algorithm/detail/core/contact_kinematics_jvp.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 #include <algorithm>
 
@@ -77,6 +78,84 @@ namespace articulus
         detail::validate_workspace(model, workspace);
 #endif
         contact_acceleration_jvp(model.view(), workspace, jvp, set, q, v, a, dq, dv, da, r, dr);
+    }
+
+    /** @brief Multi-tangent JVP of `contact_jacobian_transpose_matvec`. */
+    template <class T>
+    void contact_jacobian_transpose_matvec_jvp(const ModelView<T>& model, Workspace<T>& workspace,
+        const ContactForces<T>& contacts, const T* q, const TangentGroup<T>& tangents, T* y, T* dy)
+    {
+        if (tangents.count <= 0) {
+            return;
+        }
+        const int nv = model.nv;
+        const int m = contacts.set != nullptr ? contacts.set->force_dimension() : 0;
+        std::fill(y, y + nv, T(0));
+        std::fill(dy, dy + static_cast<std::size_t>(tangents.count) * nv, T(0));
+        detail::contact_run(model, workspace, static_cast<JvpWorkspace<T>*>(nullptr),
+            static_cast<VjpWorkspace<T>*>(nullptr), contacts, q, [&](auto& context) {
+                detail::algorithm_core::contact_jacobian_transpose_matvec_primal(context, y);
+                for (int j = 0; j < tangents.count; ++j) {
+                    context.dq_input = tangents.dq_at(j, nv);
+                    context.contact_force_tangents = contacts.tangents != nullptr
+                        ? contacts.tangents + static_cast<std::size_t>(j) * m
+                        : nullptr;
+                    detail::algorithm_core::contact_jacobian_transpose_matvec_tangent(
+                        context, dy + static_cast<std::size_t>(j) * nv);
+                }
+            });
+    }
+
+    /** @overload */
+    template <class T>
+    void contact_jacobian_transpose_matvec_jvp(const Model<T>& model, Workspace<T>& workspace,
+        const ContactForces<T>& contacts, const T* q, const TangentGroup<T>& tangents, T* y, T* dy)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        contact_jacobian_transpose_matvec_jvp(
+            model.view(), workspace, contacts, q, tangents, y, dy);
+    }
+
+    /** @brief Multi-tangent JVP of `contact_acceleration`. */
+    template <class T>
+    void contact_acceleration_jvp(const ModelView<T>& model, Workspace<T>& workspace,
+        JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, const T* a,
+        const TangentGroup<T>& tangents, T* r, T* dr)
+    {
+        if (tangents.count <= 0) {
+            return;
+        }
+        const int nv = model.nv;
+        const int m = set.force_dimension();
+        detail::contact_run(model, workspace, &jvp, static_cast<VjpWorkspace<T>*>(nullptr),
+            ContactForces<T> { &set }, q, [&](auto& context) {
+                context.v_input = v;
+                context.a_input = a;
+                detail::algorithm_core::forward_velocities(context);
+                detail::algorithm_core::forward_accelerations(context, SpatialMotion<T> { });
+                detail::algorithm_core::contact_accelerations(context, r);
+                for (int j = 0; j < tangents.count; ++j) {
+                    context.dq_input = tangents.dq_at(j, nv);
+                    context.dv_input = tangents.dv_at(j, nv);
+                    context.da_input = tangents.da_at(j, nv);
+                    detail::algorithm_core::contact_acceleration_tangent(
+                        context, dr + static_cast<std::size_t>(j) * m);
+                }
+            });
+    }
+
+    /** @overload */
+    template <class T>
+    void contact_acceleration_jvp(const Model<T>& model, Workspace<T>& workspace,
+        JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, const T* a,
+        const TangentGroup<T>& tangents, T* r, T* dr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        contact_acceleration_jvp(model.view(), workspace, jvp, set, q, v, a, tangents, r, dr);
     }
 
 } // namespace articulus

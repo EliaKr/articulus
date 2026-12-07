@@ -614,18 +614,25 @@ namespace articulus::simd
             std::vector<SpatialMotion<pack_type>> tangent_velocity;
             std::vector<SpatialMotion<pack_type>> tangent_acceleration;
             std::vector<SpatialForce<pack_type>> tangent_force;
+            std::vector<pack_type> tangent_u;
+            int workers { 0 };
             bool ready { false };
         };
 
         // Not thread-safe: call before parallel_for.
-        JvpStorage& jvp_storage()
+        JvpStorage& jvp_storage(int min_workers = 0)
         {
-            if (!jvp_storage_.ready) {
+            const int need = min_workers > thread_pool_->thread_count()
+                ? min_workers
+                : thread_pool_->thread_count();
+            if (!jvp_storage_.ready || jvp_storage_.workers < need) {
                 const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
-                const std::size_t packed = static_cast<std::size_t>(thread_pool_->thread_count());
+                const std::size_t packed = static_cast<std::size_t>(need);
                 jvp_storage_.tangent_velocity.resize(bodies * packed);
                 jvp_storage_.tangent_acceleration.resize(bodies * packed);
                 jvp_storage_.tangent_force.resize(bodies * packed);
+                jvp_storage_.tangent_u.resize(joint_dof_offset_.back() * packed);
+                jvp_storage_.workers = need;
                 jvp_storage_.ready = true;
             }
             return jvp_storage_;
@@ -820,7 +827,9 @@ namespace articulus::simd
                     ? nullptr
                     : std::make_unique<detail::ThreadPool>(
                           checked_thread_count(threads, packed_batch_size_), team)),
-            thread_pool_(shared_pool != nullptr ? shared_pool : own_thread_pool_.get())
+            thread_pool_(shared_pool != nullptr ? shared_pool : own_thread_pool_.get()),
+            requested_threads_(threads),
+            external_team_(team)
         {
             const ModelView<T> model_view = model.view();
             for (int body = 0; body < model.num_bodies(); ++body) {
@@ -880,7 +889,42 @@ namespace articulus::simd
         const Model<T>& model() const { return *model_; }
         int batch_size() const { return batch_size_; }
         int packed_batch_size() const { return packed_batch_size_; }
+        int scratch_slots() const { return scratch_slots_; }
         int thread_count() const { return thread_pool_->thread_count(); }
+
+        int tangent_group_thread_count(int tasks) const
+        {
+            const int selected
+                = requested_threads_ == 0 ? detail::physical_core_count() : requested_threads_;
+            const int useful = tasks > 0 ? tasks : 1;
+            return selected < useful ? selected : useful;
+        }
+
+        void ensure_tangent_group_workers(int workers)
+        {
+            if (workers <= thread_pool_->thread_count()) {
+                return;
+            }
+            const std::size_t need_pack = pack_block_stride_ * static_cast<std::size_t>(workers);
+            if (pack_blocks_.size() < need_pack) {
+                pack_blocks_.resize(need_pack);
+            }
+            (void)jvp_storage(workers);
+            if (!tangent_group_pool_ || tangent_group_pool_->thread_count() < workers) {
+                tangent_group_pool_ = std::make_unique<detail::ThreadPool>(workers, external_team_);
+            }
+        }
+
+        template <class Fn> void parallel_for_tangent_group(int tasks, Fn&& fn)
+        {
+            const int workers = tangent_group_thread_count(tasks);
+            if (workers <= thread_pool_->thread_count()) {
+                thread_pool_->parallel_for(tasks, std::forward<Fn>(fn));
+                return;
+            }
+            ensure_tangent_group_workers(workers);
+            tangent_group_pool_->parallel_for(tasks, std::forward<Fn>(fn));
+        }
 
         /** @brief Whether the jobs run on an `ExternalThreadTeam`. */
         bool uses_external_team() const { return thread_pool_->uses_external_team(); }
@@ -2333,6 +2377,9 @@ namespace articulus::simd
         bool frame_accelerations_valid_ { false };
         std::unique_ptr<detail::ThreadPool> own_thread_pool_;
         detail::ThreadPool* thread_pool_ { };
+        int requested_threads_ { 0 };
+        ExternalThreadTeam external_team_ { };
+        std::unique_ptr<detail::ThreadPool> tangent_group_pool_;
 
         // Mimic-joint support (all empty for models without mimic joints).
         ModelView<T> mimic_view_ { };

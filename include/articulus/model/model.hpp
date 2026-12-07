@@ -248,6 +248,10 @@ namespace articulus
         std::size_t armature_stride { };
         std::size_t damping_stride { };
         std::size_t friction_stride { };
+        // Rows per parameter robot: row r reads the per-robot parameters (inertias, gravity,
+        // armature, damping, friction) of robot r / parameter_group. 1, the default, is one row
+        // per robot; a tangent batch of `count` rows per robot sets it to `count`.
+        int parameter_group { 1 };
         // Per velocity coordinate, the coordinate before it on its path from the root (-1 at the
         // root): the sparsity of M = L^T D L (algorithm/detail/tree_factor.hpp). With mimic
         // joints M couples branches in the public coordinates and this is i - 1 (dense).
@@ -268,8 +272,15 @@ namespace articulus
             return armature != nullptr || damping != nullptr || friction != nullptr;
         }
 
+        // The robot whose per-robot parameters row `row` reads.
+        ARTICULUS_HD int parameter_robot(int row) const
+        {
+            return parameter_group == 1 ? row : row / parameter_group;
+        }
+
         ARTICULUS_HD T joint_armature(int coordinate, int robot) const
         {
+            robot = parameter_robot(robot);
             return armature != nullptr
                 ? armature[static_cast<std::size_t>(robot) * armature_stride + coordinate]
                 : T(0);
@@ -278,6 +289,7 @@ namespace articulus
         // D v + F v / sqrt(v^2 + s^2).
         ARTICULUS_HD T joint_passive_torque(int coordinate, int robot, T velocity) const
         {
+            robot = parameter_robot(robot);
             T result = T(0);
             if (damping != nullptr) {
                 result += damping[static_cast<std::size_t>(robot) * damping_stride + coordinate]
@@ -296,6 +308,7 @@ namespace articulus
         // D + F s^2 / (v^2 + s^2)^(3/2), the derivative of joint_passive_torque.
         ARTICULUS_HD T joint_passive_slope(int coordinate, int robot, T velocity) const
         {
+            robot = parameter_robot(robot);
             T result = T(0);
             if (damping != nullptr) {
                 result += damping[static_cast<std::size_t>(robot) * damping_stride + coordinate];
@@ -313,12 +326,12 @@ namespace articulus
 
         ARTICULUS_HD std::size_t inertia_index(int body, int robot) const
         {
-            return static_cast<std::size_t>(robot) * inertia_stride + body;
+            return static_cast<std::size_t>(parameter_robot(robot)) * inertia_stride + body;
         }
 
         ARTICULUS_HD Vec3<T> gravity_of(int robot) const
         {
-            return robot_gravity != nullptr ? robot_gravity[robot] : gravity;
+            return robot_gravity != nullptr ? robot_gravity[parameter_robot(robot)] : gravity;
         }
     };
 

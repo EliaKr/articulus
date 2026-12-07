@@ -69,6 +69,7 @@ module without it succeeds (its ops then raise ImportError).
 from __future__ import annotations
 
 import atexit
+import contextlib
 import contextvars
 import ctypes
 import functools
@@ -106,7 +107,7 @@ __all__ = [
     "centroidal_map_time_variation_matvec", "centroidal_map_time_variation_transpose_matvec",
     "contact_acceleration", "contact_jacobian_transpose_matvec",
     "constrained_aba", "impulse_dynamics", "step", "constrained_step", "integrate", "difference",
-    "interpolate", "cuda_graph", "CudaGraph",
+    "interpolate", "tangent_group", "cuda_graph", "CudaGraph",
 ]
 
 
@@ -556,7 +557,161 @@ _MANIFOLD_IMPLS = {(group, operation): _make_manifold_impl(group, operation)
                                      "integrate")}
 
 
-def _manifold_apply(group: str, operation: str, *args: Any) -> Any:
+_TANGENT_GROUP: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "_articulus_tangent_group", default=1)
+
+
+@contextlib.contextmanager
+def tangent_group(count: int):
+    """Set the default `tangent_group` for all `articulus.torch` ops (including `SE3`/`SO3`/`SE2`
+    operators like `@`) within this block. An explicit `tangent_group=` keyword argument overrides
+    the active context (for example, `tangent_group=1` opts out of the block)."""
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        raise ValueError(f"tangent_group must be >= 1; got {count}")
+    token = _TANGENT_GROUP.set(count)
+    try:
+        yield
+    finally:
+        _TANGENT_GROUP.reset(token)
+
+
+def _resolve_tangent_group(value: "int | None") -> int:
+    count = _TANGENT_GROUP.get() if value is None else value
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        raise ValueError(f"tangent_group must be >= 1; got {count}")
+    return count
+
+
+_MANIFOLD_GROUP_IDS = {"se3": 0, "so3": 1, "se2": 2}
+_MANIFOLD_OP_IDS = {
+    "exp": 0, "gram_schmidt": 1, "compose": 2, "inverse": 3, "act": 4, "log": 5, "integrate": 6,
+}
+
+
+def _manifold_jvp_group(group: str, operation: str, count: int, *args: Any) -> Any:
+    torch = _require_torch()
+    if count < 1:
+        raise ValueError(f"tangent_group must be >= 1; got {count}")
+    if _forward_ad._current_level < 0:
+        raise RuntimeError(
+            f"tangent_group > 1 is forward mode only: call {group}.{operation} inside "
+            "`with torch.autograd.forward_ad.dual_level():`")
+    for tensor in args:
+        if tensor.requires_grad:
+            raise RuntimeError(
+                "tangent_group > 1 is forward mode only and does not support requires_grad=True")
+    V, D, P, _ = _MANIFOLD_DIMS[group]
+    ref = args[0]
+    batch_shape = tuple(ref.shape[:-1])
+    total = 1
+    for dim in batch_shape:
+        total *= dim
+    if total % count != 0:
+        raise ValueError(
+            f"tangent_group={count} needs a batch that is a multiple of it; got {total}")
+
+    def flat(tensor, cols):
+        return tensor.reshape(total, cols)
+
+    def lead(tensor, cols):
+        return flat(tensor, cols)[::count].contiguous()
+
+    def unpack_flat(tensor, cols):
+        primal, tangent = _forward_ad.unpack_dual(tensor)
+        return flat(primal, cols), (None if tangent is None else flat(tangent, cols).contiguous())
+
+    in1 = None
+    d1 = None
+    if operation in ("exp", "gram_schmidt"):
+        dims = D if operation == "exp" else _GRAM_SCHMIDT_DIMS[group]
+        _check_manifold_value(torch, args[0], "xi" if operation == "exp" else "z", dims)
+        p0, d0 = unpack_flat(args[0], dims)
+        in0 = p0[::count].contiguous()
+    elif operation == "compose":
+        av, ac, bv, bc = args
+        _check_manifold_value(torch, av, "a.value", V)
+        _check_manifold_value(torch, bv, "b.value", V)
+        _check_same_batch(av, bv, "a and b")
+        in0 = lead(_forward_ad.unpack_dual(av).primal, V)
+        in1 = lead(_forward_ad.unpack_dual(bv).primal, V)
+        _, d0 = unpack_flat(ac, D)
+        _, d1 = unpack_flat(bc, D)
+    elif operation == "inverse":
+        pv, pc = args
+        _check_manifold_value(torch, pv, "value", V)
+        in0 = lead(_forward_ad.unpack_dual(pv).primal, V)
+        _, d0 = unpack_flat(pc, D)
+    elif operation == "act":
+        pv, pc, pt = args
+        _check_manifold_value(torch, pv, "pose.value", V)
+        _check_manifold_value(torch, pt, "point", P)
+        _check_same_batch(pv, pt, "pose and point")
+        in0 = lead(_forward_ad.unpack_dual(pv).primal, V)
+        _, d0 = unpack_flat(pc, D)
+        p1, d1 = unpack_flat(pt, P)
+        in1 = p1[::count].contiguous()
+    elif operation == "log":
+        pv, pc, qv, qc = args
+        _check_manifold_value(torch, pv, "p.value", V)
+        _check_manifold_value(torch, qv, "q.value", V)
+        _check_same_batch(pv, qv, "p and q")
+        in0 = lead(_forward_ad.unpack_dual(pv).primal, V)
+        in1 = lead(_forward_ad.unpack_dual(qv).primal, V)
+        _, d0 = unpack_flat(pc, D)
+        _, d1 = unpack_flat(qc, D)
+    else:  # integrate
+        av, ac, xi = args
+        _check_manifold_value(torch, av, "p.value", V)
+        _check_manifold_value(torch, xi, "xi", D)
+        if tuple(av.shape[:-1]) != tuple(xi.shape[:-1]):
+            raise ValueError(f"p and xi must have the same batch shape; got "
+                             f"{tuple(av.shape[:-1])} and {tuple(xi.shape[:-1])}")
+        _check_same_batch(av, xi, "p and xi")
+        in0 = lead(_forward_ad.unpack_dual(av).primal, V)
+        _, d0 = unpack_flat(ac, D)
+        p1, d1 = unpack_flat(xi, D)
+        in1 = p1[::count].contiguous()
+
+    if d0 is None and d1 is None:
+        lead_args = tuple(
+            _forward_ad.unpack_dual(t).primal.reshape(total, t.shape[-1])[::count].contiguous()
+            for t in args)
+        res = _manifold_apply(group, operation, *lead_args, tangent_group=1)
+        if isinstance(res, tuple):
+            val, car = res
+            return (val.repeat_interleave(count, dim=0).reshape(*batch_shape, -1),
+                    car.repeat_interleave(count, dim=0).reshape(*batch_shape, -1))
+        return res.repeat_interleave(count, dim=0).reshape(*batch_shape, -1)
+
+    gid = _MANIFOLD_GROUP_IDS[group]
+    oid = _MANIFOLD_OP_IDS[operation]
+    if not in0.is_cuda:
+        primal_np, tangent_np = _manifold._jvp_group(
+            gid, oid, _host_array(in0),
+            None if in1 is None else _host_array(in1),
+            None if d0 is None else _host_array(d0),
+            None if d1 is None else _host_array(d1),
+            count)
+        primal = _from_host(primal_np, in0)
+        tangent = _from_host(tangent_np, in0)
+    else:
+        primal, tangent = _cuda._manifold_jvp_group_cuda(
+            gid, oid, in0, in1, d0, d1, count, stream=_stream(in0))
+
+    primal_full = primal.repeat_interleave(count, dim=0).reshape(*batch_shape, -1)
+    tangent_full = tangent.reshape(*batch_shape, -1)
+    if operation in ("act", "log"):
+        return _forward_ad.make_dual(primal_full, tangent_full)
+    carrier_primal = torch.empty(*batch_shape, D, dtype=primal_full.dtype,
+                                 device=primal_full.device)
+    return primal_full, _forward_ad.make_dual(carrier_primal, tangent_full)
+
+
+def _manifold_apply(group: str, operation: str, *args: Any,
+                    tangent_group: "int | None" = None) -> Any:
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _manifold_jvp_group(group, operation, tangent_group, *args)
     return _get_function(_require_torch(), _MANIFOLD_IMPLS[group, operation]).apply(*args)
 
 
@@ -628,18 +783,18 @@ class SE3:
         return SE3(self.value.to(*args, **kwargs), self.carrier.to(*args, **kwargs))
 
     @staticmethod
-    def exp(xi) -> "SE3":
-        value, carrier = _manifold_apply("se3", "exp", xi)
+    def exp(xi, *, tangent_group: "int | None" = None) -> "SE3":
+        value, carrier = _manifold_apply("se3", "exp", xi, tangent_group=tangent_group)
         return SE3(value, carrier)
 
     @staticmethod
-    def from_gram_schmidt(z) -> "SE3":
+    def from_gram_schmidt(z, *, tangent_group: "int | None" = None) -> "SE3":
         """The 6D-rotation-plus-translation decoder: `z` is `(..., 9)`, the concatenated raw
         coordinates `(a, b, t)` a single `nn.Linear(in, 9)` head would emit. Ill-conditioned when
         `a` is near zero, or `a` and `b` are nearly collinear; NaN (the pose and its gradients)
         where the rotation is undefined: `a` zero, or `b` parallel to it (see
         `SE3::from_gram_schmidt`)."""
-        value, carrier = _manifold_apply("se3", "gram_schmidt", z)
+        value, carrier = _manifold_apply("se3", "gram_schmidt", z, tangent_group=tangent_group)
         return SE3(value, carrier)
 
     @staticmethod
@@ -650,28 +805,31 @@ class SE3:
         _check_manifold_value(torch, value, "value", 7)
         return SE3(value, torch.zeros(*value.shape[:-1], 6, dtype=value.dtype, device=value.device))
 
-    def compose(self, other: "SE3") -> "SE3":
+    def compose(self, other: "SE3", *, tangent_group: "int | None" = None) -> "SE3":
         value, carrier = _manifold_apply("se3", "compose", self.value, self.carrier,
-                                         other.value, other.carrier)
+                                         other.value, other.carrier, tangent_group=tangent_group)
         return SE3(value, carrier)
 
     __matmul__ = compose
 
-    def integrate(self, xi) -> "SE3":
+    def integrate(self, xi, *, tangent_group: "int | None" = None) -> "SE3":
         """`self @ SE3.exp(xi)`, as one autograd node instead of two (the same values and
         gradients; `xi` has the batch shape of `self`)."""
-        value, carrier = _manifold_apply("se3", "integrate", self.value, self.carrier, xi)
+        value, carrier = _manifold_apply("se3", "integrate", self.value, self.carrier, xi,
+                                         tangent_group=tangent_group)
         return SE3(value, carrier)
 
-    def inverse(self) -> "SE3":
-        value, carrier = _manifold_apply("se3", "inverse", self.value, self.carrier)
+    def inverse(self, *, tangent_group: "int | None" = None) -> "SE3":
+        value, carrier = _manifold_apply("se3", "inverse", self.value, self.carrier,
+                                         tangent_group=tangent_group)
         return SE3(value, carrier)
 
-    def act(self, point):
-        return _manifold_apply("se3", "act", self.value, self.carrier, point)
+    def act(self, point, *, tangent_group: "int | None" = None):
+        return _manifold_apply("se3", "act", self.value, self.carrier, point,
+                               tangent_group=tangent_group)
 
 
-def log6(p: SE3, other: "SE3 | None" = None):
+def log6(p: SE3, other: "SE3 | None" = None, *, tangent_group: "int | None" = None):
     """The SE(3) logarithm of p; with `other`, the relative logarithm log(other^-1 p) instead
     (log6(p) == log6(p, identity)), the six-dimensional residual between two poses."""
     torch = _require_torch()
@@ -682,7 +840,8 @@ def log6(p: SE3, other: "SE3 | None" = None):
         identity_value = torch.cat(
             [torch.ones_like(p.value[..., :1]), torch.zeros_like(p.value[..., 1:])], dim=-1)
         other = SE3.from_value(identity_value)
-    return _manifold_apply("se3", "log", p.value, p.carrier, other.value, other.carrier)
+    return _manifold_apply("se3", "log", p.value, p.carrier, other.value, other.carrier,
+                           tangent_group=tangent_group)
 
 
 @dataclass(frozen=True, slots=True)
@@ -708,17 +867,17 @@ class SO3:
         return SO3(self.value.to(*args, **kwargs), self.carrier.to(*args, **kwargs))
 
     @staticmethod
-    def exp(xi) -> "SO3":
-        value, carrier = _manifold_apply("so3", "exp", xi)
+    def exp(xi, *, tangent_group: "int | None" = None) -> "SO3":
+        value, carrier = _manifold_apply("so3", "exp", xi, tangent_group=tangent_group)
         return SO3(value, carrier)
 
     @staticmethod
-    def from_gram_schmidt(z) -> "SO3":
+    def from_gram_schmidt(z, *, tangent_group: "int | None" = None) -> "SO3":
         """The 6D-rotation decoder: `z` is `(..., 6)`, the concatenated raw coordinates `(a, b)`
         a single `nn.Linear(in, 6)` head would emit. Ill-conditioned when `a` is near zero, or
         `a` and `b` are nearly collinear; NaN where the rotation is undefined: `a` zero, or `b`
         parallel to it (see `SO3::from_gram_schmidt`)."""
-        value, carrier = _manifold_apply("so3", "gram_schmidt", z)
+        value, carrier = _manifold_apply("so3", "gram_schmidt", z, tangent_group=tangent_group)
         return SO3(value, carrier)
 
     @staticmethod
@@ -728,28 +887,31 @@ class SO3:
         _check_manifold_value(torch, value, "value", 4)
         return SO3(value, torch.zeros(*value.shape[:-1], 3, dtype=value.dtype, device=value.device))
 
-    def compose(self, other: "SO3") -> "SO3":
+    def compose(self, other: "SO3", *, tangent_group: "int | None" = None) -> "SO3":
         value, carrier = _manifold_apply("so3", "compose", self.value, self.carrier,
-                                         other.value, other.carrier)
+                                         other.value, other.carrier, tangent_group=tangent_group)
         return SO3(value, carrier)
 
     __matmul__ = compose
 
-    def integrate(self, xi) -> "SO3":
+    def integrate(self, xi, *, tangent_group: "int | None" = None) -> "SO3":
         """`self @ SO3.exp(xi)`, as one autograd node instead of two (the same values and
         gradients; `xi` has the batch shape of `self`)."""
-        value, carrier = _manifold_apply("so3", "integrate", self.value, self.carrier, xi)
+        value, carrier = _manifold_apply("so3", "integrate", self.value, self.carrier, xi,
+                                         tangent_group=tangent_group)
         return SO3(value, carrier)
 
-    def inverse(self) -> "SO3":
-        value, carrier = _manifold_apply("so3", "inverse", self.value, self.carrier)
+    def inverse(self, *, tangent_group: "int | None" = None) -> "SO3":
+        value, carrier = _manifold_apply("so3", "inverse", self.value, self.carrier,
+                                         tangent_group=tangent_group)
         return SO3(value, carrier)
 
-    def act(self, point):
-        return _manifold_apply("so3", "act", self.value, self.carrier, point)
+    def act(self, point, *, tangent_group: "int | None" = None):
+        return _manifold_apply("so3", "act", self.value, self.carrier, point,
+                               tangent_group=tangent_group)
 
 
-def log3(p: SO3, other: "SO3 | None" = None):
+def log3(p: SO3, other: "SO3 | None" = None, *, tangent_group: "int | None" = None):
     """The SO(3) logarithm of p; with `other`, the relative logarithm log(other^-1 p) instead
     (log3(p) == log3(p, identity)), the three-dimensional residual between two rotations."""
     torch = _require_torch()
@@ -760,7 +922,8 @@ def log3(p: SO3, other: "SO3 | None" = None):
         identity_value = torch.cat(
             [torch.ones_like(p.value[..., :1]), torch.zeros_like(p.value[..., 1:])], dim=-1)
         other = SO3.from_value(identity_value)
-    return _manifold_apply("so3", "log", p.value, p.carrier, other.value, other.carrier)
+    return _manifold_apply("so3", "log", p.value, p.carrier, other.value, other.carrier,
+                           tangent_group=tangent_group)
 
 
 @dataclass(frozen=True, slots=True)
@@ -785,16 +948,16 @@ class SE2:
         return SE2(self.value.to(*args, **kwargs), self.carrier.to(*args, **kwargs))
 
     @staticmethod
-    def exp(xi) -> "SE2":
-        value, carrier = _manifold_apply("se2", "exp", xi)
+    def exp(xi, *, tangent_group: "int | None" = None) -> "SE2":
+        value, carrier = _manifold_apply("se2", "exp", xi, tangent_group=tangent_group)
         return SE2(value, carrier)
 
     @staticmethod
-    def from_gram_schmidt(z) -> "SE2":
+    def from_gram_schmidt(z, *, tangent_group: "int | None" = None) -> "SE2":
         """The direction-plus-translation decoder: `z` is `(..., 4)`, the concatenated raw
         coordinates `(a, t)` a single `nn.Linear(in, 4)` head would emit. Ill-conditioned only when
         `a` is near zero; NaN for `a` zero (see `SE2::from_gram_schmidt`)."""
-        value, carrier = _manifold_apply("se2", "gram_schmidt", z)
+        value, carrier = _manifold_apply("se2", "gram_schmidt", z, tangent_group=tangent_group)
         return SE2(value, carrier)
 
     @staticmethod
@@ -804,34 +967,38 @@ class SE2:
         _check_manifold_value(torch, value, "value", 3)
         return SE2(value, torch.zeros_like(value))
 
-    def compose(self, other: "SE2") -> "SE2":
+    def compose(self, other: "SE2", *, tangent_group: "int | None" = None) -> "SE2":
         value, carrier = _manifold_apply("se2", "compose", self.value, self.carrier,
-                                         other.value, other.carrier)
+                                         other.value, other.carrier, tangent_group=tangent_group)
         return SE2(value, carrier)
 
     __matmul__ = compose
 
-    def integrate(self, xi) -> "SE2":
+    def integrate(self, xi, *, tangent_group: "int | None" = None) -> "SE2":
         """`self @ SE2.exp(xi)`, as one autograd node instead of two (the same values and
         gradients; `xi` has the batch shape of `self`)."""
-        value, carrier = _manifold_apply("se2", "integrate", self.value, self.carrier, xi)
+        value, carrier = _manifold_apply("se2", "integrate", self.value, self.carrier, xi,
+                                         tangent_group=tangent_group)
         return SE2(value, carrier)
 
-    def inverse(self) -> "SE2":
-        value, carrier = _manifold_apply("se2", "inverse", self.value, self.carrier)
+    def inverse(self, *, tangent_group: "int | None" = None) -> "SE2":
+        value, carrier = _manifold_apply("se2", "inverse", self.value, self.carrier,
+                                         tangent_group=tangent_group)
         return SE2(value, carrier)
 
-    def act(self, point):
-        return _manifold_apply("se2", "act", self.value, self.carrier, point)
+    def act(self, point, *, tangent_group: "int | None" = None):
+        return _manifold_apply("se2", "act", self.value, self.carrier, point,
+                               tangent_group=tangent_group)
 
 
-def se2_log(p: SE2, other: "SE2 | None" = None):
+def se2_log(p: SE2, other: "SE2 | None" = None, *, tangent_group: "int | None" = None):
     """The SE(2) logarithm of p; with `other`, the relative logarithm log(other^-1 p) instead
     (se2_log(p) == se2_log(p, identity)), the three-dimensional residual between two poses."""
     torch = _require_torch()
     if other is None:
         other = SE2.from_value(torch.zeros_like(p.value))
-    return _manifold_apply("se2", "log", p.value, p.carrier, other.value, other.carrier)
+    return _manifold_apply("se2", "log", p.value, p.carrier, other.value, other.carrier,
+                           tangent_group=tangent_group)
 
 
 # ============================================================================================
@@ -2219,6 +2386,254 @@ def _tangents(torch, unpacked):
     return [torch.zeros_like(x.primal) if x.tangent is None else x.tangent for x in unpacked]
 
 
+def _tangent_group_unpack(torch, count, q_carrier, values, op_name):
+    """Validate `tangent_group=count` and unpack forward-mode duals.
+    Returns `None` when `count == 1`. For `count > 1`, returns `(unpacked, all_none_tangents)`
+    where `unpacked` mirrors `(q_carrier, *values)` (preserving `None` entries)."""
+    if count < 1:
+        raise ValueError(f"tangent_group must be >= 1; got {count}")
+    if count == 1:
+        return None
+    if _forward_ad._current_level < 0:
+        raise ValueError(
+            f"tangent_group > 1 is forward mode only: call {op_name} inside "
+            "torch.autograd.forward_ad.dual_level()")
+    inputs = [x for x in (q_carrier, *values) if x is not None]
+    if torch.is_grad_enabled() and any(x.requires_grad for x in inputs):
+        raise ValueError(
+            "tangent_group > 1 is forward mode only and does not support requires_grad=True")
+    rows = q_carrier.shape[0]
+    if rows % count != 0:
+        raise ValueError(
+            f"tangent_group={count} needs a batch that is a multiple of it; got {rows}")
+    unpacked = [None if x is None else _forward_ad.unpack_dual(x) for x in (q_carrier, *values)]
+    all_none = all(u is None or u.tangent is None for u in unpacked)
+    return unpacked, all_none
+
+
+def _lead_primal(tensor, count):
+    return None if tensor is None else tensor[::count].contiguous()
+
+
+def _group_tangent(torch, item):
+    if item is None:
+        return None
+    return torch.zeros_like(item.primal) if item.tangent is None else item.tangent.contiguous()
+
+
+def _optional_group_tangent(item):
+    """Return contiguous tangent tensor if present, else None (skipping zero tangent work)."""
+    if item is None or item.tangent is None:
+        return None
+    return item.tangent.contiguous()
+
+
+def _flat_wrench_tangents(dw):
+    return None if dw is None else dw.reshape(dw.shape[0], -1).contiguous()
+
+
+def _dynamics_jvp_group(torch, op, model, q, v, x, contacts, contact_forces, external_forces,
+                        threads, threads_per_block, workspace, count):
+    """Shared multi-tangent JVP for aba (`op='aba'`) and rnea (`op='rnea'`)."""
+    q_value, q_carrier, spec = _contact_inputs(torch, model, q, v, x, contacts, threads,
+                                               threads_per_block, workspace)
+    forces = None if contacts is None else _contact_forces(torch, contacts, contact_forces, v)
+    wrenches = _external_wrenches(torch, model, external_forces, v)
+    unpacked, all_none = _tangent_group_unpack(torch, count, q_carrier, (v, x, forces, wrenches),
+                                               op)
+    q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, count)
+    v_primal = _lead_primal(unpacked[1].primal, count)
+    x_primal = _lead_primal(unpacked[2].primal, count)
+    f_primal = _lead_primal(None if unpacked[3] is None else unpacked[3].primal, count)
+    w_primal = _lead_primal(None if unpacked[4] is None else unpacked[4].primal, count)
+    if all_none:
+        q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
+        fn = aba if op == "aba" else rnea
+        y = fn(model, q_lead, v_primal, x_primal, external_forces=w_primal, contacts=contacts,
+               contact_forces=f_primal, threads=threads, threads_per_block=threads_per_block,
+               workspace=workspace, tangent_group=1)
+        return y.repeat_interleave(count, dim=0)
+    dq = _group_tangent(torch, unpacked[0])
+    dv = _group_tangent(torch, unpacked[1])
+    dx = _group_tangent(torch, unpacked[2])
+    df = _optional_group_tangent(unpacked[3])
+    dw = _optional_group_tangent(unpacked[4])
+    m_handle, c_handle, s_handle = _handle(model), _handle(contacts), _handle(spec)
+    batch, attached = _contact_call_batch(m_handle, c_handle, s_handle, v_primal)
+    if v_primal.is_cuda:
+        stream = _stream(v_primal)
+        dy = torch.empty_like(dq)
+        try:
+            _upload_contact_state(batch, stream, q_primal, v_primal, x_primal, f_primal, w_primal,
+                                  op == "aba", c_handle)
+            fn_cu = _cuda.aba_jvp_group_cuda if op == "aba" else _cuda.rnea_jvp_group_cuda
+            y = fn_cu(batch, count, dq, dv, dx, dy,
+                      external_force_tangents=_flat_wrench_tangents(dw),
+                      contact_force_tangents=df, stream=stream)
+        finally:
+            _release_contact_state(batch, attached, stream, w_primal)
+        return _forward_ad.make_dual(y.repeat_interleave(count, dim=0), dy)
+    fn_cpu = _batch.aba_jvp if op == "aba" else _batch.rnea_jvp
+    y, dy = fn_cpu(batch, *(_host_array(t) for t in (q_primal, v_primal, x_primal, dq, dv, dx)),
+                   external_forces=_native_wrenches(w_primal),
+                   external_force_tangents=_native_wrenches(dw), contacts=contacts,
+                   contact_forces=_as_array(f_primal), contact_force_tangents=_optional_host(df),
+                   tangent_group=count)
+    return _forward_ad.make_dual(_from_host(y, v_primal).repeat_interleave(count, dim=0),
+                                 _from_host(dy, v_primal))
+
+
+def _matvec_jvp_group(torch, op, model, q, x, threads, threads_per_block, workspace, count):
+    """Shared multi-tangent JVP for mass_matvec and inverse_mass_matvec."""
+    q_value, q_carrier = _resolve_q(model, q)
+    nv = _model_layout(model).nv
+    _check_state(torch, x, "x", nv, q_value)
+    spec = workspace if workspace is not None else (threads_per_block if q_value.is_cuda else threads)
+    unpacked, all_none = _tangent_group_unpack(torch, count, q_carrier, (x,), op)
+    q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, count)
+    x_primal = _lead_primal(unpacked[1].primal, count)
+    if all_none:
+        q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
+        fn = mass_matvec if op == "mass_matvec" else inverse_mass_matvec
+        y = fn(model, q_lead, x_primal, threads=threads, threads_per_block=threads_per_block,
+               workspace=workspace, tangent_group=1)
+        return y.repeat_interleave(count, dim=0)
+    dq = _group_tangent(torch, unpacked[0])
+    dx = _group_tangent(torch, unpacked[1])
+    batch = _call_workspace(_handle(model), _handle(spec), x_primal)
+    if x_primal.is_cuda:
+        stream = _stream(x_primal)
+        dy = torch.empty_like(dq)
+        if op == "mass_matvec":
+            _upload_state(batch, stream, q_primal, a=x_primal)
+            y = _cuda._mass_matvec_jvp_group_cuda(batch, count, dq, dx, dy, stream=stream)
+        else:
+            _upload_state(batch, stream, q_primal, tau=x_primal)
+            y = _cuda._inverse_mass_matvec_jvp_group_cuda(batch, count, dq, dx, dy, stream=stream)
+        return _forward_ad.make_dual(y.repeat_interleave(count, dim=0), dy)
+    fn_cpu = (_batch._mass_matvec_jvp if op == "mass_matvec"
+              else _batch._inverse_mass_matvec_jvp)
+    y, dy = fn_cpu(batch, *(_host_array(t) for t in (q_primal, x_primal, dq, dx)),
+                   tangent_group=count)
+    return _forward_ad.make_dual(_from_host(y, x_primal).repeat_interleave(count, dim=0),
+                                 _from_host(dy, x_primal))
+
+
+def _step_jvp_group(torch, model, q, v, tau, dt, contacts, contact_forces, external_forces,
+                    threads, threads_per_block, workspace, count):
+    """Multi-tangent JVP for unconstrained step."""
+    q_value, q_carrier, spec = _contact_inputs(torch, model, q, v, tau, contacts, threads,
+                                               threads_per_block, workspace)
+    forces = None if contacts is None else _contact_forces(torch, contacts, contact_forces, v)
+    wrenches = _external_wrenches(torch, model, external_forces, v)
+    unpacked, all_none = _tangent_group_unpack(
+        torch, count, q_carrier, (v, tau, forces, wrenches), "step")
+    q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, count)
+    v_primal = _lead_primal(unpacked[1].primal, count)
+    tau_primal = _lead_primal(unpacked[2].primal, count)
+    f_primal = _lead_primal(None if unpacked[3] is None else unpacked[3].primal, count)
+    w_primal = _lead_primal(None if unpacked[4] is None else unpacked[4].primal, count)
+    if all_none:
+        q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
+        qn, vn = step(model, q_lead, v_primal, tau_primal, dt, external_forces=w_primal,
+                      contacts=contacts, contact_forces=f_primal, threads=threads,
+                      threads_per_block=threads_per_block, workspace=workspace, tangent_group=1)
+        qn_val = (qn._value if isinstance(qn, Configuration) else qn).repeat_interleave(count, dim=0)
+        vn = vn.repeat_interleave(count, dim=0)
+        return _step_result(model, q, qn_val, _step_carrier(torch, model, qn_val)), vn
+    dq = _group_tangent(torch, unpacked[0])
+    dv = _group_tangent(torch, unpacked[1])
+    dtau = _group_tangent(torch, unpacked[2])
+    df = _optional_group_tangent(unpacked[3])
+    dw = _optional_group_tangent(unpacked[4])
+    m_handle, c_handle, s_handle = _handle(model), _handle(contacts), _handle(spec)
+    batch, attached = _contact_call_batch(m_handle, c_handle, s_handle, v_primal)
+    if v_primal.is_cuda:
+        stream = _stream(v_primal)
+        dq_next = torch.empty_like(dq)
+        dv_next = torch.empty_like(dv)
+        try:
+            _upload_contact_state(batch, stream, q_primal, v_primal, tau_primal, f_primal, w_primal,
+                                  True, c_handle)
+            q_next, v_next = _cuda.step_jvp_group_cuda(
+                batch, dt, count, dq, dv, dtau, dq_next, dv_next,
+                external_force_tangents=_flat_wrench_tangents(dw),
+                contact_force_tangents=df, stream=stream)
+        finally:
+            _release_contact_state(batch, attached, stream, w_primal)
+    else:
+        qn_h, vn_h, dqn_h, dvn_h = _batch.step_jvp(
+            batch, *(_host_array(t) for t in (q_primal, v_primal, tau_primal, dq, dv, dtau)), dt,
+            external_forces=_native_wrenches(w_primal),
+            external_force_tangents=_native_wrenches(dw), contacts=contacts,
+            contact_forces=_as_array(f_primal), contact_force_tangents=_optional_host(df),
+            tangent_group=count)
+        q_next = _from_host(qn_h, v_primal)
+        v_next = _from_host(vn_h, v_primal)
+        dq_next = _from_host(dqn_h, v_primal)
+        dv_next = _from_host(dvn_h, v_primal)
+    q_next = q_next.repeat_interleave(count, dim=0)
+    v_next = v_next.repeat_interleave(count, dim=0)
+    carrier = _forward_ad.make_dual(_step_carrier(torch, model, q_next), dq_next)
+    return _step_result(model, q, q_next, carrier), _forward_ad.make_dual(v_next, dv_next)
+
+
+def _nonlinear_effects_jvp_group(torch, model, q, v, threads, threads_per_block, workspace, count):
+    """Multi-tangent JVP for nonlinear_effects (no external/contact forces)."""
+    q_value, q_carrier = _resolve_q(model, q)
+    nv = _model_layout(model).nv
+    _check_state(torch, v, "v", nv, q_value)
+    spec = workspace if workspace is not None else (threads_per_block if q_value.is_cuda else threads)
+    unpacked, all_none = _tangent_group_unpack(torch, count, q_carrier, (v,), "nonlinear_effects")
+    q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, count)
+    v_primal = _lead_primal(unpacked[1].primal, count)
+    if all_none:
+        q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
+        y = nonlinear_effects(model, q_lead, v_primal, threads=threads,
+                              threads_per_block=threads_per_block, workspace=workspace,
+                              tangent_group=1)
+        return y.repeat_interleave(count, dim=0)
+    dq = _group_tangent(torch, unpacked[0])
+    dv = _group_tangent(torch, unpacked[1])
+    batch = _call_workspace(_handle(model), _handle(spec), v_primal)
+    if v_primal.is_cuda:
+        stream = _stream(v_primal)
+        dy = torch.empty_like(dq)
+        _upload_state(batch, stream, q_primal, v=v_primal)
+        y = _cuda.nonlinear_effects_jvp_group_cuda(batch, count, dq, dv, dy, stream=stream)
+        return _forward_ad.make_dual(y.repeat_interleave(count, dim=0), dy)
+    y, dy = _batch.nonlinear_effects_jvp(
+        batch, *(_host_array(t) for t in (q_primal, v_primal, dq, dv)), tangent_group=count)
+    return _forward_ad.make_dual(_from_host(y, v_primal).repeat_interleave(count, dim=0),
+                                 _from_host(dy, v_primal))
+
+
+def _generalized_gravity_jvp_group(torch, model, q, threads, threads_per_block, workspace, count):
+    """Multi-tangent JVP for generalized_gravity."""
+    q_value, q_carrier = _resolve_q(model, q)
+    spec = workspace if workspace is not None else (threads_per_block if q_value.is_cuda else threads)
+    unpacked, all_none = _tangent_group_unpack(torch, count, q_carrier, (), "generalized_gravity")
+    q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, count)
+    if all_none:
+        q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
+        y = generalized_gravity(model, q_lead, threads=threads,
+                                threads_per_block=threads_per_block, workspace=workspace,
+                                tangent_group=1)
+        return y.repeat_interleave(count, dim=0)
+    dq = _group_tangent(torch, unpacked[0])
+    batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+    if q_primal.is_cuda:
+        stream = _stream(q_primal)
+        dg = torch.empty_like(dq)
+        _upload_state(batch, stream, q_primal)
+        g = _cuda.generalized_gravity_jvp_group_cuda(batch, count, dq, dg, stream=stream)
+        return _forward_ad.make_dual(g.repeat_interleave(count, dim=0), dg)
+    g, dg = _batch.generalized_gravity_jvp(
+        batch, _host_array(q_primal), _host_array(dq), tangent_group=count)
+    return _forward_ad.make_dual(_from_host(g, q_primal).repeat_interleave(count, dim=0),
+                                 _from_host(dg, q_primal))
+
+
 def _fused_dynamics_jvp(torch, impl, model, spec, q_value, q_carrier, values):
     """The dual output of `impl` on dual inputs from one native JVP call (see `_forward_only`),
     or None."""
@@ -2913,7 +3328,8 @@ def _frame_fused_outputs(torch, outputs, batch, count, pose, velocity, accelerat
 
 
 def _frame_call(model, q, v, a, frames, outputs, threads, threads_per_block, workspace,
-                reference=ReferenceFrame.LOCAL):
+                reference=ReferenceFrame.LOCAL, tangent_group: "int | None" = None):
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     layout = _model_layout(model)
     single = isinstance(frames, (int, np.integer))
@@ -2925,6 +3341,67 @@ def _frame_call(model, q, v, a, frames, outputs, threads, threads_per_block, wor
         if tensor is not None:
             _check_state(torch, tensor, name, layout.nv, q_value)
     present = [tensor for tensor in (v, a) if tensor is not None]
+    if tangent_group > 1:
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q_carrier, present, "frame_kinematics")
+        q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+        v_primal = dv = a_primal = da = None
+        index = 0
+        if v is not None:
+            v_primal = _lead_primal(unpacked[1 + index].primal, tangent_group)
+            dv = _group_tangent(torch, unpacked[1 + index])
+            index += 1
+        if a is not None:
+            a_primal = _lead_primal(unpacked[1 + index].primal, tangent_group)
+            da = _group_tangent(torch, unpacked[1 + index])
+        if all_none:
+            q_lead = _step_result(
+                model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            res = _frame_call(model, q_lead, v_primal, a_primal, frames, outputs, threads,
+                              threads_per_block, workspace, reference, tangent_group=1)
+            return tuple(t.repeat_interleave(tangent_group, dim=0) for t in res)
+        dq = _group_tangent(torch, unpacked[0])
+        batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+        if not q_primal.is_cuda:
+            values, tangents = _batch.frame_kinematics_jvp(
+                batch, _host_array(q_primal), frame_list, _host_array(dq),
+                v=None if v_primal is None else _host_array(v_primal),
+                dv=None if dv is None else _host_array(dv),
+                a=None if a_primal is None else _host_array(a_primal),
+                da=None if da is None else _host_array(da),
+                reference=reference, primals=True, tangent_group=tangent_group)
+            pose = _from_host(values[0], q_primal)
+            velocity = None if values[1] is None else _from_host(values[1], q_primal)
+            acceleration = None if values[2] is None else _from_host(values[2], q_primal)
+            pose_t = _from_host(tangents[0], q_primal)
+            velocity_t = None if tangents[1] is None else _from_host(tangents[1], q_primal)
+            acceleration_t = None if tangents[2] is None else _from_host(tangents[2], q_primal)
+        else:
+            stream = _stream(q_primal)
+            state = {}
+            if v_primal is not None:
+                state["v"] = v_primal
+            if a_primal is not None:
+                state["a"] = a_primal
+            _upload_state(batch, stream, q_primal, **state)
+            (pose, velocity, acceleration), (pose_t, velocity_t, acceleration_t) = (
+                _cuda.frame_kinematics_jvp_group_cuda(
+                    batch, frame_list, dq.contiguous(),
+                    None if dv is None else dv.contiguous(),
+                    None if da is None else da.contiguous(),
+                    tangent_group, velocity=v is not None, acceleration=a is not None,
+                    primals=True, reference=reference, stream=stream))
+        pose = pose.repeat_interleave(tangent_group, dim=0)
+        if velocity is not None:
+            velocity = velocity.repeat_interleave(tangent_group, dim=0)
+        if acceleration is not None:
+            acceleration = acceleration.repeat_interleave(tangent_group, dim=0)
+        result = _frame_fused_outputs(
+            torch, outputs, q_primal.shape[0] * tangent_group, len(frame_list),
+            pose, velocity, acceleration, pose_t, velocity_t, acceleration_t)
+        if single:
+            result = tuple(tensor.squeeze(1) for tensor in result)
+        return result
     unpacked = _forward_only(torch, q_carrier, present)
     if unpacked:
         dq, *tangents = _tangents(torch, unpacked)
@@ -2951,56 +3428,57 @@ def _frame_call(model, q, v, a, frames, outputs, threads, threads_per_block, wor
 
 
 def frame_pose(model: Any, q: Any, frames: Any, *, threads: int = 0, threads_per_block: int = 0,
-               workspace: Any = None) -> SE3:
+               workspace: Any = None, tangent_group: "int | None" = None) -> SE3:
     """World pose of one frame index, `(batch, ...)`, or of a list of them, `(batch, frames, ...)`,
     as a differentiable `SE3`. `q` is as for `aba`. Ask for several frames in one call: they share
     one pass over their ancestors. See `frame_placement` for plain tensors."""
     value, carrier = _frame_call(model, q, None, None, frames, ("se3",), threads, threads_per_block,
-                                 workspace)
+                                 workspace, tangent_group=tangent_group)
     return SE3(value, carrier)
 
 
 def frame_placement(model: Any, q: Any, frames: Any, *, threads: int = 0,
-                    threads_per_block: int = 0, workspace: Any = None):
+                    threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """World rotation `(batch, [frames,] 3, 3)` and position `(batch, [frames,] 3)` of frames, as
     plain differentiable tensors. `frames` and `q`: see `frame_pose`."""
     return _frame_call(model, q, None, None, frames, ("placement",), threads, threads_per_block,
-                       workspace)
+                       workspace, tangent_group=tangent_group)
 
 
-def _frame_motion(model, q, v, a, frames, name, reference, threads, threads_per_block, workspace):
+def _frame_motion(model, q, v, a, frames, name, reference, threads, threads_per_block, workspace,
+                  tangent_group: "int | None" = None):
     return _frame_call(model, q, v, a, frames, (name,), threads, threads_per_block, workspace,
-                       reference)[0]
+                       reference, tangent_group=tangent_group)[0]
 
 
 def frame_velocity(model: Any, q: Any, v: Any, frames: Any, *,
                    reference: ReferenceFrame = ReferenceFrame.LOCAL, threads: int = 0,
-                   threads_per_block: int = 0, workspace: Any = None):
+                   threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """Spatial velocity of frames, `(batch, [frames,] 6)`, angular first. `reference` is an
     `articulus.ReferenceFrame`: `LOCAL`, the frame's own axes; `LOCAL_WORLD_ALIGNED`, world axes at
     the frame's origin; `WORLD`, world axes at the world's origin."""
     return _frame_motion(model, q, v, None, frames, "velocity", reference, threads,
-                         threads_per_block, workspace)
+                         threads_per_block, workspace, tangent_group=tangent_group)
 
 
 def frame_acceleration(model: Any, q: Any, v: Any, a: Any, frames: Any, *,
                        reference: ReferenceFrame = ReferenceFrame.LOCAL, threads: int = 0,
-                       threads_per_block: int = 0, workspace: Any = None):
+                       threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """Spatial acceleration of frames, `(batch, [frames,] 6)`, angular first and without gravity;
     `reference` as for `frame_velocity`. The linear part is the spatial one: the classical
     acceleration of the frame's origin adds `angular velocity x linear velocity`."""
     return _frame_motion(model, q, v, a, frames, "acceleration", reference, threads,
-                         threads_per_block, workspace)
+                         threads_per_block, workspace, tangent_group=tangent_group)
 
 
 def frame_kinematics(model: Any, q: Any, v: Any, a: Any, frames: Any, *,
                      reference: ReferenceFrame = ReferenceFrame.LOCAL, threads: int = 0,
-                     threads_per_block: int = 0, workspace: Any = None):
+                     threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """`(SE3 pose, velocity, acceleration)` of frames in one pass over the tree, which costs less
     than asking for them separately; the motions in `reference`, as for `frame_velocity`."""
     value, carrier, velocity, acceleration = _frame_call(
         model, q, v, a, frames, ("se3", "velocity", "acceleration"), threads, threads_per_block,
-        workspace, reference)
+        workspace, reference, tangent_group=tangent_group)
     return SE3(value, carrier), velocity, acceleration
 
 
@@ -3059,19 +3537,50 @@ class _FramesJacobianImpl:
 
 def frame_jacobian(model: Any, q: Any, frames: Any, *,
                    reference: ReferenceFrame = ReferenceFrame.LOCAL,
-                   threads: int = 0, threads_per_block: int = 0, workspace: Any = None):
+                   threads: int = 0, threads_per_block: int = 0, workspace: Any = None,
+                   tangent_group: "int | None" = None):
     """Jacobian of one frame index, `(batch, 6, nv)`, or of a list of them, `(batch, frames, 6, nv)`,
     angular first, itself differentiable in `q`, with closed-form JVPs and VJPs and no second-order
     tensor. Ask for several frames in one call: they share one pass over their ancestors.
     `reference` as for `frame_velocity`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
-    num_frames = _model_layout(model).num_frames
+    layout = _model_layout(model)
+    num_frames, nv = layout.num_frames, layout.nv
     single = isinstance(frames, (int, np.integer))
     if single:
         frame = int(frames)
         if frame < 0 or frame >= num_frames:
             raise IndexError(f"frame index out of range for a model with {num_frames} frames")
         q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+        if tangent_group > 1:
+            unpacked, all_none = _tangent_group_unpack(
+                torch, tangent_group, q_carrier, (), "frame_jacobian")
+            q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+            if all_none:
+                q_lead = _step_result(
+                    model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+                J = frame_jacobian(model, q_lead, frame, reference=reference, threads=threads,
+                                   threads_per_block=threads_per_block, workspace=workspace,
+                                   tangent_group=1)
+                return J.repeat_interleave(tangent_group, dim=0)
+            dq = _group_tangent(torch, unpacked[0])
+            batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+            if not q_primal.is_cuda:
+                J, dJ = _batch.frame_jacobian_jvp(
+                    batch, _host_array(q_primal), _host_array(dq), frame, reference=reference,
+                    tangent_group=tangent_group)
+                J = _from_host(J, q_primal).transpose(-2, -1)
+                dJ = _from_host(dJ, q_primal).transpose(-2, -1)
+            else:
+                stream = _stream(q_primal)
+                _upload_state(batch, stream, q_primal)
+                J, dJ = _cuda.frame_jacobian_jvp_group_cuda(
+                    batch, frame, dq.contiguous(), tangent_group, reference=reference,
+                    stream=stream)
+                J = J.reshape(q_primal.shape[0], nv, 6).transpose(1, 2)
+                dJ = dJ.reshape(dq.shape[0], nv, 6).transpose(1, 2)
+            return _forward_ad.make_dual(J.repeat_interleave(tangent_group, dim=0), dJ)
         unpacked = _forward_only(torch, q_carrier, ())
         if unpacked:
             dq, = _tangents(torch, unpacked)
@@ -3085,6 +3594,35 @@ def frame_jacobian(model: Any, q: Any, frames: Any, *,
     if any(frame < 0 or frame >= num_frames for frame in frame_list):
         raise IndexError(f"frame index out of range for a model with {num_frames} frames")
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+    if tangent_group > 1:
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q_carrier, (), "frame_jacobian")
+        q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+        if all_none:
+            q_lead = _step_result(
+                model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            J = frame_jacobian(model, q_lead, frame_list, reference=reference, threads=threads,
+                               threads_per_block=threads_per_block, workspace=workspace,
+                               tangent_group=1)
+            return J.repeat_interleave(tangent_group, dim=0)
+        dq = _group_tangent(torch, unpacked[0])
+        batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+        if not q_primal.is_cuda:
+            J, dJ = _batch.frame_jacobian_jvp(
+                batch, _host_array(q_primal), _host_array(dq), frame_list, reference=reference,
+                tangent_group=tangent_group)
+            J = _from_host(J, q_primal).transpose(-2, -1)
+            dJ = _from_host(dJ, q_primal).transpose(-2, -1)
+        else:
+            stream = _stream(q_primal)
+            _upload_state(batch, stream, q_primal)
+            J, dJ = _cuda.frames_jacobian_jvp_group_cuda(
+                batch, frame_list, dq.contiguous(), tangent_group, reference=reference,
+                stream=stream)
+            F = len(frame_list)
+            J = J.reshape(q_primal.shape[0], F, nv, 6).transpose(2, 3)
+            dJ = dJ.reshape(dq.shape[0], F, nv, 6).transpose(2, 3)
+        return _forward_ad.make_dual(J.repeat_interleave(tangent_group, dim=0), dJ)
     unpacked = _forward_only(torch, q_carrier, ())
     if unpacked:
         dq, = _tangents(torch, unpacked)
@@ -3150,19 +3688,50 @@ class _BodiesJacobianImpl:
 
 def body_jacobian(model: Any, q: Any, bodies: Any, *,
                   reference: ReferenceFrame = ReferenceFrame.LOCAL,
-                  threads: int = 0, threads_per_block: int = 0, workspace: Any = None):
+                  threads: int = 0, threads_per_block: int = 0, workspace: Any = None,
+                  tangent_group: "int | None" = None):
     """Jacobian of one body index, `(batch, 6, nv)`, or of a list of them, `(batch, bodies, 6, nv)`,
     angular first, itself differentiable in `q`, with closed-form JVPs and VJPs and no second-order
     tensor. Ask for several bodies in one call: they share one pass over their ancestors.
     `reference` as for `frame_velocity`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
-    num_bodies = _model_layout(model).num_bodies
+    layout = _model_layout(model)
+    num_bodies, nv = layout.num_bodies, layout.nv
     single = isinstance(bodies, (int, np.integer))
     if single:
         body = int(bodies)
         if body < 0 or body >= num_bodies:
             raise IndexError(f"body index out of range for a model with {num_bodies} bodies")
         q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+        if tangent_group > 1:
+            unpacked, all_none = _tangent_group_unpack(
+                torch, tangent_group, q_carrier, (), "body_jacobian")
+            q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+            if all_none:
+                q_lead = _step_result(
+                    model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+                J = body_jacobian(model, q_lead, body, reference=reference, threads=threads,
+                                  threads_per_block=threads_per_block, workspace=workspace,
+                                  tangent_group=1)
+                return J.repeat_interleave(tangent_group, dim=0)
+            dq = _group_tangent(torch, unpacked[0])
+            batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+            if not q_primal.is_cuda:
+                J, dJ = _batch.body_jacobian_jvp(
+                    batch, _host_array(q_primal), _host_array(dq), body, reference=reference,
+                    tangent_group=tangent_group)
+                J = _from_host(J, q_primal).transpose(-2, -1)
+                dJ = _from_host(dJ, q_primal).transpose(-2, -1)
+            else:
+                stream = _stream(q_primal)
+                _upload_state(batch, stream, q_primal)
+                J, dJ = _cuda.body_jacobian_jvp_group_cuda(
+                    batch, body, dq.contiguous(), tangent_group, reference=reference,
+                    stream=stream)
+                J = J.reshape(q_primal.shape[0], nv, 6).transpose(1, 2)
+                dJ = dJ.reshape(dq.shape[0], nv, 6).transpose(1, 2)
+            return _forward_ad.make_dual(J.repeat_interleave(tangent_group, dim=0), dJ)
         unpacked = _forward_only(torch, q_carrier, ())
         if unpacked:
             dq, = _tangents(torch, unpacked)
@@ -3176,6 +3745,35 @@ def body_jacobian(model: Any, q: Any, bodies: Any, *,
     if any(body < 0 or body >= num_bodies for body in body_list):
         raise IndexError(f"body index out of range for a model with {num_bodies} bodies")
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+    if tangent_group > 1:
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q_carrier, (), "body_jacobian")
+        q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+        if all_none:
+            q_lead = _step_result(
+                model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            J = body_jacobian(model, q_lead, body_list, reference=reference, threads=threads,
+                              threads_per_block=threads_per_block, workspace=workspace,
+                              tangent_group=1)
+            return J.repeat_interleave(tangent_group, dim=0)
+        dq = _group_tangent(torch, unpacked[0])
+        batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+        if not q_primal.is_cuda:
+            J, dJ = _batch.body_jacobian_jvp(
+                batch, _host_array(q_primal), _host_array(dq), body_list, reference=reference,
+                tangent_group=tangent_group)
+            J = _from_host(J, q_primal).transpose(-2, -1)
+            dJ = _from_host(dJ, q_primal).transpose(-2, -1)
+        else:
+            stream = _stream(q_primal)
+            _upload_state(batch, stream, q_primal)
+            J, dJ = _cuda.bodies_jacobian_jvp_group_cuda(
+                batch, body_list, dq.contiguous(), tangent_group, reference=reference,
+                stream=stream)
+            nb = len(body_list)
+            J = J.reshape(q_primal.shape[0], nb, nv, 6).transpose(2, 3)
+            dJ = dJ.reshape(dq.shape[0], nb, nv, 6).transpose(2, 3)
+        return _forward_ad.make_dual(J.repeat_interleave(tangent_group, dim=0), dJ)
     unpacked = _forward_only(torch, q_carrier, ())
     if unpacked:
         dq, = _tangents(torch, unpacked)
@@ -3229,17 +3827,14 @@ def _center_motion_impl(inputs):
         return tuple(result)
 
     def cotangent(run, grads, **values):
-        ctx = run.ctx
         com_bar, velocity_bar = grads[0], grads[1]
-        q_bar = run.native("center_of_mass_vjp", com_bar)
-        momentum = run("centroidal_momentum_vjp", v=values["v"],
-                       h_bar=zeros_like(velocity_bar / ctx.mass))
-        q_bar, v_bar = q_bar + momentum[0], momentum[1]
         if "a" not in names:
+            q_bar, v_bar = run.native("center_of_mass_velocity_vjp", values["v"],
+                                      com_bar, velocity_bar)
             return [q_bar, v_bar]
-        rate = run("centroidal_momentum_time_variation_vjp", v=values["v"], a=values["a"],
-                   dh_bar=zeros_like(grads[2] / ctx.mass))
-        return [q_bar + rate[0], v_bar + rate[1], rate[2]]
+        q_bar, v_bar, a_bar = run.native("center_of_mass_acceleration_vjp", values["v"],
+                                         values["a"], com_bar, velocity_bar, grads[2])
+        return [q_bar, v_bar, a_bar]
 
     def tangent(run, dq, tangents, **values):
         ctx = run.ctx
@@ -3271,15 +3866,87 @@ def _center_motion_impl(inputs):
 
 
 def center_of_mass(model: Any, q: Any, v: Any = None, a: Any = None, *, threads: int = 0,
-                   threads_per_block: int = 0, workspace: Any = None):
+                   threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """World center of mass, `(batch, 3)`, differentiable in `q` through the analytical
     `J_com(q)^T c`, using each robot's own masses with a `workspace` that has them. With `v`,
     `(com, velocity)`, and with `a` as well `(com, velocity, classical acceleration)`, each
     `(batch, 3)` and one node, differentiable in every input through the centroidal momentum's
     closed forms."""
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     if a is not None and v is None:
         raise ValueError("center_of_mass needs v when a is given")
+    if tangent_group > 1:
+        q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+        nv = _model_layout(model).nv
+        present = []
+        if v is not None:
+            _check_state(torch, v, "v", nv, q_value)
+            present.append(v)
+        if a is not None:
+            _check_state(torch, a, "a", nv, q_value)
+            present.append(a)
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q_carrier, present, "center_of_mass")
+        q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+        B = q_primal.shape[0]
+        m_h, s_h = _handle(model), _handle(spec)
+        if all_none:
+            q_lead = _step_result(
+                model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            v_lead = None if v is None else _lead_primal(unpacked[1].primal, tangent_group)
+            a_lead = None if a is None else _lead_primal(unpacked[2].primal, tangent_group)
+            out = center_of_mass(model, q_lead, v_lead, a_lead, threads=threads,
+                                 threads_per_block=threads_per_block, workspace=workspace,
+                                 tangent_group=1)
+            if isinstance(out, tuple):
+                return tuple(t.repeat_interleave(tangent_group, dim=0) for t in out)
+            return out.repeat_interleave(tangent_group, dim=0)
+        dq = _group_tangent(torch, unpacked[0])
+        v_primal = None if v is None else _lead_primal(unpacked[1].primal, tangent_group)
+        a_primal = None if a is None else _lead_primal(unpacked[2].primal, tangent_group)
+        dv = None if v is None else _group_tangent(torch, unpacked[1])
+        da = None if a is None else _group_tangent(torch, unpacked[2])
+        batch = _call_workspace(m_h, s_h, q_primal)
+        if not q_primal.is_cuda:
+            out = _batch.center_of_mass_jvp(
+                batch, _host_array(q_primal), _host_array(dq),
+                v=None if v_primal is None else _host_array(v_primal),
+                a=None if a_primal is None else _host_array(a_primal),
+                dv=None if dv is None else _host_array(dv),
+                da=None if da is None else _host_array(da),
+                tangent_group=tangent_group)
+            if v is None:
+                com, dcom = out
+                return _forward_ad.make_dual(
+                    _from_host(com, q_primal).repeat_interleave(tangent_group, dim=0),
+                    _from_host(dcom, q_primal))
+            primals, tangents = out
+            return tuple(
+                _forward_ad.make_dual(
+                    _from_host(p, q_primal).repeat_interleave(tangent_group, dim=0),
+                    _from_host(t, q_primal))
+                for p, t in zip(primals, tangents))
+        stream = _stream(q_primal)
+        state = {}
+        if v_primal is not None:
+            state["v"] = v_primal
+        if a_primal is not None:
+            state["a"] = a_primal
+        _upload_state(batch, stream, q_primal, **state)
+        level = 2 if a is not None else (1 if v is not None else 0)
+        out = _cuda.center_of_mass_jvp_group_cuda(
+            batch, dq.contiguous(),
+            None if dv is None else dv.contiguous(),
+            None if da is None else da.contiguous(),
+            tangent_group, level=level, stream=stream)
+        if level == 0:
+            com, dcom = out
+            return _forward_ad.make_dual(com.repeat_interleave(tangent_group, dim=0), dcom)
+        primals, tangents = out
+        return tuple(
+            _forward_ad.make_dual(p.repeat_interleave(tangent_group, dim=0), t)
+            for p, t in zip(primals, tangents))
     if v is not None:
         nv = _model_layout(model).nv
         inputs = [(v, "v", nv)] + ([(a, "a", nv)] if a is not None else [])
@@ -3318,12 +3985,40 @@ class _CenterOfMassJacobianImpl:
 
 
 def center_of_mass_jacobian(model: Any, q: Any, *, threads: int = 0, threads_per_block: int = 0,
-                            workspace: Any = None):
+                            workspace: Any = None, tangent_group: "int | None" = None):
     """The world center-of-mass Jacobian, `(batch, 3, nv)`, itself differentiable in `q`, with
     closed-form JVPs and VJPs and no second-order tensor, using each robot's own masses with a
     `workspace` that has them."""
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+    if tangent_group > 1:
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q_carrier, (), "center_of_mass_jacobian")
+        q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+        if all_none:
+            q_lead = _step_result(
+                model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            J = center_of_mass_jacobian(model, q_lead, threads=threads,
+                                        threads_per_block=threads_per_block, workspace=workspace,
+                                        tangent_group=1)
+            return J.repeat_interleave(tangent_group, dim=0)
+        dq = _group_tangent(torch, unpacked[0])
+        nv = _model_layout(model).nv
+        batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+        if not q_primal.is_cuda:
+            J, dJ = _batch.center_of_mass_jacobian_jvp(
+                batch, _host_array(q_primal), _host_array(dq), tangent_group=tangent_group)
+            J = _from_host(J, q_primal).transpose(-2, -1)
+            dJ = _from_host(dJ, q_primal).transpose(-2, -1)
+        else:
+            stream = _stream(q_primal)
+            _upload_state(batch, stream, q_primal)
+            J, dJ = _cuda.center_of_mass_jacobian_jvp_group_cuda(
+                batch, dq.contiguous(), tangent_group, stream=stream)
+            J = J.reshape(q_primal.shape[0], nv, 3).transpose(1, 2)
+            dJ = dJ.reshape(dq.shape[0], nv, 3).transpose(1, 2)
+        return _forward_ad.make_dual(J.repeat_interleave(tangent_group, dim=0), dJ)
     unpacked = _forward_only(torch, q_carrier, ())
     if unpacked:
         dq, = _tangents(torch, unpacked)
@@ -3439,7 +4134,7 @@ def upload_friction(workspace: Any, friction: Any, velocity_scale: Any, *, robot
 
 def aba(model: Any, q: Any, v: Any, tau: Any, *, external_forces: Any = None, contacts: Any = None,
         contact_forces: Any = None, threads: int = 0, threads_per_block: int = 0,
-        workspace: Any = None):
+        workspace: Any = None, tangent_group: "int | None" = None):
     """Forward dynamics: (q, v, tau) -> a. `q` is a `Configuration`, or a plain `(batch, nv)`
     tensor if `model` has no `so3`/`se2`/`se3` joint. It runs on the device of its arguments, which
     must all be on one (CPU or CUDA; see the module docstring). `threads` (CPU,
@@ -3451,31 +4146,37 @@ def aba(model: Any, q: Any, v: Any, tau: Any, *, external_forces: Any = None, co
     forces as well, forward and reverse mode. `external_forces` ((batch, num_bodies, 6), body-local
     wrenches, moment then force, as `articulus.aba`'s) add sum J_i^T f_i to tau, differentiable as
     well."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if contacts is None and contact_forces is not None:
+        raise ValueError("contact_forces needs contacts=")
+    if tangent_group > 1:
+        return _dynamics_jvp_group(_require_torch(), "aba", model, q, v, tau, contacts,
+                                   contact_forces, external_forces, threads, threads_per_block,
+                                   workspace, tangent_group)
     if contacts is not None or external_forces is not None:
-        if contacts is None and contact_forces is not None:
-            raise ValueError("contact_forces needs contacts=")
         return _contact_dynamics(model, q, v, tau, contacts, contact_forces, True, threads,
                                  threads_per_block, workspace, external_forces)
-    if contact_forces is not None:
-        raise ValueError("contact_forces needs contacts=")
     return _apply_dynamics(_AbaImpl, model, q, (v, tau), threads, threads_per_block, workspace)
 
 
 def rnea(model: Any, q: Any, v: Any, a: Any, *, external_forces: Any = None, contacts: Any = None,
         contact_forces: Any = None, threads: int = 0, threads_per_block: int = 0,
-        workspace: Any = None):
+        workspace: Any = None, tangent_group: "int | None" = None):
     """Inverse dynamics: (q, v, a) -> tau. `q` is a `Configuration`, or a plain `(batch, nv)`
     tensor if `model` has no `so3`/`se2`/`se3` joint. The device and
     `threads`/`threads_per_block`: see `aba`. With `contacts`
     and `contact_forces`: tau = M a + h - Jc^T lambda, differentiable in the forces as well, and
     with `external_forces` (body-local wrenches, as `aba`'s) tau - sum J_i^T f_i."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if contacts is None and contact_forces is not None:
+        raise ValueError("contact_forces needs contacts=")
+    if tangent_group > 1:
+        return _dynamics_jvp_group(_require_torch(), "rnea", model, q, v, a, contacts,
+                                   contact_forces, external_forces, threads, threads_per_block,
+                                   workspace, tangent_group)
     if contacts is not None or external_forces is not None:
-        if contacts is None and contact_forces is not None:
-            raise ValueError("contact_forces needs contacts=")
         return _contact_dynamics(model, q, v, a, contacts, contact_forces, False, threads,
                                  threads_per_block, workspace, external_forces)
-    if contact_forces is not None:
-        raise ValueError("contact_forces needs contacts=")
     return _apply_dynamics(_RneaImpl, model, q, (v, a), threads, threads_per_block, workspace)
 
 
@@ -4581,6 +5282,176 @@ def _constrained_step_jvp(q, v, tau, forces, wrenches, references, lam, dq, dv, 
     return tuple(_from_host(array, v) for array in result[:6])
 
 
+def _constrained_aba_group(torch, model, contacts, q, v, tau, settings, references, lambda_guess,
+                           external_forces, threads, threads_per_block, workspace, count):
+    """Multi-tangent JVP for constrained_aba (CPU SIMD & CUDA)."""
+    q_value, q_carrier, spec = _contact_inputs(torch, model, q, v, tau, contacts, threads,
+                                               threads_per_block, workspace)
+    references = _constraint_references(torch, contacts, references, v)
+    guess = _constraint_guess(torch, contacts, lambda_guess, v, "lambda_guess")
+    wrenches = _external_wrenches(torch, model, external_forces, v)
+    unpacked, all_none = _tangent_group_unpack(
+        torch, count, q_carrier, (v, tau, wrenches), "constrained_aba")
+    q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, count)
+    v_primal = _lead_primal(unpacked[1].primal, count)
+    tau_primal = _lead_primal(unpacked[2].primal, count)
+    w_primal = _lead_primal(None if unpacked[3] is None else unpacked[3].primal, count)
+    ref_primal = _lead_primal(references, count)
+    guess_primal = _lead_primal(guess, count)
+    if all_none:
+        q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
+        a, lam = constrained_aba(model, contacts, q_lead, v_primal, tau_primal, settings=settings,
+                                 references=ref_primal, lambda_guess=guess_primal,
+                                 external_forces=w_primal, threads=threads,
+                                 threads_per_block=threads_per_block, workspace=workspace,
+                                 tangent_group=1)
+        return a.repeat_interleave(count, dim=0), lam.repeat_interleave(count, dim=0)
+    dq = _group_tangent(torch, unpacked[0])
+    dv = _group_tangent(torch, unpacked[1])
+    dtau = _group_tangent(torch, unpacked[2])
+    dw = _optional_group_tangent(unpacked[3])
+    m_handle, c_handle, s_handle = _handle(model), _handle(contacts), _handle(spec)
+    batch, attached = _contact_call_batch(m_handle, c_handle, s_handle, v_primal)
+    if v_primal.is_cuda:
+        stream = _stream(v_primal)
+        da = torch.empty_like(dq)
+        dlam = dq.new_empty(dq.shape[0], _force_dimension(c_handle))
+        try:
+            _upload_constrained_state(batch, stream, q_primal, v_primal, tau_primal, w_primal, True)
+            a, lam = _cuda.constrained_aba_jvp_group_cuda(
+                batch, count, dq, dv, dtau, da, dlam, settings=settings, references=ref_primal,
+                lambda_guess=guess_primal, external_force_tangents=_flat_wrench_tangents(dw),
+                stream=stream)
+        finally:
+            _release_contact_state(batch, attached, stream, w_primal)
+    else:
+        a_h, lam_h, da_h, dlam_h, _ = _batch.constrained_aba_jvp(
+            batch, contacts, *(_host_array(t) for t in (q_primal, v_primal, tau_primal, dq, dv,
+                                                        dtau)),
+            settings=settings, references=_optional_host(ref_primal),
+            lambda_guess=_optional_host(guess_primal),
+            external_forces=_native_wrenches(w_primal),
+            external_force_tangents=_native_wrenches(dw), tangent_group=count)
+        a, lam = _from_host(a_h, v_primal), _from_host(lam_h, v_primal)
+        da, dlam = _from_host(da_h, v_primal), _from_host(dlam_h, v_primal)
+    return (_forward_ad.make_dual(a.repeat_interleave(count, dim=0), da),
+            _forward_ad.make_dual(lam.repeat_interleave(count, dim=0), dlam))
+
+
+def _impulse_dynamics_group(torch, model, contacts, q, v, restitution, settings, impulse_guess,
+                            threads, threads_per_block, workspace, count):
+    """Multi-tangent JVP for impulse_dynamics (CPU SIMD & CUDA)."""
+    q_value, q_carrier, spec = _contact_inputs(torch, model, q, v, v, contacts, threads,
+                                               threads_per_block, workspace)
+    guess = _constraint_guess(torch, contacts, impulse_guess, v, "impulse_guess")
+    unpacked, all_none = _tangent_group_unpack(
+        torch, count, q_carrier, (v,), "impulse_dynamics")
+    q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, count)
+    v_primal = _lead_primal(unpacked[1].primal, count)
+    guess_primal = _lead_primal(guess, count)
+    if all_none:
+        q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
+        vp, imp = impulse_dynamics(model, contacts, q_lead, v_primal, restitution=restitution,
+                                   settings=settings, impulse_guess=guess_primal, threads=threads,
+                                   threads_per_block=threads_per_block, workspace=workspace,
+                                   tangent_group=1)
+        return vp.repeat_interleave(count, dim=0), imp.repeat_interleave(count, dim=0)
+    dq = _group_tangent(torch, unpacked[0])
+    dv = _group_tangent(torch, unpacked[1])
+    m_handle, c_handle, s_handle = _handle(model), _handle(contacts), _handle(spec)
+    batch, attached = _contact_call_batch(m_handle, c_handle, s_handle, v_primal)
+    if v_primal.is_cuda:
+        stream = _stream(v_primal)
+        dv_plus = torch.empty_like(dq)
+        dimp = dq.new_empty(dq.shape[0], _force_dimension(c_handle))
+        try:
+            _upload_constrained_state(batch, stream, q_primal, v_primal, v_primal, None, False)
+            v_plus, imp = _cuda.impulse_dynamics_jvp_group_cuda(
+                batch, restitution, count, dq, dv, dv_plus, dimp, settings=settings,
+                impulse_guess=guess_primal, stream=stream)
+        finally:
+            _release_contact_state(batch, attached, stream, None)
+    else:
+        vp_h, imp_h, dvp_h, dimp_h, _ = _batch.impulse_dynamics_jvp(
+            batch, contacts, *(_host_array(t) for t in (q_primal, v_primal, dq, dv)),
+            restitution=restitution, settings=settings,
+            impulse_guess=_optional_host(guess_primal), tangent_group=count)
+        v_plus, imp = _from_host(vp_h, v_primal), _from_host(imp_h, v_primal)
+        dv_plus, dimp = _from_host(dvp_h, v_primal), _from_host(dimp_h, v_primal)
+    return (_forward_ad.make_dual(v_plus.repeat_interleave(count, dim=0), dv_plus),
+            _forward_ad.make_dual(imp.repeat_interleave(count, dim=0), dimp))
+
+
+def _constrained_step_group(torch, model, contacts, q, q_value, q_carrier, v, tau, references,
+                            guess, forces, applied, wrenches, settings, dt, spec, threads,
+                            threads_per_block, workspace, count):
+    """Multi-tangent JVP for constrained_step (CPU SIMD & CUDA, with external & applied forces)."""
+    unpacked, all_none = _tangent_group_unpack(
+        torch, count, q_carrier, (v, tau, forces, wrenches), "constrained_step")
+    q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, count)
+    v_primal = _lead_primal(unpacked[1].primal, count)
+    tau_primal = _lead_primal(unpacked[2].primal, count)
+    f_primal = _lead_primal(None if unpacked[3] is None else unpacked[3].primal, count)
+    w_primal = _lead_primal(None if unpacked[4] is None else unpacked[4].primal, count)
+    ref_primal = _lead_primal(references, count)
+    guess_primal = _lead_primal(guess, count)
+    if all_none:
+        q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
+        qn, vn, lam = constrained_step(
+            model, contacts, q_lead, v_primal, tau_primal, dt, settings=settings,
+            references=ref_primal, lambda_guess=guess_primal, external_forces=w_primal,
+            applied=applied, applied_forces=f_primal, threads=threads,
+            threads_per_block=threads_per_block, workspace=workspace, tangent_group=1)
+        qn_val = (qn._value if isinstance(qn, Configuration) else qn).repeat_interleave(count, dim=0)
+        vn = vn.repeat_interleave(count, dim=0)
+        lam = lam.repeat_interleave(count, dim=0)
+        return _step_result(model, q, qn_val, _step_carrier(torch, model, qn_val)), vn, lam
+    dq = _group_tangent(torch, unpacked[0])
+    dv = _group_tangent(torch, unpacked[1])
+    dtau = _group_tangent(torch, unpacked[2])
+    df = _optional_group_tangent(unpacked[3])
+    dw = _optional_group_tangent(unpacked[4])
+    m_handle, c_handle, s_handle = _handle(model), _handle(contacts), _handle(spec)
+    batch, attached = _contact_call_batch(m_handle, c_handle, s_handle, v_primal)
+    if v_primal.is_cuda:
+        tau_eff = tau_primal
+        dtau_eff = dtau
+        if applied is not None:
+            app_tau = contact_jacobian_transpose_matvec(
+                model, applied, q, forces, threads=threads, threads_per_block=threads_per_block)
+            app_p, app_t = _forward_ad.unpack_dual(app_tau)
+            tau_eff = (tau_primal + _lead_primal(app_p, count)).contiguous()
+            if app_t is not None:
+                dtau_eff = (dtau + app_t).contiguous()
+        stream = _stream(v_primal)
+        da, dq_next, dv_next = (dq.new_empty(dq.shape) for _ in range(3))
+        dlam = dq.new_empty(dq.shape[0], _force_dimension(c_handle))
+        try:
+            _upload_constrained_state(batch, stream, q_primal, v_primal, tau_eff, w_primal, True)
+            q_next, v_next, lam = _cuda.constrained_step_jvp_group_cuda(
+                batch, dt, count, dq, dv, dtau_eff, da, dq_next, dv_next, dlam, settings=settings,
+                references=ref_primal, lambda_guess=guess_primal,
+                external_force_tangents=_flat_wrench_tangents(dw), stream=stream)
+        finally:
+            _release_contact_state(batch, attached, stream, w_primal)
+    else:
+        qn_h, vn_h, lam_h, dqn_h, dvn_h, dlam_h, _ = _batch.constrained_step_jvp(
+            batch, contacts, *(_host_array(t) for t in (q_primal, v_primal, tau_primal, dq, dv,
+                                                        dtau)),
+            dt, settings=settings, references=_optional_host(ref_primal),
+            lambda_guess=_optional_host(guess_primal),
+            external_forces=_native_wrenches(w_primal),
+            external_force_tangents=_native_wrenches(dw), applied=applied,
+            applied_forces=_as_array(f_primal), applied_force_tangents=_optional_host(df),
+            tangent_group=count)
+        q_next, v_next, lam = (_from_host(x, v_primal) for x in (qn_h, vn_h, lam_h))
+        dq_next, dv_next, dlam = (_from_host(x, v_primal) for x in (dqn_h, dvn_h, dlam_h))
+    q_next, v_next, lam = (x.repeat_interleave(count, dim=0) for x in (q_next, v_next, lam))
+    carrier = _forward_ad.make_dual(_step_carrier(torch, model, q_next), dq_next)
+    return (_step_result(model, q, q_next, carrier), _forward_ad.make_dual(v_next, dv_next),
+            _forward_ad.make_dual(lam, dlam))
+
+
 def _contact_layout(contacts: Any) -> tuple[int, int]:
     """(force_dimension, number of contacts) of a contact set: traced code reads these, not the
     set's nanobind properties, which `torch.compile` cannot trace."""
@@ -4760,15 +5631,52 @@ class _ContactTransposeImpl:
 
 
 def contact_acceleration(model: Any, contacts: Any, q: Any, v: Any, a: Any, *, threads: int = 0,
-                         threads_per_block: int = 0, workspace: Any = None):
+                         threads_per_block: int = 0, workspace: Any = None,
+                         tangent_group: "int | None" = None):
     """The contact accelerations, (batch, force_dimension): the gravity-free classical acceleration of
     each point contact and the time derivative of each wrench contact's twist, in their coordinates;
     the residual that the inverse-dynamics formulations set to zero. It is Jc a + dJc v, except for
     a point contact in LOCAL axes, where the classical acceleration adds w x (Jc v), zero at rest.
     Differentiable in (q, v, a), forward and reverse mode. Dispatch as for `rnea`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     q_value, q_carrier, spec = _contact_inputs(torch, model, q, v, a, contacts, threads,
                                                threads_per_block, workspace, "a")
+    if tangent_group > 1:
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q_carrier, (v, a), "contact_acceleration")
+        q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+        v_primal = _lead_primal(unpacked[1].primal, tangent_group)
+        a_primal = _lead_primal(unpacked[2].primal, tangent_group)
+        if all_none:
+            q_lead = _step_result(
+                model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            r = contact_acceleration(model, contacts, q_lead, v_primal, a_primal, threads=threads,
+                                     threads_per_block=threads_per_block, workspace=workspace,
+                                     tangent_group=1)
+            return r.repeat_interleave(tangent_group, dim=0)
+        dq = _group_tangent(torch, unpacked[0])
+        dv = _group_tangent(torch, unpacked[1])
+        da = _group_tangent(torch, unpacked[2])
+        if not q_primal.is_cuda:
+            batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+            r, dr = _batch.contact_acceleration_jvp(
+                batch, contacts, _host_array(q_primal), _host_array(v_primal),
+                _host_array(a_primal), _host_array(dq), _host_array(dv), _host_array(da),
+                tangent_group=tangent_group)
+            r, dr = _from_host(r, q_primal), _from_host(dr, q_primal)
+        else:
+            stream = _stream(q_primal)
+            batch, attached = _contact_call_batch(
+                _handle(model), _handle(contacts), _handle(spec), q_primal)
+            try:
+                _upload_state(batch, stream, q_primal, v=v_primal, a=a_primal)
+                r, dr = _cuda.contact_acceleration_jvp_group_cuda(
+                    batch, dq.contiguous(), dv.contiguous(), da.contiguous(), tangent_group,
+                    stream=stream)
+            finally:
+                _detach_contacts(batch, attached)
+        return _forward_ad.make_dual(r.repeat_interleave(tangent_group, dim=0), dr)
     unpacked = _forward_only(torch, q_carrier, (v, a))
     if unpacked:
         dq, dv, da = _tangents(torch, unpacked)
@@ -4783,14 +5691,47 @@ def contact_acceleration(model: Any, contacts: Any, q: Any, v: Any, a: Any, *, t
 
 def contact_jacobian_transpose_matvec(model: Any, contacts: Any, q: Any, contact_forces: Any, *,
                                       threads: int = 0, threads_per_block: int = 0,
-                                      workspace: Any = None):
+                                      workspace: Any = None, tangent_group: "int | None" = None):
     """Jc^T lambda, (batch, nv): the generalized force of the contact forces (batch,
     force_dimension), without forming Jc. Differentiable in q and the forces. Dispatch as for
     `rnea`, from the forces' device for a `Configuration`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
     forces = _contact_forces(torch, contacts, contact_forces, contact_forces)
     _check_state(torch, forces, "contact_forces", _contact_layout(contacts)[0], q_value)
+    if tangent_group > 1:
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q_carrier, (forces,), "contact_jacobian_transpose_matvec")
+        q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+        f_primal = _lead_primal(unpacked[1].primal, tangent_group)
+        if all_none:
+            q_lead = _step_result(
+                model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            y = contact_jacobian_transpose_matvec(
+                model, contacts, q_lead, f_primal, threads=threads,
+                threads_per_block=threads_per_block, workspace=workspace, tangent_group=1)
+            return y.repeat_interleave(tangent_group, dim=0)
+        dq = _group_tangent(torch, unpacked[0])
+        df = _group_tangent(torch, unpacked[1])
+        if not q_primal.is_cuda:
+            batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+            y, dy = _batch.contact_jacobian_transpose_matvec_jvp(
+                batch, contacts, _host_array(q_primal), _host_array(dq), _host_array(f_primal),
+                contact_force_tangents=_host_array(df), tangent_group=tangent_group)
+            y, dy = _from_host(y, q_primal), _from_host(dy, q_primal)
+        else:
+            stream = _stream(q_primal)
+            batch, attached = _contact_call_batch(
+                _handle(model), _handle(contacts), _handle(spec), q_primal)
+            try:
+                _upload_state(batch, stream, q_primal)
+                batch.upload_contact_forces_cuda(f_primal.contiguous(), stream=stream)
+                y, dy = _cuda.contact_jacobian_transpose_matvec_jvp_group_cuda(
+                    batch, dq.contiguous(), df.contiguous(), tangent_group, stream=stream)
+            finally:
+                _detach_contacts(batch, attached)
+        return _forward_ad.make_dual(y.repeat_interleave(tangent_group, dim=0), dy)
     unpacked = _forward_only(torch, q_carrier, (forces,))
     if unpacked:
         dq, df = _tangents(torch, unpacked)
@@ -4938,7 +5879,8 @@ def _constrained_dynamics(model, q, v, x, contacts, settings, references, restit
 
 def constrained_aba(model: Any, contacts: Any, q: Any, v: Any, tau: Any, *, settings: Any = None,
                     references: Any = None, lambda_guess: Any = None, external_forces: Any = None,
-                    threads: int = 0, threads_per_block: int = 0, workspace: Any = None):
+                    threads: int = 0, threads_per_block: int = 0, workspace: Any = None,
+                    tangent_group: "int | None" = None):
     """The forward dynamics under contacts: (a, lambda), (batch, nv) and (batch, force_dimension),
     with M a + h - Jc^T lambda = tau and contact_acceleration(a) (plus the Baumgarte terms of
     `settings`, an `articulus.ConstraintSettings`) zero. `references` ((batch, 7 * contacts): per
@@ -4951,6 +5893,11 @@ def constrained_aba(model: Any, contacts: Any, q: Any, v: Any, tau: Any, *, sett
     warm-starts the recursive solver; with redundant contacts lambda is then the solution nearest
     the guess instead of the least-norm one. `external_forces` ((batch, num_bodies, 6), body-local
     wrenches as `aba`'s) are differentiable as well."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _constrained_aba_group(
+            _require_torch(), model, contacts, q, v, tau, settings, references, lambda_guess,
+            external_forces, threads, threads_per_block, workspace, tangent_group)
     return _constrained_dynamics(model, q, v, tau, contacts, settings, references, 0.0, True,
                                  threads, threads_per_block, workspace, lambda_guess,
                                  external_forces)
@@ -4958,11 +5905,16 @@ def constrained_aba(model: Any, contacts: Any, q: Any, v: Any, tau: Any, *, sett
 
 def impulse_dynamics(model: Any, contacts: Any, q: Any, v: Any, *, restitution: float = 0.0,
                      settings: Any = None, impulse_guess: Any = None, threads: int = 0,
-                     threads_per_block: int = 0, workspace: Any = None):
+                     threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """The velocities after an impact and the impulses: (v_plus, impulse), with
     M (v_plus - v) = Jc^T impulse and Jc v_plus = -restitution Jc v. Differentiable in (q, v),
     forward and reverse mode. Dispatch as for `aba`. `impulse_guess` warm-starts the recursive
     solver as `lambda_guess` does for `constrained_aba`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _impulse_dynamics_group(
+            _require_torch(), model, contacts, q, v, float(restitution), settings, impulse_guess,
+            threads, threads_per_block, workspace, tangent_group)
     return _constrained_dynamics(model, q, v, v, contacts, settings, None, float(restitution),
                                  False, threads, threads_per_block, workspace, impulse_guess)
 
@@ -5117,7 +6069,7 @@ def _step_dt(dt) -> float:
 
 def step(model: Any, q: Any, v: Any, tau: Any, dt: float, *, external_forces: Any = None,
          contacts: Any = None, contact_forces: Any = None, threads: int = 0,
-         threads_per_block: int = 0, workspace: Any = None):
+         threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """One semi-implicit Euler step of the forward dynamics, as one autograd node:
     v_next = v + dt aba(q, v, tau) and q_next = integrate(q, v_next, dt) (the floating base on
     SE(3), every joint on its own group). -> (q_next, v_next): q_next is a `Configuration` when
@@ -5125,10 +6077,15 @@ def step(model: Any, q: Any, v: Any, tau: Any, dt: float, *, external_forces: An
     `contact_forces` adds given contact forces, and `external_forces` body-local wrenches
     ((batch, num_bodies, 6)), as for `aba`. Differentiable in q, v, tau and the forces, forward
     and reverse mode; `dt` is a constant."""
+    tangent_group = _resolve_tangent_group(tangent_group)
     if contacts is None and contact_forces is not None:
         raise ValueError("contact_forces needs contacts=")
     torch = _require_torch()
     dt = _step_dt(dt)
+    if tangent_group > 1:
+        return _step_jvp_group(torch, model, q, v, tau, dt, contacts, contact_forces,
+                               external_forces, threads, threads_per_block, workspace,
+                               tangent_group)
     q_value, q_carrier, spec = _contact_inputs(torch, model, q, v, tau, contacts, threads,
                                                threads_per_block, workspace)
     forces = None if contacts is None else _contact_forces(torch, contacts, contact_forces, v)
@@ -5159,7 +6116,8 @@ def step(model: Any, q: Any, v: Any, tau: Any, dt: float, *, external_forces: An
 def constrained_step(model: Any, contacts: Any, q: Any, v: Any, tau: Any, dt: float, *,
                      settings: Any = None, references: Any = None, lambda_guess: Any = None,
                      external_forces: Any = None, applied: Any = None, applied_forces: Any = None,
-                     threads: int = 0, threads_per_block: int = 0, workspace: Any = None):
+                     threads: int = 0, threads_per_block: int = 0, workspace: Any = None,
+                     tangent_group: "int | None" = None):
     """One semi-implicit Euler step of the constrained dynamics, as one autograd node:
     (a, lambda) = constrained_aba(q, v, tau + J_a^T f_a; external_forces), v_next = v + dt a and
     q_next = integrate(q, v_next, dt). -> (q_next, v_next, lambda), q_next as for `step`.
@@ -5168,9 +6126,18 @@ def constrained_step(model: Any, contacts: Any, q: Any, v: Any, tau: Any, dt: fl
     `external_forces` ((batch, num_bodies, 6)) are body-local wrenches, as `aba`'s, and `applied`
     (an `articulus.ContactSet`) with `applied_forces` ((batch, its force_dimension)) given forces
     at its contacts. Differentiable in q, v, tau and both kinds of forces, forward and reverse
-    mode, through the converged solve; `dt` is a constant."""
+    mode, through the converged solve; `dt` is a constant.
+
+    `tangent_group=k` (forward mode, CUDA): the batch is B groups of k rows that share one primal
+    and carry k tangents, e.g. k directional derivatives of each of B robots. Row `b * k` of every
+    primal input (q, v, tau, references, lambda_guess, external_forces) defines robot b; the other
+    rows of its group are not read. The dynamics are solved once per robot and the k tangents
+    reuse its factors, one tangent solve per row, all rows in parallel. A `workspace` then holds
+    the B robots, whose per-robot parameters apply to all k rows of their group. Not with
+    `applied` or `external_forces`."""
     if applied is None and applied_forces is not None:
         raise ValueError("applied_forces needs applied=")
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     dt = _step_dt(dt)
     q_value, q_carrier, spec = _contact_inputs(torch, model, q, v, tau, contacts, threads,
@@ -5179,6 +6146,11 @@ def constrained_step(model: Any, contacts: Any, q: Any, v: Any, tau: Any, dt: fl
     guess = _constraint_guess(torch, contacts, lambda_guess, v, "lambda_guess")
     forces = None if applied is None else _contact_forces(torch, applied, applied_forces, v)
     wrenches = _external_wrenches(torch, model, external_forces, v)
+    if tangent_group > 1:
+        return _constrained_step_group(
+            torch, model, contacts, q, q_value, q_carrier, v, tau, references, guess, forces,
+            applied, wrenches, settings, dt, spec, threads, threads_per_block, workspace,
+            tangent_group)
     extra = [t for t in (forces, wrenches) if t is not None]
     unpacked = _forward_only(torch, q_carrier, (v, tau, *extra))
     if unpacked:
@@ -5421,15 +6393,45 @@ def _configuration_pair(model, q0, q1, threads, threads_per_block, workspace):
 
 
 def integrate(model: Any, q: Any, v: Any, dt: float = 1.0, *, threads: int = 0,
-              threads_per_block: int = 0, workspace: Any = None):
+              threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """q integrated along v for a time dt on the manifold, q_next = q Exp(v dt) (each joint on its
     own group, the floating base on SE(3)), as one autograd node: the configuration update of a
     custom integrator. -> a `Configuration` when `q` is one, else a `(batch, nv)` tensor, as for
     `step`. Differentiable in q and v, forward and reverse mode; `dt` is a constant."""
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     dt = _step_dt(dt)
     q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
     _check_state(torch, v, "v", _model_layout(model).nv, q_value)
+    if tangent_group > 1:
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q_carrier, (v,), "integrate")
+        q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+        v_primal = _lead_primal(unpacked[1].primal, tangent_group)
+        if all_none:
+            q_lead = _step_result(
+                model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            out = integrate(model, q_lead, v_primal, dt, threads=threads,
+                            threads_per_block=threads_per_block, workspace=workspace,
+                            tangent_group=1)
+            q_out = out.assemble().repeat_interleave(tangent_group, dim=0) if isinstance(
+                out, Configuration) else out.repeat_interleave(tangent_group, dim=0)
+            return _step_result(model, q, q_out, _step_carrier(torch, model, q_out))
+        dq = _group_tangent(torch, unpacked[0])
+        dv = _group_tangent(torch, unpacked[1])
+        if not q_primal.is_cuda:
+            batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+            q_next, dq_next = _batch.integrate_jvp(
+                batch, _host_array(q_primal), _host_array(v_primal), dt, _host_array(dq),
+                _host_array(dv), tangent_group=tangent_group)
+            q_next = _from_host(q_next, q_primal).repeat_interleave(tangent_group, dim=0)
+            dq_next = _from_host(dq_next, q_primal)
+        else:
+            q_next, dq_next = _call(
+                "integrate_jvp", _forward_ad.unpack_dual(q_value).primal, unpacked[1].primal,
+                dq, dv, dt, _handle(model), _handle(threads_per_block))
+        carrier = _forward_ad.make_dual(_step_carrier(torch, model, q_next), dq_next)
+        return _step_result(model, q, q_next, carrier)
     unpacked = _forward_only(torch, q_carrier, (v,))
     if unpacked:
         dq, dv = _tangents(torch, unpacked)
@@ -5443,14 +6445,44 @@ def integrate(model: Any, q: Any, v: Any, dt: float = 1.0, *, threads: int = 0,
 
 
 def difference(model: Any, q0: Any, q1: Any, *, threads: int = 0, threads_per_block: int = 0,
-               workspace: Any = None):
+               workspace: Any = None, tangent_group: "int | None" = None):
     """The tangent v = Log(q0^-1 q1) with integrate(q0, v, 1) = q1, a `(batch, nv)` tensor in the
     layout of the velocities: the residual of IK and trajectory-optimization costs. Differentiable
     in both configurations, forward and reverse mode (each a `Configuration`, or a plain tensor as
     for `aba`)."""
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     q0_value, q0_carrier, q1_value, q1_carrier, spec = _configuration_pair(
         model, q0, q1, threads, threads_per_block, workspace)
+    if tangent_group > 1:
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q0_carrier, (q1_carrier,), "difference")
+        q0_primal = _lead_primal(_forward_ad.unpack_dual(q0_value).primal, tangent_group)
+        q1_primal = _lead_primal(_forward_ad.unpack_dual(q1_value).primal, tangent_group)
+        if all_none:
+            q0_lead = _step_result(
+                model, q0, q0_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            q1_lead = _step_result(
+                model, q1, q1_primal, _lead_primal(unpacked[1].primal, tangent_group))
+            v = difference(model, q0_lead, q1_lead, threads=threads,
+                           threads_per_block=threads_per_block, workspace=workspace,
+                           tangent_group=1)
+            return v.repeat_interleave(tangent_group, dim=0)
+        dq0 = _group_tangent(torch, unpacked[0])
+        dq1 = _group_tangent(torch, unpacked[1])
+        if not q0_primal.is_cuda:
+            batch = _call_workspace(_handle(model), _handle(spec), q0_primal)
+            val, tan = _batch.difference_jvp(
+                batch, _host_array(q0_primal), _host_array(q1_primal), _host_array(dq0),
+                _host_array(dq1), tangent_group=tangent_group)
+            val = _from_host(val, q0_primal).repeat_interleave(tangent_group, dim=0)
+            tan = _from_host(tan, q0_primal)
+        else:
+            val, tan = _call(
+                "difference_jvp", _forward_ad.unpack_dual(q0_value).primal,
+                _forward_ad.unpack_dual(q1_value).primal, dq0, dq1,
+                _handle(model), _handle(threads_per_block))
+        return _forward_ad.make_dual(val, tan)
     unpacked = _forward_only(torch, q0_carrier, (q1_carrier,))
     if unpacked:
         dq0, dq1 = _tangents(torch, unpacked)
@@ -5463,12 +6495,13 @@ def difference(model: Any, q0: Any, q1: Any, *, threads: int = 0, threads_per_bl
 
 
 def interpolate(model: Any, q0: Any, q1: Any, alpha: Any, *, threads: int = 0,
-                threads_per_block: int = 0, workspace: Any = None):
+                threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """The configuration a fraction alpha of the way from q0 to q1 along the geodesic,
     q0 Exp(alpha Log(q0^-1 q1)) (alpha outside [0, 1] extrapolates), as for `integrate`.
     `alpha` is a float or a 0-dim tensor shared by the batch; differentiable in q0, q1 and a
     tensor alpha (its gradient sums over the batch), forward and reverse mode. A CUDA `alpha`
     is read on the host."""
+    tangent_group = _resolve_tangent_group(tangent_group)
     torch = _require_torch()
     q0_value, q0_carrier, q1_value, q1_carrier, spec = _configuration_pair(
         model, q0, q1, threads, threads_per_block, workspace)
@@ -5478,6 +6511,41 @@ def interpolate(model: Any, q0: Any, q1: Any, alpha: Any, *, threads: int = 0,
         raise ValueError(f"alpha must be a number or a 0-dim tensor; got shape "
                          f"{tuple(alpha.shape)}")
     alpha = alpha.reshape(())
+    if tangent_group > 1:
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q0_carrier, (q1_carrier, alpha), "interpolate")
+        q0_primal = _lead_primal(_forward_ad.unpack_dual(q0_value).primal, tangent_group)
+        q1_primal = _lead_primal(_forward_ad.unpack_dual(q1_value).primal, tangent_group)
+        alpha_p = unpacked[2].primal
+        if all_none:
+            q0_lead = _step_result(
+                model, q0, q0_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            q1_lead = _step_result(
+                model, q1, q1_primal, _lead_primal(unpacked[1].primal, tangent_group))
+            out = interpolate(model, q0_lead, q1_lead, alpha_p, threads=threads,
+                              threads_per_block=threads_per_block, workspace=workspace,
+                              tangent_group=1)
+            q_out = out.assemble().repeat_interleave(tangent_group, dim=0) if isinstance(
+                out, Configuration) else out.repeat_interleave(tangent_group, dim=0)
+            return _step_result(model, q0, q_out, _step_carrier(torch, model, q_out))
+        dq0 = _group_tangent(torch, unpacked[0])
+        dq1 = _group_tangent(torch, unpacked[1])
+        dalpha = _group_tangent(torch, unpacked[2])
+        if not q0_primal.is_cuda:
+            batch = _call_workspace(_handle(model), _handle(spec), q0_primal)
+            q_out, dq_out = _batch.interpolate_jvp(
+                batch, _host_array(q0_primal), _host_array(q1_primal), float(alpha_p.item()),
+                _host_array(dq0), _host_array(dq1), float(dalpha.item()),
+                tangent_group=tangent_group)
+            q_out = _from_host(q_out, q0_primal).repeat_interleave(tangent_group, dim=0)
+            dq_out = _from_host(dq_out, q0_primal)
+        else:
+            q_out, dq_out = _call(
+                "interpolate_jvp", _forward_ad.unpack_dual(q0_value).primal,
+                _forward_ad.unpack_dual(q1_value).primal, alpha_p, dq0, dq1, dalpha,
+                _handle(model), _handle(threads_per_block))
+        carrier = _forward_ad.make_dual(_step_carrier(torch, model, q_out), dq_out)
+        return _step_result(model, q0, q_out, carrier)
     unpacked = _forward_only(torch, q0_carrier, (q1_carrier, alpha))
     if unpacked:
         dq0, dq1, dalpha = _tangents(torch, unpacked)
@@ -5492,19 +6560,27 @@ def interpolate(model: Any, q0: Any, q1: Any, alpha: Any, *, threads: int = 0,
 
 
 def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0, threads_per_block: int = 0,
-        workspace: Any = None):
+        workspace: Any = None, tangent_group: "int | None" = None):
     """M(q) @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
     `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. The device and
     `threads`/`threads_per_block`: see `aba`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _matvec_jvp_group(_require_torch(), "mass_matvec", model, q, x, threads,
+                                 threads_per_block, workspace, tangent_group)
     return _apply_dynamics(_MassMatvecImpl, model, q, (x,), threads, threads_per_block, workspace)
 
 
 def inverse_mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0,
                         threads_per_block: int = 0,
-        workspace: Any = None):
+        workspace: Any = None, tangent_group: "int | None" = None):
     """M(q)^-1 @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
     `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. The device and
     `threads`/`threads_per_block`: see `aba`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _matvec_jvp_group(_require_torch(), "inverse_mass_matvec", model, q, x, threads,
+                                 threads_per_block, workspace, tangent_group)
     return _apply_dynamics(_InverseMassMatvecImpl, model, q, (x,), threads, threads_per_block, workspace)
 
 
@@ -5985,6 +7061,40 @@ def _center_of_mass_vjp(q, com_bar, model, spec):
                                                              _host_array(com_bar)), q)
 
 
+@_native("center_of_mass_velocity_vjp(Tensor q, Tensor v, Tensor com_bar, Tensor velocity_bar, "
+         "int model, int spec) -> (Tensor, Tensor)",
+         _model_shaped(4, _rows("nv"), _rows("nv")))
+def _center_of_mass_velocity_vjp(q, v, com_bar, velocity_bar, model, spec):
+    batch = _call_workspace(model, spec, q)
+    if q.is_cuda:
+        stream = _stream(q)
+        _upload_state(batch, stream, q, v=v)
+        return _cuda.center_of_mass_velocity_vjp_cuda(
+            batch, com_bar.contiguous(), velocity_bar.contiguous(), stream=stream)
+    q_bar, v_bar = _batch.center_of_mass_vjp(
+        batch, _host_array(q), _host_array(v), _host_array(com_bar), _host_array(velocity_bar))
+    return _from_host(q_bar, q), _from_host(v_bar, q)
+
+
+@_native("center_of_mass_acceleration_vjp(Tensor q, Tensor v, Tensor a, Tensor com_bar, "
+         "Tensor velocity_bar, Tensor acceleration_bar, int model, int spec) -> "
+         "(Tensor, Tensor, Tensor)",
+         _model_shaped(6, _rows("nv"), _rows("nv"), _rows("nv")))
+def _center_of_mass_acceleration_vjp(q, v, a, com_bar, velocity_bar, acceleration_bar,
+                                     model, spec):
+    batch = _call_workspace(model, spec, q)
+    if q.is_cuda:
+        stream = _stream(q)
+        _upload_state(batch, stream, q, v=v, a=a)
+        return _cuda.center_of_mass_acceleration_vjp_cuda(
+            batch, com_bar.contiguous(), velocity_bar.contiguous(),
+            acceleration_bar.contiguous(), stream=stream)
+    q_bar, v_bar, a_bar = _batch.center_of_mass_vjp(
+        batch, _host_array(q), _host_array(v), _host_array(a),
+        _host_array(com_bar), _host_array(velocity_bar), _host_array(acceleration_bar))
+    return _from_host(q_bar, q), _from_host(v_bar, q), _from_host(a_bar, q)
+
+
 @_native("center_of_mass_jvp(Tensor q, Tensor dq, int model, int spec) -> (Tensor, Tensor)",
          _model_shaped(2, _rows(3), _rows(3)))
 def _center_of_mass_jvp(q, dq, model, spec):
@@ -6383,91 +7493,352 @@ _CenterOfMassAccelerationImpl = _center_motion_impl((("v", 0), ("a", 0)))
 
 def nonlinear_effects(model: Any, q: Any, v: Any, *, external_forces: Any = None,
                       contacts: Any = None, contact_forces: Any = None, threads: int = 0,
-                      threads_per_block: int = 0, workspace: Any = None):
+                      threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """`rnea(model, q, v, 0)` without a tensor of zeros: C(q, v) v + g(q), with damping and friction
     if the model or workspace has them, `(batch, nv)`, differentiable in `q` and `v` through RNEA's
     closed forms. `q`, devices and `workspace`: see `rnea`. `external_forces`, `contacts` and
     `contact_forces` are `rnea`'s, and differentiable as there."""
+    tangent_group = _resolve_tangent_group(tangent_group)
     if contacts is not None or external_forces is not None or contact_forces is not None:
         torch = _require_torch()
         return rnea(model, q, v, torch.zeros_like(v), external_forces=external_forces,
                     contacts=contacts, contact_forces=contact_forces, threads=threads,
-                    threads_per_block=threads_per_block, workspace=workspace)
+                    threads_per_block=threads_per_block, workspace=workspace,
+                    tangent_group=tangent_group)
+    if tangent_group > 1:
+        return _nonlinear_effects_jvp_group(_require_torch(), model, q, v, threads,
+                                            threads_per_block, workspace, tangent_group)
     return _apply_product(_NonlinearEffectsImpl, model, q, [(v, "v", "nv")], threads,
                           threads_per_block, workspace)
 
 
 def generalized_gravity(model: Any, q: Any, *, threads: int = 0, threads_per_block: int = 0,
-                        workspace: Any = None):
+                        workspace: Any = None, tangent_group: "int | None" = None):
     """g(q) `(batch, nv)`, the torque that balances gravity, with each robot's gravity and masses in
     a `workspace` that has them; one pass, as are its derivatives. `q`, devices and `workspace`: see
     `rnea`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _generalized_gravity_jvp_group(_require_torch(), model, q, threads,
+                                              threads_per_block, workspace, tangent_group)
     return _apply_product(_GeneralizedGravityImpl, model, q, [], threads, threads_per_block,
                           workspace)
 
 
+def _energy_jvp_group(torch, op, model, q, v, threads, threads_per_block, workspace, count):
+    """Multi-tangent JVP for potential_energy / kinetic_energy via 1 VJP on B robots + batched dot."""
+    q_value, q_carrier = _resolve_q(model, q)
+    nv = _model_layout(model).nv
+    if v is not None:
+        _check_state(torch, v, "v", nv, q_value)
+    spec = workspace if workspace is not None else (threads_per_block if q_value.is_cuda else threads)
+    vals = () if v is None else (v,)
+    unpacked, all_none = _tangent_group_unpack(torch, count, q_carrier, vals, op)
+    q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, count)
+    v_primal = None if v is None else _lead_primal(unpacked[1].primal, count)
+    B = q_primal.shape[0]
+    m_h, s_h = _handle(model), _handle(spec)
+    if op == "potential_energy":
+        e, q_bar = _call("potential_energy_vjp", q_primal, m_h, s_h, False)
+        e_exp = e.repeat_interleave(count, dim=0)
+        if all_none:
+            return e_exp
+        dq = _group_tangent(torch, unpacked[0])
+        de = (q_bar.unsqueeze(1) * dq.reshape(B, count, nv)).sum(dim=-1).reshape(B * count)
+        return _forward_ad.make_dual(e_exp, de)
+    e, q_bar, v_bar = _call("kinetic_energy_vjp", q_primal, v_primal, m_h, s_h, False)
+    e_exp = e.repeat_interleave(count, dim=0)
+    if all_none:
+        return e_exp
+    dq = _group_tangent(torch, unpacked[0])
+    dv = _group_tangent(torch, unpacked[1])
+    de = (q_bar.unsqueeze(1) * dq.reshape(B, count, nv)
+          + v_bar.unsqueeze(1) * dv.reshape(B, count, nv)).sum(dim=-1).reshape(B * count)
+    return _forward_ad.make_dual(e_exp, de)
+
+
+def _product_jvp_group(torch, op, model, q, inputs, threads, threads_per_block, workspace, count):
+    """Multi-tangent JVP for all 8 Coriolis & centroidal matvec products (CPU SIMD & CUDA)."""
+    q_value, q_carrier = _resolve_q(model, q)
+    nv = _model_layout(model).nv
+    for tensor, name, dim in inputs:
+        _check_state(torch, tensor, name, nv if dim == "nv" else dim, q_value)
+    spec = workspace if workspace is not None else (threads_per_block if q_value.is_cuda else threads)
+    vals = tuple(t for t, _, _ in inputs)
+    unpacked, all_none = _tangent_group_unpack(torch, count, q_carrier, vals, op)
+    q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, count)
+    primals = [_lead_primal(u.primal, count) for u in unpacked[1:]]
+    if all_none:
+        q_lead = _step_result(model, q, q_primal, _lead_primal(unpacked[0].primal, count))
+        fn = globals()[op]
+        y = fn(model, q_lead, *primals, threads=threads, threads_per_block=threads_per_block,
+               workspace=workspace, tangent_group=1)
+        return y.repeat_interleave(count, dim=0)
+    dq = _group_tangent(torch, unpacked[0])
+    tangs = [_group_tangent(torch, u) for u in unpacked[1:]]
+    batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+    if q_primal.is_cuda:
+        stream = _stream(q_primal)
+        if op in ("coriolis_matvec", "coriolis_transpose_matvec"):
+            v_p, x_p = primals
+            dv, dx = tangs
+            dy = torch.empty_like(dq)
+            _upload_state(batch, stream, q_primal, v=v_p, a=x_p)
+            fn_cu = (_cuda.coriolis_matvec_jvp_group_cuda if op == "coriolis_matvec"
+                     else _cuda.coriolis_transpose_matvec_jvp_group_cuda)
+            y = fn_cu(batch, count, dq, dv, dx, dy, stream=stream)
+        elif op == "centroidal_momentum":
+            v_p, = primals
+            dv, = tangs
+            dy = dq.new_empty(dq.shape[0], 6)
+            _upload_state(batch, stream, q_primal, v=v_p)
+            y = _cuda.centroidal_momentum_jvp_group_cuda(batch, count, dq, dv, dy, stream=stream)
+        elif op == "centroidal_map_matvec":
+            x_p, = primals
+            dx, = tangs
+            dy = dq.new_empty(dq.shape[0], 6)
+            _upload_state(batch, stream, q_primal, a=x_p)
+            y = _cuda.centroidal_map_matvec_jvp_group_cuda(batch, count, dq, dx, dy, stream=stream)
+        elif op == "centroidal_map_transpose_matvec":
+            f_p, = primals
+            df, = tangs
+            dy = torch.empty_like(dq)
+            _upload_state(batch, stream, q_primal)
+            y = _cuda.centroidal_map_transpose_matvec_jvp_group_cuda(
+                batch, count, f_p, dq, df, dy, stream=stream)
+        elif op == "centroidal_momentum_time_variation":
+            v_p, a_p = primals
+            dv, da = tangs
+            dy = dq.new_empty(dq.shape[0], 6)
+            _upload_state(batch, stream, q_primal, v=v_p, a=a_p)
+            y = _cuda.centroidal_momentum_time_variation_jvp_group_cuda(
+                batch, count, dq, dv, da, dy, stream=stream)
+        elif op == "centroidal_map_time_variation_matvec":
+            v_p, x_p = primals
+            dv, dx = tangs
+            dy = dq.new_empty(dq.shape[0], 6)
+            _upload_state(batch, stream, q_primal, v=v_p, a=x_p)
+            y = _cuda.centroidal_map_time_variation_matvec_jvp_group_cuda(
+                batch, count, dq, dv, dx, dy, stream=stream)
+        else:
+            v_p, f_p = primals
+            dv, df = tangs
+            dy = torch.empty_like(dq)
+            _upload_state(batch, stream, q_primal, v=v_p)
+            y = _cuda.centroidal_map_time_variation_transpose_matvec_jvp_group_cuda(
+                batch, count, f_p, dq, dv, df, dy, stream=stream)
+        return _forward_ad.make_dual(y.repeat_interleave(count, dim=0), dy)
+    if op == "centroidal_map_transpose_matvec":
+        f_p, = primals
+        df, = tangs
+        y_h, dy_h = _batch.centroidal_map_transpose_matvec_jvp(
+            batch, _host_array(q_primal), _host_array(dq), _host_array(f_p), _host_array(df),
+            tangent_group=count)
+    elif op == "centroidal_map_time_variation_transpose_matvec":
+        v_p, f_p = primals
+        dv, df = tangs
+        y_h, dy_h = _batch.centroidal_map_time_variation_transpose_matvec_jvp(
+            batch, _host_array(q_primal), _host_array(v_p), _host_array(dq), _host_array(dv),
+            _host_array(f_p), _host_array(df), tangent_group=count)
+    else:
+        fn_cpu = getattr(_batch, f"{op}_jvp")
+        y_h, dy_h = fn_cpu(
+            batch, _host_array(q_primal), *(_host_array(t) for t in primals),
+            _host_array(dq), *(_host_array(t) for t in tangs), tangent_group=count)
+    return _forward_ad.make_dual(_from_host(y_h, q_primal).repeat_interleave(count, dim=0),
+                                 _from_host(dy_h, q_primal))
+
+
 def potential_energy(model: Any, q: Any, *, threads: int = 0, threads_per_block: int = 0,
-                     workspace: Any = None):
+                     workspace: Any = None, tangent_group: "int | None" = None):
     """V(q) = -M g . c(q) `(batch,)`, whose gradient is `generalized_gravity`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _energy_jvp_group(_require_torch(), "potential_energy", model, q, None, threads,
+                                 threads_per_block, workspace, tangent_group)
     return _apply_product(_PotentialEnergyImpl, model, q, [], threads, threads_per_block,
                           workspace)
 
 
 def kinetic_energy(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per_block: int = 0,
-                   workspace: Any = None):
+                   workspace: Any = None, tangent_group: "int | None" = None):
     """T(q, v) = 1/2 v^T M(q) v `(batch,)`, armature included, differentiable in `q` (at fixed joint
     velocities) and `v` (M v) in one pass each way."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _energy_jvp_group(_require_torch(), "kinetic_energy", model, q, v, threads,
+                                 threads_per_block, workspace, tangent_group)
     return _apply_product(_KineticEnergyImpl, model, q, [(v, "v", "nv")], threads,
                           threads_per_block, workspace)
 
 
 def coriolis_matrix(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per_block: int = 0,
-                    workspace: Any = None):
+                    workspace: Any = None, tangent_group: "int | None" = None):
     """The Coriolis matrix `(batch, nv, nv)`, with dM/dt - 2C skew-symmetric. Both derivative modes
     are one forward and one backward pass of the dense assembly; a loss that needs only C x is still
     cheaper through `coriolis_matvec`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        torch = _require_torch()
+        q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+        nv = _model_layout(model).nv
+        _check_state(torch, v, "v", nv, q_value)
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q_carrier, (v,), "coriolis_matrix")
+        q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+        v_primal = _lead_primal(unpacked[1].primal, tangent_group)
+        if all_none:
+            q_lead = _step_result(
+                model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            C = coriolis_matrix(model, q_lead, v_primal, threads=threads,
+                                threads_per_block=threads_per_block, workspace=workspace,
+                                tangent_group=1)
+            return C.repeat_interleave(tangent_group, dim=0)
+        dq = _group_tangent(torch, unpacked[0])
+        dv = _group_tangent(torch, unpacked[1])
+        batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+        if not q_primal.is_cuda:
+            C, dC = _batch.coriolis_matrix_jvp(
+                batch, _host_array(q_primal), _host_array(v_primal), _host_array(dq),
+                _host_array(dv), tangent_group=tangent_group)
+            C, dC = _from_host(C, q_primal), _from_host(dC, q_primal)
+        else:
+            stream = _stream(q_primal)
+            _upload_state(batch, stream, q_primal, v=v_primal)
+            C, dC = _cuda.coriolis_matrix_jvp_group_cuda(
+                batch, dq.contiguous(), dv.contiguous(), tangent_group, stream=stream)
+            C = C.reshape(q_primal.shape[0], nv, nv)
+            dC = dC.reshape(dq.shape[0], nv, nv)
+        return _forward_ad.make_dual(C.repeat_interleave(tangent_group, dim=0), dC)
     return _apply_product(_CoriolisMatrixImpl, model, q, [(v, "v", "nv")], threads,
                           threads_per_block, workspace)
 
 
 def coriolis_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 0,
-                    threads_per_block: int = 0, workspace: Any = None):
+                    threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """C(q, v) x `(batch, nv)` without forming C, differentiable in `q`, `v` and `x`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _product_jvp_group(_require_torch(), "coriolis_matvec", model, q,
+                                  [(v, "v", "nv"), (x, "x", "nv")], threads, threads_per_block,
+                                  workspace, tangent_group)
     return _apply_product(_CoriolisMatvecImpl, model, q, [(v, "v", "nv"), (x, "x", "nv")],
                           threads, threads_per_block, workspace)
 
 
 def coriolis_transpose_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 0,
-                              threads_per_block: int = 0, workspace: Any = None):
+                              threads_per_block: int = 0, workspace: Any = None,
+                              tangent_group: "int | None" = None):
     """C(q, v)^T x `(batch, nv)` without forming C, differentiable in `q`, `v` and `x`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _product_jvp_group(_require_torch(), "coriolis_transpose_matvec", model, q,
+                                  [(v, "v", "nv"), (x, "x", "nv")], threads, threads_per_block,
+                                  workspace, tangent_group)
     return _apply_product(_CoriolisTransposeMatvecImpl, model, q,
                           [(v, "v", "nv"), (x, "x", "nv")], threads, threads_per_block,
                           workspace)
 
 
 def centroidal_momentum(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per_block: int = 0,
-                        workspace: Any = None):
+                        workspace: Any = None, tangent_group: "int | None" = None):
     """The momentum about the center of mass in world axes, `(batch, 6)`, angular first,
     differentiable in `q` and `v`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _product_jvp_group(_require_torch(), "centroidal_momentum", model, q,
+                                  [(v, "v", "nv")], threads, threads_per_block, workspace,
+                                  tangent_group)
     return _apply_product(_CentroidalMomentumImpl, model, q, [(v, "v", "nv")], threads,
                           threads_per_block, workspace)
 
 
 def centroidal_momentum_time_variation(model: Any, q: Any, v: Any, a: Any, *, threads: int = 0,
-                                       threads_per_block: int = 0, workspace: Any = None):
+                                       threads_per_block: int = 0, workspace: Any = None,
+                                       tangent_group: "int | None" = None):
     """dh/dt `(batch, 6)`, angular first, with no gravity, differentiable in `q`, `v` and `a`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _product_jvp_group(_require_torch(), "centroidal_momentum_time_variation", model, q,
+                                  [(v, "v", "nv"), (a, "a", "nv")], threads, threads_per_block,
+                                  workspace, tangent_group)
     return _apply_product(_CentroidalMomentumTimeVariationImpl, model, q,
                           [(v, "v", "nv"), (a, "a", "nv")], threads, threads_per_block,
                           workspace)
 
 
 def centroidal_map(model: Any, q: Any, v: Any = None, *, threads: int = 0,
-                   threads_per_block: int = 0, workspace: Any = None):
+                   threads_per_block: int = 0, workspace: Any = None, tangent_group: "int | None" = None):
     """A_G(q) `(batch, 6, nv)`, angular rows first; with `v`, `(A_G, I_G, h)`: the map, the
     `(batch, 6, 6)` inertia at the center of mass and the momentum `h = A_G v`, `(batch, 6)`, all
     one node. Forward mode is one pass (the tangent along dq is dA_G(q, dq)) and reverse mode one
     forward and one backward pass; a loss that needs only A_G x is still cheaper through
     `centroidal_map_matvec`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        torch = _require_torch()
+        q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+        nv = _model_layout(model).nv
+        present = ()
+        if v is not None:
+            _check_state(torch, v, "v", nv, q_value)
+            present = (v,)
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q_carrier, present, "centroidal_map")
+        q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+        v_primal = None if v is None else _lead_primal(unpacked[1].primal, tangent_group)
+        if all_none:
+            q_lead = _step_result(
+                model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            out = centroidal_map(model, q_lead, v_primal, threads=threads,
+                                 threads_per_block=threads_per_block, workspace=workspace,
+                                 tangent_group=1)
+            if isinstance(out, tuple):
+                return tuple(t.repeat_interleave(tangent_group, dim=0) for t in out)
+            return out.repeat_interleave(tangent_group, dim=0)
+        dq = _group_tangent(torch, unpacked[0])
+        dv = None if v is None else _group_tangent(torch, unpacked[1])
+        batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+        if not q_primal.is_cuda:
+            if v is None:
+                A, dA = _batch.centroidal_map_jvp(
+                    batch, _host_array(q_primal), _host_array(dq), tangent_group=tangent_group)
+                A = _from_host(A, q_primal).transpose(-2, -1)
+                dA = _from_host(dA, q_primal).transpose(-2, -1)
+                return _forward_ad.make_dual(A.repeat_interleave(tangent_group, dim=0), dA)
+            (A, I, h), (dA, dI, dh) = _batch.centroidal_map_jvp(
+                batch, _host_array(q_primal), _host_array(dq), _host_array(v_primal),
+                _host_array(dv), tangent_group=tangent_group)
+            return (
+                _forward_ad.make_dual(
+                    _from_host(A, q_primal).transpose(-2, -1).repeat_interleave(tangent_group, dim=0),
+                    _from_host(dA, q_primal).transpose(-2, -1)),
+                _forward_ad.make_dual(_from_host(I, q_primal).repeat_interleave(tangent_group, dim=0),
+                                      _from_host(dI, q_primal)),
+                _forward_ad.make_dual(_from_host(h, q_primal).repeat_interleave(tangent_group, dim=0),
+                                      _from_host(dh, q_primal)),
+            )
+        stream = _stream(q_primal)
+        if v is None:
+            _upload_state(batch, stream, q_primal)
+            A, dA = _cuda.centroidal_map_jvp_group_cuda(
+                batch, dq.contiguous(), None, tangent_group, state=False, stream=stream)
+            A = A.reshape(q_primal.shape[0], nv, 6).transpose(1, 2)
+            dA = dA.reshape(dq.shape[0], nv, 6).transpose(1, 2)
+            return _forward_ad.make_dual(A.repeat_interleave(tangent_group, dim=0), dA)
+        _upload_state(batch, stream, q_primal, v=v_primal)
+        (A, I, h), (dA, dI, dh) = _cuda.centroidal_map_jvp_group_cuda(
+            batch, dq.contiguous(), dv.contiguous(), tangent_group, state=True,
+            stream=stream)
+        A = A.reshape(q_primal.shape[0], nv, 6).transpose(1, 2)
+        dA = dA.reshape(dq.shape[0], nv, 6).transpose(1, 2)
+        I = I.reshape(q_primal.shape[0], 6, 6)
+        dI = dI.reshape(dq.shape[0], 6, 6)
+        return (
+            _forward_ad.make_dual(A.repeat_interleave(tangent_group, dim=0), dA),
+            _forward_ad.make_dual(I.repeat_interleave(tangent_group, dim=0), dI),
+            _forward_ad.make_dual(h.repeat_interleave(tangent_group, dim=0), dh),
+        )
     if v is None:
         return _apply_product(_CentroidalMapImpl, model, q, [], threads, threads_per_block,
                               workspace)
@@ -6476,30 +7847,83 @@ def centroidal_map(model: Any, q: Any, v: Any = None, *, threads: int = 0,
 
 
 def centroidal_map_matvec(model: Any, q: Any, x: Any, *, threads: int = 0,
-                          threads_per_block: int = 0, workspace: Any = None):
+                          threads_per_block: int = 0, workspace: Any = None,
+                          tangent_group: "int | None" = None):
     """A_G(q) x `(batch, 6)` without forming A_G, differentiable in `q` and `x`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _product_jvp_group(_require_torch(), "centroidal_map_matvec", model, q,
+                                  [(x, "x", "nv")], threads, threads_per_block, workspace,
+                                  tangent_group)
     return _apply_product(_CentroidalMapMatvecImpl, model, q, [(x, "x", "nv")], threads,
                           threads_per_block, workspace)
 
 
 def centroidal_map_transpose_matvec(model: Any, q: Any, f: Any, *, threads: int = 0,
-                                    threads_per_block: int = 0, workspace: Any = None):
+                                    threads_per_block: int = 0, workspace: Any = None,
+                                    tangent_group: "int | None" = None):
     """A_G(q)^T f `(batch, nv)` for an `f` of `(batch, 6)`, differentiable in `q` and `f`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _product_jvp_group(_require_torch(), "centroidal_map_transpose_matvec", model, q,
+                                  [(f, "f", 6)], threads, threads_per_block, workspace,
+                                  tangent_group)
     return _apply_product(_CentroidalMapTransposeMatvecImpl, model, q, [(f, "f", 6)], threads,
                           threads_per_block, workspace)
 
 
 def centroidal_map_time_variation(model: Any, q: Any, v: Any, *, threads: int = 0,
-                                  threads_per_block: int = 0, workspace: Any = None):
+                                  threads_per_block: int = 0, workspace: Any = None,
+                                  tangent_group: "int | None" = None):
     """dA_G(q, v) `(batch, 6, nv)`, with dh/dt = A_G a + dA_G v. Both derivative modes are one forward
     and one backward pass of the dense assembly."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        torch = _require_torch()
+        q_value, q_carrier, spec = _q_and_spec(model, q, threads, threads_per_block, workspace)
+        nv = _model_layout(model).nv
+        _check_state(torch, v, "v", nv, q_value)
+        unpacked, all_none = _tangent_group_unpack(
+            torch, tangent_group, q_carrier, (v,), "centroidal_map_time_variation")
+        q_primal = _lead_primal(_forward_ad.unpack_dual(q_value).primal, tangent_group)
+        v_primal = _lead_primal(unpacked[1].primal, tangent_group)
+        if all_none:
+            q_lead = _step_result(
+                model, q, q_primal, _lead_primal(unpacked[0].primal, tangent_group))
+            R = centroidal_map_time_variation(model, q_lead, v_primal, threads=threads,
+                                              threads_per_block=threads_per_block,
+                                              workspace=workspace, tangent_group=1)
+            return R.repeat_interleave(tangent_group, dim=0)
+        dq = _group_tangent(torch, unpacked[0])
+        dv = _group_tangent(torch, unpacked[1])
+        batch = _call_workspace(_handle(model), _handle(spec), q_primal)
+        if not q_primal.is_cuda:
+            R, dR = _batch.centroidal_map_time_variation_jvp(
+                batch, _host_array(q_primal), _host_array(v_primal), _host_array(dq),
+                _host_array(dv), tangent_group=tangent_group)
+            R = _from_host(R, q_primal).transpose(-2, -1)
+            dR = _from_host(dR, q_primal).transpose(-2, -1)
+        else:
+            stream = _stream(q_primal)
+            _upload_state(batch, stream, q_primal, v=v_primal)
+            R, dR = _cuda.centroidal_map_time_variation_jvp_group_cuda(
+                batch, dq.contiguous(), dv.contiguous(), tangent_group, stream=stream)
+            R = R.reshape(q_primal.shape[0], nv, 6).transpose(1, 2)
+            dR = dR.reshape(dq.shape[0], nv, 6).transpose(1, 2)
+        return _forward_ad.make_dual(R.repeat_interleave(tangent_group, dim=0), dR)
     return _apply_product(_CentroidalMapRateImpl, model, q, [(v, "v", "nv")], threads,
                           threads_per_block, workspace)
 
 
 def centroidal_map_time_variation_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 0,
-                                         threads_per_block: int = 0, workspace: Any = None):
+                                         threads_per_block: int = 0, workspace: Any = None,
+                                         tangent_group: "int | None" = None):
     """dA_G(q, v) x `(batch, 6)` without forming dA_G, differentiable in `q`, `v` and `x`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _product_jvp_group(_require_torch(), "centroidal_map_time_variation_matvec", model,
+                                  q, [(v, "v", "nv"), (x, "x", "nv")], threads, threads_per_block,
+                                  workspace, tangent_group)
     return _apply_product(_CentroidalMapRateMatvecImpl, model, q,
                           [(v, "v", "nv"), (x, "x", "nv")], threads, threads_per_block,
                           workspace)
@@ -6507,8 +7931,13 @@ def centroidal_map_time_variation_matvec(model: Any, q: Any, v: Any, x: Any, *, 
 
 def centroidal_map_time_variation_transpose_matvec(model: Any, q: Any, v: Any, f: Any, *,
                                                    threads: int = 0, threads_per_block: int = 0,
-                                                   workspace: Any = None):
+                                                   workspace: Any = None, tangent_group: "int | None" = None):
     """dA_G(q, v)^T f `(batch, nv)` for an `f` of `(batch, 6)`, differentiable in `q`, `v` and `f`."""
+    tangent_group = _resolve_tangent_group(tangent_group)
+    if tangent_group > 1:
+        return _product_jvp_group(
+            _require_torch(), "centroidal_map_time_variation_transpose_matvec", model, q,
+            [(v, "v", "nv"), (f, "f", 6)], threads, threads_per_block, workspace, tangent_group)
     return _apply_product(_CentroidalMapRateTransposeMatvecImpl, model, q,
                           [(v, "v", "nv"), (f, "f", 6)], threads, threads_per_block, workspace)
 

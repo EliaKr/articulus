@@ -19,6 +19,21 @@
 namespace articulus::cuda::detail
 {
 
+    // A tangent group (constrained_aba_jvp with a TangentGroup of count > 1): the scratch slots
+    // of its tangent batch (Batch::tangent_batch) holding the kept factors and the rows' a,
+    // lambda and references.
+    inline constexpr int tangent_group_kept_slot = 0;
+    inline constexpr int tangent_group_a_slot = 1;
+    inline constexpr int tangent_group_lambda_slot = 2;
+    inline constexpr int tangent_group_references_slot = 3;
+
+    // dst[(robot * count + j) * dims + i] = src[robot * dims + i] on `stream`.
+    template <class T>
+    void repeat_rows(const T* src, T* dst, int robots, int dims, int count, cudaStream_t stream);
+
+    extern template void repeat_rows<float>(const float*, float*, int, int, int, cudaStream_t);
+    extern template void repeat_rows<double>(const double*, double*, int, int, int, cudaStream_t);
+
     // Each robot's mu, after a (recursive solver).
     template <class T>
     ARTICULUS_HD T* constrained_kept_mu(const AbaFactorLayout<T>& layout, T* kept)

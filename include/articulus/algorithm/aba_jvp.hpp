@@ -34,6 +34,7 @@
 #include <articulus/algorithm/detail/core/aba_jvp_mimic.hpp>
 #include <articulus/algorithm/jvp_workspace.hpp>
 #include <articulus/algorithm/kinematics.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 #include <limits>
 #include <stdexcept>
@@ -166,6 +167,124 @@ namespace articulus
                 std::fill(a, a + model.nv, std::numeric_limits<T>::quiet_NaN());
                 std::fill(da, da + model.nv, std::numeric_limits<T>::quiet_NaN());
                 throw;
+            }
+        }
+
+        template <bool HasMimic, class T>
+        void aba_jvp_group_impl(const ModelView<T>& model, Workspace<T>& workspace,
+            JvpWorkspace<T>& jvp, const T* q, const T* v, const T* tau,
+            const TangentGroup<T>& tangents, const SpatialForce<T>* external_forces, T* a, T* da,
+            const ContactForces<T>* contacts = nullptr)
+        {
+            static_assert(sizeof(SpatialForce<T>) == 6 * sizeof(T));
+            workspace.invalidate_body_state();
+            detail::compute_dynamics_kinematics(model, q, workspace);
+            if constexpr (HasMimic) {
+                detail::compute_velocities(model, workspace, v);
+            }
+
+            DynamicsContext<T, HasMimic> context { model, v, nullptr, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
+                external_forces, nullptr, tau, a, workspace.articulated_inertia.data(),
+                workspace.articulated_U.data(), workspace.articulated_bias.data(),
+                workspace.articulated_D_factor.data(),
+                workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
+            if constexpr (HasMimic) {
+                auto& scratch = workspace.mimic_aba;
+                context.mimic_ub_data = scratch.ub.data();
+                context.mimic_ustar_data = scratch.ustar.data();
+                context.mimic_dacc_data = scratch.dacc.data();
+                context.mimic_dstar_data = scratch.dstar.data();
+                context.mimic_eacc_data = scratch.eacc.data();
+                context.mimic_estar_data = scratch.estar.data();
+                context.mimic_value_data = scratch.value.data();
+                context.mimic_tmp_data = scratch.tmp.data();
+                context.mimic_sq_offset_data = scratch.sq_offset.data();
+            }
+
+            AttachedContacts<T> attached;
+            attach_contacts(context, workspace, contacts, attached);
+            const std::size_t nv = static_cast<std::size_t>(model.nv);
+            const std::size_t total_da = static_cast<std::size_t>(tangents.count) * nv;
+            try {
+                if constexpr (!HasMimic) {
+                    algorithm_core::forward_velocities(context);
+                }
+                algorithm_core::initialize_aba(context);
+                if constexpr (HasMimic) {
+                    algorithm_core::initialize_mimic_clusters(context);
+                    if (!algorithm_core::backward_aba_clustered<true>(context)) {
+                        context.handle_aba_failure(0);
+                    }
+                    algorithm_core::forward_aba_clustered(
+                        context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+                } else {
+                    if (!algorithm_core::backward_aba(context)) {
+                        context.handle_aba_failure(0);
+                    }
+                    algorithm_core::forward_aba(
+                        context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+                }
+                context.finish_aba();
+
+                context.a_input = a;
+                context.da_input = nullptr;
+                context.tangent_velocity_data = jvp.tangent_velocity_data();
+                context.tangent_acceleration_data = jvp.tangent_acceleration_data();
+                context.tangent_force_data = jvp.tangent_force_data();
+                // Prepare primal Newton-Euler forces once (discarding tau_output into da[0..nv)).
+                context.tau_output = da;
+                algorithm_core::aba_jvp_prepare_forces(context);
+
+                const std::size_t nb = static_cast<std::size_t>(model.njoints);
+                const std::size_t fm = contacts != nullptr && contacts->set != nullptr
+                    ? static_cast<std::size_t>(contacts->set->force_dimension())
+                    : 0;
+                const auto* ext_tangents
+                    = reinterpret_cast<const SpatialForce<T>*>(tangents.d_external_forces);
+                const T* contact_tangents = tangents.d_contact_forces != nullptr
+                    ? tangents.d_contact_forces
+                    : (contacts != nullptr ? contacts->tangents : nullptr);
+                for (int j = 0; j < tangents.count; ++j) {
+                    const std::size_t offset = static_cast<std::size_t>(j) * nv;
+                    context.dq_input = tangents.dq != nullptr ? tangents.dq + offset : nullptr;
+                    context.dv_input = tangents.dv != nullptr ? tangents.dv + offset : nullptr;
+                    context.tau_input = tangents.dtau != nullptr ? tangents.dtau + offset : nullptr;
+                    context.external_force_tangents = ext_tangents != nullptr
+                        ? ext_tangents + static_cast<std::size_t>(j) * nb
+                        : nullptr;
+                    context.contact_force_tangents = contact_tangents != nullptr
+                        ? contact_tangents + static_cast<std::size_t>(j) * fm
+                        : nullptr;
+                    context.dtau_output = da + offset;
+                    context.ddq_output = da + offset;
+                    if constexpr (HasMimic) {
+                        algorithm_core::aba_jvp_tangent_clustered_from_forces(context);
+                    } else {
+                        algorithm_core::aba_jvp_tangent_from_forces(context);
+                    }
+                }
+            } catch (...) {
+                std::fill(a, a + nv, std::numeric_limits<T>::quiet_NaN());
+                std::fill(da, da + total_da, std::numeric_limits<T>::quiet_NaN());
+                throw;
+            }
+        }
+
+        template <class T>
+        void aba_jvp_group_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
+            JvpWorkspace<T>& jvp, const T* q, const T* v, const T* tau,
+            const TangentGroup<T>& tangents, const SpatialForce<T>* external_forces, T* a, T* da,
+            const ContactForces<T>* contacts = nullptr)
+        {
+            require_tangent_count(tangents.count, "aba_jvp");
+            if (model.nmimic > 0) {
+                aba_jvp_group_impl<true>(
+                    model, workspace, jvp, q, v, tau, tangents, external_forces, a, da, contacts);
+            } else {
+                aba_jvp_group_impl<false>(
+                    model, workspace, jvp, q, v, tau, tangents, external_forces, a, da, contacts);
             }
         }
 
@@ -333,6 +452,72 @@ namespace articulus
 #endif
         aba_jvp(model.view(), workspace, jvp, q, v, tau, dq, dv, dtau, external_forces,
             external_force_tangents, contacts, a, da);
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief Multi-tangent ABA JVP: factors and solves primal `aba` once, then evaluates
+     * `tangents.count` tangent directions (`dq`, `dv`, `dtau`, optional `d_external_forces`,
+     * `d_contact_forces`) into `da` `(count, nv)` reusing the primal factorization and forces.
+     */
+    // clang-format on
+    template <class T>
+    void aba_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+        const T* q, const T* v, const T* tau, const TangentGroup<T>& tangents,
+        const SpatialForce<T>* external_forces, T* a, T* da,
+        const ContactForces<T>* contacts = nullptr)
+    {
+        detail::require_tangent_count(tangents.count, "aba_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a output");
+        detail::require_buffer(da,
+            static_cast<std::size_t>(tangents.count) * static_cast<std::size_t>(model.nv),
+            "da output");
+        if (contacts != nullptr) {
+            detail::validate_contacts(model, *contacts);
+        }
+#endif
+        detail::aba_jvp_group_unchecked(
+            model, workspace, jvp, q, v, tau, tangents, external_forces, a, da, contacts);
+    }
+
+    /** @overload */
+    template <class T>
+    void aba_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp, const T* q,
+        const T* v, const T* tau, const TangentGroup<T>& tangents,
+        const SpatialForce<T>* external_forces, T* a, T* da,
+        const ContactForces<T>* contacts = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+#endif
+        aba_jvp(
+            model.view(), workspace, jvp, q, v, tau, tangents, external_forces, a, da, contacts);
+    }
+
+    /** @overload */
+    template <class T>
+    void aba_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+        const T* q, const T* v, const T* tau, const TangentGroup<T>& tangents, T* a, T* da)
+    {
+        aba_jvp(model, workspace, jvp, q, v, tau, tangents,
+            static_cast<const SpatialForce<T>*>(nullptr), a, da);
+    }
+
+    /** @overload */
+    template <class T>
+    void aba_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp, const T* q,
+        const T* v, const T* tau, const TangentGroup<T>& tangents, T* a, T* da)
+    {
+        aba_jvp(model, workspace, jvp, q, v, tau, tangents,
+            static_cast<const SpatialForce<T>*>(nullptr), a, da);
     }
 
 } // namespace articulus

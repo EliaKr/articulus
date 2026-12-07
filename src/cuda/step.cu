@@ -206,6 +206,66 @@ namespace articulus::cuda
                 static_cast<const T*>(batch.aba_jvp_da_device()), dq_next, dv_next);
         }
 
+        // Direct dual-index step update tangent kernel: `total_rows = batch * count` threads,
+        // reading primal v and a at `robot = row / count` without repeat_rows; `da` may alias
+        // `dv_next`.
+        template <class T>
+        __global__ void step_update_jvp_group_kernel(ModelView<T> model, std::size_t total_rows,
+            int count, const T* v, const T* a, T dt, const T* dq, const T* dv, const T* da,
+            T* dq_next, T* dv_next)
+        {
+            const std::size_t row = static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+            if (row >= total_rows) {
+                return;
+            }
+            const std::size_t robot = row / static_cast<std::size_t>(count);
+            const std::size_t nv = static_cast<std::size_t>(model.nv);
+            for (int body = 0; body < model.njoints; ++body) {
+                const int q_offset = model.q_index[body];
+                if (q_offset < 0) {
+                    continue;
+                }
+                const int v_offset = model.v_index[body];
+                const auto& joint = model.joint_models[body];
+                const int dim = joint.nv();
+                T joint_v[6];
+                T joint_dq[6];
+                T joint_dv[6];
+                T joint_dq_next[6];
+                for (int i = 0; i < dim; ++i) {
+                    const std::size_t p = robot * nv + v_offset + i;
+                    const std::size_t t = row * nv + v_offset + i;
+                    const T dv_in = dv != nullptr ? dv[t] : T(0);
+                    const T dv_out = dv_in + dt * da[t];
+                    dv_next[t] = dv_out;
+                    joint_v[i] = v[p] + dt * a[p];
+                    joint_dq[i] = dq != nullptr ? dq[t] : T(0);
+                    joint_dv[i] = dv_out;
+                }
+                joint.integrate_jvp(joint_v, dt, joint_dq, joint_dv, joint_dq_next);
+                for (int i = 0; i < dim; ++i) {
+                    dq_next[row * nv + v_offset + i] = joint_dq_next[i];
+                }
+            }
+        }
+
+        // update_jvp of a tangent group (count > 1), one row per tangent on its tangent batch,
+        // after constrained_aba_jvp left the rows' v and a there.
+        template <class T>
+        void update_jvp(const DeviceModel<T>& model, Batch<T>& batch, T dt,
+            const TangentGroup<T>& tangents, const T* da, T* dq_next, T* dv_next,
+            cudaStream_t stream)
+        {
+            Batch<T>& rows = batch.tangent_batch(tangents.count);
+            const T* a_rows = rows.scratch_device(detail::tangent_group_a_slot,
+                static_cast<std::size_t>(rows.batch_size()) * rows.nv());
+            detail::launch_kernel(rows, step_update_jvp_kernel<T>,
+                detail::StepAccess<T>::threads(rows, update_jvp_kernel_index), stream,
+                "step update tangent kernel launch", model.view(), rows.batch_size(),
+                static_cast<const T*>(rows.v_data()), a_rows, dt, tangents.dq, tangents.dv, da,
+                dq_next, dv_next);
+        }
+
         // The integration's VJP; leaves a_bar in vjp_a_bar_data() for the dynamics' VJP.
         template <class T>
         void update_vjp(const DeviceModel<T>& model, Batch<T>& batch, T dt, const T* v_next,
@@ -268,6 +328,29 @@ namespace articulus::cuda
     }
 
     template <class T>
+    void step_jvp(const DeviceModel<T>& model, Batch<T>& batch, T dt,
+        const TangentGroup<T>& tangents, T* q_next, T* v_next, T* dq_next, T* dv_next,
+        cudaStream_t stream)
+    {
+        validate_step(model, batch, dt);
+        articulus::detail::require_tangent_count(tangents.count, "CUDA step_jvp");
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        aba_jvp(model, batch, tangents, dv_next, stream);
+        const std::size_t total_rows = static_cast<std::size_t>(batch.batch_size())
+            * static_cast<std::size_t>(tangents.count);
+        constexpr int block = 128;
+        const unsigned blocks = static_cast<unsigned>((total_rows + block - 1) / block);
+        step_update_jvp_group_kernel<T><<<blocks, block, 0, stream>>>(model.view(), total_rows,
+            tangents.count, static_cast<const T*>(batch.v_data()),
+            static_cast<const T*>(batch.a_data()), dt, tangents.dq, tangents.dv, dv_next, dq_next,
+            dv_next);
+        detail::check(cudaGetLastError(), "step update tangent group kernel launch");
+        update(model, batch, dt, q_next, v_next, stream);
+    }
+
+    template <class T>
     void step_vjp(const DeviceModel<T>& model, Batch<T>& batch, T dt, const T* v_next,
         const T* q_next_bar, const T* v_next_bar, T* q_bar, T* v_bar, T* tau_bar,
         cudaStream_t stream)
@@ -308,6 +391,30 @@ namespace articulus::cuda
         constrained_aba_jvp(model, batch, settings, batch.a_data(), lambda,
             batch.aba_jvp_da_device(), dlambda, references, stream);
         update_jvp(model, batch, dt, dq_next, dv_next, stream);
+        update(model, batch, dt, q_next, v_next, stream);
+    }
+
+    template <class T>
+    void constrained_step_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, T dt, const TangentGroup<T>& tangents, T* q_next,
+        T* v_next, T* lambda, T* da, T* dq_next, T* dv_next, T* dlambda, const T* references,
+        cudaStream_t stream)
+    {
+        validate_step(model, batch, dt);
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        constrained_aba_jvp(model, batch, settings, tangents, batch.a_data(), lambda, da, dlambda,
+            references, stream);
+        if (tangents.count == 1) {
+            detail::launch_kernel(batch, step_update_jvp_kernel<T>,
+                detail::StepAccess<T>::threads(batch, update_jvp_kernel_index), stream,
+                "step update tangent kernel launch", model.view(), batch.batch_size(),
+                static_cast<const T*>(batch.v_data()), static_cast<const T*>(batch.a_data()), dt,
+                tangents.dq, tangents.dv, static_cast<const T*>(da), dq_next, dv_next);
+        } else {
+            update_jvp(model, batch, dt, tangents, da, dq_next, dv_next, stream);
+        }
         update(model, batch, dt, q_next, v_next, stream);
     }
 
@@ -456,12 +563,17 @@ namespace articulus::cuda
 #define ARTICULUS_CUDA_STEP_INSTANTIATE(T)                                                         \
     template void step<T>(const DeviceModel<T>&, Batch<T>&, T, T*, T*, cudaStream_t);              \
     template void step_jvp<T>(const DeviceModel<T>&, Batch<T>&, T, T*, T*, T*, T*, cudaStream_t);  \
+    template void step_jvp<T>(const DeviceModel<T>&, Batch<T>&, T, const TangentGroup<T>&, T*, T*, \
+        T*, T*, cudaStream_t);                                                                     \
     template void step_vjp<T>(const DeviceModel<T>&, Batch<T>&, T, const T*, const T*, const T*,   \
         T*, T*, T*, cudaStream_t);                                                                 \
     template void constrained_step<T>(const DeviceModel<T>&, Batch<T>&,                            \
         const ConstraintSettings<T>&, T, T*, T*, T*, const T*, cudaStream_t);                      \
     template void constrained_step_jvp<T>(const DeviceModel<T>&, Batch<T>&,                        \
         const ConstraintSettings<T>&, T, T*, T*, T*, T*, T*, T*, const T*, cudaStream_t);          \
+    template void constrained_step_jvp<T>(const DeviceModel<T>&, Batch<T>&,                        \
+        const ConstraintSettings<T>&, T, const TangentGroup<T>&, T*, T*, T*, T*, T*, T*, T*,       \
+        const T*, cudaStream_t);                                                                   \
     template void constrained_step_vjp<T>(const DeviceModel<T>&, Batch<T>&,                        \
         const ConstraintSettings<T>&, T, const T*, const T*, const T*, const T*, T*, T*, T*, T*,   \
         const T*, cudaStream_t);

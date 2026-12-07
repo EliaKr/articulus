@@ -883,12 +883,12 @@ namespace articulus::detail
         // source coordinate's own tangent input, exactly like the primal.
         ARTICULUS_HD SpatialMotion<T> joint_motion_tangent(int body) const
         {
-            return joint_motion(body, dq_input);
+            return dq_input != nullptr ? joint_motion(body, dq_input) : SpatialMotion<T> { };
         }
 
         ARTICULUS_HD SpatialMotion<T> joint_velocity_tangent(int body) const
         {
-            return joint_motion(body, dv_input);
+            return dv_input != nullptr ? joint_motion(body, dv_input) : SpatialMotion<T> { };
         }
 
         // nullptr reads as a zero tangent (aba_jvp() uses this: da = 0 there

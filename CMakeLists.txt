@@ -410,6 +410,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/jacobian.cu
         src/cuda/jacobian_time_derivative.cu
         src/cuda/jvp.cu
+        src/cuda/jvp_group.cu
         src/cuda/kinematics.cu
         src/cuda/frame_kinematics.cu
         src/cuda/manifold.cu

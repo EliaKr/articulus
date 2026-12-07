@@ -176,6 +176,18 @@ namespace articulus::simd::detail
         return { { load(0), load(1), load(2) }, { load(3), load(4), load(5) } };
     }
 
+    template <class T, int Width>
+    SpatialForce<Pack<T, Width>> load_external_force_group(const T* source, int body, int bodies,
+        int batch_size, int base, int group_count, int group_index)
+    {
+        const int first = body * 6, entries = bodies * 6;
+        const auto load = [&](int component) {
+            return load_robot_major_group<T, Width>(
+                source, first + component, entries, batch_size, base, group_count, group_index);
+        };
+        return { { load(0), load(1), load(2) }, { load(3), load(4), load(5) } };
+    }
+
     template <class T, int Width> Pack<T, Width> packed_abs(Pack<T, Width> value)
     {
         return select(value < Pack<T, Width>(T(0)), -value, value);
